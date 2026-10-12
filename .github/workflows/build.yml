@@ -1,0 +1,66 @@
+# Builds the plugin, the server, the bot and the unit tests on a Windows runner, runs the tests and
+# keeps the built DLL as an artifact. Runs for every pull request and for pushes to main and the
+# release-* branches. Nothing here needs a secret.
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+      - "release-*"
+  pull_request:
+
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      # CommonLibF4 is a submodule under lib/ and has a submodule of its own (commonlib-shared),
+      # so the checkout must be recursive.
+      - name: Check out with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # xmake.lua (via CommonLibF4) requires xmake 3.0 or newer. The xmake install and the
+      # packages it fetches (ENet, spdlog) are cached between runs.
+      - name: Install xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+          actions-cache-folder: .xmake-cache
+          actions-cache-key: windows-xmake
+          package-cache: true
+          package-cache-key: windows-xrepo
+
+      - name: Configure (releasedbg, the mode the releases are built in)
+        run: xmake config -m releasedbg -y
+
+      - name: Build the plugin, the server and the bot
+        run: xmake build -y
+
+      - name: Build the tests
+        run: xmake build -y F4MPTests
+
+      # The exit code is the number of failed tests, so a failure fails the step.
+      - name: Run the tests
+        run: .\build\windows\x64\releasedbg\F4MPTests.exe
+
+      - name: Keep the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: F4Multiplayer-${{ github.sha }}
+          path: |
+            build/windows/x64/releasedbg/F4Multiplayer.dll
+            build/windows/x64/releasedbg/F4Multiplayer.pdb
+          if-no-files-found: error
+          retention-days: 30
