@@ -135,7 +135,7 @@ namespace
 		for (const auto type : { MT::kEquipment, MT::kPlayerEquipment }) {
 			s.push_back({ "Equipment", Encode(Equipment{ 6, { 0x00011111, 0x00022222, 0x00033333 } }, type), D(DecodeEquipment) });
 		}
-		s.push_back({ "Claims", Encode(std::vector<ActorClaim>{ { REF_A, ClaimReason::kInteract }, { REF_B, ClaimReason::kCompanion } }), D(DecodeClaims) });
+		s.push_back({ "Claims", Encode(std::vector<ActorClaim>{ { REF_A, ClaimReason::kInteract }, { REF_B, ClaimReason::kCompanion, true } }), D(DecodeClaims) });
 		s.push_back({ "Release", EncodeRelease({ REF_A, REF_B }), D(DecodeRelease) });
 		s.push_back({ "Owners", Encode(std::vector<ActorOwner>{ { REF_A, 1 }, { REF_B, 0 } }), D(DecodeOwners) });
 		for (const auto type : { MT::kActorStates, MT::kActorStatesRelay }) {
@@ -477,13 +477,14 @@ TEST("protocol: Equipment round trips")
 
 TEST("protocol: actor claim, release and owner lists round trip")
 {
-	const std::vector<ActorClaim> claims{ { REF_A, ClaimReason::kUnowned }, { REF_B, ClaimReason::kInteract }, { 0x00033333, ClaimReason::kCompanion } };
+	const std::vector<ActorClaim> claims{ { REF_A, ClaimReason::kUnowned, true }, { REF_B, ClaimReason::kInteract }, { 0x00033333, ClaimReason::kCompanion, true } };
 	const auto                    c = DecodeClaims(Encode(claims));
 	REQUIRE(c);
 	REQUIRE(c->size() == 3);
 	for (std::size_t i = 0; i < 3; ++i) {
 		CHECK((*c)[i].refId == claims[i].refId);
 		CHECK((*c)[i].reason == claims[i].reason);
+		CHECK((*c)[i].essential == claims[i].essential);
 	}
 
 	const std::vector<std::uint32_t> released{ REF_A, REF_B, 7 };
@@ -1069,8 +1070,10 @@ TEST("protocol: claims with an unknown reason are rejected")
 	w.U8(2);
 	w.U32(REF_A);
 	w.U8(std::to_underlying(ClaimReason::kCompanion));
+	w.U8(0);
 	w.U32(REF_B);
 	w.U8(std::to_underlying(ClaimReason::kCompanion) + 1);
+	w.U8(0);
 	CHECK(!DecodeClaims(w.Data()));
 }
 

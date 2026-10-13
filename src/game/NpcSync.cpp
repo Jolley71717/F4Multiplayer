@@ -6,6 +6,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Story.h"
 #include "game/WeaponFire.h"
+#include "game/WorldSync.h"
 
 namespace NpcSync
 {
@@ -273,8 +274,9 @@ namespace NpcSync
 					}
 					// Companions follow their own player, so that player's game must run them.
 					const bool companion = IsOurCompanion(actor);
+					// Essential: if the session has it dead by mistake, this claim undoes that (Server's handleClaims).
 					if (owner == 0 || companion) {
-						claims.push_back({ id, companion ? Protocol::ClaimReason::kCompanion : Protocol::ClaimReason::kUnowned });
+						claims.push_back({ id, companion ? Protocol::ClaimReason::kCompanion : Protocol::ClaimReason::kUnowned, WorldSync::IsEssential(actor) });
 						claimedAt[id] = a_now;
 					}
 				}

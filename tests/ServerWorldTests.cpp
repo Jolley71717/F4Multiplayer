@@ -290,6 +290,38 @@ TEST("server world: a death frees the NPC's owner, and the dead can't be claimed
 	CHECK(Owners(Received(f, 3)).empty());
 }
 
+TEST("server world: an essential NPC on the dead list, offered alive, is dead no longer and gets a runner")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	f.fake->Deliver(2, Death(NPC));  // nobody ran them: taken from anyone (Dogmeat went down and was taken for dead)
+	f.fake->Deliver(2, Death(NPC2));
+	Clear(f, { 1, 2 });
+
+	// Offered alive by a game where it can die, it is one whose death that game hasn't applied yet; and a hit or
+	// a press can be on a corpse. Neither undoes the death.
+	f.fake->Deliver(1, Claim(NPC, Reason::kCompanion));
+	f.fake->Deliver(1, Claim(std::vector<Protocol::ActorClaim>{ { NPC, Reason::kInteract, true } }));
+	CHECK(Owners(Received(f, 1)).empty());
+	CHECK(Owners(Received(f, 2)).empty());
+
+	// Alice's game has it alive, and there it can't die.
+	f.fake->Deliver(1, Claim(std::vector<Protocol::ActorClaim>{ { NPC, Reason::kCompanion, true } }));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));  // Bob's game learns it lives (and stops waiting to kill it)
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, alice));
+	CHECK(f.Logged("0001F001 can't die in 'Alice''s game"));
+
+	JoinAs(f, 3, "Carol");
+	const auto world = WorldStates(Received(f, 3));
+	REQUIRE(world.size() == 1);
+	CHECK((std::set<std::uint32_t>(world[0].deadActors.begin(), world[0].deadActors.end()) == std::set<std::uint32_t>{ NPC2 }));
+
+	// It can still die: its runner's report counts as any other.
+	f.fake->Deliver(1, Death(NPC));
+	CHECK(Count(Received(f, 2), MT::kActorDied) == 1);
+}
+
 TEST("server world: health is relayed to the others, but not for the dead")
 {
 	Fixture f;
@@ -1649,6 +1681,42 @@ TEST("server trust: nor about one it has had alive this session")
 	const auto deaths = Decoded(Received(f, 2), MT::kActorDied, Protocol::DecodeActorDeath);
 	REQUIRE(deaths.size() == 1);
 	CHECK(deaths[0].refId == NPC3);
+}
+
+TEST("server session file: an essential NPC saved as dead heals once the host's game offers it alive")
+{
+	const auto path = (std::filesystem::temp_directory_path() / std::format("f4mp-server-{}.session", std::rand())).string();
+	std::filesystem::remove(path);
+	Server::Options options = HostedOptions();
+	options.sessionFile = path;
+	{
+		Fixture f{ options };
+		JoinAsHost(f, 1);
+		f.fake->Deliver(1, Death(NPC));  // the host's companion, taken for dead as it went down
+		f.fake->Deliver(1, Death(NPC2));
+		Clear(f, { 1 });
+	}  // stopping saves
+
+	{
+		Fixture    f{ options };
+		const auto host = JoinAsHost(f, 1);
+		const auto world = WorldStates(Received(f, 1));
+		REQUIRE(world.size() == 1);
+		CHECK(world[0].deadActors.size() == 2);  // the saved session still has it
+		JoinAs(f, 2, "Bob");
+		Clear(f, { 2 });
+		f.fake->Deliver(1, Claim(std::vector<Protocol::ActorClaim>{ { NPC, Reason::kCompanion, true } }));  // up again, by its player
+		CHECK(HasOwner(Owners(Received(f, 2)), NPC, host));
+	}
+
+	{
+		Fixture f{ options };
+		JoinAs(f, 2, "Bob");
+		const auto world = WorldStates(Received(f, 2));
+		REQUIRE(world.size() == 1);
+		CHECK((std::set<std::uint32_t>(world[0].deadActors.begin(), world[0].deadActors.end()) == std::set<std::uint32_t>{ NPC2 }));
+	}
+	std::filesystem::remove(path);
 }
 
 TEST("server trust: an NPC the session knows is dead hurts nobody")

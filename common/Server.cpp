@@ -271,6 +271,7 @@ void Server::Run()
 		}
 	}
 	std::size_t lastSavedSize = 0;  // a cheap change check: how much state there was at the last save
+	bool        deathsUndone = false;  // the dead list lost an entry since, which the size alone may not show
 	const auto  stateSize = [&] { return deadActors.size() + containerChanges.size() + pickedUp.size() + refStates.size() + questStages.size() + markers.size() + workshop.Size() + (worldTime ? 1 : 0); };
 	const auto  saveSession = [&] {
 		if (options.sessionFile.empty() || sessionContentHash == 0) {
@@ -299,6 +300,7 @@ void Server::Run()
 			log("server: could not save the session");
 		}
 		lastSavedSize = stateSize();
+		deathsUndone = false;
 	};
 	Clock::time_point nextSave = Clock::now() + std::chrono::seconds(15);
 
@@ -773,8 +775,23 @@ void Server::Run()
 		std::vector<Protocol::ActorOwner> changed;
 		std::vector<Protocol::ActorOwner> current;
 		for (const auto& claim : *claims) {
-			if (!Protocol::IsShareableRef(claim.refId) || deadActors.contains(claim.refId)) {
+			if (!Protocol::IsShareableRef(claim.refId)) {
 				continue;
+			}
+			if (deadActors.contains(claim.refId)) {
+				// Offered alive by a game where it can't die (essential): it went down and got up, and was taken
+				// for dead (Dogmeat was, then killed in the host's game every time it hosted, and owned by nobody,
+				// so the others never saw him). The record goes, saved sessions with it too, and the owner it gets
+				// tells every game it lives (WorldSync::OnActorOwners). Only an essential NPC: any other offered
+				// alive is one whose death a game hasn't applied yet (not loaded when it heard), and a hit or a
+				// press (kInteract) can be on a corpse.
+				if (!claim.essential || claim.reason == Reason::kInteract) {
+					continue;
+				}
+				deadActors.erase(claim.refId);
+				deathPositions.erase(claim.refId);
+				deathsUndone = true;
+				log(std::format("server: {:08X} can't die in '{}''s game (essential); it is no longer dead", claim.refId, a_player.name));
 			}
 			if (claim.reason != Reason::kInteract) {
 				noteHostHadAlive(a_player, claim.refId);  // offered because it is loaded and alive (a hit or a press can be on a corpse)
@@ -1380,7 +1397,7 @@ void Server::Run()
 		// The session goes to disk when it changed (checked every 15 s) and when the server stops.
 		if (Clock::now() >= nextSave) {
 			nextSave = Clock::now() + std::chrono::seconds(15);
-			if (stateSize() != lastSavedSize) {
+			if (stateSize() != lastSavedSize || deathsUndone) {
 				saveSession();
 			}
 		}

@@ -130,6 +130,8 @@ namespace WorldSync
 		bool                                   checkAllLoaded = true;
 		std::uint32_t                          foundDead = 0;
 		std::uint32_t                          ownStoryDead = 0;  // found dead but left alone: a story character, with everyone on their own story
+		std::uint32_t                          downNotDead = 0;   // a death event or a found-dead check on one that gets up (GetsUp): not reported
+		std::uint32_t                          notKilled = 0;     // deaths heard of for one essential here: not applied
 
 		void ReportDead(const Protocol::ActorDeath& a_death)
 		{
@@ -145,6 +147,22 @@ namespace WorldSync
 				return nullptr;
 			}
 			return actor;
+		}
+
+		// Down, not dead: it gets up again. An essential actor at the end of its health bleeds out instead of
+		// dying, and so does a protected one hit by anyone but the player; the game can call either dead
+		// meanwhile. Dogmeat, taken for dead like this, went on the session's dead list (and its saves), was
+		// killed in the host's game every time it hosted and run by nobody, so the others never saw him.
+		// An essential one really dead (dying or dead, not down) was killed by a quest's script, which kills even
+		// those: that death is real.
+		bool GetsUp(RE::Actor* a_actor)
+		{
+			using State = RE::ACTOR_LIFE_STATE;
+			const auto state = static_cast<State>(static_cast<RE::ActorState&>(*a_actor).lifeState);
+			if (state == State::kEssentialDown || state == State::kBleedout || state == State::kUnconscious || state == State::kRestrained) {
+				return true;
+			}
+			return IsEssential(a_actor) && state != State::kDying && state != State::kDead;
 		}
 
 		// Kills an actor that died in another player's world. Returns true once it is dead here
@@ -163,6 +181,14 @@ namespace WorldSync
 				return true;
 			}
 			if (actor && actor->IsDead(false)) {
+				return true;
+			}
+			// It can't die here: the console kill only knocks it down (it gets up), and the death is a mistake
+			// (our game says so to the server as it offers to run it: NpcSync's claims, Server's handleClaims).
+			if (actor && IsEssential(actor)) {
+				dead.erase(a_refId);
+				++notKilled;
+				REX::INFO("WorldSync: {:08X} is essential here; not killing it (the report of its death is a mistake)", a_refId);
 				return true;
 			}
 			if (!LoadedActor(a_refId)) {
@@ -272,7 +298,10 @@ namespace WorldSync
 		{
 			const auto base = a_actor->GetObjectReference();
 			const auto npc = base ? base->As<RE::TESNPC>() : nullptr;
-			return { npc && npc->IsUnique(), npc && (npc->IsEssential() || npc->IsProtected()), InQuestAlias(a_actor) };
+			// Essential or protected by its base, or on the reference (a quest's alias, a script; Dogmeat's carries it).
+			using Flag = RE::Actor::BOOL_FLAGS;
+			const bool essential = (npc && (npc->IsEssential() || npc->IsProtected())) || a_actor->boolFlags.any(Flag::kEssential, Flag::kProtected);
+			return { npc && npc->IsUnique(), essential, InQuestAlias(a_actor) };
 		}
 
 		// When we host, reports the actors to check that are dead in our world and not known to be yet.
@@ -294,6 +323,10 @@ namespace WorldSync
 			for (const auto id : toCheck) {
 				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
 				if (!actor || actor->IsDeleted() || !actor->IsDead(false) || actor->IsPlayerRef() || Puppets::IsPuppet(actor) || dead.contains(id)) {
+					continue;
+				}
+				if (GetsUp(actor)) {
+					++downNotDead;
 					continue;
 				}
 				if (!FoundDead::Shared(Story::Shared(), DescribeDead(actor))) {
@@ -782,6 +815,13 @@ namespace WorldSync
 		return { session, containerNext };
 	}
 
+	bool IsEssential(RE::Actor* a_actor)
+	{
+		const auto base = a_actor->GetObjectReference();
+		const auto npc = base ? base->As<RE::TESNPC>() : nullptr;
+		return (npc && npc->IsEssential()) || a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential);
+	}
+
 	void ApplyRemoteDeath(std::uint32_t a_refId, std::uint32_t a_killer, float a_x, float a_y, float a_z)
 	{
 		if (!IsShareableRef(a_refId) || !dead.insert(a_refId).second) {
@@ -869,6 +909,13 @@ namespace WorldSync
 			if (owner.playerId != 0 && !ownIds.contains(owner.playerId) && IsShareableRef(owner.refId)) {
 				toCheck.insert(owner.refId);
 			}
+			// The server gives nobody a dead NPC, so one with an owner lives in the session: a death we heard of
+			// and haven't applied yet (it wasn't loaded) was undone (a game where it can't die offered to run it,
+			// Server's handleClaims). Our copy is left alive. One we already killed stays dead.
+			if (owner.playerId != 0 && pending.erase(owner.refId)) {
+				dead.erase(owner.refId);
+				REX::INFO("WorldSync: {:08X} lives after all (player {} runs it); not killing it", owner.refId, owner.playerId);
+			}
 		}
 	}
 
@@ -941,8 +988,13 @@ namespace WorldSync
 
 		// Deaths we caused because someone else reported them are already known and don't go back out.
 		for (const auto id : newDeaths) {
+			const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
+			if (corpse && GetsUp(corpse)) {
+				++downNotDead;
+				REX::INFO("WorldSync: {:08X} went down but gets up (essential, or bleeding out); not reported dead", id);
+				continue;
+			}
 			if (dead.insert(id).second) {
-				const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
 				const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};  // a script can kill one with no 3D
 				ReportDead({ .refId = id, .killed = killedByUs.contains(id), .x = at.x, .y = at.y, .z = at.z });
 			}
@@ -1106,8 +1158,8 @@ namespace WorldSync
 
 	std::string Describe()
 	{
-		return std::format("dead={} pending={} reported={} applied={} containerNext={} pendingLoot={} pendingPickups={} watched={} linked={} acts={}/{}/{} states={}/{} corpses={} pendingDoors={} personal={} ownSkipped={} foundDead={} ownStoryDead={} loadedActors={}",
+		return std::format("dead={} pending={} reported={} applied={} containerNext={} pendingLoot={} pendingPickups={} watched={} linked={} acts={}/{}/{} states={}/{} corpses={} pendingDoors={} personal={} ownSkipped={} foundDead={} ownStoryDead={} downNotDead={} notKilled={} loadedActors={}",
 			dead.size(), pending.size(), reported, applied, containerNext, pendingContainer.size(), pendingPickups.size(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, corpsesMoved, pendingRefStates.size(), personalSkipped,
-			ownSkipped, foundDead, ownStoryDead, loadedActors.size());
+			ownSkipped, foundDead, ownStoryDead, downNotDead, notKilled, loadedActors.size());
 	}
 }

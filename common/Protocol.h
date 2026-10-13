@@ -17,7 +17,7 @@
 namespace Protocol
 {
 	inline constexpr std::uint32_t MAGIC = 0x504D3446;  // "F4MP"
-	inline constexpr std::uint16_t VERSION = 27;
+	inline constexpr std::uint16_t VERSION = 28;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7779;
 	inline constexpr std::size_t   MAX_NAME_LENGTH = 32;
 	inline constexpr std::size_t   MAX_REASON_LENGTH = 200;
@@ -398,6 +398,9 @@ namespace Protocol
 	{
 		std::uint32_t refId = 0;
 		ClaimReason   reason = ClaimReason::kUnowned;
+		// It can't die in the sender's game (essential: it bleeds out and gets up). A death on the session's
+		// list for it is a mistake, and such a claim undoes it (Server's handleClaims).
+		bool          essential = false;
 	};
 
 	struct ActorOwner
@@ -1548,12 +1551,18 @@ namespace Protocol
 
 	inline std::vector<std::uint8_t> Encode(const std::vector<ActorClaim>& a_msg)
 	{
-		return EncodeList(MessageType::kClaimActors, a_msg, [](Writer& w, const ActorClaim& a) { w.U32(a.refId); w.U8(std::to_underlying(a.reason)); });
+		return EncodeList(MessageType::kClaimActors, a_msg, [](Writer& w, const ActorClaim& a) { w.U32(a.refId); w.U8(std::to_underlying(a.reason)); w.U8(a.essential ? 1 : 0); });
 	}
 
 	inline auto DecodeClaims(std::span<const std::uint8_t> a_data)
 	{
-		auto claims = DecodeList<ActorClaim>(a_data, [](Reader& r) { ActorClaim a; a.refId = r.U32(); a.reason = static_cast<ClaimReason>(r.U8()); return a; });
+		auto claims = DecodeList<ActorClaim>(a_data, [](Reader& r) {
+			ActorClaim a;
+			a.refId = r.U32();
+			a.reason = static_cast<ClaimReason>(r.U8());
+			a.essential = r.U8() != 0;
+			return a;
+		});
 		if (claims && !std::ranges::all_of(*claims, [](const ActorClaim& a) { return a.reason <= ClaimReason::kCompanion; })) {
 			return decltype(claims){};
 		}
