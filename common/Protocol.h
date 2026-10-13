@@ -398,8 +398,9 @@ namespace Protocol
 	{
 		std::uint32_t refId = 0;
 		ClaimReason   reason = ClaimReason::kUnowned;
-		// It can't die in the sender's game (essential: it bleeds out and gets up). A death on the session's
-		// list for it is a mistake, and such a claim undoes it (Server's handleClaims).
+		// It can't die in the sender's game (essential: it bleeds out and gets up). From the host's game, a claim
+		// with this undoes a death the session has for it from before this server run: that record was a mistake
+		// (Server's handleClaims). Anyone else's is an ordinary claim.
 		bool          essential = false;
 	};
 

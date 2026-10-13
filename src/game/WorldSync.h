@@ -23,7 +23,8 @@ namespace WorldSync
 	// a_x/y/z: where the corpse lies in the reporter's game (all zero when unknown).
 	void ApplyRemoteDeath(std::uint32_t a_refId, std::uint32_t a_killer = 0, float a_x = 0, float a_y = 0, float a_z = 0);
 	// The game won't let it die: at the end of its health it bleeds out and gets up. Essential by its base or on the
-	// reference (a quest's alias: a companion). Its death is never reported nor applied here.
+	// reference (a quest's alias: a companion). Going down is never reported as a death, and a death heard of
+	// waits (pending) until it can die here.
 	[[nodiscard]] bool IsEssential(RE::Actor* a_actor);
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);

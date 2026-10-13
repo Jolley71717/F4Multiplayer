@@ -232,6 +232,9 @@ void Server::Run()
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
 	std::unordered_set<std::uint32_t>                     hostHadAlive;
+	// Deaths reported during this server run (see handleDeath): seen happening, so never undone (handleClaims undoes
+	// only a death from the saved session, or one from before the world was reset, that the host's game has alive).
+	std::unordered_set<std::uint32_t>                     deathsThisRun;
 
 	// The saved session, if any: adopted as this run's session (the first player's load order must
 	// match, or the hello path starts a fresh one). Saved again every few seconds while it changes.
@@ -319,6 +322,7 @@ void Server::Run()
 		worldTime.reset();
 		markers.clear();
 		hostHadAlive.clear();
+		deathsThisRun.clear();
 		sessionId = NewSessionId();
 	};
 
@@ -673,6 +677,7 @@ void Server::Run()
 		if (!deadActors.insert(death->refId).second) {
 			return;
 		}
+		deathsThisRun.insert(death->refId);  // bounded by deadActors' cap
 		if ((death->x != 0.0f || death->y != 0.0f || death->z != 0.0f) && deathPositions.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
 			deathPositions[death->refId] = { death->x, death->y, death->z };
 		}
@@ -774,24 +779,37 @@ void Server::Run()
 		const auto                        now = Clock::now();
 		std::vector<Protocol::ActorOwner> changed;
 		std::vector<Protocol::ActorOwner> current;
+		// Whether a_player can take one more NPC nobody runs.
+		const auto canTakeAnother = [&](Reason a_reason) {
+			return actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS && ownedBy(a_player.id) < Protocol::MAX_OWNED_PER_PLAYER &&
+			       (a_reason != Reason::kCompanion || companionsOf(a_player.id) < MAX_COMPANIONS_PER_PLAYER);
+		};
 		for (const auto& claim : *claims) {
 			if (!Protocol::IsShareableRef(claim.refId)) {
 				continue;
 			}
 			if (deadActors.contains(claim.refId)) {
-				// Offered alive by a game where it can't die (essential): it went down and got up, and was taken
-				// for dead (Dogmeat was, then killed in the host's game every time it hosted, and owned by nobody,
-				// so the others never saw him). The record goes, saved sessions with it too, and the owner it gets
-				// tells every game it lives (WorldSync::OnActorOwners). Only an essential NPC: any other offered
-				// alive is one whose death a game hasn't applied yet (not loaded when it heard), and a hit or a
-				// press (kInteract) can be on a corpse.
-				if (!claim.essential || claim.reason == Reason::kInteract) {
+				// A dead NPC can't be claimed, except by the host's game offering one alive that can't die there
+				// (essential: it bleeds out and gets up), when the death came from the saved session (or from before a
+				// world reset) and wasn't reported during this run. That record was a mistake: Dogmeat went down, was
+				// taken for dead and saved so, then killed in the host's game every time it hosted and owned by nobody,
+				// so the others never saw him. The record goes, saved sessions with it too, and the owner it gets tells
+				// every game it lives (WorldSync::OnActorOwners).
+				// Not a joiner's word (its game isn't the session's world, and its claims would bring back anyone).
+				// Not an NPC that can die in the host's game: it may be one whose death that game hasn't heard of yet
+				// (after loading a save, until the session's state comes back). Not a death seen happening this run: a
+				// quest's script kills even essential NPCs, and a friend's game can still flag one essential that the
+				// killer's quest made killable. Not a hit or a press (kInteract: those can be on a corpse). And only
+				// when the claim is granted, so the owner reaches every game; dead, it has none (a death frees it).
+				const bool undo = a_player.local && claim.essential && claim.reason != Reason::kInteract && !deathsThisRun.contains(claim.refId) &&
+				                  !actorOwners.contains(claim.refId) && canTakeAnother(claim.reason);
+				if (!undo) {
 					continue;
 				}
 				deadActors.erase(claim.refId);
 				deathPositions.erase(claim.refId);
 				deathsUndone = true;
-				log(std::format("server: {:08X} can't die in '{}''s game (essential); it is no longer dead", claim.refId, a_player.name));
+				log(std::format("server: {:08X}, dead from before this run, is alive in the host's game and can't die there (essential); it is no longer dead", claim.refId));
 			}
 			if (claim.reason != Reason::kInteract) {
 				noteHostHadAlive(a_player, claim.refId);  // offered because it is loaded and alive (a hit or a press can be on a corpse)
@@ -799,8 +817,7 @@ void Server::Run()
 			const auto it = actorOwners.find(claim.refId);
 			bool       grant = false;
 			if (it == actorOwners.end()) {
-				grant = actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS && ownedBy(a_player.id) < Protocol::MAX_OWNED_PER_PLAYER &&
-				        (claim.reason != Reason::kCompanion || companionsOf(a_player.id) < MAX_COMPANIONS_PER_PLAYER);
+				grant = canTakeAnother(claim.reason);
 			} else if (it->second.playerId == a_player.id) {
 				it->second.reason = (std::max)(it->second.reason, claim.reason);
 				// The owner talking to it: nobody takes it over mid-conversation.

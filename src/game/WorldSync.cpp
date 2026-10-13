@@ -4,6 +4,7 @@
 #include "game/NpcSync.h"
 #include "game/QuestSync.h"
 #include "game/Puppets.h"
+#include "game/RemoteDeath.h"
 #include "game/RemotePlayers.h"
 #include "game/Story.h"
 
@@ -131,7 +132,8 @@ namespace WorldSync
 		std::uint32_t                          foundDead = 0;
 		std::uint32_t                          ownStoryDead = 0;  // found dead but left alone: a story character, with everyone on their own story
 		std::uint32_t                          downNotDead = 0;   // a death event or a found-dead check on one that gets up (GetsUp): not reported
-		std::uint32_t                          notKilled = 0;     // deaths heard of for one essential here: not applied
+		std::uint32_t                          notKilled = 0;     // deaths heard of for one essential here: held (see TryKill)
+		std::unordered_set<std::uint32_t>      essentialHeld;     // those, logged once each
 
 		void ReportDead(const Protocol::ActorDeath& a_death)
 		{
@@ -149,20 +151,15 @@ namespace WorldSync
 			return actor;
 		}
 
-		// Down, not dead: it gets up again. An essential actor at the end of its health bleeds out instead of
-		// dying, and so does a protected one hit by anyone but the player; the game can call either dead
-		// meanwhile. Dogmeat, taken for dead like this, went on the session's dead list (and its saves), was
-		// killed in the host's game every time it hosted and run by nobody, so the others never saw him.
-		// An essential one really dead (dying or dead, not down) was killed by a quest's script, which kills even
-		// those: that death is real.
+		// Down, not dead: it gets up again (RemoteDeath::GetsUp). An essential actor at the end of its health
+		// bleeds out instead of dying, and so does a protected one hit by anyone but the player; the game can call
+		// either dead meanwhile.
 		bool GetsUp(RE::Actor* a_actor)
 		{
 			using State = RE::ACTOR_LIFE_STATE;
 			const auto state = static_cast<State>(static_cast<RE::ActorState&>(*a_actor).lifeState);
-			if (state == State::kEssentialDown || state == State::kBleedout || state == State::kUnconscious || state == State::kRestrained) {
-				return true;
-			}
-			return IsEssential(a_actor) && state != State::kDying && state != State::kDead;
+			const bool down = state == State::kEssentialDown || state == State::kBleedout || state == State::kUnconscious || state == State::kRestrained;
+			return RemoteDeath::GetsUp(down, IsEssential(a_actor), state == State::kDying || state == State::kDead);
 		}
 
 		// Kills an actor that died in another player's world. Returns true once it is dead here
@@ -180,19 +177,18 @@ namespace WorldSync
 			if (actor && (actor->IsPlayerRef() || Puppets::IsPuppet(actor))) {
 				return true;
 			}
-			if (actor && actor->IsDead(false)) {
-				return true;
-			}
-			// It can't die here: the console kill only knocks it down (it gets up), and the death is a mistake
-			// (our game says so to the server as it offers to run it: NpcSync's claims, Server's handleClaims).
-			if (actor && IsEssential(actor)) {
-				dead.erase(a_refId);
+			// An essential one can't die here (yet): the console kill would only knock it down. Its death stays
+			// pending, not forgotten (RemoteDeath::Decide). One the session has by mistake (Dogmeat went down and
+			// was taken for dead) is undone by the server when the host's game offers to run it (NpcSync's claims,
+			// Server's handleClaims); the owner that comes back tells us it lives (OnActorOwners).
+			using RemoteDeath::Kill;
+			const auto kill = RemoteDeath::Decide(actor && actor->IsDead(false), actor && IsEssential(actor), LoadedActor(a_refId) != nullptr);
+			if (kill == Kill::kHold && essentialHeld.insert(a_refId).second) {
 				++notKilled;
-				REX::INFO("WorldSync: {:08X} is essential here; not killing it (the report of its death is a mistake)", a_refId);
-				return true;
+				REX::INFO("WorldSync: {:08X} is essential here; not killing it while it is", a_refId);
 			}
-			if (!LoadedActor(a_refId)) {
-				return false;  // not loaded yet; try again when its cell loads
+			if (kill != Kill::kNow) {
+				return RemoteDeath::Settled(kill);  // already dead, or tried again later (not loaded yet: when its cell loads)
 			}
 
 			// The console kill goes through the engine's normal death path (death animation,
@@ -910,8 +906,9 @@ namespace WorldSync
 				toCheck.insert(owner.refId);
 			}
 			// The server gives nobody a dead NPC, so one with an owner lives in the session: a death we heard of
-			// and haven't applied yet (it wasn't loaded) was undone (a game where it can't die offered to run it,
-			// Server's handleClaims). Our copy is left alive. One we already killed stays dead.
+			// and haven't applied yet (not loaded, or essential here) was undone (the host's game had it alive and
+			// essential, and the death was from before this server run: Server's handleClaims).
+			// Our copy is left alive. One we already killed stays dead.
 			if (owner.playerId != 0 && pending.erase(owner.refId)) {
 				dead.erase(owner.refId);
 				REX::INFO("WorldSync: {:08X} lives after all (player {} runs it); not killing it", owner.refId, owner.playerId);
@@ -1078,6 +1075,7 @@ namespace WorldSync
 	{
 		dead.clear();
 		pending.clear();
+		essentialHeld.clear();
 		pendingHealth.clear();
 		pendingPickups.clear();
 		hitLastFrame.clear();
