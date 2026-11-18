@@ -249,6 +249,8 @@ namespace Config
 				a_settings.vatsSkipsFriends = detail::ParseBool(value);
 			} else if (key == "bLendPowerArmor") {
 				a_settings.lendPowerArmor = detail::ParseBool(value);
+			} else if (key == "bPerPlayerLoot") {
+				a_settings.perPlayerLoot = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {

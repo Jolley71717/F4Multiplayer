@@ -778,6 +778,9 @@ namespace LootTest
 			holders.erase(a_local);
 			built.erase(a_local);
 		}
+		// bPerPlayerLoot in this game (WorldSync reads Config).
+		bool perPlayerLoot = false;
+		bool PerPlayerLoot() override { return perPlayerLoot; }
 
 	private:
 		// Adds to or takes from a count (a take takes no more than there is): what was changed.
