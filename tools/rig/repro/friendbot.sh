@@ -11,7 +11,7 @@
 # console coc; both games to the Institute's concourse
 # ($INNER, its doors lead to other interiors) by console coc and both players placed near one of its doors by console setpos;
 # there a raider placed by dev spawnenemies in the host's game for the fight (in Diamond City it was placed out of the friend's
-# sight, among the guards) and made to fight the host by console startcombat (placed 500 units off, it was seen to take
+# sight, among the guards), its health raised by console modav (the Institute's guards killed it in 6 s), and made to fight the host by console startcombat (placed 500 units off, it was seen to take
 # 30 s and more to start, or never, in the 40 s the step gives); a conversation started by the console's activate when the
 # friend's real E does nothing; `friendbot follow` before the save-load and takeover steps when an earlier step left the
 # bot waiting (said so).
@@ -72,7 +72,17 @@ crashes() { if [ "$1" = host ]; then ls "$HOST_F4SE"/crash-*.log 2>/dev/null | w
 CRASH_HOST=$(crashes host); CRASH_VM=$(crashes vm)
 st() { field "$(bot status)" "$1"; }
 # following <step>: the bot told to follow again (set-up, said) if an earlier step left it waiting
-following() { if [ "$(st friendbot)" != follow ]; then say "$1: friendbot follow (set-up: the bot was told '$(st friendbot)' by an earlier step)"; bot follow >/dev/null; sleep 2; fi; }
+following() {
+	shut_pipboy "$1"
+	if [ "$(st friendbot)" != follow ]; then say "$1: friendbot follow (set-up: the bot was told '$(st friendbot)' by an earlier step)"; bot follow >/dev/null; sleep 2; fi
+}
+# shut_pipboy <step>: a Pip-Boy an earlier step left open on the VM is shut before the next (a real Tab, else the dev channel), said
+# so: under it the bot stays paused, and the steps after it test nothing (the 2026-11-28 run: the dialogue's Tabs opened it)
+shut_pipboy() {
+	menu_open vm PipboyMenu || return 0
+	say "$1: the VM's Pip-Boy was left open by an earlier step: shut (set-up)"
+	rkey vm $VK_PIPBOY 100; sleep 2; menu_open vm PipboyMenu && dc vm "menu PipboyMenu force" >/dev/null; sleep 1
+}
 driven() { [ "$(st aiDriven)" = true ]; }
 let_go() { [ "$(st aiDriven)" = false ] && [ "$(st state)" = paused ]; }
 follow_close() { d=$(dist_host_vm); is_int "$d" && [ "$d" -lt "${NEAR:-400}" ]; }
@@ -194,14 +204,17 @@ else
 	if ! started; then step dialogue YES "the VM's E on $TALK_TO ('$ROLLOVER') opened no conversation (menus $(menus vm))"
 	elif wait_for 6 let_go || rsince vm talk | grep -qE "FriendBot: (paused: a conversation|the player took over)"; then
 		why="let go ($(bot status | grep -oE 'state=[a-z]+( \("[^"]*"\))?')) in the conversation started by $TALKED"
-		for i in 1 2 3 4; do rkey vm $VK_TAB 100; sleep 2; talking || break; done
-		talking && dc vm "menu DialogueMenu cancel" >/dev/null
+		# A Tab only while the conversation's menu is up: talkingTo can outlast the menu, and a Tab then opens the Pip-Boy
+		for i in 1 2 3 4; do menu_open vm DialogueMenu || break; rkey vm $VK_TAB 100; sleep 2; done
+		menu_open vm DialogueMenu && dc vm "menu DialogueMenu cancel" >/dev/null
+		shut_pipboy dialogue
 		if rsince vm talk | grep -q 'FriendBot: the player took over'; then why="$why (the E took the player over; friendbot follow after)"; sleep 2; bot follow >/dev/null; fi
 		if wait_for 15 driven; then step dialogue NO "$why; ended, it drives again"
 		else step dialogue YES "$why, but after it ended the bot did not drive again in 15 s (menus $(menus vm))"; fi
 	else
 		step dialogue YES "the bot did not let go in the conversation (menus $(menus vm))"
-		for i in 1 2 3 4; do rkey vm $VK_TAB 100; sleep 2; talking || break; done
+		for i in 1 2 3 4; do menu_open vm DialogueMenu || break; rkey vm $VK_TAB 100; sleep 2; done
+		shut_pipboy dialogue
 	fi
 fi
 sleep 3
@@ -282,13 +295,13 @@ sleep 4
 door_step door-int "$INNER_DOOR"
 dc vm status | grep -q 'interior=true' || step door-int YES "the friend's cell is not an interior"
 
-say "fight: a raider 500 units from the host (dev spawnenemies, set-up), made to fight the host (console startcombat, set-up)"
+say "fight: a raider 500 units from the host (dev spawnenemies, set-up), its health raised in the host's game (console modav, set-up: the Institute's own guards killed it in 6 s on 2026-11-28), made to fight the host (console startcombat, set-up)"
 rmark vm fight
 FIRE0=$(st fire); is_int "$FIRE0" || FIRE0=0
 R=$(dc host "spawnenemies $RAIDER 1 500" | grep -oE 'ids=[^ ]*' | cut -d= -f2 | cut -d, -f1)
 if [ -z "$R" ]; then step fight YES "no test: the host's game placed no raider (dev spawnenemies $RAIDER 1 500)"
 else
-	sleep 2; dc host "console $R.startcombat 14" >/dev/null
+	sleep 2; dc host "console $R.modav health 3000" >/dev/null; dc host "console $R.startcombat 14" >/dev/null
 	fought() { rsince vm fight | grep -q 'FriendBot: fight' && [ "$(st fire)" -gt "$FIRE0" ] 2>/dev/null; }
 	if wait_for 60 fought; then step fight NO "$(rsince vm fight | grep 'FriendBot: fight' | head -1 | grep -oE 'fight [0-9A-F]+'); aim=$(st aim) fire=$(st fire) (from $FIRE0)"
 	else step fight YES "the friend's bot did not fight the raider $R in 60 s (fight lines: $(rsince vm fight | grep -c 'FriendBot: fight'), fire=$(st fire) from $FIRE0)"; fi
