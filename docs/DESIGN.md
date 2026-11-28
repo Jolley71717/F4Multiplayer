@@ -4820,7 +4820,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   faced could not be told (a player's report on 0.24.0). The arrow is the page's own child of the layer at our spot
   (placed by the same sums as our marks, from our position or, inside, our interior's way out), within 4 px, a turned
   one before one that is not (`FriendMapPlace::OwnArrow`); its index is kept and checked first, and the whole layer is
-  read again only when it no longer holds it (and not again for the same children and spot when it held none). When
+  read again only when it no longer holds it (and, when it held none, not again for the same children and spot for a second). When
   the page draws no arrow there, nothing is moved. `friendmap` says, per map, `ownLooked=`, `own=`, `ownTop=`,
   `ownIndex=`, `ownAt=`, `ownNearest=` (the nearest friend's mark from it) and `markScale=`, and `arrowRaises=`. Our marks
   are not in `markerArray` (never selected, no fast travel), and take no mouse. The world map shows our worldspace

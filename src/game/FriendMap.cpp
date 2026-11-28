@@ -75,8 +75,14 @@ namespace FriendMap
 			std::optional<std::uint32_t>       arrow;   // the layer's index of the page's arrow for us, as last found
 			std::uint32_t                      missChildren = 0;  // the layer's children and our spot when a whole read found no arrow
 			Point                              missAt;
+			std::chrono::steady_clock::time_point missWhen;  // and when: a miss is trusted for MISS_HOLD only
 		};
 		std::array<MapBook, 2> books;
+		// A whole read that found no arrow is not made again for the same children and spot for this long. Not for good: the
+		// books outlive the Pip-Boy (its pages are made again each time it opens), and the game is paused under it, so the
+		// same count and spot come back, and a miss while the page had not yet placed its arrow would leave it under our
+		// marks for the rest of the game where we stand.
+		constexpr auto MISS_HOLD = std::chrono::seconds(1);
 
 		// What the last update of each map found, for Probe and Describe.
 		struct Seen
@@ -673,13 +679,17 @@ namespace FriendMap
 					now.ownNearest = now.ownNearest < 0.0 ? d : std::min(now.ownNearest, d);
 				}
 				const auto count = static_cast<std::uint32_t>(Member(layer, "numChildren").value_or(0.0));
-				// The whole layer was read for this count and spot and held no arrow: not again until either changes.
-				const bool missedHere = !book.arrow && book.missChildren == count && std::hypot(ownAt.x - book.missAt.x, ownAt.y - book.missAt.y) < 1.0;
+				// The whole layer was read for this count and spot a moment ago and held no arrow: not again until either
+				// changes or MISS_HOLD has passed.
+				const auto clock = std::chrono::steady_clock::now();
+				const bool missedHere = !book.arrow && book.missChildren == count && std::hypot(ownAt.x - book.missAt.x, ownAt.y - book.missAt.y) < 1.0 &&
+				                        clock - book.missWhen < MISS_HOLD;
 				if (!missedHere) {
 					RaiseOwnArrow(layer, book, ownAt, now);
 					if (!now.ownFound) {
 						book.missChildren = count;
 						book.missAt = ownAt;
+						book.missWhen = clock;
 					}
 				} else {
 					now.ownLooked = true;
