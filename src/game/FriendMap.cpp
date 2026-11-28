@@ -31,9 +31,11 @@ namespace FriendMap
 		// its markerArray their data (world x and y, the clip the page placed, whether it is clamped to the edge).
 		constexpr const char* MENU_PATH = "root.Menu_mc";
 		constexpr std::uint32_t MAX_SAMPLES = 24;
-		// Our marks are a little larger than the compass's, beside the page's own markers.
-		constexpr double MARK_SCALE = 1.6;
+		// Our marks are the page's own markers' size times fFriendsOnMapScale (FriendMapPlace::MarkScale), their names in
+		// NAME_SIZE beside them, clear of the mark.
 		constexpr std::size_t NAME_LENGTH = 24;
+		constexpr double      NAME_SIZE = 13.0;  // 15 up to 0.24.0
+		constexpr const char* OUR_PREFIX = "f4mpFriend";
 
 		struct MapSpot
 		{
@@ -52,6 +54,8 @@ namespace FriendMap
 
 		std::mutex          targetsLock;
 		std::vector<Target> latestTargets;  // from the main thread's frame, for the menu's next update
+		Target              latestSelf;     // our own player's spots, where the page draws our arrow (id 0)
+		double              latestScale = 1.0;  // fFriendsOnMapScale, as the frame read it
 		std::atomic<bool>   updateQueued{ false };
 
 		// Bookkeeping of the menu's own update (that thread only).
@@ -68,6 +72,9 @@ namespace FriendMap
 			std::set<std::uint32_t>            made;    // friends we have made a mark for on this map
 			std::map<std::uint32_t, Placed>    placed;  // what each mark was last given: unchanged values aren't written again
 			std::uint32_t                      children = 0;  // the layer's children at our last write
+			std::optional<std::uint32_t>       arrow;   // the layer's index of the page's arrow for us, as last found
+			std::uint32_t                      missChildren = 0;  // the layer's children and our spot when a whole read found no arrow
+			Point                              missAt;
 		};
 		std::array<MapBook, 2> books;
 
@@ -81,9 +88,18 @@ namespace FriendMap
 			bool          fallback = false;
 			bool          fitted = false;
 			double        markerScale = 0.0;
+			double        markScale = 0.0;  // what our marks were given
 			Point         scale;
 			Point         offset;
 			std::uint32_t shown = 0;
+			// Our own arrow: whether the page's was found near our spot, where, and whether it is on top after the update.
+			bool          ownFound = false;
+			bool          ownTop = false;
+			bool          ownLooked = false;  // a friend was drawn and our spot is on this map: looked for
+			std::uint32_t ownIndex = 0;
+			std::uint32_t children = 0;
+			Point         ownAt;
+			double        ownNearest = -1.0;  // the nearest friend's mark from our spot, in the layer's pixels (-1: none)
 			std::map<std::uint32_t, Point> at;  // where each friend drawn was put, in the layer's pixels
 		};
 		std::mutex             seenLock;
@@ -95,6 +111,7 @@ namespace FriendMap
 		std::atomic<std::uint32_t> fitFailures{ 0 };
 		std::atomic<std::uint32_t> noPage{ 0 };
 		std::atomic<std::uint32_t> shownNow{ 0 };
+		std::atomic<std::uint32_t> arrowRaises{ 0 };  // our own arrow put back over our friends' marks
 		std::atomic<int>           mapUp{ -1 };  // the map the last update found up (Map), -1 none: another page
 		std::atomic<std::uintptr_t> hookedVtable{ 0 };
 
@@ -280,9 +297,12 @@ namespace FriendMap
 			return LocationWayOut(a_cell);
 		}
 
-		std::vector<Target> FindTargets()
+		// The friends to draw, and in a_self where the page draws our own arrow: on the local map where we stand, on the world
+		// map where we stand outside or at our interior's way out (as the game shows the player).
+		std::vector<Target> FindTargets(Target& a_self)
 		{
 			std::vector<Target> targets;
+			a_self = {};
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
 			if (!cell) {
@@ -324,6 +344,16 @@ namespace FriendMap
 					targets.push_back(std::move(target));
 				}
 			}
+			if (!targets.empty()) {
+				const Point here{ player->data.location.x, player->data.location.y };
+				a_self.local = { true, here };
+				if (!inside) {
+					a_self.world = { true, here };
+				} else if (const auto out = WayOut(ourCell); out && out->worldspace != 0 && out->worldspace == world()) {
+					a_self.world = { true, out->at };
+					a_self.inside = true;
+				}
+			}
 			return targets;
 		}
 
@@ -336,7 +366,7 @@ namespace FriendMap
 
 		std::string ChildName(std::uint32_t a_id)
 		{
-			return std::format("f4mpFriend{}", a_id);
+			return std::format("{}{}", OUR_PREFIX, a_id);
 		}
 
 		std::optional<GValue> FindMark(GValue& a_layer, std::uint32_t a_id)
@@ -364,7 +394,7 @@ namespace FriendMap
 				return;
 			}
 			format.SetMember("font", GValue("$MAIN_Font_Bold"));
-			format.SetMember("size", GValue(15.0));
+			format.SetMember("size", GValue(NAME_SIZE));
 			format.SetMember("color", GValue(a_color));
 			field.SetMember("defaultTextFormat", format);
 			field.SetMember("embedFonts", GValue(true));
@@ -372,8 +402,8 @@ namespace FriendMap
 			field.SetMember("selectable", GValue(false));
 			field.SetMember("mouseEnabled", GValue(false));
 			field.SetMember("text", GValue(a_name.c_str()));
-			field.SetMember("x", GValue(8.0));
-			field.SetMember("y", GValue(-11.0));
+			field.SetMember("x", GValue(9.0));
+			field.SetMember("y", GValue(-10.0));
 			const GValue glowArgs[]{ GValue(0x000000u), GValue(1.0), GValue(3.0), GValue(3.0), GValue(4.0) };
 			GValue       glow;
 			a_movie->CreateObject(&glow, "flash.filters.GlowFilter", glowArgs, static_cast<std::uint32_t>(std::size(glowArgs)));
@@ -460,7 +490,76 @@ namespace FriendMap
 			return samples;
 		}
 
-		void UpdateMap(Scaleform::GFx::Movie* a_movie, const GValue& a_data, GValue& a_holder, Map a_map, const std::vector<Target>& a_targets)
+		// The layer's child a_index, as OwnArrow reads it (nothing: no such child).
+		std::optional<FriendMapPlace::LayerChild> ChildAt(GValue& a_layer, std::uint32_t a_index, GValue* a_child = nullptr)
+		{
+			GValue       child;
+			const GValue arg{ static_cast<double>(a_index) };
+			if (!a_layer.Invoke("getChildAt", &child, &arg, 1) || !child.IsDisplayObject()) {
+				return std::nullopt;
+			}
+			FriendMapPlace::LayerChild out;
+			GValue                     name;
+			out.ours = child.GetMember("name", &name) && name.IsString() && std::string_view{ name.GetString() }.starts_with(OUR_PREFIX);
+			out.at = { Member(child, "x").value_or(std::nan("")), Member(child, "y").value_or(std::nan("")) };
+			out.rotation = Member(child, "rotation").value_or(0.0);
+			if (a_child) {
+				*a_child = child;
+			}
+			return out;
+		}
+
+		// Our own arrow (the page's marker at our spot) put back on top of the layer, over our friends' marks and names. The
+		// index found last is tried first (a few reads); the whole layer is read only when it no longer holds the arrow.
+		void RaiseOwnArrow(GValue& a_layer, MapBook& a_book, Point a_ownAt, Seen& a_now)
+		{
+			a_now.ownLooked = true;
+			a_now.ownAt = a_ownAt;
+			const auto count = static_cast<std::uint32_t>(Member(a_layer, "numChildren").value_or(0.0));
+			a_now.children = count;
+			std::optional<std::uint32_t> found;
+			if (a_book.arrow && *a_book.arrow < count) {
+				if (const auto child = ChildAt(a_layer, *a_book.arrow)) {
+					const FriendMapPlace::LayerChild one[]{ *child };
+					if (FriendMapPlace::OwnArrow(one, a_ownAt)) {
+						found = a_book.arrow;
+					}
+				}
+			}
+			if (!found) {
+				std::vector<FriendMapPlace::LayerChild> children;
+				children.reserve(count);
+				for (std::uint32_t i = 0; i < count; ++i) {
+					children.push_back(ChildAt(a_layer, i).value_or(FriendMapPlace::LayerChild{ .ours = true }));  // unread: never the arrow
+				}
+				if (const auto at = FriendMapPlace::OwnArrow(children, a_ownAt)) {
+					found = static_cast<std::uint32_t>(*at);
+				}
+			}
+			a_book.arrow = found;
+			if (!found) {
+				return;
+			}
+			a_now.ownFound = true;
+			a_now.ownIndex = *found;
+			a_now.ownTop = !FriendMapPlace::NeedsRaise(*found, count);
+			if (a_now.ownTop) {
+				return;
+			}
+			GValue arrow;
+			if (!ChildAt(a_layer, *found, &arrow)) {
+				return;
+			}
+			const GValue args[]{ arrow, GValue(static_cast<double>(count - 1)) };
+			if (a_layer.Invoke("setChildIndex", nullptr, args, 2)) {
+				a_book.arrow = count - 1;
+				a_now.ownIndex = count - 1;
+				a_now.ownTop = true;
+				++arrowRaises;
+			}
+		}
+
+		void UpdateMap(Scaleform::GFx::Movie* a_movie, const GValue& a_data, GValue& a_holder, Map a_map, const std::vector<Target>& a_targets, const Target& a_self, double a_setting)
 		{
 			const auto index = static_cast<std::size_t>(a_map);
 			auto&      book = books[index];
@@ -493,7 +592,8 @@ namespace FriendMap
 				++fitFailures;
 			}
 			now.markerScale = markerScale;
-			const double scale = (markerScale > 0.0 ? markerScale : 1.0) * MARK_SCALE;
+			const double scale = FriendMapPlace::MarkScale(markerScale, a_setting);
+			now.markScale = scale;
 
 			const auto children = static_cast<std::uint32_t>(Member(layer, "numChildren").value_or(0.0));
 			const bool raise = children != book.children;  // the page added markers of its own: ours go back on top
@@ -563,13 +663,37 @@ namespace FriendMap
 				}
 				was.visible = false;
 			}
+			// Our own arrow over our friends' marks (when any is drawn and our spot is on this map).
+			const auto& own = a_map == Map::kWorld ? a_self.world : a_self.local;
+			const auto  ownNormalized = own.shown && fit ? FriendMapPlace::Normalized(a_map, corners, own.at) : std::nullopt;
+			if (!drawn.empty() && ownNormalized && (a_map == Map::kWorld || FriendMapPlace::OnMap(*ownNormalized))) {
+				const auto ownAt = fit->Place(*ownNormalized);
+				for (const auto& [id, at] : now.at) {
+					const double d = std::hypot(at.x - ownAt.x, at.y - ownAt.y);
+					now.ownNearest = now.ownNearest < 0.0 ? d : std::min(now.ownNearest, d);
+				}
+				const auto count = static_cast<std::uint32_t>(Member(layer, "numChildren").value_or(0.0));
+				// The whole layer was read for this count and spot and held no arrow: not again until either changes.
+				const bool missedHere = !book.arrow && book.missChildren == count && std::hypot(ownAt.x - book.missAt.x, ownAt.y - book.missAt.y) < 1.0;
+				if (!missedHere) {
+					RaiseOwnArrow(layer, book, ownAt, now);
+					if (!now.ownFound) {
+						book.missChildren = count;
+						book.missAt = ownAt;
+					}
+				} else {
+					now.ownLooked = true;
+					now.ownAt = ownAt;
+					now.children = count;
+				}
+			}
 			book.children = static_cast<std::uint32_t>(Member(layer, "numChildren").value_or(0.0));
 			now.shown = static_cast<std::uint32_t>(drawn.size());
 			std::scoped_lock l{ seenLock };
 			seen[index] = now;
 		}
 
-		void Apply(RE::IMenu* a_menu, const std::vector<Target>& a_targets)
+		void Apply(RE::IMenu* a_menu, const std::vector<Target>& a_targets, const Target& a_self, double a_setting)
 		{
 			const auto movie = a_menu->uiMovie.get();
 			GValue     menu;
@@ -594,7 +718,7 @@ namespace FriendMap
 				if (holder.GetMember("visible", &visible) && visible.IsBoolean() && !visible.GetBoolean()) {
 					continue;  // the other map is up; this one is brought up to date when it is
 				}
-				UpdateMap(movie, data, holder, map, a_targets);
+				UpdateMap(movie, data, holder, map, a_targets, a_self, a_setting);
 				up = static_cast<int>(map);
 				std::scoped_lock l{ seenLock };
 				shown += seen[static_cast<std::size_t>(map)].shown;
@@ -622,11 +746,15 @@ namespace FriendMap
 				return;
 			}
 			std::vector<Target> targets;
+			Target              self;
+			double              setting = 1.0;
 			{
 				std::scoped_lock l{ targetsLock };
 				targets = latestTargets;
+				self = latestSelf;
+				setting = latestScale;
 			}
-			Apply(a_this, targets);
+			Apply(a_this, targets, self, setting);
 		}
 
 		// By the class's vtable, so the menu is never looked up (OpenMenus); the slot is PipboyMenu's own.
@@ -654,13 +782,16 @@ namespace FriendMap
 		if (!OpenMenus::Open(OpenMenus::Menu::kPipboy)) {
 			return;
 		}
-		auto targets = Config::Get().friendsOnMap ? FindTargets() : std::vector<Target>{};
+		Target self;
+		auto   targets = Config::Get().friendsOnMap ? FindTargets(self) : std::vector<Target>{};
 		if (targets.empty() && shownNow.load() == 0) {
 			return;  // nobody to show and nothing showing: the Pip-Boy is not touched
 		}
 		{
 			std::scoped_lock l{ targetsLock };
 			latestTargets = std::move(targets);
+			latestSelf = self;
+			latestScale = Config::Get().friendsOnMapScale;
 		}
 		updateQueued = true;
 	}
@@ -675,6 +806,10 @@ namespace FriendMap
 			const char  p = map == Map::kWorld ? 'w' : 'l';
 			out += std::format(" | {0}markers={1} {0}samples={2} {0}fitted={3} {0}used={4} {0}worst={5:.2f} {0}fallback={6} {0}scale={7:.1f},{8:.1f} {0}offset={9:.1f},{10:.1f} {0}markerScale={11:.3f} {0}shown={12}",
 				p, s.markers, s.samples, s.fitted, s.used, s.worst, s.fallback, s.scale.x, s.scale.y, s.offset.x, s.offset.y, s.markerScale, s.shown);
+			// Our own arrow: looked for, found (the layer's index of its children), on top after the update, our spot, and
+			// how near the nearest friend's mark is to it; and the scale our marks were given.
+			out += std::format(" {0}markScale={1:.3f} {0}ownLooked={2} {0}own={3} {0}ownTop={4} {0}ownIndex={5}/{6} {0}ownAt={7:.1f},{8:.1f} {0}ownNearest={9:.1f}", p, s.markScale,
+				s.ownLooked, s.ownFound, s.ownTop, s.ownIndex, s.children, s.ownAt.x, s.ownAt.y, s.ownNearest);
 			for (const auto& [id, at] : s.at) {
 				out += std::format(" {}px{}={:.1f},{:.1f}", p, id, at.x, at.y);
 			}
@@ -745,7 +880,7 @@ namespace FriendMap
 
 	std::string Describe()
 	{
-		return std::format("friendmap: map={} shown={} made={} updates={} advances={} fitFailures={} noPage={} doors={}", mapUp.load() < 0 ? "none" : mapUp.load() == 0 ? "world" : "local", shownNow.load(), made.load(), updates.load(), advances.load(),
-			fitFailures.load(), noPage.load(), doors.Count());
+		return std::format("friendmap: map={} shown={} made={} updates={} advances={} fitFailures={} noPage={} doors={} arrowRaises={}", mapUp.load() < 0 ? "none" : mapUp.load() == 0 ? "world" : "local", shownNow.load(), made.load(), updates.load(), advances.load(),
+			fitFailures.load(), noPage.load(), doors.Count(), arrowRaises.load());
 	}
 }

@@ -4812,9 +4812,17 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the axes are worked out as the page does, and the scale and offset fitted (least squares) to up to 24 of the page's
   own markers, each of which must be within 2 px of the fit (a stray one is left out, at most one in four); a local map
   with too few markers is taken at its texture's size, if those there agree. Nothing is drawn on a map that fits
-  badly (another mod's map page). Our marks take the smallest of the sampled markers' scale (times 1.6), so they zoom
-  as the page's do. They are MovieClips: the page's `ClearMarkers` reads every child of the layer as a MovieClip and
+  badly (another mod's map page). Our marks take the smallest of the sampled markers' scale times `fFriendsOnMapScale`
+  (1 by default, 0.25 to 3; it was 1.6 up to 0.24.0), so they zoom as the page's do; names are 13 px (15 before). They
+  are MovieClips: the page's `ClearMarkers` reads every child of the layer as a MovieClip and
   its `markerId`, and a Shape there would stop it with an error. They are put back on top when the page adds markers,
+  and then our own arrow goes back over them: with a friend beside us their mark and name covered it, so which way we
+  faced could not be told (a player's report on 0.24.0). The arrow is the page's own child of the layer at our spot
+  (placed by the same sums as our marks, from our position or, inside, our interior's way out), within 4 px, a turned
+  one before one that is not (`FriendMapPlace::OwnArrow`); its index is kept and checked first, and the whole layer is
+  read again only when it no longer holds it (and not again for the same children and spot when it held none). When
+  the page draws no arrow there, nothing is moved. `friendmap` says, per map, `ownLooked=`, `own=`, `ownTop=`,
+  `ownIndex=`, `ownAt=`, `ownNearest=` (the nearest friend's mark from it) and `markScale=`, and `arrowRaises=`. Our marks
   are not in `markerArray` (never selected, no fast travel), and take no mouse. The world map shows our worldspace
   (a worldspace inside another counts as its parent's, whose coordinates it shares); a friend inside is shown at
   their interior's way out, faded: the interiors' doors (persistent references with `ExtraTeleport`, read from the game's

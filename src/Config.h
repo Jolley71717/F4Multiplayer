@@ -114,6 +114,9 @@ namespace Config
 		// name beside them (bFriendsOnMapNames).
 		bool friendsOnMap = true;
 		bool friendsOnMapNames = true;
+		// The size of a friend's mark and name there, against the map's own markers (fFriendsOnMapScale, 0.25 to 3; 1.6
+		// up to 0.24.0, when they covered our own arrow). Our own arrow is drawn over them whatever the size.
+		float friendsOnMapScale = 1.0f;
 
 		// Follow the first player's (the host's) time of day and weather.
 		bool syncTime = true;
