@@ -1337,25 +1337,30 @@ namespace RadiantSync
 		// The runs of the family this mod stops (ours given way to a friend's at their trigger, a friend's started here with
 		// other markers, a friend's older run at the trigger of their new one, or one left hollow), step by step
 		// (RadiantRules::NextStopStep): STOP_SETTLE_WAIT, then their 1000 where it isn't done (RadiantRules::STOP_REARM: the
-		// trigger armed again), STOP_REARM_WAIT for its fragment to read the TRIGGER alias, then the stop with every actor
-		// their aliases made (Spawns::StopQuestRun). Kept until the quest has actually stopped: never handed out (Begin),
-		// never judged at its trigger, and a friend's run at the same trigger or of the same quest waits (StartWaitsHere).
-		// Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family (or the Brotherhood's) holds it.
+		// trigger armed again), STOP_REARM_WAIT for its fragment to read the TRIGGER alias, then the stop: booked with Spawns
+		// in a session (every actor their aliases made removed first), again while it still runs, by the console out of one
+		// or when the booked stop never comes. Kept until the quest has actually stopped (or the stop is given up): never
+		// handed out (Begin), never judged at its trigger, and a friend's run at the same trigger or of the same quest waits
+		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family (or the
+		// Brotherhood's) holds it.
 		struct TriggerStop
 		{
-			std::uint32_t              quest = 0;
-			std::uint32_t              trigger = 0;  // what its TRIGGER held as the stop began (the stop clears the alias)
-			Clock::time_point          rearmAt{};    // STOP_SETTLE_WAIT after the stop began
-			Clock::time_point          stopAt{};     // STOP_REARM_WAIT after its 1000 (or rearmAt, with none to set)
-			bool                       needsRearm = false;
-			bool                       rearmed = false;
-			bool                       stopBooked = false;
-			bool                       clearOnRadiant = false;
-			std::vector<std::uint32_t> actors;  // its made actors, read while it ran (Spawns::RunActors)
-			std::string                why;
+			std::uint32_t                    quest = 0;
+			std::uint32_t                    trigger = 0;  // what its TRIGGER held as the stop began (the stop clears the alias)
+			Clock::time_point                rearmAt{};    // STOP_SETTLE_WAIT after the stop began
+			Clock::time_point                stopAt{};     // STOP_REARM_WAIT after its 1000 (or rearmAt, with none to set)
+			std::optional<Clock::time_point> bookedAt;     // the first booking with Spawns
+			Clock::time_point                lastBookAt{};
+			std::optional<Clock::time_point> directAt;  // the console's stopquest
+			bool                             needsRearm = false;
+			bool                             rearmed = false;
+			bool                             clearOnRadiant = false;
+			std::vector<std::uint32_t>       actors;  // its made actors, read while it ran (Spawns::RunActors)
+			std::string                      why;
 		};
 		std::vector<TriggerStop> triggerStops;
 		std::uint32_t            triggerYields = 0, triggerKept = 0, triggerStopped = 0, triggerRearms = 0, triggerSwept = 0, onRadiantCleared = 0;
+		std::uint32_t            triggerRebooked = 0, triggerStoppedDirect = 0, triggerGivenUp = 0, triggerRearmedDirect = 0;
 
 		bool StoppingTriggered(std::uint32_t a_quest)
 		{
@@ -1392,12 +1397,26 @@ namespace RadiantSync
 		// (RadiantRules::HoldsOnRadiant, SetsOnRadiant).
 		bool OtherHoldsOnRadiant(std::uint32_t a_except);
 
-		void TriggerStopFrame(Clock::time_point a_now)
+		// A run of the family that stopped before its 1000 (in the settle: the player's resetquest, the game's own stop): its
+		// trigger armed again as the 1000 would (RETriggerScript.ReArmTrigger), or the trigger waits for its own timer.
+		void RearmTrigger(const TriggerStop& a_stop)
+		{
+			const auto ref = a_stop.trigger ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_stop.trigger) : nullptr;
+			const bool called = ref && Papyrus::CallMethod(ref, "RETriggerScript", "ReArmTrigger", false);
+			if (called) {
+				++triggerRearmedDirect;
+			}
+			REX::INFO("RadiantSync: {:08X} stopped before its 1000: its trigger {:08X} {}", a_stop.quest, a_stop.trigger,
+				called ? "armed again directly (RETriggerScript.ReArmTrigger)" : "couldn't be armed again (no RETriggerScript on it here): it waits for its own timer");
+		}
+
+		// a_booksHere: Spawns stops what is booked now (its Frame runs: welcomed, in the world).
+		void TriggerStopFrame(Clock::time_point a_now, bool a_booksHere)
 		{
 			for (auto it = triggerStops.begin(); it != triggerStops.end();) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(it->quest);
 				const bool running = quest && (quest->data.flags & QUEST_RUNNING);
-				if (running && !it->stopBooked) {
+				if (running && !it->bookedAt && !it->directAt) {
 					// Read again while it runs: an actor its aliases made since goes too, should it stop by itself.
 					if (auto actors = Spawns::RunActors(it->quest); !actors.empty()) {
 						it->actors = std::move(actors);
@@ -1409,7 +1428,13 @@ namespace RadiantSync
 				facts.rearmed = it->rearmed;
 				facts.rearmDue = a_now >= it->rearmAt;
 				facts.stopDue = a_now >= it->stopAt;
-				facts.stopBooked = it->stopBooked;
+				facts.stopBooked = it->bookedAt.has_value();
+				facts.booksHere = a_booksHere;
+				facts.rebookDue = it->bookedAt && a_now - it->lastBookAt >= RadiantRules::STOP_BOOK_WAIT;
+				facts.directDue = it->bookedAt && a_now - *it->bookedAt >= RadiantRules::STOP_DIRECT_WAIT;
+				facts.stoppedDirect = it->directAt.has_value();
+				facts.giveUpDue = it->directAt && a_now - *it->directAt >= RadiantRules::STOP_GIVE_UP_WAIT;
+				bool given = false;
 				switch (RadiantRules::NextStopStep(facts)) {
 				case RadiantRules::StopStep::kWait:
 					++it;
@@ -1421,9 +1446,36 @@ namespace RadiantSync
 					++triggerRearms;
 					++it;
 					continue;
+				case RadiantRules::StopStep::kRearmTrigger:
+					RearmTrigger(*it);
+					it->rearmed = true;
+					++it;
+					continue;
 				case RadiantRules::StopStep::kStop:
-					Spawns::StopQuestRun(it->quest);  // its actors removed first, loaded or not; the quest stops in Spawns' Frame
-					it->stopBooked = true;
+					// Its actors removed first, loaded or not; the quest stops in Spawns' Frame. Booked again while it still runs:
+					// a session's end or a load drops Spawns' booked stops.
+					if (it->bookedAt) {
+						++triggerRebooked;
+						REX::INFO("RadiantSync: {:08X} still runs {} ms after its stop was booked: booked again", it->quest,
+							std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *it->bookedAt).count());
+					} else {
+						it->bookedAt = a_now;
+					}
+					it->lastBookAt = a_now;
+					Spawns::StopQuestRun(it->quest);
+					++it;
+					continue;
+				case RadiantRules::StopStep::kStopNow:
+					// Out of a session (Spawns' Frame doesn't run), or the booked stop never came: the console's stop, whose own
+					// clean-up deletes what the quest's aliases made; in a session the actors read go through Spawns too.
+					if (a_booksHere && !it->actors.empty()) {
+						Spawns::RemoveRunActors(it->quest, it->actors);
+					}
+					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", it->quest).c_str());
+					it->directAt = a_now;
+					++triggerStoppedDirect;
+					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", it->quest,
+						it->bookedAt ? "its booked stop never came" : "out of a session, where Spawns stops nothing booked");
 					++it;
 					continue;
 				case RadiantRules::StopStep::kSweep:
@@ -1437,8 +1489,15 @@ namespace RadiantSync
 				case RadiantRules::StopStep::kOver:
 					REX::INFO("RadiantSync: {:08X} has stopped ({}): the stop is over{}", it->quest, it->why, it->rearmed ? ", its 1000 set first" : "");
 					break;
+				case RadiantRules::StopStep::kGiveUp:
+					// The job runs on as the player's own: its own 500 clears the global (it holds it, running and handed out).
+					given = true;
+					++triggerGivenUp;
+					REX::WARN("RadiantSync: {:08X} still runs {} s after the console's stop: the stop is given up, the job runs on here ({})", it->quest,
+						std::chrono::duration_cast<std::chrono::seconds>(a_now - *it->directAt).count(), it->why);
+					break;
 				}
-				if (it->clearOnRadiant && !OtherHoldsOnRadiant(it->quest)) {
+				if (!given && it->clearOnRadiant && !OtherHoldsOnRadiant(it->quest)) {
 					if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>((it->quest & 0xFF000000u) | RadiantRules::ON_RADIANT_GLOBAL)) {
 						if (global->value != 0.0f) {
 							global->value = 0.0f;
@@ -1472,58 +1531,122 @@ namespace RadiantSync
 		// ---- The run's owner's stages in a game that follows it (RadiantRules::Holds) ---------------------------
 
 		// The owner's stages held here (marked done ahead, its own script never to set them), each until the owner's comes;
-		// and the owner's that came, to set once no earlier stage of the run waits in the queue (RadiantRules::HeldDue).
+		// and the owner's that came, to set once no earlier stage of the run waits in the queue, or HELD_DUE_LIMIT after
+		// (RadiantRules::HeldDue).
 		struct Owed
 		{
-			std::uint32_t quest = 0;
-			std::uint16_t stage = 0;
-			std::uint32_t from = 0;
+			std::uint32_t     quest = 0;
+			std::uint16_t     stage = 0;
+			std::uint32_t     from = 0;
+			Clock::time_point since{};
 		};
 		std::set<std::pair<std::uint32_t, std::uint16_t>> holds;
+		std::set<std::pair<std::uint32_t, std::uint16_t>> fromOwner;  // the owner's set here (SetHeldStage): real, never a leftover mark
+		std::set<std::uint32_t>                            gaveWay;    // our run gave way to a friend's of it with the same targets, and follows theirs
 		std::vector<Owed>                                  owed;
-		std::uint32_t                                      stagesHeld = 0, heldSet = 0, heldReleased = 0;
+		std::map<std::uint32_t, std::vector<std::uint16_t>> ownersStages;  // by quest: its StageRules kEach stages, looked up once
+		bool                                               repairDue = false;  // a load: leftover held marks to let go (RepairHeld)
+		std::optional<Clock::time_point>                   repairAt;
+		std::uint32_t stagesHeld = 0, heldSet = 0, heldReleased = 0, heldLate = 0, heldAdopted = 0, heldRepaired = 0;
+
+		std::vector<std::uint32_t> TriggeredHere();
+
+		// The quest's owner's stages (its StageRules kEach rows), ascending.
+		const std::vector<std::uint16_t>& OwnersStagesOf(std::uint32_t a_quest)
+		{
+			auto [it, fresh] = ownersStages.try_emplace(a_quest);
+			if (fresh) {
+				if (const auto entry = RadiantSync::EntryOf(a_quest)) {
+					it->second = StageRules::EachStages(static_cast<StageRules::File>(entry->file), entry->quest);
+				}
+			}
+			return it->second;
+		}
 
 		// Whether the quest's stage is its run's owner's (a StageRules kEach row of a shared radiant).
 		bool OwnersStage(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
-			const auto entry = RadiantSync::EntryOf(a_quest);
-			return entry && StageRules::IsEach(static_cast<StageRules::File>(entry->file), entry->quest, a_stage);
+			return std::ranges::contains(OwnersStagesOf(a_quest), a_stage);
 		}
 
-		// Whether this game follows a friend's run of the quest (shared here, their actors standing for its own).
+		// Whether this game follows a friend's run of the quest (shared here, their actors standing for its own): a friend's
+		// run, or ours that gave way to theirs of the same quest with the same targets (gaveWay: both runs in the book).
 		bool FollowsRun(std::uint32_t a_quest)
 		{
-			return followed.Follows(a_quest) && book.Shares(a_quest) && !OursRun(a_quest);
+			return RadiantRules::FollowsTheirs(followed.Follows(a_quest), book.Shares(a_quest), OursRun(a_quest), gaveWay.contains(a_quest));
+		}
+
+		// Whether an owner's stage done here is a held mark left over: none of what the stage leaves once really set is here
+		// (RadiantRules::TraceOf, HeldLeftover).
+		bool HeldLeftoverHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			if (!entry || fromOwner.contains({ a_quest->GetFormID(), a_stage })) {
+				return false;
+			}
+			const auto trace = RadiantRules::TraceOf(a_stage, StageRules::ShownBy(static_cast<StageRules::File>(entry->file), entry->quest, a_stage));
+			std::vector<std::uint16_t> shown;
+			for (const auto objective : a_quest->objectives) {
+				if (objective && (static_cast<std::int32_t>(objective->state) & 7) != 0) {
+					shown.push_back(objective->index);
+				}
+			}
+			return RadiantRules::HeldLeftover(trace, QuestStageLayout::Done(a_quest), shown);
 		}
 
 		void HoldOwnersStages(std::uint32_t a_quest)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
-			const auto entry = RadiantSync::EntryOf(a_quest);
-			if (!quest || !entry || !(quest->data.flags & QUEST_RUNNING)) {
+			if (!quest || !(quest->data.flags & QUEST_RUNNING) || !FollowsRun(a_quest)) {
 				return;
 			}
-			const bool follows = FollowsRun(a_quest);
-			for (const auto& rule : StageRules::RULES) {
-				if (rule.file != entry->file || rule.quest != entry->quest || !(rule.flags & StageRules::kEach)) {
+			for (const auto stage : OwnersStagesOf(a_quest)) {
+				if (holds.contains({ a_quest, stage }) || fromOwner.contains({ a_quest, stage })) {
 					continue;
 				}
-				if (!RadiantRules::Holds(follows, true, QuestStageLayout::IsStageDone(quest, rule.stage))) {
+				if (!QuestStageLayout::IsStageDone(quest, stage)) {
+					if (QuestStageLayout::MarkDone(quest, stage)) {
+						holds.insert({ a_quest, stage });
+						++stagesHeld;
+						REX::INFO("RadiantSync: {:08X} '{}' stage {} is held here, the run's owner's (its script never runs here: marked done until the owner's comes, never reported)",
+							a_quest, QuestName(quest), stage);
+					}
+				} else if (HeldLeftoverHere(quest, stage)) {
+					// A held mark from before (a save made while following, loaded now): held as if marked now, so it is let go
+					// once the run isn't followed.
+					holds.insert({ a_quest, stage });
+					++heldAdopted;
+					REX::INFO("RadiantSync: {:08X} '{}' stage {} reads done with nothing of it here (a held mark from a save): held again as the run is followed",
+						a_quest, QuestName(quest), stage);
+				}
+			}
+		}
+
+		// After a load: the owner's stages of the family's runs not followed here that read done with nothing of them (a
+		// held mark the save kept: RadiantRules::HeldLeftover) are let go, so the player's own play sets them with their
+		// script (their own robots killed: the 40 and its 200). A run followed again is HoldOwnersStages's.
+		void RepairHeld()
+		{
+			for (const auto id : TriggeredHere()) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!quest || !(quest->data.flags & QUEST_RUNNING) || FollowsRun(id)) {
 					continue;
 				}
-				if (QuestStageLayout::MarkDone(quest, rule.stage)) {
-					holds.insert({ a_quest, rule.stage });
-					++stagesHeld;
-					REX::INFO("RadiantSync: {:08X} '{}' stage {} is held here, the run's owner's (its script never runs here: marked done until the owner's comes, never reported)",
-						a_quest, QuestName(quest), rule.stage);
+				for (const auto stage : OwnersStagesOf(id)) {
+					if (QuestStageLayout::IsStageDone(quest, stage) && HeldLeftoverHere(quest, stage) && QuestStageLayout::ClearDone(quest, stage)) {
+						++heldRepaired;
+						REX::INFO("RadiantSync: {:08X} '{}' stage {} let go after the load: a held mark the save kept, with nothing of the stage here, and the run isn't followed",
+							id, QuestName(quest), stage);
+					}
 				}
 			}
 		}
 
 		// Every frame: the runs followed hold their owner's stages (a run followed again after a load, or a stage cleared
-		// since); the owner's that came are set once due; holds of runs no longer followed while the quest runs on (the job
-		// the player's own now) are let go, so its own script can set them.
-		void HeldFrame()
+		// since); the owner's that came are set once due; holds of runs no longer followed while the quest runs on (the owner
+		// left, the session ended, the job the player's own now) are let go, so its own script can set them; and after a
+		// load, the held marks a save kept (RepairHeld).
+		void HeldFrame(Clock::time_point a_now)
 		{
 			for (const auto& [id, entry] : followed.Entries()) {
 				HoldOwnersStages(id);
@@ -1534,11 +1657,22 @@ namespace RadiantSync
 					holds.erase({ a_owed.quest, a_owed.stage });
 					return true;
 				}
-				if (!RadiantRules::HeldDue(a_owed.stage, QuestSync::Waiting(a_owed.quest))) {
+				const auto waiting = QuestSync::Waiting(a_owed.quest);
+				if (!RadiantRules::HeldDue(a_owed.stage, waiting, a_now - a_owed.since)) {
 					return false;
+				}
+				if (!RadiantRules::HeldDue(a_owed.stage, waiting)) {
+					++heldLate;
+					std::string list;
+					for (const auto stage : waiting) {
+						list += std::format("{}{}", list.empty() ? "" : ",", stage);
+					}
+					REX::WARN("RadiantSync: {:08X} '{}': the owner's stage {} is set after {} s though earlier stage(s) {} of the run still wait in the queue",
+						a_owed.quest, QuestName(quest), a_owed.stage, std::chrono::duration_cast<std::chrono::seconds>(a_now - a_owed.since).count(), list);
 				}
 				if (QuestSync::SetHeldStage(quest, a_owed.stage, a_owed.from)) {
 					++heldSet;
+					fromOwner.insert({ a_owed.quest, a_owed.stage });
 				}
 				holds.erase({ a_owed.quest, a_owed.stage });
 				return true;
@@ -1558,6 +1692,20 @@ namespace RadiantSync
 				}
 				return true;
 			});
+			const auto stopped = [](std::uint32_t a_quest) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+				return !quest || !(quest->data.flags & QUEST_RUNNING);
+			};
+			std::erase_if(fromOwner, [&](const std::pair<std::uint32_t, std::uint16_t>& a_set) { return stopped(a_set.first); });
+			std::erase_if(gaveWay, stopped);
+			if (repairDue && !repairAt) {
+				repairAt = a_now + RadiantRules::HELD_REPAIR_WAIT;
+			}
+			if (repairAt && a_now >= *repairAt) {
+				repairDue = false;
+				repairAt.reset();
+				RepairHeld();
+			}
 		}
 
 		// The quest's aliases that must fill from the story manager's event (a reference's fill type 3; a location given by
@@ -1660,7 +1808,7 @@ namespace RadiantSync
 					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 					if (quest && RadiantRules::SetsHeld(FollowsRun(a_quest), OwnersStage(a_quest, stage), QuestStageLayout::IsStageDone(quest, stage))) {
 						if (!std::ranges::any_of(owed, [&](const Owed& a_owed) { return a_owed.quest == a_quest && a_owed.stage == stage; })) {
-							owed.push_back(Owed{ a_quest, stage, a_from });
+							owed.push_back(Owed{ a_quest, stage, a_from, Clock::now() });
 						}
 						++taken;
 						continue;
@@ -1927,7 +2075,7 @@ namespace RadiantSync
 					self, a_run);
 				out.verdict = RadiantRules::JudgeClash(facts);
 				out.quest = id;
-				out.why = facts.sameOwner ? std::string{ facts.sameQuest ? "their older run of it, shared again under a new number" : "their older run at the trigger, which their game no longer has" } :
+				out.why = facts.sameOwner ? std::string{ facts.sameQuest ? "their older run of it: shared again with the same targets, else stopped for the new one" : "their older run at the trigger, which their game no longer has" } :
 				          !facts.ours     ? std::string{ "a friend's run of it, followed or starting here" } :
 				          facts.engaged   ? std::string{ "our player is in it" } :
 				          !facts.given    ? std::string{ "ours not handed out yet" } :
@@ -2040,6 +2188,9 @@ namespace RadiantSync
 						// Our own attack of it has started (its attackers stand here): joined, the host's would be a second wave.
 						Decline(a_start.quest, run, "this game's own attack of it has started already");
 					} else if (RadiantRules::SameTargets(mismatches)) {
+						if (yielded && OursRun(a_start.quest)) {
+							gaveWay.insert(a_start.quest);  // ours gave way and follows theirs: the owner's stages are held here too (FollowsRun)
+						}
 						SetIntro(quest, run, a_start.intro, a_start.stages);
 						Share(a_start.quest, run, a_start.stages, "it runs here with the same targets", a_start.fills);
 					} else if (yielded) {
@@ -3009,8 +3160,10 @@ namespace RadiantSync
 			if (!RadiantRules::Reports(id, stage, ours)) {
 				continue;  // the owner's to report (an escort sent home as its owner gets back: RadiantRules::OWNER_STAGES)
 			}
-			if (!RadiantRules::ReportsStage(ours, OwnersStage(id, stage))) {
-				continue;  // the run's owner's (StageRules kEach): held here, or done by this game's play before it was followed
+			if (!RadiantRules::ReportsStage(ours && !FollowsRun(id), OwnersStage(id, stage))) {
+				// The run's owner's (StageRules kEach): held here, or done by this game's play before it was followed (ours too,
+				// where our run gave way to theirs and follows it).
+				continue;
 			}
 			for (const auto& run : book.Report(id, stage)) {
 				outgoing.push_back(Protocol::Encode(Protocol::RadiantStage{ 0, id, run.origin, run.serial, stage }, Protocol::MessageType::kReportRadiantStage));
@@ -3028,8 +3181,8 @@ namespace RadiantSync
 			return;
 		}
 		RestartFrame();
-		TriggerStopFrame(now);
-		HeldFrame();
+		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
+		HeldFrame(now);
 		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
 			Adopt();  // welcomed before the world was loaded
 		}
@@ -3064,7 +3217,7 @@ namespace RadiantSync
 			if (starting->stopping) {
 				// A stop of ours of a Rogue Robot job at their trigger (or of this quest) is over only once that run has stopped and
 				// DLC01PlayerOnRadiant is set back (TriggerStopFrame, above): theirs starts after, its stage 10 after our 1000.
-				const auto limit = START_TIMEOUT + (quest && Triggered(starting->quest) ? Clock::duration{ RadiantRules::STOP_SETTLE_WAIT + RadiantRules::STOP_REARM_WAIT } : Clock::duration{});
+				const auto limit = START_TIMEOUT + (quest && Triggered(starting->quest) ? Clock::duration{ RadiantRules::STOP_LONGEST } : Clock::duration{});
 				if (!quest || !StartWaitsHere(quest, starting->start)) {
 					StoppedForThem();
 				} else if (now - starting->since >= limit) {
@@ -3206,6 +3359,7 @@ namespace RadiantSync
 		sentFills.clear();
 		stopped.clear();
 		introSent.Clear();
+		gaveWay.clear();  // followed no more: the holds are let go (HeldFrame)
 		// What this game set of how friends' jobs were given (intros) is cleared in their scripts by the next poll
 		// (SweepIntros: no run is shared any more), for the jobs not taken; back in the session it is set again.
 		inSession = false;
@@ -3222,6 +3376,7 @@ namespace RadiantSync
 		sentFills.clear();
 		stopped.clear();
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
+		gaveWay.clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -3233,6 +3388,10 @@ namespace RadiantSync
 		triggerStops.clear();  // ... and its own Rogue Robot jobs: none of the last world's stops is for them
 		holds.clear();         // ... and its own stages done: a run followed again holds what isn't done yet (HeldFrame)
 		owed.clear();
+		fromOwner.clear();
+		gaveWay.clear();
+		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
+		repairAt.reset();
 		pending.clear();
 		book.Reloaded();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
@@ -3318,9 +3477,9 @@ namespace RadiantSync
 		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={}; ", introSent.Size(), introsResent, introsSet,
 				   intros.Size(), introsCleared, introsReleased) +
 		       std::format("triggerYields={} triggerKept={} triggerStops={} triggerStopped={} triggerRearms={} triggerSwept={} onRadiantCleared={} ownersHeld={} ownersHeldNow={} "
-						   "ownersSet={} ownersOwed={} ownersReleased={}; ",
+						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
-				   heldReleased) +
+				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect) +
 		       QuestStart::Describe();
 	}
 

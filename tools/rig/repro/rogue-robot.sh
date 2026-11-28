@@ -41,11 +41,16 @@
 #      the stop is over"), and only after that does the VM start the host's run ("starting player N's run ... of $QUEST"); the VM
 #      runs $QUEST at the host's trigger, following it, 20 done; DLC01PlayerOnRadiant 1 in both (the VM's stop set it back to 0
 #      before the host's run's 20 set it, never after); no alias of the VM's $OTHER holds anything.
-#   8. Leaving mid-job (LEAVE=1, default on): with the host's $QUEST from step 7 followed in the VM's game, the VM leaves the session
-#      (net leave). Within HOLLOW_JOB_WAIT (5 min) + $SETTLE s the VM's $QUEST is stopped as hollow (its log: "it was left
-#      hollow"), its 1000 done, the trigger's state On there, DLC01PlayerOnRadiant 0 there; the host's $QUEST still runs. The VM is
-#      out of the session after the run: rejoin (rig.sh join) for the next.
-# REPRO: YES when any of 3-8 fails (named); NO when all hold. VOID when the scene can't be made (no session, Automatron not far
+#   8. Leaving mid-job (LEAVE=1, default on): with the host's $QUEST from step 7 followed in the VM's game (an assault's 40 held
+#      there: the VM saves as $RELOAD_SAVE first, console save, said, for step 9), the VM leaves the session (net leave). Within
+#      HOLLOW_JOB_WAIT (5 min) + $SETTLE s the VM's $QUEST is stopped as hollow (its log: "has been hollow"), out of the session by
+#      the console (its log: "stopped by the console": no stop is booked out of one), never given up, its 1000 done, the trigger's
+#      state On there, DLC01PlayerOnRadiant 0 there; the host's $QUEST still runs.
+#   9. A save made while following, loaded alone (RELOAD=1, default on; needs step 8's save): the VM loads $RELOAD_SAVE (console
+#      load, said). Within 5 + $SETTLE s its $QUEST runs as its own with 40 not left done without its 200 (its log: "stage 40 let
+#      go after the load"): the held mark the save kept is let go, so its own fight can count the job. The VM is out of the
+#      session after the run, the save loaded: rejoin (rig.sh join) for the next; $RELOAD_SAVE is a throwaway save.
+# REPRO: YES when any of 3-9 fails (named); NO when all hold. VOID when the scene can't be made (no session, Automatron not far
 # enough, no $TRIGGER, a job not starting). It changes both saves (jobs done, the count raised): throwaway saves only.
 # Not yet run on the rig.
 cd "$(dirname "$0")" || exit 2
@@ -63,6 +68,8 @@ CLASH=${CLASH:-1}
 CLASH_OTHER=${CLASH_OTHER:-1}
 REARM=${REARM:-1}
 LEAVE=${LEAVE:-1}
+RELOAD=${RELOAD:-1}
+RELOAD_SAVE=${RELOAD_SAVE:-f4mp_rr_follow}
 SETTLE=${SETTLE:-30}
 REARM_WAIT=${REARM_WAIT:-180}
 SHOTS=${SHOTS:-15}
@@ -275,6 +282,12 @@ fi
 if [ "$LEAVE" = 1 ]; then
 	{ running host $QUEST && running vm $QUEST && [ "$(field "$(radiants vm)" followedActors)" -gt 0 ] 2>/dev/null; } ||
 		void_now "no shared $QUEST runs with the VM following it for the leave (CLASH_OTHER=0, or step 7 failed)"
+	SAVED=0
+	if [ "$RELOAD" = 1 ] && [ -n "$HOST_DEFENDERS" ] && done_has vm $QUEST 40 && ! done_has vm $QUEST 200; then
+		say "[leave] set-up: the VM saves as $RELOAD_SAVE (console save, said) while it follows the host's $QUEST, its 40 held, for step 9"
+		dc vm "console save $RELOAD_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+		SAVED=1
+	fi
 	rmark host leave; rmark vm leave
 	say "[leave] the VM leaves the session mid-job (net leave); its followed run is left hollow (HOLLOW_JOB_WAIT 5 min)"
 	dc vm "net leave" >/dev/null
@@ -282,12 +295,34 @@ if [ "$LEAVE" = 1 ]; then
 	wait_for "$((300 + SETTLE + 30))" _vm_over || BAD="$BAD leave: the VM's $QUEST still runs $((300 + SETTLE + 30)) s after it left;"
 	sleep 5
 	[ "$(count_since vm leave "RadiantSync: our ${QUEST} .*hollow")" -ge 1 ] || BAD="$BAD leave: the VM's $QUEST wasn't stopped as hollow;"
+	# Out of the session no stop is booked (Spawns' Frame runs only in one): the console's stop, at once.
+	[ "$(count_since vm leave "RadiantSync: ${QUEST} stopped by the console")" -ge 1 ] || BAD="$BAD leave: the VM's $QUEST wasn't stopped by the console out of the session;"
+	[ "$(count_since vm leave "RadiantSync: ${QUEST} .*the stop is given up")" = 0 ] || BAD="$BAD leave: the VM's stop of $QUEST was given up;"
 	done_has vm $QUEST 1000 || BAD="$BAD leave: the VM's $QUEST stopped without its 1000 (the trigger left off);"
 	st=$(trig_state vm)
 	[ "$st" = On ] || BAD="$BAD leave: the VM's trigger is '$st' after its job stopped, not On;"
 	[ "$(gval vm $ON_RADIANT)" = 0 ] || BAD="$BAD leave: the VM's DLC01PlayerOnRadiant is $(gval vm $ON_RADIANT) after its job stopped;"
 	running host $QUEST || BAD="$BAD leave: the host's $QUEST stopped as the VM left;"
 	say "[leave] vm: $(rsince vm leave | grep -E "RadiantSync: .*${QUEST}" | tail -3 | cut -c1-200 | tr '\n' ' '); trigger '$st'; the host's still runs: $(running host $QUEST && echo yes || echo no)"
+fi
+
+# 9. a save made while following, loaded alone: the owner's 40 held then is let go (RELOAD=1, with LEAVE=1, an assault)
+if [ "$LEAVE" = 1 ] && [ "$RELOAD" = 1 ] && [ "$SAVED" = 1 ]; then
+	say "[reload] set-up: the VM loads $RELOAD_SAVE (console load, said), made while it followed the host's $QUEST with its 40 held; out of the session"
+	rmark vm reload
+	dc vm focus >/dev/null; dc vm "console load $RELOAD_SAVE" >/dev/null; sleep 15; wait_ingame vm 90
+	sleep $((5 + SETTLE))
+	if running vm $QUEST; then
+		{ done_has vm $QUEST 40 && ! done_has vm $QUEST 200; } &&
+			BAD="$BAD reload: the VM's $QUEST still reads 40 done and 200 not after the load (the save's held mark kept: its own fight could never count the job);"
+		[ "$(count_since vm reload "RadiantSync: ${QUEST} .*stage 40 let go after the load")" -ge 1 ] ||
+			BAD="$BAD reload: the VM's log hasn't '$QUEST ... stage 40 let go after the load';"
+		say "[reload] vm: $(dc vm "stages $QUEST" | cut -c1-140); $(rsince vm reload | grep -E "RadiantSync: ${QUEST}" | tail -2 | cut -c1-200 | tr '\n' ' ')"
+	else
+		BAD="$BAD reload: the VM's $QUEST from the save made while following doesn't run after the load;"
+	fi
+elif [ "$LEAVE" = 1 ] && [ "$RELOAD" = 1 ]; then
+	say "[reload] no save was made while following with 40 held ($QUEST not an assault, or 40 not held then): the reload not tried"
 fi
 
 rsince host run | grep -E 'RadiantSync:' | tail -25 | sed 's/^/  host| /' | tee -a "$REPRO_OUT/run.log"

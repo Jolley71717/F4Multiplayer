@@ -95,6 +95,10 @@ namespace Spawns
 	// running (a mirror of the host's attack whose own timer began it: its attackers are not the host's).
 	void StopQuestRun(std::uint32_t a_quest, bool a_actorsOnly = false);
 
+	// Whether a stop booked with StopQuestRun is carried out now: Frame runs it (called while welcomed in a session), in the
+	// world, with our player's id known. A session's end (Reset) and a load (Rebaseline) drop the stops booked. Main thread.
+	[[nodiscard]] bool StopsBooked();
+
 	// The actors a stop of the quest's run would remove now (StopQuestRun: its created aliases' and the loaded ones they
 	// made), by their form IDs: read while it runs, for a run that may stop without our stop and clear its aliases first
 	// (RadiantSync's TriggerStop: an assault's own 1000 completes it).

@@ -8898,6 +8898,32 @@ namespace StageRules
 		return rule && (rule->flags & kEach);
 	}
 
+	// The quest's kEach stages, ascending (RULES is sorted: one range looked up, not the whole table walked).
+	inline std::vector<std::uint16_t> EachStages(File a_file, std::uint32_t a_quest)
+	{
+		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest };
+		const auto proj = [](const Rule& a_rule) { return std::tuple{ a_rule.file, a_rule.quest }; };
+		const auto [first, last] = std::ranges::equal_range(RULES, key, {}, proj);
+		std::vector<std::uint16_t> out;
+		for (auto it = first; it != last; ++it) {
+			if (it->flags & kEach) {
+				out.push_back(it->stage);
+			}
+		}
+		return out;
+	}
+
+	// The objective a stage's EACH acts show (kShow), if any.
+	inline std::optional<std::uint16_t> ShownBy(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (const auto& each : EachOf(a_file, a_quest, a_stage)) {
+			if (each.act == Act::kShow) {
+				return static_cast<std::uint16_t>(each.value);
+			}
+		}
+		return std::nullopt;
+	}
+
 	// The console lines an act is done by, given the ids it reads resolved in this game: the quest, the reference (its
 	// alias's, or form's), the form (kKill's actor base, kTake's item base), and the XP (kXp: the global's value). None for
 	// one done another way (kGlobal: the global's value written; kNewBody: NewBodyRemove, NewBodyReset and NewBodyAfter) or that can't be

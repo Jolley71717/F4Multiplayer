@@ -2427,16 +2427,18 @@ TEST("radiants: every Rogue Robot job's owner's stage is held in a follower's ga
 {
 	// Each job of the family has one owner's stage (a StageRules kEach row): the scenes' and travellers' 20 (the hand-out,
 	// with the owner's companion's affinity), the assaults' 40 (the rescued settlers' offer). None is a stage that counts
-	// the job (200), ends it (500) or cleans it up (1000): those run their script in each game.
+	// the job (200), ends it (500) or cleans it up (1000): those run their script in each game. EachStages (one range of
+	// the sorted table, what RadiantSync looks up) finds exactly the rows a walk of the whole table finds.
 	for (const auto quest : TRIGGERED) {
-		std::vector<std::uint16_t> ownersStages;
+		std::vector<std::uint16_t> walked;
 		for (const auto& rule : StageRules::RULES) {
 			if (rule.file == TRIGGERED_FILE && rule.quest == quest && (rule.flags & StageRules::kEach)) {
-				ownersStages.push_back(rule.stage);
+				walked.push_back(rule.stage);
 			}
 		}
-		CHECK(ownersStages.size() == 1);
-		for (const auto stage : ownersStages) {
+		CHECK(walked.size() == 1);
+		CHECK((StageRules::EachStages(StageRules::File::kRobot, quest) == walked));
+		for (const auto stage : walked) {
 			CHECK((stage == 20 || stage == 40));
 			CHECK(StageRules::IsEach(StageRules::File::kRobot, quest, stage));
 		}
@@ -2459,14 +2461,88 @@ TEST("radiants: every Rogue Robot job's owner's stage is held in a follower's ga
 	CHECK(!Holds(true, false, false));
 	CHECK(ReportsStage(false, false));
 	CHECK(!SetsHeld(true, false, true));
-	// A held stage that came is set once no earlier stage of the run waits in the queue: the stages go in their order.
+	// A held stage that came is set once no earlier stage of the run waits in the queue: the stages go in their order; and
+	// once it has waited HELD_DUE_LIMIT whatever still waits (a scene or a menu holding the queue never keeps it for ever).
 	CHECK(HeldDue(40, {}));
 	CHECK(!HeldDue(40, std::vector<std::uint16_t>{ 30 }));
 	CHECK(!HeldDue(20, std::vector<std::uint16_t>{ 10, 200 }));
 	CHECK(HeldDue(40, std::vector<std::uint16_t>{ 200, 500 }));
+	CHECK(!HeldDue(40, std::vector<std::uint16_t>{ 30 }, HELD_DUE_LIMIT - std::chrono::seconds{ 1 }));
+	CHECK(HeldDue(40, std::vector<std::uint16_t>{ 30 }, HELD_DUE_LIMIT));
+	CHECK(HeldDue(20, std::vector<std::uint16_t>{ 10 }, HELD_DUE_LIMIT + std::chrono::minutes{ 5 }));
+	CHECK(HELD_DUE_LIMIT > std::chrono::seconds{ 0 });
 }
 
-TEST("radiants: a Rogue Robot run here of the same player as their new run never clashes with it; the clash facts as the Book has the run")
+TEST("radiants: a game whose Rogue Robot run gave way to a friend's of the same job follows it and holds the owner's stages, never reporting them; only the owner reports")
+{
+	// Every case of a run here: followed or not, shared or not, ours or a friend's, ours given way or not.
+	for (int mask = 0; mask < 16; ++mask) {
+		const bool followed = (mask & 1) != 0, shared = (mask & 2) != 0, ours = (mask & 4) != 0, gaveWay = (mask & 8) != 0;
+		const bool follows = FollowsTheirs(followed, shared, ours, gaveWay);
+		// Followed and shared: a friend's run, or ours that gave way; never ours alone, never one not followed.
+		CHECK(follows == (followed && shared && (!ours || gaveWay)));
+		// The owner's stage: held where it follows; reported only by the owner (ours and not following).
+		CHECK(Holds(follows, true, false) == follows);
+		CHECK(ReportsStage(ours && !follows, true) == (ours && !follows));
+		// A stage not the owner's: reported by any game, never held.
+		CHECK(ReportsStage(ours && !follows, false));
+		CHECK(!Holds(follows, false, false));
+	}
+	// Ours handed out, given way to theirs of the same job with the same targets: both runs in the book, theirs followed.
+	constexpr std::uint32_t ASSAULT01 = 0x02003E8A;
+	Book       here;
+	const auto mine = here.Begin(ASSAULT01, 1, std::vector<std::uint16_t>{ 10, 20 });
+	const Run  theirs{ 2, 5 };
+	here.Join(ASSAULT01, theirs);
+	CHECK(here.Shares(ASSAULT01));
+	CHECK(here.RunsOf(ASSAULT01).size() == 2);
+	CHECK(FollowsTheirs(true, here.Shares(ASSAULT01), true, true));
+	CHECK(!ReportsStage(true && !FollowsTheirs(true, true, true, true), true));  // our own 40 held: never reported
+	// Their 40 comes: taken once (set without its script: held); their 200 the queue's, once.
+	CHECK(here.Accept(ASSAULT01, theirs, 40));
+	CHECK(SetsHeld(true, true, true));
+	CHECK(here.Accept(ASSAULT01, theirs, 200));
+	CHECK(!here.Accept(ASSAULT01, mine, 200));  // the same stage under our run: done once
+}
+
+TEST("radiants: a held Rogue Robot stage a save kept is told from a real one by what the stage leaves, for every job of the family")
+{
+	// What each job's owner's stage leaves when it has really run (its script in the owner's game, or the owner's set here
+	// with its EACH acts): the scenes' and travellers' 20 its objective 100; the assaults' 40 their 200.
+	for (const auto quest : TRIGGERED) {
+		for (const auto stage : StageRules::EachStages(StageRules::File::kRobot, quest)) {
+			const auto shows = StageRules::ShownBy(StageRules::File::kRobot, quest, stage);
+			const auto trace = TraceOf(stage, shows);
+			CHECK((trace.objective != 0 || trace.sets != 0));  // every held stage has a trace: none is left done for ever
+			if (stage == 20) {
+				CHECK(shows.has_value());
+				CHECK(trace.objective == 100);
+				CHECK(trace.sets == 0);
+				// Held (marked done, the owner's not come): objective 100 not shown here: a leftover after a load.
+				CHECK(HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20 }, {}));
+				// Set from the owner (its EACH acts showed 100), or by the player's own play: not.
+				CHECK(!HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20 }, std::vector<std::uint16_t>{ 100 }));
+				CHECK(!HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20, 200, 500 }, std::vector<std::uint16_t>{ 100 }));
+			} else {
+				CHECK(stage == RESCUE_STAGE);
+				CHECK(!shows.has_value());
+				CHECK(trace.sets == JOB_COUNTED);
+				// Held: 40 done, its 200 not: a leftover (the player's own kills could never set 40 again, and 200 never comes).
+				CHECK(HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20, 30, 40 }, std::vector<std::uint16_t>{ 100 }));
+				// Really set (its script set 200 at once, or the owner's 200 came): not.
+				CHECK(!HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20, 30, 40, 200 }, {}));
+				CHECK(!HeldLeftover(trace, std::vector<std::uint16_t>{ 10, 20, 30, 40, 200, 500, 1000 }, {}));
+			}
+		}
+	}
+	// A stage with no trace known is never taken for a leftover.
+	CHECK(!HeldLeftover(TraceOf(30, std::nullopt), std::vector<std::uint16_t>{ 30 }, {}));
+	CHECK(!HeldLeftover(TraceOf(30, std::nullopt), {}, {}));
+	// After a load the leftovers are looked for only a moment later (a save's fragment on its stack sets the 200 first).
+	CHECK(HELD_REPAIR_WAIT > std::chrono::seconds{ 0 });
+}
+
+TEST("radiants: a Rogue Robot run here of the same player as their new run gives way to it, however far in; the clash facts as the Book has the run")
 {
 	constexpr std::uint32_t ASSAULT01 = 0x02003E8A;
 	constexpr std::uint32_t SCENE01 = 0x02003E8F;
@@ -2477,28 +2553,33 @@ TEST("radiants: a Rogue Robot run here of the same player as their new run never
 	const std::vector<std::uint16_t> fighting{ 10, 20, 30 };
 
 	// The owner's run followed here. The owner loads a save from before the hand-out and the trigger rolls the job again:
-	// their run comes under a new number. Same player, same trigger, same quest: no clash (shared again, as before).
+	// their run comes under a new number. Same player, same trigger: the old run gives way, the same quest or another,
+	// engaged or not (shared again where the targets are the same, else stopped and theirs started).
 	Book      friendBook;
 	const Run old{ OWNER, 7 };
 	const Run fresh{ OWNER, 8 };
 	friendBook.Starting(ASSAULT01, old);
 	friendBook.Join(ASSAULT01, old);
 	CHECK(friendBook.OnStart(ASSAULT01, fresh, true) == Answer::kCompare);
-	const auto sameJob = ClashFactsOf({ .followed = true, .shared = friendBook.Shares(ASSAULT01), .runs = friendBook.RunsOf(ASSAULT01), .done = fighting, .sameQuest = true }, SELF, fresh);
-	CHECK(sameJob.sameTrigger);
-	CHECK(sameJob.sameOwner);
-	CHECK(!sameJob.ours);
-	CHECK(sameJob.engaged);  // even engaged: it is the same player's job
-	CHECK(JudgeClash(sameJob) == Clash::kNone);
-	// Another quest of the family this time (the trigger rolled another job): the old one gives way, stopped before theirs starts.
-	const auto otherJob = ClashFactsOf({ .followed = true, .shared = true, .runs = friendBook.RunsOf(ASSAULT01), .done = fighting, .sameQuest = false }, SELF, fresh);
-	CHECK(otherJob.sameOwner);
-	CHECK(JudgeClash(otherJob) == Clash::kYields);
+	for (const bool sameQuest : { true, false }) {
+		for (const auto& done : { std::vector<std::uint16_t>{ 10 }, handedOut, fighting }) {
+			const auto facts = ClashFactsOf({ .followed = true, .shared = friendBook.Shares(ASSAULT01), .runs = friendBook.RunsOf(ASSAULT01), .done = done, .sameQuest = sameQuest }, SELF, fresh);
+			CHECK(facts.sameTrigger);
+			CHECK(facts.sameOwner);
+			CHECK(!facts.ours);
+			CHECK(JudgeClash(facts) == Clash::kYields);
+		}
+	}
+	// Every case of the facts with the same owner gives way.
+	for (int mask = 0; mask < 16; ++mask) {
+		const ClashFacts facts{ .sameTrigger = true, .ours = (mask & 1) != 0, .given = (mask & 2) != 0, .engaged = (mask & 4) != 0, .sameOwner = true, .sameQuest = (mask & 8) != 0, .self = 1, .theirs = 2 };
+		CHECK(JudgeClash(facts) == Clash::kYields);
+	}
 	// Their older run still starting here (not yet seen running): the same.
 	Book starting;
 	starting.Starting(ASSAULT01, old);
 	CHECK(starting.IsStarting(ASSAULT01));
-	CHECK(JudgeClash(ClashFactsOf({ .starting = true, .runs = starting.RunsOf(ASSAULT01), .sameQuest = true }, SELF, fresh)) == Clash::kNone);
+	CHECK(JudgeClash(ClashFactsOf({ .starting = true, .runs = starting.RunsOf(ASSAULT01), .sameQuest = true }, SELF, fresh)) == Clash::kYields);
 
 	// Another player's new run where the owner's is followed: kept, the newcomer's declined (each player's own).
 	const auto third = ClashFactsOf({ .followed = true, .shared = true, .runs = friendBook.RunsOf(ASSAULT01), .done = handedOut, .sameQuest = true }, SELF, Run{ OTHER, 1 });
@@ -2536,16 +2617,107 @@ TEST("radiants: a Rogue Robot run here of the same player as their new run never
 	CHECK(!both.sameOwner);
 }
 
-TEST("radiants: a Rogue Robot run this mod stops settles, arms its trigger, stops, and stays known until it has stopped; a friend's start there waits for all of it")
+namespace
 {
-	constexpr std::uint32_t ASSAULT01 = 0x02003E8A;
-	constexpr std::uint32_t SCENE01 = 0x02003E8F;
-	constexpr std::uint32_t TRIGGER = 0x0200ABCD;
-	constexpr std::uint32_t ELSEWHERE = 0x0200DCBA;
+	// TriggerStopFrame's steps against a model of the game (a step every 0.5 s): Spawns carries out a stop booked while its
+	// Frame runs a moment later, and drops what is booked when the session ends; the console's stop works, or not
+	// (a_consoleStops); the quest may stop by itself at a_selfStopAt (an assault's own 1000), or not (< 0); the session
+	// ends at a_sessionEndsAt (< 0: never; a_inSession false: out of one from the start).
+	struct StopRun
+	{
+		bool   over = false;      // kOver or kSweep: the global set back (if nothing else holds it), the entry gone
+		bool   givenUp = false;   // kGiveUp: the entry gone, the global left (the job runs on)
+		bool   stopped = false;   // the quest no longer runs
+		int    rearms = 0;        // its 1000 set
+		int    trigger = 0;       // its trigger armed directly
+		int    books = 0;         // bookings with Spawns
+		int    direct = 0;        // console stops
+		double took = 0.0;        // seconds until the entry went
+	};
 
-	// Ours given way just after it started (its 10 still queued): no 1000 before the settle (its 10's QuestStarted would
-	// race it and leave the trigger off), then the 1000, then the stop, then nothing until the quest has stopped.
-	StopFacts stop{ .running = true, .needsRearm = true };
+	StopRun RunStop(bool a_running, bool a_needsRearm, bool a_inSession, double a_sessionEndsAt, bool a_consoleStops, double a_selfStopAt)
+	{
+		using Seconds = std::chrono::duration<double>;
+		const auto secs = [](auto a_d) { return std::chrono::duration_cast<Seconds>(a_d).count(); };
+		StopRun out;
+		bool    running = a_running, needsRearm = a_needsRearm, rearmed = false, inSession = a_inSession;
+		double  rearmAt = secs(STOP_SETTLE_WAIT), stopAt = rearmAt, bookedAt = -1, lastBookAt = -1, directAt = -1, spawnsStopsAt = -1;
+		for (double t = 0.0; t < 120.0; t += 0.5) {
+			if (a_sessionEndsAt >= 0 && t >= a_sessionEndsAt && inSession) {
+				inSession = false;
+				spawnsStopsAt = -1;  // Spawns::Reset drops the stops booked
+			}
+			if (running && spawnsStopsAt >= 0 && t >= spawnsStopsAt && inSession) {
+				running = false;  // Spawns' Frame stopped it
+			}
+			if (running && a_selfStopAt >= 0 && t >= a_selfStopAt) {
+				running = false;
+			}
+			StopFacts facts;
+			facts.running = running;
+			facts.needsRearm = needsRearm;
+			facts.rearmed = rearmed;
+			facts.rearmDue = t >= rearmAt;
+			facts.stopDue = t >= stopAt;
+			facts.stopBooked = bookedAt >= 0;
+			facts.booksHere = inSession;
+			facts.rebookDue = bookedAt >= 0 && t - lastBookAt >= secs(STOP_BOOK_WAIT);
+			facts.directDue = bookedAt >= 0 && t - bookedAt >= secs(STOP_DIRECT_WAIT);
+			facts.stoppedDirect = directAt >= 0;
+			facts.giveUpDue = directAt >= 0 && t - directAt >= secs(STOP_GIVE_UP_WAIT);
+			switch (NextStopStep(facts)) {
+			case StopStep::kWait:
+				break;
+			case StopStep::kRearm:
+				++out.rearms;
+				rearmed = true;
+				needsRearm = false;  // its 1000 done
+				stopAt = t + secs(STOP_REARM_WAIT);
+				break;
+			case StopStep::kRearmTrigger:
+				++out.trigger;
+				rearmed = true;
+				break;
+			case StopStep::kStop:
+				++out.books;
+				if (bookedAt < 0) {
+					bookedAt = t;
+				}
+				lastBookAt = t;
+				spawnsStopsAt = t + 0.5;
+				break;
+			case StopStep::kStopNow:
+				++out.direct;
+				directAt = t;
+				if (a_consoleStops) {
+					running = false;
+				}
+				break;
+			case StopStep::kSweep:
+			case StopStep::kOver:
+				out.over = true;
+				out.stopped = !running;
+				out.took = t;
+				return out;
+			case StopStep::kGiveUp:
+				out.givenUp = true;
+				out.stopped = !running;
+				out.took = t;
+				return out;
+			}
+		}
+		return out;
+	}
+}
+
+TEST("radiants: a Rogue Robot run this mod stops always ends, in a session or out of one, its booked stop dropped or never coming, and the global is set back only once it has stopped")
+{
+	using Seconds = std::chrono::duration<double>;
+	const double longest = std::chrono::duration_cast<Seconds>(STOP_LONGEST).count();
+	// Ours given way just after it started (its 10 still queued), in a session: no 1000 before the settle (its 10's
+	// QuestStarted would race it and leave the trigger off), then the 1000, then the booked stop, then nothing until the
+	// quest has stopped.
+	StopFacts stop{ .running = true, .needsRearm = true, .booksHere = true };
 	CHECK(NextStopStep(stop) == StopStep::kWait);
 	stop.rearmDue = true;
 	CHECK(NextStopStep(stop) == StopStep::kRearm);
@@ -2555,63 +2727,79 @@ TEST("radiants: a Rogue Robot run this mod stops settles, arms its trigger, stop
 	CHECK(NextStopStep(stop) == StopStep::kStop);
 	stop.stopBooked = true;
 	CHECK(NextStopStep(stop) == StopStep::kWait);  // booked, still running: kept, never handed out nor judged again
+	stop.rebookDue = true;
+	CHECK(NextStopStep(stop) == StopStep::kStop);  // still running STOP_BOOK_WAIT later (the session's end dropped it): again
+	stop.directDue = true;
+	CHECK(NextStopStep(stop) == StopStep::kStopNow);  // the booked stop never came: the console's
+	stop.stoppedDirect = true;
+	CHECK(NextStopStep(stop) == StopStep::kWait);
+	stop.giveUpDue = true;
+	CHECK(NextStopStep(stop) == StopStep::kGiveUp);  // still running after the console's stop: let be, not kept for ever
 	stop.running = false;
 	CHECK(NextStopStep(stop) == StopStep::kOver);
-
-	// Its 1000 done already (the job ended by itself): no 1000, the stop once the settle is over.
-	StopFacts cleaned{ .running = true, .needsRearm = false, .rearmDue = true };
-	CHECK(NextStopStep(cleaned) == StopStep::kWait);
-	cleaned.stopDue = true;
-	CHECK(NextStopStep(cleaned) == StopStep::kStop);
-
-	// It stopped by itself before our stop (an assault's own 1000 completes it): the actors read while it ran removed.
-	StopFacts selfStopped{ .running = false, .needsRearm = true };
-	CHECK(NextStopStep(selfStopped) == StopStep::kWait);  // its 1000 is never set by us on a stopped quest
-	selfStopped.rearmDue = true;
-	selfStopped.stopDue = true;
-	CHECK(NextStopStep(selfStopped) == StopStep::kSweep);
-	// ... and stopped by itself after the 1000 we set, before our stop was booked: the same.
-	StopFacts afterRearm{ .running = false, .needsRearm = true, .rearmed = true, .rearmDue = true, .stopDue = true };
+	// Out of a session (the hollow sweep of a friend's job whose owner quit; a save loaded alone): the console's stop at once.
+	StopFacts alone{ .running = true, .needsRearm = false, .rearmDue = true, .stopDue = true, .booksHere = false };
+	CHECK(NextStopStep(alone) == StopStep::kStopNow);
+	// ... and a session that ends after the booking: the console's at the next step, not a wait for a stop Spawns dropped.
+	StopFacts ended{ .running = true, .rearmDue = true, .stopDue = true, .stopBooked = true, .booksHere = false };
+	CHECK(NextStopStep(ended) == StopStep::kStopNow);
+	// Stopped before its 1000 (in the settle: a resetquest, the game's own stop): its trigger armed again directly, never
+	// left to its own timer; then swept.
+	StopFacts early{ .running = false, .needsRearm = true };
+	CHECK(NextStopStep(early) == StopStep::kRearmTrigger);
+	early.rearmed = true;
+	CHECK(NextStopStep(early) == StopStep::kWait);
+	early.stopDue = true;
+	CHECK(NextStopStep(early) == StopStep::kSweep);
+	// It stopped by itself after the 1000 we set (an assault's 1000 completes it), before our stop was booked: swept.
+	StopFacts afterRearm{ .running = false, .needsRearm = false, .rearmed = true, .rearmDue = true, .stopDue = true };
 	CHECK(NextStopStep(afterRearm) == StopStep::kSweep);
 
-	// Every sequence ends: from any start, stepping the facts as RadiantSync's TriggerStopFrame does (the clock on, the
-	// quest stopping a step after the stop is booked) reaches kOver or kSweep, kRearm at most once, kStop at most once.
+	// The class: every start (running or not, its 1000 due or not), in a session that lasts, ends at any moment, or out of
+	// one from the start, a console stop that works or not, the quest stopping by itself or not. Every one ends within
+	// STOP_LONGEST (and a step); the 1000 is set at most once and only on a running quest, the trigger armed directly only
+	// on one that stopped before its 1000; never booked out of a session; at most one console stop; and only a stop that
+	// happened ends as over (the global set back): one that didn't is given up, the global left to the job that runs on.
+	int cases = 0;
 	for (int mask = 0; mask < 4; ++mask) {
-		StopFacts facts{ .running = (mask & 1) != 0, .needsRearm = (mask & 2) != 0 };
-		int       rearms = 0, stops = 0, steps = 0;
-		bool      over = false;
-		for (; steps < 20 && !over; ++steps) {
-			switch (NextStopStep(facts)) {
-			case StopStep::kWait:
-				facts.running = facts.running && !facts.stopBooked;  // a booked stop happens in Spawns' next Frame
-				if (facts.rearmDue) {
-					facts.stopDue = true;
+		for (const bool inSession : { true, false }) {
+			for (const double endsAt : { -1.0, 0.0, 1.0, 2.5, 4.0, 4.5, 6.0, 9.0 }) {
+				for (const bool consoleStops : { true, false }) {
+					for (const double selfStopAt : { -1.0, 0.5, 3.0, 5.0 }) {
+						const bool running = (mask & 1) != 0, needsRearm = (mask & 2) != 0;
+						const auto r = RunStop(running, needsRearm, inSession, inSession ? endsAt : -1.0, consoleStops, selfStopAt);
+						++cases;
+						CHECK((r.over || r.givenUp));
+						CHECK(r.took <= longest + 1.0);
+						CHECK(r.rearms <= 1);
+						CHECK(r.direct <= 1);
+						CHECK(r.trigger <= 1);
+						CHECK(r.rearms + r.trigger <= (needsRearm ? 1 : 0));
+						if (needsRearm && !running) {
+							CHECK(r.trigger == 1);  // stopped before its 1000: armed directly
+						}
+						if (!inSession) {
+							CHECK(r.books == 0);  // Spawns stops nothing booked out of a session
+						}
+						CHECK(r.over == r.stopped);       // over only once stopped ...
+						CHECK(!r.givenUp || !r.stopped);  // ... and given up only while it still runs
+						if (consoleStops || (inSession && endsAt < 0)) {
+							CHECK(r.over);  // a stop that can happen does
+						}
+					}
 				}
-				facts.rearmDue = true;
-				break;
-			case StopStep::kRearm:
-				++rearms;
-				facts.rearmed = true;
-				facts.stopDue = false;
-				break;
-			case StopStep::kStop:
-				++stops;
-				facts.stopBooked = true;
-				break;
-			case StopStep::kSweep:
-			case StopStep::kOver:
-				over = true;
-				break;
 			}
 		}
-		CHECK(over);
-		CHECK(rearms <= 1);
-		CHECK(stops <= 1);
-		CHECK(rearms == ((mask & 1) && (mask & 2) ? 1 : 0));
 	}
+	CHECK(cases == 4 * 2 * 8 * 2 * 4);
+	CHECK(STOP_BOOK_WAIT < STOP_DIRECT_WAIT);
 
 	// A friend's run waits while a stop of ours is under way at its trigger (another job there: ours' 1000 would race
 	// their 10, and ours' end would set DLC01PlayerOnRadiant back after their 20) or of its quest; not one elsewhere.
+	constexpr std::uint32_t ASSAULT01 = 0x02003E8A;
+	constexpr std::uint32_t SCENE01 = 0x02003E8F;
+	constexpr std::uint32_t TRIGGER = 0x0200ABCD;
+	constexpr std::uint32_t ELSEWHERE = 0x0200DCBA;
 	const std::vector<TriggerStopAt> stops{ { SCENE01, TRIGGER } };
 	CHECK(StartWaits(false, ASSAULT01, TRIGGER, stops));
 	CHECK(StartWaits(false, SCENE01, ELSEWHERE, stops));

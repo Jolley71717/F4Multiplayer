@@ -429,8 +429,8 @@ namespace RadiantRules
 	//     lower id in the session stands. Both games know both runs, so they decide alike, and exactly one gives way.
 	//   - A run its player is in (ENGAGED: the assault begun as they came near, the robot hit, the job done) never gives
 	//     way; theirs is then declined here, each player's own (two sets, both in a fight, as two random encounters met).
-	//   - A friend's run here of the same player as the new one is their older run, which their game no longer has: no
-	//     clash (ClashFacts::sameOwner, JudgeClash).
+	//   - A friend's run here of the same player as the new one is their older run, which their game no longer has: it
+	//     gives way (ClashFacts::sameOwner, JudgeClash), shared again where the targets are the same.
 	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the trigger starts the job far from
 	// its robot, which speaks the line that hands it out (20) only as the player comes near. Its stages say how far the
 	// player is in.
@@ -505,17 +505,17 @@ namespace RadiantRules
 
 	// A run here that is the same player's as their new one is that player's older run at the trigger, which their game no
 	// longer has (it loaded a save from before the job was handed out, and the trigger rolled it again under a new number):
-	// no clash at all. The same quest goes on as any run shared again under a new number (kCompare: shared with the same
-	// targets, as before this rule); another quest of the family (the trigger rolled another job this time) is their new
-	// job, and the old one gives way before it starts here, its trigger armed again first, rather than run on until it is
-	// found hollow.
+	// it gives way, engaged or not (its player's job is the new one now). The same quest with the same targets is then
+	// shared again, as any run shared again under a new number (kCompare); with other markers, or another quest of the
+	// family (the trigger rolled another job this time), the old one is stopped before theirs starts here, its trigger
+	// armed again first, rather than run on until it is found hollow while theirs is declined.
 	inline Clash JudgeClash(const ClashFacts& a_facts)
 	{
 		if (!a_facts.sameTrigger) {
 			return Clash::kNone;
 		}
 		if (a_facts.sameOwner) {
-			return a_facts.sameQuest ? Clash::kNone : Clash::kYields;
+			return Clash::kYields;
 		}
 		if (!a_facts.ours || a_facts.engaged) {
 			return Clash::kKept;
@@ -563,46 +563,74 @@ namespace RadiantRules
 	// Step by step, each Frame: it settles first (STOP_SETTLE_WAIT: a run just started here has its start-up stage 10
 	// queued, whose QuestStarted switches the trigger off, and the 1000 set before it ran would race it on another script
 	// thread and leave the trigger off); then its 1000 (STOP_REARM: the trigger armed again) where it isn't done; then
-	// STOP_REARM_WAIT for that fragment to have read the TRIGGER alias; then the stop with every actor its aliases made
-	// (Spawns::StopQuestRun). The stop is kept, and the run guarded (never handed out, never judged at its trigger) until
-	// the quest has actually stopped: StopQuestRun only books the stop, and the quest still runs until Spawns' Frame stops
-	// it. An assault's own 1000 completes it, so it may stop before the stop is booked: the actors its aliases held, read
-	// while it ran (its stop clears the aliases, and CleanupAssault only clears the script's own references to them), are
-	// then removed all the same. Only once it is over is DLC01PlayerOnRadiant set back, and a friend's run waiting at the
-	// same trigger (or of the same quest) started (StartWaits).
+	// STOP_REARM_WAIT for that fragment to have read the TRIGGER alias; then the stop. In a session (Spawns' Frame runs:
+	// welcomed, in the world) the stop is booked with Spawns, which removes every actor its aliases made, loaded or not,
+	// before the quest's stop; booked again every STOP_BOOK_WAIT while the quest still runs (a session's end, or a load,
+	// drops Spawns' booked stops); and stopped by the console (stopquest: the quest's own clean-up deletes what its aliases
+	// made) STOP_DIRECT_WAIT after the first booking if it still runs. Out of a session (the hollow sweep of a friend's job
+	// whose owner quit, or of a save loaded alone) Spawns' Frame doesn't run: stopped by the console at once. A quest still
+	// running STOP_GIVE_UP_WAIT after the console's stop is let be (warned): the job runs on as the player's own, its own
+	// 500 clears DLC01PlayerOnRadiant. The stop is kept, and the run guarded (never handed out, never judged at its
+	// trigger), until the quest has actually stopped or the stop is given up, STOP_LONGEST at most. One that stops by
+	// itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it ran (its stop
+	// clears the aliases, and CleanupAssault only clears the script's own references to them), removed all the same; one
+	// that stops before its 1000 (in the settle: the player's resetquest, the game's own stop) has its trigger armed again
+	// directly (RETriggerScript.ReArmTrigger, what the 1000 calls). Only once it is over is DLC01PlayerOnRadiant set back,
+	// and a friend's run waiting at the same trigger (or of the same quest) started (StartWaits).
 	inline constexpr auto STOP_SETTLE_WAIT = std::chrono::seconds{ 2 };
+	inline constexpr auto STOP_BOOK_WAIT = std::chrono::seconds{ 3 };
+	inline constexpr auto STOP_DIRECT_WAIT = std::chrono::seconds{ 9 };
+	inline constexpr auto STOP_GIVE_UP_WAIT = std::chrono::seconds{ 6 };
+	inline constexpr auto STOP_LONGEST = STOP_SETTLE_WAIT + STOP_REARM_WAIT + STOP_DIRECT_WAIT + STOP_GIVE_UP_WAIT;
 
 	struct StopFacts
 	{
-		bool running = false;     // the quest still runs here
-		bool needsRearm = false;  // its 1000 isn't done (StopStepsOf)
-		bool rearmed = false;     // its 1000 was set by this stop
-		bool rearmDue = false;    // STOP_SETTLE_WAIT is over
-		bool stopDue = false;     // STOP_REARM_WAIT after the 1000 (or the settle, with no 1000 to set) is over
-		bool stopBooked = false;  // Spawns::StopQuestRun was asked
+		bool running = false;        // the quest still runs here
+		bool needsRearm = false;     // its 1000 isn't done (StopStepsOf)
+		bool rearmed = false;        // its 1000 was set by this stop (or its trigger armed again directly)
+		bool rearmDue = false;       // STOP_SETTLE_WAIT is over
+		bool stopDue = false;        // STOP_REARM_WAIT after the 1000 (or the settle, with no 1000 to set) is over
+		bool stopBooked = false;     // Spawns::StopQuestRun was asked
+		bool booksHere = false;      // Spawns stops what is booked (its Frame runs: in a session, welcomed, in the world)
+		bool rebookDue = false;      // STOP_BOOK_WAIT since the last booking
+		bool directDue = false;      // STOP_DIRECT_WAIT since the first booking
+		bool stoppedDirect = false;  // the console's stopquest was given
+		bool giveUpDue = false;      // STOP_GIVE_UP_WAIT since the console's stop
 	};
 
 	enum class StopStep : std::uint8_t
 	{
-		kWait,   // nothing yet: kept, the run guarded
-		kRearm,  // its 1000 now
-		kStop,   // its stop booked now (its actors removed first, loaded or not)
-		kSweep,  // it stopped without our stop (its own 1000 completed it): the actors read while it ran removed; then over
-		kOver,   // stopped by our stop: over (the global set back if nothing else holds it, the entry gone)
+		kWait,          // nothing yet: kept, the run guarded
+		kRearm,         // its 1000 now
+		kRearmTrigger,  // it stopped before its 1000: its trigger armed again directly (RETriggerScript.ReArmTrigger)
+		kStop,          // its stop booked (again) with Spawns now (its actors removed first, loaded or not)
+		kStopNow,       // stopped by the console now (out of a session, or the booked stop never came)
+		kSweep,         // it stopped without our stop (its own 1000 completed it): the actors read while it ran removed; then over
+		kOver,          // stopped by our stop: over (the global set back if nothing else holds it, the entry gone)
+		kGiveUp,        // it still runs after the console's stop: let be (warned), the entry gone, the global its own
 	};
 
 	inline StopStep NextStopStep(const StopFacts& a_facts)
 	{
-		if (a_facts.running && a_facts.needsRearm && !a_facts.rearmed) {
+		if (a_facts.needsRearm && !a_facts.rearmed) {
+			if (!a_facts.running) {
+				return StopStep::kRearmTrigger;
+			}
 			return a_facts.rearmDue ? StopStep::kRearm : StopStep::kWait;
 		}
 		if (!a_facts.stopDue) {
 			return StopStep::kWait;
 		}
 		if (a_facts.running) {
-			return a_facts.stopBooked ? StopStep::kWait : StopStep::kStop;
+			if (a_facts.stoppedDirect) {
+				return a_facts.giveUpDue ? StopStep::kGiveUp : StopStep::kWait;
+			}
+			if (!a_facts.booksHere || (a_facts.stopBooked && a_facts.directDue)) {
+				return StopStep::kStopNow;
+			}
+			return !a_facts.stopBooked || a_facts.rebookDue ? StopStep::kStop : StopStep::kWait;
 		}
-		return a_facts.stopBooked ? StopStep::kOver : StopStep::kSweep;
+		return a_facts.stopBooked || a_facts.stoppedDirect ? StopStep::kOver : StopStep::kSweep;
 	}
 
 	// A run of the family this mod is stopping: its quest, and the trigger its TRIGGER held as the stop began (the stop
@@ -641,20 +669,30 @@ namespace RadiantRules
 	// comes to be set there: the friend's copy of the robot speaks first, or the friend's copies of the attackers die
 	// there first and its own script sets the 40. So the friend's game holds them: each is marked done there as the run is
 	// followed (Holds: its own script's SetStage then does nothing, as the Castle's siege is held), never reported to the
-	// owner (Reports), and when the owner's comes it is set without its script, its EACH acts alone (SetsHeld), once no
-	// earlier stage of the run waits in the queue (HeldDue), so the stages go in their order. The job still counts once in
-	// each game: the 200 is a plain stage, the owner's taken once with its script (an assault's 40 sets 200 only in the
-	// owner's game now).
+	// owner (ReportsStage), and when the owner's comes it is set without its script, its EACH acts alone (SetsHeld), once no
+	// earlier stage of the run waits in the queue, or HELD_DUE_LIMIT after it came (HeldDue), so the stages go in their
+	// order. A game whose own run gave way to a friend's of the same quest with the same targets follows theirs too (it
+	// owns a run of it and follows the other): it holds them as any follower. The job still counts once in each game: the
+	// 200 is a plain stage, the owner's taken once with its script (an assault's 40 sets 200 only in the owner's game).
+	// Whether this game follows a friend's run of the quest for the holds: followed (their actors standing for its own) and
+	// shared, and not this game's own run, unless ours gave way to theirs of the same quest with the same targets
+	// (a_gaveWay: both runs in the book, theirs followed).
+	inline bool FollowsTheirs(bool a_followed, bool a_shared, bool a_ours, bool a_gaveWay)
+	{
+		return a_followed && a_shared && (!a_ours || a_gaveWay);
+	}
+
 	inline bool Holds(bool a_follows, bool a_ownersStage, bool a_doneHere)
 	{
 		return a_follows && a_ownersStage && !a_doneHere;
 	}
 
-	// Whether a stage done here is reported under the run: an owner's stage only by the owner's game (a friend's game never
-	// passes one on, held or set by its play before the run was followed).
-	inline bool ReportsStage(bool a_ours, bool a_ownersStage)
+	// Whether a stage done here is reported under the run: an owner's stage only by the owner's game, a_owner (its own run,
+	// not one it follows: a game whose run gave way to a friend's and follows it is no owner), never by a follower's (held,
+	// or set by its play before the run was followed).
+	inline bool ReportsStage(bool a_owner, bool a_ownersStage)
 	{
-		return a_ours || !a_ownersStage;
+		return a_owner || !a_ownersStage;
 	}
 
 	// Whether the owner's stage that came is set here without its script (the acts alone, by RadiantSync rather than the
@@ -664,11 +702,58 @@ namespace RadiantRules
 		return a_follows && a_ownersStage && a_doneHere;
 	}
 
-	// Whether a held stage of the owner's is set now: none of the run's earlier stages still waits in the queue.
-	inline bool HeldDue(std::uint16_t a_stage, std::span<const std::uint16_t> a_waiting)
+	// Whether a held stage of the owner's that came is set now (a_waited since it came): none of the run's earlier stages
+	// still waits in QuestSync's queue, or it has waited HELD_DUE_LIMIT (an earlier stage that waits for ever, a scene or a
+	// menu holding the queue, never keeps the owner's from being set; RadiantSync logs it).
+	inline constexpr auto HELD_DUE_LIMIT = std::chrono::seconds{ 20 };
+	inline bool HeldDue(std::uint16_t a_stage, std::span<const std::uint16_t> a_waiting, std::chrono::steady_clock::duration a_waited = {})
 	{
-		return std::ranges::none_of(a_waiting, [&](std::uint16_t a_waits) { return a_waits < a_stage; });
+		return a_waited >= HELD_DUE_LIMIT || std::ranges::none_of(a_waiting, [&](std::uint16_t a_waits) { return a_waits < a_stage; });
 	}
+
+	// What an owner's stage leaves here once it has really been set (its script in the owner's game, or the owner's set here
+	// with its EACH acts, SetHeldStage): the objective its EACH acts show (the scenes' and travellers' 20: 100), or the
+	// stage its script sets at once (the assaults' 40: their 200). A held stage marked done here leaves neither, and a held
+	// mark is written into the save (QuestStageLayout::MarkDone sets the stage's done bit): a save made while following, then
+	// loaded alone or with the run no longer followed, would keep the owner's stage done with nothing of it, so the player's
+	// own play could never set it (their own robots killed, the 40 does nothing, no 200: the job stuck, DLC01PlayerOnRadiant
+	// at 1). a_shows: the objective the stage's EACH acts show (kShow), if any.
+	struct HeldTrace
+	{
+		std::uint16_t objective = 0;  // shown by the stage (0: none)
+		std::uint16_t sets = 0;       // set by its script at once (0: none)
+	};
+	inline constexpr std::uint16_t RESCUE_STAGE = 40;  // the assaults' 40 (the attackers dead), which sets ...
+	inline constexpr std::uint16_t JOB_COUNTED = 200;  // ... their 200 (CompleteRadiantQuest)
+	inline HeldTrace TraceOf(std::uint16_t a_stage, std::optional<std::uint16_t> a_shows)
+	{
+		if (a_shows && *a_shows != 0) {
+			return { .objective = *a_shows };
+		}
+		if (a_stage == RESCUE_STAGE) {
+			return { .sets = JOB_COUNTED };
+		}
+		return {};
+	}
+
+	// Whether an owner's stage done here is a held mark left over (its trace missing): to be let go (its done bit cleared)
+	// where the run isn't followed (after a load, the run followed no more), and taken among the holds where it is (so it is
+	// let go once the run isn't). A stage with no trace known is never cleared. a_done: the quest's stages done here;
+	// a_shown: its objectives shown (displayed or completed).
+	inline bool HeldLeftover(const HeldTrace& a_trace, std::span<const std::uint16_t> a_done, std::span<const std::uint16_t> a_shown)
+	{
+		if (a_trace.objective != 0) {
+			return std::ranges::find(a_shown, a_trace.objective) == a_shown.end();
+		}
+		if (a_trace.sets != 0) {
+			return std::ranges::find(a_done, a_trace.sets) == a_done.end();
+		}
+		return false;
+	}
+
+	// How long after a load the leftover held marks are looked for (HeldLeftover): a save can hold a stage's fragment on its
+	// Papyrus stack, which sets the trace (the 40's SetStage 200) a moment after the load.
+	inline constexpr auto HELD_REPAIR_WAIT = std::chrono::seconds{ 5 };
 
 	// ---- Preston's attacks (Entry::attack) --------------------------------------------------------
 

@@ -2577,6 +2577,11 @@ namespace Spawns
 		}
 	}
 
+	bool StopsBooked()
+	{
+		return WorldSync::InWorld() && LocalPlayer() != 0;
+	}
+
 	std::vector<std::uint32_t> RunActors(std::uint32_t a_quest)
 	{
 		std::vector<Removal> found;
