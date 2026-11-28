@@ -1,7 +1,7 @@
 {
  "release": "0.23.2",
  "known_issues": [],
- "updated": "2026-11-28T11:29:59+00:00",
+ "updated": "2026-11-28T13:11:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2193,8 +2193,8 @@
    "title": "Settlements: a container the host built and its copy in the friend's game don't hold the same loot (needs a protocol change)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed at d8eb18e; rig next",
+   "stage": 5,
+   "note": "Merged 7fd8625; rig passed rejoin, restart, scrap",
    "pr": 653
   },
   {
@@ -4907,8 +4907,8 @@
    "title": "Quests batch A: host-owned settlement events shared (Castle siege, its attackers and vertibird drops, synth infiltrators, refugees job)",
    "kind": "feature",
    "priority": 2,
-   "stage": 4,
-   "note": "Rig: hold and end once pass",
+   "stage": 5,
+   "note": "Merged fe65ec1",
    "pr": 654
   },
   {
