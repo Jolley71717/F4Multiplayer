@@ -1182,9 +1182,9 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 
 namespace
 {
-	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4)
+	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4, bool a_running = true)
 	{
-		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
+		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, a_running, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
 	}
 }
 
@@ -1220,6 +1220,7 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	CHECK(!SetAfterWith(mq204, 10, { 10 }));       // only the row's stage
 	CHECK(!SetAfterWith(mq204, 15, { 10 }));
 	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kCoast));  // the row is Fallout4.esm's
+	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kFallout4, false));  // MQ204 doesn't run here: never started by the row
 	// Another quest: none.
 	CHECK(!SetAfterWith(0x0229EA, 5, { 10 }));
 	CHECK(!SetAfterWith(0x0229FC, 5, { 99 }));     // MS07's 5 is set by 99's own script (GOES_BACK's follow, not 5)
@@ -1234,6 +1235,10 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 		CHECK(!SetAfterWith(assault, 20, { 10, 30, 40, 200 }, File::kRobot)); // the job done: a 20 now would leave the global at 1
 		CHECK(!SetAfterWith(assault, 30, { 10, 30 }, File::kRobot));
 		CHECK(!SetAfterWith(assault, 20, { 10, 30 }));                       // the rows are DLCRobot.esm's
+		// Stopped here (the run stopped while the owner's 20 waited in the queue: its 1000 done, no 200): passed, so the 20
+		// never starts the quest again as an empty job holding DLC01PlayerOnRadiant at 1.
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 1000 }, File::kRobot, false));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }, File::kRobot, false));
 	}
 	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
 		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));

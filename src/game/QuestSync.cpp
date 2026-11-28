@@ -1045,7 +1045,7 @@ namespace QuestSync
 			}
 			const auto id = a_quest->GetFormID() & 0x00FFFFFF;
 			const auto done = [&](std::uint16_t a_other) { return QuestStageLayout::IsStageDone(a_quest, a_other); };
-			return StageRules::WentBack(*file, id, a_stage, done) || StageRules::SetAfterHigher(*file, id, a_stage, done);
+			return StageRules::WentBack(*file, id, a_stage, done) || StageRules::SetAfterHigher(*file, id, a_stage, (a_quest->data.flags & QUEST_RUNNING) != 0, done);
 		}
 
 		// Stages only move forward: never undo progress a player already has. A stage this quest is

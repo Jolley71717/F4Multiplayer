@@ -1387,7 +1387,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   again, else let go, so the player's own play sets it with its script. The 200 (CompleteRadiantQuest: `DLC01MQ03Count` + 1, which unlocks Headhunting) is a plain stage:
   the owner's own 40 sets it there, and each game takes each stage of a run once (Book), so the job counts once in
   each. An assault's 20 (the hand-out) is taken from the owner even where this game's own 30 came first (its player
-  near the box as the run started here, which would pass the 20 as behind 30: `StageRules::SETS_AFTER`), until its 200. One run per trigger: jobs given in two games can pick one trigger box; the one whose job
+  near the box as the run started here, which would pass the 20 as behind 30: `StageRules::SETS_AFTER`), until its 200, and only while the quest runs here (a 20 that waited past the run's stop here never starts it again). One run per trigger: jobs given in two games can pick one trigger box; the one whose job
   isn't handed out yet gives way, and where both were handed out the lower player id's stands; a run whose player is
   in it (30, 35, 40, 50, 200, 500 done) never gives way, and a second one is then each player's own
   (`RadiantRules::JudgeClash`: never both give way). A run here that is the same player's as their new one (they
@@ -1402,7 +1402,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   aliases made: booked with Spawns in a session (booked again every 3 s while it runs, as the session's end drops
   what is booked), by the console's stopquest out of one (Spawns' Frame runs only in a session) or 9 s after a
   booking that never came; still running 6 s after the console's, the stop is given up (logged): the global is left to the
-  player's own job handed out here, which runs on, and set back for any other run (hollow or followed: no job of the
+  player's own job handed out here (as the stop is given up), which runs on, and set back for any other run (hollow or followed: no job of the
   player's is left on, `RadiantRules::ClearsOnRadiant`), so no save is left unable to roll a job. A quest that stops in the settle, before its
   1000, has its trigger armed directly (RETriggerScript's ReArmTrigger). It stays known (never handed out, never judged at its trigger) until the quest has actually stopped;
   one that stops by itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it

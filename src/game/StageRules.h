@@ -7840,11 +7840,14 @@ namespace StageRules
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
 	// isn't done here yet. Settled here, then, only once it is done here (QuestSync's IsSettled). a_done(stage) says whether
-	// that stage of the same quest is done in this game.
+	// that stage of the same quest is done in this game. Never for a quest that doesn't run here (a_running): its higher
+	// stage done says it ran and stopped, and the lower stage set now would start it again with nothing of the run (an
+	// assault's 20 waiting in the queue as its run was stopped here, its 1000 done: DLC01PlayerOnRadiant set to 1 by an
+	// empty job). Passed then as before, behind the quest's current stage.
 	template <class Done>
-	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Done&& a_done)
+	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_running, Done&& a_done)
 	{
-		return std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
+		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
 	}

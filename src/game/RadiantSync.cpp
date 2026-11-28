@@ -1360,8 +1360,8 @@ namespace RadiantSync
 			bool                             needsRearm = false;
 			bool                             rearmed = false;
 			bool                             clearOnRadiant = false;
-			bool                             playersOwn = false;  // our run, handed out here (its 20): RadiantRules::ClearsOnRadiant
-			std::vector<std::uint32_t>       actors;  // its made actors, read while it ran (Spawns::RunActors)
+			bool                             ours = false;  // the player's own run (shared or not yet), not a friend's: RadiantRules::ClearsOnRadiant
+			std::vector<RE::ObjectRefHandle> actors;  // its made actors, read while it ran (Spawns::RunActors)
 			std::string                      why;
 		};
 		std::vector<TriggerStop> triggerStops;
@@ -1392,7 +1392,7 @@ namespace RadiantSync
 			stop.stopAt = stop.rearmAt;
 			stop.needsRearm = steps.rearm;
 			stop.clearOnRadiant = steps.clearOnRadiant;
-			stop.playersOwn = a_ours && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(a_quest));
+			stop.ours = a_ours;
 			stop.actors = Spawns::RunActors(id);
 			stop.why = std::move(a_why);
 			REX::INFO("RadiantSync: {:08X} '{}' at the trigger {:08X} is stopped: {} ({})", id, QuestName(a_quest), stop.trigger, stop.why,
@@ -1442,6 +1442,8 @@ namespace RadiantSync
 				facts.stoppedDirect = it->directAt.has_value();
 				facts.giveUpDue = it->directAt && a_now - *it->directAt >= RadiantRules::STOP_GIVE_UP_WAIT;
 				const auto step = RadiantRules::NextStopStep(facts);
+				// Read as the stop is given up, not as it began: our run not handed out yet as it gave way may be by now (its 20).
+				const bool playersOwn = step == RadiantRules::StopStep::kGiveUp && it->ours && running && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
 				switch (step) {
 				case RadiantRules::StopStep::kWait:
 					++it;
@@ -1502,10 +1504,10 @@ namespace RadiantSync
 					++triggerGivenUp;
 					REX::WARN("RadiantSync: {:08X} still runs {} s after the console's stop: the stop is given up, the job runs on here ({}){}", it->quest,
 						std::chrono::duration_cast<std::chrono::seconds>(a_now - *it->directAt).count(), it->why,
-						it->playersOwn ? "; the player's own job, handed out here: DLC01PlayerOnRadiant left to it" : "; not the player's own job: DLC01PlayerOnRadiant set back all the same");
+						playersOwn ? "; the player's own job, handed out here: DLC01PlayerOnRadiant left to it" : "; not the player's own job: DLC01PlayerOnRadiant set back all the same");
 					break;
 				}
-				if (RadiantRules::ClearsOnRadiant(step, it->clearOnRadiant, it->playersOwn) && !OtherHoldsOnRadiant(it->quest)) {
+				if (RadiantRules::ClearsOnRadiant(step, it->clearOnRadiant, playersOwn) && !OtherHoldsOnRadiant(it->quest)) {
 					if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>((it->quest & 0xFF000000u) | RadiantRules::ON_RADIANT_GLOBAL)) {
 						if (global->value != 0.0f) {
 							global->value = 0.0f;
@@ -2051,6 +2053,7 @@ namespace RadiantSync
 		{
 			RadiantRules::Clash verdict = RadiantRules::Clash::kNone;
 			std::uint32_t       quest = 0;  // ours (or the one we follow) at their trigger
+			bool                ours = false;  // that run is the player's own (ClashFacts::ours), not a friend's
 			std::string         why;
 		};
 
@@ -2083,6 +2086,7 @@ namespace RadiantSync
 					self, a_run);
 				out.verdict = RadiantRules::JudgeClash(facts);
 				out.quest = id;
+				out.ours = facts.ours;
 				out.why = facts.sameOwner ? std::string{ facts.sameQuest ? "their older run of it: shared again with the same targets, else stopped for the new one" : "their older run at the trigger, which their game no longer has" } :
 				          !facts.ours     ? std::string{ "a friend's run of it, followed or starting here" } :
 				          facts.engaged   ? std::string{ "our player is in it" } :
@@ -2097,7 +2101,8 @@ namespace RadiantSync
 		// stopped (nothing of it was the player's yet) and theirs started once it has.
 		// a_triggered: a Rogue Robot job of ours giving way at its trigger (RadiantRules::JudgeClash), stopped as the family's
 		// are (StopTriggered: its trigger armed again, its actors removed), not by the console's stop alone.
-		void Replace(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start, const Run& a_run, std::string_view a_why, bool a_triggered = false)
+		// a_ours: that run of ours is the player's own (ClashFacts::ours), not a friend's older one followed here.
+		void Replace(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start, const Run& a_run, std::string_view a_why, bool a_triggered = false, bool a_ours = false)
 		{
 			// Theirs must be one this game can start with their fills before ours is stopped; one that still fails once ours
 			// has stopped (the game's start picks others, or none in time) starts ours again (RestartOwn).
@@ -2118,7 +2123,7 @@ namespace RadiantSync
 			starting = std::move(next);
 			// The stop is over once the game has shut the run down and cleared its fills, a moment later (Frame).
 			if (a_triggered) {
-				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), true);
+				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
@@ -2142,7 +2147,8 @@ namespace RadiantSync
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
 			// One run per trigger (RadiantRules::JudgeClash): a new run of a Rogue Robot job of theirs where one of ours, or
 			// one we follow, runs at its trigger.
-			bool yielded = false;  // ours of the same quest gives way to theirs (kCompare, below)
+			bool yielded = false;      // ours of the same quest gives way to theirs (kCompare, below)
+			bool yieldedOurs = false;  // and that run is the player's own, not a friend's older one (ClashFacts::ours)
 			if ((answer == Answer::kStart || answer == Answer::kCompare) && entry && RadiantRules::IsTriggered(entry->file, entry->quest)) {
 				const auto clash = TriggerClash(a_start, run);
 				if (clash.verdict == RadiantRules::Clash::kKept) {
@@ -2154,6 +2160,7 @@ namespace RadiantSync
 				if (clash.verdict == RadiantRules::Clash::kYields) {
 					if (clash.quest == a_start.quest) {
 						yielded = true;
+						yieldedOurs = clash.ours;
 						++triggerYields;
 					} else if (const auto why = CannotStart(quest, a_start); !why.empty()) {
 						// Ours is stopped only for a run that can start here: else both stay, each player's own (StartHere declines it).
@@ -2165,7 +2172,7 @@ namespace RadiantSync
 						++triggerYields;
 						StopTriggered(RE::TESForm::GetFormByID<RE::TESQuest>(clash.quest),
 							std::format("player {}'s run {} of {:08X} '{}' runs at its trigger, and the run here gives way ({})", run.origin, run.serial, a_start.quest, QuestName(quest), clash.why),
-							OursRun(clash.quest) && !followed.Follows(clash.quest));
+							clash.ours);
 					}
 				}
 			}
@@ -2204,7 +2211,7 @@ namespace RadiantSync
 						Share(a_start.quest, run, a_start.stages, "it runs here with the same targets", a_start.fills);
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
-						Replace(quest, a_start, run, FirstDecisive(mismatches), true);
+						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
 					} else if (RadiantRules::Replaces(a_start.quest, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {

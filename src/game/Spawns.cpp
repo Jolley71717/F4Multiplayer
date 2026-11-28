@@ -2582,26 +2582,26 @@ namespace Spawns
 		return WorldSync::InWorld() && LocalPlayer() != 0;
 	}
 
-	std::vector<std::uint32_t> RunActors(std::uint32_t a_quest)
+	std::vector<RE::ObjectRefHandle> RunActors(std::uint32_t a_quest)
 	{
 		std::vector<Removal> found;
 		if (a_quest != 0) {
 			GatherRunActors(a_quest, found);
 		}
-		std::vector<std::uint32_t> out;
+		std::vector<RE::ObjectRefHandle> out;
 		for (const auto& removal : found) {
-			if (const auto ref = removal.handle.get(); ref && !std::ranges::contains(out, ref->GetFormID())) {
-				out.push_back(ref->GetFormID());
+			if (removal.handle && !std::ranges::contains(out, removal.handle)) {
+				out.push_back(removal.handle);
 			}
 		}
 		return out;
 	}
 
-	void RemoveRunActors(std::uint32_t a_quest, const std::vector<std::uint32_t>& a_locals)
+	void RemoveRunActors(std::uint32_t a_quest, const std::vector<RE::ObjectRefHandle>& a_actors)
 	{
-		for (const auto local : a_locals) {
-			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local)) {
-				pendingRemovals.push_back({ actor->GetHandle(), a_quest });
+		for (const auto& handle : a_actors) {
+			if (handle) {
+				pendingRemovals.push_back({ handle, a_quest });  // Frame takes only one that still is an actor (a deleted one's handle is stale)
 			}
 		}
 	}

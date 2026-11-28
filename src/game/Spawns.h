@@ -100,13 +100,14 @@ namespace Spawns
 	[[nodiscard]] bool StopsBooked();
 
 	// The actors a stop of the quest's run would remove now (StopQuestRun: its created aliases' and the loaded ones they
-	// made), by their form IDs: read while it runs, for a run that may stop without our stop and clear its aliases first
-	// (RadiantSync's TriggerStop: an assault's own 1000 completes it).
-	[[nodiscard]] std::vector<std::uint32_t> RunActors(std::uint32_t a_quest);
+	// made), by their handles: read while it runs, for a run that may stop without our stop and clear its aliases first
+	// (RadiantSync's TriggerStop: an assault's own 1000 completes it). Handles, not form IDs: the game hands a deleted
+	// actor's FF form ID to the next reference it makes, and a removal by that ID would take an actor of something else.
+	[[nodiscard]] std::vector<RE::ObjectRefHandle> RunActors(std::uint32_t a_quest);
 
 	// Those actors (RunActors, read earlier) removed from Frame as a stopped run's are: a friend's copy and our companion
 	// left alone, as StopQuestRun leaves them.
-	void RemoveRunActors(std::uint32_t a_quest, const std::vector<std::uint32_t>& a_locals);
+	void RemoveRunActors(std::uint32_t a_quest, const std::vector<RE::ObjectRefHandle>& a_actors);
 
 	// Random encounters (Encounters.h), for their runs shared (EncounterRuns.h): whether a quest is an encounter in our
 	// game's files; whether our run of one stands for good (Encounters::Book::Stands; nothing when the book knows no run

@@ -583,7 +583,7 @@ namespace Sim
 			if (it != quests.end() && (a_id >> 24) == 0) {
 				const auto done = [&](std::uint16_t a_other) { return it->second.done.contains(a_other); };
 				if (StageRules::WentBack(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, done) ||
-					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, done)) {
+					StageRules::SetAfterHigher(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, it->second.running, done)) {
 					return it->second.done.contains(a_stage);
 				}
 			}
