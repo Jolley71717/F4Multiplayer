@@ -20,9 +20,6 @@
 #include <intrin.h>
 #include <thread>
 
-// user32 (windows.h clashes with CommonLibF4's names).
-extern "C" __declspec(dllimport) unsigned int __stdcall MapVirtualKeyW(unsigned int a_code, unsigned int a_mapType);
-
 namespace FriendBot
 {
 	namespace
@@ -118,7 +115,7 @@ namespace FriendBot
 		// ---- the bot ----
 
 		Plan                                bot;
-		bool                                aiDriven = false;        // we set the player AI-driven and have not let go
+		std::atomic<bool>                   aiDriven{ false };       // we set the player AI-driven and have not let go (the hook reads it off the main thread)
 		std::uint32_t                       madePackage = 0;         // the form id of the package we gave the player
 		std::uint32_t                       drivenTarget = 0;        // the package's target (the host's stand-in), or 0
 		std::uint32_t                       drivenNear = 0;          // the reference the package's place is near
@@ -276,24 +273,32 @@ namespace FriendBot
 		UnderAIFn                  originalUnderAI = nullptr;
 		std::uintptr_t             saveReturn = 0;  // where the save check's call returns to: the hook tells the two askers apart by it
 		bool                       installed = false;
-		std::atomic<std::uint32_t> offMainAsks{ 0 };  // asked off the main thread while driving: left as the engine answers
+		std::atomic<std::uint32_t> askedOffMain{ 0 };  // FriendBotPlan::ASKED_* bits: asked off the main thread while driving, let go next frame
+		std::atomic<std::uint32_t> offMainAsks{ 0 };   // how many times, for the status line
 
-		// In place of GetUnderAIControl, where the save check and the Pip-Boy key ask it: the bot lets go first when it
-		// drives the player (on the main thread, where the bot runs; elsewhere the engine's answer stands), so the engine
-		// answers as for a player nobody drives.
+		// In place of GetUnderAIControl, where the save check and the Pip-Boy key ask it, while the bot drives the player
+		// (FriendBotPlan::EngineAsks): on the main thread, where the bot runs, it lets go first and the engine answers as for
+		// a player nobody drives; off it (the keys' handlers run in the engine's input job), the answer is "not AI-driven"
+		// and the next frame lets go: the save itself is written on the main thread, which asks again before it.
 		bool UnderAIHook(RE::PlayerCharacter* a_player)
 		{
-			if (aiDriven) {
-				if (std::this_thread::get_id() == mainThread) {
-					const bool        save = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == saveReturn;
-					const std::string why = save ? "a save is asked for" : "the Pip-Boy key";
+			const bool save = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == saveReturn;
+			switch (FriendBotPlan::EngineAsks(aiDriven, std::this_thread::get_id() == mainThread)) {
+			case FriendBotPlan::Ask::kEngineAnswers:
+				break;
+			case FriendBotPlan::Ask::kLetGoNow:
+				{
+					const std::string why = FriendBotPlan::AskedWhy(save ? FriendBotPlan::ASKED_SAVE : FriendBotPlan::ASKED_PIPBOY);
 					Release(why);
 					bot.LetGoFor(Clock::now(), FriendBotPlan::LET_GO_HOLD, why);
 					target.reset();
 					++engineLetGoes;
-				} else if (offMainAsks.fetch_add(1, std::memory_order_relaxed) < 3) {
-					REX::WARN("FriendBot: the engine asked whether the player is AI-driven off the main thread; left as it answers");
+					break;
 				}
+			case FriendBotPlan::Ask::kNotDrivenLater:
+				askedOffMain.fetch_or(save ? FriendBotPlan::ASKED_SAVE : FriendBotPlan::ASKED_PIPBOY);
+				offMainAsks.fetch_add(1, std::memory_order_relaxed);
+				return false;
 			}
 			return originalUnderAI(a_player);
 		}
@@ -317,31 +322,12 @@ namespace FriendBot
 
 		// ---- the person playing takes over: the game's own keys ----
 
-		// The keys the game binds in play (its control map's main gameplay context), as virtual-key codes, less the ones
-		// FriendBotPlan::TakesOver keeps from taking over. Read again every KEYS_EVERY (the person may rebind them).
-		using WatchedKey = std::pair<std::uint32_t, std::string>;  // a virtual key, its user event
-		std::vector<WatchedKey>  watchedKeys;
-		Clock::time_point        keysReadAt{};
-		FriendBotPlan::KeyEdges  keyEdges;
-		constexpr auto           KEYS_EVERY = std::chrono::seconds(10);
-
-		// A DirectInput scan code (the control map's keyboard keys) as a virtual key; 0x80 and up are the E0-prefixed ones.
-		std::uint32_t ScanToVirtualKey(std::int32_t a_scan)
-		{
-			constexpr unsigned int VSC_TO_VK_EX = 3;
-			if (a_scan <= 0 || a_scan > 0xFF) {
-				return 0;
-			}
-			const unsigned int code = a_scan >= 0x80 ? (0xE000u | static_cast<unsigned int>(a_scan & 0x7F)) : static_cast<unsigned int>(a_scan);
-			return MapVirtualKeyW(code, VSC_TO_VK_EX);
-		}
-
-		// The control map's mouse buttons (0 left, 1 right, 2 middle, 3 and 4 the side buttons) as virtual keys.
-		std::uint32_t MouseToVirtualKey(std::int32_t a_button)
-		{
-			constexpr std::array<std::uint32_t, 5> KEYS{ 0x01, 0x02, 0x04, 0x05, 0x06 };
-			return a_button >= 0 && a_button < static_cast<std::int32_t>(KEYS.size()) ? KEYS[static_cast<std::size_t>(a_button)] : 0;
-		}
+		// The keys the game binds in play (its control map's main gameplay context) that take over (FriendBotPlan::KeysToWatch).
+		// Read again every KEYS_EVERY (the person may rebind them).
+		std::vector<FriendBotPlan::WatchedKey> watchedKeys;
+		Clock::time_point                      keysReadAt{};
+		FriendBotPlan::KeyEdges                keyEdges;
+		constexpr auto                         KEYS_EVERY = std::chrono::seconds(10);
 
 		void ReadKeys()
 		{
@@ -351,18 +337,17 @@ namespace FriendBot
 			if (!context) {
 				return;
 			}
-			const auto add = [&](RE::INPUT_DEVICE a_device, auto&& a_toKey) {
+			std::vector<FriendBotPlan::Binding> bindings;
+			const auto add = [&](RE::INPUT_DEVICE a_device, FriendBotPlan::KeyDevice a_as) {
 				for (const auto& mapping : context->deviceMappings[static_cast<std::size_t>(a_device)]) {
-					const auto             name = mapping.eventID.c_str();
-					const std::string_view event = name ? std::string_view{ name } : std::string_view{};
-					const auto             key = a_toKey(mapping.inputKey);
-					if (key != 0 && FriendBotPlan::TakesOver(event) && std::ranges::find(watchedKeys, key, &WatchedKey::first) == watchedKeys.end()) {
-						watchedKeys.emplace_back(key, std::string{ event });
-					}
+					const auto name = mapping.eventID.c_str();
+					bindings.push_back({ name ? std::string{ name } : std::string{}, a_as, mapping.inputKey,
+						static_cast<std::uint32_t>(mapping.userEventGroupFlag.underlying()) });
 				}
 			};
-			add(RE::INPUT_DEVICE::kKeyboard, ScanToVirtualKey);
-			add(RE::INPUT_DEVICE::kMouse, MouseToVirtualKey);
+			add(RE::INPUT_DEVICE::kKeyboard, FriendBotPlan::KeyDevice::kKeyboard);
+			add(RE::INPUT_DEVICE::kMouse, FriendBotPlan::KeyDevice::kMouse);
+			watchedKeys = FriendBotPlan::KeysToWatch(bindings);
 		}
 
 		// The game's key the person playing pressed this frame, as "<user event> (key 0x..)", while a_watch says the bot drives
@@ -379,15 +364,15 @@ namespace FriendBot
 			}
 			std::vector<FriendBotPlan::KeyEdges::Key> keys;
 			keys.reserve(watchedKeys.size());
-			for (const auto& [key, event] : watchedKeys) {
-				keys.push_back({ key, Hotkeys::Held(key) });
+			for (const auto& watched : watchedKeys) {
+				keys.push_back({ watched.key, Hotkeys::Held(watched.key) });
 			}
 			const auto pressed = keyEdges.Poll(keys);
 			if (!pressed) {
 				return std::nullopt;
 			}
-			const auto it = std::ranges::find(watchedKeys, *pressed, &WatchedKey::first);
-			return std::format("{}, key {:#04x}", it != watchedKeys.end() ? it->second : std::string{ "?" }, *pressed);
+			const auto it = std::ranges::find(watchedKeys, *pressed, &FriendBotPlan::WatchedKey::key);
+			return std::format("{}, key {:#04x}", it != watchedKeys.end() ? it->userEvent : std::string{ "?" }, *pressed);
 		}
 
 		// The load doors near where the host was last seen, and the one they took.
@@ -487,11 +472,11 @@ namespace FriendBot
 				distance = std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 			}
 			const auto& door = bot.DoorTaken();
-			return std::format("friendbot={} state={}{} mode={} host={} hostDist={:.0f} aiDriven={} package={:08X} made={} door={} doorsUsed={} target={} aim={} fire={} letGoes={} takeovers={} last=\"{}\"",
+			return std::format("friendbot={} state={}{} mode={} host={} hostDist={:.0f} aiDriven={} package={:08X} made={} door={} doorsUsed={} target={} aim={} fire={} letGoes={} offThreadAsks={} takeovers={} last=\"{}\"",
 				Name(bot.Wanted()), Name(bot.Now()), bot.Pause().empty() ? std::string{} : std::format(" (\"{}\")", bot.Pause()), Name(bot.Package()),
-				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven, madePackage, packagesMade,
+				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
-				fireFrames, engineLetGoes, bot.Takeovers(), lastLine);
+				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine);
 		}
 	}
 
@@ -605,6 +590,19 @@ namespace FriendBot
 		}
 		facts.target = target;
 		facts.door = pendingDoor;
+
+		// The engine asked off the main thread whether the player is AI-driven (the Pip-Boy key, quick save) and was told no:
+		// let go now, as the main thread's ask would have.
+		if (const auto asked = askedOffMain.exchange(0)) {
+			const auto why = FriendBotPlan::AskedWhy(asked);
+			REX::INFO("FriendBot: the engine asked off the main thread whether the player is AI-driven ({}; {} asks so far): told no, let go now", why,
+				offMainAsks.load(std::memory_order_relaxed));
+			Release(why);
+			bot.LetGoFor(now, FriendBotPlan::LET_GO_HOLD, why);
+			target.reset();
+			facts.target.reset();
+			++engineLetGoes;
+		}
 
 		// One of the game's keys pressed by the person playing, while the bot drives with no menu up: the player is theirs again.
 		if (const auto key = KeyTakingOver(now, bot.WatchesKeys() && facts.inGame && !facts.loading && !facts.menu && !facts.dialogue)) {

@@ -11,14 +11,18 @@
 # console coc; both games to the Institute's concourse
 # ($INNER, its doors lead to other interiors) by console coc and both players placed near one of its doors by console setpos;
 # there a raider placed by dev spawnenemies in the host's game for the fight (in Diamond City it was placed out of the friend's
-# sight, among the guards); a conversation started by the console's activate when the friend's real E does nothing.
+# sight, among the guards) and made to fight the host by console startcombat (placed 500 units off, it was seen to take
+# 30 s and more to start, or never, in the 40 s the step gives); a conversation started by the console's activate when the
+# friend's real E does nothing; `friendbot follow` before the save-load and takeover steps when an earlier step left the
+# bot waiting (said so).
 # (Vault 81 was the first choice: arrived by coc, its intercom's conversation held the friend's game and nothing ended it.)
 # Steps (each gets its own verdict line, "step <name>: YES|NO - why", in the REPRO convention: YES = the bot failed it):
 #   follow-int   the host walks off in the office; the friend comes within 250 units in 30 s
 #   door-out     the host goes out through the office's door; the friend is in the host's cell (Diamond City) in 90 s
 #   follow-ext   the host walks 600 units off outside; the friend comes within 400 units in 40 s
 #   wait         friendbot wait; the host walks 600 units off; the friend stays within 150 units; friendbot follow brings it back
-#   fight        (in the Institute, after door-int) a raider 500 units from the host; the friend's log says "FriendBot: fight" and its pad fires in 40 s
+#   fight        (in the Institute, after door-int) a raider 500 units from the host, made to fight the host; the friend's log says
+#                "FriendBot: fight" and its pad fires (more fire frames than before the step) in 60 s
 #   door-in      the host goes in through the nearest load door; the friend is in the host's cell in 90 s
 #   keys         the friend's own Pip-Boy key works while the bot drives: a real Tab opens the VM's Pip-Boy, the bot letting go
 #                first ("let go of the player (the Pip-Boy key)")
@@ -28,9 +32,11 @@
 #                took over): the bot lets go; the conversation ended (and friendbot follow after a takeover), it drives again
 #   save-load    while the bot drives: the VM's quick save (a real F5) and the console's save each make a save, the bot letting
 #                go first ("a save is asked for") and driving again after; then a quick load (a real F9) and the console's load
-#                of that save each load, and the bot drives again after each
-#   takeover     a real W on the VM while the bot drives: the bot lets go and waits ("the player took over"), stays let go
-#                as the host walks off, and friendbot follow hands the player back
+#                of that save each load, and the bot drives again after each. A quick load loads the newest quick save (the
+#                engine picks the newest save named Quicksave*), so it is no test when the quick save made none
+#   takeover     a real W on the VM while the bot drives: the bot lets go and waits ("the player took over (Forward, key 0x57)"),
+#                stays let go as the host walks off, and friendbot follow hands the player back. No key of a save, a load or a
+#                menu (F5, F9, Tab) takes over in the steps before (a takeover named for one fails save-load)
 #   door-int     in the Institute's concourse, the host goes through a load door to another interior; the friend follows in 90 s
 #   off          friendbot off: aiDriven=false
 #   no-crash     both games still in the game, no new crash log on either machine
@@ -65,6 +71,8 @@ step() {
 crashes() { if [ "$1" = host ]; then ls "$HOST_F4SE"/crash-*.log 2>/dev/null | wc -l; else vmssh '(Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\F4SE\crash-*.log" -ErrorAction SilentlyContinue).Count'; fi; }
 CRASH_HOST=$(crashes host); CRASH_VM=$(crashes vm)
 st() { field "$(bot status)" "$1"; }
+# following <step>: the bot told to follow again (set-up, said) if an earlier step left it waiting
+following() { if [ "$(st friendbot)" != follow ]; then say "$1: friendbot follow (set-up: the bot was told '$(st friendbot)' by an earlier step)"; bot follow >/dev/null; sleep 2; fi; }
 driven() { [ "$(st aiDriven)" = true ]; }
 let_go() { [ "$(st aiDriven)" = false ] && [ "$(st state)" = paused ]; }
 follow_close() { d=$(dist_host_vm); is_int "$d" && [ "$d" -lt "${NEAR:-400}" ]; }
@@ -200,8 +208,10 @@ sleep 3
 
 say "save-load: while the bot drives, a quick save (a real F5), the console's save, a quick load (a real F9) and the console's load"
 newest_vm() { vmssh '(Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\Saves\*.fos" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).Name'; }
-SL_FAIL=""; SL_DONE=""
+SL_FAIL=""; SL_DONE=""; QS_MADE=""
 sl() { SL_FAIL="$SL_FAIL; $*"; }
+following save-load
+rmark vm sl
 # sl_save <label> <mark> <command...>: a save while the bot drives; it must be written, let go of first, and driven after
 sl_save() {
 	local label=$1 mark=$2 before; shift 2
@@ -223,19 +233,28 @@ sl_load() {
 	need_session
 }
 sl_save quicksave qsave rkey vm $VK_F5 80
+case "$(newest_vm)" in Quicksave*) QS_MADE=1 ;; esac
 sl_save console-save csave dc vm "console save friendbotrig"
 [ "$(newest_vm)" = friendbotrig.fos ] || sl "console-save: the newest save is '$(newest_vm)', not friendbotrig.fos"
-sl_load quickload qload rkey vm $VK_F9 80
+if [ -n "$QS_MADE" ]; then sl_load quickload qload rkey vm $VK_F9 80
+else sl "quickload: no test (the quick save made no save, and F9 loads the newest quick save)"; fi
+following save-load
 sl_load console-load cload dc vm "console load friendbotrig"
+# No key of a save or a load (F5, F9) is the person playing taking over, nor anything else pressed in this step.
+if rsince vm sl | grep -q 'FriendBot: the player took over'; then sl "a key took the player over during save-load: $(rsince vm sl | grep -oE 'the player took over \([^)]*\)' | head -1)"; following save-load; fi
 if [ -z "$SL_FAIL" ]; then step save-load NO "each let go first and drove again after:$SL_DONE ($(st letGoes) let-goes the engine asked for)"
 else step save-load YES "${SL_FAIL#; } (worked:${SL_DONE:- none})"; fi
 
 say "takeover: a real W on the VM while the bot drives (the person playing takes over); friendbot follow hands back"
+following takeover
 NEAR=250 wait_for 30 driven
 rmark vm take
 rkey vm $VK_W 300
 took() { rsince vm take | grep -q 'FriendBot: the player took over' && [ "$(st aiDriven)" = false ] && [ "$(st state)" = wait ]; }
-if wait_for 5 took; then
+if wait_for 5 took && ! rsince vm take | grep -q 'FriendBot: the player took over (Forward,'; then
+	step takeover YES "a real W took over as another key: $(rsince vm take | grep -oE 'the player took over \([^)]*\)' | head -1)"
+	bot follow >/dev/null
+elif took; then
 	why="$(rsince vm take | grep -oE 'the player took over \([^)]*\)' | head -1)"
 	host_walk 500 0; sleep 5
 	if driven; then step takeover YES "$why, but it drove again with no friendbot follow"
@@ -263,14 +282,16 @@ sleep 4
 door_step door-int "$INNER_DOOR"
 dc vm status | grep -q 'interior=true' || step door-int YES "the friend's cell is not an interior"
 
-say "fight: a raider 500 units from the host (dev spawnenemies, set-up)"
+say "fight: a raider 500 units from the host (dev spawnenemies, set-up), made to fight the host (console startcombat, set-up)"
 rmark vm fight
+FIRE0=$(st fire); is_int "$FIRE0" || FIRE0=0
 R=$(dc host "spawnenemies $RAIDER 1 500" | grep -oE 'ids=[^ ]*' | cut -d= -f2 | cut -d, -f1)
 if [ -z "$R" ]; then step fight YES "no test: the host's game placed no raider (dev spawnenemies $RAIDER 1 500)"
 else
-	fought() { rsince vm fight | grep -q 'FriendBot: fight' && [ "$(st fire)" -gt 0 ] 2>/dev/null; }
-	if wait_for 40 fought; then step fight NO "$(rsince vm fight | grep 'FriendBot: fight' | head -1 | grep -oE 'fight [0-9A-F]+'); aim=$(st aim) fire=$(st fire)"
-	else step fight YES "the friend's bot did not fight the raider $R in 40 s (fight lines: $(rsince vm fight | grep -c 'FriendBot: fight'), fire=$(st fire))"; fi
+	sleep 2; dc host "console $R.startcombat 14" >/dev/null
+	fought() { rsince vm fight | grep -q 'FriendBot: fight' && [ "$(st fire)" -gt "$FIRE0" ] 2>/dev/null; }
+	if wait_for 60 fought; then step fight NO "$(rsince vm fight | grep 'FriendBot: fight' | head -1 | grep -oE 'fight [0-9A-F]+'); aim=$(st aim) fire=$(st fire) (from $FIRE0)"
+	else step fight YES "the friend's bot did not fight the raider $R in 60 s (fight lines: $(rsince vm fight | grep -c 'FriendBot: fight'), fire=$(st fire) from $FIRE0)"; fi
 	dc host "console $R.kill" >/dev/null
 fi
 sleep 5

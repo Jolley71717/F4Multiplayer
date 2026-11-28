@@ -30,13 +30,26 @@
 //    PlayerCharacter::GetUnderAIControl (+D6A3D0, id 2233042; aiControlledPackage is bit 1 of +DFE) says yes, at +0xF7. The
 //    console's save, the pause menu's, quick save, autosave, the save before a load and the save before sleeping all ask it
 //    (BGSSaveLoadManager::SaveGame itself, +BF9330, asks it first), before the pre-save event the bot used to let go on.
-//    The loads ask nothing of it (IsLoadingAllowed +BFB5B0, the load job +BF98D0).
+//    The loads ask nothing of it: quick load is QuickSaveLoadHandler::HandleEvent (+10773C0, id 2249427) ->
+//    IsLoadingAllowed (+BFB5B0) -> QueueSaveLoadTask(0x10) (+BFE9E0) -> the task's turn in the manager's update, which
+//    loads the newest save whose name begins "Quicksave" (+BFD350 compares the first 9 letters); no call of
+//    GetUnderAIControl and no inline test of its bit on that way. So a quick load with no quick save before it loads
+//    nothing (the rig, 2026-11-28: F5 had been refused, then F9 did nothing).
 //  - the Pip-Boy key: PipboyHandler::HandleEvent (+1077010, id 2249426) asks GetUnderAIControl at +0x9C and does nothing
 //    on yes. The rest of the keys go to an AI-driven player's controls, which the package's movement overrides.
-// So FriendBot.cpp hooks both calls: asked while the bot drives, it lets go first (LetGoFor), and the engine's answer is
-// the one it gives a player nobody drives. The bot picks up again by itself once LET_GO_HOLD has passed and nothing else
-// holds it (the pause menu, the Pip-Boy, a loading screen). Any other key of the game's own (TakesOver) hands the player
-// back to the person playing for good: the bot waits until `friendbot follow`.
+// The keys' handlers (the Pip-Boy's, quick save's) run off the main thread, in the engine's input job (the rig saw the
+// Pip-Boy key's three asks for one Tab on three worker threads), where the bot can't let go (it changes the player's
+// AI). The save is written on the main thread only: quick save's handler queues it (QueueSaveLoadTask(8)) and the
+// manager's update asks IsSavingAllowed again on the main thread before BGSSaveLoadManager::SaveGame (+BF9330), which asks
+// it once more as it begins, before the pre-save event; every other save (the console's, autosave, the pause menu's) goes
+// through SaveGame too.
+// So FriendBot.cpp hooks both calls (EngineAsks says what each ask does): asked on the main thread while the bot drives,
+// it lets go first (LetGoFor), and the engine's answer is the one it gives a player nobody drives; asked off it, the
+// answer is "not AI-driven" (the key's handler goes on: the Pip-Boy opens, the quick save is queued) and the main
+// thread's next frame lets go (AskedWhy). No save is written AI-driven: its main-thread asks come after that frame or
+// let go themselves. The bot picks up again by itself once LET_GO_HOLD has passed and nothing else holds it (the pause
+// menu, the Pip-Boy, a loading screen). Any other key of the game's own (TakesOver) hands the player back to the person
+// playing for good: the bot waits until `friendbot follow`.
 namespace FriendBotPlan
 {
 	using Clock = std::chrono::steady_clock;
@@ -221,16 +234,107 @@ namespace FriendBotPlan
 
 	// ---- the person playing takes over ----
 
-	// The game's user events (its control map's names) whose key does not take the player from the bot: the ones that open
-	// a menu or the console (the bot lets go under a menu and comes back after it, MenuTakesControl in FriendBot.cpp, and
-	// the Pip-Boy key is let through by the hook), and quick save and quick load (the save hook lets go for the save, and a
-	// load lets go before it). Every other key the game binds in play (moving, jumping, E, the weapon's keys) is the person
-	// playing taking over.
-	inline bool TakesOver(std::string_view a_userEvent)
+	// The control map's user-event groups (its last column; RE::UserEvents::USER_EVENT_FLAG) that mark a menu's or the
+	// console's key.
+	inline constexpr std::uint32_t GROUP_MENU = 1u << 3;
+	inline constexpr std::uint32_t GROUP_CONSOLE = 1u << 4;
+
+	// The game's user events (its control map's names, a_groups its groups for the event) whose key does not take the
+	// player from the bot: a key whose job is a save, a load, a menu or the console. Those are quick save and quick load
+	// (the save hook lets go for the save; a load lets go before it), the Pip-Boy and its pages (Pipboy, QuickStats,
+	// QuickInventory, QuickData, QuickMap, QuickRadio: the hook lets the key through and the bot lets go under the menu),
+	// pause, favourites and its hotkeys, the console, screenshots and the free camera's path, by name and by group, so a
+	// menu key the game or a mod adds is kept out too. Every other key the game binds in play (moving, jumping, E, the
+	// weapon's keys) is the person playing taking over.
+	inline bool TakesOver(std::string_view a_userEvent, std::uint32_t a_groups = 0)
 	{
-		constexpr std::string_view KEPT[] = { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "Screenshot", "Wait", "QuickInventory",
-			"QuickData", "QuickMap" };
-		return !a_userEvent.empty() && std::ranges::find(KEPT, a_userEvent) == std::end(KEPT);
+		constexpr std::string_view KEPT[] = { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "ConsoleToggles", "Screenshot", "CameraPath",
+			"Wait", "Quickkeys", "QuickStats", "QuickInventory", "QuickData", "QuickMap", "QuickRadio" };
+		return !a_userEvent.empty() && (a_groups & (GROUP_MENU | GROUP_CONSOLE)) == 0 && std::ranges::find(KEPT, a_userEvent) == std::end(KEPT);
+	}
+
+	// The control map's devices the person playing's keys are read from.
+	enum class KeyDevice : std::uint8_t
+	{
+		kKeyboard,
+		kMouse,
+	};
+
+	// A key's code in the game's control map as the Windows virtual key to watch (GetAsyncKeyState), 0 for none. The
+	// keyboard's codes are virtual keys already (the game's own map: Forward 0x57 W, Quickload 0x78 F9, Run 0x43 C; 0xFF
+	// is no key): reading them as scan codes made C watched as F9, so F9 took over as "Run" (the rig, 2026-11-28). The
+	// mouse's are its buttons, 0 left to 4 the second side button; its wheel and movement (0x800 and up) are no key.
+	inline std::uint32_t WatchKey(KeyDevice a_device, std::int32_t a_code)
+	{
+		if (a_device == KeyDevice::kKeyboard) {
+			return a_code > 0 && a_code < 0xFF ? static_cast<std::uint32_t>(a_code) : 0;
+		}
+		constexpr std::uint32_t MOUSE[] = { 0x01, 0x02, 0x04, 0x05, 0x06 };
+		return a_code >= 0 && a_code < static_cast<std::int32_t>(std::size(MOUSE)) ? MOUSE[a_code] : 0;
+	}
+
+	// One of the control map's bindings in play (its main gameplay context).
+	struct Binding
+	{
+		std::string   userEvent;
+		KeyDevice     device = KeyDevice::kKeyboard;
+		std::int32_t  code = 0;
+		std::uint32_t groups = 0;
+	};
+
+	// A key watched for the person playing taking over, and the user event it is the key of.
+	struct WatchedKey
+	{
+		std::uint32_t key = 0;
+		std::string   userEvent;
+	};
+
+	// The keys that take over (TakesOver), one entry a key: a key that any kept event has as well (a save's, a load's, a
+	// menu's) is never watched, whatever else it does.
+	inline std::vector<WatchedKey> KeysToWatch(const std::vector<Binding>& a_bindings)
+	{
+		std::vector<std::uint32_t> kept;
+		for (const auto& b : a_bindings) {
+			if (const auto key = WatchKey(b.device, b.code); key != 0 && !TakesOver(b.userEvent, b.groups)) {
+				kept.push_back(key);
+			}
+		}
+		std::vector<WatchedKey> watched;
+		for (const auto& b : a_bindings) {
+			const auto key = WatchKey(b.device, b.code);
+			if (key != 0 && TakesOver(b.userEvent, b.groups) && std::ranges::find(kept, key) == kept.end() &&
+				std::ranges::find(watched, key, &WatchedKey::key) == watched.end()) {
+				watched.push_back({ key, b.userEvent });
+			}
+		}
+		return watched;
+	}
+
+	// ---- the engine asks whether the player is AI-driven (a save, the Pip-Boy key) ----
+
+	enum class Ask : std::uint8_t
+	{
+		kEngineAnswers,  // the bot isn't driving: the engine's own answer
+		kLetGoNow,       // the main thread: let go, then the engine's answer (it is the one for a player nobody drives)
+		kNotDrivenLater, // off it: answer "not AI-driven" and let go on the main thread's next frame (AskedWhy)
+	};
+
+	inline Ask EngineAsks(bool a_driving, bool a_mainThread)
+	{
+		return !a_driving ? Ask::kEngineAnswers : a_mainThread ? Ask::kLetGoNow : Ask::kNotDrivenLater;
+	}
+
+	// What asked, off the main thread, since the last frame: bits the hook sets, the frame reads.
+	inline constexpr std::uint32_t ASKED_SAVE = 1u << 0;
+	inline constexpr std::uint32_t ASKED_PIPBOY = 1u << 1;
+
+	// Why the frame lets go for the asks a_asked holds ("" for none): the save's reason first (the rig looks for it).
+	inline std::string AskedWhy(std::uint32_t a_asked)
+	{
+		if (a_asked & ASKED_SAVE) {
+			return "a save is asked for";
+		}
+		return a_asked & ASKED_PIPBOY ? "the Pip-Boy key" : std::string{};
 	}
 
 	// Which watched key went down: a key counts once it has been seen up while watched, so one held as the watch began (the

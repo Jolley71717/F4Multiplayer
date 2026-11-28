@@ -557,18 +557,180 @@ TEST("friend bot: a take-over ends a let-go's hold and does nothing when off")
 	CHECK(off.Takeovers() == 0);
 }
 
+namespace
+{
+	using FriendBotPlan::KeyDevice;
+
+	// The game's own control map in play (Fallout4.exe 1.11.240's ControlMap.txt, its main gameplay context): each user
+	// event's keyboard key (a virtual key), mouse button and groups, as the game loads them; 0xFF is no key.
+	struct GameBinding
+	{
+		const char*   name;
+		std::int32_t  key;
+		std::int32_t  mouse;
+		std::uint32_t groups;
+	};
+	constexpr GameBinding GAME_MAIN_GAMEPLAY[] = {
+		{ "Forward", 0x57, 0xff, 0x1 }, { "Back", 0x53, 0xff, 0x1 }, { "StrafeLeft", 0x41, 0xff, 0x1 }, { "StrafeRight", 0x44, 0xff, 0x1 },
+		{ "Move", 0xff, 0xff, 0x1 }, { "Look", 0xff, 0xa00, 0x2 }, { "PrimaryAttack", 0xff, 0x0, 0x40 }, { "SecondaryAttack", 0xff, 0x1, 0x40 },
+		{ "Melee", 0xa4, 0xff, 0x40 }, { "Activate", 0x45, 0xff, 0x04 }, { "ReadyWeapon", 0x52, 0xff, 0x40 }, { "Pipboy", 0x09, 0xff, 0x108 },
+		{ "TogglePOV", 0x56, 0x2, 0x20 }, { "ZoomIn", 0xff, 0x800, 0x220 }, { "ZoomOut", 0xff, 0x900, 0x220 }, { "Jump", 0x20, 0xff, 0x401 },
+		{ "Sprint", 0xa0, 0xff, 0x1 }, { "VATS", 0x51, 0xff, 0x40 }, { "Sneak", 0xa2, 0xff, 0x81 }, { "Run", 0x43, 0xff, 0x1 },
+		{ "ToggleAlwaysRun", 0x14, 0xff, 0x1 }, { "AutoMove", 0x58, 0xff, 0x1 }, { "Quickkeys", 0x46, 0xff, 0x8 }, { "QuickkeyUp", 0xff, 0xff, 0x8 },
+		{ "Quickkey1", 0x31, 0xff, 0x8 }, { "Quickkey2", 0x32, 0xff, 0x8 }, { "Quickkey3", 0x33, 0xff, 0x8 }, { "Quickkey4", 0x34, 0xff, 0x8 },
+		{ "Quickkey5", 0x35, 0xff, 0x8 }, { "Quickkey6", 0x36, 0xff, 0x8 }, { "Quickkey7", 0x37, 0xff, 0x8 }, { "Quickkey8", 0x38, 0xff, 0x8 },
+		{ "Quickkey9", 0x39, 0xff, 0x8 }, { "Quickkey10", 0x30, 0xff, 0x8 }, { "Quickkey11", 0xbd, 0xff, 0x8 }, { "Quickkey12", 0xbb, 0xff, 0x8 },
+		{ "Quicksave", 0x74, 0xff, 0x0 }, { "Quickload", 0x78, 0xff, 0x0 }, { "Pause", 0x1b, 0xff, 0x8 }, { "Screenshot", 0x2c, 0xff, 0x10 },
+		{ "Console", 0xc0, 0xff, 0x10 }, { "ConsoleToggles", 0x2d, 0xff, 0x10 }, { "CameraPath", 0x7b, 0xff, 0x0 }, { "QuickStats", 0x4b, 0xff, 0x108 },
+		{ "QuickInventory", 0x49, 0xff, 0x108 }, { "QuickData", 0x4a, 0xff, 0x108 }, { "QuickMap", 0x4d, 0xff, 0x108 }, { "QuickRadio", 0x4f, 0xff, 0x108 },
+	};
+
+	std::vector<FriendBotPlan::Binding> GameBindings()
+	{
+		std::vector<FriendBotPlan::Binding> out;
+		for (const auto& b : GAME_MAIN_GAMEPLAY) {
+			out.push_back({ b.name, KeyDevice::kKeyboard, b.key, b.groups });
+		}
+		for (const auto& b : GAME_MAIN_GAMEPLAY) {
+			out.push_back({ b.name, KeyDevice::kMouse, b.mouse, b.groups });
+		}
+		return out;
+	}
+
+	std::string WatchedAs(const std::vector<FriendBotPlan::WatchedKey>& a_watched, std::uint32_t a_key)
+	{
+		const auto it = std::ranges::find(a_watched, a_key, &FriendBotPlan::WatchedKey::key);
+		return it != a_watched.end() ? it->userEvent : std::string{};
+	}
+}
+
 TEST("friend bot: which of the game's keys take over")
 {
-	for (const auto event : { "Forward", "Back", "StrafeLeft", "StrafeRight", "Activate", "Jump", "Sneak", "Sprint", "ReadyWeapon", "PrimaryAttack",
-			 "SecondaryAttack", "Reload", "Favorites", "TogglePOV" }) {
+	for (const auto event : { "Forward", "Back", "StrafeLeft", "StrafeRight", "Activate", "Jump", "Sneak", "Sprint", "Run", "ToggleAlwaysRun", "AutoMove",
+			 "ReadyWeapon", "PrimaryAttack", "SecondaryAttack", "Melee", "VATS", "TogglePOV" }) {
 		CHECK(FriendBotPlan::TakesOver(event));
 	}
-	// A menu's key (the bot lets go under the menu and comes back after), the console's, and quick save and load (the save
-	// check's hook lets go for the save; a load lets go before it).
-	for (const auto event : { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "Screenshot", "Wait", "QuickInventory" }) {
+	// Every key whose job is a save, a load, a menu or the console: by name, with or without its groups.
+	for (const auto event : { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "ConsoleToggles", "Screenshot", "CameraPath", "Wait",
+			 "Quickkeys", "QuickStats", "QuickInventory", "QuickData", "QuickMap", "QuickRadio" }) {
 		CHECK(!FriendBotPlan::TakesOver(event));
 	}
+	// By group: a menu's or the console's key, whatever its name (a hotkey, one a mod adds).
+	CHECK(!FriendBotPlan::TakesOver("Quickkey1", FriendBotPlan::GROUP_MENU));
+	CHECK(!FriendBotPlan::TakesOver("SomeModsMenu", FriendBotPlan::GROUP_MENU | 0x100));
+	CHECK(!FriendBotPlan::TakesOver("SomeModsConsole", FriendBotPlan::GROUP_CONSOLE));
+	CHECK(FriendBotPlan::TakesOver("SomeModsMove", 0x1));
 	CHECK(!FriendBotPlan::TakesOver(""));
+	// Every event of the game's own map in play, each with its own groups.
+	for (const auto& b : GAME_MAIN_GAMEPLAY) {
+		const std::string_view name = b.name;
+		const bool menuOrSave = (b.groups & 0x18) != 0 || name.starts_with("Quick") || name == "Pipboy" || name == "CameraPath";
+		CHECK(FriendBotPlan::TakesOver(name, b.groups) == !menuOrSave);
+	}
+}
+
+TEST("friend bot: the control map's codes as the keys watched")
+{
+	// The keyboard's codes are virtual keys already: F9 is 0x78 and C (Run) 0x43, never read as scan codes.
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0x78) == 0x78u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0x43) == 0x43u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0x57) == 0x57u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0xa0) == 0xa0u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0xff) == 0u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, 0) == 0u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kKeyboard, -1) == 0u);
+	// The mouse's buttons: left, right, middle and the side ones; its wheel and movement are no key.
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 0) == 0x01u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 1) == 0x02u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 2) == 0x04u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 3) == 0x05u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 4) == 0x06u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 0x800) == 0u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 0xa00) == 0u);
+	CHECK(FriendBotPlan::WatchKey(KeyDevice::kMouse, 0xff) == 0u);
+}
+
+TEST("friend bot: the keys watched in the game's own control map")
+{
+	const auto watched = FriendBotPlan::KeysToWatch(GameBindings());
+	// Each named as its own event (the rig saw F9 take over as "Run": C read as a scan code is F9).
+	CHECK(WatchedAs(watched, 0x57) == "Forward");
+	CHECK(WatchedAs(watched, 0x45) == "Activate");
+	CHECK(WatchedAs(watched, 0x43) == "Run");
+	CHECK(WatchedAs(watched, 0x20) == "Jump");
+	CHECK(WatchedAs(watched, 0x56) == "TogglePOV");
+	CHECK(WatchedAs(watched, 0x01) == "PrimaryAttack");
+	CHECK(WatchedAs(watched, 0x02) == "SecondaryAttack");
+	CHECK(WatchedAs(watched, 0x04) == "TogglePOV");
+	// No key of a save, a load, a menu or the console is watched.
+	for (const auto& b : GAME_MAIN_GAMEPLAY) {
+		if (!FriendBotPlan::TakesOver(b.name, b.groups)) {
+			for (const auto key : { FriendBotPlan::WatchKey(KeyDevice::kKeyboard, b.key), FriendBotPlan::WatchKey(KeyDevice::kMouse, b.mouse) }) {
+				CHECK(key == 0 || WatchedAs(watched, key).empty());
+			}
+		}
+	}
+	for (const auto key : { 0x74u, 0x78u, 0x09u, 0x1Bu, 0xC0u, 0x2Cu, 0x2Du, 0x7Bu, 0x46u, 0x31u, 0x30u, 0x4Bu, 0x49u, 0x4Au, 0x4Du, 0x4Fu }) {
+		CHECK(WatchedAs(watched, key).empty());
+	}
+	// One entry a key.
+	for (const auto& w : watched) {
+		CHECK(std::ranges::count(watched, w.key, &FriendBotPlan::WatchedKey::key) == 1);
+	}
+}
+
+TEST("friend bot: a key a save, a load or a menu has as well is never watched")
+{
+	using FriendBotPlan::Binding;
+	// Rebound: quick load on W as well as Forward, the Pip-Boy on E as well as Activate, favourites on the left button as
+	// well as the attack: none of them takes over; Jump does; an event with no name is no key.
+	const std::vector<Binding> rebound{
+		{ "Forward", KeyDevice::kKeyboard, 0x57, 0x1 },
+		{ "Quickload", KeyDevice::kKeyboard, 0x57, 0x0 },
+		{ "Activate", KeyDevice::kKeyboard, 0x45, 0x4 },
+		{ "Pipboy", KeyDevice::kKeyboard, 0x45, 0x108 },
+		{ "Jump", KeyDevice::kKeyboard, 0x20, 0x401 },
+		{ "PrimaryAttack", KeyDevice::kMouse, 0, 0x40 },
+		{ "Quickkeys", KeyDevice::kMouse, 0, 0x8 },
+		{ "", KeyDevice::kKeyboard, 0x41, 0x1 },
+	};
+	const auto watched = FriendBotPlan::KeysToWatch(rebound);
+	CHECK(watched.size() == 1u);
+	CHECK(WatchedAs(watched, 0x20) == "Jump");
+	CHECK(FriendBotPlan::KeysToWatch({}).empty());
+}
+
+TEST("friend bot: the engine's question, on the main thread and off it")
+{
+	using FriendBotPlan::Ask;
+	CHECK(FriendBotPlan::EngineAsks(false, true) == Ask::kEngineAnswers);
+	CHECK(FriendBotPlan::EngineAsks(false, false) == Ask::kEngineAnswers);
+	CHECK(FriendBotPlan::EngineAsks(true, true) == Ask::kLetGoNow);
+	CHECK(FriendBotPlan::EngineAsks(true, false) == Ask::kNotDrivenLater);
+	CHECK(FriendBotPlan::AskedWhy(0).empty());
+	CHECK(FriendBotPlan::AskedWhy(FriendBotPlan::ASKED_SAVE) == "a save is asked for");
+	CHECK(FriendBotPlan::AskedWhy(FriendBotPlan::ASKED_PIPBOY) == "the Pip-Boy key");
+	CHECK(FriendBotPlan::AskedWhy(FriendBotPlan::ASKED_SAVE | FriendBotPlan::ASKED_PIPBOY) == "a save is asked for");
+}
+
+TEST("friend bot: a let-go asked off the main thread holds it as one asked on it")
+{
+	// The frame after the off-thread ask: the glue lets go and holds (LetGoFor), as the main thread's ask does.
+	auto bot = Following();
+	CHECK(bot.Step(START, Together()).action == Action::kFollowHost);
+	bot.LetGoFor(START + 1s, FriendBotPlan::LET_GO_HOLD, FriendBotPlan::AskedWhy(FriendBotPlan::ASKED_PIPBOY));
+	const auto held = bot.Step(START + 1s, Together());
+	CHECK(held.action == Action::kRelease);
+	CHECK(held.log == "paused: the Pip-Boy key");
+	// The Pip-Boy opens under the hold: held still; open past the hold, paused for the menu; shut, it drives again.
+	auto menu = Together();
+	menu.menu = true;
+	CHECK(bot.Step(START + 2s, menu).action == Action::kNone);
+	CHECK(bot.Pause() == "the Pip-Boy key");
+	bot.Step(START + 1s + FriendBotPlan::LET_GO_HOLD, menu);
+	CHECK(bot.Now() == State::kPaused);
+	CHECK(bot.Pause() == "a menu is open");
+	CHECK(bot.Step(START + 2s + FriendBotPlan::LET_GO_HOLD, Together()).action == Action::kFollowHost);
 }
 
 TEST("friend bot: a key counts once seen up while watched, once per press")
