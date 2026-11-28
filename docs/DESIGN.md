@@ -1928,20 +1928,39 @@ tests play two and three games through it against a real server (tests/LootGame.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
 The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
-rules) makes the rolls of loot each player's own: at a holder `LootScope::Rolled` (a chest that isn't storage, a corpse)
-that no game keeps for the session, no game in the session reports its player's moves, takes and puts alike, or applies
-anyone else's moves or emptyings (`LootSync::PerPlayerHolder`; counted as `perPlayer=`), and loose items and plants
-picked up stay in friends' worlds (WorldSync neither reports the pickup nor applies a friend's, the session's record of
-them at a join included). Puts are left out too: shared, a put could be taken back unreported and be had twice. Storage,
-shared storage and the containers players built keep syncing (their book stays the session's), and so do gifts. It is
-the host's rule, not a player's own, because a mix splits the loot: a game that keeps its loot would leave a friend's
-take in its chest while the friend's game shared it with everyone else, so one player's switch would change everyone's
-loot. Every game, the host's own too, plays by the welcome's value (WorldSync keeps it until the next welcome, so a move
-made during a load or a moment disconnected is judged by the session's rule) and never reads its own ini's; the host's
-switch on Session options applies from the next session hosted, as the other rules do, so it never changes mid-session.
-A change left out is done, not held: a session hosted later without the rule brings nothing back, and what a session
-file holds of a chest from before the rule (or from a build that reports anyway) is left out of a joiner's game under it
-(tests/LootScopeTests.cpp).
+rules) makes loot each player's own: at a holder that no game keeps for the session and no player built, no game in the
+session reports its player's moves, takes and puts alike, or applies anyone else's moves or emptyings
+(`LootSync::PerPlayerHolder`; counted as `perPlayer=`), and loose items and plants picked up stay in friends' worlds
+(WorldSync neither reports the pickup nor applies a friend's, the session's record of them at a join included). Puts are
+left out too: shared, a put could be taken back unreported and be had twice. Shared storage's containers (those the
+server's owner table names, `Keeper` kUs or kFriend) and the containers players built keep syncing (their book stays the
+session's), and so do gifts, which have their own claims.
+
+`PerPlayerHolder` is the one judge, for our player's moves (`Loot::Report`) and for friends' changes (`TryApply`), and it
+reads only what the session tells every game alike: who keeps the holder and whether a player built it. Nothing a game
+reads of its own save decides it, not `LootScope::IsStorage` (a container or cell the player owns, one in a settlement
+the player owns) nor any other holder fact: the games of a session disagree on those. The shared workshop never gives a
+friend the host's settlements, and a home is bought in one save only, so Sanctuary's dressers or Home Plate's locker can
+be storage in one game and a roll of loot in the other. Judged by those, the owner's put would go out and be left out by
+the other game (lost), and the other's take would stay while the owner's game applied a friend's (had twice); the same
+for a session hosted again, or ownership changing in the middle of one. So with the rule on and shared storage off, a
+home's and a settlement's containers are each player's own too; with shared storage on they are the session's from the
+moment the host's game lists them (before that nobody keeps them, and they are each player's own in every game). On the
+receiving side the judging waits, as everything in `TryApply` does, until the holder is here and ready for item work
+(Reachable, ReadyForItems): a change for a chest of a cell we haven't loaded waits unjudged and unread. With the rule off
+nothing is read for it.
+
+It is the host's rule, not a player's own, because a mix splits the loot: a game that keeps its loot would leave a
+friend's take in its chest while the friend's game shared it with everyone else, so one player's switch would change
+everyone's loot. Every game, the host's own too, plays by the welcome's value and never reads its own ini's
+(`LootSync::SessionRule`: kept through a load and a moment disconnected, so a move made then is judged by the session's
+rule, and let go as our game leaves the session, so a move made while loading into another host's session, before its
+welcome, isn't judged by the old one's); the host's switch on Session options applies from the next session hosted, as
+the other rules do, so it never changes mid-session. A change left out is done, not held: a session hosted later without
+the rule brings nothing back, and what a session file holds of a chest from before the rule (or from a build that
+reports anyway) is left out of a joiner's game under it. The other way does double: a put that synced into a chest or a
+corpse before the rule is in every copy of it that was in the session then, and under the rule each of those players can
+take it (tests/LootScopeTests.cpp, StorageGameTests.cpp).
 
 Weapons and armor are per player because a move carries only the base form: another game would get a
 plain copy, and `removeitem` could take a legendary. So a friend's looted gun stays on your copy of the

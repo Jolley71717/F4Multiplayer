@@ -736,11 +736,12 @@ namespace Protocol
 		// 71). Off: a friend's workshop mode refuses the key on the host's piece, as phase 1 did, and the host's game refuses
 		// the request too.
 		bool sharedWorkshopEdit = true;
-		// Loot (src/game/LootSync.h PerPlayerHolder): each player loots the rolls of loot on their own, a chest that isn't
-		// storage and a corpse, and the loose items and plants in the world; no game reports its player's moves there or
-		// applies a friend's (bPerPlayerLoot; off by default; 0.25.0, the byte after sharedWorkshopEdit, before the host's
-		// id). The host's rule, never a player's own: with one game keeping its loot and another sharing it, what one player
-		// took would stay in a friend's copy, and the session's loot would split. Storage, gifts and the rest sync as ever.
+		// Loot (src/game/LootSync.h PerPlayerHolder): each player loots on their own at every holder shared storage doesn't
+		// keep and no player built (chests, corpses, and homes' and settlements' containers while shared storage is off), and
+		// the loose items and plants in the world; no game reports its player's moves there or applies a friend's
+		// (bPerPlayerLoot; off by default; 0.25.0, the byte after sharedWorkshopEdit, before the host's id). The host's rule,
+		// never a player's own: with one game keeping its loot and another sharing it, what one player took would stay in a
+		// friend's copy, and the session's loot would split. Shared storage, built containers, gifts and the rest sync as ever.
 		bool perPlayerLoot = false;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).

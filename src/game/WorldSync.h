@@ -30,6 +30,10 @@ namespace WorldSync
 	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
 	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
 	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot);
+	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment
+	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
+	// loading into another host's) isn't judged by it (LootSync::SessionRule).
+	void OnSessionLeft();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
 	// it (kept in the save). Session moves it through loads, hellos and welcomes with SessionSteps.

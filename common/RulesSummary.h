@@ -22,11 +22,11 @@ namespace RulesSummary
 		bool operator==(const Part&) const = default;
 	};
 
-	// The rules for being down that differ from the defaults (a_rules clamped). Revive off is said alone: none of the others
-	// matter then. Real-time VATS is not a rule for being down.
+	// The rules for being down that differ from the defaults, of a_rules clamped (as decoded rules are). Revive off is said
+	// alone: none of the others matter then. Real-time VATS is not a rule for being down.
 	inline std::vector<Part> DownParts(const Protocol::SessionRules& a_rules)
 	{
-		const auto&                  rules = a_rules;
+		const auto                   rules = a_rules.Clamped();
 		const Protocol::SessionRules defaults;
 		if (!rules.revive) {
 			return { { "rules.revive_off", {} } };

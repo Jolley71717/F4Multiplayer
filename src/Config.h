@@ -240,10 +240,11 @@ namespace Config
 		bool lendPowerArmor = true;
 
 		// The host's rule (bPerPlayerLoot; Protocol::SessionRules::perPlayerLoot, in the welcome): every player loots on their
-		// own. In a session hosted with it, no game reports its player's moves at a roll of loot (a chest that isn't storage, a
-		// corpse: LootSync's PerPlayerHolder) or in the world (loose items and plants), nor applies friends' moves and
-		// emptyings there, so each game keeps its own copy of the loot. Storage (a home's, a settlement's, a container a player
-		// built), shared storage, gifts (Drops), quests, doors, terminals, locks and kills sync as before. Only the host's
+		// own. In a session hosted with it, no game reports its player's moves at a holder shared storage doesn't keep and no
+		// player built (a chest, a corpse, a home's or a settlement's container while shared storage is off: LootSync's
+		// PerPlayerHolder, judged by what every game knows alike) or in the world (loose items and plants), nor applies
+		// friends' moves and emptyings there, so each game keeps its own copy of the loot. Containers players built, shared
+		// storage, gifts (Drops), quests, doors, terminals, locks and kills sync as before. Only the host's
 		// value counts: a friend's own is never read in a session (WorldSync takes the welcome's), so the whole session runs
 		// one loot model; one player's switch would otherwise split everyone's loot.
 		bool perPlayerLoot = false;

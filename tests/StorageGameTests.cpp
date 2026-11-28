@@ -1764,3 +1764,60 @@ TEST("shared storage: a gap asked for again leaves the host's listings fresh: a 
 	CHECK(s.guest.storage.State().Stats().refusedTakes == 0);
 	CHECK(s.guest.storage.State().InFlight() == 0);
 }
+
+// With the host's per-player loot: a settlement's box is the host's storage, but not the friend's (the shared workshop never
+// gives them the host's settlement), so neither game's own reading decides. Before the host's game lists it nobody keeps
+// it: each player's own in both games. Once listed the session keeps it, in both games alike (LootSync::PerPlayerHolder).
+TEST("shared storage: under per-player loot, the host's settlement box is each player's own in both games until the host's game lists it, then the session's in both")
+{
+	auto options = Options();
+	options.rules.perPlayerLoot = true;
+	Session s{ options };
+	REQUIRE(s.host.PerPlayerLoot());
+	REQUIRE(s.guest.PerPlayerLoot());
+	s.host.holderFacts[BOX] = { .kind = LootScope::Holder::kContainer, .storage = true };  // in the host's settlement
+	s.guest.holderFacts[BOX] = { .kind = LootScope::Holder::kContainer };                  // a roll of loot in the friend's save
+	s.host.away.insert(BOX);  // the host's game hasn't loaded it: its scan hasn't listed it
+	s.host.holders[BOX][STIMPAK] = 4;  // the same roll in both games
+	s.guest.holders[BOX][STIMPAK] = 4;
+	s.Settle();
+	CHECK(s.host.Keeper(BOX) == Keeper::kNone);
+	CHECK(s.guest.Keeper(BOX) == Keeper::kNone);
+	CHECK(LootSync::PerPlayerHolder(s.host, BOX, false));
+	CHECK(LootSync::PerPlayerHolder(s.guest, BOX, false));
+
+	// The friend takes their own roll: kept in their game.
+	const auto sent = s.guest.loot.Stats().sent;
+	s.guest.Take(s.f, BOX, STIMPAK, 4);
+	CHECK(s.guest.loot.Stats().sent == sent);
+	s.Settle();
+
+	// The host comes near: its game lists the box, and the session keeps it.
+	s.host.away.erase(BOX);
+	s.Settle();
+	CHECK(s.host.Keeper(BOX) == Keeper::kUs);
+	CHECK(s.guest.Keeper(BOX) == Keeper::kFriend);
+	CHECK(!LootSync::PerPlayerHolder(s.host, BOX, false));
+	CHECK(!LootSync::PerPlayerHolder(s.guest, BOX, false));
+	CHECK(s.host.In(BOX, STIMPAK) == 4);  // the friend's take of their own roll never reached the true copy
+
+	// Now the friend's take goes to the host's true copy through the server, as with the rule off.
+	s.guest.OpenMenu(s.f, BOX);
+	s.Settle();
+	CHECK(s.guest.In(BOX, STIMPAK) == 4);  // the host's copy, shown
+	s.guest.Take(s.f, BOX, STIMPAK, 3);
+	s.Settle();
+	CHECK(s.guest.loot.Stats().sent > sent);
+	CHECK(s.host.In(BOX, STIMPAK) == 1);
+	s.guest.CloseMenu(s.f);
+	s.Settle();
+	CHECK(s.host.In(BOX, STIMPAK) == 1);
+	// Each roll had once: the friend's own (4) before the claim, then 3 of the host's.
+	CHECK(s.host.In(BOX, STIMPAK) + s.host.Carried(STIMPAK) + s.guest.Carried(STIMPAK) + s.guest.In(BOX, STIMPAK) == 4 + 4);
+
+	// The home chest the session keeps from the start stays shared too, its own facts the same in both here.
+	s.host.Take(s.f, CHEST, STIMPAK, 2);
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 3);
+	CHECK(s.Total(STIMPAK) + s.host.In(BOX, STIMPAK) == 5 + 4 + 4);
+}

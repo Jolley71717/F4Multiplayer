@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -108,11 +109,42 @@ namespace LootSync
 		virtual std::int64_t                     ChangePlayer(const StorageView::PlayerChange&) { return 0; }
 
 		// Every player loots on their own (the session's rule, the host's bPerPlayerLoot: WorldSync has it from the welcome,
-		// the same in every game of the session, never from our own ini): at a holder of a roll of loot no game keeps for the
-		// session (PerPlayerHolder: a chest that isn't storage, a corpse) nothing is reported or applied, takes, puts and emptyings
-		// alike, so what a player puts there can't be had twice. Storage (a home's stash, a settlement's container, a
-		// container a player built, shared storage) syncs as before: players put things there for each other. Off, by default.
+		// the same in every game of the session, never from our own ini; SessionRule): at a holder that is each player's own
+		// under it (PerPlayerHolder: anything no game keeps for the session and no player built) nothing is reported or
+		// applied, takes, puts and emptyings alike, so what a player puts there can't be had twice. Shared storage and the
+		// containers players built sync as before: players put things there for each other. Off, by default.
 		virtual bool                         PerPlayerLoot() { return false; }
+	};
+
+	// With the session's per-player loot on (World::PerPlayerLoot), whether a_holder is each player's own: the one judge both
+	// ends use (Loot's Report for our player's moves, TryApply for friends' changes), so it reads only what every game of
+	// the session knows alike. A holder stays the session's when another game keeps it (shared storage: the server's owner
+	// table names it, so Keeper says so in every game, kUs in the keeper's and kFriend in the rest) or a player built it
+	// (a_built: BuiltHolders, the session's name for the piece). Anything else is each player's own: a chest, a corpse, and
+	// a home's or a settlement's container while shared storage doesn't keep it. Nothing a game reads of its own save
+	// decides it (IsStorage's owner, a settlement claimed, LootScope's facts at all): those differ between the games of a
+	// session (the shared workshop never gives a friend the host's settlements, a home is bought in one save only), and
+	// judged by them one game would send a put the other leaves out (lost) or keep a take the other applies (had twice).
+	// With the rule off nothing is read.
+	inline bool PerPlayerHolder(World& a_world, std::uint32_t a_holder, bool a_built)
+	{
+		return a_world.PerPlayerLoot() && !a_built && a_world.Keeper(a_holder) == StorageView::Keeper::kNone;
+	}
+
+	// The session's per-player loot rule as our game holds it (WorldSync's World::PerPlayerLoot): the last welcome's, the
+	// host's bPerPlayerLoot. Kept through a load and a moment disconnected (a move made then belongs to the session we are
+	// still in, and is judged by its rule), and let go as our game leaves the session (Session's SwitchServer: we left, we
+	// stopped hosting, or we join another host): a move made while loading into the next session, before its welcome, is not
+	// judged by the old session's rule. Any thread.
+	class SessionRule
+	{
+	public:
+		void               OnWelcome(bool a_perPlayerLoot) { perPlayerLoot = a_perPlayerLoot; }
+		void               OnSessionLeft() { perPlayerLoot = false; }
+		[[nodiscard]] bool PerPlayerLoot() const { return perPlayerLoot; }
+
+	private:
+		std::atomic<bool> perPlayerLoot{ false };
 	};
 
 	// What a holder holds of what the session shares (LootScope's: ammo, aid, junk, and no stack a quest alias holds), item
@@ -228,14 +260,15 @@ namespace LootSync
 					++counts.storageKept;
 					continue;
 				}
-				// Here a living NPC is pickpocketing or a companion's trade: never the session's.
-				const auto holder = a_world.Holder(move.holder);
-				// Per-player loot: our move at a roll of loot stays in our game, and the holder is never told emptied for it
-				// (takenFrom). A built container is storage, never this (PerPlayerHolder).
-				if (!built && PerPlayerHolder(holder, keeper, a_world)) {
+				// Per-player loot: our move at a holder each player has their own of stays in our game, and the holder is never
+				// told emptied for it (takenFrom). Judged as a friend's game judges its change (PerPlayerHolder), before
+				// anything our game alone says of the holder.
+				if (PerPlayerHolder(a_world, move.holder, built.has_value())) {
 					++counts.keptSent[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
 					continue;
 				}
+				// Here a living NPC is pickpocketing or a companion's trade: never the session's.
+				const auto holder = a_world.Holder(move.holder);
 				const auto scope = LootScope::Of(holder, a_world.Item(move.item), direction);
 				if (scope != LootScope::Scope::kShared) {
 					++counts.keptSent[static_cast<std::size_t>(scope)];
@@ -860,14 +893,6 @@ namespace LootSync
 			}
 		}
 
-		// With the session's per-player loot on (World::PerPlayerLoot), whether the holder is each player's own: a roll of loot (Rolled: a
-		// chest that isn't storage, an NPC) that no game keeps for the session. Never storage, so never a container a
-		// player built (a settlement's piece) nor shared storage: those keep syncing (its book: BuiltHolders).
-		static bool PerPlayerHolder(const LootScope::HolderFacts& a_holder, StorageView::Keeper a_keeper, World& a_world)
-		{
-			return a_keeper == StorageView::Keeper::kNone && LootScope::Rolled(a_holder) && a_world.PerPlayerLoot();
-		}
-
 		// Storage another game keeps (StorageView): a change goes into our copy only while our menu shows it, from the first
 		// change its contents lack; never later (our copy holds our player's own things between views). True when the change
 		// is left out.
@@ -901,19 +926,21 @@ namespace LootSync
 			if (SkipStorage(a_index, a_change, a_world)) {
 				return Applied::kDone;
 			}
-			// Per-player loot: a friend's move or emptying at a roll of loot is left out here, done (its number counts as had,
-			// so nothing is asked for again). Not held: turning the setting off later doesn't bring back what was left out
-			// meanwhile. A holder our game can't judge yet (not here) waits below and is judged again as it comes.
-			if (!a_built && PerPlayerHolder(a_world.Holder(a_change.container), a_world.Keeper(a_change.container), a_world)) {
-				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
-				return Applied::kDone;
-			}
 			if (!Reachable(a_change.container, a_world)) {
 				return Applied::kNotLoaded;
 			}
 			if (!a_menuOpen && !a_world.ReadyForItems(a_change.container)) {
 				++counts.notReady;
 				return Applied::kNotLoaded;
+			}
+			// Per-player loot: a friend's move or emptying at a holder each player has their own of is left out here, done
+			// (its number counts as had, so nothing is asked for again). Not held: a later session without the rule doesn't
+			// bring back what was left out meanwhile. Judged only once the holder is here and ready, as everything below (the
+			// owner table that says who keeps it may still be on its way while we load), and by what every game knows alike
+			// (PerPlayerHolder). With the rule off nothing is read for it.
+			if (PerPlayerHolder(a_world, a_change.container, a_built)) {
+				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
+				return Applied::kDone;
 			}
 			const auto keeper = a_world.Keeper(a_change.container);
 			if (a_change.item == Protocol::CONTAINER_EMPTIED) {

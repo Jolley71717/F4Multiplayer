@@ -175,9 +175,10 @@ namespace WorldSync
 		std::atomic<bool>       friendlyFire{ false };
 		// The session's per-player loot rule (Protocol::SessionRules::perPlayerLoot), the host's, as the welcome said: every game
 		// in the session plays by the same one, the host's own included, and our player's own ini value is never read. Kept
-		// until the next welcome (a load in the session, a moment disconnected): a move made then is judged by the rule of
-		// the session it belongs to. The host's switch takes effect from the next session hosted, as its other rules do.
-		std::atomic<bool>       perPlayerLoot{ false };
+		// through a load in the session and a moment disconnected (a move made then is judged by the rule of the session it
+		// belongs to), let go as our game leaves the session (OnSessionLeft). The host's switch takes effect from the next
+		// session hosted, as its other rules do.
+		LootSync::SessionRule   lootRule;
 
 		struct Activation
 		{
@@ -1636,7 +1637,7 @@ namespace WorldSync
 
 			bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::Aliased(a_holder, a_item); }
 
-			bool PerPlayerLoot() override { return perPlayerLoot; }
+			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
 
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
@@ -1865,7 +1866,7 @@ namespace WorldSync
 				}
 				// Per-player loot: the item stays in friends' worlds (the host's bPerPlayerLoot). Drops still hears of it: dropped
 				// again, it is a gift like any other (its own claim, not this report).
-				if (!perPlayerLoot) {
+				if (!lootRule.PerPlayerLoot()) {
 					Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
 				}
 				Drops::OnPickedUp(match->ref);  // dropped again, the item comes back into the world as this reference
@@ -2547,7 +2548,7 @@ namespace WorldSync
 			// Per-player loot: a friend's pickup (an item or a picked plant) leaves ours where it is, the session's
 			// record of pickups at a join included. Done, not held: a later session without the host's rule doesn't take back
 			// what was left meanwhile.
-			if (perPlayerLoot) {
+			if (lootRule.PerPlayerLoot()) {
 				++personalSkipped;
 				return true;
 			}
@@ -2962,10 +2963,15 @@ namespace WorldSync
 	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
 	{
 		friendlyFire = a_friendlyFire;
-		perPlayerLoot = a_perPlayerLoot;
+		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
+	}
+
+	void OnSessionLeft()
+	{
+		lootRule.OnSessionLeft();
 	}
 
 	LootSync::Loot& Loot()
@@ -3525,7 +3531,7 @@ namespace WorldSync
 		const auto now = Clock::now();
 		MatchPickups(now, newActivations, newPickups);
 		for (const auto id : newHarvests) {
-			if (perPlayerLoot) {
+			if (lootRule.PerPlayerLoot()) {
 				continue;  // per-player loot (the session's rule): the plant stays unpicked in friends' worlds
 			}
 			Queue(Protocol::Encode(Protocol::RefPickedUp{ id }, Protocol::MessageType::kReportPickup));

@@ -1231,6 +1231,7 @@ namespace Session
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
+			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
 			QuestRewards::OnServerChanged();
 			serverAddress = std::move(a_address);
