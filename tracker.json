@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T17:36:26+00:00",
+ "updated": "2026-11-28T18:41:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3280,6 +3280,14 @@
    "stage": 7,
    "note": "Merged after rig run 7",
    "pr": 494
+  },
+  {
+   "id": "nx4h",
+   "title": "Friend bot doesn't fight a raider the host fights in the Institute (its copy in the friend's game has no 3D, the bot sees no threat)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Friend bot: no fight when the raider's copy has no 3D"
   },
   {
    "id": "nz4w",
