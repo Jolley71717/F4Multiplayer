@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T19:19:07+00:00",
+ "updated": "2026-11-28T20:11:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4530,8 +4530,8 @@
    "title": "Quests batch B: Automatron Rogue Robot radiants and Eyebot resource targets shared by run",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "PR 658 reviewed (Rogue Robots); rig scene being set up",
+   "stage": 2,
+   "note": "PR 658: rig found the friend can't start the host's run; being fixed",
    "pr": 658
   },
   {
