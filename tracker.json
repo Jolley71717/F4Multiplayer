@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T17:33:49+00:00",
+ "updated": "2026-11-28T17:36:26+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3651,8 +3651,9 @@
    "title": "Per-player loot as a host session rule (outside PR 507)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Rebased as PR 657 (contributor's authorship kept), fitted to built containers; vet of the new head running; next: make it a host session rule",
+   "pr": 657
   },
   {
    "id": "rb3u",
