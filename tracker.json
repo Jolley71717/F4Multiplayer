@@ -1,7 +1,7 @@
 {
- "release": "0.23.2",
+ "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T16:46:18+00:00",
+ "updated": "2026-11-28T17:06:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -572,8 +572,8 @@
    "title": "Crash on join in the host's game: behavior graph (hkbStateMachine::getStateIndex) from Actor::PerformAction",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "merged (PR 647), not reproduced; next release's gate is its first full test",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 647
   },
   {
@@ -701,8 +701,8 @@
    "title": "Update CommonLibF4 (28 commits behind, pinned 2026-09-22) and fix our leveled-list loops (int8 index/count: lists of 128+ entries skipped)",
    "kind": "feature",
    "priority": 1,
-   "stage": 5,
-   "note": "merged; next minor release",
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 620
   },
   {
@@ -1098,8 +1098,8 @@
    "title": "Crash with the WARS mod (rewrites bullet trajectories): host and client crash logs attached",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "merged (PR 647), not reproduced; next release's gate is its first full test",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 647
   },
   {
@@ -1235,8 +1235,8 @@
    "title": "Looted Brotherhood of Steel clothing and armor disappears",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "merged; ships in the next release",
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 594
   },
   {
@@ -1444,8 +1444,8 @@
    "title": "Client can't take items out of the host's workbench at Red Rocket: the inventory closes",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "merged; ships in the next release",
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 617
   },
   {
@@ -1453,8 +1453,8 @@
    "title": "Updating the mod overwrites the player's F4Multiplayer.ini (the release zip ships the ini)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged (PR 533). An update keeps the player's settings file; checked in a game on both machines."
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)"
   },
   {
    "id": "bbbp",
@@ -1477,8 +1477,8 @@
    "title": "VM game's working set grows 1237 MB from the first combat to the end of the churn (soft limit 1000; was +1033 in 0.22.1's soak)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "not a leak; the memory check fixed",
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 612
   },
   {
@@ -2124,8 +2124,8 @@
    "title": "The F1 menu's save can replace the whole ini with one line when the file can't be read at that moment",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged with PR 533: a save never writes over a settings file it could not read."
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)"
   },
   {
    "id": "gbfh",
@@ -2193,8 +2193,8 @@
    "title": "Settlements: a container the host built and its copy in the friend's game don't hold the same loot (needs a protocol change)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged 7fd8625; rig passed rejoin, restart, scrap",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 653
   },
   {
@@ -2495,8 +2495,8 @@
    "title": "Settlements: a player who leaves and rejoins doesn't see buildings the host placed or changed meanwhile; scrapped lamps leave floating items; shared loot not in the same container",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: a friend's stale-save copies of pieces the host scrapped or moved now go (PR 648)",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 648
   },
   {
@@ -3076,8 +3076,8 @@
    "title": "A box a friend builds in front of the host at a settlement fills with random items (and other dupes)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed on main: a box a friend builds starts empty; ships in the next release",
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)",
    "pr": 592
   },
   {
@@ -3409,8 +3409,8 @@
    "title": "A friend pressing the memory lounger while the host's stand-in sits in it sets MQ202 160 without a seat: no controls, kept in saves",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged (PR 530): ships in the next release"
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)"
   },
   {
    "id": "paue",
@@ -3530,8 +3530,8 @@
    "title": "A player's stand-in goes invisible to the other in long sessions (compass marker and interactions still work)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged (watch rebuilds an unseen stand-in; safety net, not reproduced on 0.21.0)"
+   "stage": 7,
+   "note": "Shipped (in 0.23.2 or earlier)"
   },
   {
    "id": "qdzv",
@@ -3845,8 +3845,8 @@
    "title": "Host crash in the combat AI job on a runtime actor (BSFixedString::operator= under CombatBehaviorTree, pipe gun), 2026-11-10 12:32, no plugin frame, untracked",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "merged (PR 647), not reproduced; next release's gate is its first full test",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 647
   },
   {
@@ -4487,8 +4487,8 @@
    "title": "Protocol number = the mod's major.minor: patch versions always join each other",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: same major.minor joins, patch never matters; ships in 0.24.0",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 651
   },
   {
@@ -4931,8 +4931,8 @@
    "title": "Quests batch A: host-owned settlement events shared (Castle siege, its attackers and vertibird drops, synth infiltrators, refugees job)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged fe65ec1",
+   "stage": 7,
+   "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 654
   },
   {
