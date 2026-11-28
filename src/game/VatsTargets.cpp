@@ -67,7 +67,8 @@ namespace VatsTargets
 		// The friends' companions as the main thread last found them (Frame), for the hook on any thread.
 		std::mutex                                 companionsLock;
 		std::vector<VatsTargetRules::Companion>    companions;
-		std::chrono::steady_clock::time_point      lastLook{};
+		std::chrono::steady_clock::time_point      lastLook{};        // main thread only (Frame)
+		std::atomic<bool>                          lookNow{ false };  // the setting changed: Frame looks again at once
 
 		// What the rules need of the actor VATS asks about: whether it is a stand-in, or a friend's companion, and hostile.
 		VatsTargetRules::Target TargetOf(RE::Actor* a_actor, const VatsTargetRules::Skips& a_skips)
@@ -154,13 +155,14 @@ namespace VatsTargets
 		}
 		const auto now = std::chrono::steady_clock::now();
 		if (!a_inSession) {
-			if (std::exchange(lastLook, {}) != std::chrono::steady_clock::time_point{}) {
-				std::scoped_lock l{ companionsLock };
-				companions.clear();  // the session ended: nobody's companion is a friend's
-			}
+			// The session ended: nobody's companion is a friend's. Each frame, not only the first out of one: a list left
+			// behind would keep those NPCs out of VATS in a game played alone.
+			lastLook = {};
+			std::scoped_lock l{ companionsLock };
+			companions.clear();
 			return;
 		}
-		if (now - lastLook < std::chrono::milliseconds(VatsTargetRules::COMPANION_LOOK_MS)) {
+		if (!lookNow.exchange(false, std::memory_order_relaxed) && now - lastLook < std::chrono::milliseconds(VatsTargetRules::COMPANION_LOOK_MS)) {
 			return;
 		}
 		lastLook = now;
@@ -168,8 +170,11 @@ namespace VatsTargets
 		if (skipCompanions.load(std::memory_order_relaxed)) {
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			for (const auto id : Companions::FriendsCompanions()) {
+				// The engine is asked only of one that is here (deleted, disabled or with no 3D, VATS can't list it anyway): a
+				// friend's companion held while they are away can be in any cell, unloaded.
 				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
-				found.push_back({ id, actor && player && actor->GetHostileToActor(player) });
+				const bool here = actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D();
+				found.push_back({ id, here && player && actor->GetHostileToActor(player) });
 			}
 		}
 		std::scoped_lock l{ companionsLock };
@@ -184,7 +189,7 @@ namespace VatsTargets
 	void SetSkipFriendsCompanions(bool a_skip)
 	{
 		skipCompanions = a_skip;
-		lastLook = {};  // looked again next frame
+		lookNow = true;  // looked again next frame (Frame owns lastLook)
 	}
 
 	std::string Describe()
