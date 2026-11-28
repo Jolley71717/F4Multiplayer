@@ -7814,7 +7814,14 @@ namespace StageRules
 	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and 5 would show its 120 again on a
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
-	// the lower one itself. Read by hand. Sorted by file, quest, the higher stage and the stage.
+	// the lower one itself.
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
+	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
+	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
+	// that game for the whole job (the rig, 2026-11-28: both players at the box). Taken until 200 (the job done: its 500
+	// clears the global, and a 20 after it would leave it at 1). The scenes and the travellers have no 30.
+	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
 		std::uint8_t  file;   // File
@@ -7825,6 +7832,10 @@ namespace StageRules
 	};
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box
+		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage

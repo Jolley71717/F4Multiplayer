@@ -1223,6 +1223,21 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	// Another quest: none.
 	CHECK(!SetAfterWith(0x0229EA, 5, { 10 }));
 	CHECK(!SetAfterWith(0x0229FC, 5, { 99 }));     // MS07's 5 is set by 99's own script (GOES_BACK's follow, not 5)
+
+	// Automatron's Rogue Robot assaults: a friend's game whose player is near the box begins the assault (30) before the
+	// owner's hand-out (20) is set there; the 20 is still taken (objective shown, DLC01PlayerOnRadiant 1), until the job's
+	// 200. Every assault of the family; the scenes and the travellers (no 30) have no row.
+	for (const std::uint32_t assault : { 0x003E8Au, 0x00AF4Cu, 0x00AF4Du, 0x00AF50u }) {
+		CHECK(SetAfterWith(assault, 20, { 10, 30 }, File::kRobot));
+		CHECK(SetAfterWith(assault, 20, { 10, 30, 35, 40 }, File::kRobot));  // the held 40 marked done too
+		CHECK(!SetAfterWith(assault, 20, { 10 }, File::kRobot));             // not begun: in order, judged as before
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 40, 200 }, File::kRobot)); // the job done: a 20 now would leave the global at 1
+		CHECK(!SetAfterWith(assault, 30, { 10, 30 }, File::kRobot));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }));                       // the rows are DLCRobot.esm's
+	}
+	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
+		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));
+	}
 }
 
 TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")

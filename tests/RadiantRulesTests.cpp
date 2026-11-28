@@ -1002,6 +1002,48 @@ TEST("radiants: a friend's pick whose conditions are lifted here may take a refe
 	CHECK((ForcedFlags(ALIAS_OPTIONAL, false) & ALIAS_OPTIONAL) != 0);
 }
 
+TEST("radiants: a friend's Rogue Robot run lifts the conditions of every alias it forces (they read the owner's player); elsewhere only an optional pick's are")
+{
+	// The class: every job of the family, every alias it forces, needed or not. TRIGGER's own conditions put the box over
+	// 5000 units from the owner's player; kept, they read the friend's player and fail the start every time (the rig,
+	// 2026-11-28: "couldn't fill an alias it needs", then loosened, then each player's own).
+	for (const auto quest : TRIGGERED) {
+		CHECK(IsTriggered(TRIGGERED_FILE, quest));
+		for (const bool optional : { true, false }) {
+			CHECK(LiftsConditions(optional, IsTriggered(TRIGGERED_FILE, quest)));
+		}
+	}
+	// Any other shared radiant: a needed alias keeps its conditions (a target this game can't take fails the start), an
+	// optional pick that follows this game's state is lifted.
+	for (const std::uint32_t quest : { 0x026340u, 0x0482CDu }) {  // DN121, DN151 (Fallout4.esm)
+		CHECK(!IsTriggered(0, quest));
+		CHECK(!LiftsConditions(false, IsTriggered(0, quest)));
+		CHECK(LiftsConditions(true, IsTriggered(0, quest)));
+	}
+	// The Brotherhood's vertibird job, each game's own, isn't of the family.
+	CHECK(!IsTriggered(TRIGGERED_FILE, ON_RADIANT_BOS));
+	// Lifting conditions never passes a reservation for a needed alias (ForcedFlags reads the optional pick alone).
+	CHECK((ForcedFlags(0, false) & ALIAS_ALLOW_RESERVED) == 0);
+}
+
+TEST("radiants: a Rogue Robot stop sets DLC01PlayerOnRadiant back once it is over, and when given up for any run but the player's own job handed out here")
+{
+	for (const bool own : { true, false }) {
+		CHECK(ClearsOnRadiant(StopStep::kOver, true, own));
+		CHECK(ClearsOnRadiant(StopStep::kSweep, true, own));
+		for (const auto step : { StopStep::kWait, StopStep::kRearm, StopStep::kRearmTrigger, StopStep::kStop, StopStep::kStopNow }) {
+			CHECK(!ClearsOnRadiant(step, true, own));  // not yet: the quest may still run, or its 20 come
+		}
+		for (const auto step : { StopStep::kOver, StopStep::kSweep, StopStep::kGiveUp, StopStep::kWait }) {
+			CHECK(!ClearsOnRadiant(step, false, own));  // its 500 done: nothing of it holds the global
+		}
+	}
+	// Given up (still running after the console's stop): the player's own job runs on and keeps it; a hollow or followed
+	// run, no job of the player's, sets it back, or the save could never roll a Rogue Robot job again.
+	CHECK(!ClearsOnRadiant(StopStep::kGiveUp, true, true));
+	CHECK(ClearsOnRadiant(StopStep::kGiveUp, true, false));
+}
+
 TEST("radiants: a run finished here and shared again under another number (a friend loaded a save inside it, or came back) is never started here again")
 {
 	Book                           book;
@@ -2626,7 +2668,8 @@ namespace
 	struct StopRun
 	{
 		bool   over = false;      // kOver or kSweep: the global set back (if nothing else holds it), the entry gone
-		bool   givenUp = false;   // kGiveUp: the entry gone, the global left (the job runs on)
+		bool   givenUp = false;   // kGiveUp: the entry gone, the global left only to the player's own job (ClearsOnRadiant)
+		StopStep end = StopStep::kWait;  // the step that ended it
 		bool   stopped = false;   // the quest no longer runs
 		int    rearms = 0;        // its 1000 set
 		int    trigger = 0;       // its trigger armed directly
@@ -2665,7 +2708,8 @@ namespace
 			facts.directDue = bookedAt >= 0 && t - bookedAt >= secs(STOP_DIRECT_WAIT);
 			facts.stoppedDirect = directAt >= 0;
 			facts.giveUpDue = directAt >= 0 && t - directAt >= secs(STOP_GIVE_UP_WAIT);
-			switch (NextStopStep(facts)) {
+			const auto step = NextStopStep(facts);
+			switch (step) {
 			case StopStep::kWait:
 				break;
 			case StopStep::kRearm:
@@ -2698,11 +2742,13 @@ namespace
 				out.over = true;
 				out.stopped = !running;
 				out.took = t;
+				out.end = step;
 				return out;
 			case StopStep::kGiveUp:
 				out.givenUp = true;
 				out.stopped = !running;
 				out.took = t;
+				out.end = step;
 				return out;
 			}
 		}
@@ -2759,7 +2805,8 @@ TEST("radiants: a Rogue Robot run this mod stops always ends, in a session or ou
 	// one from the start, a console stop that works or not, the quest stopping by itself or not. Every one ends within
 	// STOP_LONGEST (and a step); the 1000 is set at most once and only on a running quest, the trigger armed directly only
 	// on one that stopped before its 1000; never booked out of a session; at most one console stop; and only a stop that
-	// happened ends as over (the global set back): one that didn't is given up, the global left to the job that runs on.
+	// happened ends as over (the global set back): one that didn't is given up, the global left to the player's own job that
+	// runs on and set back for any other run (hollow or followed: ClearsOnRadiant), so no save is left unable to roll a job.
 	int cases = 0;
 	for (int mask = 0; mask < 4; ++mask) {
 		for (const bool inSession : { true, false }) {
@@ -2785,6 +2832,10 @@ TEST("radiants: a Rogue Robot run this mod stops always ends, in a session or ou
 						CHECK(!r.givenUp || !r.stopped);  // ... and given up only while it still runs
 						if (consoleStops || (inSession && endsAt < 0)) {
 							CHECK(r.over);  // a stop that can happen does
+						}
+						for (const bool playersOwn : { true, false }) {
+							CHECK(ClearsOnRadiant(r.end, true, playersOwn) == (r.over || (r.givenUp && !playersOwn)));
+							CHECK(!ClearsOnRadiant(r.end, false, playersOwn));  // nothing to set back (its 500 done)
 						}
 					}
 				}

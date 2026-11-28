@@ -1164,6 +1164,8 @@ namespace RadiantSync
 		// Forces the plan's aliases on the quest's definitions (put back by Restore). False: one couldn't be.
 		bool Force(RE::TESQuest* a_quest, const RadiantRules::Plan& a_plan, std::vector<Saved>& a_saved)
 		{
+			const auto entry = RadiantSync::EntryOf(a_quest->GetFormID());
+			const bool triggered = entry && RadiantRules::IsTriggered(entry->file, entry->quest);
 			for (const auto& force : a_plan.forces) {
 				const auto it = std::ranges::find_if(a_quest->aliases, [&](const RE::BGSBaseAlias* a_alias) { return a_alias && a_alias->aliasID == force.alias; });
 				if (it == a_quest->aliases.end()) {
@@ -1173,9 +1175,12 @@ namespace RadiantSync
 				const auto alias = *it;
 				Saved      saved{ alias, Flags(alias), alias->fillType };
 				// An optional alias picks between the quest's ways by this game's state (a settlement the friend's game has unowned
-				// and this one owned): the friend's way is taken, its conditions lifted for the start. A needed alias keeps its
-				// own (a target that fails them here fails the start: the run stays each player's own).
+				// and this one owned): the friend's way is taken, its conditions lifted for the start, and a reference another quest
+				// of this game reserves allowed. A needed alias keeps its own (a target that fails them here fails the start: the run
+				// stays each player's own), but a Rogue Robot run's, picked by where the owner's player stood, has its conditions
+				// lifted too (RadiantRules::LiftsConditions).
 				const bool lift = force.form != 0 && (Flags(alias) & RadiantRules::ALIAS_OPTIONAL);
+				const bool liftConditions = force.form != 0 && RadiantRules::LiftsConditions(lift, triggered);
 				if (const auto ref = AsRef(alias); ref && force.kind == Kind::kRef) {
 					std::ranges::copy(ref->fillData.data, saved.data.begin());
 					saved.conditions = ref->conditions;
@@ -1189,7 +1194,7 @@ namespace RadiantSync
 					ref->fillData.data[1] = 0;
 					ref->fillData.data[2] = 0;
 					ref->fillType = REF_FORCED;
-					if (lift) {
+					if (liftConditions) {
 						ref->conditions = nullptr;
 					}
 				} else if (const auto loc = AsLoc(alias); loc && force.kind == Kind::kLoc) {
@@ -1203,7 +1208,7 @@ namespace RadiantSync
 					a_saved.push_back(saved);
 					loc->forcedLoc = location;
 					loc->fillType = *calibration.locForced;
-					if (lift) {
+					if (liftConditions) {
 						loc->conditions = nullptr;
 					}
 				} else {
@@ -1355,6 +1360,7 @@ namespace RadiantSync
 			bool                             needsRearm = false;
 			bool                             rearmed = false;
 			bool                             clearOnRadiant = false;
+			bool                             playersOwn = false;  // our run, handed out here (its 20): RadiantRules::ClearsOnRadiant
 			std::vector<std::uint32_t>       actors;  // its made actors, read while it ran (Spawns::RunActors)
 			std::string                      why;
 		};
@@ -1367,7 +1373,7 @@ namespace RadiantSync
 			return std::ranges::contains(triggerStops, a_quest, &TriggerStop::quest);
 		}
 
-		void StopTriggered(RE::TESQuest* a_quest, std::string a_why)
+		void StopTriggered(RE::TESQuest* a_quest, std::string a_why, bool a_ours = false)
 		{
 			if (!a_quest) {
 				return;
@@ -1386,6 +1392,7 @@ namespace RadiantSync
 			stop.stopAt = stop.rearmAt;
 			stop.needsRearm = steps.rearm;
 			stop.clearOnRadiant = steps.clearOnRadiant;
+			stop.playersOwn = a_ours && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(a_quest));
 			stop.actors = Spawns::RunActors(id);
 			stop.why = std::move(a_why);
 			REX::INFO("RadiantSync: {:08X} '{}' at the trigger {:08X} is stopped: {} ({})", id, QuestName(a_quest), stop.trigger, stop.why,
@@ -1434,8 +1441,8 @@ namespace RadiantSync
 				facts.directDue = it->bookedAt && a_now - *it->bookedAt >= RadiantRules::STOP_DIRECT_WAIT;
 				facts.stoppedDirect = it->directAt.has_value();
 				facts.giveUpDue = it->directAt && a_now - *it->directAt >= RadiantRules::STOP_GIVE_UP_WAIT;
-				bool given = false;
-				switch (RadiantRules::NextStopStep(facts)) {
+				const auto step = RadiantRules::NextStopStep(facts);
+				switch (step) {
 				case RadiantRules::StopStep::kWait:
 					++it;
 					continue;
@@ -1490,14 +1497,15 @@ namespace RadiantSync
 					REX::INFO("RadiantSync: {:08X} has stopped ({}): the stop is over{}", it->quest, it->why, it->rearmed ? ", its 1000 set first" : "");
 					break;
 				case RadiantRules::StopStep::kGiveUp:
-					// The job runs on as the player's own: its own 500 clears the global (it holds it, running and handed out).
-					given = true;
+					// The job runs on. The player's own handed out here keeps the global (its own 500 clears it); anything else, a
+					// friend's left running, has it set back all the same (RadiantRules::ClearsOnRadiant).
 					++triggerGivenUp;
-					REX::WARN("RadiantSync: {:08X} still runs {} s after the console's stop: the stop is given up, the job runs on here ({})", it->quest,
-						std::chrono::duration_cast<std::chrono::seconds>(a_now - *it->directAt).count(), it->why);
+					REX::WARN("RadiantSync: {:08X} still runs {} s after the console's stop: the stop is given up, the job runs on here ({}){}", it->quest,
+						std::chrono::duration_cast<std::chrono::seconds>(a_now - *it->directAt).count(), it->why,
+						it->playersOwn ? "; the player's own job, handed out here: DLC01PlayerOnRadiant left to it" : "; not the player's own job: DLC01PlayerOnRadiant set back all the same");
 					break;
 				}
-				if (!given && it->clearOnRadiant && !OtherHoldsOnRadiant(it->quest)) {
+				if (RadiantRules::ClearsOnRadiant(step, it->clearOnRadiant, it->playersOwn) && !OtherHoldsOnRadiant(it->quest)) {
 					if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>((it->quest & 0xFF000000u) | RadiantRules::ON_RADIANT_GLOBAL)) {
 						if (global->value != 0.0f) {
 							global->value = 0.0f;
@@ -1692,12 +1700,12 @@ namespace RadiantSync
 				}
 				return true;
 			});
-			const auto stopped = [](std::uint32_t a_quest) {
+			const auto runsNoMore = [](std::uint32_t a_quest) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 				return !quest || !(quest->data.flags & QUEST_RUNNING);
 			};
-			std::erase_if(fromOwner, [&](const std::pair<std::uint32_t, std::uint16_t>& a_set) { return stopped(a_set.first); });
-			std::erase_if(gaveWay, stopped);
+			std::erase_if(fromOwner, [&](const std::pair<std::uint32_t, std::uint16_t>& a_set) { return runsNoMore(a_set.first); });
+			std::erase_if(gaveWay, runsNoMore);
 			if (repairDue && !repairAt) {
 				repairAt = a_now + RadiantRules::HELD_REPAIR_WAIT;
 			}
@@ -2110,7 +2118,7 @@ namespace RadiantSync
 			starting = std::move(next);
 			// The stop is over once the game has shut the run down and cleared its fills, a moment later (Frame).
 			if (a_triggered) {
-				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why));
+				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), true);
 				return;
 			}
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
@@ -2156,7 +2164,8 @@ namespace RadiantSync
 						// stage 10 switches the trigger off after our 1000 has switched it on, not racing it.
 						++triggerYields;
 						StopTriggered(RE::TESForm::GetFormByID<RE::TESQuest>(clash.quest),
-							std::format("player {}'s run {} of {:08X} '{}' runs at its trigger, and the run here gives way ({})", run.origin, run.serial, a_start.quest, QuestName(quest), clash.why));
+							std::format("player {}'s run {} of {:08X} '{}' runs at its trigger, and the run here gives way ({})", run.origin, run.serial, a_start.quest, QuestName(quest), clash.why),
+							OursRun(clash.quest) && !followed.Follows(clash.quest));
 					}
 				}
 			}

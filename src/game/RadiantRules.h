@@ -204,12 +204,13 @@ namespace RadiantRules
 		Entry{ 0, 0x0482CD, "DN151", Share::kShared },                        // Weston Water Treatment: the settlement from the event (its 500 places something at runtime)
 		Entry{ 1, 0x00EB51, "DLC03WorkshopRadiantOwned02", Share::kShared },  // Far Harbor: a settlement's request
 		Entry{ 1, 0x040A86, "DLC03WorkshopRadiantOwned04", Share::kShared },
-		// Automatron's Rogue Robot jobs (DLC01:DLC01RadiantQuestScript, which extends REScript): a trigger's story event
-		// (RETriggerScript) rolls one of them as the player walks into it, its markers by conditions from the trigger, and
+		// Automatron's Rogue Robot jobs (DLC01:DLC01RadiantQuestScript, which extends REScript): the giver's story event (Ada
+		// or the Mechanist hands them out: DLC01MQ03's StartRadiantQuest) rolls one of them, its trigger box (TRIGGER) and
+		// markers by conditions from the player given it, and
 		// its start makes the robot, its victims or its gang (Entry::spawned): the owner's stand in every game, the
 		// friend's own removed as they come, and the Enemies, Raiders and RaiderBots collections (which can't be forced)
 		// go the same way. Their 200 counts the job towards Headhunting in each game (TRIGGERED, below: one run per
-		// trigger, so no game counts two). Never started again here: only the trigger's event starts them
+		// trigger, so no game counts two). Never started again here: only the giver's event starts them
 		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, flies a vertibird with its pilot and gunner by a scene,
 		// as High Ground's: each player's own (QuestFilter::PER_GAME).
 		Entry{ 2, 0x003E8A, "DLC01MQPostQuestRadiantAssault01", Share::kShared, false, true },      // a robot and the five settlers it attacks
@@ -359,8 +360,8 @@ namespace RadiantRules
 	// its shutdown days run out, Preston offering none of its kind meanwhile; its dialogue is conditioned on its 20 not
 	// being done. Preston's attacks are started by the same event, but are never run again here: never stopped for a
 	// friend's run (Entry::replace) and never hollow (no actor of theirs is followed: Entry::spawned).
-	// Automatron's Rogue Robot jobs (TRIGGERED) are started by a trigger's story event alone, its TRIGGER alias filled
-	// from it: a start with no event can't fill it, and the trigger rolls the next as the player walks into it again.
+	// Automatron's Rogue Robot jobs (TRIGGERED) are started by the giver's story event alone (DLC01MQ03's, with no
+	// reference or location: TRIGGER is picked by its conditions), and the player asks the giver for the next.
 	// By file and form ID there, as RADIANTS: an add-on's form ID is no Fallout4.esm quest's.
 	struct Filed
 	{
@@ -416,24 +417,27 @@ namespace RadiantRules
 
 	// ---- Radiants a trigger rolls (Automatron's Rogue Robot jobs) ----------------------------------
 	//
-	// A trigger reference (RETriggerScript) sends its story event as a player walks into it, and the story manager picks
-	// one of the Rogue Robot jobs for it in that player's game, its markers by conditions from the trigger (alias 1,
-	// TRIGGER, the same placed reference in every game). Two players crossing one trigger together roll a job each, most
-	// often two different ones, at the same markers: a friend's game would run its own and the owner's it follows, two
-	// sets of robots, and count two jobs towards Headhunting (each 200's CompleteRadiantQuest: DLC01MQ03Count + 1). So
-	// one run per trigger (JudgeClash): where a friend's run of one of these comes with the trigger of a run of ours,
-	// one of the two gives way, the same one in both games.
+	// A job is handed out by the giver (Ada or the Mechanist: their line runs DLC01MQ03's StartRadiantQuest, a story event
+	// with no reference or location), and the story manager picks one of the Rogue Robot jobs in that player's game, its
+	// trigger box by conditions (alias 1, TRIGGER: an RETrigger box of its kind over 5000 units from that player, the same
+	// placed reference in every game; the boxes are placed disabled) and its markers linked near it. The box is turned Off
+	// by the job's 10 (RETriggerScript.QuestStarted) and On again by its 1000 (ReArmTrigger); a player walking into an On
+	// box sends the box's own event, the base game's random encounters, not these. Two players each given a job (or one
+	// given it in each game) can roll the same box, most often for two different jobs, at the same markers: a friend's
+	// game would run its own and the owner's it follows, two sets of robots, and count two jobs towards Headhunting (each
+	// 200's CompleteRadiantQuest: DLC01MQ03Count + 1). So one run per trigger (JudgeClash): where a
+	// friend's run of one of these comes with the trigger of a run of ours, one of the two gives way, the same one in
+	// both games.
 	//   - Ours not handed out yet (no objective shown: our Begin hasn't sent it, so the friend's game knows nothing of
 	//     ours) gives way to theirs, which was.
 	//   - Both handed out (sent at about the same time, each before the other's came): the run of the player with the
 	//     lower id in the session stands. Both games know both runs, so they decide alike, and exactly one gives way.
-	//   - A run its player is in (ENGAGED: the assault begun as they came near, the robot hit, the job done) never gives
+	//   - A run its player is in (ENGAGED: the assault begun as they came near, their part taken, the job done) never gives
 	//     way; theirs is then declined here, each player's own (two sets, both in a fight, as two random encounters met).
 	//   - A friend's run here of the same player as the new one is their older run, which their game no longer has: it
 	//     gives way (ClashFacts::sameOwner, JudgeClash), shared again where the targets are the same.
-	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the trigger starts the job far from
-	// its robot, which speaks the line that hands it out (20) only as the player comes near. Its stages say how far the
-	// player is in.
+	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the job starts far from its box and
+	// robot (the box is picked over 5000 units from the player). Its stages say how far the player is in.
 	// Ours that gives way to another quest of the family is cleaned up first (STOP_REARM), then stopped with every actor
 	// its aliases made (Spawns::StopQuestRun); to the same quest, it is followed as any spawned radiant (its actors removed
 	// as the owner's come). Either way the one run left counts once in each game, the chooser's outcome for both.
@@ -450,7 +454,8 @@ namespace RadiantRules
 	};
 	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all eight
 	// Stages that say the player is in the job: 30 the assault begun (the player near: REScript's distance check), 35
-	// the robot hit by the player, 40 and 50 the assault over, 200 the job done, 500 its end.
+	// the player took part (an assault's 40 puts its settlers in REDialogueRescued only where 35 is done), 40 and 50 the
+	// assault over, 200 the job done, 500 its end.
 	inline constexpr std::array<std::uint16_t, 6> ENGAGED{ 30, 35, 40, 50, 200, 500 };
 	// 1000 cleans the job up and arms its trigger again (CleanupAssault, ReArmTrigger(TRIGGER)): nothing of the game's own
 	// that the scans read sets it, so a run stopped by this mod (given way, or left hollow in a friend's game whose owner
@@ -631,6 +636,28 @@ namespace RadiantRules
 			return !a_facts.stopBooked || a_facts.rebookDue ? StopStep::kStop : StopStep::kWait;
 		}
 		return a_facts.stopBooked || a_facts.stoppedDirect ? StopStep::kOver : StopStep::kSweep;
+	}
+
+	// Whether a stop sets DLC01PlayerOnRadiant back as it ends at a_end (a_clearOnRadiant: StopStepsOf said so; whether
+	// another job holds it is asked apart): once the quest has stopped (kOver, kSweep), and when the stop is given up (the
+	// quest still runs after the console's stop) unless what runs on is the player's own job handed out here
+	// (a_playersOwn: our run, its 20 done), whose own 500 sets it back. A friend's run left running (followed, left hollow,
+	// started here with other markers, a same player's older run) is no job of this player's: the global left at 1 would
+	// keep the giver from handing out any Rogue Robot job in this save again.
+	constexpr bool ClearsOnRadiant(StopStep a_end, bool a_clearOnRadiant, bool a_playersOwn)
+	{
+		if (!a_clearOnRadiant) {
+			return false;
+		}
+		switch (a_end) {
+		case StopStep::kOver:
+		case StopStep::kSweep:
+			return true;
+		case StopStep::kGiveUp:
+			return !a_playersOwn;
+		default:
+			return false;
+		}
 	}
 
 	// A run of the family this mod is stopping: its quest, and the trigger its TRIGGER held as the stop began (the stop
@@ -1283,6 +1310,20 @@ namespace RadiantRules
 	constexpr std::uint32_t ForcedFlags(std::uint32_t a_flags, bool a_lifted)
 	{
 		return (a_flags & ~ALIAS_BY_OTHERS) | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
+	}
+
+	// Whether a forced alias's own conditions are lifted for a friend's start (put back with the rest): an optional pick
+	// that follows this game's state (above), and every alias forced for a Rogue Robot run (TRIGGERED: a_triggered). Those
+	// are picked by conditions that read the owner's player: TRIGGER is an RETrigger box in the Commonwealth over 5000
+	// units from that player as the job was handed out (GetInWorldspace, GetIsID, GetDistance, HasKeyword), the markers,
+	// objects and patrol points are the ones linked near it, and the robot and its victims are made by the start (their
+	// copies forced here). In the friend's game its player stands elsewhere, often at that box, so the box's own
+	// conditions fail and so does the start, every time: the run stayed each player's own (the rig, 2026-11-28). The
+	// owner's game has judged them; this game takes its picks as they are. Reservations are kept as for any needed alias
+	// (ForcedFlags): a pick another quest of this game holds still fails the start.
+	constexpr bool LiftsConditions(bool a_optional, bool a_triggered)
+	{
+		return a_optional || a_triggered;
 	}
 
 	// ---- Loosened on a failed start ----------------------------------------------------------------

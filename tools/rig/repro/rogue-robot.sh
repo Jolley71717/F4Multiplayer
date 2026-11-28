@@ -1,8 +1,11 @@
 #!/bin/bash
 # rogue-robot.sh: Automatron's Rogue Robot jobs (the DLC01MQPostQuestRadiant quests but Assault05_BOS) are shared by their run
 # (src/game/RadiantRules.h, TRIGGERED; src/game/RadiantSync.cpp). Before, each game rolled its own job at a trigger and the other
-# player saw nothing of it. Now the game whose player walks into the trigger owns the run: once the job is handed out (20) the
-# friend's game starts the same quest at the same trigger and follows the owner's robots. The owner's stages (the hand-out, 20;
+# player saw nothing of it. Now the game whose player is given the job owns the run (Ada or the Mechanist hands the jobs out: their
+# line sends DLC01MQ03's story event, and the story manager picks a job and, by its conditions, an RETrigger box over 5000 units
+# from that player; walking into a box rolls the base game's random encounters, not these): once the job is handed out (20) the
+# friend's game starts the same quest at the same trigger, its picks forced and their conditions lifted (they read the owner's
+# player), and follows the owner's robots. The owner's stages (the hand-out, 20;
 # an assault's rescue, 40) are held in the friend's game: marked done as it follows, so its own script never runs them there,
 # and set without their script when the owner's come. The job's 200 (CompleteRadiantQuest: DLC01MQ03Count + 1) runs once in
 # each game. One trigger rolls one run in the session; a run this mod stops has its 1000 first (the trigger armed again).
@@ -14,38 +17,49 @@
 #      Concord), is one of its 13, found offline in Fallout4.esm (the placed references whose base carries RETriggerScript).
 #      Set-up by console, said: both players to that cell (coc); where a game hasn't the scene (SETUP=1, default), console
 #      `set DLC01MQComplete to 1` (the only state of the DLC the node and the TRIGGER alias read) and `$TRIGGER.enable` (the boxes
-#      are placed initially disabled, and a disabled one sends no event); both get a 10mm and rounds (additem). SAVE_AS=<name>
+#      are placed initially disabled, and a disabled one sends no event); both get a 10mm and rounds (additem), the VM's player 20000 health (player.modav, taken off at the end:
+#      it stands among the robots, and god mode didn't keep it up). SAVE_AS=<name>
 #      then saves both games so (console save; rig-automatron on the rig, made 2026-11-28 from rig.sh join's fresh characters).
 #      To reuse it: load it in both games from the main menu (dev `console load rig-automatron`), then
 #      `rig.sh join DrumlinDiner` (its coc keeps the loaded game) and run with SETUP=0. The run changes both saves: never
 #      save over rig-automatron after the first job.
-#   2. The host's game rolls the job as the trigger's story event would: dev `radiantstart $QUEST $TRIGGER - 1=$TRIGGER` (said: TRIGGER, alias 1, is no fill from the event but a
+#   2. The host's game rolls the job as the giver's story event would (no giver in the scene): dev `radiantstart $QUEST $TRIGGER - 1=$TRIGGER` (said: TRIGGER, alias 1, is no fill from the event but a
 #      "find matching reference" in every job of the family, an RETrigger box of its kind over 5000 units from the player, so it is
-#      forced to $TRIGGER; the console's startquest can't). The host's player walks to the robot (rwalk to the first alias actor): the job is
-#      handed out (20) by the game's own line within $SETTLE s; if not, console setstage $QUEST 20 on the host (said: VOID-worthy
-#      only if it then isn't shared).
+#      forced to $TRIGGER; the console's startquest can't). The host's player walks to the job's first alias actor (rwalk); the job's
+#      20 (its objective shown) is waited for $SETTLE s, then set by console setstage $QUEST 20 on the host (said: VOID-worthy only if
+#      it then isn't shared).
 #   3. Within $SETTLE s the VM's game runs the same quest, its TRIGGER alias holding the same trigger, following the host's run
-#      (net status radiants followedActors > 0), its own made actors gone (its log: "removes ... made here"), 20 done, and
+#      (net status radiants followedActors > 0), its own made actors gone (its log: "removes ... made here"), 20 done (within 70 s:
+#      a stage caught up on waits while the player fights, up to 60 s, QuestSync's MAX_COMBAT_HOLD), and
 #      DLC01PlayerOnRadiant 1 in both.
 #   4. The robots die: the VM's player shoots the host's robots' copies (real clicks, up to $SHOTS); the rest are killed on the host
 #      by console (<ref>.kill, said: standing for the host's fight). Within $SETTLE s: 40, 200 and 500 done in both games, the
 #      VM's 40 set without its script (its log: "set ... stage 40 ... without its script") if the job has one (an assault), and
-#      DLC01MQ03Count ($P002883) up by exactly 1 in each game, still so $SETTLE s later. An assault's rescued settlers are in
-#      REDialogueRescued (Fallout4.esm 0002F126) in the host's game (its own 40 ran), and in the VM's game no copy of them (no
-#      live runtime actor within 4000 units, none its Defender aliases hold) is: the friend's 40 ran no script.
+#      DLC01MQ03Count ($P002883) up by exactly 1 in each game, still so $SETTLE s later. An assault's 40 puts its settlers in
+#      REDialogueRescued (Fallout4.esm 0002F126) only where its 35 is done (the player took part: GetStageDone 35, jmpf past the
+#      AddToFaction calls): with the host's 35 done its live settlers are in it in the host's game; with 35 not done (the robots
+#      killed by console, no player's hit) none is, by the script, and that is said, not judged. In the VM's game no copy of them
+#      (no live runtime actor within 4000 units, none its Defender aliases hold) is ever in it: the friend's 40 ran no script.
+#      And the VM's player talks to a copy of a rescued settler (real E after a walk to it, up to 3 tries; else dev activate,
+#      said): REParent's offer to join a settlement (INFOs 0002F123-25) is not said there and the copy's REOfferToJoinWorkshop
+#      (000A56F8) stays 0 (the faction is never set on a copy: NpcRoll::Shared).
 #   5. The trigger armed again after the job (REARM=1, default on): within $REARM_WAIT s of the 500 the job's own 1000 is done in
 #      each game (the host's player walks out of the trigger box meanwhile, real movement), and where it is, the trigger's
 #      RETriggerScript is in its state On (dev scriptvars). A game whose 1000 never comes is said, not failed (the game's own
-#      clean-up, on its own clock). Then the host's player walks back into the box (real movement): a job rolled there by the
-#      trigger itself (a quest of the family running, or the trigger Off) is said; none is no fail either (the story manager's
-#      own conditions decide), and a rolled job is reset (console resetquest, said) before step 6.
+#      clean-up, on its own clock). On is what the box needs to be picked for a job again (QuestStarted set it Off, ReArmTrigger On);
+#      no walk into it is tried: an On box walked into sends the base game's encounter event, not a Rogue Robot job.
 #   6. One run per trigger, the same job (CLASH=1, default on): both games' $QUEST reset (console resetquest, said), then both roll
-#      $QUEST at $TRIGGER within a second (radiantstart in both, said), the host's player walks to the robot. Within $SETTLE s exactly
-#      one run stands: the two games' TRIGGER aliases hold the trigger, one game follows the other's run (net status triggerYields
-#      >= 1 in one game, or a run declined with "one run per trigger" while neither had handed out yet), and only one set of robots
-#      stands (the follower's own made actors gone).
+#      $QUEST at $TRIGGER within a second (radiantstart in both, said), the host's job handed out as in step 2. Within $SETTLE s
+#      exactly one run stands: the two games' TRIGGER aliases hold the trigger, one game follows the other's run (net status
+#      triggerYields >= 1 in one game, or a run declined with "one run per trigger" while neither had handed out yet), and only one
+#      set of robots stands (the follower's own made actors gone). Where the VM's own run is begun at once (its player at the box:
+#      step 7's scene artifact) and the host's declined there, the kept side is judged instead (said): both run, the host's never
+#      gave way.
 #   7. Different jobs at one trigger (CLASH_OTHER=1, default on): $QUEST and $OTHER (default Assault02: the scenes take RETriggerScene/Object boxes, not this) reset in both games (console
-#      resetquest, said). The VM's game rolls $OTHER at $TRIGGER, the host's game rolls $QUEST there (radiantstart, said), and the
+#      resetquest, said). The VM's player steps 1500 units away from the box first (real movement: a scene artifact, both
+#      players stand at the one box, where a job is begun, 30, as its player comes near, and a begun run never gives way; in
+#      play a job's box is over 5000 units from its player; where the VM's $OTHER is begun all the same, the kept side is
+#      judged, said, and steps 8 and 9 aren't run). The VM's game rolls $OTHER at $TRIGGER, the host's game rolls $QUEST there (radiantstart, said), and the
 #      host's player walks to its robot (its 20: the host's run handed out first, so the VM's, not handed out, gives way). Within
 #      $SETTLE s: the VM's $OTHER stopped, its 1000 done first (its log: "is stopped: ... its 1000 first" then "has stopped ...:
 #      the stop is over"), and only after that does the VM start the host's run ("starting player N's run ... of $QUEST"); the VM
@@ -166,13 +180,16 @@ if [ -n "$SAVE_AS" ]; then
 fi
 say "the trigger $TRIGGER before the job: host state=$(trig_state host), vm state=$(trig_state vm)"
 C0_HOST=$(gval host $COUNT); C0_VM=$(gval vm $COUNT)
-on_end dc vm "console tgm"
-dc vm "console tgm" >/dev/null
+# The VM's player stands among the robots (steps 4, 6 and 8): god mode does not keep it up (the host's robots' hits come
+# through the session, run 5 went down twice and bled out, loading the newest save mid-step), so a health buffer, said.
+say "set-up: the VM's player gets 20000 health (console player.modav health 20000, said: it stands among the robots)"
+on_end dc vm "console player.modav health -20000"
+dc vm "console player.modav health 20000" >/dev/null; dc vm "console player.restoreav health 20000" >/dev/null
 BAD=""
 rmark host run; rmark vm run
 
 # 2. the host rolls the job and is handed it
-say "the host's game rolls $QUEST at $TRIGGER: dev radiantstart (standing for the trigger's story event): $(dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
+say "the host's game rolls $QUEST at $TRIGGER: dev radiantstart (standing for the giver's story event): $(dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
 running host $QUEST || verdict VOID "the host's $QUEST didn't start: $(dc host "aliases $QUEST" | cut -c1-160)"
 hand_out $QUEST
 
@@ -180,7 +197,9 @@ hand_out $QUEST
 _vm_runs() { running vm $QUEST && [ "$(trigger_here vm)" = "$(trigger_here host)" ]; }
 wait_for "$SETTLE" _vm_runs || BAD="$BAD the VM doesn't run $QUEST at the trigger ($(trigger_here vm) vs $(trigger_here host));"
 _vm_given() { done_has vm $QUEST 20; }
-wait_for "$SETTLE" _vm_given || BAD="$BAD the VM's 20 isn't done;"
+# A stage caught up on waits while the player fights, up to 60 s and 5 s after (QuestSync's MAX_COMBAT_HOLD, AFTER_COMBAT):
+# the VM's player is at the box, among the robots, when the run comes.
+wait_for "$((SETTLE > 70 ? SETTLE : 70))" _vm_given || BAD="$BAD the VM's 20 isn't done;"
 for w in host vm; do [ "$(gval $w $ON_RADIANT)" = 1 ] || BAD="$BAD $w's DLC01PlayerOnRadiant is $(gval $w $ON_RADIANT), not 1;"; done
 [ "$(field "$(radiants vm)" followedActors)" -gt 0 ] 2>/dev/null || BAD="$BAD the VM follows none of the host's actors ($(radiants vm | cut -c1-160));"
 say "[run] host: $(radiants host | cut -c1-220)"
@@ -222,7 +241,12 @@ if [ -n "$HOST_DEFENDERS" ]; then
 	[ "$held" -ge 1 ] || BAD="$BAD the VM's 40 wasn't set without its script (the owner's, held);"
 	rescued=0
 	for d in $HOST_DEFENDERS; do in_faction host "$d" $RESCUED && rescued=$((rescued + 1)); done
-	[ "$rescued" -ge 1 ] || BAD="$BAD none of the host's settlers ($HOST_DEFENDERS) is in REDialogueRescued: the host's own 40 didn't run its script;"
+	# The 40 adds them only where its 35 (the player took part) is done: GetStageDone 35, jmpf past the AddToFaction calls.
+	if done_has host $QUEST 35; then
+		[ "$rescued" -ge 1 ] || BAD="$BAD the host's 35 is done but none of its settlers ($HOST_DEFENDERS) is in REDialogueRescued: the host's own 40 didn't run its script;"
+	else
+		say "[rescue] the host's 35 isn't done (the robots killed by console, no player's part): its 40 adds no settler by its own script, so the host's $rescued is not judged"
+	fi
 	checked=0; inside=""
 	for c in $( { defenders vm; dc vm 'actors 4000' | tr ';' '\n' | grep -E '^ ?FF[0-9A-F]{6} ' | grep 'dead=false' | grep -oE 'FF[0-9A-F]{6}'; } | sort -u); do
 		checked=$((checked + 1))
@@ -231,6 +255,41 @@ if [ -n "$HOST_DEFENDERS" ]; then
 	[ "$checked" -ge 1 ] || BAD="$BAD the VM's game holds no copy of the host's settlers to check;"
 	[ -z "$inside" ] || BAD="$BAD the VM's actors$inside are in REDialogueRescued: the friend's 40 ran its script;"
 	say "[rescue] host: $rescued of the settlers ($HOST_DEFENDERS) in REDialogueRescued; vm: $checked live copies checked, in it:${inside:- none}"
+	# The friend talks to a copy of a rescued settler: REParent's offer to join a settlement (INFOs 0002F123-25, conditioned on
+	# REDialogueRescued) must not be said in the VM's game, nor its REOfferToJoinWorkshop (000A56F8) set there. Real E after a
+	# walk to it (the copies patrol: up to 3 tries), else the console's activate (said, standing for E).
+	talk=""
+	for d in $HOST_DEFENDERS; do
+		c=$(rsince vm run | grep -oE "placed FF[0-9A-F]{6} .*as our copy of player [0-9]+'s $d" | tail -1 | grep -oE '^placed FF[0-9A-F]{6}' | cut -c8-)
+		[ -n "$c" ] && ! dead vm "$c" && { talk=$c; orig=$d; in_faction host "$d" $RESCUED && break; }
+	done
+	if [ -n "$talk" ]; then
+		dc vm "pad unplug" >/dev/null
+		spoke=no
+		for n in 1 2 3; do
+			bash "$RIG/walkto.sh" vm "$talk" 0.5 75 25 >/dev/null 2>&1
+			dc vm "pad unplug" >/dev/null; dc vm "turnto $talk 150" >/dev/null; sleep 0.3; dc vm 'key 0x45 100' >/dev/null; sleep 2
+			[ "$(field "$(dc vm "npcvoice $talk")" talking)" = true ] && { spoke=E; break; }
+		done
+		if [ "$spoke" = no ]; then
+			say "set-up: the VM's real E didn't reach $talk (a patrolling copy): dev activate $talk, standing for E"
+			dc vm "activate $talk" >/dev/null; sleep 3; spoke=activate
+		fi
+		g=$(field "$(dc vm "npcvoice $talk")" lastGreeting); av=$(dc vm "av $talk 000A56F8" | awk '{print int($NF)}')
+		case "$g" in 0002F123|0002F124|0002F125) BAD="$BAD the VM's copy $talk said REParent's offer to join a settlement ($g);" ;; esac
+		[ "${av:-0}" = 0 ] || BAD="$BAD the VM's copy $talk has REOfferToJoinWorkshop $av: the friend's game took the offer;"
+		say "[rescue] the VM talks to $talk (by $spoke): its greeting $g, REOfferToJoinWorkshop ${av:-?}"
+		for n in 1 2 3; do dc vm "dialogue reset" >/dev/null; sleep 2; menu_open vm DialogueMenu || break; done
+		# The control, said, not judged: the host's player talks to the original (dev activate) where it is in the faction, and
+		# its game offers (0002F123-25), so the VM's check above could have seen the offer.
+		if in_faction host "$orig" $RESCUED; then
+			dc host "activate $orig" >/dev/null; sleep 3
+			say "[rescue] control: the host talks to its $orig (dev activate, said): its greeting $(field "$(dc host "npcvoice $orig")" lastGreeting) (the offer is 0002F123-25)"
+			for n in 1 2 3; do dc host "dialogue reset" >/dev/null; sleep 2; menu_open host DialogueMenu || break; done
+		fi
+	else
+		say "[rescue] no live copy of the host's settlers found in the VM's log: the talk not tried"
+	fi
 else
 	say "[rescue] $QUEST has no Defender aliases filled in the host's game (not an assault?): the settlers' faction not checked"
 fi
@@ -249,22 +308,7 @@ if [ "$REARM" = 1 ]; then
 			say "[rearm] $w: the job's own 1000 didn't come within $REARM_WAIT s (the game's clean-up, on its own clock): the trigger's state ($(trig_state $w)) not judged"
 		fi
 	done
-	if [ "$(trig_state host)" = On ]; then
-		rmark host walkin
-		say "[rearm] the host's player walks back into the trigger box (real movement)"
-		rwalk host "$TRIGGER" 60 >/dev/null 2>&1
-		_rolled() { [ -n "$(family_running host)" ] || [ "$(trig_state host)" = Off ]; }
-		if wait_for "$SETTLE" _rolled; then
-			rolled=$(family_running host | tr '\n' ' ')
-			say "[rearm] the walk into the armed trigger rolled a job: ${rolled:-none running yet}, the trigger's state $(trig_state host)"
-			# shellcheck disable=SC2086
-			[ -n "$rolled" ] && reset $rolled
-		else
-			say "[rearm] the walk into the armed trigger rolled no job within $SETTLE s (the story manager's own conditions decide; the armed state is what this checks)"
-		fi
-	else
-		say "[rearm] the host's trigger isn't On: the walk in is not tried"
-	fi
+	# No walk into the box: the jobs come from the giver's event, and an On box walked into sends the base game's own.
 fi
 
 # 6. one run per trigger, the same job
@@ -273,21 +317,36 @@ if [ "$CLASH" = 1 ]; then
 	rmark host clash; rmark vm clash
 	say "both games roll $QUEST at $TRIGGER at once (dev radiantstart in each)"
 	dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" >/dev/null & rs=$!; dc vm "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" >/dev/null; wait $rs   # $rs alone: a bare wait waits for the watchers too
-	ROBOT=$(alias_actors host | grep -v "^$TRIGGER$" | head -1)
-	[ -n "$ROBOT" ] && rwalk host "$ROBOT" 400 >/dev/null 2>&1
+	hand_out $QUEST
 	sleep "$SETTLE"
 	yh=$(field "$(radiants host)" triggerYields); yv=$(field "$(radiants vm)" triggerYields)
 	kh=$(field "$(radiants host)" triggerKept); kv=$(field "$(radiants vm)" triggerKept)
 	say "[clash] host yields=$yh kept=$kh; vm yields=$yv kept=$kv; host $(dc host "stages $QUEST" | cut -c1-100); vm $(dc vm "stages $QUEST" | cut -c1-100)"
-	[ $((yh + yv)) -ge 1 ] || [ "$(count_since host clash 'one run per trigger') $(count_since vm clash 'one run per trigger')" != "0 0" ] ||
-		BAD="$BAD neither game gave way at the shared trigger (two runs);"
-	{ running host $QUEST && running vm $QUEST && [ "$(trigger_here vm)" = "$(trigger_here host)" ]; } || BAD="$BAD after the clash the two games don't run one job at the trigger;"
-	[ "$(field "$(radiants host)" followedActors)$(field "$(radiants vm)" followedActors)" != "00" ] || BAD="$BAD neither game follows the other's robots after the clash;"
+	clash_engaged=""
+	for s in 30 35 40 50 200 500; do done_has vm $QUEST $s && clash_engaged="$clash_engaged $s"; done
+	if [ "$yv" = 0 ] && [ -n "$clash_engaged" ] && [ "$(count_since vm clash 'one run per trigger')" -ge 1 ]; then
+		# The scene artifact (step 7's): the VM's player stands at the box, so its own run is begun at once and kept, and the
+		# host's declined there (two sets, each player's own, as two random encounters met). The kept side is judged.
+		say "[clash] the VM's own $QUEST is begun (done:$clash_engaged): a scene artifact (its player at the box); the kept side is judged"
+		{ running host $QUEST && running vm $QUEST; } || BAD="$BAD clash: a game's $QUEST stopped against the VM's begun one;"
+		[ "$yh" = 0 ] || BAD="$BAD clash: the host's handed-out run gave way to the VM's, never handed out;"
+	else
+		[ $((yh + yv)) -ge 1 ] || [ "$(count_since host clash 'one run per trigger') $(count_since vm clash 'one run per trigger')" != "0 0" ] ||
+			BAD="$BAD neither game gave way at the shared trigger (two runs);"
+		{ running host $QUEST && running vm $QUEST && [ "$(trigger_here vm)" = "$(trigger_here host)" ]; } || BAD="$BAD after the clash the two games don't run one job at the trigger;"
+		[ "$(field "$(radiants host)" followedActors)$(field "$(radiants vm)" followedActors)" != "00" ] || BAD="$BAD neither game follows the other's robots after the clash;"
+	fi
 fi
 
 # 7. different jobs at one trigger: the VM's, not handed out, gives way to the host's, handed out; the stop is over before theirs starts
 if [ "$CLASH_OTHER" = 1 ]; then
 	reset $QUEST $OTHER
+	# A scene artifact: both players stand at the box (the scene's one trigger, forced), where a job of either is begun
+	# (30, ENGAGED) as its player comes near, and an engaged run never gives way. In play a job's box is over 5000 units
+	# from its player. So the VM's player steps away from the box first (real movement), and where the VM's $OTHER is
+	# engaged all the same the kept side is judged instead (said).
+	say "[other] the VM's player steps away from the box before its roll (real movement; a scene artifact: both stand at it)"
+	step_aside vm "$TRIGGER" 1500 >/dev/null 2>&1
 	rmark host other; rmark vm other
 	say "the VM's game rolls $OTHER at $TRIGGER (dev radiantstart): $(dc vm "radiantstart $OTHER $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
 	running vm $OTHER || void_now "the VM's $OTHER didn't start at $TRIGGER: $(dc vm "aliases $OTHER" | cut -c1-160)"
@@ -295,21 +354,41 @@ if [ "$CLASH_OTHER" = 1 ]; then
 	running host $QUEST || void_now "the host's $QUEST didn't start at $TRIGGER"
 	hand_out $QUEST
 	_vm_switched() { ! running vm $OTHER && running vm $QUEST && done_has vm $QUEST 20; }
-	wait_for "$((SETTLE + 10))" _vm_switched || BAD="$BAD different jobs: the VM didn't swap its $OTHER for the host's $QUEST (vm $OTHER running=$(running vm $OTHER && echo yes || echo no), $QUEST running=$(running vm $QUEST && echo yes || echo no));"
-	done_has vm $OTHER 1000 || BAD="$BAD different jobs: the VM's $OTHER stopped without its 1000 (the trigger left off);"
-	stopped_at=$(line_of vm other "RadiantSync: ${OTHER}.* has stopped .*the stop is over")
-	started_at=$(line_of vm other "RadiantSync: starting player [0-9]+'s run [0-9]+ of ${QUEST}")
-	[ "$(count_since vm other "RadiantSync: ${OTHER} .*is stopped: .*its 1000 first")" -ge 1 ] || BAD="$BAD different jobs: the VM's stop of $OTHER didn't set its 1000 first;"
-	if [ -n "$stopped_at" ] && [ -n "$started_at" ]; then
-		[ "$stopped_at" -lt "$started_at" ] || BAD="$BAD different jobs: the VM started the host's $QUEST (log line $started_at) before its $OTHER had stopped (line $stopped_at);"
+	_engaged() { local s; for s in 30 35 40 50 200 500; do done_has vm $OTHER $s && echo -n " $s"; done; }
+	if ! wait_for "$((SETTLE + 10))" _vm_switched && running vm $OTHER && [ -n "$(_engaged)" ]; then
+		# The scene artifact above: the VM's own job is begun at the box, so it is kept (JudgeClash) and the host's declined
+		# there. The kept side is judged: the VM's $OTHER runs on, the host's $QUEST runs on in the host's game, and the VM
+		# runs no second $QUEST at the trigger.
+		say "[other] the VM's $OTHER is engaged (done:$(_engaged)): a scene artifact (its player at the box); the kept side is judged, not the swap"
+		running host $QUEST || BAD="$BAD different jobs: the host's $QUEST stopped against the VM's engaged $OTHER;"
+		{ running vm $QUEST && [ "$(trigger_here vm)" = "$TRIGGER" ]; } && BAD="$BAD different jobs: the VM runs the host's $QUEST at the trigger beside its engaged $OTHER (two runs);"
+		say "[other] vm: $(radiants vm | grep -oE 'trigger[A-Za-z]+=[0-9]+|declined=[0-9]+' | tr '\n' ' '); its log: $(rsince vm other | grep -E 'RadiantSync: .*one run per trigger' | tail -1 | cut -c1-200)"
+		if [ "$LEAVE" = 1 ]; then
+			# Steps 8 and 9 need the VM following the host's run: made again as in step 2 (said).
+			reset $QUEST $OTHER
+			say "[other] set-up for step 8: the host's game rolls $QUEST again alone (dev radiantstart): $(dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" | cut -c1-100)"
+			hand_out $QUEST
+			_vm_follows() { running vm $QUEST && done_has vm $QUEST 20 && [ "$(field "$(radiants vm)" followedActors)" -gt 0 ] 2>/dev/null; }
+			wait_for "$SETTLE" _vm_follows || say "[other] the VM doesn't follow the host's new $QUEST: step 8 will say so"
+		fi
 	else
-		BAD="$BAD different jobs: the VM's log lacks the stop's end ('$stopped_at') or the start of the host's run ('$started_at');"
+		running vm $OTHER && BAD="$BAD different jobs: the VM didn't swap its $OTHER for the host's $QUEST (vm $OTHER running=yes, $QUEST running=$(running vm $QUEST && echo yes || echo no));"
+		_vm_switched || BAD="$BAD different jobs: the VM doesn't follow the host's $QUEST with 20 done (running=$(running vm $QUEST && echo yes || echo no));"
+		done_has vm $OTHER 1000 || BAD="$BAD different jobs: the VM's $OTHER stopped without its 1000 (the trigger left off);"
+		stopped_at=$(line_of vm other "RadiantSync: ${OTHER}.* has stopped .*the stop is over")
+		started_at=$(line_of vm other "RadiantSync: starting player [0-9]+'s run [0-9]+ of ${QUEST}")
+		[ "$(count_since vm other "RadiantSync: ${OTHER} .*is stopped: .*its 1000 first")" -ge 1 ] || BAD="$BAD different jobs: the VM's stop of $OTHER didn't set its 1000 first;"
+		if [ -n "$stopped_at" ] && [ -n "$started_at" ]; then
+			[ "$stopped_at" -lt "$started_at" ] || BAD="$BAD different jobs: the VM started the host's $QUEST (log line $started_at) before its $OTHER had stopped (line $stopped_at);"
+		else
+			BAD="$BAD different jobs: the VM's log lacks the stop's end ('$stopped_at') or the start of the host's run ('$started_at');"
+		fi
+		[ "$(trigger_here vm)" = "$(trigger_here host)" ] || BAD="$BAD different jobs: the VM's $QUEST isn't at the host's trigger;"
+		[ -z "$(actors_of vm $OTHER)" ] || BAD="$BAD different jobs: the VM's stopped $OTHER still holds $(actors_of vm $OTHER | tr '\n' ' ');"
+		sleep 5
+		for w in host vm; do [ "$(gval $w $ON_RADIANT)" = 1 ] || BAD="$BAD different jobs: $w's DLC01PlayerOnRadiant is $(gval $w $ON_RADIANT) with the host's job handed out;"; done
+		say "[other] vm: $(radiants vm | grep -oE 'trigger[A-Za-z]+=[0-9]+|onRadiantCleared=[0-9]+' | tr '\n' ' '); stop over at line ${stopped_at:-?}, their start at ${started_at:-?}; the trigger: host $(trig_state host), vm $(trig_state vm)"
 	fi
-	[ "$(trigger_here vm)" = "$(trigger_here host)" ] || BAD="$BAD different jobs: the VM's $QUEST isn't at the host's trigger;"
-	[ -z "$(actors_of vm $OTHER)" ] || BAD="$BAD different jobs: the VM's stopped $OTHER still holds $(actors_of vm $OTHER | tr '\n' ' ');"
-	sleep 5
-	for w in host vm; do [ "$(gval $w $ON_RADIANT)" = 1 ] || BAD="$BAD different jobs: $w's DLC01PlayerOnRadiant is $(gval $w $ON_RADIANT) with the host's job handed out;"; done
-	say "[other] vm: $(radiants vm | grep -oE 'trigger[A-Za-z]+=[0-9]+|onRadiantCleared=[0-9]+' | tr '\n' ' '); stop over at line ${stopped_at:-?}, their start at ${started_at:-?}; the trigger: host $(trig_state host), vm $(trig_state vm)"
 fi
 
 # 8. leaving mid-job: the VM's followed run is left hollow, stopped through its 1000, the global set back
