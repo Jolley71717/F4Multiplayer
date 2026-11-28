@@ -2,8 +2,11 @@
 # friendbot.sh: the friend bot (dev `friendbot`, src/game/FriendBotPlan.h) drives the VM's player after the host's, on the
 # engine's own AI (Game.SetPlayerAIDriven and a package made at run time): it follows, goes through a load door after the host,
 # fights what fights the two of them, waits when told, and lets go of the player under a menu, a conversation, a save and a load.
-# Nothing of the VM's player is moved by the rig while the bot drives it: no setpos, no walkto, no movement keys. The host is
-# walked by the pad (tools/rig/walkto.sh) and goes through a door with E, as in the other repros.
+# While it drives, the engine's save check and the Pip-Boy key ask whether the player is AI-driven: the bot lets go first and
+# drives again after; any other key of the game's, pressed on the VM, takes the player over until `friendbot follow`.
+# Nothing of the VM's player is moved by the rig while the bot drives it: no setpos, no walkto, no movement keys, but the
+# takeover step's one real W (the person playing taking over is what it tests). The host is walked by the pad
+# (tools/rig/walkto.sh) and goes through a door with E, as in the other repros.
 # Set-up, said so where it happens: both games to Valentine's office ($CELL, an interior whose door leads out to Diamond City) by
 # console coc; both games to the Institute's concourse
 # ($INNER, its doors lead to other interiors) by console coc and both players placed near one of its doors by console setpos;
@@ -17,12 +20,17 @@
 #   wait         friendbot wait; the host walks 600 units off; the friend stays within 150 units; friendbot follow brings it back
 #   fight        (in the Institute, after door-int) a raider 500 units from the host; the friend's log says "FriendBot: fight" and its pad fires in 40 s
 #   door-in      the host goes in through the nearest load door; the friend is in the host's cell in 90 s
-#   keys         the friend's own keys work while the bot drives: a real Tab opens the VM's Pip-Boy
+#   keys         the friend's own Pip-Boy key works while the bot drives: a real Tab opens the VM's Pip-Boy, the bot letting go
+#                first ("let go of the player (the Pip-Boy key)")
 #   menu         the VM's Pip-Boy (the real Tab, else the dev channel's `menu PipboyMenu`): the bot lets go (aiDriven=false);
 #                shut, it drives again
-#   dialogue     the VM's player talks to the NPC nearest (a real E): the bot lets go; the conversation ended, it drives again
-#   save-load    the VM's quick save and quick load (real F5, F9; else the console's save and load, said): the bot lets go
-#                before the save and drives again after the save and after the load
+#   dialogue     the VM's player talks to the NPC nearest (a real E, which takes the player over; a second E if the first only
+#                took over): the bot lets go; the conversation ended (and friendbot follow after a takeover), it drives again
+#   save-load    while the bot drives: the VM's quick save (a real F5) and the console's save each make a save, the bot letting
+#                go first ("a save is asked for") and driving again after; then a quick load (a real F9) and the console's load
+#                of that save each load, and the bot drives again after each
+#   takeover     a real W on the VM while the bot drives: the bot lets go and waits ("the player took over"), stays let go
+#                as the host walks off, and friendbot follow hands the player back
 #   door-int     in the Institute's concourse, the host goes through a load door to another interior; the friend follows in 90 s
 #   off          friendbot off: aiDriven=false
 #   no-crash     both games still in the game, no new crash log on either machine
@@ -37,7 +45,7 @@ TALK_TO=${TALK_TO:-}                        # the NPC the friend talks to (empty
 INNER=${INNER:-InstituteConcourse}
 INNER_DOOR=${INNER_DOOR:-00020BCE}          # one of the concourse's doors to another Institute interior
 RAIDER=${RAIDER:-001AE38D}
-VK_PIPBOY=0x09; VK_F5=0x74; VK_F9=0x78
+VK_PIPBOY=0x09; VK_F5=0x74; VK_F9=0x78; VK_W=0x57
 run_cap 2700
 need_session
 on_end dc vm "friendbot off"
@@ -139,8 +147,12 @@ door_step door-in
 say "keys and menu: the VM's Pip-Boy, a real Tab while the bot drives"
 NEAR=250 wait_for 20 driven
 pip() { menu_open vm PipboyMenu; }
+rmark vm keys
 rkey vm $VK_PIPBOY 100
-if wait_for 4 pip; then KEYS=real; step keys NO "a real Tab opened the Pip-Boy while the bot drove"
+if wait_for 4 pip; then
+	KEYS=real
+	if rsince vm keys | grep -q 'FriendBot: let go of the player (the Pip-Boy key)'; then step keys NO "a real Tab opened the Pip-Boy while the bot drove, the bot letting go first"
+	else step keys NO "a real Tab opened the Pip-Boy (the bot was not driving at the press: no let-go line)"; fi
 else
 	KEYS=dev; step keys YES "a real Tab opened no Pip-Boy while the bot drove (menus $(menus vm)); the menu step opens it by the dev channel"
 	dc vm "menu PipboyMenu" >/dev/null
@@ -172,10 +184,11 @@ else
 	TALKED="a real E"
 	if ! started; then TALKED="the console's $TALK_TO.activate player (a real E did nothing)"; say "dialogue: $TALKED (set-up)"; dc vm "console $TALK_TO.activate player" >/dev/null; wait_for 6 started; fi
 	if ! started; then step dialogue YES "the VM's E on $TALK_TO ('$ROLLOVER') opened no conversation (menus $(menus vm))"
-	elif wait_for 6 let_go || rsince vm talk | grep -q "FriendBot: paused: a conversation"; then
-		why="let go ($(bot status | grep -oE 'state=paused \("[^"]*"\)')) in the conversation started by $TALKED"
+	elif wait_for 6 let_go || rsince vm talk | grep -qE "FriendBot: (paused: a conversation|the player took over)"; then
+		why="let go ($(bot status | grep -oE 'state=[a-z]+( \("[^"]*"\))?')) in the conversation started by $TALKED"
 		for i in 1 2 3 4; do rkey vm $VK_TAB 100; sleep 2; talking || break; done
 		talking && dc vm "menu DialogueMenu cancel" >/dev/null
+		if rsince vm talk | grep -q 'FriendBot: the player took over'; then why="$why (the E took the player over; friendbot follow after)"; sleep 2; bot follow >/dev/null; fi
 		if wait_for 15 driven; then step dialogue NO "$why; ended, it drives again"
 		else step dialogue YES "$why, but after it ended the bot did not drive again in 15 s (menus $(menus vm))"; fi
 	else
@@ -185,26 +198,56 @@ else
 fi
 sleep 3
 
-say "save-load: the VM's quick save and quick load (real F5, F9; the console's save and load if the keys make none, said)"
+say "save-load: while the bot drives, a quick save (a real F5), the console's save, a quick load (a real F9) and the console's load"
 newest_vm() { vmssh '(Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\Saves\*.fos" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1).Name'; }
-NEAR=250 wait_for 20 driven
-rmark vm save; before=$(newest_vm)
-rkey vm $VK_F5 80; sleep 8
-how=real
-if [ "$(newest_vm)" = "$before" ]; then
-	how=console; say "save-load: a real F5 made no save; the console's save friendbotrig (set-up)"
-	dc vm "console save friendbotrig" >/dev/null; sleep 8
+SL_FAIL=""; SL_DONE=""
+sl() { SL_FAIL="$SL_FAIL; $*"; }
+# sl_save <label> <mark> <command...>: a save while the bot drives; it must be written, let go of first, and driven after
+sl_save() {
+	local label=$1 mark=$2 before; shift 2
+	NEAR=250 wait_for 30 driven || { sl "$label: the bot was not driving before it"; return; }
+	rmark vm "$mark"; before=$(newest_vm)
+	"$@"; sleep 8
+	[ "$(newest_vm)" != "$before" ] || sl "$label: no new save (newest still '$before')"
+	rsince vm "$mark" | grep -q 'FriendBot: let go of the player (a save is asked for)' || sl "$label: no let-go before the save"
+	if wait_for 15 driven; then SL_DONE="$SL_DONE $label"; else sl "$label: not driving 15 s after it"; fi
+}
+# sl_load <label> <mark> <command...>: a load while the bot drives; it must load (the plugin's "Save: loading") and drive after
+sl_load() {
+	local label=$1 mark=$2; shift 2
+	NEAR=250 wait_for 30 driven || { sl "$label: the bot was not driving before it"; return; }
+	rmark vm "$mark"
+	"$@"; sleep 15; wait_ingame vm 60; sleep 5
+	rsince vm "$mark" | grep -q 'Save: loading' || sl "$label: nothing loaded"
+	if wait_for 30 driven; then SL_DONE="$SL_DONE $label"; else sl "$label: not driving 30 s after it"; fi
+	need_session
+}
+sl_save quicksave qsave rkey vm $VK_F5 80
+sl_save console-save csave dc vm "console save friendbotrig"
+[ "$(newest_vm)" = friendbotrig.fos ] || sl "console-save: the newest save is '$(newest_vm)', not friendbotrig.fos"
+sl_load quickload qload rkey vm $VK_F9 80
+sl_load console-load cload dc vm "console load friendbotrig"
+if [ -z "$SL_FAIL" ]; then step save-load NO "each let go first and drove again after:$SL_DONE ($(st letGoes) let-goes the engine asked for)"
+else step save-load YES "${SL_FAIL#; } (worked:${SL_DONE:- none})"; fi
+
+say "takeover: a real W on the VM while the bot drives (the person playing takes over); friendbot follow hands back"
+NEAR=250 wait_for 30 driven
+rmark vm take
+rkey vm $VK_W 300
+took() { rsince vm take | grep -q 'FriendBot: the player took over' && [ "$(st aiDriven)" = false ] && [ "$(st state)" = wait ]; }
+if wait_for 5 took; then
+	why="$(rsince vm take | grep -oE 'the player took over \([^)]*\)' | head -1)"
+	host_walk 500 0; sleep 5
+	if driven; then step takeover YES "$why, but it drove again with no friendbot follow"
+	else
+		say "vm: $(bot follow | cut -c1-120)"
+		if wait_for 20 driven; then step takeover NO "$why: let go and waited while the host walked off; follow drove again"
+		else step takeover YES "$why, but after friendbot follow it did not drive again in 20 s"; fi
+	fi
+else
+	step takeover YES "a real W did not take over in 5 s (aiDriven=$(st aiDriven) state=$(st state) takeovers=$(st takeovers))"
+	bot follow >/dev/null
 fi
-saved=$(rsince vm save | grep -c 'FriendBot: let go of the player (before a save or load)')
-wait_for 15 driven; after_save=$(st aiDriven)
-rmark vm load
-if [ "$how" = real ]; then rkey vm $VK_F9 80; else dc vm "console load friendbotrig" >/dev/null; fi
-sleep 15; wait_ingame vm 60; sleep 5
-loaded=$(rsince vm load | grep -c 'FriendBot: ')
-wait_for 30 driven; after_load=$(st aiDriven)
-if [ "$saved" -ge 1 ] && [ "$after_save" = true ] && [ "$after_load" = true ]; then
-	step save-load NO "the $how way: let go before the save, driving again after it and after the load"
-else step save-load YES "the $how way: let go before the save: $saved line(s); driving after the save: $after_save; FriendBot lines after the load: $loaded; driving after the load: $after_load"; fi
 need_session
 
 say "door-int: both games to $INNER by console coc; both players placed 300 units from its door $INNER_DOOR by console setpos (set-up)"

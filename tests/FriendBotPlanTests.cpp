@@ -454,3 +454,143 @@ TEST("friend bot: stopped far from the door, it keeps travelling instead")
 	}
 	CHECK(bot.Step(START + 1s + FriendBotPlan::FOLLOW_RENEW, gone).action == Action::kTravelToDoor);
 }
+
+TEST("friend bot: a let-go the engine asked for (a save, the Pip-Boy key) pauses it, then it drives again by itself")
+{
+	auto bot = Following();
+	CHECK(bot.Step(START, Together()).action == Action::kFollowHost);
+	bot.LetGoFor(START + 1s, FriendBotPlan::LET_GO_HOLD, "a save is asked for");
+	const auto held = bot.Step(START + 1s, Together());
+	CHECK(held.action == Action::kRelease);
+	CHECK(held.log == "paused: a save is asked for");
+	CHECK(bot.Now() == State::kPaused);
+	CHECK(bot.Pause() == "a save is asked for");
+	// Held: nothing more, and no package, until the hold has passed.
+	CHECK(bot.Step(START + 2s, Together()).action == Action::kNone);
+	const auto back = bot.Step(START + 1s + FriendBotPlan::LET_GO_HOLD, Together());
+	CHECK(back.action == Action::kFollowHost);
+	CHECK(bot.Now() == State::kFollow);
+	CHECK(bot.On());
+}
+
+TEST("friend bot: another let-go only lengthens the hold, and a menu after it still pauses it")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	bot.LetGoFor(START + 1s, 2s, "the Pip-Boy key");
+	bot.LetGoFor(START + 2s, 2s, "a save is asked for");
+	bot.LetGoFor(START + 2s, 1s, "a save is asked for");  // shorter: the hold stays as it was
+	bot.Step(START + 2s, Together());
+	CHECK(bot.Step(START + 3s + 500ms, Together()).action == Action::kNone);
+	auto menu = Together();
+	menu.menu = true;
+	const auto under = bot.Step(START + 4s, menu);
+	CHECK(bot.Now() == State::kPaused);
+	CHECK(bot.Pause() == "a menu is open");
+	CHECK(under.log == "paused: a menu is open");
+	CHECK(bot.Step(START + 5s, Together()).action == Action::kFollowHost);
+}
+
+TEST("friend bot: a save while it waits, or off, changes nothing it was told")
+{
+	auto bot = Following();
+	bot.Wait();
+	bot.Step(START, Together());
+	bot.LetGoFor(START, FriendBotPlan::LET_GO_HOLD, "a save is asked for");
+	bot.Step(START + 1s, Together());
+	const auto after = bot.Step(START + 5s, Together());
+	CHECK(bot.Now() == State::kWait);
+	CHECK(after.action == Action::kRelease);
+	CHECK(bot.Wanted() == State::kWait);
+
+	FriendBotPlan::Bot off;
+	off.LetGoFor(START, FriendBotPlan::LET_GO_HOLD, "a save is asked for");
+	CHECK(off.Step(START + 5s, Together()).action == Action::kNone);
+	CHECK(off.Now() == State::kOff);
+}
+
+TEST("friend bot: follow clears a hold at once")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	bot.LetGoFor(START + 1s, 10s, "a save is asked for");
+	bot.Step(START + 1s, Together());
+	bot.Follow();
+	CHECK(bot.Step(START + 2s, Together()).action == Action::kFollowHost);
+}
+
+TEST("friend bot: a key of the game's pressed by the person playing takes over until follow")
+{
+	auto bot = Following();
+	CHECK(bot.WatchesKeys());
+	bot.Step(START, Together());
+	const auto line = bot.TakeOver("Forward, key 0x57");
+	CHECK(line == "the player took over (Forward, key 0x57): waiting until friendbot follow");
+	CHECK(bot.Takeovers() == 1);
+	CHECK(!bot.WatchesKeys());
+	const auto step = bot.Step(START + 1s, Together());
+	CHECK(step.action == Action::kRelease);
+	CHECK(bot.Now() == State::kWait);
+	// Waiting: no package however far the host goes, and a second key changes nothing.
+	auto far = Together();
+	far.hostAt = { 3000.0f, 0.0f, 0.0f };
+	CHECK(bot.Step(START + 20s, far).action == Action::kNone);
+	CHECK(bot.TakeOver("Jump, key 0x20").empty());
+	CHECK(bot.Takeovers() == 1);
+	bot.Follow();
+	CHECK(bot.WatchesKeys());
+	CHECK(bot.Step(START + 21s, far).action == Action::kFollowHost);
+}
+
+TEST("friend bot: a take-over ends a let-go's hold and does nothing when off")
+{
+	auto bot = Following();
+	bot.Step(START, Together());
+	bot.LetGoFor(START, 10s, "a save is asked for");
+	CHECK(!bot.TakeOver("Activate, key 0x45").empty());
+	bot.Follow();
+	CHECK(bot.Step(START + 1s, Together()).action == Action::kFollowHost);
+
+	FriendBotPlan::Bot off;
+	CHECK(off.TakeOver("Forward, key 0x57").empty());
+	CHECK(!off.WatchesKeys());
+	CHECK(off.Takeovers() == 0);
+}
+
+TEST("friend bot: which of the game's keys take over")
+{
+	for (const auto event : { "Forward", "Back", "StrafeLeft", "StrafeRight", "Activate", "Jump", "Sneak", "Sprint", "ReadyWeapon", "PrimaryAttack",
+			 "SecondaryAttack", "Reload", "Favorites", "TogglePOV" }) {
+		CHECK(FriendBotPlan::TakesOver(event));
+	}
+	// A menu's key (the bot lets go under the menu and comes back after), the console's, and quick save and load (the save
+	// check's hook lets go for the save; a load lets go before it).
+	for (const auto event : { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "Screenshot", "Wait", "QuickInventory" }) {
+		CHECK(!FriendBotPlan::TakesOver(event));
+	}
+	CHECK(!FriendBotPlan::TakesOver(""));
+}
+
+TEST("friend bot: a key counts once seen up while watched, once per press")
+{
+	using Key = FriendBotPlan::KeyEdges::Key;
+	FriendBotPlan::KeyEdges edges;
+	// Held as the watch began (the Enter that shut the console): nothing until it is let go and pressed again.
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }));
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }));
+	CHECK(!edges.Poll({ Key{ 0x0D, false }, Key{ 0x57, false } }));
+	CHECK(edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }) == 0x0Du);
+	// Still held: not again.
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }));
+	CHECK(edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, true } }) == 0x57u);
+	// Two at once: the first in the list, the other on the next poll.
+	CHECK(!edges.Poll({ Key{ 0x0D, false }, Key{ 0x57, false } }));
+	CHECK(edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, true } }) == 0x0Du);
+	CHECK(edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, true } }) == 0x57u);
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, true } }));
+	// Not watched for a while (a menu): a key pressed meanwhile and still held does not count.
+	edges.Reset();
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }));
+	CHECK(!edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, false } }));
+	CHECK(edges.Poll({ Key{ 0x0D, true }, Key{ 0x57, true } }) == 0x57u);
+}

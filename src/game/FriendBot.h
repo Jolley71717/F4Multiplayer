@@ -15,12 +15,19 @@ namespace FriendBot
 	// friendbot ... (FriendBotPlan::USAGE).
 	std::string Command(std::string_view a_args);
 
-	// Each frame, after the dev commands' frame.
+	// At the plugin's load, on the main thread (dev channel only): the save check (BGSSaveLoadManager::IsSavingAllowed) and
+	// the Pip-Boy key (PipboyHandler::HandleEvent) ask the engine whether the player is AI-driven, and refuse when it is; at
+	// both calls the bot lets go of the player first (FriendBotPlan.h says where and why).
+	void Install();
+
+	// Each frame, after the dev commands' frame. A key the game binds in play, pressed by the person playing while the bot
+	// drives (FriendBotPlan::TakesOver), hands the player back to them: the bot waits until `friendbot follow`.
 	void Frame();
 
 	// Before every save and load (main.cpp's steps): the player is let go (AI-driven off, the made package dropped, the
 	// pad in the middle), so no save holds an AI-driven player or a package made at run time. The bot stays on and picks
-	// up again once the game is back.
+	// up again once the game is back. (The save check's hook has let go already: the engine refuses a save, without this
+	// event, while the player is AI-driven.)
 	void BeforeSaveOrLoad();
 
 	// Before a reference is disabled (RemotePlayers' stand-ins: their friend left the cell, a respawn): a package of ours that

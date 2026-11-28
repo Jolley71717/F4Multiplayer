@@ -260,8 +260,13 @@ The commands it uses:
   on each change and a status line every 5 s; `friendbot` (status) gives its state, the package made, the door taken
   and the aim and fire frames. Tested on the rig with `tools/rig/repro/friendbot.sh`: it follows across an exterior, through
   exterior-to-interior load doors both ways and an interior one, fights, waits, lets go in a menu and a conversation
-  and when turned off. While it drives, the engine ignores the friend's own keys (Tab, E, F5, F9) and refuses a save or
-  a load (the console's too), before any save event the bot could let go on: `friendbot off` first.
+  and when turned off. The engine refuses every save while the player is AI-driven (its save check asks, before any
+  save event) and ignores the Pip-Boy key: the bot hooks both questions and lets go first, so the console's save, the
+  menus', quick save (F5), autosave and the Pip-Boy key work while it drives, and it drives again by itself 2 s later
+  (or once the menu is shut); a load lets go before it. Any other key the game binds in play (moving, E, jumping, the
+  weapon's keys, the mouse buttons) pressed by the person playing takes over: the bot lets go and waits (`FriendBot: the
+  player took over`) until `friendbot follow`. The press that takes over may do nothing itself if the game read it
+  first: press it again. Status counts both (`letGoes=`, `takeovers=`).
 - `mousedev [fix]`: the game's mouse as Windows feeds it. The game reads the mouse through Raw Input
   (WM_INPUT to its window), and a game that came up behind another window was seen taking keys and never a
   click. The answer gives the raw input registrations (`raw=1:2 flags=0x0 to=game` is the mouse registered
