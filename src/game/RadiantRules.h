@@ -204,6 +204,22 @@ namespace RadiantRules
 		Entry{ 0, 0x0482CD, "DN151", Share::kShared },                        // Weston Water Treatment: the settlement from the event (its 500 places something at runtime)
 		Entry{ 1, 0x00EB51, "DLC03WorkshopRadiantOwned02", Share::kShared },  // Far Harbor: a settlement's request
 		Entry{ 1, 0x040A86, "DLC03WorkshopRadiantOwned04", Share::kShared },
+		// Automatron's Rogue Robot jobs (DLC01:DLC01RadiantQuestScript, which extends REScript): a trigger's story event
+		// (RETriggerScript) rolls one of them as the player walks into it, its markers by conditions from the trigger, and
+		// its start makes the robot, its victims or its gang (Entry::spawned): the owner's stand in every game, the
+		// friend's own removed as they come, and the Enemies, Raiders and RaiderBots collections (which can't be forced)
+		// go the same way. Their 200 counts the job towards Headhunting in each game (TRIGGERED, below: one run per
+		// trigger, so no game counts two). Never started again here: only the trigger's event starts them
+		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, flies a vertibird with its pilot and gunner by a scene,
+		// as High Ground's: each player's own (QuestFilter::PER_GAME).
+		Entry{ 2, 0x003E8A, "DLC01MQPostQuestRadiantAssault01", Share::kShared, false, true },      // a robot and the five settlers it attacks
+		Entry{ 2, 0x003E8F, "DLC01MQPostQuestRadiantScene01", Share::kShared, false, true },        // a robot and its enemies
+		Entry{ 2, 0x003E90, "DLC01MQPostQuestRadiantTravel01", Share::kShared, false, true },       // a travelling robot
+		Entry{ 2, 0x008508, "DLC01MQPostQuestRadiantTravel02", Share::kShared, false, true },       // a robot, raiders and raider bots
+		Entry{ 2, 0x00AF4C, "DLC01MQPostQuestRadiantAssault04_Inst", Share::kShared, false, true },  // robots and the Institute's synths
+		Entry{ 2, 0x00AF4D, "DLC01MQPostQuestRadiantAssault02", Share::kShared, false, true },      // three robots and five settlers
+		Entry{ 2, 0x00AF50, "DLC01MQPostQuestRadiantAssault03_Min", Share::kShared, false, true },  // robots and the Minutemen
+		Entry{ 2, 0x00D5FC, "DLC01MQPostQuestRadiantScene02", Share::kShared, false, true },        // a robot and its enemies by a dungeon
 	};
 
 	// The radiant filed under a quest's file and its form ID there (no load index).
@@ -343,16 +359,33 @@ namespace RadiantRules
 	// its shutdown days run out, Preston offering none of its kind meanwhile; its dialogue is conditioned on its 20 not
 	// being done. Preston's attacks are started by the same event, but are never run again here: never stopped for a
 	// friend's run (Entry::replace) and never hollow (no actor of theirs is followed: Entry::spawned).
+	// Automatron's Rogue Robot jobs (TRIGGERED) are started by a trigger's story event alone, its TRIGGER alias filled
+	// from it: a start with no event can't fill it, and the trigger rolls the next as the player walks into it again.
+	// By file and form ID there, as RADIANTS: an add-on's form ID is no Fallout4.esm quest's.
+	struct Filed
+	{
+		std::uint8_t  file;
+		std::uint32_t quest;
+	};
 	inline constexpr std::array NOT_RESTARTED{
-		0x000CF3E2u,  // BoSR04
-		0x00157577u,  // MinRecruit08
-		0x00164167u,  // MinRecruit09
+		Filed{ 0, 0x0CF3E2 },  // BoSR04
+		Filed{ 0, 0x157577 },  // MinRecruit08
+		Filed{ 0, 0x164167 },  // MinRecruit09
+		Filed{ 2, 0x003E8A },  // DLC01MQPostQuestRadiantAssault01
+		Filed{ 2, 0x003E8F },  // DLC01MQPostQuestRadiantScene01
+		Filed{ 2, 0x003E90 },  // DLC01MQPostQuestRadiantTravel01
+		Filed{ 2, 0x008508 },  // DLC01MQPostQuestRadiantTravel02
+		Filed{ 2, 0x00AF4C },  // DLC01MQPostQuestRadiantAssault04_Inst
+		Filed{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02
+		Filed{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min
+		Filed{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02
 	};
 
-	// Whether this game's own run of the quest, stopped, is started again by this game (false: left to its giver).
-	inline bool Restarts(std::uint32_t a_quest)
+	// Whether this game's own run of the quest (its file and form ID there), stopped, is started again by this game
+	// (false: left to its giver or its trigger).
+	inline bool Restarts(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return std::ranges::find(NOT_RESTARTED, a_quest) == NOT_RESTARTED.end();
+		return std::ranges::none_of(NOT_RESTARTED, [&](const Filed& a_filed) { return a_filed.file == a_file && a_filed.quest == a_quest; });
 	}
 
 	// The radiants this game starts again itself (RestartOwn: Entry::replace or Entry::spawned, and Restarts), each read
@@ -380,6 +413,128 @@ namespace RadiantRules
 		0x0014A34Au,  // RRR10
 		0x00186C79u,  // RRR07
 	};
+
+	// ---- Radiants a trigger rolls (Automatron's Rogue Robot jobs) ----------------------------------
+	//
+	// A trigger reference (RETriggerScript) sends its story event as a player walks into it, and the story manager picks
+	// one of the Rogue Robot jobs for it in that player's game, its markers by conditions from the trigger (alias 1,
+	// TRIGGER, the same placed reference in every game). Two players crossing one trigger together roll a job each, most
+	// often two different ones, at the same markers: a friend's game would run its own and the owner's it follows, two
+	// sets of robots, and count two jobs towards Headhunting (each 200's CompleteRadiantQuest: DLC01MQ03Count + 1). So
+	// one run per trigger (JudgeClash): where a friend's run of one of these comes with the trigger of a run of ours,
+	// one of the two gives way, the same one in both games.
+	//   - Ours not handed out yet (no objective shown: our Begin hasn't sent it, so the friend's game knows nothing of
+	//     ours) gives way to theirs, which was.
+	//   - Both handed out (sent at about the same time, each before the other's came): the run of the player with the
+	//     lower id in the session stands. Both games know both runs, so they decide alike, and exactly one gives way.
+	//   - A run its player is in (ENGAGED: the assault begun as they came near, the robot hit, the job done) never gives
+	//     way; theirs is then declined here, each player's own (two sets, both in a fight, as two random encounters met).
+	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the trigger starts the job far from
+	// its robot, which speaks the line that hands it out (20) only as the player comes near. Its stages say how far the
+	// player is in.
+	// Ours that gives way to another quest of the family is cleaned up first (STOP_REARM), then stopped with every actor
+	// its aliases made (Spawns::StopQuestRun); to the same quest, it is followed as any spawned radiant (its actors removed
+	// as the owner's come). Either way the one run left counts once in each game, the chooser's outcome for both.
+	inline constexpr std::uint8_t           TRIGGERED_FILE = 2;  // DLCRobot.esm
+	inline constexpr std::array<std::uint32_t, 8> TRIGGERED{
+		0x003E8A,  // DLC01MQPostQuestRadiantAssault01
+		0x003E8F,  // DLC01MQPostQuestRadiantScene01
+		0x003E90,  // DLC01MQPostQuestRadiantTravel01
+		0x008508,  // DLC01MQPostQuestRadiantTravel02
+		0x00AF4C,  // DLC01MQPostQuestRadiantAssault04_Inst
+		0x00AF4D,  // DLC01MQPostQuestRadiantAssault02
+		0x00AF50,  // DLC01MQPostQuestRadiantAssault03_Min
+		0x00D5FC,  // DLC01MQPostQuestRadiantScene02
+	};
+	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all eight
+	// Stages that say the player is in the job: 30 the assault begun (the player near: REScript's distance check), 35
+	// the robot hit by the player, 40 and 50 the assault over, 200 the job done, 500 its end.
+	inline constexpr std::array<std::uint16_t, 6> ENGAGED{ 30, 35, 40, 50, 200, 500 };
+	// 1000 cleans the job up and arms its trigger again (CleanupAssault, ReArmTrigger(TRIGGER)): nothing of the game's own
+	// that the scans read sets it, so a run stopped by this mod (given way, or left hollow in a friend's game whose owner
+	// left) is given it first, or its trigger would never roll a job there again. Its fragment reads the TRIGGER alias,
+	// which the stop clears, so the stop waits STOP_REARM_WAIT for the fragment to have run.
+	inline constexpr std::uint16_t STOP_REARM = 1000;
+	inline constexpr auto          STOP_REARM_WAIT = std::chrono::seconds{ 2 };
+	// DLC01PlayerOnRadiant (a global of DLCRobot.esm): 1 from a job's 20 (handed out) to its 500, which the story manager
+	// reads before it rolls another. A run stopped before its 500 here would leave it at 1, and no Rogue Robot job would
+	// roll in that game again: set back to 0 as it stops.
+	inline constexpr std::uint32_t ON_RADIANT_GLOBAL = 0x002E14;
+	inline constexpr std::uint16_t ON_RADIANT_CLEARED = 500;
+
+	inline bool IsTriggered(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return a_file == TRIGGERED_FILE && std::ranges::find(TRIGGERED, a_quest) != TRIGGERED.end();
+	}
+
+	// The trigger a run's fills name (the friend's form, as their RadiantStart sends it), or 0.
+	inline std::uint32_t TriggerOf(std::span<const Protocol::RadiantFill> a_fills)
+	{
+		const auto it = std::ranges::find_if(a_fills, [](const Protocol::RadiantFill& a_fill) { return a_fill.alias == TRIGGER_ALIAS && a_fill.kind == 0; });
+		return it != a_fills.end() ? it->form : 0u;
+	}
+
+	// Whether our player is in a run by its stages done here (ENGAGED).
+	inline bool Engaged(std::span<const std::uint16_t> a_done)
+	{
+		return std::ranges::any_of(a_done, [](std::uint16_t a_stage) { return std::ranges::find(ENGAGED, a_stage) != ENGAGED.end(); });
+	}
+
+	// What becomes of a friend's run of the family that comes where a run of the family already runs here.
+	enum class Clash : std::uint8_t
+	{
+		kNone,    // not at the same trigger: both run, as before
+		kKept,    // the run here stands: theirs is declined here, each player's own
+		kYields,  // ours gives way: stopped (another quest) or followed (the same), theirs shared here
+	};
+
+	// The run of the family running here at the trigger of a friend's that came.
+	struct ClashFacts
+	{
+		bool          sameTrigger = false;  // its TRIGGER holds the friend's trigger
+		bool          ours = false;         // this game's own run (not a friend's we follow, nor one starting here)
+		bool          given = false;        // handed out here and sent (our Begin: book.Shares, OursRun)
+		bool          engaged = false;      // Engaged(its stages done here)
+		std::uint32_t self = 0;             // our player's id in the session
+		std::uint32_t theirs = 0;           // the friend's run's origin
+	};
+
+	inline Clash JudgeClash(const ClashFacts& a_facts)
+	{
+		if (!a_facts.sameTrigger) {
+			return Clash::kNone;
+		}
+		if (!a_facts.ours || a_facts.engaged) {
+			return Clash::kKept;
+		}
+		if (!a_facts.given) {
+			return Clash::kYields;
+		}
+		return a_facts.theirs < a_facts.self ? Clash::kYields : Clash::kKept;
+	}
+
+	// What this game does to its run of the family before stopping it: 1000 where it isn't done, and the global set back
+	// where 500 isn't done (a_done: its stages done here).
+	struct StopSteps
+	{
+		bool rearm = false;
+		bool clearOnRadiant = false;
+	};
+
+	inline StopSteps StopStepsOf(std::span<const std::uint16_t> a_done)
+	{
+		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
+		return { !done(STOP_REARM), !done(ON_RADIANT_CLEARED) };
+	}
+
+	// Whether a run of the family holds DLC01PlayerOnRadiant at 1 here: handed out (20) and not ended (500). Another run
+	// of the family that does (the friend's run ours gave way to, its 20 taken here) keeps it at 1 as ours stops.
+	inline constexpr std::uint16_t ON_RADIANT_SET = 20;
+	inline bool HoldsOnRadiant(std::span<const std::uint16_t> a_done)
+	{
+		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
+		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
+	}
 
 	// ---- Preston's attacks (Entry::attack) --------------------------------------------------------
 
@@ -1240,7 +1395,7 @@ namespace RadiantRules
 
 	inline constexpr std::uint16_t SAVED_VERSION = 1;
 	inline constexpr std::uint16_t SAVED_VERSION_INTROS = 2;  // with Saved::intros after the rest: written only when there is one
-	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (63; room for the settlement attacks to come)
+	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (66; room for the settlement attacks to come)
 	inline constexpr std::size_t   MAX_SAVED_RUNS = 8;        // of one quest's (the latest kept)
 	inline constexpr std::size_t   MAX_SAVED_FINISHED = 256;  // of one session's (the oldest forgotten)
 	inline constexpr std::size_t   MAX_SAVED_SESSIONS = 4;    // the one played longest ago forgotten

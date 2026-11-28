@@ -111,13 +111,17 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 21);
-	// Far Harbor's settlement requests that make a settler at runtime, Automatron's robot assaults, Nuka-World's raids and
-	// the gangs' troublemakers.
+	CHECK(std::size(QuestFilter::PER_GAME) == 13);
+	// Far Harbor's settlement requests that make a settler at runtime, Automatron's Brotherhood assault (its vertibird),
+	// Nuka-World's raids and the gangs' troublemakers.
 	CHECK(QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
 	CHECK(QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
-	CHECK(QuestFilter::IsPerGame(2, 0x003E8A));  // DLC01MQPostQuestRadiantAssault01
-	CHECK(QuestFilter::IsPerGame(2, 0x00D5FC));  // DLC01MQPostQuestRadiantScene02
+	CHECK(QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS
+	// Automatron's other Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		CHECK(!QuestFilter::IsPerGame(2, quest));
+		CHECK(RadiantRules::ShareOf(2, quest) == RadiantRules::Share::kShared);
+	}
 	CHECK(QuestFilter::IsPerGame(3, 0x014352));  // DLC04RaidChaseOff
 	CHECK(QuestFilter::IsPerGame(3, 0x0322DA));  // DLC04_RQ_KillTroubleMaker
 	// The four whose aliases are the game's own are RadiantRules's now (shared by their run), not listed here.

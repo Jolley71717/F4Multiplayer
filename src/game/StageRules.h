@@ -763,6 +763,22 @@ namespace StageRules
 		{ 2, 0x002833, 1, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
 		{ 2, 0x002833, 2, kMoves | kDebug, 20 },  // MoveTo DLC01MQ04HagenStart [a quickstart]
 		{ 2, 0x002833, 3, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
+		// Automatron's Rogue Robot jobs, shared by their run (RadiantRules::TRIGGERED; tools/questscan.ps1 -Companion
+		// -Quests DLC01MQPostQuestRadiant, checked by hand). Their 20 hands the job out: the robot's or its victim's first
+		// line, the objective shown and DLC01PlayerOnRadiant set (EACH's acts); the scenes' and travellers' 20 also sends
+		// the current companion's affinity event, the owner's companion's alone (kEach). The assaults' 40 (the attackers
+		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
+		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
+		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
+		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
+		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x008508, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
 		{ 3, 0x000801, 2, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartLockerRoomEntrance (by DLC04MQ01Gauntlet 6) [a quickstart]
@@ -8448,6 +8464,17 @@ namespace StageRules
 		{ 0, 0x16454E, 600, Act::kCompleteQuest },
 		{ 0, 0x1666C5, 255, Act::kComplete, NO_ALIAS, 0, 50 },  // COMCaitQuest
 		{ 0, 0x1666C5, 255, Act::kCompleteQuest },
+		// Automatron's Rogue Robot scenes and travellers (RadiantRules::TRIGGERED): their 20 shows the job and marks the
+		// player on one (DLC01PlayerOnRadiant, which keeps Ada's next job from being handed out and its 500 clears); the
+		// affinity event it also sends is the owner's companion's. The assaults' 20 and every 200 are plain stages.
+		{ 2, 0x003E8F, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E8F, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },  // DLC01PlayerOnRadiant
+		{ 2, 0x003E90, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x003E90, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x008508, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x008508, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x00D5FC, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene02
+		{ 2, 0x00D5FC, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
 	};
 
 	// Which game drives a companion's quest: the one whose own scripts took it on, which runs every stage of it with its

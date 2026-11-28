@@ -109,7 +109,7 @@ TEST("radiants: every faction's jobs at a settlement, a dungeon or a place are s
 		CHECK(entry->spawned);
 		CHECK(!entry->replace);
 		CHECK(!entry->attack);
-		CHECK(!Restarts(spawned));
+		CHECK(!Restarts(0, spawned));
 	}
 	// Preston's settlement attacks: the host's run (Entry::attack); its attackers are copies in the friends' games already,
 	// so none is followed or forced (not spawned), and a friend's own run is never stopped for it.
@@ -252,17 +252,17 @@ TEST("radiants: Learning Curve and the Minutemen's synth boss, offered only whil
 {
 	constexpr std::uint32_t BOSR03 = 0x000C8675;
 	constexpr std::uint32_t BOSR04 = 0x000CF3E2;
-	CHECK(!Restarts(BOSR04));
-	CHECK(!Restarts(0x00157577));  // MinRecruit08: Preston's story event starts it; one started by hand sits mute
-	CHECK(!Restarts(0x00164167));  // MinRecruit09: the same event
-	CHECK(Restarts(BOSR03));      // Kells offers it at its start-up stage 5
-	CHECK(Restarts(0x000EDCEF));  // Appropriation
-	CHECK(Restarts(0x000EDE28));  // Reclamation
-	CHECK(Restarts(0x00186C79));  // Variable Removal
-	CHECK(Restarts(RRR04));
+	CHECK(!Restarts(0, BOSR04));
+	CHECK(!Restarts(0, 0x00157577));  // MinRecruit08: Preston's story event starts it; one started by hand sits mute
+	CHECK(!Restarts(0, 0x00164167));  // MinRecruit09: the same event
+	CHECK(Restarts(0, BOSR03));      // Kells offers it at its start-up stage 5
+	CHECK(Restarts(0, 0x000EDCEF));  // Appropriation
+	CHECK(Restarts(0, 0x000EDE28));  // Reclamation
+	CHECK(Restarts(0, 0x00186C79));  // Variable Removal
+	CHECK(Restarts(0, RRR04));
 	// Only a shared radiant whose actors are made at runtime is ever run again (replaced, or hollow): the exception is one.
-	for (const auto quest : NOT_RESTARTED) {
-		const auto entry = Find(0, quest);
+	for (const auto filed : NOT_RESTARTED) {
+		const auto entry = Find(filed.file, filed.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
 		CHECK(entry->spawned);
@@ -280,12 +280,12 @@ TEST("radiants: every radiant this game starts again itself was read with no ali
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
 		CHECK(entry->replace || entry->spawned);
-		CHECK(Restarts(quest));
+		CHECK(Restarts(0, quest));
 	}
 	// Every radiant RestartOwn can start again is in it: a new one must be read first (or kept from it: NOT_RESTARTED).
 	std::size_t restarted = 0;
 	for (const auto& entry : RADIANTS) {
-		if (entry.share != Share::kShared || !(entry.replace || entry.spawned) || !Restarts(entry.quest)) {
+		if (entry.share != Share::kShared || !(entry.replace || entry.spawned) || !Restarts(entry.file, entry.quest)) {
 			continue;
 		}
 		++restarted;
@@ -600,7 +600,7 @@ TEST("radiants: the attack's start and its damage roll are never taken from the 
 			CHECK(Reports(quest, stage, false));
 		}
 		// Never run again here (never stopped for a friend's run, never hollow), so not listed with those that aren't.
-		CHECK(Restarts(quest));
+		CHECK(Restarts(0, quest));
 	}
 }
 
@@ -1716,7 +1716,20 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 	CHECK(Find(3, 0x026340) == nullptr);  // Saugus Ironworks is Fallout4.esm's
 	CHECK(Find(0, 0x11B36E) != nullptr);  // MinRecruit00
 	CHECK(Find(1, 0x11B36E) == nullptr);
-	// The add-ons' runs that make NPCs at runtime stay each player's own (QuestFilter::PER_GAME), so they are not listed here.
+	// The add-ons' runs that make NPCs at runtime stay each player's own (QuestFilter::PER_GAME), so they are not listed
+	// here; but Automatron's Rogue Robot jobs, the owner's robots followed (spawned), never started again by this game.
+	for (const auto quest : TRIGGERED) {
+		const auto entry = Find(TRIGGERED_FILE, quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->share == Share::kShared);
+		CHECK(entry->spawned);
+		CHECK(!entry->replace);
+		CHECK(!entry->attack);
+		CHECK(!Restarts(TRIGGERED_FILE, quest));
+		CHECK(IsTriggered(TRIGGERED_FILE, quest));
+		CHECK(!IsTriggered(0, quest));
+	}
+	CHECK(Find(2, 0x00AF51) == nullptr);  // DLC01MQPostQuestRadiantAssault05_BOS: the Brotherhood's vertibird, kept in PER_GAME
 	CHECK(Find(1, 0x00EB4C) == nullptr);  // DLC03WorkshopRadiantOwned01
 	CHECK(Find(3, 0x00DB37) == nullptr);  // DLC04RaidWipeOut
 	// The replacement rules, keyed by runtime ID, never match an add-on's quest (its ID carries its load index).
@@ -2283,4 +2296,120 @@ TEST("radiant places: none of ours is moved to a reference our player is near")
 	CHECK(!PlaceIsNear(false, true, PLACE_NEAR));
 	CHECK(!PlaceIsNear(false, false, 100.0f));  // our player outdoors by the door, the reference indoors
 	CHECK(PLACE_NEAR >= 2 * 6000.0f);           // SpawnBook::PLACE_RANGE: our copy of theirs is placed well within it
+}
+
+TEST("radiants: Automatron's Rogue Robot jobs: one trigger rolls one run in the session; whatever both games see, never both runs give way, and an engaged one never does")
+{
+	// The trigger a run's fills name: TRIGGER (alias 1), a reference.
+	const std::vector<Protocol::RadiantFill> fills{ Protocol::RadiantFill{ 0, 0, 0x0A000801 }, Protocol::RadiantFill{ TRIGGER_ALIAS, 0, 0x02001234 },
+		Protocol::RadiantFill{ 2, 1, 0x02005678 } };
+	CHECK(TriggerOf(fills) == 0x02001234u);
+	CHECK(TriggerOf(std::vector<Protocol::RadiantFill>{ Protocol::RadiantFill{ TRIGGER_ALIAS, 1, 0x02001234 } }) == 0u);  // a location: not a trigger
+	CHECK(TriggerOf({}) == 0u);
+
+	// Another trigger: both run, as before.
+	CHECK(JudgeClash({ .sameTrigger = false, .ours = true, .given = true, .self = 1, .theirs = 2 }) == Clash::kNone);
+	// Ours not handed out yet (its robot hasn't spoken): it gives way, the friend's is shared here.
+	CHECK(JudgeClash({ .sameTrigger = true, .ours = true, .given = false, .self = 1, .theirs = 2 }) == Clash::kYields);
+	// Engaged (the assault begun, the robot hit, the job done): never, however the ids fall.
+	for (const bool given : { false, true }) {
+		CHECK(JudgeClash({ .sameTrigger = true, .ours = true, .given = given, .engaged = true, .self = 2, .theirs = 1 }) == Clash::kKept);
+	}
+	// A friend's run we follow, or one starting here: kept, the second friend's declined.
+	CHECK(JudgeClash({ .sameTrigger = true, .ours = false, .self = 2, .theirs = 1 }) == Clash::kKept);
+
+	// Two games, each with its own run at one trigger, each told of the other's (only a run handed out is sent): every
+	// way the two can stand, the one whose player has the lower id stands where both were handed out, and never do both
+	// give way (two runs at the trigger, or none).
+	struct Side
+	{
+		bool given;
+		bool engaged;
+	};
+	for (const bool aGiven : { false, true }) {
+		for (const bool bGiven : { false, true }) {
+			for (const bool aEngaged : { false, true }) {
+				for (const bool bEngaged : { false, true }) {
+					const Side a{ aGiven, aEngaged };
+					const Side b{ bGiven, bEngaged };
+					constexpr std::uint32_t A = 1;
+					constexpr std::uint32_t B = 2;
+					// Each game judges only a run that came: one the other handed out (engaged implies handed out in play,
+					// but the rule holds either way).
+					const auto aJudges = b.given ? JudgeClash({ .sameTrigger = true, .ours = true, .given = a.given, .engaged = a.engaged, .self = A, .theirs = B }) : Clash::kNone;
+					const auto bJudges = a.given ? JudgeClash({ .sameTrigger = true, .ours = true, .given = b.given, .engaged = b.engaged, .self = B, .theirs = A }) : Clash::kNone;
+					CHECK(!(aJudges == Clash::kYields && bJudges == Clash::kYields));
+					if (a.engaged) {
+						CHECK(aJudges != Clash::kYields);
+					}
+					if (b.engaged) {
+						CHECK(bJudges != Clash::kYields);
+					}
+					if (a.given && b.given && !a.engaged && !b.engaged) {
+						CHECK(aJudges == Clash::kKept);   // the lower id stands
+						CHECK(bJudges == Clash::kYields);
+					}
+				}
+			}
+		}
+	}
+
+	// Engaged by its stages: 20 (handed out) alone is not; 30 on is.
+	CHECK(!Engaged(std::vector<std::uint16_t>{ 10, 20 }));
+	for (const std::uint16_t stage : ENGAGED) {
+		CHECK(Engaged(std::vector<std::uint16_t>{ 10, 20, stage }));
+	}
+	CHECK(!Engaged({}));
+}
+
+TEST("radiants: a Rogue Robot job stopped by this mod arms its trigger again and frees DLC01PlayerOnRadiant, unless the job did either itself")
+{
+	// Not handed out: 1000 (CleanupAssault, ReArmTrigger) first; the global was never set, and 500 never ran.
+	const auto fresh = StopStepsOf(std::vector<std::uint16_t>{ 10 });
+	CHECK(fresh.rearm);
+	CHECK(fresh.clearOnRadiant);  // writing 0 to a global already 0 does nothing, and RadiantSync checks no other run holds it
+	// Handed out (20 set the global): both.
+	const auto given = StopStepsOf(std::vector<std::uint16_t>{ 10, 20 });
+	CHECK(given.rearm && given.clearOnRadiant);
+	// Ended (500 cleared the global) but not cleaned up: only the trigger.
+	const auto ended = StopStepsOf(std::vector<std::uint16_t>{ 10, 20, 30, 40, 200, 500 });
+	CHECK(ended.rearm && !ended.clearOnRadiant);
+	// Cleaned up already: nothing.
+	const auto cleaned = StopStepsOf(std::vector<std::uint16_t>{ 10, 20, 30, 40, 200, 500, 1000 });
+	CHECK(!cleaned.rearm && !cleaned.clearOnRadiant);
+
+	// The friend's run ours gave way to holds the global once its 20 is taken here: ours stopping leaves it at 1.
+	CHECK(HoldsOnRadiant(std::vector<std::uint16_t>{ 10, 20 }));
+	CHECK(HoldsOnRadiant(std::vector<std::uint16_t>{ 10, 20, 30, 40, 200 }));
+	CHECK(!HoldsOnRadiant(std::vector<std::uint16_t>{ 10 }));
+	CHECK(!HoldsOnRadiant(std::vector<std::uint16_t>{ 10, 20, 200, 500 }));
+	CHECK(STOP_REARM_WAIT > std::chrono::seconds{ 0 });
+}
+
+TEST("radiants: a Rogue Robot job counts once in each game: its 200 taken once from the owner, never reported back, a second report of it taken nowhere")
+{
+	constexpr std::uint32_t ASSAULT01 = 0x02003E8A;  // DLC01MQPostQuestRadiantAssault01, DLCRobot.esm at load index 2
+	// The owner's game: its run handed out (20) and sent.
+	Book       owner;
+	const auto run = owner.Begin(ASSAULT01, 1, std::vector<std::uint16_t>{ 10, 20 });
+	// The friend's game: started from the owner's run, then joined.
+	Book friendBook;
+	CHECK(friendBook.OnStart(ASSAULT01, run, false) == Answer::kStart);
+	friendBook.Starting(ASSAULT01, run);
+	friendBook.Join(ASSAULT01, run);
+	// The friend killed the last robot first (its copies): 40 is the friend's report; the owner takes it once and runs its
+	// script (it drives the run), which sets 200 there: CompleteRadiantQuest counts the job once in the owner's game.
+	CHECK((friendBook.Report(ASSAULT01, 40) == std::vector<Run>{ run }));
+	CHECK(owner.Accept(ASSAULT01, run, 40));
+	CHECK(!owner.Accept(ASSAULT01, run, 40));
+	// The owner's 200 (its own script's) goes to the friend: set there once, with its script, counting the job once there.
+	CHECK((owner.Report(ASSAULT01, 200) == std::vector<Run>{ run }));
+	CHECK(friendBook.Accept(ASSAULT01, run, 200));
+	// Sent again (a rejoin's catch-up): not taken a second time.
+	CHECK(!friendBook.Accept(ASSAULT01, run, 200));
+	// The friend's game saw its 200 done: set because of the owner, it is not sent back, so the owner never counts twice.
+	CHECK(friendBook.Report(ASSAULT01, 200).empty());
+	CHECK(!owner.Accept(ASSAULT01, run, 200));  // and were it sent, the owner's own 200 is done there already
+	// The 200 has no row of its own in StageRules: it runs its script in each game (the count), once.
+	CHECK(!StageRules::IsEach(StageRules::File::kRobot, 0x003E8A, 200));
 }

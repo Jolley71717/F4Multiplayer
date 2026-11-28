@@ -1314,6 +1314,78 @@ namespace RadiantSync
 			return std::ranges::contains(restarts, a_quest, &Restart::quest);
 		}
 
+		// ---- Radiants a trigger rolls (RadiantRules::TRIGGERED: Automatron's Rogue Robot jobs) ------------
+
+		bool Triggered(std::uint32_t a_quest)
+		{
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			return entry && RadiantRules::IsTriggered(entry->file, entry->quest);
+		}
+
+		// Our runs of the family this mod stops (given way to a friend's at their trigger, or left hollow): given their
+		// 1000 now where it isn't done (RadiantRules::STOP_REARM: the trigger armed again), stopped STOP_REARM_WAIT later,
+		// once its fragment has read the TRIGGER alias, with every actor their aliases made (Spawns::StopQuestRun), and
+		// DLC01PlayerOnRadiant set back to 0 then unless another run of the family holds it (HoldsOnRadiant). Never handed
+		// out (Begin) meanwhile.
+		struct TriggerStop
+		{
+			std::uint32_t     quest = 0;
+			Clock::time_point at{};
+			bool              clearOnRadiant = false;
+			std::string       why;
+		};
+		std::vector<TriggerStop> triggerStops;
+		std::uint32_t            triggerYields = 0, triggerKept = 0, triggerStopped = 0, triggerRearms = 0, onRadiantCleared = 0;
+
+		bool StoppingTriggered(std::uint32_t a_quest)
+		{
+			return std::ranges::contains(triggerStops, a_quest, &TriggerStop::quest);
+		}
+
+		void StopTriggered(RE::TESQuest* a_quest, std::string a_why)
+		{
+			const auto id = a_quest->GetFormID();
+			if (StoppingTriggered(id)) {
+				return;
+			}
+			const auto steps = RadiantRules::StopStepsOf(QuestStageLayout::Done(a_quest));
+			if (steps.rearm) {
+				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, RadiantRules::STOP_REARM).c_str());
+				++triggerRearms;
+			}
+			REX::INFO("RadiantSync: our {:08X} '{}' is stopped: {} ({}its trigger armed again first)", id, QuestName(a_quest), a_why, steps.rearm ? "" : "its 1000 done already, ");
+			triggerStops.push_back(TriggerStop{ id, Clock::now() + (steps.rearm ? Clock::duration{ RadiantRules::STOP_REARM_WAIT } : Clock::duration{}), steps.clearOnRadiant,
+				std::move(a_why) });
+		}
+
+		// Whether a run of the family other than a_except holds DLC01PlayerOnRadiant here (RadiantRules::HoldsOnRadiant).
+		bool OtherHoldsOnRadiant(std::uint32_t a_except);
+
+		void TriggerStopFrame(Clock::time_point a_now)
+		{
+			for (auto it = triggerStops.begin(); it != triggerStops.end();) {
+				if (a_now < it->at) {
+					++it;
+					continue;
+				}
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(it->quest);
+				if (quest && (quest->data.flags & QUEST_RUNNING)) {
+					Spawns::StopQuestRun(it->quest);  // its actors removed first, loaded or not
+				}
+				if (it->clearOnRadiant && !OtherHoldsOnRadiant(it->quest)) {
+					if (const auto global = RE::TESForm::GetFormByID<RE::TESGlobal>((it->quest & 0xFF000000u) | RadiantRules::ON_RADIANT_GLOBAL)) {
+						if (global->value != 0.0f) {
+							global->value = 0.0f;
+							++onRadiantCleared;
+							REX::INFO("RadiantSync: {:08X}: DLC01PlayerOnRadiant set back to 0 as it stops before its 500 (or no Rogue Robot job would roll here again)", it->quest);
+						}
+					}
+				}
+				++triggerStopped;
+				it = triggerStops.erase(it);
+			}
+		}
+
 		// The quest's aliases that must fill from the story manager's event (a reference's fill type 3; a location given by
 		// the event, not through another alias, as StartWithEvent tells them), named for the log: a start with no event
 		// (RestartFrame) can't fill them, and the game refuses it.
@@ -1338,8 +1410,10 @@ namespace RadiantSync
 
 		void RestartOwn(std::uint32_t a_quest, std::string a_why = "the friend's run didn't start here")
 		{
-			if (!RadiantRules::Restarts(a_quest)) {
-				// Its giver offers it only while it isn't running (RadiantRules::NOT_RESTARTED): stopped is all it needs.
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			if (entry && !RadiantRules::Restarts(entry->file, entry->quest)) {
+				// Its giver offers it only while it isn't running, or its trigger rolls it (RadiantRules::NOT_RESTARTED):
+				// stopped is all it needs.
 				REX::INFO("RadiantSync: {:08X} '{}': {}; this game's own run stays stopped, its giver offers it afresh", a_quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)), a_why);
 				return;
 			}
@@ -1623,9 +1697,58 @@ namespace RadiantSync
 			StartHere(quest, start.start, start.run, std::move(start.stages), start.replaced, std::move(start.newerFills));
 		}
 
+		// The runs of the family running here (RadiantRules::TRIGGERED), by their runtime form IDs.
+		std::vector<std::uint32_t> TriggeredHere();
+
+		struct TriggerClashOf
+		{
+			RadiantRules::Clash verdict = RadiantRules::Clash::kNone;
+			std::uint32_t       quest = 0;  // ours (or the one we follow) at their trigger
+			std::string         why;
+		};
+
+		// A friend's new run of the family (a_start), against the runs of it here: the one at its trigger, if any, judged
+		// (RadiantRules::JudgeClash). Their trigger is a placed reference, the same in every game (Resolve).
+		TriggerClashOf TriggerClash(const Protocol::RadiantStart& a_start, const Run& a_run)
+		{
+			TriggerClashOf out;
+			const auto     theirs = RadiantRules::TriggerOf(a_start.fills);
+			const auto     local = theirs ? Resolve(Kind::kRef, theirs) : std::nullopt;
+			if (!local || *local == 0) {
+				return out;
+			}
+			for (const auto id : TriggeredHere()) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!quest || StoppingTriggered(id)) {
+					continue;
+				}
+				const auto trigger = quest->GetAliasedRef(RadiantRules::TRIGGER_ALIAS).get();
+				if (!trigger || trigger->GetFormID() != *local) {
+					continue;
+				}
+				RadiantRules::ClashFacts facts;
+				facts.sameTrigger = true;
+				facts.ours = !book.IsStarting(id) && !followed.Follows(id) && (!book.Shares(id) || OursRun(id));
+				facts.given = book.Shares(id) && OursRun(id);
+				facts.engaged = RadiantRules::Engaged(QuestStageLayout::Done(quest));
+				facts.self = self;
+				facts.theirs = a_run.origin;
+				out.verdict = RadiantRules::JudgeClash(facts);
+				out.quest = id;
+				out.why = !facts.ours ? std::string{ "a friend's run of it, followed or starting here" } :
+				          facts.engaged ? std::string{ "our player is in it" } :
+				          !facts.given  ? std::string{ "ours not handed out yet" } :
+				                          std::format("both handed out: player {}'s stands, the lower id", (std::min)(self, a_run.origin));
+				return out;
+			}
+			return out;
+		}
+
 		// A friend's run of a quest that runs here with other targets, its run here not given to this player: that run is
 		// stopped (nothing of it was the player's yet) and theirs started once it has.
-		void Replace(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start, const Run& a_run, std::string_view a_why)
+		// a_triggered: a Rogue Robot job of ours giving way at its trigger (RadiantRules::JudgeClash), stopped as the family's
+		// are (StopTriggered: its trigger armed again, its actors removed), not by the console's stop alone.
+		void Replace(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start, const Run& a_run, std::string_view a_why, bool a_triggered = false)
 		{
 			// Theirs must be one this game can start with their fills before ours is stopped; one that still fails once ours
 			// has stopped (the game's start picks others, or none in time) starts ours again (RestartOwn).
@@ -1641,10 +1764,14 @@ namespace RadiantSync
 				next.uncount = RadiantRules::LeavesCounted(a_start.quest, QuestStageLayout::Done(a_quest), GlobalValue(offer->global));
 			}
 			book.Starting(a_start.quest, a_run, a_start.fills);
-			REX::INFO("RadiantSync: {:08X} '{}' runs here with other targets ({}) and this player hasn't been given it: stopping it for player {}'s run {}", a_start.quest,
-				QuestName(a_quest), a_why, a_run.origin, a_run.serial);
+			REX::INFO("RadiantSync: {:08X} '{}' runs here with other targets ({}) and {}: stopping it for player {}'s run {}", a_start.quest, QuestName(a_quest), a_why,
+				a_triggered ? "it gives way at its trigger" : "this player hasn't been given it", a_run.origin, a_run.serial);
 			starting = std::move(next);
 			// The stop is over once the game has shut the run down and cleared its fills, a moment later (Frame).
+			if (a_triggered) {
+				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why));
+				return;
+			}
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
 		}
 
@@ -1663,7 +1790,34 @@ namespace RadiantSync
 				return;
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
-			switch (book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now())) {
+			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			// One run per trigger (RadiantRules::JudgeClash): a new run of a Rogue Robot job of theirs where one of ours, or
+			// one we follow, runs at its trigger.
+			bool yielded = false;  // ours of the same quest gives way to theirs (kCompare, below)
+			if ((answer == Answer::kStart || answer == Answer::kCompare) && entry && RadiantRules::IsTriggered(entry->file, entry->quest)) {
+				const auto clash = TriggerClash(a_start, run);
+				if (clash.verdict == RadiantRules::Clash::kKept) {
+					++triggerKept;
+					Decline(a_start.quest, run,
+						std::format("{:08X} '{}' runs here at the same trigger ({}): one run per trigger", clash.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(clash.quest)), clash.why));
+					return;
+				}
+				if (clash.verdict == RadiantRules::Clash::kYields) {
+					if (clash.quest == a_start.quest) {
+						yielded = true;
+						++triggerYields;
+					} else if (const auto why = CannotStart(quest, a_start); !why.empty()) {
+						// Ours is stopped only for a run that can start here: else both stay, each player's own (StartHere declines it).
+						REX::INFO("RadiantSync: player {}'s run {} of {:08X} runs at the trigger of our {:08X}, which would give way, but theirs can't start here ({}): ours stays",
+							run.origin, run.serial, a_start.quest, clash.quest, why);
+					} else {
+						++triggerYields;
+						StopTriggered(RE::TESForm::GetFormByID<RE::TESQuest>(clash.quest),
+							std::format("player {}'s run {} of {:08X} '{}' runs at its trigger, and ours gives way ({})", run.origin, run.serial, a_start.quest, QuestName(quest), clash.why));
+					}
+				}
+			}
+			switch (answer) {
 			case Answer::kIgnore:
 				return;
 			case Answer::kTake:
@@ -1692,6 +1846,9 @@ namespace RadiantSync
 					} else if (RadiantRules::SameTargets(mismatches)) {
 						SetIntro(quest, run, a_start.intro, a_start.stages);
 						Share(a_start.quest, run, a_start.stages, "it runs here with the same targets", a_start.fills);
+					} else if (yielded) {
+						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
+						Replace(quest, a_start, run, FirstDecisive(mismatches), true);
 					} else if (RadiantRules::Replaces(a_start.quest, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {
@@ -2142,6 +2299,32 @@ namespace RadiantSync
 			radiantsResolved = true;
 		}
 
+		std::vector<std::uint32_t> TriggeredHere()
+		{
+			ResolveRadiants();
+			std::vector<std::uint32_t> out;
+			for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
+				const auto& entry = RadiantRules::RADIANTS[i];
+				const auto  id = radiantQuests[i];
+				if (id == 0 || !RadiantRules::IsTriggered(entry.file, entry.quest)) {
+					continue;
+				}
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (quest && (quest->data.flags & QUEST_RUNNING)) {
+					out.push_back(id);
+				}
+			}
+			return out;
+		}
+
+		bool OtherHoldsOnRadiant(std::uint32_t a_except)
+		{
+			return std::ranges::any_of(TriggeredHere(), [&](std::uint32_t a_id) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
+				return a_id != a_except && quest && !StoppingTriggered(a_id) && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
+			});
+		}
+
 		// Preston's attacks of the host's runs shared here, held back every poll (RadiantRules::HoldsAttack: the script may
 		// have set PlayerIsWaiting false as a wait ended), their timers pushed out every ATTACK_TIMER_EVERY; and those no
 		// longer held (the run over or no longer shared here, the session over) or a loaded world's let go. In a session or
@@ -2239,7 +2422,13 @@ namespace RadiantSync
 				if (const auto offer = RadiantRules::OfferOf(id); offer && RadiantRules::LeavesCounted(id, QuestStageLayout::Done(quest), GlobalValue(offer->global))) {
 					CountOff(id);
 				}
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+				if (Triggered(id)) {
+					// A Rogue Robot job (a friend's whose owner left, most often): its trigger armed again and DLC01PlayerOnRadiant
+					// set back as it stops, or no job would roll at that trigger, or at all, here again.
+					StopTriggered(quest, "it was left hollow");
+				} else {
+					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+				}
 				RestartOwn(id, "it was left hollow (nothing stands for its objective)");
 				const char* name = QuestName(quest);
 				Hud::Notify(Text::Format("radiant.job_back", { { "quest", name && *name ? std::string{ name } : Text::Get("quest.a_quest") } }));
@@ -2638,6 +2827,7 @@ namespace RadiantSync
 			return;
 		}
 		RestartFrame();
+		TriggerStopFrame(now);
 		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
 			Adopt();  // welcomed before the world was loaded
 		}
@@ -2753,6 +2943,22 @@ namespace RadiantSync
 			if (std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == id; })) {
 				continue;  // a friend's run of it comes first: it may be this one
 			}
+			if (RadiantRules::IsTriggered(entry.file, entry.quest)) {
+				if (StoppingTriggered(id)) {
+					continue;  // given way to a friend's (or hollow): stopped in a moment, never handed out
+				}
+				// A friend's run of the family at its trigger comes first: ours, not sent, gives way to it (one run per trigger).
+				const auto trigger = quest->GetAliasedRef(RadiantRules::TRIGGER_ALIAS).get();
+				const auto theirsHere = [&](const Protocol::RadiantStart& a_start) {
+					const auto other = RadiantSync::EntryOf(a_start.quest);
+					const auto theirs = other && RadiantRules::IsTriggered(other->file, other->quest) ? RadiantRules::TriggerOf(a_start.fills) : 0u;
+					const auto local = theirs ? Resolve(Kind::kRef, theirs) : std::nullopt;
+					return trigger && local && *local == trigger->GetFormID();
+				};
+				if (std::ranges::any_of(pending, theirsHere)) {
+					continue;
+				}
+			}
 			Begin(quest);
 		}
 	}
@@ -2817,6 +3023,7 @@ namespace RadiantSync
 	{
 		AbortStart();
 		restarts.clear();  // the loaded world has its own runs
+		triggerStops.clear();  // ... and its own Rogue Robot jobs: none of the last world's stops is for them
 		pending.clear();
 		book.Reloaded();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
@@ -2901,6 +3108,8 @@ namespace RadiantSync
 			hollowRestarted, attacksHeld.size(), attackHolds, attacksLet, attacksResumed, attackTimersCancelled, settlersHeld.size(), settlersRaised, settlersLet, settlersOwed.size(), ownedSet, placesAsked, placesAligned, placesWaiting, placesGivenUp, placeActorsMoved, starting ? " starting" : "") +
 		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={}; ", introSent.Size(), introsResent, introsSet,
 				   intros.Size(), introsCleared, introsReleased) +
+		       std::format("triggerYields={} triggerKept={} triggerStops={} triggerStopped={} triggerRearms={} onRadiantCleared={}; ", triggerYields, triggerKept,
+				   triggerStops.size(), triggerStopped, triggerRearms, onRadiantCleared) +
 		       QuestStart::Describe();
 	}
 

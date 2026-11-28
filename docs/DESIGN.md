@@ -1362,8 +1362,28 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the player's own companion and no script reads, stays each game's own. `net status`: `radiants: ...
   introsWatched= introsResent= introsSet= introsKept= introsCleared= introsReleased=`; the log says who gave the
   job, what this game held, and each clear with its reason. Not seen in a game.
+- Automatron's Rogue Robot jobs (the eight `DLC01MQPostQuestRadiant` quests but the Brotherhood's vertibird,
+  `Assault05_BOS`, still each game's own: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
+  radiants are: a trigger box's story event starts one in the game whose player walks in; once its robot or victim
+  hands it out (20) the run goes to the friends, whose games start the same quest at the same trigger and follow the
+  owner's robots (their own made actors removed). The hand-out's line and the rescue are the owner's: a friend's game
+  marks the scenes' and travellers' 20 done with the objective shown and `DLC01PlayerOnRadiant` set (StageRules kEach
+  and EACH; the companion's affinity event stays the owner's), and the assaults' 40 done with nothing of it (the five
+  rescued settlers and their "live at my settlement" watch are the owner's). The owner's game always runs a friend's 40
+  with its script (QuestSync's DriveHere: the run's owner drives it), so the job ends there whoever killed the last
+  robot. The 200 (CompleteRadiantQuest: `DLC01MQ03Count` + 1, which unlocks Headhunting) is a plain stage: each game
+  takes each stage of a run once (Book), so the job counts once in each. One run per trigger: both players walking
+  into one trigger box start a run in each game; the one whose job isn't handed out yet gives way, and where both
+  were handed out the lower player id's stands; a run whose player is in it (30, 35, 40, 50, 200, 500 done) never
+  gives way, and a second one is then each player's own (`RadiantRules::JudgeClash`: never both give way). A run
+  this mod stops (given way, or left hollow when its owner left) is given its 1000 first (CleanupAssault,
+  ReArmTrigger) and stopped two seconds later with every actor its aliases made, and `DLC01PlayerOnRadiant` is set
+  back to 0 unless another job holds it, or no job would roll at that trigger, or at all, again. Never started again
+  by this game (NOT_RESTARTED: only the trigger rolls them). Sharing tables changed, not the protocol or the save.
+  `net status`: `radiants: ... triggerYields= triggerKept= triggerStops= triggerStopped= triggerRearms=
+  onRadiantCleared=`. Tested by unit tests; not seen in a game (tools/rig/repro/rogue-robot.sh).
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
-  High Ground's vertibird; To the Mattresses shows each game its own objective text (its
+  Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm
   actor of a run shared before this rule (Lost Soul's captive) is shared from the moment it stands now too, as the
   Institute's synth is.

@@ -1483,6 +1483,12 @@ namespace QuestSync
 		{
 			const auto driver = StageRules::DriverOf(a_file, a_quest->GetFormID() & 0x00FFFFFF);
 			if (!driver) {
+				// A radiant's (Automatron's Rogue Robot jobs): the run's owner drives it, whose actors they are; a game that
+				// follows the owner's actors mirrors it. A friend's 40 (its copies of the attackers dead first) must still
+				// run its script in the owner's game, or the job would never be counted there.
+				if (RadiantSync::IsRadiant(a_quest)) {
+					return RadiantSync::FollowsActors(a_quest->GetFormID()) ? StageRules::Drive::kMirror : StageRules::Drive::kScripts;
+				}
 				return StageRules::Drive::kMirror;
 			}
 			const auto done = [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(a_quest, a_stage); };
