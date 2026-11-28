@@ -1927,6 +1927,14 @@ tests play two and three games through it against a real server (tests/LootGame.
   below), power armor frames.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
+A player's own `bPerPlayerLoot` (off by default; not a host's rule) makes the rolls of loot each player's own: at a
+holder `LootScope::Rolled` (a chest that isn't storage, a corpse) that no game keeps for the session, that game neither
+reports its player's moves, takes and puts alike, nor applies anyone else's moves or emptyings
+(`LootSync::PerPlayerHolder`; counted as `perPlayer=`), and loose items and plants picked up stay in friends' worlds.
+Puts are left out too: shared, a put could be taken back unreported and be had twice. Storage, shared storage and the
+containers players built keep syncing (their book stays the session's), and so do gifts. A change left out is done,
+not held: turning it off later brings nothing back.
+
 Weapons and armor are per player because a move carries only the base form: another game would get a
 plain copy, and `removeitem` could take a legendary. So a friend's looted gun stays on your copy of the
 corpse. (Players give each other weapons and armor by dropping them: see Giving items; with the host's `bContainerGifts`, also by putting them in a container: see Giving through a container.) A vendor's chest is any faction's merchant container; moves while the barter menu is open, and

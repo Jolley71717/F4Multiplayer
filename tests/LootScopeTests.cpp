@@ -933,7 +933,7 @@ TEST("loot scope: a workbench shared storage keeps (the host's) shares its junk,
 	CHECK(!LootScope::Rolled(SHARED_BENCH));  // never emptied by a friend's word
 }
 
-TEST("loot sync: per-player loot keeps a player's takes in their game and leaves friends' takes and emptyings out of it, while puts still go")
+TEST("loot sync: per-player loot keeps a player's moves at a chest in their game and leaves friends' moves and emptyings out of it")
 {
 	Fixture f;
 	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
@@ -959,10 +959,41 @@ TEST("loot sync: per-player loot keeps a player's takes in their game and leaves
 	CHECK(alice.In(CHEST_REF, AMMO_38) == 30);
 	CHECK(alice.In(CHEST_REF, STEEL) == 4);
 
-	// A put is still shared: Alice leaves ammo for Bob, and it reaches his copy.
+	// A put at the chest stays in the putter's game too, either way: shared, Alice could take back what reached Bob's copy
+	// unseen by it, and the ammo would be had twice.
 	alice.carried[AMMO_38] += 5;
 	alice.Put(f, CHEST_REF, AMMO_38, 5);
-	CHECK(alice.loot.Stats().sent == 1);
+	CHECK(alice.loot.Stats().sent == 0);
 	bob.Receive(f);
-	CHECK(bob.In(CHEST_REF, AMMO_38) == 5);
+	CHECK(bob.In(CHEST_REF, AMMO_38) == 0);
+	bob.carried[AMMO_38] += 7;
+	bob.Put(f, CHEST_REF, AMMO_38, 7);
+	alice.Receive(f);
+	CHECK(alice.In(CHEST_REF, AMMO_38) == 35);
+}
+
+TEST("loot sync: per-player loot leaves storage shared: a home's stash still gets a friend's puts and takes, both ways")
+{
+	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	for (auto* game : { &alice, &bob }) {
+		Describe(*game);
+		game->holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };
+		game->Join(f, "P");
+	}
+	alice.perPlayerLoot = true;
+
+	alice.carried[AMMO_38] = 10;
+	alice.Put(f, HOME_CHEST, AMMO_38, 10);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 10);
+
+	bob.Take(f, HOME_CHEST, AMMO_38, 4);
+	alice.Receive(f);
+	CHECK(alice.In(HOME_CHEST, AMMO_38) == 6);
+
+	alice.Take(f, HOME_CHEST, AMMO_38, 6);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 0);
 }

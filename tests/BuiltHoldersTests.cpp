@@ -342,6 +342,26 @@ TEST("built holders: the host's crate and the friend's copy hold the same loot, 
 	CHECK(p.host.loot.Stats().builtOurs == 2);
 }
 
+TEST("built holders: per-player loot leaves a built crate shared, both ways, with either game's bPerPlayerLoot on")
+{
+	Pair p;
+	p.host.perPlayerLoot = true;
+	p.friendGame.perPlayerLoot = true;
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	CHECK(p.friendGame.In(COPY, STIM) == 5);
+
+	p.friendGame.Take(p.f, COPY, STIM, 2);
+	p.Settle();
+	CHECK(p.host.In(PIECE, STIM) == 3);
+	CHECK(p.friendGame.In(COPY, STIM) == 3);
+
+	p.host.Take(p.f, PIECE, STIM, 3);
+	p.Settle();
+	CHECK(p.friendGame.In(COPY, STIM) == 0);
+	CHECK(p.host.Carried(STIM) + p.friendGame.Carried(STIM) == 20);  // nothing had twice
+}
+
 TEST("built holders: a copy made again shows what the piece holds, and one that goes hands its friend nothing of the host's")
 {
 	Pair p;
