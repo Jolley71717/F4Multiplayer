@@ -1,7 +1,7 @@
 {
  "release": "0.23.2",
  "known_issues": [],
- "updated": "2026-11-28T13:11:55+00:00",
+ "updated": "2026-11-28T16:19:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2944,8 +2944,8 @@
    "title": "Share all quests in co-op (the end goal), step by step after the safe ones",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "106 silent + 10 story-outcome quests + 4 DLC radiants + quest creatures shared across games, merged for 0.14.0; 'go with your friend' in rig test",
+   "stage": 1,
+   "note": "Planning batches B, C and the quest runner",
    "pr": 326
   },
   {
@@ -3014,8 +3014,8 @@
    "title": "Friend bot: let go on a save/load request, pass the friend's own keys through",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Being fixed (save/load hook, keys)"
   },
   {
    "id": "m4da",
