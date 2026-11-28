@@ -4,6 +4,7 @@
 #include "game/BodyProbe.h"
 #include "game/EffectTasks.h"
 #include "game/HavokNan.h"
+#include "game/Hud.h"
 #include "game/Puppets.h"
 #include "game/SessionDeaths.h"
 
@@ -161,8 +162,7 @@ namespace BodyProbes
 
 		bool Loading()
 		{
-			const auto ui = RE::UI::GetSingleton();
-			return ui && ui->GetMenuOpen(RE::BSFixedString{ "LoadingMenu" });
+			return Hud::LoadingScreenUp();
 		}
 
 		struct Physics
