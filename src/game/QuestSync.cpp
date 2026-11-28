@@ -1484,8 +1484,10 @@ namespace QuestSync
 			const auto driver = StageRules::DriverOf(a_file, a_quest->GetFormID() & 0x00FFFFFF);
 			if (!driver) {
 				// A radiant's (Automatron's Rogue Robot jobs): the run's owner drives it, whose actors they are; a game that
-				// follows the owner's actors mirrors it. A friend's 40 (its copies of the attackers dead first) must still
-				// run its script in the owner's game, or the job would never be counted there.
+				// follows the owner's actors mirrors it. A friend's game holds the owner's stages of a run it follows (marked
+				// done as it follows, so its own script never sets them, and never reported: RadiantRules::Holds), and sets the
+				// owner's itself (SetHeldStage), so none reaches this queue from a game of this version; one that does (an older
+				// game's report of its own 40) runs its script in the owner's game, which counts the job there.
 				if (RadiantSync::IsRadiant(a_quest)) {
 					return RadiantSync::FollowsActors(a_quest->GetFormID()) ? StageRules::Drive::kMirror : StageRules::Drive::kScripts;
 				}
@@ -3279,6 +3281,27 @@ namespace QuestSync
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live)
 	{
 		Queue(Protocol::QuestStage{ a_quest, a_stage, a_playerId }, a_live);
+	}
+
+	bool SetHeldStage(RE::TESQuest* a_quest, std::uint16_t a_stage, std::uint32_t a_from)
+	{
+		const auto file = FileOf(a_quest);
+		const auto id = a_quest ? a_quest->GetFormID() : 0u;
+		if (!file || !StageRules::IsEach(*file, id & 0x00FFFFFF, a_stage)) {
+			return false;
+		}
+		// The hold's mark taken off first, so SetEachHere marks it as a stage newly set here: its log entries in the journal
+		// and the quest's current stage moved, as the queue's mirror does. Nothing runs in between (main thread).
+		QuestStageLayout::ClearDone(a_quest, a_stage);
+		const auto  was = a_quest->currentStage;
+		std::string body;
+		const auto  missed = SetEachHere(a_quest, *file, a_stage, Clock::now(), body);
+		NoteSetHere(a_quest, a_stage);
+		friendMoved.insert(id);
+		const char* name = a_quest->GetFullName();
+		REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}) without its script, the run's owner's (player {}), held here until it came: {} acts{}{}", id, name ? name : "",
+			a_stage, was, a_from, StageRules::EachOf(*file, id & 0x00FFFFFF, a_stage).size(), missed ? std::format(", {} could not be done", missed) : std::string{}, body);
+		return true;
 	}
 
 	static void Queue(const Protocol::QuestStage& a_stage, bool a_live)

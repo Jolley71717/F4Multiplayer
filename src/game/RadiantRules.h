@@ -429,6 +429,8 @@ namespace RadiantRules
 	//     lower id in the session stands. Both games know both runs, so they decide alike, and exactly one gives way.
 	//   - A run its player is in (ENGAGED: the assault begun as they came near, the robot hit, the job done) never gives
 	//     way; theirs is then declined here, each player's own (two sets, both in a fight, as two random encounters met).
+	//   - A friend's run here of the same player as the new one is their older run, which their game no longer has: no
+	//     clash (ClashFacts::sameOwner, JudgeClash).
 	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the trigger starts the job far from
 	// its robot, which speaks the line that hands it out (20) only as the player comes near. Its stages say how far the
 	// player is in.
@@ -495,14 +497,25 @@ namespace RadiantRules
 		bool          ours = false;         // this game's own run (not a friend's we follow, nor one starting here)
 		bool          given = false;        // handed out here and sent (our Begin: book.Shares, OursRun)
 		bool          engaged = false;      // Engaged(its stages done here)
+		bool          sameOwner = false;    // a friend's run (followed, or starting here) of the same player as the new one
+		bool          sameQuest = false;    // the same quest as the new one
 		std::uint32_t self = 0;             // our player's id in the session
 		std::uint32_t theirs = 0;           // the friend's run's origin
 	};
 
+	// A run here that is the same player's as their new one is that player's older run at the trigger, which their game no
+	// longer has (it loaded a save from before the job was handed out, and the trigger rolled it again under a new number):
+	// no clash at all. The same quest goes on as any run shared again under a new number (kCompare: shared with the same
+	// targets, as before this rule); another quest of the family (the trigger rolled another job this time) is their new
+	// job, and the old one gives way before it starts here, its trigger armed again first, rather than run on until it is
+	// found hollow.
 	inline Clash JudgeClash(const ClashFacts& a_facts)
 	{
 		if (!a_facts.sameTrigger) {
 			return Clash::kNone;
+		}
+		if (a_facts.sameOwner) {
+			return a_facts.sameQuest ? Clash::kNone : Clash::kYields;
 		}
 		if (!a_facts.ours || a_facts.engaged) {
 			return Clash::kKept;
@@ -534,6 +547,127 @@ namespace RadiantRules
 	{
 		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
 		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
+	}
+
+	// The Brotherhood's assault (DLC01MQPostQuestRadiantAssault05_BOS) is no shared run (QuestFilter::PER_GAME: its vertibird
+	// flies by a scene), but the same triggers roll it and it sets and clears the same global (its 20 and 500): one running
+	// here, handed out, holds DLC01PlayerOnRadiant as any of the family does, and no stop of ours sets it back meanwhile.
+	inline constexpr std::uint32_t ON_RADIANT_BOS = 0x00AF51;
+	inline bool SetsOnRadiant(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return IsTriggered(a_file, a_quest) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
+	}
+
+	// ---- A run of the family this mod stops (RadiantSync's TriggerStop) ---------------------------------
+	//
+	// Step by step, each Frame: it settles first (STOP_SETTLE_WAIT: a run just started here has its start-up stage 10
+	// queued, whose QuestStarted switches the trigger off, and the 1000 set before it ran would race it on another script
+	// thread and leave the trigger off); then its 1000 (STOP_REARM: the trigger armed again) where it isn't done; then
+	// STOP_REARM_WAIT for that fragment to have read the TRIGGER alias; then the stop with every actor its aliases made
+	// (Spawns::StopQuestRun). The stop is kept, and the run guarded (never handed out, never judged at its trigger) until
+	// the quest has actually stopped: StopQuestRun only books the stop, and the quest still runs until Spawns' Frame stops
+	// it. An assault's own 1000 completes it, so it may stop before the stop is booked: the actors its aliases held, read
+	// while it ran (its stop clears the aliases, and CleanupAssault only clears the script's own references to them), are
+	// then removed all the same. Only once it is over is DLC01PlayerOnRadiant set back, and a friend's run waiting at the
+	// same trigger (or of the same quest) started (StartWaits).
+	inline constexpr auto STOP_SETTLE_WAIT = std::chrono::seconds{ 2 };
+
+	struct StopFacts
+	{
+		bool running = false;     // the quest still runs here
+		bool needsRearm = false;  // its 1000 isn't done (StopStepsOf)
+		bool rearmed = false;     // its 1000 was set by this stop
+		bool rearmDue = false;    // STOP_SETTLE_WAIT is over
+		bool stopDue = false;     // STOP_REARM_WAIT after the 1000 (or the settle, with no 1000 to set) is over
+		bool stopBooked = false;  // Spawns::StopQuestRun was asked
+	};
+
+	enum class StopStep : std::uint8_t
+	{
+		kWait,   // nothing yet: kept, the run guarded
+		kRearm,  // its 1000 now
+		kStop,   // its stop booked now (its actors removed first, loaded or not)
+		kSweep,  // it stopped without our stop (its own 1000 completed it): the actors read while it ran removed; then over
+		kOver,   // stopped by our stop: over (the global set back if nothing else holds it, the entry gone)
+	};
+
+	inline StopStep NextStopStep(const StopFacts& a_facts)
+	{
+		if (a_facts.running && a_facts.needsRearm && !a_facts.rearmed) {
+			return a_facts.rearmDue ? StopStep::kRearm : StopStep::kWait;
+		}
+		if (!a_facts.stopDue) {
+			return StopStep::kWait;
+		}
+		if (a_facts.running) {
+			return a_facts.stopBooked ? StopStep::kWait : StopStep::kStop;
+		}
+		return a_facts.stopBooked ? StopStep::kOver : StopStep::kSweep;
+	}
+
+	// A run of the family this mod is stopping: its quest, and the trigger its TRIGGER held as the stop began (the stop
+	// clears the alias).
+	struct TriggerStopAt
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t trigger = 0;
+	};
+
+	// Whether a friend's run (a_quest, its trigger here a_trigger, 0 for none) waits before this game starts it: the game's
+	// own stop of a run of its quest still under way (a_stopUnderWay), or a stop of ours of a run of the family of the same
+	// quest or at the same trigger not over yet. Their start's stage 10 switches the trigger off; started while ours is still
+	// stopping, ours' 1000 (the trigger on) would race it, and ours' end would set DLC01PlayerOnRadiant back after their 20
+	// set it.
+	inline bool StartWaits(bool a_stopUnderWay, std::uint32_t a_quest, std::uint32_t a_trigger, std::span<const TriggerStopAt> a_stops)
+	{
+		return a_stopUnderWay || std::ranges::any_of(a_stops, [&](const TriggerStopAt& a_stop) {
+			return a_stop.quest == a_quest || (a_trigger != 0 && a_stop.trigger == a_trigger);
+		});
+	}
+
+	// How a shared radiant's run is stopped by this mod (given way, started here with other markers, or left hollow): the
+	// family's through TriggerStop (its trigger armed again and its made actors removed), the others' by the console's
+	// stopquest.
+	inline bool StopsByTrigger(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return IsTriggered(a_file, a_quest);
+	}
+
+	// ---- The run's owner's stages in a friend's game (StageRules kEach rows of a shared radiant) -----------
+	//
+	// A shared radiant's stage whose script is the run's owner's (the scenes' and travellers' 20: the hand-out, with the
+	// owner's companion's affinity event; the assaults' 40: the rescued settlers' "come live at my settlement" and the
+	// watch for one joining a settlement) must never run its script in a friend's game that follows the run, however it
+	// comes to be set there: the friend's copy of the robot speaks first, or the friend's copies of the attackers die
+	// there first and its own script sets the 40. So the friend's game holds them: each is marked done there as the run is
+	// followed (Holds: its own script's SetStage then does nothing, as the Castle's siege is held), never reported to the
+	// owner (Reports), and when the owner's comes it is set without its script, its EACH acts alone (SetsHeld), once no
+	// earlier stage of the run waits in the queue (HeldDue), so the stages go in their order. The job still counts once in
+	// each game: the 200 is a plain stage, the owner's taken once with its script (an assault's 40 sets 200 only in the
+	// owner's game now).
+	inline bool Holds(bool a_follows, bool a_ownersStage, bool a_doneHere)
+	{
+		return a_follows && a_ownersStage && !a_doneHere;
+	}
+
+	// Whether a stage done here is reported under the run: an owner's stage only by the owner's game (a friend's game never
+	// passes one on, held or set by its play before the run was followed).
+	inline bool ReportsStage(bool a_ours, bool a_ownersStage)
+	{
+		return a_ours || !a_ownersStage;
+	}
+
+	// Whether the owner's stage that came is set here without its script (the acts alone, by RadiantSync rather than the
+	// queue, which drops a stage done here): this game follows the run and the stage reads done (held).
+	inline bool SetsHeld(bool a_follows, bool a_ownersStage, bool a_doneHere)
+	{
+		return a_follows && a_ownersStage && a_doneHere;
+	}
+
+	// Whether a held stage of the owner's is set now: none of the run's earlier stages still waits in the queue.
+	inline bool HeldDue(std::uint16_t a_stage, std::span<const std::uint16_t> a_waiting)
+	{
+		return std::ranges::none_of(a_waiting, [&](std::uint16_t a_waits) { return a_waits < a_stage; });
 	}
 
 	// ---- Preston's attacks (Entry::attack) --------------------------------------------------------
@@ -1309,6 +1443,35 @@ namespace RadiantRules
 		auto operator<=>(const Run&) const = default;
 	};
 
+	// What this game knows of a run of the family at the trigger of a friend's new run (RadiantSync's TriggerClash), read
+	// from its Book and Followed.
+	struct RunAt
+	{
+		bool                           starting = false;  // a friend's run starting here (Book::IsStarting)
+		bool                           followed = false;  // a friend's run this game follows (Followed::Follows)
+		bool                           shared = false;    // Book::Shares
+		std::span<const Run>           runs;              // the Book's runs of it (Book::RunsOf)
+		std::span<const std::uint16_t> done;              // its stages done here
+		bool                           sameQuest = false;
+	};
+
+	// The facts JudgeClash reads, for a friend's new run a_theirs at the same trigger.
+	inline ClashFacts ClashFactsOf(const RunAt& a_here, std::uint32_t a_self, const Run& a_theirs)
+	{
+		const bool oursShared = a_here.shared && std::ranges::any_of(a_here.runs, [&](const Run& a_run) { return a_run.origin == a_self; });
+		ClashFacts facts;
+		facts.sameTrigger = true;
+		facts.ours = !a_here.starting && !a_here.followed && (!a_here.shared || oursShared);
+		facts.given = oursShared;
+		facts.engaged = Engaged(a_here.done);
+		facts.sameOwner = !facts.ours && !a_here.runs.empty() && a_theirs.origin != a_self &&
+		                  std::ranges::all_of(a_here.runs, [&](const Run& a_run) { return a_run.origin == a_theirs.origin; });
+		facts.sameQuest = a_here.sameQuest;
+		facts.self = a_self;
+		facts.theirs = a_theirs.origin;
+		return facts;
+	}
+
 	// What becomes of a friend's start here.
 	enum class Answer : std::uint8_t
 	{
@@ -1675,6 +1838,13 @@ namespace RadiantRules
 		[[nodiscard]] bool Knows(std::uint32_t a_quest) const
 		{
 			return quests.contains(a_quest);
+		}
+
+		// The runs of the quest known here (shared, or starting), empty for none.
+		[[nodiscard]] std::span<const Run> RunsOf(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() ? std::span<const Run>{ it->second.runs } : std::span<const Run>{};
 		}
 
 		[[nodiscard]] bool IsStarting(std::uint32_t a_quest) const

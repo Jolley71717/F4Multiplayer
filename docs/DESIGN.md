@@ -1366,22 +1366,37 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   `Assault05_BOS`, still each game's own: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
   radiants are: a trigger box's story event starts one in the game whose player walks in; once its robot or victim
   hands it out (20) the run goes to the friends, whose games start the same quest at the same trigger and follow the
-  owner's robots (their own made actors removed). The hand-out's line and the rescue are the owner's: a friend's game
-  marks the scenes' and travellers' 20 done with the objective shown and `DLC01PlayerOnRadiant` set (StageRules kEach
-  and EACH; the companion's affinity event stays the owner's), and the assaults' 40 done with nothing of it (the five
-  rescued settlers and their "live at my settlement" watch are the owner's). The owner's game always runs a friend's 40
-  with its script (QuestSync's DriveHere: the run's owner drives it), so the job ends there whoever killed the last
-  robot. The 200 (CompleteRadiantQuest: `DLC01MQ03Count` + 1, which unlocks Headhunting) is a plain stage: each game
-  takes each stage of a run once (Book), so the job counts once in each. One run per trigger: both players walking
-  into one trigger box start a run in each game; the one whose job isn't handed out yet gives way, and where both
-  were handed out the lower player id's stands; a run whose player is in it (30, 35, 40, 50, 200, 500 done) never
-  gives way, and a second one is then each player's own (`RadiantRules::JudgeClash`: never both give way). A run
-  this mod stops (given way, or left hollow when its owner left) is given its 1000 first (CleanupAssault,
-  ReArmTrigger) and stopped two seconds later with every actor its aliases made, and `DLC01PlayerOnRadiant` is set
-  back to 0 unless another job holds it, or no job would roll at that trigger, or at all, again. Never started again
+  owner's robots (their own made actors removed). The run's owner's stages (StageRules kEach: the scenes' and
+  travellers' 20, the hand-out with the owner's companion's affinity event; the assaults' 40, the five rescued
+  settlers put in `REDialogueRescued` and their "live at my settlement" watch) are held in a friend's game that
+  follows the run: marked done there as it follows (`RadiantRules::Holds`, as the Castle's siege is held), so its own
+  script never runs them, whoever's copy speaks or dies first there; never reported to the owner
+  (`RadiantRules::ReportsStage`); and when the owner's comes, set without its script, its EACH acts alone (the
+  objective shown, `DLC01PlayerOnRadiant` set: `QuestSync::SetHeldStage`), once no earlier stage of the run waits in
+  the queue (`RadiantRules::HeldDue`). A hold is let go when the run is followed no more and the job runs on as the
+  player's own. The 200 (CompleteRadiantQuest: `DLC01MQ03Count` + 1, which unlocks Headhunting) is a plain stage:
+  the owner's own 40 sets it there, and each game takes each stage of a run once (Book), so the job counts once in
+  each. One run per trigger: both players walking into one trigger box start a run in each game; the one whose job
+  isn't handed out yet gives way, and where both were handed out the lower player id's stands; a run whose player is
+  in it (30, 35, 40, 50, 200, 500 done) never gives way, and a second one is then each player's own
+  (`RadiantRules::JudgeClash`: never both give way). A run here that is the same player's as their new one (they
+  loaded a save from before the hand-out and the trigger rolled the job again under a new number) is no clash: the
+  same quest is shared again as before, another quest of the family is their new job and the old one gives way
+  (`ClashFacts::sameOwner`, read from the Book by `RadiantRules::ClashFactsOf`). A run this mod stops (given way,
+  started here with other markers, a same player's older run, or left hollow when its owner left) goes step by step
+  (`RadiantRules::NextStopStep`): two seconds to settle (a run just started has its 10 queued, whose QuestStarted
+  switches the trigger off and would race the 1000), its 1000 where it isn't done (CleanupAssault, ReArmTrigger: the
+  trigger armed again), two seconds for that fragment to read the TRIGGER alias, then the stop with every actor its
+  aliases made. It stays known (never handed out, never judged at its trigger) until the quest has actually stopped;
+  one that stops by itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it
+  ran, removed all the same (CleanupAssault only clears the script's references to them). A friend's run at the same
+  trigger or of the same quest starts here only once the stop is over (`RadiantRules::StartWaits`), and only then is
+  `DLC01PlayerOnRadiant` set back to 0, unless another job holds it (the Brotherhood's vertibird job too, which sets
+  and clears it from the same triggers), or no job would roll at that trigger, or at all, again. Never started again
   by this game (NOT_RESTARTED: only the trigger rolls them). Sharing tables changed, not the protocol or the save.
   `net status`: `radiants: ... triggerYields= triggerKept= triggerStops= triggerStopped= triggerRearms=
-  onRadiantCleared=`. Tested by unit tests; not seen in a game (tools/rig/repro/rogue-robot.sh).
+  triggerSwept= onRadiantCleared= ownersHeld= ownersHeldNow= ownersSet= ownersOwed= ownersReleased=`. Tested by unit
+  tests; not seen in a game (tools/rig/repro/rogue-robot.sh).
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm

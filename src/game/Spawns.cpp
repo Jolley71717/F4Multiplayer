@@ -1084,6 +1084,35 @@ namespace Spawns
 			}
 		}
 
+		// Every actor the quest's created aliases hold, loaded or not, and every loaded one whose alias array still names it
+		// (alive or dead), for a_out: what a stop of its run removes (StopPending, RunActors).
+		void GatherRunActors(std::uint32_t a_quest, std::vector<Removal>& a_out)
+		{
+			if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+				for (const auto alias : form->aliases) {
+					if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
+						continue;
+					}
+					const char* type = alias->QType().c_str();
+					if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+						continue;
+					}
+					const auto ref = form->GetAliasedRef(alias->aliasID).get();
+					if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
+						a_out.push_back({ actor->GetHandle(), a_quest });
+					}
+				}
+			}
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					const auto ptr = handle.get();
+					if (const auto actor = ptr.get(); actor && CreatedBy(actor, a_quest)) {
+						a_out.push_back({ actor->GetHandle(), a_quest });
+					}
+				}
+			}
+		}
+
 		// The runs booked for a stop are stopped: their actors first, gathered before any is touched (a removal must not
 		// change a list under its walk), then the quest. Every actor the quest's created aliases hold, loaded or not (one
 		// out of the high process list is in no walk of the loaded ones, and once the stop clears the aliases nothing
@@ -1134,29 +1163,7 @@ namespace Spawns
 				return true;
 			});
 			for (const auto quest : due) {
-				if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(quest)) {
-					for (const auto alias : form->aliases) {
-						if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
-							continue;
-						}
-						const char* type = alias->QType().c_str();
-						if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
-							continue;
-						}
-						const auto ref = form->GetAliasedRef(alias->aliasID).get();
-						if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
-							removals.push_back({ actor->GetHandle(), quest });
-						}
-					}
-				}
-				if (lists) {
-					for (const auto& handle : lists->highActorHandles) {
-						const auto ptr = handle.get();
-						if (const auto actor = ptr.get(); actor && CreatedBy(actor, quest)) {
-							removals.push_back({ actor->GetHandle(), quest });
-						}
-					}
-				}
+				GatherRunActors(quest, removals);
 			}
 			for (const auto& doomed : encounters.TakeDoomed(held)) {
 				if (const auto it = encounterActors.find(doomed.local); it != encounterActors.end()) {
@@ -2567,6 +2574,30 @@ namespace Spawns
 			}
 		} else if (!std::ranges::contains(pendingStops, a_quest, &PendingStop::quest)) {
 			pendingStops.push_back({ a_quest, Clock::now() });
+		}
+	}
+
+	std::vector<std::uint32_t> RunActors(std::uint32_t a_quest)
+	{
+		std::vector<Removal> found;
+		if (a_quest != 0) {
+			GatherRunActors(a_quest, found);
+		}
+		std::vector<std::uint32_t> out;
+		for (const auto& removal : found) {
+			if (const auto ref = removal.handle.get(); ref && !std::ranges::contains(out, ref->GetFormID())) {
+				out.push_back(ref->GetFormID());
+			}
+		}
+		return out;
+	}
+
+	void RemoveRunActors(std::uint32_t a_quest, const std::vector<std::uint32_t>& a_locals)
+	{
+		for (const auto local : a_locals) {
+			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local)) {
+				pendingRemovals.push_back({ actor->GetHandle(), a_quest });
+			}
 		}
 	}
 
