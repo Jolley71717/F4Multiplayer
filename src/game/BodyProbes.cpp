@@ -15,7 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace BodyProbes
@@ -364,7 +364,10 @@ namespace BodyProbes
 
 		// ---- move ----
 
-		std::unordered_set<std::uint32_t> turnedOff;  // corpses `move ... c` turned off, for `enable`
+		// Corpses `move ... c` turned off, for `enable`, and when. One left off is turned on again by Frame after TURNED_OFF_MAX:
+		// a save made meanwhile (an autosave at a door) would keep the corpse turned off for good.
+		std::unordered_map<std::uint32_t, Clock::time_point> turnedOff;
+		constexpr auto                                         TURNED_OFF_MAX = 10s;
 
 		std::string MoveBodies(RE::TESObjectREFR* a_ref, const BodyProbe::MoveArgs& a_args, const Physics& a_physics)
 		{
@@ -374,7 +377,8 @@ namespace BodyProbes
 			}
 			struct Planned
 			{
-				const Bone*      bone;
+				const Bone*           bone;
+				std::array<float, 16> was;
 				std::array<float, 16> next;
 			};
 			std::vector<Planned> plan;
@@ -412,14 +416,33 @@ namespace BodyProbes
 				next[12] = moved.position[0];
 				next[13] = moved.position[1];
 				next[14] = moved.position[2];
-				plan.push_back({ &bone, next });
+				plan.push_back({ &bone, f, next });
 			}
 			const auto before = bones.front().body ? BodyPosition(bones.front().body) : Vec3{};
-			int        set = 0;
-			for (const auto& step : plan) {
+			const auto setTo = [](const Planned& a_step, const std::array<float, 16>& a_f) {
 				alignas(16) RE::hkTransformf t{};
-				std::memcpy(&t, step.next.data(), sizeof(step.next));
-				set += step.bone->collision->SetTransform(t) ? 1 : 0;
+				std::memcpy(&t, a_f.data(), sizeof(a_f));
+				return a_step.bone->collision->SetTransform(t);
+			};
+			// The first body alone first: SetTransform may take other units than GetTransform gave (not known before the rig),
+			// and a whole ragdoll put 70 times as far away would leave the world's broadphase. That body's own place (Havok
+			// units) must be where it was meant to go, else it is put back and nothing else is moved.
+			{
+				const auto& first = plan.front();
+				setTo(first, first.next);
+				const auto& b = first.bone->body->m_transform.m_translation;
+				const Vec3  meant{ first.next[12], first.next[13], first.next[14] };
+				if (!BodyProbe::PlacedAsMeant({ b.x, b.y, b.z }, meant, *units, RE::BS_TO_HK_SCALE)) {
+					const Vec3 landed{ b.x, b.y, b.z };
+					setTo(first, first.was);
+					return std::format("error: bone '{}' did not land where SetTransform was told, or not at once (its body at {} in Havok units, told {} in {} units): put back, nothing moved",
+						first.bone->name, P(landed), P(meant), units == BodyProbe::Units::kHavok ? "havok" : "game");
+				}
+			}
+			int set = 0;
+			for (std::size_t i = 0; i < plan.size(); ++i) {
+				const auto& step = plan[i];
+				set += (i == 0 || setTo(step, step.next)) ? 1 : 0;
 				const auto id = IdOf(step.bone->id);
 				a_physics.np->SetBodyVelocity(id, RE::hkVector4f{}, RE::hkVector4f{});
 				a_physics.np->ActivateBody(id);
@@ -471,7 +494,7 @@ namespace BodyProbes
 					}
 					EffectTasks::Retire(ref.get());  // an actor's effects go with its AI process, which a Disable deletes (EffectTask.h)
 					ref->Disable();
-					turnedOff.insert(args->ref);
+					turnedOff[args->ref] = Clock::now();
 					if (world) {
 						for (std::uint32_t i = 0; i < data->boneCount; ++i) {
 							auto& p = data->boneArray[i].bonePos;
@@ -481,12 +504,14 @@ namespace BodyProbes
 						}
 					}
 					ref->SetLocationOnReference({ to[0], to[1], to[2] });
-					return Done(std::format("moved {:08X} by {} (mode c: turned off, its place and {} saved bones {}): `bodies enable {:08X}` in a second turns it on again", args->ref, P(args->delta),
+					return Done(std::format("moved {:08X} by {} (mode c: turned off, its place and {} saved bones {}): `bodies enable {:08X}` in a second turns it on again (else it is turned on in 10 s)", args->ref, P(args->delta),
 						data->boneCount, world ? "moved with it (they lie in the world)" : "left (not in the world's frame)", args->ref));
 				}
 			}
 			return "error: no such mode";
 		}
+
+		std::string TurnOn(std::uint32_t a_id, std::string_view a_why);
 
 		std::string Enable(std::span<const std::string_view> a_args)
 		{
@@ -497,13 +522,36 @@ namespace BodyProbes
 			if (!turnedOff.contains(*id)) {
 				return "error: `bodies move ... c` did not turn that one off";
 			}
-			const auto ref = Lookup(*id);
-			turnedOff.erase(*id);
+			return TurnOn(*id, "");
+		}
+
+		std::string TurnOn(std::uint32_t a_id, std::string_view a_why)
+		{
+			const auto ref = Lookup(a_id);
+			turnedOff.erase(a_id);
 			if (!ref || ref->IsDeleted() || !ref->IsDisabled()) {
-				return "error: it is gone or already on";
+				return Done(std::format("error: {:08X} is gone or already on{}", a_id, a_why));
 			}
 			ref->Enable(false);
-			return Done(std::format("{:08X} turned on again: probe its bones in a second (the engine rebuilds it from its saved pose, if it does)", *id));
+			return Done(std::format("{:08X} turned on again{}: probe its bones in a second (the engine rebuilds it from its saved pose, if it does)", a_id, a_why));
+		}
+
+		// The corpses `move ... c` turned off that no `bodies enable` turned on in time (never under a loading screen).
+		void TurnedOffFrame()
+		{
+			if (turnedOff.empty() || Loading()) {
+				return;
+			}
+			const auto                 now = Clock::now();
+			std::vector<std::uint32_t> due;
+			for (const auto& [id, at] : turnedOff) {
+				if (now - at >= TURNED_OFF_MAX) {
+					due.push_back(id);
+				}
+			}
+			for (const auto id : due) {
+				(void)TurnOn(id, " (no `bodies enable` in 10 s)");
+			}
 		}
 
 		// ---- letgo: the engine's own end of the grab ----
@@ -517,15 +565,18 @@ namespace BodyProbes
 			if (static_cast<int>(player->grabType.get()) == 0) {
 				return "error: our player holds nothing";
 			}
-			const auto at = REL::ID(BodyProbe::GRAB_END_IF_HELD_ID).address();
-			std::array<std::uint8_t, BodyProbe::END_IF_HELD_BYTES.size()> bytes{};
-			if (!CopyGuarded(reinterpret_cast<const void*>(at), bytes.data(), bytes.size()) || !BodyProbe::EndIfHeldMatches(bytes)) {
-				return "error: the let-go's code is not 1.11.240's: not called";
+			// The numbers spelled out for tools/addrcheck.ps1, which reads REL::ID(<digits>).
+			static_assert(BodyProbe::GRAB_END_IF_HELD_ID == 2233045 && BodyProbe::GRAB_END_ID == 2233050);
+			const auto at = REL::ID(2233045).address();
+			const auto end = REL::ID(2233050).address();
+			std::array<std::uint8_t, BodyProbe::END_IF_HELD_LENGTH> bytes{};
+			if (!CopyGuarded(reinterpret_cast<const void*>(at), bytes.data(), bytes.size()) || BodyProbe::EndIfHeldTarget(bytes, at) != end) {
+				return "error: the let-go's code is not 1.11.240's (its test or its jump to the grab's end): not called";
 			}
 			const auto held = player->grabbedObject.get();
 			const auto id = held ? held->GetFormID() : 0;
 			using func_t = void(RE::PlayerCharacter*);
-			REL::Relocation<func_t> endIfHeld{ REL::ID(BodyProbe::GRAB_END_IF_HELD_ID) };
+			REL::Relocation<func_t> endIfHeld{ at };
 			endIfHeld(player);
 			const auto after = player->grabbedObject.get();
 			return Done(std::format("let go of {:08X} (the engine's end of the grab): grabbed={:08X} grabType={} springs={}", id, after ? after->GetFormID() : 0,
@@ -914,12 +965,13 @@ namespace BodyProbes
 
 	void Frame()
 	{
-		if (!drive && !watch) {
+		if (!drive && !watch && turnedOff.empty()) {
 			return;
 		}
 		if (!MainThread::IsMain()) {
 			return;
 		}
+		TurnedOffFrame();
 		if (drive) {
 			DriveFrame();
 		}

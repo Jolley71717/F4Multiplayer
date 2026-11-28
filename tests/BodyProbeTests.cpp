@@ -219,6 +219,30 @@ TEST("body probes: the engine's let-go is called only where the game has 1.11.24
 	other[2] = 0xE0;  // another offset of grabType
 	CHECK(!BodyProbe::EndIfHeldMatches(other));
 	CHECK(!BodyProbe::EndIfHeldMatches(std::span{ game }.first(4)));
+	// Its jump lands on the grab's end: +D6A700 + 13 + 0x27E3 = +D6CEF0 (2233050 in 1.11.240).
+	CHECK(BodyProbe::EndIfHeldTarget(game, 0xD6A700) == std::uintptr_t{ 0xD6CEF0 });
+	CHECK(!BodyProbe::EndIfHeldTarget(other, 0xD6A700));
+	CHECK(!BodyProbe::EndIfHeldTarget(std::span{ game }.first(9), 0xD6A700));
+	auto back = game;
+	back[9] = 0xF0;
+	back[10] = 0xFF;
+	back[11] = 0xFF;
+	back[12] = 0xFF;  // a jump 16 bytes back
+	CHECK(BodyProbe::EndIfHeldTarget(back, 0x1000) == std::uintptr_t{ 0x1000 + 13 - 16 });
+}
+
+TEST("body probes: a body set by mode a is checked where it landed, in Havok units")
+{
+	using BodyProbe::Units;
+	const float hk = 1.0f / 70.0f;
+	// Read and written in game units: the body (Havok units) lands at a 70th of it.
+	CHECK(BodyProbe::PlacedAsMeant({ 10.0f, 20.0f, 1.0f }, { 700.0f, 1400.0f, 70.0f }, Units::kGame, hk));
+	// The engine took game units as Havok's: the body 70 times as far.
+	CHECK(!BodyProbe::PlacedAsMeant({ 700.0f, 1400.0f, 70.0f }, { 700.0f, 1400.0f, 70.0f }, Units::kGame, hk));
+	CHECK(BodyProbe::PlacedAsMeant({ 10.0f, 20.0f, 1.0f }, { 10.0f, 20.0f, 1.0f }, Units::kHavok, hk));
+	CHECK(!BodyProbe::PlacedAsMeant({ 10.0f, 20.0f, 1.0f }, { 10.0f, 20.0f, 1.0f }, Units::kUnknown, hk));
+	CHECK(!BodyProbe::PlacedAsMeant({ NaN, 20.0f, 1.0f }, { 10.0f, 20.0f, 1.0f }, Units::kHavok, hk));
+	CHECK(!BodyProbe::PlacedAsMeant({ 9.0f, 20.0f, 1.0f }, { 10.0f, 20.0f, 1.0f }, Units::kHavok, hk));  // not moved: a unit off
 }
 
 TEST("body probes: a watched corpse's track says how far and how fast it went, and when it started moving")

@@ -14,6 +14,7 @@ namespace BodyProbes
 	// drive <ref> <bone|-> vel|to <x> <y> <z> [frames] | drive stop | watch [radius] [seconds] | watch stop
 	[[nodiscard]] std::string Command(std::string_view a_args);
 
-	// Every frame (DevCommands::Frame): a drive or a watch a command started, else nothing.
+	// Every frame (DevCommands::Frame): a drive or a watch a command started, and a corpse `move ... c` left turned off past
+	// 10 s turned on again; else nothing.
 	void Frame();
 }

@@ -93,6 +93,8 @@ sleep 8; wait_ingame host 60 && wait_ingame vm 60 || verdict VOID "a game did no
 wait_for 60 eval 'dc vm "net status" | grep -q status=joined' || verdict VOID "the VM left the session at the cell's load"
 say "set-up: god mode on both players, the host armed (console additem and equipitem: pistol $PISTOL, rounds)"
 dc host "god on" >/dev/null; dc vm "god on" >/dev/null
+on_end dc host "god off"; on_end dc vm "god off"
+[ $PROBES = 1 ] && for w in host vm; do on_end dc $w "bodies drive stop"; on_end dc $w "bodies watch stop"; done   # a run ended mid-probe leaves no drive or watch going
 dc host "console player.additem $PISTOL 1" >/dev/null; dc host "console player.additem $AMMO 300" >/dev/null; dc host "console player.equipitem $PISTOL" >/dev/null; sleep 2; dc host "draw on" >/dev/null; sleep 1
 owned_here() { [ "$(field "$(dc host "mirror $1")" owned)" = true ]; }
 mirrored() { local m; m=$(dc vm "mirror $1"); [ "$(field "$m" mirror)" = true ] && [ "$(field "$m" loaded)" = true ]; }
@@ -240,8 +242,9 @@ re_steps() {
 	say "re: its frames: $(rsince host re | grep -E 'BodyProbes: drive' | tail -4 | cut -c1-400 | paste -sd'|' -)"
 	read -r x y z <<<"$(corpse_at host "$c")"
 	rmark host re2
+	if ! is_int "${x%.*}" || ! is_int "${y%.*}" || ! is_int "${z%.*}"; then say "re: the drive towards a point is left out: corpse $c's place was not read ('$x $y $z')"; else
 	say "re: PR 5's drive towards a point 150 along x, 40 up (the receiver's steer, 120 frames): $(dc host "bodies drive $c Spine2 to ${x%.*}.0 $((${y%.*} + 150)).0 $((${z%.*} + 40)).0 120" | cut -c1-600)"; sleep 4
-	say "re: its end: $(rsince host re2 | grep -E 'BodyProbes: drive .* ended' | tail -1 | cut -c1-600)"
+	say "re: its end: $(rsince host re2 | grep -E 'BodyProbes: drive .* ended' | tail -1 | cut -c1-600)"; fi
 	say "re: item 1-3, the grab: the host holds E on $c, the spring dumped, then the engine's let-go"
 	rwalk host "$c" 90 0.6; dc host "turnto $c 300 aim" >/dev/null; sleep 0.6; dc host focus >/dev/null; dc host "key 45 9000" >/dev/null; sleep 1.5
 	say "re: objects grab: $(dc host 'objects grab'); bodies grab: $(dc host 'bodies grab' | cut -c1-2500)"

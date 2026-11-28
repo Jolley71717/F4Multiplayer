@@ -394,7 +394,8 @@ namespace BodyProbe
 
 	// ---- the engine's gentle let-go (offline RE, 1.11.240) ----
 
-	// Address Library ids found in the 1.11.240 executable (docs/DESIGN.md "Findings: bodies moved by hand").
+	// Address Library ids found in the 1.11.240 executable (docs/DESIGN.md "Findings: bodies moved by hand"). The two the
+	// probes call or read are spelled out again at their REL::ID in BodyProbes.cpp, for tools/addrcheck.ps1.
 	inline constexpr std::uint64_t GRAB_START_ID = 2233048;          // fills grabSprings, sets grabType, sends the grab event
 	inline constexpr std::uint64_t GRAB_END_ID = 2233050;            // empties grabSprings, clears grabType and grabbedObject
 	inline constexpr std::uint64_t GRAB_END_IF_HELD_ID = 2233045;    // `if (grabType != 0) GRAB_END(player)`
@@ -408,6 +409,34 @@ namespace BodyProbe
 	inline bool EndIfHeldMatches(std::span<const std::uint8_t> a_bytes)
 	{
 		return a_bytes.size() >= END_IF_HELD_BYTES.size() && std::equal(END_IF_HELD_BYTES.begin(), END_IF_HELD_BYTES.end(), a_bytes.begin());
+	}
+
+	// The wrapper's bytes with the jump's distance (13 in all).
+	inline constexpr std::size_t END_IF_HELD_LENGTH = END_IF_HELD_BYTES.size() + 4;
+
+	// Where the wrapper's `jne` goes, read from its bytes at a_at: GRAB_END's address in 1.11.240. `bodies letgo` calls the
+	// wrapper only when the bytes match and the jump lands on GRAB_END, so a wrapper of another build is never called.
+	inline std::optional<std::uintptr_t> EndIfHeldTarget(std::span<const std::uint8_t> a_bytes, std::uintptr_t a_at)
+	{
+		if (a_bytes.size() < END_IF_HELD_LENGTH || !EndIfHeldMatches(a_bytes)) {
+			return std::nullopt;
+		}
+		std::int32_t distance = 0;
+		std::memcpy(&distance, a_bytes.data() + END_IF_HELD_BYTES.size(), sizeof(distance));
+		return static_cast<std::uintptr_t>(static_cast<std::intptr_t>(a_at + END_IF_HELD_LENGTH) + distance);
+	}
+
+	// Whether a body's own place (Havok units, hknpBody::m_transform) is where a SetTransform meant to put it: a_meant in the
+	// units the transform was read in (a_units). Mode a of `bodies move` sets one body, checks it so, and puts it back and moves
+	// nothing more when the engine's SetTransform took other units than its GetTransform gave (a ragdoll 70 times as far away).
+	inline bool PlacedAsMeant(const Vec3& a_body, const Vec3& a_meant, Units a_units, float a_bsToHk)
+	{
+		if (a_units == Units::kUnknown || !Finite(a_body) || !Finite(a_meant)) {
+			return false;
+		}
+		const Vec3  want = a_units == Units::kHavok ? a_meant : Scale(a_meant, a_bsToHk);
+		const float tolerance = 0.01f * std::max(1.0f, Length(want));
+		return Length(Sub(a_body, want)) <= tolerance;
 	}
 
 	// The mouse spring's fields, read from its constructor (MOUSE_SPRING_CTOR_ID): the action's body id at +0x18, then the
