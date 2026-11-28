@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T21:34:51+00:00",
+ "updated": "2026-11-28T22:48:43+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -621,8 +621,9 @@
    "title": "Pip-Boy map: your own arrow is hard to see among friends' player icons; shrink friends' icons and names or enlarge your own arrow (Nexus, 0.23.2)",
    "kind": "feature",
    "priority": 3,
-   "stage": 1,
-   "note": "Being built: friends' map icons smaller, your arrow on top"
+   "stage": 2,
+   "note": "draft PR built, CI green",
+   "pr": 665
   },
   {
    "id": "4mhu",
@@ -3162,8 +3163,9 @@
    "title": "VATS targets a friend's companion (e.g. Dogmeat) even with bVatsSkipsFriends on (Nexus, 0.23.2)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being built: its own setting, on by default (VATS skips friends' companions)"
+   "stage": 2,
+   "note": "draft PR built, CI green",
+   "pr": 663
   },
   {
    "id": "mx9q",
@@ -4096,8 +4098,8 @@
    "title": "Rescued settler's copy in the friend's game offers to join the friend's settlement (REDialogueRescued set on copies by the roll faction sync)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Fixed in PR 658: the rescued mark is never set on copies",
+   "stage": 4,
+   "note": "Fixed in PR 658, rig-tested: a friend's copy no longer offers a settlement",
    "pr": 658
   },
   {
@@ -4563,8 +4565,8 @@
    "title": "Quests batch B: Automatron Rogue Robot radiants and Eyebot resource targets shared by run",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "PR 658: rig found the friend can't start the host's run; being fixed",
+   "stage": 4,
+   "note": "PR 658: rig passed (friend starts and follows the host's job); clash give-way only in unit tests",
    "pr": 658
   },
   {
