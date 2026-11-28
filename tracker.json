@@ -1,7 +1,7 @@
 {
  "release": "0.23.2",
  "known_issues": [],
- "updated": "2026-11-28T16:19:01+00:00",
+ "updated": "2026-11-28T16:34:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3203,6 +3203,14 @@
    "note": "Taken on 2026-11-21"
   },
   {
+   "id": "nbyd",
+   "title": "A new character joining an advanced host gets all the host's quests done: option to start fresh",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ncrz",
    "title": "No stage rules for Automatron and Nuka-World: shared quests' teleport and pay stages are unguarded",
    "kind": "bug",
@@ -3771,6 +3779,14 @@
    "stage": 7,
    "note": "Fixed and shipped.",
    "pr": 346
+  },
+  {
+   "id": "saow",
+   "title": "Quests batch C: named misc quests (Fly Fishing, Skylanes, Join the Cult, Virgil, MS13 kill quests, Amoral Combat)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 1,
+   "note": "Planned"
   },
   {
    "id": "scoj",
@@ -4499,6 +4515,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Planned for 0.18.0: a friend sees the exact sculpt even without the mod"
+  },
+  {
+   "id": "xlqq",
+   "title": "Quests batch B: Automatron Rogue Robot radiants and Eyebot resource targets shared by run",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 1,
+   "note": "Planned"
   },
   {
    "id": "xm2g",
