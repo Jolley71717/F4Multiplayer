@@ -4769,6 +4769,19 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   flag `TESForm::SetVATSTargetOverride` sets is read for destructible objects only. With only friends around VATS does not
   open. Shooting a friend without VATS is as before (friendly fire is the host's `bFriendlyFire`). `net status`:
   `vatsSkip=` on/off/unhooked, `vatsFriendsSkipped=`; the dev `vatstargets` command lists the potential targets.
+- VATS never targets a friend's companion either (`bVatsSkipsFriendsCompanions`, each player's own, on by default; no
+  protocol). The engine's teammate rule keeps our own companion out of VATS, but a friend's is a teammate in its
+  owner's game only: in ours it is a mirrored NPC, and nearest first, Dogmeat at a friend's heel was the first target.
+  Whose companion an NPC is, is the server's word (protocol 65, `Companions::FollowsFriend`: what each game's Followers
+  aliases hold, Companion and DogmeatCompanion, and a companion a quest keeps, such as Curie at the lab), so every
+  companion is covered alike, Dogmeat, Codsworth and Automatron's Ada included. A robot built at a robot workbench is a
+  runtime reference of its builder's game that is never shared (Spawns never shares a companion), so a friend's game
+  has nothing of it to leave out. The same hook says no for such an NPC unless it is hostile to our player: a few times
+  a second the main thread lists the friends' companions and whether each is hostile (`VatsTargets::Frame`), and the
+  hook, on whichever thread VATS asks from, reads that list. A stand-in still goes by `bVatsSkipsFriends` alone. Both
+  settings are switches on the menu's Settings page and take effect at once. `net status`: `vatsSkipCompanions=`,
+  `vatsCompanionsSkipped=`, `vatsFriendsCompanions=`; `vatstargets` marks one "(friend's companion)" and lists the
+  hook's list; `vatstargets companions on|off` sets the setting for the run.
 - Tutorial hints: the game's
   `bShowTutorials:Interface`, which its help messages read each time, is held off in a session
   (Background::Switch) and put back after; its tutorial message boxes are not gated by it.

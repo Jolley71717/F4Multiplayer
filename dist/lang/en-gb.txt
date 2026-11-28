@@ -397,6 +397,10 @@ menu.fast_loading = Fast loading
 menu.fast_loading_what = vsync off during loading screens
 menu.lend_power_armor = Lend power armour
 menu.lend_power_armor_what = friends may borrow your parked power armour
+menu.vats_skips_friends = VATS skips friends
+menu.vats_skips_friends_what = VATS never targets a friend's character
+menu.vats_skips_companions = VATS skips friends' companions
+menu.vats_skips_companions_what = VATS never targets a friend's companion, unless it is hostile to you
 menu.session_options = Session options
 menu.session_options_what = The rules of a session you host. Everyone in it plays by them, from the next session you host.
 

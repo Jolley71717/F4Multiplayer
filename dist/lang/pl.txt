@@ -377,6 +377,10 @@ menu.fast_loading = Szybkie wczytywanie
 menu.fast_loading_what = V-Sync wyłączony na ekranach wczytywania
 menu.lend_power_armor = Pożyczanie pancerza wspomaganego
 menu.lend_power_armor_what = znajomi mogą pożyczać twój zaparkowany pancerz wspomagany
+menu.vats_skips_friends = VATS pomija znajomych
+menu.vats_skips_friends_what = VATS nigdy nie celuje w postać znajomego
+menu.vats_skips_companions = VATS pomija towarzyszy znajomych
+menu.vats_skips_companions_what = VATS nigdy nie celuje w towarzysza znajomego, chyba że jest wobec ciebie wrogi
 menu.session_options = Opcje sesji
 menu.session_options_what = Zasady sesji, którą hostujesz. Obowiązują wszystkich jej graczy, od następnej hostowanej sesji.
 

@@ -32,7 +32,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Dying | Your own | Dying loads your own last save. The host can have everyone autosave as they go down (`bSaveOnDown`). |
 | Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
-| VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`). |
+| VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
 | Ping (F8) | Synced | An enemy, an item, a friend or a spot, on everyone's compass for 15 seconds. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |

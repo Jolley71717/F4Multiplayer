@@ -4629,14 +4629,17 @@ namespace DevCommands
 		}
 
 		// vatstargets: VATS's potential target list as the engine last gathered it (form ID@distance, "(friend)" for a
-		// stand-in) and how often a stand-in was left out (game/VatsTargets.h). vatstargets skip on|off: bVatsSkipsFriends
-		// for this run.
+		// stand-in, "(friend's companion)" for a friend's companion), how often each was left out, and the friends'
+		// companions the hook knows (game/VatsTargets.h). vatstargets skip on|off: bVatsSkipsFriends for this run;
+		// vatstargets companions on|off: bVatsSkipsFriendsCompanions for this run.
 		std::string VatsTargetsCommand(std::string_view a_args)
 		{
 			if (a_args == "skip on" || a_args == "skip off") {
 				VatsTargets::SetSkipFriends(a_args == "skip on");
+			} else if (a_args == "companions on" || a_args == "companions off") {
+				VatsTargets::SetSkipFriendsCompanions(a_args == "companions on");
 			} else if (!a_args.empty()) {
-				return "usage: vatstargets [skip on|off]";
+				return "usage: vatstargets [skip on|off | companions on|off]";
 			}
 			return VatsTargets::DescribeTargets();
 		}

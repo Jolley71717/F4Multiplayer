@@ -7,8 +7,9 @@
 
 #include "game/TextureFlush.h"
 
-// VATS never picks a friend's stand-in (bVatsSkipsFriends; your own setting, not the host's). Kept free of the game so
-// it can be tested; game/VatsTargets.cpp patches the engine.
+// VATS never picks a friend's stand-in (bVatsSkipsFriends), nor a friend's companion (bVatsSkipsFriendsCompanions);
+// both your own settings, not the host's. Kept free of the game so it can be tested; game/VatsTargets.cpp patches the
+// engine.
 //
 // How VATS picks its targets (1.11.240, read from Fallout4.exe with the game folder's Fallout4.pdb): every actor it can
 // list, highlight or lock onto is first asked of one function, +B16220 (ID 2224729; called IsValidTarget here), with a
@@ -36,6 +37,15 @@
 // objects only (TESObjectREFR::GetVATStarget). So each of the four calls goes through VatsTargets::IsValidTarget, which
 // says no for a friend's stand-in (Puppets::IsPuppet: not a mirrored NPC, which stays a target) and asks the engine
 // for anyone else. Shooting a friend without VATS is untouched (friendly fire is the host's bFriendlyFire).
+//
+// A friend's companion is a teammate in its owner's game only: in ours it is an NPC like any other (the friend's game
+// runs it and ours mirrors it), so the engine's teammate rule that keeps our own companion out of VATS listed theirs,
+// and nearest first, Dogmeat at a friend's heel was the first target. Who is another player's companion is the
+// server's word (Companions::FollowsFriend, protocol 65: what each game's Followers aliases hold, Companion and
+// DogmeatCompanion, and the companions a quest keeps, Curie at the lab), so every companion is covered alike: the human
+// ones, Dogmeat, Codsworth and Ada (Automatron's placed robot). A robot built at a robot workbench is a reference its
+// builder's game made at run time and is never in a friend's game (Spawns never shares a companion), so there is
+// nothing of it here to leave out. One that is hostile to our player stays a target whatever the setting.
 namespace VatsTargetRules
 {
 	// 1.11.240: the function each call is in (Address Library ID) and the call's offset in it.
@@ -83,13 +93,60 @@ namespace VatsTargetRules
 	enum class Verdict
 	{
 		kEngine,  // the engine decides, as it would alone
-		kSkip,    // not a target: a friend's stand-in, with bVatsSkipsFriends on
+		kSkip,    // not a target: a friend's stand-in (bVatsSkipsFriends) or a friend's companion (bVatsSkipsFriendsCompanions)
 	};
 
-	// a_skipFriends: bVatsSkipsFriends. a_standIn: the actor asked about is a friend's stand-in (not a mirrored NPC, whose
-	// owner's game runs it: that one is fought as any NPC is).
-	constexpr Verdict Judge(bool a_skipFriends, bool a_standIn)
+	// The two settings, each the player's own.
+	struct Skips
 	{
-		return a_skipFriends && a_standIn ? Verdict::kSkip : Verdict::kEngine;
+		bool friends = true;            // bVatsSkipsFriends
+		bool friendsCompanions = true;  // bVatsSkipsFriendsCompanions
+	};
+
+	// The actor VATS asks about, as far as these rules go.
+	struct Target
+	{
+		bool standIn = false;           // a friend's stand-in (Puppets::IsPuppet; not a mirrored NPC, whose owner's game runs it)
+		bool friendsCompanion = false;  // another player's companion, as the server last said (Companions::FollowsFriend)
+		bool hostile = false;           // hostile to our player
+	};
+
+	// A stand-in goes by bVatsSkipsFriends alone, as before there was a companion rule. A friend's companion is left out
+	// with bVatsSkipsFriendsCompanions on unless it is hostile to us. Anyone else, our own companion among them (the
+	// engine already leaves a teammate out), is the engine's call.
+	constexpr Verdict Judge(const Skips& a_skips, const Target& a_target)
+	{
+		if (a_target.standIn) {
+			return a_skips.friends ? Verdict::kSkip : Verdict::kEngine;
+		}
+		if (a_target.friendsCompanion && a_skips.friendsCompanions && !a_target.hostile) {
+			return Verdict::kSkip;
+		}
+		return Verdict::kEngine;
+	}
+
+	// A friend's companion as the main thread last found it, for the hook to read on whichever thread VATS asks from: its
+	// form ID and whether it was hostile to our player then.
+	struct Companion
+	{
+		std::uint32_t id = 0;
+		bool          hostile = false;
+	};
+
+	// How often the main thread looks again at which friends' companions there are and whether each is hostile.
+	inline constexpr std::uint32_t COMPANION_LOOK_MS = 250;
+
+	// The companion a_id among a_known (null: not a friend's companion).
+	constexpr const Companion* Find(std::span<const Companion> a_known, std::uint32_t a_id)
+	{
+		if (a_id == 0) {
+			return nullptr;
+		}
+		for (const auto& companion : a_known) {
+			if (companion.id == a_id) {
+				return &companion;
+			}
+		}
+		return nullptr;
 	}
 }

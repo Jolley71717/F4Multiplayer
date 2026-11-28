@@ -379,6 +379,11 @@ namespace Companions
 		return owner && *owner != 0 && *owner != NpcSync::LocalPlayer();
 	}
 
+	std::vector<std::uint32_t> FriendsCompanions()
+	{
+		return book.OthersOf(NpcSync::LocalPlayer());
+	}
+
 	void OnGameLoaded()
 	{
 		book.Reload();

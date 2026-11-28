@@ -1,13 +1,18 @@
 #include "game/VatsTargets.h"
 
 #include "Config.h"
+#include "game/Companions.h"
 #include "game/Puppets.h"
 #include "game/VatsTargetRules.h"
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <format>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 namespace VatsTargets
 {
@@ -52,29 +57,53 @@ namespace VatsTargets
 		// is taken (InertShots asks it from the engine's threads too).
 		std::atomic<bool>          installed{ false };
 		std::atomic<bool>          skipFriends{ true };
+		std::atomic<bool>          skipCompanions{ true };
 		std::atomic<std::uint32_t> skipped{ 0 };
+		std::atomic<std::uint32_t> skippedCompanions{ 0 };
 		std::atomic<std::uint32_t> logged{ 0 };
-		constexpr std::uint32_t    LOGGED = 3;  // the first few skips are logged, the rest only counted
+		std::atomic<std::uint32_t> loggedCompanions{ 0 };
+		constexpr std::uint32_t    LOGGED = 3;  // the first few skips of each kind are logged, the rest only counted
 
-		bool IsStandIn(const RE::ActorHandle* a_handle)
+		// The friends' companions as the main thread last found them (Frame), for the hook on any thread.
+		std::mutex                                 companionsLock;
+		std::vector<VatsTargetRules::Companion>    companions;
+		std::chrono::steady_clock::time_point      lastLook{};
+
+		// What the rules need of the actor VATS asks about: whether it is a stand-in, or a friend's companion, and hostile.
+		VatsTargetRules::Target TargetOf(RE::Actor* a_actor, const VatsTargetRules::Skips& a_skips)
 		{
-			if (!a_handle || !*a_handle) {
-				return false;
+			VatsTargetRules::Target target;
+			target.standIn = Puppets::IsPuppet(a_actor);
+			if (!target.standIn && a_skips.friendsCompanions) {
+				std::scoped_lock l{ companionsLock };
+				if (const auto companion = VatsTargetRules::Find(companions, a_actor->GetFormID())) {
+					target.friendsCompanion = true;
+					target.hostile = companion->hostile;
+				}
 			}
-			const auto actor = a_handle->get();
-			return actor && Puppets::IsPuppet(actor.get());
+			return target;
 		}
 
 		bool IsValidTargetHook(const RE::ActorHandle* a_handle, bool a_drawn)
 		{
-			const bool skip = skipFriends.load(std::memory_order_relaxed);
-			if (VatsTargetRules::Judge(skip, skip && IsStandIn(a_handle)) == VatsTargetRules::Verdict::kSkip) {
-				skipped.fetch_add(1, std::memory_order_relaxed);
-				if (logged.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
-					const auto actor = a_handle->get();
-					REX::INFO("VatsTargets: {:08X}, a friend's stand-in, is no VATS target (bVatsSkipsFriends)", actor ? actor->GetFormID() : 0);
+			const VatsTargetRules::Skips skips{ skipFriends.load(std::memory_order_relaxed), skipCompanions.load(std::memory_order_relaxed) };
+			if ((skips.friends || skips.friendsCompanions) && a_handle && *a_handle) {
+				const auto actor = a_handle->get();
+				const auto target = actor ? TargetOf(actor.get(), skips) : VatsTargetRules::Target{};
+				if (actor && VatsTargetRules::Judge(skips, target) == VatsTargetRules::Verdict::kSkip) {
+					if (target.standIn) {
+						skipped.fetch_add(1, std::memory_order_relaxed);
+						if (logged.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
+							REX::INFO("VatsTargets: {:08X}, a friend's stand-in, is no VATS target (bVatsSkipsFriends)", actor->GetFormID());
+						}
+					} else {
+						skippedCompanions.fetch_add(1, std::memory_order_relaxed);
+						if (loggedCompanions.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
+							REX::INFO("VatsTargets: {:08X}, a friend's companion, is no VATS target (bVatsSkipsFriendsCompanions)", actor->GetFormID());
+						}
+					}
+					return false;
 				}
-				return false;
 			}
 			return originalIsValidTarget(a_handle, a_drawn);
 		}
@@ -86,6 +115,7 @@ namespace VatsTargets
 			return true;
 		}
 		skipFriends = Config::Get().vatsSkipsFriends;
+		skipCompanions = Config::Get().vatsSkipsFriendsCompanions;
 		auto& trampoline = REL::GetTrampoline();
 		if (trampoline.free_size() < CALL_STUB) {
 			REX::WARN("VatsTargets: no room for the hook ({} bytes free); VATS can pick friends' stand-ins", trampoline.free_size());
@@ -112,9 +142,38 @@ namespace VatsTargets
 			}
 		}
 		installed = true;
-		REX::INFO("VatsTargets: VATS's target check (+{:X}, {} calls) leaves friends' stand-ins out while bVatsSkipsFriends is on (now {})", IS_VALID_TARGET.offset(), count,
-			skipFriends.load() ? "on" : "off");
+		REX::INFO("VatsTargets: VATS's target check (+{:X}, {} calls) leaves friends' stand-ins out while bVatsSkipsFriends is on (now {}) and friends' companions while bVatsSkipsFriendsCompanions is (now {})",
+			IS_VALID_TARGET.offset(), count, skipFriends.load() ? "on" : "off", skipCompanions.load() ? "on" : "off");
 		return true;
+	}
+
+	void Frame(bool a_inSession)
+	{
+		if (!installed) {
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (!a_inSession) {
+			if (std::exchange(lastLook, {}) != std::chrono::steady_clock::time_point{}) {
+				std::scoped_lock l{ companionsLock };
+				companions.clear();  // the session ended: nobody's companion is a friend's
+			}
+			return;
+		}
+		if (now - lastLook < std::chrono::milliseconds(VatsTargetRules::COMPANION_LOOK_MS)) {
+			return;
+		}
+		lastLook = now;
+		std::vector<VatsTargetRules::Companion> found;
+		if (skipCompanions.load(std::memory_order_relaxed)) {
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			for (const auto id : Companions::FriendsCompanions()) {
+				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+				found.push_back({ id, actor && player && actor->GetHostileToActor(player) });
+			}
+		}
+		std::scoped_lock l{ companionsLock };
+		companions = std::move(found);
 	}
 
 	void SetSkipFriends(bool a_skip)
@@ -122,9 +181,21 @@ namespace VatsTargets
 		skipFriends = a_skip;
 	}
 
+	void SetSkipFriendsCompanions(bool a_skip)
+	{
+		skipCompanions = a_skip;
+		lastLook = {};  // looked again next frame
+	}
+
 	std::string Describe()
 	{
-		return std::format("vatsSkip={} vatsFriendsSkipped={}", installed ? (skipFriends ? "on" : "off") : "unhooked", skipped.load(std::memory_order_relaxed));
+		std::size_t known = 0;
+		{
+			std::scoped_lock l{ companionsLock };
+			known = companions.size();
+		}
+		return std::format("vatsSkip={} vatsFriendsSkipped={} vatsSkipCompanions={} vatsCompanionsSkipped={} vatsFriendsCompanions={}", installed ? (skipFriends ? "on" : "off") : "unhooked",
+			skipped.load(std::memory_order_relaxed), installed ? (skipCompanions ? "on" : "off") : "unhooked", skippedCompanions.load(std::memory_order_relaxed), known);
 	}
 
 	std::string DescribeTargets()
@@ -139,7 +210,20 @@ namespace VatsTargets
 			const auto  handle = reinterpret_cast<const RE::ObjectRefHandle*>(&entry.handle);
 			const auto  ref = handle->get();
 			const auto  actor = ref ? ref->As<RE::Actor>() : nullptr;
-			out += std::format(" {:08X}@{:.0f}{}", ref ? ref->GetFormID() : 0, entry.distance, actor && Puppets::IsPuppet(actor) ? "(friend)" : "");
+			const char* what = "";
+			if (actor && Puppets::IsPuppet(actor)) {
+				what = "(friend)";
+			} else if (actor && Companions::FollowsFriend(actor->GetFormID())) {
+				what = "(friend's companion)";
+			}
+			out += std::format(" {:08X}@{:.0f}{}", ref ? ref->GetFormID() : 0, entry.distance, what);
+		}
+		// The friends' companions the hook leaves out, wherever they stand (none of them should be in the list above while
+		// bVatsSkipsFriendsCompanions is on, unless hostile).
+		std::scoped_lock l{ companionsLock };
+		out += std::format(" | friends' companions {}:", companions.size());
+		for (const auto& companion : companions) {
+			out += std::format(" {:08X}{}", companion.id, companion.hostile ? "(hostile)" : "");
 		}
 		return out;
 	}

@@ -455,3 +455,19 @@ TEST("companion rules: an alias is found by name with its id, 0 among them; one 
 	CHECK(!found.Any());
 	CHECK(CompanionRules::AliasText(found.companion) == "none");
 }
+
+TEST("companion rules: the NPCs another player's are listed for VATS, ours and freed ones not")
+{
+	Book book;
+	CHECK(book.OthersOf(US).empty());
+	(void)book.OnOwner(Owner(DOGMEAT, THEM), US, T0);
+	(void)book.OnOwner(Owner(PIPER, US), US, T0);
+	(void)book.OnOwner({ CURIE, THEM, State::kHeld }, US, T0);  // held for a friend who left: still theirs
+	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ DOGMEAT, CURIE }));
+	// What the other player's game sees: our Piper is theirs to leave out.
+	CHECK(book.OthersOf(THEM) == (std::vector<std::uint32_t>{ PIPER }));
+	(void)book.OnOwner({ DOGMEAT, 0, State::kFree }, US, T0 + 1s);
+	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ CURIE }));
+	book.Reset();
+	CHECK(book.OthersOf(US).empty());
+}

@@ -43,13 +43,69 @@ namespace
 TEST("vats targets: a friend's stand-in is left out only with bVatsSkipsFriends on")
 {
 	using VatsTargetRules::Judge;
+	using VatsTargetRules::Skips;
+	using VatsTargetRules::Target;
 	using VatsTargetRules::Verdict;
-	CHECK(Judge(true, true) == Verdict::kSkip);
-	// Anyone else (an NPC, a mirrored NPC, a companion) is the engine's call, as without the mod.
-	CHECK(Judge(true, false) == Verdict::kEngine);
-	// Off: VATS treats a stand-in as any NPC, as 0.13.0 and earlier did.
-	CHECK(Judge(false, true) == Verdict::kEngine);
-	CHECK(Judge(false, false) == Verdict::kEngine);
+	constexpr Target standIn{ .standIn = true };
+	for (const bool companions : { true, false }) {
+		CHECK(Judge(Skips{ .friends = true, .friendsCompanions = companions }, standIn) == Verdict::kSkip);
+		// Off: VATS treats a stand-in as any NPC, as 0.13.0 and earlier did, whatever the companions' setting says.
+		CHECK(Judge(Skips{ .friends = false, .friendsCompanions = companions }, standIn) == Verdict::kEngine);
+		// A stand-in goes by its own setting, hostile or not (friendly fire is the host's, and it is a friend).
+		CHECK(Judge(Skips{ .friends = true, .friendsCompanions = companions }, Target{ .standIn = true, .hostile = true }) == Verdict::kSkip);
+	}
+	// Anyone else (an NPC, a mirrored NPC) is the engine's call, as without the mod.
+	for (const bool friends : { true, false }) {
+		for (const bool companions : { true, false }) {
+			CHECK(Judge(Skips{ friends, companions }, Target{}) == Verdict::kEngine);
+			CHECK(Judge(Skips{ friends, companions }, Target{ .hostile = true }) == Verdict::kEngine);
+		}
+	}
+}
+
+TEST("vats targets: a friend's companion is left out with bVatsSkipsFriendsCompanions on, never when hostile")
+{
+	using VatsTargetRules::Judge;
+	using VatsTargetRules::Skips;
+	using VatsTargetRules::Target;
+	using VatsTargetRules::Verdict;
+	constexpr Target companion{ .friendsCompanion = true };
+	// On (the default): Dogmeat at a friend's heel is no VATS target, whatever bVatsSkipsFriends says.
+	CHECK(Judge(Skips{}, companion) == Verdict::kSkip);
+	CHECK(Judge(Skips{ .friends = false, .friendsCompanions = true }, companion) == Verdict::kSkip);
+	// Off: the friend's companion is any NPC to VATS, as before this setting.
+	CHECK(Judge(Skips{ .friends = true, .friendsCompanions = false }, companion) == Verdict::kEngine);
+	CHECK(Judge(Skips{ .friends = false, .friendsCompanions = false }, companion) == Verdict::kEngine);
+	// Hostile to us (a quest turned it, or it turned on us): a target, setting or not.
+	for (const bool friends : { true, false }) {
+		for (const bool companions : { true, false }) {
+			CHECK(Judge(Skips{ friends, companions }, Target{ .friendsCompanion = true, .hostile = true }) == Verdict::kEngine);
+		}
+	}
+	// Our own companion is no friend's (Companions::FollowsFriend says no for ours): the engine's call, which leaves a
+	// teammate out of VATS on its own.
+	CHECK(Judge(Skips{}, Target{}) == Verdict::kEngine);
+	// The defaults are both on.
+	static_assert(Skips{}.friends && Skips{}.friendsCompanions);
+}
+
+TEST("vats targets: the hook finds a friend's companion by its form ID in the main thread's list")
+{
+	using VatsTargetRules::Companion;
+	using VatsTargetRules::Find;
+	constexpr std::uint32_t DOGMEAT = 0x0001D162;
+	constexpr std::uint32_t ADA = 0x01000FF8;  // an NPC of Automatron's own file, as its robot Ada is
+	constexpr std::uint32_t DANSE = 0x0005DE4D;
+	const std::array<Companion, 3> known{ { { DOGMEAT, false }, { ADA, false }, { DANSE, true } } };
+	REQUIRE(Find(known, DOGMEAT) != nullptr);
+	CHECK(!Find(known, DOGMEAT)->hostile);
+	REQUIRE(Find(known, ADA) != nullptr);
+	REQUIRE(Find(known, DANSE) != nullptr);
+	CHECK(Find(known, DANSE)->hostile);
+	// Not a friend's companion: another NPC, our own companion (never in the list), no actor at all.
+	CHECK(Find(known, 0x00002F1E) == nullptr);
+	CHECK(Find(known, 0) == nullptr);
+	CHECK(Find(std::span<const Companion>{}, DOGMEAT) == nullptr);
 }
 
 TEST("vats targets: the four calls of the target check are where 1.11.240 has them")
