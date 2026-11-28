@@ -4081,6 +4081,23 @@ lift holds the screen black on purpose), and a frame counts at most 250 ms. A fa
 hand in is logged after 30 s of play and left to the game; one up 5 s or more is logged when it goes.
 Dev command `fade` (state), `fade in`, `fade stuck` (fades out to stay, as the session's, to test it).
 
+### Findings: bodies moved by hand (GitHub #661; dev `bodies`, src/game/BodyProbes.cpp, BodyProbe.h)
+
+Moved objects refuse actors, so nothing shares a corpse's place after its death's fall: a body dragged with the grab
+key, thrown by a blast or pushed by a walk lies where each game left it. Found offline in the 1.11.240 executable (the
+pdb matches it), before any rig run:
+- The grab starts at 2233048 (+D6B5D0): it fills `PlayerCharacter::grabSprings` (+B38), sets `grabType` (+CE8) and
+  `grabbedObject` (+B5C) and sends `TESGrabReleaseEvent` (2201634, true). Each spring is made by
+  `hknpBSMouseSpringAction`'s constructor (2278513, +18B31F0; called from the grab start at +D6C074) and pulls one body,
+  its id at +0x18 of the action; the 0x90 bytes of its cinfo are copied to +0x20..+0xAF and five floats follow at
+  +0xC0..+0xD0. Its `applyAction` is 2278514 (+18B32C0); the grab's per-frame update is 2233049 (+D6C230).
+- The grab ends at 2233050 (+D6CEF0): it empties the springs, clears `grabType` and `grabbedObject` and sends the event
+  (false). 2233045 (+D6A700) is the engine's own let-go, `if (grabType != 0) end(player)`; 2233046 (+D6A720) is the throw.
+- Still to be read on the rig, with the dev `bodies` probes (docs/DEV-CHANNEL.md): which bone a spring holds on a corpse,
+  the motion type and velocity field of a corpse's bone bodies, whether a velocity set on one is still there a frame
+  later, which way of moving a whole ragdoll holds (its bone bodies, `setpos`, or the saved pose of a loaded corpse), and
+  what a blast or a bump does to a corpse's bodies. `tools/rig/repro/body-move.sh` shows the bug and runs the probes.
+
 ## Destructible objects (src/game/Destructibles.cpp, DestructionRules.h)
 
 A car, an explosive barrel, a fuel tank or a gas pump a player shoots is as wrecked in every game, and goes off once
