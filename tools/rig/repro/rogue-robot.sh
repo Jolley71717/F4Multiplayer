@@ -6,12 +6,22 @@
 # an assault's rescue, 40) are held in the friend's game: marked done as it follows, so its own script never runs them there,
 # and set without their script when the owner's come. The job's 200 (CompleteRadiantQuest: DLC01MQ03Count + 1) runs once in
 # each game. One trigger rolls one run in the session; a run this mod stops has its 1000 first (the trigger armed again).
-#   1. Both games in a session with Automatron's main quest past A New Threat (DLC01MQ04, $P002833, 300 done) and no Rogue Robot
-#      job running, DLC01PlayerOnRadiant ($P002E14) 0 in both; else VOID. $QUEST (default Assault01) at $TRIGGER, a trigger box's
-#      reference (its hex as the host's game names it; required: the trigger boxes are placed in many cells, none named here), in
-#      $TRIGGER_CELL. Set-up by console, said: both players to that cell (coc); both get a 10mm and rounds (additem).
-#   2. The host's game rolls the job as the trigger's story event would: dev `radiantstart $QUEST $TRIGGER` (said; the console's
-#      startquest can't fill the TRIGGER alias). The host's player walks to the robot (rwalk to the first alias actor): the job is
+#   1. Both games in a session with Automatron's main quest done and no Rogue Robot job running, DLC01PlayerOnRadiant ($P002E14)
+#      0 in both; else VOID. "Done" is what the jobs' story manager node (DLC01MQPostQuestRadiants) reads: DLC01MQComplete
+#      ($P004462) 1, which only The Mechanist's Lair's end sets (DLC01MQ05 1000/1100; DLC01MQ04, Headhunting, ends at 255 and has
+#      no 300). $QUEST (default Assault01) at $TRIGGER in $TRIGGER_CELL: Assault01's TRIGGER takes an RETriggerAssault box
+#      (Fallout4.esm 0002E507) in the Commonwealth; the default, 000574AB at Drumlin Diner (cell DrumlinDiner, on the road from
+#      Concord), is one of its 13, found offline in Fallout4.esm (the placed references whose base carries RETriggerScript).
+#      Set-up by console, said: both players to that cell (coc); where a game hasn't the scene (SETUP=1, default), console
+#      `set DLC01MQComplete to 1` (the only state of the DLC the node and the TRIGGER alias read) and `$TRIGGER.enable` (the boxes
+#      are placed initially disabled, and a disabled one sends no event); both get a 10mm and rounds (additem). SAVE_AS=<name>
+#      then saves both games so (console save; rig-automatron on the rig, made 2026-11-28 from rig.sh join's fresh characters).
+#      To reuse it: load it in both games from the main menu (dev `console load rig-automatron`), then
+#      `rig.sh join DrumlinDiner` (its coc keeps the loaded game) and run with SETUP=0. The run changes both saves: never
+#      save over rig-automatron after the first job.
+#   2. The host's game rolls the job as the trigger's story event would: dev `radiantstart $QUEST $TRIGGER - 1=$TRIGGER` (said: TRIGGER, alias 1, is no fill from the event but a
+#      "find matching reference" in every job of the family, an RETrigger box of its kind over 5000 units from the player, so it is
+#      forced to $TRIGGER; the console's startquest can't). The host's player walks to the robot (rwalk to the first alias actor): the job is
 #      handed out (20) by the game's own line within $SETTLE s; if not, console setstage $QUEST 20 on the host (said: VOID-worthy
 #      only if it then isn't shared).
 #   3. Within $SETTLE s the VM's game runs the same quest, its TRIGGER alias holding the same trigger, following the host's run
@@ -34,7 +44,7 @@
 #      one run stands: the two games' TRIGGER aliases hold the trigger, one game follows the other's run (net status triggerYields
 #      >= 1 in one game, or a run declined with "one run per trigger" while neither had handed out yet), and only one set of robots
 #      stands (the follower's own made actors gone).
-#   7. Different jobs at one trigger (CLASH_OTHER=1, default on): $QUEST and $OTHER (default Scene01) reset in both games (console
+#   7. Different jobs at one trigger (CLASH_OTHER=1, default on): $QUEST and $OTHER (default Assault02: the scenes take RETriggerScene/Object boxes, not this) reset in both games (console
 #      resetquest, said). The VM's game rolls $OTHER at $TRIGGER, the host's game rolls $QUEST there (radiantstart, said), and the
 #      host's player walks to its robot (its 20: the host's run handed out first, so the VM's, not handed out, gives way). Within
 #      $SETTLE s: the VM's $OTHER stopped, its 1000 done first (its log: "is stopped: ... its 1000 first" then "has stopped ...:
@@ -55,14 +65,22 @@
 # Not yet run on the rig.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-P=${DLCROBOT:-02}                    # DLCRobot.esm's load index in both games (the rig's: 02)
+# DLCRobot.esm's load index, the same in both games: read from the host's game (the one whose DLC01MQComplete answers), unless
+# given. The rig's is 01 (Fallout4.esm, DLCRobot.esm, DLCCoast.esm, ...: no DLCworkshop01).
+P=${DLCROBOT:-}
+if [ -z "$P" ]; then
+	for p in 01 02 03 04 05 06; do dc host "global ${p}004462" | grep -q "^${p}004462 " && { P=$p; break; }; done
+	[ -n "$P" ] || verdict VOID "DLCRobot.esm isn't in the host's load order (no DLC01MQComplete at index 01..06): Automatron needed"
+fi
 QUEST=${QUEST:-${P}003E8A}           # DLC01MQPostQuestRadiantAssault01
-OTHER=${OTHER:-${P}003E8F}           # DLC01MQPostQuestRadiantScene01: another job of the family, for step 7
-TRIGGER=${TRIGGER:-}
-TRIGGER_CELL=${TRIGGER_CELL:-}
+OTHER=${OTHER:-${P}00AF4D}           # DLC01MQPostQuestRadiantAssault02: another job of the family taking an assault box, for step 7
+TRIGGER=${TRIGGER:-000574AB}         # an RETriggerAssault box (Fallout4.esm) at Drumlin Diner, on the road: what Assault01's TRIGGER takes
+TRIGGER_CELL=${TRIGGER_CELL:-DrumlinDiner}
 ON_RADIANT=${P}002E14                # DLC01PlayerOnRadiant
 COUNT=${P}002883                     # DLC01MQ03Count
-MQ04=${P}002833                      # DLC01MQ04, A New Threat
+MQ_DONE=${P}004462                   # DLC01MQComplete: 1 from The Mechanist's Lair's end; the story manager's gate for these jobs
+SETUP=${SETUP:-1}                    # make the scene by console when a game hasn't it (DLC01MQComplete, the trigger enabled), said
+SAVE_AS=${SAVE_AS:-}                 # a save made in both games once the scene is made (rig-automatron), before the first job
 RESCUED=0002F126                     # REDialogueRescued (Fallout4.esm), an assault's 40 puts its settlers in it
 CLASH=${CLASH:-1}
 CLASH_OTHER=${CLASH_OTHER:-1}
@@ -119,17 +137,33 @@ void_now() { [ -n "$BAD" ] && verdict YES "the Rogue Robot job isn't one shared 
 
 # 1. the scene
 for w in host vm; do
-	done_has $w $MQ04 300 || verdict VOID "$w's A New Threat ($MQ04) hasn't its 300 done: load a save further into Automatron"
 	for q in $FAMILY; do running $w $q && verdict VOID "$w runs a Rogue Robot job already ($q): load a save with none"; done
 	[ "$(gval $w $ON_RADIANT)" = 0 ] || verdict VOID "$w's DLC01PlayerOnRadiant is $(gval $w $ON_RADIANT): a job is on"
 	if [ -n "$TRIGGER_CELL" ]; then
 		say "set-up: $w to $TRIGGER_CELL (console coc)"
 		dc $w focus >/dev/null; dc $w "console coc $TRIGGER_CELL" >/dev/null; sleep 12; wait_ingame $w 60
 	fi
+	if [ "$(gval $w $MQ_DONE)" != 1 ]; then
+		[ "$SETUP" = 1 ] || verdict VOID "$w's DLC01MQComplete ($MQ_DONE) is $(gval $w $MQ_DONE): Automatron's main quest isn't done (load $SAVE_AS, or SETUP=1)"
+		say "set-up: console set DLC01MQComplete to 1 in $w (what The Mechanist's Lair's 1000 sets: the gate of the story manager's DLC01MQPostQuestRadiants node)"
+		dc $w "console set DLC01MQComplete to 1" >/dev/null; sleep 1
+		[ "$(gval $w $MQ_DONE)" = 1 ] || verdict VOID "$w's DLC01MQComplete is still $(gval $w $MQ_DONE) after the console's set"
+	fi
+	if [ "$(field "$(dc $w "refinfo $TRIGGER")" disabled)" = true ]; then
+		[ "$SETUP" = 1 ] || verdict VOID "$w's trigger $TRIGGER is disabled (load $SAVE_AS, or SETUP=1)"
+		say "set-up: console $TRIGGER.enable in $w (the trigger box is placed initially disabled; disabled, its RETriggerScript sends no event)"
+		dc $w "console $TRIGGER.enable" >/dev/null; sleep 1
+	fi
 	dc $w "console player.additem 00004822 1" >/dev/null; dc $w "console player.additem 0001F276 300" >/dev/null
 	dc $w "console player.equipitem 00004822" >/dev/null
-	say "set-up: $w at $(pos_of $w), a 10mm and 300 rounds (console additem)"
+	say "set-up: $w at $(pos_of $w), a 10mm and 300 rounds (console additem); DLC01MQComplete $(gval $w $MQ_DONE), the trigger disabled=$(field "$(dc $w "refinfo $TRIGGER")" disabled)"
 done
+if [ -n "$SAVE_AS" ]; then
+	for w in host vm; do
+		say "set-up: $w saves as $SAVE_AS (console save, said): the scene made, for the next run to load"
+		dc $w "console save $SAVE_AS" >/dev/null; sleep 8; wait_ingame $w 30
+	done
+fi
 say "the trigger $TRIGGER before the job: host state=$(trig_state host), vm state=$(trig_state vm)"
 C0_HOST=$(gval host $COUNT); C0_VM=$(gval vm $COUNT)
 on_end dc vm "console tgm"
@@ -138,7 +172,7 @@ BAD=""
 rmark host run; rmark vm run
 
 # 2. the host rolls the job and is handed it
-say "the host's game rolls $QUEST at $TRIGGER: dev radiantstart (standing for the trigger's story event): $(dc host "radiantstart $QUEST $TRIGGER" | cut -c1-120)"
+say "the host's game rolls $QUEST at $TRIGGER: dev radiantstart (standing for the trigger's story event): $(dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
 running host $QUEST || verdict VOID "the host's $QUEST didn't start: $(dc host "aliases $QUEST" | cut -c1-160)"
 hand_out $QUEST
 
@@ -238,7 +272,7 @@ if [ "$CLASH" = 1 ]; then
 	reset $QUEST
 	rmark host clash; rmark vm clash
 	say "both games roll $QUEST at $TRIGGER at once (dev radiantstart in each)"
-	dc host "radiantstart $QUEST $TRIGGER" >/dev/null & dc vm "radiantstart $QUEST $TRIGGER" >/dev/null; wait
+	dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" >/dev/null & rs=$!; dc vm "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" >/dev/null; wait $rs   # $rs alone: a bare wait waits for the watchers too
 	ROBOT=$(alias_actors host | grep -v "^$TRIGGER$" | head -1)
 	[ -n "$ROBOT" ] && rwalk host "$ROBOT" 400 >/dev/null 2>&1
 	sleep "$SETTLE"
@@ -255,9 +289,9 @@ fi
 if [ "$CLASH_OTHER" = 1 ]; then
 	reset $QUEST $OTHER
 	rmark host other; rmark vm other
-	say "the VM's game rolls $OTHER at $TRIGGER (dev radiantstart): $(dc vm "radiantstart $OTHER $TRIGGER" | cut -c1-120)"
+	say "the VM's game rolls $OTHER at $TRIGGER (dev radiantstart): $(dc vm "radiantstart $OTHER $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
 	running vm $OTHER || void_now "the VM's $OTHER didn't start at $TRIGGER: $(dc vm "aliases $OTHER" | cut -c1-160)"
-	say "the host's game rolls $QUEST at $TRIGGER (dev radiantstart): $(dc host "radiantstart $QUEST $TRIGGER" | cut -c1-120)"
+	say "the host's game rolls $QUEST at $TRIGGER (dev radiantstart): $(dc host "radiantstart $QUEST $TRIGGER - 1=$TRIGGER" | cut -c1-120)"
 	running host $QUEST || void_now "the host's $QUEST didn't start at $TRIGGER"
 	hand_out $QUEST
 	_vm_switched() { ! running vm $OTHER && running vm $QUEST && done_has vm $QUEST 20; }
