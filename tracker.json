@@ -1,7 +1,7 @@
 {
  "release": "0.23.2",
  "known_issues": [],
- "updated": "2026-11-28T16:34:35+00:00",
+ "updated": "2026-11-28T16:46:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4522,7 +4522,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 1,
-   "note": "Planned"
+   "note": "PR 1 being coded"
   },
   {
    "id": "xm2g",
