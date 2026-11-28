@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T20:11:09+00:00",
+ "updated": "2026-11-28T21:29:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -615,6 +615,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Player report: modded armor attachments don't show on a friend"
+  },
+  {
+   "id": "4k0r",
+   "title": "Pip-Boy map: your own arrow is hard to see among friends' player icons; shrink friends' icons and names or enlarge your own arrow (Nexus, 0.23.2)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Nexus report 2026-11-28"
   },
   {
    "id": "4mhu",
@@ -3150,6 +3158,14 @@
    "note": ""
   },
   {
+   "id": "mvt8",
+   "title": "VATS targets a friend's companion (e.g. Dogmeat) even with bVatsSkipsFriends on (Nexus, 0.23.2)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus report 2026-11-28"
+  },
+  {
    "id": "mx9q",
    "title": "Settlement attacks: a friend with an add-on the host lacks keeps its own attack at a shared settlement and rolls damage there",
    "kind": "bug",
@@ -4745,6 +4761,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "yoyb",
+   "title": "Moving a body by hand (grab) isn't shared: each player sees the corpse where their own game left it (Nexus, 0.23.2)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Nexus report 2026-11-28"
   },
   {
    "id": "yqm3",
