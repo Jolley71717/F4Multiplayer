@@ -222,6 +222,13 @@ next time you host: choose *Stop hosting*, then *Host a session* again.
     the item is given finds it given once they rejoin (until then nobody can take it), or still in the container if
     it never reached the session. The dedicated server takes it as `--container-gifts`. Once a gift has been
     given in a session, an older version of the mod can't open that session any more, even after the gift is taken.
+- `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot. What anyone takes from or
+  puts into a chest or a corpse, and the loose items and plants they pick up, stays in their own game, and friends'
+  moves there don't reach it. Homes' and settlements' containers (built ones too), shared storage, gifts, quests,
+  doors, terminals, locks and kills still sync. It is the host's rule for the whole session: a guest's own setting is
+  not used, so everyone plays by one loot model and nobody's loot drifts from the rest. The F1 menu's Session options
+  switch sets it, and joiners are told when it is on. Turned off again later, what was left out meanwhile isn't
+  brought back: each game keeps the loot it has. The dedicated server takes it as `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
   `bReviveOutOfCombat` (false), `bDownedCrawl` (false) and `bSaveOnDown` (false). Guests play by the host's. See

@@ -736,6 +736,12 @@ namespace Protocol
 		// 71). Off: a friend's workshop mode refuses the key on the host's piece, as phase 1 did, and the host's game refuses
 		// the request too.
 		bool sharedWorkshopEdit = true;
+		// Loot (src/game/LootSync.h PerPlayerHolder): each player loots the rolls of loot on their own, a chest that isn't
+		// storage and a corpse, and the loose items and plants in the world; no game reports its player's moves there or
+		// applies a friend's (bPerPlayerLoot; off by default; 0.25.0, the byte after sharedWorkshopEdit, before the host's
+		// id). The host's rule, never a player's own: with one game keeping its loot and another sharing it, what one player
+		// took would stay in a friend's copy, and the session's loot would split. Storage, gifts and the rest sync as ever.
+		bool perPlayerLoot = false;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -3330,6 +3336,7 @@ namespace Protocol
 		w.U8(rules.groupDifficulty);
 		w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
 		w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
+		w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
 		w.U32(a_msg.hostId);
 		return w.Data();
 	}
@@ -3369,6 +3376,7 @@ namespace Protocol
 			const auto groupDifficulty = r.U8();
 			const auto sharedWorkshop = r.U8();  // protocol 67
 			const auto sharedWorkshopEdit = r.U8();  // protocol 68
+			const auto perPlayerLoot = r.U8();  // 0.25.0
 			msg.hostId = r.U32();
 			if (!r.Ok()) {
 				return std::nullopt;
@@ -3380,6 +3388,7 @@ namespace Protocol
 			rules.groupDifficulty = groupDifficulty;
 			rules.sharedWorkshop = sharedWorkshop != 0;
 			rules.sharedWorkshopEdit = sharedWorkshopEdit != 0;
+			rules.perPlayerLoot = perPlayerLoot != 0;
 			msg.rules = rules.Clamped();  // a rule the wire names past the known ones becomes its default, as any other out-of-range value
 		}
 		return msg;

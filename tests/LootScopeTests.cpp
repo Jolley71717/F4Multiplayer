@@ -933,17 +933,43 @@ TEST("loot scope: a workbench shared storage keeps (the host's) shares its junk,
 	CHECK(!LootScope::Rolled(SHARED_BENCH));  // never emptied by a friend's word
 }
 
-TEST("loot sync: per-player loot keeps a player's moves at a chest in their game and leaves friends' moves and emptyings out of it")
+// ---- per-player loot: the host's rule (bPerPlayerLoot, Protocol::SessionRules::perPlayerLoot) -----------------------
+
+#include "game/HostRules.h"
+
+namespace
 {
-	Fixture f;
-	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
-	for (auto* game : { &alice, &bob }) {
-		Describe(*game);
-		game->Join(f, "P");
-		game->holders[CHEST_REF][AMMO_38] = 50;  // the chest's own roll, the same in both games
-		game->holders[CHEST_REF][STEEL] = 4;
+	// The server a host with a_on in its ini starts (Session: HostRules::FromSettings), every game welcomed with its rule.
+	Server::Options HostedWith(bool a_on, std::string a_sessionFile = {})
+	{
+		Config::Settings host;
+		host.perPlayerLoot = a_on;
+		Server::Options options;
+		options.rules = HostRules::FromSettings(host);
+		options.sessionFile = std::move(a_sessionFile);
+		return options;
 	}
-	alice.perPlayerLoot = true;
+
+	// Two players in a session, the chest's own roll the same in both games.
+	void TwoAtTheChest(Fixture& a_f, Game& a_alice, Game& a_bob)
+	{
+		for (auto* game : { &a_alice, &a_bob }) {
+			Describe(*game);
+			game->Join(a_f, "P");
+			game->holders[CHEST_REF][AMMO_38] = 50;
+			game->holders[CHEST_REF][STEEL] = 4;
+		}
+	}
+}
+
+TEST("loot sync: with the host's per-player loot every game keeps its moves at a chest and leaves friends' moves and emptyings out")
+{
+	Fixture f{ HostedWith(true) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	TwoAtTheChest(f, alice, bob);
+	// The welcome carried the host's rule to both games, the joiner's too.
+	CHECK(alice.PerPlayerLoot());
+	CHECK(bob.PerPlayerLoot());
 
 	// Alice's take stays hers: nothing is sent, and Bob's chest is as it was.
 	alice.Take(f, CHEST_REF, AMMO_38, 20);
@@ -951,38 +977,66 @@ TEST("loot sync: per-player loot keeps a player's moves at a chest in their game
 	bob.Receive(f);
 	CHECK(bob.In(CHEST_REF, AMMO_38) == 50);
 
-	// Bob (bPerPlayerLoot off) takes everything shared: his take and emptying go out, and Alice's game leaves both out.
+	// Bob's game plays by the same rule: his take of everything goes nowhere either.
 	bob.Take(f, CHEST_REF, AMMO_38, 50);
 	bob.Take(f, CHEST_REF, STEEL, 4);
-	CHECK(bob.loot.Stats().sent >= 2);
+	CHECK(bob.loot.Stats().sent == 0);
+	CHECK(bob.loot.Stats().emptiedSent == 0);
 	alice.Receive(f);
 	CHECK(alice.In(CHEST_REF, AMMO_38) == 30);
 	CHECK(alice.In(CHEST_REF, STEEL) == 4);
 
-	// A put at the chest stays in the putter's game too, either way: shared, Alice could take back what reached Bob's copy
-	// unseen by it, and the ammo would be had twice.
+	// A put stays in the putter's game too: shared, Alice could take back what reached Bob's copy unseen by it, and the ammo
+	// would be had twice.
 	alice.carried[AMMO_38] += 5;
 	alice.Put(f, CHEST_REF, AMMO_38, 5);
 	CHECK(alice.loot.Stats().sent == 0);
 	bob.Receive(f);
 	CHECK(bob.In(CHEST_REF, AMMO_38) == 0);
-	bob.carried[AMMO_38] += 7;
-	bob.Put(f, CHEST_REF, AMMO_38, 7);
+
+	// A take and an emptying a game reports all the same (a build that ignores the rule) are left out where the rule holds.
+	bob.SendRaw(f, CHEST_REF, AMMO_38, -10);
+	bob.SendRaw(f, CHEST_REF, Protocol::CONTAINER_EMPTIED, -1);
 	alice.Receive(f);
 	CHECK(alice.In(CHEST_REF, AMMO_38) == 35);
+	CHECK(alice.In(CHEST_REF, STEEL) == 4);
+	CHECK(alice.loot.Stats().keptApplied[static_cast<std::size_t>(Scope::kPerPlayer)] >= 2);
+	CHECK(alice.loot.Stats().emptiedApplied == 0);
 }
 
-TEST("loot sync: per-player loot leaves storage shared: a home's stash still gets a friend's puts and takes, both ways")
+// The friend's own bPerPlayerLoot is never what the session plays by: with the host's off, the loot is the session's.
+TEST("loot sync: with the host's per-player loot off the chest is shared, whatever a joiner's own ini says")
+{
+	Fixture f{ HostedWith(false) };
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	TwoAtTheChest(f, alice, bob);
+	CHECK(!alice.PerPlayerLoot());
+	CHECK(!bob.PerPlayerLoot());
+
+	bob.Take(f, CHEST_REF, AMMO_38, 20);
+	CHECK(bob.loot.Stats().sent >= 1);
+	alice.Receive(f);
+	CHECK(alice.In(CHEST_REF, AMMO_38) == 30);
+
+	alice.Take(f, CHEST_REF, AMMO_38, 30);
+	alice.Take(f, CHEST_REF, STEEL, 4);
+	bob.Receive(f);
+	CHECK(bob.In(CHEST_REF, AMMO_38) == 0);
+	CHECK(bob.In(CHEST_REF, STEEL) == 0);
+	CHECK(bob.LeftOut() == 0);
+}
+
+TEST("loot sync: the host's per-player loot leaves storage shared: a home's stash still gets a friend's puts and takes, both ways")
 {
 	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
-	Fixture f;
+	Fixture f{ HostedWith(true) };
 	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
 	for (auto* game : { &alice, &bob }) {
 		Describe(*game);
 		game->holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };
 		game->Join(f, "P");
 	}
-	alice.perPlayerLoot = true;
+	CHECK(alice.PerPlayerLoot());
 
 	alice.carried[AMMO_38] = 10;
 	alice.Put(f, HOME_CHEST, AMMO_38, 10);
@@ -996,4 +1050,45 @@ TEST("loot sync: per-player loot leaves storage shared: a home's stash still get
 	alice.Take(f, HOME_CHEST, AMMO_38, 6);
 	bob.Receive(f);
 	CHECK(bob.In(HOME_CHEST, AMMO_38) == 0);
+}
+
+// A session played without the rule and hosted again with it (the session file, a save from before): what the session holds
+// of the chest from before is left out of a joiner's game, and the new session's moves are each player's own. And back:
+// turned off again, what was left out isn't brought back (done, not held), and the chest is shared from there on.
+TEST("loot sync: a session saved without per-player loot and hosted again with it: its old chest moves are left out, and none come back after")
+{
+	const TestServer::TempSessionFile file;
+	Game                  alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	{
+		Fixture f{ HostedWith(false, file.path.string()) };
+		TwoAtTheChest(f, alice, bob);
+		bob.Take(f, CHEST_REF, AMMO_38, 30);
+		alice.Receive(f);
+		CHECK(alice.In(CHEST_REF, AMMO_38) == 20);  // shared, as before the rule
+	}  // stopping saves the session
+
+	// A third player, new to the session, joins it hosted with per-player loot: the old take is in the world state, left out.
+	Game carol{ 3, 0xCA401 };
+	Describe(carol);
+	carol.holders[CHEST_REF][AMMO_38] = 50;
+	{
+		Fixture f{ HostedWith(true, file.path.string()) };
+		carol.Join(f, "P");
+		CHECK(carol.PerPlayerLoot());
+		carol.Receive(f);
+		CHECK(carol.In(CHEST_REF, AMMO_38) == 50);
+		CHECK(carol.LeftOut() >= 1);
+		carol.Take(f, CHEST_REF, AMMO_38, 5);
+		CHECK(carol.loot.Stats().sent == 0);
+		carol.Disconnect(f);
+	}
+
+	// Hosted again without it: the chest is shared again, and nothing carol's game left out comes back into it.
+	{
+		Fixture f{ HostedWith(false, file.path.string()) };
+		carol.Join(f, "P");
+		CHECK(!carol.PerPlayerLoot());
+		carol.Receive(f);
+		CHECK(carol.In(CHEST_REF, AMMO_38) == 45);
+	}
 }

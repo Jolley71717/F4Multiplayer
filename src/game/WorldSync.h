@@ -27,8 +27,9 @@ namespace WorldSync
 	// Registers game event sinks. Call once game data is loaded.
 	void Install();
 
-	// The server welcomed us (the session's side of it goes through SessionSteps).
-	void OnWelcome(bool a_friendlyFire);
+	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
+	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot);
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
 	// it (kept in the save). Session moves it through loads, hellos and welcomes with SessionSteps.

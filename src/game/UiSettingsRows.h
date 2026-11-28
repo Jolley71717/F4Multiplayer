@@ -25,12 +25,12 @@ namespace UiSettingsRows
 		{ "menu.friendly_fire", "menu.friendly_fire_what", &Config::Settings::friendlyFire, "bFriendlyFire", "true", "false", true },
 		{ "menu.shared_story", "menu.shared_story_what", &Config::Settings::sharedStory, "sStory", "shared", "own", true },
 		{ "menu.safe_quests", "menu.safe_quests_what", &Config::Settings::safeQuests, "sQuests", "safe", "story", true },
+		{ "menu.per_player_loot", "menu.per_player_loot_what", &Config::Settings::perPlayerLoot, "bPerPlayerLoot", "true", "false", true },
 		{ "menu.voice_chat", "menu.voice_chat_what", &Config::Settings::voiceChat, "bVoiceChat", "true", "false", false },
 		{ "menu.spoken_lines", "menu.spoken_lines_what", &Config::Settings::spokenLines, "bSpokenLines", "true", "false", false },
 		{ "menu.compass_markers", "menu.compass_markers_what", &Config::Settings::compassMarkers, "bCompassMarkers", "true", "false", false },
 		{ "menu.fast_loading", "menu.fast_loading_what", &Config::Settings::fastLoading, "bFastLoading", "true", "false", false },
 		{ "menu.lend_power_armor", "menu.lend_power_armor_what", &Config::Settings::lendPowerArmor, "bLendPowerArmor", "true", "false", false },
-		{ "menu.per_player_loot", "menu.per_player_loot_what", &Config::Settings::perPlayerLoot, "bPerPlayerLoot", "true", "false", false },
 	} };
 
 	// How many switches a page has (a_host: Session options).

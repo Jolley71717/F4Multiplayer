@@ -342,11 +342,13 @@ TEST("built holders: the host's crate and the friend's copy hold the same loot, 
 	CHECK(p.host.loot.Stats().builtOurs == 2);
 }
 
-TEST("built holders: per-player loot leaves a built crate shared, both ways, with either game's bPerPlayerLoot on")
+TEST("built holders: the host's per-player loot leaves a built crate shared, both ways")
 {
-	Pair p;
-	p.host.perPlayerLoot = true;
-	p.friendGame.perPlayerLoot = true;
+	Server::Options options;
+	options.rules.perPlayerLoot = true;  // the host's bPerPlayerLoot, in every game's welcome
+	Pair p{ options };
+	CHECK(p.host.PerPlayerLoot());
+	CHECK(p.friendGame.PerPlayerLoot());
 	p.host.Put(p.f, PIECE, STIM, 5);
 	p.Settle();
 	CHECK(p.friendGame.In(COPY, STIM) == 5);

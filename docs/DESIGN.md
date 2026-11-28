@@ -1927,13 +1927,21 @@ tests play two and three games through it against a real server (tests/LootGame.
   below), power armor frames.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
-A player's own `bPerPlayerLoot` (off by default; not a host's rule) makes the rolls of loot each player's own: at a
-holder `LootScope::Rolled` (a chest that isn't storage, a corpse) that no game keeps for the session, that game neither
-reports its player's moves, takes and puts alike, nor applies anyone else's moves or emptyings
-(`LootSync::PerPlayerHolder`; counted as `perPlayer=`), and loose items and plants picked up stay in friends' worlds.
-Puts are left out too: shared, a put could be taken back unreported and be had twice. Storage, shared storage and the
-containers players built keep syncing (their book stays the session's), and so do gifts. A change left out is done,
-not held: turning it off later brings nothing back.
+The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
+rules) makes the rolls of loot each player's own: at a holder `LootScope::Rolled` (a chest that isn't storage, a corpse)
+that no game keeps for the session, no game in the session reports its player's moves, takes and puts alike, or applies
+anyone else's moves or emptyings (`LootSync::PerPlayerHolder`; counted as `perPlayer=`), and loose items and plants
+picked up stay in friends' worlds (WorldSync neither reports the pickup nor applies a friend's, the session's record of
+them at a join included). Puts are left out too: shared, a put could be taken back unreported and be had twice. Storage,
+shared storage and the containers players built keep syncing (their book stays the session's), and so do gifts. It is
+the host's rule, not a player's own, because a mix splits the loot: a game that keeps its loot would leave a friend's
+take in its chest while the friend's game shared it with everyone else, so one player's switch would change everyone's
+loot. Every game, the host's own too, plays by the welcome's value (WorldSync keeps it until the next welcome, so a move
+made during a load or a moment disconnected is judged by the session's rule) and never reads its own ini's; the host's
+switch on Session options applies from the next session hosted, as the other rules do, so it never changes mid-session.
+A change left out is done, not held: a session hosted later without the rule brings nothing back, and what a session
+file holds of a chest from before the rule (or from a build that reports anyway) is left out of a joiner's game under it
+(tests/LootScopeTests.cpp).
 
 Weapons and armor are per player because a move carries only the base form: another game would get a
 plain copy, and `removeitem` could take a legendary. So a friend's looted gun stays on your copy of the
@@ -4683,7 +4691,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
 - Session rules (`Protocol::SessionRules`, protocol 49): the host's ini (src/game/HostRules.h; F4MPServer's
   options) sets them and the server sends them with every `Welcome`, the host's own game included, so every
   game plays by the same ones until the session ends (`sQuests`, the quests shared with the story, is one since protocol
-  58: a byte after `sLegendaryDifficulty`'s, `QuestRule`, an unknown value read as `story`) (decoded rules are clamped: bleed-out 5-600 s, help
+  58: a byte after `sLegendaryDifficulty`'s, `QuestRule`, an unknown value read as `story`; `bPerPlayerLoot`, each player
+  looting on their own, is one since 0.25.0: a byte after `bSharedWorkshopEdit`'s, before the host's id, any value but 0
+  on, told to a joiner in the summary below) (decoded rules are clamped: bleed-out 5-600 s, help
   0.5-30 s, health 1-100 %, window up to 600 min, cooldown up to 3600 s). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is

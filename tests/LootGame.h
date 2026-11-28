@@ -778,9 +778,9 @@ namespace LootTest
 			holders.erase(a_local);
 			built.erase(a_local);
 		}
-		// bPerPlayerLoot in this game (WorldSync reads Config).
-		bool perPlayerLoot = false;
-		bool PerPlayerLoot() override { return perPlayerLoot; }
+		// The session's per-player loot rule, as WorldSync has it: the welcome's (the host's bPerPlayerLoot, the server's
+		// Options::rules), kept until the next welcome. No player's own ini is read for it.
+		bool PerPlayerLoot() override { return rules.perPlayerLoot; }
 
 	private:
 		// Adds to or takes from a count (a take takes no more than there is): what was changed.

@@ -107,8 +107,9 @@ namespace LootSync
 		// default.
 		virtual std::int64_t                     ChangePlayer(const StorageView::PlayerChange&) { return 0; }
 
-		// Every player loots on their own (bPerPlayerLoot): at a holder of a roll of loot no game keeps for the session
-		// (PerPlayerHolder: a chest that isn't storage, a corpse) nothing is reported or applied, takes, puts and emptyings
+		// Every player loots on their own (the session's rule, the host's bPerPlayerLoot: WorldSync has it from the welcome,
+		// the same in every game of the session, never from our own ini): at a holder of a roll of loot no game keeps for the
+		// session (PerPlayerHolder: a chest that isn't storage, a corpse) nothing is reported or applied, takes, puts and emptyings
 		// alike, so what a player puts there can't be had twice. Storage (a home's stash, a settlement's container, a
 		// container a player built, shared storage) syncs as before: players put things there for each other. Off, by default.
 		virtual bool                         PerPlayerLoot() { return false; }
@@ -859,7 +860,7 @@ namespace LootSync
 			}
 		}
 
-		// With per-player loot on here (bPerPlayerLoot), whether the holder is each player's own: a roll of loot (Rolled: a
+		// With the session's per-player loot on (World::PerPlayerLoot), whether the holder is each player's own: a roll of loot (Rolled: a
 		// chest that isn't storage, an NPC) that no game keeps for the session. Never storage, so never a container a
 		// player built (a settlement's piece) nor shared storage: those keep syncing (its book: BuiltHolders).
 		static bool PerPlayerHolder(const LootScope::HolderFacts& a_holder, StorageView::Keeper a_keeper, World& a_world)

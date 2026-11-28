@@ -523,7 +523,7 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
-					WorldSync::OnWelcome(msg->friendlyFire);
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();
@@ -541,8 +541,8 @@ namespace Session
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
 					}
-					// A joiner is told the host's rules for being down, once a session (not again at each rejoin), and only
-					// when they are not the defaults. The host set them.
+					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
+					// rejoin), and only when they are not the defaults. The host set them.
 					if (!hostedServer && msg->sessionId != rulesToldFor) {
 						rulesToldFor = msg->sessionId;
 						if (const auto summary = HostRules::Summary(msg->rules); !summary.empty()) {
