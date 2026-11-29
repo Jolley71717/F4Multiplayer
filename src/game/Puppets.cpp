@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 
 namespace Puppets
@@ -77,6 +78,8 @@ namespace Puppets
 			bool                                  forceSetUp = false;  // its graph set up on its next update whatever the engine says (ForceGraphSetUp)
 			std::uint32_t                         setUps = 0;        // its graph set up by us (SetUpRebuiltGraph): dev
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
+			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
+			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
 			// Its animation's step (UpdateAnimationHook): the scale it was last stepped by, how many of its steps were scaled,
 			// and the scale last logged for it in the spell of scaled steps that one is of (scaleSpell).
 			float                                 stepScale = 1.0f;
@@ -841,6 +844,107 @@ namespace Puppets
 			return true;
 		}
 
+		// Dev (trace ... probe): the rows ProbeRow describes, kept until the trace drains them (DrainProbe).
+		constexpr std::size_t PROBE_ROWS = 20000;
+		std::atomic<bool>     probeOn{ false };
+		std::mutex            probeLock;
+		std::vector<ProbeRow> probeRows;
+		std::uint32_t         probeDropped = 0;  // rows dropped since the last drain, the ring being full
+
+		// The way a step from a_from to a_to goes against a_heading (radians, 0 along +y, a quarter turn along +x), as a
+		// fraction of a turn: 0 ahead, 0.25 to its right, 0.5 back, 0.75 to its left (Motion::direction's). -1 for a step
+		// under a tenth of a unit: it stands.
+		float DirectionOfStep(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, float a_heading)
+		{
+			const float dx = a_to.x - a_from.x;
+			const float dy = a_to.y - a_from.y;
+			if (dx * dx + dy * dy < 0.01f) {
+				return -1.0f;
+			}
+			float turn = (std::atan2(dx, dy) - a_heading) / (2.0f * std::numbers::pi_v<float>);
+			turn -= std::floor(turn);
+			return turn >= 1.0f ? 0.0f : turn;
+		}
+
+		// What the probe reads as a puppet's update begins, before anything is written to it. The graph is read only when
+		// it is ready for us (Equipment::ReadyForGraph), as DriveAnimation writes it.
+		ProbeRow ProbeBegin(RE::Actor* a_actor, const Puppet& a_puppet, std::chrono::steady_clock::time_point a_now, bool a_graphReady)
+		{
+			static const RE::BSFixedString speedVar{ "Speed" };
+			static const RE::BSFixedString directionVar{ "Direction" };
+			static const RE::BSFixedString animationDrivenVar{ "bAnimationDriven" };
+			ProbeRow row;
+			row.at = a_now;
+			row.frameAt = FrameClock::Now();
+			row.frameSeconds = FrameClock::Read().realDelta;
+			row.formId = a_actor->GetFormID();
+			row.kind = a_puppet.kind;
+			row.hasPut = a_puppet.putLast && a_puppet.put.has_value();
+			if (row.hasPut) {
+				row.put = a_puppet.put->position;
+			}
+			row.found = a_actor->data.location;
+			if (const auto root = a_actor->Get3D()) {
+				row.hasDrawn = true;
+				row.drawn = root->world.translate;
+			}
+			const auto process = a_actor->currentProcess;
+			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+				row.hasController = true;
+				row.controllerState = static_cast<std::int32_t>(controller->context.m_currentState);
+				row.controllerFlags = controller->flags;
+				row.supportCount = controller->supportCount;
+				row.outVelocityZ = controller->outVelocity[2];
+			}
+			if (a_graphReady) {
+				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
+				float      value = 0.0f;
+				if (graph->GetGraphVariableImplFloat(directionVar, value)) {
+					row.directionRead = value;
+				}
+				if (graph->GetGraphVariableImplFloat(speedVar, value)) {
+					row.speedRead = value;
+				}
+				bool driven = false;
+				row.animationDriven = graph->GetGraphVariableImplBool(animationDrivenVar, driven) && driven;
+			}
+			row.directionSent = a_puppet.target.direction;
+			row.speedSent = a_puppet.target.speed;
+			row.flags = a_puppet.target.flags;
+			return row;
+		}
+
+		// ... and where the update puts it: the row is kept.
+		void ProbeEnd(ProbeRow& a_row, const RE::NiPoint3& a_target, float a_heading)
+		{
+			a_row.target = a_target;
+			a_row.heading = a_heading;
+			a_row.directionReal = a_row.hasPut ? DirectionOfStep(a_row.put, a_target, a_heading) : -1.0f;
+			std::scoped_lock l{ probeLock };
+			if (probeRows.size() >= PROBE_ROWS) {
+				++probeDropped;
+				return;
+			}
+			probeRows.push_back(a_row);
+		}
+
+		// Its last update was not ours, or put it nowhere (held, its own AI, a ragdoll): the next one has nothing to compare
+		// where it is found with.
+		void ForgetPut(RE::Actor* a_actor, const Puppet& a_puppet)
+		{
+			if (!a_puppet.putLast) {
+				return;
+			}
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor)) {
+				entry->putLast = false;
+			}
+		}
+
+		// Something in the engine moved it between our updates: found by more than this far from where it was put.
+		constexpr float ENGINE_MOVED = 0.5f;
+		constexpr float ENGINE_MOVED_SPEED = 10.0f;  // units/second: counted while its target moves faster (still frames are RemotePlayers' offSpot)
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -863,6 +967,7 @@ namespace Puppets
 
 			// A mirrored NPC that died here ragdolls normally.
 			if (puppet->kind == Kind::kNpc && a_this->IsDead(false)) {
+				ForgetPut(a_this, *puppet);
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -874,6 +979,7 @@ namespace Puppets
 			// Climbing into or out of power armor is a furniture interaction the AI drives: let it.
 			const auto now = std::chrono::steady_clock::now();
 			if (now < puppet->aiUntil) {
+				ForgetPut(a_this, *puppet);
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -890,6 +996,7 @@ namespace Puppets
 			// reach it: the spot is on the seat (followed, it stood on the couch), and "moveStart" and the rest would fight the
 			// furniture's graph. Its desired movement is none, or the engine feeds the graph the walk it had.
 			if (puppet->held) {
+				ForgetPut(a_this, *puppet);
 				if (const auto process = a_this->currentProcess) {
 					if (const auto middle = process->middleHigh) {
 						middle->desiredSpeed = 0.0f;
@@ -916,6 +1023,16 @@ namespace Puppets
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
 			if (puppet->hasTarget) {
+				// Dev: read before anything is written (ProbeRow).
+				std::optional<ProbeRow> probe;
+				if (probeOn.load(std::memory_order_relaxed)) {
+					probe = ProbeBegin(a_this, *puppet, now, graphReady);
+				}
+				// Found elsewhere than its last update put it, while it moves: the engine moved it between our updates.
+				std::optional<float> engineMoved;
+				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
+					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
+				}
 				// Where its path (MotionPath.h) is at the time of the frame the engine moves all else by (FrameClock.h): not where
 				// it was when our frame's work last ran, nor at the moment this update runs, which comes up to a frame off that
 				// pace in a game that skips frames unevenly. So it steps as far each frame as everything else drawn with it.
@@ -924,12 +1041,24 @@ namespace Puppets
 					puppet->target.position = { at->x, at->y, at->z };
 					puppet->target.heading = at->heading;
 				}
+				if (probe) {
+					ProbeEnd(*probe, puppet->target.position, puppet->target.heading);
+				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_this)) {
 						entry->put = Put{ now, puppet->target.position, placeAt, FrameClock::Now(), FrameClock::Previous() };
+						entry->putLast = true;
+						if (engineMoved) {
+							auto& moves = entry->engineMoves;
+							++moves.frames;
+							if (*engineMoved > ENGINE_MOVED) {
+								++moves.moved;
+								moves.worst = (std::max)(moves.worst, *engineMoved);
+							}
+						}
 					}
 				}
 				static_cast<RE::ActorState&>(*a_this).moveMode = puppet->target.moveMode;
@@ -1482,6 +1611,40 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		const auto entry = Find(a_actor);
 		return entry ? entry->put : std::nullopt;
+	}
+
+	void SetProbe(bool a_on)
+	{
+		probeOn.store(a_on, std::memory_order_relaxed);
+		if (!a_on) {
+			std::scoped_lock l{ probeLock };
+			probeRows.clear();
+			probeDropped = 0;
+		}
+	}
+
+	bool ProbeOn() { return probeOn.load(std::memory_order_relaxed); }
+
+	std::vector<ProbeRow> DrainProbe()
+	{
+		std::vector<ProbeRow> out;
+		std::uint32_t         dropped = 0;
+		{
+			std::scoped_lock l{ probeLock };
+			out.swap(probeRows);
+			dropped = std::exchange(probeDropped, 0);
+		}
+		if (dropped) {
+			REX::INFO("Puppets: the probe dropped {} rows between two drains (more than {} kept)", dropped, PROBE_ROWS);
+		}
+		return out;
+	}
+
+	EngineMoves EngineMovesOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto entry = Find(a_actor);
+		return entry ? entry->engineMoves : EngineMoves{};
 	}
 
 	const RE::BSFixedString& VariableName(const char* a_name)

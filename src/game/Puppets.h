@@ -90,6 +90,55 @@ namespace Puppets
 	};
 	[[nodiscard]] std::optional<Put> LastPut(const RE::Actor* a_actor);
 
+	// Dev (trace ... probe): one engine update of a puppet that has a target, as the update found it before it wrote
+	// anything, and where it put it. Its rows say what the engine did to the puppet between two of our updates (found less
+	// the last put), which of the two was drawn (the 3D's world place), what its character controller thinks it is doing,
+	// and who else writes its graph's Direction and Speed (read back before ours are written), against the way the body
+	// really went. Off by default: one relaxed atomic read an update while off.
+	struct ProbeRow
+	{
+		std::chrono::steady_clock::time_point at;       // the wall clock as the update ran
+		std::chrono::steady_clock::time_point frameAt;  // the engine frame's time then (FrameClock::Now)
+		float         frameSeconds = 0.0f;              // the engine's real frame time (BSTimer's realTimeDelta)
+		std::uint32_t formId = 0;
+		Kind          kind = Kind::kPlayer;
+		bool          hasPut = false;  // the update before was ours and put it somewhere (put is that place)
+		RE::NiPoint3  put;
+		RE::NiPoint3  found;           // data.location as this update began
+		bool          hasDrawn = false;
+		RE::NiPoint3  drawn;           // its 3D's world translate as this update began: the place last drawn
+		RE::NiPoint3  target;          // where this update puts it
+		float         heading = 0.0f;  // the heading it is given, radians
+		bool          hasController = false;
+		std::int32_t  controllerState = -1;  // hknpCharacterContext's current state (0 on the ground, 1 jumping, 2 in the air, ...)
+		std::uint32_t controllerFlags = 0;
+		std::int32_t  supportCount = 0;
+		float         outVelocityZ = 0.0f;   // the controller's last vertical speed (Havok units)
+		float         directionRead = -1.0f;  // the graph's Direction and Speed before ours are written (-1: not read)
+		float         speedRead = -1.0f;
+		bool          animationDriven = false;  // the graph's bAnimationDriven
+		float         directionSent = 0.0f;  // the direction and speed its target says (the sender's)
+		float         speedSent = 0.0f;
+		float         directionReal = -1.0f;  // the way it really goes this update (put to target) against its heading, a fraction of a turn; -1 standing
+		std::uint8_t  flags = 0;              // Protocol::StateFlags of its target
+		std::uint8_t  mode = 0;               // how it was moved: 0 placed on its path (the only way so far)
+		float         error = 0.0f;           // how far it was from where it is to be drawn (0 while placed)
+	};
+	void SetProbe(bool a_on);
+	[[nodiscard]] bool ProbeOn();
+	// The rows since the last drain, oldest first (at most PROBE_ROWS are kept between two drains; older ones are dropped).
+	[[nodiscard]] std::vector<ProbeRow> DrainProbe();
+
+	// For net status: of a puppet's updates while it moves, how many found it somewhere other than its last update put it
+	// (by more than half a unit: something in the engine moved it between our updates), and how far at most.
+	struct EngineMoves
+	{
+		std::uint32_t moved = 0;
+		std::uint32_t frames = 0;
+		float         worst = 0.0f;
+	};
+	[[nodiscard]] EngineMoves EngineMovesOf(const RE::Actor* a_actor);
+
 	// Which locomotion graph any actor has (MirrorGait::Identify), and for a creature's the variable its state is in.
 	// Three variable reads: its users keep the answer per actor (a puppet's entry, NpcSync's owned entry), asking again
 	// only while it was kNone, since a graph loads after its actor.
