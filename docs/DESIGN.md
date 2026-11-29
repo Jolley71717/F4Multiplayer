@@ -2493,7 +2493,15 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
 - a plain door a player opens, and a door whose scripts are all on `DoorShare::QUIET_SCRIPTS` (ChainedDoor's
   53 chained doors, DefaultRefOnActivate, DefaultRefEnableLinkedRefOnActivate...: scripts that act only on
   activation or on the lock, which the engine's `SetOpenState` in a friend's game doesn't raise, and never
-  move the door themselves); `DoorShare::NEVER` keeps Mass Fusion's out;
+  move the door themselves); `DoorShare::NEVER` keeps Mass Fusion's out. Not a load door's (a door to another cell,
+  one with a teleport: an interior's, a Vault's, a workshop's; `DoorShare::SharesOpen`, `Facts::loadDoor`): its
+  opening is its user's going through, the door swinging open as they leave and shutting behind them. Shared, a
+  friend's copy played the same animation in the friend's game, and the game takes no activation of a door while it
+  moves, so the friend's "Enter" was greyed out until it had run (and again as it shut): players went through one at
+  a time, seconds apart, five players half a minute at a door. Now any number go through at once, each in their own
+  game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
+  applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
+  the poll below when it has a lock (`DoorShare::Polled`);
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -2501,7 +2509,8 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   Med-Tek's lab doors, Jamaica Plain's treasure gates), with nothing beside the script but `SharedGates::SIBLINGS`
   (scripts that act on activation only): set in a friend's game by calling that script's own `SetOpenNoWait`;
 - a plain door a script opens, closes, locks or unlocks (a quest stage that unlocks the way, a trigger the player
-  walks into, a script shutting a door behind them): every loaded plain door is read every 500 ms
+  walks into, a script shutting a door behind them): every loaded plain door (and plain load door with a lock, for
+  its lock only) is read every 500 ms
   (`DoorShare::POLL_INTERVAL`, WorldSync's `PollDoor`), whoever changed it, by a sweep that reads 32 a frame
   (`DoorShare::POLL_PER_FRAME`; `doorPollUs=` last/most per frame) from 2 s after the door loads
   (`DoorShare::LOAD_SETTLE`). The loaded doors are the game's load event's (TESObjectLoadedEvent, which names few of
@@ -2534,7 +2543,7 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   DLC04_UpstairsHallCollisionRef, a quest each game runs for itself (not shared with sQuests = story), so the friend's
   door was open in the host's game with its wall still up. A live report is judged against the thing's own cell (the
   sender in that cell, within 1500), not only our player's (`RemotePlayers::PositionIn`), and a refusal says why.
-Not shared: elevators and their cars, load elevators, automatic doors, doors whose script answers OnOpen (an ambush,
+Not shared: elevators and their cars, load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the Mechanist's lair doors (their controls' state is each
 game's), the track system's doors, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
 
