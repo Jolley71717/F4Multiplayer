@@ -160,3 +160,55 @@ TEST("vats targets: all four sites call the check, or none is patched")
 	// And no sites at all is never "all".
 	CHECK(!VatsTargetRules::Check(std::span<const std::array<std::uint8_t, 5>>{}, std::span<const std::uintptr_t>{}, TARGET).All());
 }
+
+TEST("vats targets: a game list is read only within its size and capacity")
+{
+	using VatsTargetRules::Readable;
+	CHECK(Readable(true, 3, 8, 64) == 3);
+	CHECK(Readable(true, 0, 8, 64) == 0);
+	CHECK(Readable(true, 8, 8, 64) == 8);
+	// No data (the potential list after the menu's update freed it, or after VATS closed): nothing.
+	CHECK(Readable(false, 3, 8, 64) == 0);
+	// A size past the capacity (a list read as it grows): nothing rather than past its end.
+	CHECK(Readable(true, 9, 8, 64) == 0);
+	// A long list: its first few.
+	CHECK(Readable(true, 100, 128, 64) == 64);
+}
+
+TEST("vats targets: the current target is the order's index into the targets")
+{
+	using VatsTargetRules::CurrentTarget;
+	constexpr std::array<std::uint32_t, 3> order{ 2, 0, 1 };  // nearest first: the third target, then the first
+	CHECK(CurrentTarget(0, order, 3) == 2);
+	CHECK(CurrentTarget(1, order, 3) == 0);
+	// No current target (-1), or one past the order: none.
+	CHECK(CurrentTarget(0xFFFFFFFF, order, 3) == 0xFFFFFFFF);
+	CHECK(CurrentTarget(3, order, 3) == 0xFFFFFFFF);
+	// The order names a target that was not read (past the targets): none, not a stray index.
+	CHECK(CurrentTarget(0, order, 2) == 0xFFFFFFFF);
+	CHECK(CurrentTarget(0, std::span<const std::uint32_t>{}, 3) == 0xFFFFFFFF);
+}
+
+TEST("vats targets: vatstargets prints each list, and the friends' companions with VATS shut")
+{
+	using VatsTargetRules::Kind;
+	using VatsTargetRules::Row;
+	const std::array<Row, 3> rows{ {
+		{ .id = 0xFF0010D4, .distance = 412.4f, .current = true },
+		{ .id = 0x0001D162, .distance = 389.0f, .kind = Kind::kFriendsCompanion },
+		{ .id = 0xFF0010D3, .distance = 120.0f, .kind = Kind::kFriend },
+	} };
+	CHECK(VatsTargetRules::ListText("menu targets", 3, rows) ==
+		  "menu targets 3: FF0010D4@412(current) 0001D162@389(friend's companion) FF0010D3@120(friend)");
+	// The count is the list's size, even when fewer were read.
+	CHECK(VatsTargetRules::ListText("potential targets", 70, std::span<const Row>(rows.data(), 1)) == "potential targets 70: FF0010D4@412(current)");
+	CHECK(VatsTargetRules::ListText("potential targets", 0, {}) == "potential targets 0:");
+	// VATS shut: the menu has no list, said so without a count (a rig script reads no number there).
+	CHECK(VatsTargetRules::ListText("menu targets", std::nullopt, {}) == "menu targets closed:");
+
+	// The companions the hook knows are printed whatever VATS's lists hold (once they came only after a gathered list,
+	// so with VATS not yet opened a rig script read none).
+	const std::array<VatsTargetRules::Companion, 2> known{ { { 0x0001D162, false }, { 0x00027686, true } } };
+	CHECK(VatsTargetRules::CompanionsText(known) == "friends' companions 2: 0001D162 00027686(hostile)");
+	CHECK(VatsTargetRules::CompanionsText({}) == "friends' companions 0:");
+}

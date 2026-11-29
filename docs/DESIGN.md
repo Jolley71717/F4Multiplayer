@@ -4781,7 +4781,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   hook, on whichever thread VATS asks from, reads that list. A stand-in still goes by `bVatsSkipsFriends` alone. Both
   settings are switches on the menu's Settings page and take effect at once. `net status`: `vatsSkipCompanions=`,
   `vatsCompanionsSkipped=`, `vatsFriendsCompanions=`; `vatstargets` marks one "(friend's companion)" and lists the
-  hook's list; `vatstargets companions on|off` sets the setting for the run.
+  hook's list; `vatstargets companions on|off` sets the setting for the run. `vatstargets` reads the VATS menu's own
+  targets (VATSMenu+E8's VatsMenuObj: references at +220, the current one by +1230 through the order at +238), not
+  the potential target list, which is only the gather's scratch: each update of the open menu copies what the check
+  keeps into its own targets and frees the list, so between frames it is always empty.
 - Tutorial hints: the game's
   `bShowTutorials:Interface`, which its help messages read each time, is held off in a session
   (Background::Switch) and put back after; its tutorial message boxes are not gated by it.

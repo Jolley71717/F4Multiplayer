@@ -4,8 +4,9 @@
 # friend's companion out (bVatsSkipsFriendsCompanions, your own setting, on by default) unless it is hostile to you; the
 # engine already leaves your own companion out (it is your teammate).
 # The VM's player recruits Dogmeat; the host's player is the one in VATS, with raiders round it. Each round the host turns to
-# the dog (dev turnto, a look) and enters VATS with a real Q, the dev channel's `vatstargets` reads VATS's potential target list
-# as the engine gathered it, and a real Tab leaves VATS. The rounds cycle through:
+# the dog (dev turnto, a look) and enters VATS with a real Q, the dev channel's `vatstargets` reads the VATS menu's own targets
+# (what VATS shows and cycles through, the hook's word already in it; the potential target list is only the gather's scratch,
+# empty between frames), and a real Tab leaves VATS. The rounds cycle through:
 #   on      the setting on (the default): the dog must not be in the list, and the hook's count of companions left out grows
 #   off     the setting off for the run (dev `vatstargets companions off`): the control. The dog must be in the list (marked
 #           "(friend's companion)"), which proves it stood within VATS's reach and in view; with it never there the run is VOID
@@ -19,7 +20,7 @@
 # held where they stand (console setrestrained 1). Both players have god mode.
 # REPRO: YES when an `on` round lists the friend's dog, an `alone` round opens VATS, or an `own` round lists the VM's own dog;
 # NO when none did and the `off` control listed the dog; VOID when VATS never opened, the host's game never knew the dog as
-# the friend's, or the control never listed him.
+# the friend's, or the control never listed him (said apart: VATS's list read empty, or it held others but not the dog).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 ROUNDS=${1:-8}; CELL=${CELL:-RedRocketExt}; DOG=${DOG:-0001D162}; DOG_QUEST=${DOG_QUEST-0006DFAF 4}
@@ -33,8 +34,17 @@ vats_down() { local t; t=$(dc "$1" timescale); [ -n "$t" ] && [ "$(field "$t" va
 leave_vats() { rkey "$1" "$VK_TAB" 100; wait_for 5 vats_down "$1" || dc "$1" 'menu VATSMenu cancel' >/dev/null; }
 dog_held() { dc "$1" companions | grep -oE "DogmeatCompanion=[0-9A-F]{8}" | cut -d= -f2; }
 dismiss_dog() { dc "$1" "console cqf Followers \"FollowersScript.DismissDogmeatCompanion\" 0 1" >/dev/null; }
-# potential <who>: VATS's potential target list as `vatstargets` says it (the part after "potential targets")
-potential() { dc "$1" vatstargets | grep -oE 'potential targets [0-9]+:[^|]*'; }
+# targets <who>: the VATS menu's own targets as `vatstargets` says them ("menu targets N: id@distance(...) ...", or "menu
+# targets closed:" with VATS shut). The menu's update rebuilds that list on another thread, so an empty read is read again.
+targets() {
+	local t i
+	for i in 1 2 3 4; do
+		t=$(dc "$1" vatstargets | grep -oE 'menu targets [^:]*:[^|]*')
+		grep -qE '^menu targets [1-9][0-9]*:' <<<"$t" && break
+		sleep 0.3
+	done
+	echo "$t"
+}
 # known_to_host: the host's hook lists the dog among the friends' companions it leaves out
 known_to_host() { dc host vatstargets | grep -oE "friends' companions [0-9]+:.*" | grep -q "$DOG"; }
 skipped_count() { field "$(dc host 'net status')" vatsCompanionsSkipped; }
@@ -75,7 +85,7 @@ scene_live "the host's game knows Dogmeat as the friend's companion (vatstargets
 say "host: $(dc host vatstargets | cut -c1-300)"
 rmark host; rmark vm
 SK0=$(skipped_count); is_int "$SK0" || SK0=0
-ON=0; ON_LISTED=0; OFF=0; OFF_LISTED=0; ALONE=0; ALONE_OPENED=0; OWN=0; OWN_LISTED=0; OPENED=0
+ON=0; ON_LISTED=0; OFF=0; OFF_LISTED=0; OFF_EMPTY=0; ALONE=0; ALONE_OPENED=0; OWN=0; OWN_LISTED=0; OPENED=0; EMPTY=0
 
 for R in $(seq 1 "$ROUNDS"); do
 	v=${VARIANTS[$(((R - 1) % ${#VARIANTS[@]}))]}
@@ -94,28 +104,31 @@ for R in $(seq 1 "$ROUNDS"); do
 		continue
 	fi
 	OPENED=$((OPENED + 1)); sleep 1.2
-	list=$(potential "$who")
+	list=$(targets "$who")
+	still=yes; vats_up "$who" || still=no   # VATS still open after the read (a list read after it shut says "closed")
 	leave_vats "$who"
 	listed=no; grep -q "$DOG@" <<<"$list" && listed=yes
+	empty=no; grep -qE '^menu targets [1-9][0-9]*:' <<<"$list" || { empty=yes; EMPTY=$((EMPTY + 1)); }
 	case $v in
 		on) ON=$((ON + 1)); [ "$listed" = yes ] && ON_LISTED=$((ON_LISTED + 1)) ;;
-		off) OFF=$((OFF + 1)); [ "$listed" = yes ] && OFF_LISTED=$((OFF_LISTED + 1)) ;;
+		off) OFF=$((OFF + 1)); [ "$listed" = yes ] && OFF_LISTED=$((OFF_LISTED + 1)); [ "$empty" = yes ] && OFF_EMPTY=$((OFF_EMPTY + 1)) ;;
 		alone) ALONE=$((ALONE + 1)); ALONE_OPENED=$((ALONE_OPENED + 1)) ;;
 		own) OWN=$((OWN + 1)); [ "$listed" = yes ] && OWN_LISTED=$((OWN_LISTED + 1)) ;;
 	esac
-	say "round $R ($v): $who in VATS (dog ${dd:-?} u away): dog listed=$listed | $list"
+	say "round $R ($v): $who in VATS (dog ${dd:-?} u away; still open after the read: $still): dog listed=$listed | ${list:-no menu list}"
 done
 dc host 'vatstargets companions on' >/dev/null; clear_raiders
 SK1=$(skipped_count); is_int "$SK1" || SK1=$SK0
 rsince host > "$REPRO_OUT/run-host.log"; rsince vm > "$REPRO_OUT/run-vm.log"
 say "host: $(dc host 'net status' | grep -oE 'vats[A-Za-z]*=[^ ]*' | paste -sd' ' -)"
 say "host's log: $(grep -c "a friend's companion, is no VATS target" "$REPRO_OUT/run-host.log") line(s) of a friend's companion left out (the first few are logged)"
-say "rounds: on $ON (dog listed $ON_LISTED), off $OFF (dog listed $OFF_LISTED), alone $ALONE (VATS opened $ALONE_OPENED), own $OWN (dog listed $OWN_LISTED); companions left out by the hook: $((SK1 - SK0))"
+say "rounds: on $ON (dog listed $ON_LISTED), off $OFF (dog listed $OFF_LISTED, list empty $OFF_EMPTY), alone $ALONE (VATS opened $ALONE_OPENED), own $OWN (dog listed $OWN_LISTED); VATS open with its list read empty: $EMPTY of $OPENED; companions left out by the hook: $((SK1 - SK0))"
 [ "$ON_LISTED" -gt 0 ] && verdict YES "VATS listed the friend's Dogmeat in $ON_LISTED of $ON rounds with bVatsSkipsFriendsCompanions on"
 [ "$ALONE_OPENED" -gt 0 ] && verdict YES "VATS opened $ALONE_OPENED times with only the friend and the friend's Dogmeat near"
 [ "$OWN_LISTED" -gt 0 ] && verdict YES "the VM's VATS listed its own Dogmeat in $OWN_LISTED of $OWN rounds"
 [ "$OPENED" -gt 0 ] || verdict VOID "VATS never opened in $ROUNDS rounds"
-[ "$OFF_LISTED" -gt 0 ] || verdict VOID "the control never listed the dog (off rounds: $OFF): he was not within VATS's reach, so the on rounds prove nothing"
+[ "$OFF" -gt 0 ] && [ "$OFF_EMPTY" = "$OFF" ] && verdict VOID "VATS's own target list read empty in every off round ($OFF) while VATS was open: the read failed or nothing stood in view, so the on rounds prove nothing"
+[ "$OFF_LISTED" -gt 0 ] || verdict VOID "the control never listed the dog (off rounds: $OFF, VATS's list held other targets): he was not within VATS's reach, so the on rounds prove nothing"
 [ "$ON" -gt 0 ] || verdict VOID "no on round opened VATS"
 [ $((SK1 - SK0)) -gt 0 ] || verdict VOID "the hook never counted a companion left out (vatsCompanionsSkipped stayed $SK0)"
 verdict NO "VATS left the friend's Dogmeat out in all $ON on rounds, listed him in $OFF_LISTED of $OFF control rounds, did not open with only friends near ($ALONE rounds), and the VM's own dog stayed out ($OWN rounds)"
