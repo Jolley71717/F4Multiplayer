@@ -138,6 +138,9 @@ namespace RemotePlayers
 	// Whether someone our game sends out of this frame copy is in it, getting in, or on their way out: nothing buries it
 	// then (FriendFrame::ChooseLeave). A save keeps it as it is, saved with the frame they wear (Spawns' DiscardCopies too).
 	[[nodiscard]] bool SomeoneSentOutOf(RE::TESObjectREFR* a_frame);
+	// Whether a friend's stand-in rides a_vehicle (an actor the engine seats riders on): in a seat of it. Spawns never
+	// takes away a vehicle's copy a stand-in rides (SpawnBook::VehicleWhy).
+	[[nodiscard]] bool StandInRides(const RE::Actor* a_vehicle);
 	// A copy a save or load coming keeps with someone being sent out of it (Spawns' DiscardCopies): noted, and after loading
 	// the save made then, waited on again (the companion wears it still). BeforeSave keeps what the save kept.
 	void NoteKeptThroughSave(RE::TESObjectREFR* a_frame);
