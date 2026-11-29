@@ -2,6 +2,7 @@
 
 #include "game/MirrorGait.h"
 #include "game/MotionPath.h"
+#include "game/StandInRide.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
 // another player's game. Their AI update is replaced with the engine's no-AI update, and their
@@ -30,6 +31,20 @@ namespace Puppets
 		// (game/StandInTime.h): a friend's own player's (RealTime::PlayerRate) for their stand-in, their world's
 		// (RealTime::WorldRate) for an NPC their game runs. 0: not said, the rate friends' games run at (RealTime::FriendsRate).
 		float rate = 0.0f;
+		// A stand-in whose friend rides an actor (a vertibird; StandInRide.h): put at its spot every update with its legs
+		// still, never in the air, jumping or swimming, whatever speed and flags this motion carries.
+		bool riding = false;
+		// ... in our own copy of that actor: at a_local in its frame, the frame's place taken from the copy's own placing at
+		// the same moment when it is a puppet too (our copy of a friend's vertibird, mirrored), so the two go together.
+		// RemotePlayers' position above stands for a vehicle that is no puppet. The vehicle's address is only a key.
+		struct Mount
+		{
+			const RE::Actor*   vehicle = nullptr;
+			std::uint32_t      vehicleId = 0;
+			StandInRide::Frame frame;  // its 3D's, as RemotePlayers last read it: the rotation and scale are used
+			StandInRide::Vec   local;
+		};
+		std::optional<Mount> mount;
 	};
 
 	enum class Kind
