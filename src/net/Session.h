@@ -114,6 +114,17 @@ namespace Session
 	// Test mode: shows a puppet that copies the local player's movement, offset to the side.
 	void SetEcho(bool a_enabled, float a_offsetX = 150.0f, float a_offsetY = 0.0f);
 
+	// Dev (the trace probe's sme rows): the heading (radians) and legs' Direction our last state carried, and whether
+	// they were shaped (game/BodyFacing.h: in first person, what a third-person body would do) rather than our own; none
+	// before the first state.
+	struct SentFacing
+	{
+		float heading = 0.0f;
+		float direction = 0.0f;
+		bool  shaped = false;
+	};
+	[[nodiscard]] std::optional<SentFacing> LastSentFacing();
+
 	// The menu's "join by address": leaves a Steam lobby or another session first, and joins the address (one
 	// UiAddressEntry::Valid took). It is remembered (Config::RememberAddress) once the host's welcome comes, not before.
 	enum class JoinError

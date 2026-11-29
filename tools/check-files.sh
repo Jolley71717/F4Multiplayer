@@ -141,6 +141,31 @@ if command -v gawk >/dev/null 2>&1; then
 		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  V drawn vertical')
 		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the vertical bar's self-test: drop $1 should $2, got: ${out:-nothing}"
 	done
+	# Its gait bar (G, public issue #703) on a made-up friend walking at 110 u/s with only the running bit (0x80) for 6.6 s:
+	# their stand-in told walk (PASS) or run (FAIL, the slow-motion run).
+	gaited() {  # gaited <gait 0|2>: probe rows of ep1 with the moveMode and gait columns (41)
+		gawk -v gait="$1" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 3.63
+			printf "%d,ep1,%.2f,0,0,90,110,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,110,0,0,0,0,0,1,0,%d,0,0,1,0,0,0,80,%d\n", t, x, x, x, x, t, gait } }'
+	}
+	for case in "0 PASS" "2 FAIL"; do
+		set -- $case
+		out=$(gaited "$1" | gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  G gait')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the gait bar's self-test: told $1 should $2, got: ${out:-nothing}"
+	done
+	# Its legs bar (L) on a made-up friend running backwards at 236 u/s (facing +x, going -x; the sme rows' sent heading),
+	# drawn 120 ms late with its legs played back (PASS) or forward, a run sliding back (FAIL).
+	backed() {  # backed <played Direction>: the watcher's ep1 rows; the friend's rows go to $friend
+		gawk -v played="$1" -v out="$friend" 'function fx(t) { return 2000 - t * 0.236 }
+			BEGIN { print "ms,who,x,y,z" > out; for (t = 1000; t < 7000; t += 20) printf "%d,sme,%.2f,0,0,90,236,0.5,0.5,1,1,0,A6,90,0.5,1\n", t, fx(t) > out
+				print "ms,who,x,y,z"; for (i = 1; i < 290; i++) { w = 1100 + i * 20; d = w - 20 - 120
+					printf "%d,ep1,%.2f,0,0,90,236,20,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,236,0,0.5,%.2f,0.5,0,1,0,%d,0,0,1,0\n", w, fx(w - 120), fx(d), fx(d), fx(d), played, w } }'
+	}
+	for case in "0.5 PASS" "0 FAIL"; do
+		set -- $case
+		rows=$(backed "$1")
+		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  L legs')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the legs bar's self-test: played $1 should $2, got: ${out:-nothing}"
+	done
 	rm -f "$friend"
 else
 	missing_tool tools/rig/jitter.awk gawk

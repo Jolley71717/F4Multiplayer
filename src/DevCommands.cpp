@@ -1291,7 +1291,10 @@ namespace DevCommands
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
 		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
 		//          hex (0x40 walking, 0x80 running, 0x100 sprinting); gait: the gait its graph was last told, 0 walk, 1 jog, 2 run)
-		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode   (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send;
+		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
+		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
+		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
+		//          (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send in third person;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
 		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
@@ -1509,9 +1512,12 @@ namespace DevCommands
 				const bool  first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
 				const auto  process = player->currentProcess;
 				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
-				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+				// What our last state carried (Session::LastSentFacing): the body friends are shown, in first person not our own.
+				const auto  sent = Session::LastSentFacing();
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
 					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
-					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode)));
+					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode),
+					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0));
 			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).

@@ -276,6 +276,23 @@
   backward 236; power armor 312). The walking and sprinting bits, and none, go as before. Receiver-side only: no
   protocol change, an older friend's game is drawn right too. jitter.awk's G line judges it on the probe's moveMode and
   gait columns (steady walk-pace frames told run at most 2%, steady run-pace frames told walk at most 1%, no flicker).
+  A friend in first person (public issue #704, `src/game/BodyFacing.h`): a state carries the sender's heading and their
+  graph's Direction. In third person that is the body their engine shows (weapon away it turns to run where it goes,
+  weapon out it faces the aim). In first person the heading is the camera's yaw, turned at once by every flick of the
+  mouse or the right stick, so the stand-in spun on the spot without a step, and ran sideways or backwards wherever the
+  look was not the way. The sender now sends, in first person, what a third-person body would do: weapon out, it faces
+  the aim (turned toward it at no more than 720 degrees a second, so a flick is a quick turn); weapon away, it turns
+  (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
+  look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon
+  away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
+  friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
+  continuous. Leaving first person the heading turns to the engine's at the aim's rate, then is the engine's again.
+  Sender-side only, no protocol change: an older friend's game draws it too. Running backwards was already played
+  backwards, on run 2's traces (first person, keyboard, weapon out: 98-99% of the frames going back had the legs back),
+  in both drives: placed, the legs play the sent Direction, which is the graph's; glided, the way the body is drawn going
+  against its heading. jitter.awk's L line, with the mover's trace, checks the legs against the friend's way in every
+  take, by camera: legs off the way at most 5% of the frames, going back shown back at least 90%, a forward run sliding
+  back at most 1%. The sme rows carry the heading and Direction sent (`sentHeading sentDir shaped`).
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

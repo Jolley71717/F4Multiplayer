@@ -52,15 +52,23 @@
 #             told was turned back within 500 ms (a flicker at the threshold).
 #   F  facing the heading our update gave it, frame to frame while its friend moves: turn rate mean and p95, and turn
 #             reversals (a turn back against the frame before, both over a degree): a twitching facing (issue #704, a friend
-#             in first person sends their camera's yaw).
+#             in first person sent their camera's yaw).
+#   L  legs   with the mover's own trace: over the frames its friend goes faster than MOVING (their way over 100 ms, the
+#             traces lined up as for V), by the friend's camera: frames whose legs (the heading given plus the Direction
+#             played) go more than 45 degrees off the friend's way; and of the frames the friend goes back against the body
+#             they send (more than 135 degrees off it: the sme rows' sentHeading, their own heading on an older build), how
+#             many legs played back (within 45 degrees of 0.5) and how many a forward run sliding back (within 45 of 0).
+#             PASS when, for each camera, the legs are off at most 5%, going back is shown back on at least 90% (with 10
+#             frames or more of it) and slides on at most 1%.
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
-# Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose graph Direction (which is what we send) is
+# Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose Direction sent (the sent columns: in first
+# person a third-person body's, game/BodyFacing.h; an older build's rows: our graph's, against our own heading) is
 # more than 45 degrees off the way they really went, for each camera (first/third person) and weapon state (out/away).
 BEGIN { FS = ","; MOVING = 100; OFF = 0.125; VMOVING = 60; if (friend == "") friend = "sme" }
 FNR == 1 { next }
 # V: the friend's own rows, from their game's trace (the second file)
-ARGIND == 2 { if (who != "sme" && $2 == friend && (nfr == 0 || $1 > Ft[nfr])) { nfr++; Ft[nfr] = $1; Fx[nfr] = $3; Fy[nfr] = $4; Fz[nfr] = $5 } next }
+ARGIND == 2 { if (who != "sme" && $2 == friend && (nfr == 0 || $1 > Ft[nfr])) { nfr++; Ft[nfr] = $1; Fx[nfr] = $3; Fy[nfr] = $4; Fz[nfr] = $5; Fh[nfr] = NF >= 15 && $14 > -999 ? $14 : $6; Fc[nfr] = $10 } next }
 $2 != who { next }
 (from != "" && $1 < from) || (to != "" && $1 > to) { next }
 function turn(a, b,   d) { d = a - b; if (d < 0) d = -d; while (d > 1) d -= 1; return d > 0.5 ? 1 - d : d }
@@ -72,9 +80,11 @@ who == "sme" {
 	sx = $3; sy = $4
 	if (n > 1 && dt > 0 && dt < 200) {
 		v = sqrt((sx - px) ^ 2 + (sy - py) ^ 2) / dt * 1000
-		if (v > MOVING && $9 >= 0 && $8 >= 0) {
+		# the Direction we sent against the heading we sent (a build with the sent columns), else our graph's against our heading
+		if (NF >= 16 && $14 > -999) { sd = $15; sr = (atan2(sx - px, sy - py) * 57.29578 - $14) / 360; sr -= int(sr); if (sr < 0) sr += 1 } else { sd = $8; sr = $9 }
+		if (v > MOVING && sr >= 0 && sd >= 0) {
 			k = ($10 == 1 ? "first" : "third") "-" ($11 == 1 ? "out" : "away")
-			frames[k]++; if (turn($8, $9) > OFF) off[k]++
+			frames[k]++; if (turn(sd, sr) > OFF) off[k]++
 		}
 	}
 	px = sx; py = sy
@@ -88,6 +98,8 @@ who == "sme" {
 	# D: where it was drawn as this frame began (its 3D; the engine's place when there is none), at the time it was drawn: that
 	# of the update that put it there, the one before this
 	Dt[n] = pw != "" ? pw : cw; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
+	# L: the heading this update gave, the Direction its legs were given, at the time it ran
+	Lt[n] = cw; Lh[n] = $6; Lp[n] = $28
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
@@ -132,7 +144,7 @@ who == "sme" {
 END {
 	if (who == "sme") {
 		if (!length(frames)) { printf "%s: no moving rows of our player (a build without trace probe, or nobody moved)\n", label; exit }
-		printf "%s: our graph's Direction (sent) more than 45 deg off the way we went (S2):", label
+		printf "%s: the Direction we sent more than 45 deg off the way we went (S2):", label
 		for (k in frames) printf " %s %d/%d (%.1f%%)", k, off[k], frames[k], off[k] * 100 / frames[k]
 		printf "\n"
 		exit
@@ -152,6 +164,7 @@ END {
 	drawn()
 	vertical()
 	gaitfacing()
+	legs()
 }
 # D: the drawn path's smoothness, frame to frame (see the top)
 function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc, s, ls, sx, sy, sz, st, dtt, rel, ac, m, an, rs, as, stalls, leaps, back, flips, bobs, mt, ea, ep, eh, en, pass, tw, wp, c, j, q) {
@@ -200,12 +213,65 @@ function across(a_shift, a_every,   i, c, k) {
 	for (i = 2; i <= n; i += a_every) if (fat(Dt[i] - a_shift)) { c += (Dx[i] - FX) ^ 2 + (Dy[i] - FY) ^ 2; k++ }
 	return k >= 50 ? c / k : -1
 }
+# V, L: the shift (ms) that best lays the drawn path across the ground on the friend's: their row at Dt - shift; "" when the
+# traces do not overlap. Found once.
+function lineup(   s, c, best, bc) {
+	if (lined) return LD
+	lined = 1; LD = ""
+	for (s = -3000; s <= 3000; s += 20) { c = across(s, 4); if (c >= 0 && (best == "" || c < bc)) { bc = c; best = s } }
+	if (best == "") return LD
+	LD = best; for (s = best - 20; s <= best + 20; s++) { c = across(s, 1); if (c >= 0 && c < bc) { bc = c; LD = s } }
+	return LD
+}
+# L: the friend's row at or before a_t (an index of their rows), 0 outside them
+function fidx(a_t,   lo, hi, mid) {
+	if (nfr < 1 || a_t < Ft[1] || a_t > Ft[nfr]) return 0
+	lo = 1; hi = nfr
+	while (hi - lo > 1) { mid = int((lo + hi) / 2); if (Ft[mid] <= a_t) lo = mid; else hi = mid }
+	return Ft[hi] <= a_t ? hi : lo
+}
+function wrapdeg(a) { while (a >= 180) a -= 360; while (a < -180) a += 360; return a }
+# L: the stand-in's legs against the way its friend goes (see the top)
+function legs(   D, i, j, k, x0, y0, tv, ty, rel, ly, off, cam, judged, offn, back, shown, slid, pass, line) {
+	if (!nfr) return
+	D = lineup()
+	if (D == "") { printf "  L legs: the two traces do not overlap\n"; return }
+	for (i = 1; i <= n; i++) {
+		if (Lp[i] < 0 || Lt[i] == "") continue
+		# the friend's way over 100 ms around the time this frame shows them, as a heading (degrees, 0 along +y)
+		if (!fat(Lt[i] - D - 50)) continue
+		x0 = FX; y0 = FY
+		if (!fat(Lt[i] - D + 50)) continue
+		tv = sqrt((FX - x0) ^ 2 + (FY - y0) ^ 2) / 0.1
+		if (tv < MOVING) continue
+		ty = atan2(FX - x0, FY - y0) * 57.29578
+		j = fidx(Lt[i] - D); if (!j) continue
+		cam = Fc[j] == 1 ? "first" : "third"
+		# the friend's legs against the body they send (in first person a third-person body's, game/BodyFacing.h)
+		rel = wrapdeg(ty - Fh[j])
+		ly = Lh[i] + Lp[i] * 360
+		off = wrapdeg(ly - ty); if (off < 0) off = -off
+		judged[cam]++; if (off > 45) offn[cam]++
+		if (rel > 135 || rel < -135) {
+			back[cam]++
+			if (turn(Lp[i], 0.5) <= OFF) shown[cam]++
+			if (turn(Lp[i], 0) <= OFF) slid[cam]++
+		}
+	}
+	if (!length(judged)) { printf "  L legs: no frames with the friend moving over %d u/s\n", MOVING; return }
+	pass = 1; line = ""
+	for (k in judged) {
+		line = line sprintf(" %s person: legs more than 45 deg off the friend's way %d/%d (%.1f%%), going back %d frames: legs back %d (%.0f%%), a forward run sliding back %d;", \
+			k, offn[k], judged[k], offn[k] * 100 / judged[k], back[k], shown[k], back[k] ? shown[k] * 100 / back[k] : 100, slid[k])
+		if (offn[k] > 0.05 * judged[k] || (back[k] >= 10 && shown[k] < 0.9 * back[k]) || slid[k] > 0.01 * back[k]) pass = 0
+	}
+	printf "  L legs against the friend's way (the friend's trace %d ms earlier):%s %s (bars: off 5%%, going back shown back 90%%, sliding 1%%)\n", D, line, pass ? "PASS" : "FAIL"
+}
 # V: the drawn vertical against the friend's (see the top)
 function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we, sh, bs, bsc, e, er, ne, esum, se, ses, nse, sz, fdz, psz, pfdz, back, flips, na, lsnap, lastcore, spans, shs, pass, ez, ezp, en, fz1, fz0) {
 	if (!nfr) { printf "  V drawn vertical: no friend trace (give the mover's trace as a second file)\n"; return }
-	for (s = -3000; s <= 3000; s += 20) { c = across(s, 4); if (c >= 0 && (best == "" || c < bc)) { bc = c; best = s } }
-	if (best == "") { printf "  V drawn vertical: the two traces do not overlap\n"; return }
-	D = best; for (s = best - 20; s <= best + 20; s++) { c = across(s, 1); if (c >= 0 && c < bc) { bc = c; D = s } }
+	D = lineup()
+	if (D == "") { printf "  V drawn vertical: the two traces do not overlap\n"; return }
 	# the friend's height and vertical speed at the time each frame was drawn
 	for (i = 1; i <= n; i++) if (fat(Dt[i] - D)) { has[i] = 1; fz[i] = FZ; if (fat(Dt[i] - D - 40)) { fv[i] = (fz[i] - FZ) / 0.04; core[i] = fv[i] > VMOVING || fv[i] < -VMOVING } }
 	# its spans: the friend going up or down faster than VMOVING, from 100 ms before to 250 ms after (the take-off and the landing)
