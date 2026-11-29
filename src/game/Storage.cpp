@@ -979,6 +979,18 @@ namespace Storage
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
+	void OnRuleChanged(bool a_rule)
+	{
+		if (live == 0 || a_rule == ruleOn) {
+			return;
+		}
+		const auto session = live;
+		const auto host = hosting;
+		REX::INFO("Storage: the host turned shared storage {} as the session runs: our side as at a rejoin", a_rule ? "on" : "off");
+		OnDisconnected();
+		OnWelcome(a_rule, host, session);
+	}
+
 	void OnDisconnected()
 	{
 		const auto unanswered = side.InFlight();

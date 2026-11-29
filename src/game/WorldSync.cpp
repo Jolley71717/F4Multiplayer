@@ -2969,6 +2969,11 @@ namespace WorldSync
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
 
+	void OnRules(bool a_perPlayerLoot)
+	{
+		lootRule.OnWelcome(a_perPlayerLoot);
+	}
+
 	void OnSessionLeft()
 	{
 		lootRule.OnSessionLeft();

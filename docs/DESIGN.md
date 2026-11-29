@@ -4713,7 +4713,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   58: a byte after `sLegendaryDifficulty`'s, `QuestRule`, an unknown value read as `story`; `bPerPlayerLoot`, each player
   looting on their own, is one since 0.25.0: a byte after `bSharedWorkshopEdit`'s, before the host's id, any value but 0
   on, told to a joiner in the summary below) (decoded rules are clamped: bleed-out 5-600 s, help
-  0.5-30 s, health 1-100 %, window up to 600 min, cooldown up to 3600 s). The downed ones (bleed-out and help
+  0.5-30 s, health 1-100 %, window up to 600 min, cooldown up to 3600 s). For the rig only, the dev channel's `rules set
+  perPlayerLoot|sharedStorage on|off` on the host changes one as the session runs (`Server::DevRule`, never the console or a
+  player's packet): every game is told with kSessionRules 202 (`SessionRulesChanged`, the welcome's rule bytes) and plays by
+  it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
+  owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
+  the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
+  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last

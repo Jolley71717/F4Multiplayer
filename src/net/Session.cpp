@@ -113,6 +113,7 @@ namespace Session
 		std::string       serverAddress;
 
 		bool              welcomed = false;
+		std::uint64_t     welcomedTo = 0;  // the session of this connection's welcome (kSessionRules changes its rules)
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		Clock::time_point nextSend{};
@@ -513,6 +514,7 @@ namespace Session
 						break;
 					}
 					welcomed = true;
+					welcomedTo = msg->sessionId;
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
 					}
@@ -553,6 +555,17 @@ namespace Session
 							Hud::Notify(Text::Get(warning));
 						}
 					}
+				}
+				break;
+			case MessageType::kSessionRules:
+				// The rules changed as the session runs (the dev channel's `rules set` on the host): played by from here, as a
+				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
+				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
+				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
+					WorldSync::OnRules(msg->rules.perPlayerLoot);
+					HostRules::Set(msg->rules, welcomedTo);
+					Storage::OnRuleChanged(msg->rules.sharedStorage);
+					REX::INFO("Session: the host changed the session's rules as it runs: {}", HostRules::Describe(msg->rules));
 				}
 				break;
 			case MessageType::kLoadOrder:
@@ -1427,6 +1440,15 @@ namespace Session
 		}
 		settings.directJoin = a_on;
 		Config::Write("bDirectJoin", a_on ? "true" : "false");
+		return {};
+	}
+
+	std::string DevSetRule(std::string a_rule, bool a_on)
+	{
+		if (!hostedServer || !hostedServer->Running()) {
+			return "not hosting: only the host's game sets the session's rules";
+		}
+		hostedServer->DevRule(std::move(a_rule), a_on);
 		return {};
 	}
 

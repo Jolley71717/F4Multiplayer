@@ -8,30 +8,41 @@
 #   1. bash tools/rig/backup.sh save perplayer-<mmdd>          both machines' ini and session files, while main's build wrote them
 #   2. the PR's build (xmake build -y in its worktree), deployed: bash "$STAGE/rig.sh" deploy   (both dev channels on)
 #   3. bash "$STAGE/rig.sh" join SanctuaryExt                    both games in Sanctuary, the VM joined
-#   4. OLD_SESSION_BACKUP=perplayer-<mmdd> bash tools/rig/repro/perplayer-loot.sh       about 90-120 min with all four phases
-#      (PHASES="off on other" skips the two host restarts of "flip": about 60 min)
+#   4. OLD_SESSION_BACKUP=perplayer-<mmdd> bash tools/rig/repro/perplayer-loot.sh
+#      Time, all four phases: about 12-15 min when a real E opens the container menu; about 20-25 min while it doesn't and every
+#      open falls back to console activate (each of the about 60 opens then costs two OPEN_WAIT tries first). No game restarts,
+#      no hosting again: the session's rules change live (below).
 #      STEPS="<step> ..." runs only those steps (their names below, as each STEP line names them; an unknown name ends the run
-#      at once): a phase none of whose steps is chosen is skipped, and a chosen phase still does all its set-up (the switches,
-#      hosting again, the flip's restarts; flip turns the host's switch on itself, as phase on leaves it). The other steps of a
-#      chosen phase print "(<step> is not a chosen step ...)" where they would have run, or nothing when they would have cost
-#      time. For example the six steps the first full run could not set up (about 45 min):
+#      at once): a phase none of whose steps is chosen is skipped, and a chosen phase still does its set-up (the rule set live,
+#      the friend's own switch). The other steps of a chosen phase print "(<step> is not a chosen step ...)" where they would have
+#      run, or nothing when they would have cost time. For example the steps two earlier runs could not set up (about 6-10 min):
 #        STEPS="off/built on/home on/built flip/home flip/settlement-after flip/built" bash tools/rig/repro/perplayer-loot.sh
-#   5. stop both games, bash tools/rig/backup.sh restore perplayer-<mmdd> (this run moves the host's session file aside and the F1
-#      menu writes both ini files: the restore puts every byte back), main's build back on both machines, free rig.lock.
-#   The baseline: steps 1-5 again with main's build in step 2 (0.24.x: no rule, no switch; everything shared as before).
-# Scenes: WORLD_CELL (ConcordExt: a town, no settlement, nothing built) for the world and home containers; UNLOADED_CELL
-# (CorvegaAssemblyPlant01, an interior) for the unloaded cell; SETTLE_CELL / SETTLE_BENCH (SanctuaryExt, its workbench 000250FE) for
-# the settlement box and the built one. Both games stay joined throughout except where a step leaves.
-# Phases, in order (S = the host's bSharedStorage as the rig has it; flip runs the storage cases again with the other value):
-#   off    the host's rule off, the friend's own switch on: off/welcome, off/world-host-takes, off/world-friend-takes, off/unloaded,
-#          off/settlement, off/built
-#   on     the host's rule on (F1 menu, Session options), the friend's own switch off, hosted again (the rules are fixed as hosting
-#          starts) on a fresh session (FRESH_SESSION=1, the default: the host's session file moved aside, so no box of the session is
-#          listed yet): on/welcome, on/world-host-takes, on/world-friend-takes, on/home, on/unloaded, on/rejoin, on/rejoin-loot,
-#          on/settlement-before, on/settlement-after, on/built
-#   flip   bSharedStorage turned the other way in the host's ini (a copy kept and put back), the host's game restarted twice (to the
-#          other value and back): flip/welcome, flip/home, flip/settlement-before, flip/settlement-after, flip/built
-#   other  the host hosts again with its rule off, the friend's own switch on: other/welcome, other/world-friend-takes
+#   5. stop both games, bash tools/rig/backup.sh restore perplayer-<mmdd> (the F1 menu writes the friend's ini: the restore puts
+#      every byte back), main's build back on both machines, free rig.lock.
+#   The baseline: steps 1-5 again with main's build in step 2 (0.24.x: no rule, no switch, no dev `rules set`; everything shared
+#   as before: the phases' set-up is then VOID, which is the baseline's answer for the rule).
+# Scenes: one, SETTLE_CELL (SanctuaryExt, its workbench SETTLE_BENCH 000250FE), for every box but the unloaded cell's, picked once
+# at the start (pick_scene) close to the host: the world box (a box the host's game counts as no home's or settlement's
+# container, that nobody built or keeps), a home's box (another such box, made the host's player's), the settlement box (one the
+# host's game counts as the settlement's) and the built box (put down by the host at the workbench). When SETTLE_CELL has no
+# world box in reach the world and home boxes are in WORLD_FALLBACK (ConcordExt: a town, no settlement, nothing built), said.
+# UNLOADED_CELL (CorvegaAssemblyPlant01, an interior) is the unloaded cell's: its two steps run last, the only ones whose games
+# change cells. Both games stay joined throughout except where a step leaves.
+# The rules: the host's perPlayerLoot and sharedStorage are set for the session as it runs by the host game's dev `rules set`
+# (dev channel only, on its main thread): the server tells every game the new rules (as a joiner's welcome would carry them),
+# and shared storage turned on settles each friend's game again as a join does; turned off, each friend's open view is closed.
+# The host's ini is never changed. The friend's own Session options switch (F1 menu) is turned the other way from the host's
+# rule, so a rule read from the friend's own ini would show. Both are put back at the end.
+# Phases, in order (S = the host's sharedStorage as the run finds it; flip runs the storage cases again with the other value):
+#   off    the host's rule off, the friend's own switch on: off/welcome, off/world-host-takes, off/world-friend-takes, off/settlement,
+#          off/built (off/unloaded: last)
+#   on     the host's rule on, the friend's own switch off: on/welcome, on/world-host-takes, on/world-friend-takes, on/home,
+#          on/rejoin (the friend leaves and joins again: its welcome carries the rule), on/rejoin-loot, on/settlement-before,
+#          on/settlement-after, on/built (on/unloaded: last)
+#   flip   sharedStorage the other way for the session (dev rules set), then back: flip/welcome, flip/home,
+#          flip/settlement-before, flip/settlement-after, flip/built
+#   other  the host's rule off again in the same session, the friend's own switch on: other/welcome, other/world-friend-takes
+#   last   off/unloaded, on/unloaded (when their phase ran)
 #   always old-session (first), version (MANUAL: the rig runs one build at a time; how to do it by hand is printed); with STEPS,
 #          only when named there
 # Expected verdicts                         main (0.24.x, the baseline)              the PR
@@ -61,9 +72,12 @@
 # Then, with real walks (the pad) and real keys (E on the box opens the container menu, R takes all, Tab closes it):
 #   1. the checker (B) opens the box and reads its copy (dev count; the stock must be there), closes it;
 #   2. the taker (A) opens it (the stock must be there), takes all with R (it must take something), closes it;
-#   3. SYNC s on, B opens it again and reads its copy (did A's take reach it?), and puts PUTN stimpaks in (dev `storage put`: the
-#      menu's own transfer, as workshop-host-builds.sh uses; B is given them by console additem first), closes it;
-#   4. SYNC s on, A opens it again and reads its copy (did B's put reach it?).
+#   3. B opens it again and reads its copy (did A's take reach it?), and puts PUTN stimpaks in (dev `storage put`: the menu's own
+#      transfer, as workshop-host-builds.sh uses; B is given them by console additem first), closes it;
+#   4. A opens it again and reads its copy (did B's put reach it?).
+#   Between turns a move is given time to reach the other copy (await_move): polled where it is expected to (SYNC s at most),
+#   OWN_WAIT s where it is expected not to. Every other wait polls the condition it waits for (a menu shut, a count, a listing,
+#   a rule read in both games), with a short cap.
 #   shared = both reached the other copy; own = neither did. A count is read while the box is open, so a friend at a box shared
 #   storage keeps reads the host's copy as the menu shows it (once its view's contents have come: dev storage keeper's viewFrom).
 # A home's box (on/home, flip/home) is a world box the trial opens once in each game first: one whose menu doesn't open (a trash
@@ -74,26 +88,35 @@
 # the run built is never saved, so after a restart or a cell change there is no reference left to scrap.
 # Console set-up, said where it happens: coc (all scenes), god mode, carry weight +CARRY (put back at the end), additem (stock and the
 # put's stimpaks), a container made the host's player's (setownership: a home's container in the host's save only), the host's
-# settlement made nobody's and the host's again (WorkshopScript.SetOwnedByPlayer, as the rig's checks do; put back at the end), a
+# settlement made nobody's and the host's again (WorkshopScript.SetOwnedByPlayer, as the rig's checks do; put back at the end), the
+# session's rules (dev rules set, put back at the end), a
 # walk wedged on the way to the workbench brought back to the cell's start (coc, said), and a built box scrapped after its step
 # (wsscrap: clean-up only).
-# The rule is set the way a host sets it: the F1 menu's Session options switch (dev mpmenu presses its buttons by label), and hosting
-# again by its Stop hosting / Host a session buttons. Leaving is dev `net leave`; joining is the Steam join link, as rig.sh join.
+# The friend's own switch is set the way a player sets it: the F1 menu's Session options switch (dev mpmenu presses its buttons by
+# label). Leaving is dev `net leave`; joining is the Steam join link, as rig.sh join.
 # The run never saves either game. A container made the host's stays so in the host's running game.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-run_cap 9000
+run_cap 3600
 PHASES=${*:-${PHASES:-off on flip other}}
-WORLD_CELL=${WORLD_CELL:-ConcordExt}; UNLOADED_CELL=${UNLOADED_CELL:-CorvegaAssemblyPlant01}
 SETTLE_CELL=${SETTLE_CELL:-SanctuaryExt}; SETTLE_BENCH=${SETTLE_BENCH:-000250FE}
+WORLD_CELL=${WORLD_CELL:-$SETTLE_CELL}      # the world and home boxes: in the settlement's cell when one there is no storage
+WORLD_FALLBACK=${WORLD_FALLBACK:-ConcordExt}   # where they are when none in SETTLE_CELL is (a town, no settlement, nothing built)
+UNLOADED_CELL=${UNLOADED_CELL:-CorvegaAssemblyPlant01}
 BUILT_BASE=${BUILT_BASE:-0009F42A}    # a box the workshop builds empty, the first container-contents.sh builds (00059A9A, the
                                       # toolbox, comes with things of its own: its friend's copy is emptied as the copy is made)
 MK1=${MK1:-0001F276}                  # 10mm rounds: ammo, the kind of loot the session shares
 MK2=${MK2:-00023736}                  # stimpaks: aid, shared too
-STOCK=${STOCK:-9}; PUTN=${PUTN:-3}; SYNC=${SYNC:-10}; PICK_RADIUS=${PICK_RADIUS:-2500}; CARRY=${CARRY:-2000}
-FRESH_SESSION=${FRESH_SESSION:-1}
-BUILT_SETTLE=${BUILT_SETTLE:-10}      # s between a built box's build and its stock (its placed event's scripts run first)
-BUILT_SCRAP_SETTLE=${BUILT_SCRAP_SETTLE:-8}   # s between a built box's step (both menus closed) and its scrap
+STOCK=${STOCK:-9}; PUTN=${PUTN:-3}; PICK_RADIUS=${PICK_RADIUS:-2500}; CARRY=${CARRY:-2000}
+SYNC=${SYNC:-10}                      # s at most for a move to reach the other copy where it is expected to (polled: on as it shows)
+OWN_WAIT=${OWN_WAIT:-4}               # s a move is given to reach the other copy where it is expected not to (a sync takes < 1 s)
+OPEN_WAIT=${OPEN_WAIT:-2.5}           # s a real E is given to open the container menu, each of two tries, before console activate
+STEP_ASIDE=${STEP_ASIDE:-250}         # u a player walks away from the box between turns (their stand-in out of the other's way)
+LIST_WAIT=${LIST_WAIT:-20}            # s at most for the host's scan (every 2 s) to list a box it has made the inventory of
+UNLISTED_WAIT=${UNLISTED_WAIT:-6}     # s (three scans) a box shared storage off must stay unlisted
+UNLOADED_SYNC=${UNLOADED_SYNC:-3}     # s for a move made in a cell the host's game has unloaded to reach the server
+BUILT_SETTLE=${BUILT_SETTLE:-3}       # s between a built box's build and its stock (its placed event's scripts run first)
+BUILT_SCRAP_SETTLE=${BUILT_SCRAP_SETTLE:-5}   # s between a built box's step (both menus closed) and its scrap
 BUILT_SPOTS=${BUILT_SPOTS:--79750,89150 -79100,90250 -78950,89850 -79600,90300}   # open ground near the bench, tried in turn
 VIEW_WAIT=${VIEW_WAIT:-15}            # s a friend's container menu waits for the server's contents of shared storage
 PICK_TRIES=${PICK_TRIES:-4}           # boxes tried for a home's before the step is VOID
@@ -110,7 +133,6 @@ done
 # want <step>: the step is to run (no STEPS: every step); want_phase <phase>: one of the phase's steps is
 want() { [ -z "$STEPS" ] || [[ " $STEPS " == *" $1 "* ]]; }
 want_phase() { [ -z "$STEPS" ] || [[ " $STEPS " == *" $1/"* ]]; }
-HOST_INI="$HOST_GAME/Data/F4SE/Plugins/F4Multiplayer.ini"
 HOSTID=$(grep -oE 'joinlobby/377160/\$lobby/[0-9]+' "$STAGE/rig.sh" 2>/dev/null | grep -oE '[0-9]+$' | head -1)   # never printed
 
 # ---- reading the games ---------------------------------------------------------------------------------------------------------
@@ -119,6 +141,7 @@ ask() { local r i; for i in 1 2 3; do r=$(dc "$1" "$2" </dev/null); [ -n "$r" ] 
 # cnt <who> <ref> <item>: how many of the item that game's copy of the reference holds (dev count), or empty when unread
 cnt() { local n; n=$(ask "$1" "count $2 $3"); is_int "$n" && echo "$n"; }
 joined() { dc vm 'net status' | grep -q 'status=joined'; }
+_left() { ! joined; }
 rule_of() { field "$(ask "$1" rules)" perPlayerLoot; }
 storage_rule() { field "$(ask host rules)" sharedStorage; }
 # keeper_of <who> <ref>: who keeps the container for the session as that game knows it (dev storage keeper): ours, a friend's or
@@ -129,7 +152,21 @@ owned_host() { field "$(ask host "scriptvars $SETTLE_BENCH WorkshopScript OwnedB
 set_owned() {
 	local whose="nobody's"; [ "$1" = 1 ] && whose="the host's"
 	say "  set-up: the host's settlement made $whose (console $SETTLE_BENCH.cf WorkshopScript.SetOwnedByPlayer $1)"
-	dc host "console $SETTLE_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" $1" >/dev/null; sleep 3
+	dc host "console $SETTLE_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" $1" >/dev/null
+	local want=false; [ "$1" = 1 ] && want=true
+	wait_for 8 _owned_is "$want"; sleep 0.5
+}
+_owned_is() { [ "$(owned_host)" = "$1" ]; }
+# rule_set <perPlayerLoot|sharedStorage> <on|off>: the host's rule for the session as it runs (dev `rules set` in the host's game:
+# the server tells every game, kSessionRules; the ini is left as it is), so a rule is tried both ways without hosting again or
+# restarting a game. Polled until both games' rules read it (RULE_WAIT s). 1 when they don't
+RULE_WAIT=${RULE_WAIT:-15}
+_rule_reads() { local v=false; [ "$2" = on ] && v=true; [ "$(field "$(ask host rules)" "$1")" = $v ] && [ "$(field "$(ask vm rules)" "$1")" = $v ]; }
+rule_set() {
+	local out; out=$(dc host "rules set $1 $2")
+	if wait_for "$RULE_WAIT" _rule_reads "$1" "$2"; then say "set-up: the host's $1 $2 for the session as it runs (dev rules set: every game told, no hosting again)"; return 0; fi
+	say "set-up: the host's $1 $2 did not reach both games in $RULE_WAIT s ('$out'; host $1=$(field "$(ask host rules)" "$1"), friend $1=$(field "$(ask vm rules)" "$1"))"
+	return 1
 }
 
 # ---- the steps' results ----------------------------------------------------------------------------------------------------------
@@ -163,7 +200,7 @@ box_open() {
 	rwalk "$who" "$r" 110 || say "  $who's walk to $r ended short ($WALKED)"
 	for i in 1 2; do
 		rpress_e "$who" "$r"
-		if wait_for 4 menu_open "$who" ContainerMenu; then OPENED_BY="a real E on '$ROLLOVER'"; _view_came "$who" "$r"; return; fi
+		if wait_for "$OPEN_WAIT" menu_open "$who" ContainerMenu; then OPENED_BY="a real E on '$ROLLOVER'"; _view_came "$who" "$r"; return; fi
 		dc "$who" "mouse 0 120" >/dev/null; sleep 0.5
 	done
 	say "  $who: a real E on '$ROLLOVER' opened no container menu: opened by console activate instead"
@@ -180,15 +217,18 @@ _view_numbered() { local f; f=$(field "$(ask "$1" "storage keeper $2")" viewFrom
 # _view_came <who> <ref>: the menu just opened. At a box another game keeps, the copy shows the server's contents only once they
 # have come (dev storage keeper: viewFrom numbered, 4294967295 until then, "-" with no view): waited for up to VIEW_WAIT s
 _view_came() {
-	sleep 1.5
-	[ "$(keeper_of "$1" "$2")" = "a friend's" ] || return 0
+	[ "$(keeper_of "$1" "$2")" = "a friend's" ] || { sleep 0.5; return 0; }
 	if wait_for "$VIEW_WAIT" _view_numbered "$1" "$2"; then
 		OPENED_BY="$OPENED_BY; the keeper's contents came to its view (viewFrom $(field "$(ask "$1" "storage keeper $2")" viewFrom))"; sleep 1; return 0
 	fi
 	OPENED_BY="$OPENED_BY, but the keeper's contents never came to its view in $VIEW_WAIT s (storage keeper: $(ask "$1" "storage keeper $2" | cut -c1-160))"
 	return 1
 }
-box_close() { menu_open "$1" ContainerMenu && { rkey "$1" $VK_TAB 80; sleep 1; }; clear_menus "$1" >/dev/null; }
+_menu_shut() { ! menu_open "$1" ContainerMenu; }
+box_close() { menu_open "$1" ContainerMenu && { rkey "$1" $VK_TAB 80; wait_for 2 _menu_shut "$1"; }; clear_menus "$1" >/dev/null; }
+# _below <who> <ref> <item> <n> / _above: that copy holds fewer / more than n of the item (polled for a move to show)
+_below() { local c; c=$(cnt "$1" "$2" "$3"); is_int "$c" && [ "$c" -lt "$4" ]; }
+_above() { local c; c=$(cnt "$1" "$2" "$3"); is_int "$c" && [ "$c" -gt "$4" ]; }
 # take_all <who> <ref> <before>: R (take all) in the open container menu, again once (after a view's contents, if any, came) when
 # nothing moved and the menu is still up. 1 when nothing moved; TAKE_WHY says what the menu was then (open or not, the window in
 # front, the box's view), and the menu's display objects (which list has the focus) go to that game's plugin log
@@ -196,11 +236,11 @@ take_all() {
 	local n
 	TAKE_WHY=""
 	menu_open "$1" ContainerMenu || { TAKE_WHY="its container menu was not open at the R (menus: $(menus "$1"))"; return 1; }
-	rkey "$1" $VK_R 100; sleep 2; n=$(cnt "$1" "$2" $MK1)
+	rkey "$1" $VK_R 100; wait_for 3 _below "$1" "$2" $MK1 "$3"; n=$(cnt "$1" "$2" $MK1)
 	is_int "$n" && [ "$n" -lt "$3" ] && return 0
 	if menu_open "$1" ContainerMenu; then
 		_view_came "$1" "$2" >/dev/null
-		rkey "$1" $VK_R 100; sleep 2; n=$(cnt "$1" "$2" $MK1)
+		rkey "$1" $VK_R 100; wait_for 3 _below "$1" "$2" $MK1 "$3"; n=$(cnt "$1" "$2" $MK1)
 		is_int "$n" && [ "$n" -lt "$3" ] && return 0
 	fi
 	dc "$1" "gfx ContainerMenu root 3" >/dev/null
@@ -243,14 +283,12 @@ loot_switch() {
 	dc "$who" "mpmenu close" >/dev/null; sleep 0.5
 	[ -z "$want" ] || [ "${SWITCH,,}" = "$want" ]
 }
-# switches <host's on|off> <friend's own on|off>: both games' switches set (the friend's always the other way from the host's, so a
-# rule read from the friend's own ini would show)
-switches() {
-	if loot_switch host "$1"; then say "set-up: the host's Session options switch Per-player loot: $SWITCH (F1 menu)"
-	else say "set-up: the host's F1 menu has no Per-player loot switch, or it did not turn ('$SWITCH'): a build without the rule"; fi
-	if loot_switch vm "$2"; then say "set-up: the friend's own Session options switch Per-player loot: $SWITCH (F1 menu; never the session's rule)"
+# friend_switch <on|off>: the friend's own Session options switch (F1 menu), the other way from the host's rule, so a rule read from
+# the friend's own ini would show
+friend_switch() {
+	if loot_switch vm "$1"; then say "set-up: the friend's own Session options switch Per-player loot: $SWITCH (F1 menu; never the session's rule)"
 	else say "set-up: the friend's F1 menu has no Per-player loot switch, or it did not turn ('$SWITCH')"; fi
-	VM_OWN=$2
+	VM_OWN=$1
 }
 _new_lobby() { LOBBY=$(dc host 'net status' | grep -o 'lobby=[0-9]*' | cut -d= -f2); [ -n "$LOBBY" ] && [ "$LOBBY" != 0 ] && [ "$LOBBY" != "$1" ]; }
 # vm_join: the friend joins the host's lobby by the Steam join link (as rig.sh join); 0 = joined
@@ -262,69 +300,20 @@ vm_join() {
 	vmssh "& C:\F4MP\in-vm-run.ps1 -Name \"F4MP-Join-\$(Get-Date -Format HHmmss)\" -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments 'steam://joinlobby/377160/$LOBBY/$HOSTID'" >/dev/null
 	wait_for 90 joined
 }
-SESSION_ASIDE=""
-# rehost <label> [fresh]: the friend leaves, the host stops hosting and hosts again from its F1 menu, the friend joins again. With
-# fresh (and FRESH_SESSION=1, once a run) the host's session file goes aside between the two, so the new session is a new one
-rehost() {
-	local label=$1 old f x
-	old=$(dc host 'net status' | grep -o 'lobby=[0-9]*' | cut -d= -f2)
-	say "$label: the friend leaves (net leave); the host stops hosting and hosts again (F1 menu: Stop hosting, Host a session)"
-	joined && { dc vm 'net leave' >/dev/null; sleep 4; }
-	_mp_fresh host
-	if ! _mp_go host '^Stop hosting$'; then
-		say "$label: the host's menu has no Stop hosting ($(_mp_labels host | cut -c1-160)): dev net stophost instead"; dc host 'net stophost' >/dev/null
-	fi
-	dc host "mpmenu close" >/dev/null; sleep 5
-	if [ "$2" = fresh ] && [ "$FRESH_SESSION" = 1 ] && [ -z "$SESSION_ASIDE" ]; then
-		f=$(grep -oE "its session is kept in [^ ]+\.session" "$HOST_F4SE/F4Multiplayer.log" | tail -1 | awk '{print $NF}')
-		if [ -n "$f" ] && [ -f "$HOST_F4SE/$f" ]; then
-			mkdir -p "$REPRO_OUT/session-aside"
-			for x in "$f" "$f.bak" "$f.tmp"; do [ -f "$HOST_F4SE/$x" ] && mv -f "$HOST_F4SE/$x" "$REPRO_OUT/session-aside/"; done
-			SESSION_ASIDE=$f
-			say "$label: FRESH_SESSION: the host's session file (and its .bak) moved aside to $REPRO_OUT/session-aside, never deleted (backup.sh restore puts the old one back): a new session, no box listed in it yet"
-		else say "$label: FRESH_SESSION: the host's session file is not known ('$f'): the session goes on"; fi
-	fi
-	_mp_fresh host
-	if ! _mp_go host '^Host a session$'; then
-		say "$label: the host's menu has no Host a session ($(_mp_labels host | cut -c1-160)): dev net host instead"; dc host 'net host' >/dev/null
-	fi
-	dc host "mpmenu close" >/dev/null
-	wait_for 60 _new_lobby "$old" || { say "$label: no new lobby"; return 1; }
-	vm_join
-}
-# host_restart <cell>: the host's game stopped and started again (f4se_loader, no -ExecutionPolicy), <cell> loaded by console coc from
-# its main menu (a fresh world, as rig.sh join gives), hosting (bHost); the friend joins again
-host_restart() {
-	local t0 i ok=""
-	joined && { dc vm 'net leave' >/dev/null; sleep 3; }
-	# the game's log so far kept first: the restarted game starts a new one, and the run's own host log (run-host.log) is that one
-	RESTARTS=$((${RESTARTS:-0} + 1)); rkeep host "before-restart-$RESTARTS"
-	say "  the host's game is stopped (as a quit to the desktop) and started again, loads $1 by console coc and hosts (its log so far kept as before-restart-$RESTARTS-host.log)"
-	powershell -NoProfile -Command "Get-Process Fallout4 -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:\$false" >/dev/null 2>&1; sleep 6
-	t0=$(date +%s)
-	powershell -NoProfile -Command "Start-Process -FilePath '$(cygpath -w "$HOST_GAME")\\f4se_loader.exe' -WorkingDirectory '$(cygpath -w "$HOST_GAME")'"
-	for i in $(seq 1 90); do sleep 2; [ "$(stat -c %Y "$HOST_F4SE/F4Multiplayer.log" 2>/dev/null || echo 0)" -ge "$t0" ] && grep -q 'Game data ready' "$HOST_F4SE/F4Multiplayer.log" && { ok=1; break; }; done
-	[ -n "$ok" ] || return 1
-	for i in $(seq 1 30); do dc host status | grep -q '^ingame=' && break; sleep 2; done
-	dc host focus >/dev/null; sleep 1; dc host "console coc $1" >/dev/null; CELL_AT[host]=$1
-	for i in $(seq 1 60); do dc host focus >/dev/null; dc host status | grep -q 'ingame=true' && break; sleep 2; done
-	dc host 'god on' >/dev/null; dc host "console player.modav carryweight $CARRY" >/dev/null; sleep 5
-	if ! wait_for 40 _new_lobby ""; then _mp_fresh host; _mp_go host '^Host a session$'; dc host "mpmenu close" >/dev/null; wait_for 40 _new_lobby "" || return 1; fi
-	vm_join
-}
 # CELL_AT[who]: the cell this run last sent that game to (at_cell: both are there), so a step run alone (STEPS) gets its scene
 declare -A CELL_AT=()
 at_cell() { [ "${CELL_AT[host]}" = "$1" ] && [ "${CELL_AT[vm]}" = "$1" ]; }
-go_cell() { say "  set-up: the $1 to $2 (console coc)"; dc "$1" focus >/dev/null; dc "$1" "console coc $2" >/dev/null; sleep 12; wait_ingame "$1" 40; sleep 3; CELL_AT[$1]=$2; }
+go_cell() { say "  set-up: the $1 to $2 (console coc)"; dc "$1" focus >/dev/null; dc "$1" "console coc $2" >/dev/null; sleep 5; wait_ingame "$1" 40; sleep 1; CELL_AT[$1]=$2; }
 both_cell() {
-	say "set-up: both games to $1 (console coc)"; enter_both "$1" 16; sleep 3; CELL_AT[host]=$1; CELL_AT[vm]=$1
+	say "set-up: both games to $1 (console coc)"; enter_both "$1" 6; sleep 1; CELL_AT[host]=$1; CELL_AT[vm]=$1
 	joined || say "the friend is not in the session after the load ($(dc vm 'net status' | grep -oE 'status=[a-z]+' | head -1))"
 }
 
 # ---- containers ------------------------------------------------------------------------------------------------------------------
 # pick_box <who> <keeper regex> [skip...]: the nearest container to that player (within PICK_RADIUS) a player can loot: a plugin's
 # (never a game-made FF reference), not a workshop, rack or display, not locked or disabled, nobody's (refOwner 0: no theft), held
-# by the other game too, whose keeper in that game matches. PICKED and PICKED_NAME; 1 when none
+# by the other game too, whose keeper in that game matches; with PICK_STORAGE=true|false, one that game's storage counts (or not)
+# as a home's or a settlement's container (dev storage keeper's storage=). PICKED and PICKED_NAME; 1 when none
 pick_box() {
 	local who=$1 want=$2 skip=" ${*:3} " p d c name ri k
 	PICKED=""; PICKED_NAME=""; p=$(pos_of "$who")
@@ -338,6 +327,7 @@ pick_box() {
 		[ "$(field "$ri" disabled)" = true ] && continue
 		k=$(ask "$who" "storage keeper $c")
 		[ "$(field "$k" refOwner)" = 00000000 ] || continue
+		[ -z "${PICK_STORAGE:-}" ] || [ "$(field "$k" storage)" = "$PICK_STORAGE" ] || continue
 		[[ $(sed -nE 's/^[0-9A-F]{8}: (.*) \(owner .*/\1/p' <<<"$k") =~ $want ]] || continue
 		[ "${PICK_BOTH:-1}" = 1 ] && case "$(ask "$(other_game "$who")" "refinfo $c")" in ""|error*) continue;; esac
 		PICKED=$c; PICKED_NAME=$name; return 0
@@ -353,6 +343,8 @@ judge() {
 	elif [ "$3" = no ] && [ "$4" = no ]; then step "$1" PASS "each player's own, as expected: $5"
 	else step "$1" FAIL "expected each player's own: $5"; fi
 }
+# _carries <who> <n>: that player carries at least n of MK1
+_carries() { local c; c=$(cnt "$1" $PLAYER $MK1); is_int "$c" && [ "$c" -ge "$2" ]; }
 # _enough <who> <ref>: that game's copy holds at least STOCK of MK1 (N: what it holds)
 _enough() { N=$(cnt "$1" "$2" $MK1); is_int "$N" && [ "$N" -ge "$STOCK" ]; }
 # stock_box <host's ref> <friend's ref>: STOCK of MK1 put in the box the way its loot reaches the copies (the header's "trial"):
@@ -367,7 +359,7 @@ stock_box() {
 	[ -z "$by" ] && [ "$(keeper_of host "$1")" = ours ] && by=host
 	if [ -z "$by" ]; then
 		for w in host vm; do dc "$w" "console ${R[$w]}.additem $MK1 $STOCK" >/dev/null; done
-		sleep 1
+		for w in host vm; do wait_for 3 _enough "$w" "${R[$w]}"; done
 		say "  set-up: each game's copy stocked with $STOCK of $MK1 (console additem, a from-nothing add the mod never sends)"
 		for w in host vm; do
 			_enough "$w" "${R[$w]}" || { STOCK_WHY="the $w's copy ${R[$w]} holds '$N' of $MK1 right after its console additem of $STOCK"; return 1; }
@@ -378,10 +370,10 @@ stock_box() {
 		return 0
 	fi
 	o=$(other_game "$by")
-	dc "$by" "console player.additem $MK1 $STOCK" >/dev/null; sleep 1
-	out=$(dc "$by" "storage put ${R[$by]} $MK1 $STOCK"); sleep "$SYNC"
+	dc "$by" "console player.additem $MK1 $STOCK" >/dev/null; wait_for 3 _carries "$by" "$STOCK"
+	out=$(dc "$by" "storage put ${R[$by]} $MK1 $STOCK")
 	say "  set-up: the $by given $STOCK of $MK1 (console additem) and put them in its copy ${R[$by]} (dev storage put, the menu's transfer, reported as a player's put: '$out')"
-	_enough "$by" "${R[$by]}" || { STOCK_WHY="the $by's copy ${R[$by]} holds '$N' of $MK1 $SYNC s after its put ('$out')"; return 1; }
+	wait_for 5 _enough "$by" "${R[$by]}" || { STOCK_WHY="the $by's copy ${R[$by]} holds '$N' of $MK1 5 s after its put ('$out')"; return 1; }
 	n=$N
 	if [ "$(keeper_of "$o" "${R[$o]}")" = "a friend's" ]; then
 		STOCK_NOTE="put in by the $by ('$out'), which then held $n"
@@ -391,6 +383,16 @@ stock_box() {
 	wait_for 20 _enough "$o" "${R[$o]}" || { STOCK_WHY="the $by's put ($n in its copy) did not reach the $o's copy ${R[$o]} in 20 s ('$N' of $MK1)"; return 1; }
 	STOCK_NOTE="put in by the $by ('$out'); then held: $by $n, $o $N"
 	say "  set-up check: the stock is in both copies (the $by's $n, the $o's $N)"
+}
+# await_move <who> <ref> <shared|own> <_below|_above> <item> <n>: the time a move is given to reach that player's copy before they
+# open it. Expected shared: polled (dev count, the menu closed) until it shows, SYNC s at most. Expected each player's own:
+# OWN_WAIT s (nothing to poll for; a sync takes well under a second). At a box another game keeps (a friend's view) the copy's
+# own count is not what its menu shows (the view is the keeper's, sent as it opens): a second. The verdict is never this read:
+# it is the count read with the menu open
+await_move() {
+	if [ "$(keeper_of "$1" "$2")" = "a friend's" ]; then sleep 1; return 0; fi
+	if [ "$3" = shared ]; then is_int "$6" && wait_for "$SYNC" "$4" "$1" "$2" "$5" "$6"; return 0; fi
+	sleep "$OWN_WAIT"
 }
 # trial <step> <shared|own> <taker> <host's ref> <friend's ref> [note]: the four parts of the header's "trial". STOCK_BY=<who>
 # before it: the box stocked by that player's put (stock_box)
@@ -415,7 +417,7 @@ trial() {
 	done
 	clear_menus host >/dev/null; clear_menus vm >/dev/null
 	stock_box "${R[host]}" "${R[vm]}" || { _tvoid "set-up: the stock did not go in: $STOCK_WHY"; return 1; }
-	step_aside "$A" "${R[$A]}" 350 >/dev/null
+	step_aside "$A" "${R[$A]}" "$STEP_ASIDE" >/dev/null
 	pb=$(cnt "$B" "${R[$B]}" $MK1)
 	box_open "$B" "${R[$B]}" || { _tvoid "set-up: the $B's container menu at ${R[$B]} was not ready: $OPENED_BY"; return 1; }
 	b0=$(cnt "$B" "${R[$B]}" $MK1); box_close "$B"
@@ -424,7 +426,7 @@ trial() {
 		_tlost "$B" "$pb" "$b0" && return 1
 		_tvoid "set-up: the stock is not in the $B's copy as its menu shows it ($MK1: '$b0', '$pb' right before; $STOCK_NOTE)"; return 1
 	fi
-	step_aside "$B" "${R[$B]}" 350 >/dev/null
+	step_aside "$B" "${R[$B]}" "$STEP_ASIDE" >/dev/null
 	pa=$(cnt "$A" "${R[$A]}" $MK1)
 	box_open "$A" "${R[$A]}" || { _tvoid "set-up: the $A's container menu at ${R[$A]} was not ready: $OPENED_BY"; return 1; }
 	a0=$(cnt "$A" "${R[$A]}" $MK1)
@@ -436,19 +438,19 @@ trial() {
 	a1=$(cnt "$A" "${R[$A]}" $MK1); a2r=$(cnt "$A" "${R[$A]}" $MK2); box_close "$A"
 	say "  2. the $A opened it ($OPENED_BY), took all with a real R: $MK1 $a0 -> $a1 in its copy"
 	{ is_int "$a1" && [ "$a1" -lt "$a0" ]; } || { _tvoid "set-up: the $A's R took nothing ($MK1 $a0 -> '$a1')"; return 1; }
-	sleep "$SYNC"
-	step_aside "$A" "${R[$A]}" 350 >/dev/null
+	await_move "$B" "${R[$B]}" "$want" _below $MK1 "$b0"
+	step_aside "$A" "${R[$A]}" "$STEP_ASIDE" >/dev/null
 	dc "$B" "console player.additem $MK2 $PUTN" >/dev/null
 	say "  set-up: the $B given $PUTN of $MK2 to put in (console additem)"
 	box_open "$B" "${R[$B]}" || { _tvoid "set-up: the $B's container menu was not ready the second time: $OPENED_BY"; return 1; }
 	b1=$(cnt "$B" "${R[$B]}" $MK1); b2b=$(cnt "$B" "${R[$B]}" $MK2)
-	dc "$B" "storage put ${R[$B]} $MK2 $PUTN" >/dev/null; sleep 1.5
+	dc "$B" "storage put ${R[$B]} $MK2 $PUTN" >/dev/null; is_int "$b2b" && wait_for 3 _above "$B" "${R[$B]}" $MK2 "$b2b"
 	b2a=$(cnt "$B" "${R[$B]}" $MK2); box_close "$B"
 	say "  3. the $B opened it again ($OPENED_BY): $MK1 $b0 -> $b1; put $PUTN of $MK2 (dev storage put, the menu's transfer): $b2b -> $b2a"
 	{ is_int "$b0" && is_int "$b1"; } || { _tvoid "set-up: the $B's copy was not read ($MK1 '$b0' then '$b1')"; return 1; }
 	{ is_int "$b2b" && is_int "$b2a" && [ "$b2a" -gt "$b2b" ]; } || { _tvoid "set-up: the $B's put did not happen ($MK2 '$b2b' -> '$b2a')"; return 1; }
-	sleep "$SYNC"
-	step_aside "$B" "${R[$B]}" 350 >/dev/null
+	await_move "$A" "${R[$A]}" "$want" _above $MK2 "$a2r"
+	step_aside "$B" "${R[$B]}" "$STEP_ASIDE" >/dev/null
 	box_open "$A" "${R[$A]}" || { _tvoid "set-up: the $A's container menu was not ready the second time: $OPENED_BY"; return 1; }
 	a2b=$(cnt "$A" "${R[$A]}" $MK2); box_close "$A"
 	say "  4. the $A opened it again ($OPENED_BY): $MK2 $a2r -> $a2b in its copy"
@@ -467,7 +469,7 @@ unloaded_trial() {
 	go_cell host "$UNLOADED_CELL"
 	PICK_BOTH=0 pick_box host '^not shared storage$' || { _uvoid "set-up: no container in $UNLOADED_CELL within $PICK_RADIUS u of the host (UNLOADED_CELL)"; return 1; }   # the friend's game has not loaded the cell
 	U=$PICKED; say "  the box: $U '$PICKED_NAME'"
-	dc host "console $U.additem $MK1 $STOCK" >/dev/null; sleep 1; clear_menus host >/dev/null
+	dc host "console $U.additem $MK1 $STOCK" >/dev/null; wait_for 3 _enough host "$U"; clear_menus host >/dev/null
 	say "  set-up: the host's copy stocked with $STOCK of $MK1 (console additem)"
 	box_open host "$U" || { _uvoid "set-up: the host's container menu was not ready: $OPENED_BY"; return 1; }
 	h0=$(cnt host "$U" $MK1); h2a=$(cnt host "$U" $MK2); box_close host
@@ -477,7 +479,7 @@ unloaded_trial() {
 	go_cell vm "$UNLOADED_CELL"
 	hc=$(cell_of host); vc=$(cell_of vm)
 	[ -n "$hc" ] && [ "$hc" != "$vc" ] || { _uvoid "set-up: the host's cell ($hc) is the friend's ($vc): the host's game has it loaded"; return 1; }
-	dc vm "console $U.additem $MK1 $STOCK" >/dev/null; sleep 1; clear_menus vm >/dev/null
+	dc vm "console $U.additem $MK1 $STOCK" >/dev/null; wait_for 3 _enough vm "$U"; clear_menus vm >/dev/null
 	say "  set-up: the friend's copy stocked with $STOCK of $MK1 (console additem); the host is in cell $hc, the friend in $vc"
 	box_open vm "$U" || { _uvoid "set-up: the friend's container menu was not ready: $OPENED_BY"; return 1; }
 	v0=$(cnt vm "$U" $MK1)
@@ -486,11 +488,11 @@ unloaded_trial() {
 	v1=$(cnt vm "$U" $MK1); box_close vm
 	dc vm "console player.additem $MK2 $PUTN" >/dev/null
 	box_open vm "$U" || { _uvoid "set-up: the friend's container menu was not ready the second time: $OPENED_BY"; return 1; }
-	v2b=$(cnt vm "$U" $MK2); dc vm "storage put $U $MK2 $PUTN" >/dev/null; sleep 1.5; v2a=$(cnt vm "$U" $MK2); box_close vm
+	v2b=$(cnt vm "$U" $MK2); dc vm "storage put $U $MK2 $PUTN" >/dev/null; is_int "$v2b" && wait_for 3 _above vm "$U" $MK2 "$v2b"; v2a=$(cnt vm "$U" $MK2); box_close vm
 	say "  the friend took all with a real R ($MK1 $v0 -> $v1) and put $PUTN of $MK2 (given by console; dev storage put): $v2b -> $v2a"
 	{ is_int "$v2b" && is_int "$v2a" && [ "$v2a" -gt "$v2b" ]; } || { _uvoid "set-up: the friend's put did not happen ($MK2 '$v2b' -> '$v2a')"; return 1; }
-	go_cell vm "$WORLD_CELL"; sleep "$SYNC"
-	go_cell host "$UNLOADED_CELL"; sleep "$SYNC"
+	go_cell vm "$WORLD_CELL"; sleep "$UNLOADED_SYNC"
+	go_cell host "$UNLOADED_CELL"; sleep "$UNLOADED_SYNC"
 	box_open host "$U" || { _uvoid "set-up: the host's container menu was not ready after its return: $OPENED_BY"; return 1; }
 	h1=$(cnt host "$U" $MK1); h2b=$(cnt host "$U" $MK2); box_close host
 	go_cell host "$WORLD_CELL"
@@ -523,13 +525,14 @@ pick_openable() {
 				say "  set-up check: $PICKED '$PICKED_NAME' is passed over: in the $w's game, $OPENED_BY"
 				break
 			fi
-			box_close "$w"; step_aside "$w" "$PICKED" 350 >/dev/null
+			box_close "$w"; step_aside "$w" "$PICKED" "$STEP_ASIDE" >/dev/null
 		done
 		[ -n "$ok" ] && { say "  set-up check: $PICKED '$PICKED_NAME' opens a container menu in both games"; return 0; }
 		skip="$skip $PICKED"
 	done
 	PICKED=""; return 1
 }
+_home_owned() { [ "$(field "$(ask host "storage keeper $1")" refOwner)" != 00000000 ]; }
 # home_trial <step>: a world container made the host's player's (as a home's: in the host's save only) and looted. With shared
 # storage on the host's game keeps it once its scan lists it, and the host stocks it by a put (stock_box)
 home_trial() {
@@ -538,12 +541,12 @@ home_trial() {
 	at_cell "$WORLD_CELL" || both_cell "$WORLD_CELL"
 	S=$(storage_rule)
 	say "---- $st: a box in $WORLD_CELL that opens in both games, made the host's player's (shared storage $S)"
-	pick_openable host '^not shared storage$' "$W" || { step "$st" VOID "set-up: no box near the host in $WORLD_CELL that nobody keeps yet and that opens a container menu in both games ($PICK_TRIES tried: PICK_TRIES, PICK_RADIUS)"; return 1; }
+	PICK_STORAGE=false pick_openable host '^not shared storage$' "$W" || { step "$st" VOID "set-up: no box near the host in $WORLD_CELL that nobody keeps yet and that opens a container menu in both games ($PICK_TRIES tried: PICK_TRIES, PICK_RADIUS)"; return 1; }
 	HOME_BOX=$PICKED
-	dc host "console $HOME_BOX.setownership" >/dev/null; sleep 2
+	dc host "console $HOME_BOX.setownership" >/dev/null; wait_for 4 _home_owned "$HOME_BOX"
 	say "  set-up: $HOME_BOX '$PICKED_NAME' made the host's player's (console $HOME_BOX.setownership: a home's container, the host's save only); refOwner now $(field "$(ask host "storage keeper $HOME_BOX")" refOwner), in the friend's game $(field "$(ask vm "storage keeper $HOME_BOX")" refOwner)"
 	if [ "$S" = true ]; then
-		wait_for 75 _keeper_is host "$HOME_BOX" '^ours$' || { step "$st" VOID "set-up: shared storage on, but the host's scan never listed $HOME_BOX (keeper '$(keeper_of host "$HOME_BOX")')"; return 1; }
+		wait_for "$LIST_WAIT" _keeper_is host "$HOME_BOX" '^ours$' || { step "$st" VOID "set-up: shared storage on, but the host's scan never listed $HOME_BOX (keeper '$(keeper_of host "$HOME_BOX")')"; return 1; }
 		say "  the host's scan listed it: keeper host '$(keeper_of host "$HOME_BOX")', friend '$(keeper_of vm "$HOME_BOX")'"
 		trial "$st" shared vm "$HOME_BOX" "$HOME_BOX" "shared storage on: the host's game keeps it"
 	else
@@ -556,7 +559,7 @@ home_trial() {
 host_opens_once() {
 	if box_open host "$1"; then say "  set-up: the host opened $1 once ($OPENED_BY) and closed it, so its game has made the box's inventory before its scan"
 	else say "  set-up: the host's menu at $1 did not open ($OPENED_BY): its scan may never list it"; fi
-	box_close host; step_aside host "$1" 350 >/dev/null
+	box_close host; step_aside host "$1" "$STEP_ASIDE" >/dev/null
 }
 # settle_steps <phase>: at SETTLE_CELL, a box of the host's settlement before and after the host's scan lists it (both games at
 # SETTLE_CELL after). The box is picked, and the settlement made the host's, even when only the "after" step is chosen
@@ -564,24 +567,27 @@ settle_steps() {
 	local p=$1 S SB
 	want "$p/settlement-before" || want "$p/settlement-after" || return 0
 	S=$(storage_rule)
-	both_cell "$SETTLE_CELL"
+	at_cell "$SETTLE_CELL" || both_cell "$SETTLE_CELL"
 	if [ "$(owned_host)" = true ]; then say "  the host's settlement is the host's on arrival: its boxes may be listed already"; set_owned 0; fi
-	if ! pick_box host '^not shared storage$'; then
-		step "$p/settlement-before" VOID "set-up: no box near the host in $SETTLE_CELL that the session doesn't keep (all listed before: FRESH_SESSION=1, or another SETTLE_CELL/SETTLE_BENCH)"
-		step "$p/settlement-after" VOID "set-up: no box (above)"; return 1
+	if [ -z "$SB" ]; then
+		step "$p/settlement-before" VOID "set-up: no settlement box in $SETTLE_CELL (pick_scene)"; step "$p/settlement-after" VOID "set-up: no settlement box (above)"; return 1
 	fi
-	SB=$PICKED; say "  the box: $SB '$PICKED_NAME' (the host's settlement nobody's: no game keeps it)"
+	if ! wait_for "$LIST_WAIT" _keeper_is host "$SB" '^not shared storage$'; then
+		step "$p/settlement-before" VOID "set-up: the settlement box $SB is still kept (keeper '$(keeper_of host "$SB")') with the host's settlement nobody's"
+		step "$p/settlement-after" VOID "set-up: the settlement box still kept (above)"; return 1
+	fi
+	say "  the box: $SB '$SB_NAME' (the host's settlement nobody's: no game keeps it)"
 	trial "$p/settlement-before" own vm "$SB" "$SB" "before the host's scan lists it"
 	set_owned 1
 	want "$p/settlement-after" || return 0
 	want "$p/settlement-before" || host_opens_once "$SB"
 	if [ "$S" = true ]; then
-		if wait_for 75 _keeper_is host "$SB" '^ours$'; then
+		if wait_for "$LIST_WAIT" _keeper_is host "$SB" '^ours$'; then
 			say "  the host's scan listed it: keeper host '$(keeper_of host "$SB")', friend '$(keeper_of vm "$SB")'"
 			trial "$p/settlement-after" shared vm "$SB" "$SB" "after the host's scan listed it (shared storage on)"
 		else step "$p/settlement-after" VOID "set-up: the host's scan never listed $SB (keeper '$(keeper_of host "$SB")')"; fi
 	else
-		sleep 35; say "  shared storage off: nobody keeps it (keeper host '$(keeper_of host "$SB")')"
+		sleep "$UNLISTED_WAIT"; say "  shared storage off: nobody keeps it (keeper host '$(keeper_of host "$SB")')"
 		trial "$p/settlement-after" own vm "$SB" "$SB" "the host's settlement again, shared storage off"
 	fi
 }
@@ -672,17 +678,18 @@ built_trial() {
 # the scrap (a copy buried a moment after the friend's menu at it closed is the one case the rig saw a friend's next box not open)
 _built_done() {
 	box_close host; box_close vm
-	[ -n "$2" ] && step_aside vm "$2" 350 >/dev/null
+	[ -n "$2" ] && step_aside vm "$2" "$STEP_ASIDE" >/dev/null
 	sleep "$BUILT_SCRAP_SETTLE"
 	scrap_built "$1"
 }
 
 # ---- what the run changes, put back however it ends ----------------------------------------------------------------------------
-FLIP_INI=""; HSW0=""; VSW0=""; OWN0=""; declare -A MK0
+VSW0=""; OWN0=""; PPL0=""; S0=""; declare -A MK0
 end_restore() {
 	local w m n
-	if [ -n "$FLIP_INI" ]; then cp -p "$FLIP_INI" "$HOST_INI" && say "end: the host's ini from before the flip put back (the running game keeps its value until it restarts)"; fi
-	[ -n "$HSW0" ] && { loot_switch host "${HSW0,,}"; say "end: the host's Per-player loot switch back to $SWITCH (applies from the next session hosted)"; }
+	# the session's rules as the run found them (set live: the host's ini never changed)
+	[ -n "$PPL0" ] && [ "$(rule_of host)" != "$PPL0" ] && rule_set perPlayerLoot "$(onoff "$PPL0")" >/dev/null && say "end: the host's perPlayerLoot back to $PPL0 for the session (dev rules set)"
+	[ -n "$S0" ] && [ "$(storage_rule)" != "$S0" ] && rule_set sharedStorage "$(onoff "$S0")" >/dev/null && say "end: the host's sharedStorage back to $S0 for the session (dev rules set)"
 	[ -n "$VSW0" ] && { loot_switch vm "${VSW0,,}"; say "end: the friend's own Per-player loot switch back to $SWITCH"; }
 	for w in host vm; do
 		clear_menus "$w" >/dev/null
@@ -697,22 +704,22 @@ end_restore() {
 	fi
 	# only a built box whose step was cut short is left (each is scrapped as its step ends)
 	for w in $BUILT; do scrap_built "$w"; done
-	[ -n "$SESSION_ASIDE" ] && say "end: the host's session file from before the run is in $REPRO_OUT/session-aside (backup.sh restore puts the backed-up one back)"
 	return 0
 }
+onoff() { if [ "$1" = true ]; then echo on; else echo off; fi; }
 
 # ---- the run ---------------------------------------------------------------------------------------------------------------------
 need_session
 say "perplayer-loot: phases '$PHASES'; steps '${STEPS:-all}'; out $REPRO_OUT"
 rmark host; rmark vm
-S0=$(storage_rule)
 say "the host's rules now: $(ask host rules | cut -c1-400)"
-loot_switch host && HSW0=$SWITCH; loot_switch vm && VSW0=$SWITCH
+loot_switch vm && VSW0=$SWITCH
 OWN0=$(owned_host)
 for w in host vm; do for m in $MK1 $MK2; do MK0[$w:$m]=$(cnt "$w" $PLAYER "$m"); done; done
 on_end end_restore
+S0=$(storage_rule); PPL0=$(rule_of host)
 for w in host vm; do dc "$w" 'god on' >/dev/null; dc "$w" "console player.modav carryweight $CARRY" >/dev/null; clear_menus "$w" >/dev/null; done
-say "set-up: god mode on in both games; carry weight +$CARRY (console modav, put back at the end); shared storage: $S0; switches: host '${HSW0:-none}', friend '${VSW0:-none}'"
+say "set-up: god mode on in both games; carry weight +$CARRY (console modav, put back at the end); shared storage: $S0; perPlayerLoot: $PPL0; the friend's own switch: '${VSW0:-none}'"
 
 # old-session: the host's first hosting in this game run loaded the session file it found (the layout is unchanged)
 if want old-session; then
@@ -728,60 +735,75 @@ if want old-session; then
 fi
 want version && step version MANUAL "a 0.24.x game is refused (same major.minor joins only): the rig runs one build at a time. By hand: with the PR's build on the host, put a 0.24.x F4Multiplayer.dll (main's build, or the v0.24.0 zip's) in the VM's Data/F4SE/Plugins with its game stopped, start it, coc a cell and join the host's lobby (rig.sh join's link). Expected: the host's log says 'server: player N refused: a different mod version (they have F4Multiplayer 0.24.x; this server has 0.25.0)' and the VM never joins; the same the other way (a 0.24.x host, the PR's build joining). Then put the PR's build back on the VM (rig.sh deploy)"
 
-W=""
-# need_world: the world box at WORLD_CELL (both games sent there first when they aren't)
-need_world() {
-	[ -n "$W" ] && return 0
-	at_cell "$WORLD_CELL" || both_cell "$WORLD_CELL"
-	pick_box host '^not shared storage$' || verdict VOID "no container a player can loot within $PICK_RADIUS u of the host in $WORLD_CELL that no game keeps (WORLD_CELL, PICK_RADIUS)"
-	W=$PICKED; say "the world box: $W '$PICKED_NAME' in $WORLD_CELL (a plugin's, nobody built it, nobody keeps it)"
+W=""; SB=""; SB_NAME=""
+# pick_scene: the boxes every step but the unloaded cell's uses, picked once, close together in SETTLE_CELL with the host's
+# settlement the host's (so its storage is told from the rest): the world box W, one the host's game counts as no home's or
+# settlement's container (storage=false) that nobody keeps; and the settlement box SB, one it counts as the settlement's
+# (storage=true). A home's box is another storage=false box, picked by home_trial. With no storage=false box in SETTLE_CELL the
+# world and home boxes are in WORLD_FALLBACK (said): the steps there travel
+pick_scene() {
+	[ -n "$W$SB" ] && return 0
+	at_cell "$SETTLE_CELL" || both_cell "$SETTLE_CELL"
+	[ "$(owned_host)" = true ] || set_owned 1
+	if PICK_STORAGE=true pick_box host '.'; then SB=$PICKED; SB_NAME=$PICKED_NAME; say "the settlement box: $SB '$SB_NAME' in $SETTLE_CELL (the host's game counts it as the settlement's)"
+	else say "the scene: no settlement box within $PICK_RADIUS u of the host in $SETTLE_CELL (PICK_RADIUS): the settlement steps are VOID"; fi
+	if PICK_STORAGE=false pick_box host '^not shared storage$' $SB; then
+		W=$PICKED; WORLD_CELL=$SETTLE_CELL
+		say "the world box: $W '$PICKED_NAME' in $SETTLE_CELL (a plugin's, nobody built it, nobody keeps it, no home's or settlement's: storage=false)"
+	else
+		say "the scene: no box in $SETTLE_CELL that is no home's or settlement's within $PICK_RADIUS u: the world and home boxes are in $WORLD_FALLBACK"
+		WORLD_CELL=$WORLD_FALLBACK; both_cell "$WORLD_CELL"
+		PICK_STORAGE=false pick_box host '^not shared storage$' || verdict VOID "no container a player can loot within $PICK_RADIUS u of the host in $WORLD_CELL that no game keeps (WORLD_FALLBACK, PICK_RADIUS)"
+		W=$PICKED; say "the world box: $W '$PICKED_NAME' in $WORLD_CELL (a plugin's, nobody built it, nobody keeps it)"
+	fi
 }
+need_world() { pick_scene; at_cell "$WORLD_CELL" || both_cell "$WORLD_CELL"; }
 # world_trial <step> <args of trial...>: a trial at the world box, picked first when the step is chosen
 world_trial() { want "$1" || return 0; need_world; trial "$1" "$2" "$3" "$W" "$W" "${@:4}"; }
+# rules_to <step> <perPlayerLoot on|off> <the friend's own switch on|off>: the session's rule set live and the friend's own switch
+# the other way, then checked (rules_check: never the friend's own; step "-": not checked). VOID for the phase's steps when the rule did not reach both
+rules_to() {
+	friend_switch "$3"
+	rule_set perPlayerLoot "$2" || return 1
+	[ "$1" = - ] || rules_check "$1" "$([ "$2" = on ] && echo true || echo false)"
+}
 
+pick_scene
+UNLOADED_OFF=""; UNLOADED_ON=""
 for PH in $PHASES; do
 	case $PH in off|on|flip|other) want_phase "$PH" || { say "==== phase $PH: none of its steps is chosen (STEPS): skipped"; continue; };; esac
 	case $PH in
 	off)
 		say "==== phase off: the host's rule off ===="
-		switches off on
-		[ "$(rule_of host)" = true ] && { rehost off || verdict VOID "phase off: the friend did not join again after the host hosted again"; }
-		rules_check off/welcome false
+		rules_to off/welcome off on || { for s in welcome world-host-takes world-friend-takes unloaded settlement built; do step "off/$s" VOID "set-up: the host's rule did not reach both games"; done; continue; }
 		world_trial off/world-host-takes shared host
 		world_trial off/world-friend-takes shared vm
-		unloaded_trial off/unloaded shared
+		UNLOADED_OFF=1   # off/unloaded runs last, where the cells change
 		if want off/settlement; then
-			both_cell "$SETTLE_CELL"
+			at_cell "$SETTLE_CELL" || both_cell "$SETTLE_CELL"
 			[ "$(owned_host)" = true ] || set_owned 1
-			if pick_box host '.'; then
-				SB=$PICKED; say "  the settlement box: $SB '$PICKED_NAME'"
+			if [ -n "$SB" ]; then
 				[ "$S0" = true ] && host_opens_once "$SB"
-				[ "$S0" = true ] && { wait_for 75 _keeper_is host "$SB" '^ours$' || say "  the host's scan has not listed $SB (keeper '$(keeper_of host "$SB")')"; }
+				[ "$S0" = true ] && { wait_for "$LIST_WAIT" _keeper_is host "$SB" '^ours$' || say "  the host's scan has not listed $SB (keeper '$(keeper_of host "$SB")')"; }
 				trial off/settlement shared vm "$SB" "$SB" "the host's settlement, shared storage $S0"
-			else step off/settlement VOID "set-up: no box near the host in $SETTLE_CELL"; fi
+			else step off/settlement VOID "set-up: no settlement box in $SETTLE_CELL (pick_scene)"; fi
 		fi
 		built_trial off/built
 		;;
 	on)
 		say "==== phase on: the host's rule on ===="
-		# the host's settlement made nobody's at its workbench before the new session starts, so the new session lists none of its boxes
-		# until settle_steps makes it the host's again
-		go_cell host "$SETTLE_CELL"; [ "$(owned_host)" = true ] && set_owned 0
-		both_cell "$WORLD_CELL"
-		switches on off
-		rehost on fresh || verdict VOID "phase on: the friend did not join again after the host hosted again"
-		rules_check on/welcome true
+		rules_to on/welcome on off || { for s in welcome world-host-takes world-friend-takes home unloaded rejoin rejoin-loot settlement-before settlement-after built; do step "on/$s" VOID "set-up: the host's rule did not reach both games"; done; continue; }
 		world_trial on/world-host-takes own host
 		world_trial on/world-friend-takes own vm
 		home_trial on/home
-		unloaded_trial on/unloaded own
+		UNLOADED_ON=1   # on/unloaded runs last, where the cells change
 		if want on/rejoin || want on/rejoin-loot; then
 			want on/rejoin-loot && need_world
-			say "---- on/rejoin: the friend leaves (net leave) and joins again"
-			dc vm 'net leave' >/dev/null; sleep 6
+			say "---- on/rejoin: the friend leaves (net leave) and joins again (its welcome carries the session's rule as it is now)"
+			dc vm 'net leave' >/dev/null; wait_for 10 _left
 			say "  out of the session: the friend's rules inSession=$(field "$(ask vm rules)" inSession) perPlayerLoot=$(rule_of vm)"
 			if vm_join; then
-				sleep 5; rules_check on/rejoin true
+				wait_for 10 _rule_reads perPlayerLoot on; rules_check on/rejoin true
 				world_trial on/rejoin-loot own host "after the friend joined again"
 			else step on/rejoin VOID "set-up: the friend did not join again"; step on/rejoin-loot VOID "set-up: the friend did not join again"; fi
 		fi
@@ -790,40 +812,40 @@ for PH in $PHASES; do
 		;;
 	flip)
 		S1=true; [ "$S0" = true ] && S1=false
-		say "==== phase flip: the host's bSharedStorage $S1 (the ini edited; a copy kept), the host's game restarted ===="
-		switches on off   # the host's rule on, as phase on leaves it (it turns nothing then): so flip run alone plays by it too
-		FLIP_INI=$REPRO_OUT/host-ini-before-flip.ini; cp -p "$HOST_INI" "$FLIP_INI"
-		if grep -qE '^[[:space:]]*bSharedStorage[[:space:]]*=' "$HOST_INI"; then sed -i -E "/^[[:space:]]*bSharedStorage[[:space:]]*=/s/(true|false|1|0)/$S1/" "$HOST_INI"
-		else printf '\r\nbSharedStorage = %s\r\n' "$S1" >> "$HOST_INI"; fi
-		say "set-up: the host's ini: $(grep -E '^[[:space:]]*bSharedStorage' "$HOST_INI" | tr -d '\r')"
-		both_cell "$WORLD_CELL"
-		if ! host_restart "$WORLD_CELL"; then
-			cp -p "$FLIP_INI" "$HOST_INI"; FLIP_INI=""
-			for s in welcome home settlement-before settlement-after built; do step "flip/$s" VOID "set-up: the host's game did not come back hosting, or the friend did not join it"; done
+		say "==== phase flip: the host's bSharedStorage $S1 for the session as it runs (dev rules set: no restart, the ini as it is) ===="
+		[ "$(rule_of host)" = true ] || rules_to - on off   # the host's rule on, as phase on leaves it: so flip run alone plays by it too
+		if ! rule_set sharedStorage "$(onoff "$S1")"; then
+			for s in welcome home settlement-before settlement-after built; do step "flip/$s" VOID "set-up: shared storage $S1 did not reach both games"; done
 			continue
 		fi
-		OWN0=""   # a fresh world: the settlement's owner from the run's start is not this world's
-		if [ "$(storage_rule)" != "$S1" ]; then step flip/welcome VOID "set-up: the restarted host's shared storage is '$(storage_rule)', not $S1"
+		if [ "$(field "$(ask vm rules)" sharedStorage)" != "$S1" ]; then step flip/welcome VOID "set-up: the friend's shared storage is '$(field "$(ask vm rules)" sharedStorage)', not $S1"
 		else rules_check flip/welcome true; fi
 		home_trial flip/home
 		settle_steps flip
 		built_trial flip/built
-		cp -p "$FLIP_INI" "$HOST_INI"; FLIP_INI=""; say "the host's ini put back (bSharedStorage $S0); the host's game restarted again"
-		both_cell "$WORLD_CELL"
-		host_restart "$WORLD_CELL" || verdict VOID "phase flip: the host's game did not come back hosting after the ini was put back, or the friend did not join"
+		rule_set sharedStorage "$(onoff "$S0")" || verdict VOID "phase flip: shared storage did not go back to $S0 in both games"
 		say "the host's shared storage: $(storage_rule)"
 		;;
 	other)
-		say "==== phase other: the host hosts again with its rule off ===="
-		both_cell "$WORLD_CELL"
-		switches off on
-		rehost other || verdict VOID "phase other: the friend did not join again after the host hosted again"
-		rules_check other/welcome false
-		world_trial other/world-friend-takes shared vm "a session hosted with the other rule"
+		say "==== phase other: the host's rule off again, the friend's own switch on ===="
+		rules_to other/welcome off on || { step other/welcome VOID "set-up: the host's rule did not reach both games"; step other/world-friend-takes VOID "set-up: (above)"; continue; }
+		world_trial other/world-friend-takes shared vm "the rule turned off again in the same session"
 		;;
 	*) say "unknown phase '$PH' (off, on, flip, other)";;
 	esac
 done
+
+# The unloaded cell's steps, last: the only ones whose games change cells
+if [ -n "$UNLOADED_OFF" ] && want off/unloaded; then
+	say "==== off/unloaded (last: the cells change) ===="
+	if rules_to - off on; then need_world; unloaded_trial off/unloaded shared
+	else step off/unloaded VOID "set-up: the host's rule off did not reach both games"; fi
+fi
+if [ -n "$UNLOADED_ON" ] && want on/unloaded; then
+	say "==== on/unloaded (last: the cells change) ===="
+	if rules_to - on off; then need_world; unloaded_trial on/unloaded own
+	else step on/unloaded VOID "set-up: the host's rule on did not reach both games"; fi
+fi
 
 for w in host vm; do rsince "$w" > "$REPRO_OUT/run-$w.log"; done
 say "steps: ${RESULTS[*]}"
