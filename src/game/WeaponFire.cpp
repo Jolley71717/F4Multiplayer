@@ -7,6 +7,7 @@
 #include "game/GhostLedger.h"
 #include "game/Destructibles.h"
 #include "game/EngineRefs.h"
+#include "game/FriendBlasts.h"
 #include "game/Equipment.h"
 #include "game/HandThrowable.h"
 #include "game/InertShots.h"
@@ -2354,6 +2355,7 @@ namespace WeaponFire
 	{
 		// No setghost 0 goes out: it would land after the load, on a form id that may name another actor by then.
 		ForgetGhosts();
+		FriendBlasts::Clear();  // the friends' blasts and fires written down are the world's that goes
 	}
 
 	void OnGameLoaded()
@@ -2488,7 +2490,7 @@ namespace WeaponFire
 		}
 	}
 
-	void ApplyExplosion(const Protocol::Explosion& a_explosion)
+	void ApplyExplosion(const Protocol::Explosion& a_explosion, bool a_reported)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto cell = player ? player->GetParentCell() : nullptr;
@@ -2550,6 +2552,11 @@ namespace WeaponFire
 			// was reported back as ours, and went off a second time for everyone. Kept with the player who reported
 			// it: their game says where what it throws about comes to rest (MovedObjects).
 			setOffExplosions.Add(ref.get(), a_explosion.playerId);
+			// One their player set off (their report, not an NPC's: an NPC's blast hurts everyone, as a destructible's stage
+			// and a trap's do) passes our player and our companions by with friendly fire off, with what it leaves (GitHub #675).
+			if (a_reported && a_explosion.source == 0) {
+				FriendBlasts::OnSetOff(ref.get(), a_explosion.playerId, radius);
+			}
 		}
 		++explosionsSetOff;
 	}
