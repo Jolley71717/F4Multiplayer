@@ -9,6 +9,7 @@
 
 #include <random>
 
+#include "game/BodyProbes.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
 #include "game/CopyWatch.h"
@@ -5311,6 +5312,13 @@ namespace DevCommands
 			return MovedObjects::Command(joined);
 		}
 
+		// bodies: the probes for sharing a body moved by hand, dragged or knocked (game/BodyProbes.h, GitHub #661): grab, probe,
+		// move, enable, letgo, drive, watch.
+		std::string BodiesCommand(std::string_view a_args)
+		{
+			return BodyProbes::Command(a_args);
+		}
+
 		// destruct: what is shared of destructible objects (Destructibles: cars, barrels); `near [radius]` lists those around the
 		// player with their health and stages, `probe <ref>` one.
 		std::string DestructCommand(std::string_view a_args)
@@ -5611,6 +5619,7 @@ namespace DevCommands
 			Entry{ "syncmark", SyncMark },
 			Entry{ "workshop", Workshop },
 			Entry{ "objects", ObjectsCommand },
+			Entry{ "bodies", BodiesCommand },
 			Entry{ "destruct", DestructCommand },
 			Entry{ "gifts", GiftsCommand },
 			Entry{ "storage", StorageCommand },
@@ -5626,6 +5635,7 @@ namespace DevCommands
 		MouseFrame();
 		VirtualPad::Frame();
 		FriendBot::Frame();
+		BodyProbes::Frame();
 		if (!turn.active) {
 			return;
 		}

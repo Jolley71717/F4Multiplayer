@@ -76,11 +76,12 @@ menus() { dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'; }
 # rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first)
 rkey() { dc "$1" focus >/dev/null; sleep 0.3; dc "$1" "key $2 ${3:-80}" >/dev/null; }
 # rwalk <who> <ref | x y> [radius] [speed]: that player walks there (the pad's stick); 0 = arrived (or as near as the walk got: WALKED).
-# A ref is 8 hex digits (one of only decimal digits, 00057280, is a ref, never a coordinate)
+# A ref is 8 hex digits (one of only decimal digits, 00057280, is a ref, never a coordinate). The walk gives up after RWALK_TIMEOUT
+# seconds (40 unless set: `RWALK_TIMEOUT=30 rwalk ...`)
 rwalk() {
-	local who=$1 r s; shift
+	local who=$1 r s t=${RWALK_TIMEOUT:-40}; shift
 	_REPRO_WALKING="$_REPRO_WALKING $who"   # a run ended mid-walk stops this walk (_repro_end_steps)
-	if [ $# -ge 2 ] && ! [[ $1 =~ ^[0-9A-Fa-f]{8}$ ]] && is_int "${1%.*}" && is_int "${2%.*}"; then WALKED=$(bash "$RIG/walkto.sh" "$who" "$1" "$2" "${4:-0.8}" "${3:-120}" 40 2>&1 | tail -1); else WALKED=$(bash "$RIG/walkto.sh" "$who" "$1" "${3:-0.8}" "${2:-120}" 40 2>&1 | tail -1); fi
+	if [ $# -ge 2 ] && ! [[ $1 =~ ^[0-9A-Fa-f]{8}$ ]] && is_int "${1%.*}" && is_int "${2%.*}"; then WALKED=$(bash "$RIG/walkto.sh" "$who" "$1" "$2" "${4:-0.8}" "${3:-120}" "$t" 2>&1 | tail -1); else WALKED=$(bash "$RIG/walkto.sh" "$who" "$1" "${3:-0.8}" "${2:-120}" "$t" 2>&1 | tail -1); fi
 	dc "$who" "pad unplug" >/dev/null; _REPRO_WALKING=${_REPRO_WALKING/ $who/}
 	grep -qE ': (arrived|stuck) ' <<<"$WALKED"
 }
