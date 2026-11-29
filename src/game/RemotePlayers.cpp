@@ -3808,12 +3808,13 @@ namespace RemotePlayers
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
 			}
 
+			// Its switch into its frame still under way: its 3D is being swapped.
+			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
+			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Down in their game: lying where they lie here too, in or out of its frame, and up again when they are
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
 			// frame, then be switched in lying), nor in furniture.
 			{
-				const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
-				                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 				const bool ready = actor->Get3D() != nullptr && !switching && !remote.seatHeld && !Puppets::FurnitureOf(actor);
 				const bool lying = DownRules::IsDownState(LifeState(actor));
 				const auto& down = remote.standInDown;
@@ -3940,6 +3941,7 @@ namespace RemotePlayers
 				.flags = state->flags,
 				.path = path,
 				.rate = RealTime::PlayerRate(remote.id),
+				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
 			});
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).
@@ -3994,10 +3996,12 @@ namespace RemotePlayers
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {
 				armor += std::format(" menu={} pipboyRaises={} lowers={} raised={}", remote.menu, remote.pipboy.raises, remote.pipboy.lowers, remote.pipboy.raised);
 			}
-			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f}{}]",
+			// Moving, found elsewhere than its last update put it (Puppets::EngineMovesOf): the engine moved it between our updates.
+			const auto moves = actor ? Puppets::EngineMovesOf(actor) : Puppets::EngineMoves{};
+			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f} engineMoved={}/{} movedWorst={:.1f}{}]",
 				out.empty() ? "" : " ", id, remote.name, actor ? actor->GetFormID() : 0,
 				last.x, last.y, last.cell, last.worldspace, gap, static_cast<int>(remote.states.delay * 1000.0f), remote.powerArmorOn, remote.inPowerArmor, remote.powerArmorFrame,
-				remote.hold.off, remote.hold.frames, remote.hold.worst, armor);
+				remote.hold.off, remote.hold.frames, remote.hold.worst, moves.moved, moves.frames, moves.worst, armor);
 		}
 		if (originalsHidden) {
 			out += std::format(" originalsHidden={}", originalsHidden);

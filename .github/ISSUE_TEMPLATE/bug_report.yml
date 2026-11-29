@@ -8,23 +8,24 @@ body:
       value: |
         Thanks for the report. One bug per issue, please.
 
-        **Before you attach anything:** the plugin log of current builds names other players only as
-        `player N`, Steam accounts as short aliases like `~3fa2c1`, and masks IP addresses
-        (`198.51.100.x`). Logs written by older builds (a `F4Multiplayer.1.log` kept from one too),
-        crash logs, hang `.dmp` files and screenshots can still contain Steam names, Steam ids
-        (17-digit numbers starting with 7656), your Windows user name in file paths, and the names
-        of your friends. Remove whatever you do not want public. Issues on GitHub are visible to
-        everyone and stay in the history even after editing.
+        **Attach one file: the bug report.** It is `F4Multiplayer-report-<date>_<time>.txt` in
+        `Documents\My Games\Fallout4\F4SE`, next to `F4Multiplayer.log`. It holds the logs of this
+        launch and the one before, the mod's newest crash and hang reports and a crash logger's newest
+        crash log, with Steam names, Steam ids, IP addresses and your Windows user name taken out.
+        - In the game: F1 > *About* > *Write a bug report* (a note on screen names the file).
+        - After a crash the mod writes one by itself at the next start; after a hang, right away.
+        - If the game won't start: right-click `F4Multiplayer-report.ps1` in the mod's `F4Multiplayer`
+          folder > *Run with PowerShell* (if Windows says it is blocked: right-click it > *Properties* >
+          *Unblock*). The script can't know your friends' Steam names: check the file for them.
 
-        Need the log? It is at `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`. Its first
-        line names the build (for example `F4Multiplayer 0.8.5` or `F4Multiplayer 0.8.5 build rc1`).
-        The game keeps the logs of the last three launches next to it: if you restarted the game
-        after the problem, `F4Multiplayer.1.log` is the one that saw it.
+        It is plain text: open it in Notepad and read it before you post. Issues on GitHub are visible
+        to everyone and stay in the history even after editing. Never attach a `.dmp` file here: it
+        holds your user name, so it only goes to the maintainer privately.
   - type: input
     id: version
     attributes:
       label: Plugin version
-      description: The first line of `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`.
+      description: The first line of `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log` (the bug report file has it in its own first line too).
       placeholder: "F4Multiplayer 0.8.5"
     validations:
       required: true
@@ -77,21 +78,19 @@ body:
     validations:
       required: true
   - type: textarea
-    id: plugin_log
+    id: bug_report
     attributes:
-      label: Plugin log
-      description: Drag `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log` from the game where it went wrong into this box (from both games if you can; `F4Multiplayer.1.log` if the game was restarted since). Attach the file itself: links to download, file-sharing or paste sites won't be opened. Current builds leave names, Steam ids and addresses out; check an older build's log for them.
-  - type: textarea
-    id: crash_log
-    attributes:
-      label: Crash log
-      description: If the game crashed, drag in the mod's own `F4Multiplayer-crash-<date>_<time>.txt` from next to the plugin log (the same text is at the end of `F4Multiplayer.log`) and, if you have a crash logger such as Addictol or [Buffout 4](https://www.nexusmods.com/fallout4/mods/47359), its crash log too (`Documents\My Games\Fallout4\F4SE\` or the logger's own folder; with a logger the mod's report may not be written). If the game froze instead, drag in the newest `F4Multiplayer-hang-<date>_<time>.txt` from the same folder (not a `.dmp`: that one holds your user name, so it only goes to the maintainer privately). Attach the files themselves, not links.
+      label: Bug report file
+      description: >-
+        Drag in the newest `F4Multiplayer-report-<date>_<time>.txt` from `Documents\My Games\Fallout4\F4SE` (F1 > About > Write a bug report makes one; after a crash or a hang the mod writes one by itself; for a game that won't start, run `F4Multiplayer-report.ps1` from the mod's `F4Multiplayer` folder). From both games if you can. Attach the file itself: links to download, file-sharing or paste sites won't be opened. With a version older than the one with the menu's Write a bug report, attach `F4Multiplayer.log` (and `F4Multiplayer.1.log` if the game was restarted since) and check it for names first.
+    validations:
+      required: false
   - type: checkboxes
     id: privacy
     attributes:
       label: Personal data
       options:
-        - label: I checked everything I attached above (older logs, crash logs, screenshots) and removed Steam names, Steam ids and Windows user names that I do not want public.
+        - label: I read what I attached (the bug report file, any screenshot) and removed anything I do not want public, such as a friend's Steam name the report could not know.
           required: true
         - label: Everyone in the session ran the same version of the mod.
           required: false

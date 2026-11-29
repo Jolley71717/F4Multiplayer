@@ -19,6 +19,7 @@
 #include "game/MenuMessages.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
+#include "game/OwnAction.h"
 #include "game/Dialogue.h"
 #include "game/PlacedScenes.h"
 #include "game/StageNeedsRef.h"
@@ -274,6 +275,17 @@ namespace QuestSync
 		HostileHold::Waits                               hostileWaits;
 		std::uint32_t                                    hostileHeld = 0;     // ... that waited and were then set
 		std::uint32_t                                    hostileApplied = 0;  // stages that move the player not set, their faction turned on the player here all the same, or their kick-out run (Verdict::kHostileOnly)
+		// Friends' stages that only this player's own boarding of a ride reaches here (OwnAction: Shadow of Steel's 45), waiting
+		// until they board, or until the wait's way out; and the friend who did each, as the wait began (the stage is live
+		// only so long).
+		OwnAction::Holds                                 ownHolds;
+		std::unordered_map<std::uint64_t, std::uint32_t> ownFriends;
+		std::uint32_t                                    ownHeld = 0;      // stages that waited for the player's boarding
+		std::uint32_t                                    ownDoneHere = 0;  // ... and were then done here by the player's own ride
+		std::uint32_t                                    ownReleased = 0;  // ... and were judged after the wait's way out
+		// The rides whose boarding global this game wrote (OwnAction::Repairs), by quest << 16 | stage of the row: once per ride.
+		std::unordered_set<std::uint64_t>                ridesRepaired;
+		std::uint32_t                                    rideRepairs = 0;
 		// The companions this player was warned about this session (their ref IDs): a friend's kick-out that dismisses the companion
 		// following them (StageRules::DISMISSES) says so on the HUD once, before it lands; not again per stage, nor after a load.
 		// A stage that dismisses them only on a condition says nothing and spends nothing (StageRules::DismissalWarnings).
@@ -1312,6 +1324,129 @@ namespace QuestSync
 			return true;
 		}
 
+		// Whether the player rides a reference (sits in it: a vertibird is their furniture then).
+		bool PlayerRides(const RE::TESObjectREFR* a_ride)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const auto seat = middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			return a_ride && seat && seat.get() == a_ride;
+		}
+
+		// Where a reference is, to tell whether two are in the same place: its interior cell, or its exterior's worldspace.
+		const void* PlaceOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref ? a_ref->GetParentCell() : nullptr;
+			if (!cell) {
+				return nullptr;
+			}
+			return cell->IsInterior() ? static_cast<const void*>(cell) : static_cast<const void*>(cell->worldSpace);
+		}
+
+		OwnAction::Facts OwnFacts(RE::TESQuest* a_quest, const OwnAction::Row& a_row, std::uint32_t a_friend)
+		{
+			OwnAction::Facts facts;
+			const auto       ride = a_quest->GetAliasedRef(static_cast<std::uint32_t>(a_row.ride)).get();
+			facts.rideHere = ride && !ride->IsDeleted() && !ride->IsDisabled();
+			if (a_row.kind == OwnAction::Kind::kBoard) {
+				facts.atGate = a_row.exact ? a_quest->currentStage == a_row.at : QuestStageLayout::IsStageDone(a_quest, a_row.at);
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (player && ride) {
+				facts.riding = PlayerRides(ride.get());
+				const auto place = PlaceOf(player);
+				if (place && place == PlaceOf(ride.get())) {
+					const auto& at = player->data.location;
+					const auto& to = ride->data.location;
+					facts.nearRide = OwnAction::Near(to.x - at.x, to.y - at.y, to.z - at.z);
+				}
+			}
+			facts.besideFriend = a_friend != 0 && NearFriend(a_friend);
+			return facts;
+		}
+
+		// Before a friend's stage is judged (SetHere): whether it waits for this player's own boarding of a ride (OwnAction: Shadow
+		// of Steel's 45 while their bird is still to board here), or for their own ride's end (its 90 while they fly). Its quest
+		// waits, other quests go on; judged again at each turn. Said in the log as the wait begins and as it ends, and on the
+		// HUD as a boarding's wait begins.
+		bool OwnWaits(RE::TESQuest* a_quest, std::uint16_t a_stage, std::optional<StageRules::File> a_file, std::uint32_t a_local, const char* a_name)
+		{
+			const auto row = a_file ? OwnAction::Find(*a_file, a_local, a_stage) : nullptr;
+			if (!row) {
+				return false;
+			}
+			const auto id = a_quest->GetFormID();
+			const auto key = Key(id, a_stage);
+			if (const auto live = liveAt.find(key); live != liveAt.end() && !ownFriends.contains(key)) {
+				ownFriends[key] = live->second.playerId;
+			}
+			const auto known = ownFriends.find(key);
+			const auto friendId = known != ownFriends.end() ? known->second : 0u;
+			const auto facts = OwnFacts(a_quest, *row, friendId);
+			const auto judged = ownHolds.Judge(key, *row, facts);
+			const bool boarding = row->kind == OwnAction::Kind::kBoard;
+			if (judged.held) {
+				if (judged.begun) {
+					++ownHeld;
+					REX::INFO("QuestSync: {:08X} '{}' stage {} waits for this player's own {}: {} ({}); set by it, or judged as any other once the wait ends "
+							  "(ride here={} at gate={} riding={} near it={})",
+						id, a_name ? a_name : "", a_stage, boarding ? "boarding" : "ride to its end", row->what,
+						boarding ? std::format("only their own boarding moves the quest on from stage {} here", row->at) : std::string{ "their own flight sets it as it ends" },
+						facts.rideHere, facts.atGate, facts.riding, facts.nearRide);
+					if (boarding && !facts.riding) {
+						Hud::Notify(Text::Format("quest.board_waiting", { { "quest", ShownName(a_quest, a_name) },
+																	  { "player", friendId ? RemotePlayers::NameOf(friendId) : Text::Get("quest.a_friend") } }));
+					}
+				}
+				return true;
+			}
+			ownFriends.erase(key);
+			if (judged.played == Clock::duration::zero() && (judged.why == OwnAction::Why::kNoRide || judged.why == OwnAction::Why::kPastGate || judged.why == OwnAction::Why::kNotAboard)) {
+				return false;  // never held: nothing to say
+			}
+			++ownReleased;
+			REX::INFO("QuestSync: {:08X} '{}' stage {} no longer waits for this player's own ride ({}), after {} s of play; judged now", id, a_name ? a_name : "", a_stage,
+				OwnAction::Says(judged.why), std::chrono::duration_cast<std::chrono::seconds>(judged.played).count());
+			return false;
+		}
+
+		// The safety net for a ride whose quest went past its boarding here all the same (OwnAction::Repairs): the player rides it,
+		// and the global its scene waits for is still 0. Written once per ride.
+		void RepairRides()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return;
+			}
+			for (const auto& row : OwnAction::ROWS) {
+				if (row.global == 0) {
+					continue;
+				}
+				const auto file = StageRules::FileName(row.file);
+				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, file);
+				const auto global = handler->LookupForm<RE::TESGlobal>(row.global, file);
+				if (!quest || !global) {
+					continue;
+				}
+				const auto key = Key(quest->GetFormID(), row.stage);
+				const auto ride = quest->GetAliasedRef(static_cast<std::uint32_t>(row.ride)).get();
+				const bool riding = ride && PlayerRides(ride.get());
+				if (!riding) {
+					ridesRepaired.erase(key);
+					continue;
+				}
+				if (!OwnAction::Repairs(row, (quest->data.flags & QUEST_RUNNING) != 0, riding, quest->currentStage, global->value) || !ridesRepaired.insert(key).second) {
+					continue;
+				}
+				global->value = 1.0f;
+				++rideRepairs;
+				const char* name = quest->GetFullName();
+				REX::INFO("QuestSync: the player rides {:08X}, {} of {:08X} '{}', which is at stage {} here, past the boarding at {} (a friend's stage came first); "
+						  "{:08X} set to 1, so its own scene takes off",
+					ride->GetFormID(), row.what, quest->GetFormID(), name ? name : "", quest->currentStage, row.at, global->GetFormID());
+			}
+		}
+
 		// Before a friend's stage is set here: what its row says to write first (StageRules::PlanCarry), with the values that
 		// came with it. kSet: written here and there; kWait: its quest waits (CarryWaits said so before the stage was judged;
 		// logged there); kSkip: not set (logged).
@@ -2312,6 +2447,11 @@ namespace QuestSync
 			// A stage whose script acts on a reference that must be loaded (StageNeedsRef: Vault 81's gear door): its quest waits
 			// until it is, so a catch-up away from the place doesn't use the stage up on a door that takes no animation.
 			if (RefWaits(a_quest, a_stage, file, local, name, a_now)) {
+				return StageLog::Set::kQuestWaits;
+			}
+			// A stage only this player's own boarding of a ride reaches here (OwnAction: Shadow of Steel's 45): its quest waits
+			// until they board, or until the wait's way out, before it is judged, so no follow offer is made meanwhile.
+			if (OwnWaits(quest, a_stage, file, local, name)) {
 				return StageLog::Set::kQuestWaits;
 			}
 			// A stopped quest the story manager starts from an event, started here through the game's own start (below): while a
@@ -3471,6 +3611,7 @@ namespace QuestSync
 			const bool paused = Paused();
 			CheckReleased(a_inSession);
 			hostileWaits.Tick(now, paused);
+			ownHolds.Tick(now, paused);
 			// A quest asked for in a skipped mover's place: a pause is not play, so its time starts again after one.
 			if (paused) {
 				for (auto& asked : skippedStartsAsked) {
@@ -3482,6 +3623,20 @@ namespace QuestSync
 			const auto gaveUpNow = waiting.Poll(now, game, paused);
 			// A held stage whose quest went away (dropped, done by the player, the quest finished): no longer held.
 			hostileWaits.Keep([&](std::uint64_t a_key) { return waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
+			// ... and a stage that waited for the player's own ride: done here by it, as it should be (or dropped).
+			for (const auto& [key, played] : ownHolds.Keep([&](std::uint64_t a_key) { return waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); })) {
+				const auto questId = static_cast<std::uint32_t>(key >> 16);
+				const auto stage = static_cast<std::uint16_t>(key & 0xFFFF);
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(questId);
+				const bool doneHere = quest && QuestStageLayout::IsStageDone(quest, stage);
+				ownFriends.erase(key);
+				if (doneHere) {
+					++ownDoneHere;
+				}
+				const char* name = quest ? quest->GetFullName() : nullptr;
+				REX::INFO("QuestSync: {:08X} '{}' stage {} no longer waits for this player's own ride, after {} s of play: {}", questId, name ? name : "", stage,
+					std::chrono::duration_cast<std::chrono::seconds>(played).count(), doneHere ? "done here by their own ride" : "dropped");
+			}
 			// ... and so for the game's own starts: a stage the queue dropped (given up on, done already, its quest gone) is no longer
 			// waited for nor left to set.
 			std::erase_if(eventStartedFor, [&](std::uint64_t a_key) { return !waiting.Contains(static_cast<std::uint32_t>(a_key >> 16), static_cast<std::uint16_t>(a_key & 0xFFFF)); });
@@ -3556,6 +3711,11 @@ namespace QuestSync
 			if (!paused) {
 				CheckLock(a_inSession);
 			}
+		}
+
+		// A ride whose quest went past its boarding here (OwnAction::Repairs): in a session or out of one (a save loaded past it).
+		if (!Paused()) {
+			RepairRides();
 		}
 
 		if (!reportFrom) {
@@ -3803,6 +3963,8 @@ namespace QuestSync
 		liveAt.clear();
 		offers.clear();
 		hostileWaits.Clear();
+		ownHolds.Clear();
+		ownFriends.clear();
 		hostilityMade.clear();
 		hostileCallTries.clear();
 		dismissalsWarned.Clear();
@@ -3903,6 +4065,9 @@ namespace QuestSync
 		waitLogged.clear();
 		unstarted.Clear();
 		hostileWaits.Clear();  // a held stage comes again with the loaded save's catch-up, and holds again if the faction is still near
+		ownHolds.Clear();      // ... and one held for the player's own ride, if they still haven't boarded in the loaded save
+		ownFriends.clear();
+		ridesRepaired.clear();
 		hostilityMade.clear();  // the loaded save's factions say what holds (AlreadyEnemy); a call made after it was saved is made again
 		hostileCallTries.clear();
 		locked.reset();  // the save says whether the player has their controls (waiting.Clear drops the queue's)
@@ -4001,6 +4166,7 @@ namespace QuestSync
 			reported, baselined, applied, caughtUp, startedHere.size(), waiting.Size(), waiting.Setting(), gaveUp, skipped, openingDropped, debugDropped, debugKept, quickstartSet, othersMemory, unknown, refused, completed, repaired, released,
 			waivedPrices, waiver.On() ? " (one waived now)" : "", eachStages, drivenStages, newBodies, bodiesResumed, adopted, mirrorTimers, hostileHeld, hostileWaits.Size(), hostileApplied, outgoing.Size(), unstarted.Size(), locked ? " locked" : "") +
 		       std::format(" carriedSent={} carriedSet={} carriedSkipped={} carriedDropped={} carriedWaiting={}", carriedSent, carriedSet, carriedSkipped, carriedDropped, carriedValues.size()) +
+		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs) +
 		       std::format(" menusSent={} menusCancelled={} menusHidden={} menusGaveUp={} menusLeft={}", menuGuard.sent, menuGuard.cancelled, menuGuard.hidden,
 			           menuGuard.gaveUp, menuGuard.left) +
 		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();

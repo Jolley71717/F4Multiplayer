@@ -123,7 +123,7 @@ target("F4Multiplayer")
     -- never replaces a player's settings.
     add_rules("utils.bin2c", { extensions = { ".ini" } })
     add_files("dist/F4Multiplayer.ini")
-    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32", "advapi32")  -- advapi32: GetUserNameW (BugReport.cpp)
     if tracy then
         add_deps("TracyClient")
         add_defines("F4MP_TRACY")

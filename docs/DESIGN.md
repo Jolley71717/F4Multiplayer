@@ -228,6 +228,19 @@
   at least 70, at most 250) follows the furthest past the newest state our frames of the last three
   seconds were (src/game/StateBuffer.h). When the next state is late anyway, the drawn time waits at
   the newest one, so the stand-in stands and then goes on from there rather than leaping ahead.
+  How the engine's update moves a puppet along that path (`src/game/MotionDrive.h`, game-free, tested; dev `puppetdrive`,
+  place until the rig has compared the two): placed, it is put where the path is every frame. A path joined from states
+  whose stamps are each a few ms off the moment the sender's game had the player there has a speed of its own on every
+  33 ms stretch, so a placed stand-in steps unevenly (public issue #679: 19.5% off its pace frame to frame on a LAN).
+  Glided, it is moved on from where it was drawn by the path's average velocity over the next 100 ms (eased with half
+  that as its time constant, so the ease's lag is the window's lead), on the engine frame's time, and what it would then
+  be off the path is blended out over a quarter second, at no more than 160 units a second (400 further off than 96
+  units); running, it slows rather than stepping back. It is put on the path only on its first frame, after a stall (a
+  frame longer than 250 ms), in another cell, while its power armor frame switch is under way, or further off than 256
+  units; let go by furniture or by its own AI, it glides on from where it stands. Its legs' Direction (a person's) and
+  the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
+  body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
+  a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for
@@ -460,7 +473,9 @@
   others register the NPC as a `Puppets::Kind::kNpc` puppet: AI off, movement copied with
   interpolation, but it can be hurt and killed. Each copy renders 100 ms in the past when its states
   arrive at most 70 ms apart on average, else 150 ms, eased 2 ms per frame (`net status`: `fast=` NPCs
-  we send at 20 Hz, `delayMs=` the range over our copies). Each state says when its owner's game sampled it
+  we send at 20 Hz, `delayMs=` the range over our copies). A copy's path starts at the state it is on its way from, as a
+  stand-in's does, and gliding (`puppetdrive glide`) its velocity is its path's over two of the gaps its states come at
+  (50 to 200 ms, `MotionDrive::LookAheadFor`). Each state says when its owner's game sampled it
   (`ActorState::sentMs`, the owner's clock, as a player's states do), and the copy draws the states as far apart as
   they were sampled, however they arrive (`MirrorClock.h`, game-free and tested: `Prediction::SenderClock`, started
   over when the NPC changes hands). Stamped by their arrival alone, the states of an NPC whose owner halved its rate
@@ -754,7 +769,7 @@
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,
-  a death blast: `RemoteEdits::PassStandInHit`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
+  a death blast), nor the fire a shared throw left (`CopyHealth::PassedToStandIn`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
   hurt them twice. Hits by NPCs made at runtime are sent only for one the attacker's game shares (see Spawns), under its spawn id; the victim ignores hits
   from an NPC that isn't loaded, alive and within 140 m in their world, and any while a menu pauses
   their game (`UI::menuMode`; `Main::freezeTime` stays false). The damage was resisted by the
@@ -3663,6 +3678,35 @@ and the companion a faction's kick-out turns (Danse, Gage), which is the kick-ou
 the player and is no bridge is not made kHostile by an actor's row alone (StageRules::ActorsHold; no row's own stage
 moves the player today): it is set only beside the friend, and nothing can turn its actor here without the stage.
 
+### A ride only the player boards (src/game/OwnAction.h, QuestSync.cpp)
+
+Shadow of Steel's first flight (GitHub #688, rig 2026-11-29): the press of E on the quest's vertibird boards it only while
+BoS201 stands at 30 (BoSVBAliasBoardingScript sets BoS201BoardGo), and the flight scene waits for that global, then for
+the player riding, and sets 45 as it takes off. Whoever boarded first reported 45; set in the other game a few seconds
+before its player boarded, their press then set nothing and their bird stayed on the roof for good. So a friend's stage
+that only this game's own boarding reaches (OwnAction::ROWS, kBoard) waits, its quest with it, while the quest here stands
+where the boarding works and the ride is here: the player's own boarding then sets it here, and the friend's is dropped
+as done. Nothing of its quest overtakes it (the queue sets a quest's stages in order); other quests go on. The HUD says
+once that the quest waits for the player to board. The wait always ends: riding the bird for 30 s without their own scene
+setting it, the quest moved past the boarding by anything else, the ride gone, 3 min of play away from the ride (another
+cell or worldspace, or farther than 4096 units), the player beside the friend who did it and away from the ride (they
+followed by the teleport key), or 15 min of play in all. The stage is then judged as any other: a mover no longer live
+(45) is skipped, which leaves this game's quest at 30 and its own bird to board.
+
+The flight's 90, set by its scene's end as the bird docks (Danse and the companions get out, the ghosting goes), waits
+while the player rides their bird (kAboard), so the slower game's Danse doesn't step out mid-air; up to 10 min of play.
+Its 80, the patrol's end, is not held: it only ends the slower game's patrol early and sends its bird to dock, which
+keeps the two birds together. And a safety net for a quest that went past the boarding all the same (a wait that ended, a
+save loaded past it): riding the quest's bird with the quest past the boarding and the global still 0, the global is
+written as 1 (the rig's `set BoS201BoardGo to 1`), and the scene takes off, about 20 s late (it waits for Danse).
+
+The rows: a scan of every quest's alias scripts for the boarding scripts that act only at one stage
+(BoSVBAliasBoardingScript, RR303PlayerSitScript) found Shadow of Steel (30 -> 45, BoS201BoardGo), Show No Mercy (BoS202
+20 -> 30, BoS202BoardGo) and Rockets' Red Glare (RR303 750 -> 800 and 1050 -> 1100, by sitting in the bird; no global).
+The Vertibird Signal's rides are a misc quest, every game's own. More of the class (a shared quest's scene that waits on
+the player and sets a stage) is found the same way: scenes whose phase conditions read the player (IsPlayerRiding, a
+trigger, a distance) and the stages those phases or the scene's end set. No protocol change: each game decides alone.
+
 ### A scene another game's NPCs play is stopped here (src/game/ForeignScene.h, Dialogue.cpp)
 
 A shared quest's stage runs its fragment in every game, and a scene's start conditions hold in every game the quest has
@@ -4618,7 +4662,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   page is created. See docs/MENU.md.
 - Friendly fire (`bFriendlyFire`, the host's setting, sent in `Welcome`): our hits on a stand-in
   become `PlayerHit{byPlayer}` like an NPC's; the server drops them when it's off. Our replayed
-  shots launch nothing, so each hit is only counted in the shooter's game.
+  shots launch nothing, so each hit is only counted in the shooter's game. A friend's explosion, which goes off in our
+  game too, and the fire it leaves hurt our player and our companions only when it is on (`FriendBlasts`, below the
+  table of what is shared).
   A friend's hit follows nobody's difficulty, by choice: it is the weapon's plain damage (the hit event's figure,
   which comes before the shooter's `fDiffMultHPByPC*`), and the taker's `fDiffMultHPToPC*` is applied to NPCs' hits
   only (`DamageTakenMult` in Session.cpp). So it is the same both ways whatever difficulty each player plays on, and
@@ -6730,7 +6776,7 @@ server, in `tests/ServerWorldTests.cpp` under "host authority").
 |---|---|---|---|---|
 | `kActorDied` | the player running the actor (anyone for an actor nobody runs) | owner only; a known death is dropped; a joiner's budget of 60, 2 a second, and all joiners' of 120, 4 a second (the host's own game has none; refused or repeated deaths cost nothing; a joiner who leaves keeps theirs for when they come back as themselves, and one who comes back as someone new still shares the joiners') | own story: a unique or essential character dies only if the reporter was, or now is, within 8192 units in the same cell or worldspace (`DeathReports`, `KillsOurCopy`). A report from someone who seems nowhere near waits 2 s for their position, which can come after the death, then is refused for good. A death the session replays (on joining, after loading a save) names nobody, so our story's characters stay as our save has them. The body is moved only within 4096 | yes, so a death the server dropped is never replayed |
 | `kReportSpawn` | any game, of an NPC it made at runtime | a free spawn id only (one taken is answered with its owner); 32 a player at once, 128 in the session, a budget of 32 and 2 a second; the base must be a plugin's form and the place in the world. Nobody but its owner may claim, release, move or fire it, or hit a stand-in with it; its death is believed from the owner and a player fighting it | a copy only near our player, its owner's stand-in beside it, of a non-unique NPC that is no stand-in's base; 2 a frame, 128 at once | no: it is in no save but its owner's |
-| `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions with friendly fire off too: it is what kills the enemies there in our game (see below) | no |
+| `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions too: it is what kills the enemies there in our game; with friendly fire off it hurts neither, nor does what it leaves (`FriendBlasts`, see below) | no |
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
@@ -6747,20 +6793,67 @@ server, in `tests/ServerWorldTests.cpp` under "host authority").
 | `kReportObjectHold`, `kReportObjectRest` | the player moving the object (the first to grab it; after a let-go the thrower until it rests, or whoever grabs it next) | a plugin's reference only; a hold within 512 units of the holder, angles within 8 rad, finite; a rest in the world, in one cell or worldspace, at under 5000 units a second (none at rest); refused while another player holds it (`ObjectMovers`); 20 holds a second a player, a rest budget of 24 and 6 a second (kept across rejoining) | a loose object of ours (`Movable`: loose form type, physics body, no quest alias, nothing SaveGuard, Spawns or WorkshopSync places, not in workshop mode), within 8000 units of us in the same space; a hold drawn only within 2500 units of the holder's stand-in, a rest only within 4096 units of where our copy is; never one in our player's hands; every pose finite and in the world before it is written, velocities capped | no: a move is over in seconds, and each game's save keeps where its own copy lies |
 | `kHello.appearance` | each player, of themselves | passed on as sent | placed only when it is one of the two settlers or our own `iPuppetBaseForm`; otherwise our default | no |
 
-A friend's explosion is set off in our game whoever stands beside it, with friendly fire off too. In our
-game it is the only thing that does the damage of their throw: the stand-in's own grenade is removed,
-the server refuses their reports of deaths of NPCs our game runs, and no health comes for one dead in
-theirs. Leaving it out near us would leave the enemies a friend's grenade
-killed in their game alive and fighting in ours. So with friendly fire off a friend's grenade at your
-feet still hurts you, as it always has; a forged one is bounded by the server (within
-8000 units of the reporter, 16 at once and 4 a second for each joiner). A copy of the explosion that hurts nobody but
-the enemies is not done.
+A friend's explosion is set off in our game whoever stands beside it. In our game it is the only thing
+that does the damage of their throw: the stand-in's own grenade is removed, the server refuses their
+reports of deaths of NPCs our game runs, and no health comes for one dead in theirs. Leaving it out near
+us would leave the enemies a friend's grenade killed in their game alive and fighting in ours. A forged
+one is bounded by the server (within 8000 units of the reporter, 16 at once and 4 a second for each
+joiner).
+
+Until 0.25.0 it hurt our player and our companions with friendly fire off too (GitHub #675): their
+grenade at our feet, the fire their Molotov left, their cryo grenade's cold, their nuka grenade's
+radiation. Now what our game sets off for a friend's own report (`WeaponFire::ApplyExplosion` from
+Session, `source` 0: their player's, not an NPC's) is written down with whose it is
+(`FriendBlasts::OnSetOff`), with what it leaves (src/game/FriendBlast.h, src/game/FriendBlasts.cpp):
+
+- the explosion, and what it placed as it began (`Explosion::createdRef`, its record's placed object: a
+  Molotov's `FireHazardMolotov`, a nuka grenade's second blast and the radiation that one leaves, and so
+  on down the line);
+- a chain explosion's next piece (the same record, nobody's, beside it as it starts);
+- a fire its impact left that names no explosion (a mini nuke's flames): a hazard nobody owns, made at
+  runtime, at most 3 s old, beside one of the friend's blasts of the last 2 s.
+
+With friendly fire off none of it reaches our player or our companions (`CurrentCompanionFaction`):
+`Explosion::ProcessTargets` (2236664), from its one call in the explosion's update (2236666+0x15E8),
+passes by a target whose processed bit (`ExplosionTarget` +4, 0x4) is set, so the hook sets it on them
+first: no damage, no object effect (a plasma or cryo grenade's), no knock-down. A hazard's update
+(2236802+0x2EB/+0x2FC, and 2236821+0x135/+0x146, its apply-now) hands its spell to the high-process
+actors' function (2236825, which reads only `ProcessLists::highActorHandles`) and to our player's
+(2236830): for a friend's, our player's is skipped and the NPCs' is handed the list without our
+companions. Everyone else takes it as before: the enemies, the copies (`BlastShield`, `CopyWatch`), the
+settlers. An owned hazard (ours, an NPC's) never hurt its owner's allies anyway: the engine applies it
+only to those hostile to its owner; ours from a friend's explosion is nobody's, which is why it hurt
+everyone. With friendly fire on it hurts our player once, here, logged as the friend's
+(`friendBlastsTaken=`): their game passes no blow of its own copy on our stand-in
+(`CopyHealth::PassedToStandIn`: an explosion that goes off in both games, or the fire a shared throw
+left), and the fire they own never reaches our stand-in there. An NPC's explosion (a friend's companion's
+too), a world trap's and a destructible's stage (a car a friend shot) are no friend's: they hurt
+everyone, as before. So does our own: our player's grenade or Molotov too close hurts our player and
+our companion as in the plain game, friendly fire off or on (the engine names our player its owner, so it
+is never a friend's). Every explosion that is no friend's (ours, an NPC's, a trap's, a stage's) is written
+down as nobody's as the engine deals its blows, and what our game sets off for a friend's NPC, a trap or a
+stage as it is set off: what such a blast placed is nobody's, and a fire or piece found by place and time
+is a friend's only where no blast of nobody's covers it, so our own fire, or a raider's Molotov thrown back
+beside a friend's grenade, still burns us. Every call and read is checked at load (and by `tools/addrcheck.ps1`); where one
+differs (another version, another plugin's patch) that part is left out and logged, and a friend's
+blast hurts everyone as before. `net status`: `friendBlasts=on+fires`, `friendBlastsKept=`,
+`friendBlastsSetOff=`, `friendBlastsSpared=` (our player's or a companion's share of a blast kept from
+them), `friendFiresSpared=`, `friendFiresSparedCompanions=` (a hazard's ticks), `friendLeftovers=`
+(pieces and fires found by where and when they began). Limits: a world trap's fire lit within 2 s
+beside a friend's blast, with no explosion of its own, is taken for theirs; the first tick of a fire before
+its explosion is written down may land, and one of ours that ticks before our explosion deals its blows (a
+frame or two) is judged without it.
 
 To check live before this ships (the tests cannot reach the game):
 
 - A friend's grenade thrown into a melee next to the other player and their companion kills the
   enemies in both games, and the first explosions in the log read a radius of about 500 (a Fat Man's
   shell under 1024) with `explosionRefusedRadius=0`.
+- With friendly fire off, a friend's frag grenade, Molotov, cryo and nuka grenade at the other player's feet leave
+  that player's health and their companion's where they were (the fire burning out included) while the raiders
+  beside them die in both games (`friendBlastsSpared=`, `friendFiresSpared=` rise); with it on, the same grenade
+  takes the health it took before 0.25.0, once (`friendBlastsTaken=` rises, and the thrower's game shows no
+  `PlayerHit` for it: `standInBlowsThere=` rises there).
 - Junk scrapped in one game is gone in the other, at a settlement whose build area is several
   volumes too (scripted pieces are left alone in the other game, as the host's own walk leaves them).
 

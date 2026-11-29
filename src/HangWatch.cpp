@@ -1,5 +1,6 @@
 #include "HangWatch.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "net/Identity.h"
 
@@ -395,6 +396,9 @@ namespace HangWatch
 				}
 			}
 			PruneFiles(a_watch.folder);
+			// The bug report with this hang in it, now: the player may well end the frozen game next. Files and the heap
+			// work during a hang; what the report needs of Windows was read at load (BugReport::Install).
+			BugReport::Write(BugReport::Why::kHang);
 		}
 
 		void Run(Watch a_watch, Detector a_detector)

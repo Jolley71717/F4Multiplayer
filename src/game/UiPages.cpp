@@ -1,5 +1,6 @@
 #include "game/UiPages.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "game/Downed.h"
 #include "game/HostRules.h"
@@ -909,6 +910,19 @@ namespace UiPages
 			Show(ReleaseNotes(), { { Text::Get("menu.back"), ShowAbout } });
 		}
 
+		// The About page's "Write a bug report": written now (a few files, scrubbed: quick) and said in a dialog over the
+		// page, with the HUD's note for after the menu closes.
+		void WriteBugReport()
+		{
+			const auto result = BugReport::Write(BugReport::Why::kAsked);
+			const auto back = [] {
+				nextPage.keepRow = true;
+				ShowAbout();
+			};
+			ShowDialog(Text::Get("menu.bug_report"), result.written ? Text::Format("report.written", { { "file", result.file } }) : Text::Get("report.failed"),
+				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
+		}
+
 		void ShowAbout()
 		{
 			std::ifstream in{ Platform::GamePath("Data/F4SE/Plugins/F4Multiplayer/about.txt"), std::ios::binary };
@@ -921,6 +935,7 @@ namespace UiPages
 			if (inPanel && !ReleaseNotes().empty()) {
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
+			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
 			Show(body, std::move(rows));
 		}
 
