@@ -8,6 +8,8 @@
 #include <iterator>
 #include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "game/StandInRide.h"
 #include "game/StandInSeat.h"
@@ -185,6 +187,104 @@ namespace StandInRideSeat
 			}
 		}
 		return std::nullopt;
+	}
+
+	// A seat keyword on a stand-in's own reference (FreeSeat chose it, given just before its first snap).
+	struct Lent
+	{
+		std::uint32_t actor = 0;    // the stand-in carrying it
+		std::size_t   seat = 0;     // an index into SEATS
+		std::uint32_t vehicle = 0;  // the bird it was given in (our copy's form ID)
+	};
+
+	// Where a stand-in carrying a keyword is: in a bird's seat (any actor's: still seated, or getting out), out of every
+	// one, or gone (no reference to take it from: it went, and its keyword with it).
+	enum class Where
+	{
+		kInBird,
+		kOut,
+		kGone,
+	};
+
+	// The seat keywords one friend's stand-ins carry: the one given to its stand-in now (to be seated in, or seated in), and
+	// those owed back. A keyword is taken off only a stand-in out of every bird, never from under a seated rider (the
+	// engine seats a rider by its keyword: taken away while it sits, the seat it is in, or is being let out of, is named by
+	// none). So a given seat that becomes nobody's (it stood up, it rides standing, its ride moved to another bird or none,
+	// somebody holds that seat now, a loading screen, a new stand-in) while its stand-in is still in a bird is owed, and
+	// taken off once that stand-in is out (Settle), whatever its friend's ride does meanwhile. A stand-in deleted takes its
+	// keyword along with its reference (Drop).
+	struct SeatKeys
+	{
+		std::optional<Lent> given;
+		std::vector<Lent>   owed;
+
+		// The given seat is nobody's any more. Returns it when it is to be taken off now (its stand-in out of every bird);
+		// still in one it is owed instead, and gone it is dropped.
+		std::optional<Lent> TakeBack(Where a_where)
+		{
+			if (!given) {
+				return std::nullopt;
+			}
+			const auto lent = *given;
+			given.reset();
+			if (a_where == Where::kOut) {
+				return lent;
+			}
+			if (a_where == Where::kInBird) {
+				owed.push_back(lent);
+			}
+			return std::nullopt;
+		}
+
+		// Each update: the owed keywords whose stand-in is out of every bird now, to be taken off (and no longer owed). One
+		// whose stand-in is gone is dropped; one still in a bird stays owed. a_where(actor) -> Where.
+		template <class WhereOf>
+		std::vector<Lent> Settle(WhereOf&& a_where)
+		{
+			std::vector<Lent> out;
+			std::vector<Lent> still;
+			for (const auto& lent : owed) {
+				switch (a_where(lent.actor)) {
+				case Where::kOut:
+					out.push_back(lent);
+					break;
+				case Where::kInBird:
+					still.push_back(lent);
+					break;
+				case Where::kGone:
+					break;
+				}
+			}
+			owed = std::move(still);
+			return out;
+		}
+
+		// The stand-in is deleted: its keyword goes with its reference, and nothing is taken off it (it may still be seated).
+		void Drop()
+		{
+			given.reset();
+			owed.clear();
+		}
+
+		// Every seat on one of its stand-ins now, given or owed (a stand-in getting out still sits in it): no other stand-in
+		// is given it in that bird (SeatsGiven).
+		void AddTo(std::vector<Given>& a_out) const
+		{
+			if (given) {
+				a_out.push_back({ .vehicle = given->vehicle, .seat = given->seat });
+			}
+			for (const auto& lent : owed) {
+				a_out.push_back({ .vehicle = lent.vehicle, .seat = lent.seat });
+			}
+		}
+	};
+
+	// The seat given is no longer its seat while it is not sitting in it (not in our copy's seat): the bird its ride is in
+	// now (a_vehicle, 0 none) is another than the one it was given in, or somebody holds that seat now (a_held). It is then
+	// taken back (SeatKeys::TakeBack: owed while it is still in a bird) and a seat chosen afresh.
+	constexpr bool Moved(const Lent& a_given, std::uint32_t a_vehicle, SeatMask a_held, bool a_inTarget)
+	{
+		return !a_inTarget && (a_given.vehicle != a_vehicle || (a_held & SeatBit(a_given.seat)) != 0);
 	}
 
 	// Whether a_spot (in the bird's frame) is somebody's.

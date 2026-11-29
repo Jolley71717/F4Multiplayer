@@ -205,9 +205,7 @@ namespace RemotePlayers
 			std::optional<ArmorFrames::PlayTime> rideSeatMissedAt;  // seated, its ride has not found that bird since (StandInRideSeat::Bridge)
 			bool                 rideSeatMissLogged = false;  // a miss was said for this seating
 			bool                 rideSeatGaveUp = false; // its seat did not carry it on this ride: not sent in again
-			std::optional<std::size_t> rideSeatGiven;    // the seat keyword (StandInRideSeat::SEATS) given to this stand-in now, on its reference
-			std::uint32_t        rideSeatVehicle = 0;    // the bird that seat was given in (our copy's form ID)
-			bool                 rideSeatGiveBack = false;  // stood up: its keyword is taken back once it is out of the bird
+			StandInRideSeat::SeatKeys rideSeatKeys;      // the seat keyword given to its stand-in now, and those owed back once out of the bird
 			std::optional<StandInRideSeat::SeatSpot> rideSeatSpot;  // its seat's own spot in our copy, once it sits
 			bool                 rideSeatCarry = false;  // that seat does not carry it: Puppets keeps it there (Mount::carry)
 			std::optional<ArmorFrames::PlayTime> rideSeatOffSince;   // off that spot by more than SEAT_OFF since
@@ -2042,25 +2040,54 @@ namespace RemotePlayers
 		std::uint32_t rideSeatClashed = 0;     // ... and seats the engine gave one that were somebody's (our player's, Danse's)
 		std::uint32_t rideSeatBridged = 0;     // ... and moments a seated one's ride did not find its bird, kept seated through
 
-		// Takes back the seat keyword the stand-in a_player.rideSeatActor was given (StandInRideSeat::FreeSeat) from its
-		// reference, so its next ride is given a seat afresh by who is aboard then (our companion may hold the one it had),
-		// and no other stand-in counts it as given.
+		// Where a stand-in carrying a seat keyword is (StandInRideSeat::Where): in any actor's seat (seated, or still being
+		// let out), out of every one, or gone.
+		StandInRideSeat::Where SeatWhere(std::uint32_t a_actor)
+		{
+			const auto actor = a_actor != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_actor) : nullptr;
+			if (!actor || actor->IsDeleted()) {
+				return StandInRideSeat::Where::kGone;
+			}
+			const auto in = Puppets::FurnitureOf(actor);
+			return in && in->As<RE::Actor>() ? StandInRideSeat::Where::kInBird : StandInRideSeat::Where::kOut;
+		}
+
+		// Takes a seat keyword off the stand-in it was given to. Only ever for one out of every bird (SeatKeys).
+		void TakeSeatKeyword(const StandInRideSeat::Lent& a_lent)
+		{
+			const auto keyword = SeatKeyword(a_lent.seat);
+			const auto actor = a_lent.actor != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_lent.actor) : nullptr;
+			if (keyword && actor && static_cast<const RE::IKeywordFormBase&>(*actor).HasKeyword(keyword)) {
+				actor->RemoveKeyword(keyword);
+			}
+		}
+
+		// Takes back the seat keyword its stand-in was given (StandInRideSeat::FreeSeat), so its next ride is given a seat
+		// afresh by who is aboard then (our companion may hold the one it had): off its reference now when it is out of every
+		// bird, else owed and taken off once it is out (SettleSeatKeys), never from under a seated rider. No other stand-in
+		// is given it while it is owed.
 		void GiveSeatBack(RemotePlayer& a_player)
 		{
-			if (a_player.rideSeatGiven) {
-				const auto keyword = SeatKeyword(*a_player.rideSeatGiven);
-				const auto actor = a_player.rideSeatActor != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_player.rideSeatActor) : nullptr;
-				if (keyword && actor && static_cast<const RE::IKeywordFormBase&>(*actor).HasKeyword(keyword)) {
-					actor->RemoveKeyword(keyword);
+			if (const auto& given = a_player.rideSeatKeys.given) {
+				if (const auto now = a_player.rideSeatKeys.TakeBack(SeatWhere(given->actor))) {
+					TakeSeatKeyword(*now);
 				}
 			}
-			a_player.rideSeatGiven.reset();
-			a_player.rideSeatVehicle = 0;
-			a_player.rideSeatGiveBack = false;
+		}
+
+		// The keywords owed back whose stand-in is out of every bird now are taken off it. Each update, before anything else.
+		void SettleSeatKeys(RemotePlayer& a_player)
+		{
+			if (a_player.rideSeatKeys.owed.empty()) {
+				return;
+			}
+			for (const auto& lent : a_player.rideSeatKeys.Settle(SeatWhere)) {
+				TakeSeatKeyword(lent);
+			}
 		}
 
 		// The ride seat's tries, its spot and its seatings are for one stand-in: a new one starts afresh (its ride's draw and
-		// give-up stand). The seat keyword it was given is taken back first.
+		// give-up stand). The seat keyword it was given is taken back first (owed while it is still in a bird).
 		void ForgetRideSeat(RemotePlayer& a_player)
 		{
 			GiveSeatBack(a_player);
@@ -2093,11 +2120,9 @@ namespace RemotePlayers
 			}
 			const auto in = Puppets::FurnitureOf(a_actor);
 			const auto inActor = in ? in->As<RE::Actor>() : nullptr;
-			// Stood up: its seat keyword is taken back once the engine has let it out of the bird (never from under a seated
-			// rider), so its next ride is given a seat afresh.
-			if (a_player.rideSeatGiveBack && !inActor) {
-				GiveSeatBack(a_player);
-			}
+			// Stood up (or forgotten, or its seat moved) while still in a bird: its seat keyword is taken back once the engine
+			// has let it out (never from under a seated rider), so its next ride is given a seat afresh.
+			SettleSeatKeys(a_player);
 			if (!a_player.ride && !inActor && !a_player.rideSeatHeld) {
 				return;  // nothing ridden, nothing to get out of
 			}
@@ -2231,27 +2256,32 @@ namespace RemotePlayers
 			facts.gaveUp = a_player.rideSeatGaveUp;
 			// The seat it is to be sent into: a seat keyword nobody aboard carries (StandInRideSeat::FreeSeat) and no other
 			// friend's stand-in was given in this bird, seated or still on its way in (two sent in on one update took the same
-			// seat), else the one it was given while that stays free. One given in another bird, or now held by somebody
-			// while it is not in it yet, is taken back and a seat chosen afresh. Without one the engine has no seat for it.
+			// seat), else the one it was given while that stays free. Seats owed back, still on a stand-in getting out of one
+			// (StandInRideSeat::SeatKeys), are held too, ours among them. One given in another bird (or none: their ride
+			// ended, our player got off), or now held by somebody, while it is not in it, is taken back (owed while it is still
+			// in a bird) and a seat chosen afresh. Without one the engine has no seat for it.
 			const auto vehicleId = a_vehicle ? a_vehicle->GetFormID() : 0;
 			std::vector<StandInRideSeat::Given> others;
 			for (const auto& [id, other] : players) {
-				if (id != a_player.id && other.rideSeatGiven) {
-					others.push_back({ .vehicle = other.rideSeatVehicle, .seat = *other.rideSeatGiven });
+				if (id != a_player.id) {
+					other.rideSeatKeys.AddTo(others);
 				}
 			}
+			for (const auto& lent : a_player.rideSeatKeys.owed) {
+				others.push_back({ .vehicle = lent.vehicle, .seat = lent.seat });
+			}
 			const auto seatHeld = static_cast<StandInRideSeat::SeatMask>(StandInRideSeat::SeatsHeld(a_player.rideOccupants) | StandInRideSeat::SeatsGiven(others, vehicleId));
-			if (a_player.rideSeatGiven && !a_player.rideSeatGiveBack && !facts.inTarget &&
-				(a_player.rideSeatVehicle != vehicleId || (seatHeld & StandInRideSeat::SeatBit(*a_player.rideSeatGiven)) != 0)) {
+			const auto& given = a_player.rideSeatKeys.given;
+			if (given && StandInRideSeat::Moved(*given, vehicleId, seatHeld, facts.inTarget)) {
 				GiveSeatBack(a_player);
 			}
-			const auto seat = StandInRideSeat::FreeSeat(seatHeld, a_player.rideSeatGiveBack ? std::nullopt : a_player.rideSeatGiven);
+			const auto seat = StandInRideSeat::FreeSeat(seatHeld, given ? std::optional<std::size_t>{ given->seat } : std::nullopt);
 			facts.seatFree = seat.has_value() && SeatKeyword(*seat) != nullptr;
 
 			// What the engine answered the last snap, said once it has: false means it found no seat for it.
 			if (const auto answer = Puppets::TakeSnapAnswer(a_actor)) {
 				REX::INFO("RemotePlayers: player {} stand-in {:08X}: the engine answered its SnapIntoInteraction {} (seat {}; aboard: {})", a_player.id, a_actor->GetFormID(),
-					*answer ? "true (it took it in)" : "false (no seat for it)", a_player.rideSeatGiven ? StandInRideSeat::SeatName(*a_player.rideSeatGiven) : std::string_view{ "none given" },
+					*answer ? "true (it took it in)" : "false (no seat for it)", given ? StandInRideSeat::SeatName(given->seat) : std::string_view{ "none given" },
 					SeatsText(seatHeld));
 			}
 
@@ -2268,10 +2298,8 @@ namespace RemotePlayers
 						++rideSeatMisses;
 					}
 				}
-				// Riding standing: the seat it was given is nobody's (taken back once it is out of the bird).
-				if (a_player.rideSeatGiven) {
-					a_player.rideSeatGiveBack = true;
-				}
+				// Riding standing (out of every bird: Choose rides only such a one): the seat it was given is nobody's.
+				GiveSeatBack(a_player);
 				break;
 			case StandInRideSeat::Act::kEnter:
 				{
@@ -2279,17 +2307,15 @@ namespace RemotePlayers
 					a_player.rideSeatTriedAt = a_played;
 					// The seat's keyword first (Choose sends it in only with one free): the engine seats a rider at the bird's
 					// connect point its keyword names, and a stand-in's base carries none. Given on the reference, at once (the
-					// snap runs a frame or more later), one at a time: taken back as it stands up (GiveSeatBack).
-					if (a_player.rideSeatGiven && *a_player.rideSeatGiven != *seat) {
-						GiveSeatBack(a_player);
+					// snap runs a frame or more later), one at a time: taken back as it stands up (GiveSeatBack, once it is out).
+					if (a_player.rideSeatKeys.given && a_player.rideSeatKeys.given->seat != *seat) {
+						GiveSeatBack(a_player);  // out of every bird (Choose sends in only such a one): off at once
 					}
 					const auto keyword = SeatKeyword(*seat);
 					if (!static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(keyword)) {
 						a_actor->AddKeyword(keyword);
 					}
-					a_player.rideSeatGiven = seat;
-					a_player.rideSeatVehicle = vehicleId;
-					a_player.rideSeatGiveBack = false;
+					a_player.rideSeatKeys.given = StandInRideSeat::Lent{ .actor = a_actor->GetFormID(), .seat = *seat, .vehicle = vehicleId };
 					const bool asked = Puppets::Enter(a_actor, a_vehicle, Puppets::Entry::kSnap);
 					Puppets::Hold(a_actor, true);
 					a_player.rideSeatHeld = true;
@@ -2310,9 +2336,7 @@ namespace RemotePlayers
 					const bool stood = Puppets::StandUp(a_actor);
 					a_player.rideSeatHeld = false;
 					a_player.rideSeatIn = false;
-					if (a_player.rideSeatGiven) {
-						a_player.rideSeatGiveBack = true;  // its keyword taken back once it is out of the bird
-					}
+					GiveSeatBack(a_player);  // still in the bird it was told to stand up out of: owed, taken off once it is out
 					a_player.rideSeatSpot.reset();
 					a_player.rideSeatTaken = false;
 					a_player.rideSeatCarry = false;
@@ -2381,7 +2405,10 @@ namespace RemotePlayers
 			}
 			// A seat on what its friend rides too (a vertibird's: StandInRideSeat), before a save among the rest: the stand-in
 			// placed again after it rides standing, and sits again by the same rules. The engine's answer to a snap still
-			// on its way is dropped with it (the map holds only so many).
+			// on its way is dropped with it (the map holds only so many). Its seat keyword is not taken off: it may still be
+			// seated (StandUp above lets it go a frame or more later), and the keyword goes with the reference being deleted
+			// (one made again starts with none, whatever form ID it is given).
+			a_player.rideSeatKeys.Drop();
 			ForgetRideSeat(a_player);
 			Puppets::ForgetSnapAnswer(actor ? actor->GetFormID() : a_player.registeredId);
 			// The seat's tries were for this stand-in: one made again may be given the same form ID, and it inherited the
@@ -4458,7 +4485,8 @@ namespace RemotePlayers
 				remote.seatReadySince.reset();
 			}
 			// So does one in a seat of our copy of what its friend rides (StandInRideSeat), or on its way into one: it rides
-			// standing after the load, and is sent in again by the same rules.
+			// standing after the load, and is sent in again by the same rules. Its seat keyword stays on it until the engine
+			// has let it out (ForgetRideSeat owes it back, and the next updates take it off once it is out).
 			if (actor && loading && (remote.rideSeatHeld || remote.rideSeatIn)) {
 				Puppets::StandUp(actor);
 				ForgetRideSeat(remote);
@@ -4897,7 +4925,7 @@ namespace RemotePlayers
 			// Whether its stand-in sits in a seat of our copy (StandInRideSeat), why or why not, and the counts for every friend.
 			if (remote.ride || remote.rideSeatHeld || remote.rideSeatIn) {
 				armor += std::format(" rideSeat={} seat={} held={} carry={} tries={} seatings={} clashes={} gaveUp={} missed={} ourRide={:08X} ourMarker={} flown={:.0f} aboard={} beside={} seatsTaken={} stands={} misses={} notCarried={} clashed={} bridged={} ridesBeside={}",
-					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatGiven ? StandInRideSeat::SeatName(*remote.rideSeatGiven) : std::string_view{ "-" }, remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
+					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatKeys.given ? StandInRideSeat::SeatName(remote.rideSeatKeys.given->seat) : std::string_view{ "-" }, remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
 					remote.rideSeatClashes, remote.rideSeatGaveUp, remote.rideSeatMissedAt.has_value(), ourRide, ourRideMarker, ourBoard.farthest, remote.rideOccupants.size(), remote.rideBeside.has_value(), rideSeatsTaken,
 					rideSeatStands, rideSeatMisses, rideSeatNotCarried, rideSeatClashed, rideSeatBridged, ridesBeside);
 			}
