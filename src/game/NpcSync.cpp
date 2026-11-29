@@ -19,6 +19,7 @@
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
 #include "game/MirrorGait.h"
+#include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/NpcClaims.h"
 #include "game/NpcHands.h"
@@ -1502,6 +1503,20 @@ namespace NpcSync
 			if (a_now - snaps.back().received > STALE_AFTER) {
 				state.speed = 0.0f;
 			}
+			// The path from the state it is on its way from, then where it is now and on through the states after (MotionPath.h):
+			// the engine moves it at the time of its frame (FrameClock.h), which can be a little before this moment, and there it
+			// is on its way from that state, not standing where this moment has it (as StateBuffer does for a stand-in).
+			MotionPath::Path path;
+			if (next < snaps.size() && snaps[next].state.cell == state.cell && snaps[next].state.worldspace == state.worldspace) {
+				const auto& from = snaps[next];
+				path.Add({ from.received + behind, from.state.x, from.state.y, from.state.z, from.state.heading });
+			}
+			const auto ahead = MotionPath::Ahead({ a_now, state.x, state.y, state.z, state.heading }, state.cell, state.worldspace, snaps, next, behind, &Snapshot::received);
+			for (std::uint8_t i = 0; i < ahead.count && path.Add(ahead.points[i]); ++i) {
+			}
+			// Gliding (Puppets::Drive::kGlide), its velocity is its path's over two of the gaps its states come at.
+			constexpr std::size_t GAPS = 4;
+			const float           gap = snaps.size() > GAPS ? std::chrono::duration<float>(snaps.back().received - snaps[snaps.size() - 1 - GAPS].received).count() / GAPS : 0.0f;
 			return Puppets::Motion{
 				.position = { state.x, state.y, state.z },
 				.heading = state.heading,
@@ -1512,7 +1527,8 @@ namespace NpcSync
 				.gait = state.gait,
 				.gaitRate = state.gaitRate,
 				.ownerAim = ownerAim,
-				.path = MotionPath::Ahead({ a_now, state.x, state.y, state.z, state.heading }, state.cell, state.worldspace, snaps, next, behind, &Snapshot::received),
+				.path = path,
+				.lookAhead = gap > 0.0f ? MotionDrive::LookAheadFor(gap) : 0.0f,
 			};
 		}
 
