@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T18:28:36+00:00",
+ "updated": "2026-11-29T19:49:33+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -961,6 +961,14 @@
    "stage": 0,
    "note": "Asked for on 0.9.1; not started.",
    "desc": "When a friend uses a workbench, chem station, cooking station or armor or weapon bench, their character does not show them using it in your game."
+  },
+  {
+   "id": "6sfv",
+   "title": "Friend's game hangs for good going through a load door right after the host (our thread spins at 100% during the load)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": "Rig hang during the door repro on main; being looked into"
   },
   {
    "id": "6tba",
@@ -2088,8 +2096,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed at e79f55b4 (wall clock fix); rig re-run in progress",
+   "stage": 1,
+   "note": "Flat movement fixed on the rig; jumps still jitter, being fixed",
    "pr": 697
   },
   {
