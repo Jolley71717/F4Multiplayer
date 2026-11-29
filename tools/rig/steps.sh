@@ -2999,16 +2999,22 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in"
 	return 0
 }
-# A friend's wire to a radiator with an unwired light already in its range: the light powered on both games. The host's game
-# strings a friend's wire without PowerUtils::UpdateMovingWirelessItem on its ends (SharedWorkshop.h, WireStep), whose radiator
-# half connects a radiator's receivers in range; this holds that nothing is lost without it (MakeReferenceStatic connects them
-# as each piece is placed, and AddConnection carries them into the merged grid). If it fails, the fix is that call on radiator
-# ends alone, never on receivers. Set-up by console, said so: the host's pylon and light are made where wsreport place puts
-# them, moved by setpos (the pylon 300 units to the side of the step's generator, so it can't snap to it; the light 100 units
-# from the pylon, well inside its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's
-# steps (wsfinish), the pylon first. The control: before the wire the host's light is unpowered (no other power reaches that
-# spot). Then the VM wires the generator's copy to the pylon's copy (a request the host strings). Asserted: the host's light is
-# powered within 20 s, and the VM's copy of it shows the host's power and is lit.
+# A wire to a radiator with unwired lights already in its range: the lights powered in both games, whichever game strings it.
+# PowerUtils::UpdateMovingWirelessItem's radiator half connects a radiator's receivers in range that it doesn't reach yet; the
+# host's game runs it on a friend's wire's radiator ends (SharedWorkshop.h, WireStep::kRadiatorWireless), never on a receiver
+# end, and dev wswire does the same for the host's own wire. Without it this check failed (2026-11-24, twice): a light placed
+# in range of a pylon that already stood on an unpowered grid with another receiver isn't connected when it is placed
+# (Workshop::ExtraData::UpdateWirelessConnection looks at the grids, then at radiators no grid holds yet), and the wire to the
+# pylon left it dark in both games. Those runs had a bulb in the pylon's range by accident (the unopened-bench set-up's build,
+# applied, never scrapped); this check now makes that case on purpose: bulb A placed first, the pylon, then bulb B, so the pylon
+# reaches A and B is on no grid (said in the report: "B on no grid before the wire", or a WARN when the engine connected it after
+# all, and the check still runs). Set-up by console, said so: the host's pieces are made where wsreport place puts them, moved
+# by setpos (each pylon 300 or more units from any generator so nothing snaps; the bulbs 100 units from their pylon, well inside
+# its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's steps (wsfinish). Each case has
+# its own small generator, so no light goes dark for want of power. The control: before the wire neither bulb is powered.
+# - the VM's wire (a request the host strings): from the VM's copy of the host's generator to the pylon's copy. Asserted: both of
+#   the host's bulbs powered within 20 s, both of the VM's copies show the host's power and are lit.
+# - the host's wire (dev wswire, the radiator half included): the VM's copies of both bulbs show the host's power and are lit.
 SWS_RADIATOR=${SWS_RADIATOR:-0015D76F}   # WorkshopPowerPylon01 (PowerRadiation 500); 000C01C6 is the wall conduit (WorkshopPowerConnectorWall01)
 _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host piece made, moved there, reported and finished; prints its reference (a FAIL goes to stderr, out of the caller's $(...))
 	local out r; out=$(host "wsreport place $1 $SANCT_BENCH quiet"); r=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
@@ -3020,32 +3026,60 @@ _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host 
 	case "$out" in finished*) ;; *) fail "$5: precondition: the host's finish ran on its $r" "$out" >&2; echo ""; return 1;; esac
 	echo "$r"
 }
-_sws_radiator() {  # _sws_radiator <the host's generator> <its copy on the VM>
-	local gen=$1 vg=$2 label="sharedws (VM wire to a pylon, light in its range)" i x y z p l vp vl out
-	if [ -z "$gen" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and its VM copy are known" "generator '$gen' copy '$vg'"; return 1; fi
+_sws_add() { awk -v a="$1" -v b="$2" 'BEGIN{printf "%.1f", a + b}'; }
+_sws_radiator_case() {  # _sws_radiator_case <who wires: vm|host> <x offset> <the step's generator>: one pylon case (above)
+	local who=$1 dx=$2 gen=$3 label i x y z px g p a b va vb vg vp out grid ab
+	label="sharedws ($who wire to a pylon, two unwired bulbs in its range)"
 	i=$(host "refinfo $gen"); x=$(field "$i" x); y=$(field "$i" y); z=$(field "$i" z)
 	if [ -z "$x" ] || [ -z "$y" ] || [ -z "$z" ]; then setup_fault "$label: set-up: the generator's position" "$(cut -c1-160 <<<"$i")"; return 1; fi
+	px=$(_sws_add "$x" "$dx")
 	win_mark sws host; win_mark sws vm
-	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	g=$(_sws_host_piece_at "$SWS_GENERATOR" "$px" "$(_sws_add "$y" -400)" "$z" "$label"); [ -z "$g" ] && return 1
+	a=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" -100)" "$z" "$label"); [ -z "$a" ] && return 1
 	sleep 2
-	l=$(_sws_host_piece_at "$SWS_LIGHT" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$(awk -v a="$y" 'BEGIN{printf "%.1f", a + 100}')" "$z" "$label"); [ -z "$l" ] && return 1
+	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$px" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	sleep 2
+	b=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" 100)" "$z" "$label"); [ -z "$b" ] && return 1
 	sleep 3
-	if _sws_host_powered "$l"; then fail "$label: the control: before the wire the host's light by the pylon is unpowered" "$(host "wsinfo $l" | cut -c1-160) (another radiator reaches that spot?)"; return 1; fi
-	pass "$label: the control: before the wire the host's light by the pylon is unpowered" "pylon $p, light $l: powered=$(field "$(host "wsinfo $l")" powered)"
-	wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$l"
-	vp=$(_sws_copy_of vm "$p"); vl=$(_sws_copy_of vm "$l")
-	if [ -z "$vp" ] || [ -z "$vl" ]; then fail "$label: the VM has copies of the host's pylon and light" "pylon copy '$vp' light copy '$vl'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
+	if _sws_host_powered "$a" || _sws_host_powered "$b"; then fail "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "A: $(host "wsinfo $a" | cut -c1-120) | B: $(host "wsinfo $b" | cut -c1-120) (another radiator reaches that spot?)"; return 1; fi
+	grid=$(host "wsgrid $SANCT_BENCH")
+	ab="pylon $p, bulb A $a (on a grid: $(_sws_grid_has host "$a" && echo yes || echo no)), bulb B $b (on a grid: $(_sws_grid_has host "$b" && echo yes || echo no))"
+	pass "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "$ab"
+	if _sws_grid_has host "$b"; then warn "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "the engine connected it when it was placed: $(cut -c1-200 <<<"$grid")"
+	else pass "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "$(cut -c1-160 <<<"$grid")"; fi
+	wait_for 15 _sws_has_copy vm "$g"; wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$a"; wait_for 15 _sws_has_copy vm "$b"
+	vg=$(_sws_copy_of vm "$g"); vp=$(_sws_copy_of vm "$p"); va=$(_sws_copy_of vm "$a"); vb=$(_sws_copy_of vm "$b")
+	if [ -z "$vg" ] || [ -z "$vp" ] || [ -z "$va" ] || [ -z "$vb" ]; then fail "$label: the VM has copies of the host's generator, pylon and bulbs" "generator '$vg' pylon '$vp' A '$va' B '$vb'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
 	win_mark sws host; win_mark sws vm
-	out=$(vm "wswire $vg $vp")
-	case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
-	if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
-	else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
-	if wait_for 20 _sws_host_powered "$l"; then pass "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
-	else fail "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
-	if wait_for 10 _sws_lit vm "$vl"; then pass "$label: the VM's copy of that light shows the host's power and is lit" "$(vm "wsinfo $vl" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
-	else fail "$label: the VM's copy of that light shows the host's power and is lit" "copy $vl: $(vm "wsinfo $vl" | cut -c1-200)"; fi
+	if [ "$who" = vm ]; then
+		out=$(vm "wswire $vg $vp")
+		case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
+		if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+		else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
+		sleep 1
+		if grep -qE "WorkshopSync: wire [0-9A-F]{8} strung from .*$p\(radiates [0-9]+: its receivers gathered\)" "$(win_read sws host)"; then pass "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -oE "WorkshopSync: wire [0-9A-F]{8} strung from [^;]*" "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"
+		else fail "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -E 'WorkshopSync: wire [0-9A-F]{8} strung' "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"; fi
+	else
+		out=$(host "wswire $g $p")
+		case "$out" in wire*"receivers gathered"*) pass "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out";; *) fail "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out"; return 1;; esac
+	fi
+	for i in "A $a" "B $b"; do
+		set -- $i
+		if wait_for 20 _sws_host_powered "$2"; then pass "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
+		else fail "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
+	done
+	for i in "A $va" "B $vb"; do
+		set -- $i
+		if wait_for 10 _sws_lit vm "$2"; then pass "$label: the VM's copy of bulb $1 shows the host's power and is lit" "$(vm "wsinfo $2" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
+		else fail "$label: the VM's copy of bulb $1 shows the host's power and is lit" "copy $2: $(vm "wsinfo $2" | cut -c1-200)"; fi
+	done
 	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference"
 	return 0
+}
+_sws_radiator() {  # _sws_radiator <the host's generator>: the pylon cases, the VM's wire east of the generator and the host's west
+	if [ -z "$1" ]; then fail "sharedws (pylon): precondition: the host's generator is known" "generator '$1'"; return 1; fi
+	_sws_radiator_case vm 400 "$1"
+	_sws_radiator_case host -500 "$1"
 }
 # The real hooks, not the dev commands: workshop mode on the VM, its camera aimed at the middle of a copy's 3D (turnto ... aim),
 # a key pressed only once workshop mode highlights that copy with nothing held (dev workshop selected=; the wire's second end: with
@@ -3760,9 +3794,13 @@ step_sharedws_power() {
 		else warn "sharedws: a build at a workshop the host never opened is refused as such" "Sanctuary's bench had its workshop data already (an earlier run opened it): applied instead"; fi
 	else fail "sharedws: a build at a workshop the host never opened is answered" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; fi
 	[ -n "$unopened" ] && vm "wsscrap $unopened" >/dev/null
+	# Applied, that build left the host's bulb standing by the workbench, on no list: in the pylon's range it put the pylon on a
+	# grid before the check's light was placed (2026-11-24, both failing runs). The host's piece is scrapped by the host now.
+	local hb; hb=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_LIGHT\) built for player" "$(win_read sws host)" | head -1 | cut -d" " -f2)
+	if [ -n "$hb" ]; then _sws_placed host "$hb"; host "wsscrap $hb" >/dev/null; fi
 	if _ws_enter host; then sleep 3; _ws_exit host; pass "sharedws: set-up: the host opened Sanctuary's workshop once (its workshop data made)" "ok"; else setup_fault "sharedws: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
 	_sws_one_way host vm || return
-	_sws_radiator "$SWS_HG" "$SWS_VG"
+	_sws_radiator "$SWS_HG"
 	# the real hooks (workshop mode's own keys), the host in workshop mode, a bed, and a save in the pending window
 	if [ -n "$SWS_VG" ] && [ -n "$SWS_VL" ]; then _sws_real_hooks "$SWS_VG" "$SWS_VL"; else fail "sharedws (real hooks): the VM has copies of both the host's pieces" "generator '$SWS_VG' light '$SWS_VL'"; fi
 	_sws_host_busy

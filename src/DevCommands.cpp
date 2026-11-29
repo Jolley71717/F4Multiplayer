@@ -3121,11 +3121,14 @@ namespace DevCommands
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
 			addConnection(data, *from, *to, wire.get());
+			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
+			// friend runs it: so the rig's host-side wire powers what the player's own would.
+			const auto radiators = WorkshopSync::GatherAtRadiatorsForDev(*from, *to, *bench);
 			wire->SetLinkedRef(bench, keyword);
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X}", wire->GetFormID());
+			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
