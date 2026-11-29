@@ -205,6 +205,7 @@ namespace RemotePlayers
 			std::optional<ArmorFrames::PlayTime> rideSeatMissedAt;  // seated, its ride has not found that bird since (StandInRideSeat::Bridge)
 			bool                 rideSeatMissLogged = false;  // a miss was said for this seating
 			bool                 rideSeatGaveUp = false; // its seat did not carry it on this ride: not sent in again
+			std::optional<std::size_t> rideSeatGiven;    // the seat keyword (StandInRideSeat::SEATS) this stand-in was given; it keeps it
 			std::optional<StandInRideSeat::SeatSpot> rideSeatSpot;  // its seat's own spot in our copy, once it sits
 			bool                 rideSeatCarry = false;  // that seat does not carry it: Puppets keeps it there (Mount::carry)
 			std::optional<ArmorFrames::PlayTime> rideSeatOffSince;   // off that spot by more than SEAT_OFF since
@@ -1854,6 +1855,42 @@ namespace RemotePlayers
 		// Everybody the engine has in a seat of a_vehicle but a_standIn: our player, and every actor in high process (a
 		// quest's passenger such as Danse, a companion, the pilot, another friend's stand-in), by the marker they are in and
 		// where they are in a_frame.
+		// The seat keyword StandInRideSeat::SEATS names at a_seat (looked up once), or null when the game has none.
+		RE::BGSKeyword* SeatKeyword(std::size_t a_seat)
+		{
+			static const auto keywords = [] {
+				std::array<RE::BGSKeyword*, StandInRideSeat::SEATS.size()> out{};
+				for (std::size_t i = 0; i < out.size(); ++i) {
+					out[i] = RE::TESForm::GetFormByID<RE::BGSKeyword>(StandInRideSeat::SEATS[i].form);
+				}
+				return out;
+			}();
+			return a_seat < keywords.size() ? keywords[a_seat] : nullptr;
+		}
+
+		// The seat keywords a_actor carries: its base's, its own reference's (a stand-in's given seat), its aliases'.
+		StandInRideSeat::SeatMask SeatsOf(const RE::Actor* a_actor)
+		{
+			StandInRideSeat::SeatMask seats = 0;
+			for (std::size_t i = 0; a_actor && i < StandInRideSeat::SEATS.size(); ++i) {
+				if (const auto keyword = SeatKeyword(i); keyword && static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(keyword)) {
+					seats = static_cast<StandInRideSeat::SeatMask>(seats | StandInRideSeat::SeatBit(i));
+				}
+			}
+			return seats;
+		}
+
+		std::string SeatsText(StandInRideSeat::SeatMask a_seats)
+		{
+			std::string out;
+			for (std::size_t i = 0; i < StandInRideSeat::SEATS.size(); ++i) {
+				if ((a_seats & StandInRideSeat::SeatBit(i)) != 0) {
+					out += std::format("{}{}", out.empty() ? "" : " ", StandInRideSeat::SEATS[i].name);
+				}
+			}
+			return out.empty() ? std::string{ "none" } : out;
+		}
+
 		std::vector<StandInRideSeat::Occupant> OccupantsOf(const RE::Actor* a_vehicle, const StandInRide::Frame& a_frame, const RE::Actor* a_standIn)
 		{
 			std::vector<StandInRideSeat::Occupant> out;
@@ -1867,7 +1904,7 @@ namespace RemotePlayers
 					return;
 				}
 				const auto& at = a_actor->data.location;
-				out.push_back({ .marker = middle->occupiedFurnitureMarkerID, .local = StandInRide::ToLocal(a_frame, { at.x, at.y, at.z }) });
+				out.push_back({ .marker = middle->occupiedFurnitureMarkerID, .local = StandInRide::ToLocal(a_frame, { at.x, at.y, at.z }), .seats = SeatsOf(a_actor) });
 			};
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			add(player);
@@ -1885,9 +1922,9 @@ namespace RemotePlayers
 		{
 			std::string out;
 			for (const auto& occupant : a_occupants) {
-				out += std::format("{}{} at ({:.0f},{:.0f},{:.0f})", out.empty() ? "" : ", ",
+				out += std::format("{}{} at ({:.0f},{:.0f},{:.0f}) seat {}", out.empty() ? "" : ", ",
 					occupant.marker == StandInRideSeat::NO_MARKER ? std::string{ "no marker" } : std::format("marker {}", occupant.marker), occupant.local.x, occupant.local.y,
-					occupant.local.z);
+					occupant.local.z, SeatsText(occupant.seats));
 			}
 			return out.empty() ? std::string{ "nobody" } : out;
 		}
@@ -2022,6 +2059,7 @@ namespace RemotePlayers
 			a_player.rideSeatCarry = false;
 			a_player.rideSeatOffSince.reset();
 			a_player.rideSeatWhy.reset();
+			a_player.rideSeatGiven.reset();
 		}
 
 		// Their stand-in in a seat of our copy of what they ride, while our player rides it too (StandInRideSeat.h): sent in by
@@ -2167,6 +2205,29 @@ namespace RemotePlayers
 			facts.sinceTried = a_played - a_player.rideSeatTriedAt;
 			facts.seatings = a_player.rideSeatings.count;
 			facts.gaveUp = a_player.rideSeatGaveUp;
+			// The seat it is to be sent into: a seat keyword nobody aboard carries (StandInRideSeat::FreeSeat), the one it was
+			// given while that stays free. The given one is read off the stand-in itself (a keyword stays on the reference over
+			// rides and is never taken off), so it is never given a second. Without one the engine has no seat for it.
+			const auto seatHeld = StandInRideSeat::SeatsHeld(a_player.rideOccupants);
+			const auto seatOwn = SeatsOf(a_actor);
+			std::optional<std::size_t> seatGiven;
+			for (std::size_t i = 0; i < StandInRideSeat::GIVEN_SEATS && !seatGiven; ++i) {
+				if ((seatOwn & StandInRideSeat::SeatBit(i)) != 0) {
+					seatGiven = i;
+				}
+			}
+			if (seatGiven) {
+				a_player.rideSeatGiven = seatGiven;
+			}
+			const auto seat = StandInRideSeat::FreeSeat(seatHeld, seatGiven);
+			facts.seatFree = seat.has_value() && SeatKeyword(*seat) != nullptr;
+
+			// What the engine answered the last snap, said once it has: false means it found no seat for it.
+			if (const auto answer = Puppets::TakeSnapAnswer(a_actor)) {
+				REX::INFO("RemotePlayers: player {} stand-in {:08X}: the engine answered its SnapIntoInteraction {} (seat {}; aboard: {})", a_player.id, a_actor->GetFormID(),
+					*answer ? "true (it took it in)" : "false (no seat for it)", a_player.rideSeatGiven ? StandInRideSeat::SEATS[*a_player.rideSeatGiven].name : std::string_view{ "none given" },
+					SeatsText(seatHeld));
+			}
 
 			// Told to stand and still in a seat (the engine lets go a frame or more later): standing up still, for the same
 			// reason, and nothing counted again.
@@ -2186,11 +2247,20 @@ namespace RemotePlayers
 				{
 					++a_player.rideSeatTries;
 					a_player.rideSeatTriedAt = a_played;
+					// The seat's keyword first (Choose sends it in only with one free): the engine seats a rider at the bird's
+					// connect point its keyword names, and a stand-in's base carries none. Given on the reference, at once (the
+					// snap runs a frame or more later), and kept: it is never given a second.
+					const auto keyword = SeatKeyword(*seat);
+					if (!static_cast<const RE::IKeywordFormBase&>(*a_actor).HasKeyword(keyword)) {
+						a_actor->AddKeyword(keyword);
+					}
+					a_player.rideSeatGiven = seat;
 					const bool asked = Puppets::Enter(a_actor, a_vehicle, Puppets::Entry::kSnap);
 					Puppets::Hold(a_actor, true);
 					a_player.rideSeatHeld = true;
-					REX::INFO("RemotePlayers: player {} rides {:08X} with our player (it flew {:.0f} units since they got on); stand-in {:08X} sent into a seat of it by SnapIntoInteraction (try {} of {}{})",
-						a_player.id, a_vehicle->GetFormID(), ourBoard.farthest, a_actor->GetFormID(), a_player.rideSeatTries, StandInRideSeat::MAX_TRIES, asked ? "" : ", could not be asked");
+					REX::INFO("RemotePlayers: player {} rides {:08X} with our player (it flew {:.0f} units since they got on); stand-in {:08X} given seat {} and sent into it by SnapIntoInteraction (try {} of {}{}; aboard hold: {})",
+						a_player.id, a_vehicle->GetFormID(), ourBoard.farthest, a_actor->GetFormID(), StandInRideSeat::SEATS[*seat].name, a_player.rideSeatTries, StandInRideSeat::MAX_TRIES,
+						asked ? "" : ", could not be asked", SeatsText(seatHeld));
 					break;
 				}
 			case StandInRideSeat::Act::kWait:
@@ -4786,8 +4856,8 @@ namespace RemotePlayers
 			}
 			// Whether its stand-in sits in a seat of our copy (StandInRideSeat), why or why not, and the counts for every friend.
 			if (remote.ride || remote.rideSeatHeld || remote.rideSeatIn) {
-				armor += std::format(" rideSeat={} held={} carry={} tries={} seatings={} clashes={} gaveUp={} missed={} ourRide={:08X} ourMarker={} flown={:.0f} aboard={} beside={} seatsTaken={} stands={} misses={} notCarried={} clashed={} bridged={} ridesBeside={}",
-					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
+				armor += std::format(" rideSeat={} seat={} held={} carry={} tries={} seatings={} clashes={} gaveUp={} missed={} ourRide={:08X} ourMarker={} flown={:.0f} aboard={} beside={} seatsTaken={} stands={} misses={} notCarried={} clashed={} bridged={} ridesBeside={}",
+					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatGiven ? StandInRideSeat::SEATS[*remote.rideSeatGiven].name : std::string_view{ "-" }, remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
 					remote.rideSeatClashes, remote.rideSeatGaveUp, remote.rideSeatMissedAt.has_value(), ourRide, ourRideMarker, ourBoard.farthest, remote.rideOccupants.size(), remote.rideBeside.has_value(), rideSeatsTaken,
 					rideSeatStands, rideSeatMisses, rideSeatNotCarried, rideSeatClashed, rideSeatBridged, ridesBeside);
 			}

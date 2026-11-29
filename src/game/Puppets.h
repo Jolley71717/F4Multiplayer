@@ -366,6 +366,10 @@ namespace Puppets
 	// put passengers in one; it is never activated by the puppet.
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way);
 
+	// What the engine answered the puppet's last SnapIntoInteraction (Enter, kSnap: true when it took the actor into the
+	// furniture or onto the mount), once the VM has run it; nothing until then, or once taken. Each answer is taken once.
+	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor);
+
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's
 	// copy walks off), and lets go of it (Hold). False if it was in none. A seat on an actor (a vertibird's) is left only by
 	// a stand-in, which only StandInRideSeat puts there; a mirrored NPC in one is its owner's game's.
