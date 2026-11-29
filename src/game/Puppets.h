@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "game/MirrorGait.h"
+#include "game/MotionDrive.h"
 #include "game/MotionPath.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
@@ -147,10 +148,11 @@ namespace Puppets
 		bool          animationDriven = false;  // the graph's bAnimationDriven
 		float         directionSent = 0.0f;  // the direction and speed its target says (the sender's)
 		float         speedSent = 0.0f;
+		float         directionPlayed = -1.0f;  // the Direction its legs are given this update (gliding, the drawn one: Legs); -1 none written
 		float         directionReal = -1.0f;  // the way it really goes this update (put to target) against its heading, a fraction of a turn; -1 standing
 		std::uint8_t  flags = 0;              // Protocol::StateFlags of its target
-		std::uint8_t  mode = 0;               // how it was moved: 0 placed on its path (the only way so far)
-		float         error = 0.0f;           // how far it was from where it is to be drawn (0 while placed)
+		MotionDrive::Moved mode = MotionDrive::Moved::kPlaced;  // how the update moved it (Drive)
+		float         error = 0.0f;           // gliding: how far it was off its path before the step (MotionDrive::Step::error); 0 placed
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

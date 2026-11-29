@@ -82,6 +82,20 @@ namespace MotionDrive
 		bool  stepped = false;   // it moved this frame (false: the frame's second update, or it started from where it was)
 	};
 
+	// How an update moved a puppet (the dev probe's mode column): put on its path by placing (the place drive, or a stand-in
+	// switching frames), glided, or put on its path while gliding (its first frame, a stall, far off, a new space).
+	enum class Moved : std::uint8_t
+	{
+		kPlaced = 0,
+		kGlided = 1,
+		kGlidePlaced = 2,
+	};
+
+	inline Moved MovedBy(bool a_glide, const Step& a_step)
+	{
+		return !a_glide ? Moved::kPlaced : a_step.placed ? Moved::kGlidePlaced : Moved::kGlided;
+	}
+
 	// The path's average velocity over [a_at, a_at + a_window]. Past the path's end it stands at its last point, so the
 	// average comes down to nothing as the path runs out: it eases to a stand where the path ends.
 	inline Vec PathVelocity(const MotionPath::Path& a_path, Clock::time_point a_at, float a_window)

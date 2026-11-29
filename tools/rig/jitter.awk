@@ -8,9 +8,12 @@
 #                     place last drawn (its 3D) was from where it was put. Mean, p95, p99, max; frames over 0.5 u.
 #   M4 vertical       sign changes of the per-frame dz it is put at (a body bobbing on stairs or a ledge), changes of its
 #                     controller's state, and changes of its friend's in-air flag, for scale
-#   M5 direction      frames whose played Direction (the sender's, dirSent) is more than 45 degrees off the way the body
-#                     really went (dirReal): the sideways run. S1: frames whose Direction read back before ours was written
-#                     differs from what we wrote the frame before by more than 45 degrees: something else wrote it.
+#   M5 direction      frames whose played Direction (dirPlayed: the sender's when placed, the drawn one when gliding) is
+#                     more than 45 degrees off the way the body really went (dirReal): the sideways run. S1: frames whose
+#                     Direction read back before ours was written differs from what we played the frame before by more
+#                     than 45 degrees: something else wrote it.
+#   drive             of its moving frames, how many were placed, glided, or put on its path while gliding (mode), and,
+#                     gliding, how far off its path it was before the step (err): mean, p95, max
 #   also              frames the graph said bAnimationDriven, frames with no controller, the engine frame time
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
@@ -45,23 +48,25 @@ who == "sme" {
 	if ($8 > 0) { ftsum += $8; ftn++ }
 	if ($20 == -1) noctrl++
 	if (n > 1 && $20 != lstate && $20 != -1 && lstate != -1) statechanges++
-	air = and(hex($29), 8) != 0
+	air = and(hex($30), 8) != 0
 	if (n > 1 && air != lair) airchanges++
 	if (n > 1 && dt > 0 && dt < 200 && speed > MOVING) {
 		m++; mt += dt
 		if ($26 == 1) driven++
+		modes[$31 + 0]++
+		if ($31 == 1) { ed[++ne] = $32; esum += $32 }
 		if ($9 == 1) {
 			f = sqrt(($13 - $10) ^ 2 + ($14 - $11) ^ 2 + ($15 - $12) ^ 2); fd[++nf] = f; fsum += f; if (f > 0.5) fover++
 			if ($16 == 1) { d = sqrt(($17 - $10) ^ 2 + ($18 - $11) ^ 2 + ($19 - $12) ^ 2); dd[++nd] = d; dsum += d; if (d > 0.5) dover++ }
 		}
-		if ($28 >= 0) {
-			dn++; if (turn($27, $28) > OFF) sideways++
+		if ($29 >= 0 && $28 >= 0) {
+			dn++; if (turn($28, $29) > OFF) sideways++
 		}
-		if ($24 >= 0 && lsent != "") { rn++; if (turn($24, lsent) > OFF) rewritten++ }
+		if ($24 >= 0 && lplayed != "" && lplayed >= 0) { rn++; if (turn($24, lplayed) > OFF) rewritten++ }
 		dz = z - lz
 		if (dz != 0) { s = dz > 0 ? 1 : -1; if (ls != 0 && s != ls) bobs++; ls = s }
 	}
-	lx = x; ly = y; lz = z; lstate = $20; lair = air; lsent = $27
+	lx = x; ly = y; lz = z; lstate = $20; lair = air; lplayed = $28
 }
 END {
 	if (who == "sme") {
@@ -72,7 +77,7 @@ END {
 		exit
 	}
 	if (m < 10) { printf "%s: too few moving frames (%d of %d rows)\n", label, m, n; exit }
-	asort(fd); asort(dd)
+	asort(fd); asort(dd); asort(ed)
 	printf "%s: %d moving frames of %d (frame %.1f ms)\n", label, m, n, ftn ? ftsum / ftn : 0
 	printf "  M3 found-put: mean %.2f p95 %.2f p99 %.2f max %.2f u, %d over 0.5 u (%.1f%%) | drawn-put: mean %.2f p95 %.2f p99 %.2f max %.2f u, %d over 0.5 u\n", \
 		nf ? fsum / nf : 0, pct(fd, nf, 0.95), pct(fd, nf, 0.99), nf ? fd[nf] : 0, fover, nf ? fover * 100 / nf : 0, \
@@ -81,4 +86,6 @@ END {
 		bobs, (mt > 0 ? bobs * 1000 / mt : 0), statechanges, airchanges, noctrl
 	printf "  M5 direction: played more than 45 deg off the way it went %d/%d (%.1f%%) | S1 Direction rewritten between our updates %d/%d | bAnimationDriven %d/%d\n", \
 		sideways, dn, dn ? sideways * 100 / dn : 0, rewritten, rn, driven, m
+	printf "  drive: placed %d, glided %d, put on its path while gliding %d | gliding, off its path: mean %.2f p95 %.2f max %.2f u\n", \
+		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
 }

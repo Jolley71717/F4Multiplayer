@@ -452,3 +452,51 @@ TEST("motion drive: the path's velocity is its average over the window ahead, ea
 	CHECK(Near(MotionDrive::PathVelocity(path, At(10.6f), 0.1f).x, 0.0f));
 	CHECK(Near(MotionDrive::PathVelocity(MotionPath::Path{}, At(10.0f), 0.1f).x, 0.0f));
 }
+
+TEST("motion drive: the probe's mode says how each update moved it")
+{
+	MotionDrive::Step step;
+	CHECK(MotionDrive::MovedBy(false, step) == MotionDrive::Moved::kPlaced);
+	CHECK(MotionDrive::MovedBy(true, step) == MotionDrive::Moved::kGlided);
+	step.placed = true;
+	CHECK(MotionDrive::MovedBy(true, step) == MotionDrive::Moved::kGlidePlaced);
+	CHECK(MotionDrive::MovedBy(false, step) == MotionDrive::Moved::kPlaced);  // placing never glides, whatever the step says
+	CHECK(static_cast<int>(MotionDrive::Moved::kPlaced) == 0);                // the trace's mode column (tools/rig/jitter.awk)
+	CHECK(static_cast<int>(MotionDrive::Moved::kGlided) == 1);
+	CHECK(static_cast<int>(MotionDrive::Moved::kGlidePlaced) == 2);
+}
+
+// The sideways run (M5 in tools/rig/jitter.awk) is the played Direction against the way the body went. Gliding, the legs
+// are given the drawn Direction, so the probe records that, not the sender's: a friend strafing whose game sent "ahead"
+// is played going right, and only the sender's Direction would count as off.
+TEST("motion drive: a strafe glided plays the way it is drawn going, not the sender's Direction")
+{
+	const auto         path = Straight();  // along +x, its heading 0 (facing +y): a strafe to the right
+	MotionDrive::State drive;
+	MotionDrive::Legs  legs;
+	const float        sent = 0.0f;  // the sender's graph said ahead
+	auto               last = MotionDrive::Advance(drive, path, At(9.5f)).position;
+	int                played = 0;
+	int                offPlayed = 0;
+	int                offSent = 0;
+	const auto         frames = Frames(60.0f, 0.3f, 9.5f + 0.016f, 10.2f, 7);
+	auto               previous = At(9.5f);
+	for (const auto at : frames) {
+		const auto  step = MotionDrive::Advance(drive, path, at);
+		const float dt = std::chrono::duration<float>(at - previous).count();
+		previous = at;
+		const float direction = legs.Next(step.velocity, step.heading, sent, step.stepped ? dt : 0.0f);
+		const float real = MotionDrive::DirectionOf(step.position - last, step.heading);
+		last = step.position;
+		if (Seconds(at) < 9.7f) {
+			continue;  // the legs' slew from the first frame's
+		}
+		++played;
+		const auto off = [](float a_a, float a_b) { const float d = MotionDrive::WrapTurn(a_a - a_b); return (std::min)(d, 1.0f - d) > 0.125f; };
+		offPlayed += off(direction, real);
+		offSent += off(sent, real);
+	}
+	CHECK(played > 20);
+	CHECK(offPlayed == 0);
+	CHECK(offSent == played);
+}

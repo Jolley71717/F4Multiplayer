@@ -940,11 +940,14 @@ namespace Puppets
 			return row;
 		}
 
-		// ... and where the update puts it: the row is kept.
-		void ProbeEnd(ProbeRow& a_row, const RE::NiPoint3& a_target, float a_heading)
+		// ... and where the update puts it, how (a_mode, with the drive's a_error) and the Direction its legs play: the row is kept.
+		void ProbeEnd(ProbeRow& a_row, const RE::NiPoint3& a_target, float a_heading, MotionDrive::Moved a_mode, float a_error, float a_played)
 		{
 			a_row.target = a_target;
 			a_row.heading = a_heading;
+			a_row.mode = a_mode;
+			a_row.error = a_error;
+			a_row.directionPlayed = a_played;
 			a_row.directionReal = a_row.hasPut ? DirectionOfStep(a_row.put, a_target, a_heading) : -1.0f;
 			std::scoped_lock l{ probeLock };
 			if (probeRows.size() >= PROBE_ROWS) {
@@ -1117,7 +1120,12 @@ namespace Puppets
 					}
 				}
 				if (probe) {
-					ProbeEnd(*probe, puppet->target.position, puppet->target.heading);
+					// How it was moved, and the Direction its legs play this update (DriveAnimation writes target.direction:
+					// gliding, the one Legs gave from the way it is drawn going, not the sender's ProbeBegin read). -1: none is
+					// written (down, or its graph not ready).
+					const auto mode = MotionDrive::MovedBy(glide, step);
+					const float played = puppet->down || !graphReady ? -1.0f : puppet->target.direction;
+					ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);

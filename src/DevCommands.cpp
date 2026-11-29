@@ -1281,8 +1281,10 @@ namespace DevCommands
 		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
 		// after the usual seven:
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
-		//          outVz dirRead speedRead animDriven dirSent dirReal flags mode err wallMs   (x y z: where the update put it,
-		//          rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our updates)
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs   (x y z: where the update
+		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
+		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
+		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking   (dirGraph: the Direction our graph has, which we send;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
 		// tools/rig/jitter.awk reads them.
@@ -1328,12 +1330,12 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionReal, row.flags, row.mode, row.error, stamp(row.at)));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at)));
 			}
 		}
 
