@@ -892,12 +892,24 @@ namespace DevCommands
 		}
 
 		// mouse <dx> <dy>: moves the mouse by that much (relative units), to turn the camera; with the
-		// free camera (tfc) this is the only way to aim it from a script.
+		// free camera (tfc) this is the only way to aim it from a script. mouse wheel <delta>: turns the wheel (120 a notch;
+		// below 0 toward you): the game's view, out of first person into third and back, as a real wheel does on the rig, where
+		// a key sent for the view did not take (tools/rig: `controls` reads the camera back).
 		std::string Mouse(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
+			if (args.size() == 2 && args[0] == "wheel") {
+				const auto delta = std::stoi(std::string{ args[1] });
+				std::thread([delta] {
+					if (SendToGame("mouse")) {
+						WantMouseCapture();
+						mouse_event(0x0800u, 0, 0, static_cast<unsigned long>(delta), 0);  // MOUSEEVENTF_WHEEL
+					}
+				}).detach();
+				return std::format("wheel {} {}", delta, FrontNow());
+			}
 			if (args.size() < 2) {
-				return "error: usage: mouse <dx> <dy>";
+				return "error: usage: mouse <dx> <dy> | mouse wheel <delta>";
 			}
 			const auto dx = std::stoi(std::string{ args[0] });
 			const auto dy = std::stoi(std::string{ args[1] });

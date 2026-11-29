@@ -43,13 +43,14 @@ need_session
 REPORT=$REPRO_OUT/report.txt
 : > "$REPORT"
 
-# view <who> first|third: that player's camera (the toggle key, F, pressed until `controls` says camera=0 for first person)
+# view <who> first|third: that player's camera (the mouse wheel, `mouse wheel`, turned until `controls` says camera=0 for
+# first person: no key sent through the dev channel switched the view on the rig, 2026-11-29; F is the Favorites menu)
 view() {
 	local who=$1 want=$2 i c
 	for i in 1 2 3; do
 		c=$(field "$(dc "$who" controls)" camera)
 		{ [ "$want" = first ] && [ "$c" = 0 ]; } || { [ "$want" = third ] && is_int "$c" && [ "$c" != 0 ]; } && return 0
-		rkey "$who" 0x46 80; sleep 1.2
+		dc "$who" focus >/dev/null; dc "$who" "mouse wheel $([ "$want" = third ] && echo -120 || echo 480)" >/dev/null; sleep 1.2
 	done
 	say "[$who] could not put the camera in $want person (camera=$c): the leg runs as it is (S2 splits by the camera it had)"
 	return 1
