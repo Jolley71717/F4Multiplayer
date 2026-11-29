@@ -4504,7 +4504,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   stool, bed, sleeping bag, workbench, chem or cooking station, terminal: the engine's sit/sleep state says they are in
   it or getting in, and it names the furniture they occupy), the status carries it: the reference when every game has
   it, its base and where it stands (to the unit). Never a power armor frame or station, nor in power armor (the frames'
-  own path above), nor a seat on an actor (a vertibird), nor work furniture (a base with the keyword
+  own path above), nor a seat on an actor (a vertibird: riding, below), nor work furniture (a base with the keyword
   `FurnitureClassWork` and without `FurnitureClassRelaxation`: a water pump, a vault door's console). No stand-in
   ever got into work furniture: asked both ways 6 times over, nothing happened (sit state 0 after every try; rig,
   2026-11-14), and every base that took one is relaxation furniture. A friend there is followed standing where they
@@ -4528,6 +4528,25 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
+- Riding an actor (`StandInRide.h`; 0.25.0): a player the engine seats on an actor (a vertibird, as a passenger or on
+  its door gun; the furniture it names is that actor) is no seat above, so their stand-in used to follow their spot as
+  any other: its legs walked at the bird's speed and it fell between frames, in mid-air beside the bird (GitHub #677).
+  Their status now names the ride (`PlayerStatus::ride`, last on the wire, a flag bit of its own; in power armor too,
+  never with a seat): the actor (a plugin's reference every game has, or the spawn id their game shares it under; none
+  for a bird a flare called that no game has a copy of until it fights), its race, and their spot in its own frame (its
+  3D's rotation and scale about its position, to the unit, so a rider sitting still sends no new status however the
+  bird turns). Getting off (want-to-stand) ends it. While it lasts the stand-in rides: put at its spot every update
+  with no locomotion (speed and direction 0), never in the air, jumping or swimming (`StandInRide::RideFlags`), aimed
+  and drawn as ever (a rider shoots from the door), no stride check for its frame's legs and no hold check. Where our
+  game has that actor too (our copy of their spawn, or the plugin's reference), loaded, in the stand-in's cell or
+  worldspace, of the race they named, and their spot in its frame within 1024 units of the spot their states give
+  (kept while within 2048), the stand-in rides at that spot in our actor's frame (`Puppets::Motion::Mount`): the
+  frame's place is read in the stand-in's own update off our copy's path at the same moment the copy is put on it, so
+  the two are drawn together at any speed. Else it rides at the spot their states give. It is not seated in our copy
+  through the furniture path above: a flare's bird is shared with nobody while calm, and a stand-in on our own bird's
+  seat could take the one our player is to board. Riding one bird together is a larger job of its own; the ride's
+  vehicle and spot are what it would seat by. `net status` shows `ride=<vehicle>/<race> at=(x,y,z) inCopy=`, and the log
+  says each change of where the stand-in rides and why.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
