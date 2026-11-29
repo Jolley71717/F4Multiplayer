@@ -232,10 +232,33 @@ TEST("ride seats: a stand-in on another actor's seat is stood up, riding or not"
 	CHECK(StandInRideSeat::Choose(facts) == Act::kRide);
 }
 
-TEST("ride seats: Choose and Reason agree on every combination of the facts")
+namespace
+{
+	// What each update should do, written out apart from Choose and Reason (which Choose is built from): a check that does
+	// not just compare the two with each other.
+	Act Expected(const Facts& a_facts)
+	{
+		const bool barred = !a_facts.riding || a_facts.loading || !a_facts.inOurCopy || !a_facts.ourAboard || a_facts.armor || a_facts.down || a_facts.drawn ||
+		                    a_facts.gaveUp;
+		if (a_facts.inOther) {
+			return Act::kStand;
+		}
+		if (a_facts.inTarget) {
+			return barred || a_facts.taken || a_facts.offFor >= StandInRideSeat::OFF_GRACE ? Act::kStand : Act::kSeated;
+		}
+		const bool waited = a_facts.sinceTried >= StandInRideSeat::ENTRY_WAIT;
+		if (barred || a_facts.clashes >= StandInRideSeat::MAX_CLASHES || !a_facts.takenOff || a_facts.holstered < StandInRideSeat::HOLSTERED_FOR || !a_facts.ready ||
+			a_facts.seatings >= StandInRideSeat::MAX_SEATINGS || (a_facts.tries >= StandInRideSeat::MAX_TRIES && waited)) {
+			return Act::kRide;
+		}
+		return a_facts.tries == 0 || waited ? Act::kEnter : Act::kWait;
+	}
+}
+
+TEST("ride seats: Choose and Reason agree on every combination of the facts, and do what each fact asks")
 {
 	int combos = 0;
-	for (int bits = 0; bits < (1 << 16); ++bits) {
+	for (int bits = 0; bits < (1 << 20); ++bits) {
 		Facts facts;
 		facts.riding = (bits & 1) != 0;
 		facts.inOurCopy = (bits & 2) != 0;
@@ -250,10 +273,12 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts")
 		facts.inTarget = (bits & 1024) != 0;
 		facts.inOther = (bits & 2048) != 0 && !facts.inTarget;
 		facts.gaveUp = (bits & 4096) != 0;
-		facts.tries = (bits & 8192) != 0 ? StandInRideSeat::MAX_TRIES : 0;
+		facts.tries = (bits & 8192) != 0 ? StandInRideSeat::MAX_TRIES : (bits & (1 << 19)) != 0 ? 1 : 0;
 		facts.taken = (bits & 16384) != 0 && facts.inTarget;
 		facts.clashes = (bits & 32768) != 0 ? StandInRideSeat::MAX_CLASHES : 0;
-		facts.sinceTried = 1h;
+		facts.seatings = (bits & (1 << 16)) != 0 ? StandInRideSeat::MAX_SEATINGS : 1;
+		facts.offFor = (bits & (1 << 17)) != 0 ? StandInRideSeat::OFF_GRACE : 500ms;
+		facts.sinceTried = (bits & (1 << 18)) != 0 ? StandInRideSeat::ENTRY_WAIT : 500ms;
 		const auto act = StandInRideSeat::Choose(facts);
 		const auto why = StandInRideSeat::Reason(facts);
 		const bool in = facts.inTarget || facts.inOther;
@@ -273,10 +298,23 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts")
 		if (facts.taken) {
 			CHECK(act == Act::kStand);
 		}
+		// Every fact as written out on its own: the seatings, the time off the seat and since the last snap among them.
+		CHECK(act == Expected(facts));
+		if (act == Act::kEnter) {
+			CHECK(facts.seatings < StandInRideSeat::MAX_SEATINGS);
+			CHECK(facts.tries < StandInRideSeat::MAX_TRIES);
+			CHECK((facts.tries == 0 || facts.sinceTried >= StandInRideSeat::ENTRY_WAIT));
+		}
+		if (act == Act::kWait) {
+			CHECK((facts.tries > 0 && facts.sinceTried < StandInRideSeat::ENTRY_WAIT));
+		}
+		if (act == Act::kSeated) {
+			CHECK((facts.inTarget && facts.offFor < StandInRideSeat::OFF_GRACE && !facts.taken && !facts.gaveUp));
+		}
 		CHECK(StandInRideSeat::WhyText(why)[0] != '?');
 		++combos;
 	}
-	CHECK(combos == 1 << 16);
+	CHECK(combos == 1 << 20);
 }
 
 // The maintainer's case: both players ride Shadow of Steel's vertibird (Danse's, from Cambridge Police Station to the
@@ -427,4 +465,104 @@ TEST("ride seats: their spot in our bird is our player's own door gun, so it sta
 	CHECK(std::abs(StandInRide::Distance(last, OUR_GUN) - 2.0f * StandInRideSeat::BESIDE) < 0.01f);
 	// Our player at the bird's very middle: a step along a fixed way, still off us.
 	CHECK(StandInRide::Distance(StandInRideSeat::StandSpot({}, {}, std::vector<Occupant>{ { .local = {} } }), {}) > StandInRideSeat::CLASH);
+}
+
+TEST("ride seats: a seated stand-in is kept seated through a moment its ride does not find the bird, and stood up if the miss lasts")
+{
+	using StandInRideSeat::Miss;
+	// Seated in the bird our player rides; for an update its ride does not find it (an alias refilled, a frame of unusable
+	// 3D, their status naming nothing): without the bridge the engine's seat is another actor's to Choose, and it stands.
+	auto missed = Ready();
+	missed.inOther = true;
+	CHECK(StandInRideSeat::Choose(missed) == Act::kStand);
+	// Bridged, the update sees the bird it sits in as found: it stays seated, nothing spent.
+	const Miss moment{ .seated = true, .ourRide = true, .sameRide = true, .missedFor = 0ms };
+	CHECK(StandInRideSeat::Bridge(moment));
+	CHECK(StandInRideSeat::Choose(Seated()) == Act::kSeated);
+	auto late = moment;
+	late.missedFor = StandInRideSeat::MISS_GRACE - 1ms;
+	CHECK(StandInRideSeat::Bridge(late));
+	// A miss that lasts MISS_GRACE: not bridged, it gets up.
+	late.missedFor = StandInRideSeat::MISS_GRACE;
+	CHECK(!StandInRideSeat::Bridge(late));
+	// Our player got off that bird, their ride is another one now, or it was not sitting: no bridge.
+	auto off = moment;
+	off.ourRide = false;
+	CHECK(!StandInRideSeat::Bridge(off));
+	auto other = moment;
+	other.sameRide = false;
+	CHECK(!StandInRideSeat::Bridge(other));
+	auto entering = moment;
+	entering.seated = false;
+	CHECK(!StandInRideSeat::Bridge(entering));
+	// Bridged, every other rule still stands it up: a loading screen, power armor, down, a drawn weapon.
+	auto loading = Seated();
+	loading.loading = true;
+	CHECK(StandInRideSeat::Choose(loading) == Act::kStand);
+	auto drawn = Seated();
+	drawn.drawn = true;
+	CHECK(StandInRideSeat::Choose(drawn) == Act::kStand);
+	auto armor = Seated();
+	armor.armor = true;
+	CHECK(StandInRideSeat::Choose(armor) == Act::kStand);
+}
+
+TEST("ride seats: a seating is counted as it starts sitting, never for the seat the engine still reports after it stood up")
+{
+	StandInRideSeat::Seatings seatings;
+	// Snapped in: in the seat a frame before the engine has it sitting; then sitting, for many updates: one seating.
+	CHECK(!seatings.Update(true, false));
+	CHECK(seatings.Update(true, true));
+	for (int i = 0; i < 10; ++i) {
+		CHECK(!seatings.Update(true, true));
+	}
+	CHECK(seatings.count == 1);
+	CHECK(seatings.sitting);
+	// Stood up (somebody's seat): the engine still reports the seat, sitting, for a frame or two. No new seating.
+	seatings.Stood();
+	CHECK(!seatings.sitting);
+	CHECK(seatings.leaving);
+	CHECK(!seatings.Update(true, true));
+	CHECK(!seatings.Update(true, true));
+	CHECK(seatings.count == 1);
+	// Out of the seat at last; snapped in again: the second seating.
+	CHECK(!seatings.Update(false, false));
+	CHECK(!seatings.leaving);
+	CHECK(!seatings.Update(true, false));
+	CHECK(seatings.Update(true, true));
+	CHECK(seatings.count == 2);
+	// Its sit state flickering while it sits is still the one seating.
+	CHECK(!seatings.Update(true, false));
+	CHECK(!seatings.Update(true, true));
+	CHECK(seatings.count == 2);
+	// So MAX_SEATINGS real seatings are needed before Choose stops sending it in: phantoms never count toward them.
+	auto facts = Ready();
+	facts.seatings = seatings.count;
+	CHECK(StandInRideSeat::Choose(facts) == Act::kEnter);
+}
+
+TEST("ride seats: the beside-us line is said again only when somebody aboard comes, goes or moves, or the spot moves, 16 units")
+{
+	const auto aboard = Aboard();
+	const Vec  spot{ -150.0f, 30.0f, 2.0f };
+	// A unit or two each frame in flight: not said again.
+	auto drift = aboard;
+	drift[0].local.x += 2.0f;
+	CHECK(!StandInRideSeat::LogMoved(Vec{ spot.x + 1.0f, spot.y, spot.z }, drift, spot, aboard));
+	CHECK(!StandInRideSeat::LogMoved(spot, aboard, spot, aboard));
+	// The spot, or somebody aboard, moved more than LOG_MOVE.
+	CHECK(StandInRideSeat::LogMoved(Vec{ spot.x + StandInRideSeat::LOG_MOVE + 1.0f, spot.y, spot.z }, aboard, spot, aboard));
+	auto moved = aboard;
+	moved[1].local.y += StandInRideSeat::LOG_MOVE + 1.0f;
+	CHECK(StandInRideSeat::LogMoved(spot, moved, spot, aboard));
+	// Somebody came, or went, or sits at another marker.
+	auto more = aboard;
+	more.push_back({ .local = JUMP_SEAT });
+	CHECK(StandInRideSeat::LogMoved(spot, more, spot, aboard));
+	CHECK(StandInRideSeat::LogMoved(spot, aboard, spot, more));
+	auto remarked = aboard;
+	remarked[0].marker = 7;
+	CHECK(StandInRideSeat::LogMoved(spot, remarked, spot, aboard));
+	// A broken spot is said.
+	CHECK(StandInRideSeat::LogMoved(Vec{ std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, aboard, spot, aboard));
 }

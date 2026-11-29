@@ -5255,8 +5255,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   a quest each game runs alone (those hold whatever bird that game's player last rode). The same quest alias is the same
   ride however the reference comes and goes (`StandInRide::SameRide`). Of the friend's game's candidates (its own run's
   bird in that alias, its copy of the rider's spawn or the plugin's reference) the stand-in rides in the one its own
-  player rides, whatever the range (both games' scenes fly the same path, a little apart in time: the rig saw 2052 units),
-  else the one it rode in last while it may, else the nearest in range (`StandInRide::Pick`). A bird named by nothing (a
+  player rides (`StandInRide::Together`): whatever the range when the ride's quest is one the session shares here
+  (`QuestSync::SharesHere`; both games' scenes fly the same path, a little apart in time: the rig saw 2052 units), else
+  only within 4096 units (`sStory = own`, two flares' birds: a friend on another flight is never pulled into ours); else
+  the one it rode in last while it may, else the nearest in range (`StandInRide::Pick`). A bird named by nothing (a
   console-placed or flare-called one, calm) has no spot in it on the wire (all 0) and the stand-in rides at the rider's
   own spot.
   Riding standing, the stand-in shows its own standing pose with its legs still, not the engine's passenger pose: that
@@ -5280,8 +5282,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   or within 40 units of their spot: `StandInRideSeat::Taken`) is left at once; after 2 such seats on a ride it is not
   sent in again and rides standing beside us. The log says which marker it got, which our player is in, and who else is
   aboard (`sits in our copy ... at marker M ...; our player is at marker P; aboard: ...; a free seat`), beside the
-  rider's own `Party: riding at sit state N: marker M` line. Up to 3 snaps, 2 s apart; none taking, it rides standing
-  beside us for the rest of the ride.
+  rider's own `Party: riding at sit state N: marker M` line, said again only as it or somebody aboard moves 16 units or
+  comes or goes (`StandInRideSeat::LogMoved`). Up to 3 snaps, 2 s apart; none taking, it rides standing beside us for the
+  rest of the ride. A seating is counted as it starts sitting, never for the seat the engine still reports a frame or more
+  after it was told to stand (`StandInRideSeat::Seatings`). Seated in the bird our player rides, it is kept seated for up
+  to 1 s through a moment its ride does not find that bird (an alias refilled, a frame of unusable 3D, the friend's
+  status naming nothing for a moment) while their ride is still the one it sat down on (`StandInRideSeat::Bridge`): only
+  a miss that lasts, or any other rule, stands it up.
   It is sent in only once our player's bird has flown 256 units from where it stood as our player got on
   (`StandInRideSeat::Board`, the farthest it has gone): nobody boards a flying bird, so the seat our player boards, and
   those our quest snaps Danse and our companions into as our player boards, are all taken by then. A stand-in never
@@ -5300,8 +5307,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   own scripts see it as any passenger: `VertibirdCrashScript` keeps it in its passenger list until it gets off, the
   turret script ignores it (no turret keyword), and `VertibirdFarCrashKillAliasScript`'s kill of a rider who gets off
   far from the player cannot reach it (it gets off where our player is, and is essential anyway). `net status` shows
-  `rideSeat=<why> held= carry= tries= seatings= clashes= gaveUp= ourRide= ourMarker= flown= aboard= beside=` and the
-  counts.
+  `rideSeat=<why> held= carry= tries= seatings= clashes= gaveUp= missed= ourRide= ourMarker= flown= aboard= beside=` and
+  the counts (`bridged=`: misses a seated stand-in was kept seated through).
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
