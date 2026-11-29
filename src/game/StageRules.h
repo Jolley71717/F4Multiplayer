@@ -34,7 +34,9 @@ namespace StageRules
 	inline constexpr std::uint8_t kDebug = 1 << 6;    // a developer's quickstart, which only the console sets (IsDebug): never shared, neither reported nor set from a friend's, and what its script sets is not reported either (QUICKSTART_SETS);
 	                                                  // a quickstart stage 0 is no start-up stage, not run as its quest starts (StartRule, Starting)
 	inline constexpr std::uint8_t kEach = 1 << 7;     // a companion's quest: its script is the owner's (recruits, affinity, perks); a friend's game does only its EACH acts
-	                                                  // (objectives, the world) and marks it done without running it. Bit 7: bit 6 is kDebug's; the byte is full
+	                                                  // (objectives, the world) and marks it done without running it. Bit 7: bit 6 is kDebug's; the byte is full.
+	                                                  // Also two SAFE quests' stages with no companion and no driver, run only by the chooser's game (a
+	                                                  // scene, a timer, a strip: DN053, DN019JoinCult); a mirror of one makes its HOSTILE calls itself
 	// What a stage does to its own player alone (the Hubologists' rads and extraction chair, their rank's global and bonus
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
@@ -221,7 +223,7 @@ namespace StageRules
 	// start-up stage of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair and DLC03MQ02Fight; and the last
 	// two's 1, the set-up only their quickstarts set): as plain kMoves rows they were reported, and a friend beside the
 	// player who typed one was offered the trip to a debug marker; the four stage 0s with no row were set at a friend's
-	// with no offer. 204 kDebug rows in all. A kDebug stage is not its quest's start-up stage, and no stage
+	// with no offer. 204 kDebug rows in all, and DN053 0 since Virgil's lab is SAFE's (SafeScan.QuickStart's fifth): 205. A kDebug stage is not its quest's start-up stage, and no stage
 	// that starts the quest is judged by it (StartRule). Left unmarked: DN070 5 (the rig's follow step sets it at the host's
 	// console as a friend's stage that moves the player), DLC03MQ04_01 1 (a quickstart by its note, but the way into
 	// DiMA's memories by its script: a SOLO way in, never set from a friend's), BoSM04Postquest 2 ("Warp to Dr. Li", no word of debug), the noted stages that neither
@@ -496,6 +498,8 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 3, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 4, kMoves | kDebug, 20 },  // MoveTo BoSMQuickstartMarker [a quickstart]
+		{ 0, 0x0ADCE7, 0, kDebug, 0 },   // DN053: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player (no start-up stage, nothing sets it) [a quickstart, by hand]
+		{ 0, 0x0ADCE7, 55, kEach, 0 },   // the cure's timer (DN053_QuestScript.StartCureTimer): its 60 comes from the chooser's game; EACH: the XP [by hand]
 		{ 0, 0x0AE44C, 200, 0, 10 },  // DN029SecondWaveB
 		{ 0, 0x0AE44C, 500, 0, 30 },
 		{ 0, 0x0AE51C, 0, kMoves | kBridge, 60 },  // BoS301
@@ -564,6 +568,12 @@ namespace StageRules
 		{ 0, 0x0C30DC, 0, kMoves | kBridge, 20 },  // BosR02
 		{ 0, 0x0C3309, 91, kMoves | kPays, 0 },  // MQ101SanctuaryHills: the same
 		{ 0, 0x0C3309, 500, kMoves | kPays, 0 },
+		{ 0, 0x0C5093, 400, kEach, 0 },  // DN019JoinCult: the leader's office scene (StartOfficeScene), the chooser's [by hand]
+		{ 0, 0x0C5093, 500, kEach, 0 },  // the cult turned on the player (HOSTILE: turned here all the same) and the office scene; EACH: objective 10 [by hand]
+		{ 0, 0x0C5093, 600, kEach, 0 },  // everything the player carries given to the leader (RemoveAllItems) and the office scene: the chooser's alone [by hand]
+		{ 0, 0x0C5093, 700, kPays, 0 },  // 500 caps paid to Thomas for the door [by hand]
+		{ 0, 0x0C5093, 710, kEach, 0 },  // Thomas threatened: sets 720, which sets 400 (the office scene) [by hand]
+		{ 0, 0x0C5093, 720, kEach, 0 },  // sets 400 (the office scene) [by hand]
 		{ 0, 0x0C8675, 0, kMoves | kBridge, 60 },  // BoSR03
 		{ 0, 0x0C9B0B, 10, kDebug, 0 },  // MQ00 [a quickstart]
 		{ 0, 0x0C9B0B, 30, kDebug, 0 },  // [a quickstart]
@@ -8403,7 +8413,7 @@ namespace StageRules
 		return std::ranges::binary_search(SETS_ANOTHER, key, {}, [](const Setter& a_setter) { return std::tuple{ a_setter.file, a_setter.quest, a_setter.stage }; });
 	}
 
-	// What a friend's game does for a companion quest's kEach stage in place of its script: the half of it that is the
+	// What a friend's game does for a companion quest's kEach stage (or one of the chooser's, DN053's and DN019JoinCult's) in place of its script: the half of it that is the
 	// world's and the journal's, not the owner's companion's. Read off the stage fragments by hand
 	// (tools/questscan.ps1 -Companion lists them), in the order they run.
 	enum class Act : std::uint8_t
@@ -8458,6 +8468,12 @@ namespace StageRules
 		{ 0, 0x027411, 255, Act::kComplete, NO_ALIAS, 0, 130 },
 		{ 0, 0x027411, 255, Act::kTake, 8 },  // COMMacBCure
 		{ 0, 0x027411, 255, Act::kCompleteQuest },
+		// Virgil's lab (DN053, SAFE's): the cure's timer runs in the chooser's game alone, and its 60, which cures him,
+		// comes from there; the XP the stage gives is each player's.
+		{ 0, 0x0ADCE7, 55, Act::kXp, NO_ALIAS, 0x0AEF92 },  // XPFactionSmall
+		// The cult (DN019JoinCult, SAFE's): the leader's office scene plays in the chooser's game alone, and what the
+		// player gives him or pays Thomas is the chooser's; 500's objective is both players'.
+		{ 0, 0x0C5093, 500, Act::kComplete, NO_ALIAS, 0, 10 },
 		{ 0, 0x16454E, 200, Act::kComplete, NO_ALIAS, 0, 150 },  // COMCurieQuest
 		{ 0, 0x16454E, 200, Act::kShow, NO_ALIAS, 0, 200 },
 		{ 0, 0x16454E, 300, Act::kComplete, NO_ALIAS, 0, 200 },
@@ -9183,6 +9199,8 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 4, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
+		{ 0, 0x0ADCE7, 90, 0, 0x0ADDF7, kSetEnemy },  // DN053: SetEnemy VirgilFaction PlayerFaction (DN053_VirgilFaction) [by hand]
+		{ 0, 0x0ADCE7, 91, 0, 0x0ADDF7, kSetEnemy },  // SetEnemy VirgilFaction PlayerFaction (by 90) [by hand]
 		{ 0, 0x0AE51C, 1, 0, 0x091895, kSetEnemy },  // BoS301: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
@@ -9195,6 +9213,7 @@ namespace StageRules
 		{ 0, 0x0B9F9D, 1, 0, 0x091895, kSetEnemy },  // BoS302: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 255, 0, 0x05DE41, kSetPlayerEnemy },  // SetPlayerEnemy BrotherhoodofSteelFaction (by BoSDansePostGame 20)
+		{ 0, 0x0C5093, 500, 0, 0x0C518D, kSetEnemy },  // DN019JoinCult: SetEnemy DN019CultistFaction PlayerFaction (by dn019script.SetCultistHostility) [by hand]
 		{ 0, 0x0C9B0B, 10, 0, 0x05DE41, kSetEnemy },  // MQ00: SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 30, 0, 0x0994F6, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 40, 0, 0x05E558, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]

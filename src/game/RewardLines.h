@@ -160,6 +160,7 @@ namespace RewardLines
 		{ 0, 0x0BA4F2, 200, kStops },  // Stop
 		{ 0, 0x0C3309, 91, 0 },
 		{ 0, 0x0C3309, 500, 0 },
+		{ 0, 0x0C5093, 700, 0 },  // DN019JoinCult: the door's 500 caps; its 720, set in turn, completes nothing (by hand, as the tool reads it: no log entry, no Stop)
 		{ 0, 0x1764DF, 40, 0 },
 		{ 1, 0x001B40, 480, 0 },
 		{ 1, 0x005BD7, 90, 0 },

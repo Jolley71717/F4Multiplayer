@@ -4559,6 +4559,7 @@ public static class SafeScan
         { "DN028", "the D.B. Technical High School boss's room: 10 makes its raiders the other raiders' allies, 510 turns them on the player, 500 their scene" },
         { "DN117", "Spectacle Island: 10/11 give the player the manor's workbenches and take them back, 20/21 the exterior workshop (a settlement given or taken), 30/31 the build area" },
         { "DN036", "Egret Tours Marina: 500 turns Phyllis on the player, 550/600/700 (each ending) give the player the marina's workshop" },
+        { "DN053", "Virgil's lab, act III (its repeatable flag read as run once: src/game/QuestFilter.h RUNS_ONCE): 90 turns Virgil on the player (SetEnemy VirgilFaction PlayerFaction) and 91 (Virgil hit) sets it, the chooser's outcome for both as his cure (60) is; 40 and 49 only put Virgil in or out of his own faction; 55, the cure's timer, is the chooser's (src/game/StageRules.h kEach)" },
         { "DN049", "the robot-run shops: each shop's robots turned on the player (x49), made peaceful (x50), shut down (x55) or destroyed (x56) by the player's choices; 711's pre-war money is kPays" },
         { "DLC03FarHarborS01", "Uncle Ken's settlement: 500 adds its two settlers to the workshop (and gives its reward), 425 takes Ken out of it" },
         { "DLC03FarHarborS02", "Echo Lake Lumber: 210 turns Malcolm on the player, 425 gives the player the workshop with its settlers" },

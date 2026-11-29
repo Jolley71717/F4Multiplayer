@@ -47,14 +47,16 @@ TEST("quest filter: the main story, the factions, side quests and the add-ons' q
 	CHECK(!QuestFilter::Watched(Filed(OTHER, 0, false, "Followers")));
 }
 
-TEST("quest filter: the quests whose stages empty the player's inventory are never shared: the opening, the cult")
+TEST("quest filter: the quests whose stages empty the player's inventory are never shared by their type: the opening, the cult")
 {
 	// Fallout4.esm, as the game files them (tools/questscan.ps1): MQ101 "War Never Changes", the opening, empties the
 	// player's inventory (RemoveAllItems at its 0 and 900; MQ102 7 gives the Pip-Boy in Vault 111); DN019JoinCult
-	// (the Children of Atom's initiation) takes everything at its 600. Both are misc quests (type 6): a friend's stage of
-	// either is never set here, so a host's Pip-Boy and weapons never go for a joiner's opening.
+	// (the cult's initiation) takes everything at its 600. Both are misc quests (type 6), never shared by their type, so a
+	// host's Pip-Boy and weapons never go for a joiner's opening. The cult is SAFE's (sQuests = safe), its 600 the
+	// chooser's alone: a friend's game marks it done without its script (StageRules kEach).
 	CHECK(!QuestFilter::Watched(Filed(0x0001ED86, 6, true, "MQ101")));
 	CHECK(!QuestFilter::Watched(Filed(0x000C5093, 6, true, "DN019JoinCult")));
+	CHECK(QuestFilter::IsSafe(0, 0x0C5093));
 	// Out of Time, which gives the Pip-Boy, is the story's (set only on a player before its 7, and only beside the friend).
 	CHECK(QuestFilter::Watched(Filed(0x0001CC2A, 1, true, "MQ102")));
 }
@@ -165,14 +167,14 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	// 114: Fallout4.esm's 56, Far Harbor's 38, Automatron's 1, Nuka-World's 19 (seventeen of them shared for their outcomes, below,
 	// and Power Play's clean-up, whose alias fills by the enemy gang Power Play's stages carry). Fallout4.esm's
 	// hold Nick's quest after the Memory Den and Sheffield's Nuka-Cola (their companion stages kEach or kPays).
-	CHECK(std::size(QuestFilter::SAFE) == 114);
+	CHECK(std::size(QuestFilter::SAFE) == 116);
 	std::size_t perFile[4]{};
 	for (const auto& safe : QuestFilter::SAFE) {
 		REQUIRE(safe.file <= 3);
 		CHECK(safe.quest <= 0x00FFFFFF);
 		++perFile[safe.file];
 	}
-	CHECK(perFile[0] == 56);  // with Nick's quest after the Memory Den and Sheffield's Nuka-Cola
+	CHECK(perFile[0] == 58);  // with Nick's quest after the Memory Den, Sheffield's Nuka-Cola, the cult and Virgil's lab
 	CHECK(perFile[1] == 38);
 	CHECK(perFile[2] == 1);
 	CHECK(perFile[3] == 19);
@@ -226,19 +228,20 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	for (const auto& denied : QuestFilter::DENIED) {
 		CHECK(!QuestFilter::IsSafe(denied.file, denied.quest));
 	}
-	CHECK(std::size(QuestFilter::DENIED) == 8);
+	CHECK(std::size(QuestFilter::DENIED) == 9);
+	CHECK(!QuestFilter::IsSafe(1, 0x04DE89));  // DLC03DiallogueLastPlankRental: each player's own room
 	CHECK(!QuestFilter::IsSafe(3, 0x032A4A));  // DLC04MQ04_RaiderOutpostTracker: each game's own outposts
 	CHECK(!QuestFilter::IsSafe(0, 0x01ED86));  // MQ101
 	CHECK(!QuestFilter::IsSafe(0, 0x06DFAF));  // DogmeatQuest
 	CHECK(!QuestFilter::IsSafe(0, 0x00080E));  // HC_Manager
 	CHECK(!QuestFilter::IsSafe(3, 0x03C5A7));  // DLC04PowerTracker
-	// DENIED is a backstop: the rule leaves MQ101 (empties the inventory) and DogmeatQuest (AllowCompanion) out by
-	// itself, and -Safe prints "denied:" for the other six only.
+	// DENIED is a backstop: the rule leaves MQ101 (empties the inventory), DogmeatQuest (AllowCompanion) and the Last
+	// Plank's room (repeatable) out by itself, and -Safe prints "denied:" for the other six only.
 	std::size_t backstop = 0;
 	for (const auto& denied : QuestFilter::DENIED) {
-		backstop += denied.file == 0 && (denied.quest == 0x01ED86 || denied.quest == 0x06DFAF);
+		backstop += (denied.file == 0 && (denied.quest == 0x01ED86 || denied.quest == 0x06DFAF)) || (denied.file == 1 && denied.quest == 0x04DE89);
 	}
-	CHECK(backstop == 2);
+	CHECK(backstop == 3);
 	// A call through a variable typed with a quest's script is followed (DN036_Post 15 and 25: DN036QuestScript's endings
 	// set DN036 1000, which keeps nothing for each game): DN036_Post stays in (DN036 itself is in for its outcomes).
 	CHECK(QuestFilter::IsSafe(0, 0x10E695));   // DN036_Post
@@ -261,7 +264,7 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 TEST("quest filter: the repeatable quests read as running once are few, sorted, SAFE's, and only those (QuestFilter::RUNS_ONCE)")
 {
 	const auto key = [](const QuestFilter::Local& a_local) { return std::pair{ a_local.file, a_local.quest }; };
-	CHECK(std::size(QuestFilter::RUNS_ONCE) == 3);
+	CHECK(std::size(QuestFilter::RUNS_ONCE) == 5);
 	for (auto it = std::next(std::begin(QuestFilter::RUNS_ONCE)); it != std::end(QuestFilter::RUNS_ONCE); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
@@ -274,6 +277,9 @@ TEST("quest filter: the repeatable quests read as running once are few, sorted, 
 	CHECK(QuestFilter::IsRunsOnce(0, 0x028657));   // MS01MiscObj
 	CHECK(QuestFilter::IsRunsOnce(0, 0x0704F4));   // MS01MiscObjSold
 	CHECK(QuestFilter::IsRunsOnce(0, 0x0FCB15));   // DN143, Vault 75
+	CHECK(QuestFilter::IsRunsOnce(0, 0x0ADCE7));   // DN053, Virgil's lab: its start-up hook runs once, and so does the story's MQ206 1200
+	CHECK(QuestFilter::IsRunsOnce(0, 0x0C5093));   // DN019JoinCult: only DN019 10 starts it
+	CHECK(!QuestFilter::IsRunsOnce(0, 0x0BDB0E));  // DN019: run once and started with the game by its flags
 	CHECK(!QuestFilter::IsRunsOnce(1, 0x0FCB15));  // a form ID is the quest's only in its own file
 	CHECK(!QuestFilter::IsRunsOnce(0, 0x048516));  // DN054: it starts with the game (its flags say so)
 	CHECK(!QuestFilter::IsRunsOnce(0, 0x0229FC));  // MS07: run once by its flags
@@ -286,6 +292,7 @@ TEST("quest filter: the quests shared for their faction or settlement outcomes a
 		{ 0, 0x02074B },  // CZ: the Combat Zone (the arena's raiders, Cait made available)
 		{ 0, 0x04542B },  // DN049: the robot-run shops
 		{ 0, 0x08FCED },  // DN036: Egret Tours Marina
+		{ 0, 0x0ADCE7 },  // DN053: Virgil turned on the player (90; the cult's 500 needs no entry: it is kEach, the chooser's)
 		{ 0, 0x1323AB },  // FFGoodneighbor07: Bobbi (Hancock made available)
 		{ 1, 0x004C8E },  // DLC03CoA_DialogueNucleus
 		{ 1, 0x00A991 },  // DLC03FarHarborS01
@@ -355,7 +362,7 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
 	// 134: Fallout4.esm's 87, Far Harbor's 26, Automatron's 8, Nuka-World's 13 (22 of them shared for their outcomes).
-	CHECK(std::size(QuestFilter::SILENT) == 134);
+	CHECK(std::size(QuestFilter::SILENT) == 136);
 	std::size_t perFile[4]{};
 	for (const auto& silent : QuestFilter::SILENT) {
 		REQUIRE(silent.file <= 3);
@@ -370,7 +377,7 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 		}
 		CHECK(std::ranges::find_if(RadiantRules::RADIANTS, [&](const auto& a_radiant) { return a_radiant.file == silent.file && a_radiant.quest == silent.quest; }) == std::end(RadiantRules::RADIANTS));
 	}
-	CHECK(perFile[0] == 87);
+	CHECK(perFile[0] == 89);
 	CHECK(perFile[1] == 26);
 	CHECK(perFile[2] == 8);
 	CHECK(perFile[3] == 13);
@@ -397,11 +404,13 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 	CHECK(!QuestFilter::IsSilent(0, 0x07921A));  // COMCait
 	// A change-location hook whose stage starts a quest each game runs its own way: a story event for a Minutemen
 	// request (the story manager starts DN121 or DN151 with that game's own picks, PER_GAME), or the repeatable DN017
-	// or DN053 started outright.
+	// started outright. DN053's is SILENT's since DN053 is read as run once (RUNS_ONCE), and a friend's stage never
+	// starts it here (QuestStartRules::NOT_FROM_FRIEND), as DN123's.
 	CHECK(!QuestFilter::IsSilent(0, 0x1310AB));  // DN121_ChangeLocation
 	CHECK(!QuestFilter::IsSilent(0, 0x0E6AB0));  // DN151_ChangeLocation
 	CHECK(!QuestFilter::IsSilent(0, 0x0DEDDD));  // DN017_ChangeLocation
-	CHECK(!QuestFilter::IsSilent(0, 0x0AEC4E));  // DN053_ChangeLocation
+	CHECK(QuestFilter::IsSilent(0, 0x0AEC4E));   // DN053_ChangeLocation
+	CHECK(QuestFilter::IsSilent(0, 0x0BDB0E));   // DN019, Charles View Amphitheater: starts the cult's quest
 	// DN084_BoS303Battle's 200 sets DN084, whose 10 starts the repeatable DN084_Overrides (the followers' descent packages): that
 	// start is let through (tools/questscan.cs ALLOW_STARTS), so both are SILENT's now, with the base game's kick-outs.
 	CHECK(QuestFilter::IsSilent(0, 0x0F8D39));
