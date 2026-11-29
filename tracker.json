@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T10:53:29+00:00",
+ "updated": "2026-11-29T12:29:33+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1031,11 +1031,12 @@
   },
   {
    "id": "79dj",
-   "title": "Shadow of Steel's flight (suspected): the first player to board sets stage 45 in the other game before that player boards, so their bird may never take off",
+   "title": "Shadow of Steel: the second player's vertibird never takes off (shared stage 45 beats their own boarding)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "fix reviewed; rig run queued with 687",
+   "pr": 689
   },
   {
    "id": "7gi3",
@@ -4975,8 +4976,9 @@
    "title": "Bug-report bundle: the mod writes a scrubbed, ready-to-attach copy of its logs and crash/hang reports",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "merged to main",
+   "pr": 690
   },
   {
    "id": "z1wi",
