@@ -114,6 +114,11 @@ namespace Equipment
 	// moment later, isn't given twice meanwhile. What this dressing gives is added to it.
 	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given);
 
+	// A copy given up on (RolledGear::Book: the engine undid each dressing): what it holds that its owner's has none of
+	// taken out, all but its last item marked as its outfit's (RolledGear::Leftovers), so its corpse holds no more than the
+	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
+	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
 	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, in a
 	// frame, no 3D), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
 	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back

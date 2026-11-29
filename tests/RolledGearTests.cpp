@@ -456,6 +456,227 @@ TEST("rolled gear: a dressed copy looked at again matches; one the engine rolled
 	CHECK(!std::ranges::contains(plan.take, KNIFE));
 }
 
+// --- the review's round: the order, the matched items, the given book, giving up, settlers, which outfit ------------
+namespace
+{
+	using RolledGear::Move;
+
+	// A copy's stacks as a dressing's moves change them: a give adds a stack (marked or not, new), a take removes every
+	// stack of the item but the new one it spares.
+	struct Stack
+	{
+		std::uint32_t item = 0;
+		bool          marked = false;
+		bool          fresh = false;
+	};
+
+	std::size_t MarkedIn(const std::vector<Stack>& a_stacks)
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(a_stacks, [](const Stack& a_stack) { return a_stack.marked; }));
+	}
+
+	// Applies the moves; the fewest marked stacks the copy held after any move.
+	std::size_t FewestMarked(std::vector<Stack>& a_stacks, const std::vector<Move>& a_moves)
+	{
+		std::size_t fewest = MarkedIn(a_stacks);
+		for (const auto& move : a_moves) {
+			if (move.kind == Move::Kind::kGive) {
+				a_stacks.push_back({ move.item, move.marked, true });
+			} else if (move.kind == Move::Kind::kTake) {
+				std::erase_if(a_stacks, [&](const Stack& a_stack) { return a_stack.item == move.item && !(move.spare && a_stack.fresh); });
+			}
+			fewest = std::min(fewest, MarkedIn(a_stacks));
+		}
+		return fewest;
+	}
+}
+
+TEST("rolled gear: the marked pieces are given before anything is taken, so the copy always holds one of its outfit's")
+{
+	// The rig's raider, its plan written out: its own marked leathers and goggles go, the owner's harness goes in marked.
+	// The gives are listed unmarked first, to see the marked one put first.
+	Plan plan;
+	plan.take = { LEATHERS, GOGGLES, POOL_CUE };
+	plan.give = { KNIFE, HARNESS };
+	plan.outfit = { HARNESS };
+	plan.equip = { HARNESS, KNIFE };
+	const auto moves = RolledGear::Order(plan);
+	const std::vector<Move> expected{
+		{ Move::Kind::kGive, HARNESS, true, false },
+		{ Move::Kind::kGive, KNIFE, false, false },
+		{ Move::Kind::kTake, LEATHERS, false, false },
+		{ Move::Kind::kTake, GOGGLES, false, false },
+		{ Move::Kind::kTake, POOL_CUE, false, false },
+		{ Move::Kind::kEquip, HARNESS, false, false },
+		{ Move::Kind::kEquip, KNIFE, false, false },
+	};
+	CHECK(moves == expected);
+	std::vector<Stack> copy{ { LEATHERS, true }, { GOGGLES, true }, { POOL_CUE, false } };
+	CHECK(FewestMarked(copy, moves) == 1);
+	CHECK(copy.size() == 2);  // the harness (marked) and the knife
+
+	// Taken first, as the first round did, the copy held none of its outfit's items between the takes and the gives.
+	std::vector<Stack>      before{ { LEATHERS, true }, { GOGGLES, true }, { POOL_CUE, false } };
+	const std::vector<Move> takesFirst{
+		{ Move::Kind::kTake, LEATHERS },
+		{ Move::Kind::kTake, GOGGLES },
+		{ Move::Kind::kTake, POOL_CUE },
+		{ Move::Kind::kGive, HARNESS, true },
+		{ Move::Kind::kGive, KNIFE },
+	};
+	CHECK(FewestMarked(before, takesFirst) == 0);
+}
+
+TEST("rolled gear: a swapped item's take spares the stack just given")
+{
+	// Its leathers unmarked swapped for marked ones (the last marked item, its goggles, goes).
+	Plan plan;
+	plan.take = { GOGGLES, LEATHERS };
+	plan.give = { LEATHERS };
+	plan.outfit = { LEATHERS };
+	plan.equip = { LEATHERS };
+	const auto              moves = RolledGear::Order(plan);
+	const std::vector<Move> expected{
+		{ Move::Kind::kGive, LEATHERS, true, false },
+		{ Move::Kind::kTake, GOGGLES, false, false },
+		{ Move::Kind::kTake, LEATHERS, false, true },
+		{ Move::Kind::kEquip, LEATHERS, false, false },
+	};
+	CHECK(moves == expected);
+	std::vector<Stack> copy{ { LEATHERS, false }, { GOGGLES, true }, { KNIFE, false } };
+	CHECK(FewestMarked(copy, moves) == 1);
+	CHECK(copy.size() == 2);
+	CHECK(copy[0].item == KNIFE);
+	CHECK(copy[1].item == LEATHERS);
+	CHECK(copy[1].marked);
+}
+
+TEST("rolled gear: what the copy held of the owner's at a dressing is its own: a pickpocketed knife is not given back")
+{
+	// Its own roll matched the owner's: leathers and a knife. Nothing to do.
+	const Owner             owner{ .worn = { LEATHERS, KNIFE } };
+	const std::vector<Held> copy{ Item(LEATHERS, true, true), Item(KNIFE, true, false) };
+	const auto              first = DressOutfit(owner, copy);
+	CHECK(first.Empty());
+	const auto matched = RolledGear::Matched(owner, copy, first);
+	CHECK((matched == List{ LEATHERS, KNIFE }));
+	// A player pickpockets the knife. Its next look (2 s on) or dressing gives nothing back.
+	std::vector<Held> robbed{ Item(LEATHERS, true, true) };
+	robbed[0].given = true;
+	const auto next = DressOutfit(owner, robbed, matched);
+	CHECK(next.give.empty());
+	CHECK(next.Empty());
+	// Without the matched items its own, the knife came back: the review's case.
+	CHECK((DressOutfit(owner, robbed).give == List{ KNIFE }));
+}
+
+TEST("rolled gear: an item taken and given again is matched; one taken is not")
+{
+	const Owner owner{ .worn = { LEATHERS }, .carried = { GOGGLES } };
+	Plan        plan;
+	plan.take = { POOL_CUE, GOGGLES };
+	plan.give = { GOGGLES };
+	const std::vector<Held> copy{ Item(LEATHERS, true, true), Item(GOGGLES, true, true), Item(POOL_CUE, true, false) };
+	CHECK((RolledGear::Matched(owner, copy, plan) == List{ LEATHERS, GOGGLES }));
+}
+
+TEST("rolled gear: what a copy was given is forgotten only when it died, not on a report that leaves its gear unsaid")
+{
+	RolledGear::Given book;
+	constexpr std::uint32_t NPC = 0xFE000123;
+	constexpr std::uint32_t REF = 0xFF000456;
+	book.Set(NPC, REF, { KNIFE });
+	// The owner's NPC over the wire's bounds for a moment, alive here: kept.
+	book.Report(NPC, false, false);
+	CHECK((book.Of(NPC, REF) == List{ KNIFE }));
+	// A report with its rolled gear: kept.
+	book.Report(NPC, true, true);
+	CHECK((book.Of(NPC, REF) == List{ KNIFE }));
+	// Another reference (placed again): none.
+	CHECK(book.Of(NPC, 0xFF000457).empty());
+	// Dead: forgotten.
+	book.Report(NPC, false, true);
+	CHECK(book.Of(NPC, REF).empty());
+	book.Set(NPC, REF, { KNIFE });
+	book.Died(NPC);
+	CHECK(book.Of(NPC, REF).empty());
+	// Nothing given: no row.
+	book.Set(NPC, REF, {});
+	CHECK(book.Of(NPC, REF).empty());
+}
+
+TEST("rolled gear: a copy given up on loses the engine's last roll on top, never its last marked item")
+{
+	const Owner owner{ .worn = { HARNESS, KNIFE } };
+	// The owner's harness went in marked; the engine still rolled goggles and leathers on top.
+	Plan full;
+	full.take = { GOGGLES, LEATHERS };
+	std::vector<Held> copy{ Item(HARNESS, true, true), Item(KNIFE, true, false), Item(GOGGLES, true, true), Item(LEATHERS, false, true) };
+	const auto        left = RolledGear::Leftovers(full, owner, copy);
+	CHECK((left.take == List{ GOGGLES, LEATHERS }));
+	CHECK(left.give.empty());
+	CHECK(left.equip.empty());
+	// Its harness unmarked and swapped in the full plan: the swap isn't done, and the goggles and leathers are the only
+	// marked items, so they stay (with none, the engine would roll again).
+	Plan swap;
+	swap.take = { GOGGLES, LEATHERS, HARNESS };
+	swap.give = { HARNESS };
+	swap.outfit = { HARNESS };
+	copy[0].outfit = false;
+	const auto kept = RolledGear::Leftovers(swap, owner, copy);
+	CHECK(kept.take.empty());
+	CHECK(kept.give.empty());
+	// A copy with no marks at all (armor from its inventory's lists): what the owner lacks goes.
+	const std::vector<Held> plain{ Item(HARNESS, true, false), Item(POOL_CUE, false, false) };
+	Plan                    some;
+	some.take = { POOL_CUE };
+	CHECK((RolledGear::Leftovers(some, owner, plain).take == List{ POOL_CUE }));
+}
+
+TEST("rolled gear: companions and settlers keep their own gear, a settler not linked here included")
+{
+	CHECK(RolledGear::Dressable({}));  // a raider
+	CHECK(!RolledGear::Dressable({ .ourCompanion = true }));
+	CHECK(!RolledGear::Dressable({ .friendsCompanion = true }));
+	CHECK(!RolledGear::Dressable({ .benchLinked = true }));
+	// The host's beacon recruit: Spawns placed our copy with no workbench link.
+	CHECK(!RolledGear::Dressable({ .settlerSpawn = true }));
+	// A plugin's settler at a settlement this game hasn't linked.
+	CHECK(!RolledGear::Dressable({ .workshopNpc = true }));
+}
+
+TEST("rolled gear: the mark given is the one the engine marked the copy's items with")
+{
+	constexpr std::uint32_t SLEEP_OUTFIT = 0x0010000A;
+	constexpr std::uint32_t SCRIPT_OUTFIT = 0x0010000B;
+	constexpr std::uint32_t TEMPLATE_OUTFIT = 0x0010000C;
+	const RolledGear::Outfits raider{ .def = RAIDER_OUTFIT, .sleep = SLEEP_OUTFIT };
+	CHECK(RolledGear::MarkOutfit(raider, {}) == RAIDER_OUTFIT);
+	CHECK(RolledGear::MarkOutfit(raider, { RAIDER_OUTFIT }) == RAIDER_OUTFIT);
+	// Asleep: its sleep outfit's items are marked, but the engine looks for the default's when it wakes.
+	CHECK(RolledGear::MarkOutfit(raider, { SLEEP_OUTFIT }) == RAIDER_OUTFIT);
+	// Marked with another outfit and none with its own (a script's SetOutfit): that one.
+	CHECK(RolledGear::MarkOutfit(raider, { SLEEP_OUTFIT, SCRIPT_OUTFIT }) == SCRIPT_OUTFIT);
+	CHECK(RolledGear::MarkOutfit(raider, { SCRIPT_OUTFIT, RAIDER_OUTFIT }) == RAIDER_OUTFIT);
+	// No default of its own: its template's.
+	CHECK(RolledGear::MarkOutfit({ .templated = TEMPLATE_OUTFIT }, {}) == TEMPLATE_OUTFIT);
+	CHECK(RolledGear::MarkOutfit({ .def = RAIDER_OUTFIT, .templated = TEMPLATE_OUTFIT }, {}) == RAIDER_OUTFIT);
+	// No outfit at all: no mark (the engine rolls nothing again).
+	CHECK(RolledGear::MarkOutfit({}, {}) == 0);
+	CHECK(RolledGear::MarkOutfit({ .sleep = SLEEP_OUTFIT }, { SLEEP_OUTFIT }) == 0);
+}
+
+TEST("rolled gear: a piece the owner only carries that carries another outfit's mark is swapped too, not taken off")
+{
+	const Owner owner{ .worn = { LEATHERS }, .carried = { GOGGLES } };
+	auto        goggles = Item(GOGGLES, true, false);
+	goggles.otherMark = true;  // its sleep outfit's
+	const auto plan = DressOutfit(owner, { Item(LEATHERS, true, true), goggles });
+	CHECK((plan.take == List{ GOGGLES }));
+	CHECK((plan.give == List{ GOGGLES }));
+	CHECK(plan.unequip.empty());
+}
+
 TEST("rolled gear: a copy the engine keeps undoing is given up on until its owner's report changes")
 {
 	RolledGear::Book book;

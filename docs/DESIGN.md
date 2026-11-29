@@ -543,13 +543,18 @@
   as for a stand-in), and one it wears that the owner's only carries taken off. Nothing its lists can't give is given or
   taken (a unique, power armor, what a player or this game's story gave it); where the owner wears something that can't
   be had here, the copy keeps its own in that slot, and nothing of theirs for a slot its own kept item fills is given.
-  What a dressing gave a copy is its own from then on (`RolledGear::Rollable`, kept for that reference until its owner's
-  NPC dies): never given again, taken or swapped. A living NPC's pockets are each player's own, so a knife given,
-  pickpocketed and given again at the next dressing would be a knife for every visit.
-  Never our companion, a friend's or a workshop's settler (their gear is what a player gave them). The copy is dressed
-  when it is mirrored (placed before the report came, loaded again after its cell unloaded) and when a new report comes;
-  one the engine undoes 6 times in a row is left as it is until its owner's gear changes. A corpse keeps what it was
-  dressed in, so the shared loot is the owner's.
+  What a dressing gave a copy, and what it found the copy holding of the owner's (`RolledGear::Matched`), is its own
+  from then on (`RolledGear::Rollable`, `RolledGear::Given`, kept for that reference until our copy dies; a report that
+  leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
+  player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
+  for every visit.
+  Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
+  settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
+  with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
+  linked). The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
+  and when a new report comes; one the engine undoes 6 times in a row is given up on until its owner's gear changes, and
+  then loses what the engine rolled on top of it last, all but its last marked item (`RolledGear::Leftovers`), so its
+  corpse holds no more than the owner's. A corpse keeps what it was dressed in, so the shared loot is the owner's.
   The outfit's mark: the engine marks each item an outfit gave (`ExtraOutfitItem`, the outfit's ID on the stack) and
   rolls the outfit afresh whenever the actor holds none of them: `Actor::InitDefaultWornImpl` (1.11.240 +CA8BE0), which
   the AI runs again and again (`AIProcess::CheckforNewPackage_High` and others) and the NPC's parts as its 3D is built,
@@ -558,7 +563,11 @@
   gave the owner's unmarked: a few seconds later each copy wore a new hood, leg or arm piece as well. So the owner's
   worn armor a copy is given carries the copy's outfit's mark, a dressing that would take the last marked item swaps one
   of the owner's pieces the copy holds unmarked for a marked one, and a marked piece the owner only carries is swapped
-  for an unmarked one (taken off, the engine would put it on again). A dressed copy is looked at again every 2 s while
+  for an unmarked one (taken off, the engine would put it on again). The gives go before the takes, marked ones first
+  (`RolledGear::Order`; a swapped item's take spares the stack just given), so the copy never holds none of its outfit's
+  items in between. The mark is the outfit the engine marked the copy's items with (`RolledGear::MarkOutfit`): its NPC's
+  default outfit, else its inventory template's, unless its items carry another outfit's mark and none of that one's (a
+  sleep outfit's mark never counts as its own, and a piece carrying it is swapped like a marked one). A dressed copy is looked at again every 2 s while
   loaded (`NpcSync`'s CheckRolled; `Equipment::RolledCheck`, read only) and dressed again when the engine changed it
   anyway, at most 6 times in a row. `net status`: `gearRolled=` dressings/taken/given/kept own/given up/found changed
   since; `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and

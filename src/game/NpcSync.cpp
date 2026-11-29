@@ -239,14 +239,9 @@ namespace NpcSync
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>     knownRolled;
 		std::unordered_map<std::uint32_t, Clock::time_point>          dressAgainAt;
 		RolledGear::Book                                              rolledBook;
-		// What the dressings gave each copy (by its session id): its own from then on, never given again (RolledGear::Rollable).
-		// Kept for our reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh.
-		struct GivenTo
-		{
-			std::uint32_t              ref = 0;
-			std::vector<std::uint32_t> items;
-		};
-		std::unordered_map<std::uint32_t, GivenTo>                    rolledGivenTo;
+		// What the dressings gave each copy, and found it holding of its owner's (RolledGear::Given, Matched): its own from then
+		// on, never given again (RolledGear::Rollable).
+		RolledGear::Given                                             givenBook;
 		std::uint32_t                                                 rolledDressings = 0;  // dressings that changed something
 		std::uint32_t                                                 rolledTaken = 0;
 		std::uint32_t                                                 rolledGiven = 0;
@@ -267,6 +262,7 @@ namespace NpcSync
 		std::uint32_t                                                 rolledUndone = 0;  // looks that found a dressed copy changed
 		std::uint32_t                                                 rolledUndoneSaid = 0;
 		constexpr std::uint32_t                                       ROLLED_UNDONE_SAID_MAX = 32;
+		std::uint32_t                                                 leftoversSaid = 0;  // copies given up on whose leftovers were taken, logged
 		// The mods on a mirrored NPC's own reference (a robot's parts: ActorMods), as its owner reported them: given to our
 		// copy one Papyrus call at a time (ApplyActorMods), the call in flight told done by the VM (ModCallDone). A call not
 		// answered in MOD_CALL_WAIT lets the other copies' calls go on, but its own NPC stays in flight until it is (modCallBook).
@@ -1208,10 +1204,19 @@ namespace NpcSync
 		}
 
 		// Whether our copy of a mirrored NPC may be dressed to its owner's roll (RolledGear): not our companion or a friend's,
-		// nor a settler of a workshop. What they wear is what a player gave them in that game, never a roll to put right.
+		// nor a settler. What they wear is what a player gave them in that game, never a roll to put right. A settler is one
+		// linked to a workbench here, a copy of the host's settler spawn (SpawnKind::kSettler: a beacon's recruit placed by
+		// Spawns has no workbench link here), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement
+		// this game hasn't linked, a recruit on its way).
 		bool RolledDressable(RE::Actor* a_actor, std::uint32_t a_id)
 		{
-			return !IsOurCompanion(a_actor) && !Companions::FollowsFriend(a_id) && BenchIdOf(*a_actor) == 0;
+			constexpr std::uint32_t WORKSHOP_NPC_FACTION = 0x000337F3;  // WorkshopNPCFaction
+			static const auto       workshopNpcs = RE::TESForm::GetFormByID<RE::TESFaction>(WORKSHOP_NPC_FACTION);
+			return RolledGear::Dressable({ .ourCompanion = IsOurCompanion(a_actor),
+				.friendsCompanion = Companions::FollowsFriend(a_id),
+				.benchLinked = BenchIdOf(*a_actor) != 0,
+				.settlerSpawn = Spawns::IsSettlerCopy(a_id),
+				.workshopNpc = workshopNpcs && a_actor->IsInFaction(workshopNpcs) });
 		}
 
 		// Our copy dressed to the gear its owner's game rolled (Equipment::WearRolled), when its owner's last report says it and
@@ -1229,13 +1234,10 @@ namespace NpcSync
 				}
 				return std::nullopt;
 			}
-			std::vector<std::uint32_t> given;
-			if (const auto was = rolledGivenTo.find(a_id); was != rolledGivenTo.end() && was->second.ref == a_actor->GetFormID()) {
-				given = was->second.items;
-			}
+			auto       given = givenBook.Of(a_id, a_actor->GetFormID());
 			const auto done = Equipment::WearRolled(a_actor, report->second, given);
 			if (!given.empty()) {
-				rolledGivenTo[a_id] = { a_actor->GetFormID(), std::move(given) };
+				givenBook.Set(a_id, a_actor->GetFormID(), std::move(given));
 			}
 			if (!done.ready) {
 				return std::nullopt;
@@ -1328,19 +1330,36 @@ namespace NpcSync
 				const auto actor = LoadedActor(id);
 				const auto mirror = mirrors.find(id);
 				const auto report = knownRolled.find(id);
-				if (!actor || mirror == mirrors.end() || mirror->second.registered != actor || report == knownRolled.end() || actor->IsDead(false) ||
-					!rolledBook.May(id) || !RolledDressable(actor, id) || watch.undone >= RolledGear::MAX_DRESSINGS) {
-					it = rolledWatch.erase(it);  // gone, dead, or no longer ours to dress: its next dressing watches it again
+				if (!actor || mirror == mirrors.end() || mirror->second.registered != actor || report == knownRolled.end() || !RolledDressable(actor, id)) {
+					it = rolledWatch.erase(it);  // gone, or no longer ours to dress: its next dressing watches it again
 					continue;
 				}
-				std::vector<std::uint32_t> given;
-				if (const auto was = rolledGivenTo.find(id); was != rolledGivenTo.end() && was->second.ref == actor->GetFormID()) {
-					given = was->second.items;
+				if (actor->IsDead(false)) {
+					givenBook.Died(id);  // a cell's reset may bring it back with a fresh roll: dressed afresh then
+					it = rolledWatch.erase(it);
+					continue;
 				}
+				const auto given = givenBook.Of(id, actor->GetFormID());
 				const auto differs = Equipment::RolledCheck(actor, report->second, given);
 				if (!differs) {
 					watch.undone = 0;
 					++it;
+					continue;
+				}
+				if (!rolledBook.May(id) || watch.undone >= RolledGear::MAX_DRESSINGS) {
+					// Given up on: the engine undid each dressing. What it rolled on top last is taken out (its corpse would hold
+					// more than the owner's), all but the copy's last marked item, and the copy is left so until its owner's
+					// gear changes.
+					const auto taken = Equipment::TakeRolledLeftovers(actor, report->second, given);
+					if (!taken) {
+						++it;  // its items not ready: the next look
+						continue;
+					}
+					if (leftoversSaid < ROLLED_UNDONE_SAID_MAX) {
+						++leftoversSaid;
+						REX::INFO("NpcSync: our copy {:08X} of {:08X} is given up on; {} items its owner's lacks taken out, the rest left as it is", actor->GetFormID(), id, *taken);
+					}
+					it = rolledWatch.erase(it);
 					continue;
 				}
 				++rolledUndone;
@@ -2987,11 +3006,15 @@ namespace NpcSync
 			}
 			knownRolled[a_equipment.refId] = a_equipment;
 		} else {
-			// A dead NPC's report says none (its corpse is the shared loot's): what our copy was given is forgotten with it, so
-			// the copy a cell's reset brings back to life, with a fresh roll on the same reference, is dressed afresh.
+			// No rolled gear said: a dead NPC's report (its corpse is the shared loot's), or a living one's for a moment (over the
+			// wire's bounds, an item with no ID here). Our copy is dressed from its own inventory meanwhile. Only a dead one's
+			// forgets what our copy was given (RolledGear::Given::Report), so the copy a cell's reset brings back to life, with a
+			// fresh roll on the same reference, is dressed afresh.
 			knownRolled.erase(a_equipment.refId);
-			rolledGivenTo.erase(a_equipment.refId);
 			rolledWatch.erase(a_equipment.refId);
+			const auto local = LocalId(a_equipment.refId);
+			const auto copy = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			givenBook.Report(a_equipment.refId, false, !copy || copy->IsDead(false));
 		}
 		// Its own mods (a robot's parts): ApplyActorMods gives them to our copy while we mirror it. A report that doesn't
 		// say them (one of them missing here, or made at runtime there) leaves our copy's as they are. An NPC with none of its
@@ -3092,7 +3115,7 @@ namespace NpcSync
 		knownRolled.clear();
 		dressAgainAt.clear();
 		rolledBook.Clear();
-		rolledGivenTo.clear();
+		givenBook.Clear();
 		rolledOwnSaid.clear();
 		rolledWatch.clear();
 		knownFrame.clear();
@@ -3243,10 +3266,7 @@ namespace NpcSync
 			}
 		}
 		if (const auto report = knownRolled.find(sid); sid != 0 && report != knownRolled.end()) {
-			std::vector<std::uint32_t> given;
-			if (const auto was = rolledGivenTo.find(sid); was != rolledGivenTo.end() && was->second.ref == actor->GetFormID()) {
-				given = was->second.items;
-			}
+			const auto given = givenBook.Of(sid, actor->GetFormID());
 			// match: a dressing would change nothing on it now (Equipment::RolledCheck), else what it would do; unloaded: it has no
 			// 3D, so it is not dressed (the rig's tools/rig/gearcmp.sh says so rather than read it as a match).
 			const auto differs = Equipment::RolledCheck(actor, report->second, given);

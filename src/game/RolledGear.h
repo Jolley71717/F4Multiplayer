@@ -44,7 +44,11 @@
 // underwear on them a few seconds later. So the owner's worn armor a copy is given carries the copy's outfit's mark
 // (Plan::outfit), and a dressing never leaves a copy that had marked items without one (it swaps one of the owner's it
 // holds unmarked for a marked one). A marked piece the owner only carries is swapped for an unmarked one rather than taken
-// off: the engine puts its outfit's items back on. Pure, so it can be tested without the game: tests/RolledGearTests.cpp.
+// off: the engine puts its outfit's items back on. The marked pieces are given before anything is taken (Order), so the copy
+// never holds none of them in between. Which outfit's mark: MarkOutfit. What a dressing gave, and what the copy held of the
+// owner's at a dressing, is its own from then on (Matched, Given): a pickpocket's take is never given back. A copy given up
+// on loses what the engine rolled on top, all but its last marked item (Leftovers).
+// Pure, so it can be tested without the game: tests/RolledGearTests.cpp.
 namespace RolledGear
 {
 	using Slots = std::uint64_t;
@@ -159,9 +163,56 @@ namespace RolledGear
 		bool          quest = false;  // a stack of it is a quest's: never taken
 		// The mods on its worn copy (else its first), nullopt for a copy without an instance extra (StandInGear::ChooseCopy).
 		std::optional<std::vector<Protocol::ItemMod>> mods;
-		bool outfit = false;  // a stack of it carries the mark of the copy's own outfit (ExtraOutfitItem)
-		bool given = false;   // an earlier dressing gave it (Rollable's a_given): only ever swapped for a marked one of itself
+		bool outfit = false;     // a stack of it carries the mark of the copy's outfit (ExtraOutfitItem, MarkOutfit's)
+		bool otherMark = false;  // a stack of it carries another outfit's mark (its sleep outfit's, an old outfit's)
+		bool given = false;      // an earlier dressing gave it (Rollable's a_given): only ever swapped for a marked one of itself
 	};
+
+	// What our copy of a friend's NPC is to this game, for Dressable.
+	struct Who
+	{
+		bool ourCompanion = false;     // it follows our player
+		bool friendsCompanion = false;  // it follows a friend
+		bool benchLinked = false;      // linked to a workbench here (a settler of ours, or the host's we have linked)
+		bool settlerSpawn = false;     // a copy of the host's settler spawn (a beacon's recruit: Spawns places it unlinked)
+		bool workshopNpc = false;      // in the workshop NPCs' faction (a plugin's settler at a settlement not linked here)
+	};
+
+	// Whether the copy is dressed to its owner's roll: not a companion's or a settler's, whose gear is what a player gave them
+	// in that game, never a roll to put right. Any one of the signs is enough: a settler need not be linked here.
+	[[nodiscard]] constexpr bool Dressable(const Who& a_who)
+	{
+		return !a_who.ourCompanion && !a_who.friendsCompanion && !a_who.benchLinked && !a_who.settlerSpawn && !a_who.workshopNpc;
+	}
+
+	// The outfits the engine knows an actor by: its NPC's default outfit (Actor::InitDefaultWornImpl reads it, and rolls it
+	// again when the actor holds none of its items), the one its templates give it when its NPC has none of its own (an NPC
+	// that takes its inventory from a template), and its sleep outfit.
+	struct Outfits
+	{
+		std::uint32_t def = 0;
+		std::uint32_t templated = 0;
+		std::uint32_t sleep = 0;
+	};
+
+	// The outfit whose mark the copy's given armor carries: the outfit the engine marked its items with. Its own default (else
+	// its templates'), unless the copy holds items marked with another outfit and none with that one: then the engine
+	// marked them with that one (an outfit a script set, one this game resolved otherwise), and that is the one it looks
+	// for. A sleep outfit's mark is never chosen: the engine dresses it only while the actor sleeps, and looks for the
+	// default's when it wakes. a_seen: the outfit IDs the copy's stacks carry. 0: none (no outfit: nothing is rolled again).
+	[[nodiscard]] inline std::uint32_t MarkOutfit(const Outfits& a_outfits, const std::vector<std::uint32_t>& a_seen)
+	{
+		const auto own = a_outfits.def != 0 ? a_outfits.def : a_outfits.templated;
+		if (own != 0 && (a_seen.empty() || std::ranges::contains(a_seen, own))) {
+			return own;
+		}
+		for (const auto seen : a_seen) {
+			if (seen != 0 && seen != a_outfits.sleep) {
+				return seen;
+			}
+		}
+		return own;
+	}
 
 	// What the owner's copy wears and carries (Protocol::NpcEquipment with rolledRead).
 	struct Owner
@@ -171,7 +222,7 @@ namespace RolledGear
 		std::vector<Protocol::ItemMods> mods;  // of worn items
 	};
 
-	// One dressing, done in this order: take, unequip, give, equip.
+	// One dressing, done in Order's order: give (marked first), take, unequip, equip.
 	struct Plan
 	{
 		std::vector<std::uint32_t> take;     // every stack of it out (a quest's kept)
@@ -244,8 +295,8 @@ namespace RolledGear
 					}
 				}
 			} else if (held.worn && (a_slots(held.item) & unmatched) == 0) {
-				if (held.outfit) {
-					// Its outfit's: taken off, the engine would put it on again. Swapped for one without the mark, carried.
+				if (held.outfit || held.otherMark) {
+					// An outfit's: taken off, the engine would put it on again. Swapped for one without the mark, carried.
 					plan.take.push_back(held.item);
 					plan.give.push_back(held.item);
 				} else {
@@ -325,6 +376,139 @@ namespace RolledGear
 		}
 		return plan;
 	}
+
+	// One step of a dressing.
+	struct Move
+	{
+		enum class Kind : std::uint8_t
+		{
+			kGive,
+			kTake,
+			kUnequip,
+			kEquip,
+		};
+		Kind          kind = Kind::kGive;
+		std::uint32_t item = 0;
+		bool          marked = false;  // kGive: with the copy's outfit's mark (Plan::outfit)
+		bool          spare = false;   // kTake: the stack this dressing just gave of it stays (the item is swapped)
+
+		friend bool operator==(const Move&, const Move&) = default;
+	};
+
+	// A plan's steps in the order they are done: every give first, the marked ones first, then the takes, then off, then on.
+	// Taken first, a copy losing its last marked items would hold none of its outfit's items until the gives: the engine
+	// rolls its outfit again when it finds none (an unequip or a removal can reach Actor::InitDefaultWornImpl), so the gives
+	// go first and a take of an item that is swapped spares the stack just given.
+	[[nodiscard]] inline std::vector<Move> Order(const Plan& a_plan)
+	{
+		std::vector<Move> out;
+		const auto        marked = [&](std::uint32_t a_item) { return std::ranges::contains(a_plan.outfit, a_item); };
+		for (const bool first : { true, false }) {
+			for (const auto item : a_plan.give) {
+				if (marked(item) == first) {
+					out.push_back({ Move::Kind::kGive, item, first, false });
+				}
+			}
+		}
+		for (const auto item : a_plan.take) {
+			out.push_back({ Move::Kind::kTake, item, false, std::ranges::contains(a_plan.give, item) });
+		}
+		for (const auto item : a_plan.unequip) {
+			out.push_back({ Move::Kind::kUnequip, item });
+		}
+		for (const auto item : a_plan.equip) {
+			out.push_back({ Move::Kind::kEquip, item });
+		}
+		return out;
+	}
+
+	// What the copy holds of the owner's after a dressing (what it kept: not taken, or taken and given again), sorted: its
+	// own from then on, as what the dressing gave (Rollable's a_given). A living NPC's pockets are each player's own: a knife
+	// of its own roll that matched the owner's, pickpocketed, is never given back on the next look or dressing.
+	[[nodiscard]] inline std::vector<std::uint32_t> Matched(const Owner& a_owner, const std::vector<Held>& a_copy, const Plan& a_plan)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& held : a_copy) {
+			const bool ownerHas = std::ranges::contains(a_owner.worn, held.item) || std::ranges::contains(a_owner.carried, held.item);
+			if (ownerHas && (!std::ranges::contains(a_plan.take, held.item) || std::ranges::contains(a_plan.give, held.item))) {
+				out.push_back(held.item);
+			}
+		}
+		std::ranges::sort(out);
+		out.erase(std::unique(out.begin(), out.end()), out.end());
+		return out;
+	}
+
+	// When a copy is given up on (MAX_DRESSINGS: the engine undid each dressing), the last dressing it gets: only the takes of
+	// what its owner has none of (the engine's last roll on top, which would be loot on its corpse that the owner's lacks),
+	// nothing given or swapped. Never its last item marked as its outfit's: with none, the engine would roll the outfit
+	// again; those few stay.
+	[[nodiscard]] inline Plan Leftovers(const Plan& a_plan, const Owner& a_owner, const std::vector<Held>& a_copy)
+	{
+		Plan       out;
+		const auto ownerHas = [&](std::uint32_t a_item) { return std::ranges::contains(a_owner.worn, a_item) || std::ranges::contains(a_owner.carried, a_item); };
+		for (const auto item : a_plan.take) {
+			if (!ownerHas(item) && !std::ranges::contains(a_plan.give, item)) {
+				out.take.push_back(item);
+			}
+		}
+		const auto isMarked = [&](std::uint32_t a_item) {
+			const auto it = std::ranges::find(a_copy, a_item, &Held::item);
+			return it != a_copy.end() && it->outfit;
+		};
+		const bool hadMark = std::ranges::any_of(a_copy, [](const Held& a_held) { return a_held.outfit; });
+		const bool keepsMark = std::ranges::any_of(a_copy, [&](const Held& a_held) { return a_held.outfit && !std::ranges::contains(out.take, a_held.item); });
+		if (hadMark && !keepsMark) {
+			std::erase_if(out.take, isMarked);
+		}
+		return out;
+	}
+
+	// What the dressings gave each copy and found it holding of its owner's (Matched), by the NPC's session ID, for our
+	// reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh.
+	class Given
+	{
+	public:
+		// The items of a_id's copy a_ref; none for another reference.
+		[[nodiscard]] std::vector<std::uint32_t> Of(std::uint32_t a_id, std::uint32_t a_ref) const
+		{
+			const auto it = rows.find(a_id);
+			return it != rows.end() && it->second.ref == a_ref ? it->second.items : std::vector<std::uint32_t>{};
+		}
+
+		void Set(std::uint32_t a_id, std::uint32_t a_ref, std::vector<std::uint32_t> a_items)
+		{
+			if (a_items.empty()) {
+				rows.erase(a_id);
+				return;
+			}
+			rows[a_id] = { a_ref, std::move(a_items) };
+		}
+
+		// A report of its owner's came. One without its rolled gear (a_rolledRead false) says nothing of it: the owner's NPC
+		// over the wire's bounds for a moment, an item with no ID here, or dead. Only a dead one's forgets what its copy was
+		// given (a_dead: our copy is dead, or there is none), so the copy a cell's reset brings back to life, with a fresh roll
+		// on the same reference, is dressed afresh; a living one keeps it, or its pickpocketed items would be given again.
+		void Report(std::uint32_t a_id, bool a_rolledRead, bool a_dead)
+		{
+			if (!a_rolledRead && a_dead) {
+				rows.erase(a_id);
+			}
+		}
+
+		// Our copy died.
+		void Died(std::uint32_t a_id) { rows.erase(a_id); }
+
+		void Clear() { rows.clear(); }
+
+	private:
+		struct Row
+		{
+			std::uint32_t              ref = 0;
+			std::vector<std::uint32_t> items;
+		};
+		std::unordered_map<std::uint32_t, Row> rows;
+	};
 
 	// The copies' dressings in a row that changed something: one the engine keeps undoing is given up on (MAX_DRESSINGS)
 	// until its owner's report changes.

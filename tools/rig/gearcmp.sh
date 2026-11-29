@@ -12,7 +12,7 @@
 #      both games share whatever the load order: the report is translated, the lists are not).
 # The friend's `net status` gearRolled= before and after (six numbers: dressings, items taken, given, copies left to their own gear,
 # given up, looks that found a dressed copy changed since), and its log's "no longer matches its owner's roll" lines, are said.
-# The spawns are disabled at the end, however the run ends.
+# The spawns are disabled and marked for deletion at the end, however the run ends.
 # Default bases (Fallout4.esm): 00047162 EncRaider01Melee, 000758AF EncRaider02, 000CE985 EncGunner01, 000EDCC6
 # EncSuperMutant01Rifle, 00083AD2 EncTriggerman01. N is 3 by default.
 # REPRO: YES when a living copy's lists differ from its owner's (either read), it says match=no, or it has no copy in the friend's
@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
 		--n) N=$2; shift 2 ;;
 		--wait) WAIT=$2; shift 2 ;;
 		--again) AGAIN=$2; shift 2 ;;
-		-h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+		-h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
 		*) BASES+=("$1"); shift ;;
 	esac
 done
@@ -71,8 +71,9 @@ say "$FRIEND gearRolled=$R0 before"
 # 1. the NPCs
 SPAWNED=()
 declare -A BASE_OF  # spawn -> its base
-disable_all() { local r; for r in "${SPAWNED[@]}"; do dc "$OWNER" "console $r.disable" >/dev/null; done; }
-on_end disable_all
+# the spawns gone at the end: disabled at once, and deleted with the cell's next clean-up (markfordelete), however the run ends
+remove_all() { local r; for r in "${SPAWNED[@]}"; do dc "$OWNER" "console $r.disable" >/dev/null; dc "$OWNER" "console $r.markfordelete" >/dev/null; done; }
+on_end remove_all
 for b in "${BASES[@]}"; do
 	a=$(dc "$OWNER" "spawnenemies $b $N 800")
 	ids=$(lst "$a" ids)
@@ -140,7 +141,9 @@ R1=$(rolled_of "$FRIEND")
 say "$FRIEND gearRolled=$R1 after (was $R0: dressings/taken/given/own gear/given up/found changed since)"
 CHANGED=$(rsince "$FRIEND" run | grep -ac "no longer matches its owner's roll" || true)
 say "$FRIEND's log: $CHANGED copies found changed after their dressing (and dressed again)"
-rsince "$FRIEND" run | grep -aE "no longer matches its owner's roll|dressed as its owner's game rolled it" > "$REPRO_OUT/dressings-$FRIEND.log" || true
+GAVEUP=$(rsince "$FRIEND" run | grep -ac "is given up on;" || true)
+say "$FRIEND's log: $GAVEUP copies given up on (what the engine rolled on top of them taken out)"
+rsince "$FRIEND" run | grep -aE "no longer matches its owner's roll|dressed as its owner's game rolled it|is given up on|went with its old one" > "$REPRO_OUT/dressings-$FRIEND.log" || true
 
 [ "$READ" -gt 0 ] || verdict VOID "no living copy was read (every NPC dead or unshared)"
 [ "$BAD" -eq 0 ] && verdict NO "every living copy wore and carried what its owner's game rolled, at both reads ($READ reads)"
