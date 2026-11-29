@@ -7,6 +7,8 @@
 #include "game/DoorShare.h"
 #include "game/SharedGates.h"
 
+#include <array>
+#include <format>
 #include <map>
 #include <set>
 #include <string_view>
@@ -52,7 +54,7 @@ namespace
 			doors[SCRIPTED] = { { .door = true, .scripts = 1 } };
 			doors[AUTOMATIC] = { { .door = true, .doorFlags = DoorShare::DOOR_AUTOMATIC } };
 			doors[CHAINED] = { { .door = true, .scripts = 1, .quietScripts = 1 } };
-			doors[LOAD] = { { .door = true } };
+			doors[LOAD] = { { .door = true, .loadDoor = true, .lock = true }, RS::kNo, RS::kNo };  // a building's door, unlocked
 		}
 
 		RS Read(std::uint32_t a_ref) const
@@ -62,7 +64,7 @@ namespace
 		}
 
 		// The watcher's look at a_ref (WatchRefStates, DoorShare::OnLook): its report, if it says something new.
-		std::optional<std::vector<std::uint8_t>> Look(std::uint32_t a_ref, bool a_near, bool a_pending = false)
+		std::optional<std::vector<std::uint8_t>> Look(std::uint32_t a_ref, bool a_near, bool a_pending = false, bool a_used = false)
 		{
 			const auto state = Read(a_ref);
 			if (!DoorShare::Says(state)) {
@@ -74,6 +76,7 @@ namespace
 			look.changed = !look.seen || !state.SameState(lastSent.at(a_ref));
 			look.near = a_near;
 			look.pending = a_pending;
+			look.used = a_used;
 			switch (DoorShare::OnLook(look)) {
 			case DoorShare::Look::kBaseline:
 				lastSent[a_ref] = state;
@@ -98,11 +101,19 @@ namespace
 			return Look(a_ref, true);
 		}
 
+		// The player activates a_ref, standing at it (WatchRefStates): read every frame from then on, and what it reads
+		// goes once even unchanged (a used door's first read).
+		std::optional<std::vector<std::uint8_t>> Use(std::uint32_t a_ref)
+		{
+			quiet.erase(a_ref);
+			return Look(a_ref, true, false, true);
+		}
+
 		// The poll comes across a_ref loaded (PollDoors): a plain door goes on watch quietly, and is read.
 		std::optional<std::vector<std::uint8_t>> Poll(std::uint32_t a_ref, bool a_near)
 		{
-			if (!DoorShare::SharesOpen(doors.at(a_ref).facts)) {
-				return std::nullopt;  // not polled: an activator's, an automatic door's, a scripted one's
+			if (!DoorShare::Polled(doors.at(a_ref).facts)) {
+				return std::nullopt;  // not polled: an activator's, an automatic door's, a scripted one's, a load door's with no lock
 			}
 			if (!lastSent.contains(a_ref)) {
 				quiet.insert(a_ref);
@@ -310,6 +321,131 @@ TEST("door share: a reference nothing is known of does not share its open state"
 	CHECK(DoorShare::Facts{}.scripts == 0);
 	CHECK(!DoorShare::Facts{}.listedOut);
 	CHECK(DoorShare::Facts{}.doorFlags == 0);
+	CHECK(!DoorShare::Facts{}.loadDoor);
+	CHECK(!DoorShare::Facts{}.lock);
+	CHECK(!DoorShare::Polled(DoorShare::Facts{}));
+}
+
+TEST("door share: a load door's open state is each player's own; its lock is shared, and read by the poll when it has one")
+{
+	// A plain door: its open state and its lock, polled.
+	CHECK(DoorShare::SharesOpen({ .door = true }));
+	CHECK(DoorShare::Polled({ .door = true }));
+	CHECK(DoorShare::Polled({ .door = true, .lock = true }));
+
+	// A load door (an interior's, a Vault's, a workshop's): never its open state, locked or not, quiet scripts or not.
+	CHECK(!DoorShare::SharesOpen({ .door = true, .loadDoor = true }));
+	CHECK(!DoorShare::SharesOpen({ .door = true, .loadDoor = true, .lock = true }));
+	CHECK(!DoorShare::SharesOpen({ .door = true, .doorFlags = 0x08, .loadDoor = true }));
+	CHECK(!DoorShare::SharesOpen({ .door = true, .scripts = 1, .quietScripts = 1, .loadDoor = true }));  // DefaultRefOnActivate on a building's door
+	// Its lock is read by the poll (a quest stage unlocking the way in); with no lock there is nothing to read.
+	CHECK(DoorShare::Polled({ .door = true, .loadDoor = true, .lock = true }));
+	CHECK(DoorShare::Polled({ .door = true, .scripts = 1, .quietScripts = 1, .loadDoor = true, .lock = true }));
+	CHECK(!DoorShare::Polled({ .door = true, .loadDoor = true }));
+	// What isn't plain stays out of the poll, load door or not.
+	CHECK(!DoorShare::Polled({ .door = true, .scripts = 1, .loadDoor = true, .lock = true }));
+	CHECK(!DoorShare::Polled({ .door = true, .doorFlags = DoorShare::DOOR_AUTOMATIC, .loadDoor = true, .lock = true }));
+	CHECK(!DoorShare::Polled({ .door = true, .listedOut = true, .loadDoor = true, .lock = true }));
+	CHECK(!DoorShare::Polled({ .door = false, .loadDoor = true, .lock = true }));
+
+	// What a used load door reads, as shared: its lock only.
+	const auto read = DoorShare::Shared(RS{ LOAD, RS::kYes, RS::kNo }, DoorShare::SharesOpen({ .door = true, .loadDoor = true, .lock = true }));
+	CHECK(read.open == RS::kUnknown);
+	CHECK(read.locked == RS::kNo);
+	// An NPC our game runs going through one is not watched either.
+	CHECK(!DoorShare::WatchesNpcOpen({ .runsHere = true, .sharesOpen = DoorShare::SharesOpen({ .door = true, .loadDoor = true }), .playerDistance = 100.0f }));
+}
+
+TEST("door share: five players go through the same load door within a second, each opening only their own")
+{
+	Fixture f;
+	constexpr int PLAYERS = 5;
+	for (int i = 1; i <= PLAYERS; ++i) {
+		JoinAs(f, static_cast<PeerId>(i), std::format("Player{}", i));
+	}
+	Clear(f, { 1, 2, 3, 4, 5 });
+	std::array<DoorGame, PLAYERS> games;
+
+	// Everyone's poll found the building's door shut and unlocked: where it stands.
+	for (auto& game : games) {
+		CHECK(!game.Poll(LOAD, true));
+	}
+
+	// One after another, a fraction of a second apart, each activates it: their own door swings open as they go through.
+	// Each one's word on it says its lock (as it stands) and nothing of the door's opening.
+	for (int i = 0; i < PLAYERS; ++i) {
+		games[i].doors[LOAD].open = RS::kYes;
+		const auto report = games[i].Use(LOAD);
+		REQUIRE(report);
+		const auto said = Protocol::DecodeRefState(*report);
+		REQUIRE(said);
+		CHECK(said->open == RS::kUnknown);
+		CHECK(said->locked == RS::kNo);
+		f.fake->Deliver(static_cast<PeerId>(i + 1), *report);
+		for (int j = 0; j < PLAYERS; ++j) {
+			games[j].Take(Received(f, static_cast<PeerId>(j + 1)));
+		}
+		// The ones yet to go still have theirs shut, nothing moving it: their "Enter" stays theirs to press.
+		for (int j = i + 1; j < PLAYERS; ++j) {
+			CHECK(games[j].doors[LOAD].open == RS::kNo);
+		}
+	}
+	for (const auto& game : games) {
+		CHECK(game.applied == 0);
+	}
+
+	// The first one's door shuts behind them and they come back through it (interior to outdoors is the same kind of
+	// door) while the others are still going through theirs: nothing of it moves the others' doors.
+	games[0].doors[LOAD].open = RS::kNo;
+	f.fake->Deliver(1, *games[0].Use(LOAD));
+	for (int j = 1; j < PLAYERS; ++j) {
+		games[j].doors[LOAD].open = RS::kYes;  // the others still going through theirs
+		games[j].Take(Received(f, static_cast<PeerId>(j + 1)));
+		CHECK(games[j].doors[LOAD].open == RS::kYes);
+		CHECK(games[j].applied == 0);
+	}
+}
+
+TEST("door share: a load door's lock still goes to friends: picked, or locked by a quest; its opening never comes from one")
+{
+	Fixture f{ Unhurried() };
+	JoinAs(f, 1, "Alice");
+	const auto welcome = f.Join(2, Fixture::MakeHello("Bob"));
+	REQUIRE(welcome);
+	Clear(f, { 1, 2 });
+	DoorGame host, friendGame;
+	host.doors[LOAD].locked = RS::kYes;
+	friendGame.doors[LOAD].locked = RS::kYes;
+	CHECK(!host.Poll(LOAD, true));
+	CHECK(!friendGame.Poll(LOAD, true));
+
+	// The friend picks the lock and goes through: the host's unlocks, and stays shut.
+	friendGame.doors[LOAD].locked = RS::kNo;
+	friendGame.doors[LOAD].open = RS::kYes;
+	f.fake->Deliver(2, *friendGame.Use(LOAD));
+	host.Take(Received(f, 1));
+	CHECK(host.doors[LOAD].locked == RS::kNo);
+	CHECK(host.doors[LOAD].open == RS::kNo);
+	CHECK(host.applied == 1);
+
+	// A quest locks it again in the host's game, and the poll finds it: the friend's locks too.
+	host.doors[LOAD].locked = RS::kYes;
+	const auto relocked = host.Poll(LOAD, true);
+	REQUIRE(relocked);
+	f.fake->Deliver(1, *relocked);
+	friendGame.Take(Received(f, 2));
+	CHECK(friendGame.doors[LOAD].locked == RS::kYes);
+
+	// A game from before this fix still says the door is open (live, and in the session's world state): not applied.
+	friendGame.doors[LOAD].open = RS::kNo;
+	f.fake->Deliver(1, Protocol::Encode(RS{ LOAD, RS::kYes, RS::kYes }, MT::kReportRefState));
+	friendGame.Take(Received(f, 2));
+	CHECK(friendGame.doors[LOAD].open == RS::kNo);
+	friendGame.book.Clear();  // a load: the next world state is taken in full
+	AskForWorld(f, 2, welcome->sessionId);
+	friendGame.Take(Received(f, 2));
+	CHECK(friendGame.doors[LOAD].open == RS::kNo);
+	CHECK(friendGame.doors[LOAD].locked == RS::kYes);
 }
 
 TEST("door share: a door whose scripts are all quiet shares its open state; any other script, or the story's, doesn't")
