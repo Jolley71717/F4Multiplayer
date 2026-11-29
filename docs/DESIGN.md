@@ -6741,16 +6741,21 @@ everyone. With friendly fire on it hurts our player once, here, logged as the fr
 (`CopyHealth::PassedToStandIn`: an explosion that goes off in both games, or the fire a shared throw
 left), and the fire they own never reaches our stand-in there. An NPC's explosion (a friend's companion's
 too), a world trap's and a destructible's stage (a car a friend shot) are no friend's: they hurt
-everyone, as before. What our game sets off for them is written down too, as nobody's: what such a
-blast placed, a piece of it, and a fire beside it that is newer than any friend's blast there are nobody's,
-so a raider's Molotov thrown back beside a friend's grenade still burns us. Every call and read is checked at load (and by `tools/addrcheck.ps1`); where one
+everyone, as before. So does our own: our player's grenade or Molotov too close hurts our player and
+our companion as in the plain game, friendly fire off or on (the engine names our player its owner, so it
+is never a friend's). Every explosion that is no friend's (ours, an NPC's, a trap's, a stage's) is written
+down as nobody's as the engine deals its blows, and what our game sets off for a friend's NPC, a trap or a
+stage as it is set off: what such a blast placed is nobody's, and a fire or piece found by place and time
+is a friend's only where no blast of nobody's covers it, so our own fire, or a raider's Molotov thrown back
+beside a friend's grenade, still burns us. Every call and read is checked at load (and by `tools/addrcheck.ps1`); where one
 differs (another version, another plugin's patch) that part is left out and logged, and a friend's
 blast hurts everyone as before. `net status`: `friendBlasts=on+fires`, `friendBlastsKept=`,
 `friendBlastsSetOff=`, `friendBlastsSpared=` (our player's or a companion's share of a blast kept from
 them), `friendFiresSpared=`, `friendFiresSparedCompanions=` (a hazard's ticks), `friendLeftovers=`
 (pieces and fires found by where and when they began). Limits: a world trap's fire lit within 2 s
-beside a friend's blast is taken for theirs; the first tick of a fire before its explosion is written
-down may land.
+beside a friend's blast, with no explosion of its own, is taken for theirs; the first tick of a fire before
+its explosion is written down may land, and one of ours that ticks before our explosion deals its blows (a
+frame or two) is judged without it.
 
 To check live before this ships (the tests cannot reach the game):
 

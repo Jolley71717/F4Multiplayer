@@ -158,7 +158,7 @@ TEST("friend blasts: a leftover is told by a friend's blast of the last seconds 
 	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1500ms) == OTHER_FRIEND);
 }
 
-TEST("friend blasts: what is left beside a friend's blast and an NPC's both is nobody's when the NPC's is the newer")
+TEST("friend blasts: what is left beside a friend's blast and a blast of nobody's both is nobody's, whichever is newer")
 {
 	Book book;
 	book.Add(Blast(0x100, FRAG, FRIEND, T0, 1000.0f, 2000.0f, 50.0f));
@@ -170,4 +170,37 @@ TEST("friend blasts: what is left beside a friend's blast and an NPC's both is n
 	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
 	// Beyond the NPC's reach, the friend's still covers it.
 	CHECK(book.Near(0, COMMONWEALTH, 1000.0f - 740.0f, 2000.0f, 50.0f, T0 + 1s) == FRIEND);
+	// The friend's blast newer than the one of nobody's: still nobody's.
+	Book later;
+	later.Add(Blast(0x300, MOLOTOV, 0, T0, 1050.0f, 2000.0f, 50.0f));
+	later.Add(Blast(0x301, MOLOTOV, FRIEND, T0 + 500ms, 1000.0f, 2000.0f, 50.0f));
+	CHECK(later.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
+	CHECK(later.Near(MOLOTOV, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
+}
+
+TEST("friend blasts: our own blast and what it leaves hurt our player and our companions, friendly fire off or on")
+{
+	using FriendBlast::Credited;
+	using FriendBlast::Spares;
+	constexpr std::uint32_t OURS = 0x400;       // our own Molotov's explosion: our player set it off, so the engine names us its owner
+	constexpr std::uint32_t OUR_FIRE = 0x401;   // the fire it placed, or its impact left
+	Book book;
+	// Written down as nobody's when the engine deals its blows (FriendOfExplosion): never a friend's.
+	book.Add(Blast(OURS, MOLOTOV, 0, T0, 1000.0f, 2000.0f, 50.0f));
+	CHECK(book.Of(OURS, MOLOTOV, T0 + 100ms) == 0u);
+	CHECK(!FriendBlast::MayBePiece(true, 0xFF000400));  // owned: never a friend's piece
+	// A friend's grenade lands beside it a moment later: our fire there is still ours, before and after.
+	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 200ms) == 0u);
+	book.Add(Blast(0x500, FRAG, FRIEND, T0 + 300ms, 1100.0f, 2000.0f, 50.0f));
+	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
+	CHECK(!book.Of(OUR_FIRE, MOLOTOV_FIRE, T0 + 1s));  // not written down as anyone's: it is judged by the above
+	// Nobody's spares nobody, whatever the rule: our blast hurts our player and our companion as in the plain game.
+	for (const bool friendlyFire : { false, true }) {
+		CHECK(!Spares(0, friendlyFire, Target::kOurPlayer));
+		CHECK(!Spares(0, friendlyFire, Target::kOurCompanion));
+		CHECK(!Credited(0, friendlyFire, Target::kOurPlayer));
+	}
+	// The friend's own grenade beside it, by its handle, is still theirs and still spares us with friendly fire off.
+	CHECK(book.Of(0x500, FRAG, T0 + 1s) == FRIEND);
+	CHECK(Spares(*book.Of(0x500, FRAG, T0 + 1s), false, Target::kOurPlayer));
 }

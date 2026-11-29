@@ -147,11 +147,13 @@ namespace FriendBlast
 		}
 
 		// An explosion written down within a_within before a_now whose reach covers the spot, in the same space; with
-		// a_base (not 0), only one made from it (a chain's next piece). Its player, 0 for none. The newest wins, and one set
-		// off for nobody's wins as well: beside a friend's and an NPC's blast both, what is left there is nobody's, as before.
+		// a_base (not 0), only one made from it (a chain's next piece). Its player, 0 for none. Only a spot no explosion of
+		// nobody's covers is a friend's (the newest friend's there): beside a friend's blast and our own, an NPC's or a
+		// trap's too, what is left there is nobody's and hurts as it always did (our own fire burns us, an NPC's Molotov too).
 		[[nodiscard]] std::uint32_t Near(std::uint32_t a_base, std::uint32_t a_space, float a_x, float a_y, float a_z, Clock::time_point a_now,
 			Clock::duration a_within = FRESH) const
 		{
+			std::uint32_t found = 0;
 			for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
 				const auto& entry = *it;
 				if (entry.kind != Kind::kExplosion || entry.space != a_space || (a_base != 0 && entry.base != a_base)) {
@@ -164,11 +166,17 @@ namespace FriendBlast
 				const float dy = a_y - entry.y;
 				const float dz = a_z - entry.z;
 				const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
-				if (std::isfinite(distance) && distance <= entry.reach) {
-					return entry.player;
+				if (!std::isfinite(distance) || distance > entry.reach) {
+					continue;
+				}
+				if (entry.player == 0) {
+					return 0;
+				}
+				if (found == 0) {
+					found = entry.player;
 				}
 			}
-			return 0;
+			return found;
 		}
 
 		// The explosions still worth asking what they placed (written down within EXPLOSION_KEPT), nobody's too.

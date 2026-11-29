@@ -202,7 +202,9 @@ namespace FriendBlasts
 		}
 
 		// Whose explosion this is: one ApplyExplosion set off for a friend, one such placed, or a piece of one (a chain's next
-		// blast: the same record, nobody's, beside it as it starts). 0: nobody's we know.
+		// blast: the same record, nobody's, beside it as it starts). 0: nobody's. One that is no friend's (our player's own,
+		// an NPC's, a trap's) is written down as nobody's: a fire it leaves, or a piece of it, beside a friend's blast is then
+		// nobody's too, so our own Molotov or mini nuke burns us as it always did.
 		std::uint32_t FriendOfExplosion(RE::Explosion* a_explosion, Clock::time_point a_now)
 		{
 			const auto handle = HandleOf(a_explosion);
@@ -210,15 +212,15 @@ namespace FriendBlasts
 			if (const auto known = Known(handle, base, a_now)) {
 				return *known;
 			}
-			if (!FriendBlast::MayBePiece(static_cast<bool>(a_explosion->owner), a_explosion->GetFormID())) {
-				return 0;
+			std::uint32_t from = 0;
+			if (FriendBlast::MayBePiece(static_cast<bool>(a_explosion->owner), a_explosion->GetFormID())) {
+				const auto placed = PlacedBy(handle, a_now);
+				from = placed ? *placed : Beside(base, a_explosion, a_now, FriendBlast::FRESH);
 			}
-			const auto placed = PlacedBy(handle, a_now);
-			const auto from = placed ? *placed : Beside(base, a_explosion, a_now, FriendBlast::FRESH);
 			if (from != 0) {
 				++leftoversFound;
-				Remember(a_explosion, from, Kind::kExplosion, ReachOf(a_explosion), a_now);
 			}
+			Remember(a_explosion, from, Kind::kExplosion, ReachOf(a_explosion), a_now);
 			return from;
 		}
 
@@ -287,7 +289,9 @@ namespace FriendBlasts
 
 		void TargetsHook(RE::Explosion* a_explosion)
 		{
-			if (a_explosion && kept.load(std::memory_order_relaxed) > 0) {
+			// Every explosion is asked about, not only while a friend's is written down: our own and an NPC's are written
+			// down as nobody's (FriendOfExplosion), ready for a friend's blast that lands beside them after.
+			if (a_explosion) {
 				const auto now = GameClock::Now();
 				if (const auto from = FriendOfExplosion(a_explosion, now)) {
 					Shelter(a_explosion, from);
