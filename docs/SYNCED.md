@@ -36,7 +36,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
 | Ping (F8) | Synced | An enemy, an item, a friend or a spot, on everyone's compass for 15 seconds. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
-| Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. A vertibird seat isn't shown. |
+| Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. On a vertibird (a passenger seat or the door gun) a friend rides with it, still, in your copy of the bird when you have one. |
 | Lockpicking, hacking, looting, talking, crafting | Not yet | No animation: a friend just stands there, and their tag says "[in a menu]". In the Pip-Boy their tag says "[Pip-Boy]" and they glance at their wrist now and then. |
 | Pip-Boy light | Synced | |
 | Level, SPECIAL, perks, caps, inventory | Your own | Nothing a friend does changes your character: no item, perk or point is taken from you or put on you for them. |

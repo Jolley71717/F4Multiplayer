@@ -1854,6 +1854,27 @@ namespace Puppets
 			}
 		}
 
+		// Where a rider's spot in its vehicle is at a_at (Motion::Mount): the vehicle's own placing at that moment when it is a
+		// puppet too (our copy of a friend's vertibird, which this same pass puts on its path), turned by the vehicle's 3D as
+		// RemotePlayers last read it. None for a vehicle that is no puppet, or none now: the spot RemotePlayers worked out
+		// stands. The vehicle is found by its address and form ID under the lock and never read itself: it may be gone.
+		std::optional<RE::NiPoint3> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
+		{
+			StandInRide::Frame frame = a_mount.frame;
+			{
+				std::scoped_lock l{ lock };
+				const auto it = puppets.find(a_mount.vehicle);
+				if (it == puppets.end() || it->second.formId != a_mount.vehicleId || !it->second.hasTarget) {
+					return std::nullopt;
+				}
+				const auto& target = it->second.target;
+				const auto  at = target.path.At(a_at);
+				frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+			}
+			const auto spot = StandInRide::ToWorld(frame, a_mount.local);
+			return RE::NiPoint3{ spot.x, spot.y, spot.z };
+		}
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -1954,6 +1975,14 @@ namespace Puppets
 				}
 				return;
 			}
+			// Riding an actor for its friend (StandInRide.h): put at its spot with its legs still, on no ground and in no water,
+			// whatever the speed and flags its states carry (the bird's speed, a seated player's character state). Aimed and
+			// drawn as ever: a rider shoots from the door.
+			if (puppet->target.riding) {
+				puppet->target.speed = 0.0f;
+				puppet->target.direction = 0.0f;
+				puppet->target.flags = StandInRide::RideFlags(puppet->target.flags);
+			}
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
@@ -1969,7 +1998,9 @@ namespace Puppets
 				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
 					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
 				}
-				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place;
+				const auto mounted = puppet->target.position;  // with a mount: its spot in our copy of the vehicle (RemotePlayers)
+				// A rider is put at its spot in its vehicle every update (Motion::riding), never glided.
+				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place && !puppet->target.riding;
 				MotionDrive::Step step;
 				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
 				bool              engineStep = false;  // puppetdrive move on: the engine's movement step moved it this frame with our step
@@ -2080,6 +2111,11 @@ namespace Puppets
 					} else {
 						ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
 					}
+				}
+				// Riding in our copy of the vehicle: at its spot in the copy's frame, the copy's place read off the copy's own path
+				// at the same moment, so the two are drawn together however fast the bird goes. The heading stays its friend's.
+				if (puppet->target.riding && puppet->target.mount) {
+					puppet->target.position = MountedAt(*puppet->target.mount, placeAt).value_or(mounted);
 				}
 				// The teleport path (Actor::SetPosition(pos, true), +C60B50: the controller warped, its velocity zeroed), so only
 				// when our update moves it: not after the engine's movement step carried it (engineStep).
