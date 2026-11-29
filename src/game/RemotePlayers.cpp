@@ -208,7 +208,6 @@ namespace RemotePlayers
 			std::optional<StandInRideSeat::SeatSpot> rideSeatSpot;  // its seat's own spot in our copy, once it sits
 			bool                 rideSeatCarry = false;  // that seat does not carry it: Puppets keeps it there (Mount::carry)
 			std::optional<ArmorFrames::PlayTime> rideSeatOffSince;   // off that spot by more than SEAT_OFF since
-			std::optional<ArmorFrames::PlayTime> rideDrawnAt;        // their weapon was last seen drawn (or the ride began) then
 			std::optional<StandInRideSeat::Why> rideSeatWhy;         // why it is seated or not, as last logged
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
@@ -2099,11 +2098,7 @@ namespace RemotePlayers
 			facts.ready = SeatReady(a_player, a_actor, a_played);
 			facts.armor = a_player.inPowerArmor || Equipment::InPowerArmor(a_actor);
 			facts.down = a_player.downed;
-			facts.drawn = (a_flags & Protocol::kWeaponDrawn) != 0;
-			if (facts.drawn || !a_player.rideDrawnAt) {
-				a_player.rideDrawnAt = a_played;
-			}
-			facts.holstered = a_played - *a_player.rideDrawnAt;
+			facts.drawn = (a_flags & Protocol::kWeaponDrawn) != 0;  // the seat's weapon (a door gun): never a bar
 			facts.inTarget = inActor && a_vehicle && inActor == a_vehicle;
 			facts.inOther = inActor && !facts.inTarget;
 
@@ -3999,12 +3994,11 @@ namespace RemotePlayers
 			player.rideBesideLogged.reset();
 			player.rideBesideAboard.clear();
 			player.rideSeatClashes = 0;
-			// A new ride: its seat's snaps, seatings and give-up start afresh, and their weapon counts as just put away. A stand-in
+			// A new ride: its seat's snaps, seatings and give-up start afresh. A stand-in
 			// in a seat of the old one is stood up by the next update (UpdateRideSeat), which keeps what it holds.
 			player.rideSeatTries = 0;
 			player.rideSeatings.count = 0;
 			player.rideSeatGaveUp = false;
-			player.rideDrawnAt.reset();
 			player.rideSeatWhy.reset();
 		}
 		player.ride = a_ride;
