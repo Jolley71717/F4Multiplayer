@@ -90,30 +90,10 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends g++-14 gcovr python3-yaml
 
-      # GitHub hides an issue form that isn't valid YAML, with no error anywhere: the bug form was missing from the
-      # New issue page for a month over a colon in its text. Each form must parse and have its name, description
-      # and body; config.yml must parse.
-      - name: Issue forms parse
-        run: |
-          python3 - <<'EOF'
-          import pathlib, sys, yaml
-          bad = 0
-          for path in sorted(pathlib.Path(".github/ISSUE_TEMPLATE").glob("*.yml")):
-              try:
-                  data = yaml.safe_load(path.read_text(encoding="utf-8"))
-              except yaml.YAMLError as error:
-                  print(f"::error file={path}::not valid YAML: {error}")
-                  bad += 1
-                  continue
-              if path.name != "config.yml":
-                  missing = [key for key in ("name", "description", "body") if not (isinstance(data, dict) and data.get(key))]
-                  if missing:
-                      print(f"::error file={path}::missing {', '.join(missing)}")
-                      bad += 1
-                      continue
-              print(f"{path}: ok")
-          sys.exit(1 if bad else 0)
-          EOF
+      # Every config and script file must parse (YAML, JSON, TOML, shell, PowerShell; issue forms complete): GitHub
+      # hides an issue form that isn't valid YAML, with no error anywhere (the bug form was missing for a month).
+      - name: Config and script files parse
+        run: bash tools/check-files.sh
 
       - name: tools/coverage.sh
         timeout-minutes: 40
