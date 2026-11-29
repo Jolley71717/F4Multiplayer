@@ -9,8 +9,8 @@
 #   2. the PR's build (xmake build -y in its worktree), deployed: bash "$STAGE/rig.sh" deploy   (both dev channels on)
 #   3. bash "$STAGE/rig.sh" join SanctuaryExt                    both games in Sanctuary, the VM joined
 #   4. OLD_SESSION_BACKUP=perplayer-<mmdd> bash tools/rig/repro/perplayer-loot.sh
-#      Time, all four phases: about 12-15 min when a real E opens the container menu; about 20-25 min while it doesn't and every
-#      open falls back to console activate (each of the about 60 opens then costs two OPEN_WAIT tries first). No game restarts,
+#      Time, all four phases: about 12-15 min when a real key (R on the quick container, E on a rollover: lib.sh ropen) opens the
+#      container menu; longer while none does and every open falls back to console activate. No game restarts,
 #      no hosting again: the session's rules change live (below).
 #      STEPS="<step> ..." runs only those steps (their names below, as each STEP line names them; an unknown name ends the run
 #      at once): a phase none of whose steps is chosen is skipped, and a chosen phase still does its set-up (the rule set live,
@@ -110,7 +110,6 @@ MK2=${MK2:-00023736}                  # stimpaks: aid, shared too
 STOCK=${STOCK:-9}; PUTN=${PUTN:-3}; PICK_RADIUS=${PICK_RADIUS:-2500}; CARRY=${CARRY:-2000}
 SYNC=${SYNC:-10}                      # s at most for a move to reach the other copy where it is expected to (polled: on as it shows)
 OWN_WAIT=${OWN_WAIT:-4}               # s a move is given to reach the other copy where it is expected not to (a sync takes < 1 s)
-OPEN_WAIT=${OPEN_WAIT:-2.5}           # s a real E is given to open the container menu, each of two tries, before console activate
 STEP_ASIDE=${STEP_ASIDE:-250}         # u a player walks away from the box between turns (their stand-in out of the other's way)
 LIST_WAIT=${LIST_WAIT:-20}            # s at most for the host's scan (every 2 s) to list a box it has made the inventory of
 UNLISTED_WAIT=${UNLISTED_WAIT:-6}     # s (three scans) a box shared storage off must stay unlisted
@@ -190,20 +189,15 @@ clear_menus() {
 	done
 	return 1
 }
-# box_open <who> <ref>: that player walks to the box (the pad), looks at it and presses E until the container menu is open (twice,
-# the look nudged between); a console activate only when no real E opened it (said). At a box another game keeps (shared storage:
+# box_open <who> <ref>: that player walks to the box (the pad) and opens it with the real key the HUD shows (lib.sh ropen: R on
+# the quick container, E on a rollover); a console activate only when no real key opened it (said, with ropen's why). At a box another game keeps (shared storage:
 # "a friend's"), the menu is ready only once the server's contents have come to the view (_view_came). OPENED_BY says how it
 # opened, or why it is not ready (1)
 box_open() {
-	local who=$1 r=$2 i
+	local who=$1 r=$2
 	clear_menus "$who" >/dev/null
-	rwalk "$who" "$r" 110 || say "  $who's walk to $r ended short ($WALKED)"
-	for i in 1 2; do
-		rpress_e "$who" "$r"
-		if wait_for "$OPEN_WAIT" menu_open "$who" ContainerMenu; then OPENED_BY="a real E on '$ROLLOVER'"; _view_came "$who" "$r"; return; fi
-		dc "$who" "mouse 0 120" >/dev/null; sleep 0.5
-	done
-	say "  $who: a real E on '$ROLLOVER' opened no container menu: opened by console activate instead"
+	if ropen "$who" "$r"; then _view_came "$who" "$r"; return; fi
+	say "  $who: $OPEN_WHY: opened by console activate instead"
 	dc "$who" focus >/dev/null; dc "$who" "console $r.activate player" >/dev/null
 	if wait_for 5 menu_open "$who" ContainerMenu; then OPENED_BY="console activate (no real E opened it)"; _view_came "$who" "$r"; return; fi
 	OPENED_BY="no container menu, by a real E or by console activate (menus: $(menus "$who"); $(_ref_line "$who" "$r"))"; return 1
