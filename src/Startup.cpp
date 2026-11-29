@@ -130,7 +130,7 @@ namespace Startup
 			return wide;
 		}
 
-		// The box, before the game has a window: the player reads it and the game starts without the mod.
+		// The box, before the game has a window: the player reads it; a next-gen F4SE may then ask whether to go on without a plugin that failed to load (the text says to choose the answer that keeps playing). An old-gen F4SE asks nothing.
 		void Show(const StartupCheck::Facts& a_facts, StartupCheck::Problem a_problem)
 		{
 			const auto message = StartupCheck::Message(a_facts, a_problem);

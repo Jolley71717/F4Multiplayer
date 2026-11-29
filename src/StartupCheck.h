@@ -16,8 +16,8 @@
 // query and load): the game's version, the Address Library file for it, and Steam. The plugin reads the game's code
 // through the Address Library (CommonLibF4's REL::ID), and a wrong setup ended in a crash or in the library's own
 // "Redownload the latest Address Library" box, which closed the game before our log said why. Now a game the mod is
-// not built for, or a missing or broken Address Library file, turns the mod off for that launch: the game starts
-// without it, a box says in plain words what is wrong and what to install, and the log's first lines say the same.
+// not built for, or a missing or broken Address Library file, turns the mod off for that launch: F4SE is told no
+// (a next-gen F4SE then asks whether to go on without it), a box says in plain words what is wrong and what to install, and the log's first lines say the same.
 // Pure, so it is unit tested.
 namespace StartupCheck
 {

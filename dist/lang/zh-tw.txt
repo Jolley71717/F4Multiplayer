@@ -471,10 +471,10 @@ menu.join_nobody = 沒有人在等待加入。
 
 # --- 啟動：本模組無法在此遊戲中執行時，遊戲視窗開啟前彈出的視窗 ---
 startup.title = F4Multiplayer 已關閉
-startup.old_gen = F4Multiplayer 需要 Fallout 4 {need}（次世代更新），而此遊戲是舊世代版本 {have}（遊戲被降級了？）。遊戲將不帶此模組啟動。請在 Steam 中更新 Fallout 4，並安裝適用於 {need} 的 F4SE 和 Address Library 檔案，或者移除 F4Multiplayer。
-startup.older_game = F4Multiplayer 需要 Fallout 4 {need}，而此遊戲是 {have}。遊戲將不帶此模組啟動。請在 Steam 中將 Fallout 4 更新到 {need}，並安裝適用於該版本的 F4SE 和 Address Library 檔案。
-startup.newer_game = F4Multiplayer 需要 Fallout 4 {need}，而此遊戲是 {have}，比此版本 F4Multiplayer 所知道的更新。遊戲將不帶此模組啟動。請在 Nexus 的 Files 分頁尋找 F4Multiplayer 的更新。
-startup.no_library = F4Multiplayer 需要 Address Library for F4SE Plugins 適用於 Fallout 4 {need} 的檔案：Data\F4SE\Plugins 中沒有 {file}。遊戲將不帶此模組啟動。請安裝適用於 {need} 的 Address Library 檔案（在模組管理員中啟用並部署），然後重新啟動遊戲。
-startup.library_other = F4Multiplayer 需要適用於 Fallout 4 {need} 的 Address Library 檔案（{file}），但 Data\F4SE\Plugins 中只有適用於 {have} 的檔案。遊戲將不帶此模組啟動。請安裝適用於 {need} 的 Address Library 檔案（在模組管理員中啟用並部署），然後重新啟動遊戲。
-startup.library_damaged = Data\F4SE\Plugins 中的 Address Library 檔案 {file} 不完整或為空。遊戲將不帶 F4Multiplayer 啟動。請重新下載適用於 {need} 的 Address Library 檔案，然後重新啟動遊戲。
-startup.see_log = Documents\My Games\Fallout4\F4SE 中的 F4Multiplayer.log 也寫有相同內容。
+startup.old_gen = F4Multiplayer 需要 Fallout 4 {need}（次世代更新），而此遊戲是舊世代版本 {have}（遊戲被降級了？）。本次啟動中此模組已關閉。請在 Steam 中更新 Fallout 4，並安裝適用於 {need} 的 F4SE 和 Address Library 檔案，或者移除 F4Multiplayer。
+startup.older_game = F4Multiplayer 需要 Fallout 4 {need}，而此遊戲是 {have}。本次啟動中此模組已關閉。請在 Steam 中將 Fallout 4 更新到 {need}，並安裝適用於該版本的 F4SE 和 Address Library 檔案。
+startup.newer_game = F4Multiplayer 需要 Fallout 4 {need}，而此遊戲是 {have}，比此版本 F4Multiplayer 所知道的更新。本次啟動中此模組已關閉。請在 Nexus 的 Files 分頁尋找 F4Multiplayer 的更新。
+startup.no_library = F4Multiplayer 需要 Address Library for F4SE Plugins 適用於 Fallout 4 {need} 的檔案：Data\F4SE\Plugins 中沒有 {file}。本次啟動中此模組已關閉。請安裝適用於 {need} 的 Address Library 檔案（在模組管理員中啟用並部署），然後重新啟動遊戲。
+startup.library_other = F4Multiplayer 需要適用於 Fallout 4 {need} 的 Address Library 檔案（{file}），但 Data\F4SE\Plugins 中只有適用於 {have} 的檔案。本次啟動中此模組已關閉。請安裝適用於 {need} 的 Address Library 檔案（在模組管理員中啟用並部署），然後重新啟動遊戲。
+startup.library_damaged = Data\F4SE\Plugins 中的 Address Library 檔案 {file} 不完整或為空。本次啟動中 F4Multiplayer 已關閉。請重新下載適用於 {need} 的 Address Library 檔案，然後重新啟動遊戲。
+startup.see_log = 之後 F4SE 可能會提示有外掛載入失敗，並詢問是否繼續：請選擇繼續遊戲的選項，遊戲將不帶此模組啟動。Documents\My Games\Fallout4\F4SE 中的 F4Multiplayer.log 也寫有相同內容。

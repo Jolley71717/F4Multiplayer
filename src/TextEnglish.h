@@ -522,12 +522,12 @@ namespace Text
 		// --- Start-up: a box before the game's window opens, when the mod can't run in this game (StartupCheck.h).
 		// {need} is the game version the mod is built for, {have} the player's, {file} the Address Library's file name ---
 		{ "startup.title", "F4Multiplayer is off" },
-		{ "startup.old_gen", "F4Multiplayer needs Fallout 4 {need} (the next-gen update), and this game is {have}, the old-gen version (a downgraded game?). The game starts without the mod. Update Fallout 4 in Steam, with the F4SE and the Address Library file made for {need}, or remove F4Multiplayer." },
-		{ "startup.older_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}. The game starts without the mod. Update Fallout 4 in Steam to {need}, with the F4SE and the Address Library file made for it." },
-		{ "startup.newer_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}, newer than this F4Multiplayer knows. The game starts without the mod. Look for an F4Multiplayer update on the Nexus Files tab." },
-		{ "startup.no_library", "F4Multiplayer needs the Address Library for F4SE Plugins, its file for Fallout 4 {need}: {file} is not in Data\\F4SE\\Plugins. The game starts without the mod. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
-		{ "startup.library_other", "F4Multiplayer needs the Address Library's file for Fallout 4 {need} ({file}), but Data\\F4SE\\Plugins has it only for {have}. The game starts without the mod. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
-		{ "startup.library_damaged", "The Address Library file {file} in Data\\F4SE\\Plugins is cut off or empty. The game starts without F4Multiplayer. Download the Address Library's file for {need} again, then start the game again." },
-		{ "startup.see_log", "F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
+		{ "startup.old_gen", "F4Multiplayer needs Fallout 4 {need} (the next-gen update), and this game is {have}, the old-gen version (a downgraded game?). The mod is off for this launch. Update Fallout 4 in Steam, with the F4SE and the Address Library file made for {need}, or remove F4Multiplayer." },
+		{ "startup.older_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}. The mod is off for this launch. Update Fallout 4 in Steam to {need}, with the F4SE and the Address Library file made for it." },
+		{ "startup.newer_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}, newer than this F4Multiplayer knows. The mod is off for this launch. Look for an F4Multiplayer update on the Nexus Files tab." },
+		{ "startup.no_library", "F4Multiplayer needs the Address Library for F4SE Plugins, its file for Fallout 4 {need}: {file} is not in Data\\F4SE\\Plugins. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_other", "F4Multiplayer needs the Address Library's file for Fallout 4 {need} ({file}), but Data\\F4SE\\Plugins has it only for {have}. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_damaged", "The Address Library file {file} in Data\\F4SE\\Plugins is cut off or empty. F4Multiplayer is off for this launch. Download the Address Library's file for {need} again, then start the game again." },
+		{ "startup.see_log", "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
 	};
 }

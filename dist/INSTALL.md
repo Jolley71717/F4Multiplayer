@@ -14,7 +14,7 @@ before playing; this is an alpha.
 
 Always start the game with F4SE (`f4se_loader.exe`, or your mod manager's F4SE launcher).
 
-The mod checks this at start-up. With another game version (the old-gen 1.10.163, a downgraded game, or a newer patch), or without the Address Library's file for 1.11.240 (`version-1-11-240-0.bin` in `Data\F4SE\Plugins`, deployed by your mod manager), a box says what is wrong and the game starts without the mod. `F4Multiplayer.log` says the same, and its first lines always name the game version, the F4SE version, the Address Library file and whether Steam is running.
+The mod checks this at start-up. With another game version (the old-gen 1.10.163, a downgraded game, or a newer patch), or without the Address Library's file for 1.11.240 (`version-1-11-240-0.bin` in `Data\F4SE\Plugins`, deployed by your mod manager), a box says what is wrong and the mod is off for that launch. F4SE may then say a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. `F4Multiplayer.log` says the same, and its first lines always name the game version, the F4SE version, the Address Library file and whether Steam is running.
 
 ## Linux and Steam Deck
 
