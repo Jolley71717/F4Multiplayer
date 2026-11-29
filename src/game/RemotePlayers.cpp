@@ -1885,7 +1885,7 @@ namespace RemotePlayers
 			std::string out;
 			for (std::size_t i = 0; i < StandInRideSeat::SEATS.size(); ++i) {
 				if ((a_seats & StandInRideSeat::SeatBit(i)) != 0) {
-					out += std::format("{}{}", out.empty() ? "" : " ", StandInRideSeat::SEATS[i].name);
+					out += std::format("{}{}", out.empty() ? "" : " ", StandInRideSeat::SeatName(i));
 				}
 			}
 			return out.empty() ? std::string{ "none" } : out;
@@ -2225,7 +2225,7 @@ namespace RemotePlayers
 			// What the engine answered the last snap, said once it has: false means it found no seat for it.
 			if (const auto answer = Puppets::TakeSnapAnswer(a_actor)) {
 				REX::INFO("RemotePlayers: player {} stand-in {:08X}: the engine answered its SnapIntoInteraction {} (seat {}; aboard: {})", a_player.id, a_actor->GetFormID(),
-					*answer ? "true (it took it in)" : "false (no seat for it)", a_player.rideSeatGiven ? StandInRideSeat::SEATS[*a_player.rideSeatGiven].name : std::string_view{ "none given" },
+					*answer ? "true (it took it in)" : "false (no seat for it)", a_player.rideSeatGiven ? StandInRideSeat::SeatName(*a_player.rideSeatGiven) : std::string_view{ "none given" },
 					SeatsText(seatHeld));
 			}
 
@@ -2259,7 +2259,7 @@ namespace RemotePlayers
 					Puppets::Hold(a_actor, true);
 					a_player.rideSeatHeld = true;
 					REX::INFO("RemotePlayers: player {} rides {:08X} with our player (it flew {:.0f} units since they got on); stand-in {:08X} given seat {} and sent into it by SnapIntoInteraction (try {} of {}{}; aboard hold: {})",
-						a_player.id, a_vehicle->GetFormID(), ourBoard.farthest, a_actor->GetFormID(), StandInRideSeat::SEATS[*seat].name, a_player.rideSeatTries, StandInRideSeat::MAX_TRIES,
+						a_player.id, a_vehicle->GetFormID(), ourBoard.farthest, a_actor->GetFormID(), StandInRideSeat::SeatName(*seat), a_player.rideSeatTries, StandInRideSeat::MAX_TRIES,
 						asked ? "" : ", could not be asked", SeatsText(seatHeld));
 					break;
 				}
@@ -4857,7 +4857,7 @@ namespace RemotePlayers
 			// Whether its stand-in sits in a seat of our copy (StandInRideSeat), why or why not, and the counts for every friend.
 			if (remote.ride || remote.rideSeatHeld || remote.rideSeatIn) {
 				armor += std::format(" rideSeat={} seat={} held={} carry={} tries={} seatings={} clashes={} gaveUp={} missed={} ourRide={:08X} ourMarker={} flown={:.0f} aboard={} beside={} seatsTaken={} stands={} misses={} notCarried={} clashed={} bridged={} ridesBeside={}",
-					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatGiven ? StandInRideSeat::SEATS[*remote.rideSeatGiven].name : std::string_view{ "-" }, remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
+					remote.rideSeatWhy ? StandInRideSeat::WhyText(*remote.rideSeatWhy) : "-", remote.rideSeatGiven ? StandInRideSeat::SeatName(*remote.rideSeatGiven) : std::string_view{ "-" }, remote.rideSeatHeld, remote.rideSeatCarry, remote.rideSeatTries, remote.rideSeatings.count,
 					remote.rideSeatClashes, remote.rideSeatGaveUp, remote.rideSeatMissedAt.has_value(), ourRide, ourRideMarker, ourBoard.farthest, remote.rideOccupants.size(), remote.rideBeside.has_value(), rideSeatsTaken,
 					rideSeatStands, rideSeatMisses, rideSeatNotCarried, rideSeatClashed, rideSeatBridged, ridesBeside);
 			}
