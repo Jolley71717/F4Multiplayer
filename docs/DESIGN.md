@@ -251,6 +251,12 @@
   and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
   them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
   D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
+  With the walk held (rig, 2026-11-29: found less put 0.8 u, back-steps 0.2%), the glided body stalled on a third of its
+  frames and leapt on the next: its steps were taken on the engine frame timer's time, which gives each frame the length
+  of the frame before it, and the VM's frames ran 8 and 69 ms in turn, so a 69 ms step was drawn 8 ms after the last. A
+  glide now steps on the time its update runs (`puppetdrive clock wall`, the default; `clock frame` is the timer's, as
+  before); the D line times each drawn place by the update that put it there and weights each frame by how long it is
+  shown.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

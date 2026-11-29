@@ -61,6 +61,16 @@ namespace Puppets
 	};
 	void SetLegsFrom(LegsFrom a_from);
 	[[nodiscard]] LegsFrom GetLegsFrom();
+	// Gliding, the time each step is taken on: the moment its update runs (kWall), or the engine frame timer's time
+	// (kFrame, FrameClock::Now, as PR 686 shipped it), which on frames of uneven length is a frame out of step with when the
+	// frame is drawn. Dev: puppetdrive clock. Any thread.
+	enum class GlideClock : std::uint8_t
+	{
+		kWall,
+		kFrame,
+	};
+	void SetGlideClock(GlideClock a_clock);
+	[[nodiscard]] GlideClock GetGlideClock();
 	// Whether the engine's own walk of a puppet our update places is let through or held (StandInMove.h: its movement
 	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
 	void SetEngineMove(StandInMove::Mode a_mode);

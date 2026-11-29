@@ -500,3 +500,40 @@ TEST("motion drive: a strafe glided plays the way it is drawn going, not the sen
 	CHECK(offPlayed == 0);
 	CHECK(offSent == played);
 }
+
+TEST("motion drive: on frames of uneven length it is even on the time its update runs, not on the frame timer's")
+{
+	// The rig's VM (2026-11-29): the engine's frames alternate about 8 and 69 ms, and its frame timer gives each frame the
+	// length of the one before it. Driven on the update's own time each step is as long as the time since the last; driven on
+	// the timer's, a 69 ms step comes 8 ms after the last and an 8 ms one 69 ms after it: a stall and a leap in every pair,
+	// on the time the frames are drawn at.
+	std::vector<State> states;
+	for (int i = 0; i < 420; ++i) {
+		const float t = static_cast<float>(i) / 30.0f;
+		states.push_back({ t + 0.1f, { RUN * t, 0.0f, 0.0f } });
+	}
+	std::vector<Clock::time_point> updates;  // when each frame's update runs
+	for (float t = 2.0f, i = 0.0f; t < 12.0f; i += 1.0f) {
+		t += std::fmod(i, 2.0f) == 0.0f ? 0.008f : 0.069f;
+		updates.push_back(At(t));
+	}
+	MotionDrive::State wall;
+	MotionDrive::State timer;
+	std::vector<Vec>   onWall;
+	std::vector<Vec>   onTimer;
+	auto               timerAt = updates[0];
+	for (std::size_t i = 0; i < updates.size(); ++i) {
+		if (i >= 2) {
+			timerAt += updates[i - 1] - updates[i - 2];  // the timer's frame: the length of the one before
+		}
+		const auto path = PathAt(states, Seconds(updates[i]), 0.1f);
+		onWall.push_back(MotionDrive::Advance(wall, path, updates[i]).position);
+		onTimer.push_back(MotionDrive::Advance(timer, path, timerAt).position);
+	}
+	const auto even = Measure(updates, onWall);
+	const auto lagged = Measure(updates, onTimer);
+	CHECK(even.frames > 200);
+	CHECK(even.mean < 0.02f);
+	CHECK(even.backwards == 0);
+	CHECK(lagged.mean > 0.5f);
+}

@@ -16,17 +16,20 @@
 #                     gliding, how far off its path it was before the step (err): mean, p95, max
 #   also              frames the graph said bAnimationDriven, frames with no controller, the engine frame time
 #   D  drawn path     what is on screen: the place its 3D was drawn at (drawn, read as each engine frame's first update
-#                     began, so where the frame before left it), frame to frame, over frames whose drawn 300 ms average
-#                     speed is over MOVING: each step's speed off that average (mean, p95; stalls under 0.3x, leaps over
-#                     1.7x), back-steps (a step going back against the 300 ms way by more than half a unit), reversals (a
-#                     step more than 90 degrees off the step before, both over a unit), the change of velocity a frame
+#                     began, so where the frame before left it), frame to frame, on the time it was drawn (wallMs of the
+#                     update that put it there: on frames of uneven length the engine's frame timer is a frame out of step
+#                     with it), over frames whose drawn 300 ms average speed is over MOVING: each step's speed off that
+#                     average (mean and p95 weighted by how long each frame is shown; stalls under 0.3x, leaps over 1.7x),
+#                     back-steps (a step going back against the 300 ms way by more than half a unit), reversals (a step
+#                     more than 90 degrees off the step before, both over a unit), the change of velocity a frame
 #                     against the average speed (mean, p95), vertical bobs a second (dz sign changes over a quarter unit),
 #                     and the engine's own walk of it a frame (Actor::ApplyMovementDelta, asked and applied, and on how many
 #                     frames it was held: builds with the engine columns). PASS when back-steps and reversals are at most
 #                     1% and the step speed is off its average by at most 15% mean and 40% p95: what the pass criterion of
 #                     tools/rig/repro/standin-jitter.sh is. The put path (M1, smooth.awk) can be even while what is drawn
-#                     jumps: 2026-11-29 the glided put path was 7% off and the drawn one 298% (the engine walked the body
-#                     forward along its heading between our updates, StandInMove.h).
+#                     jumps: 2026-11-29 the glided put path was 7% off and the drawn one far off (the engine walked the body
+#                     forward along its heading between our updates, StandInMove.h); with that walk held, the glide's steps
+#                     on the frame timer's time stalled and leapt on the time they were drawn (Puppets::GlideClock).
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose graph Direction (which is what we send) is
@@ -53,11 +56,13 @@ who == "sme" {
 	next
 }
 {
+	pw = cw; cw = $33 != "" ? $33 : $1  # the wall time of this update, and of the one before it (D)
 	if (n && $1 <= t) next
 	n++; dt = n > 1 ? $1 - t : 0; t = $1
 	x = $3; y = $4; z = $5
-	# D: where it was drawn as this frame began (its 3D; the engine's place when there is none)
-	Dt[n] = $1; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
+	# D: where it was drawn as this frame began (its 3D; the engine's place when there is none), at the time it was drawn: that
+	# of the update that put it there, the one before this
+	Dt[n] = pw != "" ? pw : cw; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	speed = (n > 1 && dt > 0) ? sqrt((x - lx) ^ 2 + (y - ly) ^ 2) / dt * 1000 : 0
 	if ($8 > 0) { ftsum += $8; ftn++ }
@@ -106,7 +111,7 @@ END {
 	drawn()
 }
 # D: the drawn path's smoothness, frame to frame (see the top)
-function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc, s, ls, sx, sy, sz, st, dtt, rel, ac, m, an, rs, as, stalls, leaps, back, flips, bobs, mt, ea, ep, eh, en, pass) {
+function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc, s, ls, sx, sy, sz, st, dtt, rel, ac, m, an, rs, as, stalls, leaps, back, flips, bobs, mt, ea, ep, eh, en, pass, tw, wp, c, j, q) {
 	for (i = 2; i <= n; i++) { dtt[i] = Dt[i] - Dt[i - 1]; sx[i] = Dx[i] - Dx[i - 1]; sy[i] = Dy[i] - Dy[i - 1]; sz[i] = Dz[i] - Dz[i - 1]; st[i] = sqrt(sx[i] ^ 2 + sy[i] ^ 2) }
 	lo = 2; hi = 1; ax = ay = tsum = 0
 	for (i = 3; i < n; i++) {
@@ -117,7 +122,7 @@ function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc,
 		net = sqrt(ax ^ 2 + ay ^ 2); avg = net / tsum * 1000
 		if (avg < MOVING) continue
 		v = st[i] / dtt[i] * 1000; r = (v - avg) / avg; if (r < 0) r = -r
-		m++; rel[m] = r; rs += r; if (v < 0.3 * avg) stalls++; if (v > 1.7 * avg) leaps++
+		m++; rel[m] = sprintf("%014.6f %.3f", r, dtt[i]); rs += r * dtt[i]; tw += dtt[i]; if (v < 0.3 * avg) stalls++; if (v > 1.7 * avg) leaps++  # weighted by how long the frame is shown
 		along = (sx[i] * ax + sy[i] * ay) / net; if (along < -0.5) back++
 		if (st[i] > 1 && st[i - 1] > 1 && sx[i] * sx[i - 1] + sy[i] * sy[i - 1] < 0) flips++
 		if (dtt[i - 1] >= 2 && dtt[i - 1] <= 200) {
@@ -130,9 +135,10 @@ function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc,
 	}
 	if (m < 10) { printf "  D drawn path: too few moving frames (%d)\n", m; return }
 	asort(rel); asort(ac)
-	pass = back * 100 / m <= 1 && flips * 100 / m <= 1 && rs / m * 100 <= 15 && pct(rel, m, 0.95) * 100 <= 40
-	printf "  D drawn path (what is on screen): %d frames | step speed off its 300 ms average: mean %.1f%%, p95 %.0f%% | stalls %.1f%%, leaps %.1f%% | back-steps %.1f%% | reversals %.1f%% | velocity change a frame: mean %.2f, p95 %.2f x its speed | z bobs %.1f a second | ", \
-		m, rs / m * 100, pct(rel, m, 0.95) * 100, stalls * 100 / m, leaps * 100 / m, back * 100 / m, flips * 100 / m, (an ? as / an : 0), pct(ac, an, 0.95), (mt > 0 ? bobs * 1000 / mt : 0)
+	for (j = 1; j <= m; j++) { split(rel[j], q, " "); c += q[2]; if (c >= 0.95 * tw) { wp = q[1] + 0; break } }
+	pass = back * 100 / m <= 1 && flips * 100 / m <= 1 && rs / tw * 100 <= 15 && wp * 100 <= 40
+	printf "  D drawn path (what is on screen): %d frames | step speed off its 300 ms average (time-weighted): mean %.1f%%, p95 %.0f%% | stalls %.1f%%, leaps %.1f%% | back-steps %.1f%% | reversals %.1f%% | velocity change a frame: mean %.2f, p95 %.2f x its speed | z bobs %.1f a second | ", \
+		m, rs / tw * 100, wp * 100, stalls * 100 / m, leaps * 100 / m, back * 100 / m, flips * 100 / m, (an ? as / an : 0), pct(ac, an, 0.95), (mt > 0 ? bobs * 1000 / mt : 0)
 	if (en) printf "engine walk a frame: asked %.2f, applied %.2f u, held on %d/%d | ", ea / en, ep / en, eh, en
 	else printf "engine walk: no columns (an older build) | "
 	printf "%s (bars: back-steps and reversals 1%%, step speed 15%% mean, 40%% p95)\n", pass ? "PASS" : "FAIL"

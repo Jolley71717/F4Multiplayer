@@ -108,6 +108,7 @@ namespace Puppets
 		std::atomic<Drive>                            driveMode{ Drive::kPlace };    // SetDrive
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
 		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kLet };  // SetEngineMove
+		std::atomic<GlideClock>                       glideClock{ GlideClock::kWall };       // SetGlideClock
 		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
 		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
 
@@ -1089,11 +1090,14 @@ namespace Puppets
 				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
 				auto              placeAt = now;
 				if (glide) {
-					// Moved from where it was drawn last frame by its path's velocity on the time of the frame the engine moves
-					// all else by (FrameClock.h), with what it is off its path blended out (MotionDrive.h): every frame steps
-					// as far as the frame is long, however unevenly the states it is drawn from were stamped. Put there instead
-					// on its first frame, after a stall, far off, or in another cell than it was driven in (a door, a fast travel).
-					placeAt = FrameClock::Now();
+					// Moved from where it was drawn last frame by its path's velocity, with what it is off its path blended out
+					// (MotionDrive.h): every frame steps as far as the time since its last update, however unevenly the states it
+					// is drawn from were stamped. Put there instead on its first frame, after a stall, far off, or in another cell
+					// than it was driven in (a door, a fast travel). The time is the moment this update runs (GlideClock::kWall):
+					// the engine's frame timer (kFrame) gives each frame the length of the frame before it, so on frames of
+					// uneven length (the rig's VM: 8 and 69 ms in turn) a 69 ms step was drawn 8 ms after the last and an 8 ms
+					// one 69 ms after it, a stall and a leap on every pair once nothing else moved it (StandInMove.h).
+					placeAt = glideClock.load(std::memory_order_relaxed) == GlideClock::kWall ? now : FrameClock::Now();
 					// Its space: an interior cell, or the worldspace outdoors (crossing an exterior cell's edge is no new space).
 					const auto parent = a_this->GetParentCell();
 					const std::uint32_t cell = !parent ? 0u : parent->IsInterior() ? parent->GetFormID() : parent->worldSpace ? parent->worldSpace->GetFormID() : 0u;
@@ -2040,6 +2044,18 @@ namespace Puppets
 	StandInMove::Mode GetEngineMove()
 	{
 		return engineMove.load(std::memory_order_relaxed);
+	}
+
+	void SetGlideClock(GlideClock a_clock)
+	{
+		if (glideClock.exchange(a_clock, std::memory_order_relaxed) != a_clock) {
+			REX::INFO("Puppets: gliding on the {}", a_clock == GlideClock::kWall ? "time of the update" : "engine frame timer's time");
+		}
+	}
+
+	GlideClock GetGlideClock()
+	{
+		return glideClock.load(std::memory_order_relaxed);
 	}
 
 	std::string DescribeEngineMove()

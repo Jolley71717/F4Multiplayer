@@ -2915,11 +2915,12 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold] [clock wall|frame]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped, or glided along it, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
-		// own walk of a puppet we place is let through (as shipped) or held (StandInMove.h). With no argument, all three, and the
-		// engine's movement calls on puppets held and let through so far.
+		// own walk of a puppet we place is let through (as shipped) or held (StandInMove.h). Gliding, each step is taken on the time
+		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it). With no argument, all
+		// four, and the engine's movement calls on puppets held and let through so far.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -2932,12 +2933,15 @@ namespace DevCommands
 					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
 				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold")) {
 					Puppets::SetEngineMove(args[++i] == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
+				} else if (args[i] == "clock" && i + 1 < args.size() && (args[i + 1] == "wall" || args[i + 1] == "frame")) {
+					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold] [clock wall|frame]";
 				}
 			}
-			return std::format("drive={} direction={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
-				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::DescribeEngineMove());
+			return std::format("drive={} direction={} clock={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::GetGlideClock() == Puppets::GlideClock::kWall ? "wall" : "frame",
+				Puppets::DescribeEngineMove());
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a

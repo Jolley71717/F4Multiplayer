@@ -14,8 +14,9 @@
 // off the moment the sender's game really had the player there, so every 33 ms stretch of it has a speed of its own, and
 // the body was put on it at whatever moment its update ran. The rig measured it 19.5% off its pace frame to frame on a LAN.
 //
-// Driven instead, it is moved by a velocity on the engine frame's time (FrameClock::Now: every puppet steps by the delta the
-// engine moves all else by), and what it is off its path is blended out gently:
+// Driven instead, it is moved by a velocity on the time its update runs (Puppets::GlideClock: the engine frame timer's time,
+// the other choice, gives each frame the length of the one before it, a stall and a leap on frames of uneven length), and
+// what it is off its path is blended out gently:
 //   - the velocity is the path's own, averaged over the next LOOK_AHEAD (the stand-in is drawn in the past, so the points
 //     ahead are real states: the average sees a stop or a turn coming and adds no lag) and eased with half that as its time
 //     constant (the ease's lag is the half window's lead), so a stamp's noise moves it by a few percent, smoothly;
@@ -108,7 +109,7 @@ namespace MotionDrive
 		return (Of(*to) - Of(*from)) * (1.0f / a_window);
 	}
 
-	// One engine frame of a puppet: a_frameAt is the frame's time (FrameClock::Now), a_path its target's path (at least one
+	// One engine frame of a puppet: a_frameAt is the time of the update (Puppets::GlideClock), a_path its target's path (at least one
 	// point), a_found where the actor is now. A drive not started (a first frame, after a hold, the AI's own update, a
 	// placement of the caller's) starts from where it is found when that is within SNAP of its path, else is placed.
 	inline Step Advance(State& a_state, const MotionPath::Path& a_path, Clock::time_point a_frameAt, const Tuning& a_tuning = DEFAULT, std::optional<Vec> a_found = std::nullopt)
