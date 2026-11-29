@@ -390,10 +390,45 @@ TEST("ride seats: a stand-in is given a seat nobody aboard holds, the companions
 	CHECK(FreeSeat(0) == std::optional<std::size_t>{ 0 });
 	// The seat it was given stays its own while nobody else holds it, even with an earlier one free now.
 	CHECK(FreeSeat(GUNNER | PILOT, std::size_t{ 2 }) == std::optional<std::size_t>{ 2 });
-	// Held by somebody now (another friend's stand-in sat there): none, not a second keyword.
+	// Held by somebody now (another friend's stand-in sat there): none for that seat (RemotePlayers then takes its keyword
+	// back and asks again with nothing given, which finds the next free one).
 	CHECK(!FreeSeat(GUNNER | SLOT1, std::size_t{ 2 }).has_value());
+	CHECK(FreeSeat(GUNNER | SLOT1) == std::optional<std::size_t>{ 0 });
 	// Never one past the passenger seats.
 	CHECK(!FreeSeat(0, std::size_t{ 4 }).has_value());
+}
+
+TEST("ride seats: two friends' stand-ins sent in on one update are given two seats, and a seat taken back is free again")
+{
+	using StandInRideSeat::FreeSeat;
+	using StandInRideSeat::Given;
+	using StandInRideSeat::SeatsGiven;
+	constexpr std::uint32_t OUR_BIRD = 0xFF001165, OTHER_BIRD = 0xFF002158;
+	// Shadow of Steel with three players: our player on the door gun, the pilot, Danse. Neither stand-in sits yet (the snap
+	// runs a frame or more later), so the occupants alone hold only these.
+	const auto aboard = static_cast<StandInRideSeat::SeatMask>(GUNNER | PILOT | SLOT1);
+	std::vector<Given> given;
+	// The first friend's stand-in: the passenger seat.
+	const auto first = FreeSeat(static_cast<StandInRideSeat::SeatMask>(aboard | SeatsGiven(given, OUR_BIRD)));
+	REQUIRE(first == std::optional<std::size_t>{ 0 });
+	given.push_back({ .vehicle = OUR_BIRD, .seat = *first });
+	// The second, on the same update: not the passenger seat again (before, both got it and the second never sat), slot 2.
+	const auto second = FreeSeat(static_cast<StandInRideSeat::SeatMask>(aboard | SeatsGiven(given, OUR_BIRD)));
+	CHECK(second == std::optional<std::size_t>{ 1 });
+	// A seat given in another bird is no seat of ours.
+	CHECK(SeatsGiven(std::vector<Given>{ { .vehicle = OTHER_BIRD, .seat = 0 } }, OUR_BIRD) == 0);
+	CHECK(SeatsGiven(given, 0) == 0);
+	// The first stood up and its keyword was taken back: the passenger seat is free for the next.
+	given.clear();
+	CHECK(FreeSeat(static_cast<StandInRideSeat::SeatMask>(aboard | SeatsGiven(given, OUR_BIRD))) == std::optional<std::size_t>{ 0 });
+	// A later flight with our companion in the passenger seat: a stand-in whose keyword was taken back gets slot 2, not
+	// nothing (a keyword kept on it from the last flight blocked it all flight).
+	CHECK(FreeSeat(static_cast<StandInRideSeat::SeatMask>(GUNNER | PILOT | PASSENGER)) == std::optional<std::size_t>{ 1 });
+	CHECK(!FreeSeat(static_cast<StandInRideSeat::SeatMask>(GUNNER | PILOT | PASSENGER), std::size_t{ 0 }).has_value());
+	// Four stand-ins given every passenger seat: a fifth rides standing.
+	const std::vector<Given> four{ { OUR_BIRD, 0 }, { OUR_BIRD, 1 }, { OUR_BIRD, 2 }, { OUR_BIRD, 3 } };
+	CHECK(SeatsGiven(four, OUR_BIRD) == (PASSENGER | SLOT2 | SLOT1 | COPILOT));
+	CHECK(!FreeSeat(SeatsGiven(four, OUR_BIRD)).has_value());
 }
 
 TEST("ride seats: with no seat free to give it, a stand-in is never sent in and rides standing; a seated one stays seated")

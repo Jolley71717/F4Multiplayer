@@ -21,8 +21,9 @@
 // scripts put a companion (BoS303QuestScript.AllAboard, the CompanionRidesVertibird package's fragment) or a quest's
 // passenger (BoSVBAliasBoardingScript.OnActivate, Danse among them) in a vertibird. No call takes a seat: the engine seats a
 // rider at the bird's connect point named by a seat keyword the rider carries (SEATS, below), and a stand-in's base
-// carries none, so it is given the keyword of a seat nobody aboard holds (FreeSeat: the companions' passenger seat first)
-// just before its first snap, and keeps it. With no free seat it is not sent in: it rides standing beside us. Once in,
+// carries none, so it is given the keyword of a seat nobody aboard holds and no other stand-in was given (FreeSeat: the
+// companions' passenger seat first) just before its first snap, and it is taken back once it stands up and is out of the
+// bird. With no free seat it is not sent in: it rides standing beside us. Once in,
 // the seat has it; a seat found not to carry it (its AI is off: Puppets) has it put at the seat's own spot in our copy
 // each update, turned as the seat is (CARRY_OFF).
 //
@@ -148,9 +149,31 @@ namespace StandInRideSeat
 		return held;
 	}
 
-	// The seat (an index into SEATS) the stand-in is sent into: the one it was given already on this stand-in while nobody
-	// else holds it (a keyword once given stays on the stand-in, so it is never given a second one), else the first of
-	// the GIVEN_SEATS nobody aboard holds; none when every one is held (it rides standing beside us).
+	// A seat given to another friend's stand-in (its keyword on that stand-in's reference), in the bird it was given in:
+	// taken whether it sits there yet or is still on its way in.
+	struct Given
+	{
+		std::uint32_t vehicle = 0;  // our copy's form ID
+		std::size_t   seat = 0;     // an index into SEATS
+	};
+
+	// Every seat given to another stand-in in a_vehicle. Two stand-ins sent in on one update are no occupants yet (nobody
+	// sits until the snap runs), and without this both were given the same seat: the second never sat.
+	template <class Range>
+	SeatMask SeatsGiven(const Range& a_others, std::uint32_t a_vehicle)
+	{
+		SeatMask held = 0;
+		for (const Given& given : a_others) {
+			if (a_vehicle != 0 && given.vehicle == a_vehicle) {
+				held = static_cast<SeatMask>(held | SeatBit(given.seat));
+			}
+		}
+		return held;
+	}
+
+	// The seat (an index into SEATS) the stand-in is sent into: the one it was given already (its keyword is on it until it
+	// stands up) while nobody else holds it, else the first of the GIVEN_SEATS nobody aboard holds or was given; none when
+	// every one is held (it rides standing beside us).
 	constexpr std::optional<std::size_t> FreeSeat(SeatMask a_held, std::optional<std::size_t> a_given = std::nullopt)
 	{
 		if (a_given) {
