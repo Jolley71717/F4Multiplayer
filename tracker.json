@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T14:53:21+00:00",
+ "updated": "2026-11-29T15:50:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2414,9 +2414,9 @@
    "id": "hmwu",
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": "filed #692"
+   "priority": 1,
+   "stage": 1,
+   "note": "causes the dock soft-lock"
   },
   {
    "id": "hndy",
@@ -2815,8 +2815,8 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "cause found: the double bird"
   },
   {
    "id": "k03c",
