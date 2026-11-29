@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T20:15:46+00:00",
+ "updated": "2026-11-29T20:27:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -573,8 +573,8 @@
    "title": "A friend's stand-in looks worse when that friend plays in first person",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "GitHub 704"
+   "stage": 1,
+   "note": "Likely cause found; rig check queued"
   },
   {
    "id": "498g",
@@ -2105,8 +2105,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Flat movement fixed on the rig; jumps still jitter, being fixed",
+   "stage": 2,
+   "note": "Jump fix pushed; rig run queued after the 0.25.0 soak",
    "pr": 697
   },
   {
@@ -5113,8 +5113,8 @@
    "title": "A friend's stand-in always runs, never walks, even when they walk slowly (gentle stick)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "GitHub 703"
+   "stage": 1,
+   "note": "Likely cause found; rig check queued"
   },
   {
    "id": "zeyl",
