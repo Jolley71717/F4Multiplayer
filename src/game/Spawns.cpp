@@ -252,6 +252,16 @@ namespace Spawns
 		std::unordered_map<std::uint32_t, OursLook> oursThereLooked;
 		std::uint32_t                               npcCopiesWithheld = 0;
 		constexpr auto                              OURS_THERE_LOOK = std::chrono::seconds(1);
+		// What was last seen around each friend's vehicle (SpawnBook::VehicleFacts, looked at every OURS_THERE_LOOK), and the
+		// copies of vehicles these rules withheld or took away: by our ride (GitHub #692), or beside another vehicle (#693).
+		struct VehicleLook
+		{
+			Clock::time_point       at{};
+			SpawnBook::VehicleFacts facts;
+			SpawnBook::VehicleKeep  said = SpawnBook::VehicleKeep::kFree;  // the last reason logged for it
+		};
+		std::unordered_map<std::uint32_t, VehicleLook> vehicleLooked;
+		std::uint32_t                                  vehicleCopiesWithheld = 0, vehicleCopiesGone = 0;
 		// Friends' frames whose copy would stand in our player's way out of the frame a loaded save had them in
 		// (SpawnBook::FrameFacts::keptClear), by spawn id while it would: no copy.
 		std::unordered_set<std::uint32_t> keptClear;
@@ -1624,6 +1634,91 @@ namespace Spawns
 			return found;
 		}
 
+		// hasPassengerMounts in Fallout4.esm, on the vertibirds' NPC bases: "keyword to put on actors that have attach points
+		// where passengers/gunners are supposed to go".
+		constexpr std::uint32_t PASSENGER_MOUNTS = 0x000EECC2;
+
+		// Whether actors of this NPC base are vehicles the engine seats riders on: of the vertibirds' race, or with passenger
+		// mounts (a mod's vehicle).
+		bool IsVehicleBase(const RE::TESNPC* a_npc)
+		{
+			if (!a_npc) {
+				return false;
+			}
+			if (const auto race = a_npc->GetFormRace(); race && race->GetFormID() == QuestActors::VERTIBIRD_RACE) {
+				return true;
+			}
+			static const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(PASSENGER_MOUNTS);
+			return keyword && static_cast<const RE::BGSKeywordForm*>(a_npc)->HasKeyword(keyword);
+		}
+
+		bool IsVehicle(const RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				return false;
+			}
+			return (a_actor->race && a_actor->race->GetFormID() == QuestActors::VERTIBIRD_RACE) || IsVehicleBase(a_actor->GetNPC());
+		}
+
+		// The vehicle our player rides (the actor the engine seats them on), or null.
+		RE::Actor* OurVehicle()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const auto seat = middle ? middle->occupiedFurniture.get() : nullptr;
+			const auto actor = seat && !seat->IsDeleted() ? seat->As<RE::Actor>() : nullptr;
+			return IsVehicle(actor) ? actor : nullptr;
+		}
+
+		// What our game has around a friend's vehicle a_id (placed from a_from; our copy a_copyRef, standing at a_copyAt, if
+		// placed), for SpawnBook::VehicleWhy: whether our player rides that copy, how far the vehicle our player rides is from
+		// where their game has it when ours is our own game's and stands for it, and how far the nearest other vehicle here is
+		// that counts against it (SpawnBook::VehicleCounts), within the clearance and its margin.
+		SpawnBook::VehicleFacts LookAroundVehicle(std::uint32_t a_id, const SpawnBook::Theirs::Copy& a_copy, std::uint32_t a_from, RE::TESObjectREFR* a_copyRef,
+			const std::optional<RemoteEdits::Spot>& a_copyAt)
+		{
+			SpawnBook::VehicleFacts out;
+			const auto              copyActor = a_copyRef ? a_copyRef->As<RE::Actor>() : nullptr;
+			out.vehicle = IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_from)) || IsVehicle(copyActor);
+			if (!out.vehicle) {
+				return out;
+			}
+			if (const auto ride = OurVehicle()) {
+				if (copyActor && ride == copyActor) {
+					out.ridden = true;
+				} else if (theirs.IdOf(ride->GetFormID()) == 0 && !Puppets::IsPuppet(ride)) {
+					const auto roll = NpcSync::RollOf(a_id);
+					if (SpawnBook::StandsFor(BaseToPlace(ride), LeveledOriginal(ride), a_copy.spawn.base, roll ? roll->originalBase : 0)) {
+						out.ourRide = RemoteEdits::Distance(SpotOf(ride), a_copy.at);
+					}
+				}
+			}
+			const auto tes = RE::TES::GetSingleton();
+			if (!tes) {
+				return out;
+			}
+			const auto  at = a_copyAt ? *a_copyAt : a_copy.at;
+			const bool  placed = a_copy.local != 0;
+			const float reach = SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN;
+			tes->ForEachReferenceInRange(RE::NiPoint3{ at.x, at.y, at.z }, reach, [&](RE::TESObjectREFR* a_ref) {
+				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+				if (!actor || actor == copyActor || actor->IsDeleted() || actor->IsDisabled() || !actor->GetParentCell() || actor->IsPlayerRef() || Puppets::IsPuppet(actor) ||
+					!IsVehicle(actor)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto other = theirs.IdOf(actor->GetFormID());
+				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, placed)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const float off = RemoteEdits::Distance(SpotOf(actor), at);
+				if (!out.nearest || off < *out.nearest) {
+					out.nearest = off;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return out;
+		}
+
 		// A base we place copies from: an NPC, and not a unique one (a second of a named character) or a stand-in's.
 		// A unique one is allowed for an encounter's actor (a_uniqueOk): the named characters random encounters create (a
 		// trader, an impersonator, an escaped synth) are in our world only through our own run of that encounter, which
@@ -2717,6 +2812,38 @@ namespace Spawns
 			} else if (copy->local != 0) {
 				oursThereLooked.erase(id);
 			}
+			// A friend's vehicle (SpawnBook::VehicleWhy): no copy beside the one our player rides that stands for it, nor on
+			// or beside another vehicle here, and a placed one that comes to be either goes. Looked at every OURS_THERE_LOOK,
+			// whether our player rides that copy every frame (a copy is never taken from under them).
+			if (!copy->dead && !copy->gone && !SettlerSpawns::IsSettler(copy->spawn.kind)) {
+				auto&      look = vehicleLooked[id];
+				const auto ref = copy->local != 0 && facts.copyThere ? CopyOf(id) : RE::NiPointer<RE::TESObjectREFR>{};
+				if (look.at == Clock::time_point{} || now - look.at >= OURS_THERE_LOOK) {
+					look.at = now;
+					look.facts = LookAroundVehicle(id, *copy, from, ref.get(), facts.copyAt);
+				} else if (look.facts.vehicle) {
+					const auto ride = OurVehicle();
+					look.facts.ridden = ride && ref && ride == ref.get();
+				}
+				facts.vehicle = look.facts;
+				const auto keep = SpawnBook::VehicleWhy(facts.vehicle, copy->local != 0);
+				if (keep != SpawnBook::VehicleKeep::kFree && keep != look.said) {
+					const bool  byRide = keep == SpawnBook::VehicleKeep::kOurRide;
+					const float off = byRide ? facts.vehicle.ourRide.value_or(-1.0f) : facts.vehicle.nearest.value_or(-1.0f);
+					if (copy->local != 0) {
+						++vehicleCopiesGone;
+						REX::INFO("Spawns: our copy {:08X} of player {}'s vehicle {:08X} (base {:08X}) goes: {} ({:.0f} units off)", copy->local, copy->spawn.playerId, id, copy->spawn.base,
+							byRide ? "the vehicle our player rides, our own game's, stands for it" : "it stands on or beside another vehicle here", off);
+					} else {
+						++vehicleCopiesWithheld;
+						REX::INFO("Spawns: player {}'s vehicle {:08X} (base {:08X}) gets no copy here: {} ({:.0f} units off)", copy->spawn.playerId, id, copy->spawn.base,
+							byRide ? "the vehicle our player rides, our own game's, stands for it" : "it would stand on or beside another vehicle here", off);
+					}
+				}
+				look.said = keep;
+			} else {
+				vehicleLooked.erase(id);
+			}
 			const auto act = theirs.Decide(id, facts, now);
 			switch (act) {
 			case SpawnBook::Act::kPlace:
@@ -2779,6 +2906,7 @@ namespace Spawns
 		std::erase_if(seenAt, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(oursThere, [&](std::uint32_t a_id) { return !theirs.Find(a_id); });
 		std::erase_if(oursThereLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
+		std::erase_if(vehicleLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(pairLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(paired, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(pairedOwn, [&](const auto& a_entry) { return !paired.contains(a_entry.first); });
@@ -2990,6 +3118,7 @@ namespace Spawns
 		       std::format(" settlers: settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", ours.Settlers(), settlersShared, settlersHeld,
 			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
 		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
+		       std::format(" vehicleCopiesWithheld={} vehicleCopiesGone={}", vehicleCopiesWithheld, vehicleCopiesGone) +  // friends' vehicles kept apart from ours (SpawnBook::VehicleWhy)
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }

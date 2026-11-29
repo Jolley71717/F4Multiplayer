@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -1650,6 +1651,163 @@ TEST("spawns: one of our own stands for a friend's spawn only as the same encoun
 	CHECK(!SpawnBook::StandsFor(0, 0, 0, 0));
 	CHECK(!SpawnBook::StandsFor(OUR_RAIDER, 0, GUNNER, 0));
 	CHECK(!SpawnBook::StandsFor(0, LVL_RAIDER, GUNNER, 0));
+}
+
+// A friend's vertibird is shared as a plain spawn once it fights, and each game placed a copy of the other's quest bird
+// beside its own (GitHub #692); at the Prydwen that copy parked 15 units from ours and E got nobody off (#693). The rig's
+// numbers (2026-11-29): the two birds 265 to 2052 units apart in flight, 15 on the pad.
+namespace
+{
+	constexpr std::uint32_t BIRD = 0x00109488;  // the quest bird's base, as both games shared it
+
+	Protocol::Spawn Bird(std::uint32_t a_id, float a_x = 1000.0f)
+	{
+		Protocol::Spawn spawn{ 0, a_id, BIRD, 0, WORLD, a_x, 2000.0f, 100.0f, 0.5f };
+		spawn.playerId = 1;
+		return spawn;
+	}
+
+	Facts WithVehicle(Facts a_facts, SpawnBook::VehicleFacts a_vehicle)
+	{
+		a_facts.vehicle = a_vehicle;
+		return a_facts;
+	}
+}
+
+TEST("spawns: the clearance a vehicle's copy keeps is two vertibirds' half-diagonals and room to get off, written out")
+{
+	CHECK(SpawnBook::VEHICLE_SAME_RIDE == 4096.0f);
+	CHECK(SpawnBook::VEHICLE_CLEARANCE == 1772.0f);  // 822 + 822 + 128
+	CHECK(SpawnBook::VEHICLE_MARGIN == 256.0f);
+}
+
+TEST("spawns: a friend's vertibird gets no copy beside the one our player rides that stands for it, and a placed one goes (#692)")
+{
+	using Why = SpawnBook::Theirs::Why;
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;  // the VM's bird, as the host's game heard of it
+	constexpr std::uint32_t COPY = 0xFF001383;    // the host's copy of it on the rig
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+
+	// Nothing said of vehicles: placed as any spawn.
+	CHECK(theirs.Decide(THEIRS, Near(), T0) == Act::kPlace);
+
+	// Our player rides our own bird of that quest, 2052 units behind theirs (the farthest the rig saw): no copy.
+	const auto flying = WithVehicle(Near(), { .vehicle = true, .ourRide = 2052.0f });
+	CHECK(theirs.WhyNotPlaced(THEIRS, flying, T0) == Why::kOurRide);
+	CHECK(theirs.Decide(THEIRS, flying, T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 265.0f }), T0) == Act::kNone);
+	// Just past 4096, inside the margin: still none (it would be placed and go again a moment later).
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 4200.0f }), T0) == Why::kOurRide);
+	// Past 4096 + 256: another flight, placed as ever.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 4400.0f }), T0) == Act::kPlace);
+	// Our player rides nothing that stands for it (on foot, or another base: ourRide unknown): placed.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true }), T0) == Act::kPlace);
+	// Not a vehicle (a raider beside us as we fly): these rules never touch it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = false, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kPlace);
+	CHECK(SpawnBook::Theirs::WhyName(Why::kOurRide) != SpawnBook::Theirs::WhyName(Why::kUnknown));
+
+	// Placed before our player got on (or before the bird was shared, as it is once it fights): it goes once we ride ours.
+	theirs.Placed(THEIRS, COPY, T0);
+	CHECK(theirs.Decide(THEIRS, Placed(1100.0f), T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ourRide = 2052.0f }), T0) == Act::kDiscard);
+	// In the margin a placed one stays: only nearer than 4096 takes it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ourRide = 4200.0f }), T0) == Act::kNone);
+	// Never from under our player, who rides that copy.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kNone);
+	// Not a vehicle: a placed raider stays beside us whatever stands there (oursThere's rule).
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = false, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kNone);
+}
+
+TEST("spawns: a vehicle's copy is never placed on or beside another vehicle, and one that comes there goes (#693)")
+{
+	using Why = SpawnBook::Theirs::Why;
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;
+	constexpr std::uint32_t COPY = 0xFF002158;  // the copy the rig found parked on our pad
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+
+	// Docked at the Prydwen, both players off: ours on the pad, theirs 15 units off. No copy.
+	const auto docked = WithVehicle(Near(), { .vehicle = true, .nearest = 15.0f });
+	CHECK(theirs.WhyNotPlaced(THEIRS, docked, T0) == Why::kInTheWay);
+	CHECK(theirs.Decide(THEIRS, docked, T0) == Act::kNone);
+	CHECK(SpawnBook::Theirs::WhyName(Why::kInTheWay) != SpawnBook::Theirs::WhyName(Why::kUnknown));
+	// Our ride's rule comes first when both hold.
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 15.0f, .nearest = 15.0f }), T0) == Why::kOurRide);
+	// 1800 units off: clear of the bird, but inside the margin, so not placed yet.
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .nearest = 1800.0f }), T0) == Why::kInTheWay);
+	// 2100 units off, past 1772 + 256: placed.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .nearest = 2100.0f }), T0) == Act::kPlace);
+
+	// Placed in flight, it lands on our pad (the friend's game docks its bird where ours stands): it goes.
+	theirs.Placed(THEIRS, COPY, T0);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 2100.0f }), T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 1800.0f }), T0) == Act::kNone);  // the margin: it stays
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 1700.0f }), T0) == Act::kDiscard);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 15.0f }), T0) == Act::kDiscard);
+	// Once gone, it is not placed again while ours stands there.
+	theirs.Unplaced(THEIRS);
+	CHECK(theirs.Decide(THEIRS, docked, T0) == Act::kNone);
+}
+
+TEST("spawns: which other vehicles a vehicle's copy keeps clear of: ours always, another friend's copy only once placed, and of two placed the later id yields")
+{
+	using SpawnBook::VehicleCounts;
+	constexpr std::uint32_t A = 0xFF001150, B = 0xFF001165;
+	// One of our own game's: for a copy about to be placed and for a placed one.
+	CHECK(VehicleCounts(true, false, 0, A, false));
+	CHECK(VehicleCounts(true, false, 0, A, true));
+	// Another friend's spawn with no copy here stands nowhere in our game.
+	CHECK(!VehicleCounts(false, false, B, A, false));
+	// Another friend's copy placed: none placed beside it.
+	CHECK(VehicleCounts(false, true, B, A, false));
+	CHECK(VehicleCounts(false, true, A, B, false));
+	// Two placed copies that drift together: the one under the higher id goes, in every game, and the other stays.
+	CHECK(VehicleCounts(false, true, A, B, true));
+	CHECK(!VehicleCounts(false, true, B, A, true));
+	// Never itself.
+	CHECK(!VehicleCounts(false, true, A, A, false));
+	CHECK(!VehicleCounts(false, true, A, A, true));
+}
+
+TEST("spawns: a vehicle's rules never take a copy that would still be placed, and touch nothing but vehicles")
+{
+	using SpawnBook::VehicleKeep;
+	using SpawnBook::VehicleWhy;
+	const std::array<std::optional<float>, 9> offs{ std::nullopt, 0.0f, 15.0f, 1771.0f, 1772.0f, 2027.0f, 2028.0f, 4095.0f, 4096.0f };
+	const std::array<std::optional<float>, 5> rides{ std::nullopt, 265.0f, 4095.0f, 4351.0f, 4352.0f };
+	for (const bool vehicle : { false, true }) {
+		for (const bool ridden : { false, true }) {
+			for (const auto& ride : rides) {
+				for (const auto& off : offs) {
+					const SpawnBook::VehicleFacts facts{ .vehicle = vehicle, .ridden = ridden, .ourRide = ride, .nearest = off };
+					const auto placed = VehicleWhy(facts, true);
+					const auto unplaced = VehicleWhy(facts, false);
+					if (!vehicle) {
+						CHECK(placed == VehicleKeep::kFree);
+						CHECK(unplaced == VehicleKeep::kFree);
+					}
+					// A copy that goes is one that would not be placed again at once (no place-and-delete loop).
+					if (placed != VehicleKeep::kFree) {
+						CHECK(unplaced != VehicleKeep::kFree);
+					}
+					// Our player in it: never taken.
+					if (ridden) {
+						CHECK(placed == VehicleKeep::kFree);
+					}
+				}
+			}
+		}
+	}
+	// The edges, by hand.
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 1771.0f }, true) == VehicleKeep::kInTheWay);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 1772.0f }, true) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 2027.0f }, false) == VehicleKeep::kInTheWay);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 2028.0f }, false) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4095.0f }, true) == VehicleKeep::kOurRide);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4096.0f }, true) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4351.0f }, false) == VehicleKeep::kOurRide);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4352.0f }, false) == VehicleKeep::kFree);
 }
 
 TEST("spawns: two games that rolled one encounter each share their raiders through the server, and neither places a copy on top of its own")
