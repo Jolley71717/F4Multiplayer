@@ -43,6 +43,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -1027,6 +1028,12 @@ namespace NpcSync
 			// A settlement the host's game runs for us (the shared workshop): its settlers stay the host's, a job is a request.
 			const bool commandHostRuns = commandBench != 0 && WorkshopSync::HostRunsSettlement(commandBench);
 
+			// The scene our player is in, if it is of a quest the session shares: its NPCs stay claimed for it whoever talks to
+			// them (TalkOwner::KeepsHold).
+			const auto ourPlayer = RE::PlayerCharacter::GetSingleton();
+			const auto ourScene = ourPlayer ? ourPlayer->GetCurrentScene() : nullptr;
+			const auto sharedScene = ourScene && ourScene->parentQuest && QuestSync::SharesHere(ourScene->parentQuest) ? ourScene : nullptr;
+
 			const auto lists = RE::ProcessLists::GetSingleton();
 			// Our companions no other game runs (one made here at runtime too, in no list of the session's): what they throw
 			// and fire is ours to report (WeaponFire: their throws and shots arm its watches).
@@ -1084,7 +1091,8 @@ namespace NpcSync
 					// Not one a friend is in a conversation with while it only holds us in a scene: their conversation needs it
 					// run in their game (TalkOwner::KeepsHold).
 					if ((Dialogue::HoldsForClaim(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
-						if (TalkOwner::KeepsHold(peerTalks, localId, id, id == talkingTo && talkFirm, a_now)) {
+						const bool sharedQuest = sharedScene && actor->GetCurrentScene() == sharedScene;
+						if (TalkOwner::KeepsHold(peerTalks, localId, id, id == talkingTo && talkFirm, sharedQuest, a_now)) {
 							holding.push_back(id);
 							yieldedHolds.erase(id);
 						} else if (yieldedHolds.size() < 256 && yieldedHolds.insert(id).second) {

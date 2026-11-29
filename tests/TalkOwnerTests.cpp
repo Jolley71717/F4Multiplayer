@@ -147,16 +147,17 @@ TEST("talk owner: a scene of ours that only holds the NPC is no hold on it while
 	TalkOwner::Book book;
 	constexpr std::uint32_t self = 1;
 	constexpr std::uint32_t bob = 2;
-	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(0)));  // nobody talks to it: our scene keeps it
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, false, T(0)));  // nobody talks to it: our scene keeps it
 	book.Heard(bob, NPC, T(0));
-	CHECK(!TalkOwner::KeepsHold(book, self, NPC, false, T(100)));  // Bob does: our scene lets it go
-	CHECK(TalkOwner::KeepsHold(book, self, NPC, true, T(100)));    // our own conversation with it is TalkOwner::Decide's to settle
-	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, T(100)));
+	CHECK(!TalkOwner::KeepsHold(book, self, NPC, false, false, T(100)));  // Bob does: our scene lets it go
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, true, false, T(100)));    // our own conversation with it is TalkOwner::Decide's to settle
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, true, T(100)));    // a shared quest's scene keeps it: Bob's talk is the one let go
+	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, false, T(100)));
 	book.Heard(self, OTHER_NPC, T(100));  // our own status looped back is no friend's
-	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, T(200)));
-	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(100) + TalkOwner::STALE + 1ms));  // his status went stale
+	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, false, T(200)));
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, false, T(100) + TalkOwner::STALE + 1ms));  // his status went stale
 	book.Heard(bob, 0, T(300));  // his menu closed
-	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(400)));
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, false, T(400)));
 }
 
 // Vault 81 (2026-11-28): both games were put there, and Austin's greeting scene began in both. The host's game ran Austin
@@ -199,7 +200,7 @@ TEST("talk owner: through the server: the friend's talk takes over an NPC the ho
 			if (a_heard && s % 2 == 0) {
 				hostsBook.Heard(bob, AUSTIN, T(s * 1000));
 			}
-			if (s % 2 == 0 && TalkOwner::KeepsHold(hostsBook, host, AUSTIN, false, T(s * 1000))) {
+			if (s % 2 == 0 && TalkOwner::KeepsHold(hostsBook, host, AUSTIN, false, false, T(s * 1000))) {
 				claim(1, Reason::kInteract);
 			}
 			if (s % 5 == 0) {

@@ -108,8 +108,11 @@ namespace TalkOwner
 	// running out: both games had Austin's greeting in Vault 81 going (one scene per game, the quest shared by neither), and
 	// the friend's game was held in its conversation with a silent Austin until it was restarted. One conversation per NPC:
 	// a conversation beats a scene that only holds it, as the first to start one beats the second (Decide).
-	[[nodiscard]] inline bool KeepsHold(const Book& a_book, std::uint32_t a_self, std::uint32_t a_npc, bool a_ourTalk, Clock::time_point a_now)
+	// Not a scene of a quest the session shares that our player and the NPC are in (a_sharedQuest): that scene is the quest's
+	// progress. With the NPC taken over, our copy of it would say nothing more, the scene would stall, and our own escape
+	// (HeldTalk) would stop it. The friend's conversation is the one let go instead, by their escape.
+	[[nodiscard]] inline bool KeepsHold(const Book& a_book, std::uint32_t a_self, std::uint32_t a_npc, bool a_ourTalk, bool a_sharedQuest, Clock::time_point a_now)
 	{
-		return a_ourTalk || !a_book.Holder(a_npc, a_self, a_now);
+		return a_ourTalk || a_sharedQuest || !a_book.Holder(a_npc, a_self, a_now);
 	}
 }
