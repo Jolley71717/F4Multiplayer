@@ -803,4 +803,21 @@ TEST("form translate: a friend riding a vertibird of a plugin the other side lac
 	REQUIRE(bird->ride);
 	CHECK(bird->ride->vehicle == RUNTIME_REF);
 	CHECK(bird->ride->z == 140.0f);
+
+	// Named by a quest's alias: the quest is translated, and one of a plugin the other side lacks names nothing there.
+	status.ride = Ride{ .race = SHARED, .x = 60.0f, .y = 0.0f, .z = 140.0f, .quest = SHARED, .alias = 7 };
+	const auto byAlias = DecodePlayerStatus(*After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession));
+	REQUIRE(byAlias);
+	REQUIRE(byAlias->ride);
+	CHECK(byAlias->ride->quest == SESSION_SHARED);
+	CHECK(byAlias->ride->alias == 7);
+	CHECK(byAlias->ride->z == 140.0f);
+	status.ride->quest = MINE;
+	const auto lacked = DecodePlayerStatus(*After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession));
+	REQUIRE(lacked);
+	REQUIRE(lacked->ride);
+	CHECK(!lacked->ride->Named());
+	CHECK(lacked->ride->alias == 0);
+	CHECK(lacked->ride->z == 0.0f);
+	CHECK(lacked->ride->Valid());
 }

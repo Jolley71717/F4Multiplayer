@@ -23,6 +23,8 @@ namespace
 	constexpr std::uint32_t PLACED_BIRD = 0x0010F2A1;   // a vertibird a plugin placed: every game has it
 	constexpr std::uint32_t CALLED_BIRD = 0xFF00A1B2;   // one a flare called in their game
 	constexpr std::uint32_t BIRD_SPAWN = 0xFF000417;    // the spawn id their game shares it under, once it fights
+	constexpr std::uint32_t QUEST_FLIGHT = 0x0002BF21;  // a quest whose alias made the bird in each game's run (Shadow of Steel's)
+	constexpr std::uint16_t BIRD_ALIAS = 7;
 	constexpr std::uint32_t VERTIBIRD_RACE = 0x000D77E3;
 	constexpr std::uint32_t RUNTIME_RACE = 0xFF000020;
 
@@ -169,6 +171,30 @@ TEST("rides: the status names the bird every game has, or the spawn it is shared
 	CHECK(alone->x == 0.0f);
 	CHECK(alone->Valid());
 
+	// Shared with nobody but held by a plugin quest's alias (a quest flight's bird, which each game's run makes for itself):
+	// named by that alias, with their spot in it, for the friend's own run's bird.
+	auto quest = OnTheBird(bird, CALLED_BIRD, 0);
+	quest.quest = QUEST_FLIGHT;
+	quest.alias = BIRD_ALIAS;
+	const auto flight = StandInRide::Tell(quest);
+	REQUIRE(flight);
+	CHECK(flight->vehicle == 0u);
+	CHECK(flight->quest == QUEST_FLIGHT);
+	CHECK(flight->alias == BIRD_ALIAS);
+	CHECK(flight->x == DOOR_GUN.x);
+	CHECK(flight->z == DOOR_GUN.z);
+	CHECK(flight->Named());
+	CHECK(flight->Valid());
+	// A reference or a spawn id names it before any alias; a quest made at runtime names nothing.
+	auto both = quest;
+	both.spawnId = BIRD_SPAWN;
+	CHECK(StandInRide::Tell(both)->vehicle == BIRD_SPAWN);
+	CHECK(StandInRide::Tell(both)->quest == 0u);
+	auto runtimeQuest = quest;
+	runtimeQuest.quest = 0xFF000999;
+	CHECK(!StandInRide::Tell(runtimeQuest)->Named());
+	CHECK(StandInRide::Tell(runtimeQuest)->x == 0.0f);
+
 	// No usable 3D, or a spot farther off it than any seat (a stale seat after a load): the same, a ride at their spot.
 	auto no3D = OnTheBird(bird);
 	no3D.vehicle.reset();
@@ -205,7 +231,7 @@ TEST("rides: a ride travels in the status after everything else, in power armor 
 	}
 	auto none = status;
 	none.ride.reset();
-	CHECK(Protocol::Encode(none, MT::kReportStatus).size() + 20 == Protocol::Encode(status, MT::kReportStatus).size());
+	CHECK(Protocol::Encode(none, MT::kReportStatus).size() + 26 == Protocol::Encode(status, MT::kReportStatus).size());
 	CHECK(Protocol::DecodePlayerStatus(Protocol::Encode(none, MT::kReportStatus)) == none);
 
 	// In power armor: a frame is no seat, and players ride the bird in their armor.
@@ -217,6 +243,12 @@ TEST("rides: a ride travels in the status after everything else, in power armor 
 	auto spawned = status;
 	spawned.ride->vehicle = BIRD_SPAWN;
 	CHECK(Protocol::DecodePlayerStatus(Protocol::Encode(spawned, MT::kReportStatus)) == spawned);
+	// A quest alias names a bird each game's run of that quest made.
+	auto flight = status;
+	flight.ride->vehicle = 0;
+	flight.ride->quest = QUEST_FLIGHT;
+	flight.ride->alias = BIRD_ALIAS;
+	CHECK(Protocol::DecodePlayerStatus(Protocol::Encode(flight, MT::kReportStatus)) == flight);
 
 	const auto refused = [&](auto a_change) {
 		auto bad = status;
@@ -229,6 +261,12 @@ TEST("rides: a ride travels in the status after everything else, in power armor 
 	CHECK(refused([](auto& a_s) { a_s.ride->x = Protocol::MAX_RIDE_OFFSET + 1.0f; }));
 	CHECK(refused([](auto& a_s) { a_s.ride->z = std::numeric_limits<float>::quiet_NaN(); }));
 	CHECK(refused([](auto& a_s) { a_s.ride->vehicle = 0; }));  // a spot in no vehicle
+	CHECK(refused([](auto& a_s) { a_s.ride->quest = QUEST_FLIGHT; }));  // a reference and an alias at once
+	CHECK(refused([](auto& a_s) {
+		a_s.ride->vehicle = 0;
+		a_s.ride->quest = 0xFF000999;  // a quest made at runtime: no game has it
+	}));
+	CHECK(refused([](auto& a_s) { a_s.ride->alias = BIRD_ALIAS; }));  // an alias of no quest
 	auto cut = Protocol::Encode(status, MT::kReportStatus);
 	cut.pop_back();
 	CHECK(!Protocol::DecodePlayerStatus(cut));
@@ -246,6 +284,9 @@ TEST("rides: our copy of their bird is ridden in when it flies where theirs does
 
 	auto no = Protocol::Ride{ .race = VERTIBIRD_RACE };
 	CHECK(StandInRide::Choose(no, Loaded(), false, 0.0f) == Why::kNoVehicle);
+	const Protocol::Ride flight{ .race = VERTIBIRD_RACE, .x = 60.0f, .y = 0.0f, .z = 140.0f, .quest = QUEST_FLIGHT, .alias = BIRD_ALIAS };
+	CHECK(StandInRide::Choose(flight, Loaded(), false, 300.0f) == Why::kInOurCopy);  // our own run's bird, flying where theirs does
+	CHECK(StandInRide::Choose(flight, Loaded(), false, StandInRide::ATTACH_RANGE + 1.0f) == Why::kFar);
 	const auto with = [&](auto a_change) {
 		auto ours = Loaded();
 		a_change(ours);
