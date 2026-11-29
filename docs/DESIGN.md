@@ -2125,7 +2125,10 @@ anywhere else.
   it on too. A copy is brought on from what it was last shown, kept by the copy's own id, so what it holds that the book
   can't explain (things put in before this, a stack a mod of ours alone makes) stays. One never shown holds none of
   the book (one just made, or one a save from before this kept, which held only the player's own) and is given all of
-  it; only when the book is unsure (below) is what it holds of the book taken to be the book's. The player's own moves
+  it; only when the book is unsure (below) is what it holds of the book taken to be the book's. A copy of a base that comes with things of its own (a
+  toolbox) is emptied as it is made, there and then, stack by stack with the engine's `RemoveItem` (`WorkshopSync`'s `EmptyNow`, as
+  the host's piece of a friend's build is): the console's `removeallitems` acts a moment later, so what goes in right after can go with it, the likeliest
+  cause of a friend's toolbox copy that held the host's rounds and showed none as its menu opened (2026-11-28). The player's own moves
   at a copy go into the book, and into what the copy shows, as they are reported. Book and shares go into the co-save's session record
   (version 2, which also keeps each waiting change's builder; `ResyncRecord.h`), written while there is a session or
   any share, so a copy a save kept is known by what it showed then; a record with neither a book nor a waiting change at
