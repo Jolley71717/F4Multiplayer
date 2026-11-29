@@ -860,8 +860,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   there, so games may keep different ones). A dead vehicle (a bird shot down) is a wreck and counts for neither rule. A
   copy is withheld from 256 units farther than it is taken (`VEHICLE_MARGIN`), so it is not placed and deleted over and
   over at the edge, and one our player or a friend's stand-in rides (`RemotePlayers::StandInRides`: seated in it) is
-  never taken. `Spawns::LookAroundVehicle` looks
-  once a second. `net status`: `vehicleCopiesWithheld=` and `vehicleCopiesGone=`; the log says `gets no copy here` or
+  never taken. Whether a friend's spawn is a vehicle at all is seen in its own base, the base our copy is placed from,
+  or our placed copy, and once any one showed it the spawn stays a vehicle while it lasts (`SpawnBook::VehicleKind`):
+  once the owner's roll is in, the copy is placed from the roll's leveled list, which shows nothing, and on the rig
+  that made the bird a vehicle only while it had a copy, so a copy was placed and taken every 2 s of the flight.
+  `Spawns::LookAroundVehicle` looks once a second. `net status`: `vehicleCopiesWithheld=` and `vehicleCopiesGone=`; the log says `gets no copy here` or
   `goes`, with the reason and the distance.
 - A living copy goes when its player leaves it 9000 units behind (placed again on coming back), when its cell
   unloads, before every save and load, and when the spawn is over.

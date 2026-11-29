@@ -431,6 +431,28 @@ namespace SpawnBook
 		return a_otherPlaced && a_otherId != a_id && (!a_placed || a_otherId < a_id);
 	}
 
+	// Whether a friend's spawn is a vehicle (VehicleFacts::vehicle). Spawns sees it in three places: the base their game
+	// made it from, the base our copy is placed from, and our copy once placed. They need not agree: once the owner's roll
+	// of a quest's bird is in, our copy is placed from the roll's original base, a leveled list, which shows no race and no
+	// keyword. On the rig (2026-11-29) that made the friend's bird no vehicle while it had no copy here and a vehicle once
+	// it had one: placed, gone a second later by these rules, placed again, every 2 s of the flight (51 and 61 copies gone
+	// in 6 minutes, none ever drawn). So any one of the three is enough, and once one has shown it the spawn stays a
+	// vehicle while it lasts: the rule that takes its copy away keeps holding the next one back.
+	class VehicleKind
+	{
+	public:
+		constexpr bool Saw(bool a_spawnBase, bool a_placeBase, bool a_copy)
+		{
+			known = known || a_spawnBase || a_placeBase || a_copy;
+			return known;
+		}
+
+		[[nodiscard]] constexpr bool Known() const { return known; }
+
+	private:
+		bool known = false;
+	};
+
 	// What the game sees of one spawn, for Theirs::Decide.
 	struct Facts
 	{

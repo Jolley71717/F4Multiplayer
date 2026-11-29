@@ -1834,6 +1834,89 @@ TEST("spawns: a vehicle's rules never take a copy that would still be placed, an
 	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4352.0f }, false) == VehicleKeep::kFree);
 }
 
+namespace
+{
+	// Spawns' look at a friend's bird, a_looks times, as the rig ran it (2026-11-29): once the owner's roll is in, the base
+	// our copy is placed from is a leveled list and shows no vehicle; the spawn's own base shows one (a_spawnBase) or not
+	// (a mod's bird spawned from a list); our placed copy always does. Each look places or takes away as Decide says, our
+	// player riding our own bird a_ourRide(look) units from theirs. a_remember false is the old look: no VehicleKind.
+	struct Churn
+	{
+		int placed = 0, gone = 0;
+		bool there = false;
+	};
+
+	template <class Ride>
+	Churn LookAtBird(int a_looks, bool a_spawnBase, bool a_remember, Ride a_ourRide)
+	{
+		SpawnBook::Theirs       theirs;
+		constexpr std::uint32_t THEIRS = 0xFF001150;
+		REQUIRE(theirs.Add(Bird(THEIRS), 2));
+		SpawnBook::VehicleKind kind;
+		Churn                  out;
+		for (int look = 0; look < a_looks; ++look) {
+			const bool vehicle = a_remember ? kind.Saw(a_spawnBase, false, out.there) : (a_spawnBase || out.there);
+			const auto facts = WithVehicle(out.there ? Placed(1100.0f) : Near(), { .vehicle = vehicle, .ourRide = a_ourRide(look) });
+			switch (theirs.Decide(THEIRS, facts, T0)) {
+			case Act::kPlace:
+				theirs.Placed(THEIRS, 0xFF002000 + static_cast<std::uint32_t>(look), T0);
+				out.there = true;
+				++out.placed;
+				break;
+			case Act::kDiscard:
+				theirs.Unplaced(THEIRS);
+				out.there = false;
+				++out.gone;
+				break;
+			default:
+				break;
+			}
+		}
+		return out;
+	}
+}
+
+TEST("spawns: a vehicle's copy taken away is never placed again while the reason holds, whatever base it is placed from (#692 rig)")
+{
+	const auto flying = [](int) -> std::optional<float> { return 1600.0f; };  // the rig's distances in flight: 1200 to 1900
+	// The old look, as the rig saw it: the bird is a vehicle only while it has a copy, so it is placed and taken in turn.
+	const auto old = LookAtBird(200, false, false, flying);
+	CHECK(old.placed == 100);
+	CHECK(old.gone == 100);
+	// Remembered: the spawn's own base shows a vehicle (the quest bird): never placed at all.
+	const auto quest = LookAtBird(200, true, true, flying);
+	CHECK(quest.placed == 0);
+	CHECK(quest.gone == 0);
+	// Nothing but the copy shows it: placed once, taken once, and never again.
+	const auto listed = LookAtBird(200, false, true, flying);
+	CHECK(listed.placed == 1);
+	CHECK(listed.gone == 1);
+	CHECK(!listed.there);
+	// The reason ends (our player's bird 5000 units off from look 100: another flight): placed once more, and kept.
+	const auto parted = LookAtBird(200, false, true, [](int a_look) -> std::optional<float> { return a_look < 100 ? 1600.0f : 5000.0f; });
+	CHECK(parted.placed == 2);
+	CHECK(parted.gone == 1);
+	CHECK(parted.there);
+	// Our player gets off (no ride that stands for it): placed, and kept.
+	const auto off = LookAtBird(200, true, true, [](int a_look) -> std::optional<float> { return a_look < 100 ? std::optional<float>{ 1600.0f } : std::nullopt; });
+	CHECK(off.placed == 1);
+	CHECK(off.gone == 0);
+}
+
+TEST("spawns: a spawn seen as a vehicle once stays one while it lasts")
+{
+	SpawnBook::VehicleKind kind;
+	CHECK(!kind.Known());
+	CHECK(!kind.Saw(false, false, false));
+	CHECK(kind.Saw(false, false, true));  // its copy showed it
+	CHECK(kind.Saw(false, false, false));  // the copy gone, the leveled base showing nothing: still one
+	CHECK(kind.Known());
+	SpawnBook::VehicleKind byBase;
+	CHECK(byBase.Saw(true, false, false));
+	SpawnBook::VehicleKind byPlaceBase;
+	CHECK(byPlaceBase.Saw(false, true, false));
+}
+
 TEST("spawns: two games that rolled one encounter each share their raiders through the server, and neither places a copy on top of its own")
 {
 	using Why = SpawnBook::Theirs::Why;

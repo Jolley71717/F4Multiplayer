@@ -259,6 +259,7 @@ namespace Spawns
 			Clock::time_point       at{};
 			SpawnBook::VehicleFacts facts;
 			SpawnBook::VehicleKeep  said = SpawnBook::VehicleKeep::kFree;  // the last reason logged for it
+			SpawnBook::VehicleKind  kind;                                    // a vehicle once anything showed it (kept while the spawn lasts)
 		};
 		std::unordered_map<std::uint32_t, VehicleLook> vehicleLooked;
 		std::uint32_t                                  vehicleCopiesWithheld = 0, vehicleCopiesGone = 0;
@@ -1673,13 +1674,16 @@ namespace Spawns
 		// What our game has around a friend's vehicle a_id (placed from a_from; our copy a_copyRef, standing at a_copyAt, if
 		// placed), for SpawnBook::VehicleWhy: whether our player rides that copy, how far the vehicle our player rides is from
 		// where their game has it when ours is our own game's and stands for it, and how far the nearest other vehicle here is
-		// that counts against it (SpawnBook::VehicleCounts), within the clearance and its margin.
+		// that counts against it (SpawnBook::VehicleCounts), within the clearance and its margin. Whether it is a vehicle at
+		// all is a_kind's: the spawn's own base, the base we place from (a leveled list once the owner's roll is in) or our
+		// copy, and once one showed it, it stays one (SpawnBook::VehicleKind).
 		SpawnBook::VehicleFacts LookAroundVehicle(std::uint32_t a_id, const SpawnBook::Theirs::Copy& a_copy, std::uint32_t a_from, RE::TESObjectREFR* a_copyRef,
-			const std::optional<RemoteEdits::Spot>& a_copyAt)
+			const std::optional<RemoteEdits::Spot>& a_copyAt, SpawnBook::VehicleKind& a_kind)
 		{
 			SpawnBook::VehicleFacts out;
 			const auto              copyActor = a_copyRef ? a_copyRef->As<RE::Actor>() : nullptr;
-			out.vehicle = IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_from)) || IsVehicle(copyActor);
+			out.vehicle = a_kind.Saw(IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_copy.spawn.base)), IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_from)),
+				IsVehicle(copyActor));
 			if (!out.vehicle) {
 				return out;
 			}
@@ -2823,7 +2827,7 @@ namespace Spawns
 				const auto ref = copy->local != 0 && facts.copyThere ? CopyOf(id) : RE::NiPointer<RE::TESObjectREFR>{};
 				if (look.at == Clock::time_point{} || now - look.at >= OURS_THERE_LOOK) {
 					look.at = now;
-					look.facts = LookAroundVehicle(id, *copy, from, ref.get(), facts.copyAt);
+					look.facts = LookAroundVehicle(id, *copy, from, ref.get(), facts.copyAt, look.kind);
 				} else if (look.facts.vehicle) {
 					const auto ride = OurVehicle();
 					const auto copyActor = ref ? ref->As<RE::Actor>() : nullptr;
