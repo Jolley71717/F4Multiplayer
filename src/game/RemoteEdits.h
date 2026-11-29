@@ -408,14 +408,6 @@ namespace RemoteEdits
 		return a_seen.ours ? BlastBlow::kOurs : BlastBlow::kNone;
 	}
 
-	// Whether a hit on a friend's stand-in is passed on to them (a PlayerHit): not an explosion's that goes off in their
-	// game too (DealtThere: one we reported, a trap's, a death blast), as it hurts them there; passed on as well, it
-	// hurt them twice (an NPC's grenade or missile at them). An explosion we can't tell (a_seen null) is passed on.
-	constexpr bool PassStandInHit(bool a_explosion, const Seen* a_seen)
-	{
-		return !a_explosion || !a_seen || !DealtThere(*a_seen);
-	}
-
 	// The explosions our game saw lately and what became of each (main thread).
 	class BlastLog
 	{

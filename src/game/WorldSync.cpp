@@ -168,11 +168,17 @@ namespace WorldSync
 			float         damage;
 			bool          byPlayer;  // we hit them, rather than an NPC in our world
 			std::uint32_t attacker;  // the NPC that hit them (0 when byPlayer)
-			bool          explosion = false;  // an explosion's blow (judged in Frame: RemoteEdits::PassStandInHit)
-			std::uint32_t sourceRef = 0;      // the reference the hit names as its source (CopyWatch::SourceOf)
+			CopyHealth::Blow blow{};       // what the blow was (judged in Frame: CopyHealth::PassedToStandIn)
+			std::uint32_t    sourceRef = 0;  // the reference the hit names as its source (CopyWatch::SourceOf)
 		};
 		std::vector<StandInHit> standInHits;
 		std::atomic<bool>       friendlyFire{ false };
+		// The session's per-player loot rule (Protocol::SessionRules::perPlayerLoot), the host's, as the welcome said: every game
+		// in the session plays by the same one, the host's own included, and our player's own ini value is never read. Kept
+		// through a load in the session and a moment disconnected (a move made then is judged by the rule of the session it
+		// belongs to), let go as our game leaves the session (OnSessionLeft). The host's switch takes effect from the next
+		// session hosted, as its other rules do.
+		LootSync::SessionRule   lootRule;
 
 		struct Activation
 		{
@@ -1066,7 +1072,7 @@ namespace WorldSync
 							std::numeric_limits<float>::max());
 						if (damage > 0.0f) {
 							std::scoped_lock l{ inboxLock };
-							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, a_event.hitData.flags.any(RE::HitData::Flag::kExplosion), CopyWatch::SourceOf(a_event) });
+							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
 						}
 					}
 				}
@@ -1631,6 +1637,8 @@ namespace WorldSync
 
 			bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::Aliased(a_holder, a_item); }
 
+			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
+
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
@@ -1856,7 +1864,11 @@ namespace WorldSync
 				if (match == recentActivations.end()) {
 					return false;
 				}
-				Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
+				// Per-player loot: the item stays in friends' worlds (the host's bPerPlayerLoot). Drops still hears of it: dropped
+				// again, it is a gift like any other (its own claim, not this report).
+				if (!lootRule.PerPlayerLoot()) {
+					Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
+				}
 				Drops::OnPickedUp(match->ref);  // dropped again, the item comes back into the world as this reference
 				recentActivations.erase(match);
 				return true;
@@ -2533,6 +2545,13 @@ namespace WorldSync
 			if (ref->As<RE::Actor>()) {
 				return true;
 			}
+			// Per-player loot: a friend's pickup (an item or a picked plant) leaves ours where it is, the session's
+			// record of pickups at a join included. Done, not held: a later session without the host's rule doesn't take back
+			// what was left meanwhile.
+			if (lootRule.PerPlayerLoot()) {
+				++personalSkipped;
+				return true;
+			}
 			// A plant a friend picked is picked here too: marked harvested, nothing given (FloraShare).
 			const auto base = ref->GetObjectReference();
 			switch (FloraShare::OnPickup(base && base->Is(RE::ENUM_FORM_ID::kFLOR), FloraShare::Harvested(ref->formFlags))) {
@@ -2941,12 +2960,28 @@ namespace WorldSync
 		ResolveGateLists();
 	}
 
-	void OnWelcome(bool a_friendlyFire)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
 	{
 		friendlyFire = a_friendlyFire;
+		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
+	}
+
+	void OnRules(bool a_perPlayerLoot)
+	{
+		lootRule.OnWelcome(a_perPlayerLoot);
+	}
+
+	void OnSessionLeft()
+	{
+		lootRule.OnSessionLeft();
+	}
+
+	bool FriendlyFire()
+	{
+		return friendlyFire.load(std::memory_order_relaxed);
 	}
 
 	LootSync::Loot& Loot()
@@ -3486,14 +3521,17 @@ namespace WorldSync
 			if (!hit.byPlayer && attacker == 0) {
 				continue;
 			}
-			// An explosion that goes off in their game too hurts them there (RemoteEdits::PassStandInHit).
-			if (hit.explosion) {
+			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
+			// (CopyHealth::PassedToStandIn).
+			auto blow = hit.blow;
+			if (blow.explosion) {
 				const auto standIn = RE::TESForm::GetFormByID<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
-				if (!RemoteEdits::PassStandInHit(true, seen ? &*seen : nullptr)) {
-					++standInBlowsThere;
-					continue;
-				}
+				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
+			}
+			if (!CopyHealth::PassedToStandIn(blow)) {
+				++standInBlowsThere;
+				continue;
 			}
 			if (const auto playerId = RemotePlayers::PlayerIdFor(hit.actor)) {
 				// Our own hit on their stand-in comes to the hit event before the shooter's difficulty multipliers (the
@@ -3506,6 +3544,9 @@ namespace WorldSync
 		const auto now = Clock::now();
 		MatchPickups(now, newActivations, newPickups);
 		for (const auto id : newHarvests) {
+			if (lootRule.PerPlayerLoot()) {
+				continue;  // per-player loot (the session's rule): the plant stays unpicked in friends' worlds
+			}
 			Queue(Protocol::Encode(Protocol::RefPickedUp{ id }, Protocol::MessageType::kReportPickup));
 			++harvestsSent;
 		}

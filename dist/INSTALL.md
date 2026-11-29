@@ -1,4 +1,4 @@
-﻿# F4Multiplayer: install and play
+# F4Multiplayer: install and play
 
 Four players by default; the host can allow more (`iMaxPlayers`, see [Settings](#settings)). Everyone needs:
 
@@ -224,6 +224,17 @@ next time you host: choose *Stop hosting*, then *Host a session* again.
     the item is given finds it given once they rejoin (until then nobody can take it), or still in the container if
     it never reached the session. The dedicated server takes it as `--container-gifts`. Once a gift has been
     given in a session, an older version of the mod can't open that session any more, even after the gift is taken.
+- `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot. What anyone takes from or
+  puts into a chest or a corpse, and the loose items and plants they pick up, stays in their own game, and friends'
+  moves there don't reach it. Containers a player built always stay shared. Homes' and settlements' containers stay
+  shared only with `bSharedStorage` on (the host's game keeps them for everyone, from when it has loaded them); with it
+  off they are each player's own too. Gifts, quests, doors, terminals, locks and kills still sync. It is the host's
+  rule for the whole session: a guest's own setting is not used, so everyone plays by one loot model and nobody's loot
+  drifts from the rest. The F1 menu's Session options switch sets it, and joiners are told when it is on. Switched on
+  for a session you played without it, anything already put into a chest or a corpse and shared then stays in every
+  player's copy, and each of you can take it, so those items can be had twice. Turned off again later, what was left
+  out meanwhile isn't brought back: each game keeps the loot it has. The dedicated server takes it as
+  `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
   `bReviveOutOfCombat` (false), `bDownedCrawl` (false) and `bSaveOnDown` (false). Guests play by the host's. See
@@ -664,11 +675,22 @@ without it they last until it stops.
   usually recovers ("connection restored"); after 20 seconds you're disconnected and the mod keeps
   trying to reconnect.
 
+- Bug reports: attach one file, `F4Multiplayer-report-<date>_<time>.txt`, from
+  `Documents\My Games\Fallout4\F4SE`. It holds this launch's log and the one before, the mod's newest
+  crash and hang reports and a crash logger's newest crash log, with Steam names, Steam IDs, IP
+  addresses and your Windows user name and folder taken out (never a `.dmp`). The F1 menu's *About*
+  page has *Write a bug report*; after a crash the mod writes one at the next start by itself, and
+  after a hang right away (a note on screen names the file). For a game that won't start, or never
+  reaches the menu: right-click `F4Multiplayer-report.ps1` in the mod's `F4Multiplayer` folder >
+  *Run with PowerShell*. If Windows says the file is blocked, right-click it > *Properties* > tick
+  *Unblock* > *OK*, and run it again. The script can't know the Steam names of the players and friends
+  your game saw: look for them in the file before you post it. It is plain text: read it in Notepad
+  first.
 - Logs: `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, and the last three launches' as
   `F4Multiplayer.1.log` (the one before) to `.3.log`. They name other players as `player N`, Steam
-  accounts by a short alias such as `~3fa2c1`, and mask IP addresses, so they are fine to attach to a
-  public bug report. Crash logs, hang `.dmp` files, screenshots and logs from older versions can still
-  hold names: check those first. `sLogLevel = debug` adds more detail when you are asked for it.
+  accounts by a short alias such as `~3fa2c1`, and mask IP addresses. Crash logs, hang `.dmp` files,
+  screenshots and logs from older versions can still hold names: the bug report file (above) takes
+  them out of the logs and crash logs. `sLogLevel = debug` adds more detail when you are asked for it.
 - "Your mods differ from the host's (N): see F1" (joined and told so): the multiplayer menu's *Compare mods* page lists every plugin you are missing and every one only you have (the log has them too); you can play, but what comes from those is left out in the other game. Plugins in another place in your load order are listed as nothing to change. Plugins the host lets differ (`sIgnoredPlugins`) are listed only where they move another plugin. To share a mod's content, install or disable yours to match, then restart the game: it loads mods only when it starts. "You just asked the host; try again in a few seconds": *Ask the host again* works once in five seconds.
 - "The host has F4Multiplayer 0.22 and you have 0.23.1" (or "a newer / an older F4Multiplayer than your ..."): everyone needs the same version of this mod. The message says who is behind: that player updates to the latest from the Nexus Files tab and removes or disables the old copy (in the mod manager, or in `DataF4SEPlugins`).
 - No "Invite to Game" or "Join Game" in Steam: the host must have started the game with F4SE and

@@ -1,6 +1,7 @@
 ﻿#include "DevCommands.h"
 
 #include "Config.h"
+#include "BugReport.h"
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
@@ -87,6 +88,7 @@
 
 #include <numbers>
 #include <set>
+#include <unordered_map>
 #include "steam/Steam.h"
 
 // user32 (windows.h clashes with CommonLibF4's names).
@@ -1271,10 +1273,22 @@ namespace DevCommands
 			return count ? out : "none";
 		}
 
-		// trace start [hz] | trace stop: samples the player and every stand-in (position, heading,
+		// trace start [hz] [probe] | trace stop: samples the player and every stand-in (position, heading,
 		// speed) at a fixed rate into F4Multiplayer_trace.csv next to the dev token. Run in both
 		// games at once and compare the files: the owner's path against the stand-in's copy of it
 		// (lag, error) is what a movement-sync change has to keep or improve.
+		// With probe, every engine update of every puppet with a target is written too (Puppets::ProbeRow), one row each,
+		// as ep<id> for a friend's stand-in (id: the friend's) and en<form id> for a mirrored NPC, stamped with the engine
+		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
+		// after the usual seven:
+		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs   (x y z: where the update
+		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
+		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
+		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step)
+		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking   (dirGraph: the Direction our graph has, which we send;
+		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
+		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
 		// system clock during a trace (a time service setting it; 2026-11-07 the VM's was set 1.9 s ahead and back within
 		// 15 s) moves no row, and `trace stop` says how far the system clock stepped (wallStep=: its reading less the run-on
@@ -1282,6 +1296,8 @@ namespace DevCommands
 		struct Trace
 		{
 			bool                                  active = false;
+			bool                                  probe = false;  // Puppets' probe rows, and our player's (sme)
+			std::optional<RE::NiPoint3>           lastMe;         // our player's place at the last sample (sme's dirReal)
 			std::chrono::milliseconds             gap{ 50 };
 			std::chrono::steady_clock::time_point next{};
 			std::chrono::steady_clock::time_point steady0{};
@@ -1296,6 +1312,34 @@ namespace DevCommands
 		};
 		Trace trace;
 
+		// The probe's rows since the last sample (trace ... probe): see TraceCmd for the columns.
+		void TraceProbe()
+		{
+			const auto rows = Puppets::DrainProbe();
+			if (rows.empty()) {
+				return;
+			}
+			std::unordered_map<std::uint32_t, std::uint32_t> friends;  // a stand-in's form ID: its friend's id
+			for (const auto& info : RemotePlayers::List()) {
+				if (info.actor) {
+					friends[info.actor->GetFormID()] = info.id;
+				}
+			}
+			const auto   steadyNow = std::chrono::steady_clock::now();
+			const double msNow = trace.Stamp(steadyNow);
+			const auto   stamp = [&](std::chrono::steady_clock::time_point a_at) { return msNow - std::chrono::duration<double, std::milli>(steadyNow - a_at).count(); };
+			for (const auto& row : rows) {
+				const auto it = friends.find(row.formId);
+				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f}",
+					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
+					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
+					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
+					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at)));
+			}
+		}
+
 		double WallMs()
 		{
 			return std::chrono::duration<double, std::milli>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -1306,20 +1350,28 @@ namespace DevCommands
 			const auto args = SplitArgs(a_args);
 			if (!args.empty() && args[0] == "start") {
 				const float hz = args.size() > 1 ? ParseFloat(args[1]).value_or(20.0f) : 20.0f;
+				const bool  probe = std::ranges::find(args, std::string_view{ "probe" }) != args.end();
 				trace = {};
+				trace.probe = probe;
+				Puppets::SetProbe(false);  // rows of an earlier probe dropped
+				Puppets::SetProbe(probe);
 				// Up to every frame (a rate over the frame rate samples each frame once): smoothness is a frame-by-frame thing.
 				trace.gap = std::chrono::milliseconds{ static_cast<int>(1000.0f / std::clamp(hz, 1.0f, 500.0f)) };
 				trace.steady0 = std::chrono::steady_clock::now();
 				trace.wall0 = WallMs();
 				trace.active = true;
 				trace.rows.push_back("ms,who,x,y,z,rz,speed");
-				return std::format("tracing every {} ms", trace.gap.count());
+				return std::format("tracing every {} ms{}", trace.gap.count(), probe ? ", with the puppets' probe" : "");
 			}
 			if (!args.empty() && args[0] == "stop") {
 				// How far the system clock moved from the run-on stamps since the start: 0, give or take a millisecond, when
 				// nothing set it. None unless this trace is running: a stop whose start was lost would otherwise measure from
 				// an earlier trace's start (wall0 outlives a stop).
 				const auto step = trace.active && trace.wall0 > 0.0 ? std::format(" wallStep={:.0f}", WallMs() - trace.Stamp(std::chrono::steady_clock::now())) : std::string{};
+				if (trace.active && trace.probe) {
+					TraceProbe();
+				}
+				Puppets::SetProbe(false);
 				trace.active = false;
 				const auto path = DevChannel::DevFile("F4Multiplayer_trace.csv");
 				if (path.empty()) {
@@ -1405,6 +1457,9 @@ namespace DevCommands
 			if (!trace.active) {
 				return;
 			}
+			if (trace.probe) {
+				TraceProbe();  // every row since the last frame, whatever the sample rate
+			}
 			const auto now = std::chrono::steady_clock::now();
 			if (now < trace.next) {
 				return;
@@ -1426,6 +1481,32 @@ namespace DevCommands
 				trace.rows.push_back(std::format("{},{},{:.1f},{:.1f},{:.1f},{:.1f},{:.1f}", ms, a_who, p.x, p.y, p.z, a_actor->data.angle.z * 57.29578f, speed));
 			};
 			row("me", player);
+			// Our own player as our game moves and animates them (trace ... probe): the Direction their graph has, which is the one
+			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
+			// change what that Direction means.
+			if (trace.probe) {
+				static const RE::BSFixedString directionVar{ "Direction" };
+				const auto& p = player->data.location;
+				float       dirGraph = -1.0f;
+				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
+				float dirReal = -1.0f;
+				if (trace.lastMe) {
+					const float dx = p.x - trace.lastMe->x;
+					const float dy = p.y - trace.lastMe->y;
+					if (dx * dx + dy * dy >= 0.01f) {
+						dirReal = (std::atan2(dx, dy) - player->data.angle.z) / (2.0f * std::numbers::pi_v<float>);
+						dirReal -= std::floor(dirReal);
+						dirReal = dirReal >= 1.0f ? 0.0f : dirReal;
+					}
+				}
+				trace.lastMe = p;
+				const auto  camera = RE::PlayerCamera::GetSingleton();
+				const bool  first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
+				const auto  process = player->currentProcess;
+				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0));
+			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).
 			const auto   steadyNow = std::chrono::steady_clock::now();
@@ -2829,6 +2910,27 @@ namespace DevCommands
 				Puppets::SetVoiceMode(*mode);
 			}
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
+		}
+
+		// puppetdrive [place|glide] [direction drawn|sent]: how every puppet's update moves it to its path (Puppets::Drive: put on
+		// it every frame, as shipped, or glided along it, MotionDrive.h), and where a gliding person's legs' Direction comes from
+		// (the way it is drawn going, the default, or the one its owner's game sent). With no argument, both.
+		std::string PuppetDrive(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			for (std::size_t i = 0; i < args.size(); ++i) {
+				if (args[i] == "place") {
+					Puppets::SetDrive(Puppets::Drive::kPlace);
+				} else if (args[i] == "glide") {
+					Puppets::SetDrive(Puppets::Drive::kGlide);
+				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
+					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
+				} else {
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent]";
+				}
+			}
+			return std::format("drive={} direction={}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent");
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
@@ -4658,12 +4760,25 @@ namespace DevCommands
 
 		// rules: the session's rules this game plays by (the host's, from the welcome), and the down state they limit.
 		// rules cut on|off: for this run, a get-up's camera goes to its view at once, with no transition (Downed::SetHelpUpCut).
+		// rules set perPlayerLoot|sharedStorage on|off: the host's game only: that rule for the session as it runs, every game
+		// told (Session::DevSetRule, kSessionRules; the ini is left as it is), so the rig tries a rule both ways without hosting
+		// again or restarting. The games play by it once their `rules` say so.
 		std::string Rules(std::string_view a_args)
 		{
+			if (a_args.starts_with("set ")) {
+				const auto words = SplitArgs(a_args.substr(4));
+				if (words.size() != 2 || (words[0] != "perPlayerLoot" && words[0] != "sharedStorage") || (words[1] != "on" && words[1] != "off")) {
+					return "usage: rules set perPlayerLoot|sharedStorage on|off";
+				}
+				if (auto error = Session::DevSetRule(std::string{ words[0] }, words[1] == "on"); !error.empty()) {
+					return "error: " + error;
+				}
+				return std::format("set: {} {} (every game is told; read rules to see it played by)", words[0], words[1]);
+			}
 			if (a_args == "cut on" || a_args == "cut off") {
 				Downed::SetHelpUpCut(a_args == "cut on");
 			} else if (!a_args.empty()) {
-				return "usage: rules [cut on|off]";
+				return "usage: rules [cut on|off | set perPlayerLoot|sharedStorage on|off]";
 			}
 			return std::format("inSession={} {} | {}", HostRules::InSession(), HostRules::Describe(HostRules::Get()), Downed::Describe());
 		}
@@ -5335,6 +5450,14 @@ namespace DevCommands
 			return Gifts::Command(joined);
 		}
 
+		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
+		std::string BugReportCommand(std::string_view)
+		{
+			const auto result = BugReport::Write(BugReport::Why::kDev);
+			return result.written ? "report=" + result.shown : "error: " + result.error;
+		}
+
 		// crashtest <read|write|cpp|stack|abort|terminate> [thread]: crashes the game on purpose, for the crash report's rig test (CrashReport.h).
 		// On the main thread (this handler runs there; the channel then times out waiting for it), or with `thread` on a
 		// plain thread made for it. cpp always takes a thread of its own: the channel's and the frame's guards would catch a
@@ -5513,6 +5636,7 @@ namespace DevCommands
 			Entry{ "setpos", SetPos },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
+			Entry{ "puppetdrive", PuppetDrive },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "seat", Seat },
@@ -5615,6 +5739,7 @@ namespace DevCommands
 			Entry{ "gifts", GiftsCommand },
 			Entry{ "storage", StorageCommand },
 			Entry{ "crashtest", CrashTest },
+			Entry{ "report", BugReportCommand },
 		};
 	}
 

@@ -64,6 +64,10 @@ A run that ends early prints the test that was running on stderr: `CRASHED in <t
 `std::terminate`; exit code 99) or `EXITED in <test>` (an `exit()` in a test; its own exit code). `tools/testloop.sh [runs] [filter]` runs the tests over and
 over (50 times by default), keeps each run's log in `build/testloop/` and stops at the first run that ended early.
 `tools/soak.ps1` runs the standalone server with five bots that join, leave, crash and rejoin.
+`bash tools/check-files.sh` checks that every config and script file parses (YAML workflows and issue forms,
+JSON, TOML, shell, PowerShell); CI runs it on every pull request. A new kind of config or data file gets a check
+there or a unit test: a file that doesn't parse often fails silently where it is used (GitHub hid the bug form
+for a month over one colon).
 `xmake config --analyze=y` turns on the MSVC code analyser for our own sources.
 
 The tests also build and run on Linux (`xmake f -p linux --toolchain=gcc`, g++ 14 or newer: everything but the
