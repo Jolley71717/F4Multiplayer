@@ -354,6 +354,7 @@ TEST("ride seats: the seat keywords are Fallout4.esm's, and only the four passen
 	CHECK(StandInRideSeat::SEATS[5].form == 0x000F9B0C && StandInRideSeat::SEATS[5].name == "p-AttachPilot");
 	CHECK(StandInRideSeat::SEATS[6].form == 0x00160493 && StandInRideSeat::SEATS[6].name == "p-AttachDogmeat");
 	CHECK(StandInRideSeat::SeatBit(0) == 1 && StandInRideSeat::SeatBit(6) == 64 && StandInRideSeat::SeatBit(7) == 0);
+	CHECK(StandInRideSeat::SeatName(0) == "p-AttachPassenger" && StandInRideSeat::SeatName(3) == "p-AttachCopilot" && StandInRideSeat::SeatName(7) == "none");
 }
 
 namespace

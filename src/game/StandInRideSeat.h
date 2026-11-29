@@ -124,6 +124,9 @@ namespace StandInRideSeat
 	using SeatMask = std::uint8_t;
 	static_assert(SEATS.size() <= 8 * sizeof(SeatMask));
 
+	// The seat keyword's editor ID ("none" past SEATS), for the log.
+	constexpr std::string_view SeatName(std::size_t a_seat) { return a_seat < SEATS.size() ? SEATS[a_seat].name : std::string_view{ "none" }; }
+
 	constexpr SeatMask SeatBit(std::size_t a_seat) { return a_seat < SEATS.size() ? static_cast<SeatMask>(1u << a_seat) : SeatMask{ 0 }; }
 
 	// Somebody in a seat of our copy: our player, a quest's passenger (Danse), a companion, the pilot.
