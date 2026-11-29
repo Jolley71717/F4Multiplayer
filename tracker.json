@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T20:06:49+00:00",
+ "updated": "2026-11-29T20:10:40+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2448,7 +2448,7 @@
    "kind": "bug",
    "priority": 1,
    "stage": 1,
-   "note": "Parked 2026-11-29: the game won't seat the stand-in yet; 0.25.0 ships without it",
+   "note": "Parked until after 1.0 (maintainer, 2026-11-29)",
    "pr": 696
   },
   {
@@ -2857,8 +2857,8 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Rig 2026-11-29: no double bird, but a hidden copy is placed and removed every 2 s; being fixed",
+   "stage": 1,
+   "note": "Parked until after 1.0 (maintainer, 2026-11-29)",
    "pr": 696
   },
   {
