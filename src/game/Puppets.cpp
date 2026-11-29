@@ -54,6 +54,7 @@ namespace Puppets
 			bool                                  moving = false;  // locomotion graph is in its moving state
 			Gait::Kind                            gait = Gait::Kind::kWalk;  // the gait its graph was last told (Gait.h)
 			float                                 gaitSpeed = 0.0f;           // the smoothed speed it goes by
+			Gait::WalkPace                        walkPace;                   // a stand-in: its friend's run toggle at a walk's pace (Gait.h)
 			std::int32_t                          range = -1;  // the gait a dog's graph was last told (CreatureGait.h), -1 none
 			std::int32_t                          creatureState = -1;  // the locomotion state another creature's graph was last told (MirrorGait.h), -1 none
 			GaitGraph                             graph;      // which locomotion graph it has (GaitGraphOf), asked again while it had none
@@ -545,7 +546,10 @@ namespace Puppets
 			const bool  humanoid = kind.family == MirrorGait::Family::kPerson;
 			const float seconds = a_puppet.gaitAt == std::chrono::steady_clock::time_point{} ? 0.0f : std::chrono::duration<float>(now - a_puppet.gaitAt).count();
 			const float gaitSpeed = Gait::Smoothed(a_puppet.gaitSpeed, motion.speed, seconds);
-			const auto  person = MirrorGait::Person(own, motion.gait, motion.gaitRate, (motion.flags & Protocol::kWeaponDrawn) != 0, gaitSpeed, a_puppet.gait, motion.moveMode);
+			// A stand-in walks while its friend goes at a walk's pace with their run toggle on (Gait::WalkPace, issue #703).
+			auto        walkPace = a_puppet.walkPace;
+			const auto  moveMode = a_puppet.kind == Kind::kPlayer ? walkPace.Filter(motion.moveMode, motion.speed, gaitSpeed, seconds) : motion.moveMode;
+			const auto  person = MirrorGait::Person(own, motion.gait, motion.gaitRate, (motion.flags & Protocol::kWeaponDrawn) != 0, gaitSpeed, a_puppet.gait, moveMode);
 			const auto  gait = humanoid ? person.gait : a_puppet.gait;
 			// Crouching (sent below as "sneakStart"/"sneakStop": an NPC has no sneak key).
 			const bool  sneaking = (motion.flags & Protocol::kSneaking) != 0;
@@ -681,6 +685,7 @@ namespace Puppets
 						entry->moving = moving;
 						entry->gait = gait;
 						entry->gaitSpeed = gaitSpeed;
+						entry->walkPace = walkPace;
 						entry->range = dog && moving ? dogGait.range->id : -1;
 						entry->creatureState = creatureState;
 						entry->graph = kind;

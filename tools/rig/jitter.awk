@@ -45,8 +45,11 @@
 #                     arc between our updates in a jump (StandInMove::Mode::kAll); glided, its height rounded the arc
 #                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
 #   G  gait   (builds with the moveMode and gait columns) moving frames by the friend's sent speed (their legs': walk-pace
-#             under 160 u/s, run-pace over 200) against the gait its graph was told (Gait.h), and the moveMode bits the
-#             friend's game sent: a walk-pace frame told run is a friend walking played as a slow run (public issue #703).
+#             under 150 u/s, run-pace over 175, Gait::WALK_PACE and RUN_PACE) against the gait its graph was told (Gait.h),
+#             and the moveMode bits the friend's game sent: a walk-pace frame told run is a friend walking played as a slow
+#             run (public issue #703). PASS when, of the frames at a steady walk's pace (a second under 150), at most 2% were
+#             told run, of those at a steady run's (half a second over 175) at most 1% told walk, and no change of the gait
+#             told was turned back within 500 ms (a flicker at the threshold).
 #   F  facing the heading our update gave it, frame to frame while its friend moves: turn rate mean and p95, and turn
 #             reversals (a turn back against the frame before, both over a degree): a twitching facing (issue #704, a friend
 #             in first person sends their camera's yaw).
@@ -89,7 +92,17 @@ who == "sme" {
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
 	# (the heading our update gave) turns frame to frame
-	if (NF >= 41 && $7 > 25) { g = $7 < 160 ? "walk-pace" : $7 < 200 ? "between" : "run-pace"; G[g " " ($41 == 2 ? "run" : $41 == 1 ? "jog" : "walk")]++; Gm[sprintf("%X", and(hex($40), 0x1C0))]++; gn++ }
+	if (NF >= 41 && $7 > 25) {
+		g = $7 < 150 ? "walk-pace" : $7 <= 175 ? "between" : "run-pace"; G[g " " ($41 == 2 ? "run" : $41 == 1 ? "jog" : "walk")]++; Gm[sprintf("%X", and(hex($40), 0x1C0))]++; gn++
+		# steady paces (Gait::WALK_PACE, RUN_PACE): under 150 for a second, over 175 for half of one; a change of the gait
+		# told turned back within 500 ms is a flicker
+		if ($7 < 150) { if (Gslow == "") Gslow = $1 } else Gslow = ""
+		if ($7 > 175) { if (Gfast == "") Gfast = $1 } else Gfast = ""
+		if (Gslow != "" && $1 - Gslow >= 1000) { Gw++; if ($41 == 2) Gwr++ }
+		if (Gfast != "" && $1 - Gfast >= 500) { Gr++; if ($41 == 0) Grw++ }
+		if (Glast != "" && $41 != Glast) { Gchanges++; if (Gchanged != "" && $1 - Gchanged < 500 && $41 == Gbefore) Gflick++; Gbefore = Glast; Gchanged = $1 }
+		Glast = $41
+	} else if (NF >= 41) { Gslow = Gfast = "" }
 	if (n > 1 && dt > 0 && dt < 200) { dh = $6 - lh; while (dh > 180) dh -= 360; while (dh < -180) dh += 360; if ($7 > 25) { Fn++; Fs += (dh < 0 ? -dh : dh) * 1000 / dt; Ft2[Fn] = (dh < 0 ? -dh : dh) * 1000 / dt; if ((dh > 1 || dh < -1) && (ldh > 1 || ldh < -1) && dh * ldh < 0) Fr++ } ldh = dh }
 	lh = $6
 	speed = (n > 1 && dt > 0) ? sqrt((x - lx) ^ 2 + (y - ly) ^ 2) / dt * 1000 : 0
@@ -235,9 +248,12 @@ function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we,
 function gaitfacing(   k, line, ftmp, i) {
 	if (gn) {
 		line = ""; for (k in G) line = line sprintf(" %s %d,", k, G[k])
-		printf "  G gait told against its friend's pace (moving frames by the sent speed: walk-pace under 160 u/s, run-pace over 200):%s | moveMode bits sent (0x40 walking, 0x80 running, 0x100 sprinting):", substr(line, 1, length(line) - 1)
+		printf "  G gait told against its friend's pace (moving frames by the sent speed: walk-pace under 150 u/s, run-pace over 175):%s | moveMode bits sent (0x40 walking, 0x80 running, 0x100 sprinting):", substr(line, 1, length(line) - 1)
 		for (k in Gm) printf " %s %d", k, Gm[k]
-		printf "\n"
+		printf " | steady walk-pace (a second under 150) told run %d/%d (%.1f%%) | steady run-pace (half a second over 175) told walk %d/%d (%.1f%%) | gait changes %d, flickers (turned back within 500 ms) %d | ", \
+			Gwr, Gw, Gw ? Gwr * 100 / Gw : 0, Grw, Gr, Gr ? Grw * 100 / Gr : 0, Gchanges, Gflick
+		if (Gw + Gr == 0) printf "no steady pace to judge\n"
+		else printf "%s (bars: steady walk told run 2%%, steady run told walk 1%%, no flicker)\n", (Gwr <= 0.02 * Gw && Grw <= 0.01 * Gr && Gflick == 0) ? "PASS" : "FAIL"
 	}
 	if (Fn >= 10) {
 		for (i = 1; i <= Fn; i++) ftmp[i] = Ft2[i]

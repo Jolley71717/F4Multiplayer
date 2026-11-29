@@ -74,7 +74,8 @@ namespace Gait
 	// The owner's own gait, sent with every state as its ActorState::moveMode (live: 0x66 walking, 0xA6
 	// running, 0x1A6 sprinting, 0 standing; the low bits are the direction). What the owner's game plays, so
 	// it goes before the speed, which a slow game reports unevenly. A sprint is the run played faster. With
-	// none of the bits (an older build, a mirrored NPC moved by a script) the gait goes by the speed.
+	// none of the bits (an older build, a mirrored NPC moved by a script) the gait goes by the speed. The running
+	// bit alone is the run toggle, set at a walk's pace too: a stand-in's goes through WalkPace first.
 	inline constexpr std::uint16_t MOVE_WALKING = 0x40;
 	inline constexpr std::uint16_t MOVE_RUNNING = 0x80;
 	inline constexpr std::uint16_t MOVE_SPRINTING = 0x100;
@@ -88,6 +89,50 @@ namespace Gait
 		}
 		return Pick(a_speed, a_current);
 	}
+
+	// The running bit is the owner's run toggle, not what their legs play (public issue #703): a friend whose stick is
+	// pushed gently, or who walks the run off some other way, goes at a walk's pace with the bit still set, and their
+	// own legs walk. Played as the bit said, their stand-in ran in slow motion. So, with the bit set and neither the
+	// walking nor the sprinting bit, a stand-in walks once its friend has gone at a walk's pace (under WALK_PACE, by
+	// the speed sent and the smoothed one both) for WALK_HOLD seconds, and runs again as soon as either goes over
+	// RUN_PACE. The hold keeps a run's start a run (its first speeds read 70 to 190 before 350, live) and the gap
+	// between the two paces keeps a speed wavering at one of them from flickering the gait. The paces sit between a
+	// walk's (90 to 135, weapon out the most) and the slowest run seen (a sneak's run, 200 to 209 live; a backward
+	// run 236; power armor's 312). A state with no running bit is left as it came: the walking bit walks, the
+	// sprinting bit runs, none goes by the speed (Pick). Applied to a stand-in's moveMode before Pick, so a friend's
+	// game sends nothing new.
+	inline constexpr float WALK_PACE = 150.0f;
+	inline constexpr float RUN_PACE = 175.0f;
+	inline constexpr float WALK_HOLD = 0.2f;
+	struct WalkPace
+	{
+		float slowFor = 0.0f;  // seconds at a walk's pace with the running bit, while moving
+		bool  walks = false;   // the running bit is taken as a walk
+
+		// The moveMode the gait goes by: a_moveMode, or with the running bit swapped for the walking one while the friend
+		// goes at a walk's pace. a_speed: the sent speed; a_smoothed: Smoothed's; a_seconds: since the last call.
+		std::uint16_t Filter(std::uint16_t a_moveMode, float a_speed, float a_smoothed, float a_seconds)
+		{
+			const bool runningOnly = (a_moveMode & MOVE_RUNNING) != 0 && (a_moveMode & (MOVE_WALKING | MOVE_SPRINTING)) == 0;
+			if (!runningOnly || a_speed <= STANDING) {
+				// Standing, or the bits say it plainly: the next set-off starts from a run, as the bit says.
+				slowFor = 0.0f;
+				walks = false;
+				return a_moveMode;
+			}
+			const float pace = std::max(a_speed, a_smoothed);
+			if (pace > RUN_PACE) {
+				slowFor = 0.0f;
+				walks = false;
+			} else if (pace < WALK_PACE) {
+				slowFor += std::clamp(a_seconds, 0.0f, 0.25f);
+				walks = walks || slowFor >= WALK_HOLD;
+			} else {
+				slowFor = 0.0f;  // between the two: the gait it has
+			}
+			return walks ? static_cast<std::uint16_t>((a_moveMode & ~MOVE_RUNNING) | MOVE_WALKING) : a_moveMode;
+		}
+	};
 
 	// A clip's playback rate for a speed: the engine's own (speed over the clip's pace), held to a range
 	// that still looks like the gait (a sprint plays the run at most 1.6 times as fast).

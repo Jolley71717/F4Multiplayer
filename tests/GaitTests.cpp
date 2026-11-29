@@ -356,7 +356,185 @@ TEST("gait: a state with no gait in it (an older friend, a scripted NPC) goes by
 	CHECK(Gait::Pick(95.0f, Gait::Kind::kWalk, 0) == Gait::Kind::kWalk);
 	CHECK(Gait::Pick(373.0f, Gait::Kind::kRun, 0x01) == Gait::Kind::kRun);  // forward only
 	CHECK(Gait::Pick(373.0f, Gait::Kind::kRun, WALKING) == Gait::Kind::kWalk);
-	CHECK(Gait::Pick(95.0f, Gait::Kind::kWalk, RUNNING) == Gait::Kind::kRun);
+	CHECK(Gait::Pick(95.0f, Gait::Kind::kWalk, RUNNING) == Gait::Kind::kRun);  // Pick alone: a stand-in's goes through WalkPace first
+}
+
+// Public issue #703: a friend walking slowly (a gently pushed stick with their run toggle on) was drawn running in slow
+// motion: their game sends the running bit at a walk's pace. A stand-in's moveMode goes through Gait::WalkPace first.
+namespace
+{
+	// One frame of a stand-in's DriveAnimation as Puppets does it: the state through the wire, its moveMode through
+	// a_pace (with the smoothed speed Frame goes by), then Frame.
+	void StandIn(Graph& a_graph, Puppet& a_puppet, Gait::WalkPace& a_pace, float a_speed, std::uint16_t a_moveMode, MoveSync::Clock::time_point a_now)
+	{
+		Protocol::PlayerState state;
+		state.speed = a_speed;
+		state.moveMode = a_moveMode;
+		const auto got = Protocol::DecodePlayerState(Protocol::Encode(state));
+		REQUIRE(got);
+		const float seconds = a_puppet.started ? std::chrono::duration<float>(FRAME).count() : 0.0f;
+		const float smoothed = Gait::Smooth(a_puppet.gaitSpeed, got->speed, seconds);
+		Frame(a_graph, a_puppet, got->speed, a_now, a_pace.Filter(got->moveMode, got->speed, smoothed, seconds));
+	}
+
+	// A run's set-off as the owner's game reports it (live, run 2's host: 87, 191, then 351 steady).
+	constexpr float runStart[] = { 87.0f, 191.0f, 351.0f };
+}
+
+TEST("gait #703: a friend walking slowly with their run toggle on is drawn walking within a fifth of a second, at their pace")
+{
+	for (const float pace : { 60.0f, 92.0f, 110.0f, 135.0f, 145.0f }) {
+		Graph          graph;
+		Puppet         puppet;
+		Gait::WalkPace walkPace;
+		auto           now = t0;
+		int            ranFor = 0;
+		for (int i = 0; i < 160; ++i) {  // 10 s
+			StandIn(graph, puppet, walkPace, pace, RUNNING, now += FRAME);
+			if (graph.moving && graph.gait == RUN) {
+				++ranFor;
+			}
+		}
+		CHECK(graph.moving);
+		CHECK(graph.gait == WALK);
+		CHECK(ranFor * 62 <= 260);       // the hold (200 ms) and the frame it is seen on, at its set-off only
+		CHECK(graph.gaitEvents <= 2);    // at most the run it set off in and the walk: no flicker
+		CHECK(Gait::Playback(puppet.gaitSpeed, Gait::WALK_CLIP) <= Gait::MAX_PLAYBACK);
+	}
+}
+
+TEST("gait #703: a run still sets off as a run, and a slow game's swinging speeds still show one run")
+{
+	{
+		Graph          graph;
+		Puppet         puppet;
+		Gait::WalkPace walkPace;
+		auto           now = t0;
+		for (const float speed : runStart) {
+			StandIn(graph, puppet, walkPace, speed, RUNNING, now += FRAME);
+			CHECK(graph.gait == RUN);
+		}
+		for (int i = 0; i < 80; ++i) {
+			StandIn(graph, puppet, walkPace, 351.0f, RUNNING, now += FRAME);
+		}
+		CHECK(graph.gait == RUN);
+		CHECK(graph.gaitEvents == 1);  // entered in its run: no walk first
+	}
+	{
+		Graph          graph;
+		Puppet         puppet;
+		Gait::WalkPace walkPace;
+		auto           now = t0;
+		StandIn(graph, puppet, walkPace, 88.0f, RUNNING, now += FRAME);
+		StandIn(graph, puppet, walkPace, 145.0f, RUNNING, now += FRAME);
+		for (int i = 0; i < 160; ++i) {
+			StandIn(graph, puppet, walkPace, slowRun[(i * 3) % 8], RUNNING, now += FRAME);
+			CHECK(graph.gait == RUN);
+		}
+		CHECK(graph.gaitEvents == 1);
+	}
+}
+
+TEST("gait #703: every run's pace stays a run: a sneak's run, a backward run, power armor's, a sprint")
+{
+	// Paces seen live: a sneak's run 200-209, a backward run 236 (weapon out), power armor's 312, a sprint 500.
+	for (const auto [speed, moveMode] : { std::pair{ 200.0f, RUNNING }, std::pair{ 236.0f, RUNNING }, std::pair{ 312.0f, RUNNING }, std::pair{ 500.0f, SPRINTING } }) {
+		Graph          graph;
+		Puppet         puppet;
+		Gait::WalkPace walkPace;
+		auto           now = t0;
+		for (int i = 0; i < 80; ++i) {
+			StandIn(graph, puppet, walkPace, speed, moveMode, now += FRAME);
+			CHECK(graph.gait == RUN);
+		}
+		CHECK(graph.gaitEvents == 1);
+	}
+}
+
+TEST("gait #703: the walk toggle, a sneak's walk and an overencumbered walk stay walks; no bits go by the speed as before")
+{
+	for (const auto [speed, moveMode] : { std::pair{ 92.0f, WALKING }, std::pair{ 70.0f, RUNNING }, std::pair{ 85.0f, WALKING }, std::pair{ 95.0f, std::uint16_t{ 0 } } }) {
+		Graph          graph;
+		Puppet         puppet;
+		Gait::WalkPace walkPace;
+		auto           now = t0;
+		for (int i = 0; i < 80; ++i) {
+			StandIn(graph, puppet, walkPace, speed, moveMode, now += FRAME);
+		}
+		CHECK(graph.moving);
+		CHECK(graph.gait == WALK);
+	}
+	// Bits other than the running bit alone pass through untouched.
+	Gait::WalkPace pace;
+	for (int i = 0; i < 20; ++i) {
+		CHECK(pace.Filter(WALKING, 90.0f, 90.0f, 0.062f) == WALKING);
+		CHECK(pace.Filter(SPRINTING, 90.0f, 90.0f, 0.062f) == SPRINTING);
+		CHECK(pace.Filter(0, 90.0f, 90.0f, 0.062f) == 0);
+	}
+}
+
+TEST("gait #703: walk to run to walk at the threshold changes the gait once each way, never flickering")
+{
+	Graph          graph;
+	Puppet         puppet;
+	Gait::WalkPace walkPace;
+	auto           now = t0;
+	for (int i = 0; i < 40; ++i) {
+		StandIn(graph, puppet, walkPace, 110.0f, RUNNING, now += FRAME);
+	}
+	REQUIRE(graph.gait == WALK);
+	const int walked = graph.gaitEvents;
+	// A stick held right at the line: a speed wavering 140 to 170 keeps the walk it has.
+	for (int i = 0; i < 80; ++i) {
+		StandIn(graph, puppet, walkPace, i % 2 ? 140.0f : 170.0f, RUNNING, now += FRAME);
+		CHECK(graph.gait == WALK);
+	}
+	// Pushed all the way: a run on the state that shows it.
+	StandIn(graph, puppet, walkPace, 351.0f, RUNNING, now += FRAME);
+	CHECK(graph.gait == RUN);
+	for (int i = 0; i < 40; ++i) {
+		StandIn(graph, puppet, walkPace, 351.0f, RUNNING, now += FRAME);
+	}
+	// Eased back to a gentle push: a walk again once the pace has settled at a walk's, and not before nor back and forth.
+	int changes = 0;
+	int last = graph.gait;
+	for (int i = 0; i < 80; ++i) {
+		StandIn(graph, puppet, walkPace, 110.0f, RUNNING, now += FRAME);
+		changes += graph.gait != last;
+		last = graph.gait;
+	}
+	CHECK(graph.gait == WALK);
+	CHECK(changes == 1);
+	CHECK(graph.gaitEvents == walked + 2);
+	// Wavering at the run's side of the line keeps the run.
+	for (int i = 0; i < 40; ++i) {
+		StandIn(graph, puppet, walkPace, 351.0f, RUNNING, now += FRAME);
+	}
+	for (int i = 0; i < 80; ++i) {
+		StandIn(graph, puppet, walkPace, i % 2 ? 160.0f : 190.0f, RUNNING, now += FRAME);
+		CHECK(graph.gait == RUN);
+	}
+}
+
+TEST("gait #703: standing still forgets the walk: the next set-off with the run toggle is a run")
+{
+	Graph          graph;
+	Puppet         puppet;
+	Gait::WalkPace walkPace;
+	auto           now = t0;
+	for (int i = 0; i < 40; ++i) {
+		StandIn(graph, puppet, walkPace, 110.0f, RUNNING, now += FRAME);
+	}
+	REQUIRE(graph.gait == WALK);
+	for (int i = 0; i < 10; ++i) {
+		StandIn(graph, puppet, walkPace, 0.0f, 0, now += FRAME);
+	}
+	CHECK(!graph.moving);
+	CHECK(!walkPace.walks);
+	for (const float speed : runStart) {
+		StandIn(graph, puppet, walkPace, speed, RUNNING, now += FRAME);
+		CHECK(graph.gait == RUN);
+	}
 }
 
 TEST("gait: a slow friend's own animation speed, sent instead of the ground they covered, keeps the run going without a stop")

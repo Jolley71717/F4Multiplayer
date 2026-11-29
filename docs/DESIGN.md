@@ -266,6 +266,16 @@
   (`puppetdrive vertical path`, the default; `vertical glide` as before), the way across the ground still glided.
   jitter.awk's V line, given the mover's own trace too, measures the drawn height against theirs over every span they go
   up or down.
+  Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
+  speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
+  with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
+  stand-in now walks once its friend has gone under `Gait::WALK_PACE` (150 u/s, by the speed sent and the smoothed one
+  both) for `WALK_HOLD` (0.2 s) with the running bit alone, and runs again as soon as either is over `RUN_PACE` (175):
+  the hold keeps a run's set-off a run (its first speeds read 70 to 190), the gap keeps a pace at the line from
+  flickering the gait, and both paces sit between a walk's (90 to 135) and the slowest run seen (a sneak's, 200 to 209;
+  backward 236; power armor 312). The walking and sprinting bits, and none, go as before. Receiver-side only: no
+  protocol change, an older friend's game is drawn right too. jitter.awk's G line judges it on the probe's moveMode and
+  gait columns (steady walk-pace frames told run at most 2%, steady run-pace frames told walk at most 1%, no flicker).
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for
