@@ -1,0 +1,9 @@
+New: per-player loot, a host option: every player loots chests, corpses, loose items and plants on their own
+New: one scrubbed report file for bug reports, instead of several logs
+A cut-off or wrong-version install now turns the mod off with a box saying what to fix, instead of crashing
+VATS leaves a friend's companions out too (own setting, on by default); Rogue Robot jobs (Automatron) are shared
+Fixed: players go through a load door together; a locked door stays locked for both
+Fixed: friendly fire off now covers a friend's grenades, Molotovs and the fire they leave
+Fixed: the second player's vertibird takes off in Shadow of Steel; a stocked built container no longer doubles its items for the friend
+Fixed: the Pip-Boy map keeps your own arrow on top, and friends' marks are the normal marker size
+0.25 can't play with 0.24.x; any 0.25 can play with any other 0.25
