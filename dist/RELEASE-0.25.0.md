@@ -10,6 +10,7 @@ New:
 
 Fixed:
 
+- **A friend's game could freeze for good on a loading screen,** most often going through a load door right behind the host. Two of the game's threads could write the mod's record of who is ready to be animated at the same time and corrupt it.
 - **Load doors: you can go through together.** Before, when one player opened a load door, the other's copy of the door played its opening animation and the game refused their E for a few seconds. Now any number of players go through at once. A locked door is still locked for both.
 - **Friendly fire off now covers explosions.** A friend's grenade or Molotov and the fire it leaves no longer hurt you or your companions when friendly fire is off. Your own still hurt you.
 - **Shadow of Steel: the second player's vertibird takes off.** The friend's boarding step no longer waits on the wrong player.

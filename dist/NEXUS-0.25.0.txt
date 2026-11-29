@@ -1,3 +1,4 @@
+Fixed: a friend's game could freeze for good on a loading screen, most often going through a load door right behind the host
 New: per-player loot, a host option: every player loots chests, corpses, loose items and plants on their own
 New: one scrubbed report file for bug reports, instead of several logs
 A cut-off or wrong-version install now turns the mod off with a box saying what to fix, instead of crashing
