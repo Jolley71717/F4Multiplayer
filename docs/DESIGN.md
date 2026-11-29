@@ -5243,12 +5243,22 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the two are drawn together at any speed. Else it rides at the spot their states give. While our own player rides
   that same copy it is seated in it as well (below). `net status` shows `ride=<vehicle>/<race> quest=<quest>/<alias> at=(x,y,z) inCopy=`, and the log
   says each change of where the stand-in rides and why.
-  A bird no game shares that a plugin quest's alias holds (a quest flight's, as Shadow of Steel's, which each game's run
-  makes for itself and flies by its own scene; a vertibird is never paired) is named by that quest and alias instead
-  (`Ride::quest`, `Ride::alias`): the friend's game takes the bird its own run holds there, under the same range rule,
-  and reads that bird's place live each update by its handle (it is no puppet), so the stand-in keeps up with it between
-  states. A bird named by nothing (a console-placed or flare-called one, calm) has no spot in it on the wire (all 0)
-  and the stand-in rides at the rider's own spot.
+  A bird a plugin quest's alias holds (a quest flight's, as Shadow of Steel's, which each game's run makes for itself
+  and flies by its own scene; a vertibird is never paired) is named by that quest and alias as well (`Ride::quest`,
+  `Ride::alias`), beside its reference or spawn id when it has one (a quest's bird that fights is shared as a spawn
+  too): the friend's game takes the bird its own run holds there, the one its own player boards on that quest, and reads
+  that bird's place live each update by its handle (it is no puppet). The alias is ranked, not the first the engine
+  lists (`StandInRide::PickAlias`), because other quests fill aliases with the bird mid-flight (the rig, 2026-11-29: the
+  same bird named `0002BF21 alias 7`, then `01008C00 alias 1`, Automatron's `DLC01CompanionRobotVertibird`, an external
+  alias of the Followers quest's `LastPlayerVertibird`, once airborne): a ride `OwnAction` knows first, then the alias
+  that made the bird, then another alias of a quest the session shares; never an external alias, nor a script's alias on
+  a quest each game runs alone (those hold whatever bird that game's player last rode). The same quest alias is the same
+  ride however the reference comes and goes (`StandInRide::SameRide`). Of the friend's game's candidates (its own run's
+  bird in that alias, its copy of the rider's spawn or the plugin's reference) the stand-in rides in the one its own
+  player rides, whatever the range (both games' scenes fly the same path, a little apart in time: the rig saw 2052 units),
+  else the one it rode in last while it may, else the nearest in range (`StandInRide::Pick`). A bird named by nothing (a
+  console-placed or flare-called one, calm) has no spot in it on the wire (all 0) and the stand-in rides at the rider's
+  own spot.
   Riding standing, the stand-in shows its own standing pose with its legs still, not the engine's passenger pose: that
   comes from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps
   in only for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs
@@ -5260,11 +5270,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the CompanionRidesVertibird package's fragment) and a quest's passenger as the player boards
   (`BoSVBAliasBoardingScript.OnActivate`). No call takes a marker index, so the engine picks the seat: a free one the
   stand-in may use. A marker that asks for a keyword (the pilot's; the door gun's turret seat, `VertibirdTurretScript`)
-  is none a stand-in has, and an occupied one (our player's, Danse's) is taken. It is kept at the rider's own spot in our
-  copy while the snap is under way, so the seat nearest it, theirs when that one is free, is the one it gets; the log
-  says which marker it got and which our player is in (`sits in our copy ... at marker M ...; our player is at marker
-  P`), beside the rider's own `Party: riding at sit state N: marker M` line. Up to 3 snaps, 2 s apart; none taking, it
-  rides standing for the rest of the ride.
+  is none a stand-in has, and an occupied one (our player's, Danse's) is taken. Never our player's seat nor one somebody
+  holds: every actor the engine has in a seat of our bird (our player, Danse, a companion, the pilot) is an occupant, by
+  its marker and its spot (`StandInRideSeat::Occupant`). The rider's spot in our bird is most often our player's own (each
+  game's quest puts its own player on the same door gun), so a stand-in there stood inside our first-person body, where
+  nobody saw it (the rig, 2026-11-29). It is held, on the way in and whenever it rides standing in our player's bird, at
+  the rider's spot only when nobody is there, else beside our player inside the cabin: a step in toward the bird's middle,
+  else along the cabin (`StandInRideSeat::StandSpot`). Once it sits, a seat that is somebody's after all (their marker,
+  or within 40 units of their spot: `StandInRideSeat::Taken`) is left at once; after 2 such seats on a ride it is not
+  sent in again and rides standing beside us. The log says which marker it got, which our player is in, and who else is
+  aboard (`sits in our copy ... at marker M ...; our player is at marker P; aboard: ...; a free seat`), beside the
+  rider's own `Party: riding at sit state N: marker M` line. Up to 3 snaps, 2 s apart; none taking, it rides standing
+  beside us for the rest of the ride.
   It is sent in only once our player's bird has flown 256 units from where it stood as our player got on
   (`StandInRideSeat::Board`, the farthest it has gone): nobody boards a flying bird, so the seat our player boards, and
   those our quest snaps Danse and our companions into as our player boards, are all taken by then. A stand-in never
@@ -5283,7 +5300,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   own scripts see it as any passenger: `VertibirdCrashScript` keeps it in its passenger list until it gets off, the
   turret script ignores it (no turret keyword), and `VertibirdFarCrashKillAliasScript`'s kill of a rider who gets off
   far from the player cannot reach it (it gets off where our player is, and is essential anyway). `net status` shows
-  `rideSeat=<why> held= carry= tries= seatings= gaveUp= ourRide= flown=` and the counts.
+  `rideSeat=<why> held= carry= tries= seatings= clashes= gaveUp= ourRide= ourMarker= flown= aboard= beside=` and the
+  counts.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it

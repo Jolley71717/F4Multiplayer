@@ -2537,10 +2537,12 @@ namespace Protocol
 		std::uint32_t vehicle = 0;
 		std::uint32_t race = 0;             // its race (VertibirdRace), so no other actor is taken for it; 0 unknown
 		float         x = 0, y = 0, z = 0;  // where they are on it, in its own frame (its 3D's), to the unit; all 0 when it is named by nothing
-		// Or the quest alias that holds it, when it is none of those (a vertibird a quest's alias made, which each game's run makes
-		// for itself and flies by its own scene, as Shadow of Steel's: a vertibird is never paired, QuestActors::Keyed): the
-		// same alias in a friend's game holds that game's own bird, which the stand-in rides in when it flies where the rider's does. A plugin's
-		// quest; vehicle 0 then.
+		// And the quest alias that holds it, when one does (a vertibird a quest's alias made, which each game's run makes for
+		// itself and flies by its own scene, as Shadow of Steel's: a vertibird is never paired, QuestActors::Keyed): the same
+		// alias in a friend's game holds that game's own bird, the one its own player boards on that quest. A friend riding
+		// it too has the stand-in seated in it; else it rides in it when it flies where the rider's does. Sent with the
+		// reference or spawn id above when there is one too (a quest's bird their game also shares as a spawn while it
+		// fights): the friend's game takes whichever of its own it can (StandInRide::Pick). A plugin's quest.
 		std::uint32_t quest = 0;
 		std::uint16_t alias = 0;
 
@@ -2550,7 +2552,7 @@ namespace Protocol
 		{
 			const auto onIt = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
 			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && onIt(x) && onIt(y) && onIt(z) &&
-			       (quest == 0 ? alias == 0 : IsShareableRef(quest) && vehicle == 0) && (Named() || (x == 0.0f && y == 0.0f && z == 0.0f));
+			       (quest == 0 ? alias == 0 : IsShareableRef(quest)) && (Named() || (x == 0.0f && y == 0.0f && z == 0.0f));
 		}
 
 		// Whether it names the actor at all, by its reference or its quest alias.
