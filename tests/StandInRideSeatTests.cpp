@@ -235,7 +235,7 @@ TEST("ride seats: a stand-in on another actor's seat is stood up, riding or not"
 TEST("ride seats: Choose and Reason agree on every combination of the facts")
 {
 	int combos = 0;
-	for (int bits = 0; bits < (1 << 14); ++bits) {
+	for (int bits = 0; bits < (1 << 16); ++bits) {
 		Facts facts;
 		facts.riding = (bits & 1) != 0;
 		facts.inOurCopy = (bits & 2) != 0;
@@ -251,6 +251,8 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts")
 		facts.inOther = (bits & 2048) != 0 && !facts.inTarget;
 		facts.gaveUp = (bits & 4096) != 0;
 		facts.tries = (bits & 8192) != 0 ? StandInRideSeat::MAX_TRIES : 0;
+		facts.taken = (bits & 16384) != 0 && facts.inTarget;
+		facts.clashes = (bits & 32768) != 0 ? StandInRideSeat::MAX_CLASHES : 0;
 		facts.sinceTried = 1h;
 		const auto act = StandInRideSeat::Choose(facts);
 		const auto why = StandInRideSeat::Reason(facts);
@@ -263,14 +265,18 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts")
 		if (act == Act::kEnter || act == Act::kSeated) {
 			CHECK(facts.riding && facts.inOurCopy && facts.ourAboard && !facts.loading && !facts.armor && !facts.down && !facts.drawn && !facts.inOther);
 		}
-		// Sent in only once the bird flew.
+		// Sent in only once the bird flew, and not after MAX_CLASHES seats that were somebody's.
 		if (act == Act::kEnter) {
-			CHECK(facts.takenOff && facts.ready);
+			CHECK(facts.takenOff && facts.ready && facts.clashes < StandInRideSeat::MAX_CLASHES);
+		}
+		// Never kept in somebody's seat.
+		if (facts.taken) {
+			CHECK(act == Act::kStand);
 		}
 		CHECK(StandInRideSeat::WhyText(why)[0] != '?');
 		++combos;
 	}
-	CHECK(combos == 1 << 14);
+	CHECK(combos == 1 << 16);
 }
 
 // The maintainer's case: both players ride Shadow of Steel's vertibird (Danse's, from Cambridge Police Station to the
@@ -329,4 +335,96 @@ TEST("ride seats: Shadow of Steel: the friend boards first, our player boards, t
 	auto walked = theirOff;
 	walked.inTarget = false;
 	CHECK(StandInRideSeat::Choose(walked) == Act::kRide);
+}
+
+namespace
+{
+	using StandInRide::Vec;
+	using StandInRideSeat::Occupant;
+
+	// In our bird's frame, as the rig read them (2026-11-29): our player on the door gun, the friend on the door gun of
+	// theirs (the same spot: each game's quest put its own player there), Danse on a jump seat across the cabin.
+	constexpr Vec OUR_GUN{ -210.0f, 34.0f, 2.0f };
+	constexpr Vec THEIR_GUN{ -210.0f, 35.0f, 4.0f };
+	constexpr Vec DANSE_SEAT{ 60.0f, -20.0f, 30.0f };
+	constexpr Vec JUMP_SEAT{ -60.0f, -80.0f, 30.0f };
+	constexpr std::uint32_t OUR_MARKER = 2;
+	constexpr std::uint32_t DANSE_MARKER = 4;
+
+	std::vector<Occupant> Aboard() { return { { .marker = OUR_MARKER, .local = OUR_GUN }, { .marker = DANSE_MARKER, .local = DANSE_SEAT } }; }
+}
+
+TEST("ride seats: the seat a stand-in is given is never our player's own, nor Danse's, by marker or by spot")
+{
+	const auto aboard = Aboard();
+	// Our player's marker, wherever the engine reads it put: ours.
+	CHECK(StandInRideSeat::Taken(OUR_MARKER, JUMP_SEAT, aboard));
+	CHECK(StandInRideSeat::Taken(DANSE_MARKER, JUMP_SEAT, aboard));
+	// No marker read (the rig's door gun read 4294967295 for our player): their spot tells. Sat on ours or Danse's: taken.
+	CHECK(StandInRideSeat::Taken(StandInRideSeat::NO_MARKER, THEIR_GUN, aboard));
+	CHECK(StandInRideSeat::Taken(StandInRideSeat::NO_MARKER, { DANSE_SEAT.x + 20.0f, DANSE_SEAT.y, DANSE_SEAT.z }, aboard));
+	// A free jump seat, by another marker: free.
+	CHECK(!StandInRideSeat::Taken(7, JUMP_SEAT, aboard));
+	CHECK(!StandInRideSeat::Taken(StandInRideSeat::NO_MARKER, JUMP_SEAT, aboard));
+	// Occupants with no marker never match a stand-in's NO_MARKER by marker.
+	const std::vector<Occupant> unknown{ { .local = OUR_GUN } };
+	CHECK(!StandInRideSeat::Taken(StandInRideSeat::NO_MARKER, JUMP_SEAT, unknown));
+	// A broken spot is never taken for free.
+	CHECK(StandInRideSeat::Taken(7, { std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, aboard));
+	// An empty bird: every seat is free.
+	CHECK(!StandInRideSeat::Taken(OUR_MARKER, OUR_GUN, std::vector<Occupant>{}));
+}
+
+TEST("ride seats: given somebody's seat it gets up at once, is sent in again, and after two such seats rides standing beside us")
+{
+	auto facts = Seated();
+	facts.taken = true;
+	CHECK(StandInRideSeat::Reason(facts) == Why::kTaken);
+	CHECK(StandInRideSeat::Choose(facts) == Act::kStand);
+	// Up again: one clash, sent in once more.
+	auto up = Ready();
+	up.clashes = 1;
+	up.seatings = 1;
+	CHECK(StandInRideSeat::Choose(up) == Act::kEnter);
+	// A second: not sent in again on this ride.
+	up.clashes = StandInRideSeat::MAX_CLASHES;
+	CHECK(StandInRideSeat::Reason(up) == Why::kTakenOften);
+	CHECK(StandInRideSeat::Choose(up) == Act::kRide);
+	// A free seat is kept, whatever the clashes before it.
+	auto kept = Seated();
+	kept.clashes = 1;
+	CHECK(StandInRideSeat::Choose(kept) == Act::kSeated);
+}
+
+TEST("ride seats: their spot in our bird is our player's own door gun, so it stands beside us inside the cabin, never in our body")
+{
+	const auto aboard = Aboard();
+	const auto spot = StandInRideSeat::StandSpot(THEIR_GUN, OUR_GUN, aboard);
+	// Not their spot (ours), not inside our body, not at Danse's, and a step from us: beside us.
+	CHECK(StandInRide::Distance(spot, OUR_GUN) > StandInRideSeat::CLASH);
+	CHECK(StandInRide::Distance(spot, OUR_GUN) <= 2.0f * StandInRideSeat::BESIDE + 0.01f);
+	CHECK(!StandInRideSeat::Clashes(spot, aboard));
+	CHECK(spot.z == OUR_GUN.z);  // on our floor
+	// A step in toward the bird's middle (its frame's upright axis), not out of the door: nearer the middle than we are.
+	CHECK(std::hypot(spot.x, spot.y) < std::hypot(OUR_GUN.x, OUR_GUN.y));
+	// Their spot free (they sit on a jump seat in theirs): there.
+	CHECK(StandInRideSeat::StandSpot(JUMP_SEAT, OUR_GUN, aboard) == JUMP_SEAT);
+	// Somebody where the first step would be: the next spot nobody holds.
+	const auto stepIn = StandInRideSeat::StandSpot(THEIR_GUN, OUR_GUN, std::vector<Occupant>{ { .local = OUR_GUN } });
+	auto       crowded = aboard;
+	crowded.push_back({ .local = stepIn });
+	const auto next = StandInRideSeat::StandSpot(THEIR_GUN, OUR_GUN, crowded);
+	CHECK(!StandInRideSeat::Clashes(next, crowded));
+	CHECK(StandInRide::Distance(next, OUR_GUN) > StandInRideSeat::CLASH);
+	// Everybody everywhere: two steps in, still never our own spot.
+	std::vector<Occupant> packed = aboard;
+	for (float x = -400.0f; x <= 400.0f; x += 20.0f) {
+		for (float y = -400.0f; y <= 400.0f; y += 20.0f) {
+			packed.push_back({ .local = { x, y, OUR_GUN.z } });
+		}
+	}
+	const auto last = StandInRideSeat::StandSpot(THEIR_GUN, OUR_GUN, packed);
+	CHECK(std::abs(StandInRide::Distance(last, OUR_GUN) - 2.0f * StandInRideSeat::BESIDE) < 0.01f);
+	// Our player at the bird's very middle: a step along a fixed way, still off us.
+	CHECK(StandInRide::Distance(StandInRideSeat::StandSpot({}, {}, std::vector<Occupant>{ { .local = {} } }), {}) > StandInRideSeat::CLASH);
 }

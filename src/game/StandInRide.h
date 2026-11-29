@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -19,9 +20,17 @@
 // is their spot in our actor's frame, so it rides in our copy of the bird rather than trailing it by what the two kinds of
 // state lag apart (Attach). Else it rides at the spot their states give.
 //
-// While our own player rides that same copy, the stand-in is seated in it through the engine's furniture path
-// (StandInRideSeat.h); else it rides standing as here. Riding one bird together is its own, larger job; this keeps to
-// what each game shows of the other's rider. Kept free of the game so it can be tested.
+// A quest's own bird (Shadow of Steel's, made by its alias 7 in each game's run and flown by each game's own scene) is
+// named by that quest alias, which every game's run fills with its own bird: the one its own player boards on that quest.
+// The alias is picked among those holding the bird by what makes it the same bird in every game (PickAlias): the one
+// that made it, or a ride OwnAction knows, before any other quest's; never an alias that only borrows another quest's
+// (an external alias such as Automatron's LastPlayerVertibird, which holds whatever bird the player last rode). The
+// reference or spawn id goes with it when there is one, so a friend's game that has a copy of the rider's own bird (one
+// shared while it fights) can still use that (Pick).
+//
+// While our own player rides that same bird, the stand-in is seated in a free seat of it through the engine's furniture
+// path (StandInRideSeat.h), never in our player's own; else it rides standing as here. Kept free of the game so it can be
+// tested.
 namespace StandInRide
 {
 	struct Vec
@@ -110,11 +119,82 @@ namespace StandInRide
 		std::uint32_t        ref = 0;         // that actor
 		std::uint32_t        spawnId = 0;     // the spawn id our game shares it under, or our copy of a friend's is of (Spawns::IdOf); 0 none
 		std::uint32_t        race = 0;        // its race
-		std::uint32_t        quest = 0;       // a quest whose alias holds it (a plugin's: Protocol::Ride::quest), 0 none
+		std::uint32_t        quest = 0;       // the quest alias that names it to friends (PickAlias), 0 none
 		std::uint16_t        alias = 0;       // ... that alias
 		std::optional<Frame> vehicle;         // its 3D's world transform, while it has 3D
 		Vec                  at;              // where our player is
 	};
+
+	// One quest alias that holds the actor our player rides, as Party reads it off the actor's alias list.
+	struct AliasHold
+	{
+		std::uint32_t quest = 0;     // the quest's form ID (a plugin's names it in every game; a runtime one names nothing)
+		std::uint32_t alias = 0;     // the alias's ID in it
+		std::uint16_t fill = 0;      // its fill type (BGSRefAlias::FILL_TYPE; QuestActors::FILL_CREATED, FILL_EXTERNAL)
+		bool          running = false;  // the quest runs
+		bool          shared = false;   // the session shares the quest's stages (QuestSync::SharesHere)
+		bool          ride = false;     // a ride OwnAction knows (that quest's alias holding the bird its scene flies)
+	};
+
+	// BGSRefAlias::FILL_TYPE: the alias makes its reference as the quest starts (QuestActors::FILL_CREATED), or holds what
+	// another quest's alias holds (QuestActors::FILL_EXTERNAL).
+	inline constexpr std::uint16_t FILL_CREATED = 4;
+	inline constexpr std::uint16_t FILL_EXTERNAL = 5;
+
+	// How well an alias names the bird to a friend's game, so that the same alias there holds that game's own of the same
+	// bird; 0 for one that does not. Only a running plugin quest's alias names anything, never one that borrows another
+	// quest's alias (external: Automatron's DLC01CompanionRobotVertibird holds the bird a player last rode, which in a
+	// friend's game is whatever bird the friend last rode). Then, best first:
+	// - 3: a ride OwnAction knows (Shadow of Steel's alias 7, Show No Mercy's 13, Rockets' Red Glare's 21);
+	// - 2: the alias that made the bird (each game's run of the quest makes its own in it);
+	// - 1: another alias of a quest the session shares (both games run it as one story, so their aliases hold alike).
+	// An alias filled by a quest each game runs on its own (the Followers quest's LastPlayerVertibird, a script's ForceRefTo)
+	// holds whatever this game put there: 0.
+	constexpr int RankOf(const AliasHold& a_hold)
+	{
+		if (!Protocol::IsShareableRef(a_hold.quest) || a_hold.alias > 0xFFFF || !a_hold.running || a_hold.fill == FILL_EXTERNAL) {
+			return 0;
+		}
+		if (a_hold.ride) {
+			return 3;
+		}
+		if (a_hold.fill == FILL_CREATED) {
+			return 2;
+		}
+		return a_hold.shared ? 1 : 0;
+	}
+
+	// The alias that names the bird: the best ranked (RankOf), ties to the lower quest, then the lower alias, so the order
+	// the engine lists them in (which changes as scripts fill and clear aliases mid-flight) never changes the name. None
+	// when no alias names it.
+	template <class Range>
+	std::optional<AliasHold> PickAlias(const Range& a_holds)
+	{
+		std::optional<AliasHold> best;
+		int                      bestRank = 0;
+		for (const AliasHold& hold : a_holds) {
+			const int rank = RankOf(hold);
+			if (rank == 0) {
+				continue;
+			}
+			if (!best || rank > bestRank || (rank == bestRank && (hold.quest < best->quest || (hold.quest == best->quest && hold.alias < best->alias)))) {
+				best = hold;
+				bestRank = rank;
+			}
+		}
+		return best;
+	}
+
+	// Whether two rides are the same ride (a new ride starts its stand-in's seat afresh): the same quest alias when both
+	// name one (the bird's reference may come and go meanwhile, as their game starts sharing it while it fights), else the
+	// same reference.
+	constexpr bool SameRide(const Protocol::Ride& a_a, const Protocol::Ride& a_b)
+	{
+		if (a_a.quest != 0 && a_b.quest != 0) {
+			return a_a.quest == a_b.quest && a_a.alias == a_b.alias;
+		}
+		return a_a.quest == a_b.quest && a_a.vehicle == a_b.vehicle;
+	}
 
 	// On an actor's seat, or on the way onto it. Getting off (want-to-stand, want-to-wake) is off it already: their stand-in
 	// walks again as they start to, as StandInSeat stands one up. Any other sit state counts: which one the engine keeps
@@ -128,7 +208,8 @@ namespace StandInRide
 
 	// The ride our status tells, or none. Their spot in the vehicle's frame goes to the unit, so sitting still on it sends no
 	// new status however the bird turns; a vehicle whose 3D is not usable, or that names a spot farther off it than any seat,
-	// is told as none (they ride at their own spot).
+	// is told as none (they ride at their own spot). Named by its reference or spawn id and by its quest alias, each when it
+	// has one.
 	inline std::optional<Protocol::Ride> Tell(const Own& a_own)
 	{
 		if (!Rides(a_own)) {
@@ -137,7 +218,7 @@ namespace StandInRide
 		Protocol::Ride ride;
 		ride.race = Protocol::IsShareableRef(a_own.race) ? a_own.race : 0;
 		const auto vehicle = Protocol::IsShareableRef(a_own.ref) ? a_own.ref : Protocol::IsSpawnRef(a_own.spawnId) ? a_own.spawnId : 0u;
-		const bool byAlias = vehicle == 0 && Protocol::IsShareableRef(a_own.quest);
+		const bool byAlias = Protocol::IsShareableRef(a_own.quest);
 		if ((vehicle != 0 || byAlias) && a_own.vehicle && Usable(*a_own.vehicle)) {
 			const auto local = ToLocal(*a_own.vehicle, a_own.at);
 			Protocol::Ride on = ride;
@@ -179,6 +260,10 @@ namespace StandInRide
 		bool sameSpace = false;  // in the stand-in's cell (inside) or worldspace (outside)
 		bool sameRace = false;   // of the race they named, or they named none
 		bool usable = false;     // its 3D's transform is usable (Usable)
+		// Our own player rides it: the same bird they ride, by its quest alias (both games' runs of the quest put their own
+		// player in its own bird) or its reference. Ridden in however far our bird is from theirs: the two games' scenes
+		// fly the same path a little apart in time, and the two players ride it together.
+		bool ourRide = false;
 	};
 
 	// Where the stand-in rides: in our copy of the vehicle (at their spot in its frame), or at the spot their states give,
@@ -217,7 +302,45 @@ namespace StandInRide
 		if (!a_ours.usable) {
 			return Why::kBad3D;
 		}
-		return Attach(a_attached, a_distance) ? Why::kInOurCopy : Why::kFar;
+		return a_ours.ourRide || Attach(a_attached, a_distance) ? Why::kInOurCopy : Why::kFar;
+	}
+
+	// One actor of ours their ride may name (RemotePlayers: our own run's bird in that quest alias, and our copy of their
+	// spawn or the plugin's reference), judged by Choose.
+	struct Candidate
+	{
+		Why   why = Why::kNone;
+		float distance = 0.0f;  // from their spot in it to the spot their states give
+		bool  ourRide = false;  // our player rides it
+		bool  current = false;  // the stand-in rode in it last frame
+	};
+
+	// Which candidate the stand-in rides in (an index into a_candidates), or none: the one our player rides (the same bird,
+	// ridden together), else the one it rode in last while it still may, else the nearest it may ride in. With none, it
+	// rides at their spot, for the first candidate's reason.
+	template <class Range>
+	std::optional<std::size_t> Pick(const Range& a_candidates)
+	{
+		const auto better = [](const Candidate& a_new, const Candidate& a_old) {
+			if (a_new.ourRide != a_old.ourRide) {
+				return a_new.ourRide;
+			}
+			if (a_new.current != a_old.current) {
+				return a_new.current;
+			}
+			return a_new.distance < a_old.distance;
+		};
+		std::optional<std::size_t> best;
+		std::size_t                i = 0;
+		const Candidate*           bestOne = nullptr;
+		for (const Candidate& candidate : a_candidates) {
+			if (candidate.why == Why::kInOurCopy && (!bestOne || better(candidate, *bestOne))) {
+				best = i;
+				bestOne = &candidate;
+			}
+			++i;
+		}
+		return best;
 	}
 
 	constexpr const char* WhyText(Why a_why)

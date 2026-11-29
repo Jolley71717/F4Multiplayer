@@ -5,11 +5,13 @@
 #include "ServerFixture.h"
 #include "game/StandInRide.h"
 
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 using namespace TestServer;
 
@@ -185,11 +187,19 @@ TEST("rides: the status names the bird every game has, or the spawn it is shared
 	CHECK(flight->z == DOOR_GUN.z);
 	CHECK(flight->Named());
 	CHECK(flight->Valid());
-	// A reference or a spawn id names it before any alias; a quest made at runtime names nothing.
+	// Shared as a spawn too (a quest's bird their game shares while it fights): named both ways, so a friend's game can take
+	// its own run's bird in that alias (the one its player rides) or its copy of their spawn. A quest made at runtime names
+	// nothing.
 	auto both = quest;
 	both.spawnId = BIRD_SPAWN;
 	CHECK(StandInRide::Tell(both)->vehicle == BIRD_SPAWN);
-	CHECK(StandInRide::Tell(both)->quest == 0u);
+	CHECK(StandInRide::Tell(both)->quest == QUEST_FLIGHT);
+	CHECK(StandInRide::Tell(both)->alias == BIRD_ALIAS);
+	CHECK(StandInRide::Tell(both)->Valid());
+	auto placedToo = quest;
+	placedToo.ref = PLACED_BIRD;
+	CHECK(StandInRide::Tell(placedToo)->vehicle == PLACED_BIRD);
+	CHECK(StandInRide::Tell(placedToo)->quest == QUEST_FLIGHT);
 	auto runtimeQuest = quest;
 	runtimeQuest.quest = 0xFF000999;
 	CHECK(!StandInRide::Tell(runtimeQuest)->Named());
@@ -261,7 +271,11 @@ TEST("rides: a ride travels in the status after everything else, in power armor 
 	CHECK(refused([](auto& a_s) { a_s.ride->x = Protocol::MAX_RIDE_OFFSET + 1.0f; }));
 	CHECK(refused([](auto& a_s) { a_s.ride->z = std::numeric_limits<float>::quiet_NaN(); }));
 	CHECK(refused([](auto& a_s) { a_s.ride->vehicle = 0; }));  // a spot in no vehicle
-	CHECK(refused([](auto& a_s) { a_s.ride->quest = QUEST_FLIGHT; }));  // a reference and an alias at once
+	// A reference and an alias at once is fine: a quest's bird their game shares as a spawn too.
+	auto named = status;
+	named.ride->quest = QUEST_FLIGHT;
+	named.ride->alias = BIRD_ALIAS;
+	CHECK(Protocol::DecodePlayerStatus(Protocol::Encode(named, MT::kReportStatus)) == named);
 	CHECK(refused([](auto& a_s) {
 		a_s.ride->vehicle = 0;
 		a_s.ride->quest = 0xFF000999;  // a quest made at runtime: no game has it
@@ -346,4 +360,151 @@ TEST("rides: the host on a vertibird's door gun shows on the door gun of the fri
 	const auto off = Protocol::DecodePlayerStatus(after.back());
 	REQUIRE(off);
 	CHECK(!off->ride);
+}
+
+namespace
+{
+	using StandInRide::AliasHold;
+
+	constexpr std::uint32_t FOLLOWERS = 0x000289E4;            // Followers: its LastPlayerVertibird, filled by a script for the bird a player last rode
+	constexpr std::uint32_t AUTOMATRON_VERTIBIRD = 0x01008C00;  // DLC01CompanionRobotVertibird: alias 1, an external alias of Followers'
+	constexpr std::uint16_t FILL_FORCED = 1;
+
+	AliasHold Flight() { return { .quest = QUEST_FLIGHT, .alias = BIRD_ALIAS, .fill = StandInRide::FILL_CREATED, .running = true, .shared = true, .ride = true }; }
+	AliasHold LastPlayerVertibird() { return { .quest = FOLLOWERS, .alias = 16, .fill = FILL_FORCED, .running = true }; }
+	AliasHold RobotVertibird() { return { .quest = AUTOMATRON_VERTIBIRD, .alias = 1, .fill = StandInRide::FILL_EXTERNAL, .running = true, .shared = true }; }
+}
+
+TEST("rides: the bird is named by the quest alias that makes it the same bird in every game, however the engine lists them")
+{
+	// The rig's names for one bird: quest 0002BF21 alias 7 (made by it), then 01008C00 alias 1 once airborne. Whatever
+	// order the engine lists its aliases in, and whatever joins them mid-flight, Shadow of Steel's alias 7 names it.
+	const std::vector<AliasHold> airborne{ RobotVertibird(), LastPlayerVertibird(), Flight() };
+	REQUIRE(StandInRide::PickAlias(airborne));
+	CHECK(StandInRide::PickAlias(airborne)->quest == QUEST_FLIGHT);
+	CHECK(StandInRide::PickAlias(airborne)->alias == BIRD_ALIAS);
+	const std::vector<AliasHold> reversed{ Flight(), LastPlayerVertibird(), RobotVertibird() };
+	CHECK(StandInRide::PickAlias(reversed)->quest == QUEST_FLIGHT);
+	// An external alias (another quest's, borrowed) never names it, nor a script's alias on a quest each game runs alone:
+	// in a friend's game those hold the bird the friend last rode.
+	CHECK(!StandInRide::PickAlias(std::vector<AliasHold>{ RobotVertibird() }));
+	CHECK(!StandInRide::PickAlias(std::vector<AliasHold>{ LastPlayerVertibird() }));
+	CHECK(!StandInRide::PickAlias(std::vector<AliasHold>{ RobotVertibird(), LastPlayerVertibird() }));
+	// A quest made at runtime, one that is not running, or an alias ID past the wire's: nothing.
+	auto runtime = Flight();
+	runtime.quest = 0xFF000999;
+	auto stopped = Flight();
+	stopped.running = false;
+	auto wide = Flight();
+	wide.alias = 0x10000;
+	CHECK(!StandInRide::PickAlias(std::vector<AliasHold>{ runtime, stopped, wide }));
+	// The ranks: a ride OwnAction knows, then the alias that made it, then a shared quest's own alias.
+	auto made = Flight();
+	made.ride = false;
+	made.quest = 0x00043275;
+	auto sharedOwn = Flight();
+	sharedOwn.ride = false;
+	sharedOwn.fill = FILL_FORCED;
+	sharedOwn.quest = 0x00010000;
+	CHECK(StandInRide::RankOf(Flight()) > StandInRide::RankOf(made));
+	CHECK(StandInRide::RankOf(made) > StandInRide::RankOf(sharedOwn));
+	CHECK(StandInRide::RankOf(sharedOwn) > 0);
+	CHECK(StandInRide::PickAlias(std::vector<AliasHold>{ sharedOwn, made })->quest == made.quest);
+	// Equal ranks: the lower quest, then the lower alias, so both games pick the same.
+	auto other = made;
+	other.quest = made.quest + 1;
+	auto lowAlias = made;
+	lowAlias.alias = 3;
+	CHECK(StandInRide::PickAlias(std::vector<AliasHold>{ other, made })->quest == made.quest);
+	CHECK(StandInRide::PickAlias(std::vector<AliasHold>{ made, lowAlias })->alias == 3u);
+}
+
+TEST("rides: the same bird in both games: by its quest alias, however its reference comes and goes")
+{
+	const Protocol::Ride flight{ .race = VERTIBIRD_RACE, .x = -210.0f, .y = 35.0f, .z = 4.0f, .quest = QUEST_FLIGHT, .alias = BIRD_ALIAS };
+	auto                 shared = flight;
+	shared.vehicle = BIRD_SPAWN;  // their game started sharing it as a spawn mid-flight (it fights)
+	CHECK(StandInRide::SameRide(flight, shared));
+	CHECK(StandInRide::SameRide(shared, flight));
+	auto otherAlias = flight;
+	otherAlias.alias = 13;  // Show No Mercy's bird is another ride
+	CHECK(!StandInRide::SameRide(flight, otherAlias));
+	const Protocol::Ride placed{ .vehicle = PLACED_BIRD, .race = VERTIBIRD_RACE };
+	auto                 placedAgain = placed;
+	placedAgain.x = 12.0f;
+	CHECK(StandInRide::SameRide(placed, placedAgain));
+	const Protocol::Ride otherPlaced{ .vehicle = PLACED_BIRD + 1, .race = VERTIBIRD_RACE };
+	CHECK(!StandInRide::SameRide(placed, otherPlaced));
+	CHECK(!StandInRide::SameRide(placed, flight));
+}
+
+TEST("rides: the bird our player rides is theirs too: ridden in however far the two games' flights are apart")
+{
+	const Protocol::Ride flight{ .race = VERTIBIRD_RACE, .x = -210.0f, .y = 35.0f, .z = 4.0f, .quest = QUEST_FLIGHT, .alias = BIRD_ALIAS };
+	auto                 ours = Loaded();
+	ours.ourRide = true;
+	// The rig's run: the host's bird left 40 s before the joiner's, 2052 units apart: still the bird both ride.
+	CHECK(StandInRide::Choose(flight, ours, false, 2052.0f) == Why::kInOurCopy);
+	CHECK(StandInRide::Choose(flight, ours, true, 50000.0f) == Why::kInOurCopy);
+	// Not loaded, elsewhere, of another race, without usable 3D: still none.
+	auto unloaded = ours;
+	unloaded.loaded = false;
+	CHECK(StandInRide::Choose(flight, unloaded, false, 0.0f) == Why::kNotLoaded);
+	auto elsewhere = ours;
+	elsewhere.sameSpace = false;
+	CHECK(StandInRide::Choose(flight, elsewhere, false, 0.0f) == Why::kElsewhere);
+	// Our player on the ground: our bird parked on its pad is used only while theirs is near it (683's rule).
+	CHECK(StandInRide::Choose(flight, Loaded(), false, 2052.0f) == Why::kFar);
+}
+
+TEST("rides: of our own run's bird and our copy of theirs, the one our player rides is taken, else the one it rode in, else the nearer")
+{
+	using StandInRide::Candidate;
+	// The rig's run: our run's bird in alias 7 (our player rides it, 2052 units from their states' spot) and our copy of
+	// their spawn (67 units off): ours, the bird we ride together, whatever is nearer.
+	const std::array<Candidate, 2> together{ Candidate{ .why = Why::kInOurCopy, .distance = 2052.0f, .ourRide = true }, Candidate{ .why = Why::kInOurCopy, .distance = 67.0f } };
+	CHECK(StandInRide::Pick(together) == std::optional<std::size_t>{ 0 });
+	const std::array<Candidate, 2> swapped{ together[1], together[0] };
+	CHECK(StandInRide::Pick(swapped) == std::optional<std::size_t>{ 1 });
+	// Our player on the ground: our parked bird is too far from theirs, our copy of their spawn flies with them.
+	const std::array<Candidate, 2> ground{ Candidate{ .why = Why::kFar, .distance = 2052.0f }, Candidate{ .why = Why::kInOurCopy, .distance = 67.0f } };
+	CHECK(StandInRide::Pick(ground) == std::optional<std::size_t>{ 1 });
+	// Both may be ridden in: the one it rode in last is kept, else the nearer.
+	const std::array<Candidate, 2> both{ Candidate{ .why = Why::kInOurCopy, .distance = 300.0f, .current = true }, Candidate{ .why = Why::kInOurCopy, .distance = 60.0f } };
+	CHECK(StandInRide::Pick(both) == std::optional<std::size_t>{ 0 });
+	const std::array<Candidate, 2> fresh{ Candidate{ .why = Why::kInOurCopy, .distance = 300.0f }, Candidate{ .why = Why::kInOurCopy, .distance = 60.0f } };
+	CHECK(StandInRide::Pick(fresh) == std::optional<std::size_t>{ 1 });
+	// Neither: at their spot.
+	const std::array<Candidate, 2> neither{ Candidate{ .why = Why::kFar }, Candidate{ .why = Why::kNone } };
+	CHECK(!StandInRide::Pick(neither));
+}
+
+TEST("rides: Shadow of Steel in two games: each names its own alias-7 bird, and each finds the other's rider in its own")
+{
+	// The host's bird, shared with the joiner as a spawn as well (it fought on the roof), and the joiner's own, at the same
+	// marker: the host tells both names.
+	const auto hostBird = Bird({ -29519.8f, 9247.8f, 2298.4f }, 1.1f);
+	auto       host = OnTheBird(hostBird, CALLED_BIRD, BIRD_SPAWN);
+	const std::vector<AliasHold> holds{ RobotVertibird(), Flight(), LastPlayerVertibird() };
+	const auto pick = StandInRide::PickAlias(holds);
+	REQUIRE(pick);
+	host.quest = pick->quest;
+	host.alias = static_cast<std::uint16_t>(pick->alias);
+	const auto told = StandInRide::Tell(host);
+	REQUIRE(told);
+	CHECK(told->quest == QUEST_FLIGHT);
+	CHECK(told->alias == BIRD_ALIAS);
+	CHECK(told->vehicle == BIRD_SPAWN);
+	CHECK(told->Valid());
+	// In the joiner's game: alias 7 holds the joiner's own bird, which the joiner rides; the copy of the host's spawn flies
+	// a little off it. The stand-in goes to the joiner's own.
+	const std::array<StandInRide::Candidate, 2> candidates{
+		StandInRide::Candidate{ .why = StandInRide::Choose(*told, [] { auto o = Loaded(); o.ourRide = true; return o; }(), false, 900.0f), .distance = 900.0f, .ourRide = true },
+		StandInRide::Candidate{ .why = StandInRide::Choose(*told, Loaded(), false, 7.0f), .distance = 7.0f },
+	};
+	CHECK(StandInRide::Pick(candidates) == std::optional<std::size_t>{ 0 });
+	// The same bird again once airborne (more aliases hold it, its spawn id came and went): the same ride, no new seat.
+	auto later = *told;
+	later.vehicle = 0;
+	CHECK(StandInRide::SameRide(*told, later));
 }
