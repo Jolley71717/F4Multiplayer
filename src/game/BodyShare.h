@@ -130,12 +130,25 @@ namespace BodyShare
 		return { turn, Scale(Rotate(turn, a_p.position), -1.0f) };
 	}
 
-	// One bone body of a corpse: its node's name's hash (Protocol::BoneHash) and its pose in the world.
+	// One bone body of a corpse: its node's name's hash (Protocol::BoneHash) and its pose in the world. parent: the index,
+	// in the same list, of the nearest bone above it in the skeleton that has a body (-1: none, or not known).
 	struct BonePose
 	{
 		std::uint32_t bone = 0;
 		Pose          pose;
+		std::int32_t  parent = -1;
 	};
+
+	// A bone body's motion, from hknpBody::m_flags (the probes' reading, BodyProbe::MotionKind): a corpse's are dynamic
+	// (the rig: 18 of 18, asleep). One keyframed (an animation drives it: a death animation still playing) or static (a
+	// turret's mount) is not a ragdoll's to lay or to read as a rest.
+	inline constexpr std::uint32_t BODY_STATIC = 0x1;
+	inline constexpr std::uint32_t BODY_DYNAMIC = 0x2;
+	inline constexpr std::uint32_t BODY_KEYFRAMED = 0x4;
+	[[nodiscard]] constexpr bool Dynamic(std::uint32_t a_flags)
+	{
+		return (a_flags & BODY_DYNAMIC) != 0 && (a_flags & (BODY_KEYFRAMED | BODY_STATIC)) == 0;
+	}
 
 	// ---- the rest a game reports ----
 
@@ -178,6 +191,12 @@ namespace BodyShare
 	inline constexpr float SLACK_TURN = 0.1f;    // ... the root turned this little from it: our copy lies so already
 	inline constexpr float LIFT = 4.0f;          // a placed body starts this far up, never inside the floor
 	inline constexpr float MOVE_RANGE = 4096.0f;  // a rest never pulls a body farther (RemoteEdits::CORPSE_MOVE_RANGE)
+	// A bone's place from its parent's is the skeleton's (a ragdoll's joints keep it): one the wire puts farther off or
+	// nearer than ours by more than this (units, or this share of ours) is not our skeleton's pose (a skeleton mod in one
+	// game only, a torn limb, a bad peer), and the ragdoll's constraints would snap it back with a jolt that can throw the
+	// body. Then the whole body is moved rigidly as ours lies, its root onto theirs.
+	inline constexpr float SKELETON_SLACK = 8.0f;
+	inline constexpr float SKELETON_SHARE = 0.25f;
 
 	enum class Placement : std::uint8_t
 	{
@@ -195,7 +214,26 @@ namespace BodyShare
 		float             apart = 0.0f;  // our root from theirs
 		float             turn = 0.0f;
 		std::size_t       named = 0;  // of our bones, those the wire named (the rest follow the root's move)
+		bool              rigid = false;  // the wire's bones are not our skeleton's: every bone rides the root's move
 	};
+
+	// Whether the targets keep every bone as far from its parent as ours lies (SKELETON_SLACK, SKELETON_SHARE).
+	inline bool KeepsSkeleton(std::span<const BonePose> a_ours, const std::vector<Pose>& a_targets)
+	{
+		for (std::size_t i = 0; i < a_ours.size(); ++i) {
+			const auto parent = a_ours[i].parent;
+			if (parent < 0 || static_cast<std::size_t>(parent) >= a_ours.size() || static_cast<std::size_t>(parent) == i) {
+				continue;
+			}
+			const auto p = static_cast<std::size_t>(parent);
+			const float ours = Distance(a_ours[i].pose.position, a_ours[p].pose.position);
+			const float theirs = Distance(a_targets[i].position, a_targets[p].position);
+			if (!(std::fabs(theirs - ours) <= std::max(SKELETON_SLACK, SKELETON_SHARE * ours))) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	// Where each of our corpse's bone bodies (a_ours, any order) goes to lie as a_rest has the body: the root onto the rest's
 	// root; each bone the wire names at the rest's root times its pose there (the same skeleton: the constraints are met);
@@ -237,8 +275,25 @@ namespace BodyShare
 				plan.what = Placement::kBad;
 				return plan;
 			}
-			most = std::max(most, Distance(to.position, bone.pose.position));
 			plan.targets.push_back(to);
+		}
+		if (plan.named != 0 && !KeepsSkeleton(a_ours, plan.targets)) {
+			// Not our skeleton's pose: all of ours as it lies, its root put on theirs (a rigid move keeps every joint).
+			plan.rigid = true;
+			plan.named = 0;
+			for (std::size_t i = 0; i < a_ours.size(); ++i) {
+				if (&a_ours[i] != &*root) {
+					plan.targets[i] = Compose(carry, Pose{ Normalized(a_ours[i].pose.rotation), a_ours[i].pose.position });
+				}
+			}
+		}
+		for (std::size_t i = 0; i < a_ours.size(); ++i) {
+			if (!Finite(plan.targets[i])) {
+				plan.targets.clear();
+				plan.what = Placement::kBad;
+				return plan;
+			}
+			most = std::max(most, Distance(plan.targets[i].position, a_ours[i].pose.position));
 		}
 		if (most <= SLACK && plan.turn <= SLACK_TURN) {
 			plan.targets.clear();

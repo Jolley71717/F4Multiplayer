@@ -39,6 +39,7 @@ namespace BodyMoves
 		constexpr std::uint32_t NO_BODY = 0x7FFFFFFF;  // hknpBodyId's invalid value
 		constexpr std::size_t   MAX_WATCHES = 64;      // deaths watched at once (a grenade into a crowd)
 		constexpr auto          SCAN_EVERY = 250ms;    // the knock scan and the waiting rests
+		constexpr auto          WATCH_EVERY = 100ms;   // the deaths watched (a grenade's dozen corpses: one skeleton walk each a look)
 		constexpr float         SCAN_RADIUS = 1500.0f;
 		constexpr std::size_t   MAX_SCANNED = 64;
 		constexpr auto          DEAD_FOR = 1s;         // a corpse is laid only once dead here this long, its 3D unchanged
@@ -53,6 +54,7 @@ namespace BodyMoves
 		BodyShare::Knocks                      knocks;
 		std::vector<std::uint32_t>             hits;  // our player's hits on corpses since the last frame (our references)
 		Clock::time_point                      nextScan{};
+		Clock::time_point                      nextWatch{};
 		std::uint32_t                          sequence = 0;
 
 		struct Watch
@@ -74,7 +76,7 @@ namespace BodyMoves
 		struct Counts
 		{
 			std::uint32_t deathRestsSent = 0, knockRestsSent = 0, restsHeard = 0, holdsHeard = 0, letGosHeard = 0, afterHand = 0;
-			std::uint32_t laid = 0, already = 0, far = 0, failed = 0, watchesLost = 0, held = 0;
+			std::uint32_t laid = 0, already = 0, far = 0, failed = 0, watchesLost = 0, held = 0, rigid = 0, notDynamic = 0;
 		} counts;
 		std::uint32_t logged = 0;
 
@@ -108,37 +110,47 @@ namespace BodyMoves
 			std::uint32_t             id = NO_BODY;
 			std::uint32_t             hash = 0;
 			const RE::hknpBody*       body = nullptr;
+			std::int32_t              parent = -1;  // the nearest bone above it with a body, by index in the list
 		};
 
 		// Every node under a_root with a physics body, depth first, first child first (as the probes list them: the first
-		// is the root, COM). At most HavokNan::NODE_LIMIT nodes walked.
+		// is the root, COM), each with the nearest bone above it that has one. At most HavokNan::NODE_LIMIT nodes walked.
 		std::vector<Bone> BonesOf(RE::NiAVObject* a_root)
 		{
-			std::vector<Bone>            out;
-			std::vector<RE::NiAVObject*> stack;
+			std::vector<Bone>                                      out;
+			std::vector<std::pair<RE::NiAVObject*, std::int32_t>> stack;  // a node, and the bone above it
 			if (a_root) {
-				stack.push_back(a_root);
+				stack.emplace_back(a_root, -1);
 			}
 			std::size_t walked = 0;
 			while (!stack.empty() && walked++ < HavokNan::NODE_LIMIT) {
-				const auto node = stack.back();
+				const auto [node, above] = stack.back();
 				stack.pop_back();
+				auto       below = above;
 				const auto object = node->collisionObject.get();
 				if (const auto collision = object ? object->IsbhkNPCollisionObject() : nullptr) {
 					RE::hknpBodyId id{};
 					collision->GetBodyId(id);
 					const char* name = node->name.c_str();
-					out.push_back({ collision, Raw(id), Protocol::BoneHash(name ? std::string_view{ name } : std::string_view{}), collision->GetBody() });
+					below = static_cast<std::int32_t>(out.size());
+					out.push_back({ collision, Raw(id), Protocol::BoneHash(name ? std::string_view{ name } : std::string_view{}), collision->GetBody(), above });
 				}
 				if (const auto parent = node->IsNode()) {
 					for (auto i = parent->children.size(); i > 0; --i) {
 						if (const auto child = parent->children[static_cast<std::uint32_t>(i - 1)].get()) {
-							stack.push_back(child);
+							stack.emplace_back(child, below);
 						}
 					}
 				}
 			}
 			return out;
+		}
+
+		std::uint32_t FlagsOf(const RE::hknpBody* a_body)
+		{
+			std::uint32_t flags = 0;
+			std::memcpy(&flags, &a_body->m_flags, sizeof(flags));
+			return flags;
 		}
 
 		struct Physics
@@ -188,6 +200,7 @@ namespace BodyMoves
 			}
 			const auto& f = out.raw;
 			out.pose.bone = a_bone.hash;
+			out.pose.parent = a_bone.parent;
 			out.pose.pose.rotation = BodyShare::FromColumns({ Vec3{ f[0], f[1], f[2] }, Vec3{ f[4], f[5], f[6] }, Vec3{ f[8], f[9], f[10] } });
 			out.pose.pose.position = out.havok ? BodyShare::Scale(read, RE::HK_TO_BS_SCALE) : read;
 			if (!BodyShare::Finite(out.pose.pose)) {
@@ -262,6 +275,12 @@ namespace BodyMoves
 				if (!bone.body || !bone.collision || bone.id == NO_BODY || !a_physics.world->IsBodyAdded(IdOf(bone.id))) {
 					return std::nullopt;
 				}
+			}
+			// A ragdoll's bodies are dynamic; a keyframed one is an animation's (the death's still playing), a static one a
+			// fixture's: neither read as a rest nor laid.
+			if (!std::ranges::all_of(bones, [](const Bone& a_bone) { return BodyShare::Dynamic(FlagsOf(a_bone.body)); })) {
+				++counts.notDynamic;
+				return std::nullopt;
 			}
 			return bones;
 		}
@@ -521,8 +540,18 @@ namespace BodyMoves
 					return Laid::kNever;
 				}
 			}
+			bool setAll = true;
 			for (std::size_t i = 1; i < bones->size(); ++i) {
-				SetTo((*bones)[i], Written((*reads)[i], plan.targets[i]));
+				setAll = SetTo((*bones)[i], Written((*reads)[i], plan.targets[i])) && setAll;
+			}
+			if (!setAll) {
+				// Half a pose pulls the ragdoll's joints apart: every body goes back where it was.
+				for (std::size_t i = 0; i < bones->size(); ++i) {
+					SetTo((*bones)[i], (*reads)[i].raw);
+				}
+				++counts.failed;
+				Log(std::format("{:08X}: a bone body refused its place; all put back, nothing moved", a_rest.refId));
+				return Laid::kNever;
 			}
 			for (const auto& bone : *bones) {
 				const auto id = IdOf(bone.id);
@@ -530,9 +559,11 @@ namespace BodyMoves
 				physics.np->ActivateBody(id);
 			}
 			++counts.laid;
+			counts.rigid += plan.rigid ? 1 : 0;
 			knocks.Placed(local, a_now);
-			Log(std::format("{:08X} laid as player {}'s {} has it: {:.0f} units and {:.2f} rad from ours, {} bones ({} named)", a_rest.refId, a_rest.playerId,
-				a_rest.kind == Protocol::BodyRestKind::kDeath ? "fall" : "move", plan.apart, plan.turn, bones->size(), plan.named));
+			Log(std::format("{:08X} laid as player {}'s {} has it: {:.0f} units and {:.2f} rad from ours, {} bones ({} named{})", a_rest.refId, a_rest.playerId,
+				a_rest.kind == Protocol::BodyRestKind::kDeath ? "fall" : "move", plan.apart, plan.turn, bones->size(), plan.named,
+				plan.rigid ? "; not our skeleton's pose, moved rigidly" : ""));
 			return Laid::kDone;
 		}
 
@@ -568,7 +599,10 @@ namespace BodyMoves
 			knocks.Hit(local, now);
 		}
 		hits.clear();
-		WatchDeaths(now);
+		if (now >= nextWatch) {
+			nextWatch = now + WATCH_EVERY;
+			WatchDeaths(now);
+		}
 		if (now < nextScan) {
 			return;
 		}
@@ -675,14 +709,15 @@ namespace BodyMoves
 		watches.clear();
 		ready.clear();
 		nextScan = {};
+		nextWatch = {};
 	}
 
 	std::string Status()
 	{
 		std::scoped_lock l{ lock };
 		const auto& c = counts;
-		return std::format("bodyRests={}/{} bodyKnocks={} bodyPosed={}/{}/{} bodyFar={} bodyWaiting={} bodyWatches={} bodyLost={} bodyLinks={} bodyHolds={} bodyLetGos={} bodyAfterHand={} bodyHeld={}",
+		return std::format("bodyRests={}/{} bodyKnocks={} bodyPosed={}/{}/{} bodyFar={} bodyWaiting={} bodyWatches={} bodyLost={} bodyLinks={} bodyHolds={} bodyLetGos={} bodyAfterHand={} bodyHeld={} bodyRigid={} bodyNotDynamic={}",
 			c.deathRestsSent, c.restsHeard, c.knockRestsSent, c.laid, c.already, c.failed, c.far, receiver.Waiting(), watches.size(), c.watchesLost, links.Size(), c.holdsHeard,
-			c.letGosHeard, c.afterHand, c.held);
+			c.letGosHeard, c.afterHand, c.held, c.rigid, c.notDynamic);
 	}
 }

@@ -365,6 +365,72 @@ TEST("body poses: the rest a game reports keeps at most MAX_BODY_BONES bones, no
 	CHECK(!BodyShare::FillPose(rest, {}));
 }
 
+TEST("body poses: a rest whose bones are not our skeleton's (another skeleton's lengths, a bad peer's) moves ours rigidly, never pulled apart")
+{
+	// Every bone hangs from the root (parent 0): a joint keeps its distance from it, however the body lies.
+	const auto withJoints = [](std::vector<BodyShare::BonePose> a_bones) {
+		for (std::size_t i = 1; i < a_bones.size(); ++i) {
+			a_bones[i].parent = 0;
+		}
+		return a_bones;
+	};
+	const auto theirs = withJoints(Corpse({ 1000, 2000, 50 }, Yaw(1.2f)));
+	const auto ours = withJoints(Corpse({ 1300, 2100, 40 }, Yaw(-2.0f)));
+	Protocol::BodyRest rest{ .refId = RAIDER, .kind = Kind::kDeath, .worldspace = SANCTUARY };
+	REQUIRE(BodyShare::FillPose(rest, theirs));
+
+	// The same skeleton in another pose: laid bone for bone.
+	const auto same = BodyShare::PlanPlacement(ours, rest);
+	REQUIRE(same.what == BodyShare::Placement::kMove);
+	CHECK(!same.rigid);
+	CHECK(same.named == 3);
+
+	// The head 80 units off the root where ours is 50 (a taller skeleton), or flung 250 off by a bad peer: every bone of
+	// ours rides the rigid move that puts our root on theirs, so no joint is stretched.
+	for (const float head : { 80.0f, 250.0f }) {
+		auto bad = rest;
+		const auto it = std::ranges::find(bad.bones, HEAD, &Protocol::BodyBone::bone);
+		REQUIRE(it != bad.bones.end());
+		const float length = BodyShare::Length(it->offset);
+		it->offset = BodyShare::Scale(it->offset, head / length);
+		REQUIRE(Protocol::DecodeBodyRest(Protocol::Encode(bad, Protocol::MessageType::kBodyRested)).has_value());  // the wire takes it
+		const auto plan = BodyShare::PlanPlacement(ours, bad);
+		REQUIRE(plan.what == BodyShare::Placement::kMove);
+		CHECK(plan.rigid);
+		CHECK(plan.named == 0);
+		REQUIRE(plan.targets.size() == ours.size());
+		CHECK(Near(plan.targets[0].position, BodyShare::Add(theirs[0].pose.position, { 0, 0, BodyShare::LIFT }), 0.05f));
+		const auto carry = BodyShare::Compose(theirs[0].pose, BodyShare::Inverse(ours[0].pose));
+		for (std::size_t i = 1; i < ours.size(); ++i) {
+			const auto there = BodyShare::Compose(carry, ours[i].pose);
+			CHECK(Near(plan.targets[i].position, BodyShare::Add(there.position, { 0, 0, BodyShare::LIFT }), 0.05f));
+			CHECK(Near(BodyShare::Distance(plan.targets[i].position, plan.targets[0].position), BodyShare::Distance(ours[i].pose.position, ours[0].pose.position), 0.05f));
+		}
+	}
+
+	// Within the skeleton's slack (a joint's give, the wire's grain) it is still laid bone for bone.
+	auto close = rest;
+	const auto spine = std::ranges::find(close.bones, SPINE, &Protocol::BodyBone::bone);
+	REQUIRE(spine != close.bones.end());
+	spine->offset[0] += BodyShare::SKELETON_SLACK - 1.0f;
+	CHECK(!BodyShare::PlanPlacement(ours, close).rigid);
+
+	// With no joints known (parent -1) nothing is judged.
+	auto loose = rest;
+	std::ranges::find(loose.bones, HEAD, &Protocol::BodyBone::bone)->offset = { 200, 0, 0 };
+	CHECK(!BodyShare::PlanPlacement(Corpse({ 1300, 2100, 40 }, Yaw(-2.0f)), loose).rigid);
+}
+
+TEST("body poses: only a ragdoll's dynamic bodies are read or laid; keyframed (an animation's) and static (a fixture's) are not")
+{
+	CHECK(BodyShare::Dynamic(BodyShare::BODY_DYNAMIC));
+	CHECK(BodyShare::Dynamic(BodyShare::BODY_DYNAMIC | 0x8));  // active, or asleep (no 0x8): the rig's corpses
+	CHECK(!BodyShare::Dynamic(BodyShare::BODY_DYNAMIC | BodyShare::BODY_KEYFRAMED));
+	CHECK(!BodyShare::Dynamic(BodyShare::BODY_KEYFRAMED));
+	CHECK(!BodyShare::Dynamic(BodyShare::BODY_STATIC));
+	CHECK(!BodyShare::Dynamic(0));
+}
+
 // --- come to rest -------------------------------------------------------------------------------------------------
 
 TEST("body rest watch: still for 600 ms is at rest; a slow slide is not; ten seconds is enough; never before the fall's minimum")
