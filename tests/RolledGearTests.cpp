@@ -723,3 +723,129 @@ TEST("rolled gear: a copy the engine keeps undoing is given up on until its owne
 	CHECK(!book.Dressed(ID, true));
 	CHECK(book.May(ID));
 }
+
+// --- the second rig run (2026-11-29, at 12b6630) ---------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t LASER_GUN = 0x0001100D;  // hands: no raider list gives it (a gunner's or a soldier's gun)
+
+	// A copy's throwable of its own lists (Held::spent), a_count of it.
+	Held Throwable(std::uint32_t a_item, std::uint32_t a_count, bool a_given = false)
+	{
+		Held held{ a_item, false };
+		held.count = a_count;
+		held.spent = true;
+		held.given = a_given;
+		return held;
+	}
+}
+
+TEST("rolled gear: a raider that picked up a laser gun in its owner's game keeps its own pipe gun here, and says so")
+{
+	// The rig's raider scum: its owner's wore a laser gun none of its lists can give (a dead gunner's) and carried the pipe
+	// gun its roll gave it; our copy wore its own pipe gun. Not given (a gun picked up would be had twice), so the copy keeps
+	// its own in that slot: no take, no give, nothing taken off.
+	const Owner             owner{ .worn = { LEATHERS, LASER_GUN }, .carried = { PIPE_GUN } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { PIPE_GUN, true } };
+	const auto              reach = RaiderReach();
+	CHECK(!reach.Has(LASER_GUN));
+	CHECK(Dress(owner, copy).Empty());
+	// `gear` names it: what the owner's NPC came by in play, not a dressing gone wrong.
+	const auto has = [&](std::uint32_t a_item) { return reach.Has(a_item); };
+	CHECK((RolledGear::Unrolled(owner, copy, has) == List{ LASER_GUN }));
+	// One the copy holds too (both picked one up, or a unique both have) is not named; nor is anything its lists give.
+	CHECK(RolledGear::Unrolled(owner, { { LEATHERS, true }, { LASER_GUN, false } }, has).empty());
+	CHECK(RolledGear::Unrolled({ .worn = { LEATHERS, KNIFE }, .carried = { PIPE_GUN } }, {}, has).empty());
+	// Worn and carried both looked at, each once.
+	CHECK((RolledGear::Unrolled({ .worn = { COMBAT_SUIT, LASER_GUN }, .carried = { LASER_GUN } }, {}, has) == List{ COMBAT_SUIT, LASER_GUN }));
+}
+
+TEST("rolled gear: a molotov its owner's NPC threw is gone from the copy, even one the copy matched or was given")
+{
+	// The rig's corpses: the owner's raider threw its molotovs; our copy, whose molotov had matched the owner's at its first
+	// dressing (its own from then on), kept two, and its corpse held two molotovs the owner's lacked.
+	const Owner owner{ .worn = { LEATHERS, KNIFE } };
+	const auto  plan = DressOutfit(owner, { Item(LEATHERS, true, true), Item(KNIFE, true, false), Throwable(MOLOTOV, 2, true) }, { KNIFE, MOLOTOV });
+	CHECK((plan.take == List{ MOLOTOV }));
+	CHECK(plan.give.empty());
+	CHECK(plan.trim.empty());
+	// One its lists can't give (a quest's grenade, a player's gift) is not the roll's: left.
+	auto gift = Throwable(MOLOTOV, 2, true);
+	gift.spent = false;
+	CHECK(DressOutfit(owner, { Item(LEATHERS, true, true), Item(KNIFE, true, false), gift }, { KNIFE, MOLOTOV }).take.empty());
+	// A quest's: left.
+	auto quest = Throwable(MOLOTOV, 2, true);
+	quest.quest = true;
+	CHECK(DressOutfit(owner, { Item(LEATHERS, true, true), Item(KNIFE, true, false), quest }, { KNIFE, MOLOTOV }).take.empty());
+}
+
+TEST("rolled gear: a copy holds no more of a throwable than its owner's NPC, and is never given more for a count")
+{
+	Owner owner{ .worn = { LEATHERS, KNIFE }, .carried = { MOLOTOV } };
+	owner.counts = { { MOLOTOV, 1 } };
+	const std::vector<Held> three{ Item(LEATHERS, true, true), Item(KNIFE, true, false), Throwable(MOLOTOV, 3) };
+	const auto              plan = DressOutfit(owner, three);
+	CHECK(plan.take.empty());
+	CHECK(plan.give.empty());
+	REQUIRE(plan.trim.size() == 1u);
+	CHECK(plan.trim[0].item == MOLOTOV);
+	CHECK(plan.trim[0].count == 2u);
+	CHECK(plan.Changes());
+	// Its moves: two of them taken, after the gives and the takes, the rest of its stacks kept.
+	const auto moves = RolledGear::Order(plan);
+	REQUIRE(moves.size() == 1u);
+	CHECK(moves[0].kind == RolledGear::Move::Kind::kTake);
+	CHECK(moves[0].item == MOLOTOV);
+	CHECK(moves[0].count == 2u);
+	CHECK(!moves[0].spare);
+	// As many as the owner's, or fewer: nothing (a pickpocketed one never comes back).
+	owner.counts = { { MOLOTOV, 3 } };
+	CHECK(DressOutfit(owner, three).Empty());
+	owner.counts = { { MOLOTOV, 5 } };
+	CHECK(DressOutfit(owner, three).Empty());
+	// No count said (an older report): left as it is.
+	owner.counts.clear();
+	CHECK(DressOutfit(owner, three).Empty());
+	// The leftovers of a copy given up on hold no more than the owner's either.
+	owner.counts = { { MOLOTOV, 1 } };
+	const auto left = RolledGear::Leftovers(plan, owner, three);
+	REQUIRE(left.trim.size() == 1u);
+	CHECK(left.trim[0].count == 2u);
+}
+
+TEST("rolled gear: what a dressing put on a moment ago is not put on again by the next one")
+{
+	// The rig's gunner: its first dressing put on its owner's armor and took its gun away; the second, 300 ms later, found
+	// the armor not on yet (a queued equip lands a moment later) and put it on again.
+	const Owner                        owner{ .worn = { LEATHERS, KNIFE } };
+	std::vector<Held>                  copy{ Item(LEATHERS, false, true), Item(KNIFE, true, false) };
+	RolledGear::Landing                landing;
+	constexpr std::uint32_t            REF = 0xFF000801;
+	const RolledGear::Landing::Clock::time_point t0{ std::chrono::seconds{ 100 } };
+	const auto                         first = DressOutfit(owner, copy);
+	CHECK((first.equip == List{ LEATHERS }));
+	for (const auto item : first.equip) {
+		landing.Note(REF, item, t0);
+	}
+	// 300 ms on: not on yet as the copy is read, but put on already.
+	auto soon = copy;
+	landing.Apply(REF, soon, t0 + std::chrono::milliseconds{ 300 });
+	CHECK(DressOutfit(owner, soon).Empty());
+	// Without the book, it was put on again: the rig's case.
+	CHECK((DressOutfit(owner, copy).equip == List{ LEATHERS }));
+	// Another copy's notes are not this one's.
+	auto other = copy;
+	landing.Apply(REF + 1, other, t0 + std::chrono::milliseconds{ 300 });
+	CHECK((DressOutfit(owner, other).equip == List{ LEATHERS }));
+	// Still not on once it should have landed: the engine refused it, and the next dressing asks again.
+	auto late = copy;
+	landing.Apply(REF, late, t0 + RolledGear::Landing::LANDS);
+	CHECK((DressOutfit(owner, late).equip == List{ LEATHERS }));
+	// Bounded: past MAX_COPIES the old notes go first.
+	for (std::uint32_t i = 0; i < RolledGear::Landing::MAX_COPIES + 10; ++i) {
+		landing.Note(0xFF100000 + i, LEATHERS, t0 + std::chrono::seconds{ 10 });
+	}
+	CHECK(landing.Size() <= RolledGear::Landing::MAX_COPIES);
+	CHECK(!landing.Pending(REF, LEATHERS, t0 + std::chrono::seconds{ 10 }));
+}

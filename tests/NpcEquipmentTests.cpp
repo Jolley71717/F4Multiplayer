@@ -441,3 +441,97 @@ TEST("npc gear: the owner's rolled gear reaches the others and a newcomer whole"
 	CHECK(late->carried == report.carried);
 	CHECK(late->mods == report.mods);
 }
+
+// 0.25.0: how many of each throwable the NPC holds (NpcEquipment::counts), so a friend's copy holds no more of one than it
+// (a raider that threw its molotovs left a copy's two on a corpse whose loot is the owner's: the rig, 2026-11-29).
+namespace
+{
+	constexpr std::uint32_t MOLOTOV = 0x0010C3C6;
+
+	Protocol::NpcEquipment Counted()
+	{
+		auto gear = Rolled();
+		gear.items.push_back(MOLOTOV);
+		gear.carried.push_back(0x000E56C2);  // a frag mine, carried
+		gear.counts = { { MOLOTOV, 3 }, { 0x000E56C2, 1 } };
+		return gear;
+	}
+}
+
+TEST("protocol: NPC rolled gear carries how many of each throwable it holds")
+{
+	const auto gear = Counted();
+	const auto decoded = Protocol::DecodeNpcEquipment(Protocol::Encode(gear, MT::kNpcEquipment));
+	REQUIRE(decoded);
+	CHECK(*decoded == gear);
+	// Not sent: none of an item, one it doesn't have, the same one twice. The rest go.
+	auto odd = Counted();
+	odd.counts.push_back({ KNIFE, 0 });
+	odd.counts.push_back({ 0x00099999, 2 });
+	odd.counts.push_back({ MOLOTOV, 9 });
+	const auto sent = Protocol::DecodeNpcEquipment(Protocol::Encode(odd, MT::kNpcEquipment));
+	REQUIRE(sent);
+	CHECK(sent->counts == gear.counts);
+	// Not said with the rolled gear unsaid.
+	auto unsaid = Counted();
+	unsaid.rolledRead = false;
+	const auto quiet = Protocol::DecodeNpcEquipment(Protocol::Encode(unsaid, MT::kNpcEquipment));
+	REQUIRE(quiet);
+	CHECK(quiet->counts.empty());
+}
+
+TEST("protocol: NPC throwable counts that break their rules are refused")
+{
+	const auto good = Protocol::Encode(Counted(), MT::kNpcEquipment);
+	// The counts are the packet's last 1 + 2 * 6 bytes: their count, then each item and a u16.
+	const auto countsAt = good.size() - (1 + 2 * 6);
+	REQUIRE(good[countsAt] == 2);
+	// Past MAX_EQUIPMENT.
+	auto packet = good;
+	packet[countsAt] = static_cast<std::uint8_t>(Protocol::MAX_EQUIPMENT + 1);
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// None of it.
+	packet = good;
+	packet[countsAt + 1 + 4] = 0;
+	packet[countsAt + 1 + 5] = 0;
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// An item it has neither worn nor carried.
+	packet = good;
+	packet[countsAt + 1] = 0x99;
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// The same item twice.
+	packet = good;
+	std::copy(good.begin() + static_cast<std::ptrdiff_t>(countsAt + 1), good.begin() + static_cast<std::ptrdiff_t>(countsAt + 1 + 4),
+		packet.begin() + static_cast<std::ptrdiff_t>(countsAt + 1 + 6));
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// Cut short.
+	packet = good;
+	packet.pop_back();
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+}
+
+TEST("npc gear: the owner's throwable counts reach the others and a newcomer")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.fake->Deliver(1, Claim(RAIDER));
+	REQUIRE(f.fake->WaitFor(2, Type(MT::kActorOwners)));
+	f.fake->Take(2);
+
+	auto report = Counted();
+	report.playerId = 0;
+	f.fake->Deliver(1, Protocol::Encode(report, MT::kReportNpcEquipment));
+	const auto packet = f.fake->WaitFor(2, Type(MT::kNpcEquipment));
+	REQUIRE(packet);
+	const auto gear = Protocol::DecodeNpcEquipment(*packet);
+	REQUIRE(gear);
+	CHECK(gear->counts == report.counts);
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
+	const auto told = f.fake->WaitFor(3, Type(MT::kNpcEquipment));
+	REQUIRE(told);
+	const auto late = Protocol::DecodeNpcEquipment(*told);
+	REQUIRE(late);
+	CHECK(late->counts == report.counts);
+}

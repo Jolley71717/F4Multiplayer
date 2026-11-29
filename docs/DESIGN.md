@@ -548,9 +548,19 @@
   leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
   player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
   for every visit. The cost: a matched or given item stays the copy's own for as long as it lives, whatever the owner's
-  does with theirs. A molotov the owner's NPC throws, or a weapon it is disarmed of, stays on our copy; and a matched
-  piece the copy keeps wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the
-  copy keeps its own in that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead).
+  does with theirs. A weapon the owner's NPC is disarmed of stays on our copy; and a matched piece the copy keeps
+  wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the copy keeps its own in
+  that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
+  give): the report says how many of each the owner's copy holds (`NpcEquipment::counts`, in the 0.25.0 part of the
+  wire), and our copy holds no more (`RolledGear::Plan::trim`, some of a stack taken out) and none once the owner's has
+  thrown its last, given or matched or not (`Held::spent`). More is never given for a count: a pickpocketed grenade
+  would come back. The rig's corpse held two molotovs in a friend's game that the owner's NPC had thrown.
+  What the owner's NPC came by in play is not its roll and is never given (`RolledGear::Unrolled`, said as `unrolled=`
+  by `gear`): the rig's raider (2026-11-29) picked up a dead gunner's laser gun, which no raider list gives, and its
+  copy kept its own pipe gun in its hand by the rule above. Given, a weapon an NPC picks up would be had twice (where it
+  fell in the friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
+  The rest of a corpse (its chems, caps and other inventory an NPC's lists or death items add) is not gear and not this
+  dressing's: each game rolls it for its own copy, and the loot of a shared corpse is a matter for its loot sharing.
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
@@ -570,12 +580,21 @@
   (`RolledGear::Order`; a swapped item's take spares the stack just given), so the copy never holds none of its outfit's
   items in between. The mark is the outfit the engine marked the copy's items with (`RolledGear::MarkOutfit`): its NPC's
   default outfit, else its inventory template's, unless its items carry another outfit's mark and none of that one's (a
-  sleep outfit's mark never counts as its own, and a piece carrying it is swapped like a marked one). A dressed copy is looked at again every 2 s while
+  sleep outfit's mark never counts as its own, and a piece carrying it is swapped like a marked one).
+  A dressing's equips and unequips are the equip manager's own (`ActorEquipManager::EquipObject` and `UnequipObject`),
+  without the engine's sound and done at once rather than queued; the console's `equipitem` (only when the manager
+  refuses one) played each equip's sound and landed a moment later. On the rig (2026-11-29) a friend's game played 41
+  equip sounds in 10 s as 15 copies were dressed, some twice: a gunner's copy whose gun was swapped was dressed again
+  300 ms later, found the armor its first dressing had put on not on yet, and put it on again. What a dressing put on is
+  read as worn for 1.5 s after (`RolledGear::Landing`), so a second dressing never asks for it again.
+  A dressed copy is looked at again every 2 s while
   loaded (`NpcSync`'s CheckRolled; `Equipment::RolledCheck`, read only) and dressed again when the engine changed it
   anyway, at most 6 times in a row. `net status`: `gearRolled=` dressings/taken/given/kept own/given up/found changed
-  since; `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
+  since, and `dressEquips=` the dressings' equips without the engine's sound/with it (the manager refused one); `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
   the items that carry its mark, and for a copy its owner's last report and `match=yes`, what a dressing would do, or
-  `unloaded` (no 3D, not dressed), for comparing two games (`tools/rig/gearcmp.sh` spawns leveled NPCs and compares them).
+  `unloaded` (no 3D, not dressed), its throwables' counts and its `unrolled=` items, for comparing two games
+  (`tools/rig/gearcmp.sh` spawns leveled NPCs out of every faction and unaggressive in both games, so none fight, and
+  compares them).
 - Mods on the NPC itself (protocol 83, `ActorMods.h`, game-free and tested): a robot's parts from the robot workbench
   (Automatron: Ada's arms, legs, head, torso, armor and paint) are mods attached to the robot's own reference, not items
   it wears, so a friend saw the robot as it was before the workbench (a Nexus report on 0.16.0). The gear report now

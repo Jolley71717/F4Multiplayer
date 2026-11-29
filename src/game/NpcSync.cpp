@@ -1091,6 +1091,7 @@ namespace NpcSync
 						report.rolledRead = true;
 						report.carried = std::move(*carried);
 						report.mods = Equipment::ReadMods(actor);
+						report.counts = Equipment::ReadCounts(actor);  // a friend's copy holds no more of a throwable than ours
 					}
 				}
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
@@ -3005,7 +3006,8 @@ namespace NpcSync
 		// it (an item our game lacks) leaves our copy dressed from its own inventory.
 		if (a_equipment.rolledRead) {
 			const auto known = knownRolled.find(a_equipment.refId);
-			if (known == knownRolled.end() || known->second.items != a_equipment.items || known->second.carried != a_equipment.carried || known->second.mods != a_equipment.mods) {
+			if (known == knownRolled.end() || known->second.items != a_equipment.items || known->second.carried != a_equipment.carried || known->second.mods != a_equipment.mods ||
+				known->second.counts != a_equipment.counts) {
 				rolledBook.Renew(a_equipment.refId);
 				if (const auto watch = rolledWatch.find(a_equipment.refId); watch != rolledWatch.end()) {
 					watch->second.undone = 0;
@@ -3278,8 +3280,14 @@ namespace NpcSync
 			// 3D, so it is not dressed (the rig's tools/rig/gearcmp.sh says so rather than read it as a match).
 			const auto differs = Equipment::RolledCheck(actor, report->second, given);
 			const auto match = !actor->Get3D() ? std::string("unloaded") : differs ? std::format("no ({})", *differs) : std::string("yes");
-			out += std::format(" | owner's (player {}): worn={} carried={} dressable={} givenUp={} match={}", report->second.playerId, list(report->second.items),
-				list(report->second.carried), RolledDressable(actor, sid), !rolledBook.May(sid), match);
+			// unrolled: the owner's items the copy's lists can't give (picked up or given in play there), never given here.
+			std::string counts;
+			for (const auto& entry : report->second.counts) {
+				counts += std::format("{}{:08X}x{}", counts.empty() ? "" : ",", entry.item, entry.count);
+			}
+			out += std::format(" | owner's (player {}): worn={} carried={} counts={} unrolled={} dressable={} givenUp={} match={}", report->second.playerId, list(report->second.items),
+				list(report->second.carried), counts.empty() ? std::string("-") : counts, list(Equipment::RolledUnrolled(actor, report->second)), RolledDressable(actor, sid),
+				!rolledBook.May(sid), match);
 		} else if (const auto gear = knownGear.find(sid); sid != 0 && gear != knownGear.end()) {
 			out += std::format(" | owner's: worn={} (no rolled gear said)", list(gear->second));
 		}
@@ -3372,6 +3380,8 @@ namespace NpcSync
 			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone);
+		       // dressEquips: the copies' dressings' equips without the engine's sound/with it (the equip manager refused one).
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
+				   Equipment::DressingEquips().first, Equipment::DressingEquips().second);
 	}
 }

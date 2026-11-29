@@ -4,6 +4,7 @@
 #include "game/StandInGear.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -48,6 +49,12 @@
 // never holds none of them in between. Which outfit's mark: MarkOutfit. What a dressing gave, and what the copy held of the
 // owner's at a dressing, is its own from then on (Matched, Given): a pickpocket's take is never given back. A copy given up
 // on loses what the engine rolled on top, all but its last marked item (Leftovers).
+// The one gear an NPC spends is its throwables (a grenade, a mine, a molotov): a copy holds no more of one than its owner's
+// NPC (Owner::counts, Plan::trim), and none once the owner's has thrown its last, its own or given ones included (Held::spent).
+// What the owner's NPC came by in play (a gun picked up off a corpse, an item a script gave) its lists can't give, so it is
+// never given here (Unrolled says which): the rig's raider that picked up a dead gunner's laser gun kept its own pipe gun in
+// its hand in a friend's game. Given, a weapon an NPC picks up would be had twice (on the ground where it fell in the
+// friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
 // Pure, so it can be tested without the game: tests/RolledGearTests.cpp.
 namespace RolledGear
 {
@@ -166,6 +173,10 @@ namespace RolledGear
 		bool outfit = false;     // a stack of it carries the mark of the copy's outfit (ExtraOutfitItem, MarkOutfit's)
 		bool otherMark = false;  // a stack of it carries another outfit's mark (its sleep outfit's, an old outfit's)
 		bool given = false;      // an earlier dressing gave it (Rollable's a_given): only ever swapped for a marked one of itself
+		std::uint32_t count = 1;  // how many of it, its stacks together
+		// A throwable its own lists can give (Reach::Has: a grenade, a mine, a molotov), the gear an NPC spends: taken when its
+		// owner's NPC has none, given or matched or not (a thrown molotov is gone), and held no more of than the owner's.
+		bool spent = false;
 	};
 
 	// What our copy of a friend's NPC is to this game, for Dressable.
@@ -217,9 +228,19 @@ namespace RolledGear
 	// What the owner's copy wears and carries (Protocol::NpcEquipment with rolledRead).
 	struct Owner
 	{
-		std::vector<std::uint32_t>      worn;
-		std::vector<std::uint32_t>      carried;
-		std::vector<Protocol::ItemMods> mods;  // of worn items
+		std::vector<std::uint32_t>       worn;
+		std::vector<std::uint32_t>       carried;
+		std::vector<Protocol::ItemMods>  mods;    // of worn items
+		std::vector<Protocol::ItemCount> counts;  // of its throwables (Protocol::NpcEquipment::counts)
+	};
+
+	// Some of an item taken out (a copy holding more of a throwable than its owner's NPC).
+	struct Trim
+	{
+		std::uint32_t item = 0;
+		std::uint32_t count = 0;
+
+		friend bool operator==(const Trim&, const Trim&) = default;
 	};
 
 	// One dressing, done in Order's order: give (marked first), take, unequip, equip.
@@ -230,10 +251,11 @@ namespace RolledGear
 		std::vector<std::uint32_t> give;     // one of it, built with the owner's mods (StandInGear::ModsOf of Owner::mods)
 		std::vector<std::uint32_t> outfit;   // of give: given with the mark of the copy's outfit (the owner wears it)
 		std::vector<std::uint32_t> equip;    // put on
+		std::vector<Trim>          trim;     // some of a throwable taken out: the copy holds no more than the owner's NPC
 		bool later = false;                  // a gun in its hand was only taken away: dress again REGIVE_GAP from now
 
 		// Whether it changes what the copy carries (a match needs none of it).
-		[[nodiscard]] bool Changes() const { return !take.empty() || !unequip.empty() || !give.empty(); }
+		[[nodiscard]] bool Changes() const { return !take.empty() || !unequip.empty() || !give.empty() || !trim.empty(); }
 		[[nodiscard]] bool Empty() const { return !Changes() && equip.empty() && !later; }
 	};
 
@@ -268,8 +290,15 @@ namespace RolledGear
 		std::vector<std::uint32_t> regiven;  // taken to be given again with the owner's mods, in this dressing
 		std::vector<std::uint32_t> awaited;  // taken, its new copy given in a later dressing
 		for (const auto& held : a_copy) {
-			if (held.quest || !ours(held.item)) {
-				continue;  // its own: a quest's, or nothing this game's roll gave it
+			if (held.quest) {
+				continue;  // a quest's
+			}
+			if (held.spent && !ownerHas(held.item)) {
+				plan.take.push_back(held.item);  // a throwable the owner's NPC has none of: thrown there, so gone here too
+				continue;
+			}
+			if (!ours(held.item)) {
+				continue;  // its own: nothing this game's roll gave it, or what a dressing gave it or found it holding
 			}
 			if (!ownerHas(held.item)) {
 				if (held.worn && (a_slots(held.item) & unmatched) != 0) {
@@ -342,6 +371,18 @@ namespace RolledGear
 			}
 			return count + (a_after ? plan.outfit.size() : 0);
 		};
+		// No more of a throwable than the owner's NPC holds: what it threw there is gone here (never more given for a count:
+		// a pickpocketed grenade would come back). Not of one swapped, whose new copy is the one it holds.
+		for (const auto& held : a_copy) {
+			if (!held.spent || held.quest || std::ranges::contains(plan.take, held.item)) {
+				continue;
+			}
+			const auto theirs = std::ranges::find(a_owner.counts, held.item, &Protocol::ItemCount::item);
+			if (theirs != a_owner.counts.end() && held.count > theirs->count) {
+				plan.trim.push_back({ held.item, held.count - theirs->count });
+			}
+		}
+
 		if (marked(false) != 0 && marked(true) == 0) {
 			for (const auto item : a_owner.worn) {
 				const auto held = heldOf(item);
@@ -391,6 +432,7 @@ namespace RolledGear
 		std::uint32_t item = 0;
 		bool          marked = false;  // kGive: with the copy's outfit's mark (Plan::outfit)
 		bool          spare = false;   // kTake: the stack this dressing just gave of it stays (the item is swapped)
+		std::uint32_t count = 0;       // kTake: how many (Plan::trim); 0, every stack
 
 		friend bool operator==(const Move&, const Move&) = default;
 	};
@@ -412,6 +454,9 @@ namespace RolledGear
 		}
 		for (const auto item : a_plan.take) {
 			out.push_back({ Move::Kind::kTake, item, false, std::ranges::contains(a_plan.give, item) });
+		}
+		for (const auto& trim : a_plan.trim) {
+			out.push_back({ Move::Kind::kTake, trim.item, false, false, trim.count });
 		}
 		for (const auto item : a_plan.unequip) {
 			out.push_back({ Move::Kind::kUnequip, item });
@@ -452,6 +497,7 @@ namespace RolledGear
 				out.take.push_back(item);
 			}
 		}
+		out.trim = a_plan.trim;  // more of a throwable than the owner's NPC holds: loot its corpse wouldn't have either
 		const auto isMarked = [&](std::uint32_t a_item) {
 			const auto it = std::ranges::find(a_copy, a_item, &Held::item);
 			return it != a_copy.end() && it->outfit;
@@ -463,6 +509,82 @@ namespace RolledGear
 		}
 		return out;
 	}
+
+	// The owner's items this copy's own lists can't give (a_reach: Reach::Has) and it doesn't hold, sorted: what the owner's
+	// NPC came by in play (a gun picked up off a corpse, an item a script gave it), never given here (Make). Where it wears
+	// one, the copy keeps its own in that slot. For `gear <ref>` and the rig's gearcmp.sh, which tell these apart from a
+	// dressing that went wrong.
+	template <class ReachHas>
+	[[nodiscard]] std::vector<std::uint32_t> Unrolled(const Owner& a_owner, const std::vector<Held>& a_copy, ReachHas&& a_reach)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto* list : { &a_owner.worn, &a_owner.carried }) {
+			for (const auto item : *list) {
+				if (!a_reach(item) && std::ranges::find(a_copy, item, &Held::item) == a_copy.end()) {
+					out.push_back(item);
+				}
+			}
+		}
+		std::ranges::sort(out);
+		out.erase(std::unique(out.begin(), out.end()), out.end());
+		return out;
+	}
+
+	// The items a dressing put on each copy a moment ago, read as worn by the next dressing until LANDS has passed. An equip
+	// the engine queues lands a moment after it is asked for (the console's equipitem always did): the rig's gunner copy
+	// whose gun was swapped was dressed again 300 ms later (StandInGear::REGIVE_GAP), found the armor its first dressing had
+	// put on not on yet, and put it on again, an equip sound each: three of the 41 equips in one 10 s window of a friend's
+	// game (2026-11-29).
+	class Landing
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto        LANDS = std::chrono::milliseconds{ 1500 };
+		static constexpr std::size_t MAX_COPIES = 512;
+
+		void Note(std::uint32_t a_ref, std::uint32_t a_item, Clock::time_point a_now)
+		{
+			if (rows.size() >= MAX_COPIES && !rows.contains(a_ref)) {
+				Prune(a_now);
+				if (rows.size() >= MAX_COPIES) {
+					rows.clear();  // copies come and go: a note lost is one equip asked again
+				}
+			}
+			auto& row = rows[a_ref];
+			std::erase_if(row, [&](const auto& a_entry) { return a_entry.first == a_item || a_now - a_entry.second >= LANDS; });
+			row.emplace_back(a_item, a_now);
+		}
+
+		// Whether a_item was put on a_ref less than LANDS before a_now.
+		[[nodiscard]] bool Pending(std::uint32_t a_ref, std::uint32_t a_item, Clock::time_point a_now) const
+		{
+			const auto it = rows.find(a_ref);
+			return it != rows.end() && std::ranges::any_of(it->second, [&](const auto& a_entry) { return a_entry.first == a_item && a_now - a_entry.second < LANDS; });
+		}
+
+		// a_copy (what a_ref holds) with what was put on it a moment ago read as worn.
+		void Apply(std::uint32_t a_ref, std::vector<Held>& a_copy, Clock::time_point a_now) const
+		{
+			for (auto& held : a_copy) {
+				held.worn = held.worn || Pending(a_ref, held.item, a_now);
+			}
+		}
+
+		void Forget(std::uint32_t a_ref) { rows.erase(a_ref); }
+		void Clear() { rows.clear(); }
+		[[nodiscard]] std::size_t Size() const { return rows.size(); }
+
+	private:
+		void Prune(Clock::time_point a_now)
+		{
+			std::erase_if(rows, [&](auto& a_row) {
+				std::erase_if(a_row.second, [&](const auto& a_entry) { return a_now - a_entry.second >= LANDS; });
+				return a_row.second.empty();
+			});
+		}
+
+		std::unordered_map<std::uint32_t, std::vector<std::pair<std::uint32_t, Clock::time_point>>> rows;
+	};
 
 	// What the dressings gave each copy and found it holding of its owner's (Matched), by the NPC's session ID, for our
 	// reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh.

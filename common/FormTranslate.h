@@ -627,11 +627,13 @@ namespace FormTranslate
 					const bool whole = m.items.size() == worn && std::ranges::all_of(m.carried, [&](std::uint32_t& a_item) { return ctx.Key(a_item); }) &&
 					                   std::ranges::all_of(m.mods, [&](Protocol::ItemMods& a_entry) {
 										   return ctx.Key(a_entry.item) && std::ranges::all_of(a_entry.mods, [&](Protocol::ItemMod& a_mod) { return ctx.Key(a_mod.mod); });
-									   });
+									   }) &&
+					                   std::ranges::all_of(m.counts, [&](Protocol::ItemCount& a_entry) { return ctx.Key(a_entry.item); });
 					if (!whole) {
 						m.rolledRead = false;
 						m.carried.clear();
 						m.mods.clear();
+						m.counts.clear();
 						++ctx.out.fields;
 						ctx.changed = true;
 					}

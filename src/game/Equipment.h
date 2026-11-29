@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <string_view>
+#include <utility>
 
 #include "Protocol.h"
 #include "game/FrameUse.h"
@@ -90,6 +91,10 @@ namespace Equipment
 	// With Read and ReadMods, what an NPC's gear report says of what its game rolled (NpcEquipment::rolledRead).
 	[[nodiscard]] std::optional<std::vector<std::uint32_t>> ReadCarried(RE::Actor* a_actor);
 
+	// How many the actor holds of each throwable it has, worn or carried (a grenade, a mine, a molotov), sorted by item, at
+	// most Protocol::MAX_EQUIPMENT of them: NpcEquipment::counts, so a friend's copy holds no more of one than the NPC.
+	[[nodiscard]] std::vector<Protocol::ItemCount> ReadCounts(RE::Actor* a_actor);
+
 	// What one WearRolled did.
 	struct Rolled
 	{
@@ -128,6 +133,14 @@ namespace Equipment
 	// The items the actor holds that carry the mark of its own outfit (ExtraOutfitItem), sorted: the engine rolls its outfit
 	// again when there are none. And that outfit's ID (its NPC's default outfit), 0 for none. For `gear <ref>`.
 	[[nodiscard]] std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor);
+
+	// The owner's items (a_report with rolledRead) that the copy's own lists can't give and it doesn't hold, sorted: what the
+	// owner's NPC came by in play (a gun picked up off a corpse), never given (RolledGear::Unrolled). For `gear <ref>`.
+	[[nodiscard]] std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report);
+
+	// The equips the dressings of friends' NPCs' copies made (Wear, WearRolled): without the engine's sound, and with it (the
+	// equip manager refused, the console did it). For `net status`.
+	[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> DressingEquips();
 	[[nodiscard]] std::uint32_t              OutfitId(RE::Actor* a_actor);
 
 	// Dresses a friend's stand-in (a puppet of this game, not an NPC of its world) over what it wears: gives it these

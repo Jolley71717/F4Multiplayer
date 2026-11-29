@@ -703,6 +703,25 @@ TEST("form translate: an NPC's rolled gear with an item or mod the other side la
 	CHECK(heard->mods[0].templateIndex == 2);
 	REQUIRE(heard->mods[0].mods.size() == 1u);
 	CHECK(heard->mods[0].mods[0].mod == SHARED);
+
+	// Its throwables' counts go with it, each in the other numbering; a count of one the other side lacks goes with the list
+	// that names it.
+	auto counted = rolled({ SESSION_SHARED }, { 0x0001A2B3 }, {});
+	counted.counts = { { SESSION_SHARED, 3 }, { 0x0001A2B3, 1 } };
+	const auto mapped = After(Encode(counted, MT::kNpcEquipment), MISSING, Way::kToLocal);
+	REQUIRE(mapped);
+	const auto read = DecodeNpcEquipment(*mapped);
+	REQUIRE(read);
+	CHECK(read->rolledRead);
+	CHECK((read->counts == std::vector<ItemCount>{ { SHARED, 3 }, { 0x0001A2B3, 1 } }));
+	auto lacking = rolled({ SHARED }, { MINE }, {});
+	lacking.counts = { { MINE, 2 } };
+	const auto gone = After(Encode(lacking, MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(gone);
+	const auto none = DecodeNpcEquipment(*gone);
+	REQUIRE(none);
+	CHECK(!none->rolledRead);
+	CHECK(none->counts.empty());
 }
 
 TEST("form translate: a rack's weapon whose base, mod, place or rack the other side lacks is left out, the rest kept")

@@ -1340,6 +1340,15 @@ namespace Protocol
 		bool operator==(const ItemMods&) const = default;
 	};
 
+	// How many of an item an NPC holds (0.25.0, NpcEquipment::counts): its throwables, the gear it spends.
+	struct ItemCount
+	{
+		std::uint32_t item = 0;
+		std::uint16_t count = 0;
+
+		bool operator==(const ItemCount&) const = default;
+	};
+
 	// ---- items given between players (protocol 37) ---------------------------------------------------
 
 	// A player gives an item by dropping it: it then lies in the session, in every game at the same spot, until one
@@ -2144,6 +2153,10 @@ namespace Protocol
 		bool                       rolledRead = false;
 		std::vector<std::uint32_t> carried;
 		std::vector<ItemMods>      mods;
+		// With rolledRead: how many it holds of each throwable it has, worn or carried (a grenade, a mine, a molotov), the
+		// one gear an NPC spends. A friend's copy holds no more of one than this (RolledGear::Plan::trim): a raider that threw
+		// its molotovs in its owner's game left a friend's copy with its own two, on a corpse whose loot is the owner's.
+		std::vector<ItemCount>     counts;
 
 		bool operator==(const NpcEquipment&) const = default;
 	};
@@ -5474,8 +5487,9 @@ namespace Protocol
 			}
 		}
 		w.U32(a_msg.frame);
-		// 0.25.0: a byte (bit 0: the rolled gear follows), then what it carries (a count, the items) and the mods of its worn
-		// items (a count, then each item, its template index and its mods). Not said when a list is longer than the wire
+		// 0.25.0: a byte (bit 0: the rolled gear follows), then what it carries (a count, the items), the mods of its worn
+		// items (a count, then each item, its template index and its mods) and how many it holds of each throwable (a count,
+		// then each item and a u16). Not said when a list is longer than the wire
 		// carries (items cut above would make a list that is not everything it has).
 		const bool rolled = a_msg.rolledRead && a_msg.items.size() <= MAX_EQUIPMENT && a_msg.carried.size() <= MAX_EQUIPMENT;
 		w.U8(static_cast<std::uint8_t>(rolled ? 1 : 0));
@@ -5503,6 +5517,19 @@ namespace Protocol
 					w.U8(entry->mods[i].index);
 					w.U8(entry->mods[i].rank);
 				}
+			}
+			// How many of each throwable (an item of the lists above, once, at least one; the rest are not sent).
+			std::vector<const ItemCount*> counts;
+			for (const auto& entry : a_msg.counts) {
+				if (counts.size() < MAX_EQUIPMENT && entry.count != 0 && (std::ranges::contains(a_msg.items, entry.item) || std::ranges::contains(a_msg.carried, entry.item)) &&
+					std::ranges::none_of(counts, [&](const ItemCount* a_other) { return a_other->item == entry.item; })) {
+					counts.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(counts.size()));
+			for (const auto entry : counts) {
+				w.U32(entry->item);
+				w.U16(entry->count);
 			}
 		}
 		return w.Data();
@@ -5583,6 +5610,21 @@ namespace Protocol
 					entry.mods.push_back(mod);
 				}
 				msg.mods.push_back(std::move(entry));
+			}
+			const auto counted = r.U8();
+			if (counted > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < counted && r.Ok(); ++i) {
+				ItemCount entry;
+				entry.item = r.U32();
+				entry.count = r.U16();
+				// An item it has (worn or carried), once, at least one of it.
+				if (entry.count == 0 || (!std::ranges::contains(msg.items, entry.item) && !std::ranges::contains(msg.carried, entry.item)) ||
+					std::ranges::any_of(msg.counts, [&](const ItemCount& a_other) { return a_other.item == entry.item; })) {
+					return std::nullopt;
+				}
+				msg.counts.push_back(entry);
 			}
 		}
 		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.refId) || (msg.frame != 0 && !IsShareableRef(msg.frame))) {
