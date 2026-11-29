@@ -547,7 +547,10 @@
   from then on (`RolledGear::Rollable`, `RolledGear::Given`, kept for that reference until our copy dies; a report that
   leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
   player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
-  for every visit.
+  for every visit. The cost: a matched or given item stays the copy's own for as long as it lives, whatever the owner's
+  does with theirs. A molotov the owner's NPC throws, or a weapon it is disarmed of, stays on our copy; and a matched
+  piece the copy keeps wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the
+  copy keeps its own in that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead).
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't

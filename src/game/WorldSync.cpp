@@ -3049,6 +3049,7 @@ namespace WorldSync
 
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death)
 	{
+		NpcSync::OnRemoteDeath(a_death.refId);  // what our copy was given goes with its life (RolledGear::Given)
 		if (Protocol::IsSpawnRef(a_death.refId)) {
 			spawnHealths.Forget(a_death.refId);  // a health still waiting is the dead one's, never a later spawn's under its id
 			Spawns::ApplyDeath(a_death);  // a spawn's: its death is the session's for no longer than it lives

@@ -605,6 +605,30 @@ TEST("rolled gear: what a copy was given is forgotten only when it died, not on 
 	CHECK(book.Of(NPC, REF).empty());
 }
 
+TEST("rolled gear: a death forgets what a copy was given whichever comes first, its owner's last report or the death")
+{
+	constexpr std::uint32_t NPC = 0xFE000124;
+	constexpr std::uint32_t REF = 0x0001A2B3;  // a placed NPC: a cell's reset brings it back on the same reference
+	// The owner's report without its gear comes first, our copy still alive: kept. The death follows (NpcSync::OnRemoteDeath,
+	// or CheckRolled seeing our copy dead): forgotten.
+	RolledGear::Given reportFirst;
+	reportFirst.Set(NPC, REF, { KNIFE, HARNESS });
+	reportFirst.Report(NPC, false, false);
+	CHECK((reportFirst.Of(NPC, REF) == List{ KNIFE, HARNESS }));
+	reportFirst.Died(NPC);
+	CHECK(reportFirst.Of(NPC, REF).empty());
+	// Back with a fresh roll: the owner's knife is given again, as for any copy.
+	const Owner owner{ .worn = { LEATHERS, KNIFE } };
+	const auto  fresh = DressOutfit(owner, { Item(LEATHERS, true, true), Item(POOL_CUE, true, false) }, reportFirst.Of(NPC, REF));
+	CHECK((fresh.give == List{ KNIFE }));
+	// The death first, our copy dead when the report comes: forgotten either way.
+	RolledGear::Given deathFirst;
+	deathFirst.Set(NPC, REF, { KNIFE });
+	deathFirst.Died(NPC);
+	deathFirst.Report(NPC, false, true);
+	CHECK(deathFirst.Of(NPC, REF).empty());
+}
+
 TEST("rolled gear: a copy given up on loses the engine's last roll on top, never its last marked item")
 {
 	const Owner owner{ .worn = { HARNESS, KNIFE } };

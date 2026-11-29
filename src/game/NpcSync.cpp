@@ -1328,15 +1328,17 @@ namespace NpcSync
 					continue;
 				}
 				const auto actor = LoadedActor(id);
+				if (actor && actor->IsDead(false)) {
+					// Before the report's: a dead one's report (no rolled gear) has gone. A cell's reset may bring it back
+					// with a fresh roll: dressed afresh then.
+					givenBook.Died(id);
+					it = rolledWatch.erase(it);
+					continue;
+				}
 				const auto mirror = mirrors.find(id);
 				const auto report = knownRolled.find(id);
 				if (!actor || mirror == mirrors.end() || mirror->second.registered != actor || report == knownRolled.end() || !RolledDressable(actor, id)) {
 					it = rolledWatch.erase(it);  // gone, or no longer ours to dress: its next dressing watches it again
-					continue;
-				}
-				if (actor->IsDead(false)) {
-					givenBook.Died(id);  // a cell's reset may bring it back with a fresh roll: dressed afresh then
-					it = rolledWatch.erase(it);
 					continue;
 				}
 				const auto given = givenBook.Of(id, actor->GetFormID());
@@ -2987,6 +2989,11 @@ namespace NpcSync
 		mirrors.clear();
 	}
 
+	void OnRemoteDeath(std::uint32_t a_refId)
+	{
+		givenBook.Died(a_refId);
+	}
+
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment)
 	{
 		if (a_equipment.playerId == localId) {
@@ -3010,8 +3017,8 @@ namespace NpcSync
 			// wire's bounds, an item with no ID here). Our copy is dressed from its own inventory meanwhile. Only a dead one's
 			// forgets what our copy was given (RolledGear::Given::Report), so the copy a cell's reset brings back to life, with a
 			// fresh roll on the same reference, is dressed afresh.
+			// Its watch stays: CheckRolled sees our copy die (or lets it go with the report gone).
 			knownRolled.erase(a_equipment.refId);
-			rolledWatch.erase(a_equipment.refId);
 			const auto local = LocalId(a_equipment.refId);
 			const auto copy = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
 			givenBook.Report(a_equipment.refId, false, !copy || copy->IsDead(false));

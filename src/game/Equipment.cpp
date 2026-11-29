@@ -1211,9 +1211,12 @@ namespace Equipment
 					out.taken += taken != 0 ? 1 : 0;
 					// The engine may have merged the new stack into another or copied its extra data: then the take went with
 					// it, and it is given again (unmarked moments are the lesser harm than a copy without the owner's piece).
-					if (move.spare && CountOf(a_actor, move.item) == 0) {
+					if (const auto left = move.spare ? CountOf(a_actor, move.item) : 0; move.spare && left == 0) {
 						REX::WARN("Equipment: {:08X}'s new {:08X} went with its old one; given again", id, move.item);
 						Give(a_actor, move.item, StandInGear::ModsOf(a_report.mods, move.item), std::ranges::contains(plan.outfit, move.item) ? outfit : 0, true);
+					} else if (left > 1) {
+						// The new stack merged into an old one (the spared stack held both): the copy holds two.
+						REX::WARN("Equipment: {:08X} holds {} of {:08X} after its swap; its new one may have merged into an old stack", id, left, move.item);
 					}
 					break;
 				}
