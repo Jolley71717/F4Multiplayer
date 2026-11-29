@@ -477,3 +477,13 @@ menu.join_let_in = 允许 {name} 加入
 menu.join_refuse = 拒绝 {name}
 menu.join_pick = 有人在等你允许加入。请选择：
 menu.join_nobody = 没有人在等待加入。
+
+# --- 启动：本 MOD 无法在此游戏中运行时，游戏窗口打开前弹出的窗口 ---
+startup.title = F4Multiplayer 已关闭
+startup.old_gen = F4Multiplayer 需要 Fallout 4 {need}（次世代更新），而此游戏是旧世代版本 {have}（游戏被降级了？）。本次启动中此 MOD 已关闭。请在 Steam 中更新 Fallout 4，并安装适用于 {need} 的 F4SE 和 Address Library 文件，或者移除 F4Multiplayer。
+startup.older_game = F4Multiplayer 需要 Fallout 4 {need}，而此游戏是 {have}。本次启动中此 MOD 已关闭。请在 Steam 中将 Fallout 4 更新到 {need}，并安装适用于该版本的 F4SE 和 Address Library 文件。
+startup.newer_game = F4Multiplayer 需要 Fallout 4 {need}，而此游戏是 {have}，比此版本 F4Multiplayer 所知道的更新。本次启动中此 MOD 已关闭。请在 Nexus 的 Files 标签页查找 F4Multiplayer 的更新。
+startup.no_library = F4Multiplayer 需要 Address Library for F4SE Plugins 适用于 Fallout 4 {need} 的文件：Data\F4SE\Plugins 中没有 {file}。本次启动中此 MOD 已关闭。请安装适用于 {need} 的 Address Library 文件（在 MOD 管理器中启用并部署），然后重新启动游戏。
+startup.library_other = F4Multiplayer 需要适用于 Fallout 4 {need} 的 Address Library 文件（{file}），但 Data\F4SE\Plugins 中只有适用于 {have} 的文件。本次启动中此 MOD 已关闭。请安装适用于 {need} 的 Address Library 文件（在 MOD 管理器中启用并部署），然后重新启动游戏。
+startup.library_damaged = Data\F4SE\Plugins 中的 Address Library 文件 {file} 不完整或为空。本次启动中 F4Multiplayer 已关闭。请重新下载适用于 {need} 的 Address Library 文件，然后重新启动游戏。
+startup.see_log = 之后 F4SE 可能会提示有插件加载失败，并询问是否继续：请选择继续游戏的选项，游戏将不带此 MOD 启动。Documents\My Games\Fallout4\F4SE 中的 F4Multiplayer.log 也写有相同内容。
