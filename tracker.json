@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T16:19:23+00:00",
+ "updated": "2026-11-29T17:16:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -658,6 +658,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Taken on 2026-11-21"
+  },
+  {
+   "id": "4re1",
+   "title": "Stimpaks differ between a dead NPC's corpse in the owner's game and the copy (GitHub #694)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4vhn",
@@ -2080,9 +2088,9 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "merged with place default; rig M1 218%->7% off pace; next: glide by default + leftover engine nudge",
-   "pr": 686
+   "stage": 2,
+   "note": "rig 3-way clip running",
+   "pr": 697
   },
   {
    "id": "f6ah",
@@ -2423,8 +2431,9 @@
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "causes the dock soft-lock"
+   "stage": 2,
+   "note": "fix built (PR 696), review then rig",
+   "pr": 696
   },
   {
    "id": "hndy",
@@ -2733,8 +2742,8 @@
    "title": "Load doors: only one player at a time; others wait ~5 s for Enter (5 players: 30 s)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "queued: load doors one at a time (#695)"
+   "stage": 2,
+   "note": "Fix in a draft PR; GitHub building and testing it"
   },
   {
    "id": "j9dz",
@@ -2831,8 +2840,9 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "cause found: the double bird"
+   "stage": 2,
+   "note": "fix built (PR 696), review then rig",
+   "pr": 696
   },
   {
    "id": "k03c",
