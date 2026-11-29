@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T20:12:46+00:00",
+ "updated": "2026-11-29T20:15:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -975,8 +975,8 @@
    "title": "Friend's game hangs for good going through a load door right after the host (our thread spins at 100% during the load)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Found: a data race in the mod's animation-readiness records; fix in review, goes in 0.25.0",
+   "stage": 5,
+   "note": "Fixed (merged 2026-11-29); ships in 0.25.0, rc soak + 20 door trips check it",
    "pr": 702
   },
   {
