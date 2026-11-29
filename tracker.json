@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T18:08:47+00:00",
+ "updated": "2026-11-29T18:28:36+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2088,8 +2088,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "rig 3-way clip running",
+   "stage": 3,
+   "note": "Reviewed at e79f55b4 (wall clock fix); rig re-run in progress",
    "pr": 697
   },
   {
@@ -2431,8 +2431,8 @@
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "fix built (PR 696), review then rig",
+   "stage": 3,
+   "note": "691 and 696 both reviewed 2026-11-29; rig run together in progress",
    "pr": 696
   },
   {
@@ -2840,8 +2840,8 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "fix built (PR 696), review then rig",
+   "stage": 3,
+   "note": "691 and 696 both reviewed 2026-11-29; rig run together in progress",
    "pr": 696
   },
   {
