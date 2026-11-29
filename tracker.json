@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T19:49:33+00:00",
+ "updated": "2026-11-29T19:54:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -567,6 +567,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.21.1"
+  },
+  {
+   "id": "4660",
+   "title": "A friend's stand-in looks worse when that friend plays in first person",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "GitHub 704"
   },
   {
    "id": "498g",
@@ -5097,6 +5105,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 453
+  },
+  {
+   "id": "zcgo",
+   "title": "A friend's stand-in always runs, never walks, even when they walk slowly (gentle stick)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "GitHub 703"
   },
   {
    "id": "zeyl",
