@@ -118,6 +118,7 @@ namespace LootTest
 			sessionId = welcome->sessionId;
 			localId = welcome->playerId;
 			rules = welcome->rules;
+			lootRule.OnWelcome(rules.perPlayerLoot);  // WorldSync::OnWelcome: the host's rule, never our own ini's
 			connected = true;
 			loot.OnWelcome(sessionId, localId);
 			storage.OnWelcome(welcome->rules.sharedStorage, host, sessionId);
@@ -696,6 +697,7 @@ namespace LootTest
 
 		LootScope::HolderFacts Holder(std::uint32_t a_holder) override
 		{
+			++holderReads;
 			const auto it = holderFacts.find(a_holder);
 			auto       facts = it != holderFacts.end() ? it->second : LootScope::HolderFacts{ .kind = LootScope::Holder::kContainer };
 			facts.sharedBench = facts.workshop && storage.State().KeepsBench(a_holder, listingNow == a_holder);  // WorldSync's ReadHolderFacts
@@ -778,6 +780,26 @@ namespace LootTest
 			holders.erase(a_local);
 			built.erase(a_local);
 		}
+		// The session's per-player loot rule, as WorldSync has it (LootSync::SessionRule): the welcome's (the host's
+		// bPerPlayerLoot, the server's Options::rules), kept through a moment disconnected, let go as we leave the session
+		// (LeaveSession). No player's own ini is read for it.
+		LootSync::SessionRule lootRule;
+
+		bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
+
+		// Session's SwitchServer: the connection goes, and our game is out of the session (WorldSync::OnSessionLeft).
+		void LeaveSession(Fixture& a_f)
+		{
+			Disconnect(a_f);
+			lootRule.OnSessionLeft();
+		}
+
+		// Holder facts read (WorldSync's ReadHolderFacts: actor reads, IsStorage's workbench search), and the holders whose
+		// actor the engine doesn't have ready for item work (Equipment::ReadyForItems).
+		std::uint32_t           holderReads = 0;
+		std::set<std::uint32_t> busy;
+
+		bool ReadyForItems(std::uint32_t a_holder) override { return !busy.contains(a_holder); }
 
 	private:
 		// Adds to or takes from a count (a take takes no more than there is): what was changed.

@@ -9,6 +9,7 @@
 #include "game/Gait.h"
 #include "game/HolsterWatch.h"
 #include "game/IdleRelease.h"
+#include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
 #include "game/PuppetCombat.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 
 namespace Puppets
@@ -77,6 +79,15 @@ namespace Puppets
 			bool                                  forceSetUp = false;  // its graph set up on its next update whatever the engine says (ForceGraphSetUp)
 			std::uint32_t                         setUps = 0;        // its graph set up by us (SetUpRebuiltGraph): dev
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
+			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
+			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
+			// Gliding (Drive::kGlide, MotionDrive.h): its drive, its legs' Direction and the cell it was driven in; how often it
+			// was put on its path instead (its first frame, a stall, far off), and how far off its path it last was (dev).
+			MotionDrive::State                    drive;
+			MotionDrive::Legs                     legs;
+			std::uint32_t                         driveCell = 0;
+			std::uint32_t                         placements = 0;
+			float                                 driveError = 0.0f;
 			// Its animation's step (UpdateAnimationHook): the scale it was last stepped by, how many of its steps were scaled,
 			// and the scale last logged for it in the spell of scaled steps that one is of (scaleSpell).
 			float                                 stepScale = 1.0f;
@@ -89,6 +100,8 @@ namespace Puppets
 		std::mutex                                    lock;
 		std::unordered_map<const RE::Actor*, Puppet> puppets;
 		std::atomic<std::size_t>                      puppetCount{ 0 };
+		std::atomic<Drive>                            driveMode{ Drive::kPlace };    // SetDrive
+		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
 
 		// The entry for a live actor, or null. The map is keyed by address and the game reuses addresses,
 		// so an entry only counts when its form ID is the actor's (lock held by the caller).
@@ -96,6 +109,22 @@ namespace Puppets
 		{
 			const auto it = puppets.find(a_actor);
 			return it != puppets.end() && it->second.formId == a_actor->GetFormID() ? &it->second : nullptr;
+		}
+
+		// Its glide starts again from where it is found on its next glided update (MotionDrive::State::started): after the
+		// engine's own update moved it (its AI, a dead mirror's ragdoll), while furniture held it, or after its 3D was swapped.
+		void Restart(Puppet& a_entry)
+		{
+			a_entry.drive.started = false;
+			a_entry.legs = {};
+		}
+
+		void Restart(const RE::Actor* a_actor)
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor)) {
+				Restart(*entry);
+			}
 		}
 
 		using UpdateFn = void (*)(RE::Actor*, float);
@@ -841,6 +870,110 @@ namespace Puppets
 			return true;
 		}
 
+		// Dev (trace ... probe): the rows ProbeRow describes, kept until the trace drains them (DrainProbe).
+		constexpr std::size_t PROBE_ROWS = 20000;
+		std::atomic<bool>     probeOn{ false };
+		std::mutex            probeLock;
+		std::vector<ProbeRow> probeRows;
+		std::uint32_t         probeDropped = 0;  // rows dropped since the last drain, the ring being full
+
+		// The way a step from a_from to a_to goes against a_heading (radians, 0 along +y, a quarter turn along +x), as a
+		// fraction of a turn: 0 ahead, 0.25 to its right, 0.5 back, 0.75 to its left (Motion::direction's). -1 for a step
+		// under a tenth of a unit: it stands.
+		float DirectionOfStep(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, float a_heading)
+		{
+			const float dx = a_to.x - a_from.x;
+			const float dy = a_to.y - a_from.y;
+			if (dx * dx + dy * dy < 0.01f) {
+				return -1.0f;
+			}
+			float turn = (std::atan2(dx, dy) - a_heading) / (2.0f * std::numbers::pi_v<float>);
+			turn -= std::floor(turn);
+			return turn >= 1.0f ? 0.0f : turn;
+		}
+
+		// What the probe reads as a puppet's update begins, before anything is written to it. The graph is read only when
+		// it is ready for us (Equipment::ReadyForGraph), as DriveAnimation writes it.
+		ProbeRow ProbeBegin(RE::Actor* a_actor, const Puppet& a_puppet, std::chrono::steady_clock::time_point a_now, bool a_graphReady)
+		{
+			static const RE::BSFixedString speedVar{ "Speed" };
+			static const RE::BSFixedString directionVar{ "Direction" };
+			static const RE::BSFixedString animationDrivenVar{ "bAnimationDriven" };
+			ProbeRow row;
+			row.at = a_now;
+			row.frameAt = FrameClock::Now();
+			row.frameSeconds = FrameClock::Read().realDelta;
+			row.formId = a_actor->GetFormID();
+			row.kind = a_puppet.kind;
+			row.hasPut = a_puppet.putLast && a_puppet.put.has_value();
+			if (row.hasPut) {
+				row.put = a_puppet.put->position;
+			}
+			row.found = a_actor->data.location;
+			if (const auto root = a_actor->Get3D()) {
+				row.hasDrawn = true;
+				row.drawn = root->world.translate;
+			}
+			const auto process = a_actor->currentProcess;
+			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+				row.hasController = true;
+				row.controllerState = static_cast<std::int32_t>(controller->context.m_currentState);
+				row.controllerFlags = controller->flags;
+				row.supportCount = controller->supportCount;
+				row.outVelocityZ = controller->outVelocity[2];
+			}
+			if (a_graphReady) {
+				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
+				float      value = 0.0f;
+				if (graph->GetGraphVariableImplFloat(directionVar, value)) {
+					row.directionRead = value;
+				}
+				if (graph->GetGraphVariableImplFloat(speedVar, value)) {
+					row.speedRead = value;
+				}
+				bool driven = false;
+				row.animationDriven = graph->GetGraphVariableImplBool(animationDrivenVar, driven) && driven;
+			}
+			row.directionSent = a_puppet.target.direction;
+			row.speedSent = a_puppet.target.speed;
+			row.flags = a_puppet.target.flags;
+			return row;
+		}
+
+		// ... and where the update puts it, how (a_mode, with the drive's a_error) and the Direction its legs play: the row is kept.
+		void ProbeEnd(ProbeRow& a_row, const RE::NiPoint3& a_target, float a_heading, MotionDrive::Moved a_mode, float a_error, float a_played)
+		{
+			a_row.target = a_target;
+			a_row.heading = a_heading;
+			a_row.mode = a_mode;
+			a_row.error = a_error;
+			a_row.directionPlayed = a_played;
+			a_row.directionReal = a_row.hasPut ? DirectionOfStep(a_row.put, a_target, a_heading) : -1.0f;
+			std::scoped_lock l{ probeLock };
+			if (probeRows.size() >= PROBE_ROWS) {
+				++probeDropped;
+				return;
+			}
+			probeRows.push_back(a_row);
+		}
+
+		// Its last update was not ours, or put it nowhere (held, its own AI, a ragdoll): the next one has nothing to compare
+		// where it is found with.
+		void ForgetPut(RE::Actor* a_actor, const Puppet& a_puppet)
+		{
+			if (!a_puppet.putLast) {
+				return;
+			}
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor)) {
+				entry->putLast = false;
+			}
+		}
+
+		// Something in the engine moved it between our updates: found by more than this far from where it was put.
+		constexpr float ENGINE_MOVED = 0.5f;
+		constexpr float ENGINE_MOVED_SPEED = 10.0f;  // units/second: counted while its target moves faster (still frames are RemotePlayers' offSpot)
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -863,6 +996,10 @@ namespace Puppets
 
 			// A mirrored NPC that died here ragdolls normally.
 			if (puppet->kind == Kind::kNpc && a_this->IsDead(false)) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);
+				}
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -874,6 +1011,10 @@ namespace Puppets
 			// Climbing into or out of power armor is a furniture interaction the AI drives: let it.
 			const auto now = std::chrono::steady_clock::now();
 			if (now < puppet->aiUntil) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);
+				}
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -890,6 +1031,10 @@ namespace Puppets
 			// reach it: the spot is on the seat (followed, it stood on the couch), and "moveStart" and the rest would fight the
 			// furniture's graph. Its desired movement is none, or the engine feeds the graph the walk it had.
 			if (puppet->held) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);  // let go, it glides on from where it stands: the release is blended
+				}
 				if (const auto process = a_this->currentProcess) {
 					if (const auto middle = process->middleHigh) {
 						middle->desiredSpeed = 0.0f;
@@ -916,13 +1061,71 @@ namespace Puppets
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
 			if (puppet->hasTarget) {
-				// Where its path (MotionPath.h) is at the time of the frame the engine moves all else by (FrameClock.h): not where
-				// it was when our frame's work last ran, nor at the moment this update runs, which comes up to a frame off that
-				// pace in a game that skips frames unevenly. So it steps as far each frame as everything else drawn with it.
-				const auto placeAt = FrameClock::PlaceAt(now);
-				if (const auto at = puppet->target.path.At(placeAt)) {
-					puppet->target.position = { at->x, at->y, at->z };
-					puppet->target.heading = at->heading;
+				// Dev: read before anything is written (ProbeRow).
+				std::optional<ProbeRow> probe;
+				if (probeOn.load(std::memory_order_relaxed)) {
+					probe = ProbeBegin(a_this, *puppet, now, graphReady);
+				}
+				// Found elsewhere than its last update put it, while it moves: the engine moved it between our updates.
+				std::optional<float> engineMoved;
+				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
+					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
+				}
+				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place;
+				MotionDrive::Step step;
+				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
+				auto              placeAt = now;
+				if (glide) {
+					// Moved from where it was drawn last frame by its path's velocity on the time of the frame the engine moves
+					// all else by (FrameClock.h), with what it is off its path blended out (MotionDrive.h): every frame steps
+					// as far as the frame is long, however unevenly the states it is drawn from were stamped. Put there instead
+					// on its first frame, after a stall, far off, or in another cell than it was driven in (a door, a fast travel).
+					placeAt = FrameClock::Now();
+					// Its space: an interior cell, or the worldspace outdoors (crossing an exterior cell's edge is no new space).
+					const auto parent = a_this->GetParentCell();
+					const std::uint32_t cell = !parent ? 0u : parent->IsInterior() ? parent->GetFormID() : parent->worldSpace ? parent->worldSpace->GetFormID() : 0u;
+					if (cell != puppet->driveCell) {
+						Restart(*puppet);
+						puppet->driveCell = cell;
+					}
+					const float dt = puppet->drive.started ? std::chrono::duration<float>(placeAt - puppet->drive.at).count() : 0.0f;
+					auto        path = puppet->target.path;
+					if (path.Empty()) {
+						path.Add({ placeAt, puppet->target.position.x, puppet->target.position.y, puppet->target.position.z, puppet->target.heading });
+					}
+					MotionDrive::Tuning tuning;
+					if (puppet->target.lookAhead > 0.0f) {
+						tuning.lookAhead = puppet->target.lookAhead;
+					}
+					const auto& found = a_this->data.location;
+					step = MotionDrive::Advance(puppet->drive, path, placeAt, tuning, MotionDrive::Vec{ found.x, found.y, found.z });
+					puppet->target.position = { step.position.x, step.position.y, step.position.z };
+					puppet->target.heading = step.heading;
+					drawn = step.stepped ? step.velocity : puppet->drive.velocity;
+					// A person's legs play the way it is drawn going, not the way its owner's legs played: the two part where
+					// the owner's graph's Direction is not the way they went (a strafe it blends late, the sideways run on a
+					// forward run), and the legs could only show the drawn way. A creature's graph turns it to go where it goes.
+					if (!puppet->down && puppet->graph.family == MirrorGait::Family::kPerson && legsFrom.load(std::memory_order_relaxed) == LegsFrom::kDrawn) {
+						puppet->target.direction = puppet->legs.Next(drawn, step.heading, puppet->target.direction, step.stepped ? dt : 0.0f);
+					}
+				} else {
+					// Where its path (MotionPath.h) is at the time of the frame the engine moves all else by (FrameClock.h): not
+					// where it was when our frame's work last ran, nor at the moment this update runs, which comes up to a frame
+					// off that pace in a game that skips frames unevenly. So it steps as far each frame as everything else drawn
+					// with it.
+					placeAt = FrameClock::PlaceAt(now);
+					if (const auto at = puppet->target.path.At(placeAt)) {
+						puppet->target.position = { at->x, at->y, at->z };
+						puppet->target.heading = at->heading;
+					}
+				}
+				if (probe) {
+					// How it was moved, and the Direction its legs play this update (DriveAnimation writes target.direction:
+					// gliding, the one Legs gave from the way it is drawn going, not the sender's ProbeBegin read). -1: none is
+					// written (down, or its graph not ready).
+					const auto mode = MotionDrive::MovedBy(glide, step);
+					const float played = puppet->down || !graphReady ? -1.0f : puppet->target.direction;
+					ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
@@ -930,6 +1133,24 @@ namespace Puppets
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_this)) {
 						entry->put = Put{ now, puppet->target.position, placeAt, FrameClock::Now(), FrameClock::Previous() };
+						entry->putLast = true;
+						if (engineMoved) {
+							auto& moves = entry->engineMoves;
+							++moves.frames;
+							if (*engineMoved > ENGINE_MOVED) {
+								++moves.moved;
+								moves.worst = (std::max)(moves.worst, *engineMoved);
+							}
+						}
+						if (glide) {
+							entry->drive = puppet->drive;
+							entry->legs = puppet->legs;
+							entry->driveCell = puppet->driveCell;
+							entry->placements += step.placed;
+							entry->driveError = step.error;
+						} else if (entry->drive.started) {
+							Restart(*entry);  // placed (or switching frames): glided on afresh from where it is
+						}
 					}
 				}
 				static_cast<RE::ActorState&>(*a_this).moveMode = puppet->target.moveMode;
@@ -938,11 +1159,16 @@ namespace Puppets
 				}
 				// The engine feeds its locomotion graph from the actor's desired movement, which for an
 				// actor with no AI is a stale walk; tell it what the stand-in really does so the run
-				// cycle matches the ground covered.
+				// cycle matches the ground covered. Gliding, the way and speed it is drawn going.
 				if (const auto process = a_this->currentProcess) {
-					const RE::NiPoint3 velocity{ std::sin(puppet->target.heading) * speed, std::cos(puppet->target.heading) * speed, 0.0f };
+					RE::NiPoint3 velocity{ std::sin(puppet->target.heading) * speed, std::cos(puppet->target.heading) * speed, 0.0f };
+					float        desired = speed;
+					if (glide && speed > 0.0f) {
+						velocity = { drawn.x, drawn.y, 0.0f };
+						desired = drawn.LengthXY();
+					}
 					if (const auto middle = process->middleHigh) {
-						middle->desiredSpeed = speed;
+						middle->desiredSpeed = desired;
 					}
 					if (const auto high = process->high) {
 						high->pathingDesiredMovementSpeed = velocity;
@@ -1309,6 +1535,7 @@ namespace Puppets
 				entry->lastWeaponState.reset();
 				entry->holsterWatch.Clear();
 				entry->nextResync = {};
+				Restart(*entry);  // it glides on from where it was left standing
 			}
 			entry->held = a_hold;
 		}
@@ -1412,6 +1639,7 @@ namespace Puppets
 			entry->holsterWatch.Clear();
 			entry->nextResync = {};
 			entry->idleRelease = {};
+			Restart(*entry);
 		}
 	}
 
@@ -1482,6 +1710,40 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		const auto entry = Find(a_actor);
 		return entry ? entry->put : std::nullopt;
+	}
+
+	void SetProbe(bool a_on)
+	{
+		probeOn.store(a_on, std::memory_order_relaxed);
+		if (!a_on) {
+			std::scoped_lock l{ probeLock };
+			probeRows.clear();
+			probeDropped = 0;
+		}
+	}
+
+	bool ProbeOn() { return probeOn.load(std::memory_order_relaxed); }
+
+	std::vector<ProbeRow> DrainProbe()
+	{
+		std::vector<ProbeRow> out;
+		std::uint32_t         dropped = 0;
+		{
+			std::scoped_lock l{ probeLock };
+			out.swap(probeRows);
+			dropped = std::exchange(probeDropped, 0);
+		}
+		if (dropped) {
+			REX::INFO("Puppets: the probe dropped {} rows between two drains (more than {} kept)", dropped, PROBE_ROWS);
+		}
+		return out;
+	}
+
+	EngineMoves EngineMovesOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto entry = Find(a_actor);
+		return entry ? entry->engineMoves : EngineMoves{};
 	}
 
 	const RE::BSFixedString& VariableName(const char* a_name)
@@ -1615,6 +1877,10 @@ namespace Puppets
 		out += std::format(" animScaled={} x{:.2f} step={:.4f}", scaledSteps.load(std::memory_order_relaxed), lastScale.load(std::memory_order_relaxed),
 			lastStep.load(std::memory_order_relaxed));
 		out += std::format(" ownerRate={:.2f} ownScaled={} ownScale=x{:.2f}", puppet.target.rate, puppet.scaledSteps, puppet.stepScale);
+		// Its drive (puppetdrive): the mode, whether it glides now, how far off its path it was last update, how often it was
+		// put on its path rather than glided, and the Direction its legs were last given from the way it went (-1 none).
+		out += std::format(" drive={} gliding={} driveErr={:.1f} placements={} legs={:.2f}", GetDrive() == Drive::kGlide ? "glide" : "place", puppet.drive.started,
+			puppet.driveError, puppet.placements, puppet.legs.direction.value_or(-1.0f));
 		return out + " " + DescribeAim(a_actor);
 	}
 
@@ -1686,6 +1952,28 @@ namespace Puppets
 	std::uint32_t VoiceMode()
 	{
 		return voiceMode.load(std::memory_order_relaxed);
+	}
+
+	void SetDrive(Drive a_drive)
+	{
+		if (driveMode.exchange(a_drive, std::memory_order_relaxed) != a_drive) {
+			REX::INFO("Puppets: drive {}", a_drive == Drive::kGlide ? "glide" : "place");
+		}
+	}
+
+	Drive GetDrive()
+	{
+		return driveMode.load(std::memory_order_relaxed);
+	}
+
+	void SetLegsFrom(LegsFrom a_from)
+	{
+		legsFrom.store(a_from, std::memory_order_relaxed);
+	}
+
+	LegsFrom GetLegsFrom()
+	{
+		return legsFrom.load(std::memory_order_relaxed);
 	}
 
 	std::string Describe()

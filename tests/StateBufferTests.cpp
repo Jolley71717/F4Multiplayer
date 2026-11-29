@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "Protocol.h"
+#include "game/MotionDrive.h"
 #include "game/StateBuffer.h"
 
 #include <algorithm>
@@ -56,6 +57,7 @@ namespace
 		bool  workApart = false;
 		float skipWork = 0.1f;
 		bool  byPath = true;  // the update puts it where the sampled path is at its moment (Puppets); false: where our work sampled it
+		bool  drive = false;  // the update moves it along the sampled path (MotionDrive, Puppets' glide) instead of putting it there
 	};
 
 	struct Drawn
@@ -152,6 +154,7 @@ namespace
 		std::vector<Drawn>                  drawn;
 		StateBuffer::Buffer                 buffer;
 		std::optional<StateBuffer::Sampled> target;
+		MotionDrive::State                  drive;
 		std::size_t                         next = 0;
 		bool                                stalled = false;
 		bool                                pushed = false;
@@ -178,8 +181,11 @@ namespace
 				return;
 			}
 			float x = target->state.x;
-			if (const auto at = a_setup.byPath ? target->path.At(a_now) : std::nullopt) {
+			if (a_setup.drive && !target->held && !target->path.Empty()) {
+				x = MotionDrive::Advance(drive, target->path, a_now).position.x;
+			} else if (const auto at = a_setup.byPath ? target->path.At(a_now) : std::nullopt) {
 				x = at->x;
+				drive.started = false;  // held: Puppets holds it, and its drive starts again from there
 			}
 			const float behind = std::chrono::duration<float>(a_now - start).count() - x / RUN;
 			drawn.push_back({ a_now, seconds, x, target->held, buffer.delay, behind });
@@ -273,6 +279,28 @@ TEST("state buffer: a game at 60 fps draws a friend's run evenly too, still abou
 		CHECK(counts.held <= counts.frames / 100);
 		CHECK(counts.uneven <= counts.frames / 100);
 		CHECK(drawn.back().delay < 0.1f);
+	}
+}
+
+TEST("state buffer: a friend whose states are stamped a few ms off the moment they were there is drawn evenly when driven")
+{
+	// The sender stamps each state with the moment its work ran, up to 8 ms into its frame after the engine moved them: each
+	// stretch of the path between two states has a speed of its own. Put on that path every frame, the stand-in steps
+	// unevenly; driven along it, evenly.
+	for (const float fps : { 30.0f, 60.0f, 144.0f }) {
+		Setup setup;
+		setup.fps = fps;
+		setup.senderWork = 8ms;
+		setup.senderStampsFrame = false;
+		setup.length = 12s;
+		const auto placed = Count(Play(setup));
+		setup.drive = true;
+		const auto driven = Count(Play(setup));
+		CHECK(driven.frames > 250);
+		CHECK(driven.backwards == 0);
+		CHECK(driven.leaps <= placed.leaps + driven.held);  // a held frame restarts it on its path
+		CHECK(driven.uneven <= driven.frames / 50);
+		CHECK(driven.uneven <= placed.uneven);
 	}
 }
 

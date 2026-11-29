@@ -979,6 +979,18 @@ namespace Storage
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
+	void OnRuleChanged(bool a_rule)
+	{
+		if (live == 0 || a_rule == ruleOn) {
+			return;
+		}
+		const auto session = live;
+		const auto host = hosting;
+		REX::INFO("Storage: the host turned shared storage {} as the session runs: our side as at a rejoin", a_rule ? "on" : "off");
+		OnDisconnected();
+		OnWelcome(a_rule, host, session);
+	}
+
 	void OnDisconnected()
 	{
 		const auto unanswered = side.InFlight();
@@ -1596,18 +1608,21 @@ namespace Storage
 		if (args[0] == "take") {
 			RE::TESObjectREFR::RemoveItemData data{ object, (std::min)(count, static_cast<std::int32_t>(CountIn(ref, object))) };
 			data.otherContainer = player;
-			if (data.count > 0) {
+			// What moved, read before the call: the engine writes the request's count back (it said 0 for every move).
+			const auto moved = data.count;
+			if (moved > 0) {
 				ref->RemoveItem(data);
 			}
-			return std::format("took {}", data.count);
+			return std::format("took {}", moved);
 		}
 		if (args[0] == "put") {
 			RE::TESObjectREFR::RemoveItemData data{ object, (std::min)(count, static_cast<std::int32_t>(CountIn(player, object))) };
 			data.otherContainer = ref;
-			if (data.count > 0) {
+			const auto moved = data.count;
+			if (moved > 0) {
 				player->RemoveItem(data);
 			}
-			return std::format("put {}", data.count);
+			return std::format("put {}", moved);
 		}
 		return "error: unknown storage command";
 	}

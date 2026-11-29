@@ -38,6 +38,7 @@
 #include "game/RealTime.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
+#include "BugReport.h"
 #include "CrashWatch.h"
 #include "HangWatch.h"
 #include "Background.h"
@@ -58,6 +59,7 @@
 #include "game/VatsTargets.h"
 #include "game/HavokGuard.h"
 #include "game/InertShots.h"
+#include "game/FriendBlasts.h"
 #include "game/KillBlasts.h"
 #include "game/TextureWait.h"
 #include "game/ResourceMirror.h"
@@ -595,6 +597,7 @@ namespace
 			gameDataReady = true;
 			REX::INFO("Game data ready");
 			HangWatch::Start();
+			BugReport::OnDataReady();  // a crash or hang of the launch before gets its bug report once Steam is up (Frame)
 			StartFrameWatch();
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
@@ -828,6 +831,7 @@ namespace
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");
 			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
+			BugReport::Frame();  // once, after start-up: an earlier launch's crash or hang that has no bug report yet
 		}
 		return FrameWatch::Outcome::kWorked;
 	}
@@ -1213,7 +1217,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 850 of 864 bytes used: fifty-one 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 892 of 896 bytes used: fifty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
@@ -1223,12 +1227,13 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
 	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
+	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only),
 	// Storage::InstallGather's two share one,
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
-	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 864 });
+	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 896 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
 	if (notKept) {
@@ -1243,6 +1248,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	Config::Load();
 	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
+	BugReport::Install();   // what of this PC the bug report takes out, read now (BugReport.h)
 	Text::Load();
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 
@@ -1260,6 +1266,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
+	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)

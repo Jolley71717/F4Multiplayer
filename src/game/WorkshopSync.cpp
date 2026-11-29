@@ -9,6 +9,7 @@
 #include "game/Drops.h"
 #include "game/EngineRefs.h"
 #include "game/HostRules.h"
+#include "game/InventoryStacks.h"
 #include "game/LeveledEntries.h"
 #include "game/LinkedTargets.h"
 #include "game/PutAway.h"
@@ -1778,6 +1779,29 @@ namespace WorkshopSync
 			return container && container->numContainerObjects != 0;
 		}
 
+		// A container just made of a base that comes stocked (ComesStocked) emptied here and now, as the workshop builds one:
+		// its list made first (a reference never read has none, and the engine fills it from its base's container the first
+		// time it is read, as an open does: the rig's container-contents check reads it so), then every stack taken out with
+		// the engine's own RemoveItem (InventoryStacks), a quest's item left. Not the console's removeallitems: by all the rig
+		// shows it empties the reference a moment after it is called (InventoryStacks.h), so what goes in right after it went
+		// with it: the session's loot shown in a friend's copy as it is made (the book, BuiltHolders), or a friend's first put
+		// at the host's piece of their build. A friend's toolbox copy held the host's 9 rounds and showed none as its menu
+		// opened (the rig, 2026-11-28). How many stacks went. Main thread.
+		std::uint32_t EmptyNow(RE::TESObjectREFR& a_ref)
+		{
+			MainThread::Assert("WorkshopSync::EmptyNow");
+			if (!a_ref.inventoryList) {
+				std::uint32_t count = 0;
+				a_ref.GetItemCount(count, RE::TESForm::GetFormByID(0x0000000F), false);  // any read makes the list
+			}
+			const auto emptied = InventoryStacks::RemoveAllBut(&a_ref, [](RE::TESBoundObject*, RE::ExtraDataList* a_extra) { return InventoryStacks::QuestItem(a_extra); });
+			if (!a_ref.inventoryList) {
+				REX::WARN("WorkshopSync: {:08X} still has no inventory list after a read: emptied with the console instead", a_ref.GetFormID());
+				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", a_ref.GetFormID()).c_str());
+			}
+			return emptied;
+		}
+
 		// Whether a copy of the piece may stand here (see WorkshopApply::Placeable).
 		WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item)
 		{
@@ -2001,11 +2025,12 @@ namespace WorkshopSync
 			}
 			WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item) { return WorkshopSync::CanPlace(a_item); }
 			std::optional<Copy>      Create(const Protocol::WorkshopItem& a_item) { return WorkshopSync::Create(a_item); }
-			// Destroys what the copy holds (its base's things: it was just made), as the workshop's own build does.
+			// Destroys what the copy holds (its base's things: it was just made), as the workshop's own build does: there and
+			// then (EmptyNow), before the book's share of the piece goes in.
 			void Empty(const Copy& a_copy)
 			{
 				if (const auto ref = Live(a_copy)) {
-					RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", ref->GetFormID()).c_str());
+					EmptyNow(*ref);
 				}
 			}
 			bool                     ScrapWorldRef(const Protocol::WorkshopItem& a_item) { return WorkshopSync::ScrapWorldRef(a_item); }
@@ -8051,7 +8076,7 @@ namespace WorkshopSync
 		// loot on the host's own piece (the friend's adopted copy of it is empty: it is the friend's own build), as the copies
 		// of such a base are emptied the moment they are made (World::Empty).
 		if (const auto base = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_request.base); ComesStocked(base)) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems", made->ref.get()->GetFormID()).c_str());
+			EmptyNow(*made->ref.get());  // there and then: the friend's first put may follow at once
 			REX::INFO("WorkshopSync: {:08X} (base {:08X}) built for player {} comes with things in it: emptied as the workshop builds it", made->ref.get()->GetFormID(), a_request.base,
 				a_request.playerId);
 		}
