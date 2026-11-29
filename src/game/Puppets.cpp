@@ -974,6 +974,56 @@ namespace Puppets
 		constexpr float ENGINE_MOVED = 0.5f;
 		constexpr float ENGINE_MOVED_SPEED = 10.0f;  // units/second: counted while its target moves faster (still frames are RemotePlayers' offSpot)
 
+		// Where a rider's spot in its vehicle is at a_at (Motion::Mount): the vehicle's own placing at that moment when it is a
+		// puppet too (our copy of a friend's vertibird, which this same pass puts on its path), turned by the vehicle's 3D as
+		// RemotePlayers last read it. One that is no puppet (our own game's bird, flown by our scene, which a quest alias
+		// named) is read where it is now, by its handle, so the rider keeps up with it between their states. None for one
+		// gone or without usable 3D: the spot RemotePlayers worked out stands. A puppet vehicle is found by its address and
+		// form ID under the lock and never read itself: it may be gone.
+		// Where MountedAt puts a rider, and the vehicle's heading then (a seated stand-in is turned with it: StandInRideSeat).
+		struct MountPose
+		{
+			RE::NiPoint3 at;
+			float        vehicleHeading = 0.0f;
+		};
+
+		std::optional<MountPose> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
+		{
+			StandInRide::Frame frame = a_mount.frame;
+			float              heading = 0.0f;
+			bool               puppet = false;
+			{
+				std::scoped_lock l{ lock };
+				const auto it = puppets.find(a_mount.vehicle);
+				if (it != puppets.end() && it->second.formId == a_mount.vehicleId) {
+					if (!it->second.hasTarget) {
+						return std::nullopt;
+					}
+					puppet = true;
+					const auto& target = it->second.target;
+					const auto  at = target.path.At(a_at);
+					frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+					heading = at ? at->heading : target.heading;
+				}
+			}
+			if (!puppet) {
+				const auto ref = a_mount.handle.get();
+				const auto vehicle = ref ? ref->As<RE::Actor>() : nullptr;
+				const auto root = vehicle && vehicle->GetFormID() == a_mount.vehicleId && !vehicle->IsDeleted() && !vehicle->IsDisabled() ? vehicle->Get3D() : nullptr;
+				if (!root) {
+					return std::nullopt;
+				}
+				frame = StandInRide::FrameOf(root->world);
+				frame.translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+				heading = vehicle->data.angle.z;
+				if (!StandInRide::Usable(frame)) {
+					return std::nullopt;
+				}
+			}
+			const auto spot = StandInRide::ToWorld(frame, a_mount.local);
+			return MountPose{ RE::NiPoint3{ spot.x, spot.y, spot.z }, heading };
+		}
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -1044,6 +1094,23 @@ namespace Puppets
 						high->pathingCurrentMovementSpeed = {};
 					}
 				}
+				// Riding (StandInRideSeat.h): held on its way into a seat of our copy of the actor its friend rides, it is kept at
+				// their spot in that copy, however it flies; in that seat it is left to the seat, and kept at the seat's own spot,
+				// turned as the seat is, only once the seat was found not to carry it (Mount::carry). In other furniture (which
+				// RemotePlayers stands it up from) it is not moved.
+				if (puppet->target.riding && puppet->target.mount) {
+					const auto& mount = *puppet->target.mount;
+					const auto  in = OccupiedFurniture(a_this);
+					const bool  inIt = in && in->GetFormID() == mount.vehicleId;
+					if ((!in && !mount.seated) || (inIt && mount.seated && mount.carry)) {
+						if (const auto pose = MountedAt(mount, FrameClock::PlaceAt(now))) {
+							a_this->SetPosition(pose->at, true);
+							if (inIt) {
+								a_this->SetHeading(pose->vehicleHeading + mount.seatYaw);
+							}
+						}
+					}
+				}
 				a_this->UpdateNoAI(a_delta);
 				if (!graphReady) {
 					return;
@@ -1056,6 +1123,14 @@ namespace Puppets
 					DriveAnimation(a_this, still);
 				}
 				return;
+			}
+			// Riding an actor for its friend (StandInRide.h): put at its spot with its legs still, on no ground and in no water,
+			// whatever the speed and flags its states carry (the bird's speed, a seated player's character state). Aimed and
+			// drawn as ever: a rider shoots from the door.
+			if (puppet->target.riding) {
+				puppet->target.speed = 0.0f;
+				puppet->target.direction = 0.0f;
+				puppet->target.flags = StandInRide::RideFlags(puppet->target.flags);
 			}
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
@@ -1071,7 +1146,9 @@ namespace Puppets
 				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
 					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
 				}
-				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place;
+				const auto mounted = puppet->target.position;  // with a mount: its spot in our copy of the vehicle (RemotePlayers)
+				// A rider is put at its spot in its vehicle every update (Motion::riding), never glided.
+				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place && !puppet->target.riding;
 				MotionDrive::Step step;
 				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
 				auto              placeAt = now;
@@ -1126,6 +1203,12 @@ namespace Puppets
 					const auto mode = MotionDrive::MovedBy(glide, step);
 					const float played = puppet->down || !graphReady ? -1.0f : puppet->target.direction;
 					ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
+				}
+				// Riding in our copy of the vehicle: at its spot in the copy's frame, the copy's place read off the copy's own path
+				// at the same moment, so the two are drawn together however fast the bird goes. The heading stays its friend's.
+				if (puppet->target.riding && puppet->target.mount) {
+					const auto pose = MountedAt(*puppet->target.mount, placeAt);
+					puppet->target.position = pose ? pose->at : mounted;
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
@@ -1643,6 +1726,60 @@ namespace Puppets
 		}
 	}
 
+	namespace
+	{
+		// What the engine answered each puppet's last SnapIntoInteraction (by form ID), set on one of the VM's threads.
+		std::mutex                              snapAnswersLock;
+		std::unordered_map<std::uint32_t, bool> snapAnswers;
+		constexpr std::size_t                   MAX_SNAP_ANSWERS = 64;
+
+		class SnapAnswer final :
+			public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			explicit SnapAnswer(std::uint32_t a_actor) :
+				actor(a_actor)
+			{}
+
+			void CallQueued() override {}
+			void CallCanceled() override {}
+			void StartMultiDispatch() override {}
+			void EndMultiDispatch() override {}
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				const bool took = a_result.is<bool>() && RE::BSScript::get<bool>(a_result);
+				std::scoped_lock l{ snapAnswersLock };
+				if (snapAnswers.size() < MAX_SNAP_ANSWERS || snapAnswers.contains(actor)) {
+					snapAnswers[actor] = took;
+				}
+			}
+
+		private:
+			std::uint32_t actor = 0;
+		};
+	}
+
+	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ snapAnswersLock };
+		const auto       it = snapAnswers.find(a_actor->GetFormID());
+		if (it == snapAnswers.end()) {
+			return std::nullopt;
+		}
+		const bool took = it->second;
+		snapAnswers.erase(it);
+		return took;
+	}
+
+	void ForgetSnapAnswer(std::uint32_t a_actor)
+	{
+		std::scoped_lock l{ snapAnswersLock };
+		snapAnswers.erase(a_actor);
+	}
+
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way)
 	{
 		if (!a_actor || !a_furniture || !IsRegistered(a_actor)) {
@@ -1651,13 +1788,15 @@ namespace Puppets
 		bool asked = false;
 		if (a_way == Entry::kSnap) {
 			// Both ends need a script object, and a stand-in or a plain chair is bound to none until one is made for it
-			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later.
+			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later, and tells SnapAnswer what
+			// the engine answered (TakeSnapAnswer).
 			const auto self = Papyrus::BoundObject(a_actor, "Actor", true);
 			const auto target = Papyrus::BoundObject(a_furniture, "ObjectReference", true);
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer{ new SnapAnswer(a_actor->GetFormID()) };
 			asked = self && target && Papyrus::CallOn(self, "SnapIntoInteraction", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
 				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
 				a_out[0] = target;
-			});
+			}, answer);
 		} else {
 			// Only plain furniture (a seat, a bed): a workbench or a terminal activated by anyone but the player is left to the
 			// snap, rather than risk the engine opening its menu.
@@ -1681,9 +1820,16 @@ namespace Puppets
 		}
 		const auto furniture = OccupiedFurniture(a_actor);
 		const bool inArmor = a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kPowerArmor);
-		// Never a power armor frame (letting go would take the armor's state off it) nor a seat on another actor, and
+		bool       standIn = false;
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			standIn = entry && entry->kind == Kind::kPlayer;
+		}
+		// Never a power armor frame (letting go would take the armor's state off it), nor a seat on another actor but a
+		// stand-in's (StandInRideSeat put it there; a mirrored NPC on a vertibird's seat is its owner's game's to move), and
 		// not one with no AI process left (its cell went): the engine works on that process to let go.
-		const bool stood = furniture && !furniture->As<RE::Actor>() && !inArmor && a_actor->currentProcess;
+		const bool stood = furniture && (!furniture->As<RE::Actor>() || standIn) && !inArmor && a_actor->currentProcess;
 		if (stood) {
 			a_actor->StopInteractingQuick(true, false, true);
 		}
