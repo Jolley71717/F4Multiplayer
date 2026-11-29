@@ -339,8 +339,14 @@ namespace Equipment
 		return Count(a_ref, OwnGear::Change::kOwnDrop, OwnGear::Judge(OwnGear::Change::kOwnDrop, target));
 	}
 
+	namespace
+	{
+		void ClearReached();
+	}
+
 	void OnSessionStart()
 	{
+		ClearReached();
 		itemWork.clear();
 		graphWork.clear();
 		itemWorkDeferred = 0;
@@ -700,8 +706,10 @@ namespace Equipment
 		// long barrel). Here the instance extra is made first, as the engine's own instancing makes it (the mods, then the
 		// instance data they make), and the item goes in with it: a copy that comes with its instance extra keeps it, as
 		// an item handed to a companion keeps its mods. An item with neither mods nor templates is given by the console
-		// as before.
-		void Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods)
+		// as before, unless a_outfit: then it goes in with the mark of that outfit (ExtraOutfitItem, the outfit's ID, as the
+		// engine's ExtraDataList::SetOutfitItemExtra makes it), one of the actor's outfit's items to the engine
+		// (RolledGear.h: an actor with none of them has its outfit rolled again).
+		void Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit = 0)
 		{
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			RE::TESBoundObject* object = nullptr;
@@ -729,13 +737,17 @@ namespace Equipment
 					attached = 0;
 				}
 			}
-			if (!object || (!instance && object->objectTemplate.items.empty())) {
+			if (!object || (!instance && object->objectTemplate.items.empty() && a_outfit == 0)) {
 				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item).c_str());
 				return;
 			}
 			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
-			if (StandInGear::IsPlain(a_mods)) {
+			if (a_outfit != 0) {
+				extra->AddExtra(new RE::ExtraOutfitItem(a_outfit));  // the list owns it from here
+			}
+			if (StandInGear::IsPlain(a_mods) || (!instance && object->objectTemplate.items.empty())) {
 				// Theirs is a plain piece: given as it is, not with the default combination, which may be an armored one here.
+				// Or the item has no combinations at all (a raider's underwear, a hood): nothing to build.
 			} else if (instance) {
 				RE::BSTSmartPointer<RE::TBO_InstanceData> data;
 				instance->CreateBaseInstanceData(*object, data);
@@ -747,8 +759,8 @@ namespace Equipment
 				RE::BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra(*object, *extra, nullptr, true);
 			}
 			a_actor->AddInventoryItem(object, extra, 1, nullptr, nullptr, nullptr);
-			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here)", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
-				a_mods ? a_mods->mods.size() : 0);
+			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here){}", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
+				a_mods ? a_mods->mods.size() : 0, a_outfit != 0 ? std::format(", marked as its outfit {:08X}'s", a_outfit) : std::string{});
 		}
 
 		// Gives the actor its copy of one of their items as StandInGear::ChooseCopy says, and equips it, unless it wears a
@@ -904,8 +916,25 @@ namespace Equipment
 			return node;
 		}
 
-		// What the actor carries of armor and weapons, one entry an item (its stacks together).
-		std::vector<RolledGear::Held> HeldBy(RE::Actor* a_actor)
+		// The ID of the actor's own outfit, the one the engine rolls again when it holds none of its items
+		// (Actor::InitDefaultWornImpl reads its NPC's default outfit), or 0.
+		std::uint32_t OutfitOf(RE::Actor* a_actor)
+		{
+			const auto base = a_actor ? a_actor->GetObjectReference() : nullptr;
+			const auto npc = base && base->GetFormType() == RE::ENUM_FORM_ID::kNPC_ ? static_cast<RE::TESNPC*>(base) : nullptr;
+			return npc && npc->defOutfit ? npc->defOutfit->GetFormID() : 0;
+		}
+
+		// Whether the stack carries the mark of a_outfit (ExtraOutfitItem): one of the actor's outfit's items to the engine.
+		bool OutfitMarked(const RE::BGSInventoryItem::Stack& a_stack, std::uint32_t a_outfit)
+		{
+			const auto mark = a_outfit != 0 && a_stack.extra ? a_stack.extra->GetByType<RE::ExtraOutfitItem>() : nullptr;
+			return mark && mark->outfit == a_outfit;
+		}
+
+		// What the actor carries of armor and weapons, one entry an item (its stacks together). a_outfit: its outfit's ID
+		// (Held::outfit).
+		std::vector<RolledGear::Held> HeldBy(RE::Actor* a_actor, std::uint32_t a_outfit)
 		{
 			std::vector<RolledGear::Held> out;
 			const auto                    list = a_actor ? a_actor->inventoryList : nullptr;
@@ -931,6 +960,7 @@ namespace Equipment
 						worn = true;
 					}
 					it->quest = it->quest || InventoryStacks::QuestItem(stack->extra.get());
+					it->outfit = it->outfit || OutfitMarked(*stack, a_outfit);
 				}
 				if (!it->mods || worn) {
 					const auto instance = copy ? InstanceOf(*copy) : nullptr;
@@ -952,49 +982,98 @@ namespace Equipment
 
 		std::uint32_t rolledSaid = 0;  // dressings logged this run
 		constexpr std::uint32_t ROLLED_SAID_MAX = 64;
+
+		// The items a copy's own leveled sources can give (RolledGear::Walk), by our reference, kept while its NPC is the same:
+		// the walk looks at a few hundred forms, and a dressed copy is looked at again every few seconds (RolledCheck).
+		struct Reached
+		{
+			std::uint32_t     npc = 0;
+			RolledGear::Reach reach;
+		};
+		std::unordered_map<std::uint32_t, Reached> reached;
+		constexpr std::size_t                      REACHED_MAX = 512;
+
+		void ClearReached()
+		{
+			reached.clear();
+		}
+
+		const RolledGear::Reach& ReachOf(RE::Actor* a_actor)
+		{
+			const auto id = a_actor->GetFormID();
+			const auto base = a_actor->GetObjectReference();
+			const auto npc = base ? base->GetFormID() : 0;
+			if (const auto it = reached.find(id); it != reached.end() && it->second.npc == npc) {
+				return it->second.reach;
+			}
+			// What its own game could have rolled for it: its own NPC (a leveled one's is the roll its game made), and for a
+			// leveled one the NPC it was placed as and the roll's templates.
+			std::vector<RolledGear::Root> roots;
+			const auto                    leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+			if (npc != 0) {
+				roots.push_back({ npc, leveled != nullptr });
+			}
+			if (leveled) {
+				if (leveled->originalBase) {
+					roots.push_back({ leveled->originalBase->GetFormID(), false });
+				}
+				for (const auto slot : leveled->templates) {
+					if (slot) {
+						roots.push_back({ slot->GetFormID(), true });
+					}
+				}
+			}
+			if (reached.size() >= REACHED_MAX) {
+				reached.clear();  // copies come and go; the next look walks again
+			}
+			auto& entry = reached[id];
+			entry = { npc, RolledGear::Walk(roots, LookGear) };
+			return entry.reach;
+		}
+
+		// The dressing that makes a_actor match a_report (RolledGear::Make), from what it carries now. a_outfit: its outfit's ID.
+		RolledGear::Plan PlanRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given, const RolledGear::Reach& a_reach,
+			std::uint32_t a_outfit)
+		{
+			const RolledGear::Owner owner{ a_report.items, a_report.carried, a_report.mods };
+			auto                    held = HeldBy(a_actor, a_outfit);
+			for (auto& item : held) {
+				item.given = std::ranges::contains(a_given, item.item);
+			}
+			const auto wearable = [](std::uint32_t a_item) {
+				const auto form = RE::TESForm::GetFormByID(a_item);
+				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
+			};
+			// What an earlier dressing gave it is its own from then on (a_given, RolledGear::Rollable): left as it is, never given again.
+			const auto rolled = [&](std::uint32_t a_item) { return RolledGear::Rollable(a_reach, a_given, a_item); };
+			// An armor piece may carry its outfit's mark (an outfit holds armor and leveled lists of armor), when it has an outfit.
+			const auto outfitPiece = [&](std::uint32_t a_item) {
+				const auto form = a_outfit != 0 ? RE::TESForm::GetFormByID(a_item) : nullptr;
+				return form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO;
+			};
+			return RolledGear::Make(owner, held, rolled, wearable, SlotsOf, InHand, ModHere, outfitPiece);
+		}
+
+		bool MayDressRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
+		{
+			return a_actor && a_report.rolledRead && !a_actor->IsDead(false) && !InPowerArmor(a_actor);
+		}
 	}
 
 	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given)
 	{
 		Rolled out;
-		if (!a_actor || !a_report.rolledRead || a_actor->IsDead(false) || InPowerArmor(a_actor) || !MayChange(a_actor, OwnGear::Change::kDressCopy) ||
-			!ReadyForItems(a_actor, "WearRolled")) {
+		if (!MayDressRolled(a_actor, a_report) || !MayChange(a_actor, OwnGear::Change::kDressCopy) || !ReadyForItems(a_actor, "WearRolled")) {
 			return out;
 		}
 		MainThread::Assert("Equipment::WearRolled");
 		out.ready = true;
 		const WorkMark done{ a_actor };
 		const auto     id = a_actor->GetFormID();
-
-		// What its own game could have rolled for it: its own NPC (a leveled one's is the roll its game made), and for a
-		// leveled one the NPC it was placed as and the roll's templates.
-		std::vector<RolledGear::Root> roots;
-		const auto                    leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
-		if (const auto npc = a_actor->GetNPC()) {
-			roots.push_back({ npc->GetFormID(), leveled != nullptr });
-		}
-		if (leveled) {
-			if (leveled->originalBase) {
-				roots.push_back({ leveled->originalBase->GetFormID(), false });
-			}
-			for (const auto slot : leveled->templates) {
-				if (slot) {
-					roots.push_back({ slot->GetFormID(), true });
-				}
-			}
-		}
-		const auto reach = RolledGear::Walk(roots, LookGear);
+		const auto     outfit = OutfitOf(a_actor);
+		const auto&    reach = ReachOf(a_actor);
 		out.cut = reach.cut;
-
-		const RolledGear::Owner owner{ a_report.items, a_report.carried, a_report.mods };
-		const auto              held = HeldBy(a_actor);
-		const auto              wearable = [](std::uint32_t a_item) {
-			const auto form = RE::TESForm::GetFormByID(a_item);
-			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
-		};
-		// What an earlier dressing gave it is its own from then on (a_given, RolledGear::Rollable): left as it is, never given again.
-		const auto rolled = [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, a_given, a_item); };
-		const auto plan = RolledGear::Make(owner, held, rolled, wearable, SlotsOf, InHand, ModHere);
+		const auto plan = PlanRolled(a_actor, a_report, a_given, reach, outfit);
 		out.changed = plan.Changes();
 		out.later = plan.later;
 
@@ -1011,7 +1090,9 @@ namespace Equipment
 			++out.unequipped;
 		}
 		for (const auto item : plan.give) {
-			Give(a_actor, item, StandInGear::ModsOf(a_report.mods, item));
+			// The owner's worn armor goes in as one of the copy's outfit's items (RolledGear.h): with none of them left, the
+			// engine would roll its outfit again and put that on.
+			Give(a_actor, item, StandInGear::ModsOf(a_report.mods, item), std::ranges::contains(plan.outfit, item) ? outfit : 0);
 			if (!std::ranges::contains(a_given, item)) {
 				a_given.push_back(item);
 			}
@@ -1025,11 +1106,56 @@ namespace Equipment
 		HoldThrowable(a_actor, a_report.items);
 		if (out.changed && rolledSaid < ROLLED_SAID_MAX) {
 			++rolledSaid;
-			REX::INFO("Equipment: {:08X} dressed as its owner's game rolled it (player {}): took {}, gave {}, took off {}, put on {}{} (its own lists give {} items{})", id,
-				a_report.playerId, ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip), plan.later ? ", its gun's new copy given in a moment" : "",
-				reach.items.size(), reach.cut ? ", the walk cut short" : "");
+			REX::INFO("Equipment: {:08X} dressed as its owner's game rolled it (player {}): took {}, gave {} ({} of them as its outfit {:08X}'s), took off {}, put on {}{} (its own lists "
+					  "give {} items{})",
+				id, a_report.playerId, ListOf(plan.take), ListOf(plan.give), ListOf(plan.outfit), outfit, ListOf(plan.unequip), ListOf(plan.equip),
+				plan.later ? ", its gun's new copy given in a moment" : "", reach.items.size(), reach.cut ? ", the walk cut short" : "");
 		}
 		return out;
+	}
+
+	std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !a_actor->Get3D()) {
+			return std::nullopt;
+		}
+		const auto plan = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), OutfitOf(a_actor));
+		if (plan.Empty()) {
+			return std::nullopt;
+		}
+		return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+	}
+
+	std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor)
+	{
+		std::vector<std::uint32_t> out;
+		const auto                 outfit = OutfitOf(a_actor);
+		const auto                 list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list || outfit == 0) {
+			return out;
+		}
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || entry.GetCount() == 0) {
+					continue;
+				}
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (OutfitMarked(*stack, outfit)) {
+						out.push_back(entry.object->GetFormID());
+						break;
+					}
+				}
+			}
+		}
+		std::ranges::sort(out);
+		out.erase(std::unique(out.begin(), out.end()), out.end());
+		return out;
+	}
+
+	std::uint32_t OutfitId(RE::Actor* a_actor)
+	{
+		return OutfitOf(a_actor);
 	}
 
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)

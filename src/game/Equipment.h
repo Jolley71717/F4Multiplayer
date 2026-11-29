@@ -114,6 +114,17 @@ namespace Equipment
 	// moment later, isn't given twice meanwhile. What this dressing gives is added to it.
 	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given);
 
+	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, in a
+	// frame, no 3D), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
+	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back
+	// on; a copy is looked at again every few seconds (NpcSync) and dressed again when this says so.
+	[[nodiscard]] std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
+	// The items the actor holds that carry the mark of its own outfit (ExtraOutfitItem), sorted: the engine rolls its outfit
+	// again when there are none. And that outfit's ID (its NPC's default outfit), 0 for none. For `gear <ref>`.
+	[[nodiscard]] std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor);
+	[[nodiscard]] std::uint32_t              OutfitId(RE::Actor* a_actor);
+
 	// Dresses a friend's stand-in (a puppet of this game, not an NPC of its world) over what it wears: gives it these
 	// items if it doesn't have them and equips those it doesn't wear yet, and takes off any other armor or weapon it
 	// wears; the rest of its inventory is left alone. What it has on already is left alone too: two console scripts

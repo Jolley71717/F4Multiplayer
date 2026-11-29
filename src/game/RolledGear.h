@@ -34,8 +34,17 @@
 // - what it wears that the owner's copy only carries is taken off.
 // What its lists can't give is never given (a unique, a power armor piece, a settler's armor the host handed over), and
 // what they can't give is never taken (what this game's story or player gave it). Where the owner wears something that
-// can't be had here, the copy keeps its own in that slot. Pure, so it can be tested without the game:
-// tests/RolledGearTests.cpp.
+// can't be had here, the copy keeps its own in that slot.
+// The outfit's items carry its mark (ExtraOutfitItem, the outfit's ID on the stack), and the engine rolls the outfit
+// afresh whenever the actor holds none of them: Actor::InitDefaultWornImpl (1.11.240 +CA8BE0), which the AI runs again
+// and again (AIProcess::CheckforNewPackage_High and others) and the NPC's parts as its 3D is built, asks
+// TESObjectREFR::HasOutfitItems and, when there is none, adds every entry of the outfit again (AddOutfitFunctor, rolled
+// at the actor's level), then puts the outfit's items on. The rig's raiders lost every piece of their outfit's roll to a
+// dressing (their own leathers, underwear and hood taken, the owner's given unmarked) and had a new hood, leg piece and
+// underwear on them a few seconds later. So the owner's worn armor a copy is given carries the copy's outfit's mark
+// (Plan::outfit), and a dressing never leaves a copy that had marked items without one (it swaps one of the owner's it
+// holds unmarked for a marked one). A marked piece the owner only carries is swapped for an unmarked one rather than taken
+// off: the engine puts its outfit's items back on. Pure, so it can be tested without the game: tests/RolledGearTests.cpp.
 namespace RolledGear
 {
 	using Slots = std::uint64_t;
@@ -150,6 +159,8 @@ namespace RolledGear
 		bool          quest = false;  // a stack of it is a quest's: never taken
 		// The mods on its worn copy (else its first), nullopt for a copy without an instance extra (StandInGear::ChooseCopy).
 		std::optional<std::vector<Protocol::ItemMod>> mods;
+		bool outfit = false;  // a stack of it carries the mark of the copy's own outfit (ExtraOutfitItem)
+		bool given = false;   // an earlier dressing gave it (Rollable's a_given): only ever swapped for a marked one of itself
 	};
 
 	// What the owner's copy wears and carries (Protocol::NpcEquipment with rolledRead).
@@ -166,6 +177,7 @@ namespace RolledGear
 		std::vector<std::uint32_t> take;     // every stack of it out (a quest's kept)
 		std::vector<std::uint32_t> unequip;  // taken off, kept
 		std::vector<std::uint32_t> give;     // one of it, built with the owner's mods (StandInGear::ModsOf of Owner::mods)
+		std::vector<std::uint32_t> outfit;   // of give: given with the mark of the copy's outfit (the owner wears it)
 		std::vector<std::uint32_t> equip;    // put on
 		bool later = false;                  // a gun in its hand was only taken away: dress again REGIVE_GAP from now
 
@@ -178,9 +190,11 @@ namespace RolledGear
 	// a_rolled(item): the copy's own leveled sources can give it (Reach::Has). a_wearable(item): an armor piece or weapon of
 	// this game, not a power armor piece or frame item, not made at runtime: what may be given or put on. a_slots(item): see
 	// GearPlan::Slots. a_inHand(item): a weapon held in the hand (not a grenade or mine). a_resolves(mod): this game has the
-	// mod (StandInGear::Buildable).
-	template <class Rolled, class Wearable, class SlotsOf, class InHand, class Resolves>
-	Plan Make(const Owner& a_owner, const std::vector<Held>& a_copy, Rolled&& a_rolled, Wearable&& a_wearable, SlotsOf&& a_slots, InHand&& a_inHand, Resolves&& a_resolves)
+	// mod (StandInGear::Buildable). a_outfitPiece(item): an armor piece, and the copy has an outfit of its own: what may carry
+	// its outfit's mark (Plan::outfit).
+	template <class Rolled, class Wearable, class SlotsOf, class InHand, class Resolves, class OutfitPiece>
+	Plan Make(const Owner& a_owner, const std::vector<Held>& a_copy, Rolled&& a_rolled, Wearable&& a_wearable, SlotsOf&& a_slots, InHand&& a_inHand, Resolves&& a_resolves,
+		OutfitPiece&& a_outfitPiece)
 	{
 		Plan       plan;
 		const auto ownerWears = [&](std::uint32_t a_item) { return std::ranges::contains(a_owner.worn, a_item); };
@@ -224,10 +238,19 @@ namespace RolledGear
 					} else {
 						regiven.push_back(held.item);
 						plan.give.push_back(held.item);
+						if (a_outfitPiece(held.item)) {
+							plan.outfit.push_back(held.item);
+						}
 					}
 				}
 			} else if (held.worn && (a_slots(held.item) & unmatched) == 0) {
-				plan.unequip.push_back(held.item);
+				if (held.outfit) {
+					// Its outfit's: taken off, the engine would put it on again. Swapped for one without the mark, carried.
+					plan.take.push_back(held.item);
+					plan.give.push_back(held.item);
+				} else {
+					plan.unequip.push_back(held.item);
+				}
 			}
 		}
 
@@ -240,19 +263,46 @@ namespace RolledGear
 			}
 		}
 
-		// The owner's items it lacks, worn ones first.
-		const auto give = [&](std::uint32_t a_item) {
+		// The owner's items it lacks, worn ones first: those carry the copy's outfit's mark (armor), the carried ones don't.
+		const auto give = [&](std::uint32_t a_item, bool a_worn) {
 			if (!heldOf(a_item) && ours(a_item) && !std::ranges::contains(plan.give, a_item)) {
 				plan.give.push_back(a_item);
+				if (a_worn && a_outfitPiece(a_item)) {
+					plan.outfit.push_back(a_item);
+				}
 			}
 		};
 		for (const auto item : a_owner.worn) {
 			if ((a_slots(item) & kept) == 0) {
-				give(item);
+				give(item, true);
 			}
 		}
 		for (const auto item : a_owner.carried) {
-			give(item);
+			give(item, false);
+		}
+
+		// Never the last of its outfit's marked items taken with none given: the engine would roll its outfit again. One of
+		// the owner's worn pieces it holds unmarked (of its roll, or one an earlier dressing gave it unmarked) is swapped for a
+		// marked one. A copy that had none marked is left so.
+		const auto marked = [&](bool a_after) {
+			std::size_t count = 0;
+			for (const auto& held : a_copy) {
+				count += held.outfit && (!a_after || !std::ranges::contains(plan.take, held.item)) ? 1 : 0;
+			}
+			return count + (a_after ? plan.outfit.size() : 0);
+		};
+		if (marked(false) != 0 && marked(true) == 0) {
+			for (const auto item : a_owner.worn) {
+				const auto held = heldOf(item);
+				if (held && !held->quest && (ours(item) || (held->given && a_wearable(item))) && a_outfitPiece(item) && !std::ranges::contains(plan.take, item) &&
+					(a_slots(item) & kept) == 0) {
+					plan.take.push_back(item);
+					plan.give.push_back(item);
+					plan.outfit.push_back(item);
+					regiven.push_back(item);
+					break;
+				}
+			}
 		}
 
 		for (const auto item : a_owner.worn) {

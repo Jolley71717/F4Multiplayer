@@ -1,6 +1,7 @@
 #include "Test.h"
 #include "game/RolledGear.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <vector>
@@ -18,6 +19,7 @@ namespace
 	using RolledGear::Plan;
 	using RolledGear::Root;
 	using RolledGear::Slots;
+	using List = std::vector<std::uint32_t>;
 
 	// Forms of a made-up game.
 	constexpr std::uint32_t LVL_RAIDER = 0x00047162;      // the NPC a raider is placed as (its template is the list)
@@ -124,12 +126,37 @@ namespace
 		return true;
 	}
 
-	Plan Dress(const Owner& a_owner, const std::vector<Held>& a_copy, const RolledGear::Reach& a_reach = RaiderReach())
+	// The copy has no outfit of its own (Plan::outfit stays empty), or has one: its armor may carry the outfit's mark.
+	bool NoOutfit(std::uint32_t)
 	{
-		return RolledGear::Make(a_owner, a_copy, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, Wearable, SlotsOf, InHand, Here);
+		return false;
 	}
 
-	using List = std::vector<std::uint32_t>;
+	bool OutfitArmor(std::uint32_t a_item)
+	{
+		return !InHand(a_item) && a_item != MOLOTOV;
+	}
+
+	Plan Dress(const Owner& a_owner, const std::vector<Held>& a_copy, const RolledGear::Reach& a_reach = RaiderReach())
+	{
+		return RolledGear::Make(a_owner, a_copy, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, Wearable, SlotsOf, InHand, Here, NoOutfit);
+	}
+
+	// The same, for a copy with an outfit of its own.
+	Plan DressOutfit(const Owner& a_owner, const std::vector<Held>& a_copy, const List& a_given = {})
+	{
+		const auto reach = RaiderReach();
+		return RolledGear::Make(a_owner, a_copy, [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, a_given, a_item); }, Wearable, SlotsOf, InHand, Here, OutfitArmor);
+	}
+
+	// An item the copy carries: worn or not, with its outfit's mark or not.
+	Held Item(std::uint32_t a_item, bool a_worn, bool a_marked)
+	{
+		Held held{ a_item, a_worn };
+		held.outfit = a_marked;
+		return held;
+	}
+
 }
 
 // --- the walk -----------------------------------------------------------------------------------------------------
@@ -208,7 +235,7 @@ TEST("rolled gear: what a dressing gave the copy is its own: a pickpocketed knif
 	const auto  reach = RaiderReach();
 	List        given;
 	const auto  rollable = [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, given, a_item); };
-	const auto  dress = [&](const Owner& a_owner, const std::vector<Held>& a_copy) { return RolledGear::Make(a_owner, a_copy, rollable, Wearable, SlotsOf, InHand, Here); };
+	const auto  dress = [&](const Owner& a_owner, const std::vector<Held>& a_copy) { return RolledGear::Make(a_owner, a_copy, rollable, Wearable, SlotsOf, InHand, Here, NoOutfit); };
 	const Owner owner{ .worn = { LEATHERS, KNIFE } };
 	// The rig's raider: the knife is given (Equipment::WearRolled notes it).
 	const auto first = dress(owner, { { LEATHERS, true }, { POOL_CUE, true } });
@@ -345,6 +372,88 @@ TEST("rolled gear: a grenade of our roll the owner lacks goes; theirs is given")
 	const auto              plan = Dress(owner, copy);
 	CHECK((plan.give == List{ MOLOTOV }));
 	CHECK((plan.equip == List{ MOLOTOV }));
+}
+
+// --- the outfit's mark ----------------------------------------------------------------------------------------------
+// The engine rolls an actor's outfit again whenever it holds none of the items marked as its outfit's
+// (Actor::InitDefaultWornImpl asks TESObjectREFR::HasOutfitItems, and the AI runs it again and again). On the rig the
+// dressing took every piece of each raider copy's own outfit roll and gave the owner's unmarked: a few seconds later each
+// copy had a new hood, leg piece or underwear on as well.
+
+TEST("rolled gear: the rig's raider: the owner's worn armor goes in marked as the copy's outfit's, its weapon not")
+{
+	const Owner             owner{ .worn = { HARNESS, KNIFE } };
+	const std::vector<Held> copy{ Item(LEATHERS, true, true), Item(GOGGLES, true, true), Item(POOL_CUE, true, false) };
+	const auto              plan = DressOutfit(owner, copy);
+	CHECK((plan.take == List{ LEATHERS, GOGGLES, POOL_CUE }));  // every marked piece of its own roll
+	CHECK((plan.give == List{ HARNESS, KNIFE }));
+	CHECK((plan.outfit == List{ HARNESS }));  // so it still holds one of its outfit's items
+	CHECK((plan.equip == List{ HARNESS, KNIFE }));
+	// What the rig ran: nothing marked, and the copy left with none of its outfit's items.
+	CHECK(Dress(owner, copy).outfit.empty());
+}
+
+TEST("rolled gear: a dressing never takes the last marked item without one: an unmarked piece of the owner's is swapped")
+{
+	// Ours wears the owner's body piece unmarked (from another list of its roll) and marked goggles the owner lacks.
+	const Owner             owner{ .worn = { LEATHERS, KNIFE } };
+	const std::vector<Held> copy{ Item(LEATHERS, true, false), Item(GOGGLES, true, true), Item(KNIFE, true, false) };
+	const auto              plan = DressOutfit(owner, copy);
+	CHECK((plan.take == List{ GOGGLES, LEATHERS }));
+	CHECK((plan.give == List{ LEATHERS }));
+	CHECK((plan.outfit == List{ LEATHERS }));
+	CHECK((plan.equip == List{ LEATHERS }));
+	// A copy that had none marked (an NPC whose armor comes from its inventory's lists) is left so: nothing swapped.
+	const std::vector<Held> unmarked{ Item(LEATHERS, true, false), Item(GOGGLES, true, false), Item(KNIFE, true, false) };
+	const auto              left = DressOutfit(owner, unmarked);
+	CHECK((left.take == List{ GOGGLES }));
+	CHECK(left.give.empty());
+	CHECK(left.outfit.empty());
+	// One still marked after the takes: nothing swapped either.
+	const std::vector<Held> stillMarked{ Item(LEATHERS, true, true), Item(GOGGLES, true, true), Item(KNIFE, true, false) };
+	const auto              kept = DressOutfit(owner, stillMarked);
+	CHECK((kept.take == List{ GOGGLES }));
+	CHECK(kept.give.empty());
+}
+
+TEST("rolled gear: a marked piece the owner only carries is swapped for an unmarked one, not taken off")
+{
+	// Taken off, the engine would put its outfit's piece on again.
+	const Owner             owner{ .worn = { LEATHERS }, .carried = { GOGGLES } };
+	const std::vector<Held> copy{ Item(LEATHERS, true, true), Item(GOGGLES, true, true) };
+	const auto              plan = DressOutfit(owner, copy);
+	CHECK((plan.take == List{ GOGGLES }));
+	CHECK((plan.give == List{ GOGGLES }));
+	CHECK(plan.outfit.empty());
+	CHECK(plan.unequip.empty());
+	CHECK(plan.equip.empty());
+	// Unmarked, it is only taken off, as before.
+	const std::vector<Held> unmarked{ Item(LEATHERS, true, true), Item(GOGGLES, true, false) };
+	const auto              off = DressOutfit(owner, unmarked);
+	CHECK((off.unequip == List{ GOGGLES }));
+	CHECK(off.take.empty());
+}
+
+TEST("rolled gear: a dressed copy looked at again matches; one the engine rolled again is put right and keeps a mark")
+{
+	const Owner owner{ .worn = { HARNESS, KNIFE } };
+	const List  given{ HARNESS, KNIFE };
+	// After the dressing: the owner's harness marked, its knife: a second look (NpcSync's CheckRolled) finds nothing to do.
+	CHECK(DressOutfit(owner, { Item(HARNESS, true, true), Item(KNIFE, true, false) }, given).Empty());
+	// What the rig's copies had a few seconds after a dressing that gave the harness unmarked: the engine's new roll of the
+	// outfit, goggles on and leathers carried (the body slot was the harness's). Its new pieces go, and the harness it was
+	// given is swapped for a marked one, or the engine would roll the outfit again.
+	const std::vector<Held> rolledAgain{ Item(HARNESS, true, false), Item(KNIFE, true, false), Item(GOGGLES, true, true), Item(LEATHERS, false, true) };
+	std::vector<Held>       withGiven = rolledAgain;
+	withGiven[0].given = true;
+	withGiven[1].given = true;
+	const auto plan = DressOutfit(owner, withGiven, given);
+	CHECK((plan.take == List{ GOGGLES, LEATHERS, HARNESS }));
+	CHECK((plan.give == List{ HARNESS }));
+	CHECK((plan.outfit == List{ HARNESS }));
+	CHECK((plan.equip == List{ HARNESS }));
+	// The knife it was given is never taken or given again.
+	CHECK(!std::ranges::contains(plan.take, KNIFE));
 }
 
 TEST("rolled gear: a copy the engine keeps undoing is given up on until its owner's report changes")

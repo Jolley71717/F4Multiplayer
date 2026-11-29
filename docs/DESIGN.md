@@ -549,8 +549,21 @@
   Never our companion, a friend's or a workshop's settler (their gear is what a player gave them). The copy is dressed
   when it is mirrored (placed before the report came, loaded again after its cell unloaded) and when a new report comes;
   one the engine undoes 6 times in a row is left as it is until its owner's gear changes. A corpse keeps what it was
-  dressed in, so the shared loot is the owner's. `net status`: `gearRolled=` dressings/taken/given/kept own/given up;
-  `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, for comparing two games.
+  dressed in, so the shared loot is the owner's.
+  The outfit's mark: the engine marks each item an outfit gave (`ExtraOutfitItem`, the outfit's ID on the stack) and
+  rolls the outfit afresh whenever the actor holds none of them: `Actor::InitDefaultWornImpl` (1.11.240 +CA8BE0), which
+  the AI runs again and again (`AIProcess::CheckforNewPackage_High` and others) and the NPC's parts as its 3D is built,
+  asks `TESObjectREFR::HasOutfitItems`, and with none adds every entry of the outfit again (rolled at the actor's level)
+  and puts the outfit's items on. The rig's first run (2026-11-29) took every piece of each raider copy's own roll and
+  gave the owner's unmarked: a few seconds later each copy wore a new hood, leg or arm piece as well. So the owner's
+  worn armor a copy is given carries the copy's outfit's mark, a dressing that would take the last marked item swaps one
+  of the owner's pieces the copy holds unmarked for a marked one, and a marked piece the owner only carries is swapped
+  for an unmarked one (taken off, the engine would put it on again). A dressed copy is looked at again every 2 s while
+  loaded (`NpcSync`'s CheckRolled; `Equipment::RolledCheck`, read only) and dressed again when the engine changed it
+  anyway, at most 6 times in a row. `net status`: `gearRolled=` dressings/taken/given/kept own/given up/found changed
+  since; `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
+  the items that carry its mark, and for a copy its owner's last report and `match=yes`, what a dressing would do, or
+  `unloaded` (no 3D, not dressed), for comparing two games (`tools/rig/gearcmp.sh` spawns leveled NPCs and compares them).
 - Mods on the NPC itself (protocol 83, `ActorMods.h`, game-free and tested): a robot's parts from the robot workbench
   (Automatron: Ada's arms, legs, head, torso, armor and paint) are mods attached to the robot's own reference, not items
   it wears, so a friend saw the robot as it was before the workbench (a Nexus report on 0.16.0). The gear report now
