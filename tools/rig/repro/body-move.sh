@@ -71,7 +71,7 @@ NPC_SOURCE=spawn; [ -n "$NPC_REFS" ] && NPC_SOURCE=world
 RAIDER=${RAIDER:-001AE38D}     # the raider base the rig's spawn scripts use (infinite-health.sh, vats-enter.sh, friendbot.sh)
 SCENE_FROM=${SCENE_FROM:-"-80300 89550"}   # just past Sanctuary's coc marker, on the road (steps.sh MARKER_SPOT)
 SCENE_TO=${SCENE_TO:-"-79600 88900"}       # on along the road (steps.sh PARK_SPOT): where the VM's player waits
-SPAWN_AT=${SPAWN_AT:-250}      # how far ahead of the host the raiders are made
+SPAWN_AT=${SPAWN_AT:-300}      # how far ahead of the host the raiders are made (an outdoor spawnenemies radius must be 256 or more)
 PAIR_SIDE=${PAIR_SIDE:-120}    # the host turns this many units to the side of raider A before the second: they stand ~120 apart
 REACH_GATE=${REACH_GATE:-30}   # seconds a mover's walk has, at set-up, to get within the grab's reach of corpse A
 DEATH_FAR=${DEATH_FAR:-600}    # bodies further apart than this before a step are not one body
@@ -231,8 +231,16 @@ if [ $NPC_SOURCE = spawn ]; then
 	sleep 1; dc host "turnto $A 300 aim 0 $PAIR_SIDE" >/dev/null; sleep 1
 	B=$(make_raider) || { say "set-up: the host's game made no second raider: one corpse"; B=""; }
 	say "set-up: the host's game made raiders $A${B:+ and $B} (dev spawnenemies $RAIDER, $SPAWN_AT ahead), held where they stand (console setrestrained)"
-	# copy <host's ref> [not]: the VM's copy of it, alive, made at runtime (another form id), within 60 units of where it stands
-	_copy() { local i; i=$(dc host "refinfo $1"); COPY=$(dc vm "enemies like any $(field "$i" x | cut -d. -f1) $(field "$i" y | cut -d. -f1) 60" | grep 'made=true' | grep -oE '^[0-9A-F]{8}'); [ -n "$COPY" ] && [ "$COPY" != "$2" ]; }
+	# copy <host's ref> [not]: the VM's copy of it, alive, made at runtime (another form id), within 300 units of where it stands
+	# (the copy is placed where the host's raider was made and can stand off from it; a 60-unit search found none on 2026-11-28)
+	# the nearest such copy to the host's raider (two raiders stand ~120 apart, so the first listed may be the other's copy)
+	_copy() {
+		local i x y; i=$(dc host "refinfo $1"); x=$(field "$i" x | cut -d. -f1); y=$(field "$i" y | cut -d. -f1)
+		COPY=$(dc vm "enemies like any $x $y 300" | grep 'made=true' | grep -v "^${2:-none} " |
+			awk -v X="$x" -v Y="$y" '{ id=$1; for (k = 1; k <= NF; k++) { if ($k ~ /^x=/) cx = substr($k, 3); if ($k ~ /^y=/) cy = substr($k, 3) }
+				d = (cx - X) ^ 2 + (cy - Y) ^ 2; if (best == "" || d < bd) { best = id; bd = d } } END { print best }')
+		[ -n "$COPY" ]
+	}
 	if ! wait_for 10 _copy "$A"; then
 		say "set-up: the VM's game shows no copy yet (the raiders are not hostile on their own): made to fight the host's player by console startcombat"
 		for r in $A $B; do dc host "console $r.startcombat 14" >/dev/null; done
