@@ -1,0 +1,273 @@
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+
+#include "game/StandInRide.h"
+#include "game/StandInSeat.h"
+
+// A friend riding an actor (StandInRide.h: a vertibird, or any other actor the engine seats a player on) is shown seated in
+// it: their stand-in is put in a seat of OUR copy of that actor through the engine's own furniture path, so the engine
+// plays the passenger pose (the bird's own furniture graph, Furniture\Vertibird\..., which it swaps in only for an actor
+// in that bird's seat). Without this the stand-in rode standing at their spot with its legs still (StandInRide's ride).
+//
+// The way in is the game's own way for passengers: Papyrus Actor.SnapIntoInteraction on the bird, as Fallout4.esm's
+// scripts put a companion (BoS303QuestScript.AllAboard, the CompanionRidesVertibird package's fragment) or a quest's
+// passenger (BoSVBAliasBoardingScript.OnActivate, Danse among them) in a vertibird. The engine picks the seat (no call
+// takes a marker): a free one the stand-in may use. A marker that asks its actor for a keyword (the pilot's, the door
+// gunner's turret seat) is not one a stand-in has, and one somebody sits in (our player, Danse) is taken. The stand-in is
+// put at their spot in our copy as it is sent in (Puppets keeps it there), so the seat nearest it is theirs when that one
+// is free. Once in, the seat has it; a seat found not to carry it (its AI is off: Puppets) has it put at the seat's own
+// spot in our copy each update, turned as the seat is (CARRY_OFF).
+//
+// When it is never tried, or stood up at once:
+// - only while our own player rides that same actor (not on the way on or off: getting on is theirs alone), and only once
+//   it has flown TAKEN_OFF from where it stood as our player got on. Nobody boards a flying bird, so the seats our player,
+//   our quest's passengers and our companions were put in are all taken by then: a stand-in never takes the seat our
+//   player is to board or a quest is to put Danse in. A friend riding a bird we are not on rides standing (StandInRide).
+// - only while the stand-in rides in our copy (StandInRide::Why::kInOurCopy: ours loaded, here, of their race, where theirs
+//   flies), never during a loading screen, while they are down, or in power armor (theirs or the stand-in's: the frames'
+//   own furniture path holds a stand-in in armor, and letting it out of other furniture takes the armor off).
+// - never while their weapon is drawn (the door gun, a fight), nor until it has been holstered HOLSTERED_FOR: they ride
+//   standing then, aimed and drawn as StandInRide has them. At most MAX_SEATINGS times for one stand-in, so a friend
+//   drawing and holstering all flight long does not have it sat down and stood up each time.
+// - a stand-in that is found off its seat's spot by more than SEAT_OFF for OFF_GRACE (something else moves it, its seat
+//   does not carry it) is stood up, and not sent in again on that ride.
+// - it gets up as its friend does (their ride ends at want-to-stand), as our player gets off, as ours goes from under it
+//   (unloaded, deleted, elsewhere), before a loading screen, and before the stand-in is deleted (a save, out of range,
+//   their leaving): never left seated in a bird nobody rides. After a save it comes back riding standing and is sent in
+//   again by these same rules.
+// Kept free of the game so it can be tested.
+namespace StandInRideSeat
+{
+	using Duration = std::chrono::steady_clock::duration;
+	using StandInRide::Vec;
+
+	// How far our player's bird has flown from where it stood as they got on before a stand-in is sent into it.
+	constexpr float TAKEN_OFF = 256.0f;
+	// A seated stand-in is left to the engine's seat until it is found this far off the seat's spot in our copy (a frame or
+	// two of a fast bird's flight): the seat does not carry it then, and it is put on that spot each update (Puppets'
+	// Mount::carry). Found SEAT_OFF off it for OFF_GRACE even so, it is stood up and not sent in again on that ride.
+	constexpr float CARRY_OFF = 48.0f;
+	constexpr float SEAT_OFF = 128.0f;
+	constexpr auto  OFF_GRACE = std::chrono::seconds(1);
+
+	inline bool Carry(float a_off) { return std::isfinite(a_off) && a_off > CARRY_OFF; }
+	// Snaps tried, and how long each is given (the VM runs it a frame or more later).
+	constexpr int  MAX_TRIES = 3;
+	constexpr auto ENTRY_WAIT = std::chrono::seconds(2);
+	// Their weapon holstered this long before the stand-in sits down again.
+	constexpr auto HOLSTERED_FOR = std::chrono::seconds(3);
+	// Times one stand-in is seated on one ride at most.
+	constexpr int MAX_SEATINGS = 3;
+
+	// Our own player on an actor: they ride it (StandInRide::Rides: the engine has them in it, not getting off).
+	constexpr bool OurAboard(bool a_occupiesIt, std::int32_t a_sitState)
+	{
+		using enum StandInSeat::SitState;
+		const auto state = static_cast<StandInSeat::SitState>(a_sitState);
+		return a_occupiesIt && state != kWantToStand && state != kWantToWake;
+	}
+
+	// The actor our player rides, and how far it has gone from where it stood as they got on (the farthest yet, so a bird
+	// circling back over its pad has still taken off).
+	struct Board
+	{
+		std::uint32_t vehicle = 0;
+		Vec           from;
+		float         farthest = 0.0f;
+
+		// a_vehicle: the actor our player rides now (0 none); a_at: where it is.
+		void Update(std::uint32_t a_vehicle, const Vec& a_at)
+		{
+			if (a_vehicle != vehicle) {
+				vehicle = a_vehicle;
+				from = a_at;
+				farthest = 0.0f;
+			}
+			if (vehicle != 0) {
+				const float gone = StandInRide::Distance(from, a_at);
+				if (std::isfinite(gone)) {
+					farthest = (std::max)(farthest, gone);
+				}
+			}
+		}
+
+		[[nodiscard]] bool TakenOff(std::uint32_t a_vehicle) const { return a_vehicle != 0 && vehicle == a_vehicle && farthest >= TAKEN_OFF; }
+	};
+
+	struct Facts
+	{
+		bool     riding = false;     // their status names a ride
+		bool     inOurCopy = false;  // the stand-in rides in our copy of it (StandInRide::Why::kInOurCopy)
+		bool     ourAboard = false;  // our player rides that same actor (OurAboard)
+		bool     takenOff = false;   // ... and it has flown TAKEN_OFF since they got on (Board::TakenOff)
+		bool     loading = false;    // a loading screen is up
+		bool     ready = false;      // the stand-in has had its 3D and AI process StandInSeat::READY_AFTER
+		bool     armor = false;      // they, or their stand-in, are in power armor
+		bool     down = false;       // they are down
+		bool     drawn = false;      // their weapon is drawn
+		Duration holstered{};        // since it was last seen drawn (or since the ride began)
+		bool     inTarget = false;   // the stand-in is in a seat of our copy
+		bool     inOther = false;    // the stand-in is in a seat on another actor
+		Duration offFor{};           // in it, off its seat's spot by more than SEAT_OFF this long
+		int      tries = 0;          // snaps tried since it was last seated (or the ride began)
+		Duration sinceTried{};       // since the last
+		int      seatings = 0;       // times this stand-in was seated on this ride
+		bool     gaveUp = false;     // its seat did not carry it on this ride
+	};
+
+	enum class Act
+	{
+		kRide,    // it rides standing (StandInRide), not held
+		kEnter,   // the next snap is sent, and it is held (kept at their spot in our copy until it is in)
+		kWait,    // held while the last snap has its ENTRY_WAIT
+		kSeated,  // in our copy's seat: held there, kept at its seat's spot
+		kStand,   // taken out of the seat at once; it rides standing again
+	};
+
+	// Why it is not seated, for the log (kSeated when it may be, or is).
+	enum class Why
+	{
+		kSeated,
+		kNotRiding,     // they ride nothing
+		kLoading,       // a loading screen
+		kNotInOurCopy,  // it does not ride in our copy (StandInRide::Why says why)
+		kNotAboard,     // our player does not ride that actor
+		kNotTakenOff,   // ours has not flown from where our player got on yet
+		kArmor,         // power armor
+		kDown,          // they are down
+		kDrawn,         // their weapon is drawn, or was a moment ago
+		kNotReady,      // the stand-in is not ready for furniture yet
+		kGaveUp,        // its seat did not carry it on this ride
+		kNotCarried,    // ... found so now
+		kOtherSeat,     // it sits on another actor
+		kSeatings,      // seated MAX_SEATINGS times on this ride
+		kSpent,         // MAX_TRIES snaps, none took
+	};
+
+	// What keeps it from a seat whether or not it is in one now, else nothing.
+	constexpr std::optional<Why> Bar(const Facts& a_facts)
+	{
+		if (!a_facts.riding) {
+			return Why::kNotRiding;
+		}
+		if (a_facts.loading) {
+			return Why::kLoading;
+		}
+		if (!a_facts.inOurCopy) {
+			return Why::kNotInOurCopy;
+		}
+		if (!a_facts.ourAboard) {
+			return Why::kNotAboard;
+		}
+		if (a_facts.armor) {
+			return Why::kArmor;
+		}
+		if (a_facts.down) {
+			return Why::kDown;
+		}
+		if (a_facts.drawn) {
+			return Why::kDrawn;
+		}
+		if (a_facts.gaveUp) {
+			return Why::kGaveUp;
+		}
+		return std::nullopt;
+	}
+
+	// Why it is (or is to be) as Choose leaves it.
+	constexpr Why Reason(const Facts& a_facts)
+	{
+		if (a_facts.inOther) {
+			return Why::kOtherSeat;
+		}
+		if (const auto bar = Bar(a_facts)) {
+			return *bar;
+		}
+		if (a_facts.inTarget) {
+			return a_facts.offFor >= OFF_GRACE ? Why::kNotCarried : Why::kSeated;
+		}
+		if (!a_facts.takenOff) {
+			return Why::kNotTakenOff;
+		}
+		if (a_facts.holstered < HOLSTERED_FOR) {
+			return Why::kDrawn;
+		}
+		if (!a_facts.ready) {
+			return Why::kNotReady;
+		}
+		if (a_facts.seatings >= MAX_SEATINGS) {
+			return Why::kSeatings;
+		}
+		if (a_facts.tries >= MAX_TRIES && a_facts.sinceTried >= ENTRY_WAIT) {
+			return Why::kSpent;
+		}
+		return Why::kSeated;
+	}
+
+	// One step each update.
+	constexpr Act Choose(const Facts& a_facts)
+	{
+		if (a_facts.inTarget || a_facts.inOther) {
+			return Reason(a_facts) == Why::kSeated ? Act::kSeated : Act::kStand;
+		}
+		if (Reason(a_facts) != Why::kSeated) {
+			return Act::kRide;
+		}
+		if (a_facts.tries == 0 || (a_facts.tries < MAX_TRIES && a_facts.sinceTried >= ENTRY_WAIT)) {
+			return Act::kEnter;
+		}
+		return Act::kWait;
+	}
+
+	constexpr const char* WhyText(Why a_why)
+	{
+		switch (a_why) {
+		case Why::kSeated:
+			return "seated in our copy";
+		case Why::kNotRiding:
+			return "they ride nothing";
+		case Why::kLoading:
+			return "a loading screen is up";
+		case Why::kNotInOurCopy:
+			return "it does not ride in our copy";
+		case Why::kNotAboard:
+			return "our player does not ride it";
+		case Why::kNotTakenOff:
+			return "ours has not taken off since our player got on";
+		case Why::kArmor:
+			return "power armor";
+		case Why::kDown:
+			return "they are down";
+		case Why::kDrawn:
+			return "their weapon is drawn";
+		case Why::kNotReady:
+			return "the stand-in is not ready for furniture";
+		case Why::kGaveUp:
+			return "its seat did not carry it on this ride";
+		case Why::kNotCarried:
+			return "its seat does not carry it";
+		case Why::kOtherSeat:
+			return "it sits on another actor";
+		case Why::kSeatings:
+			return "seated too often on this ride";
+		case Why::kSpent:
+			return "no snap took";
+		}
+		return "?";
+	}
+
+	// The seat's own spot and turn in our copy, read once the engine has the stand-in sitting in it (its sit state says so),
+	// so it is kept there however the bird flies; until then none (it is kept at their spot).
+	struct SeatSpot
+	{
+		Vec   local;
+		float yaw = 0.0f;  // its heading less the bird's
+	};
+
+	constexpr bool Sitting(std::int32_t a_sitState) { return a_sitState == static_cast<std::int32_t>(StandInSeat::SitState::kIsSitting); }
+}
