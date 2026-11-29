@@ -3,6 +3,7 @@
 #include "game/MirrorGait.h"
 #include "game/MotionDrive.h"
 #include "game/MotionPath.h"
+#include "game/StandInMove.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
 // another player's game. Their AI update is replaced with the engine's no-AI update, and their
@@ -60,6 +61,12 @@ namespace Puppets
 	};
 	void SetLegsFrom(LegsFrom a_from);
 	[[nodiscard]] LegsFrom GetLegsFrom();
+	// Whether the engine's own walk of a puppet our update places is let through or held (StandInMove.h: its movement
+	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
+	void SetEngineMove(StandInMove::Mode a_mode);
+	[[nodiscard]] StandInMove::Mode GetEngineMove();
+	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
+	[[nodiscard]] std::string DescribeEngineMove();
 
 	enum class Kind
 	{
@@ -153,6 +160,8 @@ namespace Puppets
 		std::uint8_t  flags = 0;              // Protocol::StateFlags of its target
 		MotionDrive::Moved mode = MotionDrive::Moved::kPlaced;  // how the update moved it (Drive)
 		float         error = 0.0f;           // gliding: how far it was off its path before the step (MotionDrive::Step::error); 0 placed
+		StandInMove::Tally engine;            // the engine's movement calls since our last update: asked and applied across the ground
+		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold)
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

@@ -241,6 +241,16 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
+  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
+  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
+  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
+  298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
+  across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
+  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
+  them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
+  D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

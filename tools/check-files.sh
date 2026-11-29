@@ -113,5 +113,22 @@ EOF
 	fi
 fi
 
+# The rig's drawn-path bar (tools/rig/jitter.awk, D: the pass criterion of tools/rig/repro/standin-jitter.sh) on two made-up
+# stand-ins running at 300 u/s: one drawn where it is put (PASS), one the engine walks 9 u on along its heading on three
+# frames of four (FAIL, as the rig saw on 2026-11-29). gawk, as on the rig.
+if command -v gawk >/dev/null 2>&1; then
+	made() {  # made <push 0|1>: probe rows of ep1, the 37 columns DevCommands' TraceProbe writes
+		gawk -v push="$1" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; px = (i - 1) * 10; d = px + (push && i % 4 ? 9 : 0)
+			printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,300,0,0.25,0.25,0.25,0,1,0,%d,%.2f,%.2f,1,0\n", t, x, px, d, d, t, push ? 9 : 0, push ? 9 : 0 } }'
+	}
+	for case in "0 PASS" "1 FAIL"; do
+		set -- $case
+		out=$(made "$1" | gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  D drawn path')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the drawn-path bar's self-test: push $1 should $2, got: ${out:-nothing}"
+	done
+else
+	missing_tool tools/rig/jitter.awk gawk
+fi
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

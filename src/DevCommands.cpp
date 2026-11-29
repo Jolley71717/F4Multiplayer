@@ -1282,10 +1282,13 @@ namespace DevCommands
 		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
 		// after the usual seven:
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
-		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs   (x y z: where the update
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld
+		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step)
+		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
+		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold was on)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking   (dirGraph: the Direction our graph has, which we send;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
 		// tools/rig/jitter.awk reads them.
@@ -1331,12 +1334,12 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at)));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0));
 			}
 		}
 
@@ -2912,9 +2915,11 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent]: how every puppet's update moves it to its path (Puppets::Drive: put on
-		// it every frame, as shipped, or glided along it, MotionDrive.h), and where a gliding person's legs' Direction comes from
-		// (the way it is drawn going, the default, or the one its owner's game sent). With no argument, both.
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold]: how every puppet's update moves it to its path
+		// (Puppets::Drive: put on it every frame, as shipped, or glided along it, MotionDrive.h), where a gliding person's legs'
+		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
+		// own walk of a puppet we place is let through (as shipped) or held (StandInMove.h). With no argument, all three, and the
+		// engine's movement calls on puppets held and let through so far.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -2925,12 +2930,14 @@ namespace DevCommands
 					Puppets::SetDrive(Puppets::Drive::kGlide);
 				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
 					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
+				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold")) {
+					Puppets::SetEngineMove(args[++i] == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold]";
 				}
 			}
-			return std::format("drive={} direction={}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
-				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent");
+			return std::format("drive={} direction={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::DescribeEngineMove());
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a

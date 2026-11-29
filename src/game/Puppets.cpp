@@ -16,6 +16,7 @@
 #include "game/Papyrus.h"
 #include "game/RealTime.h"
 #include "game/StandInTime.h"
+#include "game/StandInMove.h"
 #include "game/StandInVoice.h"
 
 #include "Protocol.h"
@@ -36,6 +37,9 @@ namespace Puppets
 		constexpr std::size_t UPDATE_ANIMATION_INDEX = 0x9F;
 		// Actor::UpdateCombat, the engine's combat behaviour tree step (RE/A/Actor.h; +CD0310 in 1.11.240, no direct caller).
 		constexpr std::size_t UPDATE_COMBAT_INDEX = 0xFF;
+		// TESObjectREFR::ApplyMovementDelta(float, const NiPoint3A&, const NiPoint3&), Actor's override in the same vtable
+		// (RE/T/TESObjectREFR.h): how the engine's movement controller walks an actor (StandInMove.h).
+		constexpr std::size_t APPLY_MOVEMENT_INDEX = 0xAD;
 
 		// The engine periodically re-evaluates AI packages, so the idle package is re-applied.
 		constexpr auto IDLE_REFRESH = 2s;
@@ -95,6 +99,7 @@ namespace Puppets
 			float                                 loggedScale = 1.0f;
 			std::uint32_t                         loggedSpell = 0;
 			StandInVoice::Track                   voice;  // a stand-in's own lines, found and ended (Quiet)
+			StandInMove::Tally                    engineTally;  // the engine's movement calls since our last update (ApplyMovementDeltaHook)
 		};
 
 		std::mutex                                    lock;
@@ -102,6 +107,9 @@ namespace Puppets
 		std::atomic<std::size_t>                      puppetCount{ 0 };
 		std::atomic<Drive>                            driveMode{ Drive::kPlace };    // SetDrive
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
+		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kLet };  // SetEngineMove
+		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
+		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
 
 		// The entry for a live actor, or null. The map is keyed by address and the game reuses addresses,
 		// so an entry only counts when its form ID is the actor's (lock held by the caller).
@@ -134,6 +142,8 @@ namespace Puppets
 		using UpdateCombatFn = void (*)(RE::Actor*);
 		UpdateCombatFn            originalUpdateCombat = nullptr;  // Actor::UpdateCombat (UpdateCombatHook)
 		std::atomic<std::uint32_t> combatKeptOut{ 0 };             // combat updates of puppets not run (PuppetCombat.h)
+		using ApplyMovementFn = void (*)(RE::Actor*, float, const RE::NiPoint3A&, const RE::NiPoint3&);
+		ApplyMovementFn originalApplyMovement = nullptr;  // Actor::ApplyMovementDelta (ApplyMovementDeltaHook)
 
 		// Dev: the stand-in animation steps scaled to real time (UpdateAnimationHook), across all puppets.
 		std::atomic<std::uint32_t> scaledSteps{ 0 };
@@ -937,6 +947,8 @@ namespace Puppets
 			row.directionSent = a_puppet.target.direction;
 			row.speedSent = a_puppet.target.speed;
 			row.flags = a_puppet.target.flags;
+			row.engine = a_puppet.engineTally;
+			row.engineHeld = engineMove.load(std::memory_order_relaxed) == StandInMove::Mode::kHold;
 			return row;
 		}
 
@@ -986,6 +998,7 @@ namespace Puppets
 				std::scoped_lock l{ lock };
 				if (const auto it = puppets.find(a_this); it != puppets.end() && it->second.formId == a_this->GetFormID()) {
 					puppet = it->second;
+					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
 				}
 			}
 
@@ -1313,6 +1326,43 @@ namespace Puppets
 			originalUpdateCombat(a_this);
 		}
 
+		// The engine's movement controller walks an actor through this slot (StandInMove.h): for a puppet our update places, it
+		// walked the body forward along its heading at the desired speed we give its legs, between our update and the frame's
+		// drawing. Held (puppetdrive engine hold), such a puppet keeps only the vertical part; every other actor, a puppet
+		// furniture holds, one its own AI drives for a while and a dead mirror get the engine's delta. The delta of every
+		// puppet is tallied for the probe either way.
+		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
+				return;
+			}
+			const StandInMove::Delta asked{ a_delta.x, a_delta.y, a_delta.z };
+			bool                     hold = false;
+			bool                     puppet = false;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(a_this)) {
+					puppet = true;
+					const bool aiAllowed = std::chrono::steady_clock::now() < entry->aiUntil;
+					hold = StandInMove::Holds(engineMove.load(std::memory_order_relaxed), entry->putLast, aiAllowed);
+					entry->engineTally.Add(asked, StandInMove::Kept(asked, hold));
+				}
+			}
+			if (!hold) {
+				if (puppet) {
+					engineLetCalls.fetch_add(1, std::memory_order_relaxed);
+				}
+				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
+				return;
+			}
+			engineHeldCalls.fetch_add(1, std::memory_order_relaxed);
+			RE::NiPoint3A kept = a_delta;
+			kept.x = 0.0f;
+			kept.y = 0.0f;
+			originalApplyMovement(a_this, a_timeDelta, kept, a_angleDelta);
+		}
+
 		void InstallHook(RE::Actor* a_actor)
 		{
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
@@ -1333,13 +1383,17 @@ namespace Puppets
 			originalUpdateAnimation = *reinterpret_cast<UpdateFn*>(animationSlot);
 			const auto combatSlot = vtable + sizeof(void*) * UPDATE_COMBAT_INDEX;
 			originalUpdateCombat = *reinterpret_cast<UpdateCombatFn*>(combatSlot);
+			const auto movementSlot = vtable + sizeof(void*) * APPLY_MOVEMENT_INDEX;
+			originalApplyMovement = *reinterpret_cast<ApplyMovementFn*>(movementSlot);
 			REL::WriteSafeData(slot, hook);
 			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&UpdateAnimationHook));
 			REL::WriteSafeData(combatSlot, reinterpret_cast<std::uintptr_t>(&UpdateCombatHook));
+			REL::WriteSafeData(movementSlot, reinterpret_cast<std::uintptr_t>(&ApplyMovementDeltaHook));
 			hookedVtable = vtable;
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));  // the game's image, to log the RVA
-			REX::INFO("Puppets: hooked actor update (vtable {:X}), its animation update (+{:X}) and its combat update (+{:X})", vtable,
-				reinterpret_cast<std::uintptr_t>(originalUpdateAnimation) - base, reinterpret_cast<std::uintptr_t>(originalUpdateCombat) - base);
+			REX::INFO("Puppets: hooked actor update (vtable {:X}), its animation update (+{:X}), its combat update (+{:X}) and its movement (+{:X})", vtable,
+				reinterpret_cast<std::uintptr_t>(originalUpdateAnimation) - base, reinterpret_cast<std::uintptr_t>(originalUpdateCombat) - base,
+				reinterpret_cast<std::uintptr_t>(originalApplyMovement) - base);
 		}
 
 		// Activation (pressing E) is handled by the base form. Puppets must not start the
@@ -1974,6 +2028,24 @@ namespace Puppets
 	LegsFrom GetLegsFrom()
 	{
 		return legsFrom.load(std::memory_order_relaxed);
+	}
+
+	void SetEngineMove(StandInMove::Mode a_mode)
+	{
+		if (engineMove.exchange(a_mode, std::memory_order_relaxed) != a_mode) {
+			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kHold ? "held" : "let through");
+		}
+	}
+
+	StandInMove::Mode GetEngineMove()
+	{
+		return engineMove.load(std::memory_order_relaxed);
+	}
+
+	std::string DescribeEngineMove()
+	{
+		return std::format("engine={} engineHeld={} engineLet={}", engineMove.load(std::memory_order_relaxed) == StandInMove::Mode::kHold ? "hold" : "let",
+			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed));
 	}
 
 	std::string Describe()
