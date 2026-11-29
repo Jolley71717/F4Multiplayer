@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 
 #include "game/StandInRide.h"
@@ -42,6 +43,11 @@
 // - never while their weapon is drawn (the door gun, a fight), nor until it has been holstered HOLSTERED_FOR: they ride
 //   standing then, aimed and drawn as StandInRide has them. At most MAX_SEATINGS times for one stand-in, so a friend
 //   drawing and holstering all flight long does not have it sat down and stood up each time.
+// - a seated stand-in in the bird our player rides is kept seated MISS_GRACE through a moment its ride does not find that
+//   bird (an alias refilled, a frame of unusable 3D, their status naming nothing for a moment), while their ride is still
+//   the same one or none (Bridge): only a miss that lasts stands it up.
+// - a seating is counted on the change into sitting only, and not while a stand-in it stood up is still getting out (the
+//   engine reports the seat a frame or more after it is told to stand: Seatings).
 // - a stand-in that is found off its seat's spot by more than SEAT_OFF for OFF_GRACE (something else moves it, its seat
 //   does not carry it) is stood up, and not sent in again on that ride.
 // - it gets up as its friend does (their ride ends at want-to-stand), as our player gets off, as ours goes from under it
@@ -138,6 +144,82 @@ namespace StandInRideSeat
 		}
 		return spots.back();
 	}
+
+	// The beside-us spot's log line is said again only when it moves, or anybody aboard does, this far (or comes or goes):
+	// in flight it moves a unit or two every frame.
+	constexpr float LOG_MOVE = 16.0f;
+
+	// Whether a_spot with a_occupants aboard is worth saying again after a_was with a_wereAboard: somebody came or went, sits
+	// at another marker, or moved LOG_MOVE, or the spot did.
+	template <class Range, class Range2>
+	bool LogMoved(const Vec& a_spot, const Range& a_occupants, const Vec& a_was, const Range2& a_wereAboard)
+	{
+		const auto apart = [](const Vec& a_a, const Vec& a_b) { return !(StandInRide::Distance(a_a, a_b) <= LOG_MOVE); };
+		if (apart(a_spot, a_was)) {
+			return true;
+		}
+		auto were = std::begin(a_wereAboard);
+		for (const Occupant& occupant : a_occupants) {
+			if (were == std::end(a_wereAboard)) {
+				return true;
+			}
+			const Occupant& was = *were++;
+			if (occupant.marker != was.marker || apart(occupant.local, was.local)) {
+				return true;
+			}
+		}
+		return were != std::end(a_wereAboard);
+	}
+
+	// A seated stand-in's ride did not find the bird it sits in this update, our player riding that bird still: how long
+	// that is kept seated through.
+	constexpr auto MISS_GRACE = std::chrono::seconds(1);
+
+	// Whether a stand-in is kept seated in the bird it sits in though its ride did not find that bird this update, as if it
+	// had: it was seated there, our player still rides that bird, their ride is the one it sat down on or names nothing for
+	// a moment, and the miss is younger than MISS_GRACE. Every other rule still stands it up (a loading screen, power armor,
+	// down, a drawn weapon).
+	struct Miss
+	{
+		bool     seated = false;    // it was sitting in that bird (Seatings::sitting)
+		bool     ourRide = false;   // our player rides that bird now
+		bool     sameRide = false;  // their ride is the one it sat down on (StandInRide::SameRide), or names nothing
+		Duration missedFor{};       // since the update its ride first did not find it
+	};
+
+	constexpr bool Bridge(const Miss& a_miss) { return a_miss.seated && a_miss.ourRide && a_miss.sameRide && a_miss.missedFor < MISS_GRACE; }
+
+	// Seatings on one ride, counted on the change into sitting. Stood up, it is getting out until the engine has it in no
+	// seat: the seat the engine still reports a frame or more after StandUp is no new seating (nor a new clash).
+	struct Seatings
+	{
+		int  count = 0;
+		bool sitting = false;  // counted, and sitting in our copy's seat now
+		bool leaving = false;  // told to stand; the engine may still report it in a seat
+
+		// Each update. a_inSeat: the engine has it in any actor's seat; a_sitting: sitting in our copy's (its seat's spot
+		// readable). True on a new seating.
+		bool Update(bool a_inSeat, bool a_sitting)
+		{
+			if (!a_inSeat) {
+				sitting = false;
+				leaving = false;
+				return false;
+			}
+			if (leaving || sitting || !a_sitting) {
+				return false;
+			}
+			sitting = true;
+			++count;
+			return true;
+		}
+
+		void Stood()
+		{
+			sitting = false;
+			leaving = true;
+		}
+	};
 
 	// Our own player on an actor: they ride it (StandInRide::Rides: the engine has them in it, not getting off).
 	constexpr bool OurAboard(bool a_occupiesIt, std::int32_t a_sitState)
