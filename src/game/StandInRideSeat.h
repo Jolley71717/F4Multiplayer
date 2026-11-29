@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,13 @@
 // put at their spot in our copy as it is sent in (Puppets keeps it there), so the seat nearest it is theirs when that one
 // is free. Once in, the seat has it; a seat found not to carry it (its AI is off: Puppets) has it put at the seat's own
 // spot in our copy each update, turned as the seat is (CARRY_OFF).
+//
+// Never our player's seat, nor one Danse, a companion or the pilot holds: every actor the engine has in a seat of our copy
+// is an Occupant, by its marker and where it sits. Their spot is often our player's own (each game's quest puts its own
+// player on the same door gun), so a stand-in held there would stand inside our player's first-person body, where nobody
+// sees it: it is held, and rides standing, beside our player inside the cabin instead (StandSpot). A seat the engine gives
+// it that is taken after all (Taken: someone's marker, or someone's spot) is left at once, and after MAX_CLASHES such seats
+// it is not sent in again on that ride: it rides standing beside us.
 //
 // When it is never tried, or stood up at once:
 // - only while our own player rides that same actor (not on the way on or off: getting on is theirs alone), and only once
@@ -63,6 +71,73 @@ namespace StandInRideSeat
 	constexpr auto HOLSTERED_FOR = std::chrono::seconds(3);
 	// Times one stand-in is seated on one ride at most.
 	constexpr int MAX_SEATINGS = 3;
+	// Seats the engine gave it that somebody holds (Taken), on one ride, before it is not sent in again.
+	constexpr int MAX_CLASHES = 2;
+
+	// The marker of no seat (MiddleHighProcessData's occupied marker reads so while the engine has none, and read so for our
+	// own player on the rig's door gun): only their spot tells their seat then.
+	inline constexpr std::uint32_t NO_MARKER = 0xFFFFFFFF;
+	// A spot this close to somebody's in the same bird is theirs (a body's width).
+	constexpr float CLASH = 40.0f;
+	// How far beside our player a stand-in stands when their spot is taken.
+	constexpr float BESIDE = 64.0f;
+
+	// Somebody in a seat of our copy: our player, a quest's passenger (Danse), a companion, the pilot.
+	struct Occupant
+	{
+		std::uint32_t marker = NO_MARKER;  // the furniture marker the engine has them in
+		Vec           local;               // where they are, in the bird's frame
+	};
+
+	// Whether a_spot (in the bird's frame) is somebody's.
+	template <class Range>
+	bool Clashes(const Vec& a_spot, const Range& a_occupants)
+	{
+		for (const Occupant& occupant : a_occupants) {
+			if (!(StandInRide::Distance(a_spot, occupant.local) > CLASH)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Whether the seat the engine put the stand-in in (a_marker, where it sits: a_spot) is somebody's: their marker, or
+	// their spot.
+	template <class Range>
+	bool Taken(std::uint32_t a_marker, const Vec& a_spot, const Range& a_occupants)
+	{
+		for (const Occupant& occupant : a_occupants) {
+			if (a_marker != NO_MARKER && occupant.marker == a_marker) {
+				return true;
+			}
+		}
+		return Clashes(a_spot, a_occupants);
+	}
+
+	// Where in our bird the stand-in is held on its way into a seat, and rides standing while it has none: their spot, unless
+	// somebody is there (our player, on the same door gun in their game's bird as ours). Then beside our player, on our
+	// floor: a step in toward the bird's middle (its frame's upright axis), else a step along the cabin either way, else two
+	// steps in; the first nobody stands at, else the two steps in (never our player's own spot). a_ours: our player's spot.
+	template <class Range>
+	Vec StandSpot(const Vec& a_their, const Vec& a_ours, const Range& a_occupants)
+	{
+		if (!Clashes(a_their, a_occupants)) {
+			return a_their;
+		}
+		const float out = std::hypot(a_ours.x, a_ours.y);
+		const float inX = std::isfinite(out) && out >= 1.0f ? -a_ours.x / out : 1.0f;
+		const float inY = std::isfinite(out) && out >= 1.0f ? -a_ours.y / out : 0.0f;
+		const auto  at = [&](float a_in, float a_along) {
+			return Vec{ a_ours.x + (inX * a_in - inY * a_along) * BESIDE, a_ours.y + (inY * a_in + inX * a_along) * BESIDE, a_ours.z };
+		};
+		const std::array<Vec, 6> spots{ at(1, 0), at(0, 1), at(0, -1), at(1, 1), at(1, -1), at(2, 0) };
+		for (const auto& spot : spots) {
+			if (!Clashes(spot, a_occupants)) {
+				return spot;
+			}
+		}
+		return spots.back();
+	}
 
 	// Our own player on an actor: they ride it (StandInRide::Rides: the engine has them in it, not getting off).
 	constexpr bool OurAboard(bool a_occupiesIt, std::int32_t a_sitState)
@@ -118,6 +193,8 @@ namespace StandInRideSeat
 		Duration sinceTried{};       // since the last
 		int      seatings = 0;       // times this stand-in was seated on this ride
 		bool     gaveUp = false;     // its seat did not carry it on this ride
+		bool     taken = false;      // in our copy's seat, and that seat is somebody's (Taken)
+		int      clashes = 0;        // seats the engine gave it on this ride that were somebody's
 	};
 
 	enum class Act
@@ -147,6 +224,8 @@ namespace StandInRideSeat
 		kOtherSeat,     // it sits on another actor
 		kSeatings,      // seated MAX_SEATINGS times on this ride
 		kSpent,         // MAX_TRIES snaps, none took
+		kTaken,         // the seat it was given is somebody's (our player's, Danse's, a companion's)
+		kTakenOften,    // MAX_CLASHES such seats on this ride
 	};
 
 	// What keeps it from a seat whether or not it is in one now, else nothing.
@@ -189,7 +268,13 @@ namespace StandInRideSeat
 			return *bar;
 		}
 		if (a_facts.inTarget) {
+			if (a_facts.taken) {
+				return Why::kTaken;
+			}
 			return a_facts.offFor >= OFF_GRACE ? Why::kNotCarried : Why::kSeated;
+		}
+		if (a_facts.clashes >= MAX_CLASHES) {
+			return Why::kTakenOften;
 		}
 		if (!a_facts.takenOff) {
 			return Why::kNotTakenOff;
@@ -257,6 +342,10 @@ namespace StandInRideSeat
 			return "seated too often on this ride";
 		case Why::kSpent:
 			return "no snap took";
+		case Why::kTaken:
+			return "the seat it was given is somebody's";
+		case Why::kTakenOften:
+			return "the seats it was given were somebody's";
 		}
 		return "?";
 	}

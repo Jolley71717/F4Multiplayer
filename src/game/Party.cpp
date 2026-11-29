@@ -29,6 +29,8 @@
 #include "game/OpenMenus.h"
 #include "game/PingRules.h"
 #include "game/QuestRewards.h"
+#include "game/OwnAction.h"
+#include "game/QuestActors.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
@@ -609,6 +611,8 @@ namespace Party
 			return own;
 		}
 
+		static_assert(StandInRide::FILL_CREATED == QuestActors::FILL_CREATED && StandInRide::FILL_EXTERNAL == QuestActors::FILL_EXTERNAL);
+
 		// The actor our player rides in a seat on (a vertibird), as StandInRide::Tell takes it.
 		StandInRide::Own OwnRideOf(RE::PlayerCharacter* a_player)
 		{
@@ -626,17 +630,37 @@ namespace Party
 			// shared with nobody).
 			own.spawnId = Protocol::IsShareableRef(own.ref) ? 0 : Spawns::IdOf(own.ref);
 			own.race = vehicle->race ? vehicle->race->GetFormID() : 0;
-			// One our game made and shares with nobody: the first plugin quest alias that holds it, which names our game's
-			// bird to friends whose own run of that quest made theirs (a quest flight's, as Shadow of Steel's).
-			if (!Protocol::IsShareableRef(own.ref) && own.spawnId == 0 && vehicle->extraList) {
+			// One our game made: the quest alias that names it to friends whose own run of that quest made theirs (a quest
+			// flight's, as Shadow of Steel's alias 7), whether or not our game also shares it as a spawn (a quest's bird that
+			// fights is shared as one, and a friend's game then has our copy of it beside its own). Picked by rank, never the
+			// first the engine lists: the list changes as scripts fill other quests' aliases with the bird mid-flight
+			// (Automatron's LastPlayerVertibird, an external alias, once it is airborne), and the name must not.
+			if (!Protocol::IsShareableRef(own.ref) && vehicle->extraList) {
 				if (const auto aliases = vehicle->extraList->GetByType<RE::ExtraAliasInstanceArray>()) {
-					const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
-					for (const auto& entry : aliases->aliasArray) {
-						if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest && Protocol::IsShareableRef(entry.quest->GetFormID()) && entry.alias->aliasID <= 0xFFFF) {
-							own.quest = entry.quest->GetFormID();
-							own.alias = static_cast<std::uint16_t>(entry.alias->aliasID);
-							break;
+					// Read under the list's lock; the quests are asked about after it (QuestSync's own reads).
+					std::vector<std::pair<const RE::TESQuest*, StandInRide::AliasHold>> read;
+					{
+						const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+						read.reserve(aliases->aliasArray.size());
+						for (const auto& entry : aliases->aliasArray) {
+							if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest) {
+								read.emplace_back(entry.quest, StandInRide::AliasHold{ .quest = entry.quest->GetFormID(), .alias = entry.alias->aliasID, .fill = entry.alias->fillType });
+							}
 						}
+					}
+					std::vector<StandInRide::AliasHold> holds;
+					holds.reserve(read.size());
+					for (auto& [quest, hold] : read) {
+						hold.running = (quest->data.flags & QuestActors::QUEST_RUNNING) != 0;
+						hold.shared = QuestSync::SharesHere(quest);
+						hold.ride = std::ranges::any_of(OwnAction::ROWS, [&](const OwnAction::Row& a_row) {
+							return a_row.file == StageRules::File::kFallout4 && a_row.quest == hold.quest && a_row.ride == hold.alias;
+						});
+						holds.push_back(hold);
+					}
+					if (const auto pick = StandInRide::PickAlias(holds)) {
+						own.quest = pick->quest;
+						own.alias = static_cast<std::uint16_t>(pick->alias);
 					}
 				}
 			}
