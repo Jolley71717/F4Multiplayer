@@ -358,8 +358,10 @@ TEST("door share: a load door's open state is each player's own; its lock is sha
 
 TEST("door share: five players go through the same load door within a second, each opening only their own")
 {
-	Fixture f;
-	constexpr int PLAYERS = 5;
+	constexpr int   PLAYERS = 5;
+	Server::Options options;
+	options.maxPlayers = PLAYERS;  // a host's own setting: the report was a five-player session
+	Fixture f{ options };
 	for (int i = 1; i <= PLAYERS; ++i) {
 		JoinAs(f, static_cast<PeerId>(i), std::format("Player{}", i));
 	}
