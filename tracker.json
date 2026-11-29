@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T16:14:20+00:00",
+ "updated": "2026-11-29T16:18:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2919,6 +2919,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Shipped in 0.15.1"
+  },
+  {
+   "id": "kr94",
+   "title": "Menu: all player-facing settings in F1 › Settings (about 50 are ini-only)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": "queued: all settings in the menu (#698)"
   },
   {
    "id": "krne",
