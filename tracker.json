@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T05:55:15+00:00",
+ "updated": "2026-11-29T08:27:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -374,8 +374,9 @@
    "title": "A console-spawned leveled raider (base 00047162, shared spawn) has different clothes, accessories and weapon in the two games",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Looking into spawned NPCs' gear"
+   "stage": 3,
+   "note": "reviewed; rig session running",
+   "pr": 672
   },
   {
    "id": "2ozv",
@@ -1004,6 +1005,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "7605",
+   "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "760z",
    "title": "Enemies a quest's script places (PlaceActorAtMe/PlaceAtMe) are made in each game and shared plain: doubled, or invisible to the friend",
    "kind": "bug",
@@ -1344,6 +1353,15 @@
    "stage": 7,
    "note": "",
    "pr": 295
+  },
+  {
+   "id": "a9l7",
+   "title": "A friend riding a vertibird shows walking in the air beside it, not seated in it",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "built, CI build fix in progress",
+   "pr": 683
   },
   {
    "id": "a9t8",
@@ -1701,6 +1719,14 @@
    "desc": "After being revived, a player can end up partly inside the ground on their own screen, while friends see them moving normally."
   },
   {
+   "id": "csrp",
+   "title": "After a revive, the helped player can move before their get-up animation ends: their stand-in slides along crouched",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ctl",
    "title": "Some settlement pieces built in workshop mode don't show for a friend",
    "kind": "bug",
@@ -1784,8 +1810,8 @@
    "title": "Start-up: name the needed game version (1.11.240) when the Address Library file is missing, instead of the library's generic error",
    "kind": "feature",
    "priority": 3,
-   "stage": 2,
-   "note": "Built; in review",
+   "stage": 3,
+   "note": "reviewed; rig session running",
    "pr": 669
   },
   {
@@ -1975,6 +2001,15 @@
    "desc": "A player reported that looting a corpse was not synced. Each game rolls a corpse's loot on its own, so looting in one game left the friend's corpse holding items of its own. 0.9.0 marks a corpse that was looted bare so the friend's copy is emptied too. This was checked on two real games."
   },
   {
+   "id": "em1v",
+   "title": "Friendly fire off: a friend's grenade or Molotov (blast, fire puddle, burning) still hurts you",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "built, CI green, review next",
+   "pr": 682
+  },
+  {
    "id": "emzg",
    "title": "A friend's melee block isn't shown, and their power attack shows as a plain swing",
    "kind": "bug",
@@ -2022,6 +2057,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "f03z",
+   "title": "A friend's stand-in jitters, worst on ledges and edges",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "plan done (Fable); Opus building probe + glide"
   },
   {
    "id": "f6ah",
@@ -2430,8 +2473,8 @@
    "title": "Crash on launch with only the requirements installed (Nexus, Vortex)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Built; in review",
+   "stage": 3,
+   "note": "reviewed; rig session running",
    "pr": 669
   },
   {
@@ -3446,8 +3489,9 @@
    "title": "Corpses settle 110-115 units apart in the two games right after a death (before anyone moves them)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Looked into: the death's rest is sent too rarely and applied by a move that cannot shift a lying corpse; the fix goes with body sync"
+   "stage": 3,
+   "note": "reviewed; rig session running",
+   "pr": 667
   },
   {
    "id": "p7ie",
@@ -3751,8 +3795,9 @@
    "title": "Check: WorkshopNPCFaction on a friend's copies may let the friend assign the owner's settler to their workshop",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "queued"
+   "stage": 3,
+   "note": "reviewed; rig session running",
+   "pr": 673
   },
   {
    "id": "rgxx",
@@ -3848,8 +3893,9 @@
    "title": "Quests batch C: named misc quests (Fly Fishing, Skylanes, Join the Cult, Virgil, MS13 kill quests, Amoral Combat)",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "Planned"
+   "stage": 3,
+   "note": "reviewed (2 fixes), queued for rig",
+   "pr": 676
   },
   {
    "id": "scoj",
@@ -4628,8 +4674,9 @@
    "title": "Friend stuck in Vault 81's intercom conversation after arriving by coc",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Looking into the Vault 81 conversation lock"
+   "stage": 3,
+   "note": "reviewed; rig session running",
+   "pr": 671
   },
   {
    "id": "xr9k",
@@ -4837,6 +4884,14 @@
    "pr": 664
   },
   {
+   "id": "yp3z",
+   "title": "A friend's stand-in vanishes for a moment on every save (quicksave, autosave)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "yqm3",
    "title": "A knocked object that rolls on shows in the wrong place for a friend",
    "kind": "bug",
@@ -4905,6 +4960,14 @@
    "note": "Probably fixed in 0.9.2; not yet tried in a real game.",
    "pr": 264,
    "desc": "A player reported that settlers could not be assigned to tasks in settlements during a session. 0.9.2 includes a fix for a cause we found. The report had little detail and the fix has not been tried in a real game, so more reports are welcome."
+  },
+  {
+   "id": "yxtl",
+   "title": "Bug-report bundle: the mod writes a scrubbed, ready-to-attach copy of its logs and crash/hang reports",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "z1wi",
