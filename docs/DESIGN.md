@@ -4624,8 +4624,12 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   free. So before its first snap the stand-in is given, on its own reference (`TESObjectREFR::AddKeyword`), the keyword
   of a seat nobody aboard carries (`StandInRideSeat::FreeSeat`: the companions' `p-AttachPassenger` first, then
   `p-AttachSlot2`, `p-AttachSlot1`, `p-AttachCopilot`; never the door gun's, the pilot's or Dogmeat's), by every occupant's
-  keywords (their base's, their reference's, their aliases'). It keeps that keyword (a stand-in is never given a second;
-  a new one is made after every save); held by somebody else later, it is not sent in again. With none free it is not
+  keywords (their base's, their reference's, their aliases'), and by the seats given to other friends' stand-ins in that
+  bird, seated or still on their way in (`StandInRideSeat::SeatsGiven`: two sent in on one update were both given the
+  passenger seat, and the second never sat). It has one seat keyword at a time: taken back
+  (`TESObjectREFR::RemoveKeyword`) once it stands up or rides standing and is out of the bird, when it is placed again
+  or forgotten, and before it is given another, so its next ride picks afresh by who is aboard then (our companion may
+  hold the seat it had). One given but not yet sat in that somebody else now holds is taken back and another chosen. With none free it is not
   sent in (`every seat of it is somebody's`) and rides standing beside us. The log names the seat given and the seats
   aboard (`given seat p-AttachPassenger and sent into it ...; aboard hold: p-AttachGunner p-AttachSlot1 p-AttachPilot`),
   and what the engine answered the snap (`the engine answered its SnapIntoInteraction true|false`). Never our player's
