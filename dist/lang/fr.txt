@@ -472,3 +472,13 @@ menu.join_let_in = Laisser entrer {name}
 menu.join_refuse = Refuser {name}
 menu.join_pick = Quelqu'un attend que tu le laisses entrer. Choisis qui :
 menu.join_nobody = Personne n'attend de rejoindre.
+
+# --- Démarrage : une fenêtre avant que le jeu s'ouvre, quand le mod ne peut pas fonctionner dans ce jeu ---
+startup.title = F4Multiplayer est désactivé
+startup.old_gen = F4Multiplayer a besoin de Fallout 4 {need} (la mise à jour next-gen), et ce jeu est en {have}, la version old-gen (un jeu rétrogradé ?). Le jeu démarre sans le mod. Mettez Fallout 4 à jour dans Steam, avec le F4SE et le fichier de l'Address Library prévus pour {need}, ou retirez F4Multiplayer.
+startup.older_game = F4Multiplayer a besoin de Fallout 4 {need}, et ce jeu est en {have}. Le jeu démarre sans le mod. Mettez Fallout 4 à jour en {need} dans Steam, avec le F4SE et le fichier de l'Address Library prévus pour cette version.
+startup.newer_game = F4Multiplayer a besoin de Fallout 4 {need}, et ce jeu est en {have}, plus récent que ce que connaît cette version de F4Multiplayer. Le jeu démarre sans le mod. Cherchez une mise à jour de F4Multiplayer dans l'onglet Files de Nexus.
+startup.no_library = F4Multiplayer a besoin de l'Address Library for F4SE Plugins, dans son fichier pour Fallout 4 {need} : {file} n'est pas dans Data\F4SE\Plugins. Le jeu démarre sans le mod. Installez le fichier de l'Address Library pour {need} (activez-le et déployez-le dans votre gestionnaire de mods), puis relancez le jeu.
+startup.library_other = F4Multiplayer a besoin du fichier de l'Address Library pour Fallout 4 {need} ({file}), mais Data\F4SE\Plugins ne l'a que pour {have}. Le jeu démarre sans le mod. Installez le fichier de l'Address Library pour {need} (activez-le et déployez-le dans votre gestionnaire de mods), puis relancez le jeu.
+startup.library_damaged = Le fichier de l'Address Library {file} dans Data\F4SE\Plugins est tronqué ou vide. Le jeu démarre sans F4Multiplayer. Téléchargez de nouveau le fichier de l'Address Library pour {need}, puis relancez le jeu.
+startup.see_log = F4Multiplayer.log dans Documents\My Games\Fallout4\F4SE dit la même chose.

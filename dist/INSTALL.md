@@ -14,6 +14,8 @@ before playing; this is an alpha.
 
 Always start the game with F4SE (`f4se_loader.exe`, or your mod manager's F4SE launcher).
 
+The mod checks this at start-up. With another game version (the old-gen 1.10.163, a downgraded game, or a newer patch), or without the Address Library's file for 1.11.240 (`version-1-11-240-0.bin` in `Data\F4SE\Plugins`, deployed by your mod manager), a box says what is wrong and the game starts without the mod. `F4Multiplayer.log` says the same, and its first lines always name the game version, the F4SE version, the Address Library file and whether Steam is running.
+
 ## Linux and Steam Deck
 
 F4SE and this mod run under Proton, and a Linux player can play with Windows players (same mods, same load order).
@@ -674,7 +676,8 @@ without it they last until it stops.
 - An invite arrives but accepting it (or Join Game) does nothing, and F1 and the hotkeys do nothing
   in your game: the mod didn't load there. Start the game with F4SE (see [Playing](#playing)), then
   look in `Documents\My Games\Fallout4\F4SE\f4se.log`: it says whether `F4Multiplayer.dll` loaded and,
-  if not, why (most often a game version other than 1.11.240, or a missing Address Library). If F1
+  if not, why (most often a game version other than 1.11.240, or a missing Address Library: the mod then
+  says so itself, in a box at start-up and at the top of `F4Multiplayer.log`). If F1
   works but accepting the invite still does nothing, close any other Bethesda game that is running
   (Fallout 76, even minimized, can take the join), then restart Steam and try again.
 - "you're hosting": only the host sets `bHost = true`.

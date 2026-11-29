@@ -1,0 +1,192 @@
+#include "Startup.h"
+
+#include "Log.h"
+#include "Text.h"
+
+#include <REL/IDDB.h>
+#include <Windows.h>
+#include <ShlObj.h>
+
+#include <chrono>
+#include <fstream>
+
+// wingdi.h defines ERROR, which collides with REX::ERROR.
+#undef ERROR
+
+namespace Startup
+{
+	namespace
+	{
+		static_assert(StartupCheck::GAME.major == F4SE::RUNTIME_LATEST.major() && StartupCheck::GAME.minor == F4SE::RUNTIME_LATEST.minor() &&
+						  StartupCheck::GAME.build == F4SE::RUNTIME_LATEST.patch() && StartupCheck::GAME.sub == F4SE::RUNTIME_LATEST.build(),
+			"StartupCheck::GAME must be the game CommonLibF4 is built for");
+
+		constexpr std::size_t MOST_OTHER_LIBRARIES = 8;
+
+		StartupCheck::Version From(const REL::Version& a_version)
+		{
+			return { a_version[0], a_version[1], a_version[2], a_version[3] };
+		}
+
+		// The folder the plugin is in, where CommonLib looks for the Address Library (REL::IDDB: the plugin's own
+		// folder, by the same module name).
+		std::filesystem::path PluginFolder()
+		{
+			wchar_t    buffer[MAX_PATH * 4];
+			const auto length = GetModuleFileNameW(reinterpret_cast<HMODULE>(REX::W32::GetCurrentModule()), buffer, static_cast<DWORD>(std::size(buffer)));
+			if (length == 0 || length >= std::size(buffer)) {
+				return {};
+			}
+			return std::filesystem::path{ std::wstring_view{ buffer, length } }.parent_path();
+		}
+
+		void GatherLibrary(StartupCheck::Facts& a_facts)
+		{
+			const auto folder = PluginFolder();
+			if (folder.empty()) {
+				return;
+			}
+			std::error_code ec;
+			const auto      own = folder / StartupCheck::LibraryFile(a_facts.game);
+			a_facts.libraryFound = std::filesystem::is_regular_file(own, ec);
+			if (a_facts.libraryFound) {
+				const auto    size = std::filesystem::file_size(own, ec);
+				std::ifstream in{ own, std::ios::binary };
+				std::uint64_t count = 0;
+				if (!ec && in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+					a_facts.libraryWhole = StartupCheck::LibraryWhole(size, count);
+				} else if (!ec) {
+					a_facts.libraryWhole = false;  // shorter than its count
+				}
+			}
+			for (std::filesystem::directory_iterator it{ folder, ec }, end; !ec && it != end; it.increment(ec)) {
+				const auto version = StartupCheck::LibraryVersion(it->path().filename().string());
+				if (version && *version != a_facts.game && a_facts.otherLibraries.size() < MOST_OTHER_LIBRARIES) {
+					a_facts.otherLibraries.push_back(*version);
+				}
+			}
+		}
+
+		void GatherSteam(StartupCheck::Facts& a_facts)
+		{
+			// The game's own steam_api64.dll (Fallout4.exe imports it); asking whether the Steam client runs needs no
+			// SteamAPI_Init (it reads Steam's registry entry for its process).
+			const auto steam = GetModuleHandleW(L"steam_api64.dll");
+			a_facts.steamLibrary = steam != nullptr;
+			if (!steam) {
+				return;
+			}
+			using Running = bool (*)();
+			if (const auto running = reinterpret_cast<Running>(GetProcAddress(steam, "SteamAPI_IsSteamRunning"))) {
+				a_facts.steamRunning = running();
+			}
+		}
+
+		StartupCheck::Facts Gather(const F4SE::QueryInterface* a_f4se)
+		{
+			StartupCheck::Facts facts;
+			facts.game = From(a_f4se->RuntimeVersion());
+			facts.f4se = From(a_f4se->F4SEVersion());
+			GatherLibrary(facts);
+			GatherSteam(facts);
+			return facts;
+		}
+
+		std::wstring Wide(std::string_view a_text)
+		{
+			if (a_text.empty()) {
+				return {};
+			}
+			const auto   size = MultiByteToWideChar(CP_UTF8, 0, a_text.data(), static_cast<int>(a_text.size()), nullptr, 0);
+			std::wstring wide(static_cast<std::size_t>((std::max)(size, 0)), L'\0');
+			if (size > 0) {
+				MultiByteToWideChar(CP_UTF8, 0, a_text.data(), static_cast<int>(a_text.size()), wide.data(), size);
+			}
+			return wide;
+		}
+
+		// The box, before the game has a window: the player reads it and the game starts without the mod.
+		void Show(const StartupCheck::Facts& a_facts, StartupCheck::Problem a_problem)
+		{
+			const auto message = StartupCheck::Message(a_facts, a_problem);
+			const auto title = Text::Get("startup.title");
+			MessageBoxW(nullptr, Wide(message).c_str(), Wide(title).c_str(), MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+		}
+
+		// A log of our own, where CommonLib's would be, for a launch that never opens CommonLib's (F4SE::Init needs
+		// F4SE 0.7.1's save folder name, and the wrong game should not get as far). The previous logs are kept.
+		void WriteOwnLog(const F4SE::QueryInterface* a_f4se, const StartupCheck::Facts& a_facts)
+		{
+			const auto folder = a_facts.f4se >= StartupCheck::F4SE_SAVE_FOLDER ? a_f4se->GetSaveFolderName() : "Fallout4"sv;
+			(void)Log::RotateBeforeInit(folder.empty() ? "Fallout4"sv : folder);
+			if (Log::Path().empty()) {
+				return;
+			}
+			std::ofstream out{ Log::Path(), std::ios::binary | std::ios::trunc };
+			if (!out) {
+				return;
+			}
+			const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+			out << std::format("F4Multiplayer {} ({:%F %T} UTC)\n", Text::OwnVersion(), now);
+			for (const auto& line : StartupCheck::Lines(a_facts)) {
+				out << (line.warn ? "[W] " : "[I] ") << line.text << '\n';
+			}
+		}
+	}
+
+	bool GameAllowed(const F4SE::QueryInterface* a_f4se)
+	{
+		if (!a_f4se || a_f4se->IsEditor()) {
+			return false;
+		}
+		if (From(a_f4se->RuntimeVersion()) == StartupCheck::GAME) {
+			return true;  // the load checks the rest, with CommonLib's log open (every F4SE for this game names its save folder)
+		}
+		const auto facts = Gather(a_f4se);
+		WriteOwnLog(a_f4se, facts);
+		Text::Load();  // the game's language (the ini is not read for a game the mod won't run in)
+		Show(facts, StartupCheck::Check(facts));
+		return false;
+	}
+
+	StartupCheck::Facts LogFacts(const F4SE::QueryInterface* a_f4se)
+	{
+		const auto facts = Gather(a_f4se);
+		for (const auto& line : StartupCheck::Lines(facts)) {
+			if (line.warn) {
+				REX::WARN("{}", line.text);
+			} else {
+				REX::INFO("{}", line.text);
+			}
+		}
+		return facts;
+	}
+
+	bool Allowed(const StartupCheck::Facts& a_facts)
+	{
+		if (const auto problem = StartupCheck::Check(a_facts); problem != StartupCheck::Problem::kNone) {
+			Log::Flush();
+			Show(a_facts, problem);
+			return false;
+		}
+		// CommonLib reads the file on the first REL::ID: here, rather than in the middle of a hook's install. Its own
+		// checks (a known bad download) still close the game with its box, but the log names the file first.
+		(void)REL::IDDB::GetSingleton();
+		REX::INFO("Startup: Address Library read");
+		return true;
+	}
+}
+
+// F4SE's query. An old-gen F4SE (0.6.x, for 1.10.163) loads only a plugin that has one, and calls it before the load:
+// without it the mod was skipped with nothing in our log. A next-gen F4SE goes by F4SEPlugin_Version (CommonLib's) and
+// may call this too; on the game the mod is built for it says yes and the load does the rest.
+F4SE_EXPORT bool F4SEPlugin_Query(const F4SE::QueryInterface* a_f4se, F4SE::PluginInfo* a_info)
+{
+	if (a_info) {
+		a_info->infoVersion = F4SE::PluginInfo::kVersion;
+		a_info->name = "F4Multiplayer";
+		const auto data = F4SE::PluginVersionData::GetSingleton();
+		a_info->version = data ? data->GetPluginVersion().pack() : 0;
+	}
+	return Startup::GameAllowed(a_f4se);
+}

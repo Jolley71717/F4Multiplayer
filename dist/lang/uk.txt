@@ -494,3 +494,13 @@ menu.join_let_in = Впустити: {name}
 menu.join_refuse = Відхилити: {name}
 menu.join_pick = Хтось чекає, поки ви його впустите. Оберіть, кого:
 menu.join_nobody = Ніхто не очікує входу.
+
+# --- Запуск: вікно до відкриття гри, коли мод не може працювати в цій грі ---
+startup.title = F4Multiplayer вимкнено
+startup.old_gen = F4Multiplayer потрібна Fallout 4 {need} (оновлення next-gen), а ця гра — {have}, версія old-gen (гру відкотили?). Гра запуститься без мода. Оновіть Fallout 4 у Steam разом з F4SE і файлом Address Library для {need} або видаліть F4Multiplayer.
+startup.older_game = F4Multiplayer потрібна Fallout 4 {need}, а ця гра — {have}. Гра запуститься без мода. Оновіть Fallout 4 у Steam до {need} разом з F4SE і файлом Address Library для цієї версії.
+startup.newer_game = F4Multiplayer потрібна Fallout 4 {need}, а ця гра — {have}, новіша, ніж знає ця версія F4Multiplayer. Гра запуститься без мода. Пошукайте оновлення F4Multiplayer на вкладці Files на Nexus.
+startup.no_library = F4Multiplayer потрібна Address Library for F4SE Plugins, її файл для Fallout 4 {need}: у Data\F4SE\Plugins немає {file}. Гра запуститься без мода. Встановіть файл Address Library для {need} (увімкніть і розгорніть його в менеджері модів) і запустіть гру знову.
+startup.library_other = F4Multiplayer потрібен файл Address Library для Fallout 4 {need} ({file}), а в Data\F4SE\Plugins він є лише для {have}. Гра запуститься без мода. Встановіть файл Address Library для {need} (увімкніть і розгорніть його в менеджері модів) і запустіть гру знову.
+startup.library_damaged = Файл Address Library {file} у Data\F4SE\Plugins обрізаний або порожній. Гра запуститься без F4Multiplayer. Завантажте файл Address Library для {need} ще раз і запустіть гру знову.
+startup.see_log = У F4Multiplayer.log у Documents\My Games\Fallout4\F4SE написано те саме.

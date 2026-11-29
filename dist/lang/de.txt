@@ -468,3 +468,13 @@ menu.join_let_in = {name} hereinlassen
 menu.join_refuse = {name} abweisen
 menu.join_pick = Jemand wartet darauf, hereingelassen zu werden. Wähle aus:
 menu.join_nobody = Niemand wartet auf einen Beitritt.
+
+# --- Start: ein Fenster, bevor das Spiel startet, wenn der Mod in diesem Spiel nicht laufen kann ---
+startup.title = F4Multiplayer ist aus
+startup.old_gen = F4Multiplayer braucht Fallout 4 {need} (das Next-Gen-Update), dieses Spiel ist aber {have}, die Old-Gen-Version (ein heruntergestuftes Spiel?). Das Spiel startet ohne den Mod. Aktualisiere Fallout 4 in Steam, mit F4SE und der Address-Library-Datei für {need}, oder entferne F4Multiplayer.
+startup.older_game = F4Multiplayer braucht Fallout 4 {need}, dieses Spiel ist aber {have}. Das Spiel startet ohne den Mod. Aktualisiere Fallout 4 in Steam auf {need}, mit F4SE und der Address-Library-Datei für diese Version.
+startup.newer_game = F4Multiplayer braucht Fallout 4 {need}, dieses Spiel ist aber {have}, neuer als diese F4Multiplayer-Version kennt. Das Spiel startet ohne den Mod. Sieh im Reiter „Files“ auf Nexus nach einem Update von F4Multiplayer.
+startup.no_library = F4Multiplayer braucht die Address Library for F4SE Plugins, und zwar ihre Datei für Fallout 4 {need}: {file} fehlt in Data\F4SE\Plugins. Das Spiel startet ohne den Mod. Installiere die Datei der Address Library für {need} (im Mod-Manager aktivieren und bereitstellen) und starte das Spiel neu.
+startup.library_other = F4Multiplayer braucht die Datei der Address Library für Fallout 4 {need} ({file}), Data\F4SE\Plugins hat sie aber nur für {have}. Das Spiel startet ohne den Mod. Installiere die Datei der Address Library für {need} (im Mod-Manager aktivieren und bereitstellen) und starte das Spiel neu.
+startup.library_damaged = Die Address-Library-Datei {file} in Data\F4SE\Plugins ist abgeschnitten oder leer. Das Spiel startet ohne F4Multiplayer. Lade die Datei der Address Library für {need} noch einmal herunter und starte das Spiel neu.
+startup.see_log = F4Multiplayer.log in Documents\My Games\Fallout4\F4SE sagt dasselbe.

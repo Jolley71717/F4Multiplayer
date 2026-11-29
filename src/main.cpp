@@ -45,6 +45,7 @@
 #include "MainThread.h"
 #include "Platform.h"
 #include "NestedPump.h"
+#include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
 #include "game/SyncAnimMark.h"
@@ -1211,6 +1212,11 @@ namespace MainThread
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	// A game the mod is not built for gets no further: it is told so in a log and a box of our own, and nothing touches
+	// the game or the Address Library (Startup.h; the query, which an old-gen F4SE calls first, does the same).
+	if (!Startup::GameAllowed(a_f4se)) {
+		return false;
+	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
 	// 850 of 864 bytes used: fifty-one 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
@@ -1239,11 +1245,19 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	if constexpr (sizeof(F4MP_BUILD_LABEL) > 1) {
 		REX::INFO("F4Multiplayer build {}", F4MP_BUILD_LABEL);  // a release candidate names itself
 	}
+	// The game, F4SE, the Address Library file and Steam first: what a player's log is asked about first.
+	const auto setup = Startup::LogFacts(a_f4se);
 	Platform::LogStartup();  // Windows or Wine, and how the game was started (Steam, its overlay)
 
 	Config::Load();
-	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
 	Text::Load();
+	// A missing or broken Address Library file turns the mod off with a box that names the file, before the first
+	// REL::ID would close the game with CommonLib's own. Nothing of ours is installed yet (no handler, task or hook),
+	// so F4SE may unload the plugin once the load says no.
+	if (!Startup::Allowed(setup)) {
+		return false;
+	}
+	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 
 	if (!F4SE::GetMessagingInterface()->RegisterListener(OnF4SEMessage)) {

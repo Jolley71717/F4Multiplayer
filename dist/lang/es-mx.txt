@@ -468,3 +468,13 @@ menu.join_let_in = Dejar entrar a {name}
 menu.join_refuse = Rechazar a {name}
 menu.join_pick = Alguien espera a que le dejes entrar. Elige a quién:
 menu.join_nobody = Nadie espera para unirse.
+
+# --- Inicio: una ventana antes de que abra el juego, cuando el mod no puede correr en este juego ---
+startup.title = F4Multiplayer está apagado
+startup.old_gen = F4Multiplayer necesita Fallout 4 {need} (la actualización next-gen) y este juego es {have}, la versión old-gen (¿un juego con downgrade?). El juego arranca sin el mod. Actualiza Fallout 4 en Steam, con el F4SE y el archivo de Address Library para {need}, o quita F4Multiplayer.
+startup.older_game = F4Multiplayer necesita Fallout 4 {need} y este juego es {have}. El juego arranca sin el mod. Actualiza Fallout 4 en Steam a {need}, con el F4SE y el archivo de Address Library para esa versión.
+startup.newer_game = F4Multiplayer necesita Fallout 4 {need} y este juego es {have}, más reciente de lo que conoce esta versión de F4Multiplayer. El juego arranca sin el mod. Busca una actualización de F4Multiplayer en la pestaña Files de Nexus.
+startup.no_library = F4Multiplayer necesita Address Library for F4SE Plugins, su archivo para Fallout 4 {need}: {file} no está en Data\F4SE\Plugins. El juego arranca sin el mod. Instala el archivo de Address Library para {need} (actívalo e impleméntalo en tu gestor de mods) y vuelve a abrir el juego.
+startup.library_other = F4Multiplayer necesita el archivo de Address Library para Fallout 4 {need} ({file}), pero Data\F4SE\Plugins solo lo tiene para {have}. El juego arranca sin el mod. Instala el archivo de Address Library para {need} (actívalo e impleméntalo en tu gestor de mods) y vuelve a abrir el juego.
+startup.library_damaged = El archivo de Address Library {file} en Data\F4SE\Plugins está incompleto o vacío. El juego arranca sin F4Multiplayer. Descarga otra vez el archivo de Address Library para {need} y vuelve a abrir el juego.
+startup.see_log = F4Multiplayer.log en Documents\My Games\Fallout4\F4SE dice lo mismo.
