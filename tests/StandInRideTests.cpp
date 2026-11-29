@@ -438,14 +438,34 @@ TEST("rides: the same bird in both games: by its quest alias, however its refere
 	CHECK(!StandInRide::SameRide(placed, flight));
 }
 
-TEST("rides: the bird our player rides is theirs too: ridden in however far the two games' flights are apart")
+TEST("rides: the bird our player rides is theirs too: however far apart when its quest is shared here, else only near")
 {
 	const Protocol::Ride flight{ .race = VERTIBIRD_RACE, .x = -210.0f, .y = 35.0f, .z = 4.0f, .quest = QUEST_FLIGHT, .alias = BIRD_ALIAS };
 	auto                 ours = Loaded();
 	ours.ourRide = true;
-	// The rig's run: the host's bird left 40 s before the joiner's, 2052 units apart: still the bird both ride.
+	ours.sharedQuest = true;
+	// The rig's run (a shared story): the host's bird left 40 s before the joiner's, 2052 units apart: still the bird both
+	// ride, however far apart the two scenes fly.
 	CHECK(StandInRide::Choose(flight, ours, false, 2052.0f) == Why::kInOurCopy);
 	CHECK(StandInRide::Choose(flight, ours, true, 50000.0f) == Why::kInOurCopy);
+	CHECK(StandInRide::Together(ours, std::numeric_limits<float>::infinity()));
+	// Its quest not shared here (sStory = own: each game flies its own Shadow of Steel; two flares' birds): our bird is
+	// theirs only within TOGETHER_RANGE. A friend on another flight thousands of units off is not pulled into ours.
+	auto own = ours;
+	own.sharedQuest = false;
+	CHECK(StandInRide::Choose(flight, own, false, 2052.0f) == Why::kInOurCopy);
+	CHECK(StandInRide::Choose(flight, own, false, StandInRide::TOGETHER_RANGE) == Why::kInOurCopy);
+	CHECK(StandInRide::Choose(flight, own, false, StandInRide::TOGETHER_RANGE + 1.0f) == Why::kFar);
+	CHECK(StandInRide::Choose(flight, own, true, 6000.0f) == Why::kFar);
+	CHECK(!StandInRide::Together(own, std::numeric_limits<float>::quiet_NaN()));
+	CHECK(!StandInRide::Together(own, std::numeric_limits<float>::infinity()));
+	const Protocol::Ride flare{ .vehicle = PLACED_BIRD, .race = VERTIBIRD_RACE, .x = -210.0f, .y = 35.0f, .z = 4.0f };
+	CHECK(StandInRide::Choose(flare, own, false, 5000.0f) == Why::kFar);
+	// A shared quest does nothing for a bird our player does not ride: the usual range.
+	auto notOurs = Loaded();
+	notOurs.sharedQuest = true;
+	CHECK(!StandInRide::Together(notOurs, 0.0f));
+	CHECK(StandInRide::Choose(flight, notOurs, false, 2052.0f) == Why::kFar);
 	// Not loaded, elsewhere, of another race, without usable 3D: still none.
 	auto unloaded = ours;
 	unloaded.loaded = false;

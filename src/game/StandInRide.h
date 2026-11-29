@@ -261,10 +261,24 @@ namespace StandInRide
 		bool sameRace = false;   // of the race they named, or they named none
 		bool usable = false;     // its 3D's transform is usable (Usable)
 		// Our own player rides it: the same bird they ride, by its quest alias (both games' runs of the quest put their own
-		// player in its own bird) or its reference. Ridden in however far our bird is from theirs: the two games' scenes
-		// fly the same path a little apart in time, and the two players ride it together.
+		// player in its own bird) or its reference (Together).
 		bool ourRide = false;
+		// Their ride names a quest this session shares the story of here (QuestSync::SharesHere): that quest's alias is the
+		// same bird in both games, whatever the distance (Together).
+		bool sharedQuest = false;
 	};
+
+	// Our player's bird is the one they ride too, and ridden in, when its quest's story is shared here, however far it is
+	// from theirs: the two games' scenes fly the same path a little apart in time (the rig saw 2052 units), and the two
+	// players ride it together. Their quest not shared here (sStory = own, a quest each game runs alone, a bird no quest
+	// names: two flares' birds), our bird is theirs only within TOGETHER_RANGE: a friend on another flight thousands of
+	// units off is never pulled into ours.
+	constexpr float TOGETHER_RANGE = 4096.0f;
+
+	constexpr bool Together(const Ours& a_ours, float a_distance)
+	{
+		return a_ours.ourRide && (a_ours.sharedQuest || (a_distance == a_distance && a_distance <= TOGETHER_RANGE));
+	}
 
 	// Where the stand-in rides: in our copy of the vehicle (at their spot in its frame), or at the spot their states give,
 	// and why, for the log.
@@ -302,7 +316,7 @@ namespace StandInRide
 		if (!a_ours.usable) {
 			return Why::kBad3D;
 		}
-		return a_ours.ourRide || Attach(a_attached, a_distance) ? Why::kInOurCopy : Why::kFar;
+		return Together(a_ours, a_distance) || Attach(a_attached, a_distance) ? Why::kInOurCopy : Why::kFar;
 	}
 
 	// One actor of ours their ride may name (RemotePlayers: our own run's bird in that quest alias, and our copy of their
