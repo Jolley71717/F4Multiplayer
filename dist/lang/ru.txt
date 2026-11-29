@@ -193,6 +193,7 @@ quest.hostile_set = {faction} ополчилась на вашу группу: �
 quest.hostile_waiting = {quest} ждёт: {faction} поблизости
 quest.hostile_waiting_quest = {quest} ждёт: её люди поблизости
 quest.a_friend = друг
+quest.board_waiting = {quest} ждёт, пока вы подниметесь на борт, как {player}
 quest.hostile_companion = Решение игрока {player} настраивает {faction} против вас: {companion} уходит от вас, как при изгнании в игре
 quest.hostile_companion_unnamed = Решение игрока {player} настраивает одну из фракций против вас: {companion} уходит от вас, как при изгнании в игре
 quest.a_companion = ваш спутник

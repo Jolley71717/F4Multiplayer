@@ -172,6 +172,7 @@ quest.hostile_set = {faction} hat sich gegen eure Gruppe gewandt: {player}s Ents
 quest.hostile_waiting = {quest} wartet: {faction} in der Nähe
 quest.hostile_waiting_quest = {quest} wartet: seine Leute sind in der Nähe
 quest.a_friend = ein Freund
+quest.board_waiting = {quest} wartet, bis du einsteigst, wie {player}
 quest.hostile_companion = {player}s Entscheidung wendet {faction} gegen dich: {companion} verlässt dich, wie beim Rauswurf im Spiel
 quest.hostile_companion_unnamed = {player}s Entscheidung wendet eine Fraktion gegen dich: {companion} verlässt dich, wie beim Rauswurf im Spiel
 quest.a_companion = dein Begleiter

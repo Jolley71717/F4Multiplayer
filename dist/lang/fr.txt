@@ -176,6 +176,7 @@ quest.hostile_set = {faction} s'est retourné contre votre groupe : le choix de 
 quest.hostile_waiting = {quest} attend : {faction} à proximité
 quest.hostile_waiting_quest = {quest} attend : ses gens sont à proximité
 quest.a_friend = un ami
+quest.board_waiting = {quest} vous attend : montez à bord, comme {player}
 quest.hostile_companion = Le choix de {player} retourne {faction} contre toi : {companion} te quitte, comme lors de l'expulsion dans le jeu
 quest.hostile_companion_unnamed = Le choix de {player} retourne une faction contre toi : {companion} te quitte, comme lors de l'expulsion dans le jeu
 quest.a_companion = ton compagnon
