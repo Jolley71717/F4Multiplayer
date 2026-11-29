@@ -2,8 +2,10 @@
 
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
 
 // When an actor is safe for item work: giving, equipping, taking away or removing items. Every such change queues
 // work in the engine for the actor (TaskQueueInterface::QueueInventoryItemStackUpdated, which later attaches the
@@ -101,6 +103,72 @@ namespace ItemWork
 		a_track.said = true;
 		return true;
 	}
+
+	// Every actor's track, by form id, behind a lock. Readiness is asked from more than one thread at once: Puppets asks
+	// whether a puppet's graph may be told something (Equipment::ReadyForGraph) in the engine's update of the actor, which runs
+	// on the engine's job threads, several actors at a time and beside the main thread, which asks too (a replayed shot, item
+	// work). A plain map filled by two threads at once has its links broken into a loop: as a load brought new actors in, the
+	// map's next growth walked that loop forever on a job thread, and the main thread, waiting for that job, hung for good.
+	class Book
+	{
+	public:
+		struct Judgement
+		{
+			Verdict       verdict = Verdict::kReady;
+			bool          ready = false;  // the change may go ahead now
+			bool          say = false;    // not ready, and the first time in this stretch of waiting: log it
+			std::uint32_t deferred = 0;   // deferrals so far, this one included
+		};
+
+		// Check for the actor's track (made the first time). a_busyIsReady: it goes ahead while item work on it was just done
+		// (kBusy), for a change that does not wait out QUIET.
+		Judgement Judge(std::uint32_t a_id, const Facts& a_facts, Clock::time_point a_now, bool a_busyIsReady)
+		{
+			std::scoped_lock l{ lock };
+			auto&            track = tracks[a_id];
+			Judgement        result;
+			result.verdict = Check(track, a_facts, a_now);
+			result.ready = result.verdict == Verdict::kReady || (a_busyIsReady && result.verdict == Verdict::kBusy);
+			if (!result.ready) {
+				++deferred;
+				result.say = FirstSay(track);
+			}
+			result.deferred = deferred;
+			return result;
+		}
+
+		// Item work on the actor was done now: the next waits QUIET.
+		void Worked(std::uint32_t a_id, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			ItemWork::Worked(tracks[a_id], a_now);
+		}
+
+		// A new session: no actor seen, nothing deferred.
+		void Clear()
+		{
+			std::scoped_lock l{ lock };
+			tracks.clear();
+			deferred = 0;
+		}
+
+		[[nodiscard]] std::uint32_t Deferred() const
+		{
+			std::scoped_lock l{ lock };
+			return deferred;
+		}
+
+		[[nodiscard]] std::size_t Size() const
+		{
+			std::scoped_lock l{ lock };
+			return tracks.size();
+		}
+
+	private:
+		mutable std::mutex                       lock;
+		std::unordered_map<std::uint32_t, Track> tracks;
+		std::uint32_t                            deferred = 0;
+	};
 
 	constexpr std::string_view Name(Verdict a_verdict)
 	{
