@@ -168,8 +168,8 @@ namespace WorldSync
 			float         damage;
 			bool          byPlayer;  // we hit them, rather than an NPC in our world
 			std::uint32_t attacker;  // the NPC that hit them (0 when byPlayer)
-			bool          explosion = false;  // an explosion's blow (judged in Frame: RemoteEdits::PassStandInHit)
-			std::uint32_t sourceRef = 0;      // the reference the hit names as its source (CopyWatch::SourceOf)
+			CopyHealth::Blow blow{};       // what the blow was (judged in Frame: CopyHealth::PassedToStandIn)
+			std::uint32_t    sourceRef = 0;  // the reference the hit names as its source (CopyWatch::SourceOf)
 		};
 		std::vector<StandInHit> standInHits;
 		std::atomic<bool>       friendlyFire{ false };
@@ -1066,7 +1066,7 @@ namespace WorldSync
 							std::numeric_limits<float>::max());
 						if (damage > 0.0f) {
 							std::scoped_lock l{ inboxLock };
-							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, a_event.hitData.flags.any(RE::HitData::Flag::kExplosion), CopyWatch::SourceOf(a_event) });
+							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
 						}
 					}
 				}
@@ -2949,6 +2949,11 @@ namespace WorldSync
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
 
+	bool FriendlyFire()
+	{
+		return friendlyFire.load(std::memory_order_relaxed);
+	}
+
 	LootSync::Loot& Loot()
 	{
 		return loot;
@@ -3486,14 +3491,17 @@ namespace WorldSync
 			if (!hit.byPlayer && attacker == 0) {
 				continue;
 			}
-			// An explosion that goes off in their game too hurts them there (RemoteEdits::PassStandInHit).
-			if (hit.explosion) {
+			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
+			// (CopyHealth::PassedToStandIn).
+			auto blow = hit.blow;
+			if (blow.explosion) {
 				const auto standIn = RE::TESForm::GetFormByID<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
-				if (!RemoteEdits::PassStandInHit(true, seen ? &*seen : nullptr)) {
-					++standInBlowsThere;
-					continue;
-				}
+				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
+			}
+			if (!CopyHealth::PassedToStandIn(blow)) {
+				++standInBlowsThere;
+				continue;
 			}
 			if (const auto playerId = RemotePlayers::PlayerIdFor(hit.actor)) {
 				// Our own hit on their stand-in comes to the hit event before the shooter's difficulty multipliers (the

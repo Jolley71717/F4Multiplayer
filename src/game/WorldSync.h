@@ -29,6 +29,8 @@ namespace WorldSync
 
 	// The server welcomed us (the session's side of it goes through SessionSteps).
 	void OnWelcome(bool a_friendlyFire);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
 	// it (kept in the save). Session moves it through loads, hellos and welcomes with SessionSteps.

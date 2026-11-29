@@ -5,6 +5,7 @@
 #include "Test.h"
 
 #include "TokenBucket.h"
+#include "game/CopyHealth.h"
 #include "game/DeathReports.h"
 #include "game/RemoteEdits.h"
 
@@ -530,14 +531,25 @@ TEST("remote edits: a death blast is told by its explosion's base alone; every g
 	CHECK(DealtThere(Seen{ {}, 300.0f, Fate::kEachOwn, {} }));  // its blow on a copy is the NPC's own game's
 }
 
-TEST("remote edits: an explosion's hit on a friend's stand-in is passed on only when it goes off in our game alone")
+TEST("remote edits: a hit on a friend's stand-in is passed on only when their game doesn't deal it too")
 {
+	using CopyHealth::Blow;
+	using CopyHealth::PassedToStandIn;
 	const Seen reported{ {}, 300.0f, Fate::kShared, {} };  // an NPC's grenade at them: it goes off beside them there
 	const Seen trap{ {}, 300.0f, Fate::kEachOwn, {} };
 	const Seen ours{ {}, 300.0f, Fate::kOurs, {} };  // kept: too big, or past the budget
-	CHECK(!PassStandInHit(true, &reported));
-	CHECK(!PassStandInHit(true, &trap));
-	CHECK(PassStandInHit(true, &ours));
-	CHECK(PassStandInHit(true, nullptr));  // one we never saw: passed on, as before
-	CHECK(PassStandInHit(false, &reported));  // a bullet's
+	const auto blast = [](const Seen* a_seen) { return Blow{ .explosion = true, .blastThere = a_seen && DealtThere(*a_seen) }; };
+	CHECK(!PassedToStandIn(blast(&reported)));
+	CHECK(!PassedToStandIn(blast(&trap)));
+	CHECK(PassedToStandIn(blast(&ours)));
+	CHECK(PassedToStandIn(blast(nullptr)));  // one we never saw: passed on, as before
+	CHECK(PassedToStandIn(Blow{ .inHand = true }));  // a bullet's
+	CHECK(PassedToStandIn(Blow{ .inHand = true, .explosionsShared = true }));  // ... while our throw's watch is on
+	CHECK(PassedToStandIn(Blow{}));  // nothing read of it: a creature's bite
+	// The fire a shared throw left burns in their game too, from the report (with friendly fire on: our Molotov's beside
+	// their stand-in here, theirs beside ours there): passed on as well, it burned them twice.
+	CHECK(!PassedToStandIn(Blow{ .spellAlone = true, .explosionsShared = true }));
+	CHECK(!PassedToStandIn(Blow{ .spellAlone = true, .threwLately = true }));
+	CHECK(PassedToStandIn(Blow{ .spellAlone = true, .enchantment = true, .threwLately = true }));  // a legendary's burn rides on a shot
+	CHECK(PassedToStandIn(Blow{ .spellAlone = true }));  // a spell with no throw of the hitter's behind it
 }

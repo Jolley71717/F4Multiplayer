@@ -100,7 +100,9 @@ namespace WeaponFire
 	// Sets off an explosion another player reported, if it is in our space and near enough to matter. Our copies
 	// of NPCs another game runs are made ghosts while it goes off (BlastShield): their owner's game deals its damage.
 	// The copies go by the session's ids (NpcSync::SessionId): our copy of a friend's spawn by its spawn id.
-	void ApplyExplosion(const Protocol::Explosion& a_explosion);
+	// a_reported: a friend's report (Session), not a destructible's stage set off for the player who broke it: one their
+	// player set off passes our player and our companions by with friendly fire off (FriendBlasts).
+	void ApplyExplosion(const Protocol::Explosion& a_explosion, bool a_reported = false);
 
 	// Whether this explosion is one our game set off for a friend's throw (ApplyExplosion) or trap (SetOffTrapExplosion):
 	// theirs, never ours to report what it throws about (MovedObjects).
