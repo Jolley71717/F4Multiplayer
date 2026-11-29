@@ -1205,9 +1205,17 @@ namespace Puppets
 		// named) is read where it is now, by its handle, so the rider keeps up with it between their states. None for one
 		// gone or without usable 3D: the spot RemotePlayers worked out stands. A puppet vehicle is found by its address and
 		// form ID under the lock and never read itself: it may be gone.
-		std::optional<RE::NiPoint3> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
+		// Where MountedAt puts a rider, and the vehicle's heading then (a seated stand-in is turned with it: StandInRideSeat).
+		struct MountPose
+		{
+			RE::NiPoint3 at;
+			float        vehicleHeading = 0.0f;
+		};
+
+		std::optional<MountPose> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
 		{
 			StandInRide::Frame frame = a_mount.frame;
+			float              heading = 0.0f;
 			bool               puppet = false;
 			{
 				std::scoped_lock l{ lock };
@@ -1220,6 +1228,7 @@ namespace Puppets
 					const auto& target = it->second.target;
 					const auto  at = target.path.At(a_at);
 					frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+					heading = at ? at->heading : target.heading;
 				}
 			}
 			if (!puppet) {
@@ -1231,12 +1240,13 @@ namespace Puppets
 				}
 				frame = StandInRide::FrameOf(root->world);
 				frame.translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+				heading = vehicle->data.angle.z;
 				if (!StandInRide::Usable(frame)) {
 					return std::nullopt;
 				}
 			}
 			const auto spot = StandInRide::ToWorld(frame, a_mount.local);
-			return RE::NiPoint3{ spot.x, spot.y, spot.z };
+			return MountPose{ RE::NiPoint3{ spot.x, spot.y, spot.z }, heading };
 		}
 
 		void UpdateHook(RE::Actor* a_this, float a_delta)
@@ -1319,6 +1329,23 @@ namespace Puppets
 					if (const auto high = process->high) {
 						high->pathingDesiredMovementSpeed = {};
 						high->pathingCurrentMovementSpeed = {};
+					}
+				}
+				// Riding (StandInRideSeat.h): held on its way into a seat of our copy of the actor its friend rides, it is kept at
+				// their spot in that copy, however it flies; in that seat it is left to the seat, and kept at the seat's own spot,
+				// turned as the seat is, only once the seat was found not to carry it (Mount::carry). In other furniture (which
+				// RemotePlayers stands it up from) it is not moved.
+				if (puppet->target.riding && puppet->target.mount) {
+					const auto& mount = *puppet->target.mount;
+					const auto  in = OccupiedFurniture(a_this);
+					const bool  inIt = in && in->GetFormID() == mount.vehicleId;
+					if ((!in && !mount.seated) || (inIt && mount.seated && mount.carry)) {
+						if (const auto pose = MountedAt(mount, FrameClock::PlaceAt(now))) {
+							a_this->SetPosition(pose->at, true);
+							if (inIt) {
+								a_this->SetHeading(pose->vehicleHeading + mount.seatYaw);
+							}
+						}
 					}
 				}
 				a_this->UpdateNoAI(a_delta);
@@ -1422,7 +1449,8 @@ namespace Puppets
 				// Riding in our copy of the vehicle: at its spot in the copy's frame, the copy's place read off the copy's own path
 				// at the same moment, so the two are drawn together however fast the bird goes. The heading stays its friend's.
 				if (puppet->target.riding && puppet->target.mount) {
-					puppet->target.position = MountedAt(*puppet->target.mount, placeAt).value_or(mounted);
+					const auto pose = MountedAt(*puppet->target.mount, placeAt);
+					puppet->target.position = pose ? pose->at : mounted;
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
@@ -2500,9 +2528,16 @@ namespace Puppets
 		}
 		const auto furniture = OccupiedFurniture(a_actor);
 		const bool inArmor = a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kPowerArmor);
-		// Never a power armor frame (letting go would take the armor's state off it) nor a seat on another actor, and
+		bool       standIn = false;
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			standIn = entry && entry->kind == Kind::kPlayer;
+		}
+		// Never a power armor frame (letting go would take the armor's state off it), nor a seat on another actor but a
+		// stand-in's (StandInRideSeat put it there; a mirrored NPC on a vertibird's seat is its owner's game's to move), and
 		// not one with no AI process left (its cell went): the engine works on that process to let go.
-		const bool stood = furniture && !furniture->As<RE::Actor>() && !inArmor && a_actor->currentProcess;
+		const bool stood = furniture && (!furniture->As<RE::Actor>() || standIn) && !inArmor && a_actor->currentProcess;
 		if (stood) {
 			a_actor->StopInteractingQuick(true, false, true);
 		}

@@ -19,11 +19,9 @@
 // is their spot in our actor's frame, so it rides in our copy of the bird rather than trailing it by what the two kinds of
 // state lag apart (Attach). Else it rides at the spot their states give.
 //
-// The stand-in is not seated in our copy through the furniture path (StandInSeat's ways in): that needs the copy flown by
-// their game's states (a vertibird a flare called is shared with nobody until it fights), and a stand-in on our own bird's
-// seat could take the one our player is to board. Riding one bird together is its own, larger job; this keeps to what
-// each game shows of the other's rider, and the status's vehicle and spot are what that job would seat it by. Kept free of
-// the game so it can be tested.
+// While our own player rides that same copy, the stand-in is seated in it through the engine's furniture path
+// (StandInRideSeat.h); else it rides standing as here. Riding one bird together is its own, larger job; this keeps to
+// what each game shows of the other's rider. Kept free of the game so it can be tested.
 namespace StandInRide
 {
 	struct Vec
