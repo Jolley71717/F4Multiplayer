@@ -54,8 +54,10 @@
 #             reversals (a turn back against the frame before, both over a degree): a twitching facing (issue #704, a friend
 #             in first person sent their camera's yaw).
 #   L  legs   with the mover's own trace: over the frames its friend goes faster than MOVING (their way over 100 ms, the
-#             traces lined up as for V), by the friend's camera: frames whose legs (the heading given plus the Direction
-#             played) go more than 45 degrees off the friend's way; and of the frames the friend goes back against the body
+#             traces lined up as for V), by the friend's camera: frames whose legs (the heading given plus the Direction the
+#             graph played: read back on the next row, dirRead, since the engine's channels write it over ours on every
+#             animation update, game/GraphChannels.h; the one given on a trace without it) go more than 45 degrees off the
+#             friend's way; and of the frames the friend goes back against the body
 #             they send (more than 135 degrees off it: the sme rows' sentHeading, their own heading on an older build), how
 #             many legs played back (within 45 degrees of 0.5) and how many a forward run sliding back (within 45 of 0).
 #             PASS when, for each camera, the legs are off at most 5%, going back is shown back on at least 90% (with 10
@@ -98,8 +100,9 @@ who == "sme" {
 	# D: where it was drawn as this frame began (its 3D; the engine's place when there is none), at the time it was drawn: that
 	# of the update that put it there, the one before this
 	Dt[n] = pw != "" ? pw : cw; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
-	# L: the heading this update gave, the Direction its legs were given, at the time it ran
-	Lt[n] = cw; Lh[n] = $6; Lp[n] = $28
+	# L: the heading this update gave, the Direction its legs were given, at the time it ran; and the graph's Direction read
+	# back as it began, what the engine's channels wrote over ours on the animation update before: what was played
+	Lt[n] = cw; Lh[n] = $6; Lp[n] = $28; Lg[n] = $24
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
@@ -232,12 +235,16 @@ function fidx(a_t,   lo, hi, mid) {
 }
 function wrapdeg(a) { while (a >= 180) a -= 360; while (a < -180) a += 360; return a }
 # L: the stand-in's legs against the way its friend goes (see the top)
-function legs(   D, i, j, k, x0, y0, tv, ty, rel, ly, off, cam, judged, offn, back, shown, slid, pass, line) {
+function legs(   D, i, j, k, x0, y0, tv, ty, rel, ly, off, cam, judged, offn, back, shown, slid, pass, line, g, fromGraph, given, src) {
 	if (!nfr) return
 	D = lineup()
 	if (D == "") { printf "  L legs: the two traces do not overlap\n"; return }
+	fromGraph = 0
 	for (i = 1; i <= n; i++) {
 		if (Lp[i] < 0 || Lt[i] == "") continue
+		# what the legs played: the graph's Direction read back on the next row (the engine's channels write it over ours on
+		# every animation update, GraphChannels.h), else, on a trace without it, the one given
+		if (i < n && Lg[i + 1] != "" && Lg[i + 1] >= 0) { g = Lg[i + 1]; fromGraph++ } else g = Lp[i]
 		# the friend's way over 100 ms around the time this frame shows them, as a heading (degrees, 0 along +y)
 		if (!fat(Lt[i] - D - 50)) continue
 		x0 = FX; y0 = FY
@@ -249,23 +256,25 @@ function legs(   D, i, j, k, x0, y0, tv, ty, rel, ly, off, cam, judged, offn, ba
 		cam = Fc[j] == 1 ? "first" : "third"
 		# the friend's legs against the body they send (in first person a third-person body's, game/BodyFacing.h)
 		rel = wrapdeg(ty - Fh[j])
-		ly = Lh[i] + Lp[i] * 360
+		ly = Lh[i] + g * 360
 		off = wrapdeg(ly - ty); if (off < 0) off = -off
 		judged[cam]++; if (off > 45) offn[cam]++
 		if (rel > 135 || rel < -135) {
 			back[cam]++
-			if (turn(Lp[i], 0.5) <= OFF) shown[cam]++
-			if (turn(Lp[i], 0) <= OFF) slid[cam]++
+			if (turn(g, 0.5) <= OFF) shown[cam]++
+			if (turn(g, 0) <= OFF) slid[cam]++
+			if (turn(Lp[i], 0.5) <= OFF) given[cam]++
 		}
 	}
 	if (!length(judged)) { printf "  L legs: no frames with the friend moving over %d u/s\n", MOVING; return }
 	pass = 1; line = ""
 	for (k in judged) {
-		line = line sprintf(" %s person: legs more than 45 deg off the friend's way %d/%d (%.1f%%), going back %d frames: legs back %d (%.0f%%), a forward run sliding back %d;", \
-			k, offn[k], judged[k], offn[k] * 100 / judged[k], back[k], shown[k], back[k] ? shown[k] * 100 / back[k] : 100, slid[k])
+		line = line sprintf(" %s person: legs more than 45 deg off the friend's way %d/%d (%.1f%%), going back %d frames: legs back %d (%.0f%%; given back %d), a forward run sliding back %d;", \
+			k, offn[k], judged[k], offn[k] * 100 / judged[k], back[k], shown[k], back[k] ? shown[k] * 100 / back[k] : 100, given[k], slid[k])
 		if (offn[k] > 0.05 * judged[k] || (back[k] >= 10 && shown[k] < 0.9 * back[k]) || slid[k] > 0.01 * back[k]) pass = 0
 	}
-	printf "  L legs against the friend's way (the friend's trace %d ms earlier):%s %s (bars: off 5%%, going back shown back 90%%, sliding 1%%)\n", D, line, pass ? "PASS" : "FAIL"
+	src = fromGraph ? "the graph's Direction as played" : "the Direction given (no graph read-back in this trace)"
+	printf "  L legs against the friend's way (%s; the friend's trace %d ms earlier):%s %s (bars: off 5%%, going back shown back 90%%, sliding 1%%)\n", src, D, line, pass ? "PASS" : "FAIL"
 }
 # V: the drawn vertical against the friend's (see the top)
 function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we, sh, bs, bsc, e, er, ne, esum, se, ses, nse, sz, fdz, psz, pfdz, back, flips, na, lsnap, lastcore, spans, shs, pass, ez, ezp, en, fz1, fz0) {

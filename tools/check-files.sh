@@ -153,18 +153,19 @@ if command -v gawk >/dev/null 2>&1; then
 		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the gait bar's self-test: told $1 should $2, got: ${out:-nothing}"
 	done
 	# Its legs bar (L) on a made-up friend running backwards at 236 u/s (facing +x, going -x; the sme rows' sent heading),
-	# drawn 120 ms late with its legs played back (PASS) or forward, a run sliding back (FAIL).
-	backed() {  # backed <played Direction>: the watcher's ep1 rows; the friend's rows go to $friend
-		gawk -v played="$1" -v out="$friend" 'function fx(t) { return 2000 - t * 0.236 }
+	# drawn 120 ms late, its legs given back (0.5) or forward, and its graph's Direction read back (what the engine's channels
+	# wrote over ours, GraphChannels.h) back (PASS) or forward: a run sliding back (FAIL, as the rig saw with the legs given back).
+	backed() {  # backed <given Direction> <graph Direction>: the watcher's ep1 rows; the friend's rows go to $friend
+		gawk -v played="$1" -v graph="$2" -v out="$friend" 'function fx(t) { return 2000 - t * 0.236 }
 			BEGIN { print "ms,who,x,y,z" > out; for (t = 1000; t < 7000; t += 20) printf "%d,sme,%.2f,0,0,90,236,0.5,0.5,1,1,0,A6,90,0.5,1\n", t, fx(t) > out
 				print "ms,who,x,y,z"; for (i = 1; i < 290; i++) { w = 1100 + i * 20; d = w - 20 - 120
-					printf "%d,ep1,%.2f,0,0,90,236,20,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,236,0,0.5,%.2f,0.5,0,1,0,%d,0,0,1,0\n", w, fx(w - 120), fx(d), fx(d), fx(d), played, w } }'
+					printf "%d,ep1,%.2f,0,0,90,236,20,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,236,0,0.5,%.2f,0.5,0,1,0,%d,0,0,1,0\n", w, fx(w - 120), fx(d), fx(d), fx(d), graph, played, w } }'
 	}
-	for case in "0.5 PASS" "0 FAIL"; do
+	for case in "0.5 0.5 PASS" "0.5 0 FAIL" "0 0 FAIL"; do
 		set -- $case
-		rows=$(backed "$1")
+		rows=$(backed "$1" "$2")
 		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  L legs')
-		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the legs bar's self-test: played $1 should $2, got: ${out:-nothing}"
+		grep -q " $3 (bars" <<<"$out" || fail tools/rig/jitter.awk "the legs bar's self-test: given $1, played $2 should $3, got: ${out:-nothing}"
 	done
 	rm -f "$friend"
 else

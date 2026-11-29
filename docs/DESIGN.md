@@ -288,12 +288,23 @@
   away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
   friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
   continuous. Leaving first person the heading turns to the engine's at the aim's rate, then is the engine's again.
-  Sender-side only, no protocol change: an older friend's game draws it too. Running backwards was already played
-  backwards, on run 2's traces (first person, keyboard, weapon out: 98-99% of the frames going back had the legs back),
-  in both drives: placed, the legs play the sent Direction, which is the graph's; glided, the way the body is drawn going
-  against its heading. jitter.awk's L line, with the mover's trace, checks the legs against the friend's way in every
-  take, by camera: legs off the way at most 5% of the frames, going back shown back at least 90%, a forward run sliding
-  back at most 1%. The sme rows carry the heading and Direction sent (`sentHeading sentDir shaped`).
+  Sender-side only, no protocol change: an older friend's game draws it too. The sme rows carry the heading and
+  Direction sent (`sentHeading sentDir shaped`).
+  The legs' Direction reaches a puppet's graph through its process, not through the graph (`src/game/GraphChannels.h`):
+  the engine binds channels to every actor's graph that, on each animation update, write the graph's `Speed` from the
+  process's `desiredSpeed` and its `Direction` from the process's movement direction (`MiddleHighProcessData::rotation.z`,
+  radians against the facing, divided by a turn), over whatever was set. We set `Direction` on the graph, so every
+  stand-in and mirrored NPC played Direction 0, forward, whatever its friend did: going backwards a forward run slid
+  back, a strafe was a forward run sideways, in every drive and both cameras (2026-11-29, main's build filmed side-on;
+  the probe's `dirRead`, the graph's Direction read back, was 0 on every moving frame of every trace since the probe
+  began). The engine's root-motion mover (`Actor::ApplyMovementDelta`) writes the same two fields as its motion
+  feedback, from how the body moved under the clip, so a forward clip kept itself forward. A puppet's update now gives
+  its process the speed and the Direction as that angle (`Puppets::UpdateHook`), and puts them back after the engine's
+  movement call writes its feedback over them (`Puppets::ApplyMovementDeltaHook`); a puppet furniture holds, one its own
+  AI drives for a while and one lying down keep the engine's. The probe's `feedDir feedSpeed` columns are what the
+  channels read. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
+  row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
+  90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

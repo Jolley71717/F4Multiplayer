@@ -185,6 +185,10 @@ namespace Puppets
 		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold or kAll)
 		std::uint16_t moveMode = 0;           // its target's moveMode: its friend's ActorState::moveMode bits as sent (Gait::MOVE_*)
 		std::uint8_t  gait = 0;               // the gait its graph was last told (Gait::Kind: 0 walk, 1 jog, 2 run)
+		// What the engine's Speed and Direction channels read from its process as this update began (GraphChannels.h): the
+		// movement direction as the Direction channel writes it (a turn; -1 not read) and the desired speed (-1 not read).
+		float         feedDirection = -1.0f;
+		float         feedSpeed = -1.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

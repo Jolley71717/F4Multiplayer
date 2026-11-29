@@ -7,6 +7,7 @@
 #include "game/Equipment.h"
 #include "game/FrameClock.h"
 #include "game/Gait.h"
+#include "game/GraphChannels.h"
 #include "game/HolsterWatch.h"
 #include "game/IdleRelease.h"
 #include "game/MotionDrive.h"
@@ -43,6 +44,24 @@ namespace Puppets
 
 		// The engine periodically re-evaluates AI packages, so the idle package is re-applied.
 		constexpr auto IDLE_REFRESH = 2s;
+
+		// What the engine's Speed and Direction channels read from an actor's process (GraphChannels.h).
+		struct Channels
+		{
+			float speed = 0.0f;  // MiddleHighProcessData::desiredSpeed
+			float angle = 0.0f;  // MiddleHighProcessData::rotation.z: radians against its facing
+		};
+
+		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
+		// animation update. Its process's own fields: no lock.
+		void Feed(RE::Actor* a_actor, const Channels& a_channels)
+		{
+			const auto process = a_actor->currentProcess;
+			if (const auto middle = process ? process->middleHigh : nullptr) {
+				middle->desiredSpeed = a_channels.speed;
+				middle->rotation.z = a_channels.angle;
+			}
+		}
 
 		struct Puppet
 		{
@@ -101,6 +120,9 @@ namespace Puppets
 			std::uint32_t                         loggedSpell = 0;
 			StandInVoice::Track                   voice;  // a stand-in's own lines, found and ended (Quiet)
 			StandInMove::Tally                    engineTally;  // the engine's movement calls since our last update (ApplyMovementDeltaHook)
+			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
+			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
+			std::optional<Channels>               fed;
 		};
 
 		std::mutex                                    lock;
@@ -939,6 +961,10 @@ namespace Puppets
 				row.supportCount = controller->supportCount;
 				row.outVelocityZ = controller->outVelocity[2];
 			}
+			if (const auto middle = process ? process->middleHigh : nullptr) {
+				row.feedDirection = GraphChannels::DirectionOf(middle->rotation.z);
+				row.feedSpeed = middle->desiredSpeed;
+			}
 			if (a_graphReady) {
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
 				float      value = 0.0f;
@@ -1186,6 +1212,11 @@ namespace Puppets
 				// The engine feeds its locomotion graph from the actor's desired movement, which for an
 				// actor with no AI is a stale walk; tell it what the stand-in really does so the run
 				// cycle matches the ground covered. Gliding, the way and speed it is drawn going.
+				// The graph's Speed and Direction are written over on every animation update by the engine's channels, from this
+				// process's desired speed and movement direction (GraphChannels.h): the legs' Direction goes there too, or a
+				// stand-in going backwards or sideways played a forward run (the rig, 2026-11-29). Kept for the movement
+				// feedback to be undone (ApplyMovementDeltaHook).
+				std::optional<Channels> fed;
 				if (const auto process = a_this->currentProcess) {
 					RE::NiPoint3 velocity{ std::sin(puppet->target.heading) * speed, std::cos(puppet->target.heading) * speed, 0.0f };
 					float        desired = speed;
@@ -1195,10 +1226,20 @@ namespace Puppets
 					}
 					if (const auto middle = process->middleHigh) {
 						middle->desiredSpeed = desired;
+						if (!puppet->down) {
+							fed = Channels{ desired, GraphChannels::AngleOf(puppet->target.direction) };
+							middle->rotation.z = fed->angle;
+						}
 					}
 					if (const auto high = process->high) {
 						high->pathingDesiredMovementSpeed = velocity;
 						high->pathingCurrentMovementSpeed = velocity;
+					}
+				}
+				{
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_this)) {
+						entry->fed = fed;
 					}
 				}
 			}
@@ -1355,6 +1396,7 @@ namespace Puppets
 			const auto               mode = engineMove.load(std::memory_order_relaxed);
 			bool                     hold = false;
 			bool                     puppet = false;
+			std::optional<Channels>  fed;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(a_this)) {
@@ -1362,13 +1404,22 @@ namespace Puppets
 					const bool aiAllowed = std::chrono::steady_clock::now() < entry->aiUntil;
 					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
 					entry->engineTally.Add(asked, StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet));
+					if (!aiAllowed && !entry->held) {
+						fed = entry->fed;
+					}
 				}
 			}
+			// The call ends by writing the process's speed and movement direction from how the body moved under its clip (its
+			// "motion feedback"): the channels would give the graph that on its next update, a forward clip's forward, so a
+			// puppet whose legs we drive gets ours back (GraphChannels.h).
 			if (!hold) {
 				if (puppet) {
 					engineLetCalls.fetch_add(1, std::memory_order_relaxed);
 				}
 				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
+				if (fed) {
+					Feed(a_this, *fed);
+				}
 				return;
 			}
 			engineHeldCalls.fetch_add(1, std::memory_order_relaxed);
@@ -1379,6 +1430,9 @@ namespace Puppets
 				kept.z = 0.0f;  // its fall too: its height is the friend's (StandInMove.h)
 			}
 			originalApplyMovement(a_this, a_timeDelta, kept, a_angleDelta);
+			if (fed) {
+				Feed(a_this, *fed);
+			}
 		}
 
 		void InstallHook(RE::Actor* a_actor)
