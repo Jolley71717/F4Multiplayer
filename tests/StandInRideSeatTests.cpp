@@ -27,7 +27,7 @@ namespace
 	constexpr std::int32_t State(SitState a_state) { return static_cast<std::int32_t>(a_state); }
 
 	// Everything a seat asks for: they ride, it rides in our copy, our player rides it too and it has flown, the stand-in
-	// is ready, their gun is long put away, and no snap was tried yet.
+	// is ready, and no snap was tried yet.
 	Facts Ready()
 	{
 		Facts facts;
@@ -36,7 +36,6 @@ namespace
 		facts.ourAboard = true;
 		facts.takenOff = true;
 		facts.ready = true;
-		facts.holstered = 10s;
 		facts.sinceTried = 1h;
 		return facts;
 	}
@@ -149,7 +148,6 @@ TEST("ride seats: a seated stand-in gets up the moment anything bars the seat, a
 		{ "our player got off", [](Facts& a_facts) { a_facts.ourAboard = false; }, Why::kNotAboard },
 		{ "power armor", [](Facts& a_facts) { a_facts.armor = true; }, Why::kArmor },
 		{ "they are down", [](Facts& a_facts) { a_facts.down = true; }, Why::kDown },
-		{ "their gun is drawn (the door gun)", [](Facts& a_facts) { a_facts.drawn = true; }, Why::kDrawn },
 		{ "its seat did not carry it before on this ride", [](Facts& a_facts) { a_facts.gaveUp = true; }, Why::kGaveUp },
 	};
 	for (const auto& c : cases) {
@@ -171,25 +169,43 @@ TEST("ride seats: a seated stand-in gets up the moment anything bars the seat, a
 	CHECK(StandInRideSeat::Reason(Seated()) == Why::kSeated);
 }
 
-TEST("ride seats: a seated stand-in stays put whatever is only asked of a way in (taken off, ready, holstered long, the tries and seatings)")
+TEST("ride seats: a seated stand-in stays put whatever is only asked of a way in (taken off, ready, the tries and seatings)")
 {
 	auto seated = Seated();
 	seated.takenOff = false;  // a bird that lands with them aboard keeps them sitting until somebody gets off
 	seated.ready = false;
-	seated.holstered = 0s;
 	seated.tries = StandInRideSeat::MAX_TRIES;
 	seated.sinceTried = 1h;
 	seated.seatings = StandInRideSeat::MAX_SEATINGS;
 	CHECK(StandInRideSeat::Choose(seated) == Act::kSeated);
 }
 
-TEST("ride seats: their gun put away, it sits again after three seconds; a friend drawing all flight has it seated three times at most")
+TEST("ride seats: a friend on the door gun, their weapon drawn all flight, has their stand-in sent in and kept seated")
+{
+	// The rig (2026-11-29): on Shadow of Steel's flight each player rides the vertibird's door gun, which reads as their
+	// weapon drawn the whole flight. A weapon drawn in a seat is that seat's (a door gun, a turret they man: drawing one's
+	// own gets a player out of furniture), so it never keeps the stand-in standing.
+	auto gunner = Ready();
+	gunner.drawn = true;
+	CHECK(StandInRideSeat::Choose(gunner) == Act::kEnter);
+	CHECK(StandInRideSeat::Reason(gunner) == Why::kSeated);
+	gunner.tries = 1;
+	gunner.sinceTried = 500ms;
+	CHECK(StandInRideSeat::Choose(gunner) == Act::kWait);
+	auto seated = Seated();
+	seated.drawn = true;
+	CHECK(StandInRideSeat::Choose(seated) == Act::kSeated);
+	CHECK(StandInRideSeat::Reason(seated) == Why::kSeated);
+	// Firing on and off all flight (drawn, then not, then drawn): it stays seated, no seating spent.
+	for (int i = 0; i < 20; ++i) {
+		seated.drawn = (i % 2) == 0;
+		CHECK(StandInRideSeat::Choose(seated) == Act::kSeated);
+	}
+}
+
+TEST("ride seats: seated three times at most on one ride, and only once ready for furniture")
 {
 	auto facts = Ready();
-	facts.holstered = 1s;
-	CHECK(StandInRideSeat::Choose(facts) == Act::kRide);
-	CHECK(StandInRideSeat::Reason(facts) == Why::kDrawn);
-	facts.holstered = StandInRideSeat::HOLSTERED_FOR;
 	CHECK(StandInRideSeat::Choose(facts) == Act::kEnter);
 	facts.seatings = StandInRideSeat::MAX_SEATINGS;
 	CHECK(StandInRideSeat::Choose(facts) == Act::kRide);
@@ -238,8 +254,8 @@ namespace
 	// not just compare the two with each other.
 	Act Expected(const Facts& a_facts)
 	{
-		const bool barred = !a_facts.riding || a_facts.loading || !a_facts.inOurCopy || !a_facts.ourAboard || a_facts.armor || a_facts.down || a_facts.drawn ||
-		                    a_facts.gaveUp;
+		// Never their drawn weapon: on a ride it is the seat's (a door gun).
+		const bool barred = !a_facts.riding || a_facts.loading || !a_facts.inOurCopy || !a_facts.ourAboard || a_facts.armor || a_facts.down || a_facts.gaveUp;
 		if (a_facts.inOther) {
 			return Act::kStand;
 		}
@@ -247,8 +263,8 @@ namespace
 			return barred || a_facts.taken || a_facts.offFor >= StandInRideSeat::OFF_GRACE ? Act::kStand : Act::kSeated;
 		}
 		const bool waited = a_facts.sinceTried >= StandInRideSeat::ENTRY_WAIT;
-		if (barred || a_facts.clashes >= StandInRideSeat::MAX_CLASHES || !a_facts.takenOff || a_facts.holstered < StandInRideSeat::HOLSTERED_FOR || !a_facts.ready ||
-			a_facts.seatings >= StandInRideSeat::MAX_SEATINGS || (a_facts.tries >= StandInRideSeat::MAX_TRIES && waited)) {
+		if (barred || a_facts.clashes >= StandInRideSeat::MAX_CLASHES || !a_facts.takenOff || !a_facts.ready || a_facts.seatings >= StandInRideSeat::MAX_SEATINGS ||
+			(a_facts.tries >= StandInRideSeat::MAX_TRIES && waited)) {
 			return Act::kRide;
 		}
 		return a_facts.tries == 0 || waited ? Act::kEnter : Act::kWait;
@@ -269,14 +285,13 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		facts.armor = (bits & 64) != 0;
 		facts.down = (bits & 128) != 0;
 		facts.drawn = (bits & 256) != 0;
-		facts.holstered = (bits & 512) != 0 ? 10s : 0s;
 		facts.inTarget = (bits & 1024) != 0;
 		facts.inOther = (bits & 2048) != 0 && !facts.inTarget;
 		facts.gaveUp = (bits & 4096) != 0;
 		facts.tries = (bits & 8192) != 0 ? StandInRideSeat::MAX_TRIES : (bits & (1 << 19)) != 0 ? 1 : 0;
 		facts.taken = (bits & 16384) != 0 && facts.inTarget;
 		facts.clashes = (bits & 32768) != 0 ? StandInRideSeat::MAX_CLASHES : 0;
-		facts.seatings = (bits & (1 << 16)) != 0 ? StandInRideSeat::MAX_SEATINGS : 1;
+		facts.seatings = (bits & (1 << 16)) != 0 ? StandInRideSeat::MAX_SEATINGS : (bits & 512) != 0 ? 0 : 1;
 		facts.offFor = (bits & (1 << 17)) != 0 ? StandInRideSeat::OFF_GRACE : 500ms;
 		facts.sinceTried = (bits & (1 << 18)) != 0 ? StandInRideSeat::ENTRY_WAIT : 500ms;
 		const auto act = StandInRideSeat::Choose(facts);
@@ -288,7 +303,7 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		CHECK((act == Act::kRide) == (!in && why != Why::kSeated));
 		// Never sent in, nor kept, without both riding the very bird in our copy, outside a loading screen, out of armor.
 		if (act == Act::kEnter || act == Act::kSeated) {
-			CHECK(facts.riding && facts.inOurCopy && facts.ourAboard && !facts.loading && !facts.armor && !facts.down && !facts.drawn && !facts.inOther);
+			CHECK(facts.riding && facts.inOurCopy && facts.ourAboard && !facts.loading && !facts.armor && !facts.down && !facts.inOther);
 		}
 		// Sent in only once the bird flew, and not after MAX_CLASHES seats that were somebody's.
 		if (act == Act::kEnter) {
@@ -300,6 +315,10 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		}
 		// Every fact as written out on its own: the seatings, the time off the seat and since the last snap among them.
 		CHECK(act == Expected(facts));
+		// Their weapon drawn (on a ride, the door gun's) changes nothing.
+		auto other = facts;
+		other.drawn = !facts.drawn;
+		CHECK(StandInRideSeat::Choose(other) == act);
 		if (act == Act::kEnter) {
 			CHECK(facts.seatings < StandInRideSeat::MAX_SEATINGS);
 			CHECK(facts.tries < StandInRideSeat::MAX_TRIES);
@@ -325,7 +344,7 @@ TEST("ride seats: Shadow of Steel: the friend boards first, our player boards, t
 	StandInRideSeat::Board board;
 	const StandInRide::Frame pad{ .translate = { 18000.0f, 12000.0f, 900.0f } };
 	auto facts = Ready();
-	facts.holstered = 1h;
+	facts.drawn = true;  // the friend rides the door gun: their weapon reads drawn all flight
 
 	// 1. The friend boards their own bird: here they ride ours (their spot in it is where it stands), our player still walks up.
 	board.Update(0, {});
@@ -355,7 +374,7 @@ TEST("ride seats: Shadow of Steel: the friend boards first, our player boards, t
 	// 5. A save in flight: the stand-in goes before it (DeleteActor stands it up) and a new one is placed after it, riding
 	// standing until it is ready, then sent in again: never left in the air.
 	Facts again = Ready();
-	again.holstered = 1h;
+	again.drawn = true;
 	again.takenOff = board.TakenOff(OUR_BIRD);
 	again.ready = false;
 	CHECK(StandInRideSeat::Choose(again) == Act::kRide);
@@ -495,13 +514,13 @@ TEST("ride seats: a seated stand-in is kept seated through a moment its ride doe
 	auto entering = moment;
 	entering.seated = false;
 	CHECK(!StandInRideSeat::Bridge(entering));
-	// Bridged, every other rule still stands it up: a loading screen, power armor, down, a drawn weapon.
+	// Bridged, every other rule still stands it up: a loading screen, power armor, down (never a drawn weapon: the seat's).
 	auto loading = Seated();
 	loading.loading = true;
 	CHECK(StandInRideSeat::Choose(loading) == Act::kStand);
-	auto drawn = Seated();
-	drawn.drawn = true;
-	CHECK(StandInRideSeat::Choose(drawn) == Act::kStand);
+	auto down = Seated();
+	down.down = true;
+	CHECK(StandInRideSeat::Choose(down) == Act::kStand);
 	auto armor = Seated();
 	armor.armor = true;
 	CHECK(StandInRideSeat::Choose(armor) == Act::kStand);

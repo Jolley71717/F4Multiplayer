@@ -40,9 +40,14 @@
 // - only while the stand-in rides in our copy (StandInRide::Why::kInOurCopy: ours loaded, here, of their race, where theirs
 //   flies), never during a loading screen, while they are down, or in power armor (theirs or the stand-in's: the frames'
 //   own furniture path holds a stand-in in armor, and letting it out of other furniture takes the armor off).
-// - never while their weapon is drawn (the door gun, a fight), nor until it has been holstered HOLSTERED_FOR: they ride
-//   standing then, aimed and drawn as StandInRide has them. At most MAX_SEATINGS times for one stand-in, so a friend
-//   drawing and holstering all flight long does not have it sat down and stood up each time.
+// - their weapon drawn is never a reason to stand: a player the engine has in a seat draws only that seat's own weapon
+//   (a vertibird's door gun, a turret they man), since drawing one's own gets a player up out of furniture and so ends
+//   their ride. On Shadow of Steel's, Show No Mercy's and Rockets' Red Glare's flights each player rides the door gun,
+//   their weapon reading drawn all flight: a draw gate there kept the stand-in standing every flight (the rig,
+//   2026-11-29). Ordinary furniture (a chair, a bench: StandInSeat) has no such gate either: drawing gets the friend up
+//   in their own game, and their stand-in gets up with them as their seat ends.
+// - at most MAX_SEATINGS times for one stand-in on one ride, so a stand-in whose friend goes in and out of power armor or
+//   down and up all flight long is not sat down and stood up each time.
 // - a seated stand-in in the bird our player rides is kept seated MISS_GRACE through a moment its ride does not find that
 //   bird (an alias refilled, a frame of unusable 3D, their status naming nothing for a moment), while their ride is still
 //   the same one or none (Bridge): only a miss that lasts stands it up.
@@ -73,8 +78,6 @@ namespace StandInRideSeat
 	// Snaps tried, and how long each is given (the VM runs it a frame or more later).
 	constexpr int  MAX_TRIES = 3;
 	constexpr auto ENTRY_WAIT = std::chrono::seconds(2);
-	// Their weapon holstered this long before the stand-in sits down again.
-	constexpr auto HOLSTERED_FOR = std::chrono::seconds(3);
 	// Times one stand-in is seated on one ride at most.
 	constexpr int MAX_SEATINGS = 3;
 	// Seats the engine gave it that somebody holds (Taken), on one ride, before it is not sent in again.
@@ -178,7 +181,7 @@ namespace StandInRideSeat
 	// Whether a stand-in is kept seated in the bird it sits in though its ride did not find that bird this update, as if it
 	// had: it was seated there, our player still rides that bird, their ride is the one it sat down on or names nothing for
 	// a moment, and the miss is younger than MISS_GRACE. Every other rule still stands it up (a loading screen, power armor,
-	// down, a drawn weapon).
+	// down; never a drawn weapon, which on a ride is the seat's).
 	struct Miss
 	{
 		bool     seated = false;    // it was sitting in that bird (Seatings::sitting)
@@ -266,8 +269,9 @@ namespace StandInRideSeat
 		bool     ready = false;      // the stand-in has had its 3D and AI process StandInSeat::READY_AFTER
 		bool     armor = false;      // they, or their stand-in, are in power armor
 		bool     down = false;       // they are down
-		bool     drawn = false;      // their weapon is drawn
-		Duration holstered{};        // since it was last seen drawn (or since the ride began)
+		// Their weapon is drawn: on a ride always their seat's own (a door gun, a turret they man), so never a bar. Kept as a
+		// fact so a check fails should a draw gate come back.
+		bool     drawn = false;
 		bool     inTarget = false;   // the stand-in is in a seat of our copy
 		bool     inOther = false;    // the stand-in is in a seat on another actor
 		Duration offFor{};           // in it, off its seat's spot by more than SEAT_OFF this long
@@ -299,7 +303,6 @@ namespace StandInRideSeat
 		kNotTakenOff,   // ours has not flown from where our player got on yet
 		kArmor,         // power armor
 		kDown,          // they are down
-		kDrawn,         // their weapon is drawn, or was a moment ago
 		kNotReady,      // the stand-in is not ready for furniture yet
 		kGaveUp,        // its seat did not carry it on this ride
 		kNotCarried,    // ... found so now
@@ -331,9 +334,6 @@ namespace StandInRideSeat
 		if (a_facts.down) {
 			return Why::kDown;
 		}
-		if (a_facts.drawn) {
-			return Why::kDrawn;
-		}
 		if (a_facts.gaveUp) {
 			return Why::kGaveUp;
 		}
@@ -360,9 +360,6 @@ namespace StandInRideSeat
 		}
 		if (!a_facts.takenOff) {
 			return Why::kNotTakenOff;
-		}
-		if (a_facts.holstered < HOLSTERED_FOR) {
-			return Why::kDrawn;
 		}
 		if (!a_facts.ready) {
 			return Why::kNotReady;
@@ -410,8 +407,6 @@ namespace StandInRideSeat
 			return "power armor";
 		case Why::kDown:
 			return "they are down";
-		case Why::kDrawn:
-			return "their weapon is drawn";
 		case Why::kNotReady:
 			return "the stand-in is not ready for furniture";
 		case Why::kGaveUp:

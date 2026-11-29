@@ -4595,9 +4595,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`StandInRideSeat::Board`, the farthest it has gone): nobody boards a flying bird, so the seat our player boards, and
   those our quest snaps Danse and our companions into as our player boards, are all taken by then. A stand-in never
   sits in a bird on the ground, so it never blocks our player's boarding; one whose friend rides a bird we are not on
-  rides standing. Never in power armor (theirs or the stand-in's: a frame is the frames' own furniture), while they are
-  down, or while their weapon is drawn and for 3 s after (the door gun, a fight: it rides standing, aimed and drawn), at
-  most 3 seatings for one stand-in on one ride. It gets up (`Puppets::StandUp`, which now lets a stand-in, and only a
+  rides standing. Never in power armor (theirs or the stand-in's: a frame is the frames' own furniture) or while they are
+  down, at most 3 seatings for one stand-in on one ride. Their weapon drawn never keeps it standing: a player the engine
+  has in a seat draws only that seat's own weapon (a vertibird's door gun, a turret they man), since drawing one's own
+  gets a player out of furniture and ends the ride; on Shadow of Steel's, Show No Mercy's and Rockets' Red Glare's
+  flights each player rides the door gun, drawn all flight, and a draw gate kept the stand-in standing every flight (the
+  rig, 2026-11-29). Ordinary furniture (`StandInSeat`) has no draw gate either: drawing gets the friend up in their own
+  game, and the stand-in gets up as their seat ends. It gets up (`Puppets::StandUp`, which now lets a stand-in, and only a
   stand-in, out of a seat on an actor) as soon as any of that stops holding: their ride ends (want-to-stand), our
   player gets off, our copy is gone, unloaded, elsewhere or too far from theirs, a loading screen comes, or the stand-in
   goes (`DeleteActor`: before every save, out of range, their leaving). After a save it is placed riding standing and
