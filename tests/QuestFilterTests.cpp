@@ -361,8 +361,8 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 	for (auto it = std::next(std::begin(QuestFilter::SILENT)); it != std::end(QuestFilter::SILENT); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
-	// 134: Fallout4.esm's 87, Far Harbor's 26, Automatron's 8, Nuka-World's 13 (22 of them shared for their outcomes).
-	CHECK(std::size(QuestFilter::SILENT) == 136);
+	// 135: Fallout4.esm's 88, Far Harbor's 26, Automatron's 8, Nuka-World's 13 (22 of them shared for their outcomes).
+	CHECK(std::size(QuestFilter::SILENT) == 135);
 	std::size_t perFile[4]{};
 	for (const auto& silent : QuestFilter::SILENT) {
 		REQUIRE(silent.file <= 3);
@@ -377,7 +377,7 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 		}
 		CHECK(std::ranges::find_if(RadiantRules::RADIANTS, [&](const auto& a_radiant) { return a_radiant.file == silent.file && a_radiant.quest == silent.quest; }) == std::end(RadiantRules::RADIANTS));
 	}
-	CHECK(perFile[0] == 89);
+	CHECK(perFile[0] == 88);
 	CHECK(perFile[1] == 26);
 	CHECK(perFile[2] == 8);
 	CHECK(perFile[3] == 13);
@@ -410,7 +410,9 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 	CHECK(!QuestFilter::IsSilent(0, 0x0E6AB0));  // DN151_ChangeLocation
 	CHECK(!QuestFilter::IsSilent(0, 0x0DEDDD));  // DN017_ChangeLocation
 	CHECK(QuestFilter::IsSilent(0, 0x0AEC4E));   // DN053_ChangeLocation
-	CHECK(QuestFilter::IsSilent(0, 0x0BDB0E));   // DN019, Charles View Amphitheater: starts the cult's quest
+	// DN019 (Charles View Amphitheater) starts the cult's quest but is no SILENT's: its 100 (ResetLocation) turns the
+	// cult on the player with no HOSTILE row and disables its boss, each game's own.
+	CHECK(!QuestFilter::IsSilent(0, 0x0BDB0E));
 	// DN084_BoS303Battle's 200 sets DN084, whose 10 starts the repeatable DN084_Overrides (the followers' descent packages): that
 	// start is let through (tools/questscan.cs ALLOW_STARTS), so both are SILENT's now, with the base game's kick-outs.
 	CHECK(QuestFilter::IsSilent(0, 0x0F8D39));

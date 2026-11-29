@@ -2939,8 +2939,17 @@ namespace QuestSync
 						break;
 					}
 				}
-				if (retry && ++hostileCallTries[Key(a_quest, a_stage)] <= HostileHold::CALL_TRIES) {
-					return StageLog::Set::kQuestWaits;
+				if (retry) {
+					const auto tries = ++hostileCallTries[Key(a_quest, a_stage)];
+					if (tries <= HostileHold::CALL_TRIES) {
+						if (tries == 1) {
+							REX::INFO("QuestSync: {:08X} '{}' stage {} turns a faction on the player, and the call couldn't be queued (a load on?); trying again next poll, up to {} times",
+								a_quest, name ? name : "", a_stage, HostileHold::CALL_TRIES);
+						}
+						return StageLog::Set::kQuestWaits;
+					}
+					REX::WARN("QuestSync: {:08X} '{}' stage {} turns a faction on the player, and the call couldn't be queued in {} tries; given up on", a_quest, name ? name : "", a_stage,
+						HostileHold::CALL_TRIES);
 				}
 				hostileCallTries.erase(Key(a_quest, a_stage));
 				if (!turned.empty()) {

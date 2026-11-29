@@ -394,8 +394,10 @@ namespace QuestFilter
 	// 25, 200 and 300 only the host's game reports and no game takes; its 1000, the shutdown stage, only the host's
 	// game reports and every game takes). The rule's start of a quest each game runs its own way leaves out the
 	// change-location hooks that send a
-	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017 or
-	// DN053. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
+	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017
+	// (DN053_ChangeLocation is in: DN053 is read as run once, RUNS_ONCE). The cult's DN019, which starts
+	// DN019JoinCult, is left out: its 100 (ResetLocation) turns the cult on the player with no HOSTILE row and disables
+	// its boss, each game's own. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
 	// Nucleus's door DLC03CoA_DialogueNucleusEntrance (its guards, the Children of Atom's kick-out; its 250 stopping it
 	// below its 750 read by hand: STOPS_EARLY_READ), Automatron's master quest DLC01MasterQuest (its name no reason: it
 	// is no bookkeeping), the Mechanist's lair DLC01Lair and DLC01Lair_ChangeLocation, which starts it, and Sierra
@@ -437,7 +439,6 @@ namespace QuestFilter
 		{ 0, 0x0AE44C },  // DN029SecondWaveB
 		{ 0, 0x0AEC4E },  // DN053_ChangeLocation
 		{ 0, 0x0BACBC },  // DN119Fight
-		{ 0, 0x0BDB0E },  // DN019
 		{ 0, 0x0D39B9 },  // DN024
 		{ 0, 0x0D51C1 },  // DN129
 		{ 0, 0x0E5593 },  // DN020

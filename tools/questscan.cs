@@ -4559,7 +4559,7 @@ public static class SafeScan
         { "DN028", "the D.B. Technical High School boss's room: 10 makes its raiders the other raiders' allies, 510 turns them on the player, 500 their scene" },
         { "DN117", "Spectacle Island: 10/11 give the player the manor's workbenches and take them back, 20/21 the exterior workshop (a settlement given or taken), 30/31 the build area" },
         { "DN036", "Egret Tours Marina: 500 turns Phyllis on the player, 550/600/700 (each ending) give the player the marina's workshop" },
-        { "DN053", "Virgil's lab, act III (its repeatable flag read as run once: src/game/QuestFilter.h RUNS_ONCE): 90 turns Virgil on the player (SetEnemy VirgilFaction PlayerFaction) and 91 (Virgil hit) sets it, the chooser's outcome for both as his cure (60) is; 40 and 49 only put Virgil in or out of his own faction; 55, the cure's timer, is the chooser's (src/game/StageRules.h kEach)" },
+        { "DN053", "Virgil's lab, act III (its repeatable flag read as run once: src/game/QuestFilter.h RUNS_ONCE): 90 turns Virgil on the player (SetEnemy VirgilFaction PlayerFaction) and 91 (Virgil hit) sets it, the chooser's outcome for both as his cure (60) is; 40 and 49 only put Virgil in or out of his own faction; 55 starts each game's own cure timer, and the first game's 60 (Virgil cured) is every game's" },
         { "DN049", "the robot-run shops: each shop's robots turned on the player (x49), made peaceful (x50), shut down (x55) or destroyed (x56) by the player's choices; 711's pre-war money is kPays" },
         { "DLC03FarHarborS01", "Uncle Ken's settlement: 500 adds its two settlers to the workshop (and gives its reward), 425 takes Ken out of it" },
         { "DLC03FarHarborS02", "Echo Lake Lumber: 210 turns Malcolm on the player, 425 gives the player the workshop with its settlers" },
@@ -5221,7 +5221,9 @@ public static class SafeScan
     // (as the scan prints it), with why.
     static readonly Dictionary<string, string> PAYS_CHECKED = new Dictionary<string, string> {
         { "MS13MarowskiRevenge 380 -> 400 -> MS13MarowskiRevenge 400: kPays",
-            "400 takes the caps only when 380 is not done (its GetStageDone(380) branch jumps over the RemoveItem), and it is set from 380" } };
+            "400 takes the caps only when 380 is not done (its GetStageDone(380) branch jumps over the RemoveItem), and it is set from 380" },
+        { "DN019JoinCult 600 -> Fragments:Quests:QF_DN019JoinCult_000C5093.Fragment_Stage_0600_Item_00: takes RemoveAllItems",
+            "a kEach row of a quest with no driver (src/game/StageRules.h): a friend's game marks it done without its script, so only the player who gave everything to the leader loses it" } };
 
     // Payments through a shared stage. A stage that takes caps or ordinary items from the player is never set from a
     // friend's game (StageRules.h kPays), but a shared stage whose fragment sets it, or starts its quest, runs it here
@@ -5573,6 +5575,10 @@ public static class CompanionScan
         { Tuple.Create(0, 0x16454Eu, 400), Tuple.Create("kEach", "its operation scene runs on the aliases 300 changed in the owner's game only") },
         { Tuple.Create(0, 0x16454Eu, 500), Tuple.Create("kEach", "the stimpak keyword on her new body (the owner's); the robot body's death is EACH's") },
         { Tuple.Create(0, 0x16454Eu, 620), Tuple.Create("kStory", "sets the Railroad's RR101 110 (kStory is decided by hand, as -Rules leaves it)") },
+        // The cult (DN019JoinCult, SAFE's, no driver): Thomas paid for the door (the caps are Game.GetCaps(), a variable the
+        // take scan doesn't read), and his threat, which sets 720 and so the office scene (400).
+        { Tuple.Create(0, 0x0C5093u, 700), Tuple.Create("kPays", "RemoveItem(GetCaps(), 500) on the player: the payer's alone; its 720 comes from the payer's game") },
+        { Tuple.Create(0, 0x0C5093u, 710), Tuple.Create("kEach", "sets 720, which sets 400 (StartOfficeScene): the chooser's scene") },
     };
 
     // The quests scanned: QuestFilter.h's COMPANION_QUESTS, every quest with a kEach row in StageRules.h's RULES (the

@@ -689,8 +689,8 @@ TEST("hostile hold: a developer's quickstart is never shared: skipped whatever t
 	// quickstart whose designer's note says so that sets a stage a friend's game would be sent, DLC04Grandchester 0,
 	// a move alone, and the quickstarts of the quests shared since (CZ 1, RRAct3Pickup 1-2, DLC01Lair 3-9, DLC04MQ05 0-3 and
 	// Far Harbor's three) and MQ105 0; the 20 developers' stages that only move the player (their warps, teleports and
-	// stage 0 quickstarts: 200 in the scan now); and the five stage 0s of SafeScan.QuickStart (MS07, BoSM04Postquest,
-	// DN154, MS05BTapes, DN053): 205.
+	// stage 0 quickstarts: 200 in the scan now); the four stage 0s of SafeScan.QuickStart (MS07, BoSM04Postquest,
+	// DN154, MS05BTapes); and DN053 0, a quickstart by hand: 205.
 	std::vector<std::tuple<std::uint8_t, std::uint32_t, std::uint16_t>> debug;
 	for (const auto& rule : RULES) {
 		if (rule.flags & kDebug) {

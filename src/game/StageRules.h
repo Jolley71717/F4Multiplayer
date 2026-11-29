@@ -35,8 +35,8 @@ namespace StageRules
 	                                                  // a quickstart stage 0 is no start-up stage, not run as its quest starts (StartRule, Starting)
 	inline constexpr std::uint8_t kEach = 1 << 7;     // a companion's quest: its script is the owner's (recruits, affinity, perks); a friend's game does only its EACH acts
 	                                                  // (objectives, the world) and marks it done without running it. Bit 7: bit 6 is kDebug's; the byte is full.
-	                                                  // Also two SAFE quests' stages with no companion and no driver, run only by the chooser's game (a
-	                                                  // scene, a timer, a strip: DN053, DN019JoinCult); a mirror of one makes its HOSTILE calls itself
+	                                                  // Also a SAFE quest's stages with no companion and no driver, run only by the chooser's game (the
+	                                                  // cult's office scene and strip: DN019JoinCult); a mirror of one makes its HOSTILE calls itself
 	// What a stage does to its own player alone (the Hubologists' rads and extraction chair, their rank's global and bonus
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
@@ -223,7 +223,8 @@ namespace StageRules
 	// start-up stage of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair and DLC03MQ02Fight; and the last
 	// two's 1, the set-up only their quickstarts set): as plain kMoves rows they were reported, and a friend beside the
 	// player who typed one was offered the trip to a debug marker; the four stage 0s with no row were set at a friend's
-	// with no offer. 204 kDebug rows in all, and DN053 0 since Virgil's lab is SAFE's (SafeScan.QuickStart's fifth): 205. A kDebug stage is not its quest's start-up stage, and no stage
+	// with no offer. 204 kDebug rows in all, and DN053 0 since Virgil's lab is SAFE's (by hand: the scan can't rule out that
+	// CustomItemQuest's struct sets it, and leaves it out as a stage 0 that is no start-up stage): 205. A kDebug stage is not its quest's start-up stage, and no stage
 	// that starts the quest is judged by it (StartRule). Left unmarked: DN070 5 (the rig's follow step sets it at the host's
 	// console as a friend's stage that moves the player), DLC03MQ04_01 1 (a quickstart by its note, but the way into
 	// DiMA's memories by its script: a SOLO way in, never set from a friend's), BoSM04Postquest 2 ("Warp to Dr. Li", no word of debug), the noted stages that neither
@@ -498,8 +499,7 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 3, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 4, kMoves | kDebug, 20 },  // MoveTo BoSMQuickstartMarker [a quickstart]
-		{ 0, 0x0ADCE7, 0, kDebug, 0 },   // DN053: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player (no start-up stage, nothing sets it) [a quickstart, by hand]
-		{ 0, 0x0ADCE7, 55, kEach, 0 },   // the cure's timer (DN053_QuestScript.StartCureTimer): its 60 comes from the chooser's game; EACH: the XP [by hand]
+		{ 0, 0x0ADCE7, 0, kDebug, 0 },  // DN053: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player (no start-up stage; nothing the scan follows sets it but, maybe, CustomItemQuest's struct) [a quickstart, by hand]
 		{ 0, 0x0AE44C, 200, 0, 10 },  // DN029SecondWaveB
 		{ 0, 0x0AE44C, 500, 0, 30 },
 		{ 0, 0x0AE51C, 0, kMoves | kBridge, 60 },  // BoS301
@@ -4371,6 +4371,65 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 6 },  // BoSM04 255 <- Inst307Fight 6
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 7 },  // BoSM04 255 <- Inst307Fight 7
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 8 },  // BoSM04 255 <- Inst307Fight 8
+		{ 0, 0x0ADCE7, 10, 0, 0x043275, 1 },  // DN053 10 <- RR303 1
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 2 },  // DN053 10 <- DN084 2
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 4 },  // DN053 10 <- DN084 4
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 6 },  // DN053 10 <- DN084 6
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 8 },  // DN053 10 <- DN084 8
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 0 },  // DN053 10 <- BoSM04 0
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 1 },  // DN053 10 <- BoSM04 1
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 2 },  // DN053 10 <- BoSM04 2
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 3 },  // DN053 10 <- BoSM04 3
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 4 },  // DN053 10 <- BoSM04 4
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 1 },  // DN053 10 <- RR304 1
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 20 },  // DN053 10 <- RR304 20
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 25 },  // DN053 10 <- RR304 25
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 30 },  // DN053 10 <- RR304 30
+		{ 0, 0x0ADCE7, 10, 0, 0x145722, 0 },  // DN053 10 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 0 },  // DN053 10 <- Inst307Fight 0
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 1 },  // DN053 10 <- Inst307Fight 1
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 2 },  // DN053 10 <- Inst307Fight 2
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 3 },  // DN053 10 <- Inst307Fight 3
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 4 },  // DN053 10 <- Inst307Fight 4
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 5 },  // DN053 10 <- Inst307Fight 5
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 6 },  // DN053 10 <- Inst307Fight 6
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 7 },  // DN053 10 <- Inst307Fight 7
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 8 },  // DN053 10 <- Inst307Fight 8
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 0 },  // DN053 20 <- BoSM04 0
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 1 },  // DN053 20 <- BoSM04 1
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 2 },  // DN053 20 <- BoSM04 2
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 3 },  // DN053 20 <- BoSM04 3
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 4 },  // DN053 20 <- BoSM04 4
+		{ 0, 0x0ADCE7, 31, 0, 0x145722, 0 },  // DN053 31 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 50, 0, 0x145722, 0 },  // DN053 50 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 51, 0, 0x145722, 0 },  // DN053 51 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 52, 0, 0x145722, 0 },  // DN053 52 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 55, 0, 0x145722, 0 },  // DN053 55 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 60, 0, 0x145722, 0 },  // DN053 60 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 61, 0, 0x145722, 0 },  // DN053 61 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 62, 0, 0x145722, 0 },  // DN053 62 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 63, 0, 0x145722, 0 },  // DN053 63 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 64, 0, 0x145722, 0 },  // DN053 64 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 65, 0, 0x145722, 0 },  // DN053 65 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 66, 0, 0x145722, 0 },  // DN053 66 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 255, 0, 0x043275, 1 },  // DN053 255 <- RR303 1
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 2 },  // DN053 255 <- DN084 2
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 4 },  // DN053 255 <- DN084 4
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 6 },  // DN053 255 <- DN084 6
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 8 },  // DN053 255 <- DN084 8
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 1 },  // DN053 255 <- RR304 1
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 20 },  // DN053 255 <- RR304 20
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 25 },  // DN053 255 <- RR304 25
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 30 },  // DN053 255 <- RR304 30
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 0 },  // DN053 255 <- Inst307Fight 0
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 1 },  // DN053 255 <- Inst307Fight 1
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 2 },  // DN053 255 <- Inst307Fight 2
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 3 },  // DN053 255 <- Inst307Fight 3
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 4 },  // DN053 255 <- Inst307Fight 4
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 5 },  // DN053 255 <- Inst307Fight 5
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 6 },  // DN053 255 <- Inst307Fight 6
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 7 },  // DN053 255 <- Inst307Fight 7
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 8 },  // DN053 255 <- Inst307Fight 8
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 0 },  // BoS301 10 <- BoS302 0
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 1 },  // BoS301 10 <- BoS302 1
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 2 },  // BoS301 10 <- BoS302 2
@@ -8222,7 +8281,9 @@ namespace StageRules
 		{ 0, 0x0ABF55, 500 },  // DN029FirstWave
 		{ 0, 0x0AC7B3, 20 }, { 0, 0x0AC7B3, 25 }, { 0, 0x0AC7B3, 30 }, { 0, 0x0AC7B3, 200 },  // Inst306
 		{ 0, 0x0ADCA6, 400 }, { 0, 0x0ADCA6, 450 },  // DN029SecondWaveA
-		{ 0, 0x0ADCE5, 0 }, { 0, 0x0ADCE5, 1 }, { 0, 0x0ADCE5, 2 }, { 0, 0x0ADCE5, 3 }, { 0, 0x0ADCE5, 4 },  // BoSM04
+		{ 0, 0x0ADCE5, 0 }, { 0, 0x0ADCE5, 1 }, { 0, 0x0ADCE5, 2 }, { 0, 0x0ADCE5, 3 }, { 0, 0x0ADCE5, 4 }, { 0, 0x0ADCE5, 11 }, { 0, 0x0ADCE5, 105 },  // BoSM04
+		{ 0, 0x0ADCE5, 255 },
+		{ 0, 0x0ADCE7, 63 }, { 0, 0x0ADCE7, 64 }, { 0, 0x0ADCE7, 80 }, { 0, 0x0ADCE7, 100 },  // DN053
 		{ 0, 0x0AE44C, 500 }, { 0, 0x0AE44C, 1000 },  // DN029SecondWaveB
 		{ 0, 0x0AE51C, 0 }, { 0, 0x0AE51C, 1 }, { 0, 0x0AE51C, 2 }, { 0, 0x0AE51C, 3 }, { 0, 0x0AE51C, 4 }, { 0, 0x0AE51C, 65 }, { 0, 0x0AE51C, 75 },  // BoS301
 		{ 0, 0x0AE51C, 76 }, { 0, 0x0AE51C, 90 }, { 0, 0x0AE51C, 170 }, { 0, 0x0AE51C, 255 },
@@ -8245,6 +8306,7 @@ namespace StageRules
 		{ 0, 0x0BDB04, 0 }, { 0, 0x0BDB04, 15 }, { 0, 0x0BDB04, 20 }, { 0, 0x0BDB04, 40 }, { 0, 0x0BDB04, 50 }, { 0, 0x0BDB04, 100 }, { 0, 0x0BDB04, 180 },  // MinDefendCastle
 		{ 0, 0x0BDB04, 200 },
 		{ 0, 0x0C30DC, 0 }, { 0, 0x0C30DC, 10 }, { 0, 0x0C30DC, 40 }, { 0, 0x0C30DC, 50 },  // BosR02
+		{ 0, 0x0C5093, 650 },  // DN019JoinCult
 		{ 0, 0x0C8675, 0 },  // BoSR03
 		{ 0, 0x0CF3E2, 0 },  // BoSR04
 		{ 0, 0x0CF3E3, 10 }, { 0, 0x0CF3E3, 20 },  // BoSR04_AO_Scribe
@@ -8413,7 +8475,7 @@ namespace StageRules
 		return std::ranges::binary_search(SETS_ANOTHER, key, {}, [](const Setter& a_setter) { return std::tuple{ a_setter.file, a_setter.quest, a_setter.stage }; });
 	}
 
-	// What a friend's game does for a companion quest's kEach stage (or one of the chooser's, DN053's and DN019JoinCult's) in place of its script: the half of it that is the
+	// What a friend's game does for a companion quest's kEach stage (or one of the chooser's, DN019JoinCult's) in place of its script: the half of it that is the
 	// world's and the journal's, not the owner's companion's. Read off the stage fragments by hand
 	// (tools/questscan.ps1 -Companion lists them), in the order they run.
 	enum class Act : std::uint8_t
@@ -8468,9 +8530,6 @@ namespace StageRules
 		{ 0, 0x027411, 255, Act::kComplete, NO_ALIAS, 0, 130 },
 		{ 0, 0x027411, 255, Act::kTake, 8 },  // COMMacBCure
 		{ 0, 0x027411, 255, Act::kCompleteQuest },
-		// Virgil's lab (DN053, SAFE's): the cure's timer runs in the chooser's game alone, and its 60, which cures him,
-		// comes from there; the XP the stage gives is each player's.
-		{ 0, 0x0ADCE7, 55, Act::kXp, NO_ALIAS, 0x0AEF92 },  // XPFactionSmall
 		// The cult (DN019JoinCult, SAFE's): the leader's office scene plays in the chooser's game alone, and what the
 		// player gives him or pays Thomas is the chooser's; 500's objective is both players'.
 		{ 0, 0x0C5093, 500, Act::kComplete, NO_ALIAS, 0, 10 },
@@ -9199,8 +9258,8 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 4, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
-		{ 0, 0x0ADCE7, 90, 0, 0x0ADDF7, kSetEnemy },  // DN053: SetEnemy VirgilFaction PlayerFaction (DN053_VirgilFaction) [by hand]
-		{ 0, 0x0ADCE7, 91, 0, 0x0ADDF7, kSetEnemy },  // SetEnemy VirgilFaction PlayerFaction (by 90) [by hand]
+		{ 0, 0x0ADCE7, 90, 0, 0x0ADDF7, kSetEnemy },  // DN053: SetEnemy VirgilFaction PlayerFaction
+		{ 0, 0x0ADCE7, 91, 0, 0x0ADDF7, kSetEnemy },  // SetEnemy VirgilFaction PlayerFaction (by 90)
 		{ 0, 0x0AE51C, 1, 0, 0x091895, kSetEnemy },  // BoS301: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
@@ -9213,7 +9272,7 @@ namespace StageRules
 		{ 0, 0x0B9F9D, 1, 0, 0x091895, kSetEnemy },  // BoS302: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 255, 0, 0x05DE41, kSetPlayerEnemy },  // SetPlayerEnemy BrotherhoodofSteelFaction (by BoSDansePostGame 20)
-		{ 0, 0x0C5093, 500, 0, 0x0C518D, kSetEnemy },  // DN019JoinCult: SetEnemy DN019CultistFaction PlayerFaction (by dn019script.SetCultistHostility) [by hand]
+		{ 0, 0x0C5093, 500, 0, 0x0C518D, kSetEnemy },  // DN019JoinCult: SetEnemy DN019CultistFaction PlayerFaction (by dn019script.SetCultistHostility) [by editor ID]
 		{ 0, 0x0C9B0B, 10, 0, 0x05DE41, kSetEnemy },  // MQ00: SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 30, 0, 0x0994F6, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 40, 0, 0x05E558, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
