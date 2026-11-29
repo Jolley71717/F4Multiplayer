@@ -188,11 +188,15 @@ namespace Dialogue
 		{
 			HeldTalk::Facts facts{ .held = true, .loading = Hud::LoadingScreenUp() };
 			heldRunner = 0;
+			if (facts.loading) {
+				return facts;  // no part of the wait: nothing of the world looked at
+			}
 			const auto speaker = a_topics ? a_topics->speaker.get() : RE::NiPointer<RE::TESObjectREFR>{};
 			const auto scene = PlayerScene();
 			facts.scene = scene ? scene->GetFormID() : 0;
 			if (speaker) {
 				facts.speakerId = speaker->GetFormID();
+				facts.pressed = facts.speakerId == activatedRef && Clock::now() - activatedAt < ForeignScene::ACTIVATION;
 				heldRunner = RunnerElsewhere(speaker.get());
 				facts.speaker = heldRunner ? HeldTalk::Speaker::kElsewhere : HeldTalk::Speaker::kPlays;
 				return facts;

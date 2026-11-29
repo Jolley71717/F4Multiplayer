@@ -170,3 +170,20 @@ TEST("held talk: Clear forgets the hold and what was ended")
 	REQUIRE(due);
 	CHECK(*due == 50'000);  // the whole wait: nothing remembered
 }
+
+TEST("held talk: our player pressing E on the same speaker again soon after is the whole wait, not a greeting starting over")
+{
+	HeldTalk::Watch watch;
+	const auto      facts = Talk(AUSTIN, Speaker::kElsewhere);
+	REQUIRE(FirstDue(watch, facts, 0, 30'000) == 20'000);
+	CHECK(!watch.Due({}, T(21'000)));  // ended: out of dialogue
+	// The E's activation is seen a look after the menu opened.
+	CHECK(!watch.Due(facts, T(30'000)));
+	auto pressed = facts;
+	pressed.pressed = true;
+	CHECK(!watch.Due(pressed, T(30'250)));
+	CHECK(!watch.Again());
+	const auto due = FirstDue(watch, facts, 30'500, 60'000);
+	REQUIRE(due);
+	CHECK(*due == 50'000);
+}

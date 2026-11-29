@@ -23,8 +23,8 @@
 // speaker is an NPC another game runs (or, when no speaker resolves, every NPC the session shares in the scene our
 // player is in is), for RELEASE_AFTER without a break, the conversation is ended (and the scene that holds our player
 // with it stopped), with a log line saying why. The same hold again soon after (the greeting scene starts over) is ended
-// after SOON_AGAIN. An end that doesn't take is tried again every RETRY for as long as the hold lasts. A speaker our game
-// runs, or that nobody runs (its own AI here), or that is no NPC the session shares (a terminal, an intercom, a friend's
+// after SOON_AGAIN, unless our player started it again with an E (the whole wait: its runner may have let go since). An
+// end that doesn't take is tried again every RETRY for as long as the hold lasts. A speaker our game runs, or that nobody runs (its own AI here), or that is no NPC the session shares (a terminal, an intercom, a friend's
 // stand-in), is never a reason: that conversation plays here.
 namespace HeldTalk
 {
@@ -57,6 +57,7 @@ namespace HeldTalk
 		std::uint32_t scene = 0;              // the scene our player is in (0: none)
 		bool          sceneElsewhere = false;  // that scene has NPCs the session shares, and another game runs every one of them
 		bool          loading = false;         // a loading screen is up: no part of the wait
+		bool          pressed = false;         // our player activated the speaker just before (an E on it): never SOON_AGAIN
 	};
 
 	// Whether the hold is one our game can't play (the facts alone, no wait).
@@ -103,7 +104,11 @@ namespace HeldTalk
 				since = a_now;
 				tries = 0;
 				soon = released && released->first == key && a_now - released->second < REMEMBER;
-				return false;
+			}
+			// A conversation our player started again with an E is no greeting starting over: the whole wait, so a takeover
+			// that can land now (its runner let go since) does. The activation can be seen a look after the hold began.
+			if (a_facts.pressed) {
+				soon = false;
 			}
 			if (a_now - *since < (soon ? SOON_AGAIN : RELEASE_AFTER)) {
 				return false;

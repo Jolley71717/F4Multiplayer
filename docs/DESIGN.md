@@ -3698,7 +3698,9 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
   and the server grants it only 5 s after its runner's last claim, so our 2 s claims kept it ours forever (rig, 2026-11-28:
   both games put in Vault 81 by the console, Austin's greeting scene Vault81AustinGreet began in both, the host's game ran
   Austin for its own, and the friend's game sat in Austin's conversation, the dialogue menu up, no key ending it, until it was
-  restarted). The log says "holds our player in a scene, but player N is in a conversation with it".
+  restarted). The log says "holds our player in a scene, but player N is in a conversation with it". Not a scene of a quest
+  the session shares: that scene is the quest's progress, and with its NPC gone our copy would stall and our own escape (below)
+  would stop it; the friend's conversation is the one let go there, by their escape.
 
 ### A conversation our game can't play is ended (src/game/HeldTalk.h, Dialogue.cpp)
 
@@ -3710,8 +3712,8 @@ the session shares in our player's scene), for 20 s without a break (`HeldTalk::
 landed by then), the conversation is ended as a forced one is (`Dialogue::End(true)`: speaker let go, its scene with our player
 stopped, the reset, the menu hidden last), the scene stopped with it (not the session's own scene, which only a friend's stages
 end), and a stage the stopped scene sets is held back as a foreign scene's is (`ForeignScene::Guard`). The same speaker holding
-our player again within 90 s (a greeting that starts over) is ended after 3 s; an end that didn't take is tried every 5 s for as
-long as the hold lasts. A speaker our game runs, one nobody runs (its own AI here), and one that is no NPC the session shares
+our player again within 90 s (a greeting that starts over) is ended after 3 s, unless our player pressed E on it again (the
+whole wait); an end that didn't take is tried every 5 s for as long as the hold lasts. A speaker our game runs, one nobody runs (its own AI here), and one that is no NPC the session shares
 (a terminal, an intercom, a friend's stand-in) are never a reason, nor is anything in the opening (`Story::InOpening`). The log
 says "Dialogue: ending our player's conversation" with the speaker, the scene, its quest and whose game runs it;
 `Dialogue::Describe`'s `heldEnded=` counts them.
