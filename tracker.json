@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T17:16:46+00:00",
+ "updated": "2026-11-29T18:08:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1835,8 +1835,8 @@
    "title": "Start-up: name the needed game version (1.11.240) when the Address Library file is missing, instead of the library's generic error",
    "kind": "feature",
    "priority": 3,
-   "stage": 3,
-   "note": "reviewed; rig session running",
+   "stage": 5,
+   "note": "Merged to main 2026-11-29 (start-up check names the game version); ships in 0.25.0",
    "pr": 669
   },
   {
@@ -2508,8 +2508,8 @@
    "title": "Crash on launch with only the requirements installed (Nexus, Vortex)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "reviewed; rig session running",
+   "stage": 5,
+   "note": "Merged to main 2026-11-29; ships in 0.25.0",
    "pr": 669
   },
   {
@@ -2743,7 +2743,7 @@
    "kind": "bug",
    "priority": 1,
    "stage": 2,
-   "note": "Fix in a draft PR; GitHub building and testing it"
+   "note": "Fix in a PR; GitHub build and tests pass; needs review, then a rig test"
   },
   {
    "id": "j9dz",
