@@ -5378,6 +5378,52 @@ void Server::Run()
 	};
 
 	// The dedicated server's console (Server::Console). The answers go to the log, so they name nobody.
+	// The dev channel's rule change (Server::DevRule): the rule set for the session as it runs, and every game told. Shared
+	// storage turned on is a welcome's storage part for everyone here: the owner table and the bench links, then the catch-up
+	// marker their game settles its moves against (handleStorageSettle), as it would after a hello's world state. Turned off,
+	// views of others' storage close and nothing waits for a settle; the book is kept (a run with the rule off keeps it).
+	const auto devRule = [&](std::string_view a_rule, bool a_on) {
+		auto& rules = options.rules;
+		bool  storageTurned = false;
+		if (a_rule == "perPlayerLoot") {
+			rules.perPlayerLoot = a_on;
+		} else if (a_rule == "sharedStorage") {
+			storageTurned = rules.sharedStorage != a_on;
+			if (storageTurned && !a_on) {
+				for (auto& [key, player] : players) {
+					if (player.welcomed) {
+						closeOwnViews(player);
+					}
+				}
+			}
+			rules.sharedStorage = a_on;
+		} else {
+			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
+			return;
+		}
+		const auto packet = Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped() });
+		for (auto& [key, player] : players) {
+			if (!player.welcomed) {
+				continue;
+			}
+			send(key, packet, true);
+			if (!storageTurned) {
+				continue;
+			}
+			player.storageSettled = !a_on;
+			if (a_on) {
+				sendStorageOwners(storage.Owners(), key);
+				for (const auto& [bench, links] : benchLinks) {
+					send(key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
+				}
+				if (!player.worldStateOwed) {
+					sendCaughtUp(player);  // owed: it goes with the world state they are owed
+				}
+			}
+		}
+		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
+	};
+
 	const auto console = [&](std::string_view a_line) {
 		std::vector<std::string_view> words;
 		for (std::string_view rest = a_line; !rest.empty();) {
@@ -5908,6 +5954,9 @@ void Server::Run()
 
 		for (const auto& line : TakeConsole()) {
 			console(line);
+		}
+		for (const auto& [rule, on] : TakeDevRules()) {
+			devRule(rule, on);
 		}
 
 		for (auto& [key, player] : players) {

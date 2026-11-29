@@ -4760,12 +4760,25 @@ namespace DevCommands
 
 		// rules: the session's rules this game plays by (the host's, from the welcome), and the down state they limit.
 		// rules cut on|off: for this run, a get-up's camera goes to its view at once, with no transition (Downed::SetHelpUpCut).
+		// rules set perPlayerLoot|sharedStorage on|off: the host's game only: that rule for the session as it runs, every game
+		// told (Session::DevSetRule, kSessionRules; the ini is left as it is), so the rig tries a rule both ways without hosting
+		// again or restarting. The games play by it once their `rules` say so.
 		std::string Rules(std::string_view a_args)
 		{
+			if (a_args.starts_with("set ")) {
+				const auto words = SplitArgs(a_args.substr(4));
+				if (words.size() != 2 || (words[0] != "perPlayerLoot" && words[0] != "sharedStorage") || (words[1] != "on" && words[1] != "off")) {
+					return "usage: rules set perPlayerLoot|sharedStorage on|off";
+				}
+				if (auto error = Session::DevSetRule(std::string{ words[0] }, words[1] == "on"); !error.empty()) {
+					return "error: " + error;
+				}
+				return std::format("set: {} {} (every game is told; read rules to see it played by)", words[0], words[1]);
+			}
 			if (a_args == "cut on" || a_args == "cut off") {
 				Downed::SetHelpUpCut(a_args == "cut on");
 			} else if (!a_args.empty()) {
-				return "usage: rules [cut on|off]";
+				return "usage: rules [cut on|off | set perPlayerLoot|sharedStorage on|off]";
 			}
 			return std::format("inSession={} {} | {}", HostRules::InSession(), HostRules::Describe(HostRules::Get()), Downed::Describe());
 		}

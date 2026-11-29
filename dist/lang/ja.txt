@@ -168,6 +168,7 @@ rules.revive_health = 体力{n}%で起き上がる
 rules.cooldown = 助け起こされてから{n}秒以内の致命傷で死亡
 rules.out_of_combat = 戦闘中は助け起こし不可
 rules.save_on_down = ダウン時にオートセーブ
+rules.per_player_loot = 戦利品はプレイヤーごとに別
 
 # --- The shared map, quests and workshop ---
 map.discovered = {player}が{place}を発見
@@ -390,6 +391,8 @@ menu.shared_story = ストーリー共有
 menu.shared_story_what = 誰かのメインクエストと派閥の進行が全員に反映され、実績も含めて各自のセーブに入ります（ホストの設定、次にホストするセッションから）
 menu.safe_quests = クエスト共有の拡大
 menu.safe_quests_what = ストーリー共有中は、どのゲームでも同じように進むその他のクエストと、Far HarborとNuka-World独自のクエストも共有します（ホストの設定、次にホストするセッションから）
+menu.per_player_loot = プレイヤー別ルート
+menu.per_player_loot_what = 箱・死体・落ちているアイテムは各自で拾えます。クエスト、ドア、キル、ドロップは引き続き同期されます（ホストの設定、次にホストするセッションから）
 menu.voice_chat = ボイスチャット
 menu.voice_chat_what = ボイスキーを押している間フレンドと話せます
 menu.spoken_lines = セリフ音声

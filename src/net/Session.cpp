@@ -115,6 +115,7 @@ namespace Session
 		std::string       serverAddress;
 
 		bool              welcomed = false;
+		std::uint64_t     welcomedTo = 0;  // the session of this connection's welcome (kSessionRules changes its rules)
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		Clock::time_point nextSend{};
@@ -515,6 +516,7 @@ namespace Session
 						break;
 					}
 					welcomed = true;
+					welcomedTo = msg->sessionId;
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
 					}
@@ -525,7 +527,7 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
-					WorldSync::OnWelcome(msg->friendlyFire);
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();
@@ -543,8 +545,8 @@ namespace Session
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
 					}
-					// A joiner is told the host's rules for being down, once a session (not again at each rejoin), and only
-					// when they are not the defaults. The host set them.
+					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
+					// rejoin), and only when they are not the defaults. The host set them.
 					if (!hostedServer && msg->sessionId != rulesToldFor) {
 						rulesToldFor = msg->sessionId;
 						if (const auto summary = HostRules::Summary(msg->rules); !summary.empty()) {
@@ -555,6 +557,17 @@ namespace Session
 							Hud::Notify(Text::Get(warning));
 						}
 					}
+				}
+				break;
+			case MessageType::kSessionRules:
+				// The rules changed as the session runs (the dev channel's `rules set` on the host): played by from here, as a
+				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
+				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
+				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
+					WorldSync::OnRules(msg->rules.perPlayerLoot);
+					HostRules::Set(msg->rules, welcomedTo);
+					Storage::OnRuleChanged(msg->rules.sharedStorage);
+					REX::INFO("Session: the host changed the session's rules as it runs: {}", HostRules::Describe(msg->rules));
 				}
 				break;
 			case MessageType::kLoadOrder:
@@ -1236,6 +1249,7 @@ namespace Session
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
+			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
 			QuestRewards::OnServerChanged();
 			serverAddress = std::move(a_address);
@@ -1431,6 +1445,15 @@ namespace Session
 		}
 		settings.directJoin = a_on;
 		Config::Write("bDirectJoin", a_on ? "true" : "false");
+		return {};
+	}
+
+	std::string DevSetRule(std::string a_rule, bool a_on)
+	{
+		if (!hostedServer || !hostedServer->Running()) {
+			return "not hosting: only the host's game sets the session's rules";
+		}
+		hostedServer->DevRule(std::move(a_rule), a_on);
 		return {};
 	}
 
