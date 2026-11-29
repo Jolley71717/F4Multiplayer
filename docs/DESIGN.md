@@ -4542,10 +4542,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   worldspace, of the race they named, and their spot in its frame within 1024 units of the spot their states give
   (kept while within 2048), the stand-in rides at that spot in our actor's frame (`Puppets::Motion::Mount`): the
   frame's place is read in the stand-in's own update off our copy's path at the same moment the copy is put on it, so
-  the two are drawn together at any speed. Else it rides at the spot their states give. It is not seated in our copy
-  through the furniture path above: a flare's bird is shared with nobody while calm, and a stand-in on our own bird's
-  seat could take the one our player is to board. Riding one bird together is a larger job of its own; the ride's
-  vehicle and spot are what it would seat by. `net status` shows `ride=<vehicle>/<race> quest=<quest>/<alias> at=(x,y,z) inCopy=`, and the log
+  the two are drawn together at any speed. Else it rides at the spot their states give. While our own player rides
+  that same copy it is seated in it as well (below). `net status` shows `ride=<vehicle>/<race> quest=<quest>/<alias> at=(x,y,z) inCopy=`, and the log
   says each change of where the stand-in rides and why.
   A bird no game shares that a plugin quest's alias holds (a quest flight's, as Shadow of Steel's, which each game's run
   makes for itself and flies by its own scene; a vertibird is never paired) is named by that quest and alias instead
@@ -4553,10 +4551,41 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   and reads that bird's place live each update by its handle (it is no puppet), so the stand-in keeps up with it between
   states. A bird named by nothing (a console-placed or flare-called one, calm) has no spot in it on the wire (all 0)
   and the stand-in rides at the rider's own spot.
-  What the stand-in shows is its own standing pose with its legs still, not the engine's passenger pose: that comes
-  from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps in only
-  for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs the
-  seat's marker and idles at each sit state of a ride (`Party: riding at sit state`), for the seating follow-up.
+  Riding standing, the stand-in shows its own standing pose with its legs still, not the engine's passenger pose: that
+  comes from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps
+  in only for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs
+  the seat's marker and idles at each sit state of a ride (`Party: riding at sit state`).
+- Seated in our copy (`StandInRideSeat.h`; no wire change): while our own player rides the very actor the friend's
+  stand-in rides in (`StandInRide::Why::kInOurCopy`), the stand-in is put in a seat of it through the engine's own
+  furniture path, so it takes the passenger pose. The way in is Papyrus `Actor.SnapIntoInteraction` on the actor, the
+  game's own way for passengers: Fallout4.esm's scripts snap a companion into a vertibird (`BoS303QuestScript.AllAboard`,
+  the CompanionRidesVertibird package's fragment) and a quest's passenger as the player boards
+  (`BoSVBAliasBoardingScript.OnActivate`). No call takes a marker index, so the engine picks the seat: a free one the
+  stand-in may use. A marker that asks for a keyword (the pilot's; the door gun's turret seat, `VertibirdTurretScript`)
+  is none a stand-in has, and an occupied one (our player's, Danse's) is taken. It is kept at the rider's own spot in our
+  copy while the snap is under way, so the seat nearest it, theirs when that one is free, is the one it gets; the log
+  says which marker it got and which our player is in (`sits in our copy ... at marker M ...; our player is at marker
+  P`), beside the rider's own `Party: riding at sit state N: marker M` line. Up to 3 snaps, 2 s apart; none taking, it
+  rides standing for the rest of the ride.
+  It is sent in only once our player's bird has flown 256 units from where it stood as our player got on
+  (`StandInRideSeat::Board`, the farthest it has gone): nobody boards a flying bird, so the seat our player boards, and
+  those our quest snaps Danse and our companions into as our player boards, are all taken by then. A stand-in never
+  sits in a bird on the ground, so it never blocks our player's boarding; one whose friend rides a bird we are not on
+  rides standing. Never in power armor (theirs or the stand-in's: a frame is the frames' own furniture), while they are
+  down, or while their weapon is drawn and for 3 s after (the door gun, a fight: it rides standing, aimed and drawn), at
+  most 3 seatings for one stand-in on one ride. It gets up (`Puppets::StandUp`, which now lets a stand-in, and only a
+  stand-in, out of a seat on an actor) as soon as any of that stops holding: their ride ends (want-to-stand), our
+  player gets off, our copy is gone, unloaded, elsewhere or too far from theirs, a loading screen comes, or the stand-in
+  goes (`DeleteActor`: before every save, out of range, their leaving). After a save it is placed riding standing and
+  sits again by the same rules: never left in the air nor in a bird nobody rides. Held in the seat (`Puppets::Hold`,
+  the furniture path's: the no-AI update, no placing, no locomotion, no package renewal), the seat carries it; if it is
+  found 48 units off the seat's spot (its own spot in our copy as it first sat, `StandInRideSeat::SeatSpot`), the seat
+  does not carry an actor without AI, and it is put on that spot and turned as the seat is each update
+  (`Mount::carry`). Still 128 units off for a second, it is stood up and not sent in again on that ride. The vertibird's
+  own scripts see it as any passenger: `VertibirdCrashScript` keeps it in its passenger list until it gets off, the
+  turret script ignores it (no turret keyword), and `VertibirdFarCrashKillAliasScript`'s kill of a rider who gets off
+  far from the player cannot reach it (it gets off where our player is, and is essential anyway). `net status` shows
+  `rideSeat=<why> held= carry= tries= seatings= gaveUp= ourRide= flown=` and the counts.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
