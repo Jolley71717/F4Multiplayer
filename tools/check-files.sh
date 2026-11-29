@@ -29,7 +29,8 @@ structured=()
 scripts=()
 for f in "${files[@]}"; do
 	case "$f" in
-		*.sh) out=$(bash -n "$f" 2>&1) || fail "$f" "shell syntax: ${out//$'\n'/ }" ;;
+		# the rig scripts are checked out with CRLF (they run on Windows): bash -n reads them as Git Bash runs them
+		*.sh) out=$(tr -d '\r' < "$f" | bash -n 2>&1) || fail "$f" "shell syntax: ${out//$'\n'/ }" ;;
 		*.ps1) scripts+=("$f") ;;
 		*) structured+=("$f") ;;
 	esac
