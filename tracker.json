@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T14:00:20+00:00",
+ "updated": "2026-11-29T14:53:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2809,6 +2809,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "jyzz",
+   "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "k03c",
