@@ -38,6 +38,7 @@
 #include "game/RealTime.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
+#include "BugReport.h"
 #include "CrashWatch.h"
 #include "HangWatch.h"
 #include "Background.h"
@@ -595,6 +596,7 @@ namespace
 			gameDataReady = true;
 			REX::INFO("Game data ready");
 			HangWatch::Start();
+			BugReport::OnDataReady();  // a crash or hang of the launch before gets its bug report once Steam is up (Frame)
 			StartFrameWatch();
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
@@ -828,6 +830,7 @@ namespace
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");
 			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
+			BugReport::Frame();  // once, after start-up: an earlier launch's crash or hang that has no bug report yet
 		}
 		return FrameWatch::Outcome::kWorked;
 	}
@@ -1243,6 +1246,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	Config::Load();
 	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
+	BugReport::Install();   // what of this PC the bug report takes out, read now (BugReport.h)
 	Text::Load();
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 

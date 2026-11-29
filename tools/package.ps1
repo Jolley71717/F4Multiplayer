@@ -171,6 +171,8 @@ if ($menuMovies) {
 }
 if (-not $Nexus) { Copy-Item (Join-Path $build 'F4MPServer.exe') (Join-Path $stage 'F4Multiplayer') }
 Copy-Item (Join-Path $root 'dist\INSTALL.md') (Join-Path $stage 'F4Multiplayer')
+# The bug report for a game that won't start (INSTALL.md, "Problems"): plain text players run and can read.
+Copy-Item (Join-Path $root 'dist\F4Multiplayer-report.ps1') (Join-Path $stage 'F4Multiplayer')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'F4Multiplayer')
 if (Get-ChildItem $stage -Recurse -File -Filter 'F4Multiplayer.ini') {
 	Remove-Item -Recurse -Force $stage

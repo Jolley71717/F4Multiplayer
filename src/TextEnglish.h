@@ -378,6 +378,12 @@ namespace Text
 		{ "menu.about", "About" },
 		{ "menu.release_notes", "Release notes" },
 		{ "menu.about_missing", "The about text is missing: about.txt isn't in Data/F4SE/Plugins/F4Multiplayer." },
+		// The bug report (BugReport.h): the About page's button, and what the HUD and the button's dialog say of it.
+		{ "menu.bug_report", "Write a bug report" },
+		{ "menu.bug_report_hint", "One file to attach to a bug report on GitHub: your logs and crash reports, with names, Steam IDs, addresses and your Windows user name taken out." },
+		{ "report.written", "Multiplayer: bug report written: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE). Attach that one file to your bug report." },
+		{ "report.after_problem", "Multiplayer: the game crashed or froze, so a bug report is ready to attach: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE)." },
+		{ "report.failed", "Multiplayer: the bug report couldn't be written (F4Multiplayer.log says why)" },
 		{ "menu.join_address", "Join {address}" },
 		{ "menu.address_steam_named", "{player}'s game (Steam)" },
 		{ "menu.address_steam_unnamed", "Steam user {id} (Steam)" },

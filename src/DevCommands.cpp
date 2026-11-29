@@ -1,6 +1,7 @@
 ﻿#include "DevCommands.h"
 
 #include "Config.h"
+#include "BugReport.h"
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
@@ -5413,6 +5414,14 @@ namespace DevCommands
 			return Gifts::Command(joined);
 		}
 
+		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
+		std::string BugReportCommand(std::string_view)
+		{
+			const auto result = BugReport::Write(BugReport::Why::kDev);
+			return result.written ? "report=" + result.shown : "error: " + result.error;
+		}
+
 		// crashtest <read|write|cpp|stack|abort|terminate> [thread]: crashes the game on purpose, for the crash report's rig test (CrashReport.h).
 		// On the main thread (this handler runs there; the channel then times out waiting for it), or with `thread` on a
 		// plain thread made for it. cpp always takes a thread of its own: the channel's and the frame's guards would catch a
@@ -5693,6 +5702,7 @@ namespace DevCommands
 			Entry{ "gifts", GiftsCommand },
 			Entry{ "storage", StorageCommand },
 			Entry{ "crashtest", CrashTest },
+			Entry{ "report", BugReportCommand },
 		};
 	}
 
