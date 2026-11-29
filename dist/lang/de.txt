@@ -375,6 +375,10 @@ menu.fast_loading = Schnelles Laden
 menu.fast_loading_what = VSync in Ladebildschirmen aus
 menu.lend_power_armor = Powerrüstung verleihen
 menu.lend_power_armor_what = Freunde dürfen deine geparkte Powerrüstung ausleihen
+menu.vats_skips_friends = VATS überspringt Freunde
+menu.vats_skips_friends_what = VATS visiert nie die Figur eines Freundes an
+menu.vats_skips_companions = VATS überspringt Begleiter von Freunden
+menu.vats_skips_companions_what = VATS visiert nie den Begleiter eines Freundes an, außer er ist dir feindlich gesinnt
 menu.session_options = Sitzungsoptionen
 menu.session_options_what = Die Regeln einer Sitzung, die du hostest. Alle darin spielen danach, ab der nächsten gehosteten Sitzung.
 

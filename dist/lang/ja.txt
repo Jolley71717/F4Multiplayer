@@ -394,6 +394,10 @@ menu.fast_loading = 高速ロード
 menu.fast_loading_what = ロード画面中は垂直同期をオフにします
 menu.lend_power_armor = パワーアーマーの貸し出し
 menu.lend_power_armor_what = 置いてあるパワーアーマーをフレンドが借りられます
+menu.vats_skips_friends = V.A.T.S.でフレンドを除外
+menu.vats_skips_friends_what = V.A.T.S.はフレンドのキャラクターを狙いません
+menu.vats_skips_companions = V.A.T.S.でフレンドの仲間を除外
+menu.vats_skips_companions_what = V.A.T.S.はフレンドの仲間を狙いません (あなたに敵対している場合を除く)
 menu.session_options = セッションオプション
 menu.session_options_what = あなたがホストするセッションのルールです。参加者全員に適用され、次にホストするセッションから有効になります。
 

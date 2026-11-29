@@ -4629,17 +4629,24 @@ namespace DevCommands
 			return RealTime::VatsTimeCommand(a_args);
 		}
 
-		// vatstargets: VATS's potential target list as the engine last gathered it (form ID@distance, "(friend)" for a
-		// stand-in) and how often a stand-in was left out (game/VatsTargets.h). vatstargets skip on|off: bVatsSkipsFriends
-		// for this run.
+		// vatstargets: how often each was left out, the VATS menu's own targets while it is open (form ID@distance, "(friend)"
+		// for a stand-in, "(friend's companion)" for a friend's companion, "(current)"), the potential target list (the
+		// gather's scratch) and the friends' companions the hook knows (game/VatsTargets.h). vatstargets skip on|off:
+		// bVatsSkipsFriends for this run; vatstargets companions on|off: bVatsSkipsFriendsCompanions for this run.
 		std::string VatsTargetsCommand(std::string_view a_args)
 		{
 			if (a_args == "skip on" || a_args == "skip off") {
 				VatsTargets::SetSkipFriends(a_args == "skip on");
+			} else if (a_args == "companions on" || a_args == "companions off") {
+				VatsTargets::SetSkipFriendsCompanions(a_args == "companions on");
 			} else if (!a_args.empty()) {
-				return "usage: vatstargets [skip on|off]";
+				return "usage: vatstargets [skip on|off | companions on|off]";
 			}
-			return VatsTargets::DescribeTargets();
+			// The VATS menu, for its own targets: looked up only while OpenMenus says it is up and the UI is settled (the
+			// one guard on the UI, as the gfx commands), and let go before the command returns.
+			const auto ui = RE::UI::GetSingleton();
+			const auto menu = ui && OpenMenus::Open(OpenMenus::Menu::kVats) && Hud::IsSettled() ? ui->GetMenu("VATSMenu"sv) : nullptr;
+			return VatsTargets::DescribeTargets(menu.get());
 		}
 
 		// menuclock on [seconds] | off: logs the clocks a menu could stop, each frame for a while after any menu opens

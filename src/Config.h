@@ -82,6 +82,11 @@ namespace Config
 		// (game/VatsTargetRules.h). Shooting a friend without VATS is as before. Off: VATS treats a stand-in as any NPC.
 		bool vatsSkipsFriends = true;
 
+		// Your own (not the host's): VATS never targets a friend's companion (Dogmeat, Codsworth, Ada or any other the
+		// server says follows another player), unless it is hostile to you (game/VatsTargetRules.h). Your own companion is
+		// never a VATS target anyway (the game's rule). Off: VATS can pick a friend's companion like any NPC.
+		bool vatsSkipsFriendsCompanions = true;
+
 		// Turn vsync off during loading screens so they finish faster.
 		bool fastLoading = true;
 
@@ -114,6 +119,9 @@ namespace Config
 		// name beside them (bFriendsOnMapNames).
 		bool friendsOnMap = true;
 		bool friendsOnMapNames = true;
+		// The size of a friend's mark and name there, against the map's own markers (fFriendsOnMapScale, 0.25 to 3; 1.6
+		// up to 0.24.0, when they covered our own arrow). Our own arrow is drawn over them whatever the size.
+		float friendsOnMapScale = 1.0f;
 
 		// Follow the first player's (the host's) time of day and weather.
 		bool syncTime = true;

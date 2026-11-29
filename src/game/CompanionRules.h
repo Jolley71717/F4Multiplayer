@@ -295,6 +295,19 @@ namespace CompanionRules
 			return it != owners.end() ? std::optional{ it->second.playerId } : std::nullopt;
 		}
 
+		// The NPCs the server last said are another player's than a_local (here, or held for one who left), sorted.
+		[[nodiscard]] std::vector<std::uint32_t> OthersOf(std::uint32_t a_local) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [id, owner] : owners) {
+				if (owner.playerId != 0 && owner.playerId != a_local) {
+					out.push_back(id);
+				}
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
 		[[nodiscard]] bool IsOurs(std::uint32_t a_id) const
 		{
 			const auto it = recruited.find(a_id);

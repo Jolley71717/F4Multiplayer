@@ -596,7 +596,7 @@
   chance rolled at that game's player's level, so one game had a legendary black bloatfly where the other had a plain
   one. The engine keeps the roll on the reference (`ExtraLeveledCreature`: the NPC it was placed as and one NPC per
   template slot, traits to keywords). The owner reports it (`kReportNpcIdentity`: the slots, its level, legendary or
-  not, and for a spawn its factions) when it changes, and the server keeps the first runner's as the session's roll: a
+  not, and for a spawn its factions, never the companion's, the player's or a rescued settler's REDialogueRescued: `NpcRoll::Shared`; a copy in that one offered to join the friend's settlement) when it changes, and the server keeps the first runner's as the session's roll: a
   later runner's report is ignored while it stands, and it goes when the NPC dies and when nobody runs it; when that
   player leaves while someone else runs the NPC, it stays, as that runner's. A newcomer is told the run NPCs' rolls. The others write the owner's roll onto their copy while they
   mirror it (its `ExtraLeveledCreature` slots) and give it the owner's level, only when theirs was placed as the same
@@ -1362,8 +1362,61 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   the player's own companion and no script reads, stays each game's own. `net status`: `radiants: ...
   introsWatched= introsResent= introsSet= introsKept= introsCleared= introsReleased=`; the log says who gave the
   job, what this game held, and each clear with its reason. Not seen in a game.
+- Automatron's Rogue Robot jobs (the eight `DLC01MQPostQuestRadiant` quests but the Brotherhood's vertibird,
+  `Assault05_BOS`, still each game's own: `RadiantRules::TRIGGERED`) are shared by their run as the other spawned
+  radiants are: the giver's story event (Ada or the Mechanist: DLC01MQ03's StartRadiantQuest) starts one in the game
+  whose player takes the job, its trigger box (TRIGGER: an RETrigger box of its kind over 5000 units from that player;
+  the boxes are placed disabled) and markers picked by conditions; once it is handed out (20) the run goes to the
+  friends, whose games start the same quest at the same trigger, every forced pick's conditions lifted (they read the
+  owner's player: `RadiantRules::LiftsConditions`; kept, the box's distance from the friend's player failed every
+  friend's start, seen on the rig), and follow the owner's robots (their own made actors removed). A box is turned off
+  by its job's 10 (`QuestStarted`) and on by its 1000 (`ReArmTrigger`); walking into one that is on sends its own
+  event, the base game's random encounters, not these. The run's owner's stages (StageRules kEach: the scenes' and
+  travellers' 20, the hand-out with the owner's companion's affinity event; the assaults' 40, the five
+  settlers put in `REDialogueRescued` where 35 (the player's part in it) is done, and their "live at my settlement" watch) are held in a friend's game that
+  follows the run: marked done there as it follows (`RadiantRules::Holds`, as the Castle's siege is held), so its own
+  script never runs them, whoever's copy speaks or dies first there; never reported to the owner
+  (`RadiantRules::ReportsStage`); and when the owner's comes, set without its script, its EACH acts alone (the
+  objective shown, `DLC01PlayerOnRadiant` set: `QuestSync::SetHeldStage`), once no earlier stage of the run waits in
+  the queue (`RadiantRules::HeldDue`), or 20 seconds after it came whatever still waits (logged). A game whose own
+  run gave way to a friend's of the same quest with the same targets follows theirs and holds the same (both runs in
+  the Book). A hold is let go when the run is followed no more and the job runs on as the player's own (the owner
+  left, the session ended, the run its own now). A save keeps a held mark but not the hold: after a load (5 s, for the
+  save's fragments to run) an owner's stage done with nothing it leaves here (`RadiantRules::TraceOf`,
+  `HeldLeftover`: the 20's objective 100 not shown, the 40's 200 not done) is held again where the run is followed
+  again, else let go, so the player's own play sets it with its script. The 200 (CompleteRadiantQuest: `DLC01MQ03Count` + 1, which unlocks Headhunting) is a plain stage:
+  the owner's own 40 sets it there, and each game takes each stage of a run once (Book), so the job counts once in
+  each. An assault's 20 (the hand-out) is taken from the owner even where this game's own 30 came first (its player
+  near the box as the run started here, which would pass the 20 as behind 30: `StageRules::SETS_AFTER`), until its 200, and only while the quest runs here (a 20 that waited past the run's stop here never starts it again). One run per trigger: jobs given in two games can pick one trigger box; the one whose job
+  isn't handed out yet gives way, and where both were handed out the lower player id's stands; a run whose player is
+  in it (30, 35, 40, 50, 200, 500 done) never gives way, and a second one is then each player's own
+  (`RadiantRules::JudgeClash`: never both give way). A run here that is the same player's as their new one (they
+  loaded a save from before the hand-out and the trigger rolled the job again under a new number) gives way to it,
+  engaged or not: the same quest with the same targets is shared again, anything else (other markers, another quest
+  of the family) is stopped and their new run started (`ClashFacts::sameOwner`, read from the Book by
+  `RadiantRules::ClashFactsOf`). A run this mod stops (given way,
+  started here with other markers, a same player's older run, or left hollow when its owner left) goes step by step
+  (`RadiantRules::NextStopStep`): two seconds to settle (a run just started has its 10 queued, whose QuestStarted
+  switches the trigger off and would race the 1000), its 1000 where it isn't done (CleanupAssault, ReArmTrigger: the
+  trigger armed again), two seconds for that fragment to read the TRIGGER alias, then the stop with every actor its
+  aliases made: booked with Spawns in a session (booked again every 3 s while it runs, as the session's end drops
+  what is booked), by the console's stopquest out of one (Spawns' Frame runs only in a session) or 9 s after a
+  booking that never came; still running 6 s after the console's, the stop is given up (logged): the global is left to the
+  player's own job handed out here (as the stop is given up), which runs on, and set back for any other run (hollow or followed: no job of the
+  player's is left on, `RadiantRules::ClearsOnRadiant`), so no save is left unable to roll a job. A quest that stops in the settle, before its
+  1000, has its trigger armed directly (RETriggerScript's ReArmTrigger). It stays known (never handed out, never judged at its trigger) until the quest has actually stopped;
+  one that stops by itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it
+  ran, removed all the same (CleanupAssault only clears the script's references to them). A friend's run at the same
+  trigger or of the same quest starts here only once the stop is over (`RadiantRules::StartWaits`), and only then is
+  `DLC01PlayerOnRadiant` set back to 0, unless another job holds it (the Brotherhood's vertibird job too, which sets
+  and clears it from the same triggers), or no job would roll at that trigger, or at all, again. Never started again
+  by this game (NOT_RESTARTED: only the giver's event rolls them). Sharing tables changed, not the protocol or the save.
+  `net status`: `radiants: ... triggerYields= triggerKept= triggerStops= triggerStopped= triggerRearms=
+  triggerSwept= onRadiantCleared= ownersHeld= ownersHeldNow= ownersSet= ownersOwed= ownersReleased= ownersLate=
+  ownersAdopted= ownersRepaired= triggerRebooked= triggerStoppedDirect= triggerGivenUp= triggerRearmedDirect=`. Tested by unit
+  tests, and on the rig (tools/rig/repro/rogue-robot.sh, an assault at Drumlin Diner, 2026-11-28): the friend starts and follows the owner's run, the count +1 in each game, the owner's 40 held, a rescued settler's copy offers nothing in the friend's game; the clash steps met only a scene artifact (both players at one box), so the give-way itself is seen in unit tests only.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
-  High Ground's vertibird; To the Mattresses shows each game its own objective text (its
+  Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm
   actor of a run shared before this rule (Lost Soul's captive) is shared from the moment it stands now too, as the
   Institute's synth is.
@@ -4801,6 +4854,22 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   flag `TESForm::SetVATSTargetOverride` sets is read for destructible objects only. With only friends around VATS does not
   open. Shooting a friend without VATS is as before (friendly fire is the host's `bFriendlyFire`). `net status`:
   `vatsSkip=` on/off/unhooked, `vatsFriendsSkipped=`; the dev `vatstargets` command lists the potential targets.
+- VATS never targets a friend's companion either (`bVatsSkipsFriendsCompanions`, each player's own, on by default; no
+  protocol). The engine's teammate rule keeps our own companion out of VATS, but a friend's is a teammate in its
+  owner's game only: in ours it is a mirrored NPC, and nearest first, Dogmeat at a friend's heel was the first target.
+  Whose companion an NPC is, is the server's word (protocol 65, `Companions::FollowsFriend`: what each game's Followers
+  aliases hold, Companion and DogmeatCompanion, and a companion a quest keeps, such as Curie at the lab), so every
+  companion is covered alike, Dogmeat, Codsworth and Automatron's Ada included. A robot built at a robot workbench is a
+  runtime reference of its builder's game that is never shared (Spawns never shares a companion), so a friend's game
+  has nothing of it to leave out. The same hook says no for such an NPC unless it is hostile to our player: a few times
+  a second the main thread lists the friends' companions and whether each is hostile (`VatsTargets::Frame`), and the
+  hook, on whichever thread VATS asks from, reads that list. A stand-in still goes by `bVatsSkipsFriends` alone. Both
+  settings are switches on the menu's Settings page and take effect at once. `net status`: `vatsSkipCompanions=`,
+  `vatsCompanionsSkipped=`, `vatsFriendsCompanions=`; `vatstargets` marks one "(friend's companion)" and lists the
+  hook's list; `vatstargets companions on|off` sets the setting for the run. `vatstargets` reads the VATS menu's own
+  targets (VATSMenu+E8's VatsMenuObj: references at +220, the current one by +1230 through the order at +238), not
+  the potential target list, which is only the gather's scratch: each update of the open menu copies what the check
+  keeps into its own targets and frees the list, so between frames it is always empty.
 - Tutorial hints: the game's
   `bShowTutorials:Interface`, which its help messages read each time, is held off in a session
   (Background::Switch) and put back after; its tutorial message boxes are not gated by it.
@@ -4844,9 +4913,17 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the axes are worked out as the page does, and the scale and offset fitted (least squares) to up to 24 of the page's
   own markers, each of which must be within 2 px of the fit (a stray one is left out, at most one in four); a local map
   with too few markers is taken at its texture's size, if those there agree. Nothing is drawn on a map that fits
-  badly (another mod's map page). Our marks take the smallest of the sampled markers' scale (times 1.6), so they zoom
-  as the page's do. They are MovieClips: the page's `ClearMarkers` reads every child of the layer as a MovieClip and
+  badly (another mod's map page). Our marks take the smallest of the sampled markers' scale times `fFriendsOnMapScale`
+  (1 by default, 0.25 to 3; it was 1.6 up to 0.24.0), so they zoom as the page's do; names are 13 px (15 before). They
+  are MovieClips: the page's `ClearMarkers` reads every child of the layer as a MovieClip and
   its `markerId`, and a Shape there would stop it with an error. They are put back on top when the page adds markers,
+  and then our own arrow goes back over them: with a friend beside us their mark and name covered it, so which way we
+  faced could not be told (a player's report on 0.24.0). The arrow is the page's own child of the layer at our spot
+  (placed by the same sums as our marks, from our position or, inside, our interior's way out), within 4 px, a turned
+  one before one that is not (`FriendMapPlace::OwnArrow`); its index is kept and checked first, and the whole layer is
+  read again only when it no longer holds it (and, when it held none, not again for the same children and spot for a second). When
+  the page draws no arrow there, nothing is moved. `friendmap` says, per map, `ownLooked=`, `own=`, `ownTop=`,
+  `ownIndex=`, `ownAt=`, `ownNearest=` (the nearest friend's mark from it) and `markScale=`, and `arrowRaises=`. Our marks
   are not in `markerArray` (never selected, no fast travel), and take no mouse. The world map shows our worldspace
   (a worldspace inside another counts as its parent's, whose coordinates it shares); a friend inside is shown at
   their interior's way out, faded: the interiors' doors (persistent references with `ExtraTeleport`, read from the game's

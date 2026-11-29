@@ -42,10 +42,18 @@ namespace NpcRoll
 	// companion) and the player's own (SaveStrays: the stand-ins' mark, and it would make the copy one of ours).
 	inline constexpr std::uint32_t CURRENT_COMPANION_FACTION = 0x00023C01;
 	inline constexpr std::uint32_t PLAYER_FACTION = 0x0001C21C;
+	// And a rescued settler's mark (REDialogueRescued: a random encounter's or a Rogue Robot assault's end puts its
+	// settlers in it, in the game whose player rescued them). REParent's offer to join a settlement is conditioned on it
+	// (INFOs 0002F123-25: GetInFaction REDialogueRescued and REOfferToJoinWorkshop 0); their script makes the speaker the
+	// quest's WorkshopAssignableNPC and the next line sends it to a settlement of the player's choice
+	// (AddPermanentActorToWorkshopPlayerChoice). On a copy, the friend's game would make the owner's settler a settler of
+	// its own: a copy that walks off, or the settler twice (the rig, 2026-11-28: the friend's copy said the offer and its
+	// REOfferToJoinWorkshop went to 1 there, the owner's settler's stayed 0). Only the owner's game offers it.
+	inline constexpr std::uint32_t RESCUED_FACTION = 0x0002F126;
 
 	[[nodiscard]] constexpr bool Shared(std::uint32_t a_faction)
 	{
-		return a_faction != 0 && a_faction != CURRENT_COMPANION_FACTION && a_faction != PLAYER_FACTION;
+		return a_faction != 0 && a_faction != CURRENT_COMPANION_FACTION && a_faction != PLAYER_FACTION && a_faction != RESCUED_FACTION;
 	}
 
 	// What an actor is in: its base's factions (a rank below 0 is none), with its reference's changes over them (a rank
