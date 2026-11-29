@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-// The session's rules (Protocol::SessionRules): downed and revive, what runs in real time, and whose earlier building
-// is shared. The host's ini sets them,
+// The session's rules (Protocol::SessionRules): downed and revive, what runs in real time, whose earlier building is
+// shared, and whether each player loots on their own. The host's ini sets them,
 // its server sends them with every welcome (the host's own game is welcomed too), and every game plays by the ones it was
 // welcomed with until the session ends. Out of a session nothing here applies. The conversion is free of the game, so
 // it is tested; the session's copy lives in HostRules.cpp (main thread).
@@ -47,21 +47,22 @@ namespace HostRules
 		rules.quests = a_settings.safeQuests ? Protocol::QuestRule::kSafe : Protocol::QuestRule::kStory;
 		rules.catchUpXp = a_settings.catchUpXp;
 		rules.groupDifficulty = a_settings.groupDifficulty;
+		rules.perPlayerLoot = a_settings.perPlayerLoot;  // the host's: a friend's own bPerPlayerLoot never reaches the session
 		return rules.Clamped();
 	}
 
 	// One line for the log and the dev channel.
 	inline std::string Describe(const Protocol::SessionRules& a_rules)
 	{
-		return std::format("revive={} bleedOut={}s help={:.1f}s health={}% maxRevives={} window={} cooldown={}s outOfCombat={} crawl={} realTimeVats={} shareGuestBuilds={} sharedStorage={} sharedWorkshop={} sharedWorkshopEdit={} containerGifts={} saveOnDown={} npcLevel={} legendary={} quests={} catchUpXp={}% groupDifficulty={}%",
+		return std::format("revive={} bleedOut={}s help={:.1f}s health={}% maxRevives={} window={} cooldown={}s outOfCombat={} crawl={} realTimeVats={} shareGuestBuilds={} sharedStorage={} sharedWorkshop={} sharedWorkshopEdit={} containerGifts={} saveOnDown={} npcLevel={} legendary={} quests={} catchUpXp={}% groupDifficulty={}% perPlayerLoot={}",
 			a_rules.revive, a_rules.bleedOutSeconds, a_rules.helpTenths / 10.0, a_rules.reviveHealth, a_rules.maxRevives,
 			a_rules.reviveWindowMinutes ? std::format("{}min", a_rules.reviveWindowMinutes) : std::string{ "fight" }, a_rules.downCooldownSeconds,
 			a_rules.reviveOutsideCombat, a_rules.downedCrawl, a_rules.realTimeVats, a_rules.shareGuestBuilds, a_rules.sharedStorage, a_rules.sharedWorkshop, a_rules.sharedWorkshopEdit, a_rules.containerGifts, a_rules.saveOnDown, SessionLevel::Name(a_rules.npcLevel), SessionLevel::Name(a_rules.legendary),
-			a_rules.quests == Protocol::QuestRule::kSafe ? "safe" : "story", a_rules.catchUpXp, a_rules.groupDifficulty);
+			a_rules.quests == Protocol::QuestRule::kSafe ? "safe" : "story", a_rules.catchUpXp, a_rules.groupDifficulty, a_rules.perPlayerLoot);
 	}
 
-	// What a player reads of the rules for being down, in their language: "Host's rules: 3 revives per fight, 30 s to bleed
-	// out". Empty with the defaults (RulesSummary).
+	// What a player reads of the rules for being down and of per-player loot, in their language: "Host's rules: 3 revives
+	// per fight, 30 s to bleed out". Empty with the defaults (RulesSummary).
 	inline std::string Summary(const Protocol::SessionRules& a_rules)
 	{
 		std::string list;

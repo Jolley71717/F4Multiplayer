@@ -168,6 +168,8 @@ namespace ProtocolSamples
 		s.push_back({ "Welcome", Encode(Welcome{ 9, 0x1122334455667788ull, true, true, SessionRules{ .revive = true, .bleedOutSeconds = 60, .maxRevives = 2, .realTimeVats = false } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomeNpcLevelHost", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kHost } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomeNpcLevelOwn", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kOwn } }), D(DecodeWelcome), false });
+		s.push_back({ "WelcomePerPlayerLoot", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .perPlayerLoot = true }, 2 }), D(DecodeWelcome), false });
+		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
 		s.push_back({ "Reject", Encode(Reject{ "Server is full" }), D(DecodeReject), false });
@@ -554,6 +556,7 @@ namespace ProtocolSamples
 		case MT::kChallenge:
 		case MT::kJoinWait:
 		case MT::kSessionWorld:
+		case MT::kSessionRules:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:

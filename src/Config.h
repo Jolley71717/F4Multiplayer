@@ -247,6 +247,16 @@ namespace Config
 		// wear they put on it (FrameLoans). Off: your frames are yours alone.
 		bool lendPowerArmor = true;
 
+		// The host's rule (bPerPlayerLoot; Protocol::SessionRules::perPlayerLoot, in the welcome): every player loots on their
+		// own. In a session hosted with it, no game reports its player's moves at a holder shared storage doesn't keep and no
+		// player built (a chest, a corpse, a home's or a settlement's container while shared storage is off: LootSync's
+		// PerPlayerHolder, judged by what every game knows alike) or in the world (loose items and plants), nor applies
+		// friends' moves and emptyings there, so each game keeps its own copy of the loot. Containers players built, shared
+		// storage, gifts (Drops), quests, doors, terminals, locks and kills sync as before. Only the host's
+		// value counts: a friend's own is never read in a session (WorldSync takes the welcome's), so the whole session runs
+		// one loot model; one player's switch would otherwise split everyone's loot.
+		bool perPlayerLoot = false;
+
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
 		// stuck (HangWatch.h). 0 = off.
