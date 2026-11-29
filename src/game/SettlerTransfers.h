@@ -110,6 +110,17 @@ namespace SettlerTransfers
 		const char* notice = nullptr;  // the text key shown to the player (a refusal)
 	};
 
+	// Whether a plugin's NPC is another player's game's to send anywhere (Picked::theirs): a friend's companion, as the server
+	// last said (Companions::FollowsFriend), or a settler the host's game names at its settlements (a friend's game under the
+	// rule) that isn't our player's own companion (Companions::Ours: our Followers aliases hold it and the server says it is
+	// no one else's). A companion's dismissal opens its settlement menu before it clears the alias (FollowersScript's
+	// DismissCompanion: OpenWorkshopSettlementMenuEx, or AddPermanentActorToWorkshopPlayerChoice, then ClearCompanion), so our
+	// own Codsworth, Dogmeat or Preston, whom the host's game keeps at its Sanctuary, is still ours to send home.
+	[[nodiscard]] constexpr bool Theirs(bool a_friendsCompanion, bool a_ourCompanion, bool a_hostNames)
+	{
+		return a_friendsCompanion || (a_hostNames && !a_ourCompanion);
+	}
+
 	[[nodiscard]] constexpr Decision OnPick(const Picked& a_picked)
 	{
 		const bool request = a_picked.action != Action::kNone;  // what workshop mode's Supply Line or Move could ask

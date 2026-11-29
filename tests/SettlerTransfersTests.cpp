@@ -206,6 +206,32 @@ TEST("settler transfers: a dialogue's or a scene's settlement menu never sends a
 	}), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
 }
 
+TEST("settler transfers: another player's NPC is a friend's companion, or the host's named settler that isn't our own companion")
+{
+	// a friend's companion: theirs, whatever else is said of it
+	CHECK(SettlerTransfers::Theirs(true, false, false));
+	CHECK(SettlerTransfers::Theirs(true, false, true));
+	CHECK(SettlerTransfers::Theirs(true, true, true));
+	// the host's named settler: theirs, unless our aliases hold it (our Codsworth dismissed home while the host's sits at Sanctuary)
+	CHECK(SettlerTransfers::Theirs(false, false, true));
+	CHECK(!SettlerTransfers::Theirs(false, true, true));
+	// named by no one and no friend's companion: ours, our companion or not
+	CHECK(!SettlerTransfers::Theirs(false, false, false));
+	CHECK(!SettlerTransfers::Theirs(false, true, false));
+	// so our own companion's dismissal goes to our scripts, a dialogue's menu or workshop mode at our own settlement alike
+	for (const std::uint32_t bench : { std::uint32_t{ 0 }, BENCH }) {
+		Picked dismissed;
+		dismissed.handsOver = true;
+		dismissed.bench = bench;
+		dismissed.settlerShared = true;
+		dismissed.destination = true;
+		dismissed.theirs = SettlerTransfers::Theirs(false, true, true);
+		CHECK(SettlerTransfers::OnPick(dismissed).pick == Pick::kEngine);
+		dismissed.theirs = SettlerTransfers::Theirs(false, false, true);
+		CHECK(Says(SettlerTransfers::OnPick(dismissed), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+	}
+}
+
 TEST("settler transfers: a list made from the host's settlements never becomes our game's own pick, even with the host gone")
 {
 	// Listed from the host's settlements and the host still runs it: asked as ever.

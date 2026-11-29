@@ -6362,7 +6362,11 @@ same shape.
 
 **The rule.** The caravan menu's pick, whatever its keyword, is never our game's own for another player's NPC
 (`SettlerTransfers::OnPick`): our copy of another player's runtime NPC (`Spawns::CopyIdOf`), a settler the host's game names at
-its settlements (`SettlerRoster`, under the shared workshop), or a friend's companion (`Companions::FollowsFriend`). The event
+its settlements (`SettlerRoster`, under the shared workshop) unless it is our own player's companion, or a friend's companion
+(`Companions::FollowsFriend`; `SettlerTransfers::Theirs`). Our own companion stays ours to send home: `FollowersScript.DismissCompanion`
+opens the menu (`OpenWorkshopSettlementMenuEx`, or `AddPermanentActorToWorkshopPlayerChoice`) before `ClearCompanion`, so our
+Followers aliases still hold it at the pick (`Companions::Ours`), and our Codsworth or Dogmeat goes where we send it even
+though the host's game keeps its own at Sanctuary. The event
 is not sent and the friend sees `workshop.shared.send_theirs`; workshop mode at a settlement the host's game runs asks the
 host's game as before. The topic still shows (refusing the pick covers every line, an add-on's too, without a list of
 INFOs to keep up), and the line's own script goes on: `AddActorToWorkshopPlayerChoice` waits for a workshop that never comes

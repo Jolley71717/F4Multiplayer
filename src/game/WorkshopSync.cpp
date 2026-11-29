@@ -8678,11 +8678,14 @@ namespace WorkshopSync
 				keptOwnPieces.size(), hostSettlements.Owned().size());
 		}
 
-		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Picked::theirs): a
-		// friend's companion, or a settler the host's game names at its settlements (a friend's game under the rule). Main thread.
+		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
+		// friend's companion, or a settler the host's game names at its settlements (a friend's game under the rule) unless it
+		// is our player's own companion. Main thread.
 		bool IsTheirs(std::uint32_t a_id, std::uint32_t a_session)
 		{
-			return Companions::FollowsFriend(a_id) || (a_session != 0 && HandsOver() && roster.Names(a_session));
+			const bool friends = Companions::FollowsFriend(a_id);
+			const bool named = !friends && a_session != 0 && HandsOver() && roster.Names(a_session);
+			return SettlerTransfers::Theirs(friends, named && Companions::Ours(a_id), named);
 		}
 
 		// The same, every one of them loaded or not, as our game's ids, for the hooks' view. Main thread.
@@ -8691,7 +8694,7 @@ namespace WorkshopSync
 			auto out = Companions::FriendsCompanions();
 			if (HandsOver()) {
 				for (const auto settler : roster.Named()) {
-					if (const auto local = NpcSync::LocalRef(settler); local != 0) {
+					if (const auto local = NpcSync::LocalRef(settler); local != 0 && SettlerTransfers::Theirs(false, Companions::Ours(local), true)) {
 						out.push_back(local);
 					}
 				}
