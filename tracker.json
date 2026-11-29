@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T15:50:46+00:00",
+ "updated": "2026-11-29T16:14:20+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2719,6 +2719,14 @@
    "stage": 7,
    "note": "",
    "pr": 417
+  },
+  {
+   "id": "j99m",
+   "title": "Load doors: only one player at a time; others wait ~5 s for Enter (5 players: 30 s)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "queued: load doors one at a time (#695)"
   },
   {
    "id": "j9dz",
