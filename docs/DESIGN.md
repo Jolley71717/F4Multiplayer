@@ -3628,6 +3628,35 @@ and the companion a faction's kick-out turns (Danse, Gage), which is the kick-ou
 the player and is no bridge is not made kHostile by an actor's row alone (StageRules::ActorsHold; no row's own stage
 moves the player today): it is set only beside the friend, and nothing can turn its actor here without the stage.
 
+### A ride only the player boards (src/game/OwnAction.h, QuestSync.cpp)
+
+Shadow of Steel's first flight (GitHub #688, rig 2026-11-29): the press of E on the quest's vertibird boards it only while
+BoS201 stands at 30 (BoSVBAliasBoardingScript sets BoS201BoardGo), and the flight scene waits for that global, then for
+the player riding, and sets 45 as it takes off. Whoever boarded first reported 45; set in the other game a few seconds
+before its player boarded, their press then set nothing and their bird stayed on the roof for good. So a friend's stage
+that only this game's own boarding reaches (OwnAction::ROWS, kBoard) waits, its quest with it, while the quest here stands
+where the boarding works and the ride is here: the player's own boarding then sets it here, and the friend's is dropped
+as done. Nothing of its quest overtakes it (the queue sets a quest's stages in order); other quests go on. The HUD says
+once that the quest waits for the player to board. The wait always ends: riding the bird for 30 s without their own scene
+setting it, the quest moved past the boarding by anything else, the ride gone, 3 min of play away from the ride (another
+cell or worldspace, or farther than 4096 units), the player beside the friend who did it and away from the ride (they
+followed by the teleport key), or 15 min of play in all. The stage is then judged as any other: a mover no longer live
+(45) is skipped, which leaves this game's quest at 30 and its own bird to board.
+
+The flight's 90, set by its scene's end as the bird docks (Danse and the companions get out, the ghosting goes), waits
+while the player rides their bird (kAboard), so the slower game's Danse doesn't step out mid-air; up to 10 min of play.
+Its 80, the patrol's end, is not held: it only ends the slower game's patrol early and sends its bird to dock, which
+keeps the two birds together. And a safety net for a quest that went past the boarding all the same (a wait that ended, a
+save loaded past it): riding the quest's bird with the quest past the boarding and the global still 0, the global is
+written as 1 (the rig's `set BoS201BoardGo to 1`), and the scene takes off, about 20 s late (it waits for Danse).
+
+The rows: a scan of every quest's alias scripts for the boarding scripts that act only at one stage
+(BoSVBAliasBoardingScript, RR303PlayerSitScript) found Shadow of Steel (30 -> 45, BoS201BoardGo), Show No Mercy (BoS202
+20 -> 30, BoS202BoardGo) and Rockets' Red Glare (RR303 750 -> 800 and 1050 -> 1100, by sitting in the bird; no global).
+The Vertibird Signal's rides are a misc quest, every game's own. More of the class (a shared quest's scene that waits on
+the player and sets a stage) is found the same way: scenes whose phase conditions read the player (IsPlayerRiding, a
+trigger, a distance) and the stages those phases or the scene's end set. No protocol change: each game decides alone.
+
 ### A scene another game's NPCs play is stopped here (src/game/ForeignScene.h, Dialogue.cpp)
 
 A shared quest's stage runs its fragment in every game, and a scene's start conditions hold in every game the quest has

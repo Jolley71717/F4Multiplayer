@@ -194,6 +194,7 @@ quest.hostile_set = {faction}: тепер вороги вашої групи (т
 quest.hostile_waiting = {quest} чекає: поруч {faction}
 quest.hostile_waiting_quest = {quest} чекає: поруч люди з цього квесту
 quest.a_friend = друг
+quest.board_waiting = {quest} чекає, доки ви підніметеся на борт, як {player}
 quest.hostile_companion = {player} зробив вибір, і {faction} тепер проти вас: {companion} покидає вас, як при звичайному вигнанні в грі
 quest.hostile_companion_unnamed = {player} зробив вибір, і одна з фракцій тепер проти вас: {companion} покидає вас, як при звичайному вигнанні в грі
 quest.a_companion = ваш компаньйон

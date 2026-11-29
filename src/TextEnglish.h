@@ -223,6 +223,9 @@ namespace Text
 		{ "quest.hostile_waiting", "{quest} is waiting: {faction} nearby" },
 		{ "quest.hostile_waiting_quest", "{quest} is waiting: its people are nearby" },
 		{ "quest.a_friend", "a friend" },
+		// A friend's stage waits until this player boards their own copy of a quest's ride (OwnAction: Shadow of Steel's
+		// vertibird), said as the wait begins.
+		{ "quest.board_waiting", "{quest} is waiting for you to board, as {player} did" },
 		// A friend's kick-out dismisses the companion following this player, as the game's does (StageRules::DISMISSES): said once,
 		// with the faction that drops the companion (StageRules::DismissalFaction), or without one when it has no name here.
 		{ "quest.hostile_companion", "{player}'s choice turns {faction} on you: {companion} leaves you, as the game's kick-out has it" },
