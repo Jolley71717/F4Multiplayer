@@ -112,6 +112,8 @@ namespace StandInRide
 		std::uint32_t        ref = 0;         // that actor
 		std::uint32_t        spawnId = 0;     // the spawn id our game shares it under, or our copy of a friend's is of (Spawns::IdOf); 0 none
 		std::uint32_t        race = 0;        // its race
+		std::uint32_t        quest = 0;       // a quest whose alias holds it (a plugin's: Protocol::Ride::quest), 0 none
+		std::uint16_t        alias = 0;       // ... that alias
 		std::optional<Frame> vehicle;         // its 3D's world transform, while it has 3D
 		Vec                  at;              // where our player is
 	};
@@ -137,10 +139,15 @@ namespace StandInRide
 		Protocol::Ride ride;
 		ride.race = Protocol::IsShareableRef(a_own.race) ? a_own.race : 0;
 		const auto vehicle = Protocol::IsShareableRef(a_own.ref) ? a_own.ref : Protocol::IsSpawnRef(a_own.spawnId) ? a_own.spawnId : 0u;
-		if (vehicle != 0 && a_own.vehicle && Usable(*a_own.vehicle)) {
+		const bool byAlias = vehicle == 0 && Protocol::IsShareableRef(a_own.quest);
+		if ((vehicle != 0 || byAlias) && a_own.vehicle && Usable(*a_own.vehicle)) {
 			const auto local = ToLocal(*a_own.vehicle, a_own.at);
 			Protocol::Ride on = ride;
 			on.vehicle = vehicle;
+			if (byAlias) {
+				on.quest = a_own.quest;
+				on.alias = a_own.alias;
+			}
 			on.x = std::round(local.x);
 			on.y = std::round(local.y);
 			on.z = std::round(local.z);
@@ -194,7 +201,7 @@ namespace StandInRide
 	// copy's frame to the spot their states give (only read when the copy is usable).
 	inline Why Choose(const Protocol::Ride& a_ride, const Ours& a_ours, bool a_attached, float a_distance)
 	{
-		if (a_ride.vehicle == 0) {
+		if (!a_ride.Named()) {
 			return Why::kNoVehicle;
 		}
 		if (!a_ours.exists) {

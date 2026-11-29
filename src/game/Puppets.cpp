@@ -1201,20 +1201,39 @@ namespace Puppets
 
 		// Where a rider's spot in its vehicle is at a_at (Motion::Mount): the vehicle's own placing at that moment when it is a
 		// puppet too (our copy of a friend's vertibird, which this same pass puts on its path), turned by the vehicle's 3D as
-		// RemotePlayers last read it. None for a vehicle that is no puppet, or none now: the spot RemotePlayers worked out
-		// stands. The vehicle is found by its address and form ID under the lock and never read itself: it may be gone.
+		// RemotePlayers last read it. One that is no puppet (our own game's bird, flown by our scene, which a quest alias
+		// named) is read where it is now, by its handle, so the rider keeps up with it between their states. None for one
+		// gone or without usable 3D: the spot RemotePlayers worked out stands. A puppet vehicle is found by its address and
+		// form ID under the lock and never read itself: it may be gone.
 		std::optional<RE::NiPoint3> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
 		{
 			StandInRide::Frame frame = a_mount.frame;
+			bool               puppet = false;
 			{
 				std::scoped_lock l{ lock };
 				const auto it = puppets.find(a_mount.vehicle);
-				if (it == puppets.end() || it->second.formId != a_mount.vehicleId || !it->second.hasTarget) {
+				if (it != puppets.end() && it->second.formId == a_mount.vehicleId) {
+					if (!it->second.hasTarget) {
+						return std::nullopt;
+					}
+					puppet = true;
+					const auto& target = it->second.target;
+					const auto  at = target.path.At(a_at);
+					frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+				}
+			}
+			if (!puppet) {
+				const auto ref = a_mount.handle.get();
+				const auto vehicle = ref ? ref->As<RE::Actor>() : nullptr;
+				const auto root = vehicle && vehicle->GetFormID() == a_mount.vehicleId && !vehicle->IsDeleted() && !vehicle->IsDisabled() ? vehicle->Get3D() : nullptr;
+				if (!root) {
 					return std::nullopt;
 				}
-				const auto& target = it->second.target;
-				const auto  at = target.path.At(a_at);
-				frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+				frame = StandInRide::FrameOf(root->world);
+				frame.translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+				if (!StandInRide::Usable(frame)) {
+					return std::nullopt;
+				}
 			}
 			const auto spot = StandInRide::ToWorld(frame, a_mount.local);
 			return RE::NiPoint3{ spot.x, spot.y, spot.z };

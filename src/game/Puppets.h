@@ -50,6 +50,7 @@ namespace Puppets
 		{
 			const RE::Actor*   vehicle = nullptr;
 			std::uint32_t      vehicleId = 0;
+			RE::ObjectRefHandle handle;  // ... to read one that is no puppet (our own game's bird) where it is now
 			StandInRide::Frame frame;  // its 3D's, as RemotePlayers last read it: the rotation and scale are used
 			StandInRide::Vec   local;
 		};

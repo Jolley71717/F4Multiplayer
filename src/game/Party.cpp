@@ -631,6 +631,20 @@ namespace Party
 			// shared with nobody).
 			own.spawnId = Protocol::IsShareableRef(own.ref) ? 0 : Spawns::IdOf(own.ref);
 			own.race = vehicle->race ? vehicle->race->GetFormID() : 0;
+			// One our game made and shares with nobody: the first plugin quest alias that holds it, which names our game's
+			// bird to friends whose own run of that quest made theirs (a quest flight's, as Shadow of Steel's).
+			if (!Protocol::IsShareableRef(own.ref) && own.spawnId == 0 && vehicle->extraList) {
+				if (const auto aliases = vehicle->extraList->GetByType<RE::ExtraAliasInstanceArray>()) {
+					const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+					for (const auto& entry : aliases->aliasArray) {
+						if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest && Protocol::IsShareableRef(entry.quest->GetFormID()) && entry.alias->aliasID <= 0xFFFF) {
+							own.quest = entry.quest->GetFormID();
+							own.alias = static_cast<std::uint16_t>(entry.alias->aliasID);
+							break;
+						}
+					}
+				}
+			}
 			// Its frame: its 3D's turn and scale about its own position (which friends' copies are placed by).
 			if (const auto root = vehicle->Get3D()) {
 				own.vehicle = StandInRide::FrameOf(root->world);
@@ -645,17 +659,49 @@ namespace Party
 
 		void LogRide(const std::optional<Protocol::Ride>& a_ride, const StandInRide::Own& a_own)
 		{
-			const bool same = a_ride.has_value() == loggedRide.has_value() && (!a_ride || a_ride->vehicle == loggedRide->vehicle);
+			const bool same = a_ride.has_value() == loggedRide.has_value() && (!a_ride || (a_ride->vehicle == loggedRide->vehicle && a_ride->quest == loggedRide->quest && a_ride->alias == loggedRide->alias));
 			if (same) {
 				return;
 			}
 			loggedRide = a_ride;
 			if (a_ride) {
-				REX::INFO("Party: we ride {:08X} (race {:08X}, sit state {}, spawn {:08X}, 3D {}); friends are told vehicle {:08X} at ({:.0f},{:.0f},{:.0f}) in it{}", a_own.ref, a_own.race, a_own.sitState,
-					a_own.spawnId, a_own.vehicle.has_value(), a_ride->vehicle, a_ride->x, a_ride->y, a_ride->z, a_ride->vehicle == 0 ? " (none they can have: they see us ride at our own spot)" : "");
+				REX::INFO("Party: we ride {:08X} (race {:08X}, sit state {}, spawn {:08X}, quest {:08X} alias {}, 3D {}); friends are told vehicle {:08X} quest {:08X} alias {} at ({:.0f},{:.0f},{:.0f}) in it{}", a_own.ref, a_own.race, a_own.sitState,
+					a_own.spawnId, a_own.quest, a_own.alias, a_own.vehicle.has_value(), a_ride->vehicle, a_ride->quest, a_ride->alias, a_ride->x, a_ride->y, a_ride->z,
+					!a_ride->Named() ? " (nothing they can have: they see us ride at our own spot)" : "");
 			} else {
 				REX::INFO("Party: we ride nothing now (sit state {})", a_own.sitState);
 			}
+		}
+
+		// What the engine plays on our player while it rides, said once for each sit state it reaches on the ride: the seat
+		// (the vehicle's furniture marker) and the idles. A rider's pose comes from the vehicle's own furniture graph, which
+		// the engine swaps in only for an actor in that vehicle's seat; this is what a stand-in would need to show the same.
+		std::int32_t loggedRideSit = -1;
+
+		void LogRidePose(RE::PlayerCharacter* a_player, bool a_rides, std::int32_t a_sitState)
+		{
+			if (!a_rides) {
+				loggedRideSit = -1;
+				return;
+			}
+			if (a_sitState == loggedRideSit) {
+				return;
+			}
+			loggedRideSit = a_sitState;
+			const auto middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			if (!middle) {
+				return;
+			}
+			const auto idleText = [](const RE::TESIdleForm* a_idle) {
+				if (!a_idle) {
+					return std::string{ "none" };
+				}
+				const char* name = a_idle->formEditorID.c_str();
+				const char* event = a_idle->animEventName.c_str();
+				return std::format("{:08X} {} ev={}", a_idle->GetFormID(), name ? name : "", event ? event : "");
+			};
+			REX::INFO("Party: riding at sit state {}: marker {} (occupied {}), idle {}, last idle {}", a_sitState, middle->currentFurnitureMarkerID, middle->occupiedFurnitureMarkerID,
+				idleText(middle->currentIdle), idleText(middle->lastIdlePlayed));
 		}
 
 		std::optional<Protocol::PlayerStatus> SampleStatus()
@@ -736,6 +782,7 @@ namespace Party
 				const auto rideOwn = OwnRideOf(player);
 				status.ride = StandInRide::Tell(rideOwn);
 				LogRide(status.ride, rideOwn);
+				LogRidePose(player, status.ride.has_value(), rideOwn.sitState);
 			}
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);

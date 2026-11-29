@@ -46,6 +46,7 @@
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
+#include "game/QuestActors.h"
 #include "game/RealTime.h"
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
@@ -1777,14 +1778,19 @@ namespace RemotePlayers
 		}
 
 		// The actor a friend rides, as our game has it (their status's Ride::vehicle): our copy of their spawn (or our own NPC
-		// of that spawn id, if they ride one of ours), or the plugin's reference itself.
+		// of that spawn id, if they ride one of ours), or the plugin's reference itself. One named by its quest alias is the
+		// actor our own run of that quest holds there (our game's own bird, flown by our scene): theirs is never paired.
 		RE::Actor* VehicleOf(const Protocol::Ride& a_ride, const RE::Actor* a_standIn)
 		{
-			if (a_ride.vehicle == 0) {
-				return nullptr;
+			RE::Actor* vehicle = nullptr;
+			if (a_ride.vehicle != 0) {
+				const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
+				vehicle = local ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			} else if (a_ride.quest != 0) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_ride.quest);
+				const auto ref = quest && (quest->data.flags & QuestActors::QUEST_RUNNING) != 0 ? quest->GetAliasedRef(a_ride.alias).get() : RE::NiPointer<RE::TESObjectREFR>{};
+				vehicle = ref ? ref->As<RE::Actor>() : nullptr;
 			}
-			const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
-			const auto vehicle = local ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
 			return vehicle != a_standIn ? vehicle : nullptr;
 		}
 
@@ -1820,13 +1826,15 @@ namespace RemotePlayers
 			a_player.rideMounted = why == StandInRide::Why::kInOurCopy;
 			if (a_player.rideMounted) {
 				a_motion.position = { at.x, at.y, at.z };
-				a_motion.mount = Puppets::Motion::Mount{ .vehicle = vehicle, .vehicleId = vehicle->GetFormID(), .frame = frame, .local = { ride.x, ride.y, ride.z } };
+				a_motion.mount = Puppets::Motion::Mount{ .vehicle = vehicle, .vehicleId = vehicle->GetFormID(), .handle = vehicle->GetHandle(), .frame = frame, .local = { ride.x, ride.y, ride.z } };
 			}
 			if (a_player.rideWhy != why) {
 				a_player.rideWhy = why;
 				(a_player.rideMounted ? ridesInCopy : ridesAtSpot) += 1;
-				REX::INFO("RemotePlayers: player {} rides {:08X} (race {:08X}, at ({:.0f},{:.0f},{:.0f}) in it); stand-in {:08X} rides {}, legs still (ours {:08X}{})", a_player.id, ride.vehicle, ride.race,
-					ride.x, ride.y, ride.z, a_actor->GetFormID(), StandInRide::WhyText(why), vehicle ? vehicle->GetFormID() : 0,
+				REX::INFO("RemotePlayers: player {} rides {}; stand-in {:08X} rides {}, legs still (ours {:08X}{})", a_player.id,
+					!ride.Named() ? std::format("nothing named (race {:08X})", ride.race)
+					              : std::format("{:08X} quest {:08X} alias {} (race {:08X}, at ({:.0f},{:.0f},{:.0f}) in it)", ride.vehicle, ride.quest, ride.alias, ride.race, ride.x, ride.y, ride.z),
+					a_actor->GetFormID(), StandInRide::WhyText(why), vehicle ? vehicle->GetFormID() : 0,
 					ours.usable ? std::format(", {:.0f} units from their spot", distance) : std::string{});
 			}
 		}
@@ -3557,10 +3565,10 @@ namespace RemotePlayers
 		}
 		auto& player = it->second;
 		if (!a_ride && player.ride) {
-			REX::INFO("RemotePlayers: player {} rides {:08X} no more; their stand-in walks again", a_id, player.ride->vehicle);
+			REX::INFO("RemotePlayers: player {} rides {:08X} (quest {:08X} alias {}) no more; their stand-in walks again", a_id, player.ride->vehicle, player.ride->quest, player.ride->alias);
 		}
 		// Another vehicle, or none: where its stand-in rides is chosen and said afresh (RideMotion).
-		if (!a_ride || !player.ride || a_ride->vehicle != player.ride->vehicle) {
+		if (!a_ride || !player.ride || a_ride->vehicle != player.ride->vehicle || a_ride->quest != player.ride->quest || a_ride->alias != player.ride->alias) {
 			player.rideMounted = false;
 			player.rideWhy.reset();
 		}
@@ -4335,7 +4343,7 @@ namespace RemotePlayers
 			}
 			// The actor they ride (a vertibird), its race, their spot in it, and whether the stand-in rides in our copy of it.
 			if (remote.ride) {
-				armor += std::format(" ride={:08X}/{:08X} at=({:.0f},{:.0f},{:.0f}) inCopy={} ridesInCopy={} ridesAtSpot={}", remote.ride->vehicle, remote.ride->race, remote.ride->x, remote.ride->y, remote.ride->z,
+				armor += std::format(" ride={:08X}/{:08X} quest={:08X}/{} at=({:.0f},{:.0f},{:.0f}) inCopy={} ridesInCopy={} ridesAtSpot={}", remote.ride->vehicle, remote.ride->race, remote.ride->quest, remote.ride->alias, remote.ride->x, remote.ride->y, remote.ride->z,
 					remote.rideMounted, ridesInCopy, ridesAtSpot);
 			}
 			// The menu they are in, and the Pip-Boy raises (and early lowers) played on their stand-ins.

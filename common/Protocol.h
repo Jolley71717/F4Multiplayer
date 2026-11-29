@@ -2533,10 +2533,16 @@ namespace Protocol
 	struct Ride
 	{
 		// The actor: a plugin's reference every game has, or the spawn id their game shares it under (IsSpawnRef); 0 for one
-		// their game shares with nobody (a vertibird a flare called, out of a fight): there is no copy of it to ride in.
+		// their game shares with nobody (a vertibird a flare called, out of a fight), or one named by its quest alias instead.
 		std::uint32_t vehicle = 0;
 		std::uint32_t race = 0;             // its race (VertibirdRace), so no other actor is taken for it; 0 unknown
-		float         x = 0, y = 0, z = 0;  // where they are on it, in its own frame (its 3D's), to the unit; all 0 with no vehicle
+		float         x = 0, y = 0, z = 0;  // where they are on it, in its own frame (its 3D's), to the unit; all 0 when it is named by nothing
+		// Or the quest alias that holds it, when it is none of those (a vertibird a quest's alias made, which each game's run makes
+		// for itself and flies by its own scene, as Shadow of Steel's: a vertibird is never paired, QuestActors::Keyed): the
+		// same alias in a friend's game holds that game's own bird, which the stand-in rides in when it flies where the rider's does. A plugin's
+		// quest; vehicle 0 then.
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
 
 		bool operator==(const Ride&) const = default;
 
@@ -2544,8 +2550,11 @@ namespace Protocol
 		{
 			const auto onIt = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
 			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && onIt(x) && onIt(y) && onIt(z) &&
-			       (vehicle != 0 || (x == 0.0f && y == 0.0f && z == 0.0f));
+			       (quest == 0 ? alias == 0 : IsShareableRef(quest) && vehicle == 0) && (Named() || (x == 0.0f && y == 0.0f && z == 0.0f));
 		}
+
+		// Whether it names the actor at all, by its reference or its quest alias.
+		[[nodiscard]] bool Named() const { return vehicle != 0 || quest != 0; }
 	};
 
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
@@ -6834,6 +6843,8 @@ namespace Protocol
 			w.F32(ride.x);
 			w.F32(ride.y);
 			w.F32(ride.z);
+			w.U32(ride.quest);
+			w.U16(ride.alias);
 		}
 		return w.Data();
 	}
@@ -6888,6 +6899,8 @@ namespace Protocol
 			ride.x = r.F32();
 			ride.y = r.F32();
 			ride.z = r.F32();
+			ride.quest = r.U32();
+			ride.alias = r.U16();
 			msg.ride = ride;
 		}
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
