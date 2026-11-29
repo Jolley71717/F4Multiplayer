@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <string_view>
 
 #include "game/StandInRide.h"
 #include "game/StandInSeat.h"
@@ -18,12 +19,12 @@
 //
 // The way in is the game's own way for passengers: Papyrus Actor.SnapIntoInteraction on the bird, as Fallout4.esm's
 // scripts put a companion (BoS303QuestScript.AllAboard, the CompanionRidesVertibird package's fragment) or a quest's
-// passenger (BoSVBAliasBoardingScript.OnActivate, Danse among them) in a vertibird. The engine picks the seat (no call
-// takes a marker): a free one the stand-in may use. A marker that asks its actor for a keyword (the pilot's, the door
-// gunner's turret seat) is not one a stand-in has, and one somebody sits in (our player, Danse) is taken. The stand-in is
-// put at their spot in our copy as it is sent in (Puppets keeps it there), so the seat nearest it is theirs when that one
-// is free. Once in, the seat has it; a seat found not to carry it (its AI is off: Puppets) has it put at the seat's own
-// spot in our copy each update, turned as the seat is (CARRY_OFF).
+// passenger (BoSVBAliasBoardingScript.OnActivate, Danse among them) in a vertibird. No call takes a seat: the engine seats a
+// rider at the bird's connect point named by a seat keyword the rider carries (SEATS, below), and a stand-in's base
+// carries none, so it is given the keyword of a seat nobody aboard holds (FreeSeat: the companions' passenger seat first)
+// just before its first snap, and keeps it. With no free seat it is not sent in: it rides standing beside us. Once in,
+// the seat has it; a seat found not to carry it (its AI is off: Puppets) has it put at the seat's own spot in our copy
+// each update, turned as the seat is (CARRY_OFF).
 //
 // Never our player's seat, nor one Danse, a companion or the pilot holds: every actor the engine has in a seat of our copy
 // is an Occupant, by its marker and where it sits. Their spot is often our player's own (each game's quest puts its own
@@ -91,12 +92,74 @@ namespace StandInRideSeat
 	// How far beside our player a stand-in stands when their spot is taken.
 	constexpr float BESIDE = 64.0f;
 
+	// A vertibird's seats are no furniture markers (the marker reads NO_MARKER for everybody aboard): they are the connect
+	// points of its skeleton (Actors\Vertibird\CharacterAssets\skeleton.nif: p-AttachPassenger, p-AttachSlot1,
+	// p-AttachSlot2, p-AttachGunner, p-AttachPilot, p-AttachCopilot, p-AttachDogmeat; the bird's base carries
+	// hasPassengerMounts, "keyword to put on actors that have attach points where passengers/gunners are supposed to go"),
+	// and the engine puts a rider on the one named by a keyword of the same name that the RIDER carries. Every rider in
+	// Fallout4.esm carries one: the player p-AttachGunner (the door gun), the pilots p-AttachPilot, every companion
+	// p-AttachPassenger, Danse, Codsworth and Strong p-AttachSlot1, Dogmeat p-AttachDogmeat, and the quests' riders get theirs
+	// from their aliases (BoS201's pilot, RR303's, the random encounters' gunners). A stand-in's base (a settler) carries
+	// none, so SnapIntoInteraction had no seat to put it in, and no snap ever took (the rig, 2026-11-29: three snaps on
+	// every flight, `seatings=0`). It is given the keyword of a seat nobody aboard holds before it is sent in (FreeSeat).
+	struct SeatKeyword
+	{
+		std::uint32_t    form;  // the keyword's form ID in Fallout4.esm
+		std::string_view name;
+	};
+	// The seats a stand-in may be given come first, in the order tried: the companions' seat (the passenger pose the bird's
+	// furniture graph plays for p-AttachPassenger), then Danse's two jump seats, then the copilot's. The door gun, the pilot's
+	// and Dogmeat's are only ever held by others.
+	inline constexpr std::array<SeatKeyword, 7> SEATS{ {
+		{ 0x001F9859, "p-AttachPassenger" },
+		{ 0x000FF18D, "p-AttachSlot2" },
+		{ 0x000FF18C, "p-AttachSlot1" },
+		{ 0x00159C68, "p-AttachCopilot" },
+		{ 0x000EECC4, "p-AttachGunner" },
+		{ 0x000F9B0C, "p-AttachPilot" },
+		{ 0x00160493, "p-AttachDogmeat" },
+	} };
+	inline constexpr std::size_t GIVEN_SEATS = 4;
+	// Which of SEATS an actor carries, one bit each.
+	using SeatMask = std::uint8_t;
+	static_assert(SEATS.size() <= 8 * sizeof(SeatMask));
+
+	constexpr SeatMask SeatBit(std::size_t a_seat) { return a_seat < SEATS.size() ? static_cast<SeatMask>(1u << a_seat) : SeatMask{ 0 }; }
+
 	// Somebody in a seat of our copy: our player, a quest's passenger (Danse), a companion, the pilot.
 	struct Occupant
 	{
 		std::uint32_t marker = NO_MARKER;  // the furniture marker the engine has them in
 		Vec           local;               // where they are, in the bird's frame
+		SeatMask      seats = 0;           // the seat keywords they carry (SEATS)
 	};
+
+	// Every seat keyword somebody aboard carries.
+	template <class Range>
+	SeatMask SeatsHeld(const Range& a_occupants)
+	{
+		SeatMask held = 0;
+		for (const Occupant& occupant : a_occupants) {
+			held = static_cast<SeatMask>(held | occupant.seats);
+		}
+		return held;
+	}
+
+	// The seat (an index into SEATS) the stand-in is sent into: the one it was given already on this stand-in while nobody
+	// else holds it (a keyword once given stays on the stand-in, so it is never given a second one), else the first of
+	// the GIVEN_SEATS nobody aboard holds; none when every one is held (it rides standing beside us).
+	constexpr std::optional<std::size_t> FreeSeat(SeatMask a_held, std::optional<std::size_t> a_given = std::nullopt)
+	{
+		if (a_given) {
+			return *a_given < GIVEN_SEATS && (a_held & SeatBit(*a_given)) == 0 ? a_given : std::nullopt;
+		}
+		for (std::size_t seat = 0; seat < GIVEN_SEATS; ++seat) {
+			if ((a_held & SeatBit(seat)) == 0) {
+				return seat;
+			}
+		}
+		return std::nullopt;
+	}
 
 	// Whether a_spot (in the bird's frame) is somebody's.
 	template <class Range>
@@ -281,6 +344,7 @@ namespace StandInRideSeat
 		bool     gaveUp = false;     // its seat did not carry it on this ride
 		bool     taken = false;      // in our copy's seat, and that seat is somebody's (Taken)
 		int      clashes = 0;        // seats the engine gave it on this ride that were somebody's
+		bool     seatFree = true;    // a seat nobody aboard holds is there to give it (FreeSeat)
 	};
 
 	enum class Act
@@ -311,6 +375,7 @@ namespace StandInRideSeat
 		kSpent,         // MAX_TRIES snaps, none took
 		kTaken,         // the seat it was given is somebody's (our player's, Danse's, a companion's)
 		kTakenOften,    // MAX_CLASHES such seats on this ride
+		kNoFreeSeat,    // every seat it may be given is somebody's (FreeSeat)
 	};
 
 	// What keeps it from a seat whether or not it is in one now, else nothing.
@@ -363,6 +428,9 @@ namespace StandInRideSeat
 		}
 		if (!a_facts.ready) {
 			return Why::kNotReady;
+		}
+		if (!a_facts.seatFree) {
+			return Why::kNoFreeSeat;
 		}
 		if (a_facts.seatings >= MAX_SEATINGS) {
 			return Why::kSeatings;
@@ -423,6 +491,8 @@ namespace StandInRideSeat
 			return "the seat it was given is somebody's";
 		case Why::kTakenOften:
 			return "the seats it was given were somebody's";
+		case Why::kNoFreeSeat:
+			return "every seat of it is somebody's";
 		}
 		return "?";
 	}

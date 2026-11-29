@@ -4564,8 +4564,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   is held where it stood, and one in it is stood up at once. A friend's own press on that lounger runs their own way
   into Kellogg's memory (MQ202 160: the controls taken, then the seat), and with the stand-in in it the seat failed and
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
-  their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
-  all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
+  their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai] [passenger|slot1|slot2|copilot]` (`ai`: the engine's own update, AI and
+  all, runs on the puppet for 2 s after the ask; a seat's name, on a vertibird, gives the puppet that seat's keyword
+  first), `seat <puppet> stand|hold|free`.
 - Riding an actor (`StandInRide.h`; 0.25.0): a player the engine seats on an actor (a vertibird, as a passenger or on
   its door gun; the furniture it names is that actor) is no seat above, so their stand-in used to follow their spot as
   any other: its legs walked at the bird's speed and it fell between frames, in mid-air beside the bird (GitHub #677).
@@ -4610,10 +4611,25 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   furniture path, so it takes the passenger pose. The way in is Papyrus `Actor.SnapIntoInteraction` on the actor, the
   game's own way for passengers: Fallout4.esm's scripts snap a companion into a vertibird (`BoS303QuestScript.AllAboard`,
   the CompanionRidesVertibird package's fragment) and a quest's passenger as the player boards
-  (`BoSVBAliasBoardingScript.OnActivate`). No call takes a marker index, so the engine picks the seat: a free one the
-  stand-in may use. A marker that asks for a keyword (the pilot's; the door gun's turret seat, `VertibirdTurretScript`)
-  is none a stand-in has, and an occupied one (our player's, Danse's) is taken. Never our player's seat nor one somebody
-  holds: every actor the engine has in a seat of our bird (our player, Danse, a companion, the pilot) is an occupant, by
+  (`BoSVBAliasBoardingScript.OnActivate`). A vertibird's seats are no furniture markers (everybody aboard reads marker
+  4294967295, none): they are its skeleton's connect points (`Actors\Vertibird\CharacterAssets\skeleton.nif`:
+  `p-AttachPassenger`, `p-AttachSlot1`, `p-AttachSlot2`, `p-AttachGunner`, `p-AttachPilot`, `p-AttachCopilot`,
+  `p-AttachDogmeat`; the bird's base carries `hasPassengerMounts`, "keyword to put on actors that have attach points where
+  passengers/gunners are supposed to go"), and the engine seats a rider at the one named by a keyword of that name the
+  rider carries. Every rider in Fallout4.esm carries one: the player `p-AttachGunner` (the door gun), the pilots
+  `p-AttachPilot`, every companion `p-AttachPassenger`, Danse, Codsworth and Strong `p-AttachSlot1`, Dogmeat
+  `p-AttachDogmeat`, a quest's riders theirs from their aliases. A stand-in's base (a settler) carries none, so every snap
+  found no seat: on the rig (2026-11-29, Shadow of Steel, both players boarding with E) both games sent three snaps a
+  flight and seated nothing (`no snap took`, `seatings=0`), with our player, the pilot and Danse aboard and four seats
+  free. So before its first snap the stand-in is given, on its own reference (`TESObjectREFR::AddKeyword`), the keyword
+  of a seat nobody aboard carries (`StandInRideSeat::FreeSeat`: the companions' `p-AttachPassenger` first, then
+  `p-AttachSlot2`, `p-AttachSlot1`, `p-AttachCopilot`; never the door gun's, the pilot's or Dogmeat's), by every occupant's
+  keywords (their base's, their reference's, their aliases'). It keeps that keyword (a stand-in is never given a second;
+  a new one is made after every save); held by somebody else later, it is not sent in again. With none free it is not
+  sent in (`every seat of it is somebody's`) and rides standing beside us. The log names the seat given and the seats
+  aboard (`given seat p-AttachPassenger and sent into it ...; aboard hold: p-AttachGunner p-AttachSlot1 p-AttachPilot`),
+  and what the engine answered the snap (`the engine answered its SnapIntoInteraction true|false`). Never our player's
+  seat nor one somebody holds: every actor the engine has in a seat of our bird (our player, Danse, a companion, the pilot) is an occupant, by
   its marker and its spot (`StandInRideSeat::Occupant`). The rider's spot in our bird is most often our player's own (each
   game's quest puts its own player on the same door gun), so a stand-in there stood inside our first-person body, where
   nobody saw it (the rig, 2026-11-29). It is held, on the way in and whenever it rides standing in our player's bird, at
@@ -4651,7 +4667,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   own scripts see it as any passenger: `VertibirdCrashScript` keeps it in its passenger list until it gets off, the
   turret script ignores it (no turret keyword), and `VertibirdFarCrashKillAliasScript`'s kill of a rider who gets off
   far from the player cannot reach it (it gets off where our player is, and is essential anyway). `net status` shows
-  `rideSeat=<why> held= carry= tries= seatings= clashes= gaveUp= missed= ourRide= ourMarker= flown= aboard= beside=` and
+  `rideSeat=<why> seat=<keyword given> held= carry= tries= seatings= clashes= gaveUp= missed= ourRide= ourMarker= flown= aboard= beside=` and
   the counts (`bridged=`: misses a seated stand-in was kept seated through).
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.

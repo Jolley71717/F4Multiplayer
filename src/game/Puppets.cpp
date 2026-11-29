@@ -1726,6 +1726,54 @@ namespace Puppets
 		}
 	}
 
+	namespace
+	{
+		// What the engine answered each puppet's last SnapIntoInteraction (by form ID), set on one of the VM's threads.
+		std::mutex                              snapAnswersLock;
+		std::unordered_map<std::uint32_t, bool> snapAnswers;
+		constexpr std::size_t                   MAX_SNAP_ANSWERS = 64;
+
+		class SnapAnswer final :
+			public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			explicit SnapAnswer(std::uint32_t a_actor) :
+				actor(a_actor)
+			{}
+
+			void CallQueued() override {}
+			void CallCanceled() override {}
+			void StartMultiDispatch() override {}
+			void EndMultiDispatch() override {}
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				const bool took = a_result.is<bool>() && RE::BSScript::get<bool>(a_result);
+				std::scoped_lock l{ snapAnswersLock };
+				if (snapAnswers.size() < MAX_SNAP_ANSWERS || snapAnswers.contains(actor)) {
+					snapAnswers[actor] = took;
+				}
+			}
+
+		private:
+			std::uint32_t actor = 0;
+		};
+	}
+
+	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ snapAnswersLock };
+		const auto       it = snapAnswers.find(a_actor->GetFormID());
+		if (it == snapAnswers.end()) {
+			return std::nullopt;
+		}
+		const bool took = it->second;
+		snapAnswers.erase(it);
+		return took;
+	}
+
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way)
 	{
 		if (!a_actor || !a_furniture || !IsRegistered(a_actor)) {
@@ -1734,13 +1782,15 @@ namespace Puppets
 		bool asked = false;
 		if (a_way == Entry::kSnap) {
 			// Both ends need a script object, and a stand-in or a plain chair is bound to none until one is made for it
-			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later.
+			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later, and tells SnapAnswer what
+			// the engine answered (TakeSnapAnswer).
 			const auto self = Papyrus::BoundObject(a_actor, "Actor", true);
 			const auto target = Papyrus::BoundObject(a_furniture, "ObjectReference", true);
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer{ new SnapAnswer(a_actor->GetFormID()) };
 			asked = self && target && Papyrus::CallOn(self, "SnapIntoInteraction", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
 				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
 				a_out[0] = target;
-			});
+			}, answer);
 		} else {
 			// Only plain furniture (a seat, a bed): a workbench or a terminal activated by anyone but the player is left to the
 			// snap, rather than risk the engine opening its menu.

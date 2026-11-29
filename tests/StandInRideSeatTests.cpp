@@ -10,6 +10,8 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -263,7 +265,8 @@ namespace
 			return barred || a_facts.taken || a_facts.offFor >= StandInRideSeat::OFF_GRACE ? Act::kStand : Act::kSeated;
 		}
 		const bool waited = a_facts.sinceTried >= StandInRideSeat::ENTRY_WAIT;
-		if (barred || a_facts.clashes >= StandInRideSeat::MAX_CLASHES || !a_facts.takenOff || !a_facts.ready || a_facts.seatings >= StandInRideSeat::MAX_SEATINGS ||
+		// No seat keyword free to give it: the engine would have no seat for it, so it is never sent in.
+		if (barred || a_facts.clashes >= StandInRideSeat::MAX_CLASHES || !a_facts.takenOff || !a_facts.ready || !a_facts.seatFree || a_facts.seatings >= StandInRideSeat::MAX_SEATINGS ||
 			(a_facts.tries >= StandInRideSeat::MAX_TRIES && waited)) {
 			return Act::kRide;
 		}
@@ -274,7 +277,7 @@ namespace
 TEST("ride seats: Choose and Reason agree on every combination of the facts, and do what each fact asks")
 {
 	int combos = 0;
-	for (int bits = 0; bits < (1 << 20); ++bits) {
+	for (int bits = 0; bits < (1 << 21); ++bits) {
 		Facts facts;
 		facts.riding = (bits & 1) != 0;
 		facts.inOurCopy = (bits & 2) != 0;
@@ -294,6 +297,7 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		facts.seatings = (bits & (1 << 16)) != 0 ? StandInRideSeat::MAX_SEATINGS : (bits & 512) != 0 ? 0 : 1;
 		facts.offFor = (bits & (1 << 17)) != 0 ? StandInRideSeat::OFF_GRACE : 500ms;
 		facts.sinceTried = (bits & (1 << 18)) != 0 ? StandInRideSeat::ENTRY_WAIT : 500ms;
+		facts.seatFree = (bits & (1 << 20)) != 0;
 		const auto act = StandInRideSeat::Choose(facts);
 		const auto why = StandInRideSeat::Reason(facts);
 		const bool in = facts.inTarget || facts.inOther;
@@ -307,7 +311,7 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		}
 		// Sent in only once the bird flew, and not after MAX_CLASHES seats that were somebody's.
 		if (act == Act::kEnter) {
-			CHECK(facts.takenOff && facts.ready && facts.clashes < StandInRideSeat::MAX_CLASHES);
+			CHECK(facts.takenOff && facts.ready && facts.clashes < StandInRideSeat::MAX_CLASHES && facts.seatFree);
 		}
 		// Never kept in somebody's seat.
 		if (facts.taken) {
@@ -333,7 +337,77 @@ TEST("ride seats: Choose and Reason agree on every combination of the facts, and
 		CHECK(StandInRideSeat::WhyText(why)[0] != '?');
 		++combos;
 	}
-	CHECK(combos == 1 << 20);
+	CHECK(combos == 1 << 21);
+}
+
+// A vertibird's seats are its skeleton's connect points, and the engine seats a rider at the one named by a seat keyword the
+// rider carries. The form IDs and names as read from Fallout4.esm's KYWD records (2026-11-29), written out by hand.
+TEST("ride seats: the seat keywords are Fallout4.esm's, and only the four passenger seats are ever given")
+{
+	CHECK(StandInRideSeat::SEATS.size() == 7);
+	CHECK(StandInRideSeat::GIVEN_SEATS == 4);
+	CHECK(StandInRideSeat::SEATS[0].form == 0x001F9859 && StandInRideSeat::SEATS[0].name == "p-AttachPassenger");
+	CHECK(StandInRideSeat::SEATS[1].form == 0x000FF18D && StandInRideSeat::SEATS[1].name == "p-AttachSlot2");
+	CHECK(StandInRideSeat::SEATS[2].form == 0x000FF18C && StandInRideSeat::SEATS[2].name == "p-AttachSlot1");
+	CHECK(StandInRideSeat::SEATS[3].form == 0x00159C68 && StandInRideSeat::SEATS[3].name == "p-AttachCopilot");
+	CHECK(StandInRideSeat::SEATS[4].form == 0x000EECC4 && StandInRideSeat::SEATS[4].name == "p-AttachGunner");
+	CHECK(StandInRideSeat::SEATS[5].form == 0x000F9B0C && StandInRideSeat::SEATS[5].name == "p-AttachPilot");
+	CHECK(StandInRideSeat::SEATS[6].form == 0x00160493 && StandInRideSeat::SEATS[6].name == "p-AttachDogmeat");
+	CHECK(StandInRideSeat::SeatBit(0) == 1 && StandInRideSeat::SeatBit(6) == 64 && StandInRideSeat::SeatBit(7) == 0);
+}
+
+namespace
+{
+	// Who carries which seat keyword in Fallout4.esm: the player the door gun's, a pilot the pilot's, Danse slot 1, every
+	// companion the passenger seat.
+	constexpr StandInRideSeat::SeatMask PASSENGER = 1;
+	constexpr StandInRideSeat::SeatMask SLOT2 = 2;
+	constexpr StandInRideSeat::SeatMask SLOT1 = 4;
+	constexpr StandInRideSeat::SeatMask COPILOT = 8;
+	constexpr StandInRideSeat::SeatMask GUNNER = 16;
+	constexpr StandInRideSeat::SeatMask PILOT = 32;
+}
+
+TEST("ride seats: a stand-in is given a seat nobody aboard holds, the companions' first, and none when every one is held")
+{
+	using StandInRideSeat::FreeSeat;
+	// Shadow of Steel as the rig had it: our player on the door gun, the pilot, Danse on slot 1. The passenger seat is free.
+	const std::vector<StandInRideSeat::Occupant> sos{ { .local = { -141, -1, -135 }, .seats = GUNNER }, { .local = { 84, 50, -138 }, .seats = SLOT1 },
+		{ .local = { -221, 133, -84 }, .seats = PILOT } };
+	CHECK(StandInRideSeat::SeatsHeld(sos) == (GUNNER | SLOT1 | PILOT));
+	CHECK(FreeSeat(StandInRideSeat::SeatsHeld(sos)) == std::optional<std::size_t>{ 0 });
+	// Our companion in the passenger seat too: the second jump seat.
+	CHECK(FreeSeat(GUNNER | SLOT1 | PILOT | PASSENGER) == std::optional<std::size_t>{ 1 });
+	// No Danse, a companion aboard: slot 2, then slot 1 once that is held.
+	CHECK(FreeSeat(GUNNER | PILOT | PASSENGER | SLOT2) == std::optional<std::size_t>{ 2 });
+	// Only the copilot's left.
+	CHECK(FreeSeat(PASSENGER | SLOT2 | SLOT1) == std::optional<std::size_t>{ 3 });
+	// All four passenger seats held (three friends' stand-ins and a companion): none, never the door gun's or the pilot's.
+	CHECK(!FreeSeat(PASSENGER | SLOT2 | SLOT1 | COPILOT).has_value());
+	CHECK(!FreeSeat(0xFF).has_value());
+	// An empty bird: the companions' seat.
+	CHECK(FreeSeat(0) == std::optional<std::size_t>{ 0 });
+	// The seat it was given stays its own while nobody else holds it, even with an earlier one free now.
+	CHECK(FreeSeat(GUNNER | PILOT, std::size_t{ 2 }) == std::optional<std::size_t>{ 2 });
+	// Held by somebody now (another friend's stand-in sat there): none, not a second keyword.
+	CHECK(!FreeSeat(GUNNER | SLOT1, std::size_t{ 2 }).has_value());
+	// Never one past the passenger seats.
+	CHECK(!FreeSeat(0, std::size_t{ 4 }).has_value());
+}
+
+TEST("ride seats: with no seat free to give it, a stand-in is never sent in and rides standing; a seated one stays seated")
+{
+	auto facts = Ready();
+	facts.seatFree = false;
+	CHECK(StandInRideSeat::Reason(facts) == Why::kNoFreeSeat);
+	CHECK(StandInRideSeat::Choose(facts) == Act::kRide);
+	CHECK(std::string_view{ StandInRideSeat::WhyText(Why::kNoFreeSeat) } == "every seat of it is somebody's");
+	facts.seatFree = true;
+	CHECK(StandInRideSeat::Choose(facts) == Act::kEnter);
+	// In its seat, its own keyword counted as held by itself is no reason to stand.
+	auto seated = Seated();
+	seated.seatFree = false;
+	CHECK(StandInRideSeat::Choose(seated) == Act::kSeated);
 }
 
 // The maintainer's case: both players ride Shadow of Steel's vertibird (Danse's, from Cambridge Police Station to the
