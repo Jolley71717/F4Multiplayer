@@ -136,6 +136,19 @@ TEST("startup check: a cut-off Address Library file turns the mod off; one not r
 	CHECK(StartupCheck::Check(facts) == Problem::kNone);  // CommonLib reads it next and says what it finds
 }
 
+TEST("startup check: a plugin folder that could not be looked in is a warning, never a reason to turn the mod off")
+{
+	auto facts = Good();
+	facts.libraryLooked = false;
+	facts.libraryFound = false;
+	facts.libraryWhole.reset();
+	CHECK(StartupCheck::Check(facts) == Problem::kNone);
+	CHECK(Has(StartupCheck::Lines(facts), "Startup: Address Library: could not look for version-1-11-240-0.bin", true));
+	CHECK(!Has(StartupCheck::Lines(facts), "F4Multiplayer is off", true));
+	facts.game = { 1, 10, 163, 0 };  // the game still comes first
+	CHECK(StartupCheck::Check(facts) == Problem::kOldGen);
+}
+
 TEST("startup check: Steam not running or not in the game is a warning in the log, never a reason to turn the mod off")
 {
 	auto facts = Good();

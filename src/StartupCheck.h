@@ -111,6 +111,7 @@ namespace StartupCheck
 	{
 		Version              game;                   // the running Fallout4.exe, as F4SE reports it
 		Version              f4se;                   // F4SE's own version
+		bool                 libraryLooked = true;   // the plugin's folder could be looked in (false: no answer, no decline)
 		bool                 libraryFound = false;   // LibraryFile(game) is in the plugin's folder
 		std::optional<bool>  libraryWhole;           // and is whole (LibraryWhole); nothing: not read
 		std::vector<Version> otherLibraries;         // Address Library files there for other game versions
@@ -141,6 +142,9 @@ namespace StartupCheck
 		}
 		if (a_facts.game > GAME) {
 			return Problem::kNewerGame;
+		}
+		if (!a_facts.libraryLooked) {
+			return Problem::kNone;  // could not tell: CommonLib reads the file next and says what it finds
 		}
 		if (!a_facts.libraryFound) {
 			return a_facts.otherLibraries.empty() ? Problem::kNoLibrary : Problem::kLibraryOtherVersion;
@@ -229,7 +233,10 @@ namespace StartupCheck
 		const auto others = OtherNames(a_facts);
 		std::string library;
 		bool        warn = false;
-		if (!a_facts.libraryFound) {
+		if (!a_facts.libraryLooked) {
+			library = std::format("Startup: Address Library: could not look for {} (the plugin's folder could not be read)", file);
+			warn = true;
+		} else if (!a_facts.libraryFound) {
 			library = std::format("Startup: Address Library: no {} in Data/F4SE/Plugins", file);
 			warn = true;
 		} else if (a_facts.libraryWhole == false) {

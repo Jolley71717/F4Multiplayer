@@ -40,30 +40,55 @@ namespace Startup
 			return std::filesystem::path{ std::wstring_view{ buffer, length } }.parent_path();
 		}
 
+		// A file's name as ASCII, or nothing (an Address Library file's name is ASCII). Never path::string(): it throws
+		// for a name the ANSI code page can't hold, and any mod's file in the folder could have one.
+		std::optional<std::string> AsciiName(const std::filesystem::path& a_path)
+		{
+			const auto wide = a_path.filename().native();
+			if (wide.size() > 64 || std::ranges::any_of(wide, [](wchar_t a_char) { return a_char > 0x7F; })) {
+				return std::nullopt;
+			}
+			std::string ascii(wide.size(), '\0');
+			std::ranges::transform(wide, ascii.begin(), [](wchar_t a_char) { return static_cast<char>(a_char); });
+			return ascii;
+		}
+
 		void GatherLibrary(StartupCheck::Facts& a_facts)
 		{
-			const auto folder = PluginFolder();
-			if (folder.empty()) {
-				return;
-			}
-			std::error_code ec;
-			const auto      own = folder / StartupCheck::LibraryFile(a_facts.game);
-			a_facts.libraryFound = std::filesystem::is_regular_file(own, ec);
-			if (a_facts.libraryFound) {
-				const auto    size = std::filesystem::file_size(own, ec);
-				std::ifstream in{ own, std::ios::binary };
-				std::uint64_t count = 0;
-				if (!ec && in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
-					a_facts.libraryWhole = StartupCheck::LibraryWhole(size, count);
-				} else if (!ec) {
-					a_facts.libraryWhole = false;  // shorter than its count
+			// No answer (an unknown folder, a file system error) is "could not look", never a reason to turn the mod off.
+			a_facts.libraryLooked = false;
+			try {
+				const auto folder = PluginFolder();
+				if (folder.empty()) {
+					return;
 				}
-			}
-			for (std::filesystem::directory_iterator it{ folder, ec }, end; !ec && it != end; it.increment(ec)) {
-				const auto version = StartupCheck::LibraryVersion(it->path().filename().string());
-				if (version && *version != a_facts.game && a_facts.otherLibraries.size() < MOST_OTHER_LIBRARIES) {
-					a_facts.otherLibraries.push_back(*version);
+				std::error_code ec;
+				const auto      own = folder / StartupCheck::LibraryFile(a_facts.game);
+				const bool      found = std::filesystem::is_regular_file(own, ec);  // a missing file is not an error
+				if (ec) {
+					return;
 				}
+				a_facts.libraryLooked = true;
+				a_facts.libraryFound = found;
+				if (found) {
+					const auto    size = std::filesystem::file_size(own, ec);
+					std::ifstream in{ own, std::ios::binary };
+					std::uint64_t count = 0;
+					if (!ec && in.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+						a_facts.libraryWhole = StartupCheck::LibraryWhole(size, count);
+					} else if (!ec && in.is_open()) {
+						a_facts.libraryWhole = false;  // shorter than its count
+					}
+				}
+				for (std::filesystem::directory_iterator it{ folder, ec }, end; !ec && it != end; it.increment(ec)) {
+					const auto name = AsciiName(it->path());
+					const auto version = name ? StartupCheck::LibraryVersion(*name) : std::nullopt;
+					if (version && *version != a_facts.game && a_facts.otherLibraries.size() < MOST_OTHER_LIBRARIES) {
+						a_facts.otherLibraries.push_back(*version);
+					}
+				}
+			} catch (...) {
+				// what was learnt stays; the rest is unknown
 			}
 		}
 
@@ -142,10 +167,14 @@ namespace Startup
 		if (From(a_f4se->RuntimeVersion()) == StartupCheck::GAME) {
 			return true;  // the load checks the rest, with CommonLib's log open (every F4SE for this game names its save folder)
 		}
-		const auto facts = Gather(a_f4se);
-		WriteOwnLog(a_f4se, facts);
-		Text::Load();  // the game's language (the ini is not read for a game the mod won't run in)
-		Show(facts, StartupCheck::Check(facts));
+		// The wrong game is declined whatever happens on the way to the box: nothing here may throw out of F4SE's call.
+		try {
+			const auto facts = Gather(a_f4se);
+			WriteOwnLog(a_f4se, facts);
+			Text::Load();  // the game's language (the ini is not read for a game the mod won't run in)
+			Show(facts, StartupCheck::Check(facts));
+		} catch (...) {
+		}
 		return false;
 	}
 
