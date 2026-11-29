@@ -99,4 +99,17 @@ namespace TalkOwner
 		}
 		return { .ours = false, .owner = *holder };
 	}
+
+	// Whether our game goes on claiming a_npc, which holds our player in a scene of ours (Dialogue::Holds, a town scene of
+	// PlacedScenes), so nobody takes it over mid-scene. Not while a friend is in a conversation with it (their status names
+	// it) and it is no conversation of ours (a_ourTalk: our dialogue menu is open with it as the engine's speaker): the
+	// friend's game opened that conversation on its copy, which runs no AI there and says nothing, and only the takeover
+	// their game asks for lets it talk. Our claim, made again every 2 s, kept the server's 5 s takeover cooldown from ever
+	// running out: both games had Austin's greeting in Vault 81 going (one scene per game, the quest shared by neither), and
+	// the friend's game was held in its conversation with a silent Austin until it was restarted. One conversation per NPC:
+	// a conversation beats a scene that only holds it, as the first to start one beats the second (Decide).
+	[[nodiscard]] inline bool KeepsHold(const Book& a_book, std::uint32_t a_self, std::uint32_t a_npc, bool a_ourTalk, Clock::time_point a_now)
+	{
+		return a_ourTalk || !a_book.Holder(a_npc, a_self, a_now);
+	}
 }

@@ -141,3 +141,84 @@ TEST("talk owner: statuses through the server: the friend's game hears who talks
 	tell(0, 200);  // her menu closed
 	CHECK(TalkOwner::Decide(bobsBook, bob, NPC, false, T(300)).ours);
 }
+
+TEST("talk owner: a scene of ours that only holds the NPC is no hold on it while a friend talks to it")
+{
+	TalkOwner::Book book;
+	constexpr std::uint32_t self = 1;
+	constexpr std::uint32_t bob = 2;
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(0)));  // nobody talks to it: our scene keeps it
+	book.Heard(bob, NPC, T(0));
+	CHECK(!TalkOwner::KeepsHold(book, self, NPC, false, T(100)));  // Bob does: our scene lets it go
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, true, T(100)));    // our own conversation with it is TalkOwner::Decide's to settle
+	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, T(100)));
+	book.Heard(self, OTHER_NPC, T(100));  // our own status looped back is no friend's
+	CHECK(TalkOwner::KeepsHold(book, self, OTHER_NPC, false, T(200)));
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(100) + TalkOwner::STALE + 1ms));  // his status went stale
+	book.Heard(bob, 0, T(300));  // his menu closed
+	CHECK(TalkOwner::KeepsHold(book, self, NPC, false, T(400)));
+}
+
+// Vault 81 (2026-11-28): both games were put there, and Austin's greeting scene began in both. The host's game ran Austin
+// and claimed him again every 2 s for its own scene (NpcSync's TALK_CLAIM_INTERVAL); the friend's game, whose copy of him
+// runs no AI and says nothing, asked for him every 5 s (NpcClaims::TAKEOVER_COOLDOWN) for its conversation with him. The
+// server grants a takeover only 5 s after the runner's last claim, so it never did, and the friend's game sat in a
+// conversation with a silent Austin. Played through a real server: as before (the host's game deaf to the friend's talk),
+// and with TalkOwner::KeepsHold.
+TEST("talk owner: through the server: the friend's talk takes over an NPC the host's scene only holds; before, it never did")
+{
+	using Reason = Protocol::ClaimReason;
+	constexpr std::uint32_t AUSTIN = 0x000581B6;
+	Fixture                 f;
+	const auto              host = JoinAs(f, 1, "Alice");
+	const auto              bob = JoinAs(f, 2, "Bob");
+	const auto claim = [&](PeerId a_peer, Reason a_reason) {
+		f.fake->Deliver(a_peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { AUSTIN, a_reason } }));
+	};
+	// Who runs Austin as Bob's game was last told (0: not told since the last look).
+	const auto toldBob = [&] {
+		std::uint32_t owner = 0;
+		for (const auto& batch : Decoded(Received(f, 2), MT::kActorOwners, [](auto a_data) { return Protocol::DecodeOwners(a_data); })) {
+			for (const auto& entry : batch) {
+				if (entry.refId == AUSTIN) {
+					owner = entry.playerId;
+				}
+			}
+		}
+		return owner;
+	};
+	claim(1, Reason::kUnowned);  // the host's game runs him
+	Clear(f, { 1, 2 });
+
+	// Each second of a_seconds from a_from: the host's scene claims Austin every 2 s (unless KeepsHold says not), Bob's
+	// talk asks for him every 5 s, and with a_heard the host's game hears Bob's status name Austin every 2 s (Party's
+	// STATUS_INTERVAL). Returns the second Bob got him, if he did.
+	TalkOwner::Book hostsBook;
+	const auto      play = [&](int a_from, int a_seconds, bool a_heard) -> std::optional<int> {
+		for (int s = a_from; s < a_from + a_seconds; ++s) {
+			if (a_heard && s % 2 == 0) {
+				hostsBook.Heard(bob, AUSTIN, T(s * 1000));
+			}
+			if (s % 2 == 0 && TalkOwner::KeepsHold(hostsBook, host, AUSTIN, false, T(s * 1000))) {
+				claim(1, Reason::kInteract);
+			}
+			if (s % 5 == 0) {
+				claim(2, Reason::kInteract);
+				if (toldBob() == bob) {
+					return s;
+				}
+			}
+			f.Advance(1s);
+		}
+		return std::nullopt;
+	};
+
+	// The host's game takes no notice of Bob's talk (as before): a minute, and Austin is still the host's.
+	CHECK(!play(0, 60, false));
+
+	// Bob's status names Austin (his conversation is the engine's, with him as its speaker): the host's scene lets go, and
+	// Bob's next ask past the cooldown takes him over.
+	const auto got = play(60, 30, true);
+	REQUIRE(got);
+	CHECK(*got <= 70);
+}
