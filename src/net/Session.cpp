@@ -1,5 +1,6 @@
 ﻿#include "net/Session.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
@@ -618,6 +619,7 @@ namespace Session
 					std::set<std::uint32_t> still;
 					for (const auto& waiting : msg->waiting) {
 						still.insert(waiting.id);
+						BugReport::Note(waiting.name, BugReport::Name::kPlayer);  // shown in the host controls: out of the bug report
 						if (joinersToldOf.insert(waiting.id).second) {
 							Hud::Notify(Text::Format("session.join_asks", { { "name", waiting.name } }));
 						}
@@ -630,6 +632,7 @@ namespace Session
 					// The server cleaned the name; cleaned again here, so a changed server's name can't reach the HUD's text
 					// fields with markup or bytes that aren't UTF-8 in it (common/Name.h).
 					const auto name = Name::Shown(msg->name, msg->playerId);
+					BugReport::Note(msg->name, BugReport::Name::kPlayer, Name::Sanitize(msg->name));  // as sent and as shown: out of the bug report
 					RemotePlayers::Add(msg->playerId, name, msg->appearance);
 					WorkshopSync::OnPlayerJoined();  // our pieces' power, for their copies of them
 					REX::INFO("Session: player {} joined", msg->playerId);
@@ -643,6 +646,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeRename(a_data)) {
 					const auto before = RemotePlayers::NameOf(msg->playerId);
 					const auto name = Name::Shown(msg->name, msg->playerId);
+					BugReport::Note(msg->name, BugReport::Name::kPlayer, Name::Sanitize(msg->name));
 					if (!before.empty() && name != before) {
 						RemotePlayers::Rename(msg->playerId, name);  // their name tag and the player list follow
 						REX::INFO("Session: player {} renamed", msg->playerId);
@@ -1578,6 +1582,7 @@ namespace Session
 					hello.contentHash = contentHash;
 					hello.name = PlayerName();
 					sentName = hello.name;
+					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
 					// Over a UDP connection to another machine the password never travels as typed: it answers the server's
 					// challenge (kChallenge). Steam's connection is private, and our own server is on this machine.
 					hello.password = (client == &udpClient && !hostedServer) ? std::string{} : settings.password;
@@ -1632,6 +1637,7 @@ namespace Session
 			if (welcomed && InGame()) {
 				if (auto name = PlayerName(); name != sentName) {
 					sentName = std::move(name);
+					BugReport::Note(sentName, BugReport::Name::kOwn);
 					REX::INFO("Session: our name changed; telling the others");
 					SendOut(Protocol::Encode(Protocol::Rename{ 0, sentName }, Protocol::MessageType::kRename), true);
 				}

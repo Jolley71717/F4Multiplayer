@@ -56,6 +56,15 @@ if [ ${#scripts[@]} -gt 0 ]; then
 			}
 			"done|"' 2>&1 | tr -d '\r')
 		[ $finished -eq 1 ] || fail "${scripts[0]}" "the PowerShell parse did not run to its end"
+
+		# The bug report script's scrub on the cases the plugin's is tested on (tests/ReportScrubCases.txt). Run from
+		# its text, as the parse is, so no execution policy is in the way and none is changed.
+		report=dist/F4Multiplayer-report.ps1
+		out=$(CHECK_SCRIPT="$root/$report" CHECK_CASES="$root/tests/ReportScrubCases.txt" "$ps" -NoProfile -NonInteractive -Command '
+			& ([scriptblock]::Create([System.IO.File]::ReadAllText($env:CHECK_SCRIPT))) -SelfTest $env:CHECK_CASES' 2>&1 | tr -d '\r')
+		if ! grep -qE '^self-test: [0-9]+ cases, 0 failed$' <<<"$out"; then
+			fail "$report" "the scrub's self-test failed: ${out//$'\n'/ | }"
+		fi
 	fi
 fi
 
