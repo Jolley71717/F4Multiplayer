@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T12:29:33+00:00",
+ "updated": "2026-11-29T14:00:20+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1034,8 +1034,8 @@
    "title": "Shadow of Steel: the second player's vertibird never takes off (shared stage 45 beats their own boarding)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "fix reviewed; rig run queued with 687",
+   "stage": 5,
+   "note": "rig: VM held 45 then its own bird flew; merged",
    "pr": 689
   },
   {
@@ -1369,8 +1369,8 @@
    "kind": "bug",
    "priority": 2,
    "stage": 2,
-   "note": "built, CI build fix in progress",
-   "pr": 683
+   "note": "reworked as PR 691 (683+687 restacked): alias naming + free seat; CI then rig",
+   "pr": 691
   },
   {
    "id": "a9t8",
@@ -2014,8 +2014,8 @@
    "title": "Friendly fire off: a friend's grenade or Molotov (blast, fire puddle, burning) still hurts you",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "reviewed (2 fixes), queued for rig",
+   "stage": 5,
+   "note": "rig pass a/b/c; merged",
    "pr": 682
   },
   {
@@ -2072,8 +2072,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "re-reviewed after rebase; rig before/after next",
+   "stage": 5,
+   "note": "merged with place default; rig M1 218%->7% off pace; next: glide by default + leftover engine nudge",
    "pr": 686
   },
   {
@@ -2409,6 +2409,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 477
+  },
+  {
+   "id": "hmwu",
+   "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "filed #692"
   },
   {
    "id": "hndy",
@@ -3759,8 +3767,8 @@
    "title": "Per-player loot as a host session rule (outside PR 507)",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "Rebased as PR 657 (contributor's authorship kept), fitted to built containers; vet of the new head running; next: make it a host session rule",
+   "stage": 5,
+   "note": "rig subset pass; merged with 666",
    "pr": 657
   },
   {
