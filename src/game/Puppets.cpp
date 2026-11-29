@@ -123,6 +123,7 @@ namespace Puppets
 			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
+			StandInMove::Air                      air;  // in the air by its friend's states, or just landed (engine air)
 		};
 
 		std::mutex                                    lock;
@@ -1034,6 +1035,12 @@ namespace Puppets
 				if (const auto it = puppets.find(a_this); it != puppets.end() && it->second.formId == a_this->GetFormID()) {
 					puppet = it->second;
 					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
+					// Fed again below only by an update that drives its legs: every other way out of this one (a dead mirror,
+					// its own AI's turn, furniture, no target yet) leaves the engine's own speed and direction in its process,
+					// and the movement call (ApplyMovementDeltaHook) writes none of ours over them.
+					it->second.fed.reset();
+					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air).
+					it->second.air.Saw((it->second.target.flags & Protocol::kInAir) != 0, std::chrono::steady_clock::now());
 				}
 			}
 
@@ -1218,7 +1225,10 @@ namespace Puppets
 				// feedback to be undone (ApplyMovementDeltaHook).
 				std::optional<Channels> fed;
 				if (const auto process = a_this->currentProcess) {
-					RE::NiPoint3 velocity{ std::sin(puppet->target.heading) * speed, std::cos(puppet->target.heading) * speed, 0.0f };
+					// Placed, the way its friend goes: their heading turned by the legs' Direction they sent against it (a strafe, a
+					// backpedal), not their heading, which is where they face (BodyFacing.h) and goes the same way only running forward.
+					const float  way = puppet->target.heading + GraphChannels::AngleOf(puppet->target.direction);
+					RE::NiPoint3 velocity{ std::sin(way) * speed, std::cos(way) * speed, 0.0f };
 					float        desired = speed;
 					if (glide && speed > 0.0f) {
 						velocity = { drawn.x, drawn.y, 0.0f };
@@ -1383,7 +1393,8 @@ namespace Puppets
 		// The engine's movement controller walks an actor through this slot (StandInMove.h): for a puppet our update places, it
 		// walked the body forward along its heading at the desired speed we give its legs, between our update and the frame's
 		// drawing. Held (puppetdrive engine hold), such a puppet keeps only the vertical part, and all held (engine all) not that
-		// either (in the air it is the fall that drops the body under its arc); every other actor, a puppet
+		// either (in the air it is the fall that drops the body under its arc); held in the air (engine air), not that while its
+		// friend is off the ground (StandInMove::Air), the footing on our ground kept else; every other actor, a puppet
 		// furniture holds, one its own AI drives for a while and a dead mirror get the engine's delta. The delta of every
 		// puppet is tallied for the probe either way.
 		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
@@ -1396,18 +1407,27 @@ namespace Puppets
 			const auto               mode = engineMove.load(std::memory_order_relaxed);
 			bool                     hold = false;
 			bool                     puppet = false;
+			StandInMove::Delta       kept = asked;
 			std::optional<Channels>  fed;
+			bool                     mirror = false;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(a_this)) {
 					puppet = true;
-					const bool aiAllowed = std::chrono::steady_clock::now() < entry->aiUntil;
+					mirror = entry->kind == Kind::kNpc;
+					const auto now = std::chrono::steady_clock::now();
+					const bool aiAllowed = now < entry->aiUntil;
 					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
-					entry->engineTally.Add(asked, StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet));
-					if (!aiAllowed && !entry->held) {
+					kept = StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet, entry->air.Airborne(now));
+					entry->engineTally.Add(asked, kept);
+					if (StandInMove::FeedsBack(entry->fed.has_value(), aiAllowed, entry->held, false)) {
 						fed = entry->fed;
 					}
 				}
+			}
+			// A mirrored NPC that died since its update: it ragdolls on the engine's own (UpdateHook's dead branch).
+			if (fed && mirror && !StandInMove::FeedsBack(true, false, false, a_this->IsDead(false))) {
+				fed.reset();
 			}
 			// The call ends by writing the process's speed and movement direction from how the body moved under its clip (its
 			// "motion feedback"): the channels would give the graph that on its next update, a forward clip's forward, so a
@@ -1423,13 +1443,13 @@ namespace Puppets
 				return;
 			}
 			engineHeldCalls.fetch_add(1, std::memory_order_relaxed);
-			RE::NiPoint3A kept = a_delta;
-			kept.x = 0.0f;
-			kept.y = 0.0f;
-			if (mode == StandInMove::Mode::kAll) {
-				kept.z = 0.0f;  // its fall too: its height is the friend's (StandInMove.h)
-			}
-			originalApplyMovement(a_this, a_timeDelta, kept, a_angleDelta);
+			// Across the ground none; up or down the engine's (hold, air on the ground) or none (all, air in the air: its
+			// height is the friend's, StandInMove.h).
+			RE::NiPoint3A applied = a_delta;
+			applied.x = kept.x;
+			applied.y = kept.y;
+			applied.z = kept.z;
+			originalApplyMovement(a_this, a_timeDelta, applied, a_angleDelta);
 			if (fed) {
 				Feed(a_this, *fed);
 			}
@@ -2105,7 +2125,7 @@ namespace Puppets
 	void SetEngineMove(StandInMove::Mode a_mode)
 	{
 		if (engineMove.exchange(a_mode, std::memory_order_relaxed) != a_mode) {
-			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kAll ? "held, and its fall" : a_mode == StandInMove::Mode::kHold ? "held" : "let through");
+			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kAll ? "held, and its fall" : a_mode == StandInMove::Mode::kAir ? "held, and its fall while its friend is in the air" : a_mode == StandInMove::Mode::kHold ? "held" : "let through");
 		}
 	}
 

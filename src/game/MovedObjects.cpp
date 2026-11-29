@@ -402,6 +402,8 @@ namespace MovedObjects
 				if (!relative) {
 					continue;
 				}
+				// In its heading, which is the one its friend's states sent: their yaw while they hold it (BodyFacing's FacesLook),
+				// the frame their game measured it in (Frame).
 				const ObjectShare::Holder holder{ .position = Position(standIn), .heading = standIn->data.angle.z };
 				const auto [position, angles] = ObjectShare::FromHolderFrame(*relative, holder);
 				HoldStill(ref.get());
@@ -625,6 +627,9 @@ namespace MovedObjects
 		const auto heldRef = ourHeld ? Lookup(ourHeld) : RE::NiPointer<RE::TESObjectREFR>{};
 		const bool workshop = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
 		const auto shared = !workshop && heldRef && Movable(heldRef.get()) ? ourHeld : 0;
+		// In our yaw's frame (the camera's in first person). The friend's game draws it in its stand-in's heading (DrawHeld),
+		// which is the heading our states send: our yaw itself while we hold something, in either camera (BodyFacing's
+		// FacesLook), so the two frames are one.
 		const ObjectShare::Holder holder{ .position = Position(player), .heading = player->data.angle.z };
 		carry.Frame(shared, holder, PoseOfId, now);
 		for (const auto& hold : carry.TakeHolds()) {

@@ -1143,6 +1143,8 @@ namespace Session
 			// In first person, not the camera's yaw and our graph's Direction as they are but what a third-person body would do
 			// with them (BodyFacing.h, public issue #704): facing the aim with the weapon out, turned to run where it goes with
 			// it away, backpedalling when it goes back, and the legs' Direction the way it goes against that, continuous.
+			// With the weapon out or an object held, our yaw exactly: MovedObjects sends a held object in our yaw's frame and the
+			// friend's game draws it in the stand-in's heading, and aims its arms and unaimed shots along it (FacesLook).
 			{
 				static const RE::BSFixedString directionVar{ "Direction" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
@@ -1159,6 +1161,7 @@ namespace Session
 					.speed = state.speed,
 					.firstPerson = first,
 					.weaponDrawn = player->GetWeaponMagicDrawn(),
+					.holding = static_cast<bool>(player->grabbedObject.get()),
 					.sprinting = (state.moveMode & Gait::MOVE_SPRINTING) != 0,
 					.seconds = seconds });
 				state.heading = body.heading;

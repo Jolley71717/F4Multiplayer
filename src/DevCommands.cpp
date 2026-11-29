@@ -2939,10 +2939,10 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped, or glided along it, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
-		// own walk of a puppet we place is let through (as shipped), held across the ground, or held up and down too (all,
+		// own walk of a puppet we place is let through (as shipped), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
 		// StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
 		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
@@ -2957,16 +2957,16 @@ namespace DevCommands
 					Puppets::SetDrive(Puppets::Drive::kGlide);
 				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
 					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
-				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold" || args[i + 1] == "all")) {
+				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold" || args[i + 1] == "all" || args[i + 1] == "air")) {
 					const auto& mode = args[i + 1];
-					Puppets::SetEngineMove(mode == "all" ? StandInMove::Mode::kAll : mode == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
+					Puppets::SetEngineMove(mode == "all" ? StandInMove::Mode::kAll : mode == "air" ? StandInMove::Mode::kAir : mode == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
 					++i;
 				} else if (args[i] == "clock" && i + 1 < args.size() && (args[i + 1] == "wall" || args[i + 1] == "frame")) {
 					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
 					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all] [clock wall|frame] [vertical path|glide]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
 				}
 			}
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",

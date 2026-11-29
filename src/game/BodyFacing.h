@@ -14,19 +14,31 @@
 // heading never turned and its graph's Direction read only 0, 0.25, 0.5 and 0.75, as the keys go; whether a stick's
 // diagonals read as quarter turns in first person is not known, so the Direction sent no longer comes from the graph
 // there). In first person the state now carries what a third-person body would do:
-//   - weapon out (aiming, or ready): the body faces the aim, turned toward it at no more than AIM_TURN, so a flick is a
-//     quick turn rather than a snap; the legs go the way they go against it (a strafe, a backpedal, a diagonal);
+//   - weapon out (aiming, or ready), or an object held (the grab key: a carried box, a dragged body): the body faces the
+//     look exactly, as a third-person body does with its weapon out, and the legs go the way they go against it (a strafe,
+//     a backpedal, a diagonal). Exactly, not turned toward it: see "a frame" below;
 //   - weapon away, moving forward or to a side: the body turns toward the way it goes, eased (BODY_EASE) and at no more
 //     than BODY_TURN, and runs forward; moving back (more than BACK_IN off the look, until less than BACK_OUT: the gap
 //     keeps a stick near the line from turning it round and back), it faces the look and backpedals, so a friend backing
 //     away from something is drawn stepping back, never a forward run sliding backwards;
-//   - a sprint runs where it goes, weapon out or away;
+//   - a sprint runs where it goes, weapon out or away (an object held, it faces the look);
 //   - standing, weapon away, the body keeps its facing while the look wanders, and turns to the look once that is more
 //     than STAND_TURN off, until it is within STAND_DONE of it.
 // The legs' Direction is always the way the friend goes against the heading sent (from their velocity over the ground,
 // smoothed over VELOCITY_TAU, or from their graph's Direction when they go slower than FROM_SPEED), continuous, never
-// snapped to a quarter turn. Leaving first person (to third, a dialogue, VATS) the heading turns to our own at no more
-// than AIM_TURN instead of jumping there, and then is ours again; entering it, it starts from the heading last sent.
+// snapped to a quarter turn. Leaving first person (to third, a dialogue, VATS) with the weapon away and empty hands, the
+// heading turns to our own at no more than AIM_TURN instead of jumping there, and then is ours again; entering it, it
+// starts from the heading last sent.
+//
+// A frame: the friend's game puts things relative to the heading sent. An object we carry (our MovedObjects sends its pose
+// in our yaw's frame, theirs draws it in the stand-in's: ObjectShare::HolderFrame), the stand-in's aim point and arms
+// (Puppets::Aim: the heading with the pitch), and a shot or launch whose own aim did not come with it (InertShots, by
+// Puppets::AimOf). So while any of those is in play (weapon out, or an object held: FacesLook) the heading sent is our yaw
+// itself, one frame at both ends. Turned toward the aim instead (at 720 degrees a second, as this first had it), or facing
+// the way it runs with an object held, a carried box was drawn up to 75 u off where the friend held it, and the arms and
+// such shots trailed every flick. With the weapon away and empty hands nothing is put relative to it but the stand-in's
+// look-at point at rest, which then goes with the body: the yaw itself is not sent, so where a friend looks past their
+// body (45 degrees at most standing) is not shown.
 // Sender-side only: the same fields, no protocol change; an older friend's game draws it too. Kept free of the game so it
 // can be tested.
 namespace BodyFacing
@@ -34,7 +46,7 @@ namespace BodyFacing
 	inline constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 	inline constexpr float DEGREES = TURN / 360.0f;
 
-	inline constexpr float AIM_TURN = 720.0f * DEGREES;   // radians a second
+	inline constexpr float AIM_TURN = 720.0f * DEGREES;   // radians a second: leaving first person, turned to our own heading
 	inline constexpr float BODY_TURN = 450.0f * DEGREES;  // radians a second: a third-person body turns round in 0.4 s
 	inline constexpr float BODY_EASE = 0.08f;             // seconds: the last of a turn eases in
 	inline constexpr float BACK_IN = 120.0f * DEGREES;
@@ -79,6 +91,7 @@ namespace BodyFacing
 		float speed = 0.0f;  // what our legs play (Gait::Reported)
 		bool  firstPerson = false;
 		bool  weaponDrawn = false;
+		bool  holding = false;  // an object held with the grab key (a box, a body): carried along the look
 		bool  sprinting = false;
 		float seconds = 0.0f;  // since the last state
 	};
@@ -117,6 +130,9 @@ namespace BodyFacing
 			Output out;
 			if (!a_in.firstPerson) {
 				backward = turning = false;
+				if (a_in.weaponDrawn || a_in.holding) {
+					settling = false;  // our heading is the frame: taken at once (FacesLook)
+				}
 				if (!heading || !settling) {
 					settling = false;
 					heading = a_in.yaw;
@@ -139,41 +155,47 @@ namespace BodyFacing
 			if (!heading) {
 				heading = a_in.yaw;
 			}
-			float target = *heading;
-			float rate = BODY_TURN;
-			float ease = BODY_EASE;
 			if (moving) {
-				turning = false;
 				const float off = std::abs(Between(a_in.yaw, travel));
 				backward = backward ? off > BACK_OUT : off > BACK_IN;
+			} else {
+				backward = false;
+			}
+			if (FacesLook(a_in, moving)) {
+				turning = false;
+				heading = a_in.yaw;
+				out.heading = a_in.yaw;
+				out.direction = moving ? WrapTurn((travel - a_in.yaw) / TURN) : 0.0f;
+				out.shaped = true;
+				return out;
+			}
+			float target = *heading;
+			if (moving) {
+				turning = false;
 				if (a_in.sprinting) {
 					backward = false;
 					target = travel;
-				} else if (a_in.weaponDrawn) {
-					target = a_in.yaw;
-					rate = AIM_TURN;
-					ease = 0.0f;
 				} else {
 					target = backward ? a_in.yaw : travel;
 				}
 			} else {
-				backward = false;
-				if (a_in.weaponDrawn) {
-					turning = false;
-					target = a_in.yaw;
-					rate = AIM_TURN;
-					ease = 0.0f;
-				} else {
-					const float off = std::abs(Between(*heading, a_in.yaw));
-					turning = turning ? off > STAND_DONE : off > STAND_TURN;
-					target = turning ? a_in.yaw : *heading;
-				}
+				const float off = std::abs(Between(*heading, a_in.yaw));
+				turning = turning ? off > STAND_DONE : off > STAND_TURN;
+				target = turning ? a_in.yaw : *heading;
 			}
-			heading = Step(*heading, target, rate, ease, dt);
+			heading = Step(*heading, target, BODY_TURN, BODY_EASE, dt);
 			out.heading = *heading;
 			out.direction = moving ? WrapTurn((travel - *heading) / TURN) : 0.0f;
 			out.shaped = true;
 			return out;
+		}
+
+		// Whether, in first person, the heading sent is our yaw exactly: something the friend's game puts relative to the
+		// heading is in play. An object held (sent in our yaw's frame, MovedObjects), or the weapon out (the stand-in's arms
+		// aim along the heading, and a shot whose own aim was not sent flies along it), but for a sprint, which lowers it.
+		static bool FacesLook(const Input& a_in, bool a_moving)
+		{
+			return a_in.holding || (a_in.weaponDrawn && !(a_moving && a_in.sprinting));
 		}
 
 		// a_from turned toward a_to the short way: eased over a_ease seconds (0: none), and no more than a_rate a second.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -23,21 +24,62 @@
 // The call came once a frame there with nothing across the ground, so its vertical part (Actor::Move with the controller's
 // fall) is what carried the drop: the probe's vertical columns say. All held (Mode::kAll), a puppet we place loses that too,
 // and its height is the friend's alone as well, in a jump, a fall off a ledge, on stairs. The desired speed is still given for
-// its legs; only the body's displacement is dropped. Kept free of the game so it can be tested.
+// its legs; only the body's displacement is dropped.
+//
+// All held has no footing of ours: on the ground the engine's vertical part is the character controller keeping the body on
+// our ground (a step of the stairs, a slope, a ledge's foot), and where our ground is not the friend's (a mod's object, a
+// wall or a car wrecked in one game and not the other, a settlement piece) the body would be drawn at their height alone,
+// floating or sunk. Held in the air (Mode::kAir), the vertical part is dropped only while the friend is off the ground by
+// their states (PlayerState kInAir: a jump, a fall, every build sends it) and for LANDED after (Air), and let through on
+// the ground, as kHold does: the jump's arc is theirs, the footing ours. LANDED covers the state the flag is read from
+// (the stand-in is drawn between two states and takes the later one's flags, up to a send interval, 50 ms, ahead of what is
+// drawn, so their landing is read before the body drawn on their path touches down) and a long frame of ours. Held all
+// the time on the ground for up to that interval before a jump is drawn: as kAll on the flat, which the rig passed.
+// A ground of ours under the friend's height (a raycast down from where it is put) is not taken: our update runs on the
+// engine's actor jobs, where a Havok pick is not known to be safe, and on the ground the controller's own vertical is our
+// ground already. Kept free of the game so it can be tested.
 namespace StandInMove
 {
-	// Dev: puppetdrive engine let|hold|all. kLet is what shipped: the engine moves it as it likes.
+	// Dev: puppetdrive engine let|hold|all|air. kLet is what shipped: the engine moves it as it likes.
 	enum class Mode : std::uint8_t
 	{
 		kLet,
 		kHold,  // across the ground only
 		kAll,   // across the ground and up or down
+		kAir,   // across the ground, and up or down while its friend is in the air (Air)
 	};
 
 	[[nodiscard]] inline const char* Name(Mode a_mode)
 	{
-		return a_mode == Mode::kAll ? "all" : a_mode == Mode::kHold ? "hold" : "let";
+		switch (a_mode) {
+		case Mode::kHold:
+			return "hold";
+		case Mode::kAll:
+			return "all";
+		case Mode::kAir:
+			return "air";
+		default:
+			return "let";
+		}
 	}
+
+	// Its friend off the ground by their states, or landed less than LANDED ago (Mode::kAir).
+	inline constexpr auto LANDED = std::chrono::milliseconds(150);
+
+	struct Air
+	{
+		std::chrono::steady_clock::time_point until{};
+
+		// Each of our updates: whether the state it is drawn from says its friend is in the air.
+		void Saw(bool a_inAir, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_inAir) {
+				until = a_now + LANDED;
+			}
+		}
+
+		[[nodiscard]] bool Airborne(std::chrono::steady_clock::time_point a_now) const { return a_now < until; }
+	};
 
 	struct Delta
 	{
@@ -56,17 +98,30 @@ namespace StandInMove
 	}
 
 	// The delta the engine is let apply to a puppet it is held from (Holds) in a_mode: all of it (kLet), only its vertical part
-	// (kHold), or none (kAll). One it is not held from gets all of it: Kept(asked, Mode::kLet).
-	[[nodiscard]] inline Delta Kept(const Delta& a_asked, Mode a_mode)
+	// (kHold, and kAir on the ground), or none (kAll, and kAir with a_airborne: Air::Airborne). One it is not held from gets all
+	// of it: Kept(asked, Mode::kLet).
+	[[nodiscard]] inline Delta Kept(const Delta& a_asked, Mode a_mode, bool a_airborne = false)
 	{
 		switch (a_mode) {
 		case Mode::kHold:
 			return { 0.0f, 0.0f, a_asked.z };
 		case Mode::kAll:
 			return {};
+		case Mode::kAir:
+			return a_airborne ? Delta{} : Delta{ 0.0f, 0.0f, a_asked.z };
 		default:
 			return a_asked;
 		}
+	}
+
+	// Whether the movement call puts back the speed and direction our update fed a puppet's process for its legs
+	// (GraphChannels.h), after the engine's motion feedback writes over them: only when its last update fed them (it drove its
+	// legs: not a dead mirror, its own AI's turn, furniture, lying down, no target yet), and only while it still is one of
+	// ours to drive (its AI not let run since, not held for furniture since, not died since: a dead mirror ragdolls on the
+	// engine's own movement).
+	[[nodiscard]] inline bool FeedsBack(bool a_fedByUpdate, bool a_aiAllowed, bool a_held, bool a_dead)
+	{
+		return a_fedByUpdate && !a_aiAllowed && !a_held && !a_dead;
 	}
 
 	// For the probe and the dev output: what the engine asked to move a puppet by since our last update, and what of it was

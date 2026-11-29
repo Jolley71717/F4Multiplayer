@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/BodyFacing.h"
+#include "game/ObjectShare.h"
 
 #include <cmath>
 
@@ -75,24 +76,119 @@ TEST("body facing: in third person our own heading and graph Direction go as the
 	CHECK(body.Next(in).direction == 0.0f);
 }
 
-TEST("body facing: first person, weapon out, the body faces the aim; a slow aim exactly, a flick as a quick turn")
+TEST("body facing: first person, weapon out, the body faces the aim exactly, a flick too (the friend's arms and shots aim along it)")
 {
 	BodyFacing::Body body;
 	Run(body, In(0.0f, 0.0f, 0.0f, true, true), 5);
-	// Tracking at 40 degrees a second: no lag.
+	// Tracking at 40 degrees a second.
 	float yaw = 0.0f;
 	for (int i = 0; i < 40; ++i) {
 		yaw += 40.0f * DEG * DT;
 		const auto out = body.Next(In(yaw, 0.0f, 0.0f, true, true));
-		CHECK(Off(out.heading, yaw) < 0.01f);
+		CHECK(out.heading == yaw);
 		CHECK(out.shaped);
 	}
-	// A 150 degree flick in one state: no snap, at most AIM_TURN a second, on the aim within a quarter second.
+	// A 150 degree flick in one state: on it in that state (the friend's path turns it over the 50 ms to the next).
 	yaw += 150.0f * DEG;
-	float largest = 0.0f;
-	const auto out = Run(body, In(yaw, 0.0f, 0.0f, true, true), 5, &largest);
-	CHECK(largest <= BodyFacing::AIM_TURN * DT + 0.001f);
-	CHECK(Off(out.heading, yaw) < 0.01f);
+	CHECK(body.Next(In(yaw, 0.0f, 0.0f, true, true)).heading == yaw);
+	// Moving, any way but a sprint.
+	for (const float way : { 0.0f, 1.0f, 2.5f, 3.14f, -1.6f }) {
+		yaw += 0.3f;
+		CHECK(body.Next(In(yaw, way, 300.0f, true, true)).heading == yaw);
+	}
+}
+
+TEST("body facing: first person, an object held, the body faces the look exactly, weapon away, moving any way, sprinting, standing")
+{
+	for (const bool drawn : { false, true }) {
+		for (const bool sprint : { false, true }) {
+			BodyFacing::Body body;
+			// Running weapon away first, the body turned to the way it goes, 90 degrees off the look.
+			Run(body, In(0.0f, 90.0f * DEG, 373.0f, true, drawn, sprint), 20);
+			float yaw = 0.0f;
+			for (int i = 0; i < 40; ++i) {
+				yaw += (i % 7 == 3 ? 120.0f : 25.0f) * DEG;  // a flick now and then
+				const float way = yaw + (i % 4) * 0.25f * BodyFacing::TURN + 0.3f;  // forward, right, back, left, a little off
+				auto        in = In(yaw, way, i % 5 == 0 ? 0.0f : (sprint ? 520.0f : 300.0f), true, drawn, sprint);
+				in.holding = true;
+				const auto out = body.Next(in);
+				CHECK(out.heading == yaw);
+				CHECK(out.shaped);
+			}
+			// Held going one way, the legs go that way against the look (a strafe right here).
+			for (int i = 0; i < 10; ++i) {
+				auto in = In(yaw, yaw + 90.0f * DEG, 300.0f, true, drawn, false);
+				in.holding = true;
+				body.Next(in);
+			}
+			auto in = In(yaw, yaw + 90.0f * DEG, 300.0f, true, drawn, false);
+			in.holding = true;
+			CHECK(TurnOff(body.Next(in).direction, 0.25f) < 0.01f);
+			// Let go, weapon away: back to the body's own ways, from the look (no snap the other way).
+			const auto out = body.Next(In(yaw, yaw + 90.0f * DEG, 300.0f, true, false));
+			CHECK(Off(out.heading, yaw) <= BodyFacing::BODY_TURN * DT + 0.001f);
+		}
+	}
+}
+
+TEST("body facing: holding or weapon out, leaving first person takes our heading at once")
+{
+	for (const bool holding : { false, true }) {
+		BodyFacing::Body body;
+		Run(body, In(0.0f, 90.0f * DEG, 300.0f, true, false), 20);  // first person, weapon away, faced 90 off the look
+		auto in = In(1.0f, 90.0f * DEG, 300.0f, false, !holding);
+		in.holding = holding;
+		const auto out = body.Next(in);
+		CHECK(out.heading == 1.0f);
+		CHECK(!out.shaped);
+	}
+}
+
+// The reviewer's case (PR 697): a friend carries a box in first person. Their game sends where it is in their hands in their
+// yaw's frame (MovedObjects::Frame: ObjectShare::ToHolderFrame with data.angle.z, the camera's), and ours draws it in the
+// stand-in's heading, which is the heading their states send (MovedObjects::DrawHeld). Whatever they do, the two are one
+// frame, so the box is drawn where they hold it: weapon away moving sideways, looking up to 45 degrees aside standing,
+// sprinting, flicking.
+TEST("body facing: a carried object is drawn where its holder holds it, in every way they move and look")
+{
+	const ObjectShare::Vec3 feet{ 100.0f, -50.0f, 30.0f };
+	const ObjectShare::Vec3 ahead{ 0.0f, 90.0f, 60.0f };  // 90 u ahead of the look, at chest height
+	const ObjectShare::Vec3 angles{ 0.2f, -0.1f, 0.0f };
+	struct Case
+	{
+		float way;  // degrees off the look
+		float speed;
+		bool  drawn;
+		bool  sprint;
+		float wander;  // degrees the look moves a state
+	};
+	const Case cases[] = {
+		{ 90.0f, 300.0f, false, false, 0.0f },     // weapon away, sideways: the body would face the way, 90 off
+		{ -60.0f, 300.0f, false, false, 0.0f },    // a diagonal back-left
+		{ 0.0f, 0.0f, false, false, 8.0f },        // standing, the look wandering (the body would hold until 45 off)
+		{ 30.0f, 520.0f, false, true, 0.0f },      // sprinting
+		{ 0.0f, 0.0f, true, false, 140.0f },       // weapon out, flicking
+		{ 180.0f, 236.0f, false, false, 3.0f },    // backing away
+	};
+	for (const auto& c : cases) {
+		BodyFacing::Body body;
+		Run(body, In(0.0f, c.way * DEG, c.speed, true, c.drawn, c.sprint), 10);  // empty-handed first: the body its own way
+		float yaw = 0.0f;
+		for (int i = 0; i < 30; ++i) {
+			yaw += c.wander * DEG;
+			auto in = In(yaw, yaw + c.way * DEG, c.speed, true, c.drawn, c.sprint);
+			in.holding = true;
+			const float sent = body.Next(in).heading;
+			// Their game: the box in their hands, measured in their yaw's frame.
+			const ObjectShare::Holder theirs{ .position = feet, .heading = yaw };
+			const auto [world, worldAngles] = ObjectShare::FromHolderFrame({ .offset = ahead, .rotation = angles }, theirs);
+			const auto relative = ObjectShare::ToHolderFrame(world, worldAngles, theirs);
+			// Ours: drawn in the stand-in's heading, the one sent.
+			const auto [here, hereAngles] = ObjectShare::FromHolderFrame(relative, { .position = feet, .heading = sent });
+			CHECK(std::hypot(here[0] - world[0], here[1] - world[1], here[2] - world[2]) < 0.01f);
+			CHECK(ObjectShare::Turned(hereAngles, worldAngles) < 0.001f);
+		}
+	}
 }
 
 TEST("body facing: first person, weapon out, the legs go the way it goes against the aim: strafes, backpedal, diagonals, never snapped")

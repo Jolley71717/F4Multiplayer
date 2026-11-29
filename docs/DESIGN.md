@@ -266,6 +266,16 @@
   (`puppetdrive vertical path`, the default; `vertical glide` as before), the way across the ground still glided.
   jitter.awk's V line, given the mover's own trace too, measures the drawn height against theirs over every span they go
   up or down.
+  `all` has no footing of ours, though: on the ground the engine's vertical part is the character controller keeping the
+  body on our ground (a stair, a slope, a ledge's foot), and where our ground is not the friend's (a mod's object, a wreck
+  in one game only, a settlement piece) the body would float or sink at their height alone. `puppetdrive engine air`
+  holds the vertical part only while the friend is off the ground by their states (`kInAir`, sent by every build: a jump,
+  a fall) and for 150 ms after (`StandInMove::Air`: the flags are read from the state after the drawn moment, up to 50 ms
+  ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
+  footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
+  update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
+  our ground already. The defaults (`place`, `let`) stay until the rig has passed glide with `air` on the jump, stairs,
+  slope, ledge and uneven-ground takes.
   Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
   speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
   with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
@@ -281,15 +291,28 @@
   weapon out it faces the aim). In first person the heading is the camera's yaw, turned at once by every flick of the
   mouse or the right stick, so the stand-in spun on the spot without a step, and ran sideways or backwards wherever the
   look was not the way. The sender now sends, in first person (aiming down the sights too), what a third-person body
-  would do: weapon out, it faces the aim (turned toward it at no more than 720 degrees a second, so a flick is a quick
-  turn); weapon away, it turns
+  would do: weapon out, or an object held with the grab key (a box, a body), it faces the aim exactly, as a third-person
+  body with its weapon out does; weapon away, it turns
   (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
   look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon
   away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
   friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
-  continuous. Leaving first person the heading turns to the engine's at the aim's rate, then is the engine's again.
+  continuous. Leaving first person with the weapon away and empty hands, the heading turns to the engine's at no more than
+  720 degrees a second, then is the engine's again.
   Sender-side only, no protocol change: an older friend's game draws it too. The sme rows carry the heading and
   Direction sent (`sentHeading sentDir shaped`).
+  The heading sent is a frame as well as a facing: the friend's game puts things relative to it. An object we carry goes
+  out in our yaw's frame (`MovedObjects::Frame`, `ObjectShare::ToHolderFrame` with `data.angle.z`) and is drawn in the
+  stand-in's heading (`DrawHeld`); the stand-in's arms aim along the heading and the pitch (`Puppets::Aim`); a shot or
+  launch whose own aim did not come with it flies along them (`InertShots`, `Puppets::AimOf`). So with the weapon out or an
+  object held the heading sent is our yaw itself (`BodyFacing::FacesLook`), one frame at both ends; turned toward the
+  aim at a capped rate, or facing the way it runs with the box in its hands, the box was drawn up to 75 u off where the
+  friend held it and the arms trailed every flick (review of PR 697). Gunshots, the let-go of a thrown object and its rest
+  carry world angles and places of their own and need no frame. With the weapon away and empty hands only the stand-in's
+  look-at point goes by the heading, so it looks where its body faces: the yaw itself is not sent, and where a friend
+  looks past their body (at most 45 degrees standing) is not shown. Placed, a puppet's movement velocity for the engine
+  (`pathingDesiredMovementSpeed`) goes along the heading turned by the Direction sent, the way the friend goes, not along
+  the heading.
   The legs' Direction reaches a puppet's graph through its process, not through the graph (`src/game/GraphChannels.h`):
   the engine binds channels to every actor's graph that, on each animation update, write the graph's `Speed` from the
   process's `desiredSpeed` and its `Direction` from the process's movement direction (`MiddleHighProcessData::rotation.z`,
@@ -301,7 +324,8 @@
   feedback, from how the body moved under the clip, so a forward clip kept itself forward. A puppet's update now gives
   its process the speed and the Direction as that angle (`Puppets::UpdateHook`), and puts them back after the engine's
   movement call writes its feedback over them (`Puppets::ApplyMovementDeltaHook`); a puppet furniture holds, one its own
-  AI drives for a while and one lying down keep the engine's. The probe's `feedDir feedSpeed` columns are what the
+  AI drives for a while, one lying down and a mirrored NPC that died keep the engine's (every update clears what was fed
+  and only one that drives the legs feeds again, `StandInMove::FeedsBack`). The probe's `feedDir feedSpeed` columns are what the
   channels read. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
   row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
   90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
