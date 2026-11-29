@@ -4187,7 +4187,11 @@ turns relative to it (a bone's name hash, an offset within 256 units, a turn pac
 
 A rest is laid on our copy by the probes' way that holds: one rigid move of every bone body, taking our root onto the
 rest's root (4 units up, never into the floor), then each bone the rest names onto its place, every velocity zeroed and
-the bodies woken. The first body is set and read back before the rest are. A copy within 24 units a bone and 0.1 rad at the
+the bodies woken. A rest whose bones are not where our skeleton's joints allow (a bone farther from or nearer to its parent
+than ours by more than 8 units or a quarter: a skeleton mod in one game only, a bad peer) is laid by the rigid move alone,
+our body as it lies with its root on theirs, so no joint is pulled apart and snapped back. Only a corpse whose bone bodies
+are all dynamic is read or laid (a keyframed one is an animation's, a static one a fixture's). The first body is set and
+read back before the rest are; if any refuses its place, every body goes back. A copy within 24 units a bone and 0.1 rad at the
 root is left as it lies; one farther than 4096 units is not the same body. A copy waits (256 at most) until it is loaded,
 has been dead here 1 s with the same 3D, lies in the same worldspace or cell, and has every bone body in the physics world.
 A death's rest heard after a hand's rest is dropped. Never moved: a living actor, the player, a stand-in, an actor in a
