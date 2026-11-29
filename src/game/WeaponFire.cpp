@@ -2554,9 +2554,8 @@ namespace WeaponFire
 			setOffExplosions.Add(ref.get(), a_explosion.playerId);
 			// One their player set off (their report, not an NPC's: an NPC's blast hurts everyone, as a destructible's stage
 			// and a trap's do) passes our player and our companions by with friendly fire off, with what it leaves (GitHub #675).
-			if (a_reported && a_explosion.source == 0) {
-				FriendBlasts::OnSetOff(ref.get(), a_explosion.playerId, radius);
-			}
+			// The rest are written down as nobody's: an NPC's Molotov landing beside a friend's grenade still burns us.
+			FriendBlasts::OnSetOff(ref.get(), a_reported && a_explosion.source == 0 ? a_explosion.playerId : 0u, radius);
 		}
 		++explosionsSetOff;
 	}
@@ -2578,6 +2577,7 @@ namespace WeaponFire
 		const auto handle = EngineRefs::CreateReferenceAtLocation(data);
 		if (const auto ref = handle.get()) {
 			setOffExplosions.Add(ref.get());
+			FriendBlasts::OnSetOff(ref.get(), 0, a_explosion->data.outerRadius);  // a trap's: nobody's (what it leaves hurts everyone)
 		}
 		++explosionsSetOff;
 	}

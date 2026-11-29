@@ -14,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -167,8 +168,10 @@ namespace FriendBlasts
 			}
 		}
 
-		// The friend whose explosion placed a_handle, by the explosions written down (the placed object's handle each holds).
-		std::uint32_t PlacedBy(std::uint32_t a_handle, Clock::time_point a_now)
+		// Whose explosion placed a_handle, by the explosions written down (the placed object's handle each holds): a friend's
+		// player, 0 for one set off here for nobody's (an NPC's Molotov a friend's game reported), none when no explosion
+		// written down placed it.
+		std::optional<std::uint32_t> PlacedBy(std::uint32_t a_handle, Clock::time_point a_now)
 		{
 			std::vector<FriendBlast::Entry> explosions;
 			{
@@ -182,10 +185,10 @@ namespace FriendBlasts
 					return it->player;
 				}
 			}
-			return 0;
+			return std::nullopt;
 		}
 
-		std::uint32_t Known(std::uint32_t a_handle, std::uint32_t a_base, Clock::time_point a_now)
+		std::optional<std::uint32_t> Known(std::uint32_t a_handle, std::uint32_t a_base, Clock::time_point a_now)
 		{
 			std::scoped_lock l{ lock };
 			return book.Of(a_handle, a_base, a_now);
@@ -205,15 +208,13 @@ namespace FriendBlasts
 			const auto handle = HandleOf(a_explosion);
 			const auto base = BaseOf(a_explosion);
 			if (const auto known = Known(handle, base, a_now)) {
-				return known;
+				return *known;
 			}
 			if (!FriendBlast::MayBePiece(static_cast<bool>(a_explosion->owner), a_explosion->GetFormID())) {
 				return 0;
 			}
-			auto from = PlacedBy(handle, a_now);
-			if (from == 0) {
-				from = Beside(base, a_explosion, a_now, FriendBlast::FRESH);
-			}
+			const auto placed = PlacedBy(handle, a_now);
+			const auto from = placed ? *placed : Beside(base, a_explosion, a_now, FriendBlast::FRESH);
 			if (from != 0) {
 				++leftoversFound;
 				Remember(a_explosion, from, Kind::kExplosion, ReachOf(a_explosion), a_now);
@@ -227,17 +228,15 @@ namespace FriendBlasts
 		{
 			const auto handle = HandleOf(a_hazard);
 			if (const auto known = Known(handle, BaseOf(a_hazard), a_now)) {
-				return known;
+				return *known;
 			}
 			const float age = a_hazard->age;
 			if (!FriendBlast::MayBeLeftover(static_cast<bool>(a_hazard->ownerActor), a_hazard->GetFormID(), age)) {
 				return 0;
 			}
-			auto from = PlacedBy(handle, a_now);
-			if (from == 0) {
-				const auto lived = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(age));
-				from = Beside(0, a_hazard, a_now, Clock::duration{ FriendBlast::FRESH } + lived);
-			}
+			const auto placed = PlacedBy(handle, a_now);
+			const auto lived = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(age));
+			const auto from = placed ? *placed : Beside(0, a_hazard, a_now, Clock::duration{ FriendBlast::FRESH } + lived);
 			if (from != 0) {
 				++leftoversFound;
 				Remember(a_hazard, from, Kind::kHazard, 0.0f, a_now);
@@ -326,8 +325,9 @@ namespace FriendBlasts
 			const auto from = a_lists ? Sparing(a_targets, GameClock::Now()) : 0u;
 			if (FriendBlast::Spares(from, false, Target::kOurCompanion)) {
 				const auto                          lists = static_cast<RE::ProcessLists*>(a_lists);
-				thread_local std::vector<RE::ActorHandle> others;
-				others.clear();
+				// Its own list each call, not one a thread shares: nothing the original calls can reuse it under it.
+				std::vector<RE::ActorHandle> others;
+				others.reserve(lists->highActorHandles.size());
 				bool left = false;
 				for (const auto& handle : lists->highActorHandles) {
 					const auto actor = handle.get();
@@ -419,7 +419,7 @@ namespace FriendBlasts
 
 	void OnSetOff(RE::TESObjectREFR* a_explosion, std::uint32_t a_player, float a_radius)
 	{
-		if (!a_explosion || a_player == 0 || (!targetsIn && !hazardsIn)) {
+		if (!a_explosion || (!targetsIn && !hazardsIn)) {
 			return;
 		}
 		const auto now = GameClock::Now();
@@ -427,7 +427,9 @@ namespace FriendBlasts
 		if (const auto explosion = RE::fallout_cast<RE::Explosion*>(a_explosion)) {
 			RememberPlaced(explosion, a_player, now);
 		}
-		++setOff;
+		if (a_player != 0) {
+			++setOff;
+		}
 	}
 
 	void Clear()

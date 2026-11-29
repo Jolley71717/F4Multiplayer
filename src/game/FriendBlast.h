@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // A friend's explosion is set off in our game too (WeaponFire::ApplyExplosion): it is the only thing that hurts the
@@ -95,13 +96,16 @@ namespace FriendBlast
 		kHazard,
 	};
 
-	// A thing our game set off or keeps for a friend. Its handle is the engine's (a reference's handle has a use count in
-	// it, so one freed and made again is another handle), its base the record it was made from.
+	// A thing our game set off or keeps for a friend, or one it set off for nobody's (player 0: an NPC's explosion a
+	// friend's game reported, a destructible's stage, a trap's), so that what that one leaves, or a piece of it, is never
+	// taken for a friend's blast beside it (a raider's Molotov thrown back at a friend's grenade). Its handle is the
+	// engine's (a reference's handle has a use count in it, so one freed and made again is another handle), its base the
+	// record it was made from.
 	struct Entry
 	{
 		std::uint32_t     handle = 0;
 		std::uint32_t     base = 0;
-		std::uint32_t     player = 0;  // whose
+		std::uint32_t     player = 0;  // whose (0: set off here for nobody's)
 		Kind              kind = Kind::kExplosion;
 		Clock::time_point at{};  // written down (the world's time)
 		std::uint32_t     space = 0;  // the interior cell's or the worldspace's form id
@@ -117,7 +121,7 @@ namespace FriendBlast
 		// A thing written down again (the same handle) is replaced.
 		void Add(const Entry& a_entry)
 		{
-			if (a_entry.handle == 0 || a_entry.player == 0) {
+			if (a_entry.handle == 0) {
 				return;
 			}
 			std::erase_if(entries, [&](const Entry& a_old) { return a_old.handle == a_entry.handle; });
@@ -127,22 +131,24 @@ namespace FriendBlast
 			entries.push_back(a_entry);
 		}
 
-		// Whose a_handle (made from a_base) is, 0 for nobody's we know.
-		[[nodiscard]] std::uint32_t Of(std::uint32_t a_handle, std::uint32_t a_base, Clock::time_point a_now) const
+		// Whose a_handle (made from a_base) is: a friend's player, 0 for one set off here for nobody's, none when it isn't
+		// written down.
+		[[nodiscard]] std::optional<std::uint32_t> Of(std::uint32_t a_handle, std::uint32_t a_base, Clock::time_point a_now) const
 		{
 			if (a_handle == 0) {
-				return 0;
+				return std::nullopt;
 			}
 			for (const auto& entry : entries) {
 				if (entry.handle == a_handle && entry.base == a_base && Kept(entry, a_now)) {
 					return entry.player;
 				}
 			}
-			return 0;
+			return std::nullopt;
 		}
 
-		// A friend's explosion written down within a_within before a_now whose reach covers the spot, in the same space;
-		// with a_base (not 0), only one made from it (a chain's next piece). Its player, 0 for none. The newest wins.
+		// An explosion written down within a_within before a_now whose reach covers the spot, in the same space; with
+		// a_base (not 0), only one made from it (a chain's next piece). Its player, 0 for none. The newest wins, and one set
+		// off for nobody's wins as well: beside a friend's and an NPC's blast both, what is left there is nobody's, as before.
 		[[nodiscard]] std::uint32_t Near(std::uint32_t a_base, std::uint32_t a_space, float a_x, float a_y, float a_z, Clock::time_point a_now,
 			Clock::duration a_within = FRESH) const
 		{
@@ -165,7 +171,7 @@ namespace FriendBlast
 			return 0;
 		}
 
-		// The friends' explosions still worth asking what they placed (written down within EXPLOSION_KEPT).
+		// The explosions still worth asking what they placed (written down within EXPLOSION_KEPT), nobody's too.
 		[[nodiscard]] std::vector<Entry> Explosions(Clock::time_point a_now) const
 		{
 			std::vector<Entry> out;

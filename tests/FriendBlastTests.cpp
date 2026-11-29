@@ -94,15 +94,15 @@ TEST("friend blasts: the book knows a friend's blast and what it placed by handl
 	CHECK(book.Size() == 2);
 	CHECK(book.Of(0x100, MOLOTOV, T0 + 1s) == FRIEND);
 	CHECK(book.Of(0x101, MOLOTOV_FIRE, T0 + 7s) == FRIEND);
-	CHECK(book.Of(0x101, FRAG, T0 + 1s) == 0);  // the handle given to something else since
-	CHECK(book.Of(0x102, MOLOTOV_FIRE, T0 + 1s) == 0);
-	CHECK(book.Of(0, MOLOTOV, T0) == 0);
+	CHECK(!book.Of(0x101, FRAG, T0 + 1s));  // the handle given to something else since
+	CHECK(!book.Of(0x102, MOLOTOV_FIRE, T0 + 1s));
+	CHECK(!book.Of(0, MOLOTOV, T0));
 	// The blast is asked about for its few seconds; its fire for as long as it can burn (a nuka grenade's radiation 30 s).
 	CHECK(book.Of(0x100, MOLOTOV, T0 + FriendBlast::EXPLOSION_KEPT) == FRIEND);
-	CHECK(book.Of(0x100, MOLOTOV, T0 + FriendBlast::EXPLOSION_KEPT + 1s) == 0);
+	CHECK(!book.Of(0x100, MOLOTOV, T0 + FriendBlast::EXPLOSION_KEPT + 1s));
 	CHECK(book.Of(0x101, MOLOTOV_FIRE, T0 + 30s) == FRIEND);
-	CHECK(book.Of(0x101, MOLOTOV_FIRE, T0 + FriendBlast::HAZARD_KEPT + 1s) == 0);
-	CHECK(book.Of(0x100, MOLOTOV, T0 - 1s) == 0);  // written down after the time asked about
+	CHECK(!book.Of(0x101, MOLOTOV_FIRE, T0 + FriendBlast::HAZARD_KEPT + 1s));
+	CHECK(!book.Of(0x100, MOLOTOV, T0 - 1s));  // written down after the time asked about
 	CHECK(book.Explosions(T0 + 1s).size() == 1);
 	CHECK(book.Explosions(T0 + 11s).empty());
 	book.Prune(T0 + 11s);
@@ -111,7 +111,7 @@ TEST("friend blasts: the book knows a friend's blast and what it placed by handl
 	CHECK(book.Empty());
 }
 
-TEST("friend blasts: the book replaces a handle written again, ignores nobody's, and keeps at most MAX")
+TEST("friend blasts: the book replaces a handle written again, knows nobody's, ignores no handle, and keeps at most MAX")
 {
 	Book book;
 	book.Add(Blast(0x100, FRAG, FRIEND, T0));
@@ -119,13 +119,18 @@ TEST("friend blasts: the book replaces a handle written again, ignores nobody's,
 	CHECK(book.Size() == 1);
 	CHECK(book.Of(0x100, FRAG, T0 + 1s) == OTHER_FRIEND);
 	book.Add(Blast(0, FRAG, FRIEND, T0));
-	book.Add(Blast(0x200, FRAG, 0, T0));
 	CHECK(book.Size() == 1);
+	// One set off here for nobody's (an NPC's grenade a friend's game reported): known, and nobody's.
+	book.Add(Blast(0x200, FRAG, 0, T0));
+	CHECK(book.Size() == 2);
+	CHECK(book.Of(0x200, FRAG, T0 + 1s) == 0u);
+	CHECK(book.Explosions(T0 + 1s).size() == 2);
+	book.Clear();
 	for (std::uint32_t i = 0; i < FriendBlast::MAX + 10; ++i) {
 		book.Add(Blast(0x1000 + i, FRAG, FRIEND, T0 + 1s));
 	}
 	CHECK(book.Size() == FriendBlast::MAX);
-	CHECK(book.Of(0x1000, FRAG, T0 + 2s) == 0);  // the oldest went first
+	CHECK(!book.Of(0x1000, FRAG, T0 + 2s));  // the oldest went first
 	CHECK(book.Of(0x1000 + FriendBlast::MAX + 9, FRAG, T0 + 2s) == FRIEND);
 	book.Clear();
 	CHECK(book.Empty());
@@ -151,4 +156,18 @@ TEST("friend blasts: a leftover is told by a friend's blast of the last seconds 
 	// The newest of two blasts there wins.
 	book.Add(Blast(0x200, FRAG, OTHER_FRIEND, T0 + 1s, 1000.0f, 2000.0f, 50.0f));
 	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1500ms) == OTHER_FRIEND);
+}
+
+TEST("friend blasts: what is left beside a friend's blast and an NPC's both is nobody's when the NPC's is the newer")
+{
+	Book book;
+	book.Add(Blast(0x100, FRAG, FRIEND, T0, 1000.0f, 2000.0f, 50.0f));
+	CHECK(book.Near(FRAG, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == FRIEND);
+	// A raider's grenade thrown back, reported by the friend's game and set off here for nobody's: a piece beside both,
+	// and a fire beside both, hurt us as before.
+	book.Add(Blast(0x200, FRAG, 0, T0 + 500ms, 1050.0f, 2000.0f, 50.0f));
+	CHECK(book.Near(FRAG, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
+	CHECK(book.Near(0, COMMONWEALTH, 1100.0f, 2000.0f, 0.0f, T0 + 1s) == 0u);
+	// Beyond the NPC's reach, the friend's still covers it.
+	CHECK(book.Near(0, COMMONWEALTH, 1000.0f - 740.0f, 2000.0f, 50.0f, T0 + 1s) == FRIEND);
 }

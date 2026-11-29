@@ -6741,7 +6741,9 @@ everyone. With friendly fire on it hurts our player once, here, logged as the fr
 (`CopyHealth::PassedToStandIn`: an explosion that goes off in both games, or the fire a shared throw
 left), and the fire they own never reaches our stand-in there. An NPC's explosion (a friend's companion's
 too), a world trap's and a destructible's stage (a car a friend shot) are no friend's: they hurt
-everyone, as before. Every call and read is checked at load (and by `tools/addrcheck.ps1`); where one
+everyone, as before. What our game sets off for them is written down too, as nobody's: what such a
+blast placed, a piece of it, and a fire beside it that is newer than any friend's blast there are nobody's,
+so a raider's Molotov thrown back beside a friend's grenade still burns us. Every call and read is checked at load (and by `tools/addrcheck.ps1`); where one
 differs (another version, another plugin's patch) that part is left out and logged, and a friend's
 blast hurts everyone as before. `net status`: `friendBlasts=on+fires`, `friendBlastsKept=`,
 `friendBlastsSetOff=`, `friendBlastsSpared=` (our player's or a companion's share of a blast kept from

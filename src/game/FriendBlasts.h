@@ -29,11 +29,13 @@ namespace FriendBlasts
 	// At plugin load. Whether every hook is in.
 	bool Install();
 
-	// A friend's own explosion (their report, set off by their player) our game just placed (WeaponFire::ApplyExplosion):
-	// written down with whose it is, a_radius its record's. Main thread.
+	// An explosion our game just placed for another game (WeaponFire::ApplyExplosion, SetOffTrapExplosion): written down
+	// with whose it is, a_radius its record's. a_player: the friend whose own player set it off (their report), 0 for one
+	// that is no friend's (an NPC's they reported, a destructible's stage, a trap's), written down so that what it leaves,
+	// or a piece of it, is never taken for a friend's blast beside it. Main thread.
 	void OnSetOff(RE::TESObjectREFR* a_explosion, std::uint32_t a_player, float a_radius);
 
-	// The session ended, or a load: nothing written down stands.
+	// A load: nothing written down stands (after a session ends, what is written down runs out within HAZARD_KEPT).
 	void Clear();
 
 	// For `net status`: whether the hooks are in, and friends' blasts and fires kept from us, and taken.
