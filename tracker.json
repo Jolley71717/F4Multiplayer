@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T20:03:19+00:00",
+ "updated": "2026-11-29T20:06:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2447,8 +2447,8 @@
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Rig 2026-11-29: stand-in not seated (engine refuses the snap); being fixed",
+   "stage": 1,
+   "note": "Parked 2026-11-29: the game won't seat the stand-in yet; 0.25.0 ships without it",
    "pr": 696
   },
   {
