@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-28T22:48:43+00:00",
+ "updated": "2026-11-29T04:50:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -362,6 +362,14 @@
    "note": ""
   },
   {
+   "id": "2mq2",
+   "title": "A friend's game opens no toolbox after a toolbox copy was buried just after its menu closed (suspected)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "2oct",
    "title": "A console-spawned leveled raider (base 00047162, shared spawn) has different clothes, accessories and weapon in the two games",
    "kind": "bug",
@@ -621,8 +629,8 @@
    "title": "Pip-Boy map: your own arrow is hard to see among friends' player icons; shrink friends' icons and names or enlarge your own arrow (Nexus, 0.23.2)",
    "kind": "feature",
    "priority": 3,
-   "stage": 2,
-   "note": "draft PR built, CI green",
+   "stage": 5,
+   "note": "merged; ships in 0.25.0",
    "pr": 665
   },
   {
@@ -1236,8 +1244,8 @@
    "title": "Rig/shared workshop: sharedws-power fails on 0.21.3 too: the host's unwired light in a VM-wired pylon's range is not powered in 20 s, and the VM's copy shows no power",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Looking into a friend's wiring and power"
   },
   {
    "id": "957u",
@@ -1775,8 +1783,8 @@
    "title": "Start-up: name the needed game version (1.11.240) when the Address Library file is missing, instead of the library's generic error",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": "second player hit the generic Address Library error; moved to 1.0"
+   "stage": 1,
+   "note": "Looking into start-up checks"
   },
   {
    "id": "dmxn",
@@ -1820,6 +1828,15 @@
    "stage": 1,
    "note": "Looked into: a collection of small, low-priority leftovers rather than one bug. Not started.",
    "desc": "These are minor leftovers we noted along the way, not known problems that stop play. They include how Dogmeat walks after a run, a fade timing against one quest's longer fade, how often hotkeys are checked, and F10, the default key for 'where is everyone', also being a Windows system key. We will go through them one by one."
+  },
+  {
+   "id": "e1ai",
+   "title": "Built containers: a friend's copy of a stocked base (toolbox) loses what the session put in at its first open",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "fix reviewed; rig next",
+   "pr": 666
   },
   {
    "id": "e2ae",
@@ -2411,8 +2428,8 @@
    "title": "Crash on launch with only the requirements installed (Nexus, Vortex)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "queued"
+   "stage": 1,
+   "note": "Looking into start-up checks"
   },
   {
    "id": "i27c",
@@ -3163,8 +3180,8 @@
    "title": "VATS targets a friend's companion (e.g. Dogmeat) even with bVatsSkipsFriends on (Nexus, 0.23.2)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "draft PR built, CI green",
+   "stage": 5,
+   "note": "merged; ships in 0.25.0",
    "pr": 663
   },
   {
@@ -3420,6 +3437,14 @@
    "stage": 7,
    "note": "",
    "pr": 298
+  },
+  {
+   "id": "p5n9",
+   "title": "Corpses settle 110-115 units apart in the two games right after a death (before anyone moves them)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "Looked into: the death's rest is sent too rarely and applied by a move that cannot shift a lying corpse; the fix goes with body sync"
   },
   {
    "id": "p7ie",
@@ -3999,8 +4024,8 @@
    "title": "Shared workshop: a guest can't wire a generator to a raider radio beacon (error), the host can",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Player report: a friend can't wire a radio beacon"
+   "stage": 1,
+   "note": "Looking into a friend's wiring and power"
   },
   {
    "id": "t5ng",
@@ -4098,8 +4123,8 @@
    "title": "Rescued settler's copy in the friend's game offers to join the friend's settlement (REDialogueRescued set on copies by the roll faction sync)",
    "kind": "bug",
    "priority": 1,
-   "stage": 4,
-   "note": "Fixed in PR 658, rig-tested: a friend's copy no longer offers a settlement",
+   "stage": 5,
+   "note": "merged; ships in 0.25.0",
    "pr": 658
   },
   {
@@ -4302,6 +4327,15 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "vfq2",
+   "title": "Dev storage put/take prints 0 moved (RemoveItem writes the count back)",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 3,
+   "note": "fix reviewed; rig next",
+   "pr": 666
   },
   {
    "id": "vhhm",
@@ -4565,8 +4599,8 @@
    "title": "Quests batch B: Automatron Rogue Robot radiants and Eyebot resource targets shared by run",
    "kind": "feature",
    "priority": 2,
-   "stage": 4,
-   "note": "PR 658: rig passed (friend starts and follows the host's job); clash give-way only in unit tests",
+   "stage": 5,
+   "note": "merged; ships in 0.25.0",
    "pr": 658
   },
   {
@@ -4659,6 +4693,14 @@
   {
    "id": "y8ir",
    "title": "Menu badges: parked and hung root lists have no lock; both threads can touch them if the load's wait for frames gives up",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "y8u8",
+   "title": "Shared storage: the host's scan never lists a container its game hasn't made the inventory of",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -4786,8 +4828,9 @@
    "title": "Moving a body by hand (grab) isn't shared: each player sees the corpse where their own game left it (Nexus, 0.23.2)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Being planned (Opus)"
+   "stage": 2,
+   "note": "repro and engine probes built; rig session next",
+   "pr": 664
   },
   {
    "id": "yqm3",
