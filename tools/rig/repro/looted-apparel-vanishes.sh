@@ -118,19 +118,16 @@ make_corpse() {
 }
 # loot <who> <kind>: 2. of the header. 1 = nothing could be taken
 loot() {
-	local who=$1 k=$2 c=${C[$1:$2]} b a n i cnt presses=0 maxp roll opened=0
+	local who=$1 k=$2 c=${C[$1:$2]} b a n i cnt presses=0 maxp opened=0
 	b=$(ask "$who" "contents $c"); contents_ok "$b" || { say "loot: $who's corpse of the $k ($c): contents not read ('$b')"; return 1; }
 	[ -n "$(gear_lines "$b")" ] || { say "loot: $who's corpse of the $k ($c) holds no weapon or armor ($b)"; return 1; }
 	while read -r i cnt; do [ -n "${WANT[$i]}" ] || WANT[$i]=$(ask "$who" "count $PLAYER $i"); done <<<"$(gear_lines "$b")"
 	rwalk "$who" "$c" 110; say "loot: $who walked to its corpse of the $k ($WALKED)"
 	clear_menus "$who"
-	for i in 1 2; do
-		dc "$who" "turnto $c 300 aim" >/dev/null; sleep 0.8; roll=$(rrollover "$who"); rkey "$who" $VK_R 100
-		wait_for 4 menu_open "$who" ContainerMenu && { opened=1; break; }
-	done
-	if [ $opened = 1 ]; then say "loot: a real R on '$roll' opened the container menu"
+	ropen "$who" "$c" && opened=1
+	if [ $opened = 1 ]; then say "loot: $OPENED_BY opened the container menu"
 	else
-		say "loot: a real R on '$roll' opened no container menu: opened by console activate instead"
+		say "loot: no real key opened the container menu ($OPEN_WHY): opened by console activate instead"
 		dc "$who" focus >/dev/null; dc "$who" "console $c.activate player" >/dev/null
 		wait_for 5 menu_open "$who" ContainerMenu || { say "loot: no container menu for $who's corpse $c (menus: $(menus "$who"))"; return 1; }
 	fi
