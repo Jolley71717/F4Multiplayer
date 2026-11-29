@@ -404,6 +404,10 @@ menu.fast_loading = Швидке завантаження
 menu.fast_loading_what = вимкнення вертикальної синхронізації (vsync) під час екранів завантаження
 menu.lend_power_armor = Позичати силову броню
 menu.lend_power_armor_what = друзі можуть використовувати вашу припарковану силову броню
+menu.vats_skips_friends = VATS пропускає друзів
+menu.vats_skips_friends_what = VATS ніколи не наводиться на персонажа друга
+menu.vats_skips_companions = VATS пропускає компаньйонів друзів
+menu.vats_skips_companions_what = VATS ніколи не наводиться на компаньйона друга, якщо він не ворожий до вас
 menu.session_options = Параметри сесії
 menu.session_options_what = Правила сесії, яку ви хостите. Усі в ній грають за ними, починаючи з наступної сесії, яку ви створите.
 

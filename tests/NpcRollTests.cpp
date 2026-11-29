@@ -360,6 +360,25 @@ TEST("npc roll: an actor's factions are its base's with its changes over them, t
 	CHECK(few.flags == NpcIdentity::kFactions);
 }
 
+TEST("npc roll: a rescued settler's mark (REDialogueRescued) is never read into a roll nor put on a copy, so only the owner's game offers it a settlement")
+{
+	CHECK(!NpcRoll::Shared(NpcRoll::RESCUED_FACTION));
+	CHECK(NpcRoll::Shared(SETTLERS));
+	// Read: neither from the base nor from the reference's changes (where the assault's 40 put it).
+	const std::vector<FactionRank> changes{ { SETTLERS, 0 }, { NpcRoll::RESCUED_FACTION, 0 } };
+	CHECK((NpcRoll::Effective({}, changes) == std::vector<FactionRank>{ { SETTLERS, 0 } }));
+	CHECK((NpcRoll::Effective(changes, {}) == std::vector<FactionRank>{ { SETTLERS, 0 } }));
+	// Put on a copy: not from an owner's report that has it (an older version's), and a copy's own never taken off by one.
+	NpcIdentity theirs;
+	theirs.flags = NpcIdentity::kFactions;
+	theirs.factions = { { SETTLERS, 0 }, { NpcRoll::RESCUED_FACTION, 0 } };
+	NpcRoll::Ours ours;
+	ours.copy = true;
+	const auto plan = NpcRoll::Decide(ours, theirs, [](std::uint32_t) { return false; });
+	CHECK((plan.add == std::vector<FactionRank>{ { SETTLERS, 0 } }));
+	CHECK(plan.remove.empty());
+}
+
 // ---- what a leveled NPC can come out as --------------------------------------------------------------------------
 
 TEST("npc roll: the walk finds what a leveled NPC's lists give, through legendary templates apart, cycles once")

@@ -379,6 +379,10 @@ menu.fast_loading = Caricamento rapido
 menu.fast_loading_what = vsync spento durante i caricamenti
 menu.lend_power_armor = Presta l'armatura atomica
 menu.lend_power_armor_what = gli amici possono prendere in prestito la tua armatura atomica parcheggiata
+menu.vats_skips_friends = VATS ignora gli amici
+menu.vats_skips_friends_what = VATS non prende mai di mira il personaggio di un amico
+menu.vats_skips_companions = VATS ignora i compagni degli amici
+menu.vats_skips_companions_what = VATS non prende mai di mira il compagno di un amico, a meno che non ti sia ostile
 menu.session_options = Opzioni della sessione
 menu.session_options_what = Le regole di una sessione che ospiti. Tutti quelli che ci giocano le seguono, dalla prossima sessione ospitata.
 

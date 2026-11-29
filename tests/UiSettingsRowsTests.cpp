@@ -35,9 +35,9 @@ TEST("settings rows: the host's rules are on Session options and a player's own 
 		}
 	}
 	// Neither page lost a switch to the other: the four rules a host sets from the menu (per-player loot is one: a player's own
-	// would split the session's loot), and the five that are a player's own.
+	// would split the session's loot), and the seven that are a player's own.
 	CHECK(UiSettingsRows::Count(true) == 4);
-	CHECK(UiSettingsRows::Count(false) == 5);
+	CHECK(UiSettingsRows::Count(false) == 7);
 	const auto loot = std::ranges::find_if(UiSettingsRows::TOGGLES, [](const auto& a_toggle) { return std::string_view{ a_toggle.key } == "bPerPlayerLoot"; });
 	REQUIRE(loot != UiSettingsRows::TOGGLES.end());
 	CHECK(loot->host);

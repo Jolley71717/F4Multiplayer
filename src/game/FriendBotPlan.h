@@ -21,8 +21,35 @@
 // (FriendBot.cpp says which functions); a fight is the virtual pad's sticks and trigger. Never a teleport.
 //
 // What it decides from what the game says each frame is here, free of the game, so it is unit tested: the dev command's
-// words, the state it is in and what to do about it, which load door the host took, which enemy to fight, and how the
-// right stick aims.
+// words, the state it is in and what to do about it, which load door the host took, which enemy to fight, how the
+// right stick aims, which of the game's keys hand the player back to the person playing, and the short let-go the
+// engine's own questions ask for (a save, the Pip-Boy key).
+//
+// While the player is AI-driven the engine refuses two things the person playing expects (Fallout4.exe 1.11.240):
+//  - every save: BGSSaveLoadManager::IsSavingAllowed (+BFB3A0, id 2228045) answers no while
+//    PlayerCharacter::GetUnderAIControl (+D6A3D0, id 2233042; aiControlledPackage is bit 1 of +DFE) says yes, at +0xF7. The
+//    console's save, the pause menu's, quick save, autosave, the save before a load and the save before sleeping all ask it
+//    (BGSSaveLoadManager::SaveGame itself, +BF9330, asks it first), before the pre-save event the bot used to let go on.
+//    The loads ask nothing of it: quick load is QuickSaveLoadHandler::HandleEvent (+10773C0, id 2249427) ->
+//    IsLoadingAllowed (+BFB5B0) -> QueueSaveLoadTask(0x10) (+BFE9E0) -> the task's turn in the manager's update, which
+//    loads the newest save whose name begins "Quicksave" (+BFD350 compares the first 9 letters); no call of
+//    GetUnderAIControl and no inline test of its bit on that way. So a quick load with no quick save before it loads
+//    nothing (the rig, 2026-11-28: F5 had been refused, then F9 did nothing).
+//  - the Pip-Boy key: PipboyHandler::HandleEvent (+1077010, id 2249426) asks GetUnderAIControl at +0x9C and does nothing
+//    on yes. The rest of the keys go to an AI-driven player's controls, which the package's movement overrides.
+// The keys' handlers (the Pip-Boy's, quick save's) run off the main thread, in the engine's input job (the rig saw the
+// Pip-Boy key's three asks for one Tab on three worker threads), where the bot can't let go (it changes the player's
+// AI). The save is written on the main thread only: quick save's handler queues it (QueueSaveLoadTask(8)) and the
+// manager's update asks IsSavingAllowed again on the main thread before BGSSaveLoadManager::SaveGame (+BF9330), which asks
+// it once more as it begins, before the pre-save event; every other save (the console's, autosave, the pause menu's) goes
+// through SaveGame too.
+// So FriendBot.cpp hooks both calls (EngineAsks says what each ask does): asked on the main thread while the bot drives,
+// it lets go first (LetGoFor), and the engine's answer is the one it gives a player nobody drives; asked off it, the
+// answer is "not AI-driven" (the key's handler goes on: the Pip-Boy opens, the quick save is queued) and the main
+// thread's next frame lets go (AskedWhy). No save is written AI-driven: its main-thread asks come after that frame or
+// let go themselves. The bot picks up again by itself once LET_GO_HOLD has passed and nothing else holds it (the pause
+// menu, the Pip-Boy, a loading screen). Any other key of the game's own (TakesOver) hands the player back to the person
+// playing for good: the bot waits until `friendbot follow`.
 namespace FriendBotPlan
 {
 	using Clock = std::chrono::steady_clock;
@@ -36,6 +63,11 @@ namespace FriendBotPlan
 	// crashed in the player's update reading the stand-in's freed AI process (Actor::UpdateInDialogue ->
 	// AIProcess::GetSoundHandle), even with the bot off by then (the rig, twice). Travel, the procedure the engine's own
 	// door walk gives the player, left nothing behind. So follow is kept only to look into that, never to play on.
+	// Looked into again from the code alone (no rig): where the engine keeps the stand-in is not found. The follow procedure
+	// (AIProcess::ProcessFollow_High, around +D18B90) makes the leader the follower's process target (AIProcess::SetTarget,
+	// +CF12E0) and handles a follower's speaking topic; the crash's Actor::UpdateInDialogue (+C7BF40) is the update of an
+	// actor in a conversation. So the likeliest holder is a greeting or idle line the Follow procedure starts between the
+	// player and the stand-in, which outlives the package; a rig trace is needed to name it.
 	enum class Mode : std::uint8_t
 	{
 		kFollow,
@@ -200,6 +232,147 @@ namespace FriendBotPlan
 		return a_aiDriven && a_going != 0 && (a_going == a_target || a_going == a_near);
 	}
 
+	// ---- the person playing takes over ----
+
+	// The control map's user-event groups (its last column; RE::UserEvents::USER_EVENT_FLAG) that mark a menu's or the
+	// console's key.
+	inline constexpr std::uint32_t GROUP_MENU = 1u << 3;
+	inline constexpr std::uint32_t GROUP_CONSOLE = 1u << 4;
+
+	// The game's user events (its control map's names, a_groups its groups for the event) whose key does not take the
+	// player from the bot: a key whose job is a save, a load, a menu or the console. Those are quick save and quick load
+	// (the save hook lets go for the save; a load lets go before it), the Pip-Boy and its pages (Pipboy, QuickStats,
+	// QuickInventory, QuickData, QuickMap, QuickRadio: the hook lets the key through and the bot lets go under the menu),
+	// pause, favourites and its hotkeys, the console, screenshots and the free camera's path, by name and by group, so a
+	// menu key the game or a mod adds is kept out too. Every other key the game binds in play (moving, jumping, E, the
+	// weapon's keys) is the person playing taking over.
+	inline bool TakesOver(std::string_view a_userEvent, std::uint32_t a_groups = 0)
+	{
+		constexpr std::string_view KEPT[] = { "Quicksave", "Quickload", "Pipboy", "Pause", "Journal", "Console", "ConsoleToggles", "Screenshot", "CameraPath",
+			"Wait", "Quickkeys", "QuickStats", "QuickInventory", "QuickData", "QuickMap", "QuickRadio" };
+		return !a_userEvent.empty() && (a_groups & (GROUP_MENU | GROUP_CONSOLE)) == 0 && std::ranges::find(KEPT, a_userEvent) == std::end(KEPT);
+	}
+
+	// The control map's devices the person playing's keys are read from.
+	enum class KeyDevice : std::uint8_t
+	{
+		kKeyboard,
+		kMouse,
+	};
+
+	// A key's code in the game's control map as the Windows virtual key to watch (GetAsyncKeyState), 0 for none. The
+	// keyboard's codes are virtual keys already (the game's own map: Forward 0x57 W, Quickload 0x78 F9, Run 0x43 C; 0xFF
+	// is no key): reading them as scan codes made C watched as F9, so F9 took over as "Run" (the rig, 2026-11-28). The
+	// mouse's are its buttons, 0 left to 4 the second side button; its wheel and movement (0x800 and up) are no key.
+	inline std::uint32_t WatchKey(KeyDevice a_device, std::int32_t a_code)
+	{
+		if (a_device == KeyDevice::kKeyboard) {
+			return a_code > 0 && a_code < 0xFF ? static_cast<std::uint32_t>(a_code) : 0;
+		}
+		constexpr std::uint32_t MOUSE[] = { 0x01, 0x02, 0x04, 0x05, 0x06 };
+		return a_code >= 0 && a_code < static_cast<std::int32_t>(std::size(MOUSE)) ? MOUSE[a_code] : 0;
+	}
+
+	// One of the control map's bindings in play (its main gameplay context).
+	struct Binding
+	{
+		std::string   userEvent;
+		KeyDevice     device = KeyDevice::kKeyboard;
+		std::int32_t  code = 0;
+		std::uint32_t groups = 0;
+	};
+
+	// A key watched for the person playing taking over, and the user event it is the key of.
+	struct WatchedKey
+	{
+		std::uint32_t key = 0;
+		std::string   userEvent;
+	};
+
+	// The keys that take over (TakesOver), one entry a key: a key that any kept event has as well (a save's, a load's, a
+	// menu's) is never watched, whatever else it does.
+	inline std::vector<WatchedKey> KeysToWatch(const std::vector<Binding>& a_bindings)
+	{
+		std::vector<std::uint32_t> kept;
+		for (const auto& b : a_bindings) {
+			if (const auto key = WatchKey(b.device, b.code); key != 0 && !TakesOver(b.userEvent, b.groups)) {
+				kept.push_back(key);
+			}
+		}
+		std::vector<WatchedKey> watched;
+		for (const auto& b : a_bindings) {
+			const auto key = WatchKey(b.device, b.code);
+			if (key != 0 && TakesOver(b.userEvent, b.groups) && std::ranges::find(kept, key) == kept.end() &&
+				std::ranges::find(watched, key, &WatchedKey::key) == watched.end()) {
+				watched.push_back({ key, b.userEvent });
+			}
+		}
+		return watched;
+	}
+
+	// ---- the engine asks whether the player is AI-driven (a save, the Pip-Boy key) ----
+
+	enum class Ask : std::uint8_t
+	{
+		kEngineAnswers,  // the bot isn't driving: the engine's own answer
+		kLetGoNow,       // the main thread: let go, then the engine's answer (it is the one for a player nobody drives)
+		kNotDrivenLater, // off it: answer "not AI-driven" and let go on the main thread's next frame (AskedWhy)
+	};
+
+	inline Ask EngineAsks(bool a_driving, bool a_mainThread)
+	{
+		return !a_driving ? Ask::kEngineAnswers : a_mainThread ? Ask::kLetGoNow : Ask::kNotDrivenLater;
+	}
+
+	// What asked, off the main thread, since the last frame: bits the hook sets, the frame reads.
+	inline constexpr std::uint32_t ASKED_SAVE = 1u << 0;
+	inline constexpr std::uint32_t ASKED_PIPBOY = 1u << 1;
+
+	// Why the frame lets go for the asks a_asked holds ("" for none): the save's reason first (the rig looks for it).
+	inline std::string AskedWhy(std::uint32_t a_asked)
+	{
+		if (a_asked & ASKED_SAVE) {
+			return "a save is asked for";
+		}
+		return a_asked & ASKED_PIPBOY ? "the Pip-Boy key" : std::string{};
+	}
+
+	// Which watched key went down: a key counts once it has been seen up while watched, so one held as the watch began (the
+	// Enter that shut the console, a key held through a menu) never takes over until it is pressed again.
+	class KeyEdges
+	{
+	public:
+		struct Key
+		{
+			std::uint32_t code = 0;  // the caller's code for the key (a virtual-key code)
+			bool          down = false;
+		};
+
+		// One poll of the watched keys: the first that is down now and was seen up since the watch began, if any.
+		std::optional<std::uint32_t> Poll(const std::vector<Key>& a_keys)
+		{
+			std::optional<std::uint32_t> pressed;
+			for (const auto& key : a_keys) {
+				const auto at = std::ranges::find(seenUp, key.code);
+				if (!key.down) {
+					if (at == seenUp.end()) {
+						seenUp.push_back(key.code);
+					}
+				} else if (at != seenUp.end() && !pressed) {
+					seenUp.erase(at);  // pressed: it counts again only after it is let go (another down at once counts next poll)
+					pressed = key.code;
+				}
+			}
+			return pressed;
+		}
+
+		// Not watched now (a menu, the bot not driving): every key must be seen up again before it counts.
+		void Reset() { seenUp.clear(); }
+
+	private:
+		std::vector<std::uint32_t> seenUp;
+	};
+
 	// ---- enemies ----
 
 	// An actor near us the bot might fight.
@@ -363,6 +536,9 @@ namespace FriendBotPlan
 	inline constexpr float TRAVEL_RENEW_DISTANCE = 256.0f;
 	inline constexpr auto  TRAVEL_RENEW = std::chrono::seconds(3);
 	inline constexpr auto  FOLLOW_RENEW = std::chrono::seconds(15);
+	// How long a let-go the engine asked for (a save, the Pip-Boy key) holds before the bot drives again: past the save the
+	// question came before (a quick save is queued, then made a frame or two later) or the Pip-Boy opening.
+	inline constexpr auto  LET_GO_HOLD = std::chrono::seconds(2);
 
 	class Bot
 	{
@@ -408,6 +584,33 @@ namespace FriendBotPlan
 		// The package the player had is gone (a save or a load let go of it): the next frame makes another.
 		void Renew() { issued.reset(); }
 
+		// The glue let go of the player because the engine asked whether it is AI-driven (a save, the Pip-Boy key): no
+		// package until a_for has passed, the bot paused for a_why meanwhile. Another let-go only lengthens it.
+		void LetGoFor(Clock::time_point a_now, Clock::duration a_for, std::string a_why)
+		{
+			if (!holdUntil || a_now + a_for > *holdUntil) {
+				holdUntil = a_now + a_for;
+			}
+			holdWhy = std::move(a_why);
+			issued.reset();
+		}
+
+		// The person playing pressed one of the game's keys (a_what names it): the bot waits, the player theirs, until
+		// `friendbot follow`. "" when the bot is off or already waiting.
+		std::string TakeOver(std::string_view a_what)
+		{
+			if (wanted == State::kOff || wanted == State::kWait) {
+				return {};
+			}
+			wanted = State::kWait;
+			holdUntil.reset();
+			++takeovers;
+			return std::format("the player took over ({}): waiting until friendbot follow", a_what);
+		}
+		[[nodiscard]] std::uint32_t Takeovers() const { return takeovers; }
+		// Whether the person playing's keys are watched: the bot is on and not told to wait.
+		[[nodiscard]] bool WatchesKeys() const { return wanted == State::kFollow; }
+
 		[[nodiscard]] State Now() const { return state; }
 		[[nodiscard]] State Wanted() const { return wanted; }
 		[[nodiscard]] Mode Package() const { return mode; }
@@ -421,6 +624,13 @@ namespace FriendBotPlan
 		{
 			if (wanted == State::kOff) {
 				return Enter(State::kOff, Action::kRelease, "off");
+			}
+			if (holdUntil) {
+				if (a_now < *holdUntil) {
+					pauseWhy = holdWhy;
+					return Enter(State::kPaused, Action::kRelease, std::format("paused: {}", pauseWhy));
+				}
+				holdUntil.reset();
 			}
 			if (const auto why = PauseReason(a_facts); !why.empty()) {
 				// A door the host took is kept through the load it leads to (a loading screen is a pause): the cell is
@@ -577,6 +787,7 @@ namespace FriendBotPlan
 			arrivedFrom.reset();
 			issued.reset();
 			askedAt.reset();
+			holdUntil.reset();
 			pauseWhy.clear();
 			pauseLogged.clear();
 		}
@@ -601,6 +812,9 @@ namespace FriendBotPlan
 		Point                            stillAt;     // kDoor: where we stood when we last moved (DOOR_STALL)
 		std::optional<Clock::time_point> stillSince;
 		std::optional<Clock::time_point> askedAt;  // when the glue was last asked to pick the door (Action::kPickDoor)
+		std::optional<Clock::time_point> holdUntil;  // LetGoFor: no package before this
+		std::string                      holdWhy;
+		std::uint32_t                    takeovers = 0;
 
 	public:
 		// Where the host's stand-in was last seen in our place: the spot PickDoor measures from.

@@ -4,15 +4,21 @@
 #include "game/Downed.h"
 #include "game/FriendBotPlan.h"
 #include "game/GameStop.h"
+#include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/PackageRelease.h"
 #include "game/PadPlan.h"
 #include "game/RemotePlayers.h"
+#include "game/TextureFlush.h"
 #include "game/VirtualPad.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstring>
+#include <intrin.h>
+#include <thread>
 
 namespace FriendBot
 {
@@ -109,7 +115,7 @@ namespace FriendBot
 		// ---- the bot ----
 
 		Plan                                bot;
-		bool                                aiDriven = false;        // we set the player AI-driven and have not let go
+		std::atomic<bool>                   aiDriven{ false };       // we set the player AI-driven and have not let go (the hook reads it off the main thread)
 		std::uint32_t                       madePackage = 0;         // the form id of the package we gave the player
 		std::uint32_t                       drivenTarget = 0;        // the package's target (the host's stand-in), or 0
 		std::uint32_t                       drivenNear = 0;          // the reference the package's place is near
@@ -122,6 +128,8 @@ namespace FriendBot
 		std::uint32_t                       doorsUsed = 0;
 		std::uint32_t                       aimFrames = 0;
 		std::uint32_t                       fireFrames = 0;
+		std::uint32_t                       engineLetGoes = 0;       // let go because the engine asked (a save, the Pip-Boy key)
+		std::thread::id                     mainThread;
 
 		constexpr auto TARGET_EVERY = std::chrono::milliseconds(250);
 		constexpr auto STATUS_EVERY = std::chrono::seconds(5);
@@ -253,6 +261,120 @@ namespace FriendBot
 			return true;
 		}
 
+		// ---- the engine's questions: a save, the Pip-Boy key (FriendBotPlan.h: where it asks) ----
+
+		constexpr REL::ID     IS_SAVING_ALLOWED{ 2228045 };  // BGSSaveLoadManager::IsSavingAllowed (+BFB3A0)
+		constexpr std::size_t SAVE_ASKS = 0xF7;              // its call of GetUnderAIControl (+BFB497)
+		constexpr REL::ID     PIPBOY_KEY{ 2249426 };         // PipboyHandler::HandleEvent(ButtonEvent*) (+1077010)
+		constexpr std::size_t PIPBOY_ASKS = 0x9C;            // its call of GetUnderAIControl (+10770AC)
+		constexpr REL::ID     UNDER_AI_CONTROL{ 2233042 };   // PlayerCharacter::GetUnderAIControl (+D6A3D0)
+
+		using UnderAIFn = bool (*)(RE::PlayerCharacter*);
+		UnderAIFn                  originalUnderAI = nullptr;
+		std::uintptr_t             saveReturn = 0;  // where the save check's call returns to: the hook tells the two askers apart by it
+		bool                       installed = false;
+		std::atomic<std::uint32_t> askedOffMain{ 0 };  // FriendBotPlan::ASKED_* bits: asked off the main thread while driving, let go next frame
+		std::atomic<std::uint32_t> offMainAsks{ 0 };   // how many times, for the status line
+
+		// In place of GetUnderAIControl, where the save check and the Pip-Boy key ask it, while the bot drives the player
+		// (FriendBotPlan::EngineAsks): on the main thread, where the bot runs, it lets go first and the engine answers as for
+		// a player nobody drives; off it (the keys' handlers run in the engine's input job), the answer is "not AI-driven"
+		// and the next frame lets go: the save itself is written on the main thread, which asks again before it.
+		bool UnderAIHook(RE::PlayerCharacter* a_player)
+		{
+			const bool save = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) == saveReturn;
+			switch (FriendBotPlan::EngineAsks(aiDriven, std::this_thread::get_id() == mainThread)) {
+			case FriendBotPlan::Ask::kEngineAnswers:
+				break;
+			case FriendBotPlan::Ask::kLetGoNow:
+				{
+					const std::string why = FriendBotPlan::AskedWhy(save ? FriendBotPlan::ASKED_SAVE : FriendBotPlan::ASKED_PIPBOY);
+					Release(why);
+					bot.LetGoFor(Clock::now(), FriendBotPlan::LET_GO_HOLD, why);
+					target.reset();
+					++engineLetGoes;
+					break;
+				}
+			case FriendBotPlan::Ask::kNotDrivenLater:
+				askedOffMain.fetch_or(save ? FriendBotPlan::ASKED_SAVE : FriendBotPlan::ASKED_PIPBOY);
+				offMainAsks.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			return originalUnderAI(a_player);
+		}
+
+		bool HookAsk(const REL::ID& a_function, std::size_t a_call, const char* a_what)
+		{
+			const auto                  site = a_function.address() + a_call;
+			std::array<std::uint8_t, 5> bytes{};
+			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
+			if (TextureFlush::CallTarget(bytes, site) != UNDER_AI_CONTROL.address()) {
+				REX::WARN("FriendBot: {} does not ask GetUnderAIControl where 1.11.240 does (another plugin's patch?); left as it is", a_what);
+				return false;
+			}
+			const auto original = reinterpret_cast<UnderAIFn>(REL::GetTrampoline().write_call<5>(site, &UnderAIHook));
+			if (!originalUnderAI) {
+				originalUnderAI = original;
+			}
+			REX::INFO("FriendBot: {} (+{:X}+{:X}) lets the bot let go of the player first", a_what, a_function.offset(), a_call);
+			return true;
+		}
+
+		// ---- the person playing takes over: the game's own keys ----
+
+		// The keys the game binds in play (its control map's main gameplay context) that take over (FriendBotPlan::KeysToWatch).
+		// Read again every KEYS_EVERY (the person may rebind them).
+		std::vector<FriendBotPlan::WatchedKey> watchedKeys;
+		Clock::time_point                      keysReadAt{};
+		FriendBotPlan::KeyEdges                keyEdges;
+		constexpr auto                         KEYS_EVERY = std::chrono::seconds(10);
+
+		void ReadKeys()
+		{
+			watchedKeys.clear();
+			const auto map = RE::ControlMap::GetSingleton();
+			const auto context = map ? map->controlMaps[static_cast<std::size_t>(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay)] : nullptr;
+			if (!context) {
+				return;
+			}
+			std::vector<FriendBotPlan::Binding> bindings;
+			const auto add = [&](RE::INPUT_DEVICE a_device, FriendBotPlan::KeyDevice a_as) {
+				for (const auto& mapping : context->deviceMappings[static_cast<std::size_t>(a_device)]) {
+					const auto name = mapping.eventID.c_str();
+					bindings.push_back({ name ? std::string{ name } : std::string{}, a_as, mapping.inputKey,
+						static_cast<std::uint32_t>(mapping.userEventGroupFlag.underlying()) });
+				}
+			};
+			add(RE::INPUT_DEVICE::kKeyboard, FriendBotPlan::KeyDevice::kKeyboard);
+			add(RE::INPUT_DEVICE::kMouse, FriendBotPlan::KeyDevice::kMouse);
+			watchedKeys = FriendBotPlan::KeysToWatch(bindings);
+		}
+
+		// The game's key the person playing pressed this frame, as "<user event> (key 0x..)", while a_watch says the bot drives
+		// with no menu up; nothing otherwise.
+		std::optional<std::string> KeyTakingOver(Clock::time_point a_now, bool a_watch)
+		{
+			if (!a_watch || !Hotkeys::GameInFront()) {
+				keyEdges.Reset();
+				return std::nullopt;
+			}
+			if (watchedKeys.empty() || a_now - keysReadAt >= KEYS_EVERY) {
+				keysReadAt = a_now;
+				ReadKeys();
+			}
+			std::vector<FriendBotPlan::KeyEdges::Key> keys;
+			keys.reserve(watchedKeys.size());
+			for (const auto& watched : watchedKeys) {
+				keys.push_back({ watched.key, Hotkeys::Held(watched.key) });
+			}
+			const auto pressed = keyEdges.Poll(keys);
+			if (!pressed) {
+				return std::nullopt;
+			}
+			const auto it = std::ranges::find(watchedKeys, *pressed, &FriendBotPlan::WatchedKey::key);
+			return std::format("{}, key {:#04x}", it != watchedKeys.end() ? it->userEvent : std::string{ "?" }, *pressed);
+		}
+
 		// The load doors near where the host was last seen, and the one they took.
 		std::optional<FriendBotPlan::Door> FindDoor(const FriendBotPlan::Place& a_hostNow, const FriendBotPlan::Point& a_lastSeen)
 		{
@@ -350,11 +472,11 @@ namespace FriendBot
 				distance = std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 			}
 			const auto& door = bot.DoorTaken();
-			return std::format("friendbot={} state={}{} mode={} host={} hostDist={:.0f} aiDriven={} package={:08X} made={} door={} doorsUsed={} target={} aim={} fire={} last=\"{}\"",
+			return std::format("friendbot={} state={}{} mode={} host={} hostDist={:.0f} aiDriven={} package={:08X} made={} door={} doorsUsed={} target={} aim={} fire={} letGoes={} offThreadAsks={} takeovers={} last=\"{}\"",
 				Name(bot.Wanted()), Name(bot.Now()), bot.Pause().empty() ? std::string{} : std::format(" (\"{}\")", bot.Pause()), Name(bot.Package()),
-				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven, madePackage, packagesMade,
+				host ? std::format("{}", host->id) : std::string{ "none" }, distance, aiDriven.load(), madePackage, packagesMade,
 				door ? std::format("{:08X}", door->ref) : std::string{ "none" }, doorsUsed, target ? std::format("{:08X}", *target) : std::string{ "none" }, aimFrames,
-				fireFrames, lastLine);
+				fireFrames, engineLetGoes, offMainAsks.load(std::memory_order_relaxed), bot.Takeovers(), lastLine);
 		}
 	}
 
@@ -392,6 +514,24 @@ namespace FriendBot
 			break;
 		}
 		return Status();
+	}
+
+	void Install()
+	{
+		mainThread = std::this_thread::get_id();  // the plugin loads on the game's main thread, where Frame runs
+		if (installed || !Config::Get().devChannel) {
+			return;  // the bot is dev channel only: nothing of it in a player's game
+		}
+		constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline (the two calls share it)
+		if (REL::GetTrampoline().free_size() < CALL_STUB) {
+			REX::WARN("FriendBot: no room for the hook ({} bytes free); while the bot drives, saves are refused and the Pip-Boy key does nothing",
+				REL::GetTrampoline().free_size());
+			return;
+		}
+		saveReturn = IS_SAVING_ALLOWED.address() + SAVE_ASKS + 5;
+		const bool save = HookAsk(IS_SAVING_ALLOWED, SAVE_ASKS, "the save check");
+		const bool pipboy = HookAsk(PIPBOY_KEY, PIPBOY_ASKS, "the Pip-Boy key");
+		installed = save || pipboy;
 	}
 
 	void BeforeSaveOrLoad()
@@ -450,6 +590,30 @@ namespace FriendBot
 		}
 		facts.target = target;
 		facts.door = pendingDoor;
+
+		// The engine asked off the main thread whether the player is AI-driven (the Pip-Boy key, quick save) and was told no:
+		// let go now, as the main thread's ask would have.
+		if (const auto asked = askedOffMain.exchange(0)) {
+			const auto why = FriendBotPlan::AskedWhy(asked);
+			REX::INFO("FriendBot: the engine asked off the main thread whether the player is AI-driven ({}; {} asks so far): told no, let go now", why,
+				offMainAsks.load(std::memory_order_relaxed));
+			Release(why);
+			bot.LetGoFor(now, FriendBotPlan::LET_GO_HOLD, why);
+			target.reset();
+			facts.target.reset();
+			++engineLetGoes;
+		}
+
+		// One of the game's keys pressed by the person playing, while the bot drives with no menu up: the player is theirs again.
+		if (const auto key = KeyTakingOver(now, bot.WatchesKeys() && facts.inGame && !facts.loading && !facts.menu && !facts.dialogue)) {
+			const auto line = bot.TakeOver(*key);
+			if (!line.empty()) {
+				Log(line);
+				Release("the player took over");
+				pendingDoor.reset();
+				target.reset();
+			}
+		}
 
 		const auto decision = bot.Step(now, facts);
 		Log(decision.log);

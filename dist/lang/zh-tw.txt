@@ -378,6 +378,10 @@ menu.fast_loading = 快速載入
 menu.fast_loading_what = 載入畫面期間關閉垂直同步
 menu.lend_power_armor = 出借動力裝甲
 menu.lend_power_armor_what = 好友可以借用你停放的動力裝甲
+menu.vats_skips_friends = VATS 跳過好友
+menu.vats_skips_friends_what = VATS 永遠不會瞄準好友的角色
+menu.vats_skips_companions = VATS 跳過好友的同伴
+menu.vats_skips_companions_what = VATS 永遠不會瞄準好友的同伴，除非它對你有敵意
 menu.session_options = 工作階段選項
 menu.session_options_what = 你擔任主機時工作階段的規則。所有玩家都依這些規則遊玩，下次擔任主機時生效。
 

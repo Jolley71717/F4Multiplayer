@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/QuestFilter.h"
+#include "game/RadiantRules.h"
 #include "game/SharedRoll.h"
 #include "game/StageRules.h"
 
@@ -1181,9 +1182,9 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 
 namespace
 {
-	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4)
+	bool SetAfterWith(std::uint32_t a_quest, std::uint16_t a_stage, std::initializer_list<std::uint16_t> a_done, File a_file = File::kFallout4, bool a_running = true)
 	{
-		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
+		return StageRules::SetAfterHigher(a_file, a_quest, a_stage, a_running, [&](std::uint16_t a_other) { return std::ranges::find(a_done, a_other) != a_done.end(); });
 	}
 }
 
@@ -1219,9 +1220,29 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	CHECK(!SetAfterWith(mq204, 10, { 10 }));       // only the row's stage
 	CHECK(!SetAfterWith(mq204, 15, { 10 }));
 	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kCoast));  // the row is Fallout4.esm's
+	CHECK(!SetAfterWith(mq204, 5, { 10 }, File::kFallout4, false));  // MQ204 doesn't run here: never started by the row
 	// Another quest: none.
 	CHECK(!SetAfterWith(0x0229EA, 5, { 10 }));
 	CHECK(!SetAfterWith(0x0229FC, 5, { 99 }));     // MS07's 5 is set by 99's own script (GOES_BACK's follow, not 5)
+
+	// Automatron's Rogue Robot assaults: a friend's game whose player is near the box begins the assault (30) before the
+	// owner's hand-out (20) is set there; the 20 is still taken (objective shown, DLC01PlayerOnRadiant 1), until the job's
+	// 200. Every assault of the family; the scenes and the travellers (no 30) have no row.
+	for (const std::uint32_t assault : { 0x003E8Au, 0x00AF4Cu, 0x00AF4Du, 0x00AF50u }) {
+		CHECK(SetAfterWith(assault, 20, { 10, 30 }, File::kRobot));
+		CHECK(SetAfterWith(assault, 20, { 10, 30, 35, 40 }, File::kRobot));  // the held 40 marked done too
+		CHECK(!SetAfterWith(assault, 20, { 10 }, File::kRobot));             // not begun: in order, judged as before
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 40, 200 }, File::kRobot)); // the job done: a 20 now would leave the global at 1
+		CHECK(!SetAfterWith(assault, 30, { 10, 30 }, File::kRobot));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }));                       // the rows are DLCRobot.esm's
+		// Stopped here (the run stopped while the owner's 20 waited in the queue: its 1000 done, no 200): passed, so the 20
+		// never starts the quest again as an empty job holding DLC01PlayerOnRadiant at 1.
+		CHECK(!SetAfterWith(assault, 20, { 10, 30, 1000 }, File::kRobot, false));
+		CHECK(!SetAfterWith(assault, 20, { 10, 30 }, File::kRobot, false));
+	}
+	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
+		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));
+	}
 }
 
 TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
@@ -2345,10 +2366,12 @@ TEST("stage rules: a companion's quest's stages that are its owner's (kEach) are
 	static_assert((kEach & (kMoves | kBridge | kPays | kStory | kFree | kHostile | (1 << 6))) == 0);
 	// The table is sorted (a stage's acts kept in their order), every row's stage is kEach, and only the companions'
 	// quests have kEach stages: those shared as the companions' (COMPANION_QUESTS), Nick's and Cait's shared by their
-	// type, and Nick's misc quest after the Memory Den shared as SAFE's.
+	// type, and Nick's misc quest after the Memory Den shared as SAFE's; and Automatron's Rogue Robot jobs, whose run's
+	// owner sends the companion's affinity event and owns the rescued settlers.
 	const auto companions = [](std::uint8_t a_file, std::uint32_t a_quest) {
 		return QuestFilter::IsCompanionQuest(a_file, a_quest) ||
-		       (a_file == 0 && (a_quest == 0x0229FE || a_quest == 0x1666C5 || a_quest == 0x0FAC86));  // MS07c, COMCaitQuest, MQ202NickPostSurgery
+		       (a_file == 0 && (a_quest == 0x0229FE || a_quest == 0x1666C5 || a_quest == 0x0FAC86)) ||  // MS07c, COMCaitQuest, MQ202NickPostSurgery
+		       RadiantRules::IsTriggered(a_file, a_quest);
 	};
 	for (auto it = std::next(std::begin(EACH)); it != std::end(EACH); ++it) {
 		const auto& before = *std::prev(it);
@@ -3509,5 +3532,47 @@ TEST("stage rules: a friend left alone at Curie's 200 gets her 300 a game day la
 		CHECK(IsEach(file, timer.quest, timer.sets));
 		CHECK(timer.sets > timer.after);
 		CHECK(timer.days > 0.0f);
+	}
+}
+
+TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue are the run's owner's (kEach), the job's count is a plain stage set once in each game")
+{
+	using namespace StageRules;
+	constexpr std::array<std::uint32_t, 4> SPOKEN{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
+	constexpr std::array<std::uint32_t, 4> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50 };  // 40 thanks the rescued and watches them join a settlement
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		const bool spoken = std::ranges::contains(SPOKEN, quest);
+		CHECK(spoken != std::ranges::contains(ASSAULTS, quest));
+		// The 200 that counts the job (CompleteRadiantQuest: DLC01MQ03Count + 1) runs its script in every game: once each,
+		// as each game takes each stage of a run once. Its 500, 1000 and the assault begun (30) likewise.
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 10, 30, 35, 50, 200, 500, 1000 }) {
+			CHECK(!IsEach(File::kRobot, quest, stage));
+			CHECK(!Find(File::kRobot, quest, stage));
+		}
+		CHECK(IsEach(File::kRobot, quest, spoken ? 20 : 40));
+		CHECK(!IsEach(File::kRobot, quest, spoken ? 40 : 20));
+		const auto acts = EachOf(File::kRobot, quest, 20);
+		if (spoken) {
+			// The job shown and the player marked on one, as the script does; the affinity event left out.
+			CHECK(acts.size() == 2);
+			CHECK(std::ranges::any_of(acts, [](const Each& a_each) { return a_each.act == Act::kShow && a_each.value == 100; }));
+			CHECK(std::ranges::any_of(acts, [](const Each& a_each) {
+				return a_each.act == Act::kGlobal && a_each.form == RadiantRules::ON_RADIANT_GLOBAL && a_each.value == 1;
+			}));
+		} else {
+			CHECK(acts.empty());
+			CHECK(EachOf(File::kRobot, quest, 40).empty());  // the rescued settlers are the owner's: nothing of 40 in a friend's game
+		}
+	}
+	// No act of theirs gives XP or completes the quest: the 200 does that, in each game.
+	for (const auto& each : EACH) {
+		if (each.file == static_cast<std::uint8_t>(File::kRobot)) {
+			CHECK(RadiantRules::IsTriggered(each.file, each.quest));
+			CHECK(each.act != Act::kXp && each.act != Act::kCompleteQuest);
+		}
+	}
+	// No driver: the run's owner drives it (RadiantSync::FollowsActors), not a companion's first recruiter.
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		CHECK(!DriverOf(File::kRobot, quest));
 	}
 }

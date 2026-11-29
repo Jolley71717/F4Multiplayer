@@ -247,6 +247,8 @@ namespace Config
 				a_settings.shareMap = detail::ParseBool(value);
 			} else if (key == "bVatsSkipsFriends") {
 				a_settings.vatsSkipsFriends = detail::ParseBool(value);
+			} else if (key == "bVatsSkipsFriendsCompanions") {
+				a_settings.vatsSkipsFriendsCompanions = detail::ParseBool(value);
 			} else if (key == "bLendPowerArmor") {
 				a_settings.lendPowerArmor = detail::ParseBool(value);
 			} else if (key == "bPerPlayerLoot") {
@@ -267,6 +269,12 @@ namespace Config
 				a_settings.friendsOnMap = detail::ParseBool(value);
 			} else if (key == "bFriendsOnMapNames") {
 				a_settings.friendsOnMapNames = detail::ParseBool(value);
+			} else if (key == "fFriendsOnMapScale") {
+				float scale = a_settings.friendsOnMapScale;
+				const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), scale);
+				if (ec == std::errc{} && std::isfinite(scale)) {
+					a_settings.friendsOnMapScale = std::clamp(scale, 0.25f, 3.0f);
+				}
 			} else if (key == "bSyncTime") {
 				a_settings.syncTime = detail::ParseBool(value);
 			} else if (key == "bDirectJoin") {

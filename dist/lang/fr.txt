@@ -382,6 +382,10 @@ menu.fast_loading = Chargement rapide
 menu.fast_loading_what = vsync désactivée pendant les chargements
 menu.lend_power_armor = Prêter l'armure assistée
 menu.lend_power_armor_what = vos amis peuvent emprunter votre armure assistée garée
+menu.vats_skips_friends = Le SVAV ignore les amis
+menu.vats_skips_friends_what = le SVAV ne cible jamais le personnage d'un ami
+menu.vats_skips_companions = Le SVAV ignore les compagnons des amis
+menu.vats_skips_companions_what = le SVAV ne cible jamais le compagnon d'un ami, sauf s'il vous est hostile
 menu.session_options = Options de session
 menu.session_options_what = Les règles d'une session que vous hébergez. Tous ceux qui y jouent les suivent, dès la prochaine session hébergée.
 

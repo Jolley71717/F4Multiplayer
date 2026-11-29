@@ -378,6 +378,10 @@ menu.fast_loading = Carregamento rápido
 menu.fast_loading_what = vsync desligado nas telas de carregamento
 menu.lend_power_armor = Emprestar armadura de energia
 menu.lend_power_armor_what = amigos podem pegar emprestada sua armadura de energia estacionada
+menu.vats_skips_friends = O VATS ignora amigos
+menu.vats_skips_friends_what = o VATS nunca mira no personagem de um amigo
+menu.vats_skips_companions = O VATS ignora companheiros de amigos
+menu.vats_skips_companions_what = o VATS nunca mira no companheiro de um amigo, a menos que ele seja hostil a você
 menu.session_options = Opções da sessão
 menu.session_options_what = As regras de uma sessão que você hospeda. Todos nela jogam por elas, a partir da próxima sessão hospedada.
 

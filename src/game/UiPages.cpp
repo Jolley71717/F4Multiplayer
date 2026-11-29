@@ -10,6 +10,7 @@
 #include "game/UiPasswordEntry.h"
 #include "game/UiSettingsRows.h"
 #include "game/UiPanel.h"
+#include "game/VatsTargets.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
@@ -1232,6 +1233,12 @@ namespace UiPages
 									   const bool now = !(s.*toggle.value);
 									   s.*toggle.value = now;
 									   Config::Write(toggle.key, now ? toggle.onValue : toggle.offValue);
+									   // VATS's hook keeps its own copy (it asks from any thread): given the new one at once.
+									   if (toggle.value == &Config::Settings::vatsSkipsFriends) {
+										   VatsTargets::SetSkipFriends(now);
+									   } else if (toggle.value == &Config::Settings::vatsSkipsFriendsCompanions) {
+										   VatsTargets::SetSkipFriendsCompanions(now);
+									   }
 									   nextPage.keepRow = true;
 									   again(a_page);
 								   },
