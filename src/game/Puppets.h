@@ -30,7 +30,35 @@ namespace Puppets
 		// (game/StandInTime.h): a friend's own player's (RealTime::PlayerRate) for their stand-in, their world's
 		// (RealTime::WorldRate) for an NPC their game runs. 0: not said, the rate friends' games run at (RealTime::FriendsRate).
 		float rate = 0.0f;
+		// Gliding (Drive::kGlide): the window ahead its velocity is its path's average over (MotionDrive::Tuning::lookAhead),
+		// 0 the default (a friend's states, 30 a second); a mirrored NPC's states come further apart (MotionDrive::LookAheadFor).
+		float lookAhead = 0.0f;
+		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
+		// (into or out of its power armor frame) is not blended across the swap.
+		bool place = false;
 	};
+
+	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
+	// (as shipped). kGlide: moved along it by a velocity on the engine frame's time, what it is off the path blended out
+	// (MotionDrive.h), put there only on its first frame, after a stall, in a new space or when far off; its legs' Direction
+	// and the engine's movement fields from the way it is drawn going. Every kind of puppet (stand-ins, mirrored NPCs and
+	// companions, creatures) alike. Dev: puppetdrive. Any thread.
+	enum class Drive : std::uint8_t
+	{
+		kPlace,
+		kGlide,
+	};
+	void SetDrive(Drive a_drive);
+	[[nodiscard]] Drive GetDrive();
+	// Gliding, where a humanoid puppet's legs' Direction comes from: the way it is drawn going (kDrawn), or the one its
+	// owner's game sent (kSent, as placed). Dev: puppetdrive direction. Any thread.
+	enum class LegsFrom : std::uint8_t
+	{
+		kDrawn,
+		kSent,
+	};
+	void SetLegsFrom(LegsFrom a_from);
+	[[nodiscard]] LegsFrom GetLegsFrom();
 
 	enum class Kind
 	{

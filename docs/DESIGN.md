@@ -228,6 +228,19 @@
   at least 70, at most 250) follows the furthest past the newest state our frames of the last three
   seconds were (src/game/StateBuffer.h). When the next state is late anyway, the drawn time waits at
   the newest one, so the stand-in stands and then goes on from there rather than leaping ahead.
+  How the engine's update moves a puppet along that path (`src/game/MotionDrive.h`, game-free, tested; dev `puppetdrive`,
+  place until the rig has compared the two): placed, it is put where the path is every frame. A path joined from states
+  whose stamps are each a few ms off the moment the sender's game had the player there has a speed of its own on every
+  33 ms stretch, so a placed stand-in steps unevenly (public issue #679: 19.5% off its pace frame to frame on a LAN).
+  Glided, it is moved on from where it was drawn by the path's average velocity over the next 100 ms (eased with half
+  that as its time constant, so the ease's lag is the window's lead), on the engine frame's time, and what it would then
+  be off the path is blended out over a quarter second, at no more than 160 units a second (400 further off than 96
+  units); running, it slows rather than stepping back. It is put on the path only on its first frame, after a stall (a
+  frame longer than 250 ms), in another cell, while its power armor frame switch is under way, or further off than 256
+  units; let go by furniture or by its own AI, it glides on from where it stands. Its legs' Direction (a person's) and
+  the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
+  body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
+  a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for
@@ -460,7 +473,9 @@
   others register the NPC as a `Puppets::Kind::kNpc` puppet: AI off, movement copied with
   interpolation, but it can be hurt and killed. Each copy renders 100 ms in the past when its states
   arrive at most 70 ms apart on average, else 150 ms, eased 2 ms per frame (`net status`: `fast=` NPCs
-  we send at 20 Hz, `delayMs=` the range over our copies). Each state says when its owner's game sampled it
+  we send at 20 Hz, `delayMs=` the range over our copies). A copy's path starts at the state it is on its way from, as a
+  stand-in's does, and gliding (`puppetdrive glide`) its velocity is its path's over two of the gaps its states come at
+  (50 to 200 ms, `MotionDrive::LookAheadFor`). Each state says when its owner's game sampled it
   (`ActorState::sentMs`, the owner's clock, as a player's states do), and the copy draws the states as far apart as
   they were sampled, however they arrive (`MirrorClock.h`, game-free and tested: `Prediction::SenderClock`, started
   over when the NPC changes hands). Stamped by their arrival alone, the states of an NPC whose owner halved its rate

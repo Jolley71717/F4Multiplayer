@@ -2909,6 +2909,27 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
+		// puppetdrive [place|glide] [direction drawn|sent]: how every puppet's update moves it to its path (Puppets::Drive: put on
+		// it every frame, as shipped, or glided along it, MotionDrive.h), and where a gliding person's legs' Direction comes from
+		// (the way it is drawn going, the default, or the one its owner's game sent). With no argument, both.
+		std::string PuppetDrive(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			for (std::size_t i = 0; i < args.size(); ++i) {
+				if (args[i] == "place") {
+					Puppets::SetDrive(Puppets::Drive::kPlace);
+				} else if (args[i] == "glide") {
+					Puppets::SetDrive(Puppets::Drive::kGlide);
+				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
+					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
+				} else {
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent]";
+				}
+			}
+			return std::format("drive={} direction={}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent");
+		}
+
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
 		// friend who is near and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left); with no
 		// argument, the mode and the counts.
@@ -5591,6 +5612,7 @@ namespace DevCommands
 			Entry{ "setpos", SetPos },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
+			Entry{ "puppetdrive", PuppetDrive },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "seat", Seat },
