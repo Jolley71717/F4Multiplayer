@@ -695,3 +695,172 @@ TEST("ride seats: the beside-us line is said again only when somebody aboard com
 	// A broken spot is said.
 	CHECK(StandInRideSeat::LogMoved(Vec{ std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f }, aboard, spot, aboard));
 }
+
+namespace
+{
+	using StandInRideSeat::Lent;
+	using StandInRideSeat::SeatKeys;
+	using StandInRideSeat::Where;
+
+	constexpr std::uint32_t STAND_IN = 0xFF003A10;      // a friend's stand-in
+	constexpr std::uint32_t NEW_STAND_IN = 0xFF003A42;  // the one placed again after a load
+
+	// Seat 0 (the companions' passenger seat) given to STAND_IN in our bird, as UpdateRideSeat's kEnter gives it.
+	SeatKeys GivenPassenger()
+	{
+		SeatKeys keys;
+		keys.given = Lent{ .actor = STAND_IN, .seat = 0, .vehicle = OUR_BIRD };
+		return keys;
+	}
+
+	// Every owed keyword's stand-in is a_where.
+	std::vector<Lent> SettleAll(SeatKeys& a_keys, Where a_where)
+	{
+		return a_keys.Settle([a_where](std::uint32_t) { return a_where; });
+	}
+
+	// The seats in a_vehicle no other stand-in may be given while these keys are out.
+	StandInRideSeat::SeatMask Lents(const SeatKeys& a_keys, std::uint32_t a_vehicle)
+	{
+		std::vector<StandInRideSeat::Given> given;
+		a_keys.AddTo(given);
+		return StandInRideSeat::SeatsGiven(given, a_vehicle);
+	}
+}
+
+TEST("ride seats: a seat keyword is taken off only a stand-in out of every bird, never from under a seated rider")
+{
+	// Taken back while in a bird (seated, or getting out): owed, not taken off. Gone: dropped.
+	for (const auto where : { Where::kInBird, Where::kOut, Where::kGone }) {
+		auto       keys = GivenPassenger();
+		const auto now = keys.TakeBack(where);
+		CHECK(now.has_value() == (where == Where::kOut));
+		CHECK(!keys.given.has_value());
+		CHECK(keys.owed.size() == (where == Where::kInBird ? 1u : 0u));
+	}
+	// Nothing given: nothing to take back, nothing owed.
+	SeatKeys none;
+	CHECK(!none.TakeBack(Where::kOut).has_value());
+	CHECK(!none.TakeBack(Where::kInBird).has_value());
+	CHECK(none.owed.empty());
+	// Owed ones are taken off each as its own stand-in is out; a gone one is dropped, never taken off; one in a bird stays.
+	SeatKeys keys;
+	keys.owed = { { .actor = 1, .seat = 0, .vehicle = OUR_BIRD }, { .actor = 2, .seat = 1, .vehicle = OUR_BIRD }, { .actor = 3, .seat = 2, .vehicle = OTHER_BIRD } };
+	const auto off = keys.Settle([](std::uint32_t a_actor) { return a_actor == 1 ? Where::kInBird : a_actor == 2 ? Where::kOut : Where::kGone; });
+	CHECK(off.size() == 1 && off[0].actor == 2 && off[0].seat == 1);
+	CHECK(keys.owed.size() == 1 && keys.owed[0].actor == 1);
+	CHECK(SettleAll(keys, Where::kInBird).empty());
+	CHECK(keys.owed.size() == 1);
+	CHECK(SettleAll(keys, Where::kOut).size() == 1);
+	CHECK(keys.owed.empty());
+}
+
+TEST("ride seats: a seat stays its stand-in's while it sits in it; given in another bird, or held by somebody, it is taken back")
+{
+	const Lent given{ .actor = STAND_IN, .seat = 0, .vehicle = OUR_BIRD };
+	// Sitting in our copy's seat: never moved, whoever is said to hold it.
+	CHECK(!StandInRideSeat::Moved(given, OUR_BIRD, PASSENGER | GUNNER, true));
+	CHECK(!StandInRideSeat::Moved(given, 0, 0, true));
+	// On its way in, the seat still free in the same bird: kept.
+	CHECK(!StandInRideSeat::Moved(given, OUR_BIRD, GUNNER | PILOT, false));
+	// Another bird, none (their ride ended, our player got off), or somebody holds it now.
+	CHECK(StandInRideSeat::Moved(given, OTHER_BIRD, 0, false));
+	CHECK(StandInRideSeat::Moved(given, 0, 0, false));
+	CHECK(StandInRideSeat::Moved(given, OUR_BIRD, PASSENGER, false));
+}
+
+TEST("ride seats: the friend gets off first: their stand-in's seat keyword stays on it until it is out of our bird")
+{
+	auto keys = GivenPassenger();
+	// Seated in the bird our player rides: kept.
+	CHECK(StandInRideSeat::Choose(Seated()) == Act::kSeated);
+	CHECK(!StandInRideSeat::Moved(*keys.given, OUR_BIRD, GUNNER | PILOT, true));
+	// They got off; for MISS_GRACE the bridge has its ride still in our bird: kept, seated.
+	CHECK(StandInRideSeat::Bridge({ .seated = true, .ourRide = true, .sameRide = true, .missedFor = 500ms }));
+	CHECK(!StandInRideSeat::Moved(*keys.given, OUR_BIRD, GUNNER | PILOT, true));
+	// The grace spent: its ride is in no bird of ours, while the engine still has it in our bird's seat (another actor's to
+	// Choose). The seat moved, so it is taken back: owed, not taken off from under it.
+	CHECK(!StandInRideSeat::Bridge({ .seated = true, .ourRide = true, .sameRide = true, .missedFor = StandInRideSeat::MISS_GRACE }));
+	CHECK(StandInRideSeat::Moved(*keys.given, 0, GUNNER | PILOT, false));
+	CHECK(!keys.TakeBack(Where::kInBird).has_value());
+	CHECK(keys.owed.size() == 1);
+	// Choose stands it up, and it gets out a frame or more later: still owed, its seat still nobody else's.
+	auto gotOff = Ready();
+	gotOff.riding = false;
+	gotOff.inOther = true;
+	CHECK(StandInRideSeat::Choose(gotOff) == Act::kStand);
+	CHECK(!keys.TakeBack(Where::kInBird).has_value());  // kStand takes back nothing more
+	CHECK(SettleAll(keys, Where::kInBird).empty());
+	CHECK(Lents(keys, OUR_BIRD) == PASSENGER);
+	CHECK(StandInRideSeat::FreeSeat(static_cast<StandInRideSeat::SeatMask>(GUNNER | PILOT | Lents(keys, OUR_BIRD))) == std::optional<std::size_t>{ 1 });
+	// Out of the bird: taken off it now.
+	const auto off = SettleAll(keys, Where::kOut);
+	CHECK(off.size() == 1 && off[0].actor == STAND_IN && off[0].seat == 0);
+	CHECK(keys.owed.empty() && !keys.given.has_value());
+	CHECK(Lents(keys, OUR_BIRD) == 0);
+}
+
+TEST("ride seats: our player already off: the friend getting off has their stand-in's seat keyword kept until it is out")
+{
+	// Our player off the bird first: their stand-in, still seated there, is stood up at once.
+	auto keys = GivenPassenger();
+	auto ourOff = Seated();
+	ourOff.ourAboard = false;
+	CHECK(StandInRideSeat::Choose(ourOff) == Act::kStand);
+	CHECK(!keys.TakeBack(Where::kInBird).has_value());  // kStand: owed while it gets out
+	CHECK(keys.owed.size() == 1);
+	// The friend then gets off too: no bridge with our player off, so its ride is in none of ours at once while it is
+	// still getting out. Kept until it is out.
+	CHECK(!StandInRideSeat::Bridge({ .seated = true, .ourRide = false, .sameRide = true, .missedFor = 0ms }));
+	CHECK(SettleAll(keys, Where::kInBird).empty());
+	CHECK(keys.owed.size() == 1);
+	CHECK(SettleAll(keys, Where::kOut).size() == 1);
+	CHECK(keys.owed.empty());
+
+	// Still seated as its ride names nothing at once (our player already off, so never bridged): the seat moved (none),
+	// owed, not taken off.
+	auto both = GivenPassenger();
+	CHECK(StandInRideSeat::Moved(*both.given, 0, 0, false));
+	CHECK(!both.TakeBack(Where::kInBird).has_value());
+	CHECK(both.owed.size() == 1);
+	CHECK(SettleAll(both, Where::kOut).size() == 1);
+}
+
+TEST("ride seats: a loading screen while seated stands it up and forgets its seat, and its keyword stays until it is out")
+{
+	auto keys = GivenPassenger();
+	auto loading = Seated();
+	loading.loading = true;
+	CHECK(StandInRideSeat::Choose(loading) == Act::kStand);
+	// StandUp, then ForgetRideSeat in the same frame: still seated, so owed, not taken off.
+	CHECK(!keys.TakeBack(Where::kInBird).has_value());
+	CHECK(keys.owed.size() == 1 && keys.owed[0].actor == STAND_IN);
+	// The next update forgets the seat again (its stand-in no longer the one the seat was for): the owed one survives.
+	CHECK(!keys.TakeBack(Where::kInBird).has_value());
+	CHECK(keys.owed.size() == 1);
+	// A stand-in placed again is not given the seat the old one still sits in.
+	CHECK(StandInRideSeat::FreeSeat(static_cast<StandInRideSeat::SeatMask>(GUNNER | PILOT | Lents(keys, OUR_BIRD))) == std::optional<std::size_t>{ 1 });
+	keys.given = Lent{ .actor = NEW_STAND_IN, .seat = 1, .vehicle = OUR_BIRD };
+	CHECK(Lents(keys, OUR_BIRD) == (PASSENGER | SLOT2));
+	// Still being let out: kept. Out: taken off the old stand-in only; the new one keeps its own.
+	CHECK(SettleAll(keys, Where::kInBird).empty());
+	const auto off = keys.Settle([](std::uint32_t a_actor) { return a_actor == STAND_IN ? Where::kOut : Where::kInBird; });
+	CHECK(off.size() == 1 && off[0].actor == STAND_IN && off[0].seat == 0);
+	CHECK(keys.owed.empty() && keys.given && keys.given->actor == NEW_STAND_IN);
+}
+
+TEST("ride seats: a stand-in deleted while seated has nothing taken off it: its keyword goes with its reference")
+{
+	auto keys = GivenPassenger();
+	keys.owed.push_back({ .actor = STAND_IN, .seat = 2, .vehicle = OTHER_BIRD });
+	keys.Drop();
+	CHECK(!keys.given.has_value() && keys.owed.empty());
+	// So the ForgetRideSeat that follows takes nothing back.
+	CHECK(!keys.TakeBack(Where::kOut).has_value());
+	CHECK(SettleAll(keys, Where::kOut).empty());
+	// A stand-in gone before it was out of the bird: its owed keyword dropped, never taken off.
+	auto gone = GivenPassenger();
+	CHECK(!gone.TakeBack(Where::kInBird).has_value());
+	CHECK(SettleAll(gone, Where::kGone).empty());
+	CHECK(gone.owed.empty());
+}
