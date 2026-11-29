@@ -409,6 +409,7 @@ namespace FormTranslate
 		case MessageType::kPartyXp:
 		case MessageType::kHeartbeatAck:
 		case MessageType::kSessionWorld:
+		case MessageType::kSessionRules:
 		case MessageType::kRevived:
 		case MessageType::kVoiceRelay:
 		case MessageType::kRenamed:

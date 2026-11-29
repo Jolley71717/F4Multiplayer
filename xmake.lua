@@ -1,4 +1,4 @@
-﻿-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
+-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
 -- the game-free targets below are built with gcc and the plugin is skipped.
 if is_plat("windows") then
     includes("lib/commonlibf4")

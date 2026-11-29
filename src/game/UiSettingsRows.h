@@ -21,10 +21,11 @@ namespace UiSettingsRows
 		const char* offValue;
 		bool        host;  // a rule of the session hosted, on Session options; else the player's own, on Settings
 	};
-	inline constexpr std::array<Toggle, 10> TOGGLES{ {
+	inline constexpr std::array<Toggle, 11> TOGGLES{ {
 		{ "menu.friendly_fire", "menu.friendly_fire_what", &Config::Settings::friendlyFire, "bFriendlyFire", "true", "false", true },
 		{ "menu.shared_story", "menu.shared_story_what", &Config::Settings::sharedStory, "sStory", "shared", "own", true },
 		{ "menu.safe_quests", "menu.safe_quests_what", &Config::Settings::safeQuests, "sQuests", "safe", "story", true },
+		{ "menu.per_player_loot", "menu.per_player_loot_what", &Config::Settings::perPlayerLoot, "bPerPlayerLoot", "true", "false", true },
 		{ "menu.voice_chat", "menu.voice_chat_what", &Config::Settings::voiceChat, "bVoiceChat", "true", "false", false },
 		{ "menu.spoken_lines", "menu.spoken_lines_what", &Config::Settings::spokenLines, "bSpokenLines", "true", "false", false },
 		{ "menu.compass_markers", "menu.compass_markers_what", &Config::Settings::compassMarkers, "bCompassMarkers", "true", "false", false },

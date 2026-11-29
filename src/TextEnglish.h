@@ -189,7 +189,7 @@ namespace Text
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
 
-		// --- The host's rules for being down, as a joiner is told them (HostRules::Summary) ---
+		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
 		{ "rules.revive_off", "no revives, a lethal hit kills" },
 		{ "rules.revives_fight", "revive limit {n} per fight" },
@@ -200,6 +200,7 @@ namespace Text
 		{ "rules.cooldown", "a lethal hit within {n} s of a revive kills" },
 		{ "rules.out_of_combat", "no helping up during a fight" },
 		{ "rules.save_on_down", "an autosave when you go down" },
+		{ "rules.per_player_loot", "each player finds their own loot" },
 
 		// --- The shared map, quests and workshop ---
 		{ "map.discovered", "{player} discovered {place}" },
@@ -431,6 +432,8 @@ namespace Text
 		{ "menu.shared_story_what", "anyone's main story and faction progress moves everyone along, achievements included, and goes into each save (host's setting, from the next session hosted)" },
 		{ "menu.safe_quests", "More quests" },
 		{ "menu.safe_quests_what", "with the story shared, the misc quests and Far Harbor's and Nuka-World's own quests that play out the same in every game are shared too (host's setting, from the next session hosted)" },
+		{ "menu.per_player_loot", "Per-player loot" },
+		{ "menu.per_player_loot_what", "everyone loots chests, corpses and loose items on their own; quests, doors, kills and drops still sync (host's setting, from the next session hosted)" },
 		{ "menu.voice_chat", "Voice chat" },
 		{ "menu.voice_chat_what", "hold the voice key to talk to friends" },
 		{ "menu.spoken_lines", "Spoken lines" },

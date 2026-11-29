@@ -27,8 +27,15 @@ namespace WorldSync
 	// Registers game event sinks. Call once game data is loaded.
 	void Install();
 
-	// The server welcomed us (the session's side of it goes through SessionSteps).
-	void OnWelcome(bool a_friendlyFire);
+	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
+	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot);
+	// The host changed the session's per-player loot rule as it runs (kSessionRules): played by from the next move.
+	void OnRules(bool a_perPlayerLoot);
+	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment
+	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
+	// loading into another host's) isn't judged by it (LootSync::SessionRule).
+	void OnSessionLeft();
 	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
