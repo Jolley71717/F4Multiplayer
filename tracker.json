@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T16:18:29+00:00",
+ "updated": "2026-11-29T16:19:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1074,6 +1074,14 @@
    "stage": 7,
    "note": "",
    "pr": 310
+  },
+  {
+   "id": "7tpk",
+   "title": "Fallout 4 VR support (post-1.0): separate build, no full body, VR UI, separate app id",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "post-1.0 idea (#699)"
   },
   {
    "id": "7tr3",
