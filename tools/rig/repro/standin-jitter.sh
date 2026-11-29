@@ -31,8 +31,9 @@
 # frame to frame: back-steps or reversals on more than 1% of its moving frames, or its step speed off its 300 ms average by more
 # than 15% mean or 40% p95), or plays a Direction more than 45 degrees off on more than 1% of them. The put path (M1) is printed
 # but is no bar: 2026-11-29 the glided put path was 7% off while the drawn body was 298% off and stepped back on 18% of its
-# frames (the engine walked it on along its heading between our updates, src/game/StandInMove.h). NO when every flat leg meets
-# them. VOID when the two are not near each other or no leg had a moving stand-in.
+# frames (the engine walked it on along its heading between our updates, src/game/StandInMove.h). Also YES when the stand-in's
+# drawn height misses the vertical bars (jitter.awk's V line, against the mover's own trace) on the jump, stairs or ledge leg.
+# NO when every flat leg meets them, and every one of those legs the vertical ones. VOID when the two are not near each other or no leg had a moving stand-in.
 # All the numbers are in $REPRO_OUT/report.txt either way.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -129,7 +130,7 @@ for M in $MOVERS; do
 			echo "== $M moves, $W watches: $leg (host: $hs | vm: $vs)"
 			sm=$(awk -f "$RIG/smooth.awk" -v who="ep$ID" -v label="M1/M2 stand-in as the $W draws it" "$WF"); echo "$sm"
 			awk -f "$RIG/smooth.awk" -v who=me -v label="M1/M2 the $M's player in their own game" "$MF"
-			ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the $W draws it" "$WF"); echo "$ji"
+			ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the $W draws it" "$WF" "$MF"); echo "$ji"
 			awk -f "$RIG/jitter.awk" -v who=sme -v label="S2 the $M's own player" "$MF"
 			# mirrored NPCs and game NPCs near the watcher (the control), those that moved in this leg
 			for e in $(awk -F, 'FNR > 1 && $2 ~ /^en/ { print $2 }' "$WF" | sort | uniq -c | sort -rn | awk '$1 > 60 { print $2 }' | head -3); do
@@ -144,6 +145,13 @@ for M in $MOVERS; do
 		# Back to the start after a flat leg, untraced: the course goes on one way, and the next leg's stand-in is to be drawn near
 		case " $FLAT " in *" $leg "*) home "$M" $MS ;; esac
 		[ "$leg" = alongside ] && home "$W" $WS
+		# The vertical bar (V), on the legs that go up or down
+		case " $leg " in *" jump "*|*" stairs "*|*" ledge "*)
+			vert=$(grep -F "  V drawn vertical against" <<<"$ji")
+			if grep -q " FAIL (bars" <<<"$vert"; then
+				BAD="$BAD [$M moves, $leg] drawn height: $(sed -E 's/^.* spans \([^)]*\) \| //; s/ \| (engine vertical|FAIL).*$//' <<<"$vert");"
+			fi ;;
+		esac
 		# The bars, on the flat legs only
 		case " $FLAT " in *" $leg "*) ;; *) continue ;; esac
 		drawn=$(grep -F "  D drawn path (what" <<<"$ji")

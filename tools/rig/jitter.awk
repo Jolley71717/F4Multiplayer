@@ -1,4 +1,5 @@
-# jitter.awk -v who=<ep2|en0001A4D2|sme> -v label=<text> [-v from=<ms> -v to=<ms>] <trace.csv>: the probe's numbers for one puppet
+# jitter.awk -v who=<ep2|en0001A4D2|sme> -v label=<text> [-v from=<ms> -v to=<ms>] [-v friend=sme] <trace.csv> [<friend's trace.csv>]: the
+# probe's numbers for one puppet
 # (rows a build writes with `trace start <hz> probe`, src/DevCommands.cpp TraceCmd), or for our own player as the sender (sme).
 # from/to keep only the rows stamped in that span (one leg of a course). Used by tools/rig/repro/standin-jitter.sh.
 #
@@ -30,12 +31,27 @@
 #                     jumps: 2026-11-29 the glided put path was 7% off and the drawn one far off (the engine walked the body
 #                     forward along its heading between our updates, StandInMove.h); with that walk held, the glide's steps
 #                     on the frame timer's time stalled and leapt on the time they were drawn (Puppets::GlideClock).
-# Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
+#   V  drawn vertical with the mover's own trace as a second file (their game's, its who=friend rows, sme by default): the
+#                     drawn height against the friend's own, the two traces lined up by the shift that best lays the drawn
+#                     path across the ground on theirs (their clocks may differ: the shift has the stand-in's delay in it too).
+#                     Over the spans the friend goes up or down faster than VMOVING (a jump, a fall off a ledge, stairs, a
+#                     curb), from 100 ms before to 250 ms after, each span's heights fitted within 40 ms more (its shape, not
+#                     its timing): how far the drawn height is off theirs (mean, p95), how far a frame's step up or down is
+#                     off theirs over that frame (p95, max), the worst of that after the friend lands (landing snap), steps
+#                     going down while they go up or the other way (z back-steps, over half a unit), and reversals while they
+#                     go steadily one way; with the engine's vertical columns, the engine's fall asked and applied a frame.
+#                     PASS when back-steps are at most 2%, reversals 1%, the height off theirs 1.5 u mean and 5 u p95, and the
+#                     landing snap 6 u. 2026-11-29: with the walk held, the engine's fall dropped the body 6-29 u under the
+#                     arc between our updates in a jump (StandInMove::Mode::kAll); glided, its height rounded the arc
+#                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
+)# Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose graph Direction (which is what we send) is
 # more than 45 degrees off the way they really went, for each camera (first/third person) and weapon state (out/away).
-BEGIN { FS = ","; MOVING = 100; OFF = 0.125 }
+BEGIN { FS = ","; MOVING = 100; OFF = 0.125; VMOVING = 60; if (friend == "") friend = "sme" }
 FNR == 1 { next }
+# V: the friend's own rows, from their game's trace (the second file)
+ARGIND == 2 { if (who != "sme" && $2 == friend && (nfr == 0 || $1 > Ft[nfr])) { nfr++; Ft[nfr] = $1; Fx[nfr] = $3; Fy[nfr] = $4; Fz[nfr] = $5 } next }
 $2 != who { next }
 (from != "" && $1 < from) || (to != "" && $1 > to) { next }
 function turn(a, b,   d) { d = a - b; if (d < 0) d = -d; while (d > 1) d -= 1; return d > 0.5 ? 1 - d : d }
@@ -64,6 +80,7 @@ who == "sme" {
 	# of the update that put it there, the one before this
 	Dt[n] = pw != "" ? pw : cw; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
+	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
 	speed = (n > 1 && dt > 0) ? sqrt((x - lx) ^ 2 + (y - ly) ^ 2) / dt * 1000 : 0
 	if ($8 > 0) { ftsum += $8; ftn++ }
 	if ($20 == -1) noctrl++
@@ -109,6 +126,7 @@ END {
 	printf "  drive: placed %d, glided %d, put on its path while gliding %d | gliding, off its path: mean %.2f p95 %.2f max %.2f u\n", \
 		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
 	drawn()
+	vertical()
 }
 # D: the drawn path's smoothness, frame to frame (see the top)
 function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc, s, ls, sx, sy, sz, st, dtt, rel, ac, m, an, rs, as, stalls, leaps, back, flips, bobs, mt, ea, ep, eh, en, pass, tw, wp, c, j, q) {
@@ -142,4 +160,62 @@ function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc,
 	if (en) printf "engine walk a frame: asked %.2f, applied %.2f u, held on %d/%d | ", ea / en, ep / en, eh, en
 	else printf "engine walk: no columns (an older build) | "
 	printf "%s (bars: back-steps and reversals 1%%, step speed 15%% mean, 40%% p95)\n", pass ? "PASS" : "FAIL"
+}
+# V: the friend's place at the time a_t of their trace, linearly between their rows (in FX, FY, FZ); 0 outside it
+function fat(a_t,   lo, hi, mid, a) {
+	if (nfr < 2 || a_t < Ft[1] || a_t > Ft[nfr]) return 0
+	lo = 1; hi = nfr
+	while (hi - lo > 1) { mid = int((lo + hi) / 2); if (Ft[mid] <= a_t) lo = mid; else hi = mid }
+	a = Ft[hi] > Ft[lo] ? (a_t - Ft[lo]) / (Ft[hi] - Ft[lo]) : 0
+	FX = Fx[lo] + (Fx[hi] - Fx[lo]) * a; FY = Fy[lo] + (Fy[hi] - Fy[lo]) * a; FZ = Fz[lo] + (Fz[hi] - Fz[lo]) * a
+	return 1
+}
+# V: how far the drawn path is across the ground from the friend's a_shift ms earlier (mean square, every a_every-th frame)
+function across(a_shift, a_every,   i, c, k) {
+	for (i = 2; i <= n; i += a_every) if (fat(Dt[i] - a_shift)) { c += (Dx[i] - FX) ^ 2 + (Dy[i] - FY) ^ 2; k++ }
+	return k >= 50 ? c / k : -1
+}
+# V: the drawn vertical against the friend's (see the top)
+function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we, sh, bs, bsc, e, er, ne, esum, se, ses, nse, sz, fdz, psz, pfdz, back, flips, na, lsnap, lastcore, spans, shs, pass, ez, ezp, en, fz1, fz0) {
+	if (!nfr) { printf "  V drawn vertical: no friend trace (give the mover's trace as a second file)\n"; return }
+	for (s = -3000; s <= 3000; s += 20) { c = across(s, 4); if (c >= 0 && (best == "" || c < bc)) { bc = c; best = s } }
+	if (best == "") { printf "  V drawn vertical: the two traces do not overlap\n"; return }
+	D = best; for (s = best - 20; s <= best + 20; s++) { c = across(s, 1); if (c >= 0 && c < bc) { bc = c; D = s } }
+	# the friend's height and vertical speed at the time each frame was drawn
+	for (i = 1; i <= n; i++) if (fat(Dt[i] - D)) { has[i] = 1; fz[i] = FZ; if (fat(Dt[i] - D - 40)) { fv[i] = (fz[i] - FZ) / 0.04; core[i] = fv[i] > VMOVING || fv[i] < -VMOVING } }
+	# its spans: the friend going up or down faster than VMOVING, from 100 ms before to 250 ms after (the take-off and the landing)
+	last = -1e18; for (i = 1; i <= n; i++) { if (core[i]) last = Dt[i]; if (has[i] && Dt[i] - last <= 250) arc[i] = 1 }
+	last = 1e18; for (i = n; i >= 1; i--) { if (core[i]) last = Dt[i]; if (has[i] && last - Dt[i] <= 100) arc[i] = 1 }
+	for (i = 2; i <= n; i++) {
+		if (!arc[i] || arc[i - 1]) continue
+		for (we = i; we < n && arc[we + 1]; we++);
+		ws = i; i = we; if (we - ws < 4) continue
+		spans++
+		# its shape, not its timing: the shift within 40 ms that fits the span's heights best
+		bs = 0; bsc = -1
+		for (sh = -40; sh <= 40; sh += 2) { c = 0; for (e = ws; e <= we; e++) if (fat(Dt[e] - D - sh)) c += (Dz[e] - FZ) ^ 2; if (bsc < 0 || c < bsc) { bsc = c; bs = sh } }
+		shs += bs < 0 ? -bs : bs
+		for (lastcore = we; lastcore > ws && !core[lastcore]; lastcore--);
+		psz = pfdz = 0
+		for (e = ws + 1; e <= we; e++) {
+			if (Dt[e] - Dt[e - 1] < 2 || Dt[e] - Dt[e - 1] > 200 || !fat(Dt[e - 1] - D - bs)) { psz = pfdz = 0; continue }
+			fz0 = FZ; if (!fat(Dt[e] - D - bs)) continue
+			fz1 = FZ; na++
+			er[++ne] = Dz[e] - fz1 < 0 ? fz1 - Dz[e] : Dz[e] - fz1; esum += er[ne]
+			sz = Dz[e] - Dz[e - 1]; fdz = fz1 - fz0
+			se = sz - fdz < 0 ? fdz - sz : sz - fdz; ses[++nse] = se
+			if (e > lastcore && se > lsnap) lsnap = se
+			if ((fdz > 0.5 || fdz < -0.5) && (sz > 0.5 || sz < -0.5) && sz * fdz < 0) back++
+			if ((sz > 0.5 || sz < -0.5) && (psz > 0.5 || psz < -0.5) && sz * psz < 0 && fdz * pfdz > 0 && (fdz > 0.5 || fdz < -0.5) && (pfdz > 0.5 || pfdz < -0.5)) flips++  # against a friend going steadily one way
+			psz = sz; pfdz = fdz
+			if (engz) { ez += Ez[e]; ezp += Ezp[e]; en++ }
+		}
+	}
+	if (na < 10) { printf "  V drawn vertical: too few frames moving up or down (%d): no jump, fall, ledge or stairs in this trace\n", na; return }
+	asort(er); asort(ses)
+	pass = back * 100 / na <= 2 && flips * 100 / na <= 1 && esum / ne <= 1.5 && pct(er, ne, 0.95) <= 5 && lsnap <= 6
+	printf "  V drawn vertical against the friend's (jumps, falls, ledges, stairs): %d frames in %d spans (friend's trace %d ms earlier, fitted %.0f ms more a span) | z off the friend's: mean %.1f, p95 %.1f u | a frame's z step off the friend's: p95 %.1f, max %.1f u | landing snap %.1f u | z back-steps %.1f%% | z reversals %.1f%% | ", \
+		na, spans, D, spans ? shs / spans : 0, esum / ne, pct(er, ne, 0.95), pct(ses, nse, 0.95), ses[nse], lsnap, back * 100 / na, flips * 100 / na
+	if (en) printf "engine vertical a frame: asked %.2f, applied %.2f u | ", ez / en, ezp / en
+	printf "%s (bars: z back-steps 2%%, reversals 1%%, z off 1.5 u mean, 5 u p95, landing snap 6 u)\n", pass ? "PASS" : "FAIL"
 }

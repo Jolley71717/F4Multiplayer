@@ -537,3 +537,49 @@ TEST("motion drive: on frames of uneven length it is even on the time its update
 	CHECK(even.backwards == 0);
 	CHECK(lagged.mean > 0.5f);
 }
+
+TEST("motion drive: a jump's height is the friend's when taken from the path, and rounded when glided")
+{
+	// A friend running along x jumps at 3 s: up 47 u in 0.3 s and down again in 0.3 s (the rig's jump, 2026-11-29), sent at
+	// 30 Hz with stamps up to 2 ms off, drawn 100 ms late, on 60 fps frames up to 30% uneven.
+	const auto height = [](float a_t) {
+		const float s = a_t - 3.0f;
+		return s <= 0.0f || s >= 0.6f ? 0.0f : 313.0f * s - 522.0f * s * s;
+	};
+	std::mt19937                          random{ 11 };
+	std::uniform_real_distribution<float> unit{ -1.0f, 1.0f };
+	std::vector<State>                    states;
+	for (float t = 0.0f; t < 6.0f; t += 1.0f / 30.0f) {
+		states.push_back({ t + 0.002f * unit(random) + 0.1f, { RUN * t, 0.0f, height(t) } });
+	}
+	std::ranges::sort(states, {}, &State::at);
+	MotionDrive::Tuning fromPath;
+	fromPath.heightFromPath = true;
+	MotionDrive::State path;
+	MotionDrive::State glided;
+	float              worstPath = 0.0f;
+	float              worstGlided = 0.0f;
+	float              peakPath = 0.0f;
+	int                downWhileRising = 0;
+	float              last = 0.0f;
+	for (const auto at : Frames(60.0f, 0.3f, 2.0f, 4.5f, 5)) {
+		const auto  pathNow = PathAt(states, Seconds(at), 0.1f);
+		const float truth = height(Seconds(at) - 0.1f);
+		const auto  a = MotionDrive::Advance(path, pathNow, at, fromPath);
+		const auto  b = MotionDrive::Advance(glided, pathNow, at);
+		if (Seconds(at) < 2.5f) {
+			last = a.position.z;
+			continue;  // started
+		}
+		worstPath = (std::max)(worstPath, std::abs(a.position.z - truth));
+		worstGlided = (std::max)(worstGlided, std::abs(b.position.z - truth));
+		peakPath = (std::max)(peakPath, a.position.z);
+		const float rising = height(Seconds(at) - 0.1f) - height(Seconds(at) - 0.1f - 0.016f);
+		downWhileRising += rising > 0.5f && a.position.z < last - 0.1f;
+		last = a.position.z;
+	}
+	CHECK(worstPath < 4.0f);            // the friend's arc, within the corner a 30 Hz path cuts at the landing
+	CHECK(peakPath > 47.0f - 1.5f);     // and its peak
+	CHECK(downWhileRising == 0);
+	CHECK(worstGlided > worstPath);     // glided, the average rounds the take-off and the landing
+}

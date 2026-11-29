@@ -257,6 +257,15 @@
   glide now steps on the time its update runs (`puppetdrive clock wall`, the default; `clock frame` is the timer's, as
   before); the D line times each drawn place by the update that put it there and weights each frame by how long it is
   shown.
+  The rig passed that on the flat (D: mean 6.5%, p95 25%, no stalls, no back-steps), and a jump still looked jittery:
+  with the walk held, the body dropped 6-29 u under the arc we put it on between two of our updates (the engine's fall, most
+  likely the vertical part `hold` kept: the probe's new vertical columns say) and our next update lifted it back.
+  `puppetdrive engine all` holds that too (its height is the
+  friend's alone, in a jump, off a ledge, on stairs). Glided, the height was also rounded by the drive's averaged
+  velocity (the peak 9 u under the friend's, the landing eased over 200 ms); a glide now takes its height from its path
+  (`puppetdrive vertical path`, the default; `vertical glide` as before), the way across the ground still glided.
+  jitter.awk's V line, given the mover's own trace too, measures the drawn height against theirs over every span they go
+  up or down.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

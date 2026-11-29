@@ -126,6 +126,22 @@ if command -v gawk >/dev/null 2>&1; then
 		out=$(made "$1" | gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  D drawn path')
 		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the drawn-path bar's self-test: push $1 should $2, got: ${out:-nothing}"
 	done
+	# Its vertical bar (V) on a made-up jump of the friend (their own trace's sme rows, up 47 u and down in 0.6 s), drawn
+	# 120 ms late: on the friend's arc (PASS), or dropped 20 u on every other frame in the air (FAIL, as the rig saw).
+	friend=$(mktemp)
+	jumped() {  # jumped <drop 0|1>: the watcher's ep1 rows; the friend's rows go to $friend
+		gawk -v drop="$1" -v out="$friend" 'function h(t,  s) { s = (t - 3000) / 1000; return s > 0 && s < 0.6 ? 313 * s - 522 * s * s : 0 }
+			BEGIN { print "ms,who,x,y,z" > out; for (t = 1000; t < 7000; t += 20) printf "%d,sme,%.2f,0,%.2f,90,300,0,0,0,0,0\n", t, t * 0.3, h(t) > out
+				print "ms,who,x,y,z"; for (i = 1; i < 290; i++) { w = 1100 + i * 20; d = w - 20 - 120; z = h(d) - (drop && h(d) > 0 && i % 2 ? 20 : 0)
+					printf "%d,ep1,%.2f,0,%.2f,90,300,20,1,%.2f,0,%.2f,%.2f,0,%.2f,1,%.2f,0,%.2f,0,0,1,0,0,300,0,0.25,0.25,0.25,0,1,0,%d,0,0,1,0\n", w, (w - 120) * 0.3, h(w - 120), d * 0.3, h(d), d * 0.3, z, d * 0.3, z, w } }'
+	}
+	for case in "0 PASS" "1 FAIL"; do
+		set -- $case
+		rows=$(jumped "$1")
+		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  V drawn vertical')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the vertical bar's self-test: drop $1 should $2, got: ${out:-nothing}"
+	done
+	rm -f "$friend"
 else
 	missing_tool tools/rig/jitter.awk gawk
 fi

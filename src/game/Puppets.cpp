@@ -109,6 +109,7 @@ namespace Puppets
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
 		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kLet };  // SetEngineMove
 		std::atomic<GlideClock>                       glideClock{ GlideClock::kWall };       // SetGlideClock
+		std::atomic<GlideVertical>                    glideVertical{ GlideVertical::kPath };  // SetGlideVertical
 		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
 		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
 
@@ -949,7 +950,7 @@ namespace Puppets
 			row.speedSent = a_puppet.target.speed;
 			row.flags = a_puppet.target.flags;
 			row.engine = a_puppet.engineTally;
-			row.engineHeld = engineMove.load(std::memory_order_relaxed) == StandInMove::Mode::kHold;
+			row.engineHeld = engineMove.load(std::memory_order_relaxed) != StandInMove::Mode::kLet;
 			return row;
 		}
 
@@ -1111,6 +1112,7 @@ namespace Puppets
 						path.Add({ placeAt, puppet->target.position.x, puppet->target.position.y, puppet->target.position.z, puppet->target.heading });
 					}
 					MotionDrive::Tuning tuning;
+					tuning.heightFromPath = glideVertical.load(std::memory_order_relaxed) == GlideVertical::kPath;
 					if (puppet->target.lookAhead > 0.0f) {
 						tuning.lookAhead = puppet->target.lookAhead;
 					}
@@ -1332,7 +1334,8 @@ namespace Puppets
 
 		// The engine's movement controller walks an actor through this slot (StandInMove.h): for a puppet our update places, it
 		// walked the body forward along its heading at the desired speed we give its legs, between our update and the frame's
-		// drawing. Held (puppetdrive engine hold), such a puppet keeps only the vertical part; every other actor, a puppet
+		// drawing. Held (puppetdrive engine hold), such a puppet keeps only the vertical part, and all held (engine all) not that
+		// either (in the air it is the fall that drops the body under its arc); every other actor, a puppet
 		// furniture holds, one its own AI drives for a while and a dead mirror get the engine's delta. The delta of every
 		// puppet is tallied for the probe either way.
 		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
@@ -1342,6 +1345,7 @@ namespace Puppets
 				return;
 			}
 			const StandInMove::Delta asked{ a_delta.x, a_delta.y, a_delta.z };
+			const auto               mode = engineMove.load(std::memory_order_relaxed);
 			bool                     hold = false;
 			bool                     puppet = false;
 			{
@@ -1349,8 +1353,8 @@ namespace Puppets
 				if (const auto entry = Find(a_this)) {
 					puppet = true;
 					const bool aiAllowed = std::chrono::steady_clock::now() < entry->aiUntil;
-					hold = StandInMove::Holds(engineMove.load(std::memory_order_relaxed), entry->putLast, aiAllowed);
-					entry->engineTally.Add(asked, StandInMove::Kept(asked, hold));
+					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
+					entry->engineTally.Add(asked, StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet));
 				}
 			}
 			if (!hold) {
@@ -1364,6 +1368,9 @@ namespace Puppets
 			RE::NiPoint3A kept = a_delta;
 			kept.x = 0.0f;
 			kept.y = 0.0f;
+			if (mode == StandInMove::Mode::kAll) {
+				kept.z = 0.0f;  // its fall too: its height is the friend's (StandInMove.h)
+			}
 			originalApplyMovement(a_this, a_timeDelta, kept, a_angleDelta);
 		}
 
@@ -2037,7 +2044,7 @@ namespace Puppets
 	void SetEngineMove(StandInMove::Mode a_mode)
 	{
 		if (engineMove.exchange(a_mode, std::memory_order_relaxed) != a_mode) {
-			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kHold ? "held" : "let through");
+			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kAll ? "held, and its fall" : a_mode == StandInMove::Mode::kHold ? "held" : "let through");
 		}
 	}
 
@@ -2058,9 +2065,21 @@ namespace Puppets
 		return glideClock.load(std::memory_order_relaxed);
 	}
 
+	void SetGlideVertical(GlideVertical a_vertical)
+	{
+		if (glideVertical.exchange(a_vertical, std::memory_order_relaxed) != a_vertical) {
+			REX::INFO("Puppets: gliding, its height {}", a_vertical == GlideVertical::kPath ? "from its path" : "glided with the rest");
+		}
+	}
+
+	GlideVertical GetGlideVertical()
+	{
+		return glideVertical.load(std::memory_order_relaxed);
+	}
+
 	std::string DescribeEngineMove()
 	{
-		return std::format("engine={} engineHeld={} engineLet={}", engineMove.load(std::memory_order_relaxed) == StandInMove::Mode::kHold ? "hold" : "let",
+		return std::format("engine={} engineHeld={} engineLet={}", StandInMove::Name(engineMove.load(std::memory_order_relaxed)),
 			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed));
 	}
 

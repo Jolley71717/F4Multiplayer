@@ -71,6 +71,17 @@ namespace Puppets
 	};
 	void SetGlideClock(GlideClock a_clock);
 	[[nodiscard]] GlideClock GetGlideClock();
+	// Gliding, where its height comes from: its path at the time of the update, as placing has it (kPath), or glided with the rest
+	// (kGlide, as PR 686 had it), which rounds a jump's arc: the drive's velocity is the path's averaged over the next
+	// 100 ms and eased, so a jump peaked 9 u under the friend's on the rig and eased into its landing over 200 ms
+	// (MotionDrive::Tuning::heightFromPath). Dev: puppetdrive vertical. Any thread.
+	enum class GlideVertical : std::uint8_t
+	{
+		kPath,
+		kGlide,
+	};
+	void SetGlideVertical(GlideVertical a_vertical);
+	[[nodiscard]] GlideVertical GetGlideVertical();
 	// Whether the engine's own walk of a puppet our update places is let through or held (StandInMove.h: its movement
 	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
 	void SetEngineMove(StandInMove::Mode a_mode);
