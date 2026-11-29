@@ -1,7 +1,7 @@
 {
  "release": "0.24.0",
  "known_issues": [],
- "updated": "2026-11-29T19:54:09+00:00",
+ "updated": "2026-11-29T20:03:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2447,8 +2447,8 @@
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "691 and 696 both reviewed 2026-11-29; rig run together in progress",
+   "stage": 2,
+   "note": "Rig 2026-11-29: stand-in not seated (engine refuses the snap); being fixed",
    "pr": 696
   },
   {
@@ -2758,8 +2758,9 @@
    "title": "Load doors: only one player at a time; others wait ~5 s for Enter (5 players: 30 s)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Fix in a PR; GitHub build and tests pass; needs review, then a rig test"
+   "stage": 5,
+   "note": "Rig: reproduced on main, fixed both directions; merged 2026-11-29, ships in 0.25.0",
+   "pr": 700
   },
   {
    "id": "j9dz",
@@ -2856,8 +2857,8 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "691 and 696 both reviewed 2026-11-29; rig run together in progress",
+   "stage": 2,
+   "note": "Rig 2026-11-29: no double bird, but a hidden copy is placed and removed every 2 s; being fixed",
    "pr": 696
   },
   {
