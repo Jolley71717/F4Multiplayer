@@ -410,7 +410,8 @@ character your game places where your friend is, and moves as they move.
   list says where every friend is, and your compass marks friends in the same interior as you, or outside in the
   same land (the Commonwealth, Far Harbor, Nuka-World), however far. The Pip-Boy's world map shows each friend in
   that land with their name, in their compass color and shape (a friend indoors at the door out, faded), and the
-  local map shows friends on it.
+  local map shows friends on it. Your own arrow is drawn over friends' marks, so you can still tell which way you
+  face with a friend beside you; `fFriendsOnMapScale` (1.0) sets how big their marks and names are.
 - **How they look:** their own face, hair, skin, face paint and sculpting, their sex and body shape (and their
   LooksMenu body sliders if you both have LooksMenu). If another mod has changed the part of the game that builds
   faces, friends keep a settler's face instead (the log says so).
