@@ -763,6 +763,22 @@ namespace StageRules
 		{ 2, 0x002833, 1, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
 		{ 2, 0x002833, 2, kMoves | kDebug, 20 },  // MoveTo DLC01MQ04HagenStart [a quickstart]
 		{ 2, 0x002833, 3, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
+		// Automatron's Rogue Robot jobs, shared by their run (RadiantRules::TRIGGERED; tools/questscan.ps1 -Companion
+		// -Quests DLC01MQPostQuestRadiant, checked by hand). Their 20 hands the job out: the robot's or its victim's first
+		// line, the objective shown and DLC01PlayerOnRadiant set (EACH's acts); the scenes' and travellers' 20 also sends
+		// the current companion's affinity event, the owner's companion's alone (kEach). The assaults' 40 (the attackers
+		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
+		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
+		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
+		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
+		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x008508, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
 		{ 3, 0x000801, 2, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartLockerRoomEntrance (by DLC04MQ01Gauntlet 6) [a quickstart]
@@ -7798,7 +7814,14 @@ namespace StageRules
 	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and 5 would show its 120 again on a
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
-	// the lower one itself. Read by hand. Sorted by file, quest, the higher stage and the stage.
+	// the lower one itself.
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
+	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
+	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
+	// that game for the whole job (the rig, 2026-11-28: both players at the box). Taken until 200 (the job done: its 500
+	// clears the global, and a 20 after it would leave it at 1). The scenes and the travellers have no 30.
+	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
 		std::uint8_t  file;   // File
@@ -7809,15 +7832,22 @@ namespace StageRules
 	};
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box
+		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
 	// isn't done here yet. Settled here, then, only once it is done here (QuestSync's IsSettled). a_done(stage) says whether
-	// that stage of the same quest is done in this game.
+	// that stage of the same quest is done in this game. Never for a quest that doesn't run here (a_running): its higher
+	// stage done says it ran and stopped, and the lower stage set now would start it again with nothing of the run (an
+	// assault's 20 waiting in the queue as its run was stopped here, its 1000 done: DLC01PlayerOnRadiant set to 1 by an
+	// empty job). Passed then as before, behind the quest's current stage.
 	template <class Done>
-	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Done&& a_done)
+	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_running, Done&& a_done)
 	{
-		return std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
+		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
 	}
@@ -8448,6 +8478,17 @@ namespace StageRules
 		{ 0, 0x16454E, 600, Act::kCompleteQuest },
 		{ 0, 0x1666C5, 255, Act::kComplete, NO_ALIAS, 0, 50 },  // COMCaitQuest
 		{ 0, 0x1666C5, 255, Act::kCompleteQuest },
+		// Automatron's Rogue Robot scenes and travellers (RadiantRules::TRIGGERED): their 20 shows the job and marks the
+		// player on one (DLC01PlayerOnRadiant, which keeps Ada's next job from being handed out and its 500 clears); the
+		// affinity event it also sends is the owner's companion's. The assaults' 20 and every 200 are plain stages.
+		{ 2, 0x003E8F, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E8F, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },  // DLC01PlayerOnRadiant
+		{ 2, 0x003E90, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x003E90, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x008508, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x008508, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x00D5FC, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene02
+		{ 2, 0x00D5FC, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
 	};
 
 	// Which game drives a companion's quest: the one whose own scripts took it on, which runs every stage of it with its
@@ -8869,6 +8910,32 @@ namespace StageRules
 	{
 		const auto rule = Find(a_file, a_quest, a_stage);
 		return rule && (rule->flags & kEach);
+	}
+
+	// The quest's kEach stages, ascending (RULES is sorted: one range looked up, not the whole table walked).
+	inline std::vector<std::uint16_t> EachStages(File a_file, std::uint32_t a_quest)
+	{
+		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest };
+		const auto proj = [](const Rule& a_rule) { return std::tuple{ a_rule.file, a_rule.quest }; };
+		const auto [first, last] = std::ranges::equal_range(RULES, key, {}, proj);
+		std::vector<std::uint16_t> out;
+		for (auto it = first; it != last; ++it) {
+			if (it->flags & kEach) {
+				out.push_back(it->stage);
+			}
+		}
+		return out;
+	}
+
+	// The objective a stage's EACH acts show (kShow), if any.
+	inline std::optional<std::uint16_t> ShownBy(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (const auto& each : EachOf(a_file, a_quest, a_stage)) {
+			if (each.act == Act::kShow) {
+				return static_cast<std::uint16_t>(each.value);
+			}
+		}
+		return std::nullopt;
 	}
 
 	// The console lines an act is done by, given the ids it reads resolved in this game: the quest, the reference (its
