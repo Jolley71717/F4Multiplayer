@@ -4097,6 +4097,10 @@ pdb matches it), before any rig run:
   the motion type and velocity field of a corpse's bone bodies, whether a velocity set on one is still there a frame
   later, which way of moving a whole ragdoll holds (its bone bodies, `setpos`, or the saved pose of a loaded corpse), and
   what a blast or a bump does to a corpse's bodies. `tools/rig/repro/body-move.sh` shows the bug and runs the probes.
+- Seen on the rig (0.24.0, 2026-11-28): a frag grenade the host threw went off 115 units from a corpse, which flew 220 units
+  in the host's game and 91 in the VM's (each game's own blast): they then lay 183 apart. A grab needs the crosshair on the
+  body from within the activate pick's 180 units of the eye, so a walk to the reference (which stays where the NPC died)
+  is not enough: the script walks to the body's 3D and checks that the crosshair names it before E goes down.
 
 ## Destructible objects (src/game/Destructibles.cpp, DestructionRules.h)
 
