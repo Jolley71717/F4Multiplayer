@@ -1683,6 +1683,8 @@ namespace Spawns
 			if (!out.vehicle) {
 				return out;
 			}
+			// Ridden by a friend's stand-in, seated in it: never taken from under it either.
+			out.ridden = RemotePlayers::StandInRides(copyActor);
 			if (const auto ride = OurVehicle()) {
 				if (copyActor && ride == copyActor) {
 					out.ridden = true;
@@ -1707,7 +1709,8 @@ namespace Spawns
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const auto other = theirs.IdOf(actor->GetFormID());
-				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, placed)) {
+				// A dead one (a bird shot down) is a wreck, no vehicle to keep clear of.
+				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, placed, actor->IsDead(false))) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const float off = RemoteEdits::Distance(SpotOf(actor), at);
@@ -2823,7 +2826,8 @@ namespace Spawns
 					look.facts = LookAroundVehicle(id, *copy, from, ref.get(), facts.copyAt);
 				} else if (look.facts.vehicle) {
 					const auto ride = OurVehicle();
-					look.facts.ridden = ride && ref && ride == ref.get();
+					const auto copyActor = ref ? ref->As<RE::Actor>() : nullptr;
+					look.facts.ridden = (ride && copyActor && ride == copyActor) || RemotePlayers::StandInRides(copyActor);
 				}
 				facts.vehicle = look.facts;
 				const auto keep = SpawnBook::VehicleWhy(facts.vehicle, copy->local != 0);

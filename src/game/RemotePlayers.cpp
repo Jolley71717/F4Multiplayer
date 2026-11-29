@@ -3024,6 +3024,21 @@ namespace RemotePlayers
 		return a_frame && LeaveOf(a_frame) == FriendFrame::Leave::kWait;
 	}
 
+	bool StandInRides(const RE::Actor* a_vehicle)
+	{
+		if (!a_vehicle) {
+			return false;
+		}
+		for (const auto& [id, remote] : players) {
+			const auto actor = GetActor(remote);
+			const auto in = actor ? Puppets::FurnitureOf(actor) : RE::NiPointer<RE::TESObjectREFR>{};
+			if (in && in.get() == a_vehicle) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	void NoteKeptThroughSave(RE::TESObjectREFR* a_frame)
 	{
 		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;

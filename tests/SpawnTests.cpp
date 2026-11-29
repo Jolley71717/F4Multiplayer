@@ -1768,6 +1768,30 @@ TEST("spawns: which other vehicles a vehicle's copy keeps clear of: ours always,
 	// Never itself.
 	CHECK(!VehicleCounts(false, true, A, A, false));
 	CHECK(!VehicleCounts(false, true, A, A, true));
+	// A dead one, ours or a copy (a bird shot down on the pad): a wreck, which holds back no living friend's bird.
+	CHECK(!VehicleCounts(true, false, 0, A, false, true));
+	CHECK(!VehicleCounts(true, false, 0, A, true, true));
+	CHECK(!VehicleCounts(false, true, A, B, false, true));
+	CHECK(!VehicleCounts(false, true, A, B, true, true));
+	// Alive, as above.
+	CHECK(VehicleCounts(true, false, 0, A, false, false));
+}
+
+TEST("spawns: a vehicle's copy a friend's stand-in rides is never taken, even beside one of our own birds")
+{
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;
+	constexpr std::uint32_t COPY = 0xFF001383;
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+	theirs.Placed(THEIRS, COPY, T0);
+	// A quest flight with an escort bird of ours 900 units off: a copy nobody rides goes.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 900.0f }), T0) == Act::kDiscard);
+	// The friend's stand-in sits in our copy of their bird (ridden: RemotePlayers::StandInRides): it stays, under it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .nearest = 900.0f }), T0) == Act::kNone);
+	// So with our own ride beside it too.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .ourRide = 300.0f, .nearest = 15.0f }), T0) == Act::kNone);
+	// Its stand-in out of it: the copy goes.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = false, .ourRide = 300.0f }), T0) == Act::kDiscard);
 }
 
 TEST("spawns: a vehicle's rules never take a copy that would still be placed, and touch nothing but vehicles")

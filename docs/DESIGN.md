@@ -855,9 +855,12 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   game's and the same quest's or encounter's (`StandsFor`), is within 4096 units of where their game has theirs
   (`VEHICLE_SAME_RIDE`: its answer; the friend is still seen, as their stand-in), and none within 1772 units of another
   vehicle here (`VEHICLE_CLEARANCE`: two vertibirds' half-diagonals, 822 each, and 128 to get off), ours or another
-  friend's copy placed before it (`VehicleCounts`: of two placed copies that drift together, the higher spawn id goes,
-  in every game). A copy is withheld from 256 units farther than it is taken (`VEHICLE_MARGIN`), so it is not placed
-  and deleted over and over at the edge, and one our player rides is never taken. `Spawns::LookAroundVehicle` looks
+  friend's copy placed before it (`VehicleCounts`: of two placed copies that drift together, the one under the higher
+  spawn id goes, so they never go for each other in turn; with three players or more each game's own vehicle is no copy
+  there, so games may keep different ones). A dead vehicle (a bird shot down) is a wreck and counts for neither rule. A
+  copy is withheld from 256 units farther than it is taken (`VEHICLE_MARGIN`), so it is not placed and deleted over and
+  over at the edge, and one our player or a friend's stand-in rides (`RemotePlayers::StandInRides`: seated in it) is
+  never taken. `Spawns::LookAroundVehicle` looks
   once a second. `net status`: `vehicleCopiesWithheld=` and `vehicleCopiesGone=`; the log says `gets no copy here` or
   `goes`, with the reason and the distance.
 - A living copy goes when its player leaves it 9000 units behind (placed again on coming back), when its cell

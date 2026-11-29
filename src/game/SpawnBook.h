@@ -374,7 +374,8 @@ namespace SpawnBook
 	// - A vehicle's copy never stands within VEHICLE_CLEARANCE of another vehicle here (one of our own game's, or another
 	//   friend's copy placed before it): not placed there, and a placed one that comes there goes. Two birds that close
 	//   overlap, and a rider of either may have no room to get off.
-	// A copy our player rides is never taken from under them. Each rule withholds a copy from a little farther than it
+	// A copy our player or a friend's stand-in rides is never taken from under them. A vehicle that is dead (a bird shot
+	// down) counts for neither rule: a wreck is no ride, and keeps no living friend's bird away. Each rule withholds a copy from a little farther than it
 	// discards one (VEHICLE_MARGIN), so a copy at the edge is not placed and deleted over and over.
 	constexpr float VEHICLE_SAME_RIDE = 4096.0f;
 	// Two vertibirds' half-diagonals (their bounds are +-558 by +-603 units: 822 each) and a rider's room to get off.
@@ -385,7 +386,7 @@ namespace SpawnBook
 	struct VehicleFacts
 	{
 		bool                 vehicle = false;  // the spawn is a vehicle (its race is a vertibird's, or it has passenger mounts)
-		bool                 ridden = false;   // our player rides our copy of it
+		bool                 ridden = false;   // our player, or a friend's stand-in, rides our copy of it
 		std::optional<float> ourRide;          // how far from where their game has it the vehicle our player rides is, when that one is our own game's and stands for it
 		std::optional<float> nearest;          // how far from it the nearest other vehicle here is (ours, or a copy placed before it)
 	};
@@ -413,11 +414,17 @@ namespace SpawnBook
 		return VehicleKeep::kFree;
 	}
 
-	// Whether another vehicle here counts against a friend's vehicle's copy (VehicleFacts::nearest): our own game's always;
-	// another friend's copy only if it is placed and, for a copy placed already, only one under a lower spawn id, so of two
-	// copies that drift together the same one stays in every game, and neither goes for the other in turn.
-	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed)
+	// Whether another living vehicle here counts against a friend's vehicle's copy (VehicleFacts::nearest): our own game's
+	// always; another friend's copy only if it is placed and, for a copy placed already, only one under a lower spawn id,
+	// so of two copies that drift together the one under the higher id goes and they never go for each other in turn.
+	// Which copies a game holds differs between games with three players or more (each game holds no copy of its own
+	// vehicle, which stands there as its own), so another game may keep a different one: this only keeps each game clear.
+	// A dead one (a bird shot down, a_dead) is a wreck and never counts.
+	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed, bool a_dead = false)
 	{
+		if (a_dead) {
+			return false;
+		}
 		if (a_ownGame) {
 			return true;
 		}
