@@ -287,3 +287,157 @@ TEST("npc gear: a robot handed off keeps the first runner's build in every game"
 	REQUIRE(gear);
 	CHECK(gear->actorMods == stock);
 }
+
+// 0.25.0: the rest of what the NPC's game rolled (src/game/RolledGear.h): the armor and weapons it carries and the mods on
+// what it wears, so a friend's copy is given and has taken what its own roll differs in.
+namespace
+{
+	constexpr std::uint32_t KNIFE = 0x0002F21A;
+	constexpr std::uint32_t GOGGLES = 0x0001A2B4;
+
+	Protocol::NpcEquipment Rolled()
+	{
+		Protocol::NpcEquipment gear{ 7, RAIDER, { PIPE_PISTOL, RAIDER_LEATHERS } };
+		gear.rolledRead = true;
+		gear.carried = { KNIFE, GOGGLES };
+		gear.mods = { { PIPE_PISTOL, 4, { { 0x0100A1B2, 0, 1 }, { 0x0100A1B3, 2, 0 } } } };
+		return gear;
+	}
+}
+
+TEST("protocol: NPC equipment carries its rolled gear: what it carries and its worn items' mods")
+{
+	const auto gear = Rolled();
+	const auto decoded = Protocol::DecodeNpcEquipment(Protocol::Encode(gear, MT::kNpcEquipment));
+	REQUIRE(decoded);
+	CHECK(*decoded == gear);
+	// Said with nothing carried and no mods: still said (everything it has is what it wears).
+	Protocol::NpcEquipment worn{ 7, RAIDER, { RAIDER_LEATHERS } };
+	worn.rolledRead = true;
+	CHECK(Protocol::DecodeNpcEquipment(Protocol::Encode(worn, MT::kNpcEquipment)) == worn);
+	// Not said: none of it goes, whatever the lists held.
+	auto unsaid = gear;
+	unsaid.rolledRead = false;
+	const auto quiet = Protocol::DecodeNpcEquipment(Protocol::Encode(unsaid, MT::kNpcEquipment));
+	REQUIRE(quiet);
+	CHECK(!quiet->rolledRead);
+	CHECK(quiet->carried.empty());
+	CHECK(quiet->mods.empty());
+	CHECK(quiet->items == gear.items);
+}
+
+TEST("protocol: NPC rolled gear past the wire's bounds is not said, never said in part")
+{
+	// More carried than the wire holds: not said at all (a list that is not everything would strip a friend's copy).
+	auto many = Rolled();
+	many.carried.assign(Protocol::MAX_EQUIPMENT + 1, KNIFE);
+	const auto cut = Protocol::DecodeNpcEquipment(Protocol::Encode(many, MT::kNpcEquipment));
+	REQUIRE(cut);
+	CHECK(!cut->rolledRead);
+	CHECK(cut->carried.empty());
+	// More worn than the wire holds (the worn list is cut): not said either.
+	auto dressed = Rolled();
+	dressed.items.assign(Protocol::MAX_EQUIPMENT + 1, RAIDER_LEATHERS);
+	const auto worn = Protocol::DecodeNpcEquipment(Protocol::Encode(dressed, MT::kNpcEquipment));
+	REQUIRE(worn);
+	CHECK(worn->items.size() == Protocol::MAX_EQUIPMENT);
+	CHECK(!worn->rolledRead);
+	// Exactly as many as it holds: said.
+	auto full = Rolled();
+	full.carried.assign(Protocol::MAX_EQUIPMENT, KNIFE);
+	const auto whole = Protocol::DecodeNpcEquipment(Protocol::Encode(full, MT::kNpcEquipment));
+	REQUIRE(whole);
+	CHECK(whole->rolledRead);
+	CHECK(whole->carried.size() == Protocol::MAX_EQUIPMENT);
+	// Mods of an item it doesn't wear, or a second entry for one, are not sent; an item's mods past MAX_ITEM_MODS are cut.
+	auto odd = Rolled();
+	odd.mods.push_back({ KNIFE, 1, { { 0x0100A1B4, 0, 0 } } });
+	odd.mods.push_back({ PIPE_PISTOL, 1, {} });
+	odd.mods[0].mods.assign(Protocol::MAX_ITEM_MODS + 3, Protocol::ItemMod{ 0x0100A1B2, 0, 0 });
+	const auto sent = Protocol::DecodeNpcEquipment(Protocol::Encode(odd, MT::kNpcEquipment));
+	REQUIRE(sent);
+	REQUIRE(sent->mods.size() == 1u);
+	CHECK(sent->mods[0].item == PIPE_PISTOL);
+	CHECK(sent->mods[0].mods.size() == Protocol::MAX_ITEM_MODS);
+}
+
+TEST("protocol: NPC rolled gear that breaks its rules is refused")
+{
+	const auto good = Protocol::Encode(Rolled(), MT::kNpcEquipment);
+	// The byte after the frame: only bit 0 means anything.
+	const auto rolledAt = 1 + 4 + 4 + 1 + 2 * 4 + 1 + 4;  // type, player, ref, count, 2 items, mods flag, frame
+	REQUIRE(good[rolledAt] == 1);
+	auto packet = good;
+	packet[rolledAt] = 2;
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// A carried count past MAX_EQUIPMENT.
+	packet = good;
+	packet[rolledAt + 1] = static_cast<std::uint8_t>(Protocol::MAX_EQUIPMENT + 1);
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// Mods for an item the worn list doesn't name.
+	const auto modsAt = rolledAt + 1 + 1 + 2 * 4;  // carried count, 2 carried, then the mods' count
+	packet = good;
+	REQUIRE(packet[modsAt] == 1);
+	packet[modsAt + 1] = 0x99;  // the entry's item, its low byte
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// A mod made at runtime.
+	auto runtime = Rolled();
+	runtime.mods[0].mods[0].mod = 0xFF000801;
+	CHECK(!Protocol::DecodeNpcEquipment(Protocol::Encode(runtime, MT::kNpcEquipment)));
+	// A mods count past MAX_EQUIPMENT, an item's past MAX_ITEM_MODS.
+	packet = good;
+	packet[modsAt] = static_cast<std::uint8_t>(Protocol::MAX_EQUIPMENT + 1);
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	packet = good;
+	packet[modsAt + 1 + 4 + 2] = static_cast<std::uint8_t>(Protocol::MAX_ITEM_MODS + 1);
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	// The same item's mods twice.
+	auto twice = Rolled();
+	const auto one = Protocol::Encode(twice, MT::kNpcEquipment);
+	std::vector<std::uint8_t> doubled(one.begin(), one.begin() + static_cast<std::ptrdiff_t>(modsAt));
+	doubled.push_back(2);
+	const std::vector<std::uint8_t> entry(one.begin() + static_cast<std::ptrdiff_t>(modsAt) + 1, one.end());
+	doubled.insert(doubled.end(), entry.begin(), entry.end());
+	doubled.insert(doubled.end(), entry.begin(), entry.end());
+	CHECK(!Protocol::DecodeNpcEquipment(doubled));
+	// Cut short, or a byte too many.
+	packet = good;
+	packet.pop_back();
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+	packet = good;
+	packet.push_back(0);
+	CHECK(!Protocol::DecodeNpcEquipment(packet));
+}
+
+TEST("npc gear: the owner's rolled gear reaches the others and a newcomer whole")
+{
+	Fixture f;
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	REQUIRE(alice);
+	f.fake->Deliver(1, Claim(RAIDER));
+	REQUIRE(f.fake->WaitFor(2, Type(MT::kActorOwners)));
+	f.fake->Take(2);
+
+	auto report = Rolled();
+	report.playerId = 0;
+	f.fake->Deliver(1, Protocol::Encode(report, MT::kReportNpcEquipment));
+	const auto packet = f.fake->WaitFor(2, Type(MT::kNpcEquipment));
+	REQUIRE(packet);
+	const auto gear = Protocol::DecodeNpcEquipment(*packet);
+	REQUIRE(gear);
+	CHECK(gear->playerId == alice->playerId);
+	CHECK(gear->rolledRead);
+	CHECK(gear->carried == report.carried);
+	CHECK(gear->mods == report.mods);
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
+	const auto told = f.fake->WaitFor(3, Type(MT::kNpcEquipment));
+	REQUIRE(told);
+	const auto late = Protocol::DecodeNpcEquipment(*told);
+	REQUIRE(late);
+	CHECK(late->rolledRead);
+	CHECK(late->items == report.items);
+	CHECK(late->carried == report.carried);
+	CHECK(late->mods == report.mods);
+}

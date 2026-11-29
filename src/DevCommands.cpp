@@ -3554,6 +3554,14 @@ namespace DevCommands
 				Protocol::IsShareableRef(actor->GetFormID()), actor->IsDead(false), actor->Get3D() != nullptr, NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())));
 		}
 
+		// gear <refHex>: an NPC's armor and weapons here (worn, carried, the worn items' mods) under the session's id for it, and
+		// its owner's last report: the line two games compare for one NPC (a spawn by its spawn id, sid=, in both).
+		std::string Gear(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? NpcSync::DescribeGear(*id) : "error: usage: gear <refHex>";
+		}
+
 		// mirror <refHex>: why an NPC is or isn't mirrored here.
 		std::string Mirror(std::string_view a_args)
 		{
@@ -5690,6 +5698,7 @@ namespace DevCommands
 			Entry{ "piplight", PipLight },
 			Entry{ "sneak", Sneak },
 			Entry{ "motion", MotionInfo },
+			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },

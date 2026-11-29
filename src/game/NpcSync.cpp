@@ -4,6 +4,7 @@
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
 #include "game/CreatureGait.h"
+#include "game/Companions.h"
 #include "game/Dialogue.h"
 #include "game/EnableParents.h"
 #include "game/Equipment.h"
@@ -35,6 +36,7 @@
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RetryBudget.h"
+#include "game/RolledGear.h"
 #include "game/RollHook.h"
 #include "game/Rolls.h"
 #include "game/SaveGuard.h"
@@ -231,6 +233,17 @@ namespace NpcSync
 		// Mirrored NPCs whose owner's gear could not go on yet (Equipment::ReadyForItems: no 3D yet, or a new one): dressed in a later
 		// frame, from knownGear (WearOrLater, RetryWears).
 		std::unordered_set<std::uint32_t>                             wearLater;
+		// The owner's last report of a mirrored NPC that says its rolled gear (NpcEquipment::rolledRead): our copy is dressed to
+		// it (Equipment::WearRolled, RolledGear.h), given and taken what its own roll differs in. A gun of it only taken away is
+		// dressed again at dressAgainAt (StandInGear::REGIVE_GAP). rolledBook gives up on a copy the engine keeps undoing.
+		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>     knownRolled;
+		std::unordered_map<std::uint32_t, Clock::time_point>          dressAgainAt;
+		RolledGear::Book                                              rolledBook;
+		std::uint32_t                                                 rolledDressings = 0;  // dressings that changed something
+		std::uint32_t                                                 rolledTaken = 0;
+		std::uint32_t                                                 rolledGiven = 0;
+		std::uint32_t                                                 rolledOwn = 0;  // copies left to their own gear: a companion's, a settler's
+		std::unordered_set<std::uint32_t>                             rolledOwnSaid;
 		// The mods on a mirrored NPC's own reference (a robot's parts: ActorMods), as its owner reported them: given to our
 		// copy one Papyrus call at a time (ApplyActorMods), the call in flight told done by the VM (ModCallDone). A call not
 		// answered in MOD_CALL_WAIT lets the other copies' calls go on, but its own NPC stays in flight until it is (modCallBook).
@@ -1051,6 +1064,16 @@ namespace NpcSync
 					continue;
 				}
 				Protocol::NpcEquipment report{ 0, id, Equipment::Read(actor) };
+				// What its game rolled besides (0.25.0, RolledGear.h): the armor and weapons it carries and the mods on what it
+				// wears, so a friend's copy is made to match. Not for a dead one (its corpse is the shared loot's) or one with
+				// nothing at all yet (an inventory the engine hasn't filled would strip every copy of its roll).
+				if (!actor->IsDead(false)) {
+					if (auto carried = Equipment::ReadCarried(actor); carried && report.items.size() < Protocol::MAX_EQUIPMENT && (!report.items.empty() || !carried->empty())) {
+						report.rolledRead = true;
+						report.carried = std::move(*carried);
+						report.mods = Equipment::ReadMods(actor);
+					}
+				}
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
 				// either is reported as a change of its gear is. Not while our own work to give our copy the session's build
 				// is open (taken over before it finished): those parts are nobody's build, and the session's stands
@@ -1161,6 +1184,47 @@ namespace NpcSync
 			return called ? nullptr : "the VM refused the call";
 		}
 
+		// Whether our copy of a mirrored NPC may be dressed to its owner's roll (RolledGear): not our companion or a friend's,
+		// nor a settler of a workshop. What they wear is what a player gave them in that game, never a roll to put right.
+		bool RolledDressable(RE::Actor* a_actor, std::uint32_t a_id)
+		{
+			return !IsOurCompanion(a_actor) && !Companions::FollowsFriend(a_id) && BenchIdOf(*a_actor) == 0;
+		}
+
+		// Our copy dressed to the gear its owner's game rolled (Equipment::WearRolled), when its owner's last report says it and
+		// the copy may be (RolledDressable, rolledBook); the equip commands it issued. nullopt: not so (GearPlan's Wear then).
+		std::optional<std::uint32_t> DressRolled(RE::Actor* a_actor, std::uint32_t a_id)
+		{
+			const auto report = knownRolled.find(a_id);
+			if (report == knownRolled.end() || !rolledBook.May(a_id)) {
+				return std::nullopt;
+			}
+			if (!RolledDressable(a_actor, a_id)) {
+				if (rolledOwnSaid.insert(a_id).second) {
+					++rolledOwn;
+					REX::INFO("NpcSync: {:08X} keeps its own gear here (a companion's or a settler's: what a player gave it); it wears what it carries of its owner's", a_id);
+				}
+				return std::nullopt;
+			}
+			const auto done = Equipment::WearRolled(a_actor, report->second);
+			if (!done.ready) {
+				return std::nullopt;
+			}
+			rolledTaken += done.taken;
+			rolledGiven += done.given;
+			if (done.changed) {
+				++rolledDressings;
+			}
+			if (rolledBook.Dressed(a_id, done.changed)) {
+				REX::WARN("NpcSync: {:08X} was dressed to its owner's roll {} times in a row and still differs; it keeps what it has until its owner's gear changes", a_id,
+					RolledGear::MAX_DRESSINGS);
+			}
+			if (done.later) {
+				dressAgainAt[a_id] = Clock::now() + StandInGear::REGIVE_GAP;
+			}
+			return done.equipped;
+		}
+
 		// A mirrored NPC dressed like its owner's copy, once the engine has it ready for item work (Equipment::ReadyForItems): not
 		// at once when its 3D is new or its process not made, a moment later (RetryWears). How many equip commands it issued.
 		std::uint32_t WearOrLater(RE::Actor* a_actor, std::uint32_t a_id, const std::vector<std::uint32_t>& a_items)
@@ -1170,12 +1234,26 @@ namespace NpcSync
 				return 0;
 			}
 			wearLater.erase(a_id);
+			if (const auto rolled = DressRolled(a_actor, a_id)) {
+				return *rolled;
+			}
 			return Equipment::Wear(a_actor, a_items);
 		}
 
 		// The copies that waited for the engine are dressed as it gets them ready, each frame (usually none are waiting).
 		void RetryWears()
 		{
+			// A copy whose gun was only taken away to be swapped for one built with its owner's mods: dressed again once the
+			// engine let go of the old one's 3D (StandInGear::REGIVE_GAP), through the wait for item work.
+			const auto now = Clock::now();
+			for (auto it = dressAgainAt.begin(); it != dressAgainAt.end();) {
+				if (now < it->second) {
+					++it;
+					continue;
+				}
+				wearLater.insert(it->first);
+				it = dressAgainAt.erase(it);
+			}
 			for (auto it = wearLater.begin(); it != wearLater.end();) {
 				const auto id = *it;
 				const auto actor = LoadedActor(id);
@@ -1190,7 +1268,8 @@ namespace NpcSync
 					continue;
 				}
 				it = wearLater.erase(it);
-				meter.Count(Equipment::Wear(actor, gear->second));
+				const auto rolled = DressRolled(actor, id);
+				meter.Count(rolled ? *rolled : Equipment::Wear(actor, gear->second));
 				++gearApplied;
 				REX::INFO("NpcSync: {:08X}'s gear put on now that the engine has it ready", id);
 			}
@@ -2814,6 +2893,17 @@ namespace NpcSync
 		}
 		knownGear[a_equipment.refId] = a_equipment.items;
 		knownFrame[a_equipment.refId] = a_equipment.frame;
+		// Its rolled gear (RolledGear.h): a new report dresses our copy afresh, a copy given up on included. One that doesn't say
+		// it (an item our game lacks) leaves our copy dressed from its own inventory.
+		if (a_equipment.rolledRead) {
+			const auto known = knownRolled.find(a_equipment.refId);
+			if (known == knownRolled.end() || known->second.items != a_equipment.items || known->second.carried != a_equipment.carried || known->second.mods != a_equipment.mods) {
+				rolledBook.Renew(a_equipment.refId);
+			}
+			knownRolled[a_equipment.refId] = a_equipment;
+		} else {
+			knownRolled.erase(a_equipment.refId);
+		}
 		// Its own mods (a robot's parts): ApplyActorMods gives them to our copy while we mirror it. A report that doesn't
 		// say them (one of them missing here, or made at runtime there) leaves our copy's as they are. An NPC with none of its
 		// own (anyone but a robot) is not looked at, unless it had some before.
@@ -2910,6 +3000,10 @@ namespace NpcSync
 		runBuilds.clear();
 		knownGear.clear();
 		wearLater.clear();
+		knownRolled.clear();
+		dressAgainAt.clear();
+		rolledBook.Clear();
+		rolledOwnSaid.clear();
 		knownFrame.clear();
 		MirrorFrames::Forget();  // LeaveAll above left none in a copy
 		modWork.clear();
@@ -3028,6 +3122,42 @@ namespace NpcSync
 		return false;
 	}
 
+	std::string DescribeGear(std::uint32_t a_refId)
+	{
+		auto local = LocalId(a_refId);
+		auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		if (!actor) {
+			actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+		}
+		if (!actor) {
+			return "error: no such actor";
+		}
+		const auto sid = SessionId(actor->GetFormID());
+		const auto list = [](const std::vector<std::uint32_t>& a_items) {
+			std::string out;
+			for (const auto item : a_items) {
+				out += std::format("{}{:08X}", out.empty() ? "" : ",", item);
+			}
+			return out.empty() ? std::string("-") : out;
+		};
+		const auto carried = Equipment::ReadCarried(actor);
+		std::string out = std::format("sid={:08X} local={:08X} owner={} dead={} worn={} carried={}", sid, actor->GetFormID(), sid ? OwnerOf(sid) : 0, actor->IsDead(false),
+			list(Equipment::Read(actor)), carried ? list(*carried) : std::string("?"));
+		for (const auto& item : Equipment::ReadMods(actor)) {
+			out += std::format(" mods[{:08X}]=", item.item);
+			for (const auto& mod : item.mods) {
+				out += std::format("{:08X},", mod.mod);
+			}
+		}
+		if (const auto report = knownRolled.find(sid); sid != 0 && report != knownRolled.end()) {
+			out += std::format(" | owner's (player {}): worn={} carried={} dressable={} givenUp={}", report->second.playerId, list(report->second.items), list(report->second.carried),
+				RolledDressable(actor, sid), !rolledBook.May(sid));
+		} else if (const auto gear = knownGear.find(sid); sid != 0 && gear != knownGear.end()) {
+			out += std::format(" | owner's: worn={} (no rolled gear said)", list(gear->second));
+		}
+		return out;
+	}
+
 	std::string DescribeMirror(std::uint32_t a_refId)
 	{
 		if (const auto frame = FrameRef(a_refId)) {
@@ -3111,6 +3241,9 @@ namespace NpcSync
 			fastNpcs, mirrors.size(), puppeted, owners.size(), talkingTo, conversations, talksRefused, talksForced, localFallbacks, fallbackWhy[std::to_underlying(NpcPlace::Lost::kElsewhere)], fallbackWhy[std::to_underlying(NpcPlace::Lost::kSilent)],
 			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
 			broughtOver, broughtIn, switchedOn, switchedOnParents, handOffs, handOffsCameBack, friendlyHandOffs, friendlyCameBack, handOffBook.BackedOffCount(), handOffsExcused, pauseHandOffs, std::chrono::duration<float>(stoppedFor).count(), minDelay, maxDelay, gearSent, gearApplied, rollsSent, rolls.Size(), rollsWritten, rollsKept, factionsSet, claimBook.Refusals(), switchOns.GaveUp(), bringIns.GaveUp(), meter.Last(), meter.Most(), meter.BusyFrames(), meter.Registrations(), meter.Releases(),
-			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown);
+			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
+		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
+		       // their own gear (a companion's, a settler's)/given up on.
+		       std::format(" gearRolled={}/{}/{}/{}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp());
 	}
 }

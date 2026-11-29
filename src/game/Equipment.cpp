@@ -8,9 +8,11 @@
 #include "game/Hud.h"
 #include "game/InventoryStacks.h"
 #include "game/ItemWork.h"
+#include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
 #include "game/Puppets.h"
+#include "game/RolledGear.h"
 #include "game/StandInGear.h"
 #include "game/Gifts.h"
 #include "game/Storage.h"
@@ -21,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <optional>
@@ -795,6 +798,233 @@ namespace Equipment
 			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, a_item).c_str());
 			return false;
 		}
+	}
+
+	std::optional<std::vector<std::uint32_t>> ReadCarried(RE::Actor* a_actor)
+	{
+		const auto list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list) {
+			return std::nullopt;  // no inventory made yet: nothing to say of it
+		}
+		std::vector<std::uint32_t> items;
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				const auto object = item.object;
+				if (!object || !object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || item.GetCount() == 0 || GearReport::MadeAtRuntime(object->GetFormID())) {
+					continue;
+				}
+				bool worn = false;
+				for (auto stack = item.stackData.get(); stack && !worn; stack = stack->nextStack.get()) {
+					worn = stack->IsEquipped();
+				}
+				if (!worn) {
+					items.push_back(object->GetFormID());
+				}
+			}
+		}
+		std::ranges::sort(items);
+		items.erase(std::unique(items.begin(), items.end()), items.end());
+		if (items.size() > Protocol::MAX_EQUIPMENT) {
+			return std::nullopt;
+		}
+		return items;
+	}
+
+	namespace
+	{
+		// RolledGear::Walk's view of the game's forms: an NPC leads to its outfits, its inventory's entries and its templates;
+		// an outfit to its items; a leveled list (items or NPCs) to its entries, the script-added ones too; an armor piece or
+		// a weapon is a leaf.
+		RolledGear::Node LookGear(std::uint32_t a_id)
+		{
+			RolledGear::Node node;
+			const auto       form = RE::TESForm::GetFormByID(a_id);
+			if (!form) {
+				return node;
+			}
+			const auto add = [&](const RE::TESForm* a_next) {
+				if (a_next) {
+					node.next.push_back(a_next->GetFormID());
+				}
+			};
+			const auto entries = [&](const RE::TESLeveledList& a_list) {
+				LeveledEntries::Each(a_list.leveledLists, a_list.baseListCount, [&](const auto& a_entry) { add(a_entry.form); });
+				LeveledEntries::Each(a_list.scriptAddedLists, a_list.scriptListCount, [&](const auto a_entry) {
+					if (a_entry) {
+						add(a_entry->form);
+					}
+				});
+			};
+			switch (form->GetFormType()) {
+			case RE::ENUM_FORM_ID::kARMO:
+			case RE::ENUM_FORM_ID::kWEAP:
+				node.kind = RolledGear::Kind::kItem;
+				break;
+			case RE::ENUM_FORM_ID::kNPC_:
+				if (const auto npc = form->As<RE::TESNPC>()) {
+					node.kind = RolledGear::Kind::kNpc;
+					add(npc->defOutfit);
+					add(npc->sleepOutfit);
+					static_cast<const RE::TESContainer*>(npc)->ForEachContainerObject([&](RE::ContainerObject& a_entry) {
+						add(a_entry.obj);
+						return true;
+					});
+					add(npc->baseTemplateForm);
+					if (npc->templateForms) {
+						for (std::size_t i = 0; i < Protocol::IDENTITY_TEMPLATES; ++i) {
+							add(npc->templateForms[i]);
+						}
+					}
+				}
+				break;
+			case RE::ENUM_FORM_ID::kOTFT:
+				if (const auto outfit = form->As<RE::BGSOutfit>()) {
+					node.kind = RolledGear::Kind::kOutfit;
+					for (const auto item : outfit->outfitItems) {
+						add(item);
+					}
+				}
+				break;
+			case RE::ENUM_FORM_ID::kLVLI:
+				if (const auto list = form->As<RE::TESLevItem>()) {
+					node.kind = RolledGear::Kind::kLeveled;
+					entries(*list);
+				}
+				break;
+			case RE::ENUM_FORM_ID::kLVLN:
+				if (const auto list = form->As<RE::TESLevCharacter>()) {
+					node.kind = RolledGear::Kind::kLeveled;
+					entries(*list);
+				}
+				break;
+			default:
+				break;
+			}
+			return node;
+		}
+
+		// What the actor carries of armor and weapons, one entry an item (its stacks together).
+		std::vector<RolledGear::Held> HeldBy(RE::Actor* a_actor)
+		{
+			std::vector<RolledGear::Held> out;
+			const auto                    list = a_actor ? a_actor->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || !entry.object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || entry.GetCount() == 0) {
+					continue;
+				}
+				const auto id = entry.object->GetFormID();
+				auto       it = std::ranges::find(out, id, &RolledGear::Held::item);
+				if (it == out.end()) {
+					out.push_back({ .item = id });
+					it = std::prev(out.end());
+				}
+				const RE::BGSInventoryItem::Stack* copy = entry.stackData.get();
+				bool                               worn = false;
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (stack->IsEquipped() && !worn) {
+						copy = stack;
+						worn = true;
+					}
+					it->quest = it->quest || InventoryStacks::QuestItem(stack->extra.get());
+				}
+				if (!it->mods || worn) {
+					const auto instance = copy ? InstanceOf(*copy) : nullptr;
+					it->mods = instance ? ModsOn(*instance) : std::vector<Protocol::ItemMod>{};
+				}
+				it->worn = it->worn || worn;
+			}
+			return out;
+		}
+
+		std::string ListOf(const std::vector<std::uint32_t>& a_items)
+		{
+			std::string out;
+			for (const auto item : a_items) {
+				out += std::format("{}{:08X}", out.empty() ? "" : ",", item);
+			}
+			return out.empty() ? "-" : out;
+		}
+
+		std::uint32_t rolledSaid = 0;  // dressings logged this run
+		constexpr std::uint32_t ROLLED_SAID_MAX = 64;
+	}
+
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
+	{
+		Rolled out;
+		if (!a_actor || !a_report.rolledRead || a_actor->IsDead(false) || InPowerArmor(a_actor) || !MayChange(a_actor, OwnGear::Change::kDressCopy) ||
+			!ReadyForItems(a_actor, "WearRolled")) {
+			return out;
+		}
+		MainThread::Assert("Equipment::WearRolled");
+		out.ready = true;
+		const WorkMark done{ a_actor };
+		const auto     id = a_actor->GetFormID();
+
+		// What its own game could have rolled for it: its own NPC (a leveled one's is the roll its game made), and for a
+		// leveled one the NPC it was placed as and the roll's templates.
+		std::vector<RolledGear::Root> roots;
+		const auto                    leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+		if (const auto npc = a_actor->GetNPC()) {
+			roots.push_back({ npc->GetFormID(), leveled != nullptr });
+		}
+		if (leveled) {
+			if (leveled->originalBase) {
+				roots.push_back({ leveled->originalBase->GetFormID(), false });
+			}
+			for (const auto slot : leveled->templates) {
+				if (slot) {
+					roots.push_back({ slot->GetFormID(), true });
+				}
+			}
+		}
+		const auto reach = RolledGear::Walk(roots, LookGear);
+		out.cut = reach.cut;
+
+		const RolledGear::Owner owner{ a_report.items, a_report.carried, a_report.mods };
+		const auto              held = HeldBy(a_actor);
+		const auto              wearable = [](std::uint32_t a_item) {
+			const auto form = RE::TESForm::GetFormByID(a_item);
+			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
+		};
+		const auto plan = RolledGear::Make(owner, held, [&](std::uint32_t a_item) { return reach.Has(a_item); }, wearable, SlotsOf, InHand, ModHere);
+		out.changed = plan.Changes();
+		out.later = plan.later;
+
+		// Taken out there and then, every stack of it but a quest's, with the engine's own RemoveItem (InventoryStacks), which
+		// unequips it: the console's removeitem lands a moment later, and could take the copy given just below with it.
+		for (const auto item : plan.take) {
+			const auto taken = InventoryStacks::RemoveAllBut(a_actor, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
+				return a_object->GetFormID() != item || InventoryStacks::QuestItem(a_extra);
+			});
+			out.taken += taken != 0 ? 1 : 0;
+		}
+		for (const auto item : plan.unequip) {
+			RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", id, item).c_str());
+			++out.unequipped;
+		}
+		for (const auto item : plan.give) {
+			Give(a_actor, item, StandInGear::ModsOf(a_report.mods, item));
+			++out.given;
+		}
+		for (const auto item : plan.equip) {
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			RE::Console::ExecuteCommand(std::format("{:08X}.equipitem {:08X}", id, item).c_str());
+			++out.equipped;
+		}
+		HoldThrowable(a_actor, a_report.items);
+		if (out.changed && rolledSaid < ROLLED_SAID_MAX) {
+			++rolledSaid;
+			REX::INFO("Equipment: {:08X} dressed as its owner's game rolled it (player {}): took {}, gave {}, took off {}, put on {}{} (its own lists give {} items{})", id,
+				a_report.playerId, ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip), plan.later ? ", its gun's new copy given in a moment" : "",
+				reach.items.size(), reach.cut ? ", the walk cut short" : "");
+		}
+		return out;
 	}
 
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)

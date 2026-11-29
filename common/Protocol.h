@@ -2118,6 +2118,16 @@ namespace Protocol
 		// workbench), not as its copy took a friend's build: they replace the session's (common/SessionBuilds.h), which
 		// another runner's different report doesn't.
 		bool                       modsChanged = false;
+		// 0.25.0. The rest of the NPC's armor and weapons, so a friend's copy is made to carry and wear what its owner's game
+		// rolled (src/game/RolledGear.h): each game rolls an NPC's outfit and weapon from its leveled lists on its own, and a
+		// raider had a knife and no goggles in one game, a pool cue and goggles in the other. rolledRead: carried and mods are
+		// said, and with items they are everything it has of armor and weapons. carried: what it carries and doesn't wear;
+		// mods: the mods on its worn items that carry any (as a player's Equipment says them). Off when the NPC has more than
+		// the wire carries, or when an item or mod has no ID in the receiving game (FormTranslate): its copy is then dressed
+		// from its own inventory only (GearPlan), as before.
+		bool                       rolledRead = false;
+		std::vector<std::uint32_t> carried;
+		std::vector<ItemMods>      mods;
 
 		bool operator==(const NpcEquipment&) const = default;
 	};
@@ -5424,6 +5434,37 @@ namespace Protocol
 			}
 		}
 		w.U32(a_msg.frame);
+		// 0.25.0: a byte (bit 0: the rolled gear follows), then what it carries (a count, the items) and the mods of its worn
+		// items (a count, then each item, its template index and its mods). Not said when a list is longer than the wire
+		// carries (items cut above would make a list that is not everything it has).
+		const bool rolled = a_msg.rolledRead && a_msg.items.size() <= MAX_EQUIPMENT && a_msg.carried.size() <= MAX_EQUIPMENT;
+		w.U8(static_cast<std::uint8_t>(rolled ? 1 : 0));
+		if (rolled) {
+			w.U8(static_cast<std::uint8_t>(a_msg.carried.size()));
+			for (const auto item : a_msg.carried) {
+				w.U32(item);
+			}
+			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
+			std::vector<const ItemMods*> mods;
+			for (const auto& entry : a_msg.mods) {
+				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					mods.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(mods.size()));
+			for (const auto entry : mods) {
+				w.U32(entry->item);
+				w.U16(entry->templateIndex);
+				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
+				w.U8(static_cast<std::uint8_t>(modCount));
+				for (std::size_t i = 0; i < modCount; ++i) {
+					w.U32(entry->mods[i].mod);
+					w.U8(entry->mods[i].index);
+					w.U8(entry->mods[i].rank);
+				}
+			}
+		}
 		return w.Data();
 	}
 
@@ -5464,6 +5505,46 @@ namespace Protocol
 			}
 		}
 		msg.frame = r.U32();
+		const auto rolled = r.U8();
+		if (!r.Ok() || rolled > 1) {
+			return std::nullopt;
+		}
+		msg.rolledRead = rolled == 1;
+		if (msg.rolledRead) {
+			const auto carried = r.U8();
+			if (carried > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < carried && r.Ok(); ++i) {
+				msg.carried.push_back(r.U32());
+			}
+			const auto modded = r.U8();
+			if (modded > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
+				ItemMods entry;
+				entry.item = r.U32();
+				entry.templateIndex = r.U16();
+				const auto modCount = r.U8();
+				// Only for a worn item, once.
+				if (modCount > MAX_ITEM_MODS || !std::ranges::contains(msg.items, entry.item) ||
+					std::ranges::any_of(msg.mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+					return std::nullopt;
+				}
+				for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
+					ItemMod mod;
+					mod.mod = r.U32();
+					mod.index = r.U8();
+					mod.rank = r.U8();
+					if (!IsShareableRef(mod.mod)) {
+						return std::nullopt;
+					}
+					entry.mods.push_back(mod);
+				}
+				msg.mods.push_back(std::move(entry));
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.refId) || (msg.frame != 0 && !IsShareableRef(msg.frame))) {
 			return std::nullopt;
 		}

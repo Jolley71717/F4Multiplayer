@@ -85,6 +85,31 @@ namespace Equipment
 	// Returns how many equip commands it issued.
 	std::uint32_t Wear(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
 
+	// The armor and weapons the actor carries and doesn't wear (no stack of it flagged equipped), sorted, without
+	// duplicates and forms made at runtime; nullopt when there are more than the wire carries (Protocol::MAX_EQUIPMENT).
+	// With Read and ReadMods, what an NPC's gear report says of what its game rolled (NpcEquipment::rolledRead).
+	[[nodiscard]] std::optional<std::vector<std::uint32_t>> ReadCarried(RE::Actor* a_actor);
+
+	// What one WearRolled did.
+	struct Rolled
+	{
+		bool          ready = false;  // the actor could be dressed now (else nothing was done: try again later)
+		bool          changed = false;  // it took, gave or took off something (RolledGear::Plan::Changes)
+		bool          later = false;    // a gun in its hand was only taken away: dress it again StandInGear::REGIVE_GAP from now
+		std::uint32_t taken = 0;
+		std::uint32_t given = 0;
+		std::uint32_t equipped = 0;
+		std::uint32_t unequipped = 0;
+		bool          cut = false;  // the walk over its lists stopped at RolledGear::MAX_NODES
+	};
+
+	// Dresses a mirrored NPC in the gear its owner's game rolled (a_report with rolledRead; RolledGear.h): its own rolled
+	// items the owner's copy has none of are taken out, the owner's items it lacks given (built with the owner's mods),
+	// when its own leveled lists can give them, a worn item with other mods swapped, and the rest put on as Wear does.
+	// Nothing its lists can't give is ever given or taken. Not on our player, a stand-in, a dead actor or one in a power
+	// armor frame (Wear's rules then). Main thread.
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report);
+
 	// Dresses a friend's stand-in (a puppet of this game, not an NPC of its world) over what it wears: gives it these
 	// items if it doesn't have them and equips those it doesn't wear yet, and takes off any other armor or weapon it
 	// wears; the rest of its inventory is left alone. What it has on already is left alone too: two console scripts

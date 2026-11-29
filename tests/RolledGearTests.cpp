@@ -1,0 +1,343 @@
+#include "Test.h"
+#include "game/RolledGear.h"
+
+#include <cstdint>
+#include <map>
+#include <vector>
+
+// A friend's NPC's copy made to wear and carry what its owner's game rolled (src/game/RolledGear.h): the walk over the
+// copy's own leveled sources, and the dressing that takes out what its roll gave otherwise and gives what it lacks.
+// Seen on the rig: a raider spawned from a leveled base had a knife and no goggles in the host's game, a pool cue and
+// goggles in the friend's.
+namespace
+{
+	using RolledGear::Held;
+	using RolledGear::Kind;
+	using RolledGear::Node;
+	using RolledGear::Owner;
+	using RolledGear::Plan;
+	using RolledGear::Root;
+	using RolledGear::Slots;
+
+	// Forms of a made-up game.
+	constexpr std::uint32_t LVL_RAIDER = 0x00047162;      // the NPC a raider is placed as (its template is the list)
+	constexpr std::uint32_t LCHAR_RAIDER = 0x00100001;    // the raiders' leveled NPC list
+	constexpr std::uint32_t RAIDER_A = 0x00100002;        // a raider template
+	constexpr std::uint32_t RAIDER_B = 0x00100003;        // another
+	constexpr std::uint32_t RAIDER_OUTFIT = 0x00100004;   // both templates' outfit
+	constexpr std::uint32_t LL_RAIDER_ARMOR = 0x00100005;  // its leveled body armor
+	constexpr std::uint32_t LL_RAIDER_EYES = 0x00100006;   // goggles or nothing
+	constexpr std::uint32_t LL_RAIDER_WEAPON = 0x00100007;  // in the templates' inventory
+	constexpr std::uint32_t RUNTIME_NPC = 0xFF000801;     // the roll our engine built (the copy's own base)
+	constexpr std::uint32_t SETTLER = 0x00100008;         // an NPC with a fixed outfit
+	constexpr std::uint32_t SETTLER_OUTFIT = 0x00100009;
+
+	constexpr std::uint32_t LEATHERS = 0x00011001;       // body
+	constexpr std::uint32_t HARNESS = 0x00011002;        // body
+	constexpr std::uint32_t GOGGLES = 0x00011003;        // eyes
+	constexpr std::uint32_t KNIFE = 0x00011004;          // hands
+	constexpr std::uint32_t POOL_CUE = 0x00011005;       // hands
+	constexpr std::uint32_t PIPE_GUN = 0x00011006;       // hands
+	constexpr std::uint32_t MOLOTOV = 0x00011007;        // the grenade slot
+	constexpr std::uint32_t SETTLER_CLOTHES = 0x00011008;  // body, fixed
+	constexpr std::uint32_t COMBAT_SUIT = 0x00011009;    // body: no list here gives it (a player gave it, or another mod's)
+	constexpr std::uint32_t T45_HELMET = 0x0001100A;     // a power armor piece, in a list
+	constexpr std::uint32_t QUEST_NOTE = 0x0001100B;     // armor a quest holds (an alias's item)
+	constexpr std::uint32_t MASK = 0x0001100C;           // head + eyes
+
+	constexpr std::uint32_t BARREL_LONG = 0x00022001;
+	constexpr std::uint32_t BARREL_SHORT = 0x00022002;
+
+	const std::map<std::uint32_t, Node> GAME{
+		{ LVL_RAIDER, { Kind::kNpc, { LCHAR_RAIDER } } },
+		{ LCHAR_RAIDER, { Kind::kLeveled, { RAIDER_A, RAIDER_B } } },
+		{ RAIDER_A, { Kind::kNpc, { RAIDER_OUTFIT, LL_RAIDER_WEAPON } } },
+		{ RAIDER_B, { Kind::kNpc, { RAIDER_OUTFIT, LL_RAIDER_WEAPON, MOLOTOV } } },
+		{ RUNTIME_NPC, { Kind::kNpc, { RAIDER_OUTFIT, LL_RAIDER_WEAPON } } },
+		{ RAIDER_OUTFIT, { Kind::kOutfit, { LL_RAIDER_ARMOR, LL_RAIDER_EYES } } },
+		{ LL_RAIDER_ARMOR, { Kind::kLeveled, { LEATHERS, HARNESS, T45_HELMET, MASK } } },
+		{ LL_RAIDER_EYES, { Kind::kLeveled, { GOGGLES } } },
+		{ LL_RAIDER_WEAPON, { Kind::kLeveled, { KNIFE, POOL_CUE, PIPE_GUN } } },
+		{ SETTLER, { Kind::kNpc, { SETTLER_OUTFIT } } },
+		{ SETTLER_OUTFIT, { Kind::kOutfit, { SETTLER_CLOTHES } } },
+		{ LEATHERS, { Kind::kItem, {} } },
+		{ HARNESS, { Kind::kItem, {} } },
+		{ GOGGLES, { Kind::kItem, {} } },
+		{ KNIFE, { Kind::kItem, {} } },
+		{ POOL_CUE, { Kind::kItem, {} } },
+		{ PIPE_GUN, { Kind::kItem, {} } },
+		{ MOLOTOV, { Kind::kItem, {} } },
+		{ SETTLER_CLOTHES, { Kind::kItem, {} } },
+		{ COMBAT_SUIT, { Kind::kItem, {} } },
+		{ T45_HELMET, { Kind::kItem, {} } },
+		{ MASK, { Kind::kItem, {} } },
+	};
+
+	Node Look(std::uint32_t a_form)
+	{
+		const auto it = GAME.find(a_form);
+		return it != GAME.end() ? it->second : Node{};
+	}
+
+	// A leveled raider's sources, as Equipment::WearRolled gathers them.
+	RolledGear::Reach RaiderReach()
+	{
+		const std::vector<Root> roots{ { RUNTIME_NPC, true }, { LVL_RAIDER, false }, { RAIDER_A, true } };
+		return RolledGear::Walk(roots, Look);
+	}
+
+	Slots SlotsOf(std::uint32_t a_item)
+	{
+		switch (a_item) {
+		case LEATHERS:
+		case HARNESS:
+		case SETTLER_CLOTHES:
+		case COMBAT_SUIT:
+			return Slots{ 1 } << 3;
+		case GOGGLES:
+			return Slots{ 1 } << 17;
+		case MASK:
+			return (Slots{ 1 } << 0) | (Slots{ 1 } << 17);
+		case T45_HELMET:
+			return Slots{ 1 } << 0;
+		case MOLOTOV:
+			return Slots{ 1 } << 33;
+		case QUEST_NOTE:
+			return 0;
+		default:
+			return Slots{ 1 } << 32;  // a hand weapon
+		}
+	}
+
+	bool InHand(std::uint32_t a_item)
+	{
+		return a_item == KNIFE || a_item == POOL_CUE || a_item == PIPE_GUN;
+	}
+
+	bool Wearable(std::uint32_t a_item)
+	{
+		return a_item != T45_HELMET && (a_item >> 24) != 0xFF;
+	}
+
+	bool Here(std::uint32_t)
+	{
+		return true;
+	}
+
+	Plan Dress(const Owner& a_owner, const std::vector<Held>& a_copy, const RolledGear::Reach& a_reach = RaiderReach())
+	{
+		return RolledGear::Make(a_owner, a_copy, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, Wearable, SlotsOf, InHand, Here);
+	}
+
+	using List = std::vector<std::uint32_t>;
+}
+
+// --- the walk -----------------------------------------------------------------------------------------------------
+
+TEST("rolled gear: a leveled raider's lists give every raider template's outfit pieces and weapons")
+{
+	const auto reach = RaiderReach();
+	CHECK(!reach.cut);
+	for (const auto item : { LEATHERS, HARNESS, GOGGLES, KNIFE, POOL_CUE, PIPE_GUN, MOLOTOV, T45_HELMET, MASK }) {
+		CHECK(reach.Has(item));
+	}
+	CHECK(!reach.Has(COMBAT_SUIT));
+	CHECK(!reach.Has(SETTLER_CLOTHES));
+}
+
+TEST("rolled gear: a fixed outfit's piece is no roll: nothing reached outside a leveled list counts")
+{
+	const std::vector<Root> roots{ { SETTLER, false } };
+	const auto              reach = RolledGear::Walk(roots, Look);
+	CHECK(reach.items.empty());
+	// A leveled actor's own base is its roll: what its outfit's lists give counts, and so does a fixed piece under it.
+	const std::vector<Root> leveled{ { SETTLER, true } };
+	CHECK(RolledGear::Walk(leveled, Look).Has(SETTLER_CLOTHES));
+}
+
+TEST("rolled gear: a walk stops at its bound and says so; a list that names itself ends")
+{
+	const std::map<std::uint32_t, Node> loop{
+		{ 1, { Kind::kLeveled, { 2, 1 } } },
+		{ 2, { Kind::kLeveled, { 1, 3 } } },
+		{ 3, { Kind::kItem, {} } },
+	};
+	const auto look = [&](std::uint32_t a_form) {
+		const auto it = loop.find(a_form);
+		return it != loop.end() ? it->second : Node{};
+	};
+	const std::vector<Root> roots{ { 1, false } };
+	const auto              whole = RolledGear::Walk(roots, look);
+	CHECK(!whole.cut);
+	CHECK((whole.items == List{ 3 }));
+	const auto cut = RolledGear::Walk(roots, look, 1);
+	CHECK(cut.cut);
+	CHECK(cut.items.empty());
+}
+
+TEST("rolled gear: a list of more than 255 entries is walked to its end")
+{
+	std::map<std::uint32_t, Node> game{ { 1, { Kind::kLeveled, {} } } };
+	for (std::uint32_t i = 0; i < 300; ++i) {
+		game[1].next.push_back(0x00200000 + i);
+		game[0x00200000 + i] = { Kind::kItem, {} };
+	}
+	const std::vector<Root> roots{ { 1, false } };
+	const auto              reach = RolledGear::Walk(roots, [&](std::uint32_t a_form) { return game.at(a_form); });
+	CHECK(reach.items.size() == 300u);
+	CHECK(reach.Has(0x00200000 + 299));
+}
+
+// --- the dressing ---------------------------------------------------------------------------------------------------
+
+TEST("rolled gear: the rig's raider: the pool cue and goggles of our roll go, the owner's knife is given and put on")
+{
+	const Owner             owner{ .worn = { LEATHERS, KNIFE } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { POOL_CUE, true }, { GOGGLES, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK((plan.take == List{ POOL_CUE, GOGGLES }));
+	CHECK((plan.give == List{ KNIFE }));
+	CHECK((plan.equip == List{ KNIFE }));
+	CHECK(plan.unequip.empty());
+	CHECK(!plan.later);
+	CHECK(plan.Changes());
+}
+
+TEST("rolled gear: the other raider: same weapon, other clothes: its body piece swapped, the weapon left alone")
+{
+	const Owner             owner{ .worn = { HARNESS, PIPE_GUN } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { PIPE_GUN, true, false, std::vector<Protocol::ItemMod>{} } };
+	const auto              plan = Dress(owner, copy);
+	CHECK((plan.take == List{ LEATHERS }));
+	CHECK((plan.give == List{ HARNESS }));
+	CHECK((plan.equip == List{ HARNESS }));
+}
+
+TEST("rolled gear: a copy that matches its owner's needs nothing, and dressing it again changes nothing")
+{
+	const Owner             owner{ .worn = { LEATHERS, KNIFE }, .carried = { MOLOTOV } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { KNIFE, true }, { MOLOTOV, false } };
+	const auto              plan = Dress(owner, copy);
+	CHECK(plan.Empty());
+	CHECK(!plan.Changes());
+}
+
+TEST("rolled gear: what the owner carries and doesn't wear is given unworn, and ours worn is only taken off")
+{
+	const Owner             owner{ .worn = { LEATHERS }, .carried = { GOGGLES, PIPE_GUN } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { GOGGLES, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK(plan.take.empty());
+	CHECK((plan.unequip == List{ GOGGLES }));
+	CHECK((plan.give == List{ PIPE_GUN }));
+	CHECK(plan.equip.empty());
+}
+
+TEST("rolled gear: nothing the copy's lists can't give is given or taken: a settler the host dressed, a player's gift")
+{
+	// The owner wears armor no list here gives (a player gave it there): our copy keeps its own body piece, and is given nothing.
+	const Owner             owner{ .worn = { COMBAT_SUIT, KNIFE } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { KNIFE, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK(plan.Empty());
+	// Our copy wears what no list gives (our player gave it, or our story): it is never taken, and its slot stays its own.
+	const Owner             theirs{ .worn = { HARNESS, KNIFE } };
+	const std::vector<Held> ours{ { COMBAT_SUIT, true }, { KNIFE, true } };
+	const auto              kept = Dress(theirs, ours);
+	CHECK(kept.take.empty());
+	CHECK(kept.give.empty());
+	CHECK(kept.equip.empty());
+}
+
+TEST("rolled gear: an unmatched slot keeps ours, but the rest is matched")
+{
+	// The owner wears a combat suit (no list here gives it) and a knife; ours a rolled body piece and a pool cue.
+	const Owner             owner{ .worn = { COMBAT_SUIT, KNIFE } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { POOL_CUE, true }, { GOGGLES, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK((plan.take == List{ POOL_CUE, GOGGLES }));
+	CHECK((plan.give == List{ KNIFE }));
+	CHECK((plan.equip == List{ KNIFE }));
+}
+
+TEST("rolled gear: power armor pieces are never given, put on or taken; a quest's item is never taken")
+{
+	const Owner             owner{ .worn = { T45_HELMET, LEATHERS } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { QUEST_NOTE, true, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK(plan.Empty());
+	// One of ours, rolled but a power armor piece, stays too.
+	const Owner             bare{ .worn = { LEATHERS } };
+	const std::vector<Held> ours{ { LEATHERS, true }, { T45_HELMET, false } };
+	CHECK(Dress(bare, ours).Empty());
+}
+
+TEST("rolled gear: a worn piece of theirs whose slot a kept piece of ours fills is not given to lie in the inventory")
+{
+	// Ours wears a mask (head and eyes) no list here gives; the owner wears goggles: none given, the mask stays.
+	const RolledGear::Reach noMask{ { LEATHERS, GOGGLES, KNIFE } };
+	const Owner             owner{ .worn = { LEATHERS, GOGGLES } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { MASK, true } };
+	const auto              plan = Dress(owner, copy, noMask);
+	CHECK(plan.Empty());
+}
+
+TEST("rolled gear: a gun in the hand with other mods is taken away now and given later; one carried is swapped at once")
+{
+	const Protocol::ItemMods longBarrel{ PIPE_GUN, 3, { { BARREL_LONG, 1, 0 } } };
+	const Owner              owner{ .worn = { LEATHERS, PIPE_GUN }, .mods = { longBarrel } };
+	const std::vector<Held>  copy{ { LEATHERS, true }, { PIPE_GUN, true, false, std::vector<Protocol::ItemMod>{ { BARREL_SHORT, 1, 0 } } } };
+	const auto               plan = Dress(owner, copy);
+	CHECK((plan.take == List{ PIPE_GUN }));
+	CHECK(plan.give.empty());
+	CHECK(plan.equip.empty());
+	CHECK(plan.later);
+	// The next dressing finds none: given, built with theirs, and put on.
+	const std::vector<Held> after{ { LEATHERS, true } };
+	const auto              next = Dress(owner, after);
+	CHECK((next.give == List{ PIPE_GUN }));
+	CHECK((next.equip == List{ PIPE_GUN }));
+	CHECK(!next.later);
+	// Not in its hand (carried): swapped there and then.
+	const std::vector<Held> carried{ { LEATHERS, true }, { PIPE_GUN, false, false, std::vector<Protocol::ItemMod>{ { BARREL_SHORT, 1, 0 } } } };
+	const auto              swap = Dress(owner, carried);
+	CHECK((swap.take == List{ PIPE_GUN }));
+	CHECK((swap.give == List{ PIPE_GUN }));
+	CHECK((swap.equip == List{ PIPE_GUN }));
+	CHECK(!swap.later);
+	// The same mods: kept.
+	const std::vector<Held> same{ { LEATHERS, true }, { PIPE_GUN, true, false, std::vector<Protocol::ItemMod>{ { BARREL_LONG, 1, 0 } } } };
+	CHECK(Dress(owner, same).Empty());
+}
+
+TEST("rolled gear: a grenade of our roll the owner lacks goes; theirs is given")
+{
+	const Owner             owner{ .worn = { LEATHERS, KNIFE, MOLOTOV } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { KNIFE, true } };
+	const auto              plan = Dress(owner, copy);
+	CHECK((plan.give == List{ MOLOTOV }));
+	CHECK((plan.equip == List{ MOLOTOV }));
+}
+
+TEST("rolled gear: a copy the engine keeps undoing is given up on until its owner's report changes")
+{
+	RolledGear::Book book;
+	constexpr std::uint32_t ID = 0xFF000123;
+	for (int i = 0; i < RolledGear::MAX_DRESSINGS - 1; ++i) {
+		CHECK(book.May(ID));
+		CHECK(!book.Dressed(ID, true));
+	}
+	CHECK(book.May(ID));
+	CHECK(book.Dressed(ID, true));  // the last
+	CHECK(!book.May(ID));
+	CHECK(book.GaveUp() == 1u);
+	book.Renew(ID);
+	CHECK(book.May(ID));
+	// A match between resets the count.
+	for (int i = 0; i < RolledGear::MAX_DRESSINGS - 1; ++i) {
+		book.Dressed(ID, true);
+	}
+	book.Dressed(ID, false);
+	CHECK(!book.Dressed(ID, true));
+	CHECK(book.May(ID));
+}

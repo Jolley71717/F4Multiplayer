@@ -529,6 +529,25 @@
   the host's armor, and a corpse holds only its own roll). An NPC in a power armor frame is left alone, and
   power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
   one thing it is given is a grenade or mine to hold for a replayed throw, which the throw spends.
+- Rolled gear (0.25.0, `RolledGear.h`, game-free and tested; `Equipment::WearRolled`): the NPC's template is the
+  session's (Roll, below), but its outfit's leveled lists, its inventory's lists (its weapon) and each weapon's object
+  template were still each game's own: a raider spawned from a leveled base had a knife and no goggles in the host's
+  game, a pool cue and goggles in the friend's (the rig), and the rule above left the copy in its own. The report now
+  says the rest of what the owner's copy has (`NpcEquipment::rolledRead`: the armor and weapons it carries besides what
+  it wears, and the mods on what it wears; not said for a dead one, one with nothing yet, more than the wire carries, or
+  an item or mod the receiving game lacks, which FormTranslate takes off whole), and a living copy we mirror is made to
+  match it in what its own game rolled: an item is touched only when the copy's own leveled sources can give it
+  (`RolledGear::Walk`: its NPC, the NPC it was placed as and the roll's templates, their outfits and inventories, through
+  at least one leveled list). Its rolled items the owner's copy has none of are taken out, the owner's it lacks given
+  (built with the owner's mods), a worn one with other mods swapped (a gun in its hand taken away and given 300 ms later,
+  as for a stand-in), and one it wears that the owner's only carries taken off. Nothing its lists can't give is given or
+  taken (a unique, power armor, what a player or this game's story gave it); where the owner wears something that can't
+  be had here, the copy keeps its own in that slot, and nothing of theirs for a slot its own kept item fills is given.
+  Never our companion, a friend's or a workshop's settler (their gear is what a player gave them). The copy is dressed
+  when it is mirrored (placed before the report came, loaded again after its cell unloaded) and when a new report comes;
+  one the engine undoes 6 times in a row is left as it is until its owner's gear changes. A corpse keeps what it was
+  dressed in, so the shared loot is the owner's. `net status`: `gearRolled=` dressings/taken/given/kept own/given up;
+  `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, for comparing two games.
 - Mods on the NPC itself (protocol 83, `ActorMods.h`, game-free and tested): a robot's parts from the robot workbench
   (Automatron: Ada's arms, legs, head, torso, armor and paint) are mods attached to the robot's own reference, not items
   it wears, so a friend saw the robot as it was before the workbench (a Nexus report on 0.16.0). The gear report now

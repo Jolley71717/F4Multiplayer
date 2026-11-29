@@ -653,6 +653,58 @@ TEST("form translate: an NPC's own mods with one the other side lacks are left o
 	CHECK(heard->frame == SHARED);
 }
 
+// An NPC's rolled gear (0.25.0, src/game/RolledGear.h) goes whole or not at all: a friend's copy has taken out what the
+// owner's copy has none of, so a list that lost an item the other side lacks would have it lose one it should keep.
+TEST("form translate: an NPC's rolled gear with an item or mod the other side lacks is left out whole")
+{
+	const auto rolled = [](std::vector<std::uint32_t> a_worn, std::vector<std::uint32_t> a_carried, std::vector<ItemMods> a_mods) {
+		NpcEquipment gear{ 0, 0x0001F00D, std::move(a_worn) };
+		gear.rolledRead = true;
+		gear.carried = std::move(a_carried);
+		gear.mods = std::move(a_mods);
+		return gear;
+	};
+	// A carried item of a plugin the session lacks.
+	Result     out;
+	const auto there = After(Encode(rolled({ SHARED }, { MINE, SHARED }, {}), MT::kReportNpcEquipment), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeNpcEquipment(*there);
+	REQUIRE(sent);
+	CHECK((sent->items == std::vector<std::uint32_t>{ SESSION_SHARED }));
+	CHECK(!sent->rolledRead);
+	CHECK(sent->carried.empty());
+	CHECK(out.fields == 1);
+	// A worn one: the worn list keeps the rest, the rolled gear goes.
+	const auto worn = After(Encode(rolled({ SHARED, MINE }, { SHARED }, {}), MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(worn);
+	const auto cut = DecodeNpcEquipment(*worn);
+	REQUIRE(cut);
+	CHECK((cut->items == std::vector<std::uint32_t>{ SESSION_SHARED }));
+	CHECK(!cut->rolledRead);
+	// A mod on a worn item.
+	const auto modded = After(Encode(rolled({ SHARED }, {}, { { SHARED, 2, { { MINE, 0, 0 } } } }), MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(modded);
+	const auto bare = DecodeNpcEquipment(*modded);
+	REQUIRE(bare);
+	CHECK(!bare->rolledRead);
+	CHECK(bare->mods.empty());
+
+	// All of them here: each in the other numbering, in its place.
+	const auto here = After(Encode(rolled({ SESSION_SHARED }, { SESSION_SHARED, 0x0001A2B3 }, { { SESSION_SHARED, 2, { { SESSION_SHARED, 1, 0 } } } }), MT::kNpcEquipment), MISSING,
+		Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeNpcEquipment(*here);
+	REQUIRE(heard);
+	CHECK(heard->rolledRead);
+	CHECK((heard->items == std::vector<std::uint32_t>{ SHARED }));
+	CHECK((heard->carried == std::vector<std::uint32_t>{ SHARED, 0x0001A2B3 }));
+	REQUIRE(heard->mods.size() == 1u);
+	CHECK(heard->mods[0].item == SHARED);
+	CHECK(heard->mods[0].templateIndex == 2);
+	REQUIRE(heard->mods[0].mods.size() == 1u);
+	CHECK(heard->mods[0].mods[0].mod == SHARED);
+}
+
 TEST("form translate: a rack's weapon whose base, mod, place or rack the other side lacks is left out, the rest kept")
 {
 	const auto gun = [](std::uint32_t a_base, std::vector<ItemMod> a_mods, std::uint32_t a_cell) {
