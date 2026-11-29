@@ -27,6 +27,7 @@
 #include "game/StandInGear.h"
 #include "game/StandInHold.h"
 #include "game/StandInRange.h"
+#include "game/StandInRide.h"
 #include "game/StandInPipboy.h"
 #include "game/StandInSeat.h"
 #include "game/StandInSpace.h"
@@ -178,6 +179,9 @@ namespace RemotePlayers
 			std::optional<ArmorFrames::PlayTime> seatReadySince;  // that stand-in has had its 3D and AI process since (StandInSeat::READY_AFTER)
 			bool                 seatHeld = false;       // the stand-in is held for it (Puppets::Hold)
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
+			std::optional<Protocol::Ride> ride;          // the actor they ride, as their status names it (see RideMotion)
+			bool                 rideMounted = false;    // the stand-in rides in our copy of it (StandInRide::Choose)
+			std::optional<StandInRide::Why> rideWhy;     // where it rode last, as logged
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
@@ -1330,7 +1334,8 @@ namespace RemotePlayers
 			}
 			const auto& at = a_actor->data.location;
 			const bool  seen = a_us && ArmorFrames::InSight(at.x - a_us->data.location.x, at.y - a_us->data.location.y, a_us->data.angle.z);
-			const bool  walks = seen && ArmorFrames::Walks(a_state.moveMode, a_state.flags, a_state.speed) && !Dialogue::Holds(a_actor) && !a_player.downed &&
+			// Riding (a vertibird), its legs are still however fast its friend goes (StandInRide.h): no walk is missed.
+			const bool  walks = seen && ArmorFrames::Walks(a_state.moveMode, a_state.flags, a_state.speed) && !Dialogue::Holds(a_actor) && !a_player.downed && !a_player.ride &&
 			                    Clock::now() >= a_player.ownUpdateUntil;
 			a_player.stride.Update(a_actor->Get3D(), pose, walks, a_now);
 		}
@@ -1769,6 +1774,61 @@ namespace RemotePlayers
 				return true;
 			}
 			return false;
+		}
+
+		// The actor a friend rides, as our game has it (their status's Ride::vehicle): our copy of their spawn (or our own NPC
+		// of that spawn id, if they ride one of ours), or the plugin's reference itself.
+		RE::Actor* VehicleOf(const Protocol::Ride& a_ride, const RE::Actor* a_standIn)
+		{
+			if (a_ride.vehicle == 0) {
+				return nullptr;
+			}
+			const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
+			const auto vehicle = local ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			return vehicle != a_standIn ? vehicle : nullptr;
+		}
+
+		std::uint32_t ridesInCopy = 0;   // rides whose stand-in rode in our copy of the vehicle
+		std::uint32_t ridesAtSpot = 0;   // ... and at their spot only
+
+		// A friend rides an actor (StandInRide.h): their stand-in rides with its legs still (a_motion.riding), at their spot
+		// in our copy of the actor when we have it where theirs is (a_motion.mount), else at a_spot. Said each time where it
+		// rides changes.
+		void RideMotion(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_spot, Puppets::Motion& a_motion)
+		{
+			const auto& ride = *a_player.ride;
+			a_motion.riding = true;
+			const auto vehicle = VehicleOf(ride, a_actor);
+			const auto root = vehicle && !vehicle->IsDeleted() && !vehicle->IsDisabled() ? vehicle->Get3D() : nullptr;
+			StandInRide::Ours ours;
+			ours.exists = vehicle != nullptr;
+			ours.loaded = root != nullptr;
+			StandInRide::Frame frame;
+			StandInRide::Vec   at;
+			if (root) {
+				const auto cell = vehicle->GetParentCell();
+				const auto ourCell = a_actor->GetParentCell();
+				ours.sameSpace = cell && ourCell && (ourCell->IsInterior() ? cell == ourCell : !cell->IsInterior() && cell->worldSpace == ourCell->worldSpace);
+				ours.sameRace = ride.race == 0 || (vehicle->race && vehicle->race->GetFormID() == ride.race);
+				frame = StandInRide::FrameOf(root->world);
+				frame.translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+				ours.usable = StandInRide::Usable(frame);
+				at = StandInRide::ToWorld(frame, { ride.x, ride.y, ride.z });
+			}
+			const float distance = StandInRide::Distance(at, { a_spot.x, a_spot.y, a_spot.z });
+			const auto  why = StandInRide::Choose(ride, ours, a_player.rideMounted, distance);
+			a_player.rideMounted = why == StandInRide::Why::kInOurCopy;
+			if (a_player.rideMounted) {
+				a_motion.position = { at.x, at.y, at.z };
+				a_motion.mount = Puppets::Motion::Mount{ .vehicle = vehicle, .vehicleId = vehicle->GetFormID(), .frame = frame, .local = { ride.x, ride.y, ride.z } };
+			}
+			if (a_player.rideWhy != why) {
+				a_player.rideWhy = why;
+				(a_player.rideMounted ? ridesInCopy : ridesAtSpot) += 1;
+				REX::INFO("RemotePlayers: player {} rides {:08X} (race {:08X}, at ({:.0f},{:.0f},{:.0f}) in it); stand-in {:08X} rides {}, legs still (ours {:08X}{})", a_player.id, ride.vehicle, ride.race,
+					ride.x, ride.y, ride.z, a_actor->GetFormID(), StandInRide::WhyText(why), vehicle ? vehicle->GetFormID() : 0,
+					ours.usable ? std::format(", {:.0f} units from their spot", distance) : std::string{});
+			}
 		}
 
 		// A stand-in in its frame is about to go (never to get out of it): that frame goes with it, let go of by the engine
@@ -3489,6 +3549,24 @@ namespace RemotePlayers
 		}
 	}
 
+	void SetRide(std::uint32_t a_id, const std::optional<Protocol::Ride>& a_ride)
+	{
+		const auto it = players.find(a_id);
+		if (it == players.end() || it->second.ride == a_ride) {
+			return;
+		}
+		auto& player = it->second;
+		if (!a_ride && player.ride) {
+			REX::INFO("RemotePlayers: player {} rides {:08X} no more; their stand-in walks again", a_id, player.ride->vehicle);
+		}
+		// Another vehicle, or none: where its stand-in rides is chosen and said afresh (RideMotion).
+		if (!a_ride || !player.ride || a_ride->vehicle != player.ride->vehicle) {
+			player.rideMounted = false;
+			player.rideWhy.reset();
+		}
+		player.ride = a_ride;
+	}
+
 	void SetLightForm(std::uint32_t a_formId)
 	{
 		friendLightForm = a_formId;
@@ -4056,8 +4134,9 @@ namespace RemotePlayers
 
 			UpdateLight(remote, actor, localCell, now);
 			UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
-			// Held for their furniture, it is not where its target is: no hold to check.
-			if (UpdateSeat(remote, actor, spot, now, playedNow)) {
+			// Held for their furniture, it is not where its target is: no hold to check. Nor riding (in our copy of their vertibird
+			// it is not at their spot either).
+			if (UpdateSeat(remote, actor, spot, now, playedNow) || remote.ride) {
 				remote.lastTarget.reset();
 			} else {
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
@@ -4188,7 +4267,7 @@ namespace RemotePlayers
 				path.points[i].y += spot.y - state->y;
 				path.points[i].z += spot.z - state->z;
 			}
-			Puppets::SetTarget(actor, Puppets::Motion{
+			Puppets::Motion motion{
 				.position = spot,
 				.heading = state->heading,
 				.speed = state->speed,
@@ -4199,7 +4278,12 @@ namespace RemotePlayers
 				.path = path,
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
-			});
+			};
+			// Riding a vertibird: legs still, never falling, in our copy of the bird when we have it where theirs is.
+			if (remote.ride) {
+				RideMotion(remote, actor, spot, motion);
+			}
+			Puppets::SetTarget(actor, motion);
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).
 		for (auto& [id, remote] : players) {
@@ -4248,6 +4332,11 @@ namespace RemotePlayers
 				const auto ourSeat = remote.seatRef.get();
 				const auto seatIn = actor ? Puppets::FurnitureOf(actor) : RE::NiPointer<RE::TESObjectREFR>{};
 				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries);
+			}
+			// The actor they ride (a vertibird), its race, their spot in it, and whether the stand-in rides in our copy of it.
+			if (remote.ride) {
+				armor += std::format(" ride={:08X}/{:08X} at=({:.0f},{:.0f},{:.0f}) inCopy={} ridesInCopy={} ridesAtSpot={}", remote.ride->vehicle, remote.ride->race, remote.ride->x, remote.ride->y, remote.ride->z,
+					remote.rideMounted, ridesInCopy, ridesAtSpot);
 			}
 			// The menu they are in, and the Pip-Boy raises (and early lowers) played on their stand-ins.
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {

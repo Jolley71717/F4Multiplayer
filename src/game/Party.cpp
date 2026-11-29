@@ -36,6 +36,8 @@
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
 #include "game/StageRules.h"
+#include "game/Spawns.h"
+#include "game/StandInRide.h"
 #include "game/StandInSeat.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
@@ -612,6 +614,50 @@ namespace Party
 			return own;
 		}
 
+		// The actor our player rides in a seat on (a vertibird), as StandInRide::Tell takes it.
+		StandInRide::Own OwnRideOf(RE::PlayerCharacter* a_player)
+		{
+			StandInRide::Own own{ .sitState = static_cast<std::int32_t>(a_player->DoGetSitSleepState()) };
+			const auto       middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			const auto       seat = middle ? middle->occupiedFurniture.get() : nullptr;
+			const auto       vehicle = seat && !seat->IsDeleted() ? seat->As<RE::Actor>() : nullptr;
+			if (!vehicle) {
+				return own;
+			}
+			own.found = true;
+			own.actor = true;
+			own.ref = vehicle->GetFormID();
+			// One our game made: the spawn id it is shared under, or that our copy of a friend's is of (none while ours is
+			// shared with nobody).
+			own.spawnId = Protocol::IsShareableRef(own.ref) ? 0 : Spawns::IdOf(own.ref);
+			own.race = vehicle->race ? vehicle->race->GetFormID() : 0;
+			// Its frame: its 3D's turn and scale about its own position (which friends' copies are placed by).
+			if (const auto root = vehicle->Get3D()) {
+				own.vehicle = StandInRide::FrameOf(root->world);
+				own.vehicle->translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+			}
+			own.at = { a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
+			return own;
+		}
+
+		// Said once each time our ride starts, ends or changes vehicle: what friends are told, and the sit state it was read in.
+		std::optional<Protocol::Ride> loggedRide;
+
+		void LogRide(const std::optional<Protocol::Ride>& a_ride, const StandInRide::Own& a_own)
+		{
+			const bool same = a_ride.has_value() == loggedRide.has_value() && (!a_ride || a_ride->vehicle == loggedRide->vehicle);
+			if (same) {
+				return;
+			}
+			loggedRide = a_ride;
+			if (a_ride) {
+				REX::INFO("Party: we ride {:08X} (race {:08X}, sit state {}, spawn {:08X}, 3D {}); friends are told vehicle {:08X} at ({:.0f},{:.0f},{:.0f}) in it{}", a_own.ref, a_own.race, a_own.sitState,
+					a_own.spawnId, a_own.vehicle.has_value(), a_ride->vehicle, a_ride->x, a_ride->y, a_ride->z, a_ride->vehicle == 0 ? " (none they can have: they see us ride at our own spot)" : "");
+			} else {
+				REX::INFO("Party: we ride nothing now (sit state {})", a_own.sitState);
+			}
+		}
+
 		std::optional<Protocol::PlayerStatus> SampleStatus()
 		{
 			const auto player = Player();
@@ -684,6 +730,13 @@ namespace Party
 			status.lends = Config::Get().lendPowerArmor;
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
 			status.seat = StandInSeat::Tell(OwnSeatOf(player, status.powerArmor));
+			// The vertibird we ride (a seat on an actor, which is never a seat above), in power armor or out of it: friends
+			// show our stand-in riding with us instead of walking through the air beside it.
+			if (!status.seat) {
+				const auto rideOwn = OwnRideOf(player);
+				status.ride = StandInRide::Tell(rideOwn);
+				LogRide(status.ride, rideOwn);
+			}
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);
 			}
@@ -1260,6 +1313,7 @@ namespace Party
 		RemotePlayers::SetMenu(a_status.playerId, a_status.menu);
 		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
 		RemotePlayers::SetSeat(a_status.playerId, a_status.seat);
+		RemotePlayers::SetRide(a_status.playerId, a_status.ride);
 		RemotePlayers::SetHealth(a_status.playerId, a_status.health, a_status.downed);
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
 	}

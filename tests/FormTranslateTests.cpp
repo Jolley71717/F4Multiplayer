@@ -778,3 +778,29 @@ TEST("form translate: a kill move goes only with both actors and its idle named 
 	REQUIRE(spawn);
 	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
 }
+
+TEST("form translate: a friend riding a vertibird of a plugin the other side lacks rides at their own spot there; a spawn id stays")
+{
+	PlayerStatus status{ 2, 0, 0, 100, 5 };
+	status.ride = Ride{ .vehicle = MINE, .race = SHARED, .x = 60.0f, .y = 0.0f, .z = 140.0f };
+	Result     out;
+	const auto there = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto told = DecodePlayerStatus(*there);
+	REQUIRE(told);
+	REQUIRE(told->ride);
+	CHECK(told->ride->vehicle == 0u);  // no such bird there: no spot in it either
+	CHECK(told->ride->x == 0.0f);
+	CHECK(told->ride->z == 0.0f);
+	CHECK(told->ride->race == SESSION_SHARED);
+	CHECK(told->ride->Valid());
+
+	status.ride->vehicle = RUNTIME_REF;  // the spawn id their game shares it under
+	const auto spawned = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession);
+	REQUIRE(spawned);
+	const auto bird = DecodePlayerStatus(*spawned);
+	REQUIRE(bird);
+	REQUIRE(bird->ride);
+	CHECK(bird->ride->vehicle == RUNTIME_REF);
+	CHECK(bird->ride->z == 140.0f);
+}

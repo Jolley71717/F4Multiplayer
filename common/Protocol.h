@@ -2524,6 +2524,30 @@ namespace Protocol
 		}
 	};
 
+	// The actor a player rides in a seat on (0.25.0): a vertibird, as a passenger or on its door gun, or anything else the
+	// engine seats a player on an actor for. Their stand-in rides there in friends' games, its legs still and never falling,
+	// instead of walking through the air beside it (src/game/StandInRide.h): in the friend's own copy of that actor when
+	// there is one where theirs flies, else at the rider's own spot.
+	inline constexpr float MAX_RIDE_OFFSET = 2048.0f;  // a rider's spot is this far from the actor's own at most (a vertibird's are a few hundred)
+
+	struct Ride
+	{
+		// The actor: a plugin's reference every game has, or the spawn id their game shares it under (IsSpawnRef); 0 for one
+		// their game shares with nobody (a vertibird a flare called, out of a fight): there is no copy of it to ride in.
+		std::uint32_t vehicle = 0;
+		std::uint32_t race = 0;             // its race (VertibirdRace), so no other actor is taken for it; 0 unknown
+		float         x = 0, y = 0, z = 0;  // where they are on it, in its own frame (its 3D's), to the unit; all 0 with no vehicle
+
+		bool operator==(const Ride&) const = default;
+
+		[[nodiscard]] bool Valid() const
+		{
+			const auto near = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
+			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && near(x) && near(y) && near(z) &&
+			       (vehicle != 0 || (x == 0.0f && y == 0.0f && z == 0.0f));
+		}
+	};
+
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
 	// Pip-Boy, which it raises, or another menu; either shows an icon over it. Only which kind, never what is in it.
 	namespace MenuKind
@@ -2565,6 +2589,9 @@ namespace Protocol
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
 		std::optional<Seat> seat;
+		// The actor they ride in a seat on (a vertibird; 0.25.0), in power armor or out of it; never with a seat. Last on the
+		// wire, after talkingTo.
+		std::optional<Ride> ride;
 		// The menu they are in (MenuKind; protocol 48).
 		std::uint8_t menu = MenuKind::kNone;
 		// They lend a frame they parked to a friend who asks (their bLendPowerArmor; protocol 55): the server passes on
@@ -6774,7 +6801,7 @@ namespace Protocol
 		w.U8(a_msg.health);
 		w.U16(a_msg.level);
 		w.U8(static_cast<std::uint8_t>((a_msg.downed ? 1 : 0) | (a_msg.opening ? 2 : 0) | (a_msg.light ? 4 : 0) | (a_msg.powerArmor ? 8 : 0) | (a_msg.parked ? 16 : 0) |
-		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0)));
+		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0) | (a_msg.ride ? 128 : 0)));
 		w.U32(a_msg.powerArmorFrame);
 		w.U32(a_msg.powerArmorFrameRef);
 		if (a_msg.parked) {
@@ -6800,6 +6827,14 @@ namespace Protocol
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
 		w.U32(a_msg.talkingTo);  // protocol 86
+		if (a_msg.ride) {        // 0.25.0
+			const auto& ride = *a_msg.ride;
+			w.U32(ride.vehicle);
+			w.U32(ride.race);
+			w.F32(ride.x);
+			w.F32(ride.y);
+			w.F32(ride.z);
+		}
 		return w.Data();
 	}
 
@@ -6846,13 +6881,23 @@ namespace Protocol
 		msg.difficulty = r.U8();
 		msg.legendaryMult = r.U16();
 		msg.talkingTo = r.U32();
+		if ((flags & 128) != 0) {
+			Ride ride;
+			ride.vehicle = r.U32();
+			ride.race = r.U32();
+			ride.x = r.F32();
+			ride.y = r.F32();
+			ride.z = r.F32();
+			msg.ride = ride;
+		}
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
 			return std::nullopt;
 		}
 		// A frame is parked, and a seat is told, only while they are out of power armor (a frame is furniture too, but
 		// a frame's own path handles that).
 		if (!r.Ok() || !r.AtEnd() || msg.health > 100 || msg.menu > MenuKind::kMax || (msg.powerArmorFrameRef != 0 && !IsActorRef(msg.powerArmorFrameRef)) ||
-			(msg.talkingTo != 0 && !IsActorRef(msg.talkingTo)) || (msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid()))) {
+			(msg.talkingTo != 0 && !IsActorRef(msg.talkingTo)) || (msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid())) ||
+			(msg.ride && (msg.seat || !msg.ride->Valid()))) {
 			return std::nullopt;
 		}
 		return msg;

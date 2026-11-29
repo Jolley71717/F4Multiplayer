@@ -193,6 +193,14 @@ namespace FormTranslate
 					a_ctx.Detail(a_msg.seat->ref);
 				}
 			}
+			if (a_msg.ride) {
+				// A vehicle of a plugin the other side lacks goes as none (a spawn id stays as it is): the stand-in rides at
+				// the rider's own spot, as for one no game shares.
+				if (!a_ctx.Detail(a_msg.ride->vehicle)) {
+					a_msg.ride->x = a_msg.ride->y = a_msg.ride->z = 0.0f;
+				}
+				a_ctx.Detail(a_msg.ride->race);
+			}
 			return true;
 		}
 
