@@ -375,6 +375,10 @@ menu.fast_loading = Carga rápida
 menu.fast_loading_what = sin vsync en las pantallas de carga
 menu.lend_power_armor = Prestar servoarmadura
 menu.lend_power_armor_what = tus amigos pueden tomar prestada tu servoarmadura aparcada
+menu.vats_skips_friends = VATS ignora a los amigos
+menu.vats_skips_friends_what = VATS nunca apunta al personaje de un amigo
+menu.vats_skips_companions = VATS ignora a los compañeros de amigos
+menu.vats_skips_companions_what = VATS nunca apunta al compañero de un amigo, salvo que te sea hostil
 menu.session_options = Opciones de sesión
 menu.session_options_what = Las reglas de una sesión que alojes. Todos los que estén en ella juegan con ellas, desde la próxima sesión que alojes.
 

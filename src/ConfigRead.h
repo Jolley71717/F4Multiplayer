@@ -247,6 +247,8 @@ namespace Config
 				a_settings.shareMap = detail::ParseBool(value);
 			} else if (key == "bVatsSkipsFriends") {
 				a_settings.vatsSkipsFriends = detail::ParseBool(value);
+			} else if (key == "bVatsSkipsFriendsCompanions") {
+				a_settings.vatsSkipsFriendsCompanions = detail::ParseBool(value);
 			} else if (key == "bLendPowerArmor") {
 				a_settings.lendPowerArmor = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {

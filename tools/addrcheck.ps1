@@ -598,6 +598,20 @@ if ($null -ne $vatsCheck) {
 # VATS's potential target list (VatsTargets::DescribeTargets, dev only): a BSTArray whose capacity (+8) and size (+10)
 # have IDs of their own.
 Report ((Resolve 4804507) -eq 0x328FE00 -and (Resolve 4804508) -eq 0x328FE08 -and (Resolve 4804509) -eq 0x328FE10) 'VATS''s potential target list 4804507 is +328FE00, its capacity and size at +8 and +10'
+# The VATS menu's own targets (VatsTargets::DescribeTargets, dev only; src/game/VatsTargetRules.h): VATSMenu+E8 holds its
+# VatsMenuObj, which the menu's AdvanceMovie reads, and the rebuild from the potential list keeps its targets at +220, their
+# order at +238 and the current target's index into that order at +1230.
+$vatsMenuUpdate = Resolve 2224723
+$vatsMenuRebuild = Resolve 2224764
+Report ($vatsMenuUpdate -eq 0xB15C70 -and (Resolve 853256) -eq 0x25418C0 -and (Resolve 1269934) -eq 0x2541A80) 'VATSMenu''s AdvanceMovie 2224723 is +B15C70, its vtable 853256 +25418C0, VatsMenuObj''s 1269934 +2541A80'
+if ($null -ne $vatsMenuUpdate) {
+	Report (HexMatches (BytesAt ($vatsMenuUpdate + 0x16) 7) '48 8B 9B E8 00 00 00') 'VATSMenu''s AdvanceMovie reads its VatsMenuObj at +E8 (+0x16)'
+}
+Report ($vatsMenuRebuild -eq 0xB1BAE0) ('the VATS menu''s targets'' rebuild 2224764 is +{0:X}' -f $vatsMenuRebuild)
+if ($null -ne $vatsMenuRebuild) {
+	Report (HexMatches (BytesAt ($vatsMenuRebuild + 0x4F) 43) '8B 81 30 12 00 00 4C 89 7C 24 30 3B 81 48 02 00 00 73 39 8B D0 48 8B 81 38 02 00 00 44 8B 04 D0 48 8B 81 20 02 00 00 4A 8B 14 C0') 'the VATS menu''s current target: +1230 indexes the order at +238, whose index picks a target of +220 (+0x4F)'
+	Report (HexMatches (BytesAt ($vatsMenuRebuild + 0x38D) 7) '41 8B 9D 30 02 00 00') 'the VATS menu''s targets'' size is at +230 (+0x38D)'
+}
 
 # A notice's sound (Hud.cpp): the menu sound's lookup by name returns at once for a null name, before any hash.
 $soundByName = Resolve 2214760

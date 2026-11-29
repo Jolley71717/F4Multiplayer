@@ -82,6 +82,11 @@ namespace Config
 		// (game/VatsTargetRules.h). Shooting a friend without VATS is as before. Off: VATS treats a stand-in as any NPC.
 		bool vatsSkipsFriends = true;
 
+		// Your own (not the host's): VATS never targets a friend's companion (Dogmeat, Codsworth, Ada or any other the
+		// server says follows another player), unless it is hostile to you (game/VatsTargetRules.h). Your own companion is
+		// never a VATS target anyway (the game's rule). Off: VATS can pick a friend's companion like any NPC.
+		bool vatsSkipsFriendsCompanions = true;
+
 		// Turn vsync off during loading screens so they finish faster.
 		bool fastLoading = true;
 

@@ -271,6 +271,9 @@ These change only your own game. Set them as you like; friends don't need the sa
   stand-in. They do no damage. Off, you see only the muzzle flash and hear the shot, as before.
 - `bVatsSkipsFriends` (true): VATS never targets a friend's stand-in, so it locks on to the enemies around them.
   Off, a friend standing in front can be picked like anyone else.
+- `bVatsSkipsFriendsCompanions` (true): VATS never targets a friend's companion (Dogmeat, Codsworth, Ada or any other
+  that follows a friend), unless it is hostile to you. Off, VATS can pick one like any other character. Your own
+  companion is never a VATS target either way.
 - `iMyAppearance` (0) and `iPuppetBaseForm` (the female settler): which character friends see for you, and which one
   you see for friends who haven't picked one. Friends see only the two settlers.
 - `bShareMap` (true): locations friends discover show on your map, and yours show on theirs.

@@ -154,6 +154,8 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Compass markers | `bCompassMarkers` | at once |
 | Fast loading | `bFastLoading` | the next loading screen |
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
+| VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
+| VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
 
