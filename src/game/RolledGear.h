@@ -51,10 +51,15 @@
 // on loses what the engine rolled on top, all but its last marked item (Leftovers).
 // The one gear an NPC spends is its throwables (a grenade, a mine, a molotov): a copy holds no more of one than its owner's
 // NPC (Owner::counts, Plan::trim), and none once the owner's has thrown its last, its own or given ones included (Held::spent).
-// What the owner's NPC came by in play (a gun picked up off a corpse, an item a script gave) its lists can't give, so it is
-// never given here (Unrolled says which): the rig's raider that picked up a dead gunner's laser gun kept its own pipe gun in
-// its hand in a friend's game. Given, a weapon an NPC picks up would be had twice (on the ground where it fell in the
-// friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
+// By design that is any of a kind its lists can give, however the copy came by it: a grenade a player slipped into its
+// pockets here goes too once the owner's NPC holds none (it can't be told from one of its roll, and the owner's NPC would
+// have thrown it).
+// What the owner's NPC came by in play and its lists can't give (a gunner's laser gun a raider picked up off a corpse, an
+// item a script gave) is never given here (Unrolled says which): the rig's raider with a dead gunner's laser gun kept its
+// own pipe gun in its hand in a friend's game. Given, a weapon an NPC picks up would be had twice (on the ground where it
+// fell in the friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
+// That covers only items outside the copy's own lists: one its lists can roll (a raider picking up another raider's pipe
+// gun) can't be told from its roll, and is given like one.
 // Pure, so it can be tested without the game: tests/RolledGearTests.cpp.
 namespace RolledGear
 {

@@ -731,14 +731,18 @@ namespace Equipment
 			return false;
 		}
 
-		void UnequipOnCopy(RE::Actor* a_actor, std::uint32_t a_item)
+		// Taken off quietly, else by the console as before (its sound, counted by ClickWatch). Whether it went quietly.
+		bool UnequipOnCopy(RE::Actor* a_actor, std::uint32_t a_item)
 		{
-			if (!UnequipQuietly(a_actor, a_item)) {
-				RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item).c_str());
+			if (UnequipQuietly(a_actor, a_item)) {
+				return true;
 			}
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			RE::Console::ExecuteCommand(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item).c_str());
+			return false;
 		}
 
-		std::uint32_t quietEquips = 0;  // dressings' equips the engine took without its sound
+		std::uint32_t quietEquips = 0;  // dressings' equips and unequips the engine took without its sound
 		std::uint32_t loudEquips = 0;   // ... it refused, done by the console (its sound)
 	}
 
@@ -1382,7 +1386,7 @@ namespace Equipment
 					break;
 				}
 			case RolledGear::Move::Kind::kUnequip:
-				UnequipOnCopy(a_actor, move.item);
+				++(UnequipOnCopy(a_actor, move.item) ? quietEquips : loudEquips);
 				++out.unequipped;
 				break;
 			case RolledGear::Move::Kind::kEquip:

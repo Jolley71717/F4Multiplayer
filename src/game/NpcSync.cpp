@@ -3380,7 +3380,7 @@ namespace NpcSync
 			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
-		       // dressEquips: the copies' dressings' equips without the engine's sound/with it (the equip manager refused one).
+		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
 		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
 				   Equipment::DressingEquips().first, Equipment::DressingEquips().second);
 	}

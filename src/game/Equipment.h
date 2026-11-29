@@ -138,8 +138,8 @@ namespace Equipment
 	// owner's NPC came by in play (a gun picked up off a corpse), never given (RolledGear::Unrolled). For `gear <ref>`.
 	[[nodiscard]] std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report);
 
-	// The equips the dressings of friends' NPCs' copies made (Wear, WearRolled): without the engine's sound, and with it (the
-	// equip manager refused, the console did it). For `net status`.
+	// The equips and unequips the dressings of friends' NPCs' copies made (Wear, WearRolled): without the engine's sound, and
+	// with it (the equip manager refused, the console did it). For `net status`.
 	[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> DressingEquips();
 	[[nodiscard]] std::uint32_t              OutfitId(RE::Actor* a_actor);
 

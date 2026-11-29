@@ -18,13 +18,13 @@
 #      differences, and so is the copy's own item worn in the slot of an unrolled one.
 # The friend's `net status` gearRolled= before and after (six numbers: dressings, items taken, given, copies left to their own gear,
 # given up, looks that found a dressed copy changed since), and its log's "no longer matches its owner's roll" lines, are said.
-# Its dressEquips= (the dressings' equips without the engine's sound/with it) as well: an equip with its sound is a difference, and
-# so is a "ClickWatch: equips happened" warning in its log (the 2026-11-29 run's 41 equips in 10 s, a repeating sound).
+# Its dressEquips= (the dressings' equips and unequips without the engine's sound/with it) as well: one with its sound is a
+# difference, and so is a "ClickWatch: equips happened" warning in its log (the 2026-11-29 run's 41 equips in 10 s, a repeating sound).
 # The spawns are disabled and marked for deletion at the end, however the run ends.
 # Default bases (Fallout4.esm): 00047162 EncRaider01Melee, 000758AF EncRaider02, 000CE985 EncGunner01, 000EDCC6
 # EncSuperMutant01Rifle, 00083AD2 EncTriggerman01. N is 3 by default.
 # REPRO: YES when a living copy's lists differ from its owner's (either read), it says match=no, it has no copy in the friend's
-# game, or a dressing equipped with a sound (dressEquips' second number rose, or ClickWatch warned of equips). NO when every living
+# game, or a dressing equipped or unequipped with a sound (dressEquips' second number rose, or ClickWatch warned of equips). NO when every living
 # one's copy matches at both reads, quietly. VOID when the scene could not be made: both games not joined, the
 # players more than 2000 u apart (the copies would not load: stand together first), nothing placed, every NPC dead before its read.
 # Rig rules (AGENTS.md): take rig.lock and back up the ini and session files first (tools/rig/backup.sh); restore after.
@@ -112,8 +112,12 @@ while [ $SECONDS -lt $END ] && [ ${#CALMED[@]} -lt ${#SPAWNED[@]} ]; do
 		sid=$(field "$(dc "$OWNER" "gear $r")" sid)
 		[[ $sid =~ ^[0-9A-F]{8}$ ]] && [ "$sid" != 00000000 ] || continue
 		f=$(dc "$FRIEND" "gear $sid")
+		# Only its copy: with none yet, `gear` reads the session id as a plain form id, and an NPC of the friend's own with
+		# that id (a runtime one of its save) would be taken out of its factions for good. The copy's line names the session
+		# id (sid=) and a local id of its own.
+		[ "$(field "$f" sid)" = "$sid" ] || continue
 		loc=$(field "$f" local)
-		[[ $loc =~ ^[0-9A-F]{8}$ ]] || continue
+		[[ $loc =~ ^[0-9A-F]{8}$ ]] && [ "$loc" != "$sid" ] || continue
 		calm "$FRIEND" "$loc"
 		CALMED[$r]=$loc
 	done
@@ -185,10 +189,10 @@ compare "after $((WAIT + AGAIN)) s"
 R1=$(rolled_of "$FRIEND")
 E1=$(equips_of "$FRIEND")
 say "$FRIEND gearRolled=$R1 after (was $R0: dressings/taken/given/own gear/given up/found changed since)"
-say "$FRIEND dressEquips=$E1 after (was $E0: the dressings' equips without their sound/with it)"
+say "$FRIEND dressEquips=$E1 after (was $E0: the dressings' equips and unequips without their sound/with it)"
 LOUD=0
 is_int "${E0#*/}" && is_int "${E1#*/}" && LOUD=$((${E1#*/} - ${E0#*/}))
-[ "$LOUD" -gt 0 ] && BAD=$((BAD + 1)) && say "DIFF: $LOUD of the dressings' equips played the engine's sound (the equip manager refused them)"
+[ "$LOUD" -gt 0 ] && BAD=$((BAD + 1)) && say "DIFF: $LOUD of the dressings' equips or unequips played the engine's sound (the equip manager refused them)"
 CLICKS=$(rsince "$FRIEND" run | grep -ac "ClickWatch: equips happened" || true)
 [ "$CLICKS" -gt 0 ] && BAD=$((BAD + 1)) && say "DIFF: $FRIEND's log warned $CLICKS times of repeating equips: $(rsince "$FRIEND" run | grep -a "ClickWatch: equips happened" | tail -1)"
 CHANGED=$(rsince "$FRIEND" run | grep -ac "no longer matches its owner's roll" || true)

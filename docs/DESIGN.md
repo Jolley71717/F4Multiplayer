@@ -554,11 +554,16 @@
   give): the report says how many of each the owner's copy holds (`NpcEquipment::counts`, in the 0.25.0 part of the
   wire), and our copy holds no more (`RolledGear::Plan::trim`, some of a stack taken out) and none once the owner's has
   thrown its last, given or matched or not (`Held::spent`). More is never given for a count: a pickpocketed grenade
-  would come back. The rig's corpse held two molotovs in a friend's game that the owner's NPC had thrown.
+  would come back. By design this goes for any throwable of a kind the copy's lists can give, however it came by it: a
+  grenade a player slipped into the copy's pockets (a reverse pickpocket) is taken too once the owner's NPC holds none of
+  that kind, as it can't be told from one of the roll. The rig's corpse held two molotovs in a friend's game that the owner's NPC had thrown.
   What the owner's NPC came by in play is not its roll and is never given (`RolledGear::Unrolled`, said as `unrolled=`
   by `gear`): the rig's raider (2026-11-29) picked up a dead gunner's laser gun, which no raider list gives, and its
   copy kept its own pipe gun in its hand by the rule above. Given, a weapon an NPC picks up would be had twice (where it
   fell in the friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
+  This covers only items the copy's own lists can't give: a pickup its lists can roll (a raider picking up another
+  raider's pipe gun) can't be told from its roll and is given like one, so if the ground item isn't synced as gone in the
+  friend's game, there are two (a rig step checks it).
   The rest of a corpse (its chems, caps and other inventory an NPC's lists or death items add) is not gear and not this
   dressing's: each game rolls it for its own copy, and the loot of a shared corpse is a matter for its loot sharing.
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
@@ -590,7 +595,7 @@
   A dressed copy is looked at again every 2 s while
   loaded (`NpcSync`'s CheckRolled; `Equipment::RolledCheck`, read only) and dressed again when the engine changed it
   anyway, at most 6 times in a row. `net status`: `gearRolled=` dressings/taken/given/kept own/given up/found changed
-  since, and `dressEquips=` the dressings' equips without the engine's sound/with it (the manager refused one); `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
+  since, and `dressEquips=` the dressings' equips and unequips without the engine's sound/with it (the manager refused one); `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
   the items that carry its mark, and for a copy its owner's last report and `match=yes`, what a dressing would do, or
   `unloaded` (no 3D, not dressed), its throwables' counts and its `unrolled=` items, for comparing two games
   (`tools/rig/gearcmp.sh` spawns leveled NPCs out of every faction and unaggressive in both games, so none fight, and
