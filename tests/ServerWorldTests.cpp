@@ -2590,13 +2590,9 @@ TEST("server trust: a death its runner's game says a friend's blow dealt is that
 	}
 	CHECK(Count(Received(f, 1), MT::kActorDied) == 0);  // Alice's game shows the kill itself
 
-	// Where the corpse came to rest, from Alice's game at the end of the fall: the same death once more, nobody's kill,
-	// whatever it names.
+	// The same death once more (an older game's word on where the corpse came to rest): nothing. The rest is a body rest.
 	f.fake->Deliver(1, FriendsKillAt(NPC, bob, 900.0f));
-	const auto rest = Decoded(Received(f, 3), MT::kActorDied, Protocol::DecodeActorDeath);
-	REQUIRE(rest.size() == 1);
-	CHECK(rest[0].x == 900.0f);
-	CHECK(Protocol::KillerOf(rest[0]) == 0);
+	CHECK(Count(Received(f, 3), MT::kActorDied) == 0);
 	Clear(f, { 1, 2, 3 });
 
 	// Carol never touched the second: Alice's game can't hand her the kill. The death is still its runner's word.

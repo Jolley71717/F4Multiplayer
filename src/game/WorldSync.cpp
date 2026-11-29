@@ -8,6 +8,7 @@
 #include "game/Dialogue.h"
 #include "game/DeathReports.h"
 #include "game/BlockerShare.h"
+#include "game/BodyMoves.h"
 #include "game/DoorShare.h"
 #include "game/EnableParents.h"
 #include "game/EventTap.h"
@@ -230,7 +231,6 @@ namespace WorldSync
 		// their stand-in (so our own watcher, which takes only the player's presses, never reports it back).
 		std::uint32_t                                          activationsSent = 0, activationsApplied = 0, activationsRefused = 0;
 		std::uint32_t                                          refStatesRefused = 0, corpsesMoved = 0;
-		std::uint32_t                                          restsReported = 0, restsApplied = 0;  // where corpses came to rest after an early report: sent, taken
 		std::uint32_t                                          copyDeathsLeft = 0;  // our copies of friends' spawns that died of their owner's health report: left to its game to report
 		constexpr float                                        CORPSE_SLACK = 96.0f;  // a corpse this close to where it fell for the reporter stays put
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
@@ -1058,6 +1058,10 @@ namespace WorldSync
 					Destructibles::OnHit(target->GetFormID());
 				}
 				const auto victim = target->As<RE::Actor>();
+				// Our player shot (or blew up) a corpse: where it comes to rest is ours to report (BodyMoves).
+				if (byPlayer && victim && victim->IsDead(false)) {
+					BodyMoves::OnHit(target->GetFormID());
+				}
 				if (victim && Puppets::IsPuppet(victim) && (byPlayer || IsShareableRef(attacker) || Protocol::IsSpawnRef(attacker))) {
 					if ((!byPlayer || friendlyFire) && a_event.usesHitData) {
 						// An infinite blow (a console or script kill) still lands: sent as the largest number, which the server
@@ -1693,9 +1697,9 @@ namespace WorldSync
 			return it != a_killers.end() && CopyHealth::Credited(CopyWatch::CauseOf(it->second), NpcSync::LocalPlayer());
 		}
 
-		// a_atFall: reported as they began to fall (ReportFalling); their death events, at the end of the fall, say where
-		// the corpse came to rest if it was thrown or fell elsewhere meanwhile (Protocol::CORPSE_REST_WINDOW).
-		void ReportDeaths(const std::vector<std::uint32_t>& a_deaths, const Killers& a_killers, bool a_atFall = false)
+		// Each death reported is watched until its corpse comes to rest, and that rest is said (BodyMoves::WatchDeath): every
+		// game then lays its copy as ours lies, whether a killer is named or not, however far it fell.
+		void ReportDeaths(const std::vector<std::uint32_t>& a_deaths, const Killers& a_killers)
 		{
 			for (const auto id : a_deaths) {
 				// Gone down, not dead: it gets up again (Dogmeat at the end of his health). Never reported, nor known dead
@@ -1719,17 +1723,7 @@ namespace WorldSync
 					const auto credit = NpcHold::CreditOf(KilledByUs(a_killers, id), friendsBlows.On(id, Clock::now()));
 					ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 					ShowFriendsKill(id, id, credit.killerId);
-					if (a_atFall && corpse && corpse->Get3D()) {
-						dead.FellReported(id, { at.x, at.y, at.z });
-					}
-				} else if (const auto fell = dead.TakeFell(id)) {
-					// Its death event, the fall over: the same death once more, not a kill, if the corpse lies elsewhere now.
-					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
-					if (corpse && corpse->Get3D() && corpse->data.location.GetDistance(RE::NiPoint3{ (*fell)[0], (*fell)[1], (*fell)[2] }) > CORPSE_SLACK) {
-						const auto& at = corpse->data.location;
-						ReportDead({ .refId = id, .x = at.x, .y = at.y, .z = at.z });
-						++restsReported;
-					}
+					BodyMoves::WatchDeath(id, id);
 				}
 				dead.SawDead(id);  // ours, or the kill we ran for another game's report: it fell here
 				reports.Forget(id);
@@ -1753,7 +1747,7 @@ namespace WorldSync
 					fell.push_back(id);
 				}
 			}
-			ReportDeaths(fell, a_killers, true);
+			ReportDeaths(fell, a_killers);
 		}
 
 		// Our own spawns that began to fall since the last frame (their dying events) are reported dead now, under their
@@ -1776,6 +1770,7 @@ namespace WorldSync
 				const auto  credit = NpcHold::CreditOf(byPlayer, friendsBlow);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 				ShowFriendsKill(local, id, credit.killerId);
+				BodyMoves::WatchDeath(local, id);
 				friendsBlows.Forget(local);
 				spawnFalls.Reported(local, now);
 			}
@@ -1813,6 +1808,7 @@ namespace WorldSync
 				const auto credit = NpcHold::CreditOf(byUs, friendsBlow);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 				ShowFriendsKill(local, id, credit.killerId);
+				BodyMoves::WatchDeath(local, id);
 			}
 		}
 
@@ -3055,19 +3051,14 @@ namespace WorldSync
 			spawnHealths.Forget(a_death.refId);
 			Spawns::ApplyDeath(a_death);
 		}
-		// The same death again from the player we heard it from: where the corpse came to rest in their game
-		// (Protocol::CORPSE_REST_WINDOW). A report still held kills it there; one done moves our corpse.
-		if (dead.RestsFrom(a_death.refId, a_death.playerId, Clock::now())) {
-			++restsApplied;
-			if (reports.Rests(a_death.refId, a_death.x, a_death.y, a_death.z) || !CanApply()) {
-				return;
-			}
-			if (const auto actor = LoadedActor(a_death.refId); actor && DeadHere(actor)) {
-				PlaceCorpse(actor, RE::NiPoint3{ a_death.x, a_death.y, a_death.z });
-			}
-			return;
-		}
 		TakeDeath(a_death.refId, reports.Received(a_death, Clock::now()), CanApply());
+	}
+
+	void OnCorpseRest(std::uint32_t a_refId, float a_x, float a_y, float a_z)
+	{
+		// A death we hold (its NPC not loaded here yet, or judged in a moment) kills our copy where the corpse lies there; the
+		// rest itself lays it once it is dead here (BodyMoves).
+		reports.Rests(a_refId, a_x, a_y, a_z);
 	}
 
 	FoundDead::Npc DescribeStory(RE::Actor* a_actor)
@@ -3307,8 +3298,13 @@ namespace WorldSync
 			// our stand-in in the runner's game count all the same: PlayerHits). Before, only a held death was forgotten: a joiner whose
 			// copy had died kept the NPC dead, and could neither hurt it nor be hurt by it once the host's game had it
 			// back. Not a death our own game reported a moment ago (SessionDeaths::OWNED_CROSSING).
+			// A spawn id a game runs names a living spawn: no corpse of an earlier one under it is the session's any more.
+			if (owner.playerId != 0 && Protocol::IsSpawnRef(owner.refId)) {
+				BodyMoves::Forget(owner.refId);
+			}
 			if (owner.playerId != 0 && IsShareableRef(owner.refId) && dead.OnOwned(owner.refId, Clock::now())) {
 				const bool held = reports.Holds(owner.refId);
+				BodyMoves::Forget(owner.refId);  // and so is its body's rest
 				reports.Forget(owner.refId);
 				essentialHeld.erase(owner.refId);
 				const auto actor = LoadedActor(owner.refId);
@@ -3806,7 +3802,7 @@ namespace WorldSync
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
 		       std::format(" friendsKills={}", friendsKills) +
-		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} rests={}/{} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, restsReported, restsApplied, stats.openApplied,
+		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,

@@ -204,6 +204,9 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	// 0.25.0: corpses as their poses (BodyHold and BodyRest: kReportBodyHold 202, kBodyHeld 203, kReportBodyRest 204,
+	// kBodyRested 205) and the session file's layout 48, which keeps where they lie. A death is no longer reported a second
+	// time at the end of its fall: its reporter's game sends how the corpse lies once it is still (BodyRestKind::kDeath).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -417,6 +420,8 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
+		kReportBodyHold = 202,         // our player holds a corpse with the grab key: the bone held and where, in their own frame (BodyHold; unreliable)
+		kReportBodyRest = 204,         // a corpse the sender moved and let go of or that came to rest, or one whose death the sender reported, as it lies now (BodyRest)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -501,6 +506,8 @@ namespace Protocol
 		kSettlers = 195,          // the settlers of one of the host's settlements, as the host's game said (BenchSettlers; a joiner gets them all); workbench 0: forget them all
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
+		kBodyHeld = 203,          // another player holds this corpse (BodyHold; unreliable); to a player refused it, who holds it
+		kBodyRested = 205,        // how a corpse lies in another player's game, its pose (BodyRest; playerId 0: the session's, catching up)
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -952,10 +959,10 @@ namespace Protocol
 		return a_death.killed ? a_death.playerId : a_death.killerId;
 	}
 
-	// A game that reports a death as the NPC starts to fall (WorldSync::ReportFalling) sends it once more when the fall
-	// is over if the corpse came to rest elsewhere (thrown by a blast, off a ledge): the same death, not killed, with
-	// where it lies now. The server takes that only from the death's own reporter, once, within this long of the death
-	// (Server.cpp, handleDeath), and passes it on; games that heard the death from that player move their corpse.
+	// A game that reports a death says how its corpse lies once the fall is over (kReportBodyRest, BodyRestKind::kDeath:
+	// its pose, whatever the gap, a killer named or not). The server takes that only from the death's own reporter, once,
+	// within this long of the death (Server.cpp, handleBodyRest), and never after a hand moved the body; the others' games
+	// lay their corpse in that pose (src/game/BodyMoves.h).
 	inline constexpr auto CORPSE_REST_WINDOW = std::chrono::seconds(30);
 
 	// Health as a fraction of maximum: leveled actors can have different max health in each
@@ -1681,6 +1688,86 @@ namespace Protocol
 
 		bool operator==(const ObjectRest&) const = default;
 	};
+
+	[[nodiscard]] constexpr bool IsLetGo(const ObjectRest& a_rest) { return a_rest.kind == ObjectRestKind::kLetGo; }
+
+	// Corpses (GitHub #661, docs/DESIGN.md "Bodies"). A dead actor is its ragdoll: a skeleton of bone bodies the engine's
+	// physics moves on its own in each game, so where a body lies is a pose, not a place. Named as a death is (a plugin's
+	// reference, or a spawn id: IsActorRef), with the base its copies were placed from for a spawn (base, never 0 then:
+	// a game whose corpse under that id is of another base drops it). One player at a time moves a body (the server's
+	// BodyMovers::Book, the loose objects' rules: the first grab wins).
+	//
+	// kReportBodyHold / kBodyHeld, unreliable, at most HOLDS_PER_SECOND while held: the bone our player's grab pulls (a
+	// BoneHash of its node's name; 0: not known) and where it is, in the holder's own frame as an ObjectHold's offset.
+	struct BodyHold
+	{
+		std::uint32_t        playerId = 0;  // the holder (set by the server)
+		std::uint32_t        refId = 0;
+		std::uint32_t        base = 0;
+		std::uint32_t        sequence = 0;
+		std::uint32_t        bone = 0;
+		std::array<float, 3> offset{};  // right, ahead, up from the holder's feet
+
+		bool operator==(const BodyHold&) const = default;
+	};
+
+	// kReportBodyRest / kBodyRested, reliable: how a body lies in the sender's game. kLetGo: their player let go of it
+	// (velocity: the held bone's, units a second; sequence: their last hold of it); kRest: it came to rest after they moved
+	// it; kDeath: it came to rest after a death the sender reported (Server.cpp: from that reporter alone, once, within
+	// CORPSE_REST_WINDOW, and not after a hand moved it). The pose is the root bone's (rootBone, a BoneHash; in the world,
+	// game units, a unit quaternion x y z w) and each other bone's relative to it (in the root's frame: its offset within
+	// MAX_BONE_OFFSET, its turn), at most MAX_BODY_BONES. No bones: the root alone. The server keeps each body's last kRest
+	// or kDeath while the death lasts (BodyMovers::Places, saved with the session) and sends them after a join or a load
+	// as kBodyRested naming nobody (playerId 0: a catch-up), after the deaths.
+	namespace BodyRestKind
+	{
+		inline constexpr std::uint8_t kLetGo = 0;
+		inline constexpr std::uint8_t kRest = 1;
+		inline constexpr std::uint8_t kDeath = 2;
+	}
+
+	inline constexpr std::size_t MAX_BODY_BONES = 32;
+	inline constexpr float       MAX_BONE_OFFSET = 256.0f;  // a body is a man's height; a raider's bones lie within 100 of its root
+
+	struct BodyBone
+	{
+		std::uint32_t        bone = 0;                       // BoneHash of the node's name
+		std::array<float, 3> offset{};                       // in the root's frame
+		std::array<float, 4> rotation{ 0.0f, 0.0f, 0.0f, 1.0f };  // its turn from the root's; on the wire four int16 (QuantizeUnit)
+
+		bool operator==(const BodyBone&) const = default;
+	};
+
+	struct BodyRest
+	{
+		std::uint32_t         playerId = 0;  // who moved it, or reported the death (set by the server)
+		std::uint32_t         refId = 0;
+		std::uint32_t         base = 0;
+		std::uint8_t          kind = BodyRestKind::kRest;
+		std::uint32_t         sequence = 0;
+		std::uint32_t         cell = 0;  // interior cell, or 0 outside
+		std::uint32_t         worldspace = 0;
+		std::uint32_t         rootBone = 0;
+		std::array<float, 3>  position{};
+		std::array<float, 4>  rotation{ 0.0f, 0.0f, 0.0f, 1.0f };
+		std::array<float, 3>  velocity{};
+		std::vector<BodyBone> bones;
+
+		bool operator==(const BodyRest&) const = default;
+	};
+
+	[[nodiscard]] constexpr bool IsLetGo(const BodyRest& a_rest) { return a_rest.kind == BodyRestKind::kLetGo; }
+
+	// A bone named on the wire: FNV-1a over its node's name (the game's skeletons name them alike in every game).
+	[[nodiscard]] constexpr std::uint32_t BoneHash(std::string_view a_name)
+	{
+		std::uint32_t h = 0x811C9DC5u;
+		for (const char c : a_name) {
+			h ^= static_cast<std::uint8_t>(c);
+			h *= 0x01000193u;
+		}
+		return h;
+	}
 
 	struct WorkshopItem
 	{
@@ -3918,6 +4005,157 @@ namespace Protocol
 		}
 		if (msg.kind == ObjectRestKind::kRest && msg.velocity != std::array<float, 3>{}) {
 			return std::nullopt;  // at rest is still
+		}
+		return msg;
+	}
+
+	// A unit quaternion's component (-1..1) as an int16 on the wire, and back: within 1/32767 of what was sent.
+	[[nodiscard]] inline std::uint16_t QuantizeUnit(float a_v)
+	{
+		const float clamped = std::isfinite(a_v) ? std::clamp(a_v, -1.0f, 1.0f) : 0.0f;
+		return static_cast<std::uint16_t>(static_cast<std::int16_t>(std::lround(clamped * 32767.0f)));
+	}
+	[[nodiscard]] inline float UnquantizeUnit(std::uint16_t a_v)
+	{
+		return std::clamp(static_cast<float>(static_cast<std::int16_t>(a_v)) / 32767.0f, -1.0f, 1.0f);
+	}
+
+	// A turn as a quaternion: finite, and of length near 1 (a receiver normalizes it before use).
+	[[nodiscard]] inline bool UnitQuaternion(const std::array<float, 4>& a_q)
+	{
+		if (!std::ranges::all_of(a_q, [](float a_v) { return std::isfinite(a_v); })) {
+			return false;
+		}
+		const float length = a_q[0] * a_q[0] + a_q[1] * a_q[1] + a_q[2] * a_q[2] + a_q[3] * a_q[3];
+		return length >= 0.81f && length <= 1.21f;
+	}
+
+	// A body is a death's: a plugin's reference or a spawn id, and a spawn's names its base.
+	[[nodiscard]] constexpr bool BodyNamed(std::uint32_t a_refId, std::uint32_t a_base)
+	{
+		return IsActorRef(a_refId) && (!IsSpawnRef(a_refId) || a_base != 0);
+	}
+
+	inline std::vector<std::uint8_t> Encode(const BodyHold& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U32(a_msg.base);
+		w.U32(a_msg.sequence);
+		w.U32(a_msg.bone);
+		for (const auto v : a_msg.offset) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// A body (BodyNamed), held within MAX_HOLD_OFFSET of the holder.
+	inline std::optional<BodyHold> DecodeBodyHold(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BodyHold msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		msg.base = r.U32();
+		msg.sequence = r.U32();
+		msg.bone = r.U32();
+		for (auto& v : msg.offset) {
+			v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !BodyNamed(msg.refId, msg.base) || !WithinLength(msg.offset, MAX_HOLD_OFFSET)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// About 70 bytes and 24 a bone: a raider's 17 bones besides its root are about 480.
+	inline std::vector<std::uint8_t> Encode(const BodyRest& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U32(a_msg.base);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.sequence);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		w.U32(a_msg.rootBone);
+		for (const auto v : a_msg.position) {
+			w.F32(v);
+		}
+		for (const auto v : a_msg.rotation) {
+			w.F32(v);
+		}
+		for (const auto v : a_msg.velocity) {
+			w.F32(v);
+		}
+		const auto count = (std::min)(a_msg.bones.size(), MAX_BODY_BONES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& bone = a_msg.bones[i];
+			w.U32(bone.bone);
+			for (const auto v : bone.offset) {
+				w.F32(v);
+			}
+			for (const auto v : bone.rotation) {
+				w.U16(QuantizeUnit(v));
+			}
+		}
+		return w.Data();
+	}
+
+	// A body (BodyNamed), a known kind, in one space, its root in the world and turned by a unit quaternion, a speed
+	// under MAX_OBJECT_SPEED (none but a let-go's), and at most MAX_BODY_BONES bones, each within MAX_BONE_OFFSET of the
+	// root and turned by a unit quaternion.
+	inline std::optional<BodyRest> DecodeBodyRest(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BodyRest msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		msg.base = r.U32();
+		msg.kind = r.U8();
+		msg.sequence = r.U32();
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		msg.rootBone = r.U32();
+		for (auto& v : msg.position) {
+			v = r.F32();
+		}
+		for (auto& v : msg.rotation) {
+			v = r.F32();
+		}
+		for (auto& v : msg.velocity) {
+			v = r.F32();
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_BODY_BONES) {
+			return std::nullopt;
+		}
+		msg.bones.resize(count);
+		for (auto& bone : msg.bones) {
+			bone.bone = r.U32();
+			for (auto& v : bone.offset) {
+				v = r.F32();
+			}
+			for (auto& v : bone.rotation) {
+				v = UnquantizeUnit(r.U16());
+			}
+		}
+		if (!r.Ok() || !r.AtEnd() || !BodyNamed(msg.refId, msg.base) || msg.kind > BodyRestKind::kDeath || (msg.cell == 0) == (msg.worldspace == 0)) {
+			return std::nullopt;
+		}
+		if (!std::ranges::all_of(msg.position, InWorld) || !UnitQuaternion(msg.rotation) || !WithinLength(msg.velocity, MAX_OBJECT_SPEED)) {
+			return std::nullopt;
+		}
+		if (msg.kind != BodyRestKind::kLetGo && msg.velocity != std::array<float, 3>{}) {
+			return std::nullopt;  // at rest is still
+		}
+		if (!std::ranges::all_of(msg.bones, [](const BodyBone& a_bone) { return WithinLength(a_bone.offset, MAX_BONE_OFFSET) && UnitQuaternion(a_bone.rotation); })) {
+			return std::nullopt;
 		}
 		return msg;
 	}

@@ -4166,6 +4166,41 @@ pdb matches it), before any rig run:
   from the death's reporter after every death, placed by moving the bone bodies as above. The repro script counts it as
   its own `death` step and measures each move from the gap before it, so a gap at the death no longer voids the moves.
 
+### Bodies (src/game/BodyMoves.cpp, BodyShare.h, common/BodyMovers.h; GitHub #661)
+
+How a corpse lies is shared as a pose: the root bone's place and turn in the world, and up to 32 other bones' places and
+turns relative to it (a bone's name hash, an offset within 256 units, a turn packed in four int16s). A body rest
+(`kReportBodyRest`, relayed as `kBodyRested`) carries one, with its kind:
+- kDeath, after every death our game reports, a plugin's NPC or a spawn, whoever or whatever killed it and however far it
+  fell: the corpse is watched until its root has moved under 1 unit and turned under 0.02 rad for 600 ms (at least 2 s
+  after the death; 10 s at most, then where it is). The server takes it only from the death's reporter, once, within
+  30 s of the death, and never after a hand moved the body (a hold or a kRest) since: `JudgeDeathRest`. This closes the
+  gap at the death, which the old repeat death (sent past 96 units, only with a killer named, placed with `setpos`) never
+  did. The repeat death is gone; a second report of a death the session has is dropped.
+- kRest, a corpse our player moved after that: the knock scan (every 250 ms, corpses within 1500 units, 64 at most) sees a
+  root moved 8 units or turned 0.1 rad while our player stood within 160 across and 200 up (walked into it, or dragged it
+  with the grab key), or hit it in the 3 s before (a shot, a blast). Its rest is reported once still. The server settles
+  two games' claims to one body as it does loose objects' (the first rest holds a while; the other game is answered with
+  it), on budgets of their own.
+- kLetGo is on the wire for the live drag that comes later; nothing lays it yet. Holds (`kReportBodyHold`, `kBodyHeld`) are
+  settled and relayed by the server, and only counted by the game.
+
+A rest is laid on our copy by the probes' way that holds: one rigid move of every bone body, taking our root onto the
+rest's root (4 units up, never into the floor), then each bone the rest names onto its place, every velocity zeroed and
+the bodies woken. The first body is set and read back before the rest are. A copy within 24 units a bone and 0.1 rad at the
+root is left as it lies; one farther than 4096 units is not the same body. A copy waits (256 at most) until it is loaded,
+has been dead here 1 s with the same 3D, lies in the same worldspace or cell, and has every bone body in the physics world.
+A death's rest heard after a hand's rest is dropped. Never moved: a living actor, the player, a stand-in, an actor in a
+power armor frame, a copy held for another game's quest run, anything during a loading screen; main thread only, every
+body looked up again from the 3D.
+
+A spawn's corpse is linked to its spawn id and base (session-only, 256 links); a new spawn under the same id forgets it,
+and the server forgets a dead spawn when its id is granted again. The server keeps each body's last rest (1024 at most)
+for as long as the death: catch-ups give them to joiners and to games that load, and the session file keeps them
+(layout 48). `net status` counts them: bodyRests=sent/heard, bodyPosed=laid/already/failed, bodyWaiting, bodyKnocks and
+more. The repro script's `death` step (YES before, NO with this) and its `host`, `vm`, `knock-walk-*` and `knock-grenade`
+steps (a rest after the move) test it on the rig.
+
 ## Destructible objects (src/game/Destructibles.cpp, DestructionRules.h)
 
 A car, an explosive barrel, a fuel tank or a gas pump a player shoots is as wrecked in every game, and goes off once

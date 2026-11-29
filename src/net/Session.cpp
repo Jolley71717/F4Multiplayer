@@ -18,6 +18,7 @@
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/BodyMoves.h"
 #include "game/CharacterBinding.h"
 #include "game/ClickWatch.h"
 #include "game/CombatReactions.h"
@@ -659,6 +660,7 @@ namespace Session
 					Voice::OnPlayerLeft(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					MovedObjects::OnPlayerLeft(msg->playerId);
+					BodyMoves::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
 					RadiantSync::OnPlayerLeft(msg->playerId);    // their radiants' runs we follow with their actors are followed no more
 					RackDisplays::OnPlayerLeft(msg->playerId);  // their racks' weapons go
@@ -719,6 +721,16 @@ namespace Session
 			case MessageType::kObjectRested:
 				if (const auto msg = Protocol::DecodeObjectRest(a_data)) {
 					MovedObjects::OnRested(*msg);
+				}
+				break;
+			case MessageType::kBodyHeld:
+				if (const auto msg = Protocol::DecodeBodyHold(a_data)) {
+					BodyMoves::OnHeld(*msg);
+				}
+				break;
+			case MessageType::kBodyRested:
+				if (const auto msg = Protocol::DecodeBodyRest(a_data)) {
+					BodyMoves::OnRested(*msg);
 				}
 				break;
 			case MessageType::kActivation:
@@ -829,6 +841,7 @@ namespace Session
 				break;
 			case MessageType::kSpawned:
 				if (const auto msg = Protocol::DecodeSpawn(a_data)) {
+					BodyMoves::Forget(msg->refId);  // the id names a living spawn now, not a corpse of an earlier one
 					Spawns::Add(*msg);
 				}
 				break;
@@ -1202,6 +1215,7 @@ namespace Session
 			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
 			MovedObjects::Reset();
+			BodyMoves::Reset();
 			Destructibles::Reset();
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
@@ -1944,6 +1958,12 @@ namespace Session
 				SendOut(std::move(packet.data), packet.reliable);
 			}
 		}
+		BodyMoves::Frame(welcomed && !Story::InOpening());
+		for (auto& packet : BodyMoves::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
 		Destructibles::Frame(welcomed && !Story::InOpening());
 		for (auto& packet : Destructibles::TakeOutgoing()) {
 			if (welcomed) {
@@ -2081,6 +2101,7 @@ namespace Session
 		LooksMenu::OnGameLoaded();
 		WorldClock::Rebaseline();
 		MovedObjects::Reset();
+		BodyMoves::Reset();
 		Destructibles::Reset();
 		WorkshopSync::OnGameLoaded(a_newGame);
 		Drops::OnGameLoaded();
@@ -2138,7 +2159,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + BodyMoves::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

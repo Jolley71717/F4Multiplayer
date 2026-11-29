@@ -23,7 +23,9 @@
 # Steps (default all, in this order; each says YES/NO/VOID, the run's verdict is YES if any move step is YES):
 #   death         the gap between the two games' bodies after the death's fall and rest, before anything moved them: YES over 32
 #                 units, NO within. Its own bug (the death's place), so said and never the run's verdict. Both games' counters of
-#                 the death's rests (`net status` rests=sent/taken, corpses=moved) before the deaths and after are in the line.
+#                 the body rests (`net status` bodyRests=sent/heard, bodyPosed=laid/already/failed, corpses=moved) before the
+#                 deaths and after are in the line. With body rests (the death's rest laid by a rigid move of the whole ragdoll),
+#                 NO is the fix.
 #   host          the host walks to corpse A, holds E (grab), walks DRAG (300) units with the pad in 3 hops, lets go; 10 s on the
 #                 VM's copy is compared with the host's corpse. Live: after each hop (E still held) how far the VM's copy is off
 #                 the held body's move: YES over 150, NO within 64.
@@ -166,8 +168,9 @@ _rejoin_vm() {
 	vmssh "& C:\F4MP\in-vm-run.ps1 -Name \"F4MP-Join-\$(Get-Date -Format HHmmss)\" -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments 'steam://joinlobby/377160/$lobby/$HOSTID'" >/dev/null
 	wait_for 90 eval 'dc vm "net status" | grep -q status=joined'
 }
-# rests <who>: that game's counters of the death's rests and corpse placements (net status: rests=sent/taken, corpses=moved)
-rests() { local s; s=$(dc "$1" 'net status'); echo "rests=$(field "$s" rests) corpses=$(field "$s" corpses)"; }
+# rests <who>: that game's counters of the body rests and corpse placements (net status: bodyRests=sent/heard,
+# bodyPosed=laid/already/failed, bodyWaiting; corpses=moved by the pre-kill place, kept)
+rests() { local s; s=$(dc "$1" 'net status'); echo "bodyRests=$(field "$s" bodyRests) bodyPosed=$(field "$s" bodyPosed) bodyWaiting=$(field "$s" bodyWaiting) bodyKnocks=$(field "$s" bodyKnocks) corpses=$(field "$s" corpses)"; }
 
 # ---- set-up: the scene ------------------------------------------------------------------------------------------------------------
 in_place() { case "$(dc "$1" status | grep -oE "location=[0-9A-F]+ '[^']*'")" in *"$BODY_PLACE"*) return 0 ;; esac; return 1; }

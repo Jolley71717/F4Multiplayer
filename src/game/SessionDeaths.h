@@ -64,29 +64,6 @@ namespace SessionDeaths
 		// dead when we host. True if it is news.
 		bool Add(std::uint32_t a_id, Clock::time_point a_now, std::uint32_t a_from = 0) { return dead.try_emplace(a_id, Entry{ .learned = a_now, .from = a_from }).second; }
 
-		// Whether a repeat of a death from a_player says where the corpse came to rest (Protocol::CORPSE_REST_WINDOW):
-		// the death was news to us from that player's report, a moment ago.
-		[[nodiscard]] bool RestsFrom(std::uint32_t a_id, std::uint32_t a_player, Clock::time_point a_now) const
-		{
-			const auto it = dead.find(a_id);
-			return it != dead.end() && a_player != 0 && it->second.from == a_player && a_now - it->second.learned < Protocol::CORPSE_REST_WINDOW;
-		}
-
-		// Our report of it went out as it began to fall (WorldSync::ReportFalling), with the corpse at a_at; its death
-		// event, at the end of the fall, takes that back (TakeFell) to tell whether it came to rest elsewhere.
-		void FellReported(std::uint32_t a_id, const std::array<float, 3>& a_at)
-		{
-			if (const auto it = dead.find(a_id); it != dead.end()) {
-				it->second.fellAt = a_at;
-			}
-		}
-
-		[[nodiscard]] std::optional<std::array<float, 3>> TakeFell(std::uint32_t a_id)
-		{
-			const auto it = dead.find(a_id);
-			return it == dead.end() ? std::nullopt : std::exchange(it->second.fellAt, std::nullopt);
-		}
-
 		// Our game has it dead: its death event, or its corpse loaded or found. A console kill that left it standing (an
 		// NPC essential in our game only: it goes down and gets up) is not this, so a later load of it alive is not
 		// taken for a respawn.
@@ -223,7 +200,6 @@ namespace SessionDeaths
 			bool                                seenDead = false;
 			bool                                reported = false;  // our own game's report (Reported)
 			std::uint32_t                       from = 0;          // the player whose report told us, or 0
-			std::optional<std::array<float, 3>> fellAt;            // FellReported
 		};
 
 		std::unordered_map<std::uint32_t, Entry>             dead;

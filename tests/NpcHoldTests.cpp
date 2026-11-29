@@ -162,18 +162,15 @@ namespace
 			return true;
 		}
 
-		// Its death event, at the end of the fall (WorldSync::ReportDeaths): reported then if it wasn't as it fell; else
-		// the same death once more, not a kill, if the corpse came to rest elsewhere (a_x).
+		// Its death event, at the end of the fall (WorldSync::ReportDeaths): reported then if it wasn't as it fell. Where
+		// the corpse came to rest is not a death any more: BodyMoves says it as a body rest (tests/BodyMovesTests.cpp).
 		void FallEnds(std::uint32_t a_ref, bool a_killed, float a_x, std::uint32_t a_friend = 0)
 		{
 			const auto fell = fellAt.find(a_ref);
 			if (fell == fellAt.end()) {
 				const auto credit = NpcHold::CreditOf(a_killed, a_friend);
 				SawDie(a_ref, credit.killed, a_x, credit.killerId);
-			} else if (std::abs(fell->second - a_x) > 96.0f) {
-				SawDie(a_ref, false, a_x);
-			}
-			if (fell != fellAt.end()) {
+			} else {
 				fellAt.erase(fell);
 			}
 		}
@@ -498,7 +495,7 @@ TEST("npc hold: a friend's blow that the death event alone reports (the fall was
 	CHECK(Protocol::KillerOf(deaths[0]) == 0);
 }
 
-TEST("npc hold: a guard thrown by a blast as it falls lies where it came to rest for friends and later joiners, not where it was hit")
+TEST("npc hold: a death is said once; a second report of it, from its reporter or anyone, goes nowhere (where the corpse came to rest is a body rest)")
 {
 	Fixture    f{ HostedOptions() };
 	Game       host{ f, 1, "Host", HOST_IDENTITY };
@@ -512,45 +509,18 @@ TEST("npc hold: a guard thrown by a blast as it falls lies where it came to rest
 	REQUIRE(deaths.size() == 1);
 	CHECK(deaths[0].x == 100.0f);
 
-	// The fall over, it lies 900 units off: the same death once more, from where it lies, not a second kill.
+	// The fall over, it lies 900 units off: nothing more as a death (an older game's repeat, from where it lies, too).
 	host.FallEnds(GUARD, true, 1000.0f);
-	deaths = bob.Pump(t0 + 4s);
-	REQUIRE(deaths.size() == 1);
-	CHECK(deaths[0].refId == GUARD);
-	CHECK(deaths[0].playerId == host.id);
-	CHECK(!deaths[0].killed);
-	CHECK(deaths[0].x == 1000.0f);
-
-	// Said once: a repeat, or Bob's game saying where its own copy lies, goes nowhere.
-	host.SawDie(GUARD, false, 2000.0f);
+	host.SawDie(GUARD, false, 1000.0f);
 	bob.SawDie(GUARD, true, 3000.0f);
-	CHECK(bob.Pump(t0 + 5s).empty());
-	CHECK(host.Pump(t0 + 5s).empty());
+	CHECK(bob.Pump(t0 + 4s).empty());
+	CHECK(host.Pump(t0 + 4s).empty());
 
-	// A later joiner's corpse lies where the host's does.
+	// A later joiner hears the death as it was reported; how the corpse lies comes with the body places.
 	Game carol{ f, 3, "Carol" };
 	deaths = carol.Pump(t0 + 6s);
 	REQUIRE(deaths.size() == 1);
 	CHECK(deaths[0].refId == GUARD);
-	CHECK(deaths[0].x == 1000.0f);
-}
-
-TEST("npc hold: only the death's own reporter says where the corpse came to rest, never a player who didn't report it")
-{
-	Fixture    f{ HostedOptions() };
-	Game       host{ f, 1, "Host", HOST_IDENTITY };
-	Game       bob{ f, 2, "Bob" };
-	const auto t0 = Clock::now();
-	host.Scan(GUARD, Here::kAlive, t0);
-	bob.Pump(t0);
-	host.SawDie(GUARD, true, 100.0f);
-	bob.Pump(t0 + 1s);
-
-	bob.SawDie(GUARD, false, 5000.0f);  // as a rest would read
-	CHECK(host.Pump(t0 + 2s).empty());
-	Game carol{ f, 3, "Carol" };
-	const auto deaths = carol.Pump(t0 + 3s);
-	REQUIRE(deaths.size() == 1);
 	CHECK(deaths[0].x == 100.0f);
 }
 

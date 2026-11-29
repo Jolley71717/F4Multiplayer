@@ -1,4 +1,5 @@
 #include "game/Spawns.h"
+#include "game/BodyMoves.h"
 #include "game/EffectTasks.h"
 
 #include "game/CopyKill.h"
@@ -2541,6 +2542,10 @@ namespace Spawns
 		}
 		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame).
 		if (local != 0) {
+			// Its corpse, by the spawn id the reporter's rest of it names (BodyMoves): the book forgets the spawn now.
+			if (Protocol::IsSpawnRef(a_death.refId)) {
+				BodyMoves::Link(a_death.refId, local, BaseOf(a_death.refId));
+			}
 			pendingKills.Add(local);
 			TryKill(local, Clock::now());
 		}
@@ -2561,6 +2566,21 @@ namespace Spawns
 		}
 		const auto id = theirs.IdOf(a_local);
 		return id != 0 && theirs.DiedHere(id, Clock::now()) != 0 ? id : 0;  // our copy, killed here first: the kill is ours to report (raised if it is not taken: RaiseCopies)
+	}
+
+	std::uint32_t BaseOf(std::uint32_t a_id)
+	{
+		if (const auto copy = theirs.Find(a_id)) {
+			return copy->spawn.base;
+		}
+		const auto local = ours.LocalOf(a_id);
+		const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		return actor ? BaseToPlace(actor) : 0;
+	}
+
+	bool HeldForRun(RE::Actor* a_actor)
+	{
+		return a_actor && FollowedRadiantOf(a_actor) != 0;
 	}
 
 	void StopQuestRun(std::uint32_t a_quest, bool a_actorsOnly)

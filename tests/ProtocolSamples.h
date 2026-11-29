@@ -445,6 +445,17 @@ namespace ProtocolSamples
 			s.push_back({ "RackWeapons", Encode(RackWeapons{ 2, { onRack } }, type), D(DecodeRackWeapons) });
 			s.push_back({ "RackWeapons(none)", Encode(RackWeapons{}, type), D(DecodeRackWeapons) });
 		}
+		for (const auto type : { MT::kReportBodyHold, MT::kBodyHeld }) {
+			s.push_back({ "BodyHold", Encode(BodyHold{ 2, REF_A, 0, 9, BoneHash("SPINE2"), { 4.5f, 70.0f, 40.0f } }, type), D(DecodeBodyHold) });
+			s.push_back({ "BodyHold(spawn)", Encode(BodyHold{ 2, RUNTIME_REF, REF_B, 9, 0, { 0.0f, 60.0f, 20.0f } }, type), D(DecodeBodyHold) });
+		}
+		for (const auto type : { MT::kReportBodyRest, MT::kBodyRested }) {
+			const std::vector<BodyBone> bones{ { BoneHash("SPINE2"), { 12.0f, -3.5f, 1.0f }, { 0.0f, 0.0f, 0.38268343f, 0.9238795f } },
+				{ BoneHash("Head"), { 45.0f, -20.0f, 0.5f }, { 0.5f, 0.5f, 0.5f, 0.5f } } };
+			s.push_back({ "BodyRest", Encode(BodyRest{ 2, REF_A, 0, BodyRestKind::kRest, 0, 0, 0x0000003C, BoneHash("COM"), { -80300.0f, 89550.0f, 120.5f }, { 0.0f, 0.0f, 0.0f, 1.0f }, {}, bones }, type), D(DecodeBodyRest) });
+			s.push_back({ "BodyRest(death, spawn)", Encode(BodyRest{ 2, RUNTIME_REF, REF_B, BodyRestKind::kDeath, 0, 0x0001F2A3, 0, BoneHash("COM"), { 114.3f, 1050.0f, 140.1f }, { 0.1f, 0.2f, 0.3f, 0.9273618f }, {}, bones }, type), D(DecodeBodyRest) });
+			s.push_back({ "BodyRest(let go, root alone)", Encode(BodyRest{ 2, REF_A, 0, BodyRestKind::kLetGo, 9, 0, 0x0000003C, 0, { 10.0f, 20.0f, 30.0f }, { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 250.0f, 120.0f }, {} }, type), D(DecodeBodyRest) });
+		}
 		s.push_back({ "TimeScale", Encode(TimeScale{ 0, kTimeVats | kTimeSlowed, 0.04f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(full speed)", Encode(TimeScale{ 0, 0, 1.0f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(on Jet)", Encode(TimeScale{ 0, kTimeSlowed, 0.3f, 2.0f }), D(DecodeTimeScale) });
@@ -639,6 +650,10 @@ namespace ProtocolSamples
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
 		case MT::kRackWeapons:
+		case MT::kReportBodyHold:
+		case MT::kBodyHeld:
+		case MT::kReportBodyRest:
+		case MT::kBodyRested:
 		case MT::kReportTimeScale:
 		case MT::kTimeScales:
 		case MT::kReportQuestReward:

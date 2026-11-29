@@ -723,6 +723,14 @@ namespace FormTranslate
 		case MessageType::kObjectRested:
 			Apply<ObjectRest>(a_packet, ctx, DecodeObjectRest, [&](ObjectRest& m) { return ctx.Key(m.refId) && ctx.Place(m.cell, m.worldspace); }, typed);
 			break;
+		case MessageType::kReportBodyHold:
+		case MessageType::kBodyHeld:
+			Apply<BodyHold>(a_packet, ctx, DecodeBodyHold, [&](BodyHold& m) { return ctx.Key(m.refId) && ctx.Key(m.base); }, typed);
+			break;
+		case MessageType::kReportBodyRest:
+		case MessageType::kBodyRested:
+			Apply<BodyRest>(a_packet, ctx, DecodeBodyRest, [&](BodyRest& m) { return ctx.Key(m.refId) && ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, typed);
+			break;
 		case MessageType::kReportDestruction:
 		case MessageType::kDestructions:
 			Apply<Destructions>(a_packet, ctx, DecodeDestructions, [&](Destructions& m) {
