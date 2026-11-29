@@ -44,7 +44,7 @@
 #                     landing snap 6 u. 2026-11-29: with the walk held, the engine's fall dropped the body 6-29 u under the
 #                     arc between our updates in a jump (StandInMove::Mode::kAll); glided, its height rounded the arc
 #                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
-)# Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
+# Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose graph Direction (which is what we send) is
 # more than 45 degrees off the way they really went, for each camera (first/third person) and weapon state (out/away).
