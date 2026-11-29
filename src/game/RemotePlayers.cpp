@@ -3994,10 +3994,12 @@ namespace RemotePlayers
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {
 				armor += std::format(" menu={} pipboyRaises={} lowers={} raised={}", remote.menu, remote.pipboy.raises, remote.pipboy.lowers, remote.pipboy.raised);
 			}
-			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f}{}]",
+			// Moving, found elsewhere than its last update put it (Puppets::EngineMovesOf): the engine moved it between our updates.
+			const auto moves = actor ? Puppets::EngineMovesOf(actor) : Puppets::EngineMoves{};
+			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f} engineMoved={}/{} movedWorst={:.1f}{}]",
 				out.empty() ? "" : " ", id, remote.name, actor ? actor->GetFormID() : 0,
 				last.x, last.y, last.cell, last.worldspace, gap, static_cast<int>(remote.states.delay * 1000.0f), remote.powerArmorOn, remote.inPowerArmor, remote.powerArmorFrame,
-				remote.hold.off, remote.hold.frames, remote.hold.worst, armor);
+				remote.hold.off, remote.hold.frames, remote.hold.worst, moves.moved, moves.frames, moves.worst, armor);
 		}
 		if (originalsHidden) {
 			out += std::format(" originalsHidden={}", originalsHidden);
