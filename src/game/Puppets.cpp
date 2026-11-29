@@ -2538,6 +2538,12 @@ namespace Puppets
 		return took;
 	}
 
+	void ForgetSnapAnswer(std::uint32_t a_actor)
+	{
+		std::scoped_lock l{ snapAnswersLock };
+		snapAnswers.erase(a_actor);
+	}
+
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way)
 	{
 		if (!a_actor || !a_furniture || !IsRegistered(a_actor)) {

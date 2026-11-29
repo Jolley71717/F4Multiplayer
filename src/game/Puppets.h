@@ -370,6 +370,9 @@ namespace Puppets
 	// furniture or onto the mount), once the VM has run it; nothing until then, or once taken. Each answer is taken once.
 	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor);
 
+	// Drops any answer kept for the puppet of that form ID (it goes: a new one may be given the same ID).
+	void ForgetSnapAnswer(std::uint32_t a_actor);
+
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's
 	// copy walks off), and lets go of it (Hold). False if it was in none. A seat on an actor (a vertibird's) is left only by
 	// a stand-in, which only StandInRideSeat puts there; a mirrored NPC in one is its owner's game's.
