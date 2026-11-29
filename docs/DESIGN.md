@@ -4545,8 +4545,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the two are drawn together at any speed. Else it rides at the spot their states give. It is not seated in our copy
   through the furniture path above: a flare's bird is shared with nobody while calm, and a stand-in on our own bird's
   seat could take the one our player is to board. Riding one bird together is a larger job of its own; the ride's
-  vehicle and spot are what it would seat by. `net status` shows `ride=<vehicle>/<race> at=(x,y,z) inCopy=`, and the log
+  vehicle and spot are what it would seat by. `net status` shows `ride=<vehicle>/<race> quest=<quest>/<alias> at=(x,y,z) inCopy=`, and the log
   says each change of where the stand-in rides and why.
+  A bird no game shares that a plugin quest's alias holds (a quest flight's, as Shadow of Steel's, which each game's run
+  makes for itself and flies by its own scene; a vertibird is never paired) is named by that quest and alias instead
+  (`Ride::quest`, `Ride::alias`): the friend's game takes the bird its own run holds there, under the same range rule,
+  and reads that bird's place live each update by its handle (it is no puppet), so the stand-in keeps up with it between
+  states. A bird named by nothing (a console-placed or flare-called one, calm) has no spot in it on the wire (all 0)
+  and the stand-in rides at the rider's own spot.
+  What the stand-in shows is its own standing pose with its legs still, not the engine's passenger pose: that comes
+  from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps in only
+  for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs the
+  seat's marker and idles at each sit state of a ride (`Party: riding at sit state`), for the seating follow-up.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
