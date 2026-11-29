@@ -89,9 +89,9 @@ TEST("rides: a spot goes into a bird's frame and back, turned and pitched as the
 	auto nan = bird;
 	nan.rotate[2][1] = std::numeric_limits<float>::quiet_NaN();
 	CHECK(!StandInRide::Usable(nan));
-	auto far = bird;
-	far.translate.x = 1.0e9f;
-	CHECK(!StandInRide::Usable(far));
+	auto distant = bird;
+	distant.translate.x = 1.0e9f;
+	CHECK(!StandInRide::Usable(distant));
 	auto flat = bird;
 	flat.scale = 0.0f;
 	CHECK(!StandInRide::Usable(flat));

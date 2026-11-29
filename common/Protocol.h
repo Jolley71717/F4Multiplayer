@@ -2542,8 +2542,8 @@ namespace Protocol
 
 		[[nodiscard]] bool Valid() const
 		{
-			const auto near = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
-			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && near(x) && near(y) && near(z) &&
+			const auto onIt = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
+			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && onIt(x) && onIt(y) && onIt(z) &&
 			       (vehicle != 0 || (x == 0.0f && y == 0.0f && z == 0.0f));
 		}
 	};
