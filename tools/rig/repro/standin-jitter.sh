@@ -21,8 +21,11 @@
 #   STAIRS="x1 y1 x2 y2"  the mover walks from (x1,y1) up to (x2,y2) and back down (walkto: the pad's stick, real movement)
 #   LEDGE="x1 y1 x2 y2"   the same along a ledge or across curbs
 #   DOOR=<ref hex>        the mover goes through the door and back (lib.sh go_through)
-# Start with both players in one session on open, flat ground, within 1500 units of each other, the mover facing 30 m of clear
-# ground. Nothing is teleported; console steps are said where they happen (none in the default course).
+# Start with both players in one session on open, flat ground, within 1500 units of each other, the mover facing 75 m of clear
+# ground (the longest leg, the three sprints, goes about that far). After each flat leg the mover walks back to where they started
+# and a few steps on to face the way they did (the pad: real movement, untraced), and the watcher too when they ran alongside:
+# so every leg's stand-in is drawn near, and the next mover still finds the two within 1500 units. Nothing is teleported;
+# console steps are said where they happen (none in the default course).
 #
 # REPRO: YES when a flat leg's stand-in misses the plan's bars: step speed off its average by more than 5% mean or 12% p95,
 # or a played Direction more than 45 degrees off on more than 1% of its moving frames (today's build is expected to: this is
@@ -48,6 +51,15 @@ view() {
 	return 1
 }
 weapon() { dc "$1" "draw $2" >/dev/null; sleep 1.5; }
+# start_of <who>: "x y fx fy": where that player stands, and a point 200 units ahead of them (pos's rz, degrees)
+start_of() { awk -v p="$(dc "$1" pos)" 'BEGIN { n = split(p, f, " "); for (i = 1; i <= n; i++) { split(f[i], kv, "="); v[kv[1]] = kv[2] } if (v["x"] == "" || v["rz"] == "") exit; r = v["rz"] * 3.14159265 / 180; printf "%d %d %d %d", v["x"], v["y"], v["x"] + 200 * sin(r), v["y"] + 200 * cos(r) }'; }
+# home <who> <x y fx fy>: that player walks back to (x,y) and on toward (fx,fy), so they face the way they started
+home() {
+	local who=$1
+	[ -n "$5" ] || return 0
+	rwalk "$who" "$2" "$3" 60 1.0 || say "[$who] the walk back to the start ($2,$3) ended: $WALKED"
+	rwalk "$who" "$4" "$5" 120 0.4 || say "[$who] the turn back to the course ended: $WALKED"
+}
 key() { dc "$1" "key $2 $3" >/dev/null; }   # a real key press into that game's window, held for ms (returns at once)
 
 # The legs: each moves the mover with real keys (W 57, A 41, S 53, D 44, sprint Left Alt A4, sneak Left Ctrl 11, jump space 20)
@@ -98,6 +110,8 @@ for M in $MOVERS; do
 	[ -n "$d" ] && [ "$d" -le 1500 ] || verdict VOID "the two players are not within 1500 units of each other (${d:-other spaces})"
 	ID=$([ "$M" = vm ] && echo 2 || echo 1)   # the mover's id, as the watcher's stand-in rows name it (ep<id>, p<id>)
 	view "$M" third; weapon "$M" off
+	MS=$(start_of "$M"); WS=$(start_of "$W")
+	[ -n "$MS" ] || say "[$M] start not read: the mover is not walked back between legs"
 	for leg in $LEGS; do
 		bash "$RIG/dcfast.sh" both "trace start 240 probe" >/dev/null
 		dc "$M" focus >/dev/null; sleep 0.5
@@ -124,6 +138,9 @@ for M in $MOVERS; do
 			done
 			[ -n "$OFF" ] && bash "$RIG/trace.sh" analyse "$H" "$V" "$OFF" 2>&1 | grep -E "sees them:" | sed 's/^/M6 /'
 		} | tee -a "$REPORT" | tee -a "$REPRO_OUT/run.log"
+		# Back to the start after a flat leg, untraced: the course goes on one way, and the next leg's stand-in is to be drawn near
+		case " $FLAT " in *" $leg "*) home "$M" $MS ;; esac
+		[ "$leg" = alongside ] && home "$W" $WS
 		# The bars, on the flat legs only
 		case " $FLAT " in *" $leg "*) ;; *) continue ;; esac
 		mean=$(grep -oE 'mean [0-9.]+%' <<<"$sm" | head -1 | grep -oE '[0-9.]+'); p95=$(grep -oE 'p95 [0-9]+%' <<<"$sm" | grep -oE '[0-9]+')
@@ -133,6 +150,8 @@ for M in $MOVERS; do
 		awk -v m="$mean" -v p="$p95" -v s="${side:-0}" 'BEGIN { exit !(m > 5 || p > 12 || s > 1) }' &&
 			BAD="$BAD [$M moves, $leg] step speed off ${mean}% mean, ${p95}% p95; Direction off on ${side:-?}% of frames;"
 	done
+	# The optional legs end where their places are: back to the start for the next mover
+	[ "$LEGS" = "$FLAT" ] || home "$M" $MS
 done
 [ "$LEGS_MEASURED" -gt 0 ] || verdict VOID "no flat leg had a moving stand-in in the watcher's trace (a build without trace probe?)"
 [ -n "$BAD" ] && verdict YES "the stand-in misses the bars (5% mean, 12% p95 step speed; 1% Direction) on:$BAD see report.txt"
