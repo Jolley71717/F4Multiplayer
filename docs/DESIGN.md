@@ -4101,6 +4101,17 @@ pdb matches it), before any rig run:
   in the host's game and 91 in the VM's (each game's own blast): they then lay 183 apart. A grab needs the crosshair on the
   body from within the activate pick's 180 units of the eye, so a walk to the reference (which stays where the NPC died)
   is not enough: the script walks to the body's 3D and checks that the crosshair names it before E goes down.
+- The probes on the rig (PR build, 2026-11-28): a lying corpse's reference, its 3D root and the bone the probes measure
+  are one point, so the place a game reports is the body's. Its 18 bone bodies are dynamic and asleep. Moving every one
+  of them by the same offset and turn holds (60 units along the ground and a quarter turn stayed; 40 up fell back down);
+  `setpos` on a lying corpse moves nothing. A velocity set on a bone body is mostly undone by the next physics step (it
+  rose 27 units in place of about 150).
+- A gap at the death itself (the two games' corpses already 6 to 115 units apart before anyone touched them; 15 on a
+  gunfire kill) comes from the death sync, not from a body move: the rest after the fall is sent only past 96 units and
+  only when a killer is named, a console, fall or blast death names none, the receiver places its corpse with `setpos`
+  (a no-op on a lying corpse, above), and the push it gives is its own, not the killer's. It belongs to body sync: a rest
+  from the death's reporter after every death, placed by moving the bone bodies as above. The repro script counts it as
+  its own `death` step and measures each move from the gap before it, so a gap at the death no longer voids the moves.
 
 ## Destructible objects (src/game/Destructibles.cpp, DestructionRules.h)
 

@@ -3,22 +3,30 @@
 # "a pot moved by hand shows for the friend, a dead settler dragged with the grab key does not: each player sees the body where
 # their own game left it"). Loose objects are shared by MovedObjects, which refuses actors; nothing after the death's fall moves a
 # corpse in the other game today: a drag by hand, a grenade, a walk through it.
-# Set-up (console, said where it happens): the host's game goes to BODY_CELL (CorvegaAssemblyPlant01 unless set; coc when not
-# there) before the VM's, so the host's game loads the cell's NPCs first and runs them; when the VM's game runs them anyway (it got
-# there first), the VM leaves the session (net leave), the host's game takes them, and the VM joins again (the Steam join link), or
-# VOID. God mode on both players, the host armed with a pistol and rounds (additem). Two humanoid NPCs of the world (the human
-# skeleton with physics bodies on its bones: raiders, never a turret, a robot or a creature; never a game-made FF reference) that
-# the host's game runs and the VM's mirrors: corpse A the nearest the host, corpse B the nearest A (so both fall near each other;
-# NPC_REFS="<ref> <ref>" names them: 0007BD0B 0007BD0E at Corvega worked on 2026-11-28), killed by the host's injected gunfire
-# (turnto aim, real clicks; console kill, said, when 40 s of shots do not); 15 s for the fall and its rest; both games must then
-# have each corpse within 96 units of the other's, else VOID. Then the host walks to the bodies and the VM, when it is further
-# than 600 units from them, comes to the host by the mod's own teleport key (a real F7 hold; scene placement, said: on 2026-11-28 a
-# walk from the cell's door ended at a wall 1331 units off). Everything after that is real input: walks with the pad, the grab with
-# a real E held, a real grenade throw.
-# Steps (default all, in this order; each says YES/NO/VOID, the run's verdict is YES if any step is YES):
+# Scene (set-up, said where it happens): Sanctuary's road, open flat ground the rig's own walks use (tools/rig/steps.sh's
+# MARKER_SPOT and PARK_SPOT). Both games coc to BODY_CELL (SanctuaryExt), the host's first; the VM's player walks to SCENE_TO (on
+# along the road), the host's to the coc marker and 150 units on towards SCENE_TO, so it faces along the road. Fresh raiders each
+# run: the host's game makes two (dev spawnenemies RAIDER 1 SPAWN_AT, the second after a turn of PAIR_SIDE units to the side, so
+# they stand about 120 apart on the road, SPAWN_AT ahead of the host, between the two players), held where they stand (console
+# setrestrained); they are spawns, so the VM's game has its own copies (another form id, found with `enemies like`). On 2026-11-28
+# Corvega's interior failed three ways: its desks and walls stopped the walks 201 and 1331 units from a body, a corpse on an upper
+# floor left the host 458 units off, and named NPCs that an earlier run had killed stayed dead in the session (nobody runs them).
+# NPC_REFS="<ref> <ref>" takes two plugin NPCs at BODY_CELL instead (BODY_PLACE: a word of that location's name), which the host's
+# game must run and the VM's mirror; one nobody runs is skipped (the session most likely has it dead from an earlier run).
+# God mode on both players, the host armed with a pistol and rounds (additem). Each raider is brought to 5 health (console
+# damageav) and killed by the host's injected gunfire (turnto aim, real clicks; console kill, said, when 40 s of shots do not); 15 s
+# for the fall and its rest. Then, before any step, each player a step needs walks (the pad) to corpse A's body for REACH_GATE
+# (30) s and must get its eye within the grab's reach of it, else the run is VOID at once, saying how near the walk got.
+# Everything after the set-up is real input: walks with the pad, the grab with a real E held, a real grenade throw.
+# The two games' bodies need not lie together after the death (GitHub #661 is about moves after it; the gap at the death is its
+# own bug): every step judges the move from where each game's body lay before it (the `death` step reports that gap).
+# Steps (default all, in this order; each says YES/NO/VOID, the run's verdict is YES if any move step is YES):
+#   death         the gap between the two games' bodies after the death's fall and rest, before anything moved them: YES over 32
+#                 units, NO within. Its own bug (the death's place), so said and never the run's verdict. Both games' counters of
+#                 the death's rests (`net status` rests=sent/taken, corpses=moved) before the deaths and after are in the line.
 #   host          the host walks to corpse A, holds E (grab), walks DRAG (300) units with the pad in 3 hops, lets go; 10 s on the
-#                 VM's copy is compared with the host's corpse. Live: after each hop (E still held) the VM's copy's distance from the
-#                 host's body: YES over 150, NO within 64.
+#                 VM's copy is compared with the host's corpse. Live: after each hop (E still held) how far the VM's copy is off
+#                 the held body's move: YES over 150, NO within 64.
 #   vm            the same with the VM's player dragging and the host's copy compared.
 #   both          both players hold E on corpse A at once and walk opposite ways: on main each game drags its own; the fix keeps
 #                 the first grab (the second player lets go) and both games end with one place.
@@ -44,16 +52,28 @@
 # steps); then E goes down (dev `key 45 <ms>`: a real key held in the game's window, as the power armor exit's held E) and the
 # player must hold the corpse within 3 s (`objects grab`). Each failure is a VOID that says why: the walks' nearest approach, what
 # the crosshair named and from how far, the key not sent, the loot opened, something else grabbed, the grab lost on a hop.
-# A step's verdict: the mover's game moved the body MOVED units (a drag must reach 200, a knock 40, else VOID); GAP is the distance
-# between the two games' bodies after it settled. NO when GAP <= 32; YES when GAP > min(150, 3/4 of MOVED), or when the other
-# game's copy moved less than a quarter of MOVED (main today: it does not move at all); otherwise MID, counted as YES (the fix
-# aims at 32). With the `bodies` probes present (PR builds), each body's place is its first bone body (`bodies probe`), the grab is
-# dumped (`bodies grab`) and knocks are watched (`bodies watch`); without, the reference's 3D (`refinfo`).
+# A move step's verdict, from each game's body before (the mover's S, the other's T) and after (E, F): the mover's game moved the
+# body MOVED = |E-S| units (a drag must reach 200, a knock 40, else VOID); MISS = |(E-S) - (F-T)| is how far the other game's copy
+# missed that move. NO when the bodies lie within 32 after it (|E-F|, the fix that puts the copy where the mover's lies) or MISS is
+# within 32 (the copy made the same move); YES when MISS > min(150, 3/4 of MOVED), or when the other game's copy moved less than a
+# quarter of MOVED (main today: it does not move at all); otherwise MID, counted as YES (the fix aims at 32). Bodies more than
+# DEATH_FAR (600) apart before a step are not one body: VOID. With the `bodies` probes present (PR builds), each body's place is
+# its first bone body (`bodies probe`), the grab is dumped (`bodies grab`) and knocks are watched (`bodies watch`); without, the
+# reference's 3D (`refinfo`: the same point on a corpse that lies still, the probe showed on 2026-11-28).
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 . ./lib.sh
 run_cap 3600
-STEPS=${*:-host vm both knock-grenade knock-walk-host knock-walk-vm saveload rejoin settler re}
-BODY_CELL=${BODY_CELL:-CorvegaAssemblyPlant01}
+STEPS=${*:-death host vm both knock-grenade knock-walk-host knock-walk-vm saveload rejoin settler re}
+BODY_CELL=${BODY_CELL:-SanctuaryExt}; BODY_PLACE=${BODY_PLACE:-Sanctuary}
+NPC_SOURCE=spawn; [ -n "$NPC_REFS" ] && NPC_SOURCE=world
+RAIDER=${RAIDER:-001AE38D}     # the raider base the rig's spawn scripts use (infinite-health.sh, vats-enter.sh, friendbot.sh)
+SCENE_FROM=${SCENE_FROM:-"-80300 89550"}   # just past Sanctuary's coc marker, on the road (steps.sh MARKER_SPOT)
+SCENE_TO=${SCENE_TO:-"-79600 88900"}       # on along the road (steps.sh PARK_SPOT): where the VM's player waits
+SPAWN_AT=${SPAWN_AT:-250}      # how far ahead of the host the raiders are made
+PAIR_SIDE=${PAIR_SIDE:-120}    # the host turns this many units to the side of raider A before the second: they stand ~120 apart
+REACH_GATE=${REACH_GATE:-30}   # seconds a mover's walk has, at set-up, to get within the grab's reach of corpse A
+DEATH_FAR=${DEATH_FAR:-600}    # bodies further apart than this before a step are not one body
+SAME=32                        # within this the two games' bodies are one place (the fix's aim)
 DRAG=${DRAG:-300}; HOLD_MS=${HOLD_MS:-24000}
 REACH=${REACH:-170}            # the eye's distance to an aim point the activate pick reaches (fActivatePickLength 180, 1.11.240)
 STAND=${STAND:-70}             # how far from a corpse the approach's spots are
@@ -64,9 +84,12 @@ PISTOL=00004822; AMMO=0001F276; GRENADE_ITEM=000EEBED; FRAG_BLAST=000E574F; GREN
 SAVE=${SAVE:-f4mp_repro_body_move}
 need_session
 HOSTID=$(grep -oE 'joinlobby/377160/\$lobby/[0-9]+' "$STAGE/rig.sh" 2>/dev/null | grep -oE '[0-9]+$' | head -1)
-say "body-move: steps $STEPS; out $REPRO_OUT"
+say "body-move: steps $STEPS; NPCs: $([ $NPC_SOURCE = spawn ] && echo "fresh raiders the host's game makes at $BODY_CELL" || echo "NPC_REFS ($NPC_REFS) at $BODY_CELL"); out $REPRO_OUT"
 RESULTS=""; JUDGE_WHY=""; GRAB_T0=""
 result() { RESULTS="$RESULTS $1:$2"; say "RESULT $1: $2 - $3"; }
+# both games' whole plugin logs are kept however the run ends (a VOID at set-up too: on 2026-11-28 two set-up VOIDs kept none);
+# given first, so they run last of the end steps
+on_end rkeep host body-move; on_end rkeep vm body-move
 
 # ---- reading bodies ---------------------------------------------------------------------------------------------------------------
 PROBES=0
@@ -82,8 +105,13 @@ corpse_at() {
 	r=$(dc "$1" "refinfo $2")
 	if [ -n "$(field "$r" 3dx)" ]; then echo "$(field "$r" 3dx) $(field "$r" 3dy) $(field "$r" 3dz)"; elif [ -n "$(field "$r" x)" ]; then echo "$(field "$r" x) $(field "$r" y) $(field "$r" z)"; fi
 }
+# The two games' ids of a corpse: the host's game's (A, B) and the VM's (AV, BV: a spawn's copy has another form id there)
+copy_of() { case "$1" in "$A") echo "$AV" ;; "$B") echo "${BV:-$B}" ;; *) echo "$1" ;; esac; }
+id_in() { if [ "$1" = vm ]; then copy_of "$2"; else echo "$2"; fi; }   # id_in <who> <host's id>: that game's id of the corpse
 xy() { cut -d' ' -f1-2 <<<"$1"; }
 dist3() { awk -v a="$1" -v b="$2" 'BEGIN{n=split(a,p," "); m=split(b,q," "); if (n<3 || m<3) {print ""; exit} printf "%d", sqrt((q[1]-p[1])^2+(q[2]-p[2])^2+(q[3]-p[3])^2)}'; }
+# miss <S> <E> <T> <F>: how far the other game's move (T to F) missed the mover's (S to E): |(E-S) - (F-T)|
+miss() { awk -v s="$1" -v e="$2" -v t="$3" -v f="$4" 'BEGIN{if (split(s,a," ")<3 || split(e,b," ")<3 || split(t,c," ")<3 || split(f,d," ")<3) {print ""; exit} printf "%d", sqrt(((b[1]-a[1])-(d[1]-c[1]))^2+((b[2]-a[2])-(d[2]-c[2]))^2+((b[3]-a[3])-(d[3]-c[3]))^2)}'; }
 dead_in() { [ "$(field "$(dc "$1" "refinfo $2")" dead)" = true ]; }
 held_by() { field "$(dc "$1" 'objects grab')" grabbed; }
 holds() { [ "$(held_by "$1")" = "$2" ]; }
@@ -102,21 +130,25 @@ side_for() { awk -v e="$1" -v a="$2" -v w="$3" 'BEGIN{split(e,p," "); split(a,q,
 # name_of <who> <ref>: the actor's name as that game's `actors` lists it ('' when it is not listed)
 name_of() { dc "$1" 'actors 3000' | tr ';' '\n' | grep -oE "$2 '[^']*'" | head -1 | sed -E "s/^[0-9A-F]{8} '//; s/'\$//"; }
 # humanoid <ref>: in the host's game its 3D has the human skeleton (Pelvis, SPINE2 and Head bones) and physics bodies on it, and its
-# name is no machine's: a raider or a settler that falls as a ragdoll (on 2026-11-28 the default pick took a turret)
+# name is no machine's: a raider or a settler that falls as a ragdoll (on 2026-11-28 a pick took a turret)
 humanoid() {
 	local n; n=$(dc host "nodes $1")
 	grep -qiE "'[^']*pelvis'" <<<"$n" && grep -qiE "'[^']*spine2'" <<<"$n" && grep -qiE "'[^']*head'" <<<"$n" && grep -qE ' body b[0-9]+' <<<"$n" &&
 		! grep -qiE 'turret|robot|protectron|eyebot|assaultron|sentry|handy|gutsy|mister|codsworth' <<<"$(name_of host "$1")"
 }
-# judge <label> <moved> <gap> <otherMoved> <minMoved>
+# judge <label> <S: mover's body before> <E: after> <T: the other game's before> <F: after> <minMoved> (see the header)
 judge() {
-	local label=$1 moved=$2 gap=$3 om=$4 min=$5 thr
-	{ is_int "$moved" && is_int "$gap" && is_int "$om"; } || { result "$label" VOID "a place could not be read (moved='$moved' gap='$gap' otherMoved='$om')"; return; }
+	local label=$1 s=$2 e=$3 t=$4 f=$5 min=$6 moved om g0 g1 m thr said
+	moved=$(dist3 "$s" "$e"); om=$(dist3 "$t" "$f"); g0=$(dist3 "$s" "$t"); g1=$(dist3 "$e" "$f"); m=$(miss "$s" "$e" "$t" "$f")
+	{ is_int "$moved" && is_int "$om" && is_int "$g0" && is_int "$g1" && is_int "$m"; } || { result "$label" VOID "a place could not be read (mover '$s' -> '$e', other '$t' -> '$f')"; return; }
+	[ "$g0" -le "$DEATH_FAR" ] || { result "$label" VOID "the two games' bodies lay $g0 units apart before it (over $DEATH_FAR): not one body"; return; }
 	[ "$moved" -ge "$min" ] || { result "$label" VOID "the mover's game moved the body $moved units (under $min): nothing was moved${JUDGE_WHY:+ ($JUDGE_WHY)}"; return; }
 	thr=$((moved * 3 / 4)); [ "$thr" -gt 150 ] && thr=150
-	if [ "$gap" -le 32 ]; then result "$label" NO "the body lies $gap units apart in the two games (moved $moved; the other game's copy moved $om)"
-	elif [ "$gap" -gt "$thr" ] || [ "$om" -lt $((moved / 4)) ]; then result "$label" YES "the body lies $gap units apart in the two games (moved $moved in the mover's game; the other game's copy moved $om)"
-	else result "$label" MID "the body lies $gap units apart (moved $moved, the other game's copy moved $om): neither the bug's 150 nor the fix's 32"; fi
+	said="moved $moved in the mover's game, the other game's copy $om; the bodies lay $g0 apart before it and $g1 after; the copy missed the move by $m"
+	if [ "$g1" -le $SAME ]; then result "$label" NO "one place in both games: $said"
+	elif [ "$m" -le $SAME ]; then result "$label" NO "the other game's copy made the same move: $said"
+	elif [ "$m" -gt "$thr" ] || [ "$om" -lt $((moved / 4)) ]; then result "$label" YES "the other game's copy did not follow: $said"
+	else result "$label" MID "$said: neither the bug's 150 nor the fix's $SAME"; fi
 }
 # settle_compare <label> <mover> <ref in mover's game> <ref in the other game> <mover's start "x y z"> <other's start> <minMoved>
 settle_compare() {
@@ -125,7 +157,7 @@ settle_compare() {
 	sleep 10
 	ew=$(corpse_at "$w" "$rw"); eo=$(corpse_at "$o" "$ro")
 	say "$label: after 10 s: $w's body at '$ew' (from '$sw'), $o's copy at '$eo' (from '$so')"
-	judge "$label" "$(dist3 "$sw" "$ew")" "$(dist3 "$ew" "$eo")" "$(dist3 "$so" "$eo")" "$min"
+	judge "$label" "$sw" "$ew" "$so" "$eo" "$min"
 }
 
 _rejoin_vm() {
@@ -134,55 +166,22 @@ _rejoin_vm() {
 	vmssh "& C:\F4MP\in-vm-run.ps1 -Name \"F4MP-Join-\$(Get-Date -Format HHmmss)\" -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments 'steam://joinlobby/377160/$lobby/$HOSTID'" >/dev/null
 	wait_for 90 eval 'dc vm "net status" | grep -q status=joined'
 }
+# rests <who>: that game's counters of the death's rests and corpse placements (net status: rests=sent/taken, corpses=moved)
+rests() { local s; s=$(dc "$1" 'net status'); echo "rests=$(field "$s" rests) corpses=$(field "$s" corpses)"; }
 
-# ---- set-up: the scene, run by the host's game -----------------------------------------------------------------------------------
-# The first game to load a cell runs its NPCs. On 2026-11-28 both games coc'd at once and the VM's loaded first, so the VM's game
-# ran every raider: the host's game goes first and has 10 s with the cell before the VM's comes.
-in_place() { case "$(dc "$1" status | grep -oE "location=[0-9A-F]+ '[^']*'")" in *"${BODY_PLACE:-Corvega}"*) return 0 ;; esac; return 1; }
-for w in host vm; do
-	in_place $w && continue
-	say "set-up: $w console coc $BODY_CELL"; dc $w focus >/dev/null; dc $w "console coc $BODY_CELL" >/dev/null
-	sleep 8; wait_ingame $w 60 || verdict VOID "$w's game did not come back from coc $BODY_CELL"
-	[ $w = host ] && sleep 10
-done
-wait_for 60 eval 'dc vm "net status" | grep -q status=joined' || verdict VOID "the VM left the session at the cell's load"
+# ---- set-up: the scene ------------------------------------------------------------------------------------------------------------
+in_place() { case "$(dc "$1" status | grep -oE "location=[0-9A-F]+ '[^']*'")" in *"$BODY_PLACE"*) return 0 ;; esac; return 1; }
 owned_here() { [ "$(field "$(dc host "mirror $1")" owned)" = true ]; }
 vm_runs() { [ "$(field "$(dc vm "mirror $1")" owned)" = true ]; }
 mirrored() { local m; m=$(dc vm "mirror $1"); [ "$(field "$m" mirror)" = true ] && [ "$(field "$m" loaded)" = true ]; }
 count_of() { local f=$1 a n=0; shift; for a in "$@"; do "$f" "$a" && n=$((n + 1)); done; echo $n; }
-# candidates: the living humanoid NPCs of the world near the host, nearest first
-candidates() {
-	local p a r; p=$(pos_of host)
-	dc host 'actors 3000' | tr ';' '\n' | grep 'dead=false' | grep -oE "[0-9A-F]{8} '" | cut -c1-8 | grep -v '^FF' | while read -r a; do
-		humanoid "$a" </dev/null || continue
-		r=$(dc host "refinfo $a" </dev/null); echo "$(dist_xy "$p" "$(field "$r" x) $(field "$r" y)") $a"
-	done | sort -n | awk '{print $2}'
+arm_host() {
+	say "set-up: god mode on both players, the host armed (console additem and equipitem: pistol $PISTOL, rounds)"
+	dc host "god on" >/dev/null; dc vm "god on" >/dev/null
+	dc host "console player.additem $PISTOL 1" >/dev/null; dc host "console player.additem $AMMO 300" >/dev/null; dc host "console player.equipitem $PISTOL" >/dev/null; sleep 2; dc host "draw on" >/dev/null; sleep 1
 }
-if [ -n "$NPC_REFS" ]; then
-	LIST=""; for a in $NPC_REFS; do if humanoid "$a"; then LIST="$LIST $a"; else say "set-up: $a (NPC_REFS) is no humanoid NPC with a ragdoll here (nodes: no Pelvis, SPINE2 and Head with bodies, or a machine's name): skipped"; fi; done
-else LIST=$(candidates); fi
-# shellcheck disable=SC2086
-set -- $LIST
-[ $# -gt 0 ] || verdict VOID "no living humanoid NPC (the human skeleton with its bone bodies: a raider) near the host at $BODY_CELL (NPC_REFS=<refs> names some)"
-NH=$(count_of owned_here "$@"); NV=$(count_of vm_runs "$@")
-say "set-up: $# humanoid NPCs here ($(echo $LIST | cut -c1-120)): the host's game runs $NH, the VM's $NV"
-if [ "$NH" -lt 2 ] && [ "$NV" -gt 0 ]; then
-	[ -n "$HOSTID" ] || verdict VOID "the VM's game runs $NV of the NPCs here, and the host's Steam id for the join link is not in \$STAGE/rig.sh to hand them over"
-	say "set-up: the VM's game runs them (it loaded the cell first): the VM leaves the session (net leave), so the host's game takes them, and joins again (the Steam join link)"
-	dc vm "net leave" >/dev/null
-	_host_took() { [ "$(count_of owned_here "$@")" -ge 2 ]; }
-	wait_for 30 _host_took "$@" || say "set-up: 30 s after the VM left, the host's game runs $(count_of owned_here "$@") of them"
-	_rejoin_vm || verdict VOID "the VM did not join again after it handed the NPCs over (net leave)"
-	sleep 10
-	NH=$(count_of owned_here "$@"); NV=$(count_of vm_runs "$@")
-	say "set-up: after the VM's rejoin the host's game runs $NH, the VM's $NV"
-	[ "$NH" -ge 1 ] || verdict VOID "the VM's game still runs the NPCs here after it left and joined again (host $NH, VM $NV)"
-fi
-say "set-up: god mode on both players, the host armed (console additem and equipitem: pistol $PISTOL, rounds)"
-dc host "god on" >/dev/null; dc vm "god on" >/dev/null
 on_end dc host "god off"; on_end dc vm "god off"; on_end dc host "sneak off"; on_end dc vm "sneak off"
 [ $PROBES = 1 ] && for w in host vm; do on_end dc $w "bodies drive stop"; on_end dc $w "bodies watch stop"; done   # a run ended mid-probe leaves no drive or watch going
-dc host "console player.additem $PISTOL 1" >/dev/null; dc host "console player.additem $AMMO 300" >/dev/null; dc host "console player.equipitem $PISTOL" >/dev/null; sleep 2; dc host "draw on" >/dev/null; sleep 1
 # shoot_dead <ref>: the host turns to it and clicks until it is dead (40 s); then console kill, said. 0 = dead in the host's game
 shoot_dead() {
 	local end=$((SECONDS + 40)) shots=0
@@ -193,44 +192,151 @@ shoot_dead() {
 	if dead_in host "$1"; then say "set-up: $1 killed by the host's injected gunfire ($shots clicks)"; return 0; fi
 	say "set-up: $1 not dead after $shots clicks: console $1.kill"; dc host "console $1.kill" >/dev/null; sleep 2; dead_in host "$1"
 }
-eligible() {
-	owned_here "$1" && mirrored "$1" && ! dead_in host "$1" && return 0
-	[ -n "$NPC_REFS" ] && say "set-up: $1 is not run by the host and mirrored by the VM (or dead): skipped"
-	return 1
+# low <ref>: brought to 5 health (console damageav, said), so a few shots kill it where it stands
+low() {
+	local hp; hp=$(field "$(dc host "refinfo $1")" hp); hp=${hp%.*}
+	is_int "$hp" && [ "$hp" -gt 5 ] && { dc host "console $1.damageav health $((hp - 5))" >/dev/null; say "set-up: $1 brought from $hp to 5 health (console damageav)"; }
+	return 0
 }
-A=""; for a in "$@"; do eligible "$a" && { A=$a; break; }; done
-[ -n "$A" ] || verdict VOID "no humanoid NPC the host's game runs and the VM's mirrors near the host at $BODY_CELL (NPC_REFS=<refs> to name some)"
-# B: the one nearest A, so the two bodies fall near each other (one grenade between them)
-PA=$(dc host "refinfo $A"); PA="$(field "$PA" x) $(field "$PA" y)"
-B=$(for a in "$@"; do [ "$a" = "$A" ] && continue; r=$(dc host "refinfo $a"); echo "$(dist_xy "$PA" "$(field "$r" x) $(field "$r" y)") $a"; done | sort -n | awk '{print $2}' |
-	while read -r a; do eligible "$a" </dev/null >&2 && { echo "$a"; break; }; done)
-say "set-up: corpse A will be $A (nearest the host)${B:+, B $B ($(dist_xy "$PA" "$(field "$(dc host "refinfo $B")" x) $(field "$(dc host "refinfo $B")" y)") units from A)}"
-shoot_dead "$A" || verdict VOID "$A did not die"
-[ -n "$B" ] && { shoot_dead "$B" || { say "set-up: $B did not die: one corpse"; B=""; }; }
-dead_both() { dead_in host "$1" && dead_in vm "$1"; }
-for c in $A $B; do wait_for 30 dead_both "$c" || verdict VOID "$c is not dead in both games ($(dc vm "refinfo $c" | cut -c1-120))"; done
-say "set-up: 15 s for the fall and its rest"; sleep 15
-for c in $A $B; do
-	g=$(dist3 "$(corpse_at host "$c")" "$(corpse_at vm "$c")")
-	say "set-up: corpse $c: host '$(corpse_at host "$c")', VM '$(corpse_at vm "$c")': $g units apart"
-	is_int "$g" && [ "$g" -le 96 ] || verdict VOID "corpse $c lies ${g:-?} units apart in the two games before anything moved it (the death's place, not this bug)"
-	[ $PROBES = 1 ] && say "set-up: VM's copy of $c (killed by the session's console kill): $(dc vm "bodies probe $c" | cut -c1-600)"
-done
-say "set-up: corpse A=$A${B:+, corpse B=$B ($(dist_xy "$(xy "$(corpse_at host "$A")")" "$(xy "$(corpse_at host "$B")")") units apart)}"
-# Both players by the bodies: the host walks there; the VM, when further than 600 units, comes by the mod's teleport key
-# shellcheck disable=SC2046
-rwalk host $(xy "$(corpse_at host "$A")") 250 0.8 || say "set-up: the host's walk to the bodies ended short ($WALKED)"
-d=$(dist_xy "$(pos_of vm)" "$(xy "$(corpse_at vm "$A")")")
-if ! is_int "$d" || [ "$d" -gt 600 ]; then
-	say "set-up: the VM is ${d:-?} units from corpse $A: it comes to the host by the mod's teleport key (a real F7 hold; scene placement, not a tested move)"
-	rmark vm tp; rkey vm $VK_F7 1500; sleep 10; wait_ingame vm 60; sleep 2
-	d=$(dist_xy "$(pos_of vm)" "$(xy "$(corpse_at vm "$A")")")
-	say "set-up: the VM is now ${d:-?} units from corpse $A ($(rsince vm tp | grep -oE 'Party: .*teleport.*' | tail -1 | cut -c1-160))"
-	# it landed by the host, on the line the host's drag goes back along: 200 units aside of it (at right angles to the bodies)
-	aside=$(awk -v a="$(pos_of vm)" -v c="$(xy "$(corpse_at vm "$A")")" 'BEGIN{split(a,p," "); split(c,q," "); dx=q[1]-p[1]; dy=q[2]-p[2]; l=sqrt(dx*dx+dy*dy); if (l<1) {dx=1; l=1} printf "%d %d", p[1]-dy/l*200, p[2]+dx/l*200}')
+
+if [ $NPC_SOURCE = spawn ]; then
+	# Sanctuary's road: the host's game first (coc), the VM's 10 s on; each player is placed by the coc, then walks
+	for w in host vm; do
+		say "set-up: $w console coc $BODY_CELL (the scene: Sanctuary's road)"; dc $w focus >/dev/null; dc $w "console coc $BODY_CELL" >/dev/null
+		sleep 8; wait_ingame $w 60 || verdict VOID "$w's game did not come back from coc $BODY_CELL"
+		in_place $w || verdict VOID "$w's coc $BODY_CELL did not land at $BODY_PLACE ($(dc $w status | grep -oE "location=[0-9A-F]+ '[^']*'"))"
+		[ $w = host ] && sleep 10
+	done
+	wait_for 60 eval 'dc vm "net status" | grep -q status=joined' || verdict VOID "the VM left the session at the cell's load"
+	# The VM's player first, on along the road (the host stands behind it at the marker), then the host to its spot
 	# shellcheck disable=SC2086
-	rwalk vm $aside 60 0.6 || say "set-up: the VM's step aside ended short ($WALKED)"
+	rwalk vm $SCENE_TO 60 0.8
+	d=$(dist_xy "$(pos_of vm)" "$SCENE_TO"); { is_int "$d" && [ "$d" -le 150 ]; } || verdict VOID "set-up: the VM's walk to $SCENE_TO on Sanctuary's road ended ${d:-?} units from it ($WALKED)"
+	HOST_SPOT=$(toward "$SCENE_FROM" "$SCENE_TO" 150)
+	# shellcheck disable=SC2086
+	rwalk host $SCENE_FROM 40 0.6; rwalk host $HOST_SPOT 30 0.5
+	d=$(dist_xy "$(pos_of host)" "$HOST_SPOT"); { is_int "$d" && [ "$d" -le 100 ]; } || verdict VOID "set-up: the host's walk to $HOST_SPOT on Sanctuary's road ended ${d:-?} units from it ($WALKED)"
+	say "set-up: the VM's player waits at $(pos_of vm), the host's stands at $(pos_of host) facing along the road"
+	arm_host
+	# make_raider: one raider SPAWN_AT ahead of the host (dev spawnenemies), held where it stands (console setrestrained); its id
+	make_raider() {
+		local r; r=$(dc host "spawnenemies $RAIDER 1 $SPAWN_AT" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2)
+		[ -n "$r" ] || return 1
+		dc host "console $r.setrestrained 1" >/dev/null; echo "$r"
+	}
+	A=$(make_raider) || verdict VOID "the host's game made no raider (dev spawnenemies $RAIDER 1 $SPAWN_AT)"
+	sleep 1; dc host "turnto $A 300 aim 0 $PAIR_SIDE" >/dev/null; sleep 1
+	B=$(make_raider) || { say "set-up: the host's game made no second raider: one corpse"; B=""; }
+	say "set-up: the host's game made raiders $A${B:+ and $B} (dev spawnenemies $RAIDER, $SPAWN_AT ahead), held where they stand (console setrestrained)"
+	# copy <host's ref> [not]: the VM's copy of it, alive, made at runtime (another form id), within 60 units of where it stands
+	_copy() { local i; i=$(dc host "refinfo $1"); COPY=$(dc vm "enemies like any $(field "$i" x | cut -d. -f1) $(field "$i" y | cut -d. -f1) 60" | grep 'made=true' | grep -oE '^[0-9A-F]{8}'); [ -n "$COPY" ] && [ "$COPY" != "$2" ]; }
+	if ! wait_for 10 _copy "$A"; then
+		say "set-up: the VM's game shows no copy yet (the raiders are not hostile on their own): made to fight the host's player by console startcombat"
+		for r in $A $B; do dc host "console $r.startcombat 14" >/dev/null; done
+		wait_for 20 _copy "$A" || verdict VOID "the VM's game got no copy of the host's raider $A ($(dc host "refinfo $A" | cut -c1-160))"
+	fi
+	AV=$COPY; BV=""
+	if [ -n "$B" ]; then if wait_for 20 _copy "$B" "$AV"; then BV=$COPY; else say "set-up: the VM's game got no copy of $B: one corpse"; B=""; fi; fi
+	say "set-up: the VM's copies: $A is $AV there${B:+, $B is $BV}"
+	for r in $A $B; do low "$r"; done
+else
+	# NPC_REFS at BODY_CELL. The first game to load a cell runs its NPCs: the host's game goes first and has 10 s with the cell
+	# before the VM's comes (on 2026-11-28 both coc'd at once and the VM's game ran every raider)
+	for w in host vm; do
+		in_place $w && continue
+		say "set-up: $w console coc $BODY_CELL"; dc $w focus >/dev/null; dc $w "console coc $BODY_CELL" >/dev/null
+		sleep 8; wait_ingame $w 60 || verdict VOID "$w's game did not come back from coc $BODY_CELL"
+		[ $w = host ] && sleep 10
+	done
+	wait_for 60 eval 'dc vm "net status" | grep -q status=joined' || verdict VOID "the VM left the session at the cell's load"
+	LIST=""; for a in $NPC_REFS; do if humanoid "$a"; then LIST="$LIST $a"; else say "set-up: $a (NPC_REFS) is no humanoid NPC with a ragdoll here (nodes: no Pelvis, SPINE2 and Head with bodies, or a machine's name): skipped"; fi; done
+	# shellcheck disable=SC2086
+	set -- $LIST
+	[ $# -gt 0 ] || verdict VOID "no NPC of NPC_REFS ($NPC_REFS) is a humanoid NPC with a ragdoll here (leave NPC_REFS out for fresh raiders)"
+	NH=$(count_of owned_here "$@"); NV=$(count_of vm_runs "$@")
+	say "set-up: NPC_REFS $LIST: the host's game runs $NH, the VM's $NV"
+	if [ "$NH" -lt 2 ] && [ "$NV" -gt 0 ]; then
+		[ -n "$HOSTID" ] || verdict VOID "the VM's game runs $NV of the NPCs here, and the host's Steam id for the join link is not in \$STAGE/rig.sh to hand them over"
+		say "set-up: the VM's game runs them (it loaded the cell first): the VM leaves the session (net leave), so the host's game takes them, and joins again (the Steam join link)"
+		dc vm "net leave" >/dev/null
+		_host_took() { [ "$(count_of owned_here "$@")" -ge 2 ]; }
+		wait_for 30 _host_took "$@" || say "set-up: 30 s after the VM left, the host's game runs $(count_of owned_here "$@") of them"
+		_rejoin_vm || verdict VOID "the VM did not join again after it handed the NPCs over (net leave)"
+		sleep 10
+		NH=$(count_of owned_here "$@"); NV=$(count_of vm_runs "$@")
+		say "set-up: after the VM's rejoin the host's game runs $NH, the VM's $NV"
+		[ "$NH" -ge 1 ] || verdict VOID "the VM's game still runs the NPCs here after it left and joined again (host $NH, VM $NV)"
+	fi
+	arm_host
+	# A dead NPC has no runner: one that reads alive in a game but that nobody runs is most likely dead in the session already (a
+	# death stays in the session file, and the session drops a second death of it: the 2026-11-28 runs after the first)
+	eligible() {
+		dead_in host "$1" && { say "set-up: $1 is dead in the host's game already: skipped"; return 1; }
+		owned_here "$1" && mirrored "$1" && return 0
+		say "set-up: $1 is not run by the host's game and mirrored by the VM's (runner '$(field "$(dc host "mirror $1")" owner)'; nobody: the session most likely has it dead from an earlier run): skipped"
+		return 1
+	}
+	A=""; for a in "$@"; do eligible "$a" && { A=$a; break; }; done
+	[ -n "$A" ] || verdict VOID "no NPC of NPC_REFS ($NPC_REFS) is alive, run by the host's game and mirrored by the VM's (leave NPC_REFS out for fresh raiders)"
+	B=""; for a in "$@"; do [ "$a" = "$A" ] && continue; eligible "$a" && { B=$a; break; }; done
+	AV=$A; BV=$B
+	say "set-up: corpse A will be $A${B:+, B $B}"
 fi
+R0H=$(rests host); R0V=$(rests vm)
+shoot_dead "$A" || verdict VOID "$A did not die"
+[ -n "$B" ] && { shoot_dead "$B" || { say "set-up: $B did not die: one corpse"; B=""; BV=""; }; }
+_dead_both() { dead_in host "$1" && dead_in vm "$(copy_of "$1")"; }
+for c in $A $B; do wait_for 30 _dead_both "$c" || verdict VOID "$c is not dead in both games (the VM's $(copy_of "$c"): $(dc vm "refinfo $(copy_of "$c")" | cut -c1-120))"; done
+say "set-up: 15 s for the fall and its rest"; sleep 15
+# The gap at the death (the `death` step): kept, never a VOID unless it is no one body
+declare -A DGAP DSAID
+R1H=$(rests host); R1V=$(rests vm)
+for c in $A $B; do
+	ph=$(corpse_at host "$c"); pv=$(corpse_at vm "$(copy_of "$c")"); g=$(dist3 "$ph" "$pv")
+	DGAP[$c]=$g; DSAID[$c]="host '$ph', VM's $(copy_of "$c") '$pv'"
+	say "set-up: corpse $c after the death: ${DSAID[$c]}: ${g:-?} units apart"
+	is_int "$g" || verdict VOID "corpse $c's place was not read in both games (${DSAID[$c]})"
+	[ "$g" -le "$DEATH_FAR" ] || verdict VOID "corpse $c lies $g units apart in the two games after its death (over $DEATH_FAR): not one body"
+	[ $PROBES = 1 ] && say "set-up: VM's copy of $c (killed for the session's death): $(dc vm "bodies probe $(copy_of "$c")" | cut -c1-600)"
+done
+say "set-up: the death's rests before the deaths and now: host $R0H -> $R1H, VM $R0V -> $R1V"
+say "set-up: corpse A=$A${B:+, corpse B=$B ($(dist_xy "$(xy "$(corpse_at host "$A")")" "$(xy "$(corpse_at host "$B")")") units apart)}"
+if [ $NPC_SOURCE = world ]; then
+	# Both players by the bodies: the host walks there; the VM, when further than 600 units, comes by the mod's teleport key
+	# shellcheck disable=SC2046
+	rwalk host $(xy "$(corpse_at host "$A")") 250 0.8 || say "set-up: the host's walk to the bodies ended short ($WALKED)"
+	d=$(dist_xy "$(pos_of vm)" "$(xy "$(corpse_at vm "$A")")")
+	if ! is_int "$d" || [ "$d" -gt 600 ]; then
+		say "set-up: the VM is ${d:-?} units from corpse $A: it comes to the host by the mod's teleport key (a real F7 hold; scene placement, not a tested move)"
+		rmark vm tp; rkey vm $VK_F7 1500; sleep 10; wait_ingame vm 60; sleep 2
+		d=$(dist_xy "$(pos_of vm)" "$(xy "$(corpse_at vm "$A")")")
+		say "set-up: the VM is now ${d:-?} units from corpse $A ($(rsince vm tp | grep -oE 'Party: .*teleport.*' | tail -1 | cut -c1-160))"
+		# it landed by the host, on the line the host's drag goes back along: 200 units aside of it (at right angles to the bodies)
+		aside=$(awk -v a="$(pos_of vm)" -v c="$(xy "$(corpse_at vm "$A")")" 'BEGIN{split(a,p," "); split(c,q," "); dx=q[1]-p[1]; dy=q[2]-p[2]; l=sqrt(dx*dx+dy*dy); if (l<1) {dx=1; l=1} printf "%d %d", p[1]-dy/l*200, p[2]+dx/l*200}')
+		# shellcheck disable=SC2086
+		rwalk vm $aside 60 0.6 || say "set-up: the VM's step aside ended short ($WALKED)"
+	fi
+fi
+# The reach gate: each player a step of this run moves a body with walks (the pad) to corpse A's body for REACH_GATE s and must get
+# its eye within the grab's reach of the body's middle, else VOID now (2026-11-28: a host 458 units off a corpse on an upper floor
+# tried five aims for a minute, then the step VOIDed). It walks back to where it stood after.
+reach_gate() {
+	local who=$1 ref=$2 c from d e r
+	c=$(xy "$(corpse_at "$who" "$ref")"); [ -n "$c" ] || verdict VOID "set-up: corpse $ref is not read in $who's game"
+	from=$(pos_of "$who")
+	# shellcheck disable=SC2086
+	RWALK_TIMEOUT=$REACH_GATE rwalk "$who" $c 60 0.6
+	d=$(dist_xy "$(pos_of "$who")" "$c"); r=$(dc "$who" "turnto $ref 300 aim"); sleep 0.5; e=$(field "$r" dist)
+	if ! is_int "$e" || [ "$e" -gt $((REACH + 40)) ]; then
+		verdict VOID "set-up: $who cannot get within the grab's reach of corpse $ref: after a ${REACH_GATE} s walk at it, $who stands ${d:-?} units from its body on the ground and its eye is ${e:-?} from the body's middle (the pick reaches $REACH; the body at '$(corpse_at "$who" "$ref")', the player at $(dc "$who" pos | grep -oE 'z=[-0-9.]+'); $WALKED)"
+	fi
+	say "set-up: $who can reach corpse $ref: $d units from its body, its eye $e from the body's middle (the pick reaches $REACH)"
+	# shellcheck disable=SC2086
+	rwalk "$who" $from 40 0.6 || say "set-up: $who's walk back to $from ended short ($WALKED)"
+}
+case " $STEPS " in *" host "*|*" both "*|*" saveload "*|*" rejoin "*|*" re "*|*" knock-walk-host "*) reach_gate host "$A" ;; esac
+case " $STEPS " in *" vm "*|*" both "*|*" knock-walk-vm "*) reach_gate vm "$AV" ;; esac
+
 
 # ---- the grab -------------------------------------------------------------------------------------------------------------------
 # aim_corpse <who> <ref> <name>: that player turns to the corpse until the crosshair names it (turnto aim: its 3D's middle, then a
@@ -304,12 +410,14 @@ release_wait() {
 }
 
 # ---- drag: <who> <ref in that game> <ref in the other game> <label> [live] -----------------------------------------------------
+# DRAG_SW, DRAG_SO: the mover's body and the other game's copy before the grab (saveload and rejoin judge from them). 1 when no grab
 drag() {
-	local w=$1 rw=$2 ro=$3 label=$4 live=$5 o sw so i to here gap lmax=0 lsome=0 left lost=""
+	local w=$1 rw=$2 ro=$3 label=$4 live=$5 o sw so i to here hb hc gap abs m lmax=0 lsome=0 left lost=""
 	o=$(other_game "$w")
 	if ! reach_corpse "$w" "$rw"; then result "$label" VOID "$w could not get the crosshair on $rw: $REACH_WHY"; return 1; fi
 	say "$label: $w's crosshair names '$AIMED' ($REACH_HOW)"
-	sw=$(corpse_at "$w" "$rw"); so=$(corpse_at "$o" "$ro")
+	sw=$(corpse_at "$w" "$rw"); so=$(corpse_at "$o" "$ro"); DRAG_SW=$sw; DRAG_SO=$so
+	say "$label: before the grab $w's body lies at '$sw', $o's copy at '$so': $(dist3 "$sw" "$so") apart"
 	say "$label: $w holds E (a real key, $HOLD_MS ms) on $rw"
 	if ! grab_corpse "$w" "$rw" "$HOLD_MS"; then release_wait "$w"; result "$label" VOID "$w's E did not grab $rw: $GRAB_WHY"; return 1; fi
 	[ $PROBES = 1 ] && say "$label: $w's grab: $(dc "$w" 'bodies grab' | cut -c1-900)"
@@ -322,8 +430,11 @@ drag() {
 		rwalk "$w" $(awk -v a="$here" -v b="$to" -v i=$i 'BEGIN{split(a,p," "); split(b,q," "); f=1/(4-i); printf "%d %d", p[1]+(q[1]-p[1])*f, p[2]+(q[2]-p[2])*f}') 40 0.6
 		holds "$w" "$rw" || { [ -z "$lost" ] && lost=$i; }
 		if [ -n "$live" ]; then
-			gap=$(dist3 "$(corpse_at "$w" "$rw")" "$(corpse_at "$o" "$ro")")
-			say "$label: live, hop $i: $o's copy is ${gap:-?} units from $w's held body (held: $(held_by "$w"))"
+			# how far the other copy is off the held body: the nearer of the distance itself and its miss of the move so far
+			# (the two bodies need not lie together after the death)
+			hb=$(corpse_at "$w" "$rw"); hc=$(corpse_at "$o" "$ro"); abs=$(dist3 "$hb" "$hc"); m=$(miss "$sw" "$hb" "$so" "$hc")
+			gap=$abs; is_int "$m" && is_int "$gap" && [ "$m" -lt "$gap" ] && gap=$m
+			say "$label: live, hop $i: $o's copy is ${abs:-?} units from $w's held body and missed its move by ${m:-?} (held: $(held_by "$w"))"
 			is_int "$gap" && { lsome=1; [ "$gap" -gt "$lmax" ] && lmax=$gap; }
 		fi
 	done
@@ -378,7 +489,7 @@ throw_at() {
 knock_grenade() {
 	local label=knock-grenade d sa sb sav sbv m m2 s1 s2 nx ny c r s0 s1v ew eo
 	[ -n "$B" ] || { result $label VOID "only one corpse"; return; }
-	sa=$(corpse_at host "$A"); sb=$(corpse_at host "$B"); sav=$(corpse_at vm "$A"); sbv=$(corpse_at vm "$B")
+	sa=$(corpse_at host "$A"); sb=$(corpse_at host "$B"); sav=$(corpse_at vm "$AV"); sbv=$(corpse_at vm "$BV")
 	d=$(dist_xy "$(xy "$sa")" "$(xy "$sb")")
 	say "$label: set-up: frag grenades in the host's hand (console additem and equipitem $GRENADE_ITEM); the corpses lie ${d:-?} units apart"
 	dc host "console player.additem $GRENADE_ITEM 3" >/dev/null; dc host "console player.equipitem $GRENADE_ITEM" >/dev/null; sleep 3
@@ -402,10 +513,10 @@ knock_grenade() {
 	sleep 10; watch_said "$label"
 	for c in A B; do
 		r=${!c}; [ $c = A ] && { s0=$sa; s1v=$sav; } || { s0=$sb; s1v=$sbv; }
-		ew=$(corpse_at host "$r"); eo=$(corpse_at vm "$r")
+		ew=$(corpse_at host "$r"); eo=$(corpse_at vm "$(copy_of "$r")")
 		say "$label: corpse $r: host '$s0' -> '$ew', VM '$s1v' -> '$eo'"
 		JUDGE_WHY="the last blast went off $(dist_xy "$(xy "$BLAST")" "$(xy "$s0")") units from where it lay"
-		judge "$label-$r" "$(dist3 "$s0" "$ew")" "$(dist3 "$ew" "$eo")" "$(dist3 "$s1v" "$eo")" 40
+		judge "$label-$r" "$s0" "$ew" "$s1v" "$eo" 40
 	done
 	JUDGE_WHY=""
 }
@@ -413,31 +524,31 @@ knock_grenade() {
 # it on the line through its body; the 8 sides round it nearest first, 4 at most, until a walk starts at its spot and gets past the
 # body's middle (or moves the body)
 knock_walk() {
-	local w=$1 label=knock-walk-$1 o sw so c st en i d p t moved="" passed="" tried="" spots=()
-	o=$(other_game "$w")
-	c=$(xy "$(corpse_at "$w" "$A")")
-	[ -n "$c" ] || { result "$label" VOID "corpse $A not read in $w's game"; return; }
+	local w=$1 label=knock-walk-$1 o rw ro sw so c st en i d p t moved="" passed="" tried="" spots=()
+	o=$(other_game "$w"); rw=$(id_in "$w" "$A"); ro=$(id_in "$o" "$A")
+	c=$(xy "$(corpse_at "$w" "$rw")")
+	[ -n "$c" ] || { result "$label" VOID "corpse $rw not read in $w's game"; return; }
 	mapfile -t spots < <(around "$c" "$KW_RUN" "$(pos_of "$w")")
 	for i in 0 1 2 3; do
 		# shellcheck disable=SC2086
 		rwalk "$w" ${spots[$i]} 40 0.6
 		d=$(dist_xy "$(pos_of "$w")" "${spots[$i]}")
 		if ! is_int "$d" || [ "$d" -gt 80 ]; then tried="$tried start ${spots[$i]} not reached (${d:-?} off);"; say "$label: $w's walk to the start ${spots[$i]} ended ${d:-?} units from it: the next side"; continue; fi
-		sw=$(corpse_at "$w" "$A"); so=$(corpse_at "$o" "$A"); c=$(xy "$sw"); st=$(pos_of "$w"); en=$(point_from "$st" "$c" "$KW_RUN")
+		sw=$(corpse_at "$w" "$rw"); so=$(corpse_at "$o" "$ro"); c=$(xy "$sw"); st=$(pos_of "$w"); en=$(point_from "$st" "$c" "$KW_RUN")
 		rmark host "$label"; rmark vm "$label"; watch_start "$label" 12
-		say "$label: $w walks (the pad, at a run) from $st through corpse $A (its body at $c) to $en"
+		say "$label: $w walks (the pad, at a run) from $st through corpse $rw (its body at $c) to $en"
 		# shellcheck disable=SC2086
 		rwalk "$w" $en 40 1.0 || say "$label: the walk ended short ($WALKED)"
 		watch_said "$label"
-		p=$(pos_of "$w"); t=$(past "$st" "$c" "$p"); moved=$(dist3 "$sw" "$(corpse_at "$w" "$A")")
+		p=$(pos_of "$w"); t=$(past "$st" "$c" "$p"); moved=$(dist3 "$sw" "$(corpse_at "$w" "$rw")")
 		if { is_int "$t" && [ "$t" -ge 40 ]; } || { is_int "$moved" && [ "$moved" -ge 40 ]; }; then passed=1; break; fi
 		tried="$tried from $st the walk stopped ${t#-} units short of its middle (moved it ${moved:-?});"
 		say "$label: the walk stopped ${t#-} units short of the body's middle and moved it ${moved:-?} units: the next side"
 	done
-	[ -n "$passed" ] || { result "$label" VOID "no walk of $w's went through corpse $A:$tried"; return; }
+	[ -n "$passed" ] || { result "$label" VOID "no walk of $w's went through corpse $rw:$tried"; return; }
 	say "$label: the walk went $t units past the body's middle"
 	JUDGE_WHY="the walk went through it: $t units past its middle"
-	settle_compare "$label" "$w" "$A" "$A" "$sw" "$so" 40
+	settle_compare "$label" "$w" "$rw" "$ro" "$sw" "$so" 40
 	JUDGE_WHY=""
 }
 
@@ -475,50 +586,55 @@ for st in $STEPS; do
 	need_session
 	GRAB_WHY=""
 	case "$st" in
-	host) drag host "$A" "$A" host live ;;
-	vm) drag vm "$A" "$A" vm live ;;
+	death)
+		# the gap at the death, read at set-up before anything moved the bodies
+		for c in $A $B; do
+			g=${DGAP[$c]}
+			if [ "$g" -gt $SAME ]; then result "death-$c" YES "after the death's fall and rest the two games' bodies lie $g units apart (${DSAID[$c]}; the death's rests: host $R0H -> $R1H, VM $R0V -> $R1V)"
+			else result "death-$c" NO "after the death's fall and rest the two games' bodies lie $g units apart (${DSAID[$c]})"; fi
+		done ;;
+	host) drag host "$A" "$AV" host live ;;
+	vm) drag vm "$AV" "$A" vm live ;;
 	both)
 		say "both: both players walk to $A and aim at it, then hold E at once"
 		reach_corpse host "$A" || { result both VOID "the host could not get the crosshair on $A: $REACH_WHY"; continue; }
-		reach_corpse vm "$A" || { dc host "sneak off" >/dev/null; result both VOID "the VM could not get the crosshair on $A: $REACH_WHY"; continue; }
+		reach_corpse vm "$AV" || { dc host "sneak off" >/dev/null; result both VOID "the VM could not get the crosshair on $AV: $REACH_WHY"; continue; }
 		dc host focus >/dev/null; dc vm focus >/dev/null; sleep 0.5   # both still aim as their approach left them
-		sw=$(corpse_at host "$A"); so=$(corpse_at vm "$A")
+		sw=$(corpse_at host "$A"); so=$(corpse_at vm "$AV"); g0=$(dist3 "$sw" "$so")
 		dc host "key 45 $((HOLD_MS / 2))" >/dev/null; dc vm "key 45 $((HOLD_MS / 2))" >/dev/null; GRAB_T0=$SECONDS; GRAB_MS=$((HOLD_MS / 2)); sleep 2
 		say "both: holds: host '$(held_by host)', VM '$(held_by vm)'"
-		if ! holds host "$A" && ! holds vm "$A"; then release_wait host; release_wait vm; result both VOID "neither E grabbed $A (host '$(held_by host)', VM '$(held_by vm)')"; continue; fi
+		if ! holds host "$A" && ! holds vm "$AV"; then release_wait host; release_wait vm; result both VOID "neither E grabbed $A (host '$(held_by host)', VM '$(held_by vm)')"; continue; fi
 		th=$(point_from "$(pos_of vm)" "$(pos_of host)" 250); tv=$(point_from "$(pos_of host)" "$(pos_of vm)" 250)
 		# shellcheck disable=SC2086
 		( rwalk host $th 40 0.6 ) & rwalk vm $tv 40 0.6; wait
 		say "both: after the walks: host holds '$(held_by host)', VM '$(held_by vm)'"
 		release_wait host; release_wait vm
-		sleep 10; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$A"); g=$(dist3 "$eh" "$ev")
-		say "both: host's body '$sw' -> '$eh', VM's '$so' -> '$ev': $g apart"
-		if ! is_int "$g"; then result both VOID "a place could not be read"
-		elif [ "$g" -le 32 ]; then result both NO "one place in both games ($g apart)"
-		elif [ "$g" -gt 150 ]; then result both YES "each game kept its own drag ($g apart)"
-		else result both MID "$g apart"; fi ;;
+		sleep 10; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$AV"); g=$(dist3 "$eh" "$ev")
+		say "both: host's body '$sw' -> '$eh', VM's '$so' -> '$ev': $g apart (${g0:-?} before the grabs)"
+		if ! is_int "$g" || ! is_int "$g0"; then result both VOID "a place could not be read"
+		elif [ "$g" -le $SAME ]; then result both NO "one place in both games ($g apart; $g0 before the grabs)"
+		elif [ "$g" -gt $((g0 + 150)) ]; then result both YES "each game kept its own drag ($g apart; $g0 before the grabs)"
+		else result both MID "$g apart ($g0 before the grabs)"; fi ;;
 	knock-grenade) knock_grenade ;;
 	knock-walk-host) knock_walk host ;;
 	knock-walk-vm) knock_walk vm ;;
 	saveload)
-		drag host "$A" "$A" saveload-drag || continue
+		drag host "$A" "$AV" saveload-drag || continue
 		say "saveload: the VM saves and loads that save in the session (console save $SAVE, console load $SAVE)"
 		dc vm focus >/dev/null; dc vm "console save $SAVE" >/dev/null; sleep 8; wait_ingame vm 30
 		dc vm "console load $SAVE" >/dev/null; sleep 20; wait_ingame vm 90 || { result saveload VOID "the VM did not come back from the load"; continue; }
 		wait_for 90 eval 'dc vm "net status" | grep -q status=joined' || { result saveload VOID "the VM is not in the session after its load"; continue; }
-		sleep 10; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$A"); g=$(dist3 "$eh" "$ev")
-		[ $PROBES = 1 ] && say "saveload: item 4, the VM's copy loaded from its save: $(dc vm "bodies probe $A" | cut -c1-1500)"
-		if [ $PROBES = 1 ] && dc vm "bodies probe $A" | grep -q 'ragdollData bones='; then
-			say "saveload: item 5c on the VM's loaded copy (dev, announced): $(dc vm "bodies move $A 0 0 30 c")"; sleep 1
-			say "saveload: $(dc vm "bodies enable $A")"; sleep 2; say "saveload: 2 s on: $(dc vm "bodies probe $A" | cut -c1-900)"
-			ev=$(corpse_at vm "$A"); say "saveload: (the VM's copy was moved 30 up by the probe: the comparison below is from before it)"
-		fi
-		if ! is_int "$g"; then result saveload VOID "a place could not be read"
-		elif [ "$g" -le 32 ]; then result saveload NO "after the VM's load the body lies $g apart"
-		else result saveload YES "after the VM's load the body lies $g apart"; fi ;;
+		sleep 10; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$AV")
+		[ $PROBES = 1 ] && say "saveload: item 4, the VM's copy loaded from its save: $(dc vm "bodies probe $AV" | cut -c1-1500)"
+		say "saveload: host's body '$DRAG_SW' -> '$eh'; the VM's copy '$DRAG_SO' -> '$ev' (after its load)"
+		judge saveload "$DRAG_SW" "$eh" "$DRAG_SO" "$ev" 200
+		if [ $PROBES = 1 ] && dc vm "bodies probe $AV" | grep -q 'ragdollData bones='; then
+			say "saveload: item 5c on the VM's loaded copy (dev, announced; after the verdict above): $(dc vm "bodies move $AV 0 0 30 c")"; sleep 1
+			say "saveload: $(dc vm "bodies enable $AV")"; sleep 2; say "saveload: 2 s on: $(dc vm "bodies probe $AV" | cut -c1-900)"
+		fi ;;
 	rejoin)
 		[ -n "$HOSTID" ] || { result rejoin VOID "the host's Steam id for the join link is not in \$STAGE/rig.sh"; continue; }
-		so=$(corpse_at vm "$A"); sw=""
+		so=$(corpse_at vm "$AV"); sw=""
 		say "rejoin: the VM leaves the session (net leave)"; dc vm "net leave" >/dev/null; sleep 6
 		if ! reach_corpse host "$A"; then say "rejoin: the host could not get the crosshair on $A: $REACH_WHY"
 		else
@@ -531,9 +647,9 @@ for st in $STEPS; do
 		say "rejoin: the VM joins again (the Steam join link)"
 		_rejoin_vm || { result rejoin VOID "the VM did not join again"; continue; }
 		[ -n "$sw" ] || { result rejoin VOID "the host did not grab $A (the VM joined again)"; continue; }
-		sleep 20; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$A")
+		sleep 20; eh=$(corpse_at host "$A"); ev=$(corpse_at vm "$AV")
 		say "rejoin: host's body '$sw' -> '$eh'; VM's copy '$so' -> '$ev'"
-		judge rejoin "$(dist3 "$sw" "$eh")" "$(dist3 "$eh" "$ev")" "$(dist3 "$so" "$ev")" 200 ;;
+		judge rejoin "$sw" "$eh" "$so" "$ev" 200 ;;
 	settler)
 		[ -n "$SETTLER_REF" ] || { result settler VOID "skipped: SETTLER_REF (a recruited settler at this scene) not given"; continue; }
 		r=$(dc host "refinfo $SETTLER_REF"); sx=$(field "$r" x); sy=$(field "$r" y)
@@ -549,9 +665,10 @@ for st in $STEPS; do
 	esac
 done
 
-rkeep host body-move; rkeep vm body-move
 say "results:$RESULTS"
-grep -qE ':(YES|MID)( |$)' <<<"$RESULTS " && verdict YES "a body moved in one game lies elsewhere in the other:$(tr ' ' '\n' <<<"$RESULTS" | grep -E ':(YES|MID)$' | paste -sd' ' -)"
-grep -qE ':NO( |$)' <<<"$RESULTS " && ! grep -qE ':VOID( |$)' <<<"$(tr ' ' '\n' <<<"$RESULTS" | grep -v '^re:')" && verdict NO "every step's body lies in one place in both games"
-grep -qE ':NO( |$)' <<<"$RESULTS " && verdict NO "the steps that ran found one place in both games (some VOID:$(tr ' ' '\n' <<<"$RESULTS" | grep ':VOID$' | paste -sd' ' -))"
-verdict VOID "no step could be run:$RESULTS"
+# The run's verdict is the move steps' (the death's gap is its own bug, and `re` reads probes): both are said above, never counted
+MOVES=" $(tr ' ' '\n' <<<"$RESULTS" | grep -vE '^(death-[^:]*|re):' | grep . | paste -sd' ' -) "
+grep -qE ':(YES|MID) ' <<<"$MOVES" && verdict YES "a body moved in one game lies elsewhere in the other:$(tr ' ' '\n' <<<"$MOVES" | grep -E ':(YES|MID)$' | paste -sd' ' -)"
+grep -qE ':NO ' <<<"$MOVES" && ! grep -qE ':VOID ' <<<"$MOVES" && verdict NO "every step's body lies in one place in both games"
+grep -qE ':NO ' <<<"$MOVES" && verdict NO "the steps that ran found one place in both games (some VOID:$(tr ' ' '\n' <<<"$MOVES" | grep ':VOID$' | paste -sd' ' -))"
+verdict VOID "no move step could be run:$RESULTS"
