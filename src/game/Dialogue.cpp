@@ -1,4 +1,5 @@
 #include "game/Dialogue.h"
+#include "game/HeldTalk.h"
 #include "game/StrandedDialogue.h"
 #include "game/Hud.h"
 #include "game/MenuInput.h"
@@ -10,6 +11,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/QuestSync.h"
+#include "game/Story.h"
 
 namespace Dialogue
 {
@@ -158,6 +160,115 @@ namespace Dialogue
 			return RE::PlayerCamera::GetSingleton() && RE::IsPlayerInDialogue();
 		}
 
+		// A conversation or scene holding our player that our game can't play: its speaker (or its people) run by another
+		// game (HeldTalk.h). Looked at a few times a second while our player is in dialogue.
+		HeldTalk::Watch     heldTalk;
+		Clock::time_point   heldLooked{};
+		constexpr auto      HELD_LOOK = std::chrono::milliseconds(250);
+		std::uint32_t       heldEnded = 0;   // conversations ended here so
+		std::uint32_t       heldRunner = 0;  // the player whose game runs the speaker (or the scene's people), as of the last look
+
+		// Who runs a_ref for the session, if another game does (0: our game, nobody, or no NPC the session shares).
+		std::uint32_t RunnerElsewhere(RE::TESObjectREFR* a_ref)
+		{
+			const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+			if (!actor || actor->IsPlayerRef()) {
+				return 0;
+			}
+			const auto id = actor->GetFormID();
+			const auto session = NpcSync::SessionId(id);
+			if (!session || PlacedScenes::Holds(id)) {
+				return 0;  // a friend's stand-in, a creature of ours, or one of a town scene our game plays
+			}
+			const auto owner = NpcSync::Owner(session);
+			return owner != 0 && owner != NpcSync::LocalPlayer() ? owner : 0;
+		}
+
+		HeldTalk::Facts LookAtHold(RE::MenuTopicManager* a_topics)
+		{
+			HeldTalk::Facts facts{ .held = true, .loading = Hud::LoadingScreenUp() };
+			heldRunner = 0;
+			const auto speaker = a_topics ? a_topics->speaker.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			const auto scene = PlayerScene();
+			facts.scene = scene ? scene->GetFormID() : 0;
+			if (speaker) {
+				facts.speakerId = speaker->GetFormID();
+				heldRunner = RunnerElsewhere(speaker.get());
+				facts.speaker = heldRunner ? HeldTalk::Speaker::kElsewhere : HeldTalk::Speaker::kPlays;
+				return facts;
+			}
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!scene || !lists) {
+				return facts;
+			}
+			bool shared = false;
+			bool plays = false;
+			for (const auto& handle : lists->highActorHandles) {
+				const auto ptr = handle.get();
+				const auto actor = ptr.get();
+				if (!actor || actor->IsPlayerRef() || actor->GetCurrentScene() != scene || !NpcSync::SessionId(actor->GetFormID())) {
+					continue;
+				}
+				shared = true;
+				if (const auto runner = RunnerElsewhere(actor)) {
+					heldRunner = runner;
+				} else {
+					plays = true;
+				}
+			}
+			facts.sceneElsewhere = shared && !plays;
+			return facts;
+		}
+
+		// Our player held in dialogue by a speaker (or a scene) another game runs, for HeldTalk::RELEASE_AFTER: the conversation is
+		// ended as a forced one is, and the scene that holds them stopped, unless it is the session's (a friend's stages end that).
+		void ReleaseHeld(RE::MenuTopicManager* a_topics, Clock::time_point a_now)
+		{
+			const bool menu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			// The opening's world is this player's own (Story::InOpening): no NPC of it is shared.
+			if ((!menu && !(a_topics && InDialogue())) || Story::InOpening()) {
+				heldTalk.Due({}, a_now);
+				return;
+			}
+			if (a_now - heldLooked < HELD_LOOK) {
+				return;
+			}
+			heldLooked = a_now;
+			const auto facts = LookAtHold(a_topics);
+			if (!heldTalk.Due(facts, a_now)) {
+				return;
+			}
+			const auto scene = PlayerScene();
+			const bool session = scene && scene->GetFormID() == QuestSync::SessionScene();
+			const auto quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
+			if (heldTalk.Tries() == 1) {
+				const auto waited = heldTalk.Again() ? HeldTalk::SOON_AGAIN : HeldTalk::RELEASE_AFTER;
+				REX::INFO("Dialogue: ending our player's conversation{}: {} {:08X} is run by player {}'s game, so our copy says nothing and the conversation can't go on here; it held our player for {} s{} (speaker {:08X}, scene {:08X} of quest {:08X}{}, menu {})",
+					heldTalk.Again() ? " again" : "", facts.speaker == HeldTalk::Speaker::kElsewhere ? "its speaker" : "every NPC of the scene", heldTalk.Key(), heldRunner,
+					std::chrono::duration_cast<std::chrono::seconds>(waited).count(), heldTalk.Again() ? " (it was ended here a moment ago)" : " with no takeover", facts.speakerId,
+					facts.scene, quest, session ? ", the session's: left running" : "", menu);
+			} else if (heldTalk.Tries() == 2) {
+				REX::WARN("Dialogue: our player is still held by {:08X} after ending the conversation (menu {}, inDialogue {}); trying again every {} s", heldTalk.Key(), menu,
+					a_topics && InDialogue(), std::chrono::duration_cast<std::chrono::seconds>(HeldTalk::RETRY).count());
+			}
+			// The scene is stopped with the conversation: End stops the one its speaker plays with our player, and with no speaker
+			// the scene itself is what holds them.
+			const auto speaker = a_topics ? a_topics->speaker.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			const bool stops = scene && !session && (speaker ? !speaker->IsDeleted() && speaker->GetCurrentScene() == scene : true);
+			if (const auto why = End(true, !session); !why.empty()) {
+				REX::INFO("Dialogue: the conversation held by {:08X} is not ended yet: {}", heldTalk.Key(), why);
+				return;
+			}
+			++heldEnded;
+			if (stops && !speaker) {
+				Papyrus::CallMethod(scene, "Scene", "Stop", true);
+			}
+			// A stage the stopped scene's end sets is not our player's progress: not reported for a moment (ForeignScene::Guard).
+			if (stops && quest) {
+				guard.Stopped(quest, a_now);
+			}
+		}
+
 		// Out of dialogue: nothing known of a conversation, nothing waited for.
 		void Forget()
 		{
@@ -259,6 +370,7 @@ namespace Dialogue
 		StopForeignScene();
 		// Out of dialogue, as the player nearly always is, nothing more is looked at.
 		const auto topics = TopicManager();
+		ReleaseHeld(topics, Clock::now());
 		if (!topics || !InDialogue()) {
 			Forget();
 			return;
@@ -305,7 +417,7 @@ namespace Dialogue
 		}
 	}
 
-	std::string End(bool a_forced)
+	std::string End(bool a_forced, bool a_stopScene)
 	{
 		const auto topics = TopicManager();
 		if (!topics || !(InDialogue() || OpenMenus::Open(OpenMenus::Menu::kDialogue))) {
@@ -322,7 +434,7 @@ namespace Dialogue
 		// hide while the conversation still held the speaker crashed the game (MenuMessages), so it goes last.
 		if (const auto speaker = topics->speaker.get(); speaker && !speaker->IsDeleted()) {
 			speaker->SetDialoguewithPlayer(false, false, nullptr);
-			if (const auto scene = PlayerScene(); scene && speaker->GetCurrentScene() == scene) {
+			if (const auto scene = PlayerScene(); a_stopScene && scene && speaker->GetCurrentScene() == scene) {
 				Papyrus::CallMethod(scene, "Scene", "Stop", true);
 			}
 		}
@@ -360,6 +472,6 @@ namespace Dialogue
 	std::string Describe()
 	{
 		const auto topics = TopicManager();
-		return std::format("dialogue: open={} ended={} foreignScenes={}", topics && topics->menuOpen, ended, foreignStopped);
+		return std::format("dialogue: open={} ended={} foreignScenes={} heldEnded={}", topics && topics->menuOpen, ended, foreignStopped, heldEnded);
 	}
 }
