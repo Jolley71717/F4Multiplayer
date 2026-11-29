@@ -239,6 +239,14 @@ namespace NpcSync
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment>     knownRolled;
 		std::unordered_map<std::uint32_t, Clock::time_point>          dressAgainAt;
 		RolledGear::Book                                              rolledBook;
+		// What the dressings gave each copy (by its session id): its own from then on, never given again (RolledGear::Rollable).
+		// Kept for our reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh.
+		struct GivenTo
+		{
+			std::uint32_t              ref = 0;
+			std::vector<std::uint32_t> items;
+		};
+		std::unordered_map<std::uint32_t, GivenTo>                    rolledGivenTo;
 		std::uint32_t                                                 rolledDressings = 0;  // dressings that changed something
 		std::uint32_t                                                 rolledTaken = 0;
 		std::uint32_t                                                 rolledGiven = 0;
@@ -1206,7 +1214,14 @@ namespace NpcSync
 				}
 				return std::nullopt;
 			}
-			const auto done = Equipment::WearRolled(a_actor, report->second);
+			std::vector<std::uint32_t> given;
+			if (const auto was = rolledGivenTo.find(a_id); was != rolledGivenTo.end() && was->second.ref == a_actor->GetFormID()) {
+				given = was->second.items;
+			}
+			const auto done = Equipment::WearRolled(a_actor, report->second, given);
+			if (!given.empty()) {
+				rolledGivenTo[a_id] = { a_actor->GetFormID(), std::move(given) };
+			}
 			if (!done.ready) {
 				return std::nullopt;
 			}
@@ -2902,7 +2917,10 @@ namespace NpcSync
 			}
 			knownRolled[a_equipment.refId] = a_equipment;
 		} else {
+			// A dead NPC's report says none (its corpse is the shared loot's): what our copy was given is forgotten with it, so
+			// the copy a cell's reset brings back to life, with a fresh roll on the same reference, is dressed afresh.
 			knownRolled.erase(a_equipment.refId);
+			rolledGivenTo.erase(a_equipment.refId);
 		}
 		// Its own mods (a robot's parts): ApplyActorMods gives them to our copy while we mirror it. A report that doesn't
 		// say them (one of them missing here, or made at runtime there) leaves our copy's as they are. An NPC with none of its
@@ -3003,6 +3021,7 @@ namespace NpcSync
 		knownRolled.clear();
 		dressAgainAt.clear();
 		rolledBook.Clear();
+		rolledGivenTo.clear();
 		rolledOwnSaid.clear();
 		knownFrame.clear();
 		MirrorFrames::Forget();  // LeaveAll above left none in a copy

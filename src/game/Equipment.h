@@ -108,7 +108,11 @@ namespace Equipment
 	// when its own leveled lists can give them, a worn item with other mods swapped, and the rest put on as Wear does.
 	// Nothing its lists can't give is ever given or taken. Not on our player, a stand-in, a dead actor or one in a power
 	// armor frame (Wear's rules then). Main thread.
-	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report);
+	// a_given: the items an earlier dressing gave this copy (this reference). They are its own from then on: never given
+	// again, taken or swapped, so a friend who pickpockets the knife it was given (a living NPC's pockets are no one's but
+	// theirs) can't have another put in it by the next dressing, and an item the console's additem gives, which lands a
+	// moment later, isn't given twice meanwhile. What this dressing gives is added to it.
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given);
 
 	// Dresses a friend's stand-in (a puppet of this game, not an NPC of its world) over what it wears: gives it these
 	// items if it doesn't have them and equips those it doesn't wear yet, and takes off any other armor or weapon it

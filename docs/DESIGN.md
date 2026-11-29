@@ -543,6 +543,9 @@
   as for a stand-in), and one it wears that the owner's only carries taken off. Nothing its lists can't give is given or
   taken (a unique, power armor, what a player or this game's story gave it); where the owner wears something that can't
   be had here, the copy keeps its own in that slot, and nothing of theirs for a slot its own kept item fills is given.
+  What a dressing gave a copy is its own from then on (`RolledGear::Rollable`, kept for that reference until its owner's
+  NPC dies): never given again, taken or swapped. A living NPC's pockets are each player's own, so a knife given,
+  pickpocketed and given again at the next dressing would be a knife for every visit.
   Never our companion, a friend's or a workshop's settler (their gear is what a player gave them). The copy is dressed
   when it is mirrored (placed before the report came, loaded again after its cell unloaded) and when a new report comes;
   one the engine undoes 6 times in a row is left as it is until its owner's gear changes. A corpse keeps what it was

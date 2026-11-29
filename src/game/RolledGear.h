@@ -132,6 +132,16 @@ namespace RolledGear
 		return out;
 	}
 
+	// Whether a dressing may give, take or swap a_item on a copy (Make's a_rolled): its own leveled sources can give it, and
+	// no earlier dressing of this copy gave it one (a_given). What a dressing gave is the copy's own from then on: a living
+	// NPC's pockets are each player's own (a pickpocket's take is never the session's), so a knife given, pickpocketed and
+	// given again on the copy's next dressing (loaded again, its owner's next report) would be a knife for every visit. An
+	// item the console's additem gave, which lands a moment later, isn't given a second time meanwhile either.
+	[[nodiscard]] inline bool Rollable(const Reach& a_reach, const std::vector<std::uint32_t>& a_given, std::uint32_t a_item)
+	{
+		return a_reach.Has(a_item) && !std::ranges::contains(a_given, a_item);
+	}
+
 	// One armor piece or weapon the copy carries (its stacks together).
 	struct Held
 	{

@@ -954,7 +954,7 @@ namespace Equipment
 		constexpr std::uint32_t ROLLED_SAID_MAX = 64;
 	}
 
-	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given)
 	{
 		Rolled out;
 		if (!a_actor || !a_report.rolledRead || a_actor->IsDead(false) || InPowerArmor(a_actor) || !MayChange(a_actor, OwnGear::Change::kDressCopy) ||
@@ -992,7 +992,9 @@ namespace Equipment
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
 		};
-		const auto plan = RolledGear::Make(owner, held, [&](std::uint32_t a_item) { return reach.Has(a_item); }, wearable, SlotsOf, InHand, ModHere);
+		// What an earlier dressing gave it is its own from then on (a_given, RolledGear::Rollable): left as it is, never given again.
+		const auto rolled = [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, a_given, a_item); };
+		const auto plan = RolledGear::Make(owner, held, rolled, wearable, SlotsOf, InHand, ModHere);
 		out.changed = plan.Changes();
 		out.later = plan.later;
 
@@ -1010,6 +1012,9 @@ namespace Equipment
 		}
 		for (const auto item : plan.give) {
 			Give(a_actor, item, StandInGear::ModsOf(a_report.mods, item));
+			if (!std::ranges::contains(a_given, item)) {
+				a_given.push_back(item);
+			}
 			++out.given;
 		}
 		for (const auto item : plan.equip) {

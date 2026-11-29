@@ -203,6 +203,34 @@ TEST("rolled gear: the rig's raider: the pool cue and goggles of our roll go, th
 	CHECK(plan.Changes());
 }
 
+TEST("rolled gear: what a dressing gave the copy is its own: a pickpocketed knife is not given again, nor one not landed yet")
+{
+	const auto  reach = RaiderReach();
+	List        given;
+	const auto  rollable = [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, given, a_item); };
+	const auto  dress = [&](const Owner& a_owner, const std::vector<Held>& a_copy) { return RolledGear::Make(a_owner, a_copy, rollable, Wearable, SlotsOf, InHand, Here); };
+	const Owner owner{ .worn = { LEATHERS, KNIFE } };
+	// The rig's raider: the knife is given (Equipment::WearRolled notes it).
+	const auto first = dress(owner, { { LEATHERS, true }, { POOL_CUE, true } });
+	CHECK((first.give == List{ KNIFE }));
+	given = first.give;
+	// The friend pickpockets it (the take stays in their game), and the copy is dressed again (loaded again, its owner's next
+	// report): no second knife, and nothing more of its own is taken for the slot its knife left.
+	const auto again = dress(owner, { { LEATHERS, true } });
+	CHECK(again.Empty());
+	// The console's additem hasn't landed yet when a second dressing comes: the knife isn't given twice either.
+	CHECK(dress(owner, { { LEATHERS, true } }).give.empty());
+	// What it was given and still has is put on if it took it off, but never taken or swapped.
+	const auto worn = dress(Owner{ .worn = { LEATHERS }, .carried = { GOGGLES } }, { { LEATHERS, true }, { KNIFE, true } });
+	CHECK(worn.take.empty());
+	CHECK((worn.give == List{ GOGGLES }));
+	const auto onAgain = dress(owner, { { LEATHERS, true }, { KNIFE, false } });
+	CHECK((onAgain.equip == List{ KNIFE }));
+	CHECK(!onAgain.Changes());
+	// A copy of another reference (placed again, a fresh roll) starts with nothing given: the knife is given to it.
+	CHECK((Dress(owner, { { LEATHERS, true } }).give == List{ KNIFE }));
+}
+
 TEST("rolled gear: the other raider: same weapon, other clothes: its body piece swapped, the weapon left alone")
 {
 	const Owner             owner{ .worn = { HARNESS, PIPE_GUN } };
