@@ -1282,15 +1282,16 @@ namespace DevCommands
 		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
 		// after the usual seven:
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
-		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
 		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
 		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
 		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
-		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down)
-		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking   (dirGraph: the Direction our graph has, which we send;
+		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
+		//          hex (0x40 walking, 0x80 running, 0x100 sprinting); gait: the gait its graph was last told, 0 walk, 1 jog, 2 run)
+		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode   (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
 		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
@@ -1335,12 +1336,12 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait));
 			}
 		}
 
@@ -1508,8 +1509,9 @@ namespace DevCommands
 				const bool  first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
 				const auto  process = player->currentProcess;
 				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
-				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
-					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0));
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
+					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode)));
 			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).

@@ -951,6 +951,8 @@ namespace Puppets
 			row.flags = a_puppet.target.flags;
 			row.engine = a_puppet.engineTally;
 			row.engineHeld = engineMove.load(std::memory_order_relaxed) != StandInMove::Mode::kLet;
+			row.moveMode = a_puppet.target.moveMode;
+			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
 			return row;
 		}
 

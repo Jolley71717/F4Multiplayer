@@ -182,7 +182,9 @@ namespace Puppets
 		MotionDrive::Moved mode = MotionDrive::Moved::kPlaced;  // how the update moved it (Drive)
 		float         error = 0.0f;           // gliding: how far it was off its path before the step (MotionDrive::Step::error); 0 placed
 		StandInMove::Tally engine;            // the engine's movement calls since our last update: asked and applied across the ground
-		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold)
+		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold or kAll)
+		std::uint16_t moveMode = 0;           // its target's moveMode: its friend's ActorState::moveMode bits as sent (Gait::MOVE_*)
+		std::uint8_t  gait = 0;               // the gait its graph was last told (Gait::Kind: 0 walk, 1 jog, 2 run)
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

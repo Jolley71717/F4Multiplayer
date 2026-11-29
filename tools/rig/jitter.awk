@@ -44,6 +44,12 @@
 #                     landing snap 6 u. 2026-11-29: with the walk held, the engine's fall dropped the body 6-29 u under the
 #                     arc between our updates in a jump (StandInMove::Mode::kAll); glided, its height rounded the arc
 #                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
+#   G  gait   (builds with the moveMode and gait columns) moving frames by the friend's sent speed (their legs': walk-pace
+#             under 160 u/s, run-pace over 200) against the gait its graph was told (Gait.h), and the moveMode bits the
+#             friend's game sent: a walk-pace frame told run is a friend walking played as a slow run (public issue #703).
+#   F  facing the heading our update gave it, frame to frame while its friend moves: turn rate mean and p95, and turn
+#             reversals (a turn back against the frame before, both over a degree): a twitching facing (issue #704, a friend
+#             in first person sends their camera's yaw).
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose graph Direction (which is what we send) is
@@ -81,6 +87,11 @@ who == "sme" {
 	Dt[n] = pw != "" ? pw : cw; if ($16 == 1) { Dx[n] = $17; Dy[n] = $18; Dz[n] = $19 } else { Dx[n] = $13; Dy[n] = $14; Dz[n] = $15 }
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
+	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
+	# (the heading our update gave) turns frame to frame
+	if (NF >= 41 && $7 > 25) { g = $7 < 160 ? "walk-pace" : $7 < 200 ? "between" : "run-pace"; G[g " " ($41 == 2 ? "run" : $41 == 1 ? "jog" : "walk")]++; Gm[sprintf("%X", and(hex($40), 0x1C0))]++; gn++ }
+	if (n > 1 && dt > 0 && dt < 200) { dh = $6 - lh; while (dh > 180) dh -= 360; while (dh < -180) dh += 360; if ($7 > 25) { Fn++; Fs += (dh < 0 ? -dh : dh) * 1000 / dt; Ft2[Fn] = (dh < 0 ? -dh : dh) * 1000 / dt; if ((dh > 1 || dh < -1) && (ldh > 1 || ldh < -1) && dh * ldh < 0) Fr++ } ldh = dh }
+	lh = $6
 	speed = (n > 1 && dt > 0) ? sqrt((x - lx) ^ 2 + (y - ly) ^ 2) / dt * 1000 : 0
 	if ($8 > 0) { ftsum += $8; ftn++ }
 	if ($20 == -1) noctrl++
@@ -127,6 +138,7 @@ END {
 		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
 	drawn()
 	vertical()
+	gaitfacing()
 }
 # D: the drawn path's smoothness, frame to frame (see the top)
 function drawn(   i, lo, hi, ax, ay, tsum, net, avg, v, r, along, dvx, dvy, acc, s, ls, sx, sy, sz, st, dtt, rel, ac, m, an, rs, as, stalls, leaps, back, flips, bobs, mt, ea, ep, eh, en, pass, tw, wp, c, j, q) {
@@ -218,4 +230,18 @@ function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we,
 		na, spans, D, spans ? shs / spans : 0, esum / ne, pct(er, ne, 0.95), pct(ses, nse, 0.95), ses[nse], lsnap, back * 100 / na, flips * 100 / na
 	if (en) printf "engine vertical a frame: asked %.2f, applied %.2f u | ", ez / en, ezp / en
 	printf "%s (bars: z back-steps 2%%, reversals 1%%, z off 1.5 u mean, 5 u p95, landing snap 6 u)\n", pass ? "PASS" : "FAIL"
+}
+# G and F (see the top)
+function gaitfacing(   k, line, ftmp, i) {
+	if (gn) {
+		line = ""; for (k in G) line = line sprintf(" %s %d,", k, G[k])
+		printf "  G gait told against its friend's pace (moving frames by the sent speed: walk-pace under 160 u/s, run-pace over 200):%s | moveMode bits sent (0x40 walking, 0x80 running, 0x100 sprinting):", substr(line, 1, length(line) - 1)
+		for (k in Gm) printf " %s %d", k, Gm[k]
+		printf "\n"
+	}
+	if (Fn >= 10) {
+		for (i = 1; i <= Fn; i++) ftmp[i] = Ft2[i]
+		asort(ftmp)
+		printf "  F facing given, frame to frame while its friend moves: turn mean %.0f, p95 %.0f degrees a second | turn reversals (both over a degree) %.1f%% of %d frames\n", Fs / Fn, pct(ftmp, Fn, 0.95), Fr * 100 / Fn, Fn
+	}
 }
