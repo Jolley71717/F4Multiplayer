@@ -6333,12 +6333,50 @@ linked" against its own world's links, so a route the host already has may be li
 
 **Dev and the rig.** `wsmode`'s settlers line gains `transferHooks transfersAsked transfersNotAsked transfersApplied
 transfersRefused transfersServed transfersTurnedDown hostSettlements hostLeader hostRunsOpen listedAnswers perkAnswers
-settlementsTold settlementsReports`. The rig check `sharedws-supply` (opt-in, written with the feature and not run): the host
+settlementsTold settlementsReports theirsKept` (below). The rig check `sharedws-supply` (opt-in, written with the feature and not run): the host
 owns Sanctuary and Red Rocket with Local Leader 1 (console set-up, said so), Codsworth the host's settler at Sanctuary; both
 players walk to Sanctuary's workbench; the VM in workshop mode selects Codsworth, picks Supply Line and Red Rocket with the
 real keys. It asserts the VM heard the host's settlements, its list answered for the host, the pick ran on the VM's main thread
 and the caravan menu closed by itself, the host's game served the supply line (a new line from Sanctuary in its game) or, when
 Sanctuary had lines already, refused a second one on a linked route, the VM's game sent nothing itself, and its save is clean.
+
+### A settlement menu our dialogue opens on another player's NPC (src/game/SettlerTransfers.h, WorkshopSync.cpp)
+
+A friend's game runs its own dialogue on what it holds of the host's NPCs: our copy of a runtime one, the host's plugin
+settler as our save has it, a friend's companion. A line that sends that NPC to a settlement would make it a settler of the
+friend's save, sent to a settlement of the friend's world, while the host's game never hears of it: the rescued settler's "join my settlement" was one (fixed by leaving `REDialogueRescued` out of the roll's
+factions, `NpcRoll::Shared`).
+
+**What the records say (Fallout4.esm and the add-ons, read, not run).** Every dialogue, scene and script that sends an NPC to a
+settlement does it through one Papyrus call, `WorkshopParentScript.AddActorToWorkshopPlayerChoice` or
+`AddPermanentActorToWorkshopPlayerChoice`, which opens the same caravan menu as workshop mode's Move
+(`OpenWorkshopSettlementMenu(Ex)`: `Workshop_CaravanMenu`, 2225103) and whose pick is the same `SendWNPCTransferEvent`
+(2201647, +0xE7) with another keyword (`WorkshopAssignHome`, `WorkshopAssignHomePermanentActor`); the NPC's WorkshopNPCScript
+(`OnWorkshopNPCTransfer`) does the rest. Nothing else of the game's moves an NPC to a settlement. The WorkshopParent lines
+conditioned on `WorkshopNPCFaction` (000337F3) are of two kinds: those that ask the faction to be 0 (a recruit's "come live at
+my settlement"), which our copies never pass because the roll gives them the faction, and a few (0010CBB0, 0010CBBA,
+0010CBC0) with no script fragment and no scene, which do nothing. Taking the faction off copies would open the first kind, so
+it stays. What is left: the plugins' NPCs the host's game made its settlers whom the friend's own save can still recruit (a
+vendor, a rescued named NPC, a synth child), a friend's companion dismissed "to a settlement", and any add-on's line of the
+same shape.
+
+**The rule.** The caravan menu's pick, whatever its keyword, is never our game's own for another player's NPC
+(`SettlerTransfers::OnPick`): our copy of another player's runtime NPC (`Spawns::CopyIdOf`), a settler the host's game names at
+its settlements (`SettlerRoster`, under the shared workshop), or a friend's companion (`Companions::FollowsFriend`). The event
+is not sent and the friend sees `workshop.shared.send_theirs`; workshop mode at a settlement the host's game runs asks the
+host's game as before. The topic still shows (refusing the pick covers every line, an add-on's too, without a list of
+INFOs to keep up), and the line's own script goes on: `AddActorToWorkshopPlayerChoice` waits for a workshop that never comes
+and its callers ignore what it returns. The same hook, off the main thread, passes the pick on at once only when the view
+(`HookView`, which now names those NPCs) says it is our own NPC (`PassesNow`); otherwise the main thread decides.
+
+**Not covered.** A plugin's NPC the host's game made its settler but doesn't name (the shared workshop off, or its settlement
+not loaded at the host lately) still goes where the friend's dialogue sends it, in the friend's save alone. A line's other
+changes to the copy (its "new settler" flag, a command state) stay in the friend's game and touch nothing of the host's.
+
+**Dev and the rig.** `theirsKept` on `wsmode`'s settlers line counts the picks kept, and each is logged with the NPC, the
+location and why. Not run in a game; the steps are in the pull request (a friend asks the host's named settler, recruitable in
+the friend's own save, to live at one of the friend's settlements: the notice shows, the settler stays where the host's game
+has it in both games, and the friend's save holds no new settler).
 
 ## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopSync.cpp, Destructibles.cpp)
 

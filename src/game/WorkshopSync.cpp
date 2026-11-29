@@ -20,6 +20,7 @@
 #include "game/SharedMove.h"
 #include "game/SettlerRequests.h"
 #include "game/Spawns.h"
+#include "game/Companions.h"
 #include "SettlerRoster.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
@@ -8169,6 +8170,7 @@ namespace WorkshopSync
 		std::uint32_t transfersRefused = 0;     // ...refused, or never answered
 		std::uint32_t transfersServed = 0;      // the host's side: friends' supply lines and moves sent
 		std::uint32_t transfersTurnedDown = 0;  // ...refused
+		std::uint32_t theirsKept = 0;           // our settlement menus' picks for another player's NPC, kept from our scripts
 
 		SettlerTransfers::Teller   settlementsSent;   // the host's game: what it told of its settlements
 		Clock::time_point          nextSettlementsRound{};
@@ -8676,9 +8678,31 @@ namespace WorkshopSync
 				keptOwnPieces.size(), hostSettlements.Owned().size());
 		}
 
+		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Picked::theirs): a
+		// friend's companion, or a settler the host's game names at its settlements (a friend's game under the rule). Main thread.
+		bool IsTheirs(std::uint32_t a_id, std::uint32_t a_session)
+		{
+			return Companions::FollowsFriend(a_id) || (a_session != 0 && HandsOver() && roster.Names(a_session));
+		}
+
+		// The same, every one of them loaded or not, as our game's ids, for the hooks' view. Main thread.
+		std::vector<std::uint32_t> TheirNpcs()
+		{
+			auto out = Companions::FriendsCompanions();
+			if (HandsOver()) {
+				for (const auto settler : roster.Named()) {
+					if (const auto local = NpcSync::LocalRef(settler); local != 0) {
+						out.push_back(local);
+					}
+				}
+			}
+			return out;
+		}
+
 		// The main thread, every frame of a session: the hooks' view (hookView). In workshop mode at a settlement while requests
 		// are handed over, the runtime NPCs loaded (and the one our player commands) with the session's facts of each; anywhere
-		// else the hooks pass every command on without a look at a settler, so none are named.
+		// else the hooks pass every command on without a look at a settler, so none are named. Everywhere, the plugins' NPCs
+		// another player's game holds (TheirNpcs): a settlement menu our dialogue opens for one of them is kept from our scripts.
 		void PublishHookView()
 		{
 			const bool                                 handsOver = HandsOver();
@@ -8703,8 +8727,9 @@ namespace WorkshopSync
 					}
 				}
 			}
+			auto theirs = TheirNpcs();
 			std::scoped_lock l{ hookViewLock };
-			hookView.Set(handsOver, bench, runs, std::move(runtime));
+			hookView.Set(handsOver, bench, runs, std::move(runtime), std::move(theirs));
 		}
 
 		void SettlersFrame(Clock::time_point a_now)
@@ -8931,9 +8956,10 @@ namespace WorkshopSync
 			originalGiveCommand(a_actor, a_target, a_command);
 		}
 
-		// Our player's pick in the caravan menu (Supply Line or Move) for a settler at a settlement the host's game runs: asked
-		// of the host's game, or refused here; nothing is sent anywhere by our game. False: the game's own path. The main thread
-		// (the hook's own call there, or PostPick).
+		// Our player's pick in a settlement menu: the caravan menu of workshop mode's Supply Line or Move, or the one a dialogue,
+		// a scene or a companion's dismissal opens (the same menu, SettlerTransfers.h). For a settler at a settlement the host's
+		// game runs, asked of the host's game, or refused here; for another player's NPC anywhere, refused here; nothing is sent
+		// anywhere by our game. False: the game's own path. The main thread (the hook's own call there, or PostPick).
 		bool PickTransfer(RE::TESObjectREFR& a_settler, RE::BGSLocation* a_location, SettlerTransfers::Action a_action, std::uint32_t a_bench, bool a_listedFromHost)
 		{
 			MainThread::Assert("WorkshopSync::PickTransfer");
@@ -8945,6 +8971,7 @@ namespace WorkshopSync
 			const auto session = a_settler.As<RE::Actor>() ? NpcSync::SessionId(settlerId) : 0;
 			picked.settlerShared = session != 0;
 			picked.settlerCopy = Spawns::CopyIdOf(settlerId) != 0;
+			picked.theirs = IsTheirs(settlerId, session);
 			const auto location = a_location ? a_location->GetFormID() : 0;
 			picked.destination = location != 0 && (location >> 24) != 0xFF;
 			picked.editAllowed = EditAllowed();
@@ -8954,6 +8981,13 @@ namespace WorkshopSync
 			const auto decision = SettlerTransfers::OnPick(picked);
 			if (decision.pick == SettlerTransfers::Pick::kEngine) {
 				return false;
+			}
+			if (decision.pick == SettlerTransfers::Pick::kRefuse && decision.notice == SettlerTransfers::SEND_THEIRS) {
+				++theirsKept;
+				REX::INFO("WorkshopSync: our game's settlement menu picked {:08X} for {:08X} (another player's: {}; workbench {:08X}): not sent to our scripts, the NPC stays where its own game has it",
+					location, settlerId, picked.settlerCopy ? "our copy of their runtime NPC" : Companions::FollowsFriend(settlerId) ? "a friend's companion" : "a settler the host's game names", picked.bench);
+				Hud::Notify(Text::Get(decision.notice));
+				return true;
 			}
 			if (decision.pick == SettlerTransfers::Pick::kRefuse) {
 				++transfersNotAsked;
@@ -9014,15 +9048,17 @@ namespace WorkshopSync
 			picked.hostRuns = runs.value_or(false);
 			picked.settlerShared = settler && settler->shared;
 			picked.settlerCopy = settler && settler->copy;
+			picked.theirs = settler && settler->theirs;
 			return SettlerTransfers::PassesNow(picked, runs.has_value(), settler.has_value());
 		}
 
 		// A pick kept from the engine off the main thread, decided there as PostGive decides a command: dropped if a load came
-		// between, the settler changed or the location is no longer that form; dropped too when the host's game went since
-		// (unless the list was the host's: PickTransfer refuses that with its own notice); else PickTransfer, and where that finds
-		// the game's own path after all, the engine's event sent then, as the hook would have.
+		// between, the settler changed or the location is no longer that form; dropped too when it was workshop mode's Supply
+		// Line or Move at a settlement while the rule handed requests over and the host's game went since (unless the list was
+		// the host's: PickTransfer refuses that with its own notice); else PickTransfer, and where that finds the game's own path
+		// after all, the engine's event sent then, as the hook would have.
 		void PostPick(const RE::NiPointer<RE::TESObjectREFR>& a_npc, RE::BGSLocation* a_location, RE::BGSKeyword* a_keyword, SettlerTransfers::Action a_action,
-			std::uint32_t a_bench, bool a_listedFromHost)
+			std::uint32_t a_bench, bool a_listedFromHost, bool a_askable)
 		{
 			const auto npcId = a_npc->GetFormID();
 			const auto npcBase = a_npc->GetObjectReference();
@@ -9032,7 +9068,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: our player's {} for {:08X} to {:08X} came off the main thread: decided there, at the next frame", Protocol::OpName(SettlerTransfers::OpOf(a_action)),
 					npcId, locationId);
 			}
-			MainThread::Post([npc = a_npc, a_location, a_keyword, a_action, a_bench, a_listedFromHost, npcId, npcBase, locationId, generation] {
+			MainThread::Post([npc = a_npc, a_location, a_keyword, a_action, a_bench, a_listedFromHost, a_askable, npcId, npcBase, locationId, generation] {
 				const auto op = Protocol::OpName(SettlerTransfers::OpOf(a_action));
 				if (generation != loadGeneration.load() || !StillSame(npc.get(), npcId, npcBase, true) ||
 					(a_location && RE::TESForm::GetFormByID(locationId) != a_location)) {
@@ -9042,7 +9078,7 @@ namespace WorkshopSync
 					}
 					return;
 				}
-				if (!a_listedFromHost && !HandsOver()) {
+				if (a_askable && !a_listedFromHost && !HandsOver()) {
 					++transfersNotAsked;
 					settlerDropped.fetch_add(1);
 					REX::INFO("WorkshopSync: our player's {} for {:08X} to {:08X} dropped: the host's game went before the main thread ran it", op, npcId, locationId);
@@ -9060,26 +9096,29 @@ namespace WorkshopSync
 		}
 
 		// The caravan menu's pick, in both games: at a settlement the host's game runs, kept from our game's event and asked of
-		// the host's; everything else goes on as the game has it. On the main thread decided at once; on any other (a menu's
-		// callback may come on the UI's thread, as workshop mode's Accept does) passed on at once only where the view says it
-		// is the game's own, else kept and decided on the main thread (PostPick).
+		// the host's; for another player's NPC (any settlement menu: workshop mode's, a dialogue's, a scene's or a dismissed
+		// companion's), kept from our game's event; everything else goes on as the game has it. On the main thread decided at
+		// once; on any other (a menu's callback may come on the UI's thread, as workshop mode's Accept does) passed on at once
+		// only where the view says it is the game's own, else kept and decided on the main thread (PostPick).
 		void TransferEventHook(const RE::NiPointer<RE::TESObjectREFR>* a_npc, RE::BGSLocation* a_location, RE::BGSKeyword* a_keyword)
 		{
-			const auto action = ActionOfKeyword(a_keyword);
-			if (action != SettlerTransfers::Action::kNone && a_npc && *a_npc) {
+			if (a_npc && *a_npc) {
+				const auto action = ActionOfKeyword(a_keyword);
+				// (a list from the host's settlements is one of workshop mode's: taken here, once, by its own pick)
+				const bool listed = action != SettlerTransfers::Action::kNone && listedFromHost.exchange(false, std::memory_order_acq_rel);
+				const auto bench = OpenBench();
 				if (MainThread::IsMain()) {
-					if ((HandsOver() || listedFromHost.load(std::memory_order_acquire)) &&
-						PickTransfer(**a_npc, a_location, action, OpenBench(), listedFromHost.exchange(false, std::memory_order_acq_rel))) {
+					if (PickTransfer(**a_npc, a_location, action, bench, listed)) {
 						return;
 					}
-				} else {
-					// (a list from the host's settlements always keeps the pick: taken here, once, as the main thread's call would)
-					const auto bench = OpenBench();
-					const bool listed = listedFromHost.exchange(false, std::memory_order_acq_rel);
-					if (!PickPassesNow(**a_npc, a_location, action, bench, listed)) {
-						PostPick(*a_npc, a_location, a_keyword, action, bench, listed);
-						return;
+				} else if (!PickPassesNow(**a_npc, a_location, action, bench, listed)) {
+					bool askable = false;
+					{
+						std::scoped_lock l{ hookViewLock };
+						askable = hookView.HandsOver() && bench != 0 && action != SettlerTransfers::Action::kNone;
 					}
+					PostPick(*a_npc, a_location, a_keyword, action, bench, listed, askable);
+					return;
 				}
 			}
 			originalTransferEvent(a_npc, a_location, a_keyword);
@@ -9490,17 +9529,18 @@ namespace WorkshopSync
 		// our game's form ids); offeredYes: the engine's questions answered yes for them; rosterSent/rosterReports: the host's
 		// game's settlements told, and the lists sent. settlerPosted: jobs and caravan picks the hooks kept from the engine off
 		// the main thread and handed to it; settlerDropped: of those, dropped there (a load, a reference gone, the host gone);
-		// settlerLate: of those, our game's own after all (the engine's event sent then).
+		// settlerLate: of those, our game's own after all (the engine's event sent then); theirsKept: our settlement menus' picks
+		// (workshop mode's, a dialogue's, a scene's) for another player's NPC, kept from our scripts with a notice.
 		std::string ids;
 		for (std::size_t i = 0; i < offeredHere.size() && i < 8; ++i) {
 			ids += std::format("{}{:08X}", i ? "," : "", offeredHere[i]);
 		}
-		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={}",
+		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={}",
 			originalGiveCommand != nullptr, OpenBench(), OpenBench() != 0 && HostRunsSettlement(OpenBench()), commanded ? commanded->GetFormID() : 0, assignsAsked, assignsNotAsked, assignsApplied,
 			assignsRefused, assignsServed, assignsTurnedDown, assignsPaced, originalActorHasKeyword != nullptr, roster.Benches(), roster.Of(OpenBench()).size(), rosterTaken, offeredHere.size(),
 			ids.empty() ? std::string{ "none" } : ids, offeredYes.load(), rosterSent.Benches(), rosterSent.Reports(), originalTransferEvent != nullptr, transfersAsked, transfersNotAsked,
 			transfersApplied, transfersRefused, transfersServed, transfersTurnedDown, hostSettlements.Owned().size(), hostRank.load(), hostRunsOpen.load(), listedAnswers.load(),
-			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate);
+			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept);
 	}
 
 	void OnWelcome(std::uint32_t a_hostId)

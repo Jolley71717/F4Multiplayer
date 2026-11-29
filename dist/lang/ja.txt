@@ -262,6 +262,7 @@ workshop.shared.transfer_no_leader = ホストがローカル・リーダーを�
 workshop.shared.transfer_not_hosts = その入植者はホストの入植者ではありません：ホストの居住地へは送れません
 workshop.shared.transfer_off = ホストはフレンドが入植者を送ることを許可していません
 workshop.shared.transfer_host_away = ホストがこの居住地にいません：今はここの入植者を送れません
+workshop.shared.send_theirs = そのNPCは別のプレイヤーのものです：居住地へ送れるのはそのプレイヤーのゲームだけです
 drops.container_hint = コンテナに入れた武器と防具はあなたのゲームにだけ残ります。フレンドに渡すには、そのそばで捨ててください
 drops.not_given = このアイテムはフレンドには拾えません。あなたのゲームの地面にだけ残ります
 drops.taken_first = フレンドが先に拾いました
