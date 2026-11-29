@@ -67,14 +67,16 @@
 #   shared = both reached the other copy; own = neither did. A count is read while the box is open, so a friend at a box shared
 #   storage keeps reads the host's copy as the menu shows it (once its view's contents have come: dev storage keeper's viewFrom).
 # A home's box (on/home, flip/home) is a world box the trial opens once in each game first: one whose menu doesn't open (a trash
-# can's lid script) is passed over for the next (PICK_TRIES). A built toolbox is scrapped (dev wsscrap) as soon as its step is
-# done, in the game and cell that built it: a piece the run built is never saved, so after a restart or a cell change there is
-# no reference left to scrap.
+# can's lid script) is passed over for the next (PICK_TRIES). A built box is put down by the host the way a player builds one
+# (workshop mode by a real E at the workbench, FURNITURE > CONTAINERS by the menu's keys, the ghost turned green by real mouse moves,
+# Enter: no console placement, whose box comes stocked with its base's things and was never emptied as a build's is), and scrapped
+# (dev wsscrap) once its step is done, both menus closed and the friend a step away, in the game and cell that built it: a piece
+# the run built is never saved, so after a restart or a cell change there is no reference left to scrap.
 # Console set-up, said where it happens: coc (all scenes), god mode, carry weight +CARRY (put back at the end), additem (stock and the
 # put's stimpaks), a container made the host's player's (setownership: a home's container in the host's save only), the host's
-# settlement made nobody's and the host's again (WorkshopScript.SetOwnedByPlayer, as the rig's checks do; put back at the end), the
-# built box placed as the rig's workshop checks do (wsreport place + wsfinish; scrapped after its step with wsscrap), and the host's
-# workshop opened once by dev `workshop enter/exit` (a host that never opened it answers a build "hasn't opened that workshop yet").
+# settlement made nobody's and the host's again (WorkshopScript.SetOwnedByPlayer, as the rig's checks do; put back at the end), a
+# walk wedged on the way to the workbench brought back to the cell's start (coc, said), and a built box scrapped after its step
+# (wsscrap: clean-up only).
 # The rule is set the way a host sets it: the F1 menu's Session options switch (dev mpmenu presses its buttons by label), and hosting
 # again by its Stop hosting / Host a session buttons. Leaving is dev `net leave`; joining is the Steam join link, as rig.sh join.
 # The run never saves either game. A container made the host's stays so in the host's running game.
@@ -84,12 +86,15 @@ run_cap 9000
 PHASES=${*:-${PHASES:-off on flip other}}
 WORLD_CELL=${WORLD_CELL:-ConcordExt}; UNLOADED_CELL=${UNLOADED_CELL:-CorvegaAssemblyPlant01}
 SETTLE_CELL=${SETTLE_CELL:-SanctuaryExt}; SETTLE_BENCH=${SETTLE_BENCH:-000250FE}
-BUILT_BASE=${BUILT_BASE:-00059A9A}    # a toolbox, as containers-on-leave.sh builds
+BUILT_BASE=${BUILT_BASE:-0009F42A}    # a box the workshop builds empty, the first container-contents.sh builds (00059A9A, the
+                                      # toolbox, comes with things of its own: its friend's copy is emptied as the copy is made)
 MK1=${MK1:-0001F276}                  # 10mm rounds: ammo, the kind of loot the session shares
 MK2=${MK2:-00023736}                  # stimpaks: aid, shared too
 STOCK=${STOCK:-9}; PUTN=${PUTN:-3}; SYNC=${SYNC:-10}; PICK_RADIUS=${PICK_RADIUS:-2500}; CARRY=${CARRY:-2000}
 FRESH_SESSION=${FRESH_SESSION:-1}
-BUILT_SETTLE=${BUILT_SETTLE:-10}      # s between a built toolbox's finish and its stock (its placed event's scripts run first)
+BUILT_SETTLE=${BUILT_SETTLE:-10}      # s between a built box's build and its stock (its placed event's scripts run first)
+BUILT_SCRAP_SETTLE=${BUILT_SCRAP_SETTLE:-8}   # s between a built box's step (both menus closed) and its scrap
+BUILT_SPOTS=${BUILT_SPOTS:--79750,89150 -79100,90250 -78950,89850 -79600,90300}   # open ground near the bench, tried in turn
 VIEW_WAIT=${VIEW_WAIT:-15}            # s a friend's container menu waits for the server's contents of shared storage
 PICK_TRIES=${PICK_TRIES:-4}           # boxes tried for a home's before the step is VOID
 PLAYER=00000014; VK_R=0x52
@@ -390,11 +395,20 @@ stock_box() {
 # trial <step> <shared|own> <taker> <host's ref> <friend's ref> [note]: the four parts of the header's "trial". STOCK_BY=<who>
 # before it: the box stocked by that player's put (stock_box)
 trial() {
-	local st=$1 want=$2 A=$3 B w a0 a1 a2r a2b b0 b1 b2b b2a took=no put=no; B=$(other_game "$3")
+	local st=$1 want=$2 A=$3 B w a0 a1 a2r a2b b0 b1 b2b b2a pb pa took=no put=no; B=$(other_game "$3")
 	local -A R=([host]=$4 [vm]=$5)
 	want "$st" || return 0
 	# a set-up that failed: the step's VOID at once, both menus closed
 	_tvoid() { box_close host; box_close vm; step "$st" VOID "$1"; return 1; }
+	# _tlost <who> <held before> <as the menu shows it>: a copy that held the stock right before its menu opened (dev count, menu
+	# closed) and showed less with it open lost things as the menu opened: the step's FAIL, not its set-up's VOID (a friend's view of
+	# a box another game keeps is not the copy's own things: left to the VOID)
+	_tlost() {
+		{ is_int "$2" && [ "$2" -ge "$STOCK" ]; } || return 1
+		[ "$(keeper_of "$1" "${R[$1]}")" = "a friend's" ] && return 1
+		box_close host; box_close vm
+		step "$st" FAIL "the $1's copy ${R[$1]} held $2 of $MK1 right before its menu opened and showed '$3' with it open ($STOCK_NOTE)"
+	}
 	say "---- $st: ${6:+$6; }the $A takes, the $B checks and puts, the $A checks (the host's box $4, the friend's $5); expected: $want"
 	for w in host vm; do
 		case "$(ask "$w" "refinfo ${R[$w]}")" in ""|error*) _tvoid "set-up: the $w's game has no ${R[$w]}"; return 1;; esac
@@ -402,14 +416,22 @@ trial() {
 	clear_menus host >/dev/null; clear_menus vm >/dev/null
 	stock_box "${R[host]}" "${R[vm]}" || { _tvoid "set-up: the stock did not go in: $STOCK_WHY"; return 1; }
 	step_aside "$A" "${R[$A]}" 350 >/dev/null
+	pb=$(cnt "$B" "${R[$B]}" $MK1)
 	box_open "$B" "${R[$B]}" || { _tvoid "set-up: the $B's container menu at ${R[$B]} was not ready: $OPENED_BY"; return 1; }
 	b0=$(cnt "$B" "${R[$B]}" $MK1); box_close "$B"
-	say "  1. the $B opened it ($OPENED_BY): $b0 of $MK1 in its copy"
-	{ is_int "$b0" && [ "$b0" -ge "$STOCK" ]; } || { _tvoid "set-up: the stock is not in the $B's copy as its menu shows it ($MK1: '$b0'; $STOCK_NOTE)"; return 1; }
+	say "  1. the $B opened it ($OPENED_BY): $b0 of $MK1 in its copy ('$pb' right before the menu opened)"
+	if ! { is_int "$b0" && [ "$b0" -ge "$STOCK" ]; }; then
+		_tlost "$B" "$pb" "$b0" && return 1
+		_tvoid "set-up: the stock is not in the $B's copy as its menu shows it ($MK1: '$b0', '$pb' right before; $STOCK_NOTE)"; return 1
+	fi
 	step_aside "$B" "${R[$B]}" 350 >/dev/null
+	pa=$(cnt "$A" "${R[$A]}" $MK1)
 	box_open "$A" "${R[$A]}" || { _tvoid "set-up: the $A's container menu at ${R[$A]} was not ready: $OPENED_BY"; return 1; }
 	a0=$(cnt "$A" "${R[$A]}" $MK1)
-	{ is_int "$a0" && [ "$a0" -ge "$STOCK" ]; } || { _tvoid "set-up: the stock is not in the $A's copy as its menu shows it ($MK1: '$a0'; $STOCK_NOTE)"; return 1; }
+	if ! { is_int "$a0" && [ "$a0" -ge "$STOCK" ]; }; then
+		_tlost "$A" "$pa" "$a0" && return 1
+		_tvoid "set-up: the stock is not in the $A's copy as its menu shows it ($MK1: '$a0', '$pa' right before; $STOCK_NOTE)"; return 1
+	fi
 	if ! take_all "$A" "${R[$A]}" "$a0"; then a1=$(cnt "$A" "${R[$A]}" $MK1); _tvoid "set-up: the $A's R took nothing ($MK1 $a0 -> '$a1'): $TAKE_WHY"; return 1; fi
 	a1=$(cnt "$A" "${R[$A]}" $MK1); a2r=$(cnt "$A" "${R[$A]}" $MK2); box_close "$A"
 	say "  2. the $A opened it ($OPENED_BY), took all with a real R: $MK1 $a0 -> $a1 in its copy"
@@ -528,6 +550,14 @@ home_trial() {
 		trial "$st" own vm "$HOME_BOX" "$HOME_BOX" "shared storage off: a home's container follows the rule"
 	fi
 }
+# host_opens_once <ref>: the host opens the box and closes it (box_open: a real E). The host's scan lists only a box whose
+# inventory its game has made, which a box nobody has opened or read does not have yet (the settlement-before trial opens it in
+# both games; without that step nobody has): so the host opens it once first, as a player who looks in their own box does
+host_opens_once() {
+	if box_open host "$1"; then say "  set-up: the host opened $1 once ($OPENED_BY) and closed it, so its game has made the box's inventory before its scan"
+	else say "  set-up: the host's menu at $1 did not open ($OPENED_BY): its scan may never list it"; fi
+	box_close host; step_aside host "$1" 350 >/dev/null
+}
 # settle_steps <phase>: at SETTLE_CELL, a box of the host's settlement before and after the host's scan lists it (both games at
 # SETTLE_CELL after). The box is picked, and the settlement made the host's, even when only the "after" step is chosen
 settle_steps() {
@@ -544,6 +574,7 @@ settle_steps() {
 	trial "$p/settlement-before" own vm "$SB" "$SB" "before the host's scan lists it"
 	set_owned 1
 	want "$p/settlement-after" || return 0
+	want "$p/settlement-before" || host_opens_once "$SB"
 	if [ "$S" = true ]; then
 		if wait_for 75 _keeper_is host "$SB" '^ours$'; then
 			say "  the host's scan listed it: keeper host '$(keeper_of host "$SB")', friend '$(keeper_of vm "$SB")'"
@@ -554,48 +585,96 @@ settle_steps() {
 		trial "$p/settlement-after" own vm "$SB" "$SB" "the host's settlement again, shared storage off"
 	fi
 }
-BUILT=""; WS_OPENED=""
-# scrap_built <ref>: the host's toolbox scrapped by dev wsscrap, which finds a reference by its ID in the host's running game: a
+BUILT=""
+# scrap_built <ref>: the host's built box scrapped by dev wsscrap, which finds a reference by its ID in the host's running game: a
 # piece the run built is never saved, so a restart of the host's game, or its cell unloaded, leaves no such reference (wsscrap's
 # "usage" answer is that: no reference by that ID). So it is scrapped in the game and cell that built it, as its step ends
 scrap_built() {
 	local out
 	case "$(ask host "refinfo $1")" in
-	""|error*) say "  clean-up: the host's toolbox $1 is gone already (the host's game restarted, or its cell unloaded it): nothing to scrap"; BUILT=${BUILT/ $1/}; return 0;;
+	""|error*) say "  clean-up: the host's built box $1 is gone already (the host's game restarted, or its cell unloaded it): nothing to scrap"; BUILT=${BUILT/ $1/}; return 0;;
 	esac
 	out=$(dc host "wsscrap $1")
-	say "  clean-up: the host's toolbox $1 scrapped (dev wsscrap): $(cut -c1-160 <<<"$out")"
+	say "  clean-up: the host's built box $1 scrapped (dev wsscrap): $(cut -c1-160 <<<"$out")"
 	[[ $out == scrapped* ]] && BUILT=${BUILT/ $1/}
 	return 0
 }
-# built_trial <step>: the host builds a toolbox at its settlement (both games at SETTLE_CELL), shared with any rule. The friend's
-# copy shows the session's book of the piece, so the host stocks it by a put once its finish has settled (BUILT_SETTLE), and it
-# is scrapped as the step ends
+# _host_in_ws: the host in workshop mode by its real E at SETTLE_BENCH; a walk wedged among Sanctuary's clutter brings the host
+# to the cell's start by console (coc, said) and walks again, as workshop-host-builds.sh does
+_host_in_ws() {
+	_ws_in host && return 0
+	ws_enter_real host "$SETTLE_BENCH" && { say "  set-up: the host in workshop mode by its real E ($ENTER_SAID)"; return 0; }
+	say "  set-up: the host's walk to the workbench ended $BENCH_DIST u off (console coc $SETTLE_CELL, then the walk again)"
+	dc host focus >/dev/null; dc host "console coc $SETTLE_CELL" >/dev/null; sleep 6; wait_ingame host 60
+	ws_enter_real host "$SETTLE_BENCH" && { say "  set-up: the host in workshop mode by its real E ($ENTER_SAID)"; return 0; }
+	BUILD_WHY="the host's real E opened no workshop mode ($ENTER_SAID; rollover '$ROLLOVER')"; return 1
+}
+# _host_pick: in workshop mode, FURNITURE > CONTAINERS by the menu's keys, then Right (and back with Left: the menu remembers
+# where it was in the category) until the ghost held is BUILT_BASE. GHOST: the held ghost
+_host_pick() {
+	local i g; GHOST=""
+	[ "$(field "$(ws_state host)" held)" != 00000000 ] && { rkey host $VK_TAB; sleep 1; }
+	ws_top host || { BUILD_WHY="the build menu did not come to its top ($(ws_path host))"; return 1; }
+	ws_nav host FURNITURE CONTAINERS || { BUILD_WHY="the build menu: $WS_NAV"; return 1; }
+	for i in $(seq 1 30); do [ "$(field "$(ws_state host)" heldBase)" = "$BUILT_BASE" ] && break; rkey host $VK_RIGHT; sleep 0.7; done
+	if [ "$(field "$(ws_state host)" heldBase)" != "$BUILT_BASE" ]; then for i in $(seq 1 30); do [ "$(field "$(ws_state host)" heldBase)" = "$BUILT_BASE" ] && break; rkey host $VK_LEFT; sleep 0.7; done; fi
+	[ "$(field "$(ws_state host)" heldBase)" = "$BUILT_BASE" ] || { BUILD_WHY="FURNITURE > CONTAINERS never held base $BUILT_BASE"; return 1; }
+	g=$(field "$(ws_state host)" held); [ -n "$g" ] && [ "$g" != 00000000 ] || { BUILD_WHY="no ghost held"; return 1; }
+	GHOST=$g
+}
+# _host_put: the ghost turned green by real mouse moves (ws_green) and put down with Enter. PUT: the piece
+_host_put() {
+	local g=$GHOST; PUT=""
+	ws_green host || { BUILD_WHY="the ghost never went green ($(ws_state host | grep -oE 'canPlace=[a-z]+ placeStatus=[0-9]+'))"; return 1; }
+	rkey host $VK_ENTER; sleep 1.5
+	if [ "$(field "$(ws_state host)" held)" = "$g" ] || [ "$(field "$(dc host "refinfo $g")" deleted)" != false ]; then BUILD_WHY="Enter put nothing down ($(ws_state host | cut -c1-140))"; return 1; fi
+	PUT=$g
+}
+# host_builds: the host builds a BUILT_BASE at its settlement the way a player does: workshop mode by its real E at the workbench,
+# a real walk to open ground, FURNITURE > CONTAINERS > the box by the menu's keys, the ghost turned green by real mouse moves,
+# Enter, and out of workshop mode (ws_leave). A ghost that never goes green where the host stands: the host walks (a real walk)
+# to the next stretch of open ground (BUILT_SPOTS). H: the piece; BUILD_WHY: why not (1)
+host_builds() {
+	local try spot; H=""; BUILD_WHY=""
+	_host_in_ws || return 1
+	dc host "pad unplug" >/dev/null
+	for try in 0 1 2 3; do
+		spot=$(cut -d' ' -f$((try + 1)) <<<"$BUILT_SPOTS" | tr ',' ' ')
+		[ -n "$spot" ] && rwalk host $spot 60
+		_host_pick || break
+		_host_put && { H=$PUT; break; }
+		say "  set-up: the host's build at $spot: $BUILD_WHY"
+	done
+	ws_leave host
+	[ -n "$H" ] || return 1
+	say "  set-up: the host built $H (base $BUILT_BASE) at $(field "$(dc host "refinfo $H")" x) $(field "$(dc host "refinfo $H")" y) through workshop mode's own menu (real E, keys, mouse, Enter); out of workshop mode $WS_LEFT"
+}
+# built_trial <step>: the host builds a box at its settlement (both games at SETTLE_CELL) the way a player does (host_builds),
+# shared with any rule. The friend's copy shows the session's book of the piece, so the host stocks it by a put once the build has
+# settled (BUILT_SETTLE). As the step ends, with both menus closed and the friend stepped away from its copy, the box is scrapped
+# after BUILT_SCRAP_SETTLE s (dev wsscrap: the run's own clean-up, not part of what is judged)
 built_trial() {
-	local st=$1 out H C i n0
+	local st=$1 C n0
 	want "$st" || return 0
 	_has_copy() { C=$(ws_copy_of vm "$H"); [ -n "$C" ]; }
-	say "---- $st: the host builds a toolbox at its settlement"
+	say "---- $st: the host builds a box ($BUILT_BASE) at its settlement"
 	at_cell "$SETTLE_CELL" || both_cell "$SETTLE_CELL"
 	[ "$(owned_host)" = true ] || set_owned 1
-	if [ -z "$WS_OPENED" ]; then
-		dc host "workshop enter $SETTLE_BENCH" >/dev/null; sleep 5
-		for i in 1 2 3 4 5 6; do
-			menu_open host MessageBoxMenu && { rkey host $VK_ENTER 80; sleep 1.5; }
-			dc host "workshop exit" >/dev/null; sleep 3
-			[ "$(field "$(dc host workshop)" menu)" = true ] || break
-		done
-		WS_OPENED=1; say "  set-up: the host's workshop opened once and left (dev workshop enter / exit)"
-	fi
-	out=$(dc host "wsreport place $BUILT_BASE $SETTLE_BENCH"); H=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
-	[ -n "$H" ] || { step "$st" VOID "set-up: the host's toolbox was not placed ($out)"; return 1; }
-	sleep 2; dc host "wsfinish $H $SETTLE_BENCH" >/dev/null; sleep 3; BUILT="$BUILT $H"
-	say "  set-up: the host built a toolbox $H at its settlement (console placement: wsreport place + wsfinish)"
-	if ! wait_for 20 _has_copy; then step "$st" VOID "set-up: the friend's game made no copy of the host's toolbox $H"; scrap_built "$H"; return 1; fi
+	if ! host_builds; then step "$st" VOID "set-up: the host's build through workshop mode did not put a box down: $BUILD_WHY"; return 1; fi
+	BUILT="$BUILT $H"
+	if ! wait_for 20 _has_copy; then step "$st" VOID "set-up: the friend's game made no copy of the host's box $H"; _built_done "$H" ""; return 1; fi
 	sleep "$BUILT_SETTLE"; n0=$(cnt host "$H" $MK1)
-	say "  set-up: the friend's copy is $C; $BUILT_SETTLE s after the finish the host's toolbox holds '$n0' of $MK1"
+	say "  set-up: the friend's copy is $C; $BUILT_SETTLE s after the build the host's box holds '$n0' of $MK1"
 	STOCK_BY=host trial "$st" shared host "$H" "$C" "a container the host built"
-	scrap_built "$H"
+	_built_done "$H" "$C"
+}
+# _built_done <host's piece> <friend's copy>: both menus closed, the friend a step away from its copy, BUILT_SCRAP_SETTLE s, then
+# the scrap (a copy buried a moment after the friend's menu at it closed is the one case the rig saw a friend's next box not open)
+_built_done() {
+	box_close host; box_close vm
+	[ -n "$2" ] && step_aside vm "$2" 350 >/dev/null
+	sleep "$BUILT_SCRAP_SETTLE"
+	scrap_built "$1"
 }
 
 # ---- what the run changes, put back however it ends ----------------------------------------------------------------------------
@@ -616,7 +695,7 @@ end_restore() {
 	if [ -n "$OWN0" ] && [ "$(owned_host)" != "$OWN0" ]; then
 		if [ "$OWN0" = true ]; then set_owned 1; else set_owned 0; fi
 	fi
-	# only a toolbox whose step was cut short is left (each is scrapped as its step ends)
+	# only a built box whose step was cut short is left (each is scrapped as its step ends)
 	for w in $BUILT; do scrap_built "$w"; done
 	[ -n "$SESSION_ASIDE" ] && say "end: the host's session file from before the run is in $REPRO_OUT/session-aside (backup.sh restore puts the backed-up one back)"
 	return 0
@@ -676,6 +755,7 @@ for PH in $PHASES; do
 			[ "$(owned_host)" = true ] || set_owned 1
 			if pick_box host '.'; then
 				SB=$PICKED; say "  the settlement box: $SB '$PICKED_NAME'"
+				[ "$S0" = true ] && host_opens_once "$SB"
 				[ "$S0" = true ] && { wait_for 75 _keeper_is host "$SB" '^ours$' || say "  the host's scan has not listed $SB (keeper '$(keeper_of host "$SB")')"; }
 				trial off/settlement shared vm "$SB" "$SB" "the host's settlement, shared storage $S0"
 			else step off/settlement VOID "set-up: no box near the host in $SETTLE_CELL"; fi
