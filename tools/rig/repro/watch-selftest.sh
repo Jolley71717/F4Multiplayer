@@ -1,7 +1,7 @@
 #!/bin/bash
-# watch-selftest.sh: lib.sh's scene gate, idle watch, time cap and end steps, against fake plugin logs. Touches no game and no VM
-# (dc is replaced by a stub that only writes down what it was asked; REPRO_LOG_HOST / REPRO_LOG_VM point the log reads at files
-# here). Each case is a small script that sources lib.sh, run on its own; prints PASS/FAIL a case, exits with the failures.
+# watch-selftest.sh: lib.sh's scene gate, idle watch, time cap and end steps, against fake plugin logs; its wait_for, crosshair read
+# and container open (rcross, ropen) against a fake HUD. Touches no game and no VM (dc is replaced by a stub that only writes down
+# what it was asked, or answers as a game would; REPRO_LOG_HOST / REPRO_LOG_VM point the log reads at files here). Each case is a small script that sources lib.sh, run on its own; prints PASS/FAIL a case, exits with the failures.
 #   bash tools/rig/repro/watch-selftest.sh
 LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh
 T=$(mktemp -d); export T
@@ -145,6 +145,62 @@ verdict NO "main"'
 fresh_logs
 run ends-noverdict 'echo body done'
 [ "$RC" = 0 ] && [ "$ENDS" = 1 ] && ok "on_end: a script that ends with no verdict runs its end steps too" || no "on_end with no verdict" "rc=$RC ends=$ENDS"
+
+# 10. wait_for with a fraction of a second (bash's arithmetic has none: a 2.5 once stopped the calling command with an error)
+fresh_logs
+run wait-frac 'wait_for 1.5 false; echo "rc=$?"; wait_for .5 true; echo "rc=$?"
+verdict NO "went on"'
+[ "$RC" = 0 ] && grep -q '^rc=1$' <<<"$OUT" && grep -q '^rc=0$' <<<"$OUT" && ! grep -q 'syntax error' <<<"$OUT" \
+	&& ok "wait_for: a fraction of a second is waited (rounded up), no syntax error" || no "wait_for fraction" "rc=$RC: $OUT"
+
+# 11. rcross and ropen against a fake HUD (the centre group's dumps as dev gfx writes them) and a fake dev channel: a quick container
+# under the crosshair opens with R and gets no E; a rollover alone gets E; a box past the reach gets no key, and says why
+cat > "$T/hud.sh" <<'EOF'
+G='[1] [1] [I] gfx: root.CenterGroup_mc'
+hud() {   # hud container|rollover|none
+	echo "$G type=10"
+	echo "$G.QuickContainerWidget_mc x=1 y=1 w=1 h=1 visible=$([ "$1" = container ] && echo true || echo false) alpha=$([ "$1" = container ] && echo 1.00 || echo 0.00)"
+	echo "$G.HUDCrosshair_mc x=0 y=0 w=1 h=1 visible=true alpha=1.00"
+	echo "$G.RolloverWidget_mc x=1 y=1 w=1 h=1 visible=$([ "$1" = rollover ] && echo true || echo false) alpha=1.00"
+	echo "$G.QuickContainerWidget_mc type=10"
+	echo "$G.QuickContainerWidget_mc.ListHeaderAndBracket_mc.ContainerName_mc.textField_tf x=1 y=1 w=4 h=4 visible=true alpha=1.00 text='CHEM COOLER' color=FFFFFF embed=true font='?' size=-1"
+	echo "$G.QuickContainerWidget_mc.ListItems_mc.ItemText0 x=0 y=0 w=258 h=30 visible=true alpha=1.00"
+	echo "$G.QuickContainerWidget_mc.ListItems_mc.ItemText1 x=0 y=30 w=258 h=30 visible=false alpha=1.00"
+	echo "$G.RolloverWidget_mc type=10"
+	echo "$G.RolloverWidget_mc.RolloverName_tf x=1 y=1 w=1 h=1 visible=$([ "$1" = rollover ] && echo true || echo false) alpha=1.00 text='DOC'S DRESSER' color=FFFFFF embed=true font='x' size=20"
+}
+rlog() { hud "$HUD"; }
+sleep() { :; }
+rwalk() { WALKED="walkto: stuck to $2 dist=580"; echo "walk $*" >> "$T/keys"; }
+dc() {
+	case "$2" in
+		"turnto "*) echo "turning 0 -> 10 over 300 ms (pitch 30) aim from=eye to=bound radius=20 dist=$DIST inPick=true" ;;
+		"gfx "*) echo "x type=10 (its objects are in the log)" ;;
+		"key "*) echo "$2" >> "$T/keys"; [ "$2" = "key $OPENS 100" ] && echo 1 > "$T/menu"; echo "pressing for 100 ms front=yes" ;;
+		menus) [ "$(cat "$T/menu")" = 1 ] && echo "open=HUDMenu:1.0,ContainerMenu:0.1" || echo "open=HUDMenu:1.0" ;;
+		controls) echo "stack=0 layers=2 0'Scene'=-5/0 1'game'=-1/-1 | player: polling=on held=none block=false" ;;
+		refinfo*) echo "ref=0005880F x=100.0 y=0.0 z=300.0 rz=0.0 cell=0 3d=true deleted=false disabled=false locked=no 3dx=100.0 3dy=0.0 3dz=320.0 extraFlags=0" ;;
+		pos) echo "ref=00000014 x=-400.0 y=0.0 z=0.0" ;;
+	esac
+}
+EOF
+fresh_logs
+run cross ". $T/hud.sh"'
+for h in container rollover none; do HUD=$h; rcross vm; echo "$h: kind=$CROSS_KIND name=$CROSS_NAME rows=$CROSS_ITEMS"; done
+echo 0 > "$T/menu"; : > "$T/keys"; HUD=container DIST=150 OPENS="0x52"; ropen vm 0005880F && echo "box: $OPENED_BY"; echo "box keys: $(paste -sd, "$T/keys")"
+echo 0 > "$T/menu"; : > "$T/keys"; HUD=rollover DIST=150 OPENS="0x45"; ropen vm 0005880F && echo "empty: $OPENED_BY"
+echo 0 > "$T/menu"; : > "$T/keys"; HUD=container DIST=580 OPENS="0x52"; ropen vm 0005880F || echo "far: $OPEN_WHY"; echo "far keys: $(grep -c "^key" "$T/keys")"
+echo 0 > "$T/menu"; : > "$T/keys"; HUD=container DIST=150 OPENS=none; ropen vm 0005880F || echo "stuck: $OPEN_WHY"; echo "stuck keys: $(paste -sd, "$T/keys")"
+verdict NO "went on"'
+grep -q "container: kind=container name=CHEM COOLER rows=1" <<<"$OUT" && grep -q "rollover: kind=rollover name=DOC'S DRESSER rows=0" <<<"$OUT" \
+	&& grep -q "none: kind=none name= rows=0" <<<"$OUT" && ok "rcross: the quick container, the rollover (an apostrophe in it) and nothing" || no "rcross" "$OUT"
+grep -q "box: a real R (Transfer) on the quick container 'CHEM COOLER' (1 row(s) shown)" <<<"$OUT" && grep -q "box keys: key 0x52 100$" <<<"$OUT" \
+	&& grep -q "empty: a real E on the rollover" <<<"$OUT" && ok "ropen: R on a quick container (no E: it would take an item), E on a rollover alone" || no "ropen keys" "$OUT"
+grep -q "far: out of reach: the eye 580 from its middle (E reaches 170) after the walks" <<<"$OUT" && grep -q "far keys: 0" <<<"$OUT" \
+	&& grep -q "stands 500 u from it on the ground, its feet 320 u below it" <<<"$OUT" && ok "ropen: past the reach after the walks: no key, and where the player stands" || no "ropen reach" "$OUT"
+grep -q "stuck: no real key opened it: aim at 150 from the eye: the quick container 'CHEM COOLER' (1 row(s) shown), R opened nothing;" <<<"$OUT" \
+	&& grep -q "activate off by layers 'Scene'; input block=false; contexts 0; last key front=yes" <<<"$OUT" && ! grep -q "stuck keys:.*0x45" <<<"$OUT" \
+	&& ok "ropen: a box no key opens says what each look saw and what holds the keys" || no "ropen why" "$OUT"
 
 echo
 [ "$FAILS" = 0 ] && echo "watch-selftest: all passed" || echo "watch-selftest: $FAILS failed"
