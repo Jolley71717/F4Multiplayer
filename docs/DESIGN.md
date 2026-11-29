@@ -280,7 +280,8 @@
   graph's Direction. In third person that is the body their engine shows (weapon away it turns to run where it goes,
   weapon out it faces the aim). In first person the heading is the camera's yaw, turned at once by every flick of the
   mouse or the right stick, so the stand-in spun on the spot without a step, and ran sideways or backwards wherever the
-  look was not the way. The sender now sends, in first person, what a third-person body would do: weapon out, it faces
+  look was not the way. The sender now sends, in first person (aiming down the sights too), what a third-person body would do:
+  weapon out, it faces
   the aim (turned toward it at no more than 720 degrees a second, so a flick is a quick turn); weapon away, it turns
   (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
   look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon

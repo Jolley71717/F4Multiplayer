@@ -1149,7 +1149,9 @@ namespace Session
 				float      direction = 0.0f;
 				const bool read = graph->GetGraphVariableImplFloat(directionVar, direction);
 				const auto camera = RE::PlayerCamera::GetSingleton();
-				const bool first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
+				// First person, or aiming down the sights from it (the iron sights' own camera state).
+				const int  view = camera && camera->currentState ? static_cast<int>(camera->currentState->id.underlying()) : -1;
+				const bool first = view == RE::CameraStates::kFirstPerson || view == RE::CameraStates::kIronSights;
 				const auto body = sentBody.Next({ .yaw = player->data.angle.z,
 					.graphDirection = read ? direction : -1.0f,
 					.vx = vx,
