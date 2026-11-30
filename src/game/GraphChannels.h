@@ -121,9 +121,11 @@ namespace GraphChannels
 	[[nodiscard]] constexpr bool QueuesActions(Legs a_legs) { return a_legs == Legs::kAction || a_legs == Legs::kAll; }
 	[[nodiscard]] constexpr bool TellsForwardBack(Legs a_legs) { return a_legs == Legs::kEvents; }
 
-	// The human weapon graph's own names for its Forward and Backward locomotion (kEvents; the comment above).
-	inline constexpr std::string_view MOVE_FORWARD_EVENT = "moveForward";
-	inline constexpr std::string_view MOVE_BACKWARD_EVENT = "moveBackward";
+	// The human weapon graph's own names for its Forward and Backward locomotion (kEvents; the comment above). The rig's
+	// legsprobe (2026-11-29): our player's graph backpedals on runbackstart (its RunBack state) and runs on runForwardStart;
+	// it never gets moveBackward or moveForward, and a stand-in's graph refused both.
+	inline constexpr std::string_view MOVE_FORWARD_EVENT = "runForwardStart";
+	inline constexpr std::string_view MOVE_BACKWARD_EVENT = "runbackstart";
 	inline constexpr std::string_view SYNC_DIRECTION_VARIABLE = "iSyncDirection";  // 0 Forward, 1 Backward, as a machine is entered
 	inline constexpr float            WAY_RETELL_SECONDS = 1.0f;                     // the event sent again this often while it moves
 
