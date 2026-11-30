@@ -64,7 +64,7 @@ TEST("graph channels: what holds the Direction channel at its last value, as the
 	CHECK(!GraphChannels::DirectionHeld(true, true, false));
 	CHECK(GraphChannels::DirectionHeld(false, true, true));
 	CHECK(GraphChannels::DirectionHeld(true, true, true));
-	// What a puppet whose legs we drive has after its update (Puppets::Feed, Thaw): neither, so it is read.
+	// Neither: it is read.
 	CHECK(!GraphChannels::DirectionHeld(false, false, true));
 }
 
@@ -74,4 +74,71 @@ TEST("graph channels: what holds the Speed channel at its last value")
 	CHECK(GraphChannels::SpeedHeld(true, false));
 	CHECK(GraphChannels::SpeedHeld(false, true));
 	CHECK(GraphChannels::SpeedHeld(true, true));
+}
+
+TEST("graph channels: the legs modes go by name and back, and say what each does")
+{
+	using GraphChannels::Legs;
+	for (const auto legs : { Legs::kProcess, Legs::kThaw, Legs::kChannel, Legs::kPost, Legs::kAction, Legs::kAll }) {
+		CHECK(GraphChannels::LegsNamed(GraphChannels::NameOf(legs)) == legs);
+	}
+	CHECK(!GraphChannels::LegsNamed("forward").has_value());
+	CHECK(!GraphChannels::LegsNamed("").has_value());
+	// Only the a4c3feb28 mode takes the holds off; all is channel, post and action at once.
+	CHECK(GraphChannels::Thaws(Legs::kThaw));
+	CHECK(!GraphChannels::Thaws(Legs::kAll));
+	CHECK(!GraphChannels::KeepsChannels(Legs::kProcess));
+	CHECK(GraphChannels::KeepsChannels(Legs::kChannel) && GraphChannels::KeepsChannels(Legs::kAll));
+	CHECK(GraphChannels::WritesAfterChannels(Legs::kPost) && GraphChannels::WritesAfterChannels(Legs::kAll));
+	CHECK(!GraphChannels::WritesAfterChannels(Legs::kChannel));
+	CHECK(GraphChannels::QueuesActions(Legs::kAction) && GraphChannels::QueuesActions(Legs::kAll));
+	CHECK(!GraphChannels::QueuesActions(Legs::kPost));
+}
+
+TEST("graph channels: the move actions the engine's Direction poll would queue")
+{
+	using namespace GraphChannels;
+	// Standing forward, going back: backward, and no side (0 and 0.5 are on either side of the right half's edge).
+	auto a = MoveActionsFor(false, true, 0.0f, 0.5f);
+	CHECK(a.forwardBack == ACTION_MOVE_BACKWARD);
+	CHECK(a.backward);
+	CHECK(a.side == ACTION_MOVE_RIGHT);  // 0.5 is in (0, 0.5]: the poll counts it right
+	// Held at it: nothing more.
+	a = MoveActionsFor(true, true, 0.5f, 0.5f);
+	CHECK(a.forwardBack == -1);
+	CHECK(a.side == -1);
+	CHECK(a.backward);
+	// Back to forward.
+	a = MoveActionsFor(true, true, 0.5f, 0.0f);
+	CHECK(a.forwardBack == ACTION_MOVE_FORWARD);
+	CHECK(!a.backward);
+	CHECK(a.side == ACTION_MOVE_LEFT);
+	// A strafe right from forward: right, still forward (0.25 is under 0.25 + 0.025).
+	a = MoveActionsFor(false, true, 0.0f, 0.25f);
+	CHECK(a.forwardBack == -1);
+	CHECK(a.side == ACTION_MOVE_RIGHT);
+	// Left from right.
+	a = MoveActionsFor(false, true, 0.25f, 0.75f);
+	CHECK(a.side == ACTION_MOVE_LEFT);
+	CHECK(a.forwardBack == -1);
+	// The band: going back fast, 0.24 stays backward (forward needs under 0.225); slow, it is forward.
+	CHECK(MoveActionsFor(true, true, 0.5f, 0.24f).forwardBack == -1);
+	CHECK(MoveActionsFor(true, false, 0.5f, 0.24f).forwardBack == ACTION_MOVE_FORWARD);
+	CHECK(MoveActionsFor(true, true, 0.5f, 0.2f).forwardBack == ACTION_MOVE_FORWARD);
+}
+
+TEST("graph channels: the way a step went against the heading, as a turn")
+{
+	using GraphChannels::WayOf;
+	const float pi = std::numbers::pi_v<float>;
+	// Facing north (heading 0): north is forward, south back, east right, west left.
+	CHECK(Near(WayOf(0.0f, 10.0f, 0.0f), 0.0f));
+	CHECK(Near(WayOf(0.0f, -10.0f, 0.0f), 0.5f));
+	CHECK(Near(WayOf(10.0f, 0.0f, 0.0f), 0.25f));
+	CHECK(Near(WayOf(-10.0f, 0.0f, 0.0f), 0.75f));
+	// Facing east, a step north is a step to the left.
+	CHECK(Near(WayOf(0.0f, 10.0f, pi / 2.0f), 0.75f));
+	// Too short, or not a number: none.
+	CHECK(WayOf(0.1f, 0.1f, 0.0f) == -1.0f);
+	CHECK(WayOf(std::numeric_limits<float>::quiet_NaN(), 10.0f, 0.0f) == -1.0f);
 }

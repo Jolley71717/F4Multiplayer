@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "game/GraphChannels.h"
 #include "game/MirrorGait.h"
 #include "game/MotionDrive.h"
 #include "game/MotionPath.h"
@@ -88,6 +89,10 @@ namespace Puppets
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
+	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kChannel by default). Dev: puppetlegs.
+	// Any thread.
+	void SetLegs(GraphChannels::Legs a_legs);
+	[[nodiscard]] GraphChannels::Legs GetLegs();
 
 	enum class Kind
 	{
@@ -189,7 +194,8 @@ namespace Puppets
 		// movement direction as the Direction channel writes it (a turn; -1 not read) and the desired speed (-1 not read).
 		float         feedDirection = -1.0f;
 		float         feedSpeed = -1.0f;
-		// What held those channels as this update began, before ours took the holds off (GraphChannels.h; -1 not read): the
+		// What held those channels as this update began (GraphChannels.h; -1 not read; with puppetlegs thaw, what our update
+		// before left, so they tell nothing then; heldAtPoll below is read where the channels ran): the
 		// process's freezeGraphLocomotionChannels (both; an animation-driven movement agent's) and freezeGraphLocomotionEvents,
 		// the graph's bFreezeDirectionUpdate and bFreezeSpeedUpdate; and its bGraphDriven and iSyncForwardState (the forward or
 		// backward locomotion the Direction channel's actions switch it to).
@@ -199,6 +205,18 @@ namespace Puppets
 		std::int8_t   freezeSpeed = -1;
 		std::int8_t   graphDriven = -1;
 		std::int32_t  forwardState = -1;
+		// The legs mode then (GraphChannels::Legs), and what the actor's post-channel functor (Puppets' PostChannelsHook) saw since
+		// our last update, just after the engine's channels ran and before ours were written there: how often it ran, the
+		// process's freezeGraphLocomotionChannels then (1 held; -1 not seen), the Direction and Speed channels' outputs (what they
+		// gave the graph; -1 not read), and the move actions we queued (kAction, kAll). The way the engine walked the body since
+		// (its asked steps summed, against the heading, a turn; -1 none): a clip's root motion goes the way the clip goes.
+		GraphChannels::Legs legs = GraphChannels::Legs::kProcess;
+		std::uint32_t polls = 0;
+		std::int8_t   heldAtPoll = -1;
+		float         channelDirection = -1.0f;
+		float         channelSpeed = -1.0f;
+		std::uint32_t actionsQueued = 0;
+		float         engineWay = -1.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

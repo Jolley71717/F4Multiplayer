@@ -331,16 +331,22 @@
   Direction 0 and Speed 0 on every frame of the back leg, and on the first 1.3 s of the strafe until both came through
   on the same frame. The channels keep the value they last wrote, and write it over ours, while they are held: by the
   process's `HighProcessData::freezeGraphLocomotionChannels`, which the movement controller's animation-driven agents
-  set while they walk the body by its clip's root motion (the probe's `engAsked`, on exactly those frames), and by the
-  graph's own `bFreezeSpeedUpdate` and `bFreezeDirectionUpdate` (`GraphChannels::SpeedHeld`, `DirectionHeld`, read in
-  the engine's polls). Held at the standing 0 they last read, a stand-in going back ran forward. A puppet's legs are
-  its friend's, and their own graph's holds are in the speed and Direction they send, so a puppet whose legs we drive
-  is held by none: every update takes the process's hold off with the feed (`Puppets::Feed`, after the movement call
-  too) and sets the graph's two freeze variables false (`Puppets::Thaw`). Unheld, the Direction channel also queues the
-  engine's own ActionMoveForward/Backward/Left/Right, which switch the graph between its forward and backward
-  locomotion (`iSyncForwardState`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns
-  are the holds as each update began, before ours took them off; jitter.awk's H line counts them, and the frames still
-  read back off the Direction fed. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
+  set as they take over the body to walk it by its clip's root motion (the probe's `engAsked`, on exactly those
+  frames), and by the graph's own `bFreezeSpeedUpdate` and `bFreezeDirectionUpdate` (`GraphChannels::SpeedHeld`,
+  `DirectionHeld`, read in the engine's polls). A stand-in's graph has no `bFreezeDirectionUpdate`, so with both held
+  it was the agent's flag. Taking the flag and the graph's freeze variables off every update made it worse (the rig,
+  that night): Direction 0 and Speed 0 on every row, forward too, the agent setting its hold again between our update
+  and the channels' poll on every frame. So `puppetlegs` (`GraphChannels::Legs`) tries the ways in one rig session:
+  the process's fields only (`process`), the holds taken off as above (`thaw`), each channel's kept value and output
+  set to ours so that held or not it gives the graph ours (`channel`, the default: `Puppets::KeepChannels`), the
+  graph's Speed and Direction written just after the channels ran (`post`: the actor's post-channel functor,
+  `Puppets::PostChannelsHook`), the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as
+  the Direction poll would for a graph with an `iSyncForwardState` (a stand-in's has none: `action`), or the last three
+  at once (`all`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
+  update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
+  just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
+  is the way the clip it played goes. jitter.awk's H line counts the holds and the frames read back off the Direction
+  fed; its P line judges each mode. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
   row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
   90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
   `net status` shows the average gap between a friend's states

@@ -132,6 +132,8 @@ namespace StandInMove
 		float         applied = 0.0f;
 		float         askedZ = 0.0f;  // units up (down below 0), summed
 		float         appliedZ = 0.0f;
+		float         askedX = 0.0f;  // the asked steps summed as vectors (world units): the way the engine walked it (GraphChannels::WayOf)
+		float         askedY = 0.0f;
 		std::uint32_t calls = 0;
 
 		void Add(const Delta& a_asked, const Delta& a_applied)
@@ -140,6 +142,8 @@ namespace StandInMove
 			applied += a_applied.LengthXY();
 			askedZ += a_asked.z;
 			appliedZ += a_applied.z;
+			askedX += a_asked.x;
+			askedY += a_asked.y;
 			++calls;
 		}
 	};

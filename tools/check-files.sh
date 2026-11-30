@@ -174,6 +174,16 @@ if command -v gawk >/dev/null 2>&1; then
 		gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  H holds')
 	grep -q "process freeze 99/199, bFreezeDirectionUpdate 0, bFreezeSpeedUpdate 0 | Direction read back off the one fed 99/199, 99 of them held" <<<"$out" ||
 		fail tools/rig/jitter.awk "the holds line's self-test: 99 held frames off the Direction fed, got: ${out:-nothing}"
+	# Its legs-mode line (P) on the same stand-in with the post-channel columns, held (and so reading 0 back) for its first
+	# <held> rows: the bar is the back leg's Direction and Speed read back on 90% of its rows after its first two.
+	for c in "1 channel back read back 198/198, Speed>0 198/198, lag 1.0 max 1 rows (1 legs) | held at poll 1/200, channels gave ours 199/200, engine walked it back 0/0 | PASS" \
+		"100 process back read back 100/198, Speed>0 198/198, lag 100.0 max 100 rows (1 legs) | held at poll 100/200, channels gave ours 100/200, engine walked it back 0/0 | FAIL"; do
+		set -- $c; held=$1; mode=$2; shift 2
+		out=$(gawk -v held="$held" -v mode="$mode" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; h = i < held
+			printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,300,0,0.5,0.5,0.5,0,0,0,%d,0,0,1,0,0,0,80,2,0.5,300,0,0,-1,0,1,-1,%s,1,%d,%.4f,300,0,-1\n", t, x, x, x, x, h ? 0 : 0.5, t, mode, h, h ? 0 : 0.5 } }' |
+			gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  P legs')
+		grep -qF "P legs $mode: $*" <<<"$out" || fail tools/rig/jitter.awk "the legs-mode line's self-test: $mode held $held rows should read: $*, got: ${out:-nothing}"
+	done
 	rm -f "$friend"
 else
 	missing_tool tools/rig/jitter.awk gawk

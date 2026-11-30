@@ -67,6 +67,14 @@
 #             freezeGraphLocomotionChannels (an animation-driven movement agent's), the graph's bFreezeDirectionUpdate or its
 #             bFreezeSpeedUpdate; and of those frames, how many still read back a Direction more than 45 degrees off the one
 #             fed (feedDir on the row before): a hold that our update's (Puppets::Feed, Thaw) did not take off. No bar.
+#   P  legs mode  (builds with puppetlegs, Puppets' post-channel columns) for each puppetlegs mode (col 50) and each way its
+#             legs were fed (feedDir col 42, moving: feedSpeed col 43 over MOVING): forward 0, right 0.25, back 0.5, left
+#             0.75: frames judged (each fed leg's first 2 rows left out), of them the Direction read back (dirRead, col 24)
+#             within 0.05 of the one fed and Speed read back (col 25) over 0; the rows each leg took to read its Direction
+#             back (mean, max); and over all its moving frames the process's hold as the channels ran (heldPoll col 52),
+#             the Direction channel giving the graph ours (chDir col 53), and the engine walking the body back (engWay col
+#             56 within 45 degrees of 0.5) of the frames it walked it. PASS when every way with 10 frames judged or more
+#             reads both back on 90% of them, going back among them.
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose Direction sent (the sent columns: in first
@@ -108,6 +116,23 @@ who == "sme" {
 	# L: the heading this update gave, the Direction its legs were given, at the time it ran; and the graph's Direction read
 	# back as it began, what the engine's channels wrote over ours on the animation update before: what was played
 	Lt[n] = cw; Lh[n] = $6; Lp[n] = $28; Lg[n] = $24
+	# P: by legs mode and the way its legs were fed, whether the graph read back what was fed (game/GraphChannels.h)
+	if (NF >= 56 && $43 > MOVING && $42 >= 0) {
+		Pm = $50; Pmodes[Pm] = 1
+		Pw = turn($42, 0) < 0.05 ? "forward" : turn($42, 0.25) < 0.05 ? "right" : turn($42, 0.5) < 0.05 ? "back" : turn($42, 0.75) < 0.05 ? "left" : ""
+		if (Pw != "") {
+			if (Pw != Plw || Pm != Plm) { Pk = 0; Pfound = 0; Pruns[Pm, Pw]++ }
+			Pk++
+			Pgot = $24 >= 0 && turn($24, $42) <= 0.05
+			if (Pgot && !Pfound) { Pfound = 1; Plag[Pm, Pw] += Pk - 1; if (Pk - 1 > Plagmax[Pm, Pw]) Plagmax[Pm, Pw] = Pk - 1; Plagn[Pm, Pw]++ }
+			if (Pk > 2) { Pn[Pm, Pw]++; if (Pgot) Pok[Pm, Pw]++; if ($25 > 0) Psp[Pm, Pw]++ }
+		}
+		Plw = Pw; Plm = Pm
+		PN[Pm]++
+		if ($52 == 1) Pheld[Pm]++
+		if ($53 >= 0 && turn($53, $42) <= 0.05) Pch[Pm]++
+		if ($56 >= 0) { Pew[Pm]++; if (turn($56, 0.5) <= OFF) Peb[Pm]++ }
+	} else if (NF >= 56) Plw = ""
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
@@ -178,6 +203,18 @@ END {
 		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
 	if (Hn) printf "  H holds of the channels as the update began (game/GraphChannels.h): process freeze %d/%d, bFreezeDirectionUpdate %d, bFreezeSpeedUpdate %d | Direction read back off the one fed %d/%d, %d of them held\n", \
 		Hc, Hn, Hd, Hs, Hoff, Hn, Hheldoff
+	for (Pm in Pmodes) {
+		line = sprintf("  P legs %s:", Pm); pass = Pn[Pm, "back"] >= 10
+		split("forward right back left", Pways, " ")
+		for (i = 1; i <= 4; i++) {
+			w = Pways[i]; k = Pn[Pm, w] + 0
+			if (k == 0 && !Pruns[Pm, w]) continue
+			line = line sprintf(" %s read back %d/%d, Speed>0 %d/%d, lag %.1f max %d rows (%d legs) |", w, Pok[Pm, w], k, Psp[Pm, w], k,
+				Plagn[Pm, w] ? Plag[Pm, w] / Plagn[Pm, w] : -1, Plagn[Pm, w] ? Plagmax[Pm, w] : -1, Pruns[Pm, w])
+			if (k >= 10 && (Pok[Pm, w] < 0.9 * k || Psp[Pm, w] < 0.9 * k)) pass = 0
+		}
+		printf "%s held at poll %d/%d, channels gave ours %d/%d, engine walked it back %d/%d | %s\n", line, Pheld[Pm], PN[Pm], Pch[Pm], PN[Pm], Peb[Pm], Pew[Pm], pass ? "PASS" : "FAIL"
+	}
 	drawn()
 	vertical()
 	gaitfacing()

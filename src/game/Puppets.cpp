@@ -52,10 +52,12 @@ namespace Puppets
 			float angle = 0.0f;  // MiddleHighProcessData::rotation.z: radians against its facing
 		};
 
+		// How a puppet's legs reach its graph (SetLegs, dev: puppetlegs; GraphChannels::Legs).
+		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kChannel };
+
 		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
-		// animation update, and takes off the movement controller's hold of both (GraphChannels.h: an animation-driven agent
-		// held them at the values they last read, a standing 0 and 0, for as long as a stand-in went back). Its process's own
-		// fields: no lock.
+		// animation update. With puppetlegs thaw (a4c3feb28, kept to compare on the rig) it also clears the movement
+		// controller's hold of both, which made things worse (GraphChannels.h). Its process's own fields: no lock.
 		void Feed(RE::Actor* a_actor, const Channels& a_channels)
 		{
 			const auto process = a_actor->currentProcess;
@@ -66,21 +68,104 @@ namespace Puppets
 				middle->desiredSpeed = a_channels.speed;
 				middle->rotation.z = a_channels.angle;
 			}
-			if (const auto high = process->high) {
-				high->freezeGraphLocomotionChannels = false;
+			if (GraphChannels::Thaws(legsMode.load(std::memory_order_relaxed))) {
+				if (const auto high = process->high) {
+					high->freezeGraphLocomotionChannels = false;
+				}
 			}
 		}
 
-		// The graph's own holds of its Speed and Direction channels (bFreezeSpeedUpdate, bFreezeDirectionUpdate:
-		// GraphChannels.h), off for a puppet whose legs we drive: its friend's graph held them in the speed and Direction they
-		// send. Set every update, as the graph sets them again as it enters a state that holds. A graph without them takes
-		// neither write.
+		// puppetlegs thaw only: the graph's own holds of its Speed and Direction channels (bFreezeSpeedUpdate,
+		// bFreezeDirectionUpdate: GraphChannels.h) set false every update. A graph without them takes neither write.
 		void Thaw(RE::IAnimationGraphManagerHolder* a_graph)
 		{
 			static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
 			static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
 			a_graph->SetGraphVariableBool(freezeSpeedVar, false);
 			a_graph->SetGraphVariableBool(freezeDirectionVar, false);
+		}
+
+		// One of the engine's bound graph channels as its code lays it out (GraphChannels.h: read in its update 0x140CC3930 /
+		// 0x140CC3B10 and polls): only the Direction and Speed channels are ever touched through this, found by their vtables.
+		struct ChannelView
+		{
+			std::uintptr_t     vtable;
+			std::uint32_t      refs;
+			std::uint32_t      pad0C;
+			RE::BSFixedString  variable;  // the graph variable it is bound to
+			float              value;     // what it last gave the graph
+			std::uint32_t      pad1C;
+			float              last;      // its poll's kept value: what a held poll writes again
+			float              extra;     // Speed: the scale its speed is divided by; Direction: its last freeze flag (a byte)
+			RE::Actor*         actor;
+		};
+		static_assert(offsetof(ChannelView, value) == 0x18);
+		static_assert(offsetof(ChannelView, last) == 0x20);
+		static_assert(offsetof(ChannelView, actor) == 0x28);
+		static_assert(sizeof(ChannelView) == 0x30);
+
+		struct LegChannels
+		{
+			ChannelView* direction = nullptr;
+			ChannelView* speed = nullptr;
+		};
+
+		// Calls a_with(LegChannels&) with a_actor's Direction and Speed channels (either may be null), under its graph
+		// manager's update lock (the one the engine's own variable writes take); false when it has no manager.
+		template <class F>
+		bool WithLegChannels(RE::Actor* a_actor, F&& a_with)
+		{
+			const auto holder = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
+			if (!holder->GetAnimationGraphManagerImpl(manager) || !manager) {
+				return false;
+			}
+			static const auto directionVtable = RE::VTABLE::BSTAnimationGraphDataChannel_Actor_float_ActorDirectionChannel_[0].address();
+			static const auto speedVtable = RE::VTABLE::BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0].address();
+			RE::BSAutoLock<RE::BSSpinLock> locker(manager->updateLock);
+			LegChannels found;
+			for (const auto* channels : { &manager->boundChannel, &manager->bumpedChannel }) {
+				for (std::uint32_t i = 0; i < channels->size(); ++i) {
+					const auto view = reinterpret_cast<ChannelView*>((*channels)[i].get());
+					if (!view || view->actor != a_actor) {
+						continue;
+					}
+					if (view->vtable == directionVtable && !found.direction) {
+						found.direction = view;
+					} else if (view->vtable == speedVtable && !found.speed) {
+						found.speed = view;
+					}
+				}
+			}
+			a_with(found);
+			return true;
+		}
+
+		// puppetlegs channel and all: each of a_actor's two channels keeps our value, as last written and as its poll's last,
+		// so its next poll gives the graph ours whether a hold keeps the last value (the agent's, GraphChannels.h) or it reads
+		// the process (fed the same). The Speed channel's kept value is the speed over its scale, as its poll keeps it.
+		void KeepChannels(RE::Actor* a_actor, const Channels& a_channels)
+		{
+			const float direction = GraphChannels::DirectionOf(a_channels.angle);
+			WithLegChannels(a_actor, [&](LegChannels& a_found) {
+				if (a_found.direction) {
+					a_found.direction->last = direction;
+					a_found.direction->value = direction;
+				}
+				if (a_found.speed) {
+					const float scale = std::isfinite(a_found.speed->extra) && a_found.speed->extra > 0.0f ? a_found.speed->extra : 1.0f;
+					a_found.speed->last = a_channels.speed / scale;
+					a_found.speed->value = a_channels.speed / scale;
+				}
+			});
+		}
+
+		// The engine's AIProcess queue of actions for the channels' functor to perform (0x140CFE9D0; GraphChannels.h).
+		void QueueAction(RE::AIProcess* a_process, std::int32_t a_action)
+		{
+			using func_t = void (*)(RE::AIProcess*, const std::int32_t&);
+			static REL::Relocation<func_t> queue{ REL::ID(2231778) };  // +CFE9D0
+			queue(a_process, a_action);
 		}
 
 		struct Puppet
@@ -144,6 +229,17 @@ namespace Puppets
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
 			StandInMove::Air                      air;  // in the air by its friend's states, or just landed (engine air)
+			// What its post-channel functor saw since our last update (PostChannelsHook; the probe's): how often it ran, and as it
+			// last ran the process's hold (-1 not seen) and the channels' outputs (-1 not read); the move actions we queued.
+			std::uint32_t                         polls = 0;
+			std::int8_t                           heldAtPoll = -1;
+			float                                 channelDirection = -1.0f;
+			float                                 channelSpeed = -1.0f;
+			std::uint32_t                         actionsQueued = 0;
+			// puppetlegs action and all: the forward or backward state and the Direction our queued actions last went by
+			// (GraphChannels::MoveActionsFor: the graph has no iSyncForwardState of its own to go by).
+			bool                                  actionBackward = false;
+			float                                 actionDirection = 0.0f;
 		};
 
 		std::mutex                                    lock;
@@ -190,6 +286,12 @@ namespace Puppets
 		std::atomic<std::uint32_t> combatKeptOut{ 0 };             // combat updates of puppets not run (PuppetCombat.h)
 		using ApplyMovementFn = void (*)(RE::Actor*, float, const RE::NiPoint3A&, const RE::NiPoint3&);
 		ApplyMovementFn originalApplyMovement = nullptr;  // Actor::ApplyMovementDelta (ApplyMovementDeltaHook)
+		// Actor's IPostAnimationChannelUpdateFunctor slot 1 (Actor+0x168; 0x140CB3080), run as the engine's channels have
+		// written the graph's variables: it performs the actions they queued (GraphChannels.h; PostChannelsHook).
+		constexpr std::size_t POST_CHANNELS_INDEX = 1;
+		using PostChannelsFn = std::uintptr_t (*)(RE::IPostAnimationChannelUpdateFunctor*);
+		std::uintptr_t hookedPostChannelsVtable = 0;
+		PostChannelsFn originalPostChannels = nullptr;
 
 		// Dev: the stand-in animation steps scaled to real time (UpdateAnimationHook), across all puppets.
 		std::atomic<std::uint32_t> scaledSteps{ 0 };
@@ -1025,6 +1127,14 @@ namespace Puppets
 			row.flags = a_puppet.target.flags;
 			row.engine = a_puppet.engineTally;
 			row.engineHeld = engineMove.load(std::memory_order_relaxed) != StandInMove::Mode::kLet;
+			// The heading its last update gave (target.heading, not yet stepped) against the way the engine walked it since.
+			row.engineWay = GraphChannels::WayOf(a_puppet.engineTally.askedX, a_puppet.engineTally.askedY, a_puppet.target.heading);
+			row.legs = legsMode.load(std::memory_order_relaxed);
+			row.polls = a_puppet.polls;
+			row.heldAtPoll = a_puppet.heldAtPoll;
+			row.channelDirection = a_puppet.channelDirection;
+			row.channelSpeed = a_puppet.channelSpeed;
+			row.actionsQueued = a_puppet.actionsQueued;
 			row.moveMode = a_puppet.target.moveMode;
 			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
 			return row;
@@ -1077,6 +1187,11 @@ namespace Puppets
 				if (const auto it = puppets.find(a_this); it != puppets.end() && it->second.formId == a_this->GetFormID()) {
 					puppet = it->second;
 					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
+					it->second.polls = 0;         // ... and what its post-channel functor saw (PostChannelsHook)
+					it->second.heldAtPoll = -1;
+					it->second.channelDirection = -1.0f;
+					it->second.channelSpeed = -1.0f;
+					it->second.actionsQueued = 0;
 					// Fed again below only by an update that drives its legs: every other way out of this one (a dead mirror,
 					// its own AI's turn, furniture, no target yet) leaves the engine's own speed and direction in its process,
 					// and the movement call (ApplyMovementDeltaHook) writes none of ours over them.
@@ -1157,7 +1272,7 @@ namespace Puppets
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
-			bool        feeding = false;  // its legs' speed and Direction were given to its process (Feed): its graph's holds go too
+			std::optional<Channels> feeding;  // its legs' speed and Direction given to its process (Feed): also to its channels (puppetlegs)
 			if (puppet->hasTarget) {
 				// Dev: read before anything is written (ProbeRow).
 				std::optional<ProbeRow> probe;
@@ -1287,12 +1402,12 @@ namespace Puppets
 						high->pathingDesiredMovementSpeed = velocity;
 						high->pathingCurrentMovementSpeed = velocity;
 					}
-					// The legs' Direction, and no hold of the channels by the movement controller (Feed).
+					// The legs' Direction (Feed).
 					if (fed) {
 						Feed(a_this, *fed);
 					}
 				}
-				feeding = fed.has_value();
+				feeding = fed;
 				{
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_this)) {
@@ -1309,8 +1424,16 @@ namespace Puppets
 			SetUpRebuiltGraph(a_this, *puppet);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
+				// How the legs reach its graph beyond its process (GraphChannels::Legs): kept in its channels, or (a4c3feb28) its
+				// graph's freeze variables off.
 				if (feeding) {
-					Thaw(a_this);
+					const auto legs = legsMode.load(std::memory_order_relaxed);
+					if (GraphChannels::Thaws(legs)) {
+						Thaw(a_this);
+					}
+					if (GraphChannels::KeepsChannels(legs)) {
+						KeepChannels(a_this, *feeding);
+					}
 				}
 				Aim(a_this, *puppet);
 				// It has just asked a standing graph to move; a refusal means an idle holds it.
@@ -1505,8 +1628,110 @@ namespace Puppets
 			}
 		}
 
+		// The actor's post-channel functor, on the animation update's thread, right after the engine's channels wrote its graph's
+		// Speed and Direction and before the actions they queued are performed (GraphChannels.h). For a puppet whose legs our
+		// update fed: what the channels gave the graph and whether the movement controller held them, for the probe; puppetlegs
+		// action and all queue the move actions the Direction poll would (the graph has no iSyncForwardState for it to); post and
+		// all write the graph's Speed and Direction after it all. Any other actor goes straight to the engine's.
+		std::uintptr_t PostChannelsHook(RE::IPostAnimationChannelUpdateFunctor* a_this)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+				return originalPostChannels(a_this);
+			}
+			const auto actor = static_cast<RE::Actor*>(a_this);
+			std::optional<Channels> fed;
+			bool                    found = false;
+			bool                    backward = false;
+			float                   before = 0.0f;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					found = true;
+					fed = entry->fed;
+					backward = entry->actionBackward;
+					before = entry->actionDirection;
+				}
+			}
+			if (!found || !fed) {
+				return originalPostChannels(a_this);
+			}
+			const auto  legs = legsMode.load(std::memory_order_relaxed);
+			const bool  probe = probeOn.load(std::memory_order_relaxed);
+			const float direction = GraphChannels::DirectionOf(fed->angle);
+			const auto  process = actor->currentProcess;
+			std::int8_t held = -1;
+			float       channelDirection = -1.0f;
+			float       channelSpeed = -1.0f;
+			if (probe) {
+				if (const auto high = process ? process->high : nullptr) {
+					held = high->freezeGraphLocomotionChannels ? 1 : 0;
+				}
+				WithLegChannels(actor, [&](LegChannels& a_found) {
+					if (a_found.direction) {
+						channelDirection = a_found.direction->value;
+					}
+					if (a_found.speed) {
+						channelSpeed = a_found.speed->value;
+					}
+				});
+			}
+			std::uint32_t queued = 0;
+			if (GraphChannels::QueuesActions(legs) && process) {
+				const auto actions = GraphChannels::MoveActionsFor(backward, fed->speed > GraphChannels::ACTION_FAST, before, direction);
+				for (const auto action : { actions.forwardBack, actions.side }) {
+					if (action >= 0) {
+						QueueAction(process, action);
+						++queued;
+					}
+				}
+				backward = actions.backward;
+				before = direction;
+			}
+			const auto result = originalPostChannels(a_this);
+			if (GraphChannels::WritesAfterChannels(legs)) {
+				static const RE::BSFixedString speedVar{ "Speed" };
+				static const RE::BSFixedString directionVar{ "Direction" };
+				const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(actor);
+				graph->SetGraphVariableFloat(directionVar, direction);
+				graph->SetGraphVariableFloat(speedVar, fed->speed);
+			}
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					++entry->polls;
+					entry->heldAtPoll = held;
+					entry->channelDirection = channelDirection;
+					entry->channelSpeed = channelSpeed;
+					entry->actionsQueued += queued;
+					entry->actionBackward = backward;
+					entry->actionDirection = before;
+				}
+			}
+			return result;
+		}
+
+		void InstallPostChannelsHook(RE::Actor* a_actor)
+		{
+			const auto functor = static_cast<RE::IPostAnimationChannelUpdateFunctor*>(a_actor);
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(functor);
+			if (hookedPostChannelsVtable == vtable) {
+				return;
+			}
+			if (hookedPostChannelsVtable != 0) {
+				REX::WARN("Puppets: actor {:08X} uses an unhooked post-channel vtable", a_actor->GetFormID());
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * POST_CHANNELS_INDEX;
+			originalPostChannels = *reinterpret_cast<PostChannelsFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PostChannelsHook));
+			hookedPostChannelsVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's post-channel functor (vtable {:X}, +{:X})", vtable, reinterpret_cast<std::uintptr_t>(originalPostChannels) - base);
+		}
+
 		void InstallHook(RE::Actor* a_actor)
 		{
+			InstallPostChannelsHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -2165,6 +2390,17 @@ namespace Puppets
 	void SetLegsFrom(LegsFrom a_from)
 	{
 		legsFrom.store(a_from, std::memory_order_relaxed);
+	}
+
+	void SetLegs(GraphChannels::Legs a_legs)
+	{
+		legsMode.store(a_legs, std::memory_order_relaxed);
+		REX::INFO("Puppets: legs mode {} (puppetlegs)", GraphChannels::NameOf(a_legs));
+	}
+
+	GraphChannels::Legs GetLegs()
+	{
+		return legsMode.load(std::memory_order_relaxed);
 	}
 
 	LegsFrom GetLegsFrom()

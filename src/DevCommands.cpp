@@ -1296,6 +1296,7 @@ namespace DevCommands
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
 		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
 		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
+		//          legs polls heldPoll chDir chSpeed queued engWay
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
@@ -1309,7 +1310,12 @@ namespace DevCommands
 		//          from its process then, the movement direction as a turn and the desired speed, -1 not read: GraphChannels.h;
 		//          frozenCh frozenEv: the process's freezeGraphLocomotionChannels and ...Events, 1 set, as the update began, before
 		//          ours took the channels' holds off; freezeDir freezeSpeed: the graph's bFreezeDirectionUpdate and
-		//          bFreezeSpeedUpdate then; graphDriven: its bGraphDriven; fwdState: its iSyncForwardState; -1 not read)
+		//          bFreezeSpeedUpdate then; graphDriven: its bGraphDriven; fwdState: its iSyncForwardState; -1 not read;
+		//          legs: the puppetlegs mode (GraphChannels::Legs); polls: its post-channel functor's runs since our update before,
+		//          as the engine's channels had just written its graph; heldPoll: the process's freezeGraphLocomotionChannels then, 1
+		//          set; chDir chSpeed: what the Direction and Speed channels gave its graph then; queued: move actions we queued
+		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
+		//          turn (a clip's root motion: 0.5 a backward clip); -1 not seen or none)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1358,12 +1364,13 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
 			}
 		}
 
@@ -2976,6 +2983,27 @@ namespace DevCommands
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
 				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::GetGlideClock() == Puppets::GlideClock::kWall ? "wall" : "frame", Puppets::GetGlideVertical() == Puppets::GlideVertical::kPath ? "path" : "glide",
 				Puppets::DescribeEngineMove());
+		}
+
+		// puppetlegs [process|thaw|channel|post|action|all]: how a puppet's legs' Speed and Direction are got to its graph
+		// (GraphChannels::Legs; channel by default), so one rig session tries each: the process's fields only (50c448829), and the
+		// holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
+		// channels ran (post), the engine's move actions queued (action), or channel, post and action together (all). With no
+		// argument, the mode.
+		std::string PuppetLegs(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() > 1) {
+				return "error: usage: puppetlegs [process|thaw|channel|post|action|all]";
+			}
+			if (args.size() == 1) {
+				const auto legs = GraphChannels::LegsNamed(args[0]);
+				if (!legs) {
+					return "error: usage: puppetlegs [process|thaw|channel|post|action|all]";
+				}
+				Puppets::SetLegs(*legs);
+			}
+			return std::format("legs={}", GraphChannels::NameOf(Puppets::GetLegs()));
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
@@ -5682,6 +5710,7 @@ namespace DevCommands
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
+			Entry{ "puppetlegs", PuppetLegs },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "seat", Seat },
