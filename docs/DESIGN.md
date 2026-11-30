@@ -370,17 +370,28 @@
   (their state says speed 0: one held still only by a late state is not counted), where the
   stand-in was found more than 2 units from where it was put (w the furthest): anything but 0
   means something in the engine is moving it, such as a power armor frame copy. A stand-in is put at
-  its friend's spot, with two exceptions, both only in where we draw them (their game is not told).
-  A friend who stands where we do is drawn a body's room out from us, never through our own body
-  (`src/game/StandInSpace.h`, `spaced=`). And a stand-in steps aside for us: it has a body and no AI
-  to move it out of our way, so walked into dead-centre it was a pillar, and a friend in a doorway
-  shut it. When our player pushes at a stand-in right ahead (the movement input the game reads, at
-  least half, within 60 degrees of the way to it, two bodies touching) and has not moved 6 units in
-  750 ms, it is drawn a lane to the side of the way we push (the side it is already on, our right
-  when dead ahead), sliding there at 240 units a second, and we walk on through where they stand; it
-  slides back once we are two body's rooms from their spot. Not while either of us is down, sits, or
-  the stand-in is in furniture or held (`src/game/StandInYield.h`, game-free, tested; `net status`
-  `steppedAside=` and `asideFrames=`; the log says each step aside and each return). Before every load,
+  its friend's spot, with one exception, only in where we draw them (their game is not told):
+  a friend who stands where we do is drawn a body's room out from us, never through our own body
+  (`src/game/StandInSpace.h`, `spaced=`). And our player walks through a stand-in it is held by or
+  that is put inside its body: a stand-in has a body and no AI to move it out of our way, so walked
+  into dead-centre it was a pillar, a friend in a doorway shut it, and friends standing close round a
+  player kept them from moving at all (a group of five, 0.26.0); and one put closer to us than two
+  bodies touching (their game saw us a moment late as both moved, they came onto our spot, a crowd
+  shoved them in their game) pushed our body out of it, sideways and off walls and billboards. So
+  once our player has pushed at a stand-in for 1.5 s (the movement input the game reads, at least
+  a quarter (a slow walk on the stick), toward it within 80 degrees, two bodies touching; moving meanwhile does not count against it,
+  in a crowd we are jostled), or at once when one is put into our body (closer than 0.9 bodies' room,
+  36 units, which no push of ours reaches: pushing into one presses to 41.5 to 46, where a slow walk at it
+  dead-centre is held for seconds; or closer than 1.3, 52 units, while we are not pushing at it, so it came to us),
+  the stand-in's character controller gets the flag the
+  engine's own down sets (bit 27, which lets characters through it, as a player walks through a
+  downed companion), and it is taken off once we are 1.8 bodies' room (72 units) apart, never while it
+  could be in our body. The stand-in stays drawn where its friend stands, and each is judged alone,
+  so any number of them is the same. It replaced a step aside (0.19.0 to 0.26.0) that drew the stand-in
+  a lane to the side: in a crowd or a doorway that lane was another friend or a wall, and a jostled
+  player never stood still long enough for it (`src/game/StandInPass.h`, game-free, tested; `net status`
+  `letThrough=`, `letThroughInside=` and `letThroughFrames=`; the log says each let-through and each end; dev
+  `standinpass [on|off]` switches it, and says each friend's state). Before every load,
   all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
   out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.
   A friend who is near us and not shown (`src/game/StandInDraw.h`, game-free, tested). A player's report (0.20.1): a friend on

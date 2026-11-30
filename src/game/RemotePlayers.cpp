@@ -30,7 +30,7 @@
 #include "game/StandInPipboy.h"
 #include "game/StandInSeat.h"
 #include "game/StandInSpace.h"
-#include "game/StandInYield.h"
+#include "game/StandInPass.h"
 #include "game/StateBuffer.h"
 
 #include "game/Face.h"
@@ -145,7 +145,9 @@ namespace RemotePlayers
 			std::optional<RE::NiPoint3> lastTarget;      // where the stand-in was put last frame
 			StandInHold::Check   hold;                   // frames it stood still somewhere else than put (net status)
 			StandInSpace::Away   away;                   // where their stand-in went as they came onto our very spot (see StandInSpace::Place)
-			StandInYield::State  yield;                  // their stand-in drawn aside while we are pressed against it (see StandInYield::Frame)
+			StandInPass::State   pass;                   // our player let through their stand-in (see StandInPass::Frame and Pass)
+			const RE::bhkCharacterController* passController = nullptr;  // the stand-in's character controller last seen; only compared
+			bool                 passOurs = false;       // we set the flag that lets characters through on it (see Pass)
 			Clock::time_point    holdLoggedAt{};
 			StandInCalm::Track   calm;                   // fights with us or another stand-in ended on it (see KeepCalm)
 			RE::ObjectRefHandle  original;               // our copy of their pre-placed frame, hidden while they wear theirs
@@ -414,9 +416,12 @@ namespace RemotePlayers
 		std::uint32_t                         aheadFrames = 0;
 		// Frames a stand-in was drawn a body's room away from us instead of at its friend's spot, which was ours (StandInSpace).
 		std::uint32_t                         spacedFrames = 0;
-		// Times a stand-in stepped aside for our player pressed against it, and the frames one was drawn off its friend's spot for it (StandInYield).
-		std::uint32_t                         steppedAside = 0;
-		std::uint32_t                         asideFrames = 0;
+		// Times our player was let through a stand-in it pushed at, or one put inside its body, and the frames it was let
+		// through one (StandInPass). The let-through can be switched off for a test (dev `standinpass off`).
+		std::uint32_t                         passedPushed = 0;
+		std::uint32_t                         passedInside = 0;
+		std::uint32_t                         passFrames = 0;
+		std::atomic<bool>                     passOn{ true };
 
 		// The items we can put on a stand-in here (forms another game has but ours doesn't are skipped).
 		// A grenade or mine the owner holds: given to the stand-in (its replayed throw needs one in hand,
@@ -1430,40 +1435,98 @@ namespace RemotePlayers
 			}
 		}
 
-		// Where a friend's stand-in is put this frame: their spot; a body's room to the side of our way while our player is
-		// pressed against it, until we are clear of their spot (StandInYield; a_follows: it follows their spot and both of us
-		// are on our feet); or a body's room out from us when that is ours
+		// The room a body takes on the ground between our player and this friend's stand-in: wider when either of us is in
+		// power armor (StandInSpace).
+		float ClearOf(const RemotePlayer& a_player, const RE::Actor* a_us)
+		{
+			return a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
+		}
+
+		// Where a friend's stand-in is put this frame: their spot, or a body's room out from us when that is ours
 		// (StandInSpace), wider when either of us is in power armor. Counted for net status while it is moved.
-		RE::NiPoint3 SpotOf(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_us, bool a_follows, Clock::time_point a_now)
+		RE::NiPoint3 SpotOf(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_us)
 		{
 			const RE::NiPoint3 at{ a_state.x, a_state.y, a_state.z };
 			if (!a_us) {
 				return at;
 			}
 			const auto& us = a_us->data.location;
-			const float clear = a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
-			// The movement input the game reads from our player: none while its controls are blocked.
-			const auto  controls = RE::PlayerControls::GetSingleton();
-			const auto  input = controls && !controls->blockPlayerInput ? controls->data.moveInputVec : RE::NiPoint2{};
-			const auto  aside = StandInYield::Frame(a_player.yield, { at.x, at.y, at.z },
-				{ .at = { us.x, us.y, us.z }, .heading = a_us->data.angle.z, .inputX = input.x, .inputY = input.y }, clear, a_follows, a_now);
-			if (a_player.yield.stepped) {
-				++steppedAside;
-				REX::INFO("RemotePlayers: player {}'s stand-in steps aside, {:.0f} units from their spot: our player pushed at it for {} ms without moving ({} so far)", a_player.id,
-					std::hypot(a_player.yield.wantX, a_player.yield.wantY), std::chrono::duration_cast<std::chrono::milliseconds>(StandInYield::WEDGED).count(), steppedAside);
-			} else if (a_player.yield.returned) {
-				REX::INFO("RemotePlayers: player {}'s stand-in goes back to where they stand", a_player.id);
-			}
-			const auto  spot = StandInSpace::Place(a_player.away, aside, a_state.heading, { us.x, us.y, us.z }, a_us->data.angle.z, clear);
+			const auto  spot = StandInSpace::Place(a_player.away, { at.x, at.y, at.z }, a_state.heading, { us.x, us.y, us.z }, a_us->data.angle.z, ClearOf(a_player, a_us));
 			if (spot.x == at.x && spot.y == at.y) {
 				return at;
 			}
-			if (StandInYield::Off(a_player.yield)) {
-				++asideFrames;
-			} else {
-				++spacedFrames;
-			}
+			++spacedFrames;
 			return { spot.x, spot.y, spot.z };
+		}
+
+		// The character controller's flag that lets other characters through it (Downed.cpp's CONTROLLER_BLEEDOUT: the
+		// engine's essential-down start sets it and its end takes it off, and its collision filter reads it, which is how a
+		// player walks through a downed companion).
+		constexpr std::uint32_t CONTROLLER_LETS_THROUGH = 1u << 27;
+
+		RE::bhkCharacterController* ControllerOf(RE::Actor* a_actor)
+		{
+			const auto process = a_actor->currentProcess;
+			return process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+		}
+
+		// Our player walks through a friend's stand-in it has pushed at for a while, or that is put inside its body
+		// (StandInPass): the engine's own way, that flag on the stand-in's character controller. Taken off again once we
+		// are clear of it. a_actor: the stand-in (none: only our side is kept); a_spot: where it is being put this frame.
+		void Pass(RemotePlayer& a_player, RE::Actor* a_actor, RE::PlayerCharacter* a_us, const RE::NiPoint3& a_spot, Clock::time_point a_now)
+		{
+			const auto controller = a_actor ? ControllerOf(a_actor) : nullptr;
+			if (controller != a_player.passController) {
+				a_player.passController = controller;  // a new one (a new 3D, its frame copy): nothing of ours on it
+				a_player.passOurs = false;
+			}
+			bool through = false;
+			if (a_us && passOn.load(std::memory_order_relaxed)) {
+				const auto& us = a_us->data.location;
+				// The nearer us of where it stands and where it is put this frame: either can be in our body.
+				const auto& stands = a_actor ? a_actor->data.location : a_spot;
+				const auto  drawn = stands.GetSquaredDistance(us) < a_spot.GetSquaredDistance(us) ? stands : a_spot;
+				// The movement input the game reads from our player: none while its controls are blocked.
+				const auto  controls = RE::PlayerControls::GetSingleton();
+				const auto  input = controls && !controls->blockPlayerInput ? controls->data.moveInputVec : RE::NiPoint2{};
+				through = StandInPass::Frame(a_player.pass, { drawn.x, drawn.y, drawn.z },
+					{ .at = { us.x, us.y, us.z }, .heading = a_us->data.angle.z, .inputX = input.x, .inputY = input.y }, ClearOf(a_player, a_us), a_now);
+				if (a_player.pass.began && a_player.pass.why == StandInPass::Why::kInside) {
+					++passedInside;
+					REX::INFO("RemotePlayers: player {}'s stand-in was put inside our player's body, {:.0f} units from our feet: our player is let through it, not pushed out ({} so far)", a_player.id,
+						std::hypot(drawn.x - us.x, drawn.y - us.y), passedInside);
+				} else if (a_player.pass.began) {
+					++passedPushed;
+					REX::INFO("RemotePlayers: our player pushed at player {}'s stand-in for {} ms: let through it ({} so far)", a_player.id,
+						std::chrono::duration_cast<std::chrono::milliseconds>(StandInPass::Pushed(a_player.pass, a_now)).count(), passedPushed);
+				} else if (a_player.pass.ended) {
+					REX::INFO("RemotePlayers: player {}'s stand-in is solid to our player again", a_player.id);
+				}
+			} else if (a_player.pass.through) {
+				StandInPass::Reset(a_player.pass);
+				REX::INFO("RemotePlayers: player {}'s stand-in is solid to our player again ({})", a_player.id, a_us ? "let-through switched off" : "no player of ours");
+			}
+			passFrames += through;
+			if (!controller) {
+				return;
+			}
+			const bool has = (controller->flags & CONTROLLER_LETS_THROUGH) != 0;
+			if (!has) {
+				a_player.passOurs = false;  // taken off (the end of a down of its own): nothing of ours on it now
+			}
+			const bool down = a_actor->IsDead(false) || a_player.standInDown.Laid() || a_player.downed;
+			switch (StandInPass::FlagDo(through, has, a_player.passOurs, down)) {
+			case StandInPass::Flag::kSet:
+				controller->flags |= CONTROLLER_LETS_THROUGH;
+				a_player.passOurs = true;
+				break;
+			case StandInPass::Flag::kClear:
+				controller->flags &= ~CONTROLLER_LETS_THROUGH;
+				a_player.passOurs = false;
+				break;
+			case StandInPass::Flag::kLeave:
+				break;
+			}
 		}
 
 		// While the friend stands still, their stand-in should be found each frame where it was put the frame
@@ -3604,6 +3667,34 @@ namespace RemotePlayers
 			unseenRebuilds, unseenReplaced, unseenPlain, unseenKept);
 	}
 
+	std::string SetPassTest(std::string_view a_mode)
+	{
+		if (a_mode == "on") {
+			passOn = true;
+		} else if (a_mode == "off") {
+			passOn = false;  // each stand-in's flag of ours comes off on its next frame (Pass)
+		} else if (!a_mode.empty()) {
+			return "usage: standinpass [on|off]";
+		}
+		const auto  us = RE::PlayerCharacter::GetSingleton();
+		const auto  now = Clock::now();
+		std::string out = std::format("standinpass: {} letThrough={} inside={} frames={}", passOn ? "on" : "off", passedPushed, passedInside, passFrames);
+		for (auto& [id, player] : players) {
+			const auto actor = GetActor(player);
+			const auto controller = actor ? ControllerOf(actor) : nullptr;
+			out += std::format("; player {}: through={}{} pushedMs={} flag={} ours={}", id, player.pass.through,
+				player.pass.why == StandInPass::Why::kInside ? "(inside)" : player.pass.why == StandInPass::Why::kPushed ? "(pushed)" : "",
+				std::chrono::duration_cast<std::chrono::milliseconds>(StandInPass::Pushed(player.pass, now)).count(),
+				controller ? ((controller->flags & CONTROLLER_LETS_THROUGH) != 0 ? "on" : "off") : "none", player.passOurs);
+			if (actor && us) {
+				const auto& a = actor->data.location;
+				const auto& b = us->data.location;
+				out += std::format(" apart={:.1f} dz={:.1f}", std::hypot(a.x - b.x, a.y - b.y), a.z - b.z);
+			}
+		}
+		return out;
+	}
+
 	void Update()
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -3798,10 +3889,7 @@ namespace RemotePlayers
 			}
 			// Their spot, unless it is ours: never through our own body (StandInSpace). Placed, followed by its frame copy, checked
 			// for holding still and put there each frame from this.
-			// It steps aside for us only while it follows their spot and both of us are on our feet (StandInYield).
-			const bool follows = actor && player && !loading && !remote.downed && !remote.seat && !remote.seatHeld && !Downed::IsDown() &&
-			                     !StandInSeat::InFurniture(static_cast<std::int32_t>(player->DoGetSitSleepState()));
-			const auto spot = SpotOf(remote, *state, player, follows, now);
+			const auto spot = SpotOf(remote, *state, player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;
@@ -4083,6 +4171,8 @@ namespace RemotePlayers
 			}
 
 			KeepCalm(remote.calm, remote.id, actor, player, now);
+			// Our player let through it while held by it or with it put inside our body (StandInPass).
+			Pass(remote, actor, player, spot, now);
 
 			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
 			auto path = sampled->path;
@@ -4204,8 +4294,8 @@ namespace RemotePlayers
 		if (spacedFrames) {
 			out += std::format(" spaced={}", spacedFrames);
 		}
-		if (steppedAside) {
-			out += std::format(" steppedAside={} asideFrames={}", steppedAside, asideFrames);
+		if (passedPushed || passedInside) {
+			out += std::format(" letThrough={} letThroughInside={} letThroughFrames={}", passedPushed, passedInside, passFrames);
 		}
 		if (equipmentFixesTotal) {
 			out += std::format(" gearFixes={}", equipmentFixesTotal);
