@@ -2799,12 +2799,19 @@ namespace NpcSync
 		StopMirroring(a_refId);
 	}
 
-	void ReleaseMirrors()
+	void ReleaseMirrors(bool a_save)
 	{
-		for (auto& [id, mirror] : mirrors) {
+		// Before a save, a copy of a friend's NPC kept in the world through it (Spawns::DiscardCopies) stays mirrored: it is
+		// ours, never saved, and let go of to its own AI for the save it would act on its own until mirrored again. Our game's
+		// own NPCs are given back to their AI as always, so the save holds each as our game has it.
+		std::erase_if(mirrors, [&](auto& a_entry) {
+			auto& [id, mirror] = a_entry;
+			if (a_save && mirror.registered && SaveGuard::KeptThroughSave(mirror.registered)) {
+				return false;
+			}
 			StopMirroring(id, mirror);
-		}
-		mirrors.clear();
+			return true;
+		});
 	}
 
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment)

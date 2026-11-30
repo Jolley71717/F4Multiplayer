@@ -7,8 +7,10 @@
 #include "game/Hud.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/RefTag.h"
 #include "game/SaveStrays.h"
 #include "game/Spawns.h"
+#include "game/ThroughSave.h"
 #include "game/WorkshopSync.h"
 #include "Text.h"
 
@@ -62,6 +64,15 @@ namespace SaveGuard
 		std::uint32_t orphansDropped = 0;     // records of ours whose form the engine had unloaded with its cell (see SaveStrays::Book::KeepForgotten)
 		std::uint32_t lastStray = 0;
 		std::uint32_t searches = 0;          // of all forms, for strays
+
+		// What stays in the world through the save under way, with the engine's temporary flag until it is written (see
+		// KeepThroughSave, ThroughSave.h).
+		ThroughSave::Book throughSave;
+		std::uint32_t     keptThroughSaves = 0;  // references kept so, all saves together
+		std::uint32_t     keptLastSave = 0;      // of the last save
+		std::uint32_t     flagsTakenOff = 0;     // temporary flags taken off after the save
+		std::uint32_t     flagsTakenOffLate = 0; // of those, by the safety in Frame, BeforeSave or BeforeLoad (no kPostSaveGame came first)
+		std::uint32_t     notKeptFull = 0;       // a reference not kept through a save, the book full (taken out as before)
 
 		SaveStrays::Book       book;        // what we placed, and what of it the game took from under us
 		SaveStrays::Unpromoted unpromoted;  // the stand-ins the engine is not let keep persistent (see KeepUnpromoted)
@@ -756,6 +767,72 @@ namespace SaveGuard
 		return removed;
 	}
 
+	namespace
+	{
+		// The temporary flag off everything kept through the last save that is still the same reference under its id.
+		// a_late: from a safety (no kPostSaveGame came first), worth a warning.
+		void TakeFlagsOff(bool a_late)
+		{
+			if (throughSave.Empty()) {
+				return;
+			}
+			const auto kept = throughSave.Size();
+			const auto back = throughSave.TakeBack([](std::uint32_t a_id) -> const void* { return RE::TESForm::GetFormByID(a_id); });
+			for (const auto& entry : back) {
+				// The same form as it was kept (TakeBack compared it): only its flags are written.
+				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.ref));
+				form->formFlags = ThroughSave::Without(form->formFlags);
+			}
+			flagsTakenOff += static_cast<std::uint32_t>(back.size());
+			if (a_late) {
+				flagsTakenOffLate += static_cast<std::uint32_t>(back.size());
+				REX::WARN("SaveGuard: {} reference(s) kept through a save still had the temporary flag, with no end of the save told; taken off now ({} still there)", kept, back.size());
+			} else if (back.size() != kept) {
+				REX::WARN("SaveGuard: {} of the {} reference(s) kept through the save are no longer there after it", kept - back.size(), kept);
+			}
+		}
+	}
+
+	bool KeepThroughSave(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref || a_ref->IsDeleted() || !a_ref->GetParentCell() || !Anchored(a_ref)) {
+			return false;
+		}
+		if (throughSave.Has(a_ref)) {
+			return true;  // kept already, by another holder of it
+		}
+		const auto flags = throughSave.Keep(a_ref->GetFormID(), a_ref, a_ref->formFlags);
+		if (!flags) {
+			if (throughSave.Size() >= ThroughSave::MAX_KEPT) {
+				++notKeptFull;
+			}
+			return false;  // the book is full, or the flag is the engine's: taken out as before
+		}
+		// The flag first: from here on the engine adds no record for it; then the record it has goes.
+		a_ref->formFlags = *flags;
+		Exclude(a_ref);
+		++keptThroughSaves;
+		++keptLastSave;
+		REX::INFO("SaveGuard: {} stays in the world through the save, kept out of it", RefTag::Of(a_ref));
+		return true;
+	}
+
+	bool KeptThroughSave(const RE::TESObjectREFR* a_ref)
+	{
+		return throughSave.Has(a_ref);
+	}
+
+	void SaveBegins()
+	{
+		TakeFlagsOff(true);
+		keptLastSave = 0;
+	}
+
+	void AfterSave()
+	{
+		TakeFlagsOff(false);
+	}
+
 	void Track(RE::TESObjectREFR* a_ref)
 	{
 		if (a_ref) {
@@ -852,6 +929,7 @@ namespace SaveGuard
 
 	void Frame()
 	{
+		TakeFlagsOff(true);  // a frame with any left: the save's end was never told (none is, normally)
 		const auto now = Clock::now();
 		LogRefusals(now);
 		JudgeLeftovers(now);
@@ -879,6 +957,7 @@ namespace SaveGuard
 
 	void BeforeLoad()
 	{
+		TakeFlagsOff(true);  // before anything is handed to the load: AddChange refuses a form with the flag
 		noted.clear();
 		std::vector<std::pair<RE::TESObjectREFR*, bool>> wayOut;  // and whether it lingers from the last load
 		book.ForEachHeld([&](std::uint32_t a_id, std::uint32_t a_base) {
@@ -1064,8 +1143,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull);
 	}
 }

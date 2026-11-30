@@ -205,7 +205,7 @@
   Dev command `looks <playerId>` tells what was set on that friend's stand-in (sliders, overlays
   added and refused), its skin armor, and asks LooksMenu what it holds for it (GetMorphs, GetAll;
   answered into the log). Saves: the removal when a stand-in goes is itself a queued call, and a
-  save takes every stand-in out just before it is written, so LooksMenu's own co-save data (written
+  save keeps a stand-in in the world (or takes it out) just before it is written, so LooksMenu's own co-save data (written
   in the same save) could keep a friend's looks under the stand-in's runtime form ID, which a later
   reference in that save may get. So `BodyMorphs::StandIns` lists each ID until its RemoveAll calls
   are all answered, and the co-save record `LOOK` v1 (`src/game/LooksSave.h`, at most 512 runtime
@@ -258,8 +258,9 @@
   when dead ahead), sliding there at 240 units a second, and we walk on through where they stand; it
   slides back once we are two body's rooms from their spot. Not while either of us is down, sits, or
   the stand-in is in furniture or held (`src/game/StandInYield.h`, game-free, tested; `net status`
-  `steppedAside=` and `asideFrames=`; the log says each step aside and each return). Before every save
-  and load, all puppets are deleted so they never end up in a save file.
+  `steppedAside=` and `asideFrames=`; the log says each step aside and each return). Before every load,
+  all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
+  out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.
   A friend who is near us and not shown (`src/game/StandInDraw.h`, game-free, tested). A player's report (0.20.1): a friend on
   the compass and acting on the world, not drawn, three times in 25-30 h; a disconnect and a reload did not bring them back, a
   restart did. The cause was not found in the code, so the whole class is watched instead of one way
@@ -847,7 +848,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   game fights its own, as before spawns were shared; the friend's hits on theirs reach nobody here, as no copy is
   loaded. `net status`: `npcOursThere=` is one number, the copies withheld; the no-copy log names the reason.
 - A living copy goes when its player leaves it 9000 units behind (placed again on coming back), when its cell
-  unloads, before every save and load, and when the spawn is over.
+  unloads, before every load (and before a save, unless it is kept through it: "Kept through a save"), and when the
+  spawn is over.
 - A dead copy is a corpse, and a corpse is never deleted while the session lasts in this world: where a living copy
   would go (9000 units behind, its cell unloading, before a save, the session ending) it is handed to this game as it
   lies, with what is on it (`Spawns::LeaveCorpse`, `corpsesLeft=`). From then on it is an ordinary corpse of this
@@ -1154,8 +1156,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   still disabled there) are removed as they come (`followRemoved=`). A stage is set only while the quest runs: one
   that comes after it stopped never starts it again without its trigger (EncounterRuns and QuestSync both refuse,
   `lateStages=`). Its aliases that name the owner's actors are forced again (`ReferenceAlias.ForceRefTo`) onto a copy
-  placed anew, once per copy (`refilled=`): a save deletes every copy (none is ever saved) and places them again as new
-  references, and so does our player coming back after theirs were let go. The owner's quest that stops sends its last
+  placed anew, once per copy (`refilled=`): a load deletes every copy (none is ever saved), and so does a save for one it
+  cannot keep in the world, and places them again as new references, and so does our player coming back after theirs were let go. The owner's quest that stops sends its last
   stages (a final or clean-up stage that stops it within the poll, read after the stop) and then `RUN_OVER` (stage
   65535, no quest's) under the run: the friend's quest still running `RUN_END_WAIT` (5 s) later is stopped
   (`endedHere=`), or later still while one of those last stages waits in the quest queue (a combat hold), up to
@@ -2733,7 +2735,8 @@ So players give each other items by dropping them, and the server decides who ha
 - Reports and claims are not counted against the server's event budget (a dropped one would leave an
   item in two inventories or none); the list answering a record goes after a welcome and then at most
   every 10 s (up to ~385 KB).
-- Copies are never saved: they go before every save and load (with the stand-ins) and are placed again.
+- Copies are never saved: they go before every load and are placed again; before a save one lying in a cell stays, kept
+  out of it ("Kept through a save"), and the others go as at a load.
   What a world holds of the transfers is the co-save record `DROP` (v1, `DropBook::Record`): per session
   (the last 8), the nonces of the drops whose item left it and the drop numbers it took in. It goes to
   the server after every welcome and after a load that stays in the session (`kDropRecord`, answered at
@@ -2814,8 +2817,8 @@ answer matched by a serial), kept out of workshop mode's reach (`WorkshopBlockIn
 collision at the owner's place from the frame their bodies are made and again whenever their 3D is made anew
 (`reheld=`: a new 3D at the old address is told by its first body's no-collision mark being gone, read back after the
 move into place; a copy whose mark doesn't read back, or that is held again twice within a second at the same 3D, is
-told by its 3D's address alone, the latter said once, `marksOff=`), never saved (they go before every save and load,
-`SaveGuard`), removed as any copy is judged (`OwnGear` kDropCopy; one it refuses stays tracked),
+told by its 3D's address alone, the latter said once, `marksOff=`), never saved (they go before every load, and before a save
+unless kept through it, `SaveGuard`), removed as any copy is judged (`OwnGear` kDropCopy; one it refuses stays tracked),
 and not shown where our own rack shows a weapon in that slot. Nobody can take one: a rack is not a way to give an item
 (a weapon in a container stays its owner's, and a drop is the way to give one), so the rack script's own weapon is never
 touched and nothing is copied. A copy an inventory takes all the same, past its block, is taken back out of it
@@ -4470,6 +4473,25 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   included, as it already disabled and deleted from there. A created actor of the game's on a generic settler base,
   deleted and in no cell, reads as a stand-in: its record is dropped (as before) and it goes to the next load, as the
   load would take it anyway.
+  Kept through a save (`src/game/ThroughSave.h`, game-free, tested; `SaveGuard::KeepThroughSave`). A player's report: a
+  friend vanished for a moment at every quicksave and autosave. Every save took each stand-in, its frame copies and light,
+  each friend's item lying here, rack copy and living NPC copy out of the world and placed them again after; read from the
+  log, the friend was gone 1.7-1.95 s a save, the save's own write 56-60 ms of it (the new stand-in is placed with no 3D,
+  its head made ~1.8 s later). Now, before a save, one standing in a cell (anchored, not deleted, not disabled) stays where
+  it is, drawn, and is kept out of the save all the same: its record of changes is dropped (`SaveGuard::Exclude`), and
+  until the save is written it carries the engine's temporary flag (`TESForm` flag 0x4000), with which the engine adds no
+  record for it (read from disk, 1.11.240: `AddChange`, `CanAddChange` and the save's per-form write all skip a form with
+  it). Only the bit is set, not `TESForm::SetTemporary`, which also takes the form out of the global forms map. The save's
+  messages come on the main thread, and no frame of ours runs between the save's start and its end (`SaveLoadHold`), so
+  the flag is on exactly for the write: it comes off at `kPostSaveGame` (`SaveGuard::AfterSave`), and again, as a
+  safety, at the next frame, save and load, only from what is still the same reference under its id (a load gives our
+  records back with `AddChange`, so it must be off by then). A stand-in seated, in a talk, with a frame someone else is
+  in, or whose frame copy or light can't be kept, goes as before, with all of its copies; so does anything past
+  `MAX_KEPT` (4096). LooksMenu's co-save record already lists every live stand-in, so one kept is covered. Still left at
+  a save: our frame copies of our own NPCs (`MirrorFrames::LeaveAll`, so our NPCs are never saved inside one), a twin
+  pair (unpaired), and our own NPCs mirrored to the friend (released). `saveguard`: `keptThroughSaves=`,
+  `keptLastSave=`, `flagsTakenOff=`, `flagsTakenOffLate=` (taken off by a safety: the save's end was never told),
+  `notKeptFull=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and `notKeptForSave=`.
   A friend's frame is theirs (`FriendFrame.h`, `RemotePlayers::KeepOutOfFrame`, through `Equipment::SetFrameGate`):
   every frame copy the session placed here is kept from our player, whoever used it last (a friend's parked one, the
   one their stand-in wears or got out of, and every copy of a frame their game shares), and they are told whose it is

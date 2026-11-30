@@ -1553,14 +1553,27 @@ namespace Drops
 		}
 	}
 
-	void DiscardCopies()
+	void DiscardCopies(bool a_save)
 	{
-		for (auto& [id, copy] : copies) {
-			if (const auto ref = copy.ref.get(); ref && Loose(ref.get())) {
+		// Before a save, a copy lying switched on in a cell stays where it is, kept out of the save all the same
+		// (SaveGuard::KeepThroughSave): taken out and placed anew, every item a friend dropped vanished for a moment at each
+		// save. The rest go as before a load.
+		std::uint32_t kept = 0;
+		std::erase_if(copies, [&](auto& a_entry) {
+			auto&      copy = a_entry.second;
+			const auto ref = copy.ref.get();
+			if (a_save && ref && Lies(ref.get()) && RemotePlayers::KeepCopyThroughSave(ref.get())) {
+				++kept;
+				return false;
+			}
+			if (ref && Loose(ref.get())) {
 				RemotePlayers::Discard(copy.ref, copy.placedAt);
 			}
+			return true;
+		});
+		if (kept > 0) {
+			REX::INFO("Drops: {} copy(ies) of friends' items stay where they lie through the save, kept out of it", kept);
 		}
-		copies.clear();
 		PublishCopyIds();
 		if (taking) {
 			// A take not checked yet: settled now, so the save's record says what its inventory holds. In it, the take is

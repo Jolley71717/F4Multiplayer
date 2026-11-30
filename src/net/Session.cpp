@@ -2032,15 +2032,18 @@ namespace Session
 		step("the loot", [] { WorldSync::FlushLoot(); });
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
 		step("the world events", [] { SendWorldEvents(); });
-		step("the drops", [] {
-			Drops::DiscardCopies();  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
+		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
+		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.
+		const bool save = !a_load;
+		step("the drops", [save] {
+			Drops::DiscardCopies(save);  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
 			for (auto& packet : Drops::TakeOutgoing()) {
 				if (welcomed) {
 					SendOut(std::move(packet), true);  // a take given back: before the save, as the moves
 				}
 			}
 		});
-		step("the rack weapons", [] { RackDisplays::DiscardCopies(); });  // no copy of a friend's rack weapon is saved
+		step("the rack weapons", [save] { RackDisplays::DiscardCopies(save); });  // no copy of a friend's rack weapon is saved
 		step("the gifts", [] {
 			Gifts::BeforeSaveOrLoad();  // no copy of a gift is saved; a take of one our player just made is claimed
 			for (auto& packet : Gifts::TakeOutgoing()) {
@@ -2055,8 +2058,8 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
-		step("the stand-ins", [] { RemotePlayers::DespawnAll(); });
-		step("the mirrors", [] { NpcSync::ReleaseMirrors(); });
+		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
+		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same

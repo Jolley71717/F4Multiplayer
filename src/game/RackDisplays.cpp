@@ -723,12 +723,23 @@ namespace RackDisplays
 		}
 	}
 
-	void DiscardCopies()
+	void DiscardCopies(bool a_save)
 	{
 		const auto now = Clock::now();
+		std::uint32_t kept = 0;
 		for (auto it = copies.begin(); it != copies.end();) {
 			const auto gone = it++;
+			// Before a save, a copy on its rack stays there, kept out of the save all the same (SaveGuard::KeepThroughSave),
+			// instead of vanishing for a moment at every save.
+			if (const auto ref = gone->second.ref.get(); a_save && ref && Loose(ref.get()) && RemotePlayers::KeepCopyThroughSave(ref.get())) {
+				++kept;
+				continue;
+			}
 			RemoveCopy(gone, now);
+		}
+		if (kept > 0) {
+			REX::INFO("RackDisplays: {} copy(ies) of friends' rack weapons stay on their racks through the save, kept out of it", kept);
+			return;  // an answer still to come for a copy kept is its own (each is matched by reference and serial)
 		}
 		std::scoped_lock l{ inboxLock };
 		blockedInbox.clear();

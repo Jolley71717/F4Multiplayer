@@ -662,6 +662,7 @@ namespace
 							}
 						};
 						step("the settlements' numbers", [] { WorkshopSync::BeforeSaveResources(); });  // first, on its own: no friend's piece's worth is saved on our workbenches
+						step("the kept ones", [] { SaveGuard::SaveBegins(); });  // before the session's: a flag an earlier save left (its end never told) comes off
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
@@ -684,6 +685,18 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostSaveGame:
 			AutoSave::OnPostSave(MessageText(a_msg));
+			// What stayed in the world through the save (friends' stand-ins and their copies) loses the engine's temporary flag
+			// before anything else runs: it is written. (A save's messages come on the main thread; posted otherwise, and the next
+			// frame's SaveGuard::Frame would take it off in any case.)
+			try {
+				if (OnMainThread()) {
+					SaveGuard::AfterSave();
+				} else {
+					MainThread::Post([] { SaveGuard::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the kept ones: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });

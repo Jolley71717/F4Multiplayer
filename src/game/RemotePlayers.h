@@ -110,7 +110,16 @@ namespace RemotePlayers
 	// disabled now and marked for deletion a second later (DeferredDelete::MayDelete), its record kept out of every save
 	// meanwhile (one whose cell a teleport unloads too: see Update). Never both in one frame, a teleport's neither: a
 	// physics job of the frames after still handles a collision with the stand-in.
-	void DespawnAll();
+	// a_save: before a save, a stand-in that can stays in the world through it with its frame copies, light and parked
+	// frame copy, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): not seated, not in the
+	// player's conversation, in a cell, and with no frame of theirs that someone else is in. The rest go as before.
+	void DespawnAll(bool a_save = false);
+
+	// Before a save: a copy of ours (a friend's item, a rack weapon, a copy of a friend's NPC or frame) stays in the world
+	// through it, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): switched on, in a cell,
+	// and for a frame, with nobody else in it and nobody being sent out of it. False when it doesn't: the caller lets it go
+	// (Discard) as before.
+	bool KeepCopyThroughSave(RE::TESObjectREFR* a_ref);
 	// Deletes another reference the session placed (Spawns' copies of friends' NPCs) the way stand-ins go: disabled
 	// once that is safe, then deleted, and never written into a save (DespawnAll deletes what still waits).
 	void Discard(RE::ObjectRefHandle a_ref, std::chrono::steady_clock::time_point a_placedAt);
