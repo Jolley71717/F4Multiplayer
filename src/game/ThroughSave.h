@@ -83,6 +83,25 @@ namespace ThroughSave
 		return a_copy.there && !a_copy.disabled && a_copy.anchored && a_copy.ours;
 	}
 
+	// A friend's frame copy (worn by their stand-in, their parked one, or Spawns' copy of a frame they left standing).
+	struct Frame
+	{
+		bool there = false;         // its reference resolves and is not deleted
+		bool disabled = false;      // switched off
+		bool anchored = false;      // in a cell (SaveGuard::Anchored): a worn one stays in the cell it was placed in
+		bool ours = false;          // a created reference the session placed (IsCreated, SaveGuard::Placed)
+		bool wornByHolder = false;  // the engine's worn frame (ExtraPowerArmor's) of the stand-in kept with it: the engine
+		                            // disables a frame while it is worn, and the stand-in draws it, so off is as it should be
+		bool free = false;          // ours to bury (FriendFrame::Leave::kBury): nobody else in it, nobody being sent out of it
+	};
+
+	// Whether a frame copy stays through the save: as a copy (there, in a cell, ours), with nobody else in it, and switched
+	// on unless it is worn by the stand-in that stays with it. A frame off for any other reason (on its way out) goes.
+	[[nodiscard]] constexpr bool Stays(const Frame& a_frame)
+	{
+		return a_frame.there && a_frame.anchored && a_frame.ours && a_frame.free && (!a_frame.disabled || a_frame.wornByHolder);
+	}
+
 	// Whether a reference may be given the temporary flag at all (SaveGuard::KeepThroughSave, the last word): a created
 	// reference the session placed, not deleted, in a cell. Never one of the game's: its record is the game's to save.
 	[[nodiscard]] constexpr bool MayKeep(bool a_created, bool a_placed, bool a_deleted, bool a_anchored)

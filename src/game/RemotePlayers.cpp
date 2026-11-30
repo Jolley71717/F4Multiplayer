@@ -1788,11 +1788,24 @@ namespace RemotePlayers
 				.inFrame = copy.there && (Equipment::InPowerArmor(a_actor) || static_cast<bool>(Equipment::PowerArmorFrameOf(a_actor))) };
 		}
 
-		// A frame copy of the friend's that may stay with the stand-in: none, or ours to bury (nobody else in it, nobody sent
-		// out of it) and in a cell. a_standIn is not counted as someone in it.
-		bool FrameStays(RE::TESObjectREFR* a_frame, const RE::Actor* a_standIn)
+		// A frame copy of the friend's that may stay through the save (ThroughSave::Stays(Frame)): none, or ours to bury
+		// (nobody else in it, nobody sent out of it), in a cell, and switched on unless it is the one a_holder (the stand-in
+		// kept with it) wears: the engine disables a worn frame, and it has no 3D of its own then. a_holder is not counted as
+		// someone in it.
+		ThroughSave::Frame FrameFacts(RE::TESObjectREFR* a_frame, RE::Actor* a_holder)
 		{
-			return !a_frame || (SaveGuard::Placed(a_frame) && LeaveOf(a_frame, a_standIn) == FriendFrame::Leave::kBury && ThroughSave::Stays(CopyFacts(a_frame)));
+			const auto copy = CopyFacts(a_frame);
+			return { .there = copy.there,
+				.disabled = copy.disabled,
+				.anchored = copy.anchored,
+				.ours = copy.ours,
+				.wornByHolder = copy.there && a_holder && Equipment::PowerArmorFrameOf(a_holder).get() == a_frame,
+				.free = copy.there && LeaveOf(a_frame, a_holder) == FriendFrame::Leave::kBury };
+		}
+
+		bool FrameStays(RE::TESObjectREFR* a_frame, RE::Actor* a_holder)
+		{
+			return !a_frame || ThroughSave::Stays(FrameFacts(a_frame, a_holder));
 		}
 
 		// The friend's stand-in, the frame it is in, their frame copy and their light stay through the save: true when all of
@@ -1807,12 +1820,22 @@ namespace RemotePlayers
 			const auto worn = Equipment::PowerArmorFrameOf(actor);
 			const auto frame = a_player.frame.get();
 			const auto light = a_player.light.get();
-			auto standIn = ActorFacts(actor);
-			standIn.framesStay = FrameStays(worn.get(), actor) && FrameStays(frame.get(), actor) && (!light || ThroughSave::Stays(CopyFacts(light.get())));
+			auto       standIn = ActorFacts(actor);
+			const bool wornStays = FrameStays(worn.get(), actor);
+			const bool frameStays = FrameStays(frame.get(), actor);
+			const bool lightStays = !light || ThroughSave::Stays(CopyFacts(light.get()));
+			standIn.framesStay = wornStays && frameStays && lightStays;
 			if (!ThroughSave::Stays(ThroughSave::Holder::kStandIn, standIn)) {
 				++notKept;
-				REX::INFO("RemotePlayers: player {}'s stand-in {:08X} is taken out for the save (disabled={} in a cell={} ours={} seated={} talking={} frames and light stay={})",
-					a_player.id, actor->GetFormID(), standIn.disabled, standIn.anchored, standIn.ours, standIn.seated, standIn.talking, standIn.framesStay);
+				REX::INFO("RemotePlayers: player {}'s stand-in {:08X} is taken out for the save (disabled={} in a cell={} ours={} seated={} talking={} worn frame stays={} frame copy stays={} light stays={})",
+					a_player.id, actor->GetFormID(), standIn.disabled, standIn.anchored, standIn.ours, standIn.seated, standIn.talking, wornStays, frameStays, lightStays);
+				for (const auto& ref : { worn, frame }) {
+					if (ref && !FrameStays(ref.get(), actor)) {
+						const auto facts = FrameFacts(ref.get(), actor);
+						REX::INFO("RemotePlayers: player {}'s frame copy {:08X} can't stay (there={} disabled={} in a cell={} ours={} worn by the stand-in={} nobody else in it={})", a_player.id,
+							ref->GetFormID(), facts.there, facts.disabled, facts.anchored, facts.ours, facts.wornByHolder, facts.free);
+					}
+				}
 				return false;
 			}
 			// The stand-in first: should it not be kept, nothing is, and all of it goes.

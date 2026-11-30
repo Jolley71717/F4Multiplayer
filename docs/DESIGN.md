@@ -4490,7 +4490,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`recordsLeft=`); the flag keeps it unwritten all the same. A stand-in and a copy of a friend's NPC stay or go by one
   rule (`ThroughSave::Stays`): either one seated, in a talk, not ours or not in a cell goes as before, with all of its
   copies. A stand-in in its friend's frame copy stays only with its frame copies and light (nobody else in one, nobody
-  sent out of one); an NPC copy in a frame never stays, as its frame copy would be let go of as the game's
+  sent out of one). A frame copy stays when switched on, or when it is the one the stand-in kept with it wears: the engine
+  disables a worn frame, and it has no 3D of its own then (`ThroughSave::Stays(Frame)`; read as off, every save took a
+  friend in power armor out for 4.6 s on the rig). A parked frame copy, and Spawns' copy of a frame left standing, stay as
+  an item's copy does, with nobody in them (`keptThroughSaves=` in `spawns` is NPC copies/frame copies); an NPC copy in a frame never stays, as its frame copy would be let go of as the game's
   (`RemotePlayers::Discard`) or by `MirrorFrames`, and saved. So does anything past `MAX_KEPT` (4096). LooksMenu's co-save record already lists every live stand-in, so one kept is covered. Still left at
   a save: our frame copies of our own NPCs (`MirrorFrames::LeaveAll`, so our NPCs are never saved inside one), a twin
   pair (unpaired), and our own NPCs mirrored to the friend (released). `saveguard`: `keptThroughSaves=`,

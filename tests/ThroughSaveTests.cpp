@@ -86,6 +86,69 @@ TEST("through save: a copy stays when it is there, switched on, in a cell and ou
 	CHECK(!ThroughSave::Stays(games));
 }
 
+namespace
+{
+	constexpr ThroughSave::Frame PARKED{ .there = true, .disabled = false, .anchored = true, .ours = true, .wornByHolder = false, .free = true };
+}
+
+TEST("through save: a parked frame copy with nobody in it stays, as an item's copy does")
+{
+	auto parked = PARKED;
+	CHECK(ThroughSave::Stays(parked));
+	parked.free = false;  // someone else in it, or being sent out of it
+	CHECK(!ThroughSave::Stays(parked));
+}
+
+TEST("through save: a frame copy the stand-in kept with it wears stays, though the engine has it off and it has no 3D")
+{
+	// The rig (PR 707, 2026-11-29): the worn copy read as off, so every save took a friend in power armor out for 4.6 s.
+	auto worn = PARKED;
+	worn.disabled = true;
+	worn.wornByHolder = true;
+	CHECK(ThroughSave::Stays(worn));
+	// Off and worn by nobody that stays: on its way out, it goes.
+	worn.wornByHolder = false;
+	CHECK(!ThroughSave::Stays(worn));
+}
+
+TEST("through save: a frame copy someone else is in, not ours, gone or in no cell goes, worn or not")
+{
+	for (const bool wornByHolder : { false, true }) {
+		auto frame = PARKED;
+		frame.wornByHolder = wornByHolder;
+		frame.disabled = wornByHolder;
+		CHECK(ThroughSave::Stays(frame));
+		auto taken = frame;
+		taken.free = false;
+		CHECK(!ThroughSave::Stays(taken));
+		auto games = frame;
+		games.ours = false;
+		CHECK(!ThroughSave::Stays(games));
+		auto gone = frame;
+		gone.there = false;
+		CHECK(!ThroughSave::Stays(gone));
+		auto adrift = frame;
+		adrift.anchored = false;
+		CHECK(!ThroughSave::Stays(adrift));
+	}
+}
+
+TEST("through save: a stand-in in power armor stays with its worn frame; an NPC copy in one never does")
+{
+	auto standIn = STANDS;
+	standIn.inFrame = true;
+	auto worn = PARKED;
+	worn.disabled = true;
+	worn.wornByHolder = true;
+	standIn.framesStay = ThroughSave::Stays(worn);
+	CHECK(ThroughSave::Stays(Holder::kStandIn, standIn));
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, standIn));
+	// Someone else in the frame the stand-in wears (a send-out under way): the stand-in goes with it.
+	worn.free = false;
+	standIn.framesStay = ThroughSave::Stays(worn);
+	CHECK(!ThroughSave::Stays(Holder::kStandIn, standIn));
+}
+
 TEST("through save: only a created reference the session placed, not deleted and in a cell, is given the flag")
 {
 	static_assert(ThroughSave::MayKeep(true, true, false, true));
