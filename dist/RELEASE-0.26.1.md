@@ -2,7 +2,7 @@
 
 Fixed:
 
-- **Friends no longer box you in.** Push into a friend for a moment and you walk through them, so a group standing around you can't trap you, and a friend appearing right on top of you no longer shoves you off a ledge, wall or billboard.
+- **Friends no longer box you in.** Push into a friend for a moment and you walk through them, so a group standing around you can't trap you, and a friend appearing right on top of you no longer shoves you aside.
 - **Intimidation and similar perks no longer work on a friend.** Using Intimidation on a teammate used to leave them walking around with their hands up until a reload or a sleep. A friend now ignores Intimidation, Animal Friend, Wasteland Whisperer, Robotics Expert and other calm, fear, frenzy or command effects.
 
 Known:
