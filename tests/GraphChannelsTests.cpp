@@ -51,3 +51,27 @@ TEST("graph channels: a bad Direction or angle feeds forward, not a NaN")
 	CHECK(GraphChannels::DirectionOf(nan) == 0.0f);
 	CHECK(GraphChannels::DirectionOf(-inf) == 0.0f);
 }
+
+TEST("graph channels: what holds the Direction channel at its last value, as the engine's poll decides")
+{
+	// Nothing held: it reads the process.
+	CHECK(!GraphChannels::DirectionHeld(false, false, false));
+	// The movement controller's hold (an animation-driven agent's): held, the rig's stand-in going back.
+	CHECK(GraphChannels::DirectionHeld(true, false, false));
+	// The graph's bFreezeDirectionUpdate: one fresh read on the poll it is first seen, held from the next on, the process's
+	// hold or not.
+	CHECK(!GraphChannels::DirectionHeld(false, true, false));
+	CHECK(!GraphChannels::DirectionHeld(true, true, false));
+	CHECK(GraphChannels::DirectionHeld(false, true, true));
+	CHECK(GraphChannels::DirectionHeld(true, true, true));
+	// What a puppet whose legs we drive has after its update (Puppets::Feed, Thaw): neither, so it is read.
+	CHECK(!GraphChannels::DirectionHeld(false, false, true));
+}
+
+TEST("graph channels: what holds the Speed channel at its last value")
+{
+	CHECK(!GraphChannels::SpeedHeld(false, false));
+	CHECK(GraphChannels::SpeedHeld(true, false));
+	CHECK(GraphChannels::SpeedHeld(false, true));
+	CHECK(GraphChannels::SpeedHeld(true, true));
+}

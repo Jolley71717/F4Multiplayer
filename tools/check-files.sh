@@ -167,6 +167,13 @@ if command -v gawk >/dev/null 2>&1; then
 		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  L legs')
 		grep -q " $3 (bars" <<<"$out" || fail tools/rig/jitter.awk "the legs bar's self-test: given $1, played $2 should $3, got: ${out:-nothing}"
 	done
+	# Its holds line (H) on a made-up stand-in running at 300 u/s with its legs fed back (0.5), held by the process's
+	# freezeGraphLocomotionChannels for its first 100 rows with Direction 0 read back (as the rig saw going back), then not.
+	out=$(gawk 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; h = i < 100
+		printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,300,0,0.5,0.5,0.5,0,0,0,%d,0,0,1,0,0,0,80,2,0.5,300,%d,0,0,0,0,1\n", t, x, x, x, x, h ? 0 : 0.5, t, h } }' |
+		gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  H holds')
+	grep -q "process freeze 99/199, bFreezeDirectionUpdate 0, bFreezeSpeedUpdate 0 | Direction read back off the one fed 99/199, 99 of them held" <<<"$out" ||
+		fail tools/rig/jitter.awk "the holds line's self-test: 99 held frames off the Direction fed, got: ${out:-nothing}"
 	rm -f "$friend"
 else
 	missing_tool tools/rig/jitter.awk gawk

@@ -62,6 +62,11 @@
 #             many legs played back (within 45 degrees of 0.5) and how many a forward run sliding back (within 45 of 0).
 #             PASS when, for each camera, the legs are off at most 5%, going back is shown back on at least 90% (with 10
 #             frames or more of it) and slides on at most 1%.
+#   H  holds  (builds with the hold columns) moving frames on which, as the update began, the engine's channels were held
+#             from writing the legs' Direction and speed (game/GraphChannels.h): by the process's
+#             freezeGraphLocomotionChannels (an animation-driven movement agent's), the graph's bFreezeDirectionUpdate or its
+#             bFreezeSpeedUpdate; and of those frames, how many still read back a Direction more than 45 degrees off the one
+#             fed (feedDir on the row before): a hold that our update's (Puppets::Feed, Thaw) did not take off. No bar.
 # Step evenness (M1) and off the line (M2) are smooth.awk's, run on the same rows (who=ep2).
 #
 # Our own player's rows (sme) give S2: frames moving faster than MOVING u/s whose Direction sent (the sent columns: in first
@@ -130,6 +135,13 @@ who == "sme" {
 		m++; mt += dt
 		if ($26 == 1) driven++
 		modes[$31 + 0]++
+		if (NF >= 49) {
+			Hn++; held = 0
+			if ($44 == 1) { Hc++; held = 1 }
+			if ($46 == 1) { Hd++; held = 1 }
+			if ($47 == 1) { Hs++; held = 1 }
+			if ($24 >= 0 && lfeed != "" && lfeed >= 0 && turn($24, lfeed) > OFF) { Hoff++; if (held) Hheldoff++ }
+		}
 		if ($31 == 1) { ed[++ne] = $32; esum += $32 }
 		if ($9 == 1) {
 			f = sqrt(($13 - $10) ^ 2 + ($14 - $11) ^ 2 + ($15 - $12) ^ 2); fd[++nf] = f; fsum += f; if (f > 0.5) fover++
@@ -142,7 +154,7 @@ who == "sme" {
 		dz = z - lz
 		if (dz != 0) { s = dz > 0 ? 1 : -1; if (ls != 0 && s != ls) bobs++; ls = s }
 	}
-	lx = x; ly = y; lz = z; lstate = $20; lair = air; lplayed = $28
+	lx = x; ly = y; lz = z; lstate = $20; lair = air; lplayed = $28; lfeed = NF >= 42 ? $42 : ""
 }
 END {
 	if (who == "sme") {
@@ -164,6 +176,8 @@ END {
 		sideways, dn, dn ? sideways * 100 / dn : 0, rewritten, rn, driven, m
 	printf "  drive: placed %d, glided %d, put on its path while gliding %d | gliding, off its path: mean %.2f p95 %.2f max %.2f u\n", \
 		modes[0], modes[1], modes[2], ne ? esum / ne : 0, pct(ed, ne, 0.95), ne ? ed[ne] : 0
+	if (Hn) printf "  H holds of the channels as the update began (game/GraphChannels.h): process freeze %d/%d, bFreezeDirectionUpdate %d, bFreezeSpeedUpdate %d | Direction read back off the one fed %d/%d, %d of them held\n", \
+		Hc, Hn, Hd, Hs, Hoff, Hn, Hheldoff
 	drawn()
 	vertical()
 	gaitfacing()

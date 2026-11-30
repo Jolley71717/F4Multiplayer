@@ -53,14 +53,34 @@ namespace Puppets
 		};
 
 		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
-		// animation update. Its process's own fields: no lock.
+		// animation update, and takes off the movement controller's hold of both (GraphChannels.h: an animation-driven agent
+		// held them at the values they last read, a standing 0 and 0, for as long as a stand-in went back). Its process's own
+		// fields: no lock.
 		void Feed(RE::Actor* a_actor, const Channels& a_channels)
 		{
 			const auto process = a_actor->currentProcess;
-			if (const auto middle = process ? process->middleHigh : nullptr) {
+			if (!process) {
+				return;
+			}
+			if (const auto middle = process->middleHigh) {
 				middle->desiredSpeed = a_channels.speed;
 				middle->rotation.z = a_channels.angle;
 			}
+			if (const auto high = process->high) {
+				high->freezeGraphLocomotionChannels = false;
+			}
+		}
+
+		// The graph's own holds of its Speed and Direction channels (bFreezeSpeedUpdate, bFreezeDirectionUpdate:
+		// GraphChannels.h), off for a puppet whose legs we drive: its friend's graph held them in the speed and Direction they
+		// send. Set every update, as the graph sets them again as it enters a state that holds. A graph without them takes
+		// neither write.
+		void Thaw(RE::IAnimationGraphManagerHolder* a_graph)
+		{
+			static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
+			static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
+			a_graph->SetGraphVariableBool(freezeSpeedVar, false);
+			a_graph->SetGraphVariableBool(freezeDirectionVar, false);
 		}
 
 		struct Puppet
@@ -966,7 +986,15 @@ namespace Puppets
 				row.feedDirection = GraphChannels::DirectionOf(middle->rotation.z);
 				row.feedSpeed = middle->desiredSpeed;
 			}
+			if (const auto high = process ? process->high : nullptr) {
+				row.channelsFrozen = high->freezeGraphLocomotionChannels ? 1 : 0;
+				row.eventsFrozen = high->freezeGraphLocomotionEvents ? 1 : 0;
+			}
 			if (a_graphReady) {
+				static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
+				static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
+				static const RE::BSFixedString graphDrivenVar{ "bGraphDriven" };
+				static const RE::BSFixedString forwardStateVar{ "iSyncForwardState" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
 				float      value = 0.0f;
 				if (graph->GetGraphVariableImplFloat(directionVar, value)) {
@@ -977,6 +1005,20 @@ namespace Puppets
 				}
 				bool driven = false;
 				row.animationDriven = graph->GetGraphVariableImplBool(animationDrivenVar, driven) && driven;
+				bool flag = false;
+				if (graph->GetGraphVariableImplBool(freezeDirectionVar, flag)) {
+					row.freezeDirection = flag ? 1 : 0;
+				}
+				if (graph->GetGraphVariableImplBool(freezeSpeedVar, flag)) {
+					row.freezeSpeed = flag ? 1 : 0;
+				}
+				if (graph->GetGraphVariableImplBool(graphDrivenVar, flag)) {
+					row.graphDriven = flag ? 1 : 0;
+				}
+				std::int32_t state = 0;
+				if (graph->GetGraphVariableImplInt(forwardStateVar, state)) {
+					row.forwardState = state;
+				}
 			}
 			row.directionSent = a_puppet.target.direction;
 			row.speedSent = a_puppet.target.speed;
@@ -1115,6 +1157,7 @@ namespace Puppets
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
+			bool        feeding = false;  // its legs' speed and Direction were given to its process (Feed): its graph's holds go too
 			if (puppet->hasTarget) {
 				// Dev: read before anything is written (ProbeRow).
 				std::optional<ProbeRow> probe;
@@ -1238,14 +1281,18 @@ namespace Puppets
 						middle->desiredSpeed = desired;
 						if (!puppet->down) {
 							fed = Channels{ desired, GraphChannels::AngleOf(puppet->target.direction) };
-							middle->rotation.z = fed->angle;
 						}
 					}
 					if (const auto high = process->high) {
 						high->pathingDesiredMovementSpeed = velocity;
 						high->pathingCurrentMovementSpeed = velocity;
 					}
+					// The legs' Direction, and no hold of the channels by the movement controller (Feed).
+					if (fed) {
+						Feed(a_this, *fed);
+					}
 				}
+				feeding = fed.has_value();
 				{
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_this)) {
@@ -1262,6 +1309,9 @@ namespace Puppets
 			SetUpRebuiltGraph(a_this, *puppet);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
+				if (feeding) {
+					Thaw(a_this);
+				}
 				Aim(a_this, *puppet);
 				// It has just asked a standing graph to move; a refusal means an idle holds it.
 				if (!puppet->moving && puppet->target.speed > MoveSync::START) {

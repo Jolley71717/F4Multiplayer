@@ -189,6 +189,16 @@ namespace Puppets
 		// movement direction as the Direction channel writes it (a turn; -1 not read) and the desired speed (-1 not read).
 		float         feedDirection = -1.0f;
 		float         feedSpeed = -1.0f;
+		// What held those channels as this update began, before ours took the holds off (GraphChannels.h; -1 not read): the
+		// process's freezeGraphLocomotionChannels (both; an animation-driven movement agent's) and freezeGraphLocomotionEvents,
+		// the graph's bFreezeDirectionUpdate and bFreezeSpeedUpdate; and its bGraphDriven and iSyncForwardState (the forward or
+		// backward locomotion the Direction channel's actions switch it to).
+		std::int8_t   channelsFrozen = -1;
+		std::int8_t   eventsFrozen = -1;
+		std::int8_t   freezeDirection = -1;
+		std::int8_t   freezeSpeed = -1;
+		std::int8_t   graphDriven = -1;
+		std::int32_t  forwardState = -1;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

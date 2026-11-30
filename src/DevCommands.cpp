@@ -1295,6 +1295,7 @@ namespace DevCommands
 		// after the usual seven:
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
 		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
+		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
@@ -1305,7 +1306,10 @@ namespace DevCommands
 		//          hex (0x40 walking, 0x80 running, 0x100 sprinting); gait: the gait its graph was last told, 0 walk, 1 jog, 2 run;
 		//          dirRead, speedRead: the graph's Direction and Speed as the update began, what the engine's channels wrote over
 		//          ours on the animation update before, so what its legs played; feedDir, feedSpeed: what those channels read
-		//          from its process then, the movement direction as a turn and the desired speed, -1 not read: GraphChannels.h)
+		//          from its process then, the movement direction as a turn and the desired speed, -1 not read: GraphChannels.h;
+		//          frozenCh frozenEv: the process's freezeGraphLocomotionChannels and ...Events, 1 set, as the update began, before
+		//          ours took the channels' holds off; freezeDir freezeSpeed: the graph's bFreezeDirectionUpdate and
+		//          bFreezeSpeedUpdate then; graphDriven: its bGraphDriven; fwdState: its iSyncForwardState; -1 not read)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1354,12 +1358,12 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState));
 			}
 		}
 
