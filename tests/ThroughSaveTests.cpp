@@ -48,9 +48,12 @@ TEST("through save: a copy stays when it is there, switched on and in a cell")
 
 TEST("through save: the temporary flag is bit 14, and only it comes off after the save")
 {
-	CHECK(ThroughSave::TEMPORARY == 0x4000u);
-	CHECK(ThroughSave::Without(0x4000u | 0x20u | 0x400u) == (0x20u | 0x400u));
-	CHECK(ThroughSave::Without(0x8u) == 0x8u);
+	static_assert(ThroughSave::TEMPORARY == 0x4000u);
+	static_assert(ThroughSave::Without(0x4000u | 0x20u | 0x400u) == (0x20u | 0x400u));
+	static_assert(ThroughSave::Without(0x8u) == 0x8u);
+	std::uint32_t flags = 0x4000u | 0x1u;
+	flags = ThroughSave::Without(flags);
+	CHECK(flags == 0x1u);
 }
 
 TEST("through save: a reference kept gets the flag once, and is listed until the save is written")

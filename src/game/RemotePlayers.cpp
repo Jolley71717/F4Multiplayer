@@ -1764,10 +1764,10 @@ namespace RemotePlayers
 		std::uint32_t framesKept = 0;    // parked frame copies kept so
 		std::uint32_t notKept = 0;       // stand-ins taken out all the same: seated, talking, a frame someone else is in, no cell
 
-		ThroughSave::Copy CopyFacts(const RE::TESObjectREFR* a_ref)
+		ThroughSave::Copy CopyFacts(RE::TESObjectREFR* a_ref)
 		{
 			const bool there = a_ref && !a_ref->IsDeleted();
-			return { .there = there, .disabled = there && a_ref->IsDisabled(), .anchored = there && a_ref->GetParentCell() && SaveGuard::Anchored(const_cast<RE::TESObjectREFR*>(a_ref)) };
+			return { .there = there, .disabled = there && a_ref->IsDisabled(), .anchored = there && a_ref->GetParentCell() && SaveGuard::Anchored(a_ref) };
 		}
 
 		// A frame copy of the friend's that may stay with the stand-in: none, or ours to bury (nobody else in it, nobody sent
