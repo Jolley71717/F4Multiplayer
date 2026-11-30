@@ -1,7 +1,7 @@
 {
  "release": "0.25.0",
  "known_issues": [],
- "updated": "2026-11-30T06:04:52+00:00",
+ "updated": "2026-11-30T06:33:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3826,6 +3826,14 @@
    "note": "",
    "pr": 186,
    "desc": "A player reported that their friend ended up with a save from about ten minutes earlier instead of the latest one. Progress may have been lost, so this is a high priority. We need to know which save was loaded (quick, auto or exit save) and the logs from both games."
+  },
+  {
+   "id": "qy2x",
+   "title": "Stand-in shows a forward run for 0.2-0.45 s at the start of a back move after standing up",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "r2av",
