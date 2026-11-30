@@ -73,6 +73,8 @@ namespace SaveGuard
 		std::uint32_t     flagsTakenOff = 0;     // temporary flags taken off after the save
 		std::uint32_t     flagsTakenOffLate = 0; // of those, by the safety in Frame, BeforeSave or BeforeLoad (no kPostSaveGame came first)
 		std::uint32_t     notKeptFull = 0;       // a reference not kept through a save, the book full (taken out as before)
+		std::uint32_t     notKeptNotOurs = 0;    // asked to keep one that is not a created reference the session placed: refused
+		std::uint32_t     recordsLeft = 0;       // kept, and its record of changes still there after Exclude (the flag keeps it unwritten)
 
 		SaveStrays::Book       book;        // what we placed, and what of it the game took from under us
 		SaveStrays::Unpromoted unpromoted;  // the stand-ins the engine is not let keep persistent (see KeepUnpromoted)
@@ -795,7 +797,18 @@ namespace SaveGuard
 
 	bool KeepThroughSave(RE::TESObjectREFR* a_ref)
 	{
-		if (!a_ref || a_ref->IsDeleted() || !a_ref->GetParentCell() || !Anchored(a_ref)) {
+		if (!a_ref) {
+			return false;
+		}
+		// Only a created reference the session placed (Track): the flag on one of the game's would keep its record, the game's
+		// own, out of the save.
+		const bool created = a_ref->IsCreated();
+		const bool placed = Placed(a_ref);
+		if (!ThroughSave::MayKeep(created, placed, a_ref->IsDeleted(), a_ref->GetParentCell() && Anchored(a_ref))) {
+			if (!created || !placed) {
+				++notKeptNotOurs;
+				REX::WARN("SaveGuard: {} is not kept through the save: not ours (created={} placed={})", RefTag::Of(a_ref), created, placed);
+			}
 			return false;
 		}
 		if (throughSave.Has(a_ref)) {
@@ -811,6 +824,11 @@ namespace SaveGuard
 		// The flag first: from here on the engine adds no record for it; then the record it has goes.
 		a_ref->formFlags = *flags;
 		Exclude(a_ref);
+		if (HasRecord(a_ref->GetFormID())) {
+			// Not dropped: the flag still keeps the save's write from writing it (ThroughSave.h), so it stays kept.
+			++recordsLeft;
+			REX::WARN("SaveGuard: {}'s record of changes is still there after it was dropped; the temporary flag keeps it out of the save", RefTag::Of(a_ref));
+		}
 		++keptThroughSaves;
 		++keptLastSave;
 		REX::INFO("SaveGuard: {} stays in the world through the save, kept out of it", RefTag::Of(a_ref));
@@ -820,6 +838,11 @@ namespace SaveGuard
 	bool KeptThroughSave(const RE::TESObjectREFR* a_ref)
 	{
 		return throughSave.Has(a_ref);
+	}
+
+	void TakeLeftFlagsOff()
+	{
+		TakeFlagsOff(true);
 	}
 
 	void SaveBegins()
@@ -929,7 +952,6 @@ namespace SaveGuard
 
 	void Frame()
 	{
-		TakeFlagsOff(true);  // a frame with any left: the save's end was never told (none is, normally)
 		const auto now = Clock::now();
 		LogRefusals(now);
 		JudgeLeftovers(now);
@@ -1143,8 +1165,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft);
 	}
 }

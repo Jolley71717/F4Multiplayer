@@ -4477,21 +4477,26 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   friend vanished for a moment at every quicksave and autosave. Every save took each stand-in, its frame copies and light,
   each friend's item lying here, rack copy and living NPC copy out of the world and placed them again after; read from the
   log, the friend was gone 1.7-1.95 s a save, the save's own write 56-60 ms of it (the new stand-in is placed with no 3D,
-  its head made ~1.8 s later). Now, before a save, one standing in a cell (anchored, not deleted, not disabled) stays where
-  it is, drawn, and is kept out of the save all the same: its record of changes is dropped (`SaveGuard::Exclude`), and
+  its head made ~1.8 s later). Now, before a save, one standing in a cell (anchored, not deleted, not disabled, and a
+  created reference the session placed: `SaveGuard::Placed`; any other is refused, `notKeptNotOurs=`) stays where it is, drawn, and is kept out of the save all the same: its record of changes is dropped (`SaveGuard::Exclude`), and
   until the save is written it carries the engine's temporary flag (`TESForm` flag 0x4000), with which the engine adds no
   record for it (read from disk, 1.11.240: `AddChange`, `CanAddChange` and the save's per-form write all skip a form with
   it). Only the bit is set, not `TESForm::SetTemporary`, which also takes the form out of the global forms map. The save's
   messages come on the main thread, and no frame of ours runs between the save's start and its end (`SaveLoadHold`), so
   the flag is on exactly for the write: it comes off at `kPostSaveGame` (`SaveGuard::AfterSave`), and again, as a
-  safety, at the next frame, save and load, only from what is still the same reference under its id (a load gives our
-  records back with `AddChange`, so it must be off by then). A stand-in seated, in a talk, with a frame someone else is
-  in, or whose frame copy or light can't be kept, goes as before, with all of its copies; so does anything past
-  `MAX_KEPT` (4096). LooksMenu's co-save record already lists every live stand-in, so one kept is covered. Still left at
+  safety, at the top of the next frame (before any of our frame work), and first at the next save and load (before
+  anything is handed to the load), only from what is still the same reference under its id (a load gives our records
+  back with `AddChange`, so it must be off by then). A record still there after it is dropped is warned and counted
+  (`recordsLeft=`); the flag keeps it unwritten all the same. A stand-in and a copy of a friend's NPC stay or go by one
+  rule (`ThroughSave::Stays`): either one seated, in a talk, not ours or not in a cell goes as before, with all of its
+  copies. A stand-in in its friend's frame copy stays only with its frame copies and light (nobody else in one, nobody
+  sent out of one); an NPC copy in a frame never stays, as its frame copy would be let go of as the game's
+  (`RemotePlayers::Discard`) or by `MirrorFrames`, and saved. So does anything past `MAX_KEPT` (4096). LooksMenu's co-save record already lists every live stand-in, so one kept is covered. Still left at
   a save: our frame copies of our own NPCs (`MirrorFrames::LeaveAll`, so our NPCs are never saved inside one), a twin
   pair (unpaired), and our own NPCs mirrored to the friend (released). `saveguard`: `keptThroughSaves=`,
   `keptLastSave=`, `flagsTakenOff=`, `flagsTakenOffLate=` (taken off by a safety: the save's end was never told),
-  `notKeptFull=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and `notKeptForSave=`.
+  `notKeptFull=`, `notKeptNotOurs=`, `recordsLeft=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and
+  `notKeptForSave=` (stand-ins/NPC copies, each logged with why).
   A friend's frame is theirs (`FriendFrame.h`, `RemotePlayers::KeepOutOfFrame`, through `Equipment::SetFrameGate`):
   every frame copy the session placed here is kept from our player, whoever used it last (a friend's parked one, the
   one their stand-in wears or got out of, and every copy of a frame their game shares), and they are told whose it is

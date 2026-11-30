@@ -1759,15 +1759,33 @@ namespace RemotePlayers
 
 		// Before a save, what stays in the world through it, drawn as it is, and kept out of it all the same (see
 		// SaveGuard::KeepThroughSave, ThroughSave.h): taken out and placed anew, a friend vanished for about two seconds at every
-		// save. Counted (standInsKept=, framesKept=, notKept=).
-		std::uint32_t standInsKept = 0;  // stand-ins kept so, with their frame copies and lights
-		std::uint32_t framesKept = 0;    // parked frame copies kept so
-		std::uint32_t notKept = 0;       // stand-ins taken out all the same: seated, talking, a frame someone else is in, no cell
+		// save. Counted (standInsKept=, framesKept=, notKept=, npcCopiesNotKept=).
+		std::uint32_t standInsKept = 0;      // stand-ins kept so, with their frame copies and lights
+		std::uint32_t framesKept = 0;        // parked frame copies kept so
+		std::uint32_t notKept = 0;           // stand-ins taken out all the same: seated, talking, a frame someone else is in, no cell
+		std::uint32_t npcCopiesNotKept = 0;  // living copies of friends' NPCs taken out all the same: in a frame, seated, talking
 
 		ThroughSave::Copy CopyFacts(RE::TESObjectREFR* a_ref)
 		{
 			const bool there = a_ref && !a_ref->IsDeleted();
-			return { .there = there, .disabled = there && a_ref->IsDisabled(), .anchored = there && a_ref->GetParentCell() && SaveGuard::Anchored(a_ref) };
+			return { .there = there,
+				.disabled = there && a_ref->IsDisabled(),
+				.anchored = there && a_ref->GetParentCell() && SaveGuard::Anchored(a_ref),
+				.ours = there && a_ref->IsCreated() && SaveGuard::Placed(a_ref) };
+		}
+
+		// What decides whether an actor of ours (a stand-in, a copy of a friend's NPC) stays through the save
+		// (ThroughSave::Stays). framesStay is left as true: a stand-in's caller judges its friend's frames.
+		ThroughSave::Actor ActorFacts(RE::Actor* a_actor)
+		{
+			const auto copy = CopyFacts(a_actor);
+			return { .there = copy.there,
+				.disabled = copy.disabled,
+				.anchored = copy.anchored,
+				.ours = copy.ours,
+				.seated = copy.there && static_cast<bool>(Puppets::FurnitureOf(a_actor)),
+				.talking = copy.there && Dialogue::Holds(a_actor),
+				.inFrame = copy.there && (Equipment::InPowerArmor(a_actor) || static_cast<bool>(Equipment::PowerArmorFrameOf(a_actor))) };
 		}
 
 		// A frame copy of the friend's that may stay with the stand-in: none, or ours to bury (nobody else in it, nobody sent
@@ -1789,19 +1807,12 @@ namespace RemotePlayers
 			const auto worn = Equipment::PowerArmorFrameOf(actor);
 			const auto frame = a_player.frame.get();
 			const auto light = a_player.light.get();
-			const auto facts = CopyFacts(actor);
-			const ThroughSave::StandIn standIn{
-				.there = facts.there,
-				.disabled = facts.disabled,
-				.anchored = facts.anchored,
-				.seated = static_cast<bool>(Puppets::FurnitureOf(actor)),
-				.talking = Dialogue::Holds(actor),
-				.framesStay = FrameStays(worn.get(), actor) && FrameStays(frame.get(), actor) && (!light || ThroughSave::Stays(CopyFacts(light.get()))),
-			};
-			if (!ThroughSave::Stays(standIn)) {
+			auto standIn = ActorFacts(actor);
+			standIn.framesStay = FrameStays(worn.get(), actor) && FrameStays(frame.get(), actor) && (!light || ThroughSave::Stays(CopyFacts(light.get())));
+			if (!ThroughSave::Stays(ThroughSave::Holder::kStandIn, standIn)) {
 				++notKept;
-				REX::INFO("RemotePlayers: player {}'s stand-in {:08X} is taken out for the save (disabled={} in a cell={} seated={} talking={} frames and light stay={})", a_player.id,
-					actor->GetFormID(), standIn.disabled, standIn.anchored, standIn.seated, standIn.talking, standIn.framesStay);
+				REX::INFO("RemotePlayers: player {}'s stand-in {:08X} is taken out for the save (disabled={} in a cell={} ours={} seated={} talking={} frames and light stay={})",
+					a_player.id, actor->GetFormID(), standIn.disabled, standIn.anchored, standIn.ours, standIn.seated, standIn.talking, standIn.framesStay);
 				return false;
 			}
 			// The stand-in first: should it not be kept, nothing is, and all of it goes.
@@ -2597,7 +2608,8 @@ namespace RemotePlayers
 
 	bool KeepCopyThroughSave(RE::TESObjectREFR* a_ref)
 	{
-		if (!a_ref || !ThroughSave::Stays(CopyFacts(a_ref))) {
+		// An actor is judged as one (KeepNpcCopyThroughSave), never as a plain copy.
+		if (!a_ref || a_ref->As<RE::Actor>() || !ThroughSave::Stays(CopyFacts(a_ref))) {
 			return false;
 		}
 		// A frame copy stays only when nobody else is in it and nobody is being sent out of it, as for a friend's own (see
@@ -2606,6 +2618,25 @@ namespace RemotePlayers
 			return false;
 		}
 		return SaveGuard::KeepThroughSave(a_ref);
+	}
+
+	bool KeepNpcCopyThroughSave(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		const auto facts = ActorFacts(a_actor);
+		if (!ThroughSave::Stays(ThroughSave::Holder::kNpcCopy, facts)) {
+			++npcCopiesNotKept;
+			REX::INFO("RemotePlayers: our copy {:08X} of a friend's NPC is taken out for the save (there={} disabled={} in a cell={} ours={} seated={} talking={} in a frame={})",
+				a_actor->GetFormID(), facts.there, facts.disabled, facts.anchored, facts.ours, facts.seated, facts.talking, facts.inFrame);
+			return false;
+		}
+		if (!SaveGuard::KeepThroughSave(a_actor)) {
+			++npcCopiesNotKept;
+			return false;
+		}
+		return true;
 	}
 
 	void Discard(RE::ObjectRefHandle a_ref, Clock::time_point a_placedAt)
@@ -4138,8 +4169,8 @@ namespace RemotePlayers
 		}
 		if (movingFrames) {
 			out += std::format(" held={}/{} ahead={}", heldFrames, movingFrames, aheadFrames);
-			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
-				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept);
+			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
+				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
 				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
 			}

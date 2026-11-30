@@ -3,47 +3,100 @@
 #include "game/ThroughSave.h"
 
 #include <cstdint>
+#include <initializer_list>
 #include <unordered_map>
 #include <vector>
 
 namespace
 {
-	constexpr ThroughSave::StandIn STAYS{ .there = true, .disabled = false, .anchored = true, .seated = false, .talking = false, .framesStay = true };
+	using ThroughSave::Holder;
+
+	constexpr ThroughSave::Actor STANDS{ .there = true, .disabled = false, .anchored = true, .ours = true, .seated = false, .talking = false, .inFrame = false, .framesStay = true };
+	constexpr ThroughSave::Copy  LIES{ .there = true, .disabled = false, .anchored = true, .ours = true };
+
+	// Each holder kind, given one fact changed from STANDS: whether it stays.
+	bool StaysWith(Holder a_holder, bool ThroughSave::Actor::*a_fact, bool a_value)
+	{
+		auto facts = STANDS;
+		facts.*a_fact = a_value;
+		return ThroughSave::Stays(a_holder, facts);
+	}
 }
 
-TEST("through save: a stand-in standing in a cell, with its frames free, stays in the world through the save")
+TEST("through save: a stand-in or an NPC copy standing in a cell, ours, stays in the world through the save")
 {
-	CHECK(ThroughSave::Stays(STAYS));
+	static_assert(ThroughSave::MayStay(STANDS));
+	static_assert(ThroughSave::Stays(Holder::kStandIn, STANDS));
+	static_assert(ThroughSave::Stays(Holder::kNpcCopy, STANDS));
 }
 
-TEST("through save: a stand-in that is gone, off, in no cell, seated, talking or with a frame someone else is in goes as before")
+TEST("through save: gone, off, in no cell, not ours, seated or talking: neither a stand-in nor an NPC copy stays")
 {
-	auto gone = STAYS;
+	for (const auto holder : { Holder::kStandIn, Holder::kNpcCopy }) {
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::there, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::disabled, true));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::anchored, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::ours, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::seated, true));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::talking, true));
+	}
+}
+
+TEST("through save: an NPC copy in a frame goes as before, with its copies; a stand-in in one stays only with its frames")
+{
+	// The NPC copy's frame copy would be let go of as the game's (RemotePlayers::Discard) or by MirrorFrames, and saved.
+	CHECK(!StaysWith(Holder::kNpcCopy, &ThroughSave::Actor::inFrame, true));
+	// Its frames are not its to judge: framesStay is a stand-in's.
+	CHECK(StaysWith(Holder::kNpcCopy, &ThroughSave::Actor::framesStay, false));
+	// A stand-in in its friend's frame copy stays when that copy stays with it, and goes when it can't.
+	CHECK(StaysWith(Holder::kStandIn, &ThroughSave::Actor::inFrame, true));
+	auto framed = STANDS;
+	framed.inFrame = true;
+	framed.framesStay = false;
+	CHECK(!ThroughSave::Stays(Holder::kStandIn, framed));
+	CHECK(!StaysWith(Holder::kStandIn, &ThroughSave::Actor::framesStay, false));
+}
+
+TEST("through save: a seated or talking NPC copy goes whether or not it is in a frame")
+{
+	auto raider = STANDS;
+	raider.seated = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, raider));
+	raider.inFrame = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, raider));
+	auto speaker = STANDS;
+	speaker.talking = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, speaker));
+}
+
+TEST("through save: a copy stays when it is there, switched on, in a cell and ours")
+{
+	CHECK(ThroughSave::Stays(LIES));
+	auto gone = LIES;
 	gone.there = false;
 	CHECK(!ThroughSave::Stays(gone));
-	auto off = STAYS;
+	auto off = LIES;
 	off.disabled = true;
 	CHECK(!ThroughSave::Stays(off));
-	auto adrift = STAYS;
+	auto adrift = LIES;
 	adrift.anchored = false;
 	CHECK(!ThroughSave::Stays(adrift));
-	auto seated = STAYS;
-	seated.seated = true;
-	CHECK(!ThroughSave::Stays(seated));
-	auto talking = STAYS;
-	talking.talking = true;
-	CHECK(!ThroughSave::Stays(talking));
-	auto frames = STAYS;
-	frames.framesStay = false;
-	CHECK(!ThroughSave::Stays(frames));
+	auto games = LIES;
+	games.ours = false;
+	CHECK(!ThroughSave::Stays(games));
 }
 
-TEST("through save: a copy stays when it is there, switched on and in a cell")
+TEST("through save: only a created reference the session placed, not deleted and in a cell, is given the flag")
 {
-	CHECK(ThroughSave::Stays(ThroughSave::Copy{ .there = true, .disabled = false, .anchored = true }));
-	CHECK(!ThroughSave::Stays(ThroughSave::Copy{ .there = false, .disabled = false, .anchored = true }));
-	CHECK(!ThroughSave::Stays(ThroughSave::Copy{ .there = true, .disabled = true, .anchored = true }));
-	CHECK(!ThroughSave::Stays(ThroughSave::Copy{ .there = true, .disabled = false, .anchored = false }));
+	static_assert(ThroughSave::MayKeep(true, true, false, true));
+	static_assert(!ThroughSave::MayKeep(false, true, false, true));   // one of the game's own forms
+	static_assert(!ThroughSave::MayKeep(true, false, false, true));   // created, but not placed by the session (the game's, or a player's)
+	static_assert(!ThroughSave::MayKeep(true, true, true, true));     // deleted
+	static_assert(!ThroughSave::MayKeep(true, true, false, false));   // no cell to be saved under
+	bool placed = true;
+	CHECK(ThroughSave::MayKeep(true, placed, false, true));
+	placed = false;
+	CHECK(!ThroughSave::MayKeep(true, placed, false, true));
 }
 
 TEST("through save: the temporary flag is bit 14, and only it comes off after the save")

@@ -2818,12 +2818,13 @@ namespace Spawns
 			}
 			// Before a save, a living copy (not one of our game's own creatures paired with theirs, which is ours to save as our
 			// game has it) stays where it is, drawn and mirrored as it is, and is kept out of the save all the same
-			// (RemotePlayers::KeepCopyThroughSave): taken out and placed anew, a friend's enemies vanished for a moment at every
-			// save. NpcSync::ReleaseMirrors leaves its mirror as it is.
+			// (RemotePlayers::KeepNpcCopyThroughSave: never one in a frame, seated or talking, which goes as before with its copies):
+			// taken out and placed anew, a friend's enemies vanished for a moment at every save. NpcSync::ReleaseMirrors leaves its
+			// mirror as it is.
 			if (const auto it = placed.find(id); !a_load && it != placed.end() && !paired.contains(id)) {
 				const auto ref = it->second.handle.get();
 				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
-				if (actor && actor->GetFormID() == copy->local && !actor->IsDead(false) && RemotePlayers::KeepCopyThroughSave(actor)) {
+				if (actor && actor->GetFormID() == copy->local && !actor->IsDead(false) && RemotePlayers::KeepNpcCopyThroughSave(actor)) {
 					++keptThroughSaves;
 					continue;
 				}

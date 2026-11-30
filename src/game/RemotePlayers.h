@@ -115,11 +115,17 @@ namespace RemotePlayers
 	// player's conversation, in a cell, and with no frame of theirs that someone else is in. The rest go as before.
 	void DespawnAll(bool a_save = false);
 
-	// Before a save: a copy of ours (a friend's item, a rack weapon, a copy of a friend's NPC or frame) stays in the world
-	// through it, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): switched on, in a cell,
-	// and for a frame, with nobody else in it and nobody being sent out of it. False when it doesn't: the caller lets it go
-	// (Discard) as before.
+	// Before a save: a copy of ours that is no actor (a friend's item, a rack weapon, a copy of a friend's frame) stays in the
+	// world through it, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): ours, switched on,
+	// in a cell, and for a frame, with nobody else in it and nobody being sent out of it. False when it doesn't (and always for
+	// an actor): the caller lets it go (Discard) as before.
 	bool KeepCopyThroughSave(RE::TESObjectREFR* a_ref);
+
+	// Before a save: a living copy of a friend's NPC stays in the world through it by the stand-ins' rules
+	// (ThroughSave::Stays, Holder::kNpcCopy): ours, switched on, in a cell, not seated, not in the player's conversation, and
+	// never in a frame (the frame copy it wears would be let go of as the game's, and saved). False when it doesn't: the caller
+	// takes it out as before, with its copies.
+	bool KeepNpcCopyThroughSave(RE::Actor* a_actor);
 	// Deletes another reference the session placed (Spawns' copies of friends' NPCs) the way stand-ins go: disabled
 	// once that is safe, then deleted, and never written into a save (DespawnAll deletes what still waits).
 	void Discard(RE::ObjectRefHandle a_ref, std::chrono::steady_clock::time_point a_placedAt);

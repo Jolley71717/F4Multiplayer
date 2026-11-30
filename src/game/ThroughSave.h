@@ -33,34 +33,61 @@ namespace ThroughSave
 	// At most this many references are kept through one save; past it, one goes as before (a save never waits on it).
 	inline constexpr std::size_t MAX_KEPT = 4096;
 
-	// A friend's stand-in as a save comes.
-	struct StandIn
+	// An actor of ours as a save comes: a friend's stand-in, or a living copy of a friend's NPC (Spawns, mirrored by NpcSync).
+	// Both stay or go by the same rules (MayStay); what differs is the frame (Stays).
+	enum class Holder
+	{
+		kStandIn,  // its friend's frame copies (the one it wears, their parked one) stay with it, or it goes with them
+		kNpcCopy,  // never kept in a frame: the frame copy it wears is let go of as the game's (RemotePlayers::Discard) or by
+		           // MirrorFrames, and would be saved; one in a frame goes as before, with its copies
+	};
+
+	struct Actor
 	{
 		bool there = false;      // its reference resolves and is not deleted
 		bool disabled = false;   // switched off (broken, or on its way out): it goes as before
 		bool anchored = false;   // in a cell, with a cell or worldspace the engine saves it under (SaveGuard::Anchored)
+		bool ours = false;       // a created reference the session placed (IsCreated, SaveGuard::Placed): never one of the game's
 		bool seated = false;     // in furniture: the furniture is the game's, saved, and may name who sits in it
 		bool talking = false;    // in the player's conversation (Dialogue::Holds): the conversation is the game's
-		bool framesStay = true;  // every frame copy of its friend may stay too (nobody of ours in it, nobody sent out of it)
+		bool inFrame = false;    // in power armor (the engine's ExtraPowerArmor, or a frame it names)
+		bool framesStay = true;  // a stand-in's: every frame copy of its friend may stay too (nobody else in it, nobody sent out of it)
 	};
 
-	// Whether it stays in the world through the save (true), or is taken out as before a load (false).
-	[[nodiscard]] constexpr bool Stays(const StandIn& a_standIn)
+	// What any actor of ours needs to stay: there, switched on, in a cell, ours, not seated, not talking.
+	[[nodiscard]] constexpr bool MayStay(const Actor& a_actor)
 	{
-		return a_standIn.there && !a_standIn.disabled && a_standIn.anchored && !a_standIn.seated && !a_standIn.talking && a_standIn.framesStay;
+		return a_actor.there && !a_actor.disabled && a_actor.anchored && a_actor.ours && !a_actor.seated && !a_actor.talking;
 	}
 
-	// A copy of ours (a frame copy, a light, a friend's item lying here or on a rack, a living copy of a friend's NPC).
+	// Whether it stays in the world through the save (true), or is taken out as before a load, with its copies (false).
+	[[nodiscard]] constexpr bool Stays(Holder a_holder, const Actor& a_actor)
+	{
+		if (!MayStay(a_actor)) {
+			return false;
+		}
+		return a_holder == Holder::kStandIn ? a_actor.framesStay : !a_actor.inFrame;
+	}
+
+	// A copy of ours that is no actor (a frame copy, a light, a friend's item lying here or on a rack).
 	struct Copy
 	{
 		bool there = false;     // its reference resolves and is not deleted
 		bool disabled = false;  // switched off: on its way out, or not drawn anyway
 		bool anchored = false;  // in a cell (SaveGuard::Anchored)
+		bool ours = false;      // a created reference the session placed (IsCreated, SaveGuard::Placed)
 	};
 
 	[[nodiscard]] constexpr bool Stays(const Copy& a_copy)
 	{
-		return a_copy.there && !a_copy.disabled && a_copy.anchored;
+		return a_copy.there && !a_copy.disabled && a_copy.anchored && a_copy.ours;
+	}
+
+	// Whether a reference may be given the temporary flag at all (SaveGuard::KeepThroughSave, the last word): a created
+	// reference the session placed, not deleted, in a cell. Never one of the game's: its record is the game's to save.
+	[[nodiscard]] constexpr bool MayKeep(bool a_created, bool a_placed, bool a_deleted, bool a_anchored)
+	{
+		return a_created && a_placed && !a_deleted && a_anchored;
 	}
 
 	// The flags without the temporary bit, as they go back after the save.

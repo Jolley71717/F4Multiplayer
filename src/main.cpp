@@ -619,6 +619,7 @@ namespace
 								REX::ERROR("Frame: before the load, {}: an unknown exception", a_what);
 							}
 						};
+						step("the kept ones", [] { SaveGuard::TakeLeftFlagsOff(); });  // first: a flag a save left must be off before DespawnAll hands anything to the load
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // the player let go of: no load runs with it AI-driven
 						step("the shields", [] { WeaponFire::BeforeLoad(); });  // first: the shields Session ends below would send setghost 0 into the load
 						step("the waived prices", [] { QuestSync::BeforeLoad(); });  // a waived price is put back before the load can run frames that would set it to 0
@@ -800,6 +801,13 @@ namespace
 			return FrameWatch::Outcome::kHeld;  // a save or load is under way (counted, and logged after it)
 		}
 		workedAt = std::chrono::steady_clock::now();
+		// Before any of our frame work (Drops, Gifts, RackDisplays...): the temporary flag a save left on what stayed in the world
+		// through it, its end never told, comes off (none is left, normally).
+		try {
+			SaveGuard::TakeLeftFlagsOff();
+		} catch (...) {
+			REX::ERROR("Frame: the kept ones' flags: an exception");
+		}
 		CountFrameThread();
 		// Our work's cost per frame, part by part (the dev channel's `perf`): on the main thread only, as a frame there is one
 		// of the game's.
