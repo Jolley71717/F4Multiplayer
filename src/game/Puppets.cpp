@@ -18,6 +18,7 @@
 #include "game/RealTime.h"
 #include "game/StandInTime.h"
 #include "game/StandInMove.h"
+#include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
 
 #include "Protocol.h"
@@ -1773,9 +1774,78 @@ namespace Puppets
 			REX::INFO("Puppets: hooked the actor's post-channel functor (vtable {:X}, +{:X})", vtable, reinterpret_cast<std::uintptr_t>(originalPostChannels) - base);
 		}
 
+		// The Character's MagicTarget::AddTarget (MagicTarget slot 1; Actor's, which Character keeps, is +CE1F20 in 1.11.240),
+		// which every magic effect landing on an NPC goes through, a spell's, an enchantment's, a poison's or a perk's alike: one
+		// of StandInSpells' class (pacify, calm, fear, frenzy, command) on a friend's stand-in is refused there with false, the
+		// way Actor::AddTarget itself refuses one, so no script of it runs (GitHub #713). Its data, as Actor::AddTarget reads it:
+		// the caster at +0, the spell at +8, the effect item at +0x10, the source (a weapon, a chem) at +0x18.
+		constexpr std::size_t ADD_TARGET_INDEX = 1;
+		struct AddTargetData
+		{
+			RE::Actor*          caster;
+			RE::MagicItem*      spell;
+			RE::EffectItem*     effect;
+			RE::TESBoundObject* source;
+		};
+		using AddTargetFn = bool (*)(RE::MagicTarget*, AddTargetData*);
+		std::uintptr_t             hookedMagicVtable = 0;
+		AddTargetFn                originalAddTarget = nullptr;
+		std::atomic<std::uint32_t> effectsRefused{ 0 };
+
+		// Any thread: magic lands on the one that applies it.
+		bool AddTargetHook(RE::MagicTarget* a_this, AddTargetData* a_data)
+		{
+			const auto item = a_data ? a_data->effect : nullptr;
+			const auto setting = item ? item->effectSetting : nullptr;
+			if (setting) {
+				const StandInSpells::Effect effect{
+					.archetype = std::to_underlying(setting->data.archetype.get()),
+					.formId = setting->GetFormID(),
+					.holdupKeyword = setting->HasKeywordID(StandInSpells::HOLDUP_KEYWORD),
+				};
+				// The class first: the lock IsPuppet takes is asked only for the few effects of it.
+				if (StandInSpells::OfTheClass(effect)) {
+					const auto actor = static_cast<RE::Actor*>(a_this);
+					if (StandInSpells::Refuse(effect, IsPuppet(actor))) {
+						const auto count = effectsRefused.fetch_add(1, std::memory_order_relaxed) + 1;
+						if (MoveSync::Loggable(count)) {
+							const auto spell = a_data->spell;
+							const auto caster = a_data->caster;
+							REX::INFO("Puppets: stand-in {:08X} refused the {} effect {:08X} '{}' of {:08X} from {:08X} ({} so far)", actor->GetFormID(),
+								StandInSpells::Name(StandInSpells::Classify(effect)), effect.formId, RE::TESFullName::GetFullName(*setting),
+								spell ? spell->GetFormID() : 0, caster ? caster->GetFormID() : 0, count);
+						}
+						return false;
+					}
+				}
+			}
+			return originalAddTarget(a_this, a_data);
+		}
+
+		void InstallMagicHook(RE::Actor* a_actor)
+		{
+			const auto target = static_cast<RE::MagicTarget*>(a_actor);
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(target);
+			if (hookedMagicVtable == vtable) {
+				return;
+			}
+			if (hookedMagicVtable != 0) {
+				REX::WARN("Puppets: actor {:08X} uses an unhooked magic target vtable", a_actor->GetFormID());
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * ADD_TARGET_INDEX;
+			originalAddTarget = *reinterpret_cast<AddTargetFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AddTargetHook));
+			hookedMagicVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's magic target (vtable {:X}, AddTarget +{:X}): stand-ins refuse pacify, calm, fear, frenzy and command effects", vtable,
+				reinterpret_cast<std::uintptr_t>(originalAddTarget) - base);
+		}
+
 		void InstallHook(RE::Actor* a_actor)
 		{
 			InstallPostChannelsHook(a_actor);
+			InstallMagicHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -2535,6 +2605,9 @@ namespace Puppets
 		}
 		if (const auto dropped = doNothingsDropped.load(std::memory_order_relaxed); dropped != 0) {
 			out += std::format("{}doNothingsDropped={}", out.empty() ? "" : " ", dropped);
+		}
+		if (const auto refused = effectsRefused.load(std::memory_order_relaxed); refused != 0) {
+			out += std::format("{}effectsRefused={}", out.empty() ? "" : " ", refused);
 		}
 		if (const auto seen = linesSeen.load(std::memory_order_relaxed); seen != 0 || voiceMode.load(std::memory_order_relaxed) != StandInVoice::DEFAULT) {
 			out += std::format("{}ownLines={}/{} voiceMode={}", out.empty() ? "" : " ", seen, linesEnded.load(std::memory_order_relaxed), voiceMode.load(std::memory_order_relaxed));
