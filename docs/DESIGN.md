@@ -339,10 +339,10 @@
   and the channels' poll on every frame. So `puppetlegs` (`GraphChannels::Legs`) tries the ways in one rig session:
   the process's fields only (`process`), the holds taken off as above (`thaw`), each channel's kept value and output
   set to ours so that held or not it gives the graph ours (`channel`: `Puppets::KeepChannels`), the
-  graph's Speed and Direction written just after the channels ran (`post`, the default: the actor's post-channel functor,
+  graph's Speed and Direction written just after the channels ran (`post`: the actor's post-channel functor,
   `Puppets::PostChannelsHook`), the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as
   the Direction poll would for a graph with an `iSyncForwardState` (a stand-in's has none: `action`), or the last three
-  at once (`all`), or `post` with the graph's Forward or Backward locomotion told (`events`). That last is what the
+  at once (`all`), or `post` with the graph's Forward or Backward locomotion told (`events`, the default). That last is what the
   rig's `post` traces (Direction 0.50, Speed ~233 going back, a forward run drawn) and the human graph itself showed:
   in WeaponBehavior each walk and run state machine (CombatWalk, CombatRun, their blends, sneak and relaxed copies) has
   a Forward state and a Backward state, and Forward's cyclic blend of clips by Direction holds forward, forward-right,
@@ -353,7 +353,8 @@
   our own player's graph is not read yet; `legsprobe` (`GraphProbe`, a dev command, off until started) records every
   event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
   ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
-  and sends `moveBackward` or `moveForward` as its way changes and again each second while it moves
+  and sends `runbackstart` or `runForwardStart` (what `legsprobe` saw our own player's graph get; it refused
+  `moveBackward` and `moveForward`) as its way changes and again each second while it moves, not in the air or crouched
   (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
   update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
   just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which

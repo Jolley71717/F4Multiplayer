@@ -805,9 +805,12 @@ namespace Puppets
 				}
 			}
 			// puppetlegs events: moving, the way it goes told as it crosses between the halves, and again every WAY_RETELL (a
-			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that).
-			auto wayRetell = a_puppet.wayRetell;
-			if (tellsWay && moving && (backward != a_puppet.wayBackward || now >= wayRetell)) {
+			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that). Not in the
+			// air (the jump's own states would be left, and its landing refused) or crouched (the run events are the standing
+			// machine's: its sneaking one starts the way iSyncDirection says); the retell after tells it.
+			auto       wayRetell = a_puppet.wayRetell;
+			const bool wayTellable = (motion.flags & Protocol::kInAir) == 0 && !sneaking;
+			if (tellsWay && moving && wayTellable && (backward != a_puppet.wayBackward || now >= wayRetell)) {
 				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
 				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
 				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
@@ -1659,8 +1662,8 @@ namespace Puppets
 		// The actor's post-channel functor, on the animation update's thread, right after the engine's channels wrote its graph's
 		// Speed and Direction and before the actions they queued are performed (GraphChannels.h). For a puppet whose legs our
 		// update fed: what the channels gave the graph and whether the movement controller held them, for the probe; puppetlegs
-		// action and all queue the move actions the Direction poll would (the graph has no iSyncForwardState for it to); post and
-		// all write the graph's Speed and Direction after it all. Any other actor goes straight to the engine's.
+		// action and all queue the move actions the Direction poll would (the graph has no iSyncForwardState for it to); post,
+		// all and events write the graph's Speed and Direction after it all. Any other actor goes straight to the engine's.
 		std::uintptr_t PostChannelsHook(RE::IPostAnimationChannelUpdateFunctor* a_this)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -1927,6 +1930,7 @@ namespace Puppets
 			return;
 		}
 		std::uint32_t originalFlags = 0;
+		bool          wasBackward = false;
 		{
 			std::scoped_lock l{ lock };
 			const auto entry = Find(a_actor);
@@ -1934,9 +1938,21 @@ namespace Puppets
 				return;  // not ours (a freed actor's address reused): leave its flags alone
 			}
 			originalFlags = entry->originalFlags;
+			wasBackward = entry->wayBackward;
 		}
 		// Unregistered first: Tick gives only registered puppets the do-nothing package again.
 		Unregister(a_actor, a_actor->GetFormID());
+		// Its own AI's moves start their machines the way iSyncDirection says, and nothing of the game's sets it for an NPC:
+		// one let go while it backed away (puppetlegs events) would start every walk and run after it backwards.
+		{
+			static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+			static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
+			const auto                     graph = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
+			graph->SetGraphVariableInt(syncDirectionVar, 0);
+			if (wasBackward) {
+				graph->NotifyAnimationGraphImpl(moveForwardEvent);
+			}
+		}
 		// Clear only what we set; a script may have blocked the NPC on purpose.
 		a_actor->boolFlags.reset(static_cast<RE::Actor::BOOL_FLAGS>(SUPPRESSED_BEHAVIOR & ~originalFlags));
 		SetAttackDamage(a_actor, 1.0f);

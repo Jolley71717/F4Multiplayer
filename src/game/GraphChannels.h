@@ -78,9 +78,9 @@
 // (brahmin, mole rat, yao guai, bloodbug, radstag, dogmeat; DLC: hermit crab, fog crawler, swarm). And the engine's
 // Direction poll queues those actions only for a graph with an iSyncForwardState, which this graph has none of. So kEvents
 // tells the graph itself: iSyncDirection set every update before a move start, so a machine entered again starts the right
-// way, and moveBackward or moveForward sent as the Direction crosses between the halves (with the poll's band:
-// BackwardFor), again every WAY_RETELL while it moves. How the local player's own graph comes to its Backward state is
-// not read here: the dev probe (GraphProbe, `legsprobe`) logs every event its graph and a stand-in's get.
+// way, and MOVE_BACKWARD_EVENT or MOVE_FORWARD_EVENT sent as the Direction crosses between the halves (with the poll's
+// band: BackwardFor), again every WAY_RETELL while it moves. The dev probe (GraphProbe, `legsprobe`) logs every event our
+// player's graph and a stand-in's get: the rig read which events take ours to its Backward state with it (below).
 namespace GraphChannels
 {
 	inline constexpr float TURN = 2.0f * std::numbers::pi_v<float>;

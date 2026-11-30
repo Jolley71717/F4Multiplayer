@@ -2989,10 +2989,10 @@ namespace DevCommands
 		}
 
 		// puppetlegs [process|thaw|channel|post|action|all|events]: how a puppet's legs' Speed and Direction are got to its
-		// graph (GraphChannels::Legs; post by default), so one rig session tries each: the process's fields only (50c448829), and
+		// graph (GraphChannels::Legs; events by default), so one rig session tries each: the process's fields only (50c448829), and
 		// the holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
 		// channels ran (post), the engine's move actions queued (action), channel, post and action together (all), or post with
-		// the graph's Forward or Backward locomotion told by its iSyncDirection and moveForward/moveBackward events (events). With
+		// the graph's Forward or Backward locomotion told by its iSyncDirection and runForwardStart/runbackstart events (events). With
 		// no argument, the mode (and with events, how many move events were sent and taken).
 		std::string PuppetLegs(std::string_view a_args)
 		{
