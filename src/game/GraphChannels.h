@@ -129,6 +129,12 @@ namespace GraphChannels
 	inline constexpr std::string_view MOVE_BACKWARD_EVENT = "runbackstart";
 	inline constexpr std::string_view SYNC_DIRECTION_VARIABLE = "iSyncDirection";  // 0 Forward, 1 Backward, as a machine is entered
 	inline constexpr float            WAY_RETELL_SECONDS = 1.0f;                     // the event sent again this often while it moves
+	// After a landing, going back: MOVE_BACKWARD_EVENT sent on every update until the graph takes it, this long at most. The
+	// jump's end enters the forward Run whatever iSyncDirection says, 0.15 to 0.3 s after jumpLand, and the tell on the
+	// landing's own update goes before jumpLand: refused, the legs glided a forward stride back until the next retell (the
+	// rig's legsprobe, 2026-11-29; our player's graph lands straight into RunBack). A gait event (runStart after walkStart,
+	// a resync's) enters the forward Run the same way: the way is told again right after it.
+	inline constexpr float WAY_LANDING_SECONDS = 0.6f;
 
 	// The engine's move actions, as its process's action queue takes them.
 	inline constexpr std::int32_t ACTION_MOVE_FORWARD = 0x63;

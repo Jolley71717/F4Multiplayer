@@ -247,6 +247,7 @@ namespace Puppets
 			// the move event is next sent again while it moves.
 			bool                                  wayBackward = false;
 			std::chrono::steady_clock::time_point wayRetell{};
+			std::chrono::steady_clock::time_point wayLanding{};  // until when a backward way is told on every update (WAY_LANDING_SECONDS)
 		};
 
 		std::mutex                                    lock;
@@ -777,12 +778,14 @@ namespace Puppets
 				},
 				restart);
 			const bool moving = step.moving;
+			bool       gaitSent = false;  // a gait event went: it enters the forward walk or run, whatever iSyncDirection says
 			if (humanoid) {
 				graph->SetGraphVariableFloat(walkMultVar, person.walkRate);
 				graph->SetGraphVariableFloat(runMultVar, person.runRate);
 				graph->SetGraphVariableFloat(weaponWalkMultVar, person.weaponWalkRate);
 				graph->SetGraphVariableFloat(weaponRunMultVar, person.weaponRunRate);
 				if (Gait::Send(moving, a_puppet.moving, gait, a_puppet.gait, step.resent != nullptr || step.restarted)) {
+					gaitSent = true;
 					// The graph in use takes its own one and refuses the other. A jog has no weapon-away event: its
 					// start entered it by the sync variable.
 					if (const auto event = Gait::Event(gait)) {
@@ -807,16 +810,25 @@ namespace Puppets
 			// puppetlegs events: moving, the way it goes told as it crosses between the halves, and again every WAY_RETELL (a
 			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that). Not in the
 			// air (the jump's own states would be left, and its landing refused) or crouched (the run events are the standing
-			// machine's: its sneaking one starts the way iSyncDirection says); the retell after tells it.
+			// machine's: its sneaking one starts the way iSyncDirection says); the retell after tells it. Going back, told again
+			// after a gait event, and on every update after a landing until taken (WAY_LANDING_SECONDS): both enter the
+			// forward walk or run whatever iSyncDirection says.
 			auto       wayRetell = a_puppet.wayRetell;
+			auto       wayLanding = a_puppet.wayLanding;
 			const bool wayTellable = (motion.flags & Protocol::kInAir) == 0 && !sneaking;
-			if (tellsWay && moving && wayTellable && (backward != a_puppet.wayBackward || now >= wayRetell)) {
+			if (wayTellable && (a_puppet.appliedFlags & Protocol::kInAir) != 0) {
+				wayLanding = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_LANDING_SECONDS));
+			}
+			if (tellsWay && moving && wayTellable && (backward != a_puppet.wayBackward || now >= wayRetell || (backward && (gaitSent || now < wayLanding)))) {
 				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
 				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
 				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
 				wayTold.fetch_add(1, std::memory_order_relaxed);
 				wayTaken.fetch_add(taken ? 1 : 0, std::memory_order_relaxed);
 				wayRetell = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_RETELL_SECONDS));
+				if (taken) {
+					wayLanding = {};
+				}
 			}
 			// What the engine's own move actions keep and our bare events do not: a jump's take-off and
 			// landing, sneaking and standing up, the end of a stagger and the attacks pick their standing or
@@ -867,6 +879,7 @@ namespace Puppets
 						entry->appliedFlags = motion.flags;
 						entry->wayBackward = backward;
 						entry->wayRetell = wayRetell;
+						entry->wayLanding = wayLanding;
 						entry->lastWeaponState = weaponState;
 						entry->holsterRestarts += step.restarted;
 						entry->holsterWatch = watch;
