@@ -1,0 +1,4 @@
+Fixed: friends can't box you in: push into a friend for a moment and you walk through them; a friend appearing on top of you no longer shoves you off ledges
+Fixed: Intimidation and similar perks (Animal Friend, Wasteland Whisperer, Robotics Expert) no longer work on a friend
+Known: a friend's NPC in power armor, a few quest characters and a seated friend still blink at a save
+Any 0.26 can play with any other 0.26
