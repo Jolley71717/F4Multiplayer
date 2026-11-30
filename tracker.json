@@ -1,7 +1,7 @@
 {
  "release": "0.26.0",
  "known_issues": [],
- "updated": "2026-11-30T17:03:10+00:00",
+ "updated": "2026-11-30T18:56:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -283,6 +283,14 @@
    "priority": 1,
    "stage": 0,
    "note": "Planned for 1.0: two players through the whole main story"
+  },
+  {
+   "id": "1zpq",
+   "title": "VM game crashed twice in engine code at Diamond City during a rig repro (console coc to Valentine's office, then its upstairs door)",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1zyv",
@@ -3223,7 +3231,7 @@
    "title": "A crowd of friends' stand-ins can trap a player, and push players off ledges (GH #714)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 5,
    "note": ""
   },
   {
