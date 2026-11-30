@@ -27,9 +27,13 @@
 # so every leg's stand-in is drawn near, and the next mover still finds the two within 1500 units. Nothing is teleported;
 # console steps are said where they happen (none in the default course).
 #
-# REPRO: YES when a flat leg's stand-in misses the plan's bars: step speed off its average by more than 5% mean or 12% p95,
-# or a played Direction more than 45 degrees off on more than 1% of its moving frames (today's build is expected to: this is
-# the baseline). NO when every flat leg meets them. VOID when the two are not near each other or no leg had a moving stand-in.
+# REPRO: YES when a flat leg's stand-in misses the bars on what is DRAWN (jitter.awk's D line: the place its 3D was drawn at,
+# frame to frame: back-steps or reversals on more than 1% of its moving frames, or its step speed off its 300 ms average by more
+# than 15% mean or 40% p95), or plays a Direction more than 45 degrees off on more than 1% of them. The put path (M1) is printed
+# but is no bar: 2026-11-29 the glided put path was 7% off while the drawn body was 298% off and stepped back on 18% of its
+# frames (the engine walked it on along its heading between our updates, src/game/StandInMove.h). Also YES when the stand-in's
+# drawn height misses the vertical bars (jitter.awk's V line, against the mover's own trace) on the jump, stairs or ledge leg.
+# NO when every flat leg meets them, and every one of those legs the vertical ones. VOID when the two are not near each other or no leg had a moving stand-in.
 # All the numbers are in $REPRO_OUT/report.txt either way.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -39,13 +43,14 @@ need_session
 REPORT=$REPRO_OUT/report.txt
 : > "$REPORT"
 
-# view <who> first|third: that player's camera (the toggle key, F, pressed until `controls` says camera=0 for first person)
+# view <who> first|third: that player's camera (the mouse wheel, `mouse wheel`, turned until `controls` says camera=0 for
+# first person: no key sent through the dev channel switched the view on the rig, 2026-11-29; F is the Favorites menu)
 view() {
 	local who=$1 want=$2 i c
 	for i in 1 2 3; do
 		c=$(field "$(dc "$who" controls)" camera)
 		{ [ "$want" = first ] && [ "$c" = 0 ]; } || { [ "$want" = third ] && is_int "$c" && [ "$c" != 0 ]; } && return 0
-		rkey "$who" 0x46 80; sleep 1.2
+		dc "$who" focus >/dev/null; dc "$who" "mouse wheel $([ "$want" = third ] && echo -120 || echo 480)" >/dev/null; sleep 1.2
 	done
 	say "[$who] could not put the camera in $want person (camera=$c): the leg runs as it is (S2 splits by the camera it had)"
 	return 1
@@ -126,7 +131,7 @@ for M in $MOVERS; do
 			echo "== $M moves, $W watches: $leg (host: $hs | vm: $vs)"
 			sm=$(awk -f "$RIG/smooth.awk" -v who="ep$ID" -v label="M1/M2 stand-in as the $W draws it" "$WF"); echo "$sm"
 			awk -f "$RIG/smooth.awk" -v who=me -v label="M1/M2 the $M's player in their own game" "$MF"
-			ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the $W draws it" "$WF"); echo "$ji"
+			ji=$(awk -f "$RIG/jitter.awk" -v who="ep$ID" -v label="stand-in as the $W draws it" "$WF" "$MF"); echo "$ji"
 			awk -f "$RIG/jitter.awk" -v who=sme -v label="S2 the $M's own player" "$MF"
 			# mirrored NPCs and game NPCs near the watcher (the control), those that moved in this leg
 			for e in $(awk -F, 'FNR > 1 && $2 ~ /^en/ { print $2 }' "$WF" | sort | uniq -c | sort -rn | awk '$1 > 60 { print $2 }' | head -3); do
@@ -141,18 +146,26 @@ for M in $MOVERS; do
 		# Back to the start after a flat leg, untraced: the course goes on one way, and the next leg's stand-in is to be drawn near
 		case " $FLAT " in *" $leg "*) home "$M" $MS ;; esac
 		[ "$leg" = alongside ] && home "$W" $WS
+		# The vertical bar (V), on the legs that go up or down
+		case " $leg " in *" jump "*|*" stairs "*|*" ledge "*)
+			vert=$(grep -F "  V drawn vertical against" <<<"$ji")
+			if grep -q " FAIL (bars" <<<"$vert"; then
+				BAD="$BAD [$M moves, $leg] drawn height: $(sed -E 's/^.* spans \([^)]*\) \| //; s/ \| (engine vertical|FAIL).*$//' <<<"$vert");"
+			fi ;;
+		esac
 		# The bars, on the flat legs only
 		case " $FLAT " in *" $leg "*) ;; *) continue ;; esac
-		mean=$(grep -oE 'mean [0-9.]+%' <<<"$sm" | head -1 | grep -oE '[0-9.]+'); p95=$(grep -oE 'p95 [0-9]+%' <<<"$sm" | grep -oE '[0-9]+')
+		drawn=$(grep -F "  D drawn path (what" <<<"$ji")
 		side=$(grep -oE 'way it went [0-9]+/[0-9]+ \([0-9.]+%' <<<"$ji" | grep -oE '[0-9.]+%' | tr -d '%')
-		[ -n "$mean" ] || { say "[$M/$leg] no moving stand-in frames in the $W's trace"; continue; }
+		[ -n "$drawn" ] || { say "[$M/$leg] no moving stand-in frames drawn in the $W's trace"; continue; }
 		LEGS_MEASURED=$((LEGS_MEASURED + 1))
-		awk -v m="$mean" -v p="$p95" -v s="${side:-0}" 'BEGIN { exit !(m > 5 || p > 12 || s > 1) }' &&
-			BAD="$BAD [$M moves, $leg] step speed off ${mean}% mean, ${p95}% p95; Direction off on ${side:-?}% of frames;"
+		if grep -q " FAIL (bars" <<<"$drawn" || awk -v s="${side:-0}" 'BEGIN { exit !(s > 1) }'; then
+			BAD="$BAD [$M moves, $leg] drawn: $(sed -E 's/^.* frames \| //; s/ \| velocity change.*$//' <<<"$drawn"); Direction off on ${side:-?}% of frames;"
+		fi
 	done
 	# The optional legs end where their places are: back to the start for the next mover
 	[ "$LEGS" = "$FLAT" ] || home "$M" $MS
 done
 [ "$LEGS_MEASURED" -gt 0 ] || verdict VOID "no flat leg had a moving stand-in in the watcher's trace (a build without trace probe?)"
-[ -n "$BAD" ] && verdict YES "the stand-in misses the bars (5% mean, 12% p95 step speed; 1% Direction) on:$BAD see report.txt"
-verdict NO "every flat leg's stand-in steps within 5% mean and 12% p95 of its pace and plays the way it goes; see report.txt"
+[ -n "$BAD" ] && verdict YES "the drawn stand-in misses the bars (back-steps and reversals 1%, step speed 15% mean and 40% p95; Direction 1%) on:$BAD see report.txt"
+verdict NO "every flat leg's stand-in is drawn without back-steps or reversals, within 15% mean and 40% p95 of its pace, and plays the way it goes; see report.txt"

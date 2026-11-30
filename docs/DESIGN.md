@@ -241,6 +241,128 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
+  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
+  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
+  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
+  298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
+  across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
+  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
+  them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
+  D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
+  With the walk held (rig, 2026-11-29: found less put 0.8 u, back-steps 0.2%), the glided body stalled on a third of its
+  frames and leapt on the next: its steps were taken on the engine frame timer's time, which gives each frame the length
+  of the frame before it, and the VM's frames ran 8 and 69 ms in turn, so a 69 ms step was drawn 8 ms after the last. A
+  glide now steps on the time its update runs (`puppetdrive clock wall`, the default; `clock frame` is the timer's, as
+  before); the D line times each drawn place by the update that put it there and weights each frame by how long it is
+  shown.
+  The rig passed that on the flat (D: mean 6.5%, p95 25%, no stalls, no back-steps), and a jump still looked jittery:
+  with the walk held, the body dropped 6-29 u under the arc we put it on between two of our updates (the engine's fall, most
+  likely the vertical part `hold` kept: the probe's new vertical columns say) and our next update lifted it back.
+  `puppetdrive engine all` holds that too (its height is the
+  friend's alone, in a jump, off a ledge, on stairs). Glided, the height was also rounded by the drive's averaged
+  velocity (the peak 9 u under the friend's, the landing eased over 200 ms); a glide now takes its height from its path
+  (`puppetdrive vertical path`, the default; `vertical glide` as before), the way across the ground still glided.
+  jitter.awk's V line, given the mover's own trace too, measures the drawn height against theirs over every span they go
+  up or down.
+  `all` has no footing of ours, though: on the ground the engine's vertical part is the character controller keeping the
+  body on our ground (a stair, a slope, a ledge's foot), and where our ground is not the friend's (a mod's object, a wreck
+  in one game only, a settlement piece) the body would float or sink at their height alone. `puppetdrive engine air`
+  holds the vertical part only while the friend is off the ground by their states (`kInAir`, sent by every build: a jump,
+  a fall) and for 150 ms after (`StandInMove::Air`: the flags are read from the state after the drawn moment, up to 50 ms
+  ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
+  footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
+  update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
+  our ground already. The defaults (`place`, `let`) stay until the rig has passed glide with `air` on the jump, stairs,
+  slope, ledge and uneven-ground takes.
+  Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
+  speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
+  with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
+  stand-in now walks once its friend has gone under `Gait::WALK_PACE` (150 u/s, by the speed sent and the smoothed one
+  both) for `WALK_HOLD` (0.2 s) with the running bit alone, and runs again as soon as either is over `RUN_PACE` (175):
+  the hold keeps a run's set-off a run (its first speeds read 70 to 190), the gap keeps a pace at the line from
+  flickering the gait, and both paces sit between a walk's (90 to 135) and the slowest run seen (a sneak's, 200 to 209;
+  backward 236; power armor 312). The walking and sprinting bits, and none, go as before. Receiver-side only: no
+  protocol change, an older friend's game is drawn right too. jitter.awk's G line judges it on the probe's moveMode and
+  gait columns (steady walk-pace frames told run at most 2%, steady run-pace frames told walk at most 1%, no flicker).
+  A friend in first person (public issue #704, `src/game/BodyFacing.h`): a state carries the sender's heading and their
+  graph's Direction. In third person that is the body their engine shows (weapon away it turns to run where it goes,
+  weapon out it faces the aim). In first person the heading is the camera's yaw, turned at once by every flick of the
+  mouse or the right stick, so the stand-in spun on the spot without a step, and ran sideways or backwards wherever the
+  look was not the way. The sender now sends, in first person (aiming down the sights too), what a third-person body
+  would do: weapon out, or an object held with the grab key (a box, a body), it faces the aim exactly, as a third-person
+  body with its weapon out does; weapon away, it turns
+  (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
+  look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon
+  away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
+  friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
+  continuous. Leaving first person with the weapon away and empty hands, the heading turns to the engine's at no more than
+  720 degrees a second, then is the engine's again.
+  Sender-side only, no protocol change: an older friend's game draws it too. The sme rows carry the heading and
+  Direction sent (`sentHeading sentDir shaped`).
+  The heading sent is a frame as well as a facing: the friend's game puts things relative to it. An object we carry goes
+  out in our yaw's frame (`MovedObjects::Frame`, `ObjectShare::ToHolderFrame` with `data.angle.z`) and is drawn in the
+  stand-in's heading (`DrawHeld`); the stand-in's arms aim along the heading and the pitch (`Puppets::Aim`); a shot or
+  launch whose own aim did not come with it flies along them (`InertShots`, `Puppets::AimOf`). So with the weapon out or an
+  object held the heading sent is our yaw itself (`BodyFacing::FacesLook`), one frame at both ends; turned toward the
+  aim at a capped rate, or facing the way it runs with the box in its hands, the box was drawn up to 75 u off where the
+  friend held it and the arms trailed every flick (review of PR 697). Gunshots, the let-go of a thrown object and its rest
+  carry world angles and places of their own and need no frame. With the weapon away and empty hands only the stand-in's
+  look-at point goes by the heading, so it looks where its body faces: the yaw itself is not sent, and where a friend
+  looks past their body (at most 45 degrees standing) is not shown. Placed, a puppet's movement velocity for the engine
+  (`pathingDesiredMovementSpeed`) goes along the heading turned by the Direction sent, the way the friend goes, not along
+  the heading.
+  The legs' Direction reaches a puppet's graph through its process, not through the graph (`src/game/GraphChannels.h`):
+  the engine binds channels to every actor's graph that, on each animation update, write the graph's `Speed` from the
+  process's `desiredSpeed` and its `Direction` from the process's movement direction (`MiddleHighProcessData::rotation.z`,
+  radians against the facing, divided by a turn), over whatever was set. We set `Direction` on the graph, so every
+  stand-in and mirrored NPC played Direction 0, forward, whatever its friend did: going backwards a forward run slid
+  back, a strafe was a forward run sideways, in every drive and both cameras (2026-11-29, main's build filmed side-on;
+  the probe's `dirRead`, the graph's Direction read back, was 0 on every moving frame of every trace since the probe
+  began). The engine's root-motion mover (`Actor::ApplyMovementDelta`) writes the same two fields as its motion
+  feedback, from how the body moved under the clip, so a forward clip kept itself forward. A puppet's update now gives
+  its process the speed and the Direction as that angle (`Puppets::UpdateHook`), and puts them back after the engine's
+  movement call writes its feedback over them (`Puppets::ApplyMovementDeltaHook`); a puppet furniture holds, one its own
+  AI drives for a while, one lying down and a mirrored NPC that died keep the engine's (every update clears what was fed
+  and only one that drives the legs feeds again, `StandInMove::FeedsBack`). The probe's `feedDir feedSpeed` columns are what the
+  channels read.
+  Fed so, a strafe came through but going back did not (the rig, the same evening): fed 0.5, the graph read back
+  Direction 0 and Speed 0 on every frame of the back leg, and on the first 1.3 s of the strafe until both came through
+  on the same frame. The channels keep the value they last wrote, and write it over ours, while they are held: by the
+  process's `HighProcessData::freezeGraphLocomotionChannels`, which the movement controller's animation-driven agents
+  set as they take over the body to walk it by its clip's root motion (the probe's `engAsked`, on exactly those
+  frames), and by the graph's own `bFreezeSpeedUpdate` and `bFreezeDirectionUpdate` (`GraphChannels::SpeedHeld`,
+  `DirectionHeld`, read in the engine's polls). A stand-in's graph has no `bFreezeDirectionUpdate`, so with both held
+  it was the agent's flag. Taking the flag and the graph's freeze variables off every update made it worse (the rig,
+  that night): Direction 0 and Speed 0 on every row, forward too, the agent setting its hold again between our update
+  and the channels' poll on every frame. So `puppetlegs` (`GraphChannels::Legs`) tries the ways in one rig session:
+  the process's fields only (`process`), the holds taken off as above (`thaw`), each channel's kept value and output
+  set to ours so that held or not it gives the graph ours (`channel`: `Puppets::KeepChannels`), the
+  graph's Speed and Direction written just after the channels ran (`post`: the actor's post-channel functor,
+  `Puppets::PostChannelsHook`), the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as
+  the Direction poll would for a graph with an `iSyncForwardState` (a stand-in's has none: `action`), or the last three
+  at once (`all`), or `post` with the graph's Forward or Backward locomotion told (`events`, the default). That last is what the
+  rig's `post` traces (Direction 0.50, Speed ~233 going back, a forward run drawn) and the human graph itself showed:
+  in WeaponBehavior each walk and run state machine (CombatWalk, CombatRun, their blends, sneak and relaxed copies) has
+  a Forward state and a Backward state, and Forward's cyclic blend of clips by Direction holds forward, forward-right,
+  right, back-right-turned-forward and forward-left, but no backpedal: no Direction plays one there. Only the
+  `moveBackward` event takes the machine to Backward (whose blend holds the backpedal, back-left, left), and
+  `moveForward` back; a machine entered anew starts in the state its `iSyncDirection` says. Nothing in the graphs sends
+  either event, and the engine's ActionMoveBackward idles are the creatures' (brahmin, mole rat, dog...), so what tells
+  our own player's graph is not read yet; `legsprobe` (`GraphProbe`, a dev command, off until started) records every
+  event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
+  ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
+  and sends `runbackstart` or `runForwardStart` (what `legsprobe` saw our own player's graph get; it refused
+  `moveBackward` and `moveForward`) as its way changes and again each second while it moves, not in the air or crouched
+  (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
+  update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
+  just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
+  is the way the clip it played goes (read off the body's own-frame delta, +y ahead, with no heading taken off it: it
+  had been taken off twice). jitter.awk's H line counts the holds and the frames read back off the Direction
+  fed; its P line judges each mode. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
+  row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
+  90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for

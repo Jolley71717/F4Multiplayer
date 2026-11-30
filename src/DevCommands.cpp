@@ -47,6 +47,7 @@
 #include "game/GpuWatch.h"
 #include "game/Perf.h"
 #include "game/GraphInfo.h"
+#include "game/GraphProbe.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/InjectInput.h"
@@ -892,12 +893,24 @@ namespace DevCommands
 		}
 
 		// mouse <dx> <dy>: moves the mouse by that much (relative units), to turn the camera; with the
-		// free camera (tfc) this is the only way to aim it from a script.
+		// free camera (tfc) this is the only way to aim it from a script. mouse wheel <delta>: turns the wheel (120 a notch;
+		// below 0 toward you): the game's view, out of first person into third and back, as a real wheel does on the rig, where
+		// a key sent for the view did not take (tools/rig: `controls` reads the camera back).
 		std::string Mouse(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
+			if (args.size() == 2 && args[0] == "wheel") {
+				const auto delta = std::stoi(std::string{ args[1] });
+				std::thread([delta] {
+					if (SendToGame("mouse")) {
+						WantMouseCapture();
+						mouse_event(0x0800u, 0, 0, static_cast<unsigned long>(delta), 0);  // MOUSEEVENTF_WHEEL
+					}
+				}).detach();
+				return std::format("wheel {} {}", delta, FrontNow());
+			}
 			if (args.size() < 2) {
-				return "error: usage: mouse <dx> <dy>";
+				return "error: usage: mouse <dx> <dy> | mouse wheel <delta>";
 			}
 			const auto dx = std::stoi(std::string{ args[0] });
 			const auto dy = std::stoi(std::string{ args[1] });
@@ -1282,11 +1295,34 @@ namespace DevCommands
 		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
 		// after the usual seven:
 		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
-		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs   (x y z: where the update
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
+		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
+		//          legs polls heldPoll chDir chSpeed queued engWay
+		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
-		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step)
-		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking   (dirGraph: the Direction our graph has, which we send;
+		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
+		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
+		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
+		//          hex (0x40 walking, 0x80 running, 0x100 sprinting); gait: the gait its graph was last told, 0 walk, 1 jog, 2 run;
+		//          dirRead, speedRead: the graph's Direction and Speed as the update began, what the engine's channels wrote over
+		//          ours on the animation update before, so what its legs played; feedDir, feedSpeed: what those channels read
+		//          from its process then, the movement direction as a turn and the desired speed, -1 not read: GraphChannels.h;
+		//          frozenCh frozenEv: the process's freezeGraphLocomotionChannels and ...Events, 1 set, as the update began, before
+		//          ours took the channels' holds off; freezeDir freezeSpeed: the graph's bFreezeDirectionUpdate and
+		//          bFreezeSpeedUpdate then; graphDriven: its bGraphDriven; fwdState: its iSyncForwardState; -1 not read;
+		//          legs: the puppetlegs mode (GraphChannels::Legs); polls: its post-channel functor's runs since our update before,
+		//          as the engine's channels had just written its graph; heldPoll: the process's freezeGraphLocomotionChannels then, 1
+		//          set; chDir chSpeed: what the Direction and Speed channels gave its graph then; queued: move actions we queued
+		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
+		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
+		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
+		//          -1 not seen or none)
+		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
+		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
+		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
+		//          (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send in third person;
 		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
 		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
@@ -1331,12 +1367,13 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
-					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at)));
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
 			}
 		}
 
@@ -1504,8 +1541,12 @@ namespace DevCommands
 				const bool  first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
 				const auto  process = player->currentProcess;
 				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
-				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
-					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0));
+				// What our last state carried (Session::LastSentFacing): the body friends are shown, in first person not our own.
+				const auto  sent = Session::LastSentFacing();
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
+					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode),
+					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0));
 			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).
@@ -2912,9 +2953,14 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent]: how every puppet's update moves it to its path (Puppets::Drive: put on
-		// it every frame, as shipped, or glided along it, MotionDrive.h), and where a gliding person's legs' Direction comes from
-		// (the way it is drawn going, the default, or the one its owner's game sent). With no argument, both.
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// (Puppets::Drive: put on it every frame, as shipped, or glided along it, MotionDrive.h), where a gliding person's legs'
+		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
+		// own walk of a puppet we place is let through (as shipped), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
+		// StandInMove.h). Gliding, each step is taken on the time
+		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
+		// five, and the engine's movement calls on puppets held and let through so far.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -2925,12 +2971,101 @@ namespace DevCommands
 					Puppets::SetDrive(Puppets::Drive::kGlide);
 				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
 					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
+				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold" || args[i + 1] == "all" || args[i + 1] == "air")) {
+					const auto& mode = args[i + 1];
+					Puppets::SetEngineMove(mode == "all" ? StandInMove::Mode::kAll : mode == "air" ? StandInMove::Mode::kAir : mode == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
+					++i;
+				} else if (args[i] == "clock" && i + 1 < args.size() && (args[i + 1] == "wall" || args[i + 1] == "frame")) {
+					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
+				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
+					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
 				}
 			}
-			return std::format("drive={} direction={}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
-				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent");
+			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::GetGlideClock() == Puppets::GlideClock::kWall ? "wall" : "frame", Puppets::GetGlideVertical() == Puppets::GlideVertical::kPath ? "path" : "glide",
+				Puppets::DescribeEngineMove());
+		}
+
+		// puppetlegs [process|thaw|channel|post|action|all|events]: how a puppet's legs' Speed and Direction are got to its
+		// graph (GraphChannels::Legs; events by default), so one rig session tries each: the process's fields only (50c448829), and
+		// the holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
+		// channels ran (post), the engine's move actions queued (action), channel, post and action together (all), or post with
+		// the graph's Forward or Backward locomotion told by its iSyncDirection and runForwardStart/runbackstart events (events). With
+		// no argument, the mode (and with events, how many move events were sent and taken).
+		std::string PuppetLegs(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() > 1) {
+				return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
+			}
+			if (args.size() == 1) {
+				const auto legs = GraphChannels::LegsNamed(args[0]);
+				if (!legs) {
+					return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
+				}
+				Puppets::SetLegs(*legs);
+			}
+			return Puppets::DescribeLegs();
+		}
+
+		// legsprobe start [me] [standins] [<formid hex>...] | stop | mark <text> | vars [<name>...]: the dev graph probe
+		// (GraphProbe.h; off until started). start watches our player and every friend's stand-in (or those named, up to four):
+		// every event sent to their graphs and whether it was taken, every event the graphs sent out, and every change of their
+		// locomotion and sync variables. mark puts a row of the rig's own between takes; stop writes the rows to
+		// F4Multiplayer_legs.csv (ms,who,kind,name,value,taken,thread); vars says which variables each graph lacks and which
+		// one has and another lacks. With no argument, whether it runs and its rows.
+		std::string LegsProbe(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return GraphProbe::Status();
+			}
+			if (args[0] == "stop" && args.size() == 1) {
+				return GraphProbe::Stop(DevChannel::DevFile("F4Multiplayer_legs.csv"));
+			}
+			if (args[0] == "mark" && args.size() > 1) {
+				auto text = a_args.substr(a_args.find("mark") + 4);
+				text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+				return GraphProbe::Mark(text);
+			}
+			if (args[0] == "vars") {
+				std::vector<std::string> extra;
+				for (std::size_t i = 1; i < args.size(); ++i) {
+					extra.emplace_back(args[i]);
+				}
+				return GraphProbe::Variables(extra);
+			}
+			if (args[0] != "start") {
+				return "error: usage: legsprobe [start [me] [standins] [<formid hex>...]|stop|mark <text>|vars [<name>...]]";
+			}
+			std::vector<GraphProbe::Who> who;
+			const bool everyone = args.size() == 1;
+			for (std::size_t i = everyone ? 0 : 1; i < (everyone ? 1 : args.size()); ++i) {
+				const auto arg = everyone ? std::string_view{} : args[i];
+				if (everyone || arg == "me") {
+					if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+						who.push_back({ player, "me" });
+					}
+				}
+				if (everyone || arg == "standins") {
+					for (const auto& info : RemotePlayers::List()) {
+						if (info.actor) {
+							who.push_back({ info.actor, std::format("p{}", info.id) });
+						}
+					}
+				}
+				if (!everyone && arg != "me" && arg != "standins") {
+					const auto id = ParseHex(arg);
+					const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+					if (!actor) {
+						return std::format("error: {} is no actor", arg);
+					}
+					who.push_back({ actor, std::format("{:08X}", *id) });
+				}
+			}
+			return GraphProbe::Start(who);
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
@@ -5637,6 +5772,8 @@ namespace DevCommands
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
+			Entry{ "puppetlegs", PuppetLegs },
+			Entry{ "legsprobe", LegsProbe },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "seat", Seat },
@@ -5746,6 +5883,7 @@ namespace DevCommands
 	void Frame()
 	{
 		TraceFrame();
+		GraphProbe::Frame();
 		InputFrame();
 		MenuClock::Frame();
 		MouseFrame();
