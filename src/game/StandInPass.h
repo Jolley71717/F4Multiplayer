@@ -34,10 +34,10 @@ namespace StandInPass
 	constexpr auto  LAPSE = std::chrono::milliseconds{ 300 };        // a push let go of no longer than this is still one push
 
 	// By the room a body takes on the ground (StandInSpace::CLEAR, or CLEAR_ARMOR in power armor): two bodies standing touch
-	// at about 1.4 of it (56 units, as measured), and pushing into one, walking or running, presses them to about 1.08 (43.2
-	// to 46 units, on the rig), where a walk dead-centre is held.
-	constexpr float Deep(float a_clear) { return a_clear * 1.05f; }   // closer than this, it was put into our body: no push of
-	                                                                  // ours gets there (StandInSpace's 40-unit step out from our spot is inside)
+	// at about 1.4 of it (56 units, as measured), and pushing into one, walking or running, presses them to 1.04 to 1.15 of it
+	// (41.5 to 46 units, on the rig), where a slow walk dead-centre is held some seconds.
+	constexpr float Deep(float a_clear) { return a_clear * 0.9f; }    // closer than this, it was put into our body: no push of
+	                                                                  // ours gets there
 	constexpr float Inside(float a_clear) { return a_clear * 1.3f; }  // closer than this and we are not pushing at it: it came into us
 	constexpr float Touch(float a_clear) { return a_clear * 1.6f; }   // closer than this, it can be what holds us
 	constexpr float Apart(float a_clear) { return a_clear * 1.8f; }   // this far apart, it is solid to us again

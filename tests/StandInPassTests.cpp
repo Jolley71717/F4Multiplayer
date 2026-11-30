@@ -206,7 +206,7 @@ TEST("stand-in pass: one put inside our body lets us through at once, whatever w
 
 TEST("stand-in pass: pushed into, a stand-in is a body for PASS_AFTER; deeper than a push gets, or into us while we push away, it lets us through at once")
 {
-	constexpr float RUN_INTO = 43.2f;  // how close pushing into one presses us (on the rig: 43.2 to 46, walking or running)
+	constexpr float RUN_INTO = 41.5f;  // how close pushing into one presses us (on the rig: 41.5 to 46, walking or running)
 	REQUIRE(RUN_INTO > StandInPass::Deep(CLEAR));
 	REQUIRE(RUN_INTO < StandInPass::Inside(CLEAR));
 	// running at it: held a moment, then through
@@ -227,8 +227,8 @@ TEST("stand-in pass: pushed into, a stand-in is a body for PASS_AFTER; deeper th
 		CHECK(run.through);
 		CHECK(state.why == Why::kInside);
 	}
-	// deeper than a run gets, even while pushing at it: through at once (StandInSpace's step out from our spot among them)
-	for (const float apart : { 10.0f, StandInSpace::CLEAR, StandInPass::Deep(CLEAR) - 0.5f }) {
+	// deeper than a push gets, even while pushing at it: through at once
+	for (const float apart : { 10.0f, 30.0f, StandInPass::Deep(CLEAR) - 0.5f }) {
 		State state;
 		Run   run;
 		Hold(run, state, { 0.0f, apart, 0.0f }, Pushing(), 1);
