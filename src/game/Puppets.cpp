@@ -53,7 +53,7 @@ namespace Puppets
 		};
 
 		// How a puppet's legs reach its graph (SetLegs, dev: puppetlegs; GraphChannels::Legs).
-		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kPost };
+		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kEvents };
 		// puppetlegs events: the move events sent to puppets' graphs, and of those taken (dev: puppetlegs).
 		std::atomic<std::uint32_t>       wayTold{ 0 };
 		std::atomic<std::uint32_t>       wayTaken{ 0 };

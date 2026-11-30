@@ -86,7 +86,7 @@ namespace GraphChannels
 	inline constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 
 	// How a puppet's legs' Speed and Direction are got to its graph; every mode feeds its process's fields (the channels'
-	// inputs) as kProcess does. Dev: puppetlegs. kPost is the default (the rig, 2026-11-29: the strafes look right).
+	// inputs) as kProcess does. Dev: puppetlegs. kEvents is the default (the rig, 2026-11-29: the strafes look right with kPost, and kEvents adds the backpedal).
 	enum class Legs : std::uint8_t
 	{
 		kProcess,  // only the process's fields (desiredSpeed, rotation.z): a held channel writes its last value (50c448829)
