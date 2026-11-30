@@ -77,6 +77,31 @@ namespace SaveGuard
 	// more, and its id may soon name an item of the game's (SaveStrays::Book::Release).
 	void Release(std::uint32_t a_id);
 
+	// Before a save (Session::OnBeforeSaveOrLoad): a reference of ours that stays in the world through the save, drawn as it
+	// is (a friend's stand-in, its frame copy and light, a friend's item lying here, a living copy of a friend's NPC), is kept
+	// out of it all the same: its record is dropped (Exclude) and, until the save is written (AfterSave), it carries the
+	// engine's temporary flag, with which the engine adds no record for it (ThroughSave.h has the evidence). Only for a
+	// created reference the session placed (Track; any other is refused, counted notKeptNotOurs=) that is anchored (in a
+	// cell, with a cell or worldspace to be saved under) and not deleted. False when it is not kept so: the caller takes it
+	// out of the world, as before.
+	bool KeepThroughSave(RE::TESObjectREFR* a_ref);
+
+	// Whether the reference is one kept through the save under way (KeepThroughSave): not to be let go of for it either.
+	[[nodiscard]] bool KeptThroughSave(const RE::TESObjectREFR* a_ref);
+
+	// A save's work begins (kPreSaveGame, first): anything a save before it left with the temporary flag, its end never
+	// told, has the flag taken off first.
+	void SaveBegins();
+
+	// The save is written (kPostSaveGame, on the main thread): the temporary flag comes off everything KeepThroughSave gave
+	// it. Asked again, as a safety, at the next frame, the next save and the next load (nothing is left by then).
+	void AfterSave();
+
+	// The safety: the temporary flag off anything a save left with it, its end never told (counted flagsTakenOffLate=, and
+	// warned). At the top of every frame, before any of our frame work, and first before a load, before anything of ours is
+	// let go of or handed to it (AddChange refuses a form with the flag).
+	void TakeLeftFlagsOff();
+
 	// Once a frame.
 	void Frame();
 

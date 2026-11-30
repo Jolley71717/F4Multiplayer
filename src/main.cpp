@@ -619,6 +619,7 @@ namespace
 								REX::ERROR("Frame: before the load, {}: an unknown exception", a_what);
 							}
 						};
+						step("the kept ones", [] { SaveGuard::TakeLeftFlagsOff(); });  // first: a flag a save left must be off before DespawnAll hands anything to the load
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // the player let go of: no load runs with it AI-driven
 						step("the shields", [] { WeaponFire::BeforeLoad(); });  // first: the shields Session ends below would send setghost 0 into the load
 						step("the waived prices", [] { QuestSync::BeforeLoad(); });  // a waived price is put back before the load can run frames that would set it to 0
@@ -662,6 +663,7 @@ namespace
 							}
 						};
 						step("the settlements' numbers", [] { WorkshopSync::BeforeSaveResources(); });  // first, on its own: no friend's piece's worth is saved on our workbenches
+						step("the kept ones", [] { SaveGuard::SaveBegins(); });  // before the session's: a flag an earlier save left (its end never told) comes off
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
@@ -684,6 +686,18 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostSaveGame:
 			AutoSave::OnPostSave(MessageText(a_msg));
+			// What stayed in the world through the save (friends' stand-ins and their copies) loses the engine's temporary flag
+			// before anything else runs: it is written. (A save's messages come on the main thread; posted otherwise, and the next
+			// frame's SaveGuard::Frame would take it off in any case.)
+			try {
+				if (OnMainThread()) {
+					SaveGuard::AfterSave();
+				} else {
+					MainThread::Post([] { SaveGuard::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the kept ones: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
@@ -787,6 +801,13 @@ namespace
 			return FrameWatch::Outcome::kHeld;  // a save or load is under way (counted, and logged after it)
 		}
 		workedAt = std::chrono::steady_clock::now();
+		// Before any of our frame work (Drops, Gifts, RackDisplays...): the temporary flag a save left on what stayed in the world
+		// through it, its end never told, comes off (none is left, normally).
+		try {
+			SaveGuard::TakeLeftFlagsOff();
+		} catch (...) {
+			REX::ERROR("Frame: the kept ones' flags: an exception");
+		}
 		CountFrameThread();
 		// Our work's cost per frame, part by part (the dev channel's `perf`): on the main thread only, as a frame there is one
 		// of the game's.
