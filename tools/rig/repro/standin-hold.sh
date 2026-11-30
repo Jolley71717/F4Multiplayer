@@ -13,12 +13,16 @@
 #            (StandInSpace), inside its body. Pushed: the walker moved more than SHOVE u in the SETTLE_S s after, its stick untouched.
 #            With a WALL ("x y heading": a spot with a wall behind it, facing away from the wall) the walker stands there, and then
 #            tries to walk out to either side (the stick, STEP_S s each way): pinned when it gets less than PAST u either way.
+#   corner   the walker stands in a corner (CORNER="x y z heading", in CORNER_CELL: Valentine's office by default, just inside its
+#            door: the closed door behind, a wall on the left) and the friend across its mouth, about 60 u off (CORNER_FRIEND),
+#            the gaps either side of them narrower than a body. The walker holds the stick for CORNER_S s each of three ways: along
+#            the wall, along the door, at the friend. Pinned: it got ESCAPE u no way.
 #   meet     both players run (the stick held ahead) at each other from MEET_APART u for MEET_S s, then let go; each game sees the
 #            other a moment late, so each stand-in can end up inside the other's player. Pushed: a player moved more than SHOVE u
 #            in the SETTLE_S s after letting go (nothing else moves them then).
 # Set-up, said so where it happens: both games at SanctuaryExt by console coc (CELL); players placed by console setpos (place);
 # turned by dev turnto (a look). Movement is real (the pad's stick); positions are read, never set, while a scene is judged.
-# Every scene's positions, read four times a second in both games, are kept in $REPRO_OUT/<scene>-track.tsv.
+# Every scene's positions, read about twice a second in each game, are kept in $REPRO_OUT/<scene>-<host|vm>.tsv.
 # REPRO: YES when any scene held the walker or pushed a player; NO when none did; VOID when no scene could be made.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -29,7 +33,9 @@ CELL=${CELL:-SanctuaryExt}
 SPOT=${SPOT:-"-80350 89600 7800"}; HEADING=${HEADING:-60}   # clear ground (steps.sh's bump line)
 PUSH_S=${PUSH_S:-6}; PAST=${PAST:-40}; SHOVE=${SHOVE:-8}; SETTLE_S=${SETTLE_S:-3}; STEP_S=${STEP_S:-3}
 MEET_APART=${MEET_APART:-400}; MEET_S=${MEET_S:-1.4}
-SCENES=${SCENES:-"pillar doorway arrive meet"}
+CORNER_CELL=${CORNER_CELL:-DmndValentines01}; CORNER=${CORNER:-"1570 -200 70 270"}; CORNER_FRIEND=${CORNER_FRIEND:-"1528 -158 70"}
+CORNER_S=${CORNER_S:-4}; ESCAPE=${ESCAPE:-100}
+SCENES=${SCENES:-"pillar doorway arrive meet corner"}
 HELD=""; PUSHED=""; MADE=0
 on_end dc host "pad unplug"
 on_end dc vm "pad unplug"
@@ -41,22 +47,23 @@ ahead_of() { awk -v s="$1" -v q="$2" 'BEGIN{ split(s, p, " "); split(q, b, " ");
 standin_in() { dc "$1" 'net status' | grep -oE "puppet=FF[0-9A-F]+" | head -1 | cut -d= -f2; }
 pos3() { local p; p=$(dc "$1" pos); echo "$(field "$p" x) $(field "$p" y) $(field "$p" z)"; }
 # counts <who>: what that game's own counters say of stand-ins it was held by or let through (the old step aside's, or the let-through's)
-counts() { dc "$1" 'net status' | grep -oE '(spaced|steppedAside|asideFrames|passed|passedInside|passFrames)=[0-9]+' | tr '\n' ' '; }
-# track <scene>: both games' players and stand-ins, four times a second, until untrack
+counts() { dc "$1" 'net status' | grep -oE '(spaced|steppedAside|asideFrames|letThrough|letThroughInside|letThroughFrames)=[0-9]+' | tr '\n' ' '; }
+# track <scene>: each game's player and its stand-in of the other, as fast as the dev channel answers (about twice a second:
+# a call takes about 250 ms), one sampler per game, until untrack: $REPRO_OUT/<scene>-<host|vm>.tsv
+TRACK=""
 track() {
-	local f="$REPRO_OUT/$1-track.tsv" hs vs
-	hs=$(standin_in host); vs=$(standin_in vm)
-	echo -e "ms\thost\thost's stand-in of vm\tvm\tvm's stand-in of host" > "$f"
-	( t0=$(date +%s%3N); while :; do
-		local a b c d
-		a=$(pos3 host); c=$(pos3 vm)
-		b=$(field "$(dc host "refinfo $hs")" x)" "$(field "$(dc host "refinfo $hs")" y)
-		d=$(field "$(dc vm "refinfo $vs")" x)" "$(field "$(dc vm "refinfo $vs")" y)
-		echo -e "$(( $(date +%s%3N) - t0 ))\t$a\t$b\t$c\t$d" >> "$f"; sleep 0.15
-	done ) &
-	TRACK=$!
+	local who f s
+	for who in host vm; do
+		f="$REPRO_OUT/$1-$who.tsv"; s=$(standin_in "$who")
+		echo -e "ms\t$who's player x y z\tits stand-in ($s) x y z" > "$f"
+		( t0=$(date +%s%3N); while :; do
+			a=$(pos3 "$who"); r=$(dc "$who" "refinfo $s")
+			echo -e "$(( $(date +%s%3N) - t0 ))\t$a\t$(field "$r" x) $(field "$r" y) $(field "$r" z)" >> "$f"
+		done ) &
+		TRACK="$TRACK $!"
+	done
 }
-untrack() { [ -n "$TRACK" ] && kill "$TRACK" 2>/dev/null; wait "$TRACK" 2>/dev/null; TRACK=""; }
+untrack() { local p; for p in $TRACK; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done; TRACK=""; }
 on_end untrack
 logs_since() { rsince "$1" "$2" | grep -E "stand-in (steps aside|goes back)|let through|solid to our player|put inside our player" | sed -E 's/^.*RemotePlayers: //' | head -6 | sed "s/^/  $1 log: /"; }
 
@@ -144,6 +151,26 @@ for scene in $SCENES; do
 		MADE=$((MADE + 1))
 		if { is_int "$hd" && [ "$hd" -gt "$SHOVE" ]; } || { is_int "$vd" && [ "$vd" -gt "$SHOVE" ]; }; then say "meet: PUSHED: a player moved with its stick untouched"; PUSHED="$PUSHED meet"; else say "meet: not pushed"; fi
 		bash "$RIG/dcfast.sh" both "pad unplug" >/dev/null ;;
+	corner)
+		say "corner: set-up: both games to $CORNER_CELL by console coc; the $WALKER placed in a corner at ($CORNER) (a closed door behind it, a wall on its left: found on the rig by running the stick each way from there), the $FRIEND at ($CORNER_FRIEND), across the corner's mouth (console setpos)"
+		enter_both "$CORNER_CELL" 14
+		cw=$(cut -d' ' -f4 <<<"$CORNER"); out=0
+		for way in "0 1 ahead (along the wall)" "1 0 right (along the door)" "0.7 0.7 ahead-right (at the friend)"; do
+			set -- $way; wx=$1; wy=$2; shift 2; wn="$*"
+			place "$FRIEND" $CORNER_FRIEND "$(( (cw + 225) % 360 ))"; place "$WALKER" $(cut -d' ' -f1-3 <<<"$CORNER") "$cw"; sleep 3
+			p0=$(pos_of "$WALKER"); rmark "$WALKER" corner
+			say "corner: the $WALKER at ($p0), the $FRIEND at ($(pos_of "$FRIEND")), $(dist_xy "$p0" "$(pos_of "$FRIEND")") u apart; the $WALKER holds the stick $wn for $CORNER_S s"
+			track "corner-${wn%% *}"
+			dc "$WALKER" "pad stick l $wx $wy $((CORNER_S * 1000))" >/dev/null; sleep "$CORNER_S"; sleep 0.6
+			untrack
+			d=$(drift "$WALKER" "$p0")
+			say "corner: $wn: the $WALKER moved $d u (to ($(pos_of "$WALKER"))); counts: $(counts "$WALKER")"
+			logs_since "$WALKER" corner | while read -r l; do say "$l"; done
+			is_int "$d" && [ "$d" -ge "$ESCAPE" ] && out=$((out + 1))
+			dc "$WALKER" "pad unplug" >/dev/null
+		done
+		MADE=$((MADE + 1))
+		if [ "$out" = 0 ]; then say "corner: PINNED: the $WALKER got out of the corner no way (needs $ESCAPE u)"; HELD="$HELD corner"; else say "corner: not pinned: out $out way(s) of 3"; fi ;;
 	*) say "unknown scene '$scene': skipped" ;;
 	esac
 done

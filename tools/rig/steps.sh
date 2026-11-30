@@ -8585,12 +8585,12 @@ step_slowed_friend() {
 # BUMP_TOUCH u behind that spot on the line, facing it (console setpos, said so; turned to the stand-in by dev turnto, a look).
 # The walker then pushes the pad's stick ahead (real movement; never a position set) for BUMP_PUSH_S s. Judged in the walker's game:
 # - it got through: at least BUMP_PAST u beyond the spot along the line;
-# - it was let through for its push: net status' passed= rose and the log says "pushed at player N's stand-in for ... ms: let
+# - it was let through for its push: net status' letThrough= rose and the log says "pushed at player N's stand-in for ... ms: let
 #   through it" (not before StandInPass::PASS_AFTER);
 # - once clear, the stand-in is solid again (the log's "solid to our player again"), and it stood where its friend's own player
 #   does throughout: the walker's game's `refinfo <stand-in>` within BUMP_NEAR u of the other game's own `pos`.
 # The control, before it: a walk (walkto.sh) along a line BUMP_SIDE u to the right of the one who stands. Nothing lets a player
-# who walks by through (passed= does not rise). Run both ways.
+# who walks by through (letThrough= does not rise). Run both ways.
 BUMP_SPOT=${BUMP_SPOT:-"-80350 89600 7800"}   # x y z: the SanctuaryExt marker's spot, on sneak_holster's line
 BUMP_HEADING=${BUMP_HEADING:-60}              # the line's heading, degrees: 0 along +y, 90 along +x
 BUMP_BACK=${BUMP_BACK:-300}; BUMP_ON=${BUMP_ON:-300}; BUMP_SIDE=${BUMP_SIDE:-150}; BUMP_RADIUS=${BUMP_RADIUS:-60}; BUMP_NEAR=${BUMP_NEAR:-20}
@@ -8601,7 +8601,7 @@ _bump_point() {
 }
 # _bump_ahead <"x y">: how far that point is past BUMP_SPOT along the line
 _bump_ahead() { awk -v s="$BUMP_SPOT" -v h="$BUMP_HEADING" -v q="$1" 'BEGIN{ split(s, p, " "); split(q, b, " "); if (b[1] == "") { print ""; exit } t = h * 3.14159265358979 / 180; printf "%d", (b[1] - p[1]) * sin(t) + (b[2] - p[2]) * cos(t) }'; }
-_bump_passed() { local n; n=$(field "$(dc "$1" 'net status')" passed); echo "${n:-0}"; }   # absent until the first
+_bump_passed() { local n; n=$(field "$(dc "$1" 'net status')" letThrough); echo "${n:-0}"; }   # absent until the first
 # _bump_walk <walker> <aside>: the walker put behind the spot, that far to the right of the line, and walked past it; BUMP_LAST the
 # walk's last line. 0 = arrived.
 _bump_walk() {
@@ -8644,7 +8644,7 @@ _bump_one() {
 	if is_int "$got" && [ "$got" -ge "$BUMP_PAST" ]; then
 		pass "$label: the walker got through where the other stands (real movement)" "$got u past the spot after $BUMP_PUSH_S s of the stick held ahead"
 	else
-		fail "$label: the walker got through where the other stands (real movement)" "${got:-?} u past the spot (needs $BUMP_PAST); net status: $(dc "$walker" 'net status' | grep -oE '(spaced|passed|passedInside|passFrames)=[0-9]+' | tr '\n' ' ')"
+		fail "$label: the walker got through where the other stands (real movement)" "${got:-?} u past the spot (needs $BUMP_PAST); net status: $(dc "$walker" 'net status' | grep -oE '(spaced|letThrough|letThroughInside|letThroughFrames)=[0-9]+' | tr '\n' ' ')"
 	fi
 	sleep 2
 	dc "$walker" "log flush" >/dev/null

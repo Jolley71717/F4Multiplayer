@@ -388,7 +388,7 @@
   so any number of them is the same. It replaced a step aside (0.19.0 to 0.26.0) that drew the stand-in
   a lane to the side: in a crowd or a doorway that lane was another friend or a wall, and a jostled
   player never stood still long enough for it (`src/game/StandInPass.h`, game-free, tested; `net status`
-  `passed=`, `passedInside=` and `passFrames=`; the log says each let-through and each end; dev
+  `letThrough=`, `letThroughInside=` and `letThroughFrames=`; the log says each let-through and each end; dev
   `standinpass [on|off]` switches it, and says each friend's state). Before every load,
   all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
   out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.

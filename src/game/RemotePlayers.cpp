@@ -3678,7 +3678,7 @@ namespace RemotePlayers
 		}
 		const auto  us = RE::PlayerCharacter::GetSingleton();
 		const auto  now = Clock::now();
-		std::string out = std::format("standinpass: {} passed={} inside={} passFrames={}", passOn ? "on" : "off", passedPushed, passedInside, passFrames);
+		std::string out = std::format("standinpass: {} letThrough={} inside={} frames={}", passOn ? "on" : "off", passedPushed, passedInside, passFrames);
 		for (auto& [id, player] : players) {
 			const auto actor = GetActor(player);
 			const auto controller = actor ? ControllerOf(actor) : nullptr;
@@ -4295,7 +4295,7 @@ namespace RemotePlayers
 			out += std::format(" spaced={}", spacedFrames);
 		}
 		if (passedPushed || passedInside) {
-			out += std::format(" passed={} passedInside={} passFrames={}", passedPushed, passedInside, passFrames);
+			out += std::format(" letThrough={} letThroughInside={} letThroughFrames={}", passedPushed, passedInside, passFrames);
 		}
 		if (equipmentFixesTotal) {
 			out += std::format(" gearFixes={}", equipmentFixesTotal);
