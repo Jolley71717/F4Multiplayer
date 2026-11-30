@@ -1,7 +1,7 @@
 {
  "release": "0.25.0",
  "known_issues": [],
- "updated": "2026-11-30T00:46:48+00:00",
+ "updated": "2026-11-30T06:04:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -847,6 +847,14 @@
    "desc": "A player saw a legendary black bloatfly and a legendary ghoul in their game while a friend saw normal ones, because each game rolls its own version of an enemy. Since 0.9.2 the game that runs the enemy shares its roll, and the other games use it the next time the enemy loads. An enemy that is already loaded keeps looking different until it loads again, for example after leaving and coming back."
   },
   {
+   "id": "60mn",
+   "title": "Friend's NPC in power armor: its frame copy still blinks at every save",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "64x3",
    "title": "A friend sneaking and moving glides instead of sneak-walking",
    "kind": "bug",
@@ -880,6 +888,14 @@
    "stage": 7,
    "note": "Merged; its own scene still needs a look in a running game",
    "pr": 482
+  },
+  {
+   "id": "6b8p",
+   "title": "Quest-actor twins and mirrored NPCs still blink at a save",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "6dko",
@@ -4772,6 +4788,14 @@
    "stage": 3,
    "note": "reviewed; rig session running",
    "pr": 671
+  },
+  {
+   "id": "xr75",
+   "title": "Menu badge may not come back on a kept stand-in after a save",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "xr9k",
