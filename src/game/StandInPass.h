@@ -32,9 +32,11 @@ namespace StandInPass
 	constexpr auto  PASS_AFTER = std::chrono::milliseconds{ 1500 };  // pushing at it this long: we walk through
 	constexpr auto  LAPSE = std::chrono::milliseconds{ 300 };        // a push let go of no longer than this is still one push
 
-	// By the room a body takes on the ground (StandInSpace::CLEAR, or CLEAR_ARMOR in power armor): two bodies touch at about
-	// 1.4 of it (56 units, as measured), and our own walk never takes us closer than that.
-	constexpr float Inside(float a_clear) { return a_clear * 1.3f; }  // closer than this, it was put into our body
+	// By the room a body takes on the ground (StandInSpace::CLEAR, or CLEAR_ARMOR in power armor): two bodies standing touch
+	// at about 1.4 of it (56 units, as measured), and running into one presses them to about 1.27 (51 units, on the rig).
+	constexpr float Deep(float a_clear) { return a_clear * 1.1f; }    // closer than this, it was put into our body: no walk of
+	                                                                  // ours gets there (StandInSpace's step out from our spot is inside)
+	constexpr float Inside(float a_clear) { return a_clear * 1.3f; }  // closer than this and we are not pushing at it: it came into us
 	constexpr float Touch(float a_clear) { return a_clear * 1.6f; }   // closer than this, it can be what holds us
 	constexpr float Apart(float a_clear) { return a_clear * 1.8f; }   // this far apart, it is solid to us again
 
@@ -108,17 +110,6 @@ namespace StandInPass
 			return a_state.through;
 		}
 
-		// Put inside our body: through at once, before it pushes us.
-		if (sameFloor && apart < Inside(a_clear)) {
-			a_state.through = true;
-			a_state.why = Why::kInside;
-			a_state.since = a_now;
-			a_state.began = true;
-			a_state.pushSince.reset();
-			a_state.pushLast.reset();
-			return true;
-		}
-
 		// Pushing at it: touching, and our push at all toward it (on our very spot, whichever way we push).
 		bool        pressed = false;
 		const float push = std::hypot(a_us.inputX, a_us.inputY);
@@ -130,6 +121,19 @@ namespace StandInPass
 			const float dirY = (-a_us.inputX * s + a_us.inputY * c) / push;
 			pressed = apart < StandInSpace::SAME || (toX * dirX + toY * dirY) / apart >= AHEAD;
 		}
+
+		// Put inside our body: through at once, before it pushes us. Deeper than any walk of ours takes us, whatever we do;
+		// pressed into us while we are not pushing at it, it came to us. Run into, it is a body: the push below times it.
+		if (sameFloor && (apart < Deep(a_clear) || (apart < Inside(a_clear) && !pressed))) {
+			a_state.through = true;
+			a_state.why = Why::kInside;
+			a_state.since = a_now;
+			a_state.began = true;
+			a_state.pushSince.reset();
+			a_state.pushLast.reset();
+			return true;
+		}
+
 		if (pressed) {
 			// Whether we move meanwhile does not count: in a crowd we are jostled about while held.
 			if (!a_state.pushSince || !a_state.pushLast || a_now - *a_state.pushLast > LAPSE) {

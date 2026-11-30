@@ -380,8 +380,9 @@
   shoved them in their game) pushed our body out of it, sideways and off walls and billboards. So
   once our player has pushed at a stand-in for 1.5 s (the movement input the game reads, at least
   half, toward it within 80 degrees, two bodies touching; moving meanwhile does not count against it,
-  in a crowd we are jostled), or at once when one is put closer than 1.3 bodies' room (52 units:
-  our own walk never takes us closer than 56), the stand-in's character controller gets the flag the
+  in a crowd we are jostled), or at once when one is put into our body (closer than 1.1 bodies' room,
+  44 units, which no walk of ours reaches: running into one presses to about 51; or closer than 1.3, 52
+  units, while we are not pushing at it, so it came to us), the stand-in's character controller gets the flag the
   engine's own down sets (bit 27, which lets characters through it, as a player walks through a
   downed companion), and it is taken off once we are 1.8 bodies' room (72 units) apart, never while it
   could be in our body. The stand-in stays drawn where its friend stands, and each is judged alone,

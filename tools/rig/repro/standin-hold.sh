@@ -74,12 +74,15 @@ push_at() {
 	say "$scene: set-up: the $FRIEND stands at ($s) facing back along the line, the $WALKER $((56 + 14)) u behind it facing it (console setpos)"
 	back=$(awk -v h="$(cut -d' ' -f4 <<<"$s")" 'BEGIN{ printf "%d", (h + 180) % 360 }')
 	place "$FRIEND" $(cut -d' ' -f1-3 <<<"$s") "$back"; sleep 3
+	# first well clear (a friend put on the spot the walker stood on is let through at once, and stays so until 72 u apart), then touching
+	place "$WALKER" $(along "$s" -250) "$(cut -d' ' -f4 <<<"$s")"; sleep 2
 	place "$WALKER" $(along "$s" -70) "$(cut -d' ' -f4 <<<"$s")"; sleep 3
 	si=$(standin_in "$WALKER")
 	[ -n "$si" ] || { say "$scene: no stand-in of the friend in the $WALKER's game: skipped"; return; }
 	dc "$WALKER" "turnto $si 300" >/dev/null; sleep 0.8
 	p0=$(pos_of "$WALKER"); rmark "$WALKER" "$scene"
 	say "$scene: the $WALKER at ($p0), $(ahead_of "$s" "$p0") u along the line from the friend's spot; counts: $(counts "$WALKER")"
+	dc "$WALKER" standinpass | grep -q '^standinpass:' && say "$scene: $(dc "$WALKER" standinpass | cut -c1-220)"
 	track "$scene"
 	dc "$WALKER" "pad stick l 0 1 $((PUSH_S * 1000))" >/dev/null; sleep "$PUSH_S"; sleep 0.6
 	untrack
@@ -138,6 +141,7 @@ for scene in $SCENES; do
 		place vm $(along "$SPOT $HEADING" "$((MEET_APART / 2))") "$(( (HEADING + 180) % 360 ))"; sleep 4
 		rmark host meet; rmark vm meet
 		track meet
+		dc host "turnto $(standin_in host) 300" >/dev/null; dc vm "turnto $(standin_in vm) 300" >/dev/null; sleep 0.8   # each faces the other (a look)
 		say "meet: both run at each other (the stick held ahead) for $MEET_S s, then let go"
 		bash "$RIG/dcfast.sh" both "pad stick l 0 1 $(awk -v s="$MEET_S" 'BEGIN{ printf "%d", s * 1000 }')" >/dev/null
 		sleep "$MEET_S"; sleep 0.3
