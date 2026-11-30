@@ -11,7 +11,7 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.25.0")
+set_version("0.26.0")
 add_defines('F4MP_VERSION="0.25.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
