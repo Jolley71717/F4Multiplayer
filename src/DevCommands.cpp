@@ -3077,6 +3077,61 @@ namespace DevCommands
 			return RemotePlayers::SetDrawTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// standinpass [on|off]: our player let through a friend's stand-in it is held by or that is put inside its body
+		// (StandInPass.h; on by default), or never (off: as before, for a test); with no argument, the counts and each
+		// friend's state (through and why, how long pushed, the controller's let-through flag, how far apart).
+		std::string StandInPassTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
+		// and height, and its body's collision layer and group; +bit or -bit sets or clears that flag bit first (0-31). For
+		// reading what lets characters through one another (the engine's down start sets bit 27).
+		std::string CharacterControllerFlags(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor) {
+				return "error: usage: ccflags <actorHex> [+bit|-bit]";
+			}
+			const auto process = actor->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller) {
+				return std::format("{:08X}: no character controller", actor->GetFormID());
+			}
+			if (args.size() >= 2 && args[1].size() >= 2 && (args[1][0] == '+' || args[1][0] == '-')) {
+				int bit = -1;
+				const auto text = args[1].substr(1);
+				std::from_chars(text.data(), text.data() + text.size(), bit);
+				if (bit < 0 || bit > 31) {
+					return "error: a bit is 0-31";
+				}
+				if (args[1][0] == '+') {
+					controller->flags |= 1u << bit;
+				} else {
+					controller->flags &= ~(1u << bit);
+				}
+			}
+			std::string bits;
+			for (int i = 0; i < 32; ++i) {
+				if (controller->flags & (1u << i)) {
+					bits += std::format("{}{}", bits.empty() ? "" : ",", i);
+				}
+			}
+			std::string out = std::format("{:08X}: flags={:08X} bits={} radius={:.1f} height={:.1f} state={}", actor->GetFormID(), controller->flags, bits.empty() ? "none" : bits,
+				controller->radius * RE::HK_TO_BS_SCALE, controller->height * RE::HK_TO_BS_SCALE, static_cast<std::int32_t>(controller->context.m_currentState));
+			if (const auto body = controller->GetBodyImpl()) {
+				const RE::CFilter filter{ body->m_collisionFilterInfo };
+				out += std::format(" layer={} group={} noCollision={}", static_cast<std::int32_t>(filter.GetCollisionLayer()), filter.GetSystemGroup(), filter.QNoCollision());
+			} else {
+				out += " body=none";
+			}
+			return out;
+		}
+
 		// seat <actorHex> <furnitureHex> [snap|activate] [ai] | seat <actorHex> stand|hold|free: sends a puppet (a stand-in, or an
 		// actor `puppet` made one) into furniture the way a friend's stand-in is sent (Puppets::Enter), stands it up
 		// (Puppets::StandUp), or holds or frees it by hand; then what the puppet's furniture state is. A friend's own stand-in
@@ -5776,6 +5831,8 @@ namespace DevCommands
 			Entry{ "legsprobe", LegsProbe },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
+			Entry{ "standinpass", StandInPassTest },
+			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
 			Entry{ "pathto", PathTo },
