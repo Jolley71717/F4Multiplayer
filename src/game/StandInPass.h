@@ -12,7 +12,7 @@
 // A stand-in has a body like any actor's, and it is put where its friend stands every frame: it has no AI to step out of
 // our way, and no push moves it. Two ways that went wrong (a group of five, 0.26.0):
 // - held: friends standing close round a player kept them from moving at all. Walked into dead-centre one stand-in was a
-//   pillar (two bodies touching, 56 units apart, the stick pushed for 20 s and nothing moved), a friend in a doorway shut
+//   pillar (a walk at it dead-centre pressed the two bodies to about 43 units apart and stopped there), a friend in a doorway shut
 //   it, and two friends with a gap narrower than a body between them shut it too.
 // - pushed: a stand-in put closer to us than two bodies touching (their game saw us a moment late as both moved, they came
 //   onto our spot by a door or fast travel and StandInSpace drew them a step away, or a crowd shoved them in their game)
@@ -26,16 +26,18 @@ namespace StandInPass
 	using Clock = std::chrono::steady_clock;
 	using Point = StandInSpace::Point;
 
-	constexpr float PUSHED = 0.5f;                                   // movement input that counts as pushing (keys give 1)
+	constexpr float PUSHED = 0.25f;                                  // movement input that counts as pushing (keys give 1; a slow
+	                                                                 // walk on the stick, 0.4, was held dead-centre on the rig)
 	constexpr float AHEAD = 0.17f;                                   // the cosine between our push and the way to it (80 degrees):
 	                                                                 // anything we push against at all, a friend to one side of a gap too
 	constexpr auto  PASS_AFTER = std::chrono::milliseconds{ 1500 };  // pushing at it this long: we walk through
 	constexpr auto  LAPSE = std::chrono::milliseconds{ 300 };        // a push let go of no longer than this is still one push
 
 	// By the room a body takes on the ground (StandInSpace::CLEAR, or CLEAR_ARMOR in power armor): two bodies standing touch
-	// at about 1.4 of it (56 units, as measured), and running into one presses them to about 1.27 (51 units, on the rig).
-	constexpr float Deep(float a_clear) { return a_clear * 1.1f; }    // closer than this, it was put into our body: no walk of
-	                                                                  // ours gets there (StandInSpace's step out from our spot is inside)
+	// at about 1.4 of it (56 units, as measured), and pushing into one, walking or running, presses them to about 1.08 (43.2
+	// to 46 units, on the rig), where a walk dead-centre is held.
+	constexpr float Deep(float a_clear) { return a_clear * 1.05f; }   // closer than this, it was put into our body: no push of
+	                                                                  // ours gets there (StandInSpace's 40-unit step out from our spot is inside)
 	constexpr float Inside(float a_clear) { return a_clear * 1.3f; }  // closer than this and we are not pushing at it: it came into us
 	constexpr float Touch(float a_clear) { return a_clear * 1.6f; }   // closer than this, it can be what holds us
 	constexpr float Apart(float a_clear) { return a_clear * 1.8f; }   // this far apart, it is solid to us again

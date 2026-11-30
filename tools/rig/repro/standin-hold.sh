@@ -4,8 +4,9 @@
 # stand-ins vanished for a moment, which 0.26.0 fixed), and players close together were pushed off walls and billboards.
 # The rig has two players, so this runs what two can. The walker is the player whose game is judged (WALKER, vm by default: its
 # window can be filmed); the friend is the other.
-#   pillar   the walker pushes (the pad's stick held ahead) dead-centre at the friend's stand-in, touching it, for PUSH_S s, in the
-#            open. Held: it got less than PAST u beyond where the friend stands.
+#   pillar   the walker walks (the pad's stick held ahead at WALK, a slow walk) dead-centre at the friend's stand-in, touching
+#            it, for PUSH_S s, in the open. Held: it got less than PAST u beyond where the friend stands. pillar-run: the same
+#            at a run (the stick full), which presses as close and then slides round.
 #   doorway  the same with the friend standing in a doorway (DOOR="x y z heading": the doorway's middle and the way through it,
 #            found on the rig), so the walker cannot slide round it: the stand-in with a wall either side. Skipped without DOOR.
 #   arrive   the friend comes onto the walker's spot (console moveto onto the walker's stand-in in the friend's game: where a door or
@@ -31,11 +32,11 @@ need_session
 WALKER=${WALKER:-vm}; FRIEND=$(other_game "$WALKER")
 CELL=${CELL:-SanctuaryExt}
 SPOT=${SPOT:-"-80350 89600 7800"}; HEADING=${HEADING:-60}   # clear ground (steps.sh's bump line)
-PUSH_S=${PUSH_S:-6}; PAST=${PAST:-40}; SHOVE=${SHOVE:-8}; SETTLE_S=${SETTLE_S:-3}; STEP_S=${STEP_S:-3}
+WALK=${WALK:-0.4}; PUSH_S=${PUSH_S:-6}; PAST=${PAST:-40}; SHOVE=${SHOVE:-8}; SETTLE_S=${SETTLE_S:-3}; STEP_S=${STEP_S:-3}
 MEET_APART=${MEET_APART:-400}; MEET_S=${MEET_S:-1.4}
 CORNER_CELL=${CORNER_CELL:-DmndValentines01}; CORNER=${CORNER:-"1570 -200 70 270"}; CORNER_FRIEND=${CORNER_FRIEND:-"1528 -158 70"}
 CORNER_S=${CORNER_S:-4}; ESCAPE=${ESCAPE:-100}
-SCENES=${SCENES:-"pillar doorway arrive meet corner"}
+SCENES=${SCENES:-"pillar pillar-run doorway arrive meet"}   # corner too when asked: twice the VM's game crashed in the engine on the way into Diamond City
 HELD=""; PUSHED=""; MADE=0
 on_end dc host "pad unplug"
 on_end dc vm "pad unplug"
@@ -84,10 +85,10 @@ push_at() {
 	say "$scene: the $WALKER at ($p0), $(ahead_of "$s" "$p0") u along the line from the friend's spot; counts: $(counts "$WALKER")"
 	dc "$WALKER" standinpass | grep -q '^standinpass:' && say "$scene: $(dc "$WALKER" standinpass | cut -c1-220)"
 	track "$scene"
-	dc "$WALKER" "pad stick l 0 1 $((PUSH_S * 1000))" >/dev/null; sleep "$PUSH_S"; sleep 0.6
+	dc "$WALKER" "pad stick l 0 ${STICK:-1} $((PUSH_S * 1000))" >/dev/null; sleep "$PUSH_S"; sleep 0.6
 	untrack
 	p1=$(pos_of "$WALKER"); got=$(ahead_of "$s" "$p1")
-	say "$scene: after $PUSH_S s of the stick held ahead: the $WALKER at ($p1), $got u along the line past the friend's spot (needs $PAST); counts: $(counts "$WALKER")"
+	say "$scene: after $PUSH_S s of the stick held ahead at ${STICK:-1}: the $WALKER at ($p1), $got u along the line past the friend's spot (needs $PAST); counts: $(counts "$WALKER")"
 	logs_since "$WALKER" "$scene" | while read -r l; do say "$l"; done
 	MADE=$((MADE + 1))
 	if is_int "$got" && [ "$got" -ge "$PAST" ]; then say "$scene: NOT held: the walker got past the friend"; else say "$scene: HELD: the walker did not get past the friend"; HELD="$HELD $scene"; fi
@@ -103,7 +104,8 @@ dc "$WALKER" 'standinpass' | grep -q '^standinpass:' && say "the let-through is 
 
 for scene in $SCENES; do
 	case $scene in
-	pillar) push_at pillar "$SPOT $HEADING" ;;
+	pillar) STICK=$WALK push_at pillar "$SPOT $HEADING" ;;
+	pillar-run) STICK=1 push_at pillar-run "$SPOT $HEADING" ;;
 	doorway)
 		if [ -z "$DOOR" ]; then say "doorway: no DOOR given: skipped"; else push_at doorway "$DOOR"; fi ;;
 	arrive)

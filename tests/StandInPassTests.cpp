@@ -137,12 +137,19 @@ TEST("stand-in pass: the way we push counts, not the way we look")
 		Hold(run, state, there, { .at = {}, .heading = quarter, .inputX = 0.0f, .inputY = -1.0f }, FramesIn(3s));
 		CHECK(!run.through);
 	}
-	// a light push (under PUSHED) is not one
+	// a stick barely off its middle (under PUSHED) is not a push
 	{
 		State state;
 		Run   run;
-		Hold(run, state, there, { .at = {}, .heading = quarter, .inputX = 0.0f, .inputY = 0.3f }, FramesIn(3s));
+		Hold(run, state, there, { .at = {}, .heading = quarter, .inputX = 0.0f, .inputY = 0.15f }, FramesIn(3s));
 		CHECK(!run.through);
+	}
+	// a slow walk is (a single stand-in held a slow walk at it dead-centre on the rig)
+	{
+		State state;
+		Run   run;
+		Hold(run, state, there, { .at = {}, .heading = quarter, .inputX = 0.0f, .inputY = 0.4f }, FramesIn(2s));
+		CHECK(run.through);
 	}
 }
 
@@ -197,9 +204,9 @@ TEST("stand-in pass: one put inside our body lets us through at once, whatever w
 	}
 }
 
-TEST("stand-in pass: run into, a stand-in is a body for PASS_AFTER; pressed deeper than a run gets, or into us while we push away, it lets us through at once")
+TEST("stand-in pass: pushed into, a stand-in is a body for PASS_AFTER; deeper than a push gets, or into us while we push away, it lets us through at once")
 {
-	constexpr float RUN_INTO = 51.0f;  // how close running into one presses us (on the rig)
+	constexpr float RUN_INTO = 43.2f;  // how close pushing into one presses us (on the rig: 43.2 to 46, walking or running)
 	REQUIRE(RUN_INTO > StandInPass::Deep(CLEAR));
 	REQUIRE(RUN_INTO < StandInPass::Inside(CLEAR));
 	// running at it: held a moment, then through
