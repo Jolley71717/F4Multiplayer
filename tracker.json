@@ -1,7 +1,7 @@
 {
  "release": "0.25.0",
  "known_issues": [],
- "updated": "2026-11-30T07:00:16+00:00",
+ "updated": "2026-11-30T09:00:26+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5015,7 +5015,7 @@
    "title": "A friend's stand-in vanishes for a moment on every save (quicksave, autosave)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 5,
    "note": ""
   },
   {
