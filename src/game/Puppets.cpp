@@ -53,7 +53,10 @@ namespace Puppets
 		};
 
 		// How a puppet's legs reach its graph (SetLegs, dev: puppetlegs; GraphChannels::Legs).
-		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kChannel };
+		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kPost };
+		// puppetlegs events: the move events sent to puppets' graphs, and of those taken (dev: puppetlegs).
+		std::atomic<std::uint32_t>       wayTold{ 0 };
+		std::atomic<std::uint32_t>       wayTaken{ 0 };
 
 		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
 		// animation update. With puppetlegs thaw (a4c3feb28, kept to compare on the rig) it also clears the movement
@@ -240,6 +243,10 @@ namespace Puppets
 			// (GraphChannels::MoveActionsFor: the graph has no iSyncForwardState of its own to go by).
 			bool                                  actionBackward = false;
 			float                                 actionDirection = 0.0f;
+			// puppetlegs events: whether its graph was last told its Backward locomotion (GraphChannels::BackwardFor), and when
+			// the move event is next sent again while it moves.
+			bool                                  wayBackward = false;
+			std::chrono::steady_clock::time_point wayRetell{};
 		};
 
 		std::mutex                                    lock;
@@ -708,6 +715,14 @@ namespace Puppets
 				// built again, stood up while its friend sneaked. (bIsSneaking and IsSneaking are the graph's own outputs.)
 				graph->SetGraphVariableInt(inSneakVar, sneaking ? 1 : 0);
 			}
+			// puppetlegs events (GraphChannels.h): which of its Forward and Backward locomotion it is to be in, its iSyncDirection
+			// first for the same reason (a machine entered again starts in the state it names).
+			const bool tellsWay = humanoid && GraphChannels::TellsForwardBack(legsMode.load(std::memory_order_relaxed));
+			const bool backward = tellsWay && GraphChannels::BackwardFor(a_puppet.wayBackward, motion.speed > MoveSync::START, motion.speed > GraphChannels::ACTION_FAST, motion.direction);
+			if (tellsWay) {
+				static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+				graph->SetGraphVariableInt(syncDirectionVar, backward ? 1 : 0);
+			}
 			// A dog's (CreatureGait.h): the gait and rate its owner's graph plays, its state set first for the same reason.
 			const bool dog = kind.family == MirrorGait::Family::kDog;
 			const auto dogGait = CreatureGait::Choose((motion.flags & Protocol::kOwnGait) != 0, motion.gait, motion.gaitRate, motion.speed);
@@ -789,6 +804,17 @@ namespace Puppets
 					graph->NotifyAnimationGraphImpl(VariableName(dogGait.range->event));
 				}
 			}
+			// puppetlegs events: moving, the way it goes told as it crosses between the halves, and again every WAY_RETELL (a
+			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that).
+			auto wayRetell = a_puppet.wayRetell;
+			if (tellsWay && moving && (backward != a_puppet.wayBackward || now >= wayRetell)) {
+				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
+				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
+				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
+				wayTold.fetch_add(1, std::memory_order_relaxed);
+				wayTaken.fetch_add(taken ? 1 : 0, std::memory_order_relaxed);
+				wayRetell = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_RETELL_SECONDS));
+			}
 			// What the engine's own move actions keep and our bare events do not: a jump's take-off and
 			// landing, sneaking and standing up, the end of a stagger and the attacks pick their standing or
 			// moving version by it. Set before the sneak and jump events below.
@@ -836,6 +862,8 @@ namespace Puppets
 						entry->graph = kind;
 						entry->gaitAt = now;
 						entry->appliedFlags = motion.flags;
+						entry->wayBackward = backward;
+						entry->wayRetell = wayRetell;
 						entry->lastWeaponState = weaponState;
 						entry->holsterRestarts += step.restarted;
 						entry->holsterWatch = watch;
@@ -1127,8 +1155,8 @@ namespace Puppets
 			row.flags = a_puppet.target.flags;
 			row.engine = a_puppet.engineTally;
 			row.engineHeld = engineMove.load(std::memory_order_relaxed) != StandInMove::Mode::kLet;
-			// The heading its last update gave (target.heading, not yet stepped) against the way the engine walked it since.
-			row.engineWay = GraphChannels::WayOf(a_puppet.engineTally.askedX, a_puppet.engineTally.askedY, a_puppet.target.heading);
+			// The way the engine walked it since, in its own frame as the engine's movement calls ask it (GraphChannels::LocalWayOf).
+			row.engineWay = GraphChannels::LocalWayOf(a_puppet.engineTally.askedX, a_puppet.engineTally.askedY);
 			row.legs = legsMode.load(std::memory_order_relaxed);
 			row.polls = a_puppet.polls;
 			row.heldAtPoll = a_puppet.heldAtPoll;
@@ -2401,6 +2429,12 @@ namespace Puppets
 	GraphChannels::Legs GetLegs()
 	{
 		return legsMode.load(std::memory_order_relaxed);
+	}
+
+	std::string DescribeLegs()
+	{
+		return std::format("legs={} wayTold={} wayTaken={}", GraphChannels::NameOf(legsMode.load(std::memory_order_relaxed)), wayTold.load(std::memory_order_relaxed),
+			wayTaken.load(std::memory_order_relaxed));
 	}
 
 	LegsFrom GetLegsFrom()

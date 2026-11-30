@@ -89,10 +89,12 @@ namespace Puppets
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
-	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kChannel by default). Dev: puppetlegs.
+	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kPost by default). Dev: puppetlegs.
 	// Any thread.
 	void SetLegs(GraphChannels::Legs a_legs);
 	[[nodiscard]] GraphChannels::Legs GetLegs();
+	// Dev (puppetlegs): the mode, and with events how many move events were sent to puppets' graphs and taken.
+	[[nodiscard]] std::string DescribeLegs();
 
 	enum class Kind
 	{

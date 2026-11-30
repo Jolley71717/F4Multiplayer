@@ -47,6 +47,7 @@
 #include "game/GpuWatch.h"
 #include "game/Perf.h"
 #include "game/GraphInfo.h"
+#include "game/GraphProbe.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/InjectInput.h"
@@ -1315,7 +1316,9 @@ namespace DevCommands
 		//          as the engine's channels had just written its graph; heldPoll: the process's freezeGraphLocomotionChannels then, 1
 		//          set; chDir chSpeed: what the Direction and Speed channels gave its graph then; queued: move actions we queued
 		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
-		//          turn (a clip's root motion: 0.5 a backward clip); -1 not seen or none)
+		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
+		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
+		//          -1 not seen or none)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -2985,25 +2988,84 @@ namespace DevCommands
 				Puppets::DescribeEngineMove());
 		}
 
-		// puppetlegs [process|thaw|channel|post|action|all]: how a puppet's legs' Speed and Direction are got to its graph
-		// (GraphChannels::Legs; channel by default), so one rig session tries each: the process's fields only (50c448829), and the
-		// holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
-		// channels ran (post), the engine's move actions queued (action), or channel, post and action together (all). With no
-		// argument, the mode.
+		// puppetlegs [process|thaw|channel|post|action|all|events]: how a puppet's legs' Speed and Direction are got to its
+		// graph (GraphChannels::Legs; post by default), so one rig session tries each: the process's fields only (50c448829), and
+		// the holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
+		// channels ran (post), the engine's move actions queued (action), channel, post and action together (all), or post with
+		// the graph's Forward or Backward locomotion told by its iSyncDirection and moveForward/moveBackward events (events). With
+		// no argument, the mode (and with events, how many move events were sent and taken).
 		std::string PuppetLegs(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
 			if (args.size() > 1) {
-				return "error: usage: puppetlegs [process|thaw|channel|post|action|all]";
+				return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
 			}
 			if (args.size() == 1) {
 				const auto legs = GraphChannels::LegsNamed(args[0]);
 				if (!legs) {
-					return "error: usage: puppetlegs [process|thaw|channel|post|action|all]";
+					return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
 				}
 				Puppets::SetLegs(*legs);
 			}
-			return std::format("legs={}", GraphChannels::NameOf(Puppets::GetLegs()));
+			return Puppets::DescribeLegs();
+		}
+
+		// legsprobe start [me] [standins] [<formid hex>...] | stop | mark <text> | vars [<name>...]: the dev graph probe
+		// (GraphProbe.h; off until started). start watches our player and every friend's stand-in (or those named, up to four):
+		// every event sent to their graphs and whether it was taken, every event the graphs sent out, and every change of their
+		// locomotion and sync variables. mark puts a row of the rig's own between takes; stop writes the rows to
+		// F4Multiplayer_legs.csv (ms,who,kind,name,value,taken,thread); vars says which variables each graph lacks and which
+		// one has and another lacks. With no argument, whether it runs and its rows.
+		std::string LegsProbe(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return GraphProbe::Status();
+			}
+			if (args[0] == "stop" && args.size() == 1) {
+				return GraphProbe::Stop(DevChannel::DevFile("F4Multiplayer_legs.csv"));
+			}
+			if (args[0] == "mark" && args.size() > 1) {
+				auto text = a_args.substr(a_args.find("mark") + 4);
+				text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+				return GraphProbe::Mark(text);
+			}
+			if (args[0] == "vars") {
+				std::vector<std::string> extra;
+				for (std::size_t i = 1; i < args.size(); ++i) {
+					extra.emplace_back(args[i]);
+				}
+				return GraphProbe::Variables(extra);
+			}
+			if (args[0] != "start") {
+				return "error: usage: legsprobe [start [me] [standins] [<formid hex>...]|stop|mark <text>|vars [<name>...]]";
+			}
+			std::vector<GraphProbe::Who> who;
+			const bool everyone = args.size() == 1;
+			for (std::size_t i = everyone ? 0 : 1; i < (everyone ? 1 : args.size()); ++i) {
+				const auto arg = everyone ? std::string_view{} : args[i];
+				if (everyone || arg == "me") {
+					if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+						who.push_back({ player, "me" });
+					}
+				}
+				if (everyone || arg == "standins") {
+					for (const auto& info : RemotePlayers::List()) {
+						if (info.actor) {
+							who.push_back({ info.actor, std::format("p{}", info.id) });
+						}
+					}
+				}
+				if (!everyone && arg != "me" && arg != "standins") {
+					const auto id = ParseHex(arg);
+					const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+					if (!actor) {
+						return std::format("error: {} is no actor", arg);
+					}
+					who.push_back({ actor, std::format("{:08X}", *id) });
+				}
+			}
+			return GraphProbe::Start(who);
 		}
 
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
@@ -5711,6 +5773,7 @@ namespace DevCommands
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
 			Entry{ "puppetlegs", PuppetLegs },
+			Entry{ "legsprobe", LegsProbe },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "seat", Seat },
@@ -5820,6 +5883,7 @@ namespace DevCommands
 	void Frame()
 	{
 		TraceFrame();
+		GraphProbe::Frame();
 		InputFrame();
 		MenuClock::Frame();
 		MouseFrame();

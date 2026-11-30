@@ -132,7 +132,7 @@ namespace StandInMove
 		float         applied = 0.0f;
 		float         askedZ = 0.0f;  // units up (down below 0), summed
 		float         appliedZ = 0.0f;
-		float         askedX = 0.0f;  // the asked steps summed as vectors (world units): the way the engine walked it (GraphChannels::WayOf)
+		float         askedX = 0.0f;  // the asked steps summed as vectors (units, in its own frame): the way the engine walked it (GraphChannels::LocalWayOf)
 		float         askedY = 0.0f;
 		std::uint32_t calls = 0;
 

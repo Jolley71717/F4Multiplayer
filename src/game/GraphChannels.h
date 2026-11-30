@@ -61,12 +61,32 @@
 // behind its back had it take the body over again (its activation, its hand-back and 0x140DC8500 read the flag; which call
 // re-ran it is not read). Which way of getting the legs to the graph works is tried by mode (Legs, dev: puppetlegs), all in
 // one rig session; the probe reads the flag and the channels' outputs just after the channels ran (Puppets' functor hook).
+//
+// Written after the channels ran (kPost), the graph read Direction 0.5 and the speed on every back frame, and the strafes
+// looked right; going back still drew a forward run sliding back (the rig, 2026-11-29 night). The race's graph says why
+// (Actors\Character\Behaviors\WeaponBehavior.hkx, the weapon-out locomotion every human's RaiderProject loads, read
+// from the game's own Animations archive): each of its locomotion state machines (walk, run, walk-run blend, sneak walk
+// and sneak run, ready and relaxed) has a Forward and a Backward state. The Forward state's directional blend (bound to
+// Direction) holds forward, forward-right, right, a forward-facing back-right and forward-left clips, so no Direction
+// plays a backpedal there; the Backward state's holds back-right, back, back-left, left and a backward-facing
+// forward-left. The only ways between them are the events moveBackward (Forward to Backward) and moveForward (back), and
+// each machine starts in the state its iSyncDirection names (0 Forward, 1 Backward) whenever it is entered again (a
+// move start, a gait change, a landing). Nothing in the graph raises either event or writes iSyncDirection (its only
+// Direction-driven events are moveStartRight and moveStartLeft, from an EventsFromRange modifier enabled by
+// bSyncDirection = iSyncIdleLocomotion && !bAnimationDriven: why a strafe came through), neither name is in the game's
+// executable, and the plugins' only idles that send them (under ActionMoveForward and ActionMoveBackward) are creatures'
+// (brahmin, mole rat, yao guai, bloodbug, radstag, dogmeat; DLC: hermit crab, fog crawler, swarm). And the engine's
+// Direction poll queues those actions only for a graph with an iSyncForwardState, which this graph has none of. So kEvents
+// tells the graph itself: iSyncDirection set every update before a move start, so a machine entered again starts the right
+// way, and moveBackward or moveForward sent as the Direction crosses between the halves (with the poll's band:
+// BackwardFor), again every WAY_RETELL while it moves. How the local player's own graph comes to its Backward state is
+// not read here: the dev probe (GraphProbe, `legsprobe`) logs every event its graph and a stand-in's get.
 namespace GraphChannels
 {
 	inline constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 
 	// How a puppet's legs' Speed and Direction are got to its graph; every mode feeds its process's fields (the channels'
-	// inputs) as kProcess does. Dev: puppetlegs. kChannel is the default.
+	// inputs) as kProcess does. Dev: puppetlegs. kPost is the default (the rig, 2026-11-29: the strafes look right).
 	enum class Legs : std::uint8_t
 	{
 		kProcess,  // only the process's fields (desiredSpeed, rotation.z): a held channel writes its last value (50c448829)
@@ -75,8 +95,9 @@ namespace GraphChannels
 		kPost,     // ... and the graph's Speed and Direction written right after the channels ran (the post-channel functor)
 		kAction,   // ... and the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as its poll would
 		kAll,      // kChannel, kPost and kAction together
+		kEvents,   // kPost, and the graph's Forward or Backward locomotion told by its own iSyncDirection and move events
 	};
-	inline constexpr std::array<std::string_view, 6> LEGS_NAMES{ "process", "thaw", "channel", "post", "action", "all" };
+	inline constexpr std::array<std::string_view, 7> LEGS_NAMES{ "process", "thaw", "channel", "post", "action", "all", "events" };
 
 	[[nodiscard]] constexpr std::string_view NameOf(Legs a_legs)
 	{
@@ -96,8 +117,15 @@ namespace GraphChannels
 
 	[[nodiscard]] constexpr bool Thaws(Legs a_legs) { return a_legs == Legs::kThaw; }
 	[[nodiscard]] constexpr bool KeepsChannels(Legs a_legs) { return a_legs == Legs::kChannel || a_legs == Legs::kAll; }
-	[[nodiscard]] constexpr bool WritesAfterChannels(Legs a_legs) { return a_legs == Legs::kPost || a_legs == Legs::kAll; }
+	[[nodiscard]] constexpr bool WritesAfterChannels(Legs a_legs) { return a_legs == Legs::kPost || a_legs == Legs::kAll || a_legs == Legs::kEvents; }
 	[[nodiscard]] constexpr bool QueuesActions(Legs a_legs) { return a_legs == Legs::kAction || a_legs == Legs::kAll; }
+	[[nodiscard]] constexpr bool TellsForwardBack(Legs a_legs) { return a_legs == Legs::kEvents; }
+
+	// The human weapon graph's own names for its Forward and Backward locomotion (kEvents; the comment above).
+	inline constexpr std::string_view MOVE_FORWARD_EVENT = "moveForward";
+	inline constexpr std::string_view MOVE_BACKWARD_EVENT = "moveBackward";
+	inline constexpr std::string_view SYNC_DIRECTION_VARIABLE = "iSyncDirection";  // 0 Forward, 1 Backward, as a machine is entered
+	inline constexpr float            WAY_RETELL_SECONDS = 1.0f;                     // the event sent again this often while it moves
 
 	// The engine's move actions, as its process's action queue takes them.
 	inline constexpr std::int32_t ACTION_MOVE_FORWARD = 0x63;
@@ -133,6 +161,14 @@ namespace GraphChannels
 			out.side = rightNow ? ACTION_MOVE_RIGHT : ACTION_MOVE_LEFT;
 		}
 		return out;
+	}
+
+	// Whether a graph whose locomotion was last told a_backward is to be in its Backward state (kEvents): only while it moves
+	// (a_moving), by the Direction a_direction with the engine's Direction poll's band (MoveActionsFor), a_fast over
+	// ACTION_FAST. Standing, Forward: its next start is told afresh.
+	[[nodiscard]] constexpr bool BackwardFor(bool a_backward, bool a_moving, bool a_fast, float a_direction)
+	{
+		return a_moving && MoveActionsFor(a_backward, a_fast, a_direction, a_direction).backward;
 	}
 
 	// The process's movement direction (radians, in [0, 2 pi)) that the Direction channel turns into a_direction (a turn).
@@ -181,7 +217,8 @@ namespace GraphChannels
 
 	// The way a step (a_dx, a_dy, world units) went against a_heading (radians, the engine's: 0 north, clockwise), as a turn
 	// in [0, 1) like the Direction channel's; -1 for a step under a_least long. The way the engine walked the body tells the
-	// clip it played: a backward clip's root motion goes back.
+	// clip it played: a backward clip's root motion goes back. The engine's own movement calls give their steps in the
+	// actor's frame already (LocalWayOf).
 	[[nodiscard]] inline float WayOf(float a_dx, float a_dy, float a_heading, float a_least = 0.5f)
 	{
 		if (!std::isfinite(a_dx) || !std::isfinite(a_dy) || !std::isfinite(a_heading) || std::hypot(a_dx, a_dy) < a_least) {
@@ -190,5 +227,13 @@ namespace GraphChannels
 		float turn = (std::atan2(a_dx, a_dy) - a_heading) / TURN;
 		turn -= std::floor(turn);
 		return turn >= 1.0f ? 0.0f : turn;
+	}
+
+	// The way a step the engine asked of an actor (Actor::ApplyMovementDelta's delta: in the actor's own frame, +y ahead,
+	// +x to its right) went, as a turn like the Direction channel's; -1 for a step under a_least. The probe's engWay: taking
+	// the heading off again gave the Direction fed less the heading on every row (the rig, 2026-11-29).
+	[[nodiscard]] inline float LocalWayOf(float a_dx, float a_dy, float a_least = 0.5f)
+	{
+		return WayOf(a_dx, a_dy, 0.0f, a_least);
 	}
 }

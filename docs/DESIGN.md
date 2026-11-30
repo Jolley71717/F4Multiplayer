@@ -338,14 +338,27 @@
   that night): Direction 0 and Speed 0 on every row, forward too, the agent setting its hold again between our update
   and the channels' poll on every frame. So `puppetlegs` (`GraphChannels::Legs`) tries the ways in one rig session:
   the process's fields only (`process`), the holds taken off as above (`thaw`), each channel's kept value and output
-  set to ours so that held or not it gives the graph ours (`channel`, the default: `Puppets::KeepChannels`), the
-  graph's Speed and Direction written just after the channels ran (`post`: the actor's post-channel functor,
+  set to ours so that held or not it gives the graph ours (`channel`: `Puppets::KeepChannels`), the
+  graph's Speed and Direction written just after the channels ran (`post`, the default: the actor's post-channel functor,
   `Puppets::PostChannelsHook`), the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as
   the Direction poll would for a graph with an `iSyncForwardState` (a stand-in's has none: `action`), or the last three
-  at once (`all`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
+  at once (`all`), or `post` with the graph's Forward or Backward locomotion told (`events`). That last is what the
+  rig's `post` traces (Direction 0.50, Speed ~233 going back, a forward run drawn) and the human graph itself showed:
+  in WeaponBehavior each walk and run state machine (CombatWalk, CombatRun, their blends, sneak and relaxed copies) has
+  a Forward state and a Backward state, and Forward's cyclic blend of clips by Direction holds forward, forward-right,
+  right, back-right-turned-forward and forward-left, but no backpedal: no Direction plays one there. Only the
+  `moveBackward` event takes the machine to Backward (whose blend holds the backpedal, back-left, left), and
+  `moveForward` back; a machine entered anew starts in the state its `iSyncDirection` says. Nothing in the graphs sends
+  either event, and the engine's ActionMoveBackward idles are the creatures' (brahmin, mole rat, dog...), so what tells
+  our own player's graph is not read yet; `legsprobe` (`GraphProbe`, a dev command, off until started) records every
+  event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
+  ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
+  and sends `moveBackward` or `moveForward` as its way changes and again each second while it moves
+  (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
   update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
   just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
-  is the way the clip it played goes. jitter.awk's H line counts the holds and the frames read back off the Direction
+  is the way the clip it played goes (read off the body's own-frame delta, +y ahead, with no heading taken off it: it
+  had been taken off twice). jitter.awk's H line counts the holds and the frames read back off the Direction
   fed; its P line judges each mode. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
   row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
   90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
