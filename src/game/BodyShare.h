@@ -150,6 +150,87 @@ namespace BodyShare
 		return (a_flags & BODY_DYNAMIC) != 0 && (a_flags & (BODY_KEYFRAMED | BODY_STATIC)) == 0;
 	}
 
+	// ---- which bodies are the ragdoll ----
+
+	// Every node with a physics body under a corpse's 3D, as the skeleton walk finds them (the first is the root, COM): not
+	// all of them are its ragdoll. The weapon still in a dead raider's hand has bodies of its own (its NIF's, one physics
+	// system) that are never added to the world while it is held (the rig, 2026-12-01: a shotgun's three of 21), and an
+	// item's collision can be keyframed to its bone for good. Before, any such body refused the whole corpse: an armed NPC's
+	// death was never said, nor any knock of it, nor any friend's rest laid on it.
+	struct BodyMember
+	{
+		bool          inWorld = false;   // added to the cell's physics world
+		const void*   system = nullptr;  // the physics system it belongs to (compared, never followed; null: not known)
+		std::uint32_t flags = 0;         // hknpBody::m_flags
+		std::int32_t  parent = -1;       // the nearest body above it in the walk, by index (-1: none)
+	};
+
+	enum class Ragdoll : std::uint8_t
+	{
+		kReady,       // kept: the bodies to read and lay
+		kNotYet,      // the root's system is not (all) in the world: loading, unloading, or not a ragdoll yet
+		kNotDynamic,  // the root's system has a keyframed body (the death's animation still plays) or a static one (a fixture)
+	};
+
+	struct RagdollPick
+	{
+		Ragdoll                   what = Ragdoll::kNotYet;
+		std::vector<std::size_t>  kept;     // indices into the walk's list, in its order (the root first)
+		std::vector<std::int32_t> parents;  // for each kept body, the index in `kept` of the nearest kept body above it, or -1
+		std::size_t               leftOut = 0;
+	};
+
+	// The corpse's ragdoll: the root's physics system whole (every body of it in the world, and dynamic), plus any other
+	// body that is in the world and dynamic (moved with it, as before); every other body is left out (a held weapon's, an
+	// item's keyframed to its bone), its children hung on the nearest kept body above. A body whose system is not known is
+	// a system of its own. Both games pick the same way, so a rest's bones and a copy's are the same set.
+	inline RagdollPick PickRagdoll(std::span<const BodyMember> a_bodies)
+	{
+		RagdollPick pick;
+		if (a_bodies.empty()) {
+			return pick;
+		}
+		const auto& root = a_bodies.front();
+		const auto  sameSystem = [&](std::size_t a_index) { return a_index == 0 || (root.system != nullptr && a_bodies[a_index].system == root.system); };
+		for (std::size_t i = 0; i < a_bodies.size(); ++i) {
+			if (!sameSystem(i)) {
+				continue;
+			}
+			if (!a_bodies[i].inWorld) {
+				return pick;  // kNotYet: half a ragdoll in the world is never read nor laid
+			}
+			if (!Dynamic(a_bodies[i].flags)) {
+				pick.what = Ragdoll::kNotDynamic;
+				return pick;
+			}
+		}
+		std::vector<std::int32_t> keptAs(a_bodies.size(), -1);
+		for (std::size_t i = 0; i < a_bodies.size(); ++i) {
+			const auto& body = a_bodies[i];
+			if (!sameSystem(i) && !(body.inWorld && Dynamic(body.flags))) {
+				++pick.leftOut;
+				continue;
+			}
+			// The nearest kept body above (the walk lists a parent before its children; a bad index is no parent).
+			std::int32_t above = body.parent;
+			for (std::size_t hops = 0; above >= 0 && hops < a_bodies.size(); ++hops) {
+				if (static_cast<std::size_t>(above) >= i) {
+					above = -1;
+					break;
+				}
+				if (keptAs[static_cast<std::size_t>(above)] >= 0) {
+					break;
+				}
+				above = a_bodies[static_cast<std::size_t>(above)].parent;
+			}
+			keptAs[i] = static_cast<std::int32_t>(pick.kept.size());
+			pick.kept.push_back(i);
+			pick.parents.push_back(above >= 0 && static_cast<std::size_t>(above) < i ? keptAs[static_cast<std::size_t>(above)] : -1);
+		}
+		pick.what = Ragdoll::kReady;
+		return pick;
+	}
+
 	// ---- the rest a game reports ----
 
 	// The rest's pose from our corpse's bone bodies, the root first (the first bone body: on a lying corpse the reference,

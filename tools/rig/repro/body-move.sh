@@ -72,6 +72,7 @@ RAIDER=${RAIDER:-001AE38D}     # the raider base the rig's spawn scripts use (in
 SCENE_FROM=${SCENE_FROM:-"-80300 89550"}   # just past Sanctuary's coc marker, on the road (steps.sh MARKER_SPOT)
 SCENE_TO=${SCENE_TO:-"-79600 88900"}       # on along the road (steps.sh PARK_SPOT): where the VM's player waits
 SPAWN_AT=${SPAWN_AT:-300}      # how far ahead of the host the raiders are made (an outdoor spawnenemies radius must be 256 or more)
+RAISED=${RAISED:-96}           # a raider made farther than this above or below the host is not on the road: made again
 PAIR_SIDE=${PAIR_SIDE:-120}    # the host turns this many units to the side of raider A before the second: they stand ~120 apart
 REACH_GATE=${REACH_GATE:-30}   # seconds a mover's walk has, at set-up, to get within the grab's reach of corpse A
 DEATH_FAR=${DEATH_FAR:-600}    # bodies further apart than this before a step are not one body
@@ -222,10 +223,23 @@ if [ $NPC_SOURCE = spawn ]; then
 	say "set-up: the VM's player waits at $(pos_of vm), the host's stands at $(pos_of host) facing along the road"
 	arm_host
 	# make_raider: one raider SPAWN_AT ahead of the host (dev spawnenemies), held where it stands (console setrestrained); its id
+	# on the host's ground: spawnenemies sets it on the first thing its ray down hits, and on 2026-11-28 and 12-01 that was a
+	# house's upper floor by the road, ~330 units up (its corpse out of the host's reach, the VM's copy on the road). One more
+	# than RAISED above or below the host is removed (dev remove, said) and made again farther on, up to three distances.
 	make_raider() {
-		local r; r=$(dc host "spawnenemies $RAIDER 1 $SPAWN_AT" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2)
-		[ -n "$r" ] || return 1
-		dc host "console $r.setrestrained 1" >/dev/null; echo "$r"
+		local r at hz rz radius
+		for radius in $SPAWN_AT $((SPAWN_AT + 150)) $((SPAWN_AT + 300)); do
+			r=$(dc host "spawnenemies $RAIDER 1 $radius" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2)
+			[ -n "$r" ] || continue
+			hz=$(field "$(dc host pos)" z); rz=$(field "$(dc host "refinfo $r")" z)
+			at=$(awk -v a="$hz" -v b="$rz" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", (b > a ? b - a : a - b) }')
+			if is_int "$at" && [ "$at" -le "$RAISED" ]; then
+				dc host "console $r.setrestrained 1" >/dev/null; echo "$r"; return 0
+			fi
+			say "set-up: raider $r was made ${at:-?} units off the host's height at ${radius} ahead (z=$rz, the host's $hz: on a house or a ledge): removed (dev remove), made again farther on" >&2
+			dc host "remove $r" >/dev/null; sleep 0.5
+		done
+		return 1
 	}
 	A=$(make_raider) || verdict VOID "the host's game made no raider (dev spawnenemies $RAIDER 1 $SPAWN_AT)"
 	sleep 1; dc host "turnto $A 300 aim 0 $PAIR_SIDE" >/dev/null; sleep 1

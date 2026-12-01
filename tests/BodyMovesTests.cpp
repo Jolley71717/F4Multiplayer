@@ -431,6 +431,82 @@ TEST("body poses: only a ragdoll's dynamic bodies are read or laid; keyframed (a
 	CHECK(!BodyShare::Dynamic(0));
 }
 
+TEST("body ragdoll: an armed corpse's held weapon (bodies never in the world) is left out, not the whole corpse refused")
+{
+	using BodyShare::BodyMember;
+	using BodyShare::Ragdoll;
+	constexpr std::uint32_t DYN = BodyShare::BODY_DYNAMIC;
+	int        ragdoll = 0, weapon = 0;  // two physics systems, by address only
+	const auto R = static_cast<const void*>(&ragdoll);
+	const auto W = static_cast<const void*>(&weapon);
+	// The rig's raider of 2026-12-01: COM, spine, a hand, its shotgun (three bodies of the weapon's own system, not in the
+	// world while held) under the hand, and a finger body under the weapon's.
+	std::vector<BodyMember> raider{
+		{ true, R, DYN, -1 },  // 0 COM
+		{ true, R, DYN, 0 },   // 1 SPINE2
+		{ true, R, DYN, 1 },   // 2 RArm_Hand
+		{ false, W, DYN, 2 },  // 3 Weapon
+		{ false, W, DYN, 3 },  // 4 P-Barrel
+		{ false, W, DYN, 3 },  // 5 ShotgunReceiver
+		{ true, R, DYN, 4 },   // 6 a ragdoll body the walk found under the weapon's node
+	};
+	auto pick = BodyShare::PickRagdoll(raider);
+	CHECK(pick.what == Ragdoll::kReady);
+	CHECK(pick.kept == std::vector<std::size_t>{ 0, 1, 2, 6 });
+	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2 });  // hung on the hand, the nearest kept body above
+	CHECK(pick.leftOut == 3);
+
+	// Half of the ragdoll's own system out of the world (loading, unloading): not read, not laid, whatever else is in.
+	auto loading = raider;
+	loading[1].inWorld = false;
+	CHECK(BodyShare::PickRagdoll(loading).what == Ragdoll::kNotYet);
+	loading = raider;
+	loading[0].inWorld = false;
+	CHECK(BodyShare::PickRagdoll(loading).what == Ragdoll::kNotYet);
+
+	// The death's animation still drives the ragdoll (keyframed), or a fixture's mount (static): not yet, as before.
+	auto animated = raider;
+	animated[2].flags = DYN | BodyShare::BODY_KEYFRAMED;
+	CHECK(BodyShare::PickRagdoll(animated).what == Ragdoll::kNotDynamic);
+	animated = raider;
+	animated[0].flags = BodyShare::BODY_STATIC;
+	CHECK(BodyShare::PickRagdoll(animated).what == Ragdoll::kNotDynamic);
+
+	// An item of another system keyframed to its bone, in the world, is left out too; one that is dynamic and in the
+	// world is moved with the ragdoll, as every body was before.
+	auto keyed = raider;
+	keyed[3] = { true, W, DYN | BodyShare::BODY_KEYFRAMED, 2 };
+	keyed[4] = { true, W, DYN, 3 };
+	pick = BodyShare::PickRagdoll(keyed);
+	CHECK(pick.what == Ragdoll::kReady);
+	CHECK(pick.kept == std::vector<std::size_t>{ 0, 1, 2, 4, 6 });
+	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2, 3 });
+	CHECK(pick.leftOut == 2);
+
+	// A corpse with every body its ragdoll's: all kept, parents as walked (the plugin NPCs the rig laid on 2026-11-28).
+	const std::vector<BodyMember> bare(raider.begin(), raider.begin() + 3);
+	pick = BodyShare::PickRagdoll(bare);
+	CHECK(pick.what == Ragdoll::kReady);
+	CHECK(pick.kept.size() == 3);
+	CHECK(pick.leftOut == 0);
+
+	// Systems not known: each body its own. The root must be in the world; the rest kept when in it and dynamic.
+	std::vector<BodyMember> unknown{ { true, nullptr, DYN, -1 }, { false, nullptr, DYN, 0 }, { true, nullptr, DYN, 1 }, { true, nullptr, BodyShare::BODY_KEYFRAMED, 0 } };
+	pick = BodyShare::PickRagdoll(unknown);
+	CHECK(pick.what == Ragdoll::kReady);
+	CHECK(pick.kept == std::vector<std::size_t>{ 0, 2 });
+	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0 });
+	unknown[0].inWorld = false;
+	CHECK(BodyShare::PickRagdoll(unknown).what == Ragdoll::kNotYet);
+
+	// Nothing, or a parent index that points forward or out of the list: no crash, no parent.
+	CHECK(BodyShare::PickRagdoll({}).what == Ragdoll::kNotYet);
+	const std::vector<BodyMember> bad{ { true, R, DYN, 5 }, { true, R, DYN, 1 }, { true, R, DYN, 99 } };
+	pick = BodyShare::PickRagdoll(bad);
+	CHECK(pick.what == Ragdoll::kReady);
+	CHECK(pick.parents == std::vector<std::int32_t>{ -1, -1, -1 });
+}
+
 // --- come to rest -------------------------------------------------------------------------------------------------
 
 TEST("body rest watch: still for 600 ms is at rest; a slow slide is not; ten seconds is enough; never before the fall's minimum")

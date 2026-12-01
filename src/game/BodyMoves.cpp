@@ -77,8 +77,10 @@ namespace BodyMoves
 		{
 			std::uint32_t deathRestsSent = 0, knockRestsSent = 0, restsHeard = 0, holdsHeard = 0, letGosHeard = 0, afterHand = 0;
 			std::uint32_t laid = 0, already = 0, far = 0, failed = 0, watchesLost = 0, held = 0, rigid = 0, notDynamic = 0;
+			std::uint32_t leftOut = 0;  // reads of a corpse with bodies that are not its ragdoll's (a held weapon's), left out
 		} counts;
-		std::uint32_t logged = 0;
+		std::uint32_t                     logged = 0;
+		std::unordered_set<std::uint32_t> leftOutLogged;  // the corpses that line was said for
 
 		void Log(const std::string& a_line)
 		{
@@ -267,22 +269,43 @@ namespace BodyMoves
 			if (!a_physics.world || !a_physics.np) {
 				return std::nullopt;
 			}
-			auto bones = BonesOf(root);
+			const auto bones = BonesOf(root);
 			if (bones.empty()) {
 				return std::nullopt;
 			}
+			// The ragdoll is the root's physics system, whole and dynamic (a keyframed body is an animation's: the death's
+			// still playing; a static one a fixture's), and any other dynamic body in the world. The rest are left out: the
+			// weapon in a dead raider's hand has bodies that are never in the world, and refused every armed corpse
+			// (BodyShare::PickRagdoll).
+			std::vector<BodyShare::BodyMember> members;
+			members.reserve(bones.size());
 			for (const auto& bone : bones) {
-				if (!bone.body || !bone.collision || bone.id == NO_BODY || !a_physics.world->IsBodyAdded(IdOf(bone.id))) {
-					return std::nullopt;
-				}
+				const bool in = bone.body && bone.collision && bone.id != NO_BODY && a_physics.world->IsBodyAdded(IdOf(bone.id));
+				members.push_back({ .inWorld = in, .system = bone.collision ? static_cast<const void*>(bone.collision->system.get()) : nullptr,
+					.flags = bone.body ? FlagsOf(bone.body) : 0, .parent = bone.parent });
 			}
-			// A ragdoll's bodies are dynamic; a keyframed one is an animation's (the death's still playing), a static one a
-			// fixture's: neither read as a rest nor laid.
-			if (!std::ranges::all_of(bones, [](const Bone& a_bone) { return BodyShare::Dynamic(FlagsOf(a_bone.body)); })) {
+			const auto pick = BodyShare::PickRagdoll(members);
+			if (pick.what == BodyShare::Ragdoll::kNotDynamic) {
 				++counts.notDynamic;
+			}
+			if (pick.what != BodyShare::Ragdoll::kReady) {
 				return std::nullopt;
 			}
-			return bones;
+			std::vector<Bone> kept;
+			kept.reserve(pick.kept.size());
+			for (std::size_t i = 0; i < pick.kept.size(); ++i) {
+				auto bone = bones[pick.kept[i]];
+				bone.parent = pick.parents[i];
+				kept.push_back(bone);
+			}
+			if (pick.leftOut != 0) {
+				++counts.leftOut;
+				if (leftOutLogged.size() < LOGGED && leftOutLogged.insert(a_actor->GetFormID()).second) {
+					Log(std::format("{:08X}: {} of its {} bodies are not its ragdoll's (not in the world: a held weapon's, an item's) and are left out",
+						a_actor->GetFormID(), pick.leftOut, bones.size()));
+				}
+			}
+			return kept;
 		}
 
 		std::optional<std::vector<Read>> ReadAll(const std::vector<Bone>& a_bones)
@@ -381,6 +404,9 @@ namespace BodyMoves
 					// Dying still, or unloaded mid-fall: waits (dying), else lost once the window would be over.
 					if (a_now - a_watch.watch.Start() >= BodyShare::DEATH_FALL + BodyShare::REST_GIVE_UP) {
 						++counts.watchesLost;
+						Log(std::format("{:08X}'s death was never said: its corpse was not read in {} s ({})", a_watch.id,
+							std::chrono::duration_cast<std::chrono::seconds>(BodyShare::DEATH_FALL + BodyShare::REST_GIVE_UP).count(),
+							!actor ? "not loaded" : a_watch.local == held ? "our player holds it" : !bones ? "no ragdoll whole in the world, or not dead here" : "a bone body unreadable"));
 						return true;
 					}
 					return false;
@@ -716,8 +742,8 @@ namespace BodyMoves
 	{
 		std::scoped_lock l{ lock };
 		const auto& c = counts;
-		return std::format("bodyRests={}/{} bodyKnocks={} bodyPosed={}/{}/{} bodyFar={} bodyWaiting={} bodyWatches={} bodyLost={} bodyLinks={} bodyHolds={} bodyLetGos={} bodyAfterHand={} bodyHeld={} bodyRigid={} bodyNotDynamic={}",
+		return std::format("bodyRests={}/{} bodyKnocks={} bodyPosed={}/{}/{} bodyFar={} bodyWaiting={} bodyWatches={} bodyLost={} bodyLinks={} bodyHolds={} bodyLetGos={} bodyAfterHand={} bodyHeld={} bodyRigid={} bodyNotDynamic={} bodyLeftOut={}",
 			c.deathRestsSent, c.restsHeard, c.knockRestsSent, c.laid, c.already, c.failed, c.far, receiver.Waiting(), watches.size(), c.watchesLost, links.Size(), c.holdsHeard,
-			c.letGosHeard, c.afterHand, c.held, c.rigid, c.notDynamic);
+			c.letGosHeard, c.afterHand, c.held, c.rigid, c.notDynamic, c.leftOut);
 	}
 }
