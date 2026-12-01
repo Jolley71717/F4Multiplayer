@@ -606,8 +606,12 @@ namespace CopyHealth
 				return to - a_health;
 			}
 			entry.raiseSince.reset();
+			// Less than rounding below where it stands: nothing yet, and where it stands is kept. Before, it followed each such
+			// sliver down, so a burn that takes a little every frame (a friend's Molotov's fire set off here, at 140 frames a
+			// second) wore a copy down a few hundredths a frame with nothing given back: on the rig a raider's copy stood at
+			// 27 while the raider kept its 30 in the game that ran it. Measured from where it stands, the slivers add up to a
+			// drop, judged as any other.
 			if (a_health >= *entry.health - SLACK) {
-				entry.health = (std::min)(*entry.health, a_health);
 				entry.dropSince.reset();
 				return 0.0f;
 			}
