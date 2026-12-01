@@ -1368,12 +1368,12 @@ TEST("copy health: a copy's drop is judged after a tenth of a second, kept aroun
 	const CopyHealth::Clock::time_point t0{};
 	Book book;
 
-	// First seen: where it stands. Losing less than rounding is kept (gaining with no report is taken back:
-	// CopyGainsTests.cpp).
+	// First seen: where it stands. Losing less than rounding is nothing, and where it stands is kept (gaining with no report
+	// is taken back: CopyGainsTests.cpp).
 	CHECK(book.Check(RAIDER_1, 30.0f, t0) == 0.0f);
 	CHECK(book.Health(RAIDER_1) == std::optional{ 30.0f });
 	CHECK(book.Check(RAIDER_1, 29.97f, t0 + milliseconds{ 100 }) == 0.0f);
-	CHECK(book.Health(RAIDER_1) == std::optional{ 29.97f });
+	CHECK(book.Health(RAIDER_1) == std::optional{ 30.0f });
 	book.Set(RAIDER_1, 30.0f);
 
 	// A drop with no hit of ours: given back once it has stood a tenth of a second, all of it.
@@ -1415,4 +1415,40 @@ TEST("copy health: a copy's drop is judged after a tenth of a second, kept aroun
 		book.Set(0x0003A000 + i, 10.0f);
 	}
 	CHECK(book.Size() == CopyHealth::MAX_COPIES);
+}
+
+TEST("copy health: a burn that takes less than rounding each frame (a friend's Molotov's fire at 140 frames a second) is given back once it adds up, and never wears the copy down")
+{
+	// 0.27.0-rc1 soak: the friend's raider's Molotovs, set off in the host's game, left a fire by the host's copies of it
+	// and its mates. Each frame took a few hundredths, less than rounding (SLACK), and each was followed down as where the
+	// copy stood; only the frames that took more were given back. The host's copy stood at 27 a minute later, the raider
+	// at 30 in the friend's game, and nothing ever told the host otherwise (its runner's health never changed).
+	using CopyHealth::Book;
+	const CopyHealth::Clock::time_point t0{};
+	const auto                          frame = std::chrono::microseconds{ 7143 };  // 140 frames a second
+	constexpr float                     PER_FRAME = 0.03f;                          // a burn of 4.2 health a second
+	static_assert(PER_FRAME < CopyHealth::SLACK);
+	Book  book;
+	float health = 30.0f;
+	CHECK(book.Check(RAIDER_1, health, t0, 30.0f) == 0.0f);
+	float least = health;
+	auto  now = t0;
+	for (int i = 0; i < 140 * 60; ++i) {  // a minute in the fire
+		now += frame;
+		health -= PER_FRAME;
+		health += book.Check(RAIDER_1, health, now, 30.0f);  // CopyWatch gives back what Check says
+		least = (std::min)(least, health);
+	}
+	CHECK(health >= 30.0f - CopyHealth::SLACK);  // where it stood before the fire, give or take rounding
+	CHECK(least >= 29.0f);                       // given back every tenth of a second or so, never more than a sliver short
+	CHECK(book.Health(RAIDER_1) == std::optional{ 30.0f });
+
+	// Our player's hits in the fire are still ours, and go to the NPC's game.
+	book.OurHit(RAIDER_1, now, 10.0f);
+	now += frame;
+	health -= 10.0f + PER_FRAME;
+	CHECK(book.Check(RAIDER_1, health, now, 30.0f) == 0.0f);
+	const auto sent = book.TakeOurs(RAIDER_1, now);
+	REQUIRE(sent);
+	CHECK(std::abs(sent->amount - 10.0f) < 0.01f);
 }
