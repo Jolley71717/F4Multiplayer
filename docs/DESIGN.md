@@ -354,7 +354,7 @@
   event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
   ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
   and sends `runbackstart` or `runForwardStart` (what `legsprobe` saw our own player's graph get; it refused
-  `moveBackward` and `moveForward`) as its way changes and again each second while it moves, not in the air or crouched
+  `moveBackward` and `moveForward`) while it moves, not in the air or crouched: going back on every update (each way into the Run, a set-off, a gait event, a landing, a draw, enters its Forward state whatever `iSyncDirection` says, and the Backward one refuses the event: `GraphChannels::TellWay`), forward as its way changes and again each second
   (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
   update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
   just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
@@ -574,6 +574,7 @@
   stand-in's left thigh is watched (`HolsterWatch`, the bone read `ArmorFrames::Stride` uses): while it should walk
   crouched and the thigh has stood still for 0.6 s, the start is sent again, five times at most. Legs that move are
   never set off again, so a walk that went on through the holster replays no clip. Not proven in a game.
+- A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
