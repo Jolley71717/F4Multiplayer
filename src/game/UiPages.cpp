@@ -1212,7 +1212,6 @@ namespace UiPages
 		}
 
 		void ShowSessionOptions(std::size_t a_page);
-		void ShowSessionOptions(std::size_t a_page);
 		void ShowGroupPage(std::size_t a_page);
 		void ShowChoicePage(std::size_t a_page);
 

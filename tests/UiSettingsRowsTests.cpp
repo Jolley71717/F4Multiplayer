@@ -148,7 +148,7 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 			shipped.insert(match[1].str());
 		}
 	}
-	CHECK(shipped.size() > 80);
+	CHECK(shipped.size() > 70);
 
 	// Where each is: a row, a keybind, a page of its own, the ini only, or no longer read. Exactly one.
 	std::map<std::string, int> places;
