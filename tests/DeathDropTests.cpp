@@ -120,32 +120,80 @@ TEST("death drops: two bodies are watched apart, and a full book makes room by t
 	CHECK(full.Watches(0x1001));
 }
 
-TEST("death drops: a drop's pickup is judged on a later sweep, asked again while it lies there, and failed only after TRIES asks")
+TEST("death drops: a drop asked for is judged by what the body holds, asked again while it lies there, and failed only after TRIES asks")
 {
 	DeathDropRules::Book book;
 	const auto           t0 = Clock::now();
 	constexpr std::uint32_t GUN = 0x00401234;  // a handle's value: its slot and that slot's age
+	constexpr std::uint32_t PIPE = 0x00024F55;
 	book.Add(GUARD, t0);
 	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
-	book.Asked(GUARD, GUN);
-	CHECK(book.Look(GUARD, GUN, false) == Step::kLanded);  // off the ground by the next sweep: put back, counted once
-	CHECK(book.Look(GUARD, GUN, false) == Step::kNothing);
-	CHECK(book.Look(GUARD, GUN, true) == Step::kNothing);   // settled: never asked again
+	book.Asked(GUARD, GUN, PIPE, 0);  // the body held none of it
+	CHECK(book.Look(GUARD, GUN, true) == Step::kNothing);  // asked for: judged by Settle from now on
+	const std::vector<DeathDropRules::Book::Pending> gun{ { GUN, PIPE } };
+	CHECK(book.Asking(GUARD) == gun);
+	CHECK(book.Settle(GUARD, GUN, true, 0) == Step::kTry);  // still lying, not in the body (a pickup the engine finishes late): again
+	book.Asked(GUARD, GUN, PIPE, 0);
+	CHECK(book.Settle(GUARD, GUN, false, 1) == Step::kLanded);  // in the body: put back, counted once
+	CHECK(book.Settle(GUARD, GUN, false, 1) == Step::kNothing);
+	CHECK(book.Asking(GUARD).empty());
 
 	constexpr std::uint32_t BATON = 0x00405678;
-	for (std::uint8_t i = 0; i < DeathDropRules::TRIES; ++i) {
-		CHECK(book.Look(GUARD, BATON, true) == Step::kTry);  // still lying after an ask (a pickup the engine finishes late): again
-		book.Asked(GUARD, BATON);
-	}
-	CHECK(book.Look(GUARD, BATON, true) == Step::kFailed);
-	CHECK(book.Look(GUARD, BATON, true) == Step::kNothing);  // failed once, and left
+	CHECK(book.Look(GUARD, BATON, true) == Step::kTry);
+	book.Asked(GUARD, BATON, 0x0008E736, 0);
+	CHECK(book.Settle(GUARD, BATON, true, 0) == Step::kTry);
+	book.Asked(GUARD, BATON, 0x0008E736, 0);
+	CHECK(book.Settle(GUARD, BATON, true, 0) == Step::kTry);
+	book.Asked(GUARD, BATON, 0x0008E736, 0);
+	static_assert(DeathDropRules::TRIES == 3);
+	CHECK(book.Settle(GUARD, BATON, true, 0) == Step::kFailed);
+	CHECK(book.Settle(GUARD, BATON, true, 0) == Step::kNothing);  // failed once, and left
 
 	constexpr std::uint32_t AMMO = 0x00409ABC;
 	CHECK(book.Look(GUARD, AMMO, true) == Step::kTry);  // asked for but not asked yet (the actor wasn't ready)
+	CHECK(book.Look(GUARD, AMMO, true) == Step::kTry);
 	CHECK(book.Look(GUARD, AMMO, false) == Step::kNothing);  // a player took it first: not ours to count
 	CHECK(book.Look(GUARD, 0x0040DEF0, false) == Step::kNothing);  // never seen lying
 	CHECK(book.Look(RAIDER, GUN, true) == Step::kNothing);  // a body not watched
+	CHECK(book.Settle(RAIDER, GUN, true, 0) == Step::kNothing);
 	CHECK(book.TakeUnsettled() == 0);
+}
+
+TEST("death drops: a put-back is seen in the body even when the engine takes it out of the dropped-item list")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	constexpr std::uint32_t GUN = 0x00401234;
+	constexpr std::uint32_t PIPE = 0x00024F55;
+	book.Add(GUARD, t0);
+	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
+	book.Asked(GUARD, GUN, PIPE, 1);  // a guard that carried a second pipe gun
+	// The next sweep: the list no longer names it (the reference is gone), and Asking still hands it out.
+	CHECK(book.Asking(GUARD).size() == 1);
+	CHECK(book.Settle(GUARD, GUN, false, 2) == Step::kLanded);
+	CHECK(book.Due(t0 + DeathDropRules::WATCH + 1ms).empty());
+	CHECK(book.TakeUnsettled() == 0);  // landed, so not counted failed at the watch's end
+}
+
+TEST("death drops: a late pickup that left the reference lying is never asked again once the body holds more")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	constexpr std::uint32_t GUN = 0x00401234;
+	constexpr std::uint32_t PIPE = 0x00024F55;
+	book.Add(GUARD, t0);
+	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
+	book.Asked(GUARD, GUN, PIPE, 0);
+	CHECK(book.Settle(GUARD, GUN, true, 0) == Step::kTry);  // nothing landed yet: asked again
+	book.Asked(GUARD, GUN, PIPE, 0);
+	CHECK(book.Settle(GUARD, GUN, true, 1) == Step::kLanded);  // in the body though the reference still lies: no third ask
+	CHECK(book.Settle(GUARD, GUN, true, 1) == Step::kNothing);
+	// The baseline is the first ask's: a later ask's count (one already in) never moves it.
+	constexpr std::uint32_t BATON = 0x00405678;
+	CHECK(book.Look(GUARD, BATON, true) == Step::kTry);
+	book.Asked(GUARD, BATON, 0x0008E736, 0);
+	book.Asked(GUARD, BATON, 0x0008E736, 1);
+	CHECK(book.Settle(GUARD, BATON, true, 1) == Step::kLanded);
 }
 
 TEST("death drops: a drop's state is its body's, keyed by handle: a reused form ID or handle value on the next body is asked for again")
@@ -155,8 +203,8 @@ TEST("death drops: a drop's state is its body's, keyed by handle: a reused form 
 	constexpr std::uint32_t GUN = 0x00401234;
 	book.Add(GUARD, t0);
 	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
-	book.Asked(GUARD, GUN);
-	CHECK(book.Look(GUARD, GUN, false) == Step::kLanded);
+	book.Asked(GUARD, GUN, 0x00024F55, 0);
+	CHECK(book.Settle(GUARD, GUN, false, 1) == Step::kLanded);
 	// The same value for another body's drop, at once or after the guard's watch ended: its own, asked for.
 	book.Add(RAIDER, t0 + 1s);
 	CHECK(book.Look(RAIDER, GUN, true) == Step::kTry);
@@ -173,7 +221,7 @@ TEST("death drops: a pickup asked and never seen land before the watch ends is c
 	const auto           t0 = Clock::now();
 	book.Add(GUARD, t0);
 	CHECK(book.Look(GUARD, 0x00401234, true) == Step::kTry);
-	book.Asked(GUARD, 0x00401234);
+	book.Asked(GUARD, 0x00401234, 0x00024F55, 0);
 	CHECK(book.Look(GUARD, 0x00405678, true) == Step::kTry);  // never asked: not counted
 	CHECK(book.Due(t0 + DeathDropRules::WATCH + 1ms).empty());
 	CHECK(book.TakeUnsettled() == 1);

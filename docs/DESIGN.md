@@ -2201,8 +2201,10 @@ NPC alive in both. A ground weapon is only the game's it fell in, so each player
 watches each NPC that dies (its own sink: WorldSync's leaves a friend's copies out) for 8 s and picks each loose drop of
 its own back into the body with the engine's pickup (`Actor::PickUpObject`, which keeps the item's mods), one a sweep
 through the gear rules (`OwnGear::Change::kDeathDrop`: a friend's stand-in and a mirrored copy too, never our player) and
-the item-work gate below. A pickup is judged on the next sweep (the engine may finish it a frame or two late) and asked
-again while the drop still lies there, three times at most. Each body keeps its drops' state by the drop's handle and
+the item-work gate below. A pickup is judged on the next sweep (the engine may finish it a frame or two late) by what the
+body holds, not by its dropped-item list (the engine may take the entry out as it picks the item up): more of the drop's
+base than before the first ask is put back, and never asked again, so a late pickup can't add a second one. Still lying
+and not in the body, it is asked again, three times at most. Each body keeps its drops' state by the drop's handle and
 forgets it with the body: the pickup frees the drop's form ID and the engine hands it out again, often to the next body's
 drop. While our player has the body's loot menu open nothing is put back (the menu lists the drop as an entry of its own,
 on the reference lying there), and the watch runs on until 8 s after the menu closes. Every body then holds its whole roll,

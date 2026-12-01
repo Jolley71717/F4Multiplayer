@@ -50,6 +50,15 @@ namespace DeathDrops
 
 		DeathSink sink;
 
+		// A handle from its value (the engine's ObjectRefHandle is that 32-bit value).
+		RE::ObjectRefHandle HandleOf(std::uint32_t a_raw)
+		{
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(a_raw));
+			std::memcpy(&handle, &a_raw, sizeof(a_raw));
+			return handle;
+		}
+
 		// The engine's list of what an actor dropped (ExtraDroppedItemList, extra data 0x39), 1.11.240: after BSExtraData's 0x18
 		// bytes a BSSimpleList<ObjectRefHandle>, its head node in place (the handle at +0x18, the next node at +0x20) and each
 		// further node {handle at +0, next at +8} (read from its constructor +2A8500 and destructor +2BC760, which releases each
@@ -66,10 +75,7 @@ namespace DeathDrops
 				std::uint32_t raw = 0;
 				std::memcpy(&raw, a_handle, sizeof(raw));
 				if (raw != 0) {
-					RE::ObjectRefHandle handle;
-					static_assert(sizeof(handle) == sizeof(raw));
-					std::memcpy(&handle, &raw, sizeof(raw));
-					out.emplace_back(handle, raw);
+					out.emplace_back(HandleOf(raw), raw);
 				}
 			};
 			const auto base = reinterpret_cast<const std::byte*>(extra);
@@ -126,9 +132,53 @@ namespace DeathDrops
 			}
 		}
 
-		// One watched body: each loose drop of its own picked up into it again, one ask a sweep. A pickup is judged on a
-		// later sweep (the engine may finish it a frame or two late), asked again while it still lies there, and counted
-		// failed only after DeathDropRules::TRIES asks.
+		// How many of a_base the actor's inventory holds (every stack, equipped or not).
+		std::int64_t Holds(RE::TESObjectREFR* a_actor, std::uint32_t a_base)
+		{
+			const auto list = a_actor->inventoryList;
+			if (!list || a_base == 0) {
+				return 0;
+			}
+			std::int64_t n = 0;
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (entry.object && entry.object->GetFormID() == a_base) {
+					n += entry.GetCount();
+				}
+			}
+			return n;
+		}
+
+		bool LyingLoose(RE::Actor* a_actor, std::uint32_t a_key)
+		{
+			const auto ref = HandleOf(a_key).get();
+			return DeathDropRules::Judge(FactsOf(a_actor, ref.get())) == DeathDropRules::Verdict::kBack;
+		}
+
+		// The engine's pickup of a drop into the body, through the gear rules (a friend's stand-in and a mirrored copy
+		// included, never our player) and the item-work gate (its 3D loaded and settled, its cell attached: ItemWork.h).
+		// Nothing when either says no: the next sweep asks again.
+		void Ask(RE::Actor* a_actor, std::uint32_t a_id, std::uint32_t a_key, RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref || !Equipment::MayChange(a_actor, OwnGear::Change::kDeathDrop) || !Equipment::ReadyForItems(a_actor, "DeathDrops put-back")) {
+				return;
+			}
+			const auto base = a_ref->GetObjectReference();
+			const auto baseId = base ? base->GetFormID() : 0;
+			const auto count = CountOf(a_ref);
+			const auto itemId = a_ref->GetFormID();
+			book.Asked(a_id, a_key, baseId, Holds(a_actor, baseId));
+			a_actor->PickUpObject(a_ref, count, false);
+			Equipment::ItemWorkDone(a_actor);
+			if (logged.size() < LOGGED || logged.contains(a_id)) {
+				logged.insert(a_id);
+				REX::INFO("DeathDrops: {:08X} dropped {:08X} (base {:08X} x{}) as it died; picking it back up into the body, as every game does", a_id, itemId, baseId, count);
+			}
+		}
+
+		// One watched body. First the drops asked for on earlier sweeps, judged by what the body holds now (DeathDropRules::
+		// Book::Settle), whether its dropped-item list still names them or not. Then the drops the list names that were never
+		// asked for. At most one ask a sweep: the next waits for this one's item work to settle (ItemWork.h).
 		void Sweep(std::uint32_t a_id, Clock::time_point a_now)
 		{
 			using DeathDropRules::Step;
@@ -137,7 +187,8 @@ namespace DeathDrops
 				return;
 			}
 			const auto drops = DroppedBy(actor);
-			if (drops.empty()) {
+			const auto asking = book.Asking(a_id);
+			if (drops.empty() && asking.empty()) {
 				return;
 			}
 			if (WorldSync::ContainerMenuOn(a_id)) {
@@ -150,27 +201,38 @@ namespace DeathDrops
 				}
 				return;
 			}
-			const bool ash = actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef);
 			bool asked = false;
+			for (const auto& pending : asking) {
+				const auto ref = HandleOf(pending.key).get();
+				const bool lying = LyingLoose(actor, pending.key);
+				switch (book.Settle(a_id, pending.key, lying, Holds(actor, pending.base))) {
+				case Step::kLanded:
+					++putBack;
+					break;
+				case Step::kFailed:
+					++failed;
+					REX::WARN("DeathDrops: {:08X}'s drop {:08X} still lies there, not in the body, after {} pickups: left", a_id, ref ? ref->GetFormID() : 0,
+						DeathDropRules::TRIES);
+					break;
+				case Step::kTry:
+					if (!asked) {
+						asked = true;
+						Ask(actor, a_id, pending.key, ref.get());
+					}
+					break;
+				default:
+					break;
+				}
+			}
+			const bool ash = actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef);
 			for (const auto& [handle, key] : drops) {
 				const auto ref = handle.get();
-				const auto facts = FactsOf(actor, ref.get());
-				const auto verdict = DeathDropRules::Judge(facts);
+				const auto verdict = DeathDropRules::Judge(FactsOf(actor, ref.get()));
 				if (verdict == DeathDropRules::Verdict::kLeave) {
 					continue;  // a quest's, a plugin's, not an item, or far off: as it is
 				}
-				const auto step = book.Look(a_id, key, verdict == DeathDropRules::Verdict::kBack);
-				if (step == Step::kLanded) {
-					++putBack;
+				if (book.Look(a_id, key, verdict == DeathDropRules::Verdict::kBack) != Step::kTry || asked) {
 					continue;
-				}
-				if (step == Step::kFailed) {
-					++failed;
-					REX::WARN("DeathDrops: {:08X}'s drop {:08X} still lies there after {} pickups: left", a_id, ref ? ref->GetFormID() : 0, DeathDropRules::TRIES);
-					continue;
-				}
-				if (step != Step::kTry || asked) {
-					continue;  // one ask a sweep: the next waits for this one's item work to settle (ItemWork.h)
 				}
 				if (ash) {
 					// Disintegrated: the body is an ash pile, the actor disabled with no 3D, and the item-work gate never opens
@@ -184,21 +246,7 @@ namespace DeathDrops
 					continue;
 				}
 				asked = true;
-				// As every item change the session makes to an actor: the gear rules (a friend's stand-in and a mirrored copy
-				// included, never our player), then the actor ready (its 3D loaded and settled, its cell attached: ItemWork.h).
-				if (!Equipment::MayChange(actor, OwnGear::Change::kDeathDrop) || !Equipment::ReadyForItems(actor, "DeathDrops put-back")) {
-					continue;  // the next sweep asks again (the other drops are still judged now)
-				}
-				const auto base = ref->GetObjectReference();
-				const auto count = CountOf(ref.get());
-				book.Asked(a_id, key);
-				actor->PickUpObject(ref.get(), count, false);
-				Equipment::ItemWorkDone(actor);
-				if (logged.size() < LOGGED || logged.contains(a_id)) {
-					logged.insert(a_id);
-					REX::INFO("DeathDrops: {:08X} dropped {:08X} (base {:08X} x{}) as it died; picking it back up into the body, as every game does", a_id,
-						ref->GetFormID(), base ? base->GetFormID() : 0, count);
-				}
+				Ask(actor, a_id, key, ref.get());
 			}
 		}
 

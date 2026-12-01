@@ -2487,6 +2487,8 @@ step_questactors() {
 # then start the same, as the session's rolls make them) and killed with the console's kill (said so) in the game that runs it (`mirror`:
 # owned=true), the game a real kill lands in. DD_WAIT (8) s later, asserted:
 # - each guard lies dead in both games, every weapon it held is still in its body in both, and the two bodies hold the same;
+# - neither body holds any weapon more times than before the kill (a pickup asked again after a late one must not put a second in;
+#   weapons only: the engine adds a death item list's things to a body as it dies);
 # - no weapon made at runtime (a drop) lies newly within DD_NEAR (700) u of either body, in either game;
 # - deathDrops= (the drops put back) rose by at least one over the two games: a drop happened and was undone. None is a FAIL
 #   (nothing was shown); a build without the counter fails too;
@@ -2511,6 +2513,9 @@ _dd_ground() {  # _dd_ground <who> <refinfo>: the runtime weapon references lyin
 _dd_new() { comm -13 <(tr ' ' '\n' <<<"$1" | grep . | sort) <(tr ' ' '\n' <<<"$2" | grep . | sort) | paste -sd' ' -; }
 _dd_lost() {  # _dd_lost <before> <after>: the weapons of before that after holds fewer of (equipped or not)
 	local s n; for s in $(_dd_weapons "$1"); do n=$(tr ' ' '\n' <<<"$2" | grep -E "^${s%x*}x" | cut -dx -f2); [ "${n:-0}" -ge "${s#*x}" ] || echo -n "$s "; done
+_dd_gained() {  # _dd_gained <before> <after>: the weapons after holds more of than before ("<item>x<before>-><after>")
+	local s i n b; for s in $(_dd_weapons "$2"); do i=${s%x*}; n=${s#*x}; b=$(tr ' ' '\n' <<<"$1" | grep -E "^${i}x" | cut -dx -f2); [ "$n" -le "${b:-0}" ] || echo -n "${i}x${b:-0}->$n "; done
+}
 }
 _dd_count() { local h v; h=$(dcf host 'net status' "$1"); v=$(dcf vm 'net status' "$1"); is_int "$h" && is_int "$v" && echo "$h $v"; }
 step_death_drop() {
@@ -2550,6 +2555,8 @@ step_death_drop() {
 		expect_eq "death drops: guard $a lies dead in both games" "$(field "$hi" dead) $(field "$vi" dead)" "true true"
 		lost=$(_dd_lost "$hb" "$ha"); expect_eq "death drops: guard $a's weapons are all still in its body in the host's game" "${lost:-none}" none
 		lost=$(_dd_lost "$vb" "$va"); expect_eq "death drops: guard $a's weapons are all still in its body in the VM's game" "${lost:-none}" none
+		lost=$(_dd_gained "$hb" "$ha"); expect_eq "death drops: guard $a's body holds no weapon twice in the host's game" "${lost:-none}" none
+		lost=$(_dd_gained "$vb" "$va"); expect_eq "death drops: guard $a's body holds no weapon twice in the VM's game" "${lost:-none}" none
 		if [ "$hb" = "$vb" ]; then expect_eq "death drops: guard $a's body holds the same in both games" "$va" "$ha"
 		else echo "$a: the two copies held different things before the death (host [$hb] vm [$vb]): not compared whole, each checked for its own weapons" >> "$note"; fi
 		new=$(_dd_new "$hg0" "$hg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the host's game" "${new:-none}" none

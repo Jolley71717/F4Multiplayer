@@ -30,8 +30,10 @@
 // A quest's item (held in an alias), one that is not in the world any more (a player took it, or it went), one a plugin placed
 // and one that lies far off are left as they are.
 //
-// A pickup is judged on a later sweep (the engine may finish it a frame or two late) and asked again while the drop still
-// lies there: only after TRIES asks is it counted failed and left. Each body keeps its own drops' state, keyed by the drop's
+// A pickup is judged on a later sweep (the engine may finish it a frame or two late) by what the body holds, not by its
+// dropped-item list (the engine may take the entry out as it picks the item up): more of the drop's base than before the first
+// ask is put back, and is never asked again (a late pickup must not add a second one). Still lying and not in the body, it is
+// asked again: only after TRIES asks is it counted failed and left. Each body keeps its own drops' state, keyed by the drop's
 // handle, and forgets it when its watch ends: the pickup frees the drop's form ID, the engine hands it out again (quite likely
 // to the next body's drop), and a set of IDs kept across bodies skipped that drop. While our player has the body's loot menu
 // open nothing is put back (the menu lists the drop as an entry of its own, on the reference lying there): the watch runs on
@@ -89,13 +91,13 @@ namespace DeathDropRules
 		return a_read >= 1 && a_read <= MAX_COUNT ? a_read : 1;
 	}
 
-	// What to do with one drop of a watched body at a sweep (Book::Look).
+	// What to do with one drop of a watched body at a sweep (Book::Look for a drop never asked for, Book::Settle for one asked).
 	enum class Step
 	{
-		kNothing,  // nothing: settled already, taken by a player first, or being picked up (judged on the next sweep)
+		kNothing,  // nothing: settled already, or taken by a player first (gone, and not into the body)
 		kTry,      // ask the engine's pickup now (Book::Asked after asking)
-		kLanded,   // the pickup asked on an earlier sweep took it off the ground: count it put back
-		kFailed,   // still lying after TRIES asks: count it failed, and leave it
+		kLanded,   // the body holds more of the drop's base than before the first ask: count it put back, never ask again
+		kFailed,   // still lying, not in the body, after TRIES asks: count it failed, and leave it
 	};
 
 	// The bodies being watched. A death's two events (the fall's start, then its end) each add it: the watch runs WATCH from
@@ -157,8 +159,10 @@ namespace DeathDropRules
 			return due;
 		}
 
-		// One drop of a watched body, seen at a sweep: a_lying, it lies loose for the rules to put back (Judge: kBack); not, it
-		// is off the ground or gone (kGone). A drop the rules leave (kLeave) is never looked at.
+		// A drop of a watched body found in its dropped-item list: a_lying, it lies loose for the rules to put back (Judge:
+		// kBack); not, it is off the ground or gone (kGone). A drop the rules leave (kLeave) is never looked at. Only a drop
+		// never asked for is judged here: one asked for is judged by Settle, whether the list still names it or not (the
+		// engine may take the entry out as it picks the item up).
 		Step Look(std::uint32_t a_id, std::uint32_t a_key, bool a_lying)
 		{
 			const auto it = watched.find(a_id);
@@ -174,29 +178,73 @@ namespace DeathDropRules
 				drops.emplace(a_key, Drop{});
 				return Step::kTry;
 			}
-			auto& drop = d->second;
-			if (drop.settled) {
+			return !d->second.settled && d->second.tries == 0 && a_lying ? Step::kTry : Step::kNothing;
+		}
+
+		// The pickup of a_key was asked for just now (after Look or Settle said kTry and the actor was ready). a_base: the
+		// drop's base form; a_have: how many of it the body held just before the ask. The first ask's count is the one the
+		// drop is judged against: a pickup the engine finishes late must not be asked again once the body holds more.
+		void Asked(std::uint32_t a_id, std::uint32_t a_key, std::uint32_t a_base, std::int64_t a_have)
+		{
+			if (const auto it = watched.find(a_id); it != watched.end()) {
+				if (const auto d = it->second.drops.find(a_key); d != it->second.drops.end()) {
+					if (d->second.tries == 0) {
+						d->second.base = a_base;
+						d->second.before = a_have;
+					}
+					++d->second.tries;
+				}
+			}
+		}
+
+		// The drops of a_id asked for and not settled yet: each judged at every sweep by Settle.
+		struct Pending
+		{
+			std::uint32_t key = 0;
+			std::uint32_t base = 0;
+			bool          operator==(const Pending&) const = default;
+		};
+		[[nodiscard]] std::vector<Pending> Asking(std::uint32_t a_id) const
+		{
+			std::vector<Pending> out;
+			if (const auto it = watched.find(a_id); it != watched.end()) {
+				for (const auto& [key, drop] : it->second.drops) {
+					if (drop.tries > 0 && !drop.settled) {
+						out.push_back({ key, drop.base });
+					}
+				}
+			}
+			return out;
+		}
+
+		// A drop asked for, judged by what the body holds (a_have: its count of the drop's base now), not by the dropped-item
+		// list: more than before the first ask, it landed (even if the reference still lies there: never asked again, so a
+		// late pickup can't put a second one in); not in the body and gone from the ground, a player took it first; still
+		// lying, asked again, until TRIES asks.
+		Step Settle(std::uint32_t a_id, std::uint32_t a_key, bool a_lying, std::int64_t a_have)
+		{
+			const auto it = watched.find(a_id);
+			if (it == watched.end()) {
 				return Step::kNothing;
 			}
+			const auto d = it->second.drops.find(a_key);
+			if (d == it->second.drops.end() || d->second.settled || d->second.tries == 0) {
+				return Step::kNothing;
+			}
+			auto& drop = d->second;
+			if (a_have > drop.before) {
+				drop.settled = true;
+				return Step::kLanded;
+			}
 			if (!a_lying) {
-				drop.settled = drop.tries > 0;
-				return drop.tries > 0 ? Step::kLanded : Step::kNothing;
+				drop.settled = true;
+				return Step::kNothing;
 			}
 			if (drop.tries >= TRIES) {
 				drop.settled = true;
 				return Step::kFailed;
 			}
 			return Step::kTry;
-		}
-
-		// The pickup of a_key was asked for just now (after Look said kTry and the actor was ready).
-		void Asked(std::uint32_t a_id, std::uint32_t a_key)
-		{
-			if (const auto it = watched.find(a_id); it != watched.end()) {
-				if (const auto d = it->second.drops.find(a_key); d != it->second.drops.end()) {
-					++d->second.tries;
-				}
-			}
 		}
 
 		// True the first time it is asked for this watch of a_id with a_what (a TOLD_ bit): a word said once per body.
@@ -227,8 +275,10 @@ namespace DeathDropRules
 	private:
 		struct Drop
 		{
-			std::uint8_t tries = 0;
-			bool         settled = false;
+			std::uint8_t  tries = 0;
+			bool          settled = false;
+			std::uint32_t base = 0;    // its base form (the first ask's)
+			std::int64_t  before = 0;  // the body's count of that base just before the first ask
 		};
 
 		struct Entry
