@@ -184,6 +184,8 @@ run rewards   step_rewards    # opt-in (--only rewards): it sets quest stages fo
 run throwables step_throwables  # opt-in (--only throwables): each throwable (found by name) thrown once each way; the watcher's inhand=hung/dropped rise by one each
 run sneak_holster step_sneak_holster  # opt-in (--only sneak_holster): a crouched walk with a pistol drawn, holstered mid-walk; the stand-in walks on
 run slowed_friend step_slowed_friend  # opt-in (--only slowed_friend): a walk with the walker's game slowed alone (console sgtm, then a Jet); the stand-in's stride stays the control's
+run time_speed step_time_speed  # opt-in (--only time_speed): VATS in and out on the real keys, the pause menu over VATS, loading screens (two back to back) and 2 min of play in each game; the time multiplier stays 1 and vsync what the engine set
+run vsync_other_mod step_vsync_other_mod  # opt-in (--only vsync_other_mod): the rig plays another mod that turns vsync off for loading screens (vsync 0 before a coc, put back during it); vsync must be the engine's after the load (FAILs on builds up to 0.26.1)
 run bump      step_bump       # opt-in (--only bump): each player pushes the stick dead-centre into the other's stand-in (real movement); it is let through and the stand-in is solid again after
 run pipboy_hold step_pipboy_hold  # opt-in (--only pipboy_hold): the Pip-Boy opened 4 s and closed, 3 times each way; NPC copies stay held, none let go
 run seats     step_seats      # opt-in (--only seats): the host uses the water pump at Abernathy Farm (console coc and moveto); its stand-in on the VM stands where it stands with no try and no warning, then a look at each way into the pump (dev seat)

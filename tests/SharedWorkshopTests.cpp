@@ -341,11 +341,15 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	CHECK(wireNotOwned.outcome == Outcome::kNothing);
 	CHECK(wireNotOwned.benchNotOwned);
 	CHECK(std::string{ wireNotOwned.notice } == "workshop.shared.wire_refused");
-	for (const auto why : { Why::kNotWireEnd, Why::kAlreadyWired }) {
+	// A second wire between two pieces the host's grid joins, and an end that takes no wire: said as such (a friend told
+	// "couldn't be strung" strung the same wire again and again), never as the build's "the piece is your own".
+	const std::pair<Why, std::string_view> WIRE_NOTICES[] = { { Why::kAlreadyWired, "workshop.shared.wire_already" }, { Why::kNotWireEnd, "workshop.shared.wire_no_end" },
+		{ Why::kFailed, "workshop.shared.wire_refused" }, { Why::kBenchNotLoaded, "workshop.shared.wire_refused" } };
+	for (const auto& [why, notice] : WIRE_NOTICES) {
 		const auto verdict = Judge(Op::kWire, why);
 		CHECK(verdict.outcome == Outcome::kNothing);
 		CHECK(!verdict.benchNotOwned);
-		CHECK(std::string{ verdict.notice } == "workshop.shared.wire_refused");
+		CHECK(std::string_view{ verdict.notice } == notice);
 	}
 }
 
@@ -742,6 +746,12 @@ namespace
 		bool                  splined = false;
 		bool                  connected = false;
 		bool                  lightPowered = false;
+		// The far end a pylon (it radiates, takes no power), with a light in its range on no grid (placed after the pylon stood
+		// on an unpowered grid with another receiver: the engine didn't connect it then). Only the radiator half of the
+		// wireless update connects it: once on the generator's grid (after the connection), it is powered.
+		bool                  radiatorEnd = false;
+		bool                  strayGathered = false;
+		bool                  strayPowered = false;
 
 		struct Scope
 		{
@@ -767,6 +777,13 @@ namespace
 			case WireStep::kConnect:
 				connected = splined;
 				lightPowered = connected;
+				strayPowered = strayGathered && connected;  // the merge evaluates what the pylon reaches
+				break;
+			case WireStep::kRadiatorWireless:
+				if (GathersReceivers(radiatorEnd, false)) {
+					strayGathered = true;
+					strayPowered = connected;  // on the generator's grid already, or not yet
+				}
 				break;
 			case WireStep::kEndWireless:
 				lightPowered = false;  // out of the powered set, PowerOff fired; the edge stays
@@ -831,6 +848,59 @@ TEST("shared workshop: the host strings a friend's wire with the connection last
 	// An end's wireless state updated before the connection is undone by it (the connection decides last): kept.
 	constexpr std::array<WireStep, 3> WIRELESS_FIRST{ WireStep::kSpline, WireStep::kEndWireless, WireStep::kConnect };
 	CHECK(KeepsEndPower(WIRELESS_FIRST));
+	// The radiators' step decides nothing of an end's own power, and comes after the connection.
+	CHECK(!DecidesEndPower(WireStep::kRadiatorWireless));
+	constexpr std::array<WireStep, 3> RADIATORS_FIRST{ WireStep::kSpline, WireStep::kRadiatorWireless, WireStep::kConnect };
+	CHECK(!KeepsEndPower(RADIATORS_FIRST));
+}
+
+TEST("shared workshop: the host's wire for a friend gathers a pylon's receivers in range after the connection, as the engine's own wiring does, so a light under the pylon is lit in both games")
+{
+	// Which ends get the engine's wireless update: one that radiates and takes no power (a pylon, a conduit). A receiver (a
+	// light, a beacon) never: on this path its half unpowers the light the wire powered. A generator radiates nothing.
+	CHECK(GathersReceivers(true, false));
+	CHECK(!GathersReceivers(true, true));
+	CHECK(!GathersReceivers(false, true));
+	CHECK(!GathersReceivers(false, false));
+
+	CHECK(std::ranges::count(WIRE_STEPS, WireStep::kRadiatorWireless) == 1);
+	CHECK(GathersAfterConnect(WIRE_STEPS));
+	CHECK(std::ranges::find(WIRE_STEPS, WireStep::kConnect) < std::ranges::find(WIRE_STEPS, WireStep::kRadiatorWireless));
+	CHECK(std::ranges::find(WIRE_STEPS, WireStep::kRadiatorWireless) < std::ranges::find(WIRE_STEPS, WireStep::kResources));
+
+	// The wire to a pylon: the light under it, on no grid before, is gathered and powered; the wired end stays powered.
+	FakeWireEngine pylon;
+	pylon.radiatorEnd = true;
+	StringWire(pylon);
+	CHECK(pylon.lightPowered);
+	CHECK(pylon.strayGathered);
+	CHECK(pylon.strayPowered);
+
+	// The 0.24.0 order (no radiators' step): the wire strung, the pylon on the generator's grid, the light under it dark
+	// in both games (the rig's sharedws-power, 2026-11-24).
+	constexpr std::array<WireStep, 8> BEFORE{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kCount, WireStep::kRebuild, WireStep::kStatic,
+		WireStep::kResources, WireStep::kEvent };
+	CHECK(KeepsEndPower(BEFORE));
+	CHECK(!GathersAfterConnect(BEFORE));
+	FakeWireEngine before;
+	before.radiatorEnd = true;
+	before.Run(BEFORE);
+	CHECK(before.lightPowered);
+	CHECK(!before.strayPowered);
+
+	// A wire to a light (no radiator end): nothing gathered, the light lit by the connection as before.
+	FakeWireEngine light;
+	StringWire(light);
+	CHECK(light.lightPowered);
+	CHECK(!light.strayGathered);
+
+	// Orders that don't gather as the engine does: before the connection, twice, or after the totals.
+	constexpr std::array<WireStep, 4> GATHER_FIRST{ WireStep::kSpline, WireStep::kRadiatorWireless, WireStep::kConnect, WireStep::kResources };
+	constexpr std::array<WireStep, 5> GATHER_TWICE{ WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless, WireStep::kRadiatorWireless, WireStep::kResources };
+	constexpr std::array<WireStep, 4> GATHER_LATE{ WireStep::kSpline, WireStep::kConnect, WireStep::kResources, WireStep::kRadiatorWireless };
+	CHECK(!GathersAfterConnect(GATHER_FIRST));
+	CHECK(!GathersAfterConnect(GATHER_TWICE));
+	CHECK(!GathersAfterConnect(GATHER_LATE));
 }
 
 TEST("shared workshop: the budget's totals are live only with workshop mode open at the very bench the engine holds current; a bench our own scope set there, another bench, or no menu loads them")

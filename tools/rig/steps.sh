@@ -3158,16 +3158,22 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in"
 	return 0
 }
-# A friend's wire to a radiator with an unwired light already in its range: the light powered on both games. The host's game
-# strings a friend's wire without PowerUtils::UpdateMovingWirelessItem on its ends (SharedWorkshop.h, WireStep), whose radiator
-# half connects a radiator's receivers in range; this holds that nothing is lost without it (MakeReferenceStatic connects them
-# as each piece is placed, and AddConnection carries them into the merged grid). If it fails, the fix is that call on radiator
-# ends alone, never on receivers. Set-up by console, said so: the host's pylon and light are made where wsreport place puts
-# them, moved by setpos (the pylon 300 units to the side of the step's generator, so it can't snap to it; the light 100 units
-# from the pylon, well inside its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's
-# steps (wsfinish), the pylon first. The control: before the wire the host's light is unpowered (no other power reaches that
-# spot). Then the VM wires the generator's copy to the pylon's copy (a request the host strings). Asserted: the host's light is
-# powered within 20 s, and the VM's copy of it shows the host's power and is lit.
+# A wire to a radiator with unwired lights already in its range: the lights powered in both games, whichever game strings it.
+# PowerUtils::UpdateMovingWirelessItem's radiator half connects a radiator's receivers in range that it doesn't reach yet; the
+# host's game runs it on a friend's wire's radiator ends (SharedWorkshop.h, WireStep::kRadiatorWireless), never on a receiver
+# end, and dev wswire does the same for the host's own wire. Without it this check failed (2026-11-24, twice): a light placed
+# in range of a pylon that already stood on an unpowered grid with another receiver isn't connected when it is placed
+# (Workshop::ExtraData::UpdateWirelessConnection looks at the grids, then at radiators no grid holds yet), and the wire to the
+# pylon left it dark in both games. Those runs had a bulb in the pylon's range by accident (the unopened-bench set-up's build,
+# applied, never scrapped); this check now makes that case on purpose: bulb A placed first, the pylon, then bulb B, so the pylon
+# reaches A and B is on no grid (said in the report: "B on no grid before the wire", or a WARN when the engine connected it after
+# all, and the check still runs). Set-up by console, said so: the host's pieces are made where wsreport place puts them, moved
+# by setpos (each pylon 300 or more units from any generator so nothing snaps; the bulbs 100 units from their pylon, well inside
+# its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's steps (wsfinish). Each case has
+# its own small generator, so no light goes dark for want of power. The control: before the wire neither bulb is powered.
+# - the VM's wire (a request the host strings): from the VM's copy of the host's generator to the pylon's copy. Asserted: both of
+#   the host's bulbs powered within 20 s, both of the VM's copies show the host's power and are lit.
+# - the host's wire (dev wswire, the radiator half included): the VM's copies of both bulbs show the host's power and are lit.
 SWS_RADIATOR=${SWS_RADIATOR:-0015D76F}   # WorkshopPowerPylon01 (PowerRadiation 500); 000C01C6 is the wall conduit (WorkshopPowerConnectorWall01)
 _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host piece made, moved there, reported and finished; prints its reference (a FAIL goes to stderr, out of the caller's $(...))
 	local out r; out=$(host "wsreport place $1 $SANCT_BENCH quiet"); r=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
@@ -3179,32 +3185,60 @@ _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host 
 	case "$out" in finished*) ;; *) fail "$5: precondition: the host's finish ran on its $r" "$out" >&2; echo ""; return 1;; esac
 	echo "$r"
 }
-_sws_radiator() {  # _sws_radiator <the host's generator> <its copy on the VM>
-	local gen=$1 vg=$2 label="sharedws (VM wire to a pylon, light in its range)" i x y z p l vp vl out
-	if [ -z "$gen" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and its VM copy are known" "generator '$gen' copy '$vg'"; return 1; fi
+_sws_add() { awk -v a="$1" -v b="$2" 'BEGIN{printf "%.1f", a + b}'; }
+_sws_radiator_case() {  # _sws_radiator_case <who wires: vm|host> <x offset> <the step's generator>: one pylon case (above)
+	local who=$1 dx=$2 gen=$3 label i x y z px g p a b va vb vg vp out grid ab
+	label="sharedws ($who wire to a pylon, two unwired bulbs in its range)"
 	i=$(host "refinfo $gen"); x=$(field "$i" x); y=$(field "$i" y); z=$(field "$i" z)
 	if [ -z "$x" ] || [ -z "$y" ] || [ -z "$z" ]; then setup_fault "$label: set-up: the generator's position" "$(cut -c1-160 <<<"$i")"; return 1; fi
+	px=$(_sws_add "$x" "$dx")
 	win_mark sws host; win_mark sws vm
-	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	g=$(_sws_host_piece_at "$SWS_GENERATOR" "$px" "$(_sws_add "$y" -400)" "$z" "$label"); [ -z "$g" ] && return 1
+	a=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" -100)" "$z" "$label"); [ -z "$a" ] && return 1
 	sleep 2
-	l=$(_sws_host_piece_at "$SWS_LIGHT" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$(awk -v a="$y" 'BEGIN{printf "%.1f", a + 100}')" "$z" "$label"); [ -z "$l" ] && return 1
+	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$px" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	sleep 2
+	b=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" 100)" "$z" "$label"); [ -z "$b" ] && return 1
 	sleep 3
-	if _sws_host_powered "$l"; then fail "$label: the control: before the wire the host's light by the pylon is unpowered" "$(host "wsinfo $l" | cut -c1-160) (another radiator reaches that spot?)"; return 1; fi
-	pass "$label: the control: before the wire the host's light by the pylon is unpowered" "pylon $p, light $l: powered=$(field "$(host "wsinfo $l")" powered)"
-	wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$l"
-	vp=$(_sws_copy_of vm "$p"); vl=$(_sws_copy_of vm "$l")
-	if [ -z "$vp" ] || [ -z "$vl" ]; then fail "$label: the VM has copies of the host's pylon and light" "pylon copy '$vp' light copy '$vl'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
+	if _sws_host_powered "$a" || _sws_host_powered "$b"; then fail "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "A: $(host "wsinfo $a" | cut -c1-120) | B: $(host "wsinfo $b" | cut -c1-120) (another radiator reaches that spot?)"; return 1; fi
+	grid=$(host "wsgrid $SANCT_BENCH")
+	ab="pylon $p, bulb A $a (on a grid: $(_sws_grid_has host "$a" && echo yes || echo no)), bulb B $b (on a grid: $(_sws_grid_has host "$b" && echo yes || echo no))"
+	pass "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "$ab"
+	if _sws_grid_has host "$b"; then warn "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "the engine connected it when it was placed: $(cut -c1-200 <<<"$grid")"
+	else pass "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "$(cut -c1-160 <<<"$grid")"; fi
+	wait_for 15 _sws_has_copy vm "$g"; wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$a"; wait_for 15 _sws_has_copy vm "$b"
+	vg=$(_sws_copy_of vm "$g"); vp=$(_sws_copy_of vm "$p"); va=$(_sws_copy_of vm "$a"); vb=$(_sws_copy_of vm "$b")
+	if [ -z "$vg" ] || [ -z "$vp" ] || [ -z "$va" ] || [ -z "$vb" ]; then fail "$label: the VM has copies of the host's generator, pylon and bulbs" "generator '$vg' pylon '$vp' A '$va' B '$vb'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
 	win_mark sws host; win_mark sws vm
-	out=$(vm "wswire $vg $vp")
-	case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
-	if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
-	else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
-	if wait_for 20 _sws_host_powered "$l"; then pass "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
-	else fail "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
-	if wait_for 10 _sws_lit vm "$vl"; then pass "$label: the VM's copy of that light shows the host's power and is lit" "$(vm "wsinfo $vl" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
-	else fail "$label: the VM's copy of that light shows the host's power and is lit" "copy $vl: $(vm "wsinfo $vl" | cut -c1-200)"; fi
+	if [ "$who" = vm ]; then
+		out=$(vm "wswire $vg $vp")
+		case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
+		if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+		else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
+		sleep 1
+		if grep -qE "WorkshopSync: wire [0-9A-F]{8} strung from .*$p\(radiates [0-9]+: its receivers gathered\)" "$(win_read sws host)"; then pass "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -oE "WorkshopSync: wire [0-9A-F]{8} strung from [^;]*" "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"
+		else fail "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -E 'WorkshopSync: wire [0-9A-F]{8} strung' "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"; fi
+	else
+		out=$(host "wswire $g $p")
+		case "$out" in wire*"receivers gathered"*) pass "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out";; *) fail "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out"; return 1;; esac
+	fi
+	for i in "A $a" "B $b"; do
+		set -- $i
+		if wait_for 20 _sws_host_powered "$2"; then pass "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
+		else fail "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
+	done
+	for i in "A $va" "B $vb"; do
+		set -- $i
+		if wait_for 10 _sws_lit vm "$2"; then pass "$label: the VM's copy of bulb $1 shows the host's power and is lit" "$(vm "wsinfo $2" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
+		else fail "$label: the VM's copy of bulb $1 shows the host's power and is lit" "copy $2: $(vm "wsinfo $2" | cut -c1-200)"; fi
+	done
 	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference"
 	return 0
+}
+_sws_radiator() {  # _sws_radiator <the host's generator>: the pylon cases, the VM's wire east of the generator and the host's west
+	if [ -z "$1" ]; then fail "sharedws (pylon): precondition: the host's generator is known" "generator '$1'"; return 1; fi
+	_sws_radiator_case vm 400 "$1"
+	_sws_radiator_case host -500 "$1"
 }
 # The real hooks, not the dev commands: workshop mode on the VM, its camera aimed at the middle of a copy's 3D (turnto ... aim),
 # a key pressed only once workshop mode highlights that copy with nothing held (dev workshop selected=; the wire's second end: with
@@ -3919,9 +3953,13 @@ step_sharedws_power() {
 		else warn "sharedws: a build at a workshop the host never opened is refused as such" "Sanctuary's bench had its workshop data already (an earlier run opened it): applied instead"; fi
 	else fail "sharedws: a build at a workshop the host never opened is answered" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; fi
 	[ -n "$unopened" ] && vm "wsscrap $unopened" >/dev/null
+	# Applied, that build left the host's bulb standing by the workbench, on no list: in the pylon's range it put the pylon on a
+	# grid before the check's light was placed (2026-11-24, both failing runs). The host's piece is scrapped by the host now.
+	local hb; hb=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_LIGHT\) built for player" "$(win_read sws host)" | head -1 | cut -d" " -f2)
+	if [ -n "$hb" ]; then _sws_placed host "$hb"; host "wsscrap $hb" >/dev/null; fi
 	if _ws_enter host; then sleep 3; _ws_exit host; pass "sharedws: set-up: the host opened Sanctuary's workshop once (its workshop data made)" "ok"; else setup_fault "sharedws: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
 	_sws_one_way host vm || return
-	_sws_radiator "$SWS_HG" "$SWS_VG"
+	_sws_radiator "$SWS_HG"
 	# the real hooks (workshop mode's own keys), the host in workshop mode, a bed, and a save in the pending window
 	if [ -n "$SWS_VG" ] && [ -n "$SWS_VL" ]; then _sws_real_hooks "$SWS_VG" "$SWS_VL"; else fail "sharedws (real hooks): the VM has copies of both the host's pieces" "generator '$SWS_VG' light '$SWS_VL'"; fi
 	_sws_host_busy
@@ -8735,6 +8773,197 @@ step_slowed_friend() {
 	enter_both SanctuaryExt 14
 	local who mode
 	for mode in $SF_MODES; do for who in host vm; do _sf_one "$who" "$mode"; done; done
+}
+# time_speed: the game's time multiplier and vsync stay the engine's own (GitHub #723: a host's game ran fast after a while,
+# walking faster than a friend ran, its animations and NPCs' voices rushed). In a session (enter_both, console coc, said so),
+# in each game in turn (TS_WHO), read from its own `timescale` (mult=, the game's global time multiplier; vsync=, the renderer's
+# present interval, which the engine sets from the screen's refresh rate: 3 at 144 Hz, 2 at 64 Hz):
+# - VATS opened by the real key (Q) and closed (Tab), TS_VATS times: in VATS mult= is what the host's rules make it, read
+#   first: the group's slow motion (`vatstime` groupSpeed= in either game, between 0 and 1: the host's bGroupVatsSlowdown),
+#   else 1 with real time VATS on (`rules` realTimeVats=true), else the game's own VATS slow motion, which this step leaves
+#   unjudged; after VATS mult= is 1 every time;
+# - VATS with the pause menu opened over it (Escape) and closed again, then VATS closed: mult= 1 after;
+# - loading screens: a console coc away and back, then two back to back (the second sent TS_BACK_S s into the first's screen):
+#   vsync= after each is what it was before them, never 0 (fast loading puts back only what it took), mult= 1;
+# - a while of play (TS_LONG_S s, read every 10 s): mult= never above 1.01, vsync= unchanged;
+# - at the end, the log has no "vsync was turned off again" (another mod fighting fast loading: a WARN, not the mod's
+#   fault), and its periodic "RealTime: time:" lines are counted.
+# A game whose vsync was already off before the test (vsync=0: its own settings or another mod) gets no vsync verdict: its
+# vsync checks are skipped with a WARN that says so, never passed. A VATS that never opened on the key (no
+# `vatsMenu=true`), host rules or a multiplier that cannot be read are rig faults, no verdict.
+TS_WHO=${TS_WHO:-"host vm"}; TS_VATS=${TS_VATS:-5}; TS_LONG_S=${TS_LONG_S:-120}; TS_BACK_S=${TS_BACK_S:-1.5}
+TS_CELL=${TS_CELL:-SanctuaryExt}; TS_AWAY=${TS_AWAY:-RedRocketExt}
+_ts() { dc "$1" timescale; }
+# _ts_near <got> <want>: the multiplier read is the one wanted, give or take 0.01 (it is printed to 4 places)
+_ts_near() { is_num "$1" && awk -v a="$1" -v b="$2" 'BEGIN{d = a - b; exit !(d <= 0.01 && d >= -0.01)}'; }
+_ts_one() {
+	local who=$1 other t v0 vs=1 m i bad=0 hi=0 lines rtv gs g want why what label="time_speed ($1)"
+	[ "$who" = host ] && other=vm || other=host
+	dc "$who" focus >/dev/null; sleep 1
+	t=$(_ts "$who"); v0=$(field "$t" vsync)
+	if ! is_int "$v0"; then rig_fault state "$label: set-up: its timescale has vsync=" "'$(cut -c1-200 <<<"$t")': a build without it?"; return; fi
+	echo "  $label: before: mult=$(field "$t" mult) vsync=$v0 refresh=$(field "$t" refresh)"
+	if [ "$v0" = 0 ]; then
+		vs=0
+		warn "$label: SKIPPED: the vsync checks (vsync was already off in this game before the test)" "vsync=0 before the test (its iPresentInterval 0, or another mod): a 0 after the loads would prove nothing, so no vsync verdict; the multiplier checks still run"
+	fi
+	# What the multiplier is in VATS: the host's rules, read now.
+	rtv=$(field "$(dc "$who" rules)" realTimeVats); gs=0
+	for g in "$who" "$other"; do
+		g=$(field "$(dc "$g" vatstime)" groupSpeed)
+		is_num "$g" && _cmp "$g" '>' 0 && _cmp "$g" '<' 1 && gs=$g
+	done
+	if [ "$rtv" != true ] && [ "$rtv" != false ]; then rig_fault state "$label: set-up: the host's realTimeVats rule is read" "rules realTimeVats='$rtv'"; return; fi
+	if _cmp "$gs" '>' 0; then want=$gs; why="the group's VATS slow motion, x$gs"
+	elif [ "$rtv" = true ]; then want=1; why="real time VATS"
+	else want=; why="the game's own VATS slow motion (real time VATS off): not judged in VATS"; fi
+	echo "  $label: in VATS the multiplier should be: ${want:-any} ($why)"
+	win_mark timespeed "$who"
+	# VATS in and out on the real keys.
+	for i in $(seq 1 "$TS_VATS"); do
+		dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5; t=$(_ts "$who")
+		if [ "$(field "$t" vatsMenu)" != true ]; then rig_fault input "$label: VATS opens on Q (cycle $i)" "vatsMenu='$(field "$t" vatsMenu)'"; return; fi
+		m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (cycle $i, in VATS)" "mult='$m'"; return; fi
+		[ -z "$want" ] || _ts_near "$m" "$want" || { bad=1; echo "  $label: cycle $i in VATS: mult=$m, want $want"; }
+		dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who")
+		[ "$(field "$t" vatsMenu)" = false ] || { dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who"); }
+		m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (cycle $i, after VATS)" "mult='$m'"; return; fi
+		_ts_near "$m" 1 || { bad=1; echo "  $label: cycle $i after VATS: mult=$m"; }
+	done
+	what="VATS in and out $TS_VATS times: the multiplier is ${want:-not judged} in VATS ($why) and 1 after it"
+	if [ $bad = 0 ]; then pass "$label: $what" "every read as wanted"; else fail "$label: $what" "reads above"; fi
+	# The pause menu over VATS.
+	dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 2; m=$(dc "$who" menus | grep -oE 'open=[^ ]*')
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 1.5; dc "$who" "key 0x09 120" >/dev/null; sleep 2
+	_menu_open "$who" VATSMenu && { dc "$who" "key 0x09 120" >/dev/null; sleep 2; }
+	clear_menus "$who" >/dev/null; sleep 3; t=$(_ts "$who")
+	echo "  $label: menus with the pause menu over VATS: $m"
+	expect_eq "$label: the pause menu over VATS, then VATS closed: the multiplier is 1" "$(field "$t" mult)" 1.0000
+	# Loading screens: away and back, then two back to back.
+	dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3; t=$(_ts "$who")
+	[ $vs = 0 ] || expect_eq "$label: after a loading screen (coc $TS_AWAY), vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep "$TS_BACK_S"; dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3; t=$(_ts "$who")
+	[ $vs = 0 ] || expect_eq "$label: after two loading screens back to back, vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	expect_eq "$label: after the loading screens, the multiplier is 1" "$(field "$t" mult)" 1.0000
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3
+	# A while of play.
+	bad=0
+	for i in $(seq 1 $((TS_LONG_S / 10))); do
+		sleep 10; t=$(_ts "$who"); m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (after $((i * 10)) s of play)" "mult='$m': no verdict on the while of play"; bad=2; break; fi
+		_cmp "$m" '>' "$hi" && hi=$m
+		_cmp "$m" '<=' 1.01 || { bad=1; echo "  $label: after $((i * 10)) s: mult=$m"; }
+		[ $vs = 0 ] || [ "$(field "$t" vsync)" = "$v0" ] || { bad=1; echo "  $label: after $((i * 10)) s: vsync=$(field "$t" vsync)"; }
+	done
+	what="$TS_LONG_S s of play: the multiplier never above 1.01"; [ $vs = 0 ] || what="$what and vsync unchanged"
+	if [ $bad = 0 ]; then pass "$label: $what" "highest mult=$hi, vsync=$v0"
+	elif [ $bad = 1 ]; then fail "$label: $what" "highest mult=$hi (reads above)"; fi
+	lines=$(grep -cE 'FastLoad: vsync was turned off again' "$(win_read timespeed "$who")")
+	[ "$lines" = 0 ] || warn "$label: nothing else turns vsync off after a loading screen" "$lines line(s) 'FastLoad: vsync was turned off again': another mod; set back each time"
+	lines=$(grep -cE 'RealTime: time: mult=' "$(win_read timespeed "$who")")
+	echo "  $label: the log's periodic time lines in the window: $lines (every 5 min)"
+}
+step_time_speed() {
+	section "the game's time multiplier and vsync stay the engine's own through VATS, menus over VATS, loading screens and a while of play"
+	enter_both "$TS_CELL" 14
+	local who
+	for who in $TS_WHO; do _ts_one "$who"; done
+}
+
+# vsync_other_mod: fast loading never leaves a game with no vsync when another mod turns vsync off for loading screens too
+# (GitHub #723: with no vsync the frame rate is uncapped, and Fallout 4 runs fast). The rig plays the other mod, in each game
+# in VOM_WHO, in a session (enter_both, console coc, said so): vsync set to 0 just before a loading screen opens (the other
+# mod, first to hear the screen open), the screen made (console coc VOM_AWAY), and VOM_AFTER_MS into it vsync put back to
+# the engine's own value (the other mod putting its own back, first to hear the screen close). Before the fix, fast loading
+# saved the 0 it found as the screen opened and put that 0 back as the screen closed, after the other mod: vsync stayed 0
+# for the rest of the run, and this step FAILs on such a build (main's DLL up to 0.26.1). Fast loading now leaves vsync it
+# found off alone and puts back only what it took: vsync is the engine's value after the load, a PASS. VOM_ROUNDS rounds.
+# Each round's verdict needs proof that the screen opened while vsync was 0, before the put-back (else a screen opening
+# after the put-back would find vsync on, take it and put it back, and pass any build): on a build with the `vsync` dev
+# command, its foundOff= count (screens that found vsync off) up by one in the round, and the log's "vsync was already off
+# as the loading screen opened" line with that count where the log writes it (MoveSync::Loggable: the first 5, then every
+# 50th). A build without the command (0.26.1) logs nothing as a screen opens: there a vsync of 0 after the load is its own
+# proof (only a screen that opened on the 0 puts 0 back after the put-back), and the engine's value is no proof, so it is
+# an inconclusive FAIL, never a PASS. A round with no proof is an inconclusive FAIL.
+# The writes before the screen go through the `vsync N` dev command where the build has it, else through tools/rig/vsync.ps1
+# (the renderer's present interval read and written in the game's memory, read-only otherwise); the put-back while the
+# screen is up is always the script's (the game's main thread is in the load then and answers no dev command); reads are
+# the script's. Rig faults, no verdict: vsync already 0 before (the game's own settings), not 0 after the forced write, or a
+# load over before the put-back (it then proves nothing). Each game's vsync is set back to its own value at the end.
+VOM_WHO=${VOM_WHO:-"host vm"}; VOM_ROUNDS=${VOM_ROUNDS:-2}; VOM_AFTER_MS=${VOM_AFTER_MS:-300}
+VOM_CELL=${VOM_CELL:-SanctuaryExt}; VOM_AWAY=${VOM_AWAY:-RedRocketExt}; VOM_MARGIN_S=${VOM_MARGIN_S:-3}
+VOM_PS1_VM='C:\F4MP\rig-vsync.ps1'
+# _vom_ps <host|vm> [-Set N] [-AfterMs MS]: tools/rig/vsync.ps1 on that machine; its "vsync=N refresh=R" line
+_vom_ps() {
+	local who=$1; shift
+	if [ "$who" = host ]; then
+		powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/vsync.ps1")" -GamePath "$(cygpath -w "$HOST_GAME")" "$@" 2>&1 | tr -d '\r' | tail -1
+	else
+		vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VOM_PS1_VM -GamePath '$(sed 's#/#\\#g' <<<"$VM_GAME")' $*" | tail -1
+	fi
+}
+_vom_read() { field "$(_vom_ps "$1")" vsync; }
+# _vom_set <host|vm> <n>: the dev command where the build has it, else the script
+_vom_set() { local a; a=$(dc "$1" "vsync $2"); grep -q '^vsync set to' <<<"$a" || _vom_ps "$1" -Set "$2" >/dev/null; }
+# _vom_found <host|vm>: the build's count of loading screens that found vsync off (the `vsync` dev command), empty without it
+_vom_found() { local n; n=$(field "$(dc "$1" vsync)" foundOff); is_int "$n" && echo "$n"; }
+_vom_one() {
+	local who=$1 v0 v r t0 tw t1 secs margin f0 f1 log name label="vsync_other_mod ($1)"
+	if [ "$who" = vm ]; then
+		scp -q -i "$VM_KEY" -o LogLevel=ERROR "$RIG/vsync.ps1" "$VM_SSH:C:/F4MP/rig-vsync.ps1" 2>/dev/null || { rig_fault setup "$label: set-up: the vsync script is copied to the VM" "scp failed"; return; }
+	fi
+	v0=$(_vom_read "$who")
+	if ! is_int "$v0"; then rig_fault setup "$label: set-up: the game's vsync is read" "'$(_vom_ps "$who")'"; return; fi
+	if [ "$v0" = 0 ]; then rig_fault setup "$label: set-up: vsync is on in this game before the test" "vsync was already off (0: its own settings or another mod): the check would prove nothing"; return; fi
+	echo "  $label: the engine's vsync: $v0 ($(_vom_ps "$who")); the build's vsync command: $(dc "$who" vsync | cut -c1-160)"
+	win_mark vsyncmod "$who"
+	for r in $(seq 1 "$VOM_ROUNDS"); do
+		sleep 6   # fast loading watches vsync for 5 s after it puts it back (FastLoadCap::Keeper): the other mod comes later
+		f0=$(_vom_found "$who")
+		_vom_set "$who" 0; v=$(_vom_read "$who")
+		if [ "$v" != 0 ]; then rig_fault setup "$label: set-up: the other mod's vsync 0 is set before the load (round $r)" "vsync='$v'"; _vom_set "$who" "$v0"; return; fi
+		t0=$(date +%s%N)
+		dc "$who" "console coc $VOM_AWAY" >/dev/null
+		_vom_ps "$who" -Set "$v0" -AfterMs "$VOM_AFTER_MS" >/dev/null   # the other mod puts its own back, the screen still up
+		tw=$(date +%s%N); wait_ingame "$who" 40; t1=$(date +%s%N); sleep 3
+		secs=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		margin=$(awk -v a="$tw" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		v=$(_vom_read "$who"); f1=$(_vom_found "$who")
+		name="$label: after a loading screen another mod turned vsync off for, vsync is the engine's again (round $r, load $secs s)"
+		# The game answers again as its load ends (wait_ingame asks every 2 s): the put-back is inside the screen when the
+		# answer came VOM_MARGIN_S s or more after it.
+		if _cmp "$margin" '<' "$VOM_MARGIN_S"; then
+			rig_fault setup "$label: the load outlasts the other mod's put-back (round $r)" "the game was in again $margin s after the put-back (load $secs s), under $VOM_MARGIN_S s: raise the load (VOM_AWAY) or lower VOM_AFTER_MS"
+		elif [ -n "$f0" ] && [ -n "$f1" ]; then
+			# The build counts screens that found vsync off: the proof is this round's one.
+			log=$(grep -cE "FastLoad: vsync was already off as the loading screen opened.*\($f1 so far\)" "$(win_read vsyncmod "$who")")
+			if [ $((f1 - f0)) != 1 ]; then
+				fail "$name" "inconclusive: no proof the screen opened before the put-back (foundOff $f0 -> $f1, want one more); vsync=$v"
+			elif [ "$log" = 0 ] && { [ "$f1" -le 5 ] || [ $((f1 % 50)) = 0 ]; }; then
+				fail "$name" "inconclusive: foundOff $f0 -> $f1 but no 'vsync was already off as the loading screen opened ... ($f1 so far)' line in the log; vsync=$v"
+			else
+				expect_eq "$name" "$v" "$v0"
+			fi
+		elif [ "$v" = 0 ]; then
+			# A build without the count: the 0 it put back after the put-back is the proof the screen opened on the 0.
+			fail "$name" "vsync=0 after the load: fast loading put back the 0 it found as the screen opened (the build has no vsync command; the 0 proves the order), want $v0"
+		else
+			fail "$name" "inconclusive: vsync=$v, but the build has no vsync command and logs nothing as a screen opens, so nothing proves the screen opened before the put-back: no PASS without that"
+		fi
+		_vom_set "$who" "$v0"   # whatever happened: the next round, and the game after the step, start from the engine's
+		dc "$who" "console coc $VOM_CELL" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3
+	done
+	echo "  $label: its log: $(grep -E 'FastLoad: (vsync was already off|vsync was set to|vsync was turned off again|dev: vsync set)' "$(win_read vsyncmod "$who")" | tail -3 | cut -c1-200 | tr '\n' '|')"
+	v=$(_vom_read "$who"); [ "$v" = "$v0" ] || { _vom_set "$who" "$v0"; echo "  $label: vsync set back to $v0 at the end (was $v)"; }
+}
+step_vsync_other_mod() {
+	section "fast loading never leaves vsync off when another mod turns it off for loading screens too"
+	enter_both "$VOM_CELL" 14
+	local who
+	for who in $VOM_WHO; do _vom_one "$who"; done
 }
 
 # bump: a player pressed against a friend's stand-in is let through it (StandInPass). Before, a push dead-centre into a stand-in

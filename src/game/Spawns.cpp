@@ -1921,6 +1921,12 @@ namespace Spawns
 		return { there ? copy->local : 0u, copy->dead || copy->gone };
 	}
 
+	bool IsSettlerCopy(std::uint32_t a_id)
+	{
+		const auto copy = theirs.Find(a_id);
+		return copy && copy->spawn.kind == Protocol::SpawnKind::kSettler;
+	}
+
 	void OnPlayerHitBy(std::uint32_t a_local)
 	{
 		if (!Protocol::IsSpawnRef(a_local)) {

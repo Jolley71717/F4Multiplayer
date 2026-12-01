@@ -189,5 +189,28 @@ else
 	missing_tool tools/rig/jitter.awk gawk
 fi
 
+# The set-off bar (tools/rig/setoff.awk: the verdict of tools/rig/repro/standin-relaxed-back.sh, issue #711) on made-up legsprobe
+# rows: two takes that set off from the relaxed idle going back and one going forward, each entering the Run 30 ms after its
+# refused start and RunBack (and Speed over 0) <spell> ms after that, and one crouch-stand back take: 5 ms (the fix) is NO, 300 ms
+# (main: the resync's stop found it 208 to 497 ms on) YES, and without the relaxed idle's rows the scene was not reached, VOID.
+if command -v gawk >/dev/null 2>&1; then
+	for c in "5 1 NO" "300 1 YES" "5 0 VOID"; do
+		set -- $c
+		out=$(gawk -v spell="$1" -v relax="$2" 'function row(t, kind, name, value, taken) { printf "%.3f,%s,%s,%s,%s,%s,job\n", t, kind == "mark" ? "-" : "p1", kind, name, value, taken }
+			function take(name, t, fwd) {
+				if (relax) row(t - 3000, "sent", "RelaxedStateStart", "", 1)
+				row(t - 100, "mark", name, "", -1); row(t, "sent", "MoveStart", "", 0); row(t + 30, "out", "ExitOnMoveStart", "", -1)
+				row(t + 30, "out", "CBTTransitionInRun", "", -1); row(t + 30 + spell, "sent", "MoveStart", "", 1)
+				if (!fwd) row(t + 30 + spell, "out", "CBTTransitionInRunBack", "", -1)
+				row(t + 31 + spell, "var", "Speed", "260.0000", -1); row(t + 2500, "sent", "MoveStop", "", 1) }
+			BEGIN { print "ms,who,kind,name,value,taken,thread"; take("relaxedBack-1", 10000, 0); take("relaxedBack-2", 20000, 0); take("relaxedFwd-1", 30000, 1)
+				row(39900, "mark", "crouchBack-1", "", -1); row(40000, "sent", "MoveStart", "", 1); row(40001, "out", "CBTTransitionInRun", "", -1)
+				row(40002, "out", "CBTTransitionInRunBack", "", -1); row(40003, "var", "Speed", "260.0000", -1) }' | gawk -f tools/rig/setoff.awk | grep '^VERDICT')
+		grep -q "^VERDICT $3 " <<<"$out" || fail tools/rig/setoff.awk "the set-off bar's self-test: spell $1 ms, relaxed rows $2 should be $3, got: ${out:-nothing}"
+	done
+else
+	missing_tool tools/rig/setoff.awk gawk
+fi
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

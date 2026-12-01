@@ -392,7 +392,24 @@ namespace SharedWorkshop
 			return verdict;
 		}
 		if (wire) {
-			verdict.notice = a_why == Why::kNoSuchPiece ? "workshop.shared.wire_no_piece" : "workshop.shared.wire_refused";
+			// The friend's game can't see the host's grid (copies are on none of its grids), so its workshop mode lets a friend
+			// string a second wire between two pieces the host's grid already joins, which the host's own wire filter never
+			// offers. The answer says so, not "couldn't be strung": a friend told that kept stringing the same wire (a player's
+			// report: seven times, each refused as wired already, the first one strung and powering the piece all along).
+			switch (a_why) {
+			case Why::kNoSuchPiece:
+				verdict.notice = "workshop.shared.wire_no_piece";
+				break;
+			case Why::kAlreadyWired:
+				verdict.notice = "workshop.shared.wire_already";
+				break;
+			case Why::kNotWireEnd:
+				verdict.notice = "workshop.shared.wire_no_end";
+				break;
+			default:
+				verdict.notice = "workshop.shared.wire_refused";
+				break;
+			}
 			return verdict;
 		}
 		switch (a_why) {
@@ -819,33 +836,42 @@ namespace SharedWorkshop
 	// ---- The host's wire for a friend -----------------------------------------------------------------------
 
 	// The host's game strings a wire a friend asked for between two of its pieces: the rig-proven wswire path (the spline, the
-	// grid connection, the bench link, the spline's 3D) plus what the engine's own wiring adds that changes nothing of the
-	// grid (the wire static, the bench's power and resources, the placed event). The connection decides the ends' power:
-	// Workshop::ExtraData::AddConnection merges the two grids and evaluates them at once, so the light is lit by it.
+	// grid connection, the bench link, the spline's 3D) plus what the engine's own wiring adds (the wire static, the bench's
+	// power and resources, the placed event, and a radiator end's receivers gathered). The connection decides the ends' power:
+	// Workshop::ExtraData::AddConnection merges the two grids and evaluates them at once, so a wired light is lit by it.
 	//
 	// The engine's own wiring does one more thing: Workshop::PlaceCurrentReference (1.11.240), for a placed spline, runs
-	// PowerUtils::UpdateMovingWirelessItem on both ends right after AddConnection (kEndWireless), then the totals. It does
-	// that inside workshop mode, where a wired light still ends up lit. The host strings a friend's
-	// wire outside workshop mode, where nothing powers it again. On a receiver end no radiator reaches, the call takes the
-	// end out of its grid's powered set and fires its PowerOff (the wired edge itself stays: the rig's grid kept both
-	// edges), and nothing turns the light back on: the light a friend wired stayed dark on the host and on the friend's
-	// copy, with the grid saying powered (seen on the rig with the first version, which copied the engine's order). So
-	// kEndWireless is never in WIRE_STEPS: adding it back for parity with the engine unpowers the light on this path.
+	// PowerUtils::UpdateMovingWirelessItem on both ends right after AddConnection, then the totals. The call has two halves:
+	//
+	// - On a receiver end (a light, a beacon: PowerUtils::ItemIsPowerReceiver) it reconnects the end's wireless link. The
+	//   engine runs it inside workshop mode, where a wired light still ends up lit; the host strings a friend's wire outside
+	//   it, and there, on a receiver no radiator reaches, the call takes the end out of its grid's powered set and fires its
+	//   PowerOff (the wired edge stays), and nothing turns it back on: the light a friend wired stayed dark on the host and on
+	//   the friend's copy, with the grid saying powered (the rig, with the first version, which copied the engine's order).
+	//   So a receiver end never gets the call (kEndWireless is never in WIRE_STEPS).
+	// - On a radiator end (a pylon, a conduit: a PowerRadiation value) that takes no power itself, it gathers the receivers
+	//   in its range that it doesn't reach yet (PowerUtils::GatherPotentialConnectionsAroundRadiator) and connects each one
+	//   (ConnectToRadiator). A receiver placed in range of a radiator that stood on an unpowered grid with another receiver
+	//   isn't always connected when it is placed; in the host's own workshop mode the wire to the radiator connects it. Left
+	//   out, the host's light under a pylon a friend wired stayed dark in both games (the rig's sharedws-power check,
+	//   2026-11-24: the light was on no grid while a bulb placed earlier was on the pylon's). So a radiator end gets the call
+	//   (kRadiatorWireless), after the connection: it adds receivers and their power and decides nothing of the end's own.
 	enum class WireStep : std::uint8_t
 	{
-		kLink,         // Workshop::SetIsWorkshopItem(wire, true, bench): the bench link, a special ref of its location
-		kSpline,       // SplineUtils::ConnectSpline(from, to, wire): the wire's ends
-		kConnect,      // Workshop::ExtraData::AddConnection(from, to, wire): the grids merged and their power evaluated
-		kCount,        // its budget counted once its spline is drawn (WorkshopSync's CountWiresLater: no 3D yet)
-		kRebuild,      // the spline's 3D rebuilt (queued)
-		kStatic,       // Workshop::MakeReferenceStatic(wire)
-		kResources,    // Workshop::CalculatePowerRating and RecalculateResources(bench): the totals recounted (no grid evaluated)
-		kEvent,        // ItemPlacedEvent{bench, wire}
-		kEndWireless,  // PowerUtils::UpdateMovingWirelessItem on an end: the engine's next step in workshop mode; here it unpowers the light (never in WIRE_STEPS)
+		kLink,              // Workshop::SetIsWorkshopItem(wire, true, bench): the bench link, a special ref of its location
+		kSpline,            // SplineUtils::ConnectSpline(from, to, wire): the wire's ends
+		kConnect,           // Workshop::ExtraData::AddConnection(from, to, wire): the grids merged and their power evaluated
+		kRadiatorWireless,  // PowerUtils::UpdateMovingWirelessItem on each end that radiates and takes no power (GathersReceivers)
+		kCount,             // its budget counted once its spline is drawn (WorkshopSync's CountWiresLater: no 3D yet)
+		kRebuild,           // the spline's 3D rebuilt (queued)
+		kStatic,            // Workshop::MakeReferenceStatic(wire)
+		kResources,         // Workshop::CalculatePowerRating and RecalculateResources(bench): the totals recounted (no grid evaluated)
+		kEvent,             // ItemPlacedEvent{bench, wire}
+		kEndWireless,       // PowerUtils::UpdateMovingWirelessItem on a receiver end: here it unpowers the light (never in WIRE_STEPS)
 	};
 
-	inline constexpr std::array<WireStep, 8> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kCount, WireStep::kRebuild,
-		WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
+	inline constexpr std::array<WireStep, 9> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless,
+		WireStep::kCount, WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
 
 	[[nodiscard]] constexpr const char* Name(WireStep a_step)
 	{
@@ -856,6 +882,8 @@ namespace SharedWorkshop
 			return "spline";
 		case WireStep::kConnect:
 			return "connect";
+		case WireStep::kRadiatorWireless:
+			return "radiators";
 		case WireStep::kCount:
 			return "count";
 		case WireStep::kRebuild:
@@ -872,6 +900,15 @@ namespace SharedWorkshop
 		return "?";
 	}
 
+	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
+	// (a pylon, a conduit) and takes none itself, so the call's receiver half, which unpowers a wired receiver outside
+	// workshop mode, never runs on it. A generator (no radiation), a light or a beacon (receivers) is left as the connection
+	// left it.
+	[[nodiscard]] constexpr bool GathersReceivers(bool a_radiates, bool a_receiver)
+	{
+		return a_radiates && !a_receiver;
+	}
+
 	// Whether a step decides an end's power on its own (after the connection, it undoes what the connection decided).
 	[[nodiscard]] constexpr bool DecidesEndPower(WireStep a_step)
 	{
@@ -879,7 +916,8 @@ namespace SharedWorkshop
 	}
 
 	// Whether an order strings a wire that keeps the power the connection gave its ends: the spline before the connection, the
-	// connection once, and nothing after it that decides an end's power; the totals and the event after the connection.
+	// connection once, and nothing after it that decides an end's power; the radiators' receivers, the totals and the event
+	// after the connection.
 	[[nodiscard]] constexpr bool KeepsEndPower(std::span<const WireStep> a_steps)
 	{
 		bool spline = false;
@@ -892,7 +930,7 @@ namespace SharedWorkshop
 					return false;
 				}
 				connected = true;
-			} else if ((step == WireStep::kResources || step == WireStep::kEvent) && !connected) {
+			} else if ((step == WireStep::kResources || step == WireStep::kEvent || step == WireStep::kRadiatorWireless) && !connected) {
 				return false;
 			} else if (DecidesEndPower(step) && connected) {
 				return false;
@@ -901,12 +939,34 @@ namespace SharedWorkshop
 		return connected;
 	}
 
+	// Whether an order gathers a radiator end's receivers as the engine's own wiring does: once, after the connection (before
+	// it the radiator's grid isn't the generator's yet) and before the totals (so the bench's power counts what it gathered).
+	[[nodiscard]] constexpr bool GathersAfterConnect(std::span<const WireStep> a_steps)
+	{
+		bool connected = false;
+		bool gathered = false;
+		for (const auto step : a_steps) {
+			if (step == WireStep::kConnect) {
+				connected = true;
+			} else if (step == WireStep::kRadiatorWireless) {
+				if (!connected || gathered) {
+					return false;
+				}
+				gathered = true;
+			} else if (step == WireStep::kResources && !gathered) {
+				return false;
+			}
+		}
+		return gathered;
+	}
+
 	// Strings the wire: WIRE_STEPS in order, with the workbench set as workshop mode's current one for all of them and put
 	// back after (the Engine as for Finish, its Do taking a WireStep). How many steps ran.
 	template <class Engine>
 	std::size_t StringWire(Engine& a_engine)
 	{
 		static_assert(KeepsEndPower(WIRE_STEPS));
+		static_assert(GathersAfterConnect(WIRE_STEPS));
 		std::size_t done = 0;
 		[[maybe_unused]] const auto scope = a_engine.Bench();
 		for (const auto step : WIRE_STEPS) {
