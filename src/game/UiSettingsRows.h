@@ -285,9 +285,9 @@ namespace UiSettingsRows
 
 	// a_settings with a_row set to its option a_option, read the way Config::Read reads the ini's line (its limits
 	// included). a_warned: whether the reading complained.
-	inline void Apply(const Row& a_row, std::size_t a_option, Config::Settings& a_settings, bool* a_warned = nullptr)
 	inline void ApplyValue(const Row& a_row, std::string_view a_value, Config::Settings& a_settings, bool* a_warned = nullptr)
-		Config::Read(std::format("{} = {}\n", a_row.key, a_row.options[a_option].value), a_settings, [&](bool a_warn, const std::string&) {
+	{
+		Config::Read(std::format("{} = {}\n", a_row.key, a_value), a_settings, [&](bool a_warn, const std::string&) {
 			if (a_warn && a_warned) {
 				*a_warned = true;
 			}
