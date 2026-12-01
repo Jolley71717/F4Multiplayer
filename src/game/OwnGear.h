@@ -61,6 +61,10 @@ namespace OwnGear
 		// past its blocked activation: taken back out of that inventory, our player's or an NPC's or a container's here,
 		// from the stack that is that copy's item alone. Never a stand-in's.
 		kRackCopy,
+		// What an actor dropped as it died, picked back up into it (DeathDrops: each game undoes its own drop, so no weapon lies
+		// in one game only). Any actor's body here, a friend's stand-in and an NPC mirrored for a friend's game too (a stand-in's
+		// gun on the ground would be a free copy of a friend's): never our player, never a container.
+		kDeathDrop,
 		kCount,
 	};
 
@@ -147,6 +151,8 @@ namespace OwnGear
 			return a_target.madeHere && !a_target.standIn && !a_target.mirrored ? Verdict::kGo : Verdict::kNotCopy;
 		case Change::kRackCopy:
 			return a_target.standIn ? Verdict::kWrongActor : Verdict::kGo;
+		case Change::kDeathDrop:
+			return a_target.container ? Verdict::kWrongActor : Verdict::kGo;
 		case Change::kCount:
 			break;
 		}
@@ -180,6 +186,8 @@ namespace OwnGear
 			return "ownDrop";
 		case Change::kRackCopy:
 			return "rackCopy";
+		case Change::kDeathDrop:
+			return "deathDrop";
 		case Change::kCount:
 			break;
 		}

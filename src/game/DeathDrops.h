@@ -17,8 +17,9 @@ namespace DeathDrops
 	// The session ended: nothing more is watched.
 	void Reset();
 
-	// For `net status`: deathDrops=<drops put back> deathDropsFailed=<pickups that left one lying>
-	// deathDropsWatched=<bodies watched now>.
+	// For `net status`: deathDrops=<drops put back> deathDropsFailed=<drops still lying after every pickup asked>
+	// deathDropsHeld=<bodies whose put-back waited for our player's loot menu on them> deathDropsAsh=<bodies turned to ash,
+	// their drops left> deathDropsWatched=<bodies watched now>.
 	[[nodiscard]] std::string Describe();
 
 	// For the dev channel (`deathdrops <ref>`): the entries of that actor's dropped-item list, each with its base, whether it

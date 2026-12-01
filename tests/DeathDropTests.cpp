@@ -14,6 +14,7 @@ namespace
 {
 	using DeathDropRules::Clock;
 	using DeathDropRules::Item;
+	using DeathDropRules::Step;
 	using DeathDropRules::Verdict;
 
 	constexpr std::uint32_t GUARD = 0x00002F88;  // a Diamond City guard the rig killed (2026-11-30)
@@ -117,4 +118,90 @@ TEST("death drops: two bodies are watched apart, and a full book makes room by t
 	CHECK(full.Watches(GUARD));
 	CHECK(!full.Watches(0x1000));  // the oldest went
 	CHECK(full.Watches(0x1001));
+}
+
+TEST("death drops: a drop's pickup is judged on a later sweep, asked again while it lies there, and failed only after TRIES asks")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	constexpr std::uint32_t GUN = 0x00401234;  // a handle's value: its slot and that slot's age
+	book.Add(GUARD, t0);
+	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
+	book.Asked(GUARD, GUN);
+	CHECK(book.Look(GUARD, GUN, false) == Step::kLanded);  // off the ground by the next sweep: put back, counted once
+	CHECK(book.Look(GUARD, GUN, false) == Step::kNothing);
+	CHECK(book.Look(GUARD, GUN, true) == Step::kNothing);   // settled: never asked again
+
+	constexpr std::uint32_t BATON = 0x00405678;
+	for (std::uint8_t i = 0; i < DeathDropRules::TRIES; ++i) {
+		CHECK(book.Look(GUARD, BATON, true) == Step::kTry);  // still lying after an ask (a pickup the engine finishes late): again
+		book.Asked(GUARD, BATON);
+	}
+	CHECK(book.Look(GUARD, BATON, true) == Step::kFailed);
+	CHECK(book.Look(GUARD, BATON, true) == Step::kNothing);  // failed once, and left
+
+	constexpr std::uint32_t AMMO = 0x00409ABC;
+	CHECK(book.Look(GUARD, AMMO, true) == Step::kTry);  // asked for but not asked yet (the actor wasn't ready)
+	CHECK(book.Look(GUARD, AMMO, false) == Step::kNothing);  // a player took it first: not ours to count
+	CHECK(book.Look(GUARD, 0x0040DEF0, false) == Step::kNothing);  // never seen lying
+	CHECK(book.Look(RAIDER, GUN, true) == Step::kNothing);  // a body not watched
+	CHECK(book.TakeUnsettled() == 0);
+}
+
+TEST("death drops: a drop's state is its body's, keyed by handle: a reused form ID or handle value on the next body is asked for again")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	constexpr std::uint32_t GUN = 0x00401234;
+	book.Add(GUARD, t0);
+	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
+	book.Asked(GUARD, GUN);
+	CHECK(book.Look(GUARD, GUN, false) == Step::kLanded);
+	// The same value for another body's drop, at once or after the guard's watch ended: its own, asked for.
+	book.Add(RAIDER, t0 + 1s);
+	CHECK(book.Look(RAIDER, GUN, true) == Step::kTry);
+	CHECK(book.Due(t0 + DeathDropRules::WATCH + 500ms) == std::vector<std::uint32_t>{ RAIDER });  // the guard's watch is over
+	book.Add(GUARD, t0 + 20s);  // the same body watched again (a body raised and killed again): nothing of the last watch is kept
+	CHECK(book.Look(GUARD, GUN, true) == Step::kTry);
+	book.Clear();
+	CHECK(book.Size() == 0);
+}
+
+TEST("death drops: a pickup asked and never seen land before the watch ends is counted once as failed")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	book.Add(GUARD, t0);
+	CHECK(book.Look(GUARD, 0x00401234, true) == Step::kTry);
+	book.Asked(GUARD, 0x00401234);
+	CHECK(book.Look(GUARD, 0x00405678, true) == Step::kTry);  // never asked: not counted
+	CHECK(book.Due(t0 + DeathDropRules::WATCH + 1ms).empty());
+	CHECK(book.TakeUnsettled() == 1);
+	CHECK(book.TakeUnsettled() == 0);
+}
+
+TEST("death drops: a body being looted is held, its watch running on until WATCH after the menu closes")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	book.Add(GUARD, t0);
+	book.Hold(GUARD, t0 + 6s);  // our player still has its loot menu open at 6 s
+	CHECK(!book.Due(t0 + DeathDropRules::WATCH + 1s).empty());
+	CHECK(book.Watches(GUARD));
+	CHECK(book.Due(t0 + 6s + DeathDropRules::WATCH + 1ms).empty());
+	CHECK(!book.Watches(GUARD));
+	book.Hold(RAIDER, t0);  // not watched: nothing
+	CHECK(!book.Watches(RAIDER));
+}
+
+TEST("death drops: a word about a body is said once a watch, each kind apart")
+{
+	DeathDropRules::Book book;
+	const auto           t0 = Clock::now();
+	CHECK(!book.First(GUARD, DeathDropRules::TOLD_HELD));  // not watched
+	book.Add(GUARD, t0);
+	CHECK(book.First(GUARD, DeathDropRules::TOLD_HELD));
+	CHECK(!book.First(GUARD, DeathDropRules::TOLD_HELD));
+	CHECK(book.First(GUARD, DeathDropRules::TOLD_ASH));
+	CHECK(!book.First(GUARD, DeathDropRules::TOLD_ASH));
 }

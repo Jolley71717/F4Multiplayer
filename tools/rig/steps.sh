@@ -2494,10 +2494,12 @@ step_questactors() {
 DD_BODIES=${DD_BODIES:-2}; DD_NEAR=${DD_NEAR:-700}; DD_WAIT=${DD_WAIT:-8}
 declare -A _DD_TYPE
 _dd_type() { [ -n "${_DD_TYPE[$1]}" ] || _DD_TYPE[$1]=$(dcf vm "edid $1" type); echo "${_DD_TYPE[$1]}"; }
-_dd_items() {  # _dd_items <who> <ref>: that copy's stacks, "<item>x<n>" sorted on one line; "?" when it can't be read
+# _dd_items <who> <ref>: what that copy holds, "<item>x<n>" (each item's stacks added up) sorted on one line; "?" when it can't be
+# read. Added up, a gun the engine put back in the corpse's hand after the pickup (its own stack, equipped) counts as in the body.
+_dd_items() {
 	local r; dc "$1" "count $2 0000000F" >/dev/null; r=$(dc "$1" "contents $2")
 	contents_ok "$r" || { echo "?"; return; }
-	stacks_of "$r" | tr ' ' x | sort | paste -sd' ' -
+	stacks_of "$r" | awk '{ n[$1] += $2 } END { for (i in n) print i "x" n[i] }' | sort | paste -sd' ' -
 }
 _dd_weapons() { local s; for s in $1; do [ "$(_dd_type "${s%x*}")" = 43 ] && echo -n "$s "; done; }
 _dd_px() { local v; v=$(field "$1" "3d$2"); [ -n "$v" ] || v=$(field "$1" "$2"); echo "${v%.*}"; }
@@ -2507,8 +2509,8 @@ _dd_ground() {  # _dd_ground <who> <refinfo>: the runtime weapon references lyin
 		| awk -v x="$x" -v y="$y" -v r="$DD_NEAR" '{ n = split($0, f, " "); dx = f[n-1] - x; dy = f[n] - y; if (dx*dx + dy*dy <= r*r) print f[1] }' | sort | paste -sd' ' -
 }
 _dd_new() { comm -13 <(tr ' ' '\n' <<<"$1" | grep . | sort) <(tr ' ' '\n' <<<"$2" | grep . | sort) | paste -sd' ' -; }
-_dd_lost() {  # _dd_lost <before> <after>: the weapon stacks of before that after doesn't hold whole
-	local s; for s in $(_dd_weapons "$1"); do grep -qE "(^| )$s( |$)" <<<"$2" || echo -n "$s "; done
+_dd_lost() {  # _dd_lost <before> <after>: the weapons of before that after holds fewer of (equipped or not)
+	local s n; for s in $(_dd_weapons "$1"); do n=$(tr ' ' '\n' <<<"$2" | grep -E "^${s%x*}x" | cut -dx -f2); [ "${n:-0}" -ge "${s#*x}" ] || echo -n "$s "; done
 }
 _dd_count() { local h v; h=$(dcf host 'net status' "$1"); v=$(dcf vm 'net status' "$1"); is_int "$h" && is_int "$v" && echo "$h $v"; }
 step_death_drop() {
@@ -2548,7 +2550,8 @@ step_death_drop() {
 		expect_eq "death drops: guard $a lies dead in both games" "$(field "$hi" dead) $(field "$vi" dead)" "true true"
 		lost=$(_dd_lost "$hb" "$ha"); expect_eq "death drops: guard $a's weapons are all still in its body in the host's game" "${lost:-none}" none
 		lost=$(_dd_lost "$vb" "$va"); expect_eq "death drops: guard $a's weapons are all still in its body in the VM's game" "${lost:-none}" none
-		[ "$hb" = "$vb" ] && expect_eq "death drops: guard $a's body holds the same in both games" "$va" "$ha"
+		if [ "$hb" = "$vb" ]; then expect_eq "death drops: guard $a's body holds the same in both games" "$va" "$ha"
+		else echo "$a: the two copies held different things before the death (host [$hb] vm [$vb]): not compared whole, each checked for its own weapons" >> "$note"; fi
 		new=$(_dd_new "$hg0" "$hg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the host's game" "${new:-none}" none
 		new=$(_dd_new "$vg0" "$vg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the VM's game" "${new:-none}" none
 	done <<<"$list"

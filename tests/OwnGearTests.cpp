@@ -12,7 +12,7 @@ namespace
 	using OwnGear::Target;
 	using OwnGear::Verdict;
 
-	constexpr Change ALL[] = { Change::kDressStandIn, Change::kDressCopy, Change::kEmptyFrame, Change::kTakeLoose, Change::kContainer, Change::kDropCopy, Change::kGiftCopy, Change::kOwnDrop };
+	constexpr Change ALL[] = { Change::kDressStandIn, Change::kDressCopy, Change::kEmptyFrame, Change::kTakeLoose, Change::kContainer, Change::kDropCopy, Change::kGiftCopy, Change::kOwnDrop, Change::kDeathDrop };
 
 	Target Player()
 	{
@@ -335,4 +335,19 @@ TEST("own gear: a friend's rack weapon's copy that an inventory took is taken ba
 	gone.exists = false;
 	CHECK(OwnGear::Judge(Change::kRackCopy, gone) == Verdict::kGone);
 	CHECK(OwnGear::Name(Change::kRackCopy) == "rackCopy");
+}
+
+TEST("own gear: a body's own death drop goes back into it, a stand-in's and a mirrored NPC's too, never our player or a container")
+{
+	CHECK(OwnGear::Judge(Change::kDeathDrop, Target{}) == Verdict::kGo);  // an NPC our game runs
+	CHECK(OwnGear::Judge(Change::kDeathDrop, Mirrored()) == Verdict::kGo);
+	CHECK(OwnGear::Judge(Change::kDeathDrop, StandIn()) == Verdict::kGo);  // on the ground it would be a free copy of a friend's gun
+	CHECK(OwnGear::Judge(Change::kDeathDrop, Player()) == Verdict::kOurPlayer);
+	Target chest;
+	chest.container = true;
+	CHECK(OwnGear::Judge(Change::kDeathDrop, chest) == Verdict::kWrongActor);
+	Target gone;
+	gone.exists = false;
+	CHECK(OwnGear::Judge(Change::kDeathDrop, gone) == Verdict::kGone);
+	CHECK(OwnGear::Name(Change::kDeathDrop) == "deathDrop");
 }

@@ -2200,12 +2200,21 @@ console in the game that doesn't run it (the session drops that death and raises
 NPC alive in both. A ground weapon is only the game's it fell in, so each player could take one: a dupe. So every game
 watches each NPC that dies (its own sink: WorldSync's leaves a friend's copies out) for 8 s and picks each loose drop of
 its own back into the body with the engine's pickup (`Actor::PickUpObject`, which keeps the item's mods), one a sweep
-through the item-work gate below. Every body then holds its whole roll, which the session rolls the same everywhere, and
-what is taken from it goes by the rules above (a weapon is each player's own). Left as they lie: a drop a player took
-first, one a quest holds in an alias, one a plugin placed (not made at run time) and one more than 2000 units off. Out of
-a session nothing is done. No protocol change: each game undoes its own drop. `deathDrops=` counts the drops put back,
-`deathDropsFailed=` a pickup that left its drop lying (tried once), `deathDropsWatched=` the bodies watched now; the dev
-command `deathdrops <ref>` lists a body's dropped-item list and what the rules say of each entry. The rig's deathdrop
+through the gear rules (`OwnGear::Change::kDeathDrop`: a friend's stand-in and a mirrored copy too, never our player) and
+the item-work gate below. A pickup is judged on the next sweep (the engine may finish it a frame or two late) and asked
+again while the drop still lies there, three times at most. Each body keeps its drops' state by the drop's handle and
+forgets it with the body: the pickup frees the drop's form ID and the engine hands it out again, often to the next body's
+drop. While our player has the body's loot menu open nothing is put back (the menu lists the drop as an entry of its own,
+on the reference lying there), and the watch runs on until 8 s after the menu closes. Every body then holds its whole roll,
+which the session rolls the same everywhere, and what is taken from it goes by the rules above (a weapon is each player's
+own). Left as they lie: a drop a player took first, one a quest holds in an alias, one a plugin placed (not made at run
+time), one more than 2000 units off, and the drop of a body turned to ash (the actor is disabled with no 3D, so the
+item-work gate never opens; an item added to an actor with no 3D is the case the gate exists for, a crash in the engine's
+queued item work, so it is not tried without a rig test). Out of a session nothing is done. No protocol change: each game
+undoes its own drop. `deathDrops=` counts the drops put back, `deathDropsFailed=` the drops still lying after every
+pickup asked, `deathDropsHeld=` the bodies whose put-back waited for our player's loot menu, `deathDropsAsh=` the ash
+piles whose drop was left, `deathDropsWatched=` the bodies watched now; the dev command `deathdrops <ref>` lists a body's
+dropped-item list and what the rules say of each entry. The rig's deathdrop
 step kills Diamond City's guards in the game that runs them and checks both bodies and the ground in both games.
 
 Until 0.27.0 each game rolled a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held

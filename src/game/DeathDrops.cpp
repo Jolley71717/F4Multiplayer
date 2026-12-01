@@ -2,6 +2,7 @@
 
 #include "game/DeathDropRules.h"
 #include "game/Equipment.h"
+#include "game/WorldSync.h"
 #include "MainThread.h"
 
 #include <cstring>
@@ -23,10 +24,9 @@ namespace DeathDrops
 		std::mutex                 inboxLock;
 		std::vector<std::uint32_t> inbox;  // deaths heard (either event), off the main thread
 
-		DeathDropRules::Book            book;
+		DeathDropRules::Book              book;
 		std::unordered_set<std::uint32_t> logged;
-		std::unordered_set<std::uint32_t> picked;  // dropped items picked up once: never twice (a pickup the engine finishes late would add a second)
-		std::uint32_t                   putBack = 0, failed = 0;
+		std::uint32_t                     putBack = 0, failed = 0, held = 0, ashLeft = 0;
 
 		// Each death's two events (the fall's start, then its end), for any actor but our player: a friend's copies and
 		// stand-ins too (WorldSync's sink leaves puppets out; their drops are the same problem). Only the ID is taken here.
@@ -54,9 +54,10 @@ namespace DeathDrops
 		// bytes a BSSimpleList<ObjectRefHandle>, its head node in place (the handle at +0x18, the next node at +0x20) and each
 		// further node {handle at +0, next at +8} (read from its constructor +2A8500 and destructor +2BC760, which releases each
 		// node's handle). Read only; at most MAX_LISTED entries.
-		std::vector<RE::ObjectRefHandle> DroppedBy(RE::Actor* a_actor)
+		// Each entry: the handle, and its value (the key a drop is known by: DeathDropRules::Book).
+		std::vector<std::pair<RE::ObjectRefHandle, std::uint32_t>> DroppedBy(RE::Actor* a_actor)
 		{
-			std::vector<RE::ObjectRefHandle> out;
+			std::vector<std::pair<RE::ObjectRefHandle, std::uint32_t>> out;
 			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kDroppedItemList) : nullptr;
 			if (!extra) {
 				return out;
@@ -68,7 +69,7 @@ namespace DeathDrops
 					RE::ObjectRefHandle handle;
 					static_assert(sizeof(handle) == sizeof(raw));
 					std::memcpy(&handle, &raw, sizeof(raw));
-					out.push_back(handle);
+					out.emplace_back(handle, raw);
 				}
 			};
 			const auto base = reinterpret_cast<const std::byte*>(extra);
@@ -125,9 +126,12 @@ namespace DeathDrops
 			}
 		}
 
-		// One watched body: each loose drop of its own picked up into it again.
-		void Sweep(std::uint32_t a_id)
+		// One watched body: each loose drop of its own picked up into it again, one ask a sweep. A pickup is judged on a
+		// later sweep (the engine may finish it a frame or two late), asked again while it still lies there, and counted
+		// failed only after DeathDropRules::TRIES asks.
+		void Sweep(std::uint32_t a_id, Clock::time_point a_now)
 		{
+			using DeathDropRules::Step;
 			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
 			if (!actor || actor->IsDeleted()) {
 				return;
@@ -136,43 +140,65 @@ namespace DeathDrops
 			if (drops.empty()) {
 				return;
 			}
-			bool ready = false, asked = false;
-			for (const auto& handle : drops) {
+			if (WorldSync::ContainerMenuOn(a_id)) {
+				// Looted now: the menu lists the drop as an entry of its own, on the reference lying there, and a take of it once
+				// the pickup deleted that reference is the engine's unknown. After the menu closes.
+				book.Hold(a_id, a_now);
+				if (book.First(a_id, DeathDropRules::TOLD_HELD)) {
+					++held;
+					REX::INFO("DeathDrops: {:08X} is being looted: its drops go back after the menu closes", a_id);
+				}
+				return;
+			}
+			const bool ash = actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef);
+			bool asked = false;
+			for (const auto& [handle, key] : drops) {
 				const auto ref = handle.get();
 				const auto facts = FactsOf(actor, ref.get());
 				const auto verdict = DeathDropRules::Judge(facts);
-				if (verdict != DeathDropRules::Verdict::kBack || picked.contains(ref->GetFormID())) {
-					continue;  // taken already (a player's pickup), a quest's, a plugin's, far off, or tried once: as it is
+				if (verdict == DeathDropRules::Verdict::kLeave) {
+					continue;  // a quest's, a plugin's, not an item, or far off: as it is
 				}
-				if (!asked) {
-					asked = true;
-					// As every item change the session makes to an actor (ItemWork.h): its 3D loaded and settled, its cell attached.
-					ready = Equipment::ReadyForItems(actor, "DeathDrops put-back");
+				const auto step = book.Look(a_id, key, verdict == DeathDropRules::Verdict::kBack);
+				if (step == Step::kLanded) {
+					++putBack;
+					continue;
 				}
-				if (!ready) {
-					return;  // the next sweep tries again
+				if (step == Step::kFailed) {
+					++failed;
+					REX::WARN("DeathDrops: {:08X}'s drop {:08X} still lies there after {} pickups: left", a_id, ref ? ref->GetFormID() : 0, DeathDropRules::TRIES);
+					continue;
+				}
+				if (step != Step::kTry || asked) {
+					continue;  // one ask a sweep: the next waits for this one's item work to settle (ItemWork.h)
+				}
+				if (ash) {
+					// Disintegrated: the body is an ash pile, the actor disabled with no 3D, and the item-work gate never opens
+					// for it. An item added to an actor whose 3D is missing is the case the gate was made for (the engine's
+					// queued item work crashed a joining game on one), so it is not risked untested: the drop is left, said once.
+					if (book.First(a_id, DeathDropRules::TOLD_ASH)) {
+						++ashLeft;
+						REX::INFO("DeathDrops: {:08X} turned to ash; its drop {:08X} is left where it lies (no item work on an actor with no 3D)", a_id,
+							ref ? ref->GetFormID() : 0);
+					}
+					continue;
+				}
+				asked = true;
+				// As every item change the session makes to an actor: the gear rules (a friend's stand-in and a mirrored copy
+				// included, never our player), then the actor ready (its 3D loaded and settled, its cell attached: ItemWork.h).
+				if (!Equipment::MayChange(actor, OwnGear::Change::kDeathDrop) || !Equipment::ReadyForItems(actor, "DeathDrops put-back")) {
+					continue;  // the next sweep asks again (the other drops are still judged now)
 				}
 				const auto base = ref->GetObjectReference();
 				const auto count = CountOf(ref.get());
-				const auto itemId = ref->GetFormID();
-				if (picked.size() >= 4096) {
-					picked.clear();
-				}
-				picked.insert(itemId);
+				book.Asked(a_id, key);
 				actor->PickUpObject(ref.get(), count, false);
 				Equipment::ItemWorkDone(actor);
-				const bool stillThere = ref->GetParentCell() != nullptr && !ref->IsDeleted() && !ref->IsDisabled();
-				if (stillThere) {
-					++failed;
-				} else {
-					++putBack;
-				}
 				if (logged.size() < LOGGED || logged.contains(a_id)) {
 					logged.insert(a_id);
-					REX::INFO("DeathDrops: {:08X} dropped {:08X} (base {:08X} x{}) as it died; {}", a_id, itemId, base ? base->GetFormID() : 0, count,
-						stillThere ? "the pickup left it lying (not tried again)" : "put back into the body, as in every game");
+					REX::INFO("DeathDrops: {:08X} dropped {:08X} (base {:08X} x{}) as it died; picking it back up into the body, as every game does", a_id,
+						ref->GetFormID(), base ? base->GetFormID() : 0, count);
 				}
-				return;  // one item a sweep: the next waits for this one's item work to settle (ItemWork.h)
 			}
 		}
 
@@ -208,20 +234,22 @@ namespace DeathDrops
 			return;
 		}
 		for (const auto id : book.Due(now)) {
-			Sweep(id);
+			Sweep(id, now);
 		}
+		failed += book.TakeUnsettled();  // asked, and never seen off the ground before the watch ended
 	}
 
 	void Reset()
 	{
 		book.Clear();
+		logged.clear();
 		std::scoped_lock l{ inboxLock };
 		inbox.clear();
 	}
 
 	std::string Describe()
 	{
-		return std::format("deathDrops={} deathDropsFailed={} deathDropsWatched={}", putBack, failed, book.Size());
+		return std::format("deathDrops={} deathDropsFailed={} deathDropsHeld={} deathDropsAsh={} deathDropsWatched={}", putBack, failed, held, ashLeft, book.Size());
 	}
 
 	std::string DescribeBody(std::uint32_t a_refId)
@@ -232,8 +260,8 @@ namespace DeathDrops
 		}
 		const auto drops = DroppedBy(actor);
 		std::string out = std::format("{:08X} dead={} watched={} dropped={}", a_refId, actor->IsDead(false), book.Watches(a_refId), drops.size());
-		for (const auto& handle : drops) {
-			const auto ref = handle.get();
+		for (const auto& entry : drops) {
+			const auto ref = entry.first.get();
 			const auto facts = FactsOf(actor, ref.get());
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			out += std::format("; {:08X} base={:08X} inWorld={} runtime={} quest={} dist={:.0f} -> {}", ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0, facts.inWorld,
