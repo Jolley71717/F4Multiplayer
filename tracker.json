@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T05:11:37+00:00",
+ "updated": "2026-12-01T05:13:20+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2138,7 +2138,7 @@
    "title": "Host's game speeds up over time: host walks faster than a friend runs, fast animations, NPC lines rushed and mixed (Nexus, 0.24.0)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -4867,7 +4867,7 @@
    "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 2,
    "note": ""
   },
   {
