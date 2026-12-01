@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T15:37:26+00:00",
+ "updated": "2026-12-01T20:11:33+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1445,6 +1445,14 @@
    "stage": 7,
    "note": "",
    "pr": 295
+  },
+  {
+   "id": "9vct4",
+   "title": "Hide comments that link outside downloads (Discord/file lockers)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": "GitHub #741"
   },
   {
    "id": "a9l7",
