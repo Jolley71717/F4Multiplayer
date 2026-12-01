@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T04:33:08+00:00",
+ "updated": "2026-12-01T04:33:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4851,7 +4851,7 @@
    "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
