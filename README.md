@@ -94,3 +94,5 @@ See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's
 ## License
 
 GPL-3.0-or-later with the Modding and Linking exceptions; see [LICENSE](LICENSE) and [EXCEPTIONS](EXCEPTIONS).
+
+Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.
