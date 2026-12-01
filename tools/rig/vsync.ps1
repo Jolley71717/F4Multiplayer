@@ -3,9 +3,10 @@
 # its addresses. For the rig's vsync_other_mod check on a build without the `vsync` dev command (main's DLL): it plays
 # another mod that turns vsync off for loading screens. -AfterMs waits that long before the write (the other mod putting
 # its own back while the loading screen is up). Prints "vsync=N refresh=R" (R: the screen's refresh rate in Hz) as read
-# after any write. Touches nothing else.
+# after any write, and with -Set "before=N": the value just before the write. -Set takes 0 to 4, as the dev command. Touches
+# nothing else.
 param(
-	[int]$Set = -1,
+	[ValidateRange(-1, 4)][int]$Set = -1,
 	[int]$AfterMs = 0,
 	[string]$GamePath = 'F:\SteamLibrary\steamapps\common\Fallout 4'
 )
@@ -55,12 +56,13 @@ try {
 	if ($renderer -eq 0) { throw 'no renderer yet' }
 	if ($Set -ge 0) {
 		if ($AfterMs -gt 0) { Start-Sleep -Milliseconds $AfterMs }
+		$before = [BitConverter]::ToUInt32([RigMemory]::Read($h, $renderer + 0x40, 4), 0)  # what was there just before the write
 		[RigMemory]::Write($h, $renderer + 0x40, [BitConverter]::GetBytes([uint32]$Set))
 	}
 	$data = [RigMemory]::Read($h, $renderer, 0x48)
 	$num = [BitConverter]::ToUInt32($data, 0x1C); $den = [BitConverter]::ToUInt32($data, 0x20)
 	$refresh = if ($den) { [int]($num / $den) } else { 0 }
-	"vsync=$([BitConverter]::ToUInt32($data, 0x40)) refresh=$refresh"
+	"vsync=$([BitConverter]::ToUInt32($data, 0x40)) refresh=$refresh$(if ($Set -ge 0) { " before=$before" })"
 } finally {
 	[void][RigMemory]::CloseHandle($h)
 }

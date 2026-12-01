@@ -5036,9 +5036,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   A line every 5 minutes (`RealTime: time: mult= target= useTarget= slowdown= vats= session= fps= vsync= refresh=
   ... multiplierWrites=`) puts both in a player's log. Rig checks: `smoke.sh --only vsync_other_mod` (the rig plays
   another mod: vsync set to 0 just before a loading screen, through the dev `vsync 0` or tools/rig/vsync.ps1 on a
-  build without it, and put back while the screen is up; vsync must be the engine's after the load, which builds up
-  to 0.26.1 fail) and `smoke.sh --only time_speed` (VATS, the pause menu over VATS, loading screens and a while of
-  play: the multiplier stays 1 and vsync the engine's).
+  build without it, and put back while the screen is up; vsync must be the engine's after the load, and each round
+  must show the screen opened on the 0 (the build's foundOff count and its log line) or it is an inconclusive FAIL;
+  builds up to 0.26.1 fail, their 0 after the load proving the order) and `smoke.sh --only time_speed` (VATS, the
+  pause menu over VATS, loading screens and a while of play: the multiplier is what the host's rules make it in VATS
+  and 1 otherwise, and vsync the engine's; a game whose vsync was off before the test gets no vsync verdict).
 - VATS and the time scale (src/game/VatsTime.h, common/TimeScaleBook.h, src/game/RealTime.cpp; kReportTimeScale 83,
   kTimeScales 138, no protocol number of their own). Each game reports whether its player is in VATS (its menu, or a
   shot playing out) and the global time multiplier it runs at, at once when VATS comes up or goes down or the game

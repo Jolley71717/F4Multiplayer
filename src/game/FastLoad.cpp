@@ -44,9 +44,11 @@ namespace FastLoad
 				return;
 			}
 			const auto before = renderer->presentInterval;
+			const auto othersBefore = keeper.OthersFirst();
 			if (const auto value = keeper.PutBack(before)) {
 				renderer->presentInterval = *value;
-			} else if (before != 0 && MoveSync::Loggable(keeper.OthersFirst())) {
+			} else if (keeper.OthersFirst() != othersBefore && MoveSync::Loggable(keeper.OthersFirst())) {
+				// Only when we had it off ourselves: a screen that found vsync off took nothing, and says nothing here.
 				REX::INFO("FastLoad: vsync was set to {} by something else while the loading screen had it off: left to it ({} so far)", before, keeper.OthersFirst());
 			}
 			if (a_change != Change::kOnClosed) {
