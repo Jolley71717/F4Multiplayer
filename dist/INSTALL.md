@@ -712,3 +712,7 @@ without it they last until it stops.
   your save; join again from the menu if you want to play in it.
 - "this game hosts once you're in the world": `bHost` is on, so this game can't join friends. Pick
   Stop hosting in the menu (or set `bHost = false`) first.
+
+---
+
+Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.
