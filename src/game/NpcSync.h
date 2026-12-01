@@ -61,6 +61,11 @@ namespace NpcSync
 	// What an NPC wears and holds in its owner's world: dress our copy the same.
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment);
 
+	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
+	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
+	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
+	void OnRemoteDeath(std::uint32_t a_refId);
+
 	// What an NPC was rolled as in its owner's world (a leveled one's templates and level, a spawn's factions): our copy
 	// is made that roll while we mirror it (NpcRoll.h).
 	void ApplyIdentity(const Protocol::NpcIdentity& a_identity);
@@ -150,4 +155,10 @@ namespace NpcSync
 	// Dev: one mirror's owner, snapshots and distance from its owner's copy (why it is or isn't puppeted); for a power
 	// armor frame, who runs it and where ours stands.
 	std::string DescribeMirror(std::uint32_t a_refId);
+
+	// Dev (`gear <refHex>`): an NPC's armor and weapons as our game has them, for comparing two games' copies of one NPC:
+	// the session's id for it, what it wears and what else it carries of armor and weapons (sorted), the mods on what it
+	// wears, and the owner's last report (mirrored NPCs) and whether our copy was dressed to its roll. a_refId: a session's
+	// id (a spawn's, which names our copy here) or our own reference.
+	std::string DescribeGear(std::uint32_t a_refId);
 }
