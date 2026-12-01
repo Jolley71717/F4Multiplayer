@@ -1,7 +1,7 @@
 {
- "release": "0.26.1",
+ "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-01T20:11:33+00:00",
+ "updated": "2026-12-01T20:36:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -390,7 +390,7 @@
    "title": "A console-spawned leveled raider (base 00047162, shared spawn) has different clothes, accessories and weapon in the two games",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "reviewed; rig session running",
    "pr": 672
   },
@@ -478,7 +478,7 @@
    "title": "Death drops: a gun put back into a body brings its ammo with it, so the body holds more ammo in the runner's game than the other",
    "kind": "feature",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "Fixed: a put-back takes back the rounds the pickup added; rig-tested, waiting for review",
    "pr": 722
   },
@@ -565,7 +565,7 @@
    "title": "Hang watch: say whether the mod is anywhere on the whole stack, not only in the 16 return addresses it logs",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": ""
   },
   {
@@ -1345,7 +1345,7 @@
    "title": "Rig/shared workshop: sharedws-power fails on 0.21.3 too: the host's unwired light in a VM-wired pylon's range is not powered in 20 s, and the VM's copy shows no power",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Fixed and reviewed; waits for the rig",
    "pr": 670
   },
@@ -1451,8 +1451,9 @@
    "title": "Hide comments that link outside downloads (Discord/file lockers)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": "GitHub #741"
+   "stage": 2,
+   "note": "GitHub #741",
+   "pr": 742
   },
   {
    "id": "a9l7",
@@ -1709,7 +1710,7 @@
    "title": "Containers and bodies start with different loot in each game: leveled item rolls aren't shared (GH #718)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": ""
   },
   {
@@ -3052,7 +3053,7 @@
    "title": "Menu: all player-facing settings in F1 › Settings (about 50 are ini-only)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "queued: all settings in the menu (#698)"
   },
   {
@@ -3395,7 +3396,7 @@
    "title": "Corvega combat: NPC health differs 27/30 after the VM's shots in 0.27.0-rc1 soak round 2 (new since Nov)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": ""
   },
   {
@@ -3914,7 +3915,7 @@
    "title": "Stand-in shows a forward run for 0.2-0.45 s at the start of a back move after standing up",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 728
   },
@@ -4910,7 +4911,7 @@
    "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": ""
   },
   {
