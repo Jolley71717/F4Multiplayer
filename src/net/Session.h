@@ -42,6 +42,9 @@ namespace Session
 	// PC's addresses beside the running session, so nobody in it is dropped but those who came in by address. Written to the
 	// ini (bDirectJoin) either way. Returns "" or why it failed (nothing changed). Without Steam the port is always open.
 	[[nodiscard]] std::string SetDirectJoin(bool a_on);
+	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
+	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
+	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
 	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again
@@ -110,6 +113,17 @@ namespace Session
 
 	// Test mode: shows a puppet that copies the local player's movement, offset to the side.
 	void SetEcho(bool a_enabled, float a_offsetX = 150.0f, float a_offsetY = 0.0f);
+
+	// Dev (the trace probe's sme rows): the heading (radians) and legs' Direction our last state carried, and whether
+	// they were shaped (game/BodyFacing.h: in first person, what a third-person body would do) rather than our own; none
+	// before the first state.
+	struct SentFacing
+	{
+		float heading = 0.0f;
+		float direction = 0.0f;
+		bool  shaped = false;
+	};
+	[[nodiscard]] std::optional<SentFacing> LastSentFacing();
 
 	// The menu's "join by address": leaves a Steam lobby or another session first, and joins the address (one
 	// UiAddressEntry::Valid took). It is remembered (Config::RememberAddress) once the host's welcome comes, not before.

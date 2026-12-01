@@ -93,8 +93,9 @@ namespace NpcSync
 
 	std::vector<Outgoing> TakeOutgoing();
 
-	// Gives every mirrored NPC back to its own AI (before saving, and when leaving the session).
-	void ReleaseMirrors();
+	// Gives every mirrored NPC back to its own AI (before saving, and when leaving the session). Before a save (a_save), a
+	// copy of a friend's NPC kept in the world through it (SaveGuard::KeptThroughSave) stays mirrored.
+	void ReleaseMirrors(bool a_save = false);
 
 	// Lets go of one mirrored NPC (before Spawns deletes our copy of a friend's spawn); its owner's next state mirrors it
 	// again if it is still there.

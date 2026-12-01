@@ -162,6 +162,19 @@ public:
 		}
 	}
 
+	// The dev channel's `rules set` on the host (the rig: a rule tried both ways in one session): a_rule ("perPlayerLoot" or
+	// "sharedStorage") set to a_on for the session as it runs, on the server thread's next tick, and every game told
+	// (kSessionRules). Shared storage turned on: each game is given the owner table and settles its moves, as a welcome
+	// does; turned off: views of others' storage close. The book of who keeps what is kept either way, as a run with the rule
+	// off keeps it. The answer is in the log. Never from the console or a player's packet. Any thread.
+	void DevRule(std::string a_rule, bool a_on)
+	{
+		std::lock_guard lock{ consoleMutex };
+		if (devRules.size() < 16) {
+			devRules.emplace_back(std::move(a_rule), a_on);
+		}
+	}
+
 	// The server's clock, which a test can move on (AdvanceClock) or stop (HoldClock). Nanoseconds.
 	struct ClockControl
 	{
@@ -217,6 +230,11 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(consoleLines, {});
 	}
+	std::vector<std::pair<std::string, bool>> TakeDevRules()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(devRules, {});
+	}
 
 	LogFn                                         log;
 	Options                                       options;
@@ -228,4 +246,5 @@ private:
 	ClockControl                                  testClock;
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
+	std::vector<std::pair<std::string, bool>>     devRules;
 };

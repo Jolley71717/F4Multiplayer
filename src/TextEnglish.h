@@ -189,7 +189,7 @@ namespace Text
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
 
-		// --- The host's rules for being down, as a joiner is told them (HostRules::Summary) ---
+		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
 		{ "rules.revive_off", "no revives, a lethal hit kills" },
 		{ "rules.revives_fight", "revive limit {n} per fight" },
@@ -200,6 +200,7 @@ namespace Text
 		{ "rules.cooldown", "a lethal hit within {n} s of a revive kills" },
 		{ "rules.out_of_combat", "no helping up during a fight" },
 		{ "rules.save_on_down", "an autosave when you go down" },
+		{ "rules.per_player_loot", "each player finds their own loot" },
 
 		// --- The shared map, quests and workshop ---
 		{ "map.discovered", "{player} discovered {place}" },
@@ -223,6 +224,9 @@ namespace Text
 		{ "quest.hostile_waiting", "{quest} is waiting: {faction} nearby" },
 		{ "quest.hostile_waiting_quest", "{quest} is waiting: its people are nearby" },
 		{ "quest.a_friend", "a friend" },
+		// A friend's stage waits until this player boards their own copy of a quest's ride (OwnAction: Shadow of Steel's
+		// vertibird), said as the wait begins.
+		{ "quest.board_waiting", "{quest} is waiting for you to board, as {player} did" },
 		// A friend's kick-out dismisses the companion following this player, as the game's does (StageRules::DISMISSES): said once,
 		// with the faction that drops the companion (StageRules::DismissalFaction), or without one when it has no name here.
 		{ "quest.hostile_companion", "{player}'s choice turns {faction} on you: {companion} leaves you, as the game's kick-out has it" },
@@ -378,6 +382,12 @@ namespace Text
 		{ "menu.about", "About" },
 		{ "menu.release_notes", "Release notes" },
 		{ "menu.about_missing", "The about text is missing: about.txt isn't in Data/F4SE/Plugins/F4Multiplayer." },
+		// The bug report (BugReport.h): the About page's button, and what the HUD and the button's dialog say of it.
+		{ "menu.bug_report", "Write a bug report" },
+		{ "menu.bug_report_hint", "One file to attach to a bug report on GitHub: your logs and crash reports, with names, Steam IDs, addresses and your Windows user name taken out." },
+		{ "report.written", "Multiplayer: bug report written: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE). Attach that one file to your bug report." },
+		{ "report.after_problem", "Multiplayer: the game crashed or froze, so a bug report is ready to attach: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE)." },
+		{ "report.failed", "Multiplayer: the bug report couldn't be written (F4Multiplayer.log says why)" },
 		{ "menu.join_address", "Join {address}" },
 		{ "menu.address_steam_named", "{player}'s game (Steam)" },
 		{ "menu.address_steam_unnamed", "Steam user {id} (Steam)" },
@@ -422,6 +432,8 @@ namespace Text
 		{ "menu.shared_story_what", "anyone's main story and faction progress moves everyone along, achievements included, and goes into each save (host's setting, from the next session hosted)" },
 		{ "menu.safe_quests", "More quests" },
 		{ "menu.safe_quests_what", "with the story shared, the misc quests and Far Harbor's and Nuka-World's own quests that play out the same in every game are shared too (host's setting, from the next session hosted)" },
+		{ "menu.per_player_loot", "Per-player loot" },
+		{ "menu.per_player_loot_what", "everyone loots chests, corpses and loose items on their own; quests, doors, kills and drops still sync (host's setting, from the next session hosted)" },
 		{ "menu.voice_chat", "Voice chat" },
 		{ "menu.voice_chat_what", "hold the voice key to talk to friends" },
 		{ "menu.spoken_lines", "Spoken lines" },
@@ -518,5 +530,16 @@ namespace Text
 		{ "menu.join_refuse", "Turn {name} away" },
 		{ "menu.join_pick", "Someone is waiting for you to let them in. Choose who:" },
 		{ "menu.join_nobody", "Nobody is waiting to join." },
+
+		// --- Start-up: a box before the game's window opens, when the mod can't run in this game (StartupCheck.h).
+		// {need} is the game version the mod is built for, {have} the player's, {file} the Address Library's file name ---
+		{ "startup.title", "F4Multiplayer is off" },
+		{ "startup.old_gen", "F4Multiplayer needs Fallout 4 {need} (the next-gen update), and this game is {have}, the old-gen version (a downgraded game?). The mod is off for this launch. Update Fallout 4 in Steam, with the F4SE and the Address Library file made for {need}, or remove F4Multiplayer." },
+		{ "startup.older_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}. The mod is off for this launch. Update Fallout 4 in Steam to {need}, with the F4SE and the Address Library file made for it." },
+		{ "startup.newer_game", "F4Multiplayer needs Fallout 4 {need}, and this game is {have}, newer than this F4Multiplayer knows. The mod is off for this launch. Look for an F4Multiplayer update on the Nexus Files tab." },
+		{ "startup.no_library", "F4Multiplayer needs the Address Library for F4SE Plugins, its file for Fallout 4 {need}: {file} is not in Data\\F4SE\\Plugins. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_other", "F4Multiplayer needs the Address Library's file for Fallout 4 {need} ({file}), but Data\\F4SE\\Plugins has it only for {have}. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_damaged", "The Address Library file {file} in Data\\F4SE\\Plugins is cut off or empty. F4Multiplayer is off for this launch. Download the Address Library's file for {need} again, then start the game again." },
+		{ "startup.see_log", "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
 	};
 }

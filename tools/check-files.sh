@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Every config and script file the repository tracks must parse: YAML (workflows, issue forms), JSON, TOML, shell and
+# PowerShell. A file that doesn't parse often fails silently where it is used: GitHub hides an issue form that isn't
+# valid YAML (the bug form was missing from the New issue page for a month over a colon in its text), and a broken
+# workflow or rig script is only seen when it runs. Issue forms must also have their name, description and body.
+# The plugin's ini and the language files are checked by the unit tests (IniFileTests, TextTests).
+#
+# Run by CI (tests.yml) and by hand: bash tools/check-files.sh. Needs python3 with PyYAML for YAML (Ubuntu:
+# python3-yaml) and pwsh or powershell for .ps1; a checker that is missing is said, and fails the run under CI.
+# Submodules (lib/) are not ours and are left out. Exit 1 when any file fails.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+bad=0
+fail() { echo "::error file=$1::$2"; bad=1; }
+missing_tool() {
+	if [ -n "${CI:-}" ]; then fail "$1" "no $2 to check it with"; else echo "skipped $1: no $2 here"; fi
+}
+mapfile -t files < <(git ls-files -- '*.yml' '*.yaml' '*.json' '*.toml' '*.sh' '*.ps1' | grep -v '^lib/')
+
+py=""
+for p in python3 python; do
+	if command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then py=$p; break; fi
+done
+ps=""
+for p in pwsh powershell; do command -v "$p" >/dev/null 2>&1 && { ps=$p; break; }; done
+
+structured=()
+scripts=()
+for f in "${files[@]}"; do
+	case "$f" in
+		# the rig scripts are checked out with CRLF (they run on Windows): bash -n reads them as Git Bash runs them
+		*.sh) out=$(tr -d '\r' < "$f" | bash -n 2>&1) || fail "$f" "shell syntax: ${out//$'\n'/ }" ;;
+		*.ps1) scripts+=("$f") ;;
+		*) structured+=("$f") ;;
+	esac
+done
+
+# All PowerShell scripts in one run (a PowerShell start is slow); it prints "<file>|<line>: <error>" for each error
+if [ ${#scripts[@]} -gt 0 ]; then
+	if [ -z "$ps" ]; then
+		for f in "${scripts[@]}"; do missing_tool "$f" "PowerShell"; done
+	else
+		# The files go in an environment variable and the code in -Command: no script file to run (a machine whose
+		# execution policy runs none still parses), and Windows PowerShell would append -Command's further arguments
+		# to the command text
+		root=$(pwd); command -v cygpath >/dev/null 2>&1 && root=$(cygpath -w "$root")
+		finished=0
+		while IFS='|' read -r f why; do
+			if [ "$f" = done ]; then finished=1; elif [ -n "$f" ]; then fail "$f" "PowerShell syntax: $why"; fi
+		done < <(CHECK_ROOT=$root CHECK_FILES=$(printf '%s\n' "${scripts[@]}") "$ps" -NoProfile -NonInteractive -Command '
+			foreach ($f in ($env:CHECK_FILES -split "`n" | Where-Object { $_ })) {
+				$e = $null
+				[void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:CHECK_ROOT $f), [ref]$null, [ref]$e)
+				foreach ($x in $e) { "$f|line $($x.Extent.StartLineNumber): $($x.Message)" }
+			}
+			"done|"' 2>&1 | tr -d '\r')
+		[ $finished -eq 1 ] || fail "${scripts[0]}" "the PowerShell parse did not run to its end"
+
+		# The bug report script's scrub on the cases the plugin's is tested on (tests/ReportScrubCases.txt). Run from
+		# its text, as the parse is, so no execution policy is in the way and none is changed.
+		report=dist/F4Multiplayer-report.ps1
+		out=$(CHECK_SCRIPT="$root/$report" CHECK_CASES="$root/tests/ReportScrubCases.txt" "$ps" -NoProfile -NonInteractive -Command '
+			& ([scriptblock]::Create([System.IO.File]::ReadAllText($env:CHECK_SCRIPT))) -SelfTest $env:CHECK_CASES' 2>&1 | tr -d '\r')
+		if ! grep -qE '^self-test: [0-9]+ cases, 0 failed$' <<<"$out"; then
+			fail "$report" "the scrub's self-test failed: ${out//$'\n'/ | }"
+		fi
+	fi
+fi
+
+if [ ${#structured[@]} -gt 0 ]; then
+	if [ -z "$py" ]; then
+		for f in "${structured[@]}"; do missing_tool "$f" "python 3.11+"; done
+	else
+		"$py" - "${structured[@]}" <<'EOF' || bad=1
+import json, pathlib, sys, tomllib
+try:
+    import yaml
+except ImportError:
+    yaml = None
+import os
+bad = 0
+def fail(path, why):
+    global bad
+    print(f"::error file={path}::{why}")
+    bad = 1
+for name in sys.argv[1:]:
+    path = pathlib.Path(name)
+    text = path.read_text(encoding="utf-8-sig")
+    try:
+        if name.endswith((".yml", ".yaml")):
+            if yaml is None:
+                if os.environ.get("CI"):
+                    fail(name, "no PyYAML to check it with")
+                else:
+                    print(f"skipped {name}: no PyYAML here")
+                continue
+            data = yaml.safe_load(text)
+            if name.startswith(".github/ISSUE_TEMPLATE/") and path.name != "config.yml":
+                missing = [k for k in ("name", "description", "body") if not (isinstance(data, dict) and data.get(k))]
+                if missing:
+                    fail(name, "issue form without " + ", ".join(missing))
+            if name.startswith(".github/workflows/") and not (isinstance(data, dict) and data.get("jobs")):
+                fail(name, "workflow without jobs")
+        elif name.endswith(".json"):
+            json.loads(text)
+        elif name.endswith(".toml"):
+            tomllib.loads(text)
+    except Exception as error:
+        fail(name, f"does not parse: {' '.join(str(error).split())}")
+sys.exit(bad)
+EOF
+	fi
+fi
+
+# The rig's drawn-path bar (tools/rig/jitter.awk, D: the pass criterion of tools/rig/repro/standin-jitter.sh) on two made-up
+# stand-ins running at 300 u/s: one drawn where it is put (PASS), one the engine walks 9 u on along its heading on three
+# frames of four (FAIL, as the rig saw on 2026-11-29). gawk, as on the rig.
+if command -v gawk >/dev/null 2>&1; then
+	made() {  # made <push 0|1>: probe rows of ep1, the 37 columns DevCommands' TraceProbe writes
+		gawk -v push="$1" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; px = (i - 1) * 10; d = px + (push && i % 4 ? 9 : 0)
+			printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,300,0,0.25,0.25,0.25,0,1,0,%d,%.2f,%.2f,1,0\n", t, x, px, d, d, t, push ? 9 : 0, push ? 9 : 0 } }'
+	}
+	for case in "0 PASS" "1 FAIL"; do
+		set -- $case
+		out=$(made "$1" | gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  D drawn path')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the drawn-path bar's self-test: push $1 should $2, got: ${out:-nothing}"
+	done
+	# Its vertical bar (V) on a made-up jump of the friend (their own trace's sme rows, up 47 u and down in 0.6 s), drawn
+	# 120 ms late: on the friend's arc (PASS), or dropped 20 u on every other frame in the air (FAIL, as the rig saw).
+	friend=$(mktemp)
+	jumped() {  # jumped <drop 0|1>: the watcher's ep1 rows; the friend's rows go to $friend
+		gawk -v drop="$1" -v out="$friend" 'function h(t,  s) { s = (t - 3000) / 1000; return s > 0 && s < 0.6 ? 313 * s - 522 * s * s : 0 }
+			BEGIN { print "ms,who,x,y,z" > out; for (t = 1000; t < 7000; t += 20) printf "%d,sme,%.2f,0,%.2f,90,300,0,0,0,0,0\n", t, t * 0.3, h(t) > out
+				print "ms,who,x,y,z"; for (i = 1; i < 290; i++) { w = 1100 + i * 20; d = w - 20 - 120; z = h(d) - (drop && h(d) > 0 && i % 2 ? 20 : 0)
+					printf "%d,ep1,%.2f,0,%.2f,90,300,20,1,%.2f,0,%.2f,%.2f,0,%.2f,1,%.2f,0,%.2f,0,0,1,0,0,300,0,0.25,0.25,0.25,0,1,0,%d,0,0,1,0\n", w, (w - 120) * 0.3, h(w - 120), d * 0.3, h(d), d * 0.3, z, d * 0.3, z, w } }'
+	}
+	for case in "0 PASS" "1 FAIL"; do
+		set -- $case
+		rows=$(jumped "$1")
+		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  V drawn vertical')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the vertical bar's self-test: drop $1 should $2, got: ${out:-nothing}"
+	done
+	# Its gait bar (G, public issue #703) on a made-up friend walking at 110 u/s with only the running bit (0x80) for 6.6 s:
+	# their stand-in told walk (PASS) or run (FAIL, the slow-motion run).
+	gaited() {  # gaited <gait 0|2>: probe rows of ep1 with the moveMode and gait columns (41)
+		gawk -v gait="$1" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 3.63
+			printf "%d,ep1,%.2f,0,0,90,110,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,0,110,0,0,0,0,0,1,0,%d,0,0,1,0,0,0,80,%d\n", t, x, x, x, x, t, gait } }'
+	}
+	for case in "0 PASS" "2 FAIL"; do
+		set -- $case
+		out=$(gaited "$1" | gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  G gait')
+		grep -q " $2 (bars" <<<"$out" || fail tools/rig/jitter.awk "the gait bar's self-test: told $1 should $2, got: ${out:-nothing}"
+	done
+	# Its legs bar (L) on a made-up friend running backwards at 236 u/s (facing +x, going -x; the sme rows' sent heading),
+	# drawn 120 ms late, its legs given back (0.5) or forward, and its graph's Direction read back (what the engine's channels
+	# wrote over ours, GraphChannels.h) back (PASS) or forward: a run sliding back (FAIL, as the rig saw with the legs given back).
+	backed() {  # backed <given Direction> <graph Direction>: the watcher's ep1 rows; the friend's rows go to $friend
+		gawk -v played="$1" -v graph="$2" -v out="$friend" 'function fx(t) { return 2000 - t * 0.236 }
+			BEGIN { print "ms,who,x,y,z" > out; for (t = 1000; t < 7000; t += 20) printf "%d,sme,%.2f,0,0,90,236,0.5,0.5,1,1,0,A6,90,0.5,1\n", t, fx(t) > out
+				print "ms,who,x,y,z"; for (i = 1; i < 290; i++) { w = 1100 + i * 20; d = w - 20 - 120
+					printf "%d,ep1,%.2f,0,0,90,236,20,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,236,0,0.5,%.2f,0.5,0,1,0,%d,0,0,1,0\n", w, fx(w - 120), fx(d), fx(d), fx(d), graph, played, w } }'
+	}
+	for case in "0.5 0.5 PASS" "0.5 0 FAIL" "0 0 FAIL"; do
+		set -- $case
+		rows=$(backed "$1" "$2")
+		out=$(gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check - "$friend" <<<"$rows" | grep '^  L legs')
+		grep -q " $3 (bars" <<<"$out" || fail tools/rig/jitter.awk "the legs bar's self-test: given $1, played $2 should $3, got: ${out:-nothing}"
+	done
+	# Its holds line (H) on a made-up stand-in running at 300 u/s with its legs fed back (0.5), held by the process's
+	# freezeGraphLocomotionChannels for its first 100 rows with Direction 0 read back (as the rig saw going back), then not.
+	out=$(gawk 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; h = i < 100
+		printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,300,0,0.5,0.5,0.5,0,0,0,%d,0,0,1,0,0,0,80,2,0.5,300,%d,0,0,0,0,1\n", t, x, x, x, x, h ? 0 : 0.5, t, h } }' |
+		gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  H holds')
+	grep -q "process freeze 99/199, bFreezeDirectionUpdate 0, bFreezeSpeedUpdate 0 | Direction read back off the one fed 99/199, 99 of them held" <<<"$out" ||
+		fail tools/rig/jitter.awk "the holds line's self-test: 99 held frames off the Direction fed, got: ${out:-nothing}"
+	# Its legs-mode line (P) on the same stand-in with the post-channel columns, held (and so reading 0 back) for its first
+	# <held> rows: the bar is the back leg's Direction and Speed read back on 90% of its rows after its first two.
+	for c in "1 channel back read back 198/198, Speed>0 198/198, lag 1.0 max 1 rows (1 legs) | held at poll 1/200, channels gave ours 199/200, engine walked it back 0/0 | PASS" \
+		"100 process back read back 100/198, Speed>0 198/198, lag 100.0 max 100 rows (1 legs) | held at poll 100/200, channels gave ours 100/200, engine walked it back 0/0 | FAIL"; do
+		set -- $c; held=$1; mode=$2; shift 2
+		out=$(gawk -v held="$held" -v mode="$mode" 'BEGIN { print "ms,who,x,y,z"; for (i = 0; i < 200; i++) { t = 1000 + i * 33; x = i * 10; h = i < held
+			printf "%d,ep1,%.2f,0,0,90,300,33,1,%.2f,0,0,%.2f,0,0,1,%.2f,0,0,0,0,1,0,%.2f,300,0,0.5,0.5,0.5,0,0,0,%d,0,0,1,0,0,0,80,2,0.5,300,0,0,-1,0,1,-1,%s,1,%d,%.4f,300,0,-1\n", t, x, x, x, x, h ? 0 : 0.5, t, mode, h, h ? 0 : 0.5 } }' |
+			gawk -f tools/rig/jitter.awk -v who=ep1 -v label=check | grep '^  P legs')
+		grep -qF "P legs $mode: $*" <<<"$out" || fail tools/rig/jitter.awk "the legs-mode line's self-test: $mode held $held rows should read: $*, got: ${out:-nothing}"
+	done
+	rm -f "$friend"
+else
+	missing_tool tools/rig/jitter.awk gawk
+fi
+
+[ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
+exit $bad

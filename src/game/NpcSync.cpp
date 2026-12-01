@@ -19,6 +19,7 @@
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
 #include "game/MirrorGait.h"
+#include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/NpcClaims.h"
 #include "game/NpcHands.h"
@@ -464,9 +465,11 @@ namespace NpcSync
 			WeaponFire::ReleaseSoundsOf(a_mirror.registeredId);  // a replayed burst may still follow the actor's 3D
 			WeaponFire::DropHandThrowable(a_mirror.registeredId);
 			// Out of the frame copy it was shown in, while it is still a mirror (MirrorFrames): the exit only ever takes a mirror
-			// out, so this comes before Puppets lets it go. Before a save or a load, at the session's end, and whenever its owner's
-			// game stops running it here, it is never left in a frame of ours. (One silent in its copy is held a while before it
-			// comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
+			// out, so this comes before Puppets lets it go. Before a load, at the session's end, and whenever its owner's game
+			// stops running it here, it is never left in a frame of ours. Before a save, a mirror kept in the world through it
+			// (ReleaseMirrors, RemotePlayers::KeepNpcCopyThroughSave) does not come here; none in a frame is ever kept, and
+			// MirrorFrames::LeaveAll took every mirror out of its copy just before. (One silent in its copy is held a while
+			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
 			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				Puppets::ReleaseNpc(a_mirror.registered);
@@ -1502,6 +1505,20 @@ namespace NpcSync
 			if (a_now - snaps.back().received > STALE_AFTER) {
 				state.speed = 0.0f;
 			}
+			// The path from the state it is on its way from, then where it is now and on through the states after (MotionPath.h):
+			// the engine moves it at the time of its frame (FrameClock.h), which can be a little before this moment, and there it
+			// is on its way from that state, not standing where this moment has it (as StateBuffer does for a stand-in).
+			MotionPath::Path path;
+			if (next < snaps.size() && snaps[next].state.cell == state.cell && snaps[next].state.worldspace == state.worldspace) {
+				const auto& from = snaps[next];
+				path.Add({ from.received + behind, from.state.x, from.state.y, from.state.z, from.state.heading });
+			}
+			const auto ahead = MotionPath::Ahead({ a_now, state.x, state.y, state.z, state.heading }, state.cell, state.worldspace, snaps, next, behind, &Snapshot::received);
+			for (std::uint8_t i = 0; i < ahead.count && path.Add(ahead.points[i]); ++i) {
+			}
+			// Gliding (Puppets::Drive::kGlide), its velocity is its path's over two of the gaps its states come at.
+			constexpr std::size_t GAPS = 4;
+			const float           gap = snaps.size() > GAPS ? std::chrono::duration<float>(snaps.back().received - snaps[snaps.size() - 1 - GAPS].received).count() / GAPS : 0.0f;
 			return Puppets::Motion{
 				.position = { state.x, state.y, state.z },
 				.heading = state.heading,
@@ -1512,7 +1529,8 @@ namespace NpcSync
 				.gait = state.gait,
 				.gaitRate = state.gaitRate,
 				.ownerAim = ownerAim,
-				.path = MotionPath::Ahead({ a_now, state.x, state.y, state.z, state.heading }, state.cell, state.worldspace, snaps, next, behind, &Snapshot::received),
+				.path = path,
+				.lookAhead = gap > 0.0f ? MotionDrive::LookAheadFor(gap) : 0.0f,
 			};
 		}
 
@@ -2783,12 +2801,20 @@ namespace NpcSync
 		StopMirroring(a_refId);
 	}
 
-	void ReleaseMirrors()
+	void ReleaseMirrors(bool a_save)
 	{
-		for (auto& [id, mirror] : mirrors) {
+		// Before a save, a copy of a friend's NPC kept in the world through it (Spawns::DiscardCopies,
+		// RemotePlayers::KeepNpcCopyThroughSave: never one in a frame, seated or talking) stays mirrored: it is ours, never
+		// saved, and let go of to its own AI for the save it would act on its own until mirrored again. Our game's own NPCs are
+		// given back to their AI as always, so the save holds each as our game has it.
+		std::erase_if(mirrors, [&](auto& a_entry) {
+			auto& [id, mirror] = a_entry;
+			if (a_save && mirror.registered && SaveGuard::KeptThroughSave(mirror.registered)) {
+				return false;
+			}
 			StopMirroring(id, mirror);
-		}
-		mirrors.clear();
+			return true;
+		});
 	}
 
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment)

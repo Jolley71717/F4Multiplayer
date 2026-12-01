@@ -1,7 +1,10 @@
 ﻿#pragma once
 
+#include "game/GraphChannels.h"
 #include "game/MirrorGait.h"
+#include "game/MotionDrive.h"
 #include "game/MotionPath.h"
+#include "game/StandInMove.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
 // another player's game. Their AI update is replaced with the engine's no-AI update, and their
@@ -30,7 +33,68 @@ namespace Puppets
 		// (game/StandInTime.h): a friend's own player's (RealTime::PlayerRate) for their stand-in, their world's
 		// (RealTime::WorldRate) for an NPC their game runs. 0: not said, the rate friends' games run at (RealTime::FriendsRate).
 		float rate = 0.0f;
+		// Gliding (Drive::kGlide): the window ahead its velocity is its path's average over (MotionDrive::Tuning::lookAhead),
+		// 0 the default (a friend's states, 30 a second); a mirrored NPC's states come further apart (MotionDrive::LookAheadFor).
+		float lookAhead = 0.0f;
+		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
+		// (into or out of its power armor frame) is not blended across the swap.
+		bool place = false;
 	};
+
+	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
+	// (as shipped). kGlide: moved along it by a velocity on the engine frame's time, what it is off the path blended out
+	// (MotionDrive.h), put there only on its first frame, after a stall, in a new space or when far off; its legs' Direction
+	// and the engine's movement fields from the way it is drawn going. Every kind of puppet (stand-ins, mirrored NPCs and
+	// companions, creatures) alike. Dev: puppetdrive. Any thread.
+	enum class Drive : std::uint8_t
+	{
+		kPlace,
+		kGlide,
+	};
+	void SetDrive(Drive a_drive);
+	[[nodiscard]] Drive GetDrive();
+	// Gliding, where a humanoid puppet's legs' Direction comes from: the way it is drawn going (kDrawn), or the one its
+	// owner's game sent (kSent, as placed). Dev: puppetdrive direction. Any thread.
+	enum class LegsFrom : std::uint8_t
+	{
+		kDrawn,
+		kSent,
+	};
+	void SetLegsFrom(LegsFrom a_from);
+	[[nodiscard]] LegsFrom GetLegsFrom();
+	// Gliding, the time each step is taken on: the moment its update runs (kWall), or the engine frame timer's time
+	// (kFrame, FrameClock::Now, as PR 686 shipped it), which on frames of uneven length is a frame out of step with when the
+	// frame is drawn. Dev: puppetdrive clock. Any thread.
+	enum class GlideClock : std::uint8_t
+	{
+		kWall,
+		kFrame,
+	};
+	void SetGlideClock(GlideClock a_clock);
+	[[nodiscard]] GlideClock GetGlideClock();
+	// Gliding, where its height comes from: its path at the time of the update, as placing has it (kPath), or glided with the rest
+	// (kGlide, as PR 686 had it), which rounds a jump's arc: the drive's velocity is the path's averaged over the next
+	// 100 ms and eased, so a jump peaked 9 u under the friend's on the rig and eased into its landing over 200 ms
+	// (MotionDrive::Tuning::heightFromPath). Dev: puppetdrive vertical. Any thread.
+	enum class GlideVertical : std::uint8_t
+	{
+		kPath,
+		kGlide,
+	};
+	void SetGlideVertical(GlideVertical a_vertical);
+	[[nodiscard]] GlideVertical GetGlideVertical();
+	// Whether the engine's own walk of a puppet our update places is let through or held (StandInMove.h: its movement
+	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
+	void SetEngineMove(StandInMove::Mode a_mode);
+	[[nodiscard]] StandInMove::Mode GetEngineMove();
+	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
+	[[nodiscard]] std::string DescribeEngineMove();
+	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
+	// Any thread.
+	void SetLegs(GraphChannels::Legs a_legs);
+	[[nodiscard]] GraphChannels::Legs GetLegs();
+	// Dev (puppetlegs): the mode, and with events how many move events were sent to puppets' graphs and taken.
+	[[nodiscard]] std::string DescribeLegs();
 
 	enum class Kind
 	{
@@ -89,6 +153,87 @@ namespace Puppets
 		std::chrono::steady_clock::time_point previousAt;  // and the frame before's
 	};
 	[[nodiscard]] std::optional<Put> LastPut(const RE::Actor* a_actor);
+
+	// Dev (trace ... probe): one engine update of a puppet that has a target, as the update found it before it wrote
+	// anything, and where it put it. Its rows say what the engine did to the puppet between two of our updates (found less
+	// the last put), which of the two was drawn (the 3D's world place), what its character controller thinks it is doing,
+	// and who else writes its graph's Direction and Speed (read back before ours are written), against the way the body
+	// really went. Off by default: one relaxed atomic read an update while off.
+	struct ProbeRow
+	{
+		std::chrono::steady_clock::time_point at;       // the wall clock as the update ran
+		std::chrono::steady_clock::time_point frameAt;  // the engine frame's time then (FrameClock::Now)
+		float         frameSeconds = 0.0f;              // the engine's real frame time (BSTimer's realTimeDelta)
+		std::uint32_t formId = 0;
+		Kind          kind = Kind::kPlayer;
+		bool          hasPut = false;  // the update before was ours and put it somewhere (put is that place)
+		RE::NiPoint3  put;
+		RE::NiPoint3  found;           // data.location as this update began
+		bool          hasDrawn = false;
+		RE::NiPoint3  drawn;           // its 3D's world translate as this update began: the place last drawn
+		RE::NiPoint3  target;          // where this update puts it
+		float         heading = 0.0f;  // the heading it is given, radians
+		bool          hasController = false;
+		std::int32_t  controllerState = -1;  // hknpCharacterContext's current state (0 on the ground, 1 jumping, 2 in the air, ...)
+		std::uint32_t controllerFlags = 0;
+		std::int32_t  supportCount = 0;
+		float         outVelocityZ = 0.0f;   // the controller's last vertical speed (Havok units)
+		float         directionRead = -1.0f;  // the graph's Direction and Speed before ours are written (-1: not read)
+		float         speedRead = -1.0f;
+		bool          animationDriven = false;  // the graph's bAnimationDriven
+		float         directionSent = 0.0f;  // the direction and speed its target says (the sender's)
+		float         speedSent = 0.0f;
+		float         directionPlayed = -1.0f;  // the Direction its legs are given this update (gliding, the drawn one: Legs); -1 none written
+		float         directionReal = -1.0f;  // the way it really goes this update (put to target) against its heading, a fraction of a turn; -1 standing
+		std::uint8_t  flags = 0;              // Protocol::StateFlags of its target
+		MotionDrive::Moved mode = MotionDrive::Moved::kPlaced;  // how the update moved it (Drive)
+		float         error = 0.0f;           // gliding: how far it was off its path before the step (MotionDrive::Step::error); 0 placed
+		StandInMove::Tally engine;            // the engine's movement calls since our last update: asked and applied across the ground
+		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold or kAll)
+		std::uint16_t moveMode = 0;           // its target's moveMode: its friend's ActorState::moveMode bits as sent (Gait::MOVE_*)
+		std::uint8_t  gait = 0;               // the gait its graph was last told (Gait::Kind: 0 walk, 1 jog, 2 run)
+		// What the engine's Speed and Direction channels read from its process as this update began (GraphChannels.h): the
+		// movement direction as the Direction channel writes it (a turn; -1 not read) and the desired speed (-1 not read).
+		float         feedDirection = -1.0f;
+		float         feedSpeed = -1.0f;
+		// What held those channels as this update began (GraphChannels.h; -1 not read; with puppetlegs thaw, what our update
+		// before left, so they tell nothing then; heldAtPoll below is read where the channels ran): the
+		// process's freezeGraphLocomotionChannels (both; an animation-driven movement agent's) and freezeGraphLocomotionEvents,
+		// the graph's bFreezeDirectionUpdate and bFreezeSpeedUpdate; and its bGraphDriven and iSyncForwardState (the forward or
+		// backward locomotion the Direction channel's actions switch it to).
+		std::int8_t   channelsFrozen = -1;
+		std::int8_t   eventsFrozen = -1;
+		std::int8_t   freezeDirection = -1;
+		std::int8_t   freezeSpeed = -1;
+		std::int8_t   graphDriven = -1;
+		std::int32_t  forwardState = -1;
+		// The legs mode then (GraphChannels::Legs), and what the actor's post-channel functor (Puppets' PostChannelsHook) saw since
+		// our last update, just after the engine's channels ran and before ours were written there: how often it ran, the
+		// process's freezeGraphLocomotionChannels then (1 held; -1 not seen), the Direction and Speed channels' outputs (what they
+		// gave the graph; -1 not read), and the move actions we queued (kAction, kAll). The way the engine walked the body since
+		// (its asked steps summed, against the heading, a turn; -1 none): a clip's root motion goes the way the clip goes.
+		GraphChannels::Legs legs = GraphChannels::Legs::kProcess;
+		std::uint32_t polls = 0;
+		std::int8_t   heldAtPoll = -1;
+		float         channelDirection = -1.0f;
+		float         channelSpeed = -1.0f;
+		std::uint32_t actionsQueued = 0;
+		float         engineWay = -1.0f;
+	};
+	void SetProbe(bool a_on);
+	[[nodiscard]] bool ProbeOn();
+	// The rows since the last drain, oldest first (at most PROBE_ROWS are kept between two drains; older ones are dropped).
+	[[nodiscard]] std::vector<ProbeRow> DrainProbe();
+
+	// For net status: of a puppet's updates while it moves, how many found it somewhere other than its last update put it
+	// (by more than half a unit: something in the engine moved it between our updates), and how far at most.
+	struct EngineMoves
+	{
+		std::uint32_t moved = 0;
+		std::uint32_t frames = 0;
+		float         worst = 0.0f;
+	};
+	[[nodiscard]] EngineMoves EngineMovesOf(const RE::Actor* a_actor);
 
 	// Which locomotion graph any actor has (MirrorGait::Identify), and for a creature's the variable its state is in.
 	// Three variable reads: its users keep the answer per actor (a puppet's entry, NpcSync's owned entry), asking again

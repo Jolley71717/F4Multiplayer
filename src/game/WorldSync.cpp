@@ -169,11 +169,17 @@ namespace WorldSync
 			float         damage;
 			bool          byPlayer;  // we hit them, rather than an NPC in our world
 			std::uint32_t attacker;  // the NPC that hit them (0 when byPlayer)
-			bool          explosion = false;  // an explosion's blow (judged in Frame: RemoteEdits::PassStandInHit)
-			std::uint32_t sourceRef = 0;      // the reference the hit names as its source (CopyWatch::SourceOf)
+			CopyHealth::Blow blow{};       // what the blow was (judged in Frame: CopyHealth::PassedToStandIn)
+			std::uint32_t    sourceRef = 0;  // the reference the hit names as its source (CopyWatch::SourceOf)
 		};
 		std::vector<StandInHit> standInHits;
 		std::atomic<bool>       friendlyFire{ false };
+		// The session's per-player loot rule (Protocol::SessionRules::perPlayerLoot), the host's, as the welcome said: every game
+		// in the session plays by the same one, the host's own included, and our player's own ini value is never read. Kept
+		// through a load in the session and a moment disconnected (a move made then is judged by the rule of the session it
+		// belongs to), let go as our game leaves the session (OnSessionLeft). The host's switch takes effect from the next
+		// session hosted, as its other rules do.
+		LootSync::SessionRule   lootRule;
 
 		struct Activation
 		{
@@ -236,7 +242,12 @@ namespace WorldSync
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
 		std::unordered_map<std::uint32_t, Protocol::RefState> pendingRefStates;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
-		std::unordered_map<std::uint32_t, bool>                opensShared;  // per reference with an open state: whether a player's opening it is shared
+		struct DoorShares
+		{
+			bool open = false;    // a player's opening it is shared (DoorShare::SharesOpen)
+			bool polled = false;  // every loaded copy is read, for its open state if shared and its lock (DoorShare::Polled)
+		};
+		std::unordered_map<std::uint32_t, DoorShares>          opensShared;  // per reference with an open state: what of it is shared
 		std::unordered_set<std::uint32_t>                      opensUnlogged;  // ... of them, ones worked out by the poll and not logged (logged once the player uses one)
 		std::unordered_set<std::uint32_t>                      doorRefsOut;  // DoorShare::NEVER, by this game's IDs
 		bool                                                   doorListResolved = false;
@@ -1070,7 +1081,7 @@ namespace WorldSync
 							std::numeric_limits<float>::max());
 						if (damage > 0.0f) {
 							std::scoped_lock l{ inboxLock };
-							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, a_event.hitData.flags.any(RE::HitData::Flag::kExplosion), CopyWatch::SourceOf(a_event) });
+							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
 						}
 					}
 				}
@@ -1635,6 +1646,8 @@ namespace WorldSync
 
 			bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::Aliased(a_holder, a_item); }
 
+			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
+
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
@@ -1852,7 +1865,11 @@ namespace WorldSync
 				if (match == recentActivations.end()) {
 					return false;
 				}
-				Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
+				// Per-player loot: the item stays in friends' worlds (the host's bPerPlayerLoot). Drops still hears of it: dropped
+				// again, it is a gift like any other (its own claim, not this report).
+				if (!lootRule.PerPlayerLoot()) {
+					Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
+				}
 				Drops::OnPickedUp(match->ref);  // dropped again, the item comes back into the world as this reference
 				recentActivations.erase(match);
 				return true;
@@ -1903,10 +1920,11 @@ namespace WorldSync
 			doorListResolved = !doorRefsOut.empty();  // else asked again: the game's data may not be loaded yet
 		}
 
-		// Whether a loaded reference's open state is a player's to share (DoorShare::SharesOpen), worked out
-		// once per reference: an elevator's, or a gear door's, is its script's. What it is is logged when the player
-		// used it (a_log), not for every door the poll comes across.
-		bool OpensShared(RE::TESObjectREFR* a_ref, bool a_log = true)
+		// Whether a loaded reference's open state is a player's to share (DoorShare::SharesOpen), and whether the poll
+		// reads it (DoorShare::Polled), worked out once per reference: an elevator's, or a gear door's, is its script's, a
+		// load door's its user's going through. What it is is logged when the player used it (a_log), not for every door
+		// the poll comes across.
+		DoorShares SharesOf(RE::TESObjectREFR* a_ref, bool a_log = true)
 		{
 			if (const auto it = opensShared.find(a_ref->GetFormID()); it != opensShared.end()) {
 				if (!a_log || !opensUnlogged.erase(a_ref->GetFormID())) {
@@ -1919,6 +1937,8 @@ namespace WorldSync
 			DoorShare::Facts facts;
 			facts.door = door != nullptr;
 			facts.doorFlags = door ? static_cast<std::uint8_t>(door->flags) : 0;
+			facts.loadDoor = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kTeleport);
+			facts.lock = a_ref->GetLock() != nullptr;
 			std::string others;
 			if (door) {
 				ResolveDoorList();
@@ -1933,23 +1953,30 @@ namespace WorldSync
 					}
 				});
 			}
-			const bool shared = DoorShare::SharesOpen(facts);
-			if (!shared && a_log) {
+			const DoorShares shares{ .open = DoorShare::SharesOpen(facts), .polled = DoorShare::Polled(facts) };
+			if (!shares.open && a_log) {
 				// Not a door: an activator's script, or a container's lid, a chair, a marker (by the base's type). A door
-				// only a quest stage opens is shared by that stage (ScriptDoors), not by its open state.
+				// only a quest stage opens is shared by that stage (ScriptDoors), not by its open state. A load door opens
+				// for whoever goes through it, in their game only.
 				REX::INFO("WorldSync: {:08X} (base {:08X}) is opened by {}; its open state isn't shared", a_ref->GetFormID(), base ? base->GetFormID() : 0,
 					!door                              ? std::format("a script or itself (a {}, not a door)", base ? base->GetFormTypeString() : "?") :
 					facts.listedOut                    ? std::string("the story (a door listed out)") :
 					facts.scripts > facts.quietScripts ? std::format("a script on the door ({})", others) :
+					facts.loadDoor                     ? std::string("whoever goes through it (a load door; its lock is shared)") :
 														 std::string("itself (an automatic door)"));
-			} else if (shared && facts.scripts > 0 && a_log) {
+			} else if (shares.open && facts.scripts > 0 && a_log) {
 				REX::INFO("WorldSync: {:08X} (base {:08X}) has {} quiet script(s); its open state is shared as a plain door's", a_ref->GetFormID(), base ? base->GetFormID() : 0, facts.scripts);
 			}
-			opensShared.emplace(a_ref->GetFormID(), shared);
+			opensShared.emplace(a_ref->GetFormID(), shares);
 			if (!a_log) {
 				opensUnlogged.insert(a_ref->GetFormID());
 			}
-			return shared;
+			return shares;
+		}
+
+		bool OpensShared(RE::TESObjectREFR* a_ref, bool a_log = true)
+		{
+			return SharesOf(a_ref, a_log).open;
 		}
 
 		// SharedGates::NOT_A_WAY and NEVER by the IDs this game has them under, once its data is loaded.
@@ -2296,9 +2323,9 @@ namespace WorldSync
 		}
 
 		// One loaded door in the poll's sweep: a plain one is put on watch quietly (its first read is where it stands)
-		// and looked at. A door gone from the world, one whose open state isn't a player's (an automatic door, a
-		// scripted one, the story's) or one with nothing to share is forgotten until it loads again; a scripted door's
-		// lock is still shared when the player uses it.
+		// and looked at (a plain load door for its lock only: DoorShare::Polled). A door gone from the world, one that
+		// isn't plain (an automatic door, a scripted one, the story's), a load door with no lock, or one with nothing to
+		// share is forgotten until it loads again; a scripted door's lock is still shared when the player uses it.
 		void PollDoor(std::uint32_t a_id, Clock::time_point a_now, RE::PlayerCharacter* a_player)
 		{
 			const auto loaded = loadedDoors.find(a_id);
@@ -2320,7 +2347,7 @@ namespace WorldSync
 					forget();
 					return;
 				}
-			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !OpensShared(ref, false)) {
+			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !SharesOf(ref, false).polled) {
 				forget();
 				return;
 			}
@@ -2409,7 +2436,7 @@ namespace WorldSync
 			}
 			doorWalk.Read(read, total, a_now);
 			for (const auto id : doors) {
-				if (const auto it = opensShared.find(id); it != opensShared.end() && !it->second) {
+				if (const auto it = opensShared.find(id); it != opensShared.end() && !it->second.polled) {
 					continue;
 				}
 				if (loadedDoors.try_emplace(id, a_now).second) {
@@ -2527,6 +2554,13 @@ namespace WorldSync
 			// Only loose items. Quest and personal items (bobbleheads, magazines, keys, holotapes, paper
 			// notes) stay so every player can still pick up their own copy.
 			if (ref->As<RE::Actor>()) {
+				return true;
+			}
+			// Per-player loot: a friend's pickup (an item or a picked plant) leaves ours where it is, the session's
+			// record of pickups at a join included. Done, not held: a later session without the host's rule doesn't take back
+			// what was left meanwhile.
+			if (lootRule.PerPlayerLoot()) {
+				++personalSkipped;
 				return true;
 			}
 			// A plant a friend picked is picked here too: marked harvested, nothing given (FloraShare).
@@ -2937,12 +2971,28 @@ namespace WorldSync
 		ResolveGateLists();
 	}
 
-	void OnWelcome(bool a_friendlyFire)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
 	{
 		friendlyFire = a_friendlyFire;
+		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
+	}
+
+	void OnRules(bool a_perPlayerLoot)
+	{
+		lootRule.OnWelcome(a_perPlayerLoot);
+	}
+
+	void OnSessionLeft()
+	{
+		lootRule.OnSessionLeft();
+	}
+
+	bool FriendlyFire()
+	{
+		return friendlyFire.load(std::memory_order_relaxed);
 	}
 
 	LootSync::Loot& Loot()
@@ -3482,14 +3532,17 @@ namespace WorldSync
 			if (!hit.byPlayer && attacker == 0) {
 				continue;
 			}
-			// An explosion that goes off in their game too hurts them there (RemoteEdits::PassStandInHit).
-			if (hit.explosion) {
+			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
+			// (CopyHealth::PassedToStandIn).
+			auto blow = hit.blow;
+			if (blow.explosion) {
 				const auto standIn = RE::TESForm::GetFormByID<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
-				if (!RemoteEdits::PassStandInHit(true, seen ? &*seen : nullptr)) {
-					++standInBlowsThere;
-					continue;
-				}
+				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
+			}
+			if (!CopyHealth::PassedToStandIn(blow)) {
+				++standInBlowsThere;
+				continue;
 			}
 			if (const auto playerId = RemotePlayers::PlayerIdFor(hit.actor)) {
 				// Our own hit on their stand-in comes to the hit event before the shooter's difficulty multipliers (the
@@ -3502,6 +3555,9 @@ namespace WorldSync
 		const auto now = Clock::now();
 		MatchPickups(now, newActivations, newPickups);
 		for (const auto id : newHarvests) {
+			if (lootRule.PerPlayerLoot()) {
+				continue;  // per-player loot (the session's rule): the plant stays unpicked in friends' worlds
+			}
 			Queue(Protocol::Encode(Protocol::RefPickedUp{ id }, Protocol::MessageType::kReportPickup));
 			++harvestsSent;
 		}

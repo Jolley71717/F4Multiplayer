@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "SessionLevel.h"
+#include "game/ItemRollHook.h"
 #include "game/NpcRoll.h"
 #include "game/LeveledEntries.h"
 #include "game/NpcSync.h"
@@ -919,7 +920,7 @@ namespace RollHook
 			std::scoped_lock lock{ storeLock };
 			kept = store.size();
 		}
-		return std::format("rollHook={} sessionRolls={} rollsForced={} rollsPlaced={} rollsPicked={} rollsMissed={} rollsNoZone={} rollsCellZone={} rollsNotWhole={} rollsUnconsumed={} rollsStray={} rollLevels={} rollsPrewritten={} rollsDiffer={} rollFaults={} rollsByGlobals={} rollsRenewed={} npcLevel={} npcLevelRule={} legendaryMult={}",
+		return ItemRollHook::Describe() + " " + std::format("rollHook={} sessionRolls={} rollsForced={} rollsPlaced={} rollsPicked={} rollsMissed={} rollsNoZone={} rollsCellZone={} rollsNotWhole={} rollsUnconsumed={} rollsStray={} rollLevels={} rollsPrewritten={} rollsDiffer={} rollFaults={} rollsByGlobals={} rollsRenewed={} npcLevel={} npcLevelRule={} legendaryMult={}",
 			!installed ? "unhooked" : enabled ? "hooked" : "off", kept, forced.load(), placedN.load(), picked.load(), missed.load(), pickedNoZone.load(), cellZone.load(), notWhole.load(), unconsumed.load(), strays.load(), levelsSet.load(),
 			prewritten.load(), differ.load(), faults.load(), byGlobals.load(), renewed.load(), sessionLevel.load(), SessionLevel::Name(static_cast<Protocol::NpcLevelRule>(rule.load())),
 			sessionLegendary.load() ? std::format("{:.3f}", sessionLegendary.load() / 1000.0) : std::string{ "own" });
@@ -981,5 +982,35 @@ namespace RollHook
 	void NoteDiffer()
 	{
 		++differ;
+	}
+
+	ItemSession ForItems()
+	{
+		ItemSession out;
+		out.id = sessionId.load(std::memory_order_relaxed);
+		out.own = static_cast<Protocol::NpcLevelRule>(rule.load(std::memory_order_relaxed)) == Protocol::NpcLevelRule::kOwn;
+		out.level = sessionLevel.load(std::memory_order_relaxed);
+		return out;
+	}
+
+	std::optional<std::uint64_t> StableKeyOf(std::uint32_t a_formId)
+	{
+		return KeyOf(a_formId);
+	}
+
+	std::optional<std::uint16_t> ZoneListLevel(RE::TESObjectREFR* a_ref, std::uint16_t a_session)
+	{
+		if (!a_ref || a_session == 0) {
+			return std::nullopt;
+		}
+		Facts facts;
+		if (!ReadFacts(a_ref, &facts)) {
+			return std::nullopt;
+		}
+		std::optional<SharedRoll::Zone> zone;
+		if (facts.zone) {
+			zone = SharedRoll::Zone{ facts.zoneMin, facts.zoneMax, (facts.zoneFlags & ZONE_MATCH_BELOW_MIN) != 0, facts.zoneScaleValue };
+		}
+		return SharedRoll::ListLevel(a_session, 1.0f, zone);
 	}
 }

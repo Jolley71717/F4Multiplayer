@@ -7,14 +7,18 @@
 #include "game/Equipment.h"
 #include "game/FrameClock.h"
 #include "game/Gait.h"
+#include "game/GraphChannels.h"
 #include "game/HolsterWatch.h"
 #include "game/IdleRelease.h"
+#include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
 #include "game/PuppetCombat.h"
 #include "game/Papyrus.h"
 #include "game/RealTime.h"
 #include "game/StandInTime.h"
+#include "game/StandInMove.h"
+#include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
 
 #include "Protocol.h"
@@ -22,6 +26,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <vector>
 
 namespace Puppets
@@ -34,9 +39,138 @@ namespace Puppets
 		constexpr std::size_t UPDATE_ANIMATION_INDEX = 0x9F;
 		// Actor::UpdateCombat, the engine's combat behaviour tree step (RE/A/Actor.h; +CD0310 in 1.11.240, no direct caller).
 		constexpr std::size_t UPDATE_COMBAT_INDEX = 0xFF;
+		// TESObjectREFR::ApplyMovementDelta(float, const NiPoint3A&, const NiPoint3&), Actor's override in the same vtable
+		// (RE/T/TESObjectREFR.h): how the engine's movement controller walks an actor (StandInMove.h).
+		constexpr std::size_t APPLY_MOVEMENT_INDEX = 0xAD;
 
 		// The engine periodically re-evaluates AI packages, so the idle package is re-applied.
 		constexpr auto IDLE_REFRESH = 2s;
+
+		// What the engine's Speed and Direction channels read from an actor's process (GraphChannels.h).
+		struct Channels
+		{
+			float speed = 0.0f;  // MiddleHighProcessData::desiredSpeed
+			float angle = 0.0f;  // MiddleHighProcessData::rotation.z: radians against its facing
+		};
+
+		// How a puppet's legs reach its graph (SetLegs, dev: puppetlegs; GraphChannels::Legs).
+		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kEvents };
+		// puppetlegs events: the move events sent to puppets' graphs, and of those taken (dev: puppetlegs).
+		std::atomic<std::uint32_t>       wayTold{ 0 };
+		std::atomic<std::uint32_t>       wayTaken{ 0 };
+
+		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
+		// animation update. With puppetlegs thaw (a4c3feb28, kept to compare on the rig) it also clears the movement
+		// controller's hold of both, which made things worse (GraphChannels.h). Its process's own fields: no lock.
+		void Feed(RE::Actor* a_actor, const Channels& a_channels)
+		{
+			const auto process = a_actor->currentProcess;
+			if (!process) {
+				return;
+			}
+			if (const auto middle = process->middleHigh) {
+				middle->desiredSpeed = a_channels.speed;
+				middle->rotation.z = a_channels.angle;
+			}
+			if (GraphChannels::Thaws(legsMode.load(std::memory_order_relaxed))) {
+				if (const auto high = process->high) {
+					high->freezeGraphLocomotionChannels = false;
+				}
+			}
+		}
+
+		// puppetlegs thaw only: the graph's own holds of its Speed and Direction channels (bFreezeSpeedUpdate,
+		// bFreezeDirectionUpdate: GraphChannels.h) set false every update. A graph without them takes neither write.
+		void Thaw(RE::IAnimationGraphManagerHolder* a_graph)
+		{
+			static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
+			static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
+			a_graph->SetGraphVariableBool(freezeSpeedVar, false);
+			a_graph->SetGraphVariableBool(freezeDirectionVar, false);
+		}
+
+		// One of the engine's bound graph channels as its code lays it out (GraphChannels.h: read in its update 0x140CC3930 /
+		// 0x140CC3B10 and polls): only the Direction and Speed channels are ever touched through this, found by their vtables.
+		struct ChannelView
+		{
+			std::uintptr_t     vtable;
+			std::uint32_t      refs;
+			std::uint32_t      pad0C;
+			RE::BSFixedString  variable;  // the graph variable it is bound to
+			float              value;     // what it last gave the graph
+			std::uint32_t      pad1C;
+			float              last;      // its poll's kept value: what a held poll writes again
+			float              extra;     // Speed: the scale its speed is divided by; Direction: its last freeze flag (a byte)
+			RE::Actor*         actor;
+		};
+		static_assert(offsetof(ChannelView, value) == 0x18);
+		static_assert(offsetof(ChannelView, last) == 0x20);
+		static_assert(offsetof(ChannelView, actor) == 0x28);
+		static_assert(sizeof(ChannelView) == 0x30);
+
+		struct LegChannels
+		{
+			ChannelView* direction = nullptr;
+			ChannelView* speed = nullptr;
+		};
+
+		// Calls a_with(LegChannels&) with a_actor's Direction and Speed channels (either may be null), under its graph
+		// manager's update lock (the one the engine's own variable writes take); false when it has no manager.
+		template <class F>
+		bool WithLegChannels(RE::Actor* a_actor, F&& a_with)
+		{
+			const auto holder = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
+			if (!holder->GetAnimationGraphManagerImpl(manager) || !manager) {
+				return false;
+			}
+			static const auto directionVtable = RE::VTABLE::BSTAnimationGraphDataChannel_Actor_float_ActorDirectionChannel_[0].address();
+			static const auto speedVtable = RE::VTABLE::BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0].address();
+			RE::BSAutoLock<RE::BSSpinLock> locker(manager->updateLock);
+			LegChannels found;
+			for (const auto* channels : { &manager->boundChannel, &manager->bumpedChannel }) {
+				for (std::uint32_t i = 0; i < channels->size(); ++i) {
+					const auto view = reinterpret_cast<ChannelView*>((*channels)[i].get());
+					if (!view || view->actor != a_actor) {
+						continue;
+					}
+					if (view->vtable == directionVtable && !found.direction) {
+						found.direction = view;
+					} else if (view->vtable == speedVtable && !found.speed) {
+						found.speed = view;
+					}
+				}
+			}
+			a_with(found);
+			return true;
+		}
+
+		// puppetlegs channel and all: each of a_actor's two channels keeps our value, as last written and as its poll's last,
+		// so its next poll gives the graph ours whether a hold keeps the last value (the agent's, GraphChannels.h) or it reads
+		// the process (fed the same). The Speed channel's kept value is the speed over its scale, as its poll keeps it.
+		void KeepChannels(RE::Actor* a_actor, const Channels& a_channels)
+		{
+			const float direction = GraphChannels::DirectionOf(a_channels.angle);
+			WithLegChannels(a_actor, [&](LegChannels& a_found) {
+				if (a_found.direction) {
+					a_found.direction->last = direction;
+					a_found.direction->value = direction;
+				}
+				if (a_found.speed) {
+					const float scale = std::isfinite(a_found.speed->extra) && a_found.speed->extra > 0.0f ? a_found.speed->extra : 1.0f;
+					a_found.speed->last = a_channels.speed / scale;
+					a_found.speed->value = a_channels.speed / scale;
+				}
+			});
+		}
+
+		// The engine's AIProcess queue of actions for the channels' functor to perform (0x140CFE9D0; GraphChannels.h).
+		void QueueAction(RE::AIProcess* a_process, std::int32_t a_action)
+		{
+			using func_t = void (*)(RE::AIProcess*, const std::int32_t&);
+			static REL::Relocation<func_t> queue{ REL::ID(2231778) };  // +CFE9D0
+			queue(a_process, a_action);
+		}
 
 		struct Puppet
 		{
@@ -48,6 +182,7 @@ namespace Puppets
 			bool                                  moving = false;  // locomotion graph is in its moving state
 			Gait::Kind                            gait = Gait::Kind::kWalk;  // the gait its graph was last told (Gait.h)
 			float                                 gaitSpeed = 0.0f;           // the smoothed speed it goes by
+			Gait::WalkPace                        walkPace;                   // a stand-in: its friend's run toggle at a walk's pace (Gait.h)
 			std::int32_t                          range = -1;  // the gait a dog's graph was last told (CreatureGait.h), -1 none
 			std::int32_t                          creatureState = -1;  // the locomotion state another creature's graph was last told (MirrorGait.h), -1 none
 			GaitGraph                             graph;      // which locomotion graph it has (GaitGraphOf), asked again while it had none
@@ -77,6 +212,15 @@ namespace Puppets
 			bool                                  forceSetUp = false;  // its graph set up on its next update whatever the engine says (ForceGraphSetUp)
 			std::uint32_t                         setUps = 0;        // its graph set up by us (SetUpRebuiltGraph): dev
 			std::optional<Put>                    put;               // dev (trace): where its update last put it, and when
+			bool                                  putLast = false;   // its last update was ours and put it at put (not held, not its own AI)
+			EngineMoves                           engineMoves;       // net status: found elsewhere than it was put (CheckEngineMoved)
+			// Gliding (Drive::kGlide, MotionDrive.h): its drive, its legs' Direction and the cell it was driven in; how often it
+			// was put on its path instead (its first frame, a stall, far off), and how far off its path it last was (dev).
+			MotionDrive::State                    drive;
+			MotionDrive::Legs                     legs;
+			std::uint32_t                         driveCell = 0;
+			std::uint32_t                         placements = 0;
+			float                                 driveError = 0.0f;
 			// Its animation's step (UpdateAnimationHook): the scale it was last stepped by, how many of its steps were scaled,
 			// and the scale last logged for it in the spell of scaled steps that one is of (scaleSpell).
 			float                                 stepScale = 1.0f;
@@ -84,11 +228,39 @@ namespace Puppets
 			float                                 loggedScale = 1.0f;
 			std::uint32_t                         loggedSpell = 0;
 			StandInVoice::Track                   voice;  // a stand-in's own lines, found and ended (Quiet)
+			StandInMove::Tally                    engineTally;  // the engine's movement calls since our last update (ApplyMovementDeltaHook)
+			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
+			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
+			std::optional<Channels>               fed;
+			StandInMove::Air                      air;  // in the air by its friend's states, or just landed (engine air)
+			// What its post-channel functor saw since our last update (PostChannelsHook; the probe's): how often it ran, and as it
+			// last ran the process's hold (-1 not seen) and the channels' outputs (-1 not read); the move actions we queued.
+			std::uint32_t                         polls = 0;
+			std::int8_t                           heldAtPoll = -1;
+			float                                 channelDirection = -1.0f;
+			float                                 channelSpeed = -1.0f;
+			std::uint32_t                         actionsQueued = 0;
+			// puppetlegs action and all: the forward or backward state and the Direction our queued actions last went by
+			// (GraphChannels::MoveActionsFor: the graph has no iSyncForwardState of its own to go by).
+			bool                                  actionBackward = false;
+			float                                 actionDirection = 0.0f;
+			// puppetlegs events: whether its graph was last told its Backward locomotion (GraphChannels::BackwardFor), and when
+			// the move event is next sent again while it moves.
+			bool                                  wayBackward = false;
+			std::chrono::steady_clock::time_point wayRetell{};
+			std::chrono::steady_clock::time_point wayLanding{};  // until when a backward way is told on every update (WAY_LANDING_SECONDS)
 		};
 
 		std::mutex                                    lock;
 		std::unordered_map<const RE::Actor*, Puppet> puppets;
 		std::atomic<std::size_t>                      puppetCount{ 0 };
+		std::atomic<Drive>                            driveMode{ Drive::kPlace };    // SetDrive
+		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
+		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kLet };  // SetEngineMove
+		std::atomic<GlideClock>                       glideClock{ GlideClock::kWall };       // SetGlideClock
+		std::atomic<GlideVertical>                    glideVertical{ GlideVertical::kPath };  // SetGlideVertical
+		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
+		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
 
 		// The entry for a live actor, or null. The map is keyed by address and the game reuses addresses,
 		// so an entry only counts when its form ID is the actor's (lock held by the caller).
@@ -98,6 +270,22 @@ namespace Puppets
 			return it != puppets.end() && it->second.formId == a_actor->GetFormID() ? &it->second : nullptr;
 		}
 
+		// Its glide starts again from where it is found on its next glided update (MotionDrive::State::started): after the
+		// engine's own update moved it (its AI, a dead mirror's ragdoll), while furniture held it, or after its 3D was swapped.
+		void Restart(Puppet& a_entry)
+		{
+			a_entry.drive.started = false;
+			a_entry.legs = {};
+		}
+
+		void Restart(const RE::Actor* a_actor)
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor)) {
+				Restart(*entry);
+			}
+		}
+
 		using UpdateFn = void (*)(RE::Actor*, float);
 		std::uintptr_t hookedVtable = 0;
 		UpdateFn       originalUpdate = nullptr;
@@ -105,6 +293,14 @@ namespace Puppets
 		using UpdateCombatFn = void (*)(RE::Actor*);
 		UpdateCombatFn            originalUpdateCombat = nullptr;  // Actor::UpdateCombat (UpdateCombatHook)
 		std::atomic<std::uint32_t> combatKeptOut{ 0 };             // combat updates of puppets not run (PuppetCombat.h)
+		using ApplyMovementFn = void (*)(RE::Actor*, float, const RE::NiPoint3A&, const RE::NiPoint3&);
+		ApplyMovementFn originalApplyMovement = nullptr;  // Actor::ApplyMovementDelta (ApplyMovementDeltaHook)
+		// Actor's IPostAnimationChannelUpdateFunctor slot 1 (Actor+0x168; 0x140CB3080), run as the engine's channels have
+		// written the graph's variables: it performs the actions they queued (GraphChannels.h; PostChannelsHook).
+		constexpr std::size_t POST_CHANNELS_INDEX = 1;
+		using PostChannelsFn = std::uintptr_t (*)(RE::IPostAnimationChannelUpdateFunctor*);
+		std::uintptr_t hookedPostChannelsVtable = 0;
+		PostChannelsFn originalPostChannels = nullptr;
 
 		// Dev: the stand-in animation steps scaled to real time (UpdateAnimationHook), across all puppets.
 		std::atomic<std::uint32_t> scaledSteps{ 0 };
@@ -504,7 +700,10 @@ namespace Puppets
 			const bool  humanoid = kind.family == MirrorGait::Family::kPerson;
 			const float seconds = a_puppet.gaitAt == std::chrono::steady_clock::time_point{} ? 0.0f : std::chrono::duration<float>(now - a_puppet.gaitAt).count();
 			const float gaitSpeed = Gait::Smoothed(a_puppet.gaitSpeed, motion.speed, seconds);
-			const auto  person = MirrorGait::Person(own, motion.gait, motion.gaitRate, (motion.flags & Protocol::kWeaponDrawn) != 0, gaitSpeed, a_puppet.gait, motion.moveMode);
+			// A stand-in walks while its friend goes at a walk's pace with their run toggle on (Gait::WalkPace, issue #703).
+			auto        walkPace = a_puppet.walkPace;
+			const auto  moveMode = a_puppet.kind == Kind::kPlayer ? walkPace.Filter(motion.moveMode, motion.speed, gaitSpeed, seconds) : motion.moveMode;
+			const auto  person = MirrorGait::Person(own, motion.gait, motion.gaitRate, (motion.flags & Protocol::kWeaponDrawn) != 0, gaitSpeed, a_puppet.gait, moveMode);
 			const auto  gait = humanoid ? person.gait : a_puppet.gait;
 			// Crouching (sent below as "sneakStart"/"sneakStop": an NPC has no sneak key).
 			const bool  sneaking = (motion.flags & Protocol::kSneaking) != 0;
@@ -517,6 +716,14 @@ namespace Puppets
 				// reload) enters the one it names. Without it a graph that came back from a jump or a weapon change, or was
 				// built again, stood up while its friend sneaked. (bIsSneaking and IsSneaking are the graph's own outputs.)
 				graph->SetGraphVariableInt(inSneakVar, sneaking ? 1 : 0);
+			}
+			// puppetlegs events (GraphChannels.h): which of its Forward and Backward locomotion it is to be in, its iSyncDirection
+			// first for the same reason (a machine entered again starts in the state it names).
+			const bool tellsWay = humanoid && GraphChannels::TellsForwardBack(legsMode.load(std::memory_order_relaxed));
+			const bool backward = tellsWay && GraphChannels::BackwardFor(a_puppet.wayBackward, motion.speed > MoveSync::START, motion.speed > GraphChannels::ACTION_FAST, motion.direction);
+			if (tellsWay) {
+				static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+				graph->SetGraphVariableInt(syncDirectionVar, backward ? 1 : 0);
 			}
 			// A dog's (CreatureGait.h): the gait and rate its owner's graph plays, its state set first for the same reason.
 			const bool dog = kind.family == MirrorGait::Family::kDog;
@@ -572,12 +779,14 @@ namespace Puppets
 				},
 				restart);
 			const bool moving = step.moving;
+			bool       gaitSent = false;  // a gait event went: it enters the forward walk or run, whatever iSyncDirection says
 			if (humanoid) {
 				graph->SetGraphVariableFloat(walkMultVar, person.walkRate);
 				graph->SetGraphVariableFloat(runMultVar, person.runRate);
 				graph->SetGraphVariableFloat(weaponWalkMultVar, person.weaponWalkRate);
 				graph->SetGraphVariableFloat(weaponRunMultVar, person.weaponRunRate);
 				if (Gait::Send(moving, a_puppet.moving, gait, a_puppet.gait, step.resent != nullptr || step.restarted)) {
+					gaitSent = true;
 					// The graph in use takes its own one and refuses the other. A jog has no weapon-away event: its
 					// start entered it by the sync variable.
 					if (const auto event = Gait::Event(gait)) {
@@ -597,6 +806,29 @@ namespace Puppets
 				}
 				if (CreatureGait::Send(moving, a_puppet.moving, dogGait.range->id, a_puppet.range, step.resent != nullptr)) {
 					graph->NotifyAnimationGraphImpl(VariableName(dogGait.range->event));
+				}
+			}
+			// puppetlegs events: moving, the way it goes told as it crosses between the halves, and again every WAY_RETELL (a
+			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that). Not in the
+			// air (the jump's own states would be left, and its landing refused) or crouched (the run events are the standing
+			// machine's: its sneaking one starts the way iSyncDirection says); the retell after tells it. Going back, told again
+			// after a gait event, and on every update after a landing until taken (WAY_LANDING_SECONDS): both enter the
+			// forward walk or run whatever iSyncDirection says.
+			auto       wayRetell = a_puppet.wayRetell;
+			auto       wayLanding = a_puppet.wayLanding;
+			const bool wayTellable = (motion.flags & Protocol::kInAir) == 0 && !sneaking;
+			if (wayTellable && (a_puppet.appliedFlags & Protocol::kInAir) != 0) {
+				wayLanding = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_LANDING_SECONDS));
+			}
+			if (tellsWay && moving && wayTellable && (backward != a_puppet.wayBackward || now >= wayRetell || (backward && (gaitSent || now < wayLanding)))) {
+				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
+				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
+				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
+				wayTold.fetch_add(1, std::memory_order_relaxed);
+				wayTaken.fetch_add(taken ? 1 : 0, std::memory_order_relaxed);
+				wayRetell = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_RETELL_SECONDS));
+				if (taken) {
+					wayLanding = {};
 				}
 			}
 			// What the engine's own move actions keep and our bare events do not: a jump's take-off and
@@ -640,11 +872,15 @@ namespace Puppets
 						entry->moving = moving;
 						entry->gait = gait;
 						entry->gaitSpeed = gaitSpeed;
+						entry->walkPace = walkPace;
 						entry->range = dog && moving ? dogGait.range->id : -1;
 						entry->creatureState = creatureState;
 						entry->graph = kind;
 						entry->gaitAt = now;
 						entry->appliedFlags = motion.flags;
+						entry->wayBackward = backward;
+						entry->wayRetell = wayRetell;
+						entry->wayLanding = wayLanding;
 						entry->lastWeaponState = weaponState;
 						entry->holsterRestarts += step.restarted;
 						entry->holsterWatch = watch;
@@ -841,6 +1077,148 @@ namespace Puppets
 			return true;
 		}
 
+		// Dev (trace ... probe): the rows ProbeRow describes, kept until the trace drains them (DrainProbe).
+		constexpr std::size_t PROBE_ROWS = 20000;
+		std::atomic<bool>     probeOn{ false };
+		std::mutex            probeLock;
+		std::vector<ProbeRow> probeRows;
+		std::uint32_t         probeDropped = 0;  // rows dropped since the last drain, the ring being full
+
+		// The way a step from a_from to a_to goes against a_heading (radians, 0 along +y, a quarter turn along +x), as a
+		// fraction of a turn: 0 ahead, 0.25 to its right, 0.5 back, 0.75 to its left (Motion::direction's). -1 for a step
+		// under a tenth of a unit: it stands.
+		float DirectionOfStep(const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, float a_heading)
+		{
+			const float dx = a_to.x - a_from.x;
+			const float dy = a_to.y - a_from.y;
+			if (dx * dx + dy * dy < 0.01f) {
+				return -1.0f;
+			}
+			float turn = (std::atan2(dx, dy) - a_heading) / (2.0f * std::numbers::pi_v<float>);
+			turn -= std::floor(turn);
+			return turn >= 1.0f ? 0.0f : turn;
+		}
+
+		// What the probe reads as a puppet's update begins, before anything is written to it. The graph is read only when
+		// it is ready for us (Equipment::ReadyForGraph), as DriveAnimation writes it.
+		ProbeRow ProbeBegin(RE::Actor* a_actor, const Puppet& a_puppet, std::chrono::steady_clock::time_point a_now, bool a_graphReady)
+		{
+			static const RE::BSFixedString speedVar{ "Speed" };
+			static const RE::BSFixedString directionVar{ "Direction" };
+			static const RE::BSFixedString animationDrivenVar{ "bAnimationDriven" };
+			ProbeRow row;
+			row.at = a_now;
+			row.frameAt = FrameClock::Now();
+			row.frameSeconds = FrameClock::Read().realDelta;
+			row.formId = a_actor->GetFormID();
+			row.kind = a_puppet.kind;
+			row.hasPut = a_puppet.putLast && a_puppet.put.has_value();
+			if (row.hasPut) {
+				row.put = a_puppet.put->position;
+			}
+			row.found = a_actor->data.location;
+			if (const auto root = a_actor->Get3D()) {
+				row.hasDrawn = true;
+				row.drawn = root->world.translate;
+			}
+			const auto process = a_actor->currentProcess;
+			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+				row.hasController = true;
+				row.controllerState = static_cast<std::int32_t>(controller->context.m_currentState);
+				row.controllerFlags = controller->flags;
+				row.supportCount = controller->supportCount;
+				row.outVelocityZ = controller->outVelocity[2];
+			}
+			if (const auto middle = process ? process->middleHigh : nullptr) {
+				row.feedDirection = GraphChannels::DirectionOf(middle->rotation.z);
+				row.feedSpeed = middle->desiredSpeed;
+			}
+			if (const auto high = process ? process->high : nullptr) {
+				row.channelsFrozen = high->freezeGraphLocomotionChannels ? 1 : 0;
+				row.eventsFrozen = high->freezeGraphLocomotionEvents ? 1 : 0;
+			}
+			if (a_graphReady) {
+				static const RE::BSFixedString freezeDirectionVar{ "bFreezeDirectionUpdate" };
+				static const RE::BSFixedString freezeSpeedVar{ "bFreezeSpeedUpdate" };
+				static const RE::BSFixedString graphDrivenVar{ "bGraphDriven" };
+				static const RE::BSFixedString forwardStateVar{ "iSyncForwardState" };
+				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(a_actor);
+				float      value = 0.0f;
+				if (graph->GetGraphVariableImplFloat(directionVar, value)) {
+					row.directionRead = value;
+				}
+				if (graph->GetGraphVariableImplFloat(speedVar, value)) {
+					row.speedRead = value;
+				}
+				bool driven = false;
+				row.animationDriven = graph->GetGraphVariableImplBool(animationDrivenVar, driven) && driven;
+				bool flag = false;
+				if (graph->GetGraphVariableImplBool(freezeDirectionVar, flag)) {
+					row.freezeDirection = flag ? 1 : 0;
+				}
+				if (graph->GetGraphVariableImplBool(freezeSpeedVar, flag)) {
+					row.freezeSpeed = flag ? 1 : 0;
+				}
+				if (graph->GetGraphVariableImplBool(graphDrivenVar, flag)) {
+					row.graphDriven = flag ? 1 : 0;
+				}
+				std::int32_t state = 0;
+				if (graph->GetGraphVariableImplInt(forwardStateVar, state)) {
+					row.forwardState = state;
+				}
+			}
+			row.directionSent = a_puppet.target.direction;
+			row.speedSent = a_puppet.target.speed;
+			row.flags = a_puppet.target.flags;
+			row.engine = a_puppet.engineTally;
+			row.engineHeld = engineMove.load(std::memory_order_relaxed) != StandInMove::Mode::kLet;
+			// The way the engine walked it since, in its own frame as the engine's movement calls ask it (GraphChannels::LocalWayOf).
+			row.engineWay = GraphChannels::LocalWayOf(a_puppet.engineTally.askedX, a_puppet.engineTally.askedY);
+			row.legs = legsMode.load(std::memory_order_relaxed);
+			row.polls = a_puppet.polls;
+			row.heldAtPoll = a_puppet.heldAtPoll;
+			row.channelDirection = a_puppet.channelDirection;
+			row.channelSpeed = a_puppet.channelSpeed;
+			row.actionsQueued = a_puppet.actionsQueued;
+			row.moveMode = a_puppet.target.moveMode;
+			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
+			return row;
+		}
+
+		// ... and where the update puts it, how (a_mode, with the drive's a_error) and the Direction its legs play: the row is kept.
+		void ProbeEnd(ProbeRow& a_row, const RE::NiPoint3& a_target, float a_heading, MotionDrive::Moved a_mode, float a_error, float a_played)
+		{
+			a_row.target = a_target;
+			a_row.heading = a_heading;
+			a_row.mode = a_mode;
+			a_row.error = a_error;
+			a_row.directionPlayed = a_played;
+			a_row.directionReal = a_row.hasPut ? DirectionOfStep(a_row.put, a_target, a_heading) : -1.0f;
+			std::scoped_lock l{ probeLock };
+			if (probeRows.size() >= PROBE_ROWS) {
+				++probeDropped;
+				return;
+			}
+			probeRows.push_back(a_row);
+		}
+
+		// Its last update was not ours, or put it nowhere (held, its own AI, a ragdoll): the next one has nothing to compare
+		// where it is found with.
+		void ForgetPut(RE::Actor* a_actor, const Puppet& a_puppet)
+		{
+			if (!a_puppet.putLast) {
+				return;
+			}
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor)) {
+				entry->putLast = false;
+			}
+		}
+
+		// Something in the engine moved it between our updates: found by more than this far from where it was put.
+		constexpr float ENGINE_MOVED = 0.5f;
+		constexpr float ENGINE_MOVED_SPEED = 10.0f;  // units/second: counted while its target moves faster (still frames are RemotePlayers' offSpot)
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -853,6 +1231,18 @@ namespace Puppets
 				std::scoped_lock l{ lock };
 				if (const auto it = puppets.find(a_this); it != puppets.end() && it->second.formId == a_this->GetFormID()) {
 					puppet = it->second;
+					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
+					it->second.polls = 0;         // ... and what its post-channel functor saw (PostChannelsHook)
+					it->second.heldAtPoll = -1;
+					it->second.channelDirection = -1.0f;
+					it->second.channelSpeed = -1.0f;
+					it->second.actionsQueued = 0;
+					// Fed again below only by an update that drives its legs: every other way out of this one (a dead mirror,
+					// its own AI's turn, furniture, no target yet) leaves the engine's own speed and direction in its process,
+					// and the movement call (ApplyMovementDeltaHook) writes none of ours over them.
+					it->second.fed.reset();
+					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air).
+					it->second.air.Saw((it->second.target.flags & Protocol::kInAir) != 0, std::chrono::steady_clock::now());
 				}
 			}
 
@@ -863,6 +1253,10 @@ namespace Puppets
 
 			// A mirrored NPC that died here ragdolls normally.
 			if (puppet->kind == Kind::kNpc && a_this->IsDead(false)) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);
+				}
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -874,6 +1268,10 @@ namespace Puppets
 			// Climbing into or out of power armor is a furniture interaction the AI drives: let it.
 			const auto now = std::chrono::steady_clock::now();
 			if (now < puppet->aiUntil) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);
+				}
 				originalUpdate(a_this, a_delta);
 				return;
 			}
@@ -890,6 +1288,10 @@ namespace Puppets
 			// reach it: the spot is on the seat (followed, it stood on the couch), and "moveStart" and the rest would fight the
 			// furniture's graph. Its desired movement is none, or the engine feeds the graph the walk it had.
 			if (puppet->held) {
+				ForgetPut(a_this, *puppet);
+				if (puppet->drive.started) {
+					Restart(a_this);  // let go, it glides on from where it stands: the release is blended
+				}
 				if (const auto process = a_this->currentProcess) {
 					if (const auto middle = process->middleHigh) {
 						middle->desiredSpeed = 0.0f;
@@ -915,14 +1317,77 @@ namespace Puppets
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
 			const float speed = puppet->moving && !puppet->down ? puppet->target.speed : 0.0f;
+			std::optional<Channels> feeding;  // its legs' speed and Direction given to its process (Feed): also to its channels (puppetlegs)
 			if (puppet->hasTarget) {
-				// Where its path (MotionPath.h) is at the time of the frame the engine moves all else by (FrameClock.h): not where
-				// it was when our frame's work last ran, nor at the moment this update runs, which comes up to a frame off that
-				// pace in a game that skips frames unevenly. So it steps as far each frame as everything else drawn with it.
-				const auto placeAt = FrameClock::PlaceAt(now);
-				if (const auto at = puppet->target.path.At(placeAt)) {
-					puppet->target.position = { at->x, at->y, at->z };
-					puppet->target.heading = at->heading;
+				// Dev: read before anything is written (ProbeRow).
+				std::optional<ProbeRow> probe;
+				if (probeOn.load(std::memory_order_relaxed)) {
+					probe = ProbeBegin(a_this, *puppet, now, graphReady);
+				}
+				// Found elsewhere than its last update put it, while it moves: the engine moved it between our updates.
+				std::optional<float> engineMoved;
+				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
+					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
+				}
+				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place;
+				MotionDrive::Step step;
+				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
+				auto              placeAt = now;
+				if (glide) {
+					// Moved from where it was drawn last frame by its path's velocity, with what it is off its path blended out
+					// (MotionDrive.h): every frame steps as far as the time since its last update, however unevenly the states it
+					// is drawn from were stamped. Put there instead on its first frame, after a stall, far off, or in another cell
+					// than it was driven in (a door, a fast travel). The time is the moment this update runs (GlideClock::kWall):
+					// the engine's frame timer (kFrame) gives each frame the length of the frame before it, so on frames of
+					// uneven length (the rig's VM: 8 and 69 ms in turn) a 69 ms step was drawn 8 ms after the last and an 8 ms
+					// one 69 ms after it, a stall and a leap on every pair once nothing else moved it (StandInMove.h).
+					placeAt = glideClock.load(std::memory_order_relaxed) == GlideClock::kWall ? now : FrameClock::Now();
+					// Its space: an interior cell, or the worldspace outdoors (crossing an exterior cell's edge is no new space).
+					const auto parent = a_this->GetParentCell();
+					const std::uint32_t cell = !parent ? 0u : parent->IsInterior() ? parent->GetFormID() : parent->worldSpace ? parent->worldSpace->GetFormID() : 0u;
+					if (cell != puppet->driveCell) {
+						Restart(*puppet);
+						puppet->driveCell = cell;
+					}
+					const float dt = puppet->drive.started ? std::chrono::duration<float>(placeAt - puppet->drive.at).count() : 0.0f;
+					auto        path = puppet->target.path;
+					if (path.Empty()) {
+						path.Add({ placeAt, puppet->target.position.x, puppet->target.position.y, puppet->target.position.z, puppet->target.heading });
+					}
+					MotionDrive::Tuning tuning;
+					tuning.heightFromPath = glideVertical.load(std::memory_order_relaxed) == GlideVertical::kPath;
+					if (puppet->target.lookAhead > 0.0f) {
+						tuning.lookAhead = puppet->target.lookAhead;
+					}
+					const auto& found = a_this->data.location;
+					step = MotionDrive::Advance(puppet->drive, path, placeAt, tuning, MotionDrive::Vec{ found.x, found.y, found.z });
+					puppet->target.position = { step.position.x, step.position.y, step.position.z };
+					puppet->target.heading = step.heading;
+					drawn = step.stepped ? step.velocity : puppet->drive.velocity;
+					// A person's legs play the way it is drawn going, not the way its owner's legs played: the two part where
+					// the owner's graph's Direction is not the way they went (a strafe it blends late, the sideways run on a
+					// forward run), and the legs could only show the drawn way. A creature's graph turns it to go where it goes.
+					if (!puppet->down && puppet->graph.family == MirrorGait::Family::kPerson && legsFrom.load(std::memory_order_relaxed) == LegsFrom::kDrawn) {
+						puppet->target.direction = puppet->legs.Next(drawn, step.heading, puppet->target.direction, step.stepped ? dt : 0.0f);
+					}
+				} else {
+					// Where its path (MotionPath.h) is at the time of the frame the engine moves all else by (FrameClock.h): not
+					// where it was when our frame's work last ran, nor at the moment this update runs, which comes up to a frame
+					// off that pace in a game that skips frames unevenly. So it steps as far each frame as everything else drawn
+					// with it.
+					placeAt = FrameClock::PlaceAt(now);
+					if (const auto at = puppet->target.path.At(placeAt)) {
+						puppet->target.position = { at->x, at->y, at->z };
+						puppet->target.heading = at->heading;
+					}
+				}
+				if (probe) {
+					// How it was moved, and the Direction its legs play this update (DriveAnimation writes target.direction:
+					// gliding, the one Legs gave from the way it is drawn going, not the sender's ProbeBegin read). -1: none is
+					// written (down, or its graph not ready).
+					const auto mode = MotionDrive::MovedBy(glide, step);
+					const float played = puppet->down || !graphReady ? -1.0f : puppet->target.direction;
+					ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
@@ -930,6 +1395,24 @@ namespace Puppets
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_this)) {
 						entry->put = Put{ now, puppet->target.position, placeAt, FrameClock::Now(), FrameClock::Previous() };
+						entry->putLast = true;
+						if (engineMoved) {
+							auto& moves = entry->engineMoves;
+							++moves.frames;
+							if (*engineMoved > ENGINE_MOVED) {
+								++moves.moved;
+								moves.worst = (std::max)(moves.worst, *engineMoved);
+							}
+						}
+						if (glide) {
+							entry->drive = puppet->drive;
+							entry->legs = puppet->legs;
+							entry->driveCell = puppet->driveCell;
+							entry->placements += step.placed;
+							entry->driveError = step.error;
+						} else if (entry->drive.started) {
+							Restart(*entry);  // placed (or switching frames): glided on afresh from where it is
+						}
 					}
 				}
 				static_cast<RE::ActorState&>(*a_this).moveMode = puppet->target.moveMode;
@@ -938,15 +1421,42 @@ namespace Puppets
 				}
 				// The engine feeds its locomotion graph from the actor's desired movement, which for an
 				// actor with no AI is a stale walk; tell it what the stand-in really does so the run
-				// cycle matches the ground covered.
+				// cycle matches the ground covered. Gliding, the way and speed it is drawn going.
+				// The graph's Speed and Direction are written over on every animation update by the engine's channels, from this
+				// process's desired speed and movement direction (GraphChannels.h): the legs' Direction goes there too, or a
+				// stand-in going backwards or sideways played a forward run (the rig, 2026-11-29). Kept for the movement
+				// feedback to be undone (ApplyMovementDeltaHook).
+				std::optional<Channels> fed;
 				if (const auto process = a_this->currentProcess) {
-					const RE::NiPoint3 velocity{ std::sin(puppet->target.heading) * speed, std::cos(puppet->target.heading) * speed, 0.0f };
+					// Placed, the way its friend goes: their heading turned by the legs' Direction they sent against it (a strafe, a
+					// backpedal), not their heading, which is where they face (BodyFacing.h) and goes the same way only running forward.
+					const float  way = puppet->target.heading + GraphChannels::AngleOf(puppet->target.direction);
+					RE::NiPoint3 velocity{ std::sin(way) * speed, std::cos(way) * speed, 0.0f };
+					float        desired = speed;
+					if (glide && speed > 0.0f) {
+						velocity = { drawn.x, drawn.y, 0.0f };
+						desired = drawn.LengthXY();
+					}
 					if (const auto middle = process->middleHigh) {
-						middle->desiredSpeed = speed;
+						middle->desiredSpeed = desired;
+						if (!puppet->down) {
+							fed = Channels{ desired, GraphChannels::AngleOf(puppet->target.direction) };
+						}
 					}
 					if (const auto high = process->high) {
 						high->pathingDesiredMovementSpeed = velocity;
 						high->pathingCurrentMovementSpeed = velocity;
+					}
+					// The legs' Direction (Feed).
+					if (fed) {
+						Feed(a_this, *fed);
+					}
+				}
+				feeding = fed;
+				{
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_this)) {
+						entry->fed = fed;
 					}
 				}
 			}
@@ -959,6 +1469,17 @@ namespace Puppets
 			SetUpRebuiltGraph(a_this, *puppet);
 			if (puppet->hasTarget && !puppet->down) {
 				DriveAnimation(a_this, *puppet);
+				// How the legs reach its graph beyond its process (GraphChannels::Legs): kept in its channels, or (a4c3feb28) its
+				// graph's freeze variables off.
+				if (feeding) {
+					const auto legs = legsMode.load(std::memory_order_relaxed);
+					if (GraphChannels::Thaws(legs)) {
+						Thaw(a_this);
+					}
+					if (GraphChannels::KeepsChannels(legs)) {
+						KeepChannels(a_this, *feeding);
+					}
+				}
 				Aim(a_this, *puppet);
 				// It has just asked a standing graph to move; a refusal means an idle holds it.
 				if (!puppet->moving && puppet->target.speed > MoveSync::START) {
@@ -1087,8 +1608,244 @@ namespace Puppets
 			originalUpdateCombat(a_this);
 		}
 
+		// The engine's movement controller walks an actor through this slot (StandInMove.h): for a puppet our update places, it
+		// walked the body forward along its heading at the desired speed we give its legs, between our update and the frame's
+		// drawing. Held (puppetdrive engine hold), such a puppet keeps only the vertical part, and all held (engine all) not that
+		// either (in the air it is the fall that drops the body under its arc); held in the air (engine air), not that while its
+		// friend is off the ground (StandInMove::Air), the footing on our ground kept else; every other actor, a puppet
+		// furniture holds, one its own AI drives for a while and a dead mirror get the engine's delta. The delta of every
+		// puppet is tallied for the probe either way.
+		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
+				return;
+			}
+			const StandInMove::Delta asked{ a_delta.x, a_delta.y, a_delta.z };
+			const auto               mode = engineMove.load(std::memory_order_relaxed);
+			bool                     hold = false;
+			bool                     puppet = false;
+			StandInMove::Delta       kept = asked;
+			std::optional<Channels>  fed;
+			bool                     mirror = false;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(a_this)) {
+					puppet = true;
+					mirror = entry->kind == Kind::kNpc;
+					const auto now = std::chrono::steady_clock::now();
+					const bool aiAllowed = now < entry->aiUntil;
+					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
+					kept = StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet, entry->air.Airborne(now));
+					entry->engineTally.Add(asked, kept);
+					if (StandInMove::FeedsBack(entry->fed.has_value(), aiAllowed, entry->held, false)) {
+						fed = entry->fed;
+					}
+				}
+			}
+			// A mirrored NPC that died since its update: it ragdolls on the engine's own (UpdateHook's dead branch).
+			if (fed && mirror && !StandInMove::FeedsBack(true, false, false, a_this->IsDead(false))) {
+				fed.reset();
+			}
+			// The call ends by writing the process's speed and movement direction from how the body moved under its clip (its
+			// "motion feedback"): the channels would give the graph that on its next update, a forward clip's forward, so a
+			// puppet whose legs we drive gets ours back (GraphChannels.h).
+			if (!hold) {
+				if (puppet) {
+					engineLetCalls.fetch_add(1, std::memory_order_relaxed);
+				}
+				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
+				if (fed) {
+					Feed(a_this, *fed);
+				}
+				return;
+			}
+			engineHeldCalls.fetch_add(1, std::memory_order_relaxed);
+			// Across the ground none; up or down the engine's (hold, air on the ground) or none (all, air in the air: its
+			// height is the friend's, StandInMove.h).
+			RE::NiPoint3A applied = a_delta;
+			applied.x = kept.x;
+			applied.y = kept.y;
+			applied.z = kept.z;
+			originalApplyMovement(a_this, a_timeDelta, applied, a_angleDelta);
+			if (fed) {
+				Feed(a_this, *fed);
+			}
+		}
+
+		// The actor's post-channel functor, on the animation update's thread, right after the engine's channels wrote its graph's
+		// Speed and Direction and before the actions they queued are performed (GraphChannels.h). For a puppet whose legs our
+		// update fed: what the channels gave the graph and whether the movement controller held them, for the probe; puppetlegs
+		// action and all queue the move actions the Direction poll would (the graph has no iSyncForwardState for it to); post,
+		// all and events write the graph's Speed and Direction after it all. Any other actor goes straight to the engine's.
+		std::uintptr_t PostChannelsHook(RE::IPostAnimationChannelUpdateFunctor* a_this)
+		{
+			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+				return originalPostChannels(a_this);
+			}
+			const auto actor = static_cast<RE::Actor*>(a_this);
+			std::optional<Channels> fed;
+			bool                    found = false;
+			bool                    backward = false;
+			float                   before = 0.0f;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					found = true;
+					fed = entry->fed;
+					backward = entry->actionBackward;
+					before = entry->actionDirection;
+				}
+			}
+			if (!found || !fed) {
+				return originalPostChannels(a_this);
+			}
+			const auto  legs = legsMode.load(std::memory_order_relaxed);
+			const bool  probe = probeOn.load(std::memory_order_relaxed);
+			const float direction = GraphChannels::DirectionOf(fed->angle);
+			const auto  process = actor->currentProcess;
+			std::int8_t held = -1;
+			float       channelDirection = -1.0f;
+			float       channelSpeed = -1.0f;
+			if (probe) {
+				if (const auto high = process ? process->high : nullptr) {
+					held = high->freezeGraphLocomotionChannels ? 1 : 0;
+				}
+				WithLegChannels(actor, [&](LegChannels& a_found) {
+					if (a_found.direction) {
+						channelDirection = a_found.direction->value;
+					}
+					if (a_found.speed) {
+						channelSpeed = a_found.speed->value;
+					}
+				});
+			}
+			std::uint32_t queued = 0;
+			if (GraphChannels::QueuesActions(legs) && process) {
+				const auto actions = GraphChannels::MoveActionsFor(backward, fed->speed > GraphChannels::ACTION_FAST, before, direction);
+				for (const auto action : { actions.forwardBack, actions.side }) {
+					if (action >= 0) {
+						QueueAction(process, action);
+						++queued;
+					}
+				}
+				backward = actions.backward;
+				before = direction;
+			}
+			const auto result = originalPostChannels(a_this);
+			if (GraphChannels::WritesAfterChannels(legs)) {
+				static const RE::BSFixedString speedVar{ "Speed" };
+				static const RE::BSFixedString directionVar{ "Direction" };
+				const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(actor);
+				graph->SetGraphVariableFloat(directionVar, direction);
+				graph->SetGraphVariableFloat(speedVar, fed->speed);
+			}
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					++entry->polls;
+					entry->heldAtPoll = held;
+					entry->channelDirection = channelDirection;
+					entry->channelSpeed = channelSpeed;
+					entry->actionsQueued += queued;
+					entry->actionBackward = backward;
+					entry->actionDirection = before;
+				}
+			}
+			return result;
+		}
+
+		void InstallPostChannelsHook(RE::Actor* a_actor)
+		{
+			const auto functor = static_cast<RE::IPostAnimationChannelUpdateFunctor*>(a_actor);
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(functor);
+			if (hookedPostChannelsVtable == vtable) {
+				return;
+			}
+			if (hookedPostChannelsVtable != 0) {
+				REX::WARN("Puppets: actor {:08X} uses an unhooked post-channel vtable", a_actor->GetFormID());
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * POST_CHANNELS_INDEX;
+			originalPostChannels = *reinterpret_cast<PostChannelsFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PostChannelsHook));
+			hookedPostChannelsVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's post-channel functor (vtable {:X}, +{:X})", vtable, reinterpret_cast<std::uintptr_t>(originalPostChannels) - base);
+		}
+
+		// The Character's MagicTarget::AddTarget (MagicTarget slot 1; Actor's, which Character keeps, is +CE1F20 in 1.11.240),
+		// which every magic effect landing on an NPC goes through, a spell's, an enchantment's, a poison's or a perk's alike: one
+		// of StandInSpells' class (pacify, calm, fear, frenzy, command) on a friend's stand-in is refused there with false, the
+		// way Actor::AddTarget itself refuses one, so no script of it runs (GitHub #713). Its data, as Actor::AddTarget reads it:
+		// the caster at +0, the spell at +8, the effect item at +0x10, the source (a weapon, a chem) at +0x18.
+		constexpr std::size_t ADD_TARGET_INDEX = 1;
+		struct AddTargetData
+		{
+			RE::Actor*          caster;
+			RE::MagicItem*      spell;
+			RE::EffectItem*     effect;
+			RE::TESBoundObject* source;
+		};
+		using AddTargetFn = bool (*)(RE::MagicTarget*, AddTargetData*);
+		std::uintptr_t             hookedMagicVtable = 0;
+		AddTargetFn                originalAddTarget = nullptr;
+		std::atomic<std::uint32_t> effectsRefused{ 0 };
+
+		// Any thread: magic lands on the one that applies it.
+		bool AddTargetHook(RE::MagicTarget* a_this, AddTargetData* a_data)
+		{
+			const auto item = a_data ? a_data->effect : nullptr;
+			const auto setting = item ? item->effectSetting : nullptr;
+			if (setting) {
+				const StandInSpells::Effect effect{
+					.archetype = std::to_underlying(setting->data.archetype.get()),
+					.formId = setting->GetFormID(),
+					.holdupKeyword = setting->HasKeywordID(StandInSpells::HOLDUP_KEYWORD),
+				};
+				// The class first: the lock IsPuppet takes is asked only for the few effects of it.
+				if (StandInSpells::OfTheClass(effect)) {
+					const auto actor = static_cast<RE::Actor*>(a_this);
+					if (StandInSpells::Refuse(effect, IsPuppet(actor))) {
+						const auto count = effectsRefused.fetch_add(1, std::memory_order_relaxed) + 1;
+						if (MoveSync::Loggable(count)) {
+							const auto spell = a_data->spell;
+							const auto caster = a_data->caster;
+							REX::INFO("Puppets: stand-in {:08X} refused the {} effect {:08X} '{}' of {:08X} from {:08X} ({} so far)", actor->GetFormID(),
+								StandInSpells::Name(StandInSpells::Classify(effect)), effect.formId, RE::TESFullName::GetFullName(*setting),
+								spell ? spell->GetFormID() : 0, caster ? caster->GetFormID() : 0, count);
+						}
+						return false;
+					}
+				}
+			}
+			return originalAddTarget(a_this, a_data);
+		}
+
+		void InstallMagicHook(RE::Actor* a_actor)
+		{
+			const auto target = static_cast<RE::MagicTarget*>(a_actor);
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(target);
+			if (hookedMagicVtable == vtable) {
+				return;
+			}
+			if (hookedMagicVtable != 0) {
+				REX::WARN("Puppets: actor {:08X} uses an unhooked magic target vtable", a_actor->GetFormID());
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * ADD_TARGET_INDEX;
+			originalAddTarget = *reinterpret_cast<AddTargetFn*>(slot);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AddTargetHook));
+			hookedMagicVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's magic target (vtable {:X}, AddTarget +{:X}): stand-ins refuse pacify, calm, fear, frenzy and command effects", vtable,
+				reinterpret_cast<std::uintptr_t>(originalAddTarget) - base);
+		}
+
 		void InstallHook(RE::Actor* a_actor)
 		{
+			InstallPostChannelsHook(a_actor);
+			InstallMagicHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -1107,13 +1864,17 @@ namespace Puppets
 			originalUpdateAnimation = *reinterpret_cast<UpdateFn*>(animationSlot);
 			const auto combatSlot = vtable + sizeof(void*) * UPDATE_COMBAT_INDEX;
 			originalUpdateCombat = *reinterpret_cast<UpdateCombatFn*>(combatSlot);
+			const auto movementSlot = vtable + sizeof(void*) * APPLY_MOVEMENT_INDEX;
+			originalApplyMovement = *reinterpret_cast<ApplyMovementFn*>(movementSlot);
 			REL::WriteSafeData(slot, hook);
 			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&UpdateAnimationHook));
 			REL::WriteSafeData(combatSlot, reinterpret_cast<std::uintptr_t>(&UpdateCombatHook));
+			REL::WriteSafeData(movementSlot, reinterpret_cast<std::uintptr_t>(&ApplyMovementDeltaHook));
 			hookedVtable = vtable;
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));  // the game's image, to log the RVA
-			REX::INFO("Puppets: hooked actor update (vtable {:X}), its animation update (+{:X}) and its combat update (+{:X})", vtable,
-				reinterpret_cast<std::uintptr_t>(originalUpdateAnimation) - base, reinterpret_cast<std::uintptr_t>(originalUpdateCombat) - base);
+			REX::INFO("Puppets: hooked actor update (vtable {:X}), its animation update (+{:X}), its combat update (+{:X}) and its movement (+{:X})", vtable,
+				reinterpret_cast<std::uintptr_t>(originalUpdateAnimation) - base, reinterpret_cast<std::uintptr_t>(originalUpdateCombat) - base,
+				reinterpret_cast<std::uintptr_t>(originalApplyMovement) - base);
 		}
 
 		// Activation (pressing E) is handled by the base form. Puppets must not start the
@@ -1252,6 +2013,7 @@ namespace Puppets
 			return;
 		}
 		std::uint32_t originalFlags = 0;
+		bool          wasBackward = false;
 		{
 			std::scoped_lock l{ lock };
 			const auto entry = Find(a_actor);
@@ -1259,9 +2021,21 @@ namespace Puppets
 				return;  // not ours (a freed actor's address reused): leave its flags alone
 			}
 			originalFlags = entry->originalFlags;
+			wasBackward = entry->wayBackward;
 		}
 		// Unregistered first: Tick gives only registered puppets the do-nothing package again.
 		Unregister(a_actor, a_actor->GetFormID());
+		// Its own AI's moves start their machines the way iSyncDirection says, and nothing of the game's sets it for an NPC:
+		// one let go while it backed away (puppetlegs events) would start every walk and run after it backwards.
+		{
+			static const RE::BSFixedString syncDirectionVar{ GraphChannels::SYNC_DIRECTION_VARIABLE };
+			static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
+			const auto                     graph = static_cast<RE::IAnimationGraphManagerHolder*>(a_actor);
+			graph->SetGraphVariableInt(syncDirectionVar, 0);
+			if (wasBackward) {
+				graph->NotifyAnimationGraphImpl(moveForwardEvent);
+			}
+		}
 		// Clear only what we set; a script may have blocked the NPC on purpose.
 		a_actor->boolFlags.reset(static_cast<RE::Actor::BOOL_FLAGS>(SUPPRESSED_BEHAVIOR & ~originalFlags));
 		SetAttackDamage(a_actor, 1.0f);
@@ -1309,6 +2083,7 @@ namespace Puppets
 				entry->lastWeaponState.reset();
 				entry->holsterWatch.Clear();
 				entry->nextResync = {};
+				Restart(*entry);  // it glides on from where it was left standing
 			}
 			entry->held = a_hold;
 		}
@@ -1412,6 +2187,7 @@ namespace Puppets
 			entry->holsterWatch.Clear();
 			entry->nextResync = {};
 			entry->idleRelease = {};
+			Restart(*entry);
 		}
 	}
 
@@ -1482,6 +2258,40 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		const auto entry = Find(a_actor);
 		return entry ? entry->put : std::nullopt;
+	}
+
+	void SetProbe(bool a_on)
+	{
+		probeOn.store(a_on, std::memory_order_relaxed);
+		if (!a_on) {
+			std::scoped_lock l{ probeLock };
+			probeRows.clear();
+			probeDropped = 0;
+		}
+	}
+
+	bool ProbeOn() { return probeOn.load(std::memory_order_relaxed); }
+
+	std::vector<ProbeRow> DrainProbe()
+	{
+		std::vector<ProbeRow> out;
+		std::uint32_t         dropped = 0;
+		{
+			std::scoped_lock l{ probeLock };
+			out.swap(probeRows);
+			dropped = std::exchange(probeDropped, 0);
+		}
+		if (dropped) {
+			REX::INFO("Puppets: the probe dropped {} rows between two drains (more than {} kept)", dropped, PROBE_ROWS);
+		}
+		return out;
+	}
+
+	EngineMoves EngineMovesOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto entry = Find(a_actor);
+		return entry ? entry->engineMoves : EngineMoves{};
 	}
 
 	const RE::BSFixedString& VariableName(const char* a_name)
@@ -1615,6 +2425,10 @@ namespace Puppets
 		out += std::format(" animScaled={} x{:.2f} step={:.4f}", scaledSteps.load(std::memory_order_relaxed), lastScale.load(std::memory_order_relaxed),
 			lastStep.load(std::memory_order_relaxed));
 		out += std::format(" ownerRate={:.2f} ownScaled={} ownScale=x{:.2f}", puppet.target.rate, puppet.scaledSteps, puppet.stepScale);
+		// Its drive (puppetdrive): the mode, whether it glides now, how far off its path it was last update, how often it was
+		// put on its path rather than glided, and the Direction its legs were last given from the way it went (-1 none).
+		out += std::format(" drive={} gliding={} driveErr={:.1f} placements={} legs={:.2f}", GetDrive() == Drive::kGlide ? "glide" : "place", puppet.drive.started,
+			puppet.driveError, puppet.placements, puppet.legs.direction.value_or(-1.0f));
 		return out + " " + DescribeAim(a_actor);
 	}
 
@@ -1688,6 +2502,87 @@ namespace Puppets
 		return voiceMode.load(std::memory_order_relaxed);
 	}
 
+	void SetDrive(Drive a_drive)
+	{
+		if (driveMode.exchange(a_drive, std::memory_order_relaxed) != a_drive) {
+			REX::INFO("Puppets: drive {}", a_drive == Drive::kGlide ? "glide" : "place");
+		}
+	}
+
+	Drive GetDrive()
+	{
+		return driveMode.load(std::memory_order_relaxed);
+	}
+
+	void SetLegsFrom(LegsFrom a_from)
+	{
+		legsFrom.store(a_from, std::memory_order_relaxed);
+	}
+
+	void SetLegs(GraphChannels::Legs a_legs)
+	{
+		legsMode.store(a_legs, std::memory_order_relaxed);
+		REX::INFO("Puppets: legs mode {} (puppetlegs)", GraphChannels::NameOf(a_legs));
+	}
+
+	GraphChannels::Legs GetLegs()
+	{
+		return legsMode.load(std::memory_order_relaxed);
+	}
+
+	std::string DescribeLegs()
+	{
+		return std::format("legs={} wayTold={} wayTaken={}", GraphChannels::NameOf(legsMode.load(std::memory_order_relaxed)), wayTold.load(std::memory_order_relaxed),
+			wayTaken.load(std::memory_order_relaxed));
+	}
+
+	LegsFrom GetLegsFrom()
+	{
+		return legsFrom.load(std::memory_order_relaxed);
+	}
+
+	void SetEngineMove(StandInMove::Mode a_mode)
+	{
+		if (engineMove.exchange(a_mode, std::memory_order_relaxed) != a_mode) {
+			REX::INFO("Puppets: the engine's walk of a puppet we place is {}", a_mode == StandInMove::Mode::kAll ? "held, and its fall" : a_mode == StandInMove::Mode::kAir ? "held, and its fall while its friend is in the air" : a_mode == StandInMove::Mode::kHold ? "held" : "let through");
+		}
+	}
+
+	StandInMove::Mode GetEngineMove()
+	{
+		return engineMove.load(std::memory_order_relaxed);
+	}
+
+	void SetGlideClock(GlideClock a_clock)
+	{
+		if (glideClock.exchange(a_clock, std::memory_order_relaxed) != a_clock) {
+			REX::INFO("Puppets: gliding on the {}", a_clock == GlideClock::kWall ? "time of the update" : "engine frame timer's time");
+		}
+	}
+
+	GlideClock GetGlideClock()
+	{
+		return glideClock.load(std::memory_order_relaxed);
+	}
+
+	void SetGlideVertical(GlideVertical a_vertical)
+	{
+		if (glideVertical.exchange(a_vertical, std::memory_order_relaxed) != a_vertical) {
+			REX::INFO("Puppets: gliding, its height {}", a_vertical == GlideVertical::kPath ? "from its path" : "glided with the rest");
+		}
+	}
+
+	GlideVertical GetGlideVertical()
+	{
+		return glideVertical.load(std::memory_order_relaxed);
+	}
+
+	std::string DescribeEngineMove()
+	{
+		return std::format("engine={} engineHeld={} engineLet={}", StandInMove::Name(engineMove.load(std::memory_order_relaxed)),
+			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed));
+	}
+
 	std::string Describe()
 	{
 		const auto resyncs = standInResyncs.load(std::memory_order_relaxed);
@@ -1710,6 +2605,9 @@ namespace Puppets
 		}
 		if (const auto dropped = doNothingsDropped.load(std::memory_order_relaxed); dropped != 0) {
 			out += std::format("{}doNothingsDropped={}", out.empty() ? "" : " ", dropped);
+		}
+		if (const auto refused = effectsRefused.load(std::memory_order_relaxed); refused != 0) {
+			out += std::format("{}effectsRefused={}", out.empty() ? "" : " ", refused);
 		}
 		if (const auto seen = linesSeen.load(std::memory_order_relaxed); seen != 0 || voiceMode.load(std::memory_order_relaxed) != StandInVoice::DEFAULT) {
 			out += std::format("{}ownLines={}/{} voiceMode={}", out.empty() ? "" : " ", seen, linesEnded.load(std::memory_order_relaxed), voiceMode.load(std::memory_order_relaxed));

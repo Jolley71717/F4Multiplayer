@@ -1,5 +1,6 @@
 ﻿#include "net/Session.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
@@ -8,6 +9,7 @@
 #include "Name.h"
 #include "Protocol.h"
 #include "Redact.h"
+#include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
 #include "LocalAddress.h"
@@ -18,6 +20,7 @@
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/BodyFacing.h"
 #include "game/BodyMoves.h"
 #include "game/CharacterBinding.h"
 #include "game/ClickWatch.h"
@@ -50,6 +53,7 @@
 #include "game/HostRules.h"
 #include "game/Hud.h"
 #include "game/InertShots.h"
+#include "game/FriendBlasts.h"
 #include "game/KillBlasts.h"
 #include "game/LogPace.h"
 #include "game/LooksMenu.h"
@@ -69,6 +73,7 @@
 #include "game/RadiantSync.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
@@ -114,6 +119,7 @@ namespace Session
 		std::string       serverAddress;
 
 		bool              welcomed = false;
+		std::uint64_t     welcomedTo = 0;  // the session of this connection's welcome (kSessionRules changes its rules)
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		Clock::time_point nextSend{};
@@ -161,6 +167,11 @@ namespace Session
 
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionTime{};
+		// The facing and legs' Direction our states carry: in first person what a third-person body would do (BodyFacing.h),
+		// and what the last one carried, for the trace probe (LastSentFacing).
+		BodyFacing::Body               sentBody;
+		std::mutex                     sentFacingLock;
+		std::optional<SentFacing>      sentFacing;
 
 		// The session's own messages (connected, refused and why, disconnected) name nobody, so they go to
 		// the log at INFO too; players joining and leaving go to the HUD by name and to the log by ID. A
@@ -514,6 +525,7 @@ namespace Session
 						break;
 					}
 					welcomed = true;
+					welcomedTo = msg->sessionId;
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
 					}
@@ -524,7 +536,7 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
-					WorldSync::OnWelcome(msg->friendlyFire);
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();
@@ -542,8 +554,8 @@ namespace Session
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
 					}
-					// A joiner is told the host's rules for being down, once a session (not again at each rejoin), and only
-					// when they are not the defaults. The host set them.
+					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
+					// rejoin), and only when they are not the defaults. The host set them.
 					if (!hostedServer && msg->sessionId != rulesToldFor) {
 						rulesToldFor = msg->sessionId;
 						if (const auto summary = HostRules::Summary(msg->rules); !summary.empty()) {
@@ -554,6 +566,17 @@ namespace Session
 							Hud::Notify(Text::Get(warning));
 						}
 					}
+				}
+				break;
+			case MessageType::kSessionRules:
+				// The rules changed as the session runs (the dev channel's `rules set` on the host): played by from here, as a
+				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
+				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
+				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
+					WorldSync::OnRules(msg->rules.perPlayerLoot);
+					HostRules::Set(msg->rules, welcomedTo);
+					Storage::OnRuleChanged(msg->rules.sharedStorage);
+					REX::INFO("Session: the host changed the session's rules as it runs: {}", HostRules::Describe(msg->rules));
 				}
 				break;
 			case MessageType::kLoadOrder:
@@ -619,6 +642,7 @@ namespace Session
 					std::set<std::uint32_t> still;
 					for (const auto& waiting : msg->waiting) {
 						still.insert(waiting.id);
+						BugReport::Note(waiting.name, BugReport::Name::kPlayer);  // shown in the host controls: out of the bug report
 						if (joinersToldOf.insert(waiting.id).second) {
 							Hud::Notify(Text::Format("session.join_asks", { { "name", waiting.name } }));
 						}
@@ -631,6 +655,7 @@ namespace Session
 					// The server cleaned the name; cleaned again here, so a changed server's name can't reach the HUD's text
 					// fields with markup or bytes that aren't UTF-8 in it (common/Name.h).
 					const auto name = Name::Shown(msg->name, msg->playerId);
+					BugReport::Note(msg->name, BugReport::Name::kPlayer, Name::Sanitize(msg->name));  // as sent and as shown: out of the bug report
 					RemotePlayers::Add(msg->playerId, name, msg->appearance);
 					WorkshopSync::OnPlayerJoined();  // our pieces' power, for their copies of them
 					REX::INFO("Session: player {} joined", msg->playerId);
@@ -644,6 +669,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeRename(a_data)) {
 					const auto before = RemotePlayers::NameOf(msg->playerId);
 					const auto name = Name::Shown(msg->name, msg->playerId);
+					BugReport::Note(msg->name, BugReport::Name::kPlayer, Name::Sanitize(msg->name));
 					if (!before.empty() && name != before) {
 						RemotePlayers::Rename(msg->playerId, name);  // their name tag and the player list follow
 						REX::INFO("Session: player {} renamed", msg->playerId);
@@ -676,7 +702,7 @@ namespace Session
 				break;
 			case MessageType::kExplosion:
 				if (const auto msg = Protocol::DecodeExplosion(a_data)) {
-					WeaponFire::ApplyExplosion(*msg);
+					WeaponFire::ApplyExplosion(*msg, true);  // a friend's own report: kept from our player with friendly fire off (FriendBlasts)
 				}
 				break;
 			case MessageType::kStorageOwners:
@@ -1093,12 +1119,21 @@ namespace Session
 			const auto  at = FrameClock::StampAt(a_now);
 			const auto& pos = player->data.location;
 			float       speed = 0.0f;
+			float       seconds = 0.0f;
+			float       vx = 0.0f;
+			float       vy = 0.0f;
 			if (lastPositionTime != Clock::time_point{}) {
 				const float dt = std::chrono::duration<float>(at - lastPositionTime).count();
 				if (dt > 0.0f) {
 					const float dx = pos.x - lastPosition.x;
 					const float dy = pos.y - lastPosition.y;
 					speed = std::sqrt(dx * dx + dy * dy) / dt;
+					seconds = dt;
+					// Not a way anyone goes: a load, a door, a fast travel or a console move (BodyFacing's travel).
+					if (speed < BodyFacing::JUMPED) {
+						vx = dx / dt;
+						vy = dy / dt;
+					}
 				}
 			}
 			lastPosition = pos;
@@ -1119,12 +1154,35 @@ namespace Session
 			// Where the player's own graph has them go, rather than guessed from their path by friends, and where they
 			// look: their angle x, which their own game aims their arms by (AimPoint.h). The graph's Pitch only read
 			// +-25.5 looking all the way up and down.
+			// In first person, not the camera's yaw and our graph's Direction as they are but what a third-person body would do
+			// with them (BodyFacing.h, public issue #704): facing the aim with the weapon out, turned to run where it goes with
+			// it away, backpedalling when it goes back, and the legs' Direction the way it goes against that, continuous.
+			// With the weapon out or an object held, our yaw exactly: MovedObjects sends a held object in our yaw's frame and the
+			// friend's game draws it in the stand-in's heading, and aims its arms and unaimed shots along it (FacesLook).
 			{
 				static const RE::BSFixedString directionVar{ "Direction" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 				float      direction = 0.0f;
-				state.direction = graph->GetGraphVariableImplFloat(directionVar, direction) ? Protocol::PackDirection(direction) : std::uint8_t{ 0 };
+				const bool read = graph->GetGraphVariableImplFloat(directionVar, direction);
+				const auto camera = RE::PlayerCamera::GetSingleton();
+				// First person, or aiming down the sights from it (the iron sights' own camera state).
+				const int  view = camera && camera->currentState ? static_cast<int>(camera->currentState->id.underlying()) : -1;
+				const bool first = view == RE::CameraStates::kFirstPerson || view == RE::CameraStates::kIronSights;
+				const auto body = sentBody.Next({ .yaw = player->data.angle.z,
+					.graphDirection = read ? direction : -1.0f,
+					.vx = vx,
+					.vy = vy,
+					.speed = state.speed,
+					.firstPerson = first,
+					.weaponDrawn = player->GetWeaponMagicDrawn(),
+					.holding = static_cast<bool>(player->grabbedObject.get()),
+					.sprinting = (state.moveMode & Gait::MOVE_SPRINTING) != 0,
+					.seconds = seconds });
+				state.heading = body.heading;
+				state.direction = Protocol::PackDirection(body.direction);
 				state.pitch = Protocol::PackPitch(AimPoint::PitchFromLooking(player->data.angle.x));
+				std::scoped_lock l{ sentFacingLock };
+				sentFacing = SentFacing{ .heading = body.heading, .direction = body.direction, .shaped = body.shaped };
 			}
 			// Not while on the ground: a downed player's stand-in lies down by their status (DownRules::StandInDown), and the
 			// sneak stance the down leaves is stood out of as they get up (DownRules::Self). Sent for being down, as it once
@@ -1224,6 +1282,7 @@ namespace Session
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
 			RollHook::Clear();   // and every game rolls its own leveled NPCs again
+			ItemRollHook::Clear();  // and its own leveled items
 			if (echo) {
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
@@ -1245,6 +1304,7 @@ namespace Session
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
+			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
 			QuestRewards::OnServerChanged();
 			serverAddress = std::move(a_address);
@@ -1443,6 +1503,15 @@ namespace Session
 		return {};
 	}
 
+	std::string DevSetRule(std::string a_rule, bool a_on)
+	{
+		if (!hostedServer || !hostedServer->Running()) {
+			return "not hosting: only the host's game sets the session's rules";
+		}
+		hostedServer->DevRule(std::move(a_rule), a_on);
+		return {};
+	}
+
 	void Leave()
 	{
 		if (hostedServer) {
@@ -1592,6 +1661,7 @@ namespace Session
 					hello.contentHash = contentHash;
 					hello.name = PlayerName();
 					sentName = hello.name;
+					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
 					// Over a UDP connection to another machine the password never travels as typed: it answers the server's
 					// challenge (kChallenge). Steam's connection is private, and our own server is on this machine.
 					hello.password = (client == &udpClient && !hostedServer) ? std::string{} : settings.password;
@@ -1646,6 +1716,7 @@ namespace Session
 			if (welcomed && InGame()) {
 				if (auto name = PlayerName(); name != sentName) {
 					sentName = std::move(name);
+					BugReport::Note(sentName, BugReport::Name::kOwn);
 					REX::INFO("Session: our name changed; telling the others");
 					SendOut(Protocol::Encode(Protocol::Rename{ 0, sentName }, Protocol::MessageType::kRename), true);
 				}
@@ -1809,6 +1880,7 @@ namespace Session
 		if (welcomed) {
 			NpcSync::Frame(hostedServer && hostedServer->Running());
 			RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
+			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
 		}
@@ -2022,15 +2094,18 @@ namespace Session
 		step("the loot", [] { WorldSync::FlushLoot(); });
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
 		step("the world events", [] { SendWorldEvents(); });
-		step("the drops", [] {
-			Drops::DiscardCopies();  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
+		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
+		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.
+		const bool save = !a_load;
+		step("the drops", [save] {
+			Drops::DiscardCopies(save);  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
 			for (auto& packet : Drops::TakeOutgoing()) {
 				if (welcomed) {
 					SendOut(std::move(packet), true);  // a take given back: before the save, as the moves
 				}
 			}
 		});
-		step("the rack weapons", [] { RackDisplays::DiscardCopies(); });  // no copy of a friend's rack weapon is saved
+		step("the rack weapons", [save] { RackDisplays::DiscardCopies(save); });  // no copy of a friend's rack weapon is saved
 		step("the gifts", [] {
 			Gifts::BeforeSaveOrLoad();  // no copy of a gift is saved; a take of one our player just made is claimed
 			for (auto& packet : Gifts::TakeOutgoing()) {
@@ -2045,8 +2120,8 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
-		step("the stand-ins", [] { RemotePlayers::DespawnAll(); });
-		step("the mirrors", [] { NpcSync::ReleaseMirrors(); });
+		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
+		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
@@ -2159,7 +2234,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + BodyMoves::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + BodyMoves::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
@@ -2265,5 +2340,11 @@ namespace Session
 	void InjectPacket(std::span<const std::uint8_t> a_data)
 	{
 		HandlePacket(a_data);
+	}
+
+	std::optional<SentFacing> LastSentFacing()
+	{
+		std::scoped_lock l{ sentFacingLock };
+		return sentFacing;
 	}
 }

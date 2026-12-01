@@ -7,7 +7,9 @@
 # Rig rules (AGENTS.md): take rig.lock first and back up the ini and session files (tools/rig/backup.sh); no -ExecutionPolicy flags.
 # Console steps used to reach a scene (coc, setpos, a settlement's owner, a quest stage) are named in the output where they happen.
 # Movement is real (tools/rig/walkto.sh: the virtual pad's stick); keys are real key presses into the game's window (dev `key`);
-# turning is the dev channel's `turnto` (a look, as the rig's other steps aim) or a real mouse move.
+# turning is the dev channel's `turnto` (a look, as the rig's other steps aim) or a real mouse move. A container (a box, a corpse
+# with loot) opens with R, Transfer, not E: with one under the crosshair the HUD shows its quick container, where E takes the
+# highlighted item (ropen; rcross reads what the HUD shows).
 #
 # A run that tests nothing ends early, as VOID (never a pass), so it gives the rig back (see "runs that test nothing" at the end):
 #   scene_live <label> <seconds> <check...>   what must happen early for the run to mean anything (an NPC in combat with the
@@ -25,15 +27,19 @@ RIG=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 REPRO_NAME=${REPRO_NAME:-$(basename "$0" .sh)}
 REPRO_OUT=${REPRO_OUT:-$CHECKS/repro-$REPRO_NAME-$(date +%m%d-%H%M%S)}
 mkdir -p "$REPRO_OUT"
-VK_E=0x45; VK_ENTER=0x0D; VK_TAB=0x09; VK_LEFT=0x25; VK_UP=0x26; VK_RIGHT=0x27; VK_DOWN=0x28; VK_SPACE=0x20
+VK_E=0x45; VK_R=0x52; VK_ENTER=0x0D; VK_TAB=0x09; VK_LEFT=0x25; VK_UP=0x26; VK_RIGHT=0x27; VK_DOWN=0x28; VK_SPACE=0x20
 
 # say <text>: a line of the run's output, also kept in $REPRO_OUT/run.log
 say() { echo "$(date +%T) $*" | tee -a "$REPRO_OUT/run.log"; }
 # field <text> <name>: the value of name=value in a dev-channel reply (as assert.sh's)
 field() { grep -oE "(^|[] [(;|,:])$2=[^] ;|,)]*" <<<"$1" | head -1 | sed 's/^[^=]*=//'; }
 is_int() { [[ $1 =~ ^-?[0-9]+$ ]]; }
-# wait_for <seconds> <command...>: until the command succeeds, every 0.5 s
-wait_for() { local end=$((SECONDS + $1)); shift; while :; do "$@" && return 0; [ $SECONDS -ge "$end" ] && return 1; sleep 0.5; done; }
+# wait_for <seconds> <command...>: until the command succeeds, every 0.5 s. Seconds with a fraction (2.5) are rounded up: bash's
+# arithmetic takes whole numbers only, and a fraction there stopped the whole calling command with a syntax error
+wait_for() {
+	local s=${1%%.*} end; [[ $1 == *.* ]] && s=$((${s:-0} + 1)); is_int "$s" || s=0; end=$((SECONDS + s)); shift
+	while :; do "$@" && return 0; [ $SECONDS -ge "$end" ] && return 1; sleep 0.5; done
+}
 wait_ingame() { local i; for i in $(seq 1 "${2:-60}"); do dc "$1" status | grep -q 'ingame=true' && return 0; sleep 2; done; return 1; }
 other_game() { [ "$1" = host ] && echo vm || echo host; }
 
@@ -67,17 +73,70 @@ rgfx_text() {
 rhud() { rgfx_text "$1" HUDMenu root.HUDNotificationsGroup_mc.Messages_mc 4 MessageText_tf | awk '$1 == "true" { $1 = ""; print substr($0, 2) }' | sort -u | paste -sd'|' -; }
 # rmsgbox <who>: the open message box's body text, or empty
 rmsgbox() { menu_open "$1" MessageBoxMenu || return 0; rgfx_text "$1" MessageBoxMenu root.Menu_mc 1 Body_tf | tail -1 | cut -d' ' -f2-; }
-# rrollover <who>: what the crosshair's rollover names, when it shows ("" when nothing is under the crosshair)
-rrollover() { rgfx_text "$1" HUDMenu root.CenterGroup_mc.RolloverWidget_mc 1 RolloverName_tf | tail -1 | awk '$1 == "true" { $1 = ""; print substr($0, 2) }'; }
+# rcross <who>: what the HUD shows under the crosshair now (in this shell: not in $(...)). The HUD names a thing one of two ways:
+#   rollover    the name and E's word under the crosshair (a door, an NPC, a workbench, furniture): RolloverWidget_mc
+#   container   the quick container beside the crosshair (a box or a corpse with things in it): its name over the list of what it
+#               holds, QuickContainerWidget_mc. The rollover stays hidden then. Here E takes the highlighted item and opens
+#               nothing; R (Transfer) opens the container menu (ropen)
+#   none        nothing in the activate pick's reach under the crosshair
+# CROSS_KIND, CROSS_NAME, CROSS_ITEMS (the list's rows shown), CROSS_HINTS (the quick container's button hints, "|"-joined), CROSS
+# (all of it in a line, for a report). Three `gfx` dumps (the centre group's widgets, the quick container's, the rollover's) read
+# back from the plugin log
+rcross() {
+	local who=$1 r
+	CROSS_KIND=none; CROSS_NAME=""; CROSS_ITEMS=0; CROSS_HINTS=""
+	r=$(dc "$who" "gfx HUDMenu root.CenterGroup_mc 1")
+	case "$r" in error*|"") CROSS="not read ('$r')"; return 1 ;; esac
+	dc "$who" "gfx HUDMenu root.CenterGroup_mc.QuickContainerWidget_mc 3" >/dev/null
+	dc "$who" "gfx HUDMenu root.CenterGroup_mc.RolloverWidget_mc 1" >/dev/null
+	IFS=$'\037' read -r CROSS_KIND CROSS_NAME CROSS_ITEMS CROSS_HINTS r < <(rlog "$who" 600 | _cross_parse)
+	CROSS_KIND=${CROSS_KIND:-none}; CROSS_ITEMS=${CROSS_ITEMS:-0}
+	case "$CROSS_KIND" in
+		container) CROSS="the quick container '$CROSS_NAME' ($CROSS_ITEMS row(s) shown${CROSS_HINTS:+; hints '$CROSS_HINTS'})" ;;
+		rollover) CROSS="the rollover '$CROSS_NAME'" ;;
+		*) CROSS="nothing (the crosshair itself ${r:-?})" ;;
+	esac
+}
+# _cross_parse: (stdin: a plugin log's tail) the last centre-group dump, as kind, name, rows, hints, crosshair, split by \037 (a
+# tab would merge empty fields in read). A widget shows when visible=true with alpha above 0 (the HUD fades them; the F4MP
+# panel in the middle hides them by alpha)
+_cross_parse() {
+	awk '
+		{ i = index($0, "gfx: "); if (!i) next; s = substr($0, i + 5); sp = index(s, " "); if (!sp) next; p = substr(s, 1, sp - 1); rest = substr(s, sp + 1) }
+		rest ~ /^type=/ { if (p == "root.CenterGroup_mc") { q = 0; ro = 0; rv = 0; rn = ""; qn = ""; rows = 0; hints = ""; cross = "?" } next }   # a dump begins
+		{
+			v = (index(rest, "visible=true") > 0); j = index(rest, " alpha="); a = 0
+			if (j) { a = substr(rest, j + 7); sub(/ .*/, "", a); a += 0 }
+			t = ""; k = index(rest, " text=\047")
+			if (k) { t = substr(rest, k + 7); if (match(t, /\047 color=[0-9A-Fa-f]+ embed=/)) t = substr(t, 1, RSTART - 1) }
+		}
+		p == "root.CenterGroup_mc.QuickContainerWidget_mc" { q = v && a > 0 }
+		p == "root.CenterGroup_mc.RolloverWidget_mc" { ro = v && a > 0 }
+		p == "root.CenterGroup_mc.HUDCrosshair_mc" { cross = (v && a > 0) ? "shown" : "hidden" }
+		p == "root.CenterGroup_mc.RolloverWidget_mc.RolloverName_tf" { rv = v; rn = t }
+		p ~ /QuickContainerWidget_mc\.ListHeaderAndBracket_mc\.ContainerName_mc\.textField_tf$/ { qn = t }
+		p ~ /QuickContainerWidget_mc\.ListItems_mc\.ItemText[0-9]+$/ && v { rows++ }
+		p ~ /QuickContainerWidget_mc\.ButtonHintBar_mc\./ && v && t ~ /[^ ]/ { hints = hints (hints == "" ? "" : "|") t }
+		END {
+			if (q) printf "container\037%s\037%d\037%s\037%s\n", qn, rows, hints, cross
+			else if (ro && rv && rn ~ /[^ ]/) printf "rollover\037%s\0370\037\037%s\n", rn, cross
+			else printf "none\037\0370\037\037%s\n", cross
+		}'
+}
+# rrollover <who>: what the crosshair names: the rollover's name, or the quick container's (a box, a corpse with loot) when that is
+# what the HUD shows ("" when it names nothing)
+rrollover() { rcross "$1"; echo "$CROSS_NAME"; }
 menu_open() { dc "$1" menus | grep -qE "open=([^ ]*,)?$2:"; }
 menus() { dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'; }
 
 # ---- real input ------------------------------------------------------------------------------------------------------------------
-# rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first)
-rkey() { dc "$1" focus >/dev/null; sleep 0.3; dc "$1" "key $2 ${3:-80}" >/dev/null; }
+# rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first). KEY_SAID: the dev channel's answer
+# ("pressing 45 for 100 ms front=yes"; a key sent with another window in front is dropped: front=no names that window)
+rkey() { dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}"); }
 # rwalk <who> <ref | x y> [radius] [speed]: that player walks there (the pad's stick); 0 = arrived (or as near as the walk got: WALKED).
 # A ref is 8 hex digits (one of only decimal digits, 00057280, is a ref, never a coordinate). The walk gives up after RWALK_TIMEOUT
-# seconds (40 unless set: `RWALK_TIMEOUT=30 rwalk ...`)
+# seconds (40 unless set: `RWALK_TIMEOUT=30 rwalk ...`). A walk stuck on a wall hundreds of units off also gives 0: before a key at
+# the ref, check the reach (ropen does; rpress_e's PRESS_DIST)
 rwalk() {
 	local who=$1 r s t=${RWALK_TIMEOUT:-40}; shift
 	_REPRO_WALKING="$_REPRO_WALKING $who"   # a run ended mid-walk stops this walk (_repro_end_steps)
@@ -85,9 +144,110 @@ rwalk() {
 	dc "$who" "pad unplug" >/dev/null; _REPRO_WALKING=${_REPRO_WALKING/ $who/}
 	grep -qE ': (arrived|stuck) ' <<<"$WALKED"
 }
-# rpress_e <who> <ref>: that player looks at the reference (from the eye to the middle of its 3D) and presses E. ROLLOVER: what the
-# crosshair named before the press
-rpress_e() { dc "$1" "turnto $2 300 aim" >/dev/null; sleep 0.8; ROLLOVER=$(rrollover "$1"); rkey "$1" "$VK_E" 100; }
+# rpress_e <who> <ref>: that player looks at the reference (from the eye to the middle of its 3D) and presses E (a door, an NPC, a
+# workbench, furniture: for a container use ropen, E there takes an item). ROLLOVER: what the crosshair named before the press;
+# PRESS_DIST: the eye's distance to the aim point (E reaches ACTIVATE_REACH); CROSS: what the HUD showed; press_facts says more
+rpress_e() {
+	PRESS_DIST=$(field "$(dc "$1" "turnto $2 300 aim")" dist); sleep 0.8
+	rcross "$1"; ROLLOVER=$CROSS_NAME
+	rkey "$1" "$VK_E" 100
+}
+# press_facts <who>: why a real key may have done nothing, in a line: the menus open, the input layers with Activate off (a
+# script's DisablePlayerControls, a menu's), the player controls' block, the input contexts, and whether the last key went to the
+# game's window
+press_facts() {
+	local c l n u v off="" front
+	c=$(dc "$1" controls)
+	while IFS= read -r l; do
+		[ -n "$l" ] || continue
+		n=${l#*\'}; n=${n%%\'*}; u=${l##*\'=}; u=${u%%/*}
+		if [ "${u:0:1}" = - ]; then v=$((-16#${u:1})); else v=$((16#$u)); fi
+		(( (v & 4) == 0 )) && off="$off${off:+,}'$n'"   # USER_EVENT_FLAG::kActivate
+	done < <(grep -oE "[0-9]+'[^']*'=-?[0-9A-Fa-f]+/" <<<"$c")
+	front=$(grep -oE 'front=(yes|no.*)' <<<"$KEY_SAID")
+	# the control map's input contexts, the last on top (0 the world's; 19 the quick container's, 1B the workbench's rollover): a
+	# menu's left on top takes the keys as its own
+	echo "menus '$(menus "$1")'; activate ${off:+off by layers }${off:-on}; input $(grep -oE 'block=[a-z]+' <<<"$c" | head -1); contexts $(grep -oE 'stack=[^ ]*' <<<"$c" | cut -d= -f2); last key ${front:-not sent}"
+}
+# ropen <who> <ref> [name]: that player opens a container (a box, a workbench's store, a corpse) with a real key, as a player does.
+# The player looks at its middle (turnto aim); when the eye is past ACTIVATE_REACH from it, walks closer (the pad: to the ref, then
+# to OPEN_SPOTS spots OPEN_STAND units round it, nearest first) and looks again. Then the key the HUD offers for it: on the quick
+# container (a box or corpse with things in it) R, Transfer (E would take the highlighted item and open nothing); on a rollover
+# (one the HUD names alone: an empty box) E; under nothing no key: the look a little higher, then lower (and after all three one R
+# at its middle anyway). With a name, a crosshair on something else (the friend's stand-in in front of it) gets no key.
+# 0 = the container menu is open. OPENED_BY: by which key on what; OPEN_WHY (1): why no real key opened it, each look's distance
+# and what the HUD showed, the box's state (locked, its activation blocked) and press_facts. Never a console activate: a script
+# that falls back to one says so with OPEN_WHY
+ACTIVATE_REACH=${ACTIVATE_REACH:-170}   # the eye's distance to a thing's middle that E reaches (fActivatePickLength 180 in 1.11.240)
+OPEN_WAIT=${OPEN_WAIT:-2.5}             # s a key is given to open the container menu
+OPEN_STAND=${OPEN_STAND:-80}            # u from the ref's middle to the spots walked to when the straight walk ends out of reach
+OPEN_SPOTS=${OPEN_SPOTS:-2}             # how many of those spots
+ropen() {
+	local who=$1 ref=$2 want=${3:-} a spots=() s i=0 tried="" box f
+	OPENED_BY=""; OPEN_WHY=""
+	menu_open "$who" ContainerMenu && { OPENED_BY="none (its container menu was open already)"; return 0; }
+	_ropen_look "$who" "$ref" aim
+	if ! _ropen_near; then
+		rwalk "$who" "$ref" 110; _ropen_look "$who" "$ref" aim
+		if ! _ropen_near; then
+			mapfile -t spots < <(_ropen_spots "$who" "$ref")
+			for s in "${spots[@]}"; do
+				[ $i -ge "$OPEN_SPOTS" ] && break; i=$((i + 1))
+				# shellcheck disable=SC2086
+				rwalk "$who" $s 20 0.5; _ropen_look "$who" "$ref" aim; _ropen_near && break
+			done
+		fi
+	fi
+	if ! _ropen_near; then
+		box=$(dc "$who" "refinfo $ref")
+		OPEN_WHY="out of reach: the eye ${LOOK_DIST:-?} from its middle (E reaches $ACTIVATE_REACH) after the walks (the last: $WALKED); the player $(_ropen_where "$who" "$box")"
+		return 1
+	fi
+	for a in aim "aim 15" "aim -15"; do   # its middle, then a little higher and lower
+		# a menu that opened after the last key's wait: another key now would be the menu's (E takes an item there)
+		[ "$a" = aim ] || ! menu_open "$who" ContainerMenu || { OPENED_BY="the last key, late (tries:$tried)"; return 0; }
+		[ "$a" = aim ] || _ropen_look "$who" "$ref" "$a"
+		rcross "$who"
+		tried="$tried $a at ${LOOK_DIST:-?} from the eye: $CROSS"
+		if [ "$CROSS_KIND" = none ]; then tried="$tried, no key;"; continue; fi
+		if [ -n "$want" ] && ! grep -qiF -- "$want" <<<"$CROSS_NAME" && ! grep -qiF -- "$CROSS_NAME" <<<"$want"; then tried="$tried, not '$want': no key;"; continue; fi
+		if [ "$CROSS_KIND" = container ]; then
+			rkey "$who" "$VK_R" 100
+			wait_for "$OPEN_WAIT" menu_open "$who" ContainerMenu && { OPENED_BY="a real R (Transfer) on $CROSS"; return 0; }
+			tried="$tried, R opened nothing"
+			[ "$CROSS_ITEMS" -gt 0 ] && { tried="$tried;"; continue; }   # E would take the highlighted item
+		fi
+		rkey "$who" "$VK_E" 100
+		wait_for "$OPEN_WAIT" menu_open "$who" ContainerMenu && { OPENED_BY="a real E on $CROSS"; return 0; }
+		tried="$tried, E opened nothing;"
+	done
+	# The HUD read nothing at every look, yet the eye is in reach: one R anyway (no E: on a quick container rcross misread it would
+	# take an item), so a misread HUD shows up as such and not as a box that never opens
+	if ! grep -q 'R opened\|E opened' <<<"$tried"; then
+		_ropen_look "$who" "$ref" aim; rkey "$who" "$VK_R" 100
+		wait_for "$OPEN_WAIT" menu_open "$who" ContainerMenu && { OPENED_BY="a real R with the HUD read as naming nothing (rcross misread it?): $tried"; return 0; }
+		tried="$tried then R at its middle anyway: nothing;"
+	fi
+	box=$(dc "$who" "refinfo $ref"); f=$(field "$box" extraFlags)
+	if [[ $f =~ ^[0-9A-Fa-f]+$ ]] && (( 16#$f & 1 )); then f="blocked (BlockActivation: neither E nor console activate opens it)"; else f=free; fi
+	OPEN_WHY="no real key opened it:$tried the box: locked=$(field "$box" locked) disabled=$(field "$box" disabled) activation $f; $(press_facts "$who")"
+	return 1
+}
+# _ropen_look <who> <ref> <aim...>: turnto with that aim; LOOK_DIST: the eye's distance to the aim point
+_ropen_look() { LOOK_DIST=$(field "$(dc "$1" "turnto $2 300 $3")" dist); sleep 0.8; }
+_ropen_near() { is_int "${LOOK_DIST%.*}" && [ "${LOOK_DIST%.*}" -le "$ACTIVATE_REACH" ]; }
+# _ropen_spots <who> <ref>: 8 spots OPEN_STAND units round the ref's 3D (its place without one), the nearest the player first
+_ropen_spots() {
+	local ri cx cy; ri=$(dc "$1" "refinfo $2")
+	cx=$(field "$ri" 3dx); cy=$(field "$ri" 3dy); [ -n "$cx" ] || { cx=$(field "$ri" x); cy=$(field "$ri" y); }
+	[ -n "$cx" ] || return 0
+	awk -v c="$cx $cy" -v d="$OPEN_STAND" -v f="$(pos_of "$1")" 'BEGIN{split(c,p," "); split(f,q," "); for (i=0;i<8;i++) {a=i*3.14159265/4; x=p[1]+cos(a)*d; y=p[2]+sin(a)*d; printf "%d %d %d\n", (x-q[1])^2+(y-q[2])^2, x, y}}' | sort -n | awk '{print $2" "$3}'
+}
+# _ropen_where <who> <refinfo>: how far the player stands from the box on the ground and above or below it
+_ropen_where() {
+	local p bz pz; p=$(dc "$1" pos); bz=$(field "$2" 3dz); bz=${bz:-$(field "$2" z)}; pz=$(field "$p" z)
+	echo "stands $(dist_xy "$(field "$p" x) $(field "$p" y)" "$(field "$2" x) $(field "$2" y)") u from it on the ground, its feet $(awk -v a="$pz" -v b="$bz" 'BEGIN{if (a=="" || b=="") {print "?"; exit} d=a-b; printf "%d u %s", (d<0?-d:d), (d<0?"below it":"above it")}')"
+}
 pos_of() { local p; p=$(dc "$1" pos); echo "$(field "$p" x) $(field "$p" y)"; }
 dist_xy() { awk -v a="$1" -v b="$2" 'BEGIN{split(a,p," "); split(b,q," "); if (p[1]=="" || q[1]=="") {print ""; exit} printf "%d", sqrt((q[1]-p[1])^2+(q[2]-p[2])^2)}'; }
 # step_aside <who> <ref> [dist]: that player walks (the pad) dist units (400) further from the reference, straight away from it,
@@ -114,7 +274,7 @@ go_through() {
 		say "$label: $who walks to door $d (the pad) and opens it (E)"
 		rwalk "$who" "$d" 150 || say "$label: the walk ended short ($WALKED)"
 		rpress_e "$who" "$d"
-		say "$label: $who pressed E on '$ROLLOVER'"
+		say "$label: $who pressed E on '$ROLLOVER' (the eye ${PRESS_DIST:-?} from its middle; E reaches $ACTIVATE_REACH)"
 		sleep 8; wait_ingame "$who" 60
 		[ "$(cell_of "$who")" != "$c0" ] && { WENT=$d; return 0; }
 		say "$label: $who is still in cell $c0 (not a load door, or it did not open)"

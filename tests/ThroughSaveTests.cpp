@@ -1,0 +1,231 @@
+#include "Test.h"
+
+#include "game/ThroughSave.h"
+
+#include <cstdint>
+#include <initializer_list>
+#include <unordered_map>
+#include <vector>
+
+namespace
+{
+	using ThroughSave::Holder;
+
+	constexpr ThroughSave::Actor STANDS{ .there = true, .disabled = false, .anchored = true, .ours = true, .seated = false, .talking = false, .inFrame = false, .framesStay = true };
+	constexpr ThroughSave::Copy  LIES{ .there = true, .disabled = false, .anchored = true, .ours = true };
+
+	// Each holder kind, given one fact changed from STANDS: whether it stays.
+	bool StaysWith(Holder a_holder, bool ThroughSave::Actor::*a_fact, bool a_value)
+	{
+		auto facts = STANDS;
+		facts.*a_fact = a_value;
+		return ThroughSave::Stays(a_holder, facts);
+	}
+}
+
+TEST("through save: a stand-in or an NPC copy standing in a cell, ours, stays in the world through the save")
+{
+	static_assert(ThroughSave::MayStay(STANDS));
+	static_assert(ThroughSave::Stays(Holder::kStandIn, STANDS));
+	static_assert(ThroughSave::Stays(Holder::kNpcCopy, STANDS));
+}
+
+TEST("through save: gone, off, in no cell, not ours, seated or talking: neither a stand-in nor an NPC copy stays")
+{
+	for (const auto holder : { Holder::kStandIn, Holder::kNpcCopy }) {
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::there, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::disabled, true));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::anchored, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::ours, false));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::seated, true));
+		CHECK(!StaysWith(holder, &ThroughSave::Actor::talking, true));
+	}
+}
+
+TEST("through save: an NPC copy in a frame goes as before, with its copies; a stand-in in one stays only with its frames")
+{
+	// The NPC copy's frame copy would be let go of as the game's (RemotePlayers::Discard) or by MirrorFrames, and saved.
+	CHECK(!StaysWith(Holder::kNpcCopy, &ThroughSave::Actor::inFrame, true));
+	// Its frames are not its to judge: framesStay is a stand-in's.
+	CHECK(StaysWith(Holder::kNpcCopy, &ThroughSave::Actor::framesStay, false));
+	// A stand-in in its friend's frame copy stays when that copy stays with it, and goes when it can't.
+	CHECK(StaysWith(Holder::kStandIn, &ThroughSave::Actor::inFrame, true));
+	auto framed = STANDS;
+	framed.inFrame = true;
+	framed.framesStay = false;
+	CHECK(!ThroughSave::Stays(Holder::kStandIn, framed));
+	CHECK(!StaysWith(Holder::kStandIn, &ThroughSave::Actor::framesStay, false));
+}
+
+TEST("through save: a seated or talking NPC copy goes whether or not it is in a frame")
+{
+	auto raider = STANDS;
+	raider.seated = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, raider));
+	raider.inFrame = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, raider));
+	auto speaker = STANDS;
+	speaker.talking = true;
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, speaker));
+}
+
+TEST("through save: a copy stays when it is there, switched on, in a cell and ours")
+{
+	CHECK(ThroughSave::Stays(LIES));
+	auto gone = LIES;
+	gone.there = false;
+	CHECK(!ThroughSave::Stays(gone));
+	auto off = LIES;
+	off.disabled = true;
+	CHECK(!ThroughSave::Stays(off));
+	auto adrift = LIES;
+	adrift.anchored = false;
+	CHECK(!ThroughSave::Stays(adrift));
+	auto games = LIES;
+	games.ours = false;
+	CHECK(!ThroughSave::Stays(games));
+}
+
+namespace
+{
+	constexpr ThroughSave::Frame PARKED{ .there = true, .disabled = false, .anchored = true, .ours = true, .wornByHolder = false, .free = true };
+}
+
+TEST("through save: a parked frame copy with nobody in it stays, as an item's copy does")
+{
+	auto parked = PARKED;
+	CHECK(ThroughSave::Stays(parked));
+	parked.free = false;  // someone else in it, or being sent out of it
+	CHECK(!ThroughSave::Stays(parked));
+}
+
+TEST("through save: a frame copy the stand-in kept with it wears stays, though the engine has it off and it has no 3D")
+{
+	// The rig (PR 707, 2026-11-29): the worn copy read as off, so every save took a friend in power armor out for 4.6 s.
+	auto worn = PARKED;
+	worn.disabled = true;
+	worn.wornByHolder = true;
+	CHECK(ThroughSave::Stays(worn));
+	// Off and worn by nobody that stays: on its way out, it goes.
+	worn.wornByHolder = false;
+	CHECK(!ThroughSave::Stays(worn));
+}
+
+TEST("through save: a frame copy someone else is in, not ours, gone or in no cell goes, worn or not")
+{
+	for (const bool wornByHolder : { false, true }) {
+		auto frame = PARKED;
+		frame.wornByHolder = wornByHolder;
+		frame.disabled = wornByHolder;
+		CHECK(ThroughSave::Stays(frame));
+		auto taken = frame;
+		taken.free = false;
+		CHECK(!ThroughSave::Stays(taken));
+		auto games = frame;
+		games.ours = false;
+		CHECK(!ThroughSave::Stays(games));
+		auto gone = frame;
+		gone.there = false;
+		CHECK(!ThroughSave::Stays(gone));
+		auto adrift = frame;
+		adrift.anchored = false;
+		CHECK(!ThroughSave::Stays(adrift));
+	}
+}
+
+TEST("through save: a stand-in in power armor stays with its worn frame; an NPC copy in one never does")
+{
+	auto standIn = STANDS;
+	standIn.inFrame = true;
+	auto worn = PARKED;
+	worn.disabled = true;
+	worn.wornByHolder = true;
+	standIn.framesStay = ThroughSave::Stays(worn);
+	CHECK(ThroughSave::Stays(Holder::kStandIn, standIn));
+	CHECK(!ThroughSave::Stays(Holder::kNpcCopy, standIn));
+	// Someone else in the frame the stand-in wears (a send-out under way): the stand-in goes with it.
+	worn.free = false;
+	standIn.framesStay = ThroughSave::Stays(worn);
+	CHECK(!ThroughSave::Stays(Holder::kStandIn, standIn));
+}
+
+TEST("through save: only a created reference the session placed, not deleted and in a cell, is given the flag")
+{
+	static_assert(ThroughSave::MayKeep(true, true, false, true));
+	static_assert(!ThroughSave::MayKeep(false, true, false, true));   // one of the game's own forms
+	static_assert(!ThroughSave::MayKeep(true, false, false, true));   // created, but not placed by the session (the game's, or a player's)
+	static_assert(!ThroughSave::MayKeep(true, true, true, true));     // deleted
+	static_assert(!ThroughSave::MayKeep(true, true, false, false));   // no cell to be saved under
+	bool placed = true;
+	CHECK(ThroughSave::MayKeep(true, placed, false, true));
+	placed = false;
+	CHECK(!ThroughSave::MayKeep(true, placed, false, true));
+}
+
+TEST("through save: the temporary flag is bit 14, and only it comes off after the save")
+{
+	static_assert(ThroughSave::TEMPORARY == 0x4000u);
+	static_assert(ThroughSave::Without(0x4000u | 0x20u | 0x400u) == (0x20u | 0x400u));
+	static_assert(ThroughSave::Without(0x8u) == 0x8u);
+	std::uint32_t flags = 0x4000u | 0x1u;
+	flags = ThroughSave::Without(flags);
+	CHECK(flags == 0x1u);
+}
+
+TEST("through save: a reference kept gets the flag once, and is listed until the save is written")
+{
+	ThroughSave::Book book;
+	int               ref = 0;
+	const auto        flags = book.Keep(0xFF001234, &ref, 0x408u);
+	CHECK(flags.has_value());
+	CHECK(*flags == (0x408u | ThroughSave::TEMPORARY));
+	CHECK(book.Has(&ref));
+	CHECK(book.Size() == 1);
+	// Asked again (its frame copy is also the one it wears): not written twice, still listed once.
+	CHECK(!book.Keep(0xFF001234, &ref, *flags).has_value());
+	CHECK(book.Size() == 1);
+}
+
+TEST("through save: a form with the flag already, no id or no reference is never kept")
+{
+	ThroughSave::Book book;
+	int               ref = 0;
+	CHECK(!book.Keep(0xFF000001, &ref, ThroughSave::TEMPORARY).has_value());  // the engine's own temporary form: not ours to take it off
+	CHECK(!book.Keep(0, &ref, 0).has_value());
+	CHECK(!book.Keep(0xFF000002, nullptr, 0).has_value());
+	CHECK(book.Empty());
+	CHECK(!book.Has(&ref));
+	CHECK(!book.Has(nullptr));
+}
+
+TEST("through save: past MAX_KEPT nothing more is kept (it goes as before)")
+{
+	ThroughSave::Book book;
+	std::vector<int>  refs(ThroughSave::MAX_KEPT + 1);
+	for (std::size_t i = 0; i < ThroughSave::MAX_KEPT; ++i) {
+		CHECK(book.Keep(0xFF000000u + static_cast<std::uint32_t>(i) + 1, &refs[i], 0).has_value());
+	}
+	CHECK(!book.Keep(0xFFF00000u, &refs[ThroughSave::MAX_KEPT], 0).has_value());
+	CHECK(book.Size() == ThroughSave::MAX_KEPT);
+}
+
+TEST("through save: after the save only what is still the same reference under its id is given back, and the book is empty")
+{
+	ThroughSave::Book book;
+	int               standIn = 0, frame = 0, light = 0, other = 0;
+	CHECK(book.Keep(0xFF000010, &standIn, 0).has_value());
+	CHECK(book.Keep(0xFF000011, &frame, 0).has_value());
+	CHECK(book.Keep(0xFF000012, &light, 0).has_value());
+	// The light's form is gone; another reference has the frame's id.
+	std::unordered_map<std::uint32_t, const void*> now{ { 0xFF000010, &standIn }, { 0xFF000011, &other } };
+	const auto back = book.TakeBack([&](std::uint32_t a_id) -> const void* {
+		const auto it = now.find(a_id);
+		return it != now.end() ? it->second : nullptr;
+	});
+	CHECK(back.size() == 1);
+	CHECK(back.size() == 1 && back[0].id == 0xFF000010 && back[0].ref == &standIn);
+	CHECK(book.Empty());
+	CHECK(!book.Has(&standIn));
+	// A second take gives nothing back: the safeties after the save find nothing left.
+	CHECK(book.TakeBack([](std::uint32_t) -> const void* { return nullptr; }).empty());
+}

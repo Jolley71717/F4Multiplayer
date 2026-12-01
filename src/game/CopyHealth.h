@@ -350,6 +350,16 @@ namespace CopyHealth
 		return (a_blow.throwable && a_blow.explosionsShared) || (a_blow.spellAlone && (a_blow.explosionsShared || a_blow.threwLately));
 	}
 
+	// Whether a hit on a friend's stand-in is passed on to them (a PlayerHit): not one their own game deals them, by the
+	// rule a copy's goes by (OwnersToDeal): an explosion that goes off there too (one reported, a trap's, a death blast:
+	// blastThere), or the fire a shared throw left (theirs burns in their game, set off from the report). Passed on as
+	// well, it hurt them twice: an NPC's grenade or missile at them, and with friendly fire on our Molotov's fire, or
+	// their own fire on our stand-in in their game. A gun's, a blade's, a fist's hit is passed on, as before.
+	constexpr bool PassedToStandIn(const Blow& a_blow)
+	{
+		return !OwnersToDeal(a_blow);
+	}
+
 	// a_ownersToDeal: the blow is one OwnersToDeal says the NPC's own game deals; on a copy it is reported never, and
 	// claims the NPC only if it killed it here (so the server believes a kill no other blow told it of).
 	constexpr AfterHit After(Hitter a_hitter, std::uint32_t a_owner, std::uint32_t a_local, bool a_killed, bool a_ownersToDeal = false)

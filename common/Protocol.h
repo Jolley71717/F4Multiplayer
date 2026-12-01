@@ -204,8 +204,8 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
-	// 0.25.0: corpses as their poses (BodyHold and BodyRest: kReportBodyHold 202, kBodyHeld 203, kReportBodyRest 204,
-	// kBodyRested 205) and the session file's layout 48, which keeps where they lie. A death is no longer reported a second
+	// 0.27.0: corpses as their poses (BodyHold and BodyRest: kReportBodyHold 203, kBodyHeld 204, kReportBodyRest 205,
+	// kBodyRested 206) and the session file's layout 48, which keeps where they lie. A death is no longer reported a second
 	// time at the end of its fall: its reporter's game sends how the corpse lies once it is still (BodyRestKind::kDeath).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
@@ -420,8 +420,8 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
-		kReportBodyHold = 202,         // our player holds a corpse with the grab key: the bone held and where, in their own frame (BodyHold; unreliable)
-		kReportBodyRest = 204,         // a corpse the sender moved and let go of or that came to rest, or one whose death the sender reported, as it lies now (BodyRest)
+		kReportBodyHold = 203,         // our player holds a corpse with the grab key: the bone held and where, in their own frame (BodyHold; unreliable)
+		kReportBodyRest = 205,         // a corpse the sender moved and let go of or that came to rest, or one whose death the sender reported, as it lies now (BodyRest)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -506,8 +506,9 @@ namespace Protocol
 		kSettlers = 195,          // the settlers of one of the host's settlements, as the host's game said (BenchSettlers; a joiner gets them all); workbench 0: forget them all
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
-		kBodyHeld = 203,          // another player holds this corpse (BodyHold; unreliable); to a player refused it, who holds it
-		kBodyRested = 205,        // how a corpse lies in another player's game, its pose (BodyRest; playerId 0: the session's, catching up)
+		kBodyHeld = 204,          // another player holds this corpse (BodyHold; unreliable); to a player refused it, who holds it
+		kBodyRested = 206,        // how a corpse lies in another player's game, its pose (BodyRest; playerId 0: the session's, catching up)
+		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -743,6 +744,13 @@ namespace Protocol
 		// 71). Off: a friend's workshop mode refuses the key on the host's piece, as phase 1 did, and the host's game refuses
 		// the request too.
 		bool sharedWorkshopEdit = true;
+		// Loot (src/game/LootSync.h PerPlayerHolder): each player loots on their own at every holder shared storage doesn't
+		// keep and no player built (chests, corpses, and homes' and settlements' containers while shared storage is off), and
+		// the loose items and plants in the world; no game reports its player's moves there or applies a friend's
+		// (bPerPlayerLoot; off by default; 0.25.0, the byte after sharedWorkshopEdit, before the host's id). The host's rule,
+		// never a player's own: with one game keeping its loot and another sharing it, what one player took would stay in a
+		// friend's copy, and the session's loot would split. Shared storage, built containers, gifts and the rest sync as ever.
+		bool perPlayerLoot = false;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -895,6 +903,14 @@ namespace Protocol
 		// shared workshop wires, and whose game takes its requests. 0: none in the session (a dedicated server), so no game
 		// hands over.
 		std::uint32_t hostId = 0;
+	};
+
+	// kSessionRules: the session's rules, changed while it runs (the dev channel's `rules set` on the host, for the rig: a
+	// rule tried both ways without hosting again). The same bytes as the welcome's rules. Each game plays by them from here,
+	// as it would have from a welcome that carried them.
+	struct SessionRulesChanged
+	{
+		SessionRules rules;
 	};
 
 	struct Reject
@@ -3393,6 +3409,60 @@ namespace Protocol
 		return state;
 	}
 
+	// The session's rules on the wire, as the welcome and kSessionRules carry them.
+	inline void WriteRules(Writer& a_w, const SessionRules& a_rules)
+	{
+		const auto& rules = a_rules;
+		const std::uint8_t flags = (rules.revive ? 1 : 0) | (rules.reviveOutsideCombat ? 2 : 0) | (rules.realTimeVats ? 4 : 0) | (rules.shareGuestBuilds ? 8 : 0) | (rules.downedCrawl ? 16 : 0) |
+		                           (rules.sharedStorage ? 32 : 0) | (rules.containerGifts ? 64 : 0) | (rules.saveOnDown ? 128 : 0);
+		a_w.U8(flags);
+		a_w.U16(rules.bleedOutSeconds);
+		a_w.U16(rules.helpTenths);
+		a_w.U8(rules.reviveHealth);
+		a_w.U8(rules.maxRevives);
+		a_w.U16(rules.reviveWindowMinutes);
+		a_w.U16(rules.downCooldownSeconds);
+		a_w.U8(static_cast<std::uint8_t>(rules.npcLevel));  // protocol 57
+		a_w.U8(static_cast<std::uint8_t>(rules.legendary));
+		a_w.U8(static_cast<std::uint8_t>(rules.quests));  // protocol 58
+		a_w.U8(rules.catchUpXp);  // protocol 64
+		a_w.U8(rules.groupDifficulty);
+		a_w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
+		a_w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
+		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
+	}
+
+	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
+	// value); a_r says whether they were all there.
+	inline SessionRules ReadRules(Reader& a_r)
+	{
+		SessionRules rules;
+		const auto   flags = a_r.U8();
+		rules.revive = (flags & 1) != 0;
+		rules.reviveOutsideCombat = (flags & 2) != 0;
+		rules.realTimeVats = (flags & 4) != 0;
+		rules.shareGuestBuilds = (flags & 8) != 0;  // an older host never sets it: off, as it was
+		rules.downedCrawl = (flags & 16) != 0;
+		rules.sharedStorage = (flags & 32) != 0;  // a host without it never sets it: each game keeps its own copy, as in 0.9.2
+		rules.containerGifts = (flags & 64) != 0;  // a host without it never sets it: a weapon put in a chest stays its player's own
+		rules.saveOnDown = (flags & 128) != 0;  // likewise: no autosave on going down, as in 0.9.2
+		rules.bleedOutSeconds = a_r.U16();
+		rules.helpTenths = a_r.U16();
+		rules.reviveHealth = a_r.U8();
+		rules.maxRevives = a_r.U8();
+		rules.reviveWindowMinutes = a_r.U16();
+		rules.downCooldownSeconds = a_r.U16();
+		rules.npcLevel = static_cast<NpcLevelRule>(a_r.U8());  // protocol 57
+		rules.legendary = static_cast<LegendaryRule>(a_r.U8());
+		rules.quests = static_cast<QuestRule>(a_r.U8());  // protocol 58
+		rules.catchUpXp = a_r.U8();  // protocol 64
+		rules.groupDifficulty = a_r.U8();
+		rules.sharedWorkshop = a_r.U8() != 0;  // protocol 67
+		rules.sharedWorkshopEdit = a_r.U8() != 0;  // protocol 68
+		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
+		return rules.Clamped();
+	}
+
 	inline std::vector<std::uint8_t> Encode(const Welcome& a_msg)
 	{
 		Writer w{ MessageType::kWelcome };
@@ -3400,23 +3470,7 @@ namespace Protocol
 		w.U64(a_msg.sessionId);
 		w.U8(a_msg.friendlyFire ? 1 : 0);
 		w.U8(a_msg.sharedStory ? 1 : 0);
-		const auto& rules = a_msg.rules;
-		const std::uint8_t flags = (rules.revive ? 1 : 0) | (rules.reviveOutsideCombat ? 2 : 0) | (rules.realTimeVats ? 4 : 0) | (rules.shareGuestBuilds ? 8 : 0) | (rules.downedCrawl ? 16 : 0) |
-		                           (rules.sharedStorage ? 32 : 0) | (rules.containerGifts ? 64 : 0) | (rules.saveOnDown ? 128 : 0);
-		w.U8(flags);
-		w.U16(rules.bleedOutSeconds);
-		w.U16(rules.helpTenths);
-		w.U8(rules.reviveHealth);
-		w.U8(rules.maxRevives);
-		w.U16(rules.reviveWindowMinutes);
-		w.U16(rules.downCooldownSeconds);
-		w.U8(static_cast<std::uint8_t>(rules.npcLevel));  // protocol 57
-		w.U8(static_cast<std::uint8_t>(rules.legendary));
-		w.U8(static_cast<std::uint8_t>(rules.quests));  // protocol 58
-		w.U8(rules.catchUpXp);  // protocol 64
-		w.U8(rules.groupDifficulty);
-		w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
-		w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
+		WriteRules(w, a_msg.rules);
 		w.U32(a_msg.hostId);
 		return w.Data();
 	}
@@ -3432,42 +3486,28 @@ namespace Protocol
 		msg.sharedStory = r.U8() != 0;
 		// The rules (protocol 49; a welcome only answers a hello of the same version). Trailing bytes after them are
 		// left for a later version, as for the rest of the handshake.
-		{
-			SessionRules rules;
-			const auto   flags = r.U8();
-			rules.revive = (flags & 1) != 0;
-			rules.reviveOutsideCombat = (flags & 2) != 0;
-			rules.realTimeVats = (flags & 4) != 0;
-			rules.shareGuestBuilds = (flags & 8) != 0;  // an older host never sets it: off, as it was
-			rules.downedCrawl = (flags & 16) != 0;
-			rules.sharedStorage = (flags & 32) != 0;  // a host without it never sets it: each game keeps its own copy, as in 0.9.2
-			rules.containerGifts = (flags & 64) != 0;  // a host without it never sets it: a weapon put in a chest stays its player's own
-			rules.saveOnDown = (flags & 128) != 0;  // likewise: no autosave on going down, as in 0.9.2
-			rules.bleedOutSeconds = r.U16();
-			rules.helpTenths = r.U16();
-			rules.reviveHealth = r.U8();
-			rules.maxRevives = r.U8();
-			rules.reviveWindowMinutes = r.U16();
-			rules.downCooldownSeconds = r.U16();
-			const auto npcLevel = r.U8();  // protocol 57
-			const auto legendary = r.U8();
-			const auto quests = r.U8();  // protocol 58
-			const auto catchUpXp = r.U8();  // protocol 64
-			const auto groupDifficulty = r.U8();
-			const auto sharedWorkshop = r.U8();  // protocol 67
-			const auto sharedWorkshopEdit = r.U8();  // protocol 68
-			msg.hostId = r.U32();
-			if (!r.Ok()) {
-				return std::nullopt;
-			}
-			rules.npcLevel = static_cast<NpcLevelRule>(npcLevel);
-			rules.legendary = static_cast<LegendaryRule>(legendary);
-			rules.quests = static_cast<QuestRule>(quests);
-			rules.catchUpXp = catchUpXp;
-			rules.groupDifficulty = groupDifficulty;
-			rules.sharedWorkshop = sharedWorkshop != 0;
-			rules.sharedWorkshopEdit = sharedWorkshopEdit != 0;
-			msg.rules = rules.Clamped();  // a rule the wire names past the known ones becomes its default, as any other out-of-range value
+		msg.rules = ReadRules(r);
+		msg.hostId = r.U32();
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SessionRulesChanged& a_msg)
+	{
+		Writer w{ MessageType::kSessionRules };
+		WriteRules(w, a_msg.rules);
+		return w.Data();
+	}
+
+	inline std::optional<SessionRulesChanged> DecodeSessionRules(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SessionRulesChanged msg{ ReadRules(r) };
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
 		}
 		return msg;
 	}

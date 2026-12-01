@@ -1,4 +1,4 @@
-﻿-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
+-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
 -- the game-free targets below are built with gcc and the plugin is skipped.
 if is_plat("windows") then
     includes("lib/commonlibf4")
@@ -11,8 +11,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.24.0")
-add_defines('F4MP_VERSION="0.24.0"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.26.1")
+add_defines('F4MP_VERSION="0.26.1"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -123,7 +123,7 @@ target("F4Multiplayer")
     -- never replaces a player's settings.
     add_rules("utils.bin2c", { extensions = { ".ini" } })
     add_files("dist/F4Multiplayer.ini")
-    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32", "advapi32")  -- advapi32: GetUserNameW (BugReport.cpp)
     if tracy then
         add_deps("TracyClient")
         add_defines("F4MP_TRACY")

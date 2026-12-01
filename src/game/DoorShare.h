@@ -17,7 +17,8 @@
 // has no script of its own (every loaded one is read, below). What a script or the game moves is left to them: an
 // elevator (its doors, its car, the call panel), a vault's gear door (ScriptDoors shares the stage that opens it), a
 // load elevator, a door that opens by itself. Forcing those open in a friend's game opened the elevator onto an empty
-// shaft, as its car was elsewhere (Vault 81, 2026-10-14). Locks are shared on everything that has one. Kept free of
+// shaft, as its car was elsewhere (Vault 81, 2026-10-14). Nor is a load door's open state (SharesOpen): each player
+// goes through their own. Locks are shared on everything that has one. Kept free of
 // the game so the rules can be tested.
 namespace DoorShare
 {
@@ -66,6 +67,8 @@ namespace DoorShare
 		std::uint32_t scripts = 0;        // the scripts bound to it (from its base, or of its own; a plain ObjectReference object is no script)
 		std::uint32_t quietScripts = 0;   // ... of them, ones on QUIET_SCRIPTS
 		bool          listedOut = false;  // it is in NEVER
+		bool          loadDoor = false;   // it leads to another cell (it has a teleport): an interior's door, a Vault's, a workshop's
+		bool          lock = false;       // it has a lock, locked or not
 	};
 
 	// Whether a script's name is on QUIET_SCRIPTS.
@@ -74,13 +77,35 @@ namespace DoorShare
 		return ScriptNames::Find(QUIET_SCRIPTS, a_script).has_value();
 	}
 
-	// Whether a reference's open state is a player's to share. An activator's open state is always a
-	// script's (an elevator, its car, a gear door, a two-state switch: the security gates among those, run by the
-	// game's standard two-state script, are shared through that script instead, SharedGates); so is a door's
-	// with a script on it other than the quiet ones, and an automatic door's is the game's.
-	constexpr bool SharesOpen(const Facts& a_facts)
+	// Whether a reference is a plain door: a door, not an automatic one, with no script on it but the quiet ones, and not
+	// the story's. Its open state is shared unless it is a load door (SharesOpen, below), its lock always.
+	constexpr bool Plain(const Facts& a_facts)
 	{
 		return a_facts.door && (a_facts.doorFlags & DOOR_AUTOMATIC) == 0 && a_facts.scripts == a_facts.quietScripts && !a_facts.listedOut;
+	}
+
+	// Whether every loaded copy of it is read (the poll, below), not only one the player used: a plain door, for its open
+	// state and its lock. A plain load door is read for its lock, so a quest stage or a trigger that unlocks the way
+	// into a building (the Boston Public Library's load doors) reaches a friend as a plain door's lock does; one with no
+	// lock has nothing to read.
+	constexpr bool Polled(const Facts& a_facts)
+	{
+		return Plain(a_facts) && (!a_facts.loadDoor || a_facts.lock);
+	}
+
+	// Whether a reference's open state is a player's to share: a plain door's that leads to no other cell. An
+	// activator's open state is always a script's (an elevator, its car, a gear door, a two-state switch: the security
+	// gates among those, run by the game's standard two-state script, are shared through that script instead,
+	// SharedGates); so is a door's with a script on it other than the quiet ones, and an automatic door's is the game's.
+	// A load door's is its user's going through: activated, it swings open as they leave for the other cell and shuts
+	// behind them. Shared, a friend's copy of the door played the same opening (and later the shutting) in the friend's
+	// game, and the game takes no activation of a door while it moves: the friend's "Enter" was greyed out until it had
+	// run, so players went through one at a time, seconds apart (five players: half a minute at a door). Not shared, any
+	// number of players go through it at once, each in their own game; and a friend's word on it (a world state that
+	// still holds one, from a game before this) is not applied, as this game reads no open state of it to change.
+	constexpr bool SharesOpen(const Facts& a_facts)
+	{
+		return Plain(a_facts) && !a_facts.loadDoor;
 	}
 
 	// An NPC opening a door, as our game sees it (TESActivateEvent names the NPC). An NPC another game runs is a copy
@@ -111,7 +136,7 @@ namespace DoorShare
 		return a_open.runsHere && a_open.sharesOpen && !a_open.loadDoor && a_open.playerDistance <= NPC_REACH;
 	}
 
-	// Every loaded door whose open state is a player's (SharesOpen) is read this often as well, whoever or whatever
+	// Every loaded plain door (Polled: its open state if a player's, SharesOpen, and its lock) is read this often as well, whoever or whatever
 	// changes it: a quest stage that unlocks the way (Fraternal Post 115's doors, the Boston Public Library's load
 	// doors), a trigger that unlocks a door as the player walks in, a script that shuts one behind them, an NPC's use
 	// no event named. Before, only a door the player had used (or a terminal they had used linked to) was watched, so
