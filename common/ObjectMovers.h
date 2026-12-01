@@ -38,21 +38,25 @@ namespace ObjectMovers
 		kDropped,  // stale (an older hold than the let-go), or the book is full
 	};
 
-	struct Mover
+	template <class HoldMsg, class RestMsg>
+	struct BasicMover
 	{
 		std::uint32_t                       playerId = 0;
 		bool                                holding = false;
 		std::uint32_t                       sequence = 0;  // their newest hold of it, or the let-go's
 		Clock::time_point                   until{};       // theirs until then
-		std::optional<Protocol::ObjectHold> lastHold;      // what a refused grab is told
-		std::optional<Protocol::ObjectRest> lastRest;      // where they said it rests (none while held or flying): what a refused rest is told
+		std::optional<HoldMsg>              lastHold;      // what a refused grab is told
+		std::optional<RestMsg>              lastRest;      // where they said it rests (none while held or flying): what a refused rest is told
 	};
 
-	class Book
+	// The book for one kind of thing moved, by its two messages (Protocol::IsLetGo reads a RestMsg): loose objects' is Book
+	// below, bodies' common/BodyMovers.h's.
+	template <class HoldMsg, class RestMsg>
+	class BasicBook
 	{
 	public:
 		// a_player's hold of an object. The first grab wins: one another player still moves is refused.
-		Verdict Hold(const Protocol::ObjectHold& a_hold, std::uint32_t a_player, Clock::time_point a_now)
+		Verdict Hold(const HoldMsg& a_hold, std::uint32_t a_player, Clock::time_point a_now)
 		{
 			auto it = movers.find(a_hold.refId);
 			if (it != movers.end() && it->second.playerId != a_player && a_now < it->second.until && it->second.holding) {
@@ -65,7 +69,7 @@ namespace ObjectMovers
 				if (!Room(a_now)) {
 					return Verdict::kDropped;
 				}
-				it = movers.emplace(a_hold.refId, Mover{}).first;
+				it = movers.emplace(a_hold.refId, BasicMover<HoldMsg, RestMsg>{}).first;
 			}
 			auto& mover = it->second;
 			mover.playerId = a_player;
@@ -80,27 +84,27 @@ namespace ObjectMovers
 
 		// a_player let go of it, or says where it came to rest. Refused while another player moves it; a let-go only from
 		// its holder.
-		Verdict Rest(const Protocol::ObjectRest& a_rest, std::uint32_t a_player, Clock::time_point a_now)
+		Verdict Rest(const RestMsg& a_rest, std::uint32_t a_player, Clock::time_point a_now)
 		{
 			auto it = movers.find(a_rest.refId);
 			const bool theirs = it != movers.end() && a_now < it->second.until;
 			if (theirs && it->second.playerId != a_player) {
 				return Verdict::kRefused;
 			}
-			if (a_rest.kind == Protocol::ObjectRestKind::kLetGo && !(theirs && it->second.holding)) {
+			if (Protocol::IsLetGo(a_rest) && !(theirs && it->second.holding)) {
 				return Verdict::kRefused;  // nobody let go of what they weren't holding
 			}
 			if (it == movers.end()) {
 				if (!Room(a_now)) {
 					return Verdict::kDropped;
 				}
-				it = movers.emplace(a_rest.refId, Mover{}).first;
+				it = movers.emplace(a_rest.refId, BasicMover<HoldMsg, RestMsg>{}).first;
 			}
 			auto& mover = it->second;
 			mover.playerId = a_player;
 			mover.holding = false;
 			mover.lastHold.reset();
-			if (a_rest.kind == Protocol::ObjectRestKind::kLetGo) {
+			if (Protocol::IsLetGo(a_rest)) {
 				mover.sequence = a_rest.sequence;
 				mover.until = a_now + FLIGHT;
 				mover.lastRest.reset();
@@ -113,7 +117,7 @@ namespace ObjectMovers
 		}
 
 		// Who holds the object now, as their last hold of it says (for a refused grab), or none.
-		[[nodiscard]] std::optional<Protocol::ObjectHold> Holder(std::uint32_t a_ref, Clock::time_point a_now) const
+		[[nodiscard]] std::optional<HoldMsg> Holder(std::uint32_t a_ref, Clock::time_point a_now) const
 		{
 			const auto it = movers.find(a_ref);
 			if (it == movers.end() || !it->second.holding || a_now >= it->second.until) {
@@ -124,7 +128,7 @@ namespace ObjectMovers
 
 		// Where the object's mover said it rests, while that rest is still theirs (for a refused rest), or none: not while
 		// it is held or flies from a let-go (its rest is still to come).
-		[[nodiscard]] std::optional<Protocol::ObjectRest> LastRest(std::uint32_t a_ref, Clock::time_point a_now) const
+		[[nodiscard]] std::optional<RestMsg> LastRest(std::uint32_t a_ref, Clock::time_point a_now) const
 		{
 			const auto it = movers.find(a_ref);
 			if (it == movers.end() || a_now >= it->second.until) {
@@ -151,6 +155,11 @@ namespace ObjectMovers
 			std::erase_if(movers, [&](const auto& a_entry) { return a_now >= a_entry.second.until; });
 		}
 
+		// It is no longer what it was (a body whose death ended): nobody moves it.
+		void Forget(std::uint32_t a_ref) { movers.erase(a_ref); }
+
+		void Clear() { movers.clear(); }
+
 		[[nodiscard]] std::size_t Size() const { return movers.size(); }
 
 	private:
@@ -168,8 +177,10 @@ namespace ObjectMovers
 			return movers.size() < MAX_OBJECTS;
 		}
 
-		std::unordered_map<std::uint32_t, Mover> movers;
+		std::unordered_map<std::uint32_t, BasicMover<HoldMsg, RestMsg>> movers;
 	};
+
+	using Book = BasicBook<Protocol::ObjectHold, Protocol::ObjectRest>;
 
 	inline constexpr std::size_t MAX_PLACES = 2048;  // objects whose rest the session keeps
 	inline constexpr std::size_t MAX_PLACES_SHARE = MAX_PLACES / 4;
@@ -187,16 +198,17 @@ namespace ObjectMovers
 	// with it: a game that loads the object later (a friend arriving, a save loaded) is told it with the world state, so
 	// every game has the object where the last mover left it. A let-go is not kept: its rest follows. A player who picks
 	// the object up ends it (Forget). At most MAX_PLACES: past that the one moved longest ago is forgotten.
-	class Places
+	template <class RestMsg>
+	class BasicPlaces
 	{
 	public:
-		explicit Places(std::size_t a_max = MAX_PLACES) :
+		explicit BasicPlaces(std::size_t a_max = MAX_PLACES) :
 			max(a_max)
 		{}
 
-		void Rested(const Protocol::ObjectRest& a_rest)
+		void Rested(const RestMsg& a_rest)
 		{
-			if (a_rest.kind != Protocol::ObjectRestKind::kRest || max == 0) {
+			if (Protocol::IsLetGo(a_rest) || max == 0) {
 				return;
 			}
 			Forget(a_rest.refId);
@@ -220,9 +232,9 @@ namespace ObjectMovers
 		}
 
 		// Moved longest ago first.
-		[[nodiscard]] std::vector<Protocol::ObjectRest> All() const
+		[[nodiscard]] std::vector<RestMsg> All() const
 		{
-			std::vector<Protocol::ObjectRest> out;
+			std::vector<RestMsg> out;
 			out.reserve(byAge.size());
 			for (const auto& [age, ref] : byAge) {
 				out.push_back(places.at(ref).rest);
@@ -230,7 +242,7 @@ namespace ObjectMovers
 			return out;
 		}
 
-		[[nodiscard]] const Protocol::ObjectRest* Find(std::uint32_t a_ref) const
+		[[nodiscard]] const RestMsg* Find(std::uint32_t a_ref) const
 		{
 			const auto it = places.find(a_ref);
 			return it == places.end() ? nullptr : &it->second.rest;
@@ -248,7 +260,7 @@ namespace ObjectMovers
 		struct Place
 		{
 			std::uint64_t        age = 0;
-			Protocol::ObjectRest rest;
+			RestMsg       rest;
 		};
 
 		std::size_t                              max;
@@ -256,4 +268,6 @@ namespace ObjectMovers
 		std::unordered_map<std::uint32_t, Place> places;
 		std::map<std::uint64_t, std::uint32_t>   byAge;  // age -> object
 	};
+
+	using Places = BasicPlaces<Protocol::ObjectRest>;
 }

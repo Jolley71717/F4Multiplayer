@@ -89,6 +89,14 @@ namespace Spawns
 	// One of our runtime NPCs died here: the spawn id to report its death under (0: none, or one we were told of).
 	std::uint32_t OnLocalDeath(std::uint32_t a_local);
 
+	// The base every game places spawn a_id from (ours, or our copy of a friend's: what its kSpawned said), or 0. Its body's
+	// messages name it (BodyMoves), so a corpse under a reused id is never taken for another's.
+	[[nodiscard]] std::uint32_t BaseOf(std::uint32_t a_id);
+
+	// Our copy is held for a friend's quest run that our game follows with their actors (RadiantSync, PlacedScenes): its body
+	// is theirs to lay, never shared from here.
+	[[nodiscard]] bool HeldForRun(RE::Actor* a_actor);
+
 	// A quest run of ours another part of the plugin gives way (SettlementAttacks: a roll of our own at the host's
 	// settlement): stopped from Frame as an encounter that gave way is (stopquest), every actor its aliases made removed
 	// first, loaded or not, so none is shared on as a fight's spawn. a_actorsOnly: its actors removed, the quest left

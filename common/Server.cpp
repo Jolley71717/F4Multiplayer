@@ -15,6 +15,7 @@
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
 #include "ObjectMovers.h"
+#include "BodyMovers.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "SaveRetry.h"
@@ -206,13 +207,14 @@ namespace
 		int               heartbeats = 0;
 		int               voiceBytes = 0;
 		int               objectHolds = 0;  // kReportObjectHold (Protocol::HOLDS_PER_SECOND)
+		int               bodyHolds = 0;    // kReportBodyHold (the same)
 		float             hitDamage = 0.0f;
 
 		void Roll(Clock::time_point a_now)
 		{
 			if (a_now - start >= std::chrono::seconds(1)) {
 				start = a_now;
-				states = actorStates = events = shots = heartbeats = voiceBytes = objectHolds = 0;
+				states = actorStates = events = shots = heartbeats = voiceBytes = objectHolds = bodyHolds = 0;
 				hitDamage = 0.0f;
 			}
 		}
@@ -283,6 +285,7 @@ namespace
 		TokenBucket       spawns{ SPAWN_BURST, SPAWNS_PER_SECOND };  // runtime NPCs shared (the host's own game too)
 		TokenBucket       settlerSpawns{ SettlerSpawns::SPAWN_BURST, SettlerSpawns::SPAWNS_PER_SECOND };  // ...of them, the host's game's settlers
 		TokenBucket       objectRests{ ObjectMovers::REST_BURST, ObjectMovers::RESTS_PER_SECOND };  // objects let go of or come to rest
+		TokenBucket       bodyRests{ BodyMovers::REST_BURST, BodyMovers::RESTS_PER_SECOND };  // corpses let go of, come to rest or fallen
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
 		TokenBucket       storageViews{ STORAGE_VIEW_BURST, STORAGE_VIEWS_PER_SECOND };     // contents sent to a view
@@ -608,6 +611,12 @@ void Server::Run()
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
 	const auto                                            maxObjectPlaces = (std::min)(options.maxObjectPlaces, ObjectMovers::MAX_PLACES);
 	ObjectMovers::Places                                  objectPlaces{ maxObjectPlaces };  // where each came to rest last, for a game that loads it later. Saved.
+	// The same for corpses (common/BodyMovers.h): who moves each now, and how each lies as its last mover, or its death's
+	// reporter, said, while its death lasts. A plugin's NPC's place is saved; a spawn's ends with the run, and with its id's
+	// next grant. deadSpawns: the spawns that died this run, whose bodies a body message may name.
+	BodyMovers::Book                                      bodyMovers;
+	BodyMovers::Places                                    bodyPlaces;
+	BodyMovers::DeadSpawns                                deadSpawns;
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
 	// too) until it dies, its owner's game lets it go, or its owner leaves. Not saved: it is in no save but its owner's.
 	std::unordered_map<std::uint32_t, Protocol::Spawn>    spawns;
@@ -835,6 +844,11 @@ void Server::Run()
 			for (const auto& place : saved->objectPlaces) {
 				objectPlaces.Rested(place);
 			}
+			for (const auto& place : saved->bodyPlaces) {
+				if (deadActors.contains(place.refId)) {  // a body's place lasts as long as its death
+					bodyPlaces.Rested(place);
+				}
+			}
 			for (const auto& identity : saved->npcIdentities) {
 				if (!SharedRoll::RolledByGlobals(identity.refId) && (identity.flags & Protocol::NpcIdentity::kVendorFactions) == 0) {  // an older build's entry of Curie goes (handleNpcIdentity)
 					npcIdentities[identity.refId] = identity;
@@ -912,6 +926,11 @@ void Server::Run()
 			snapshot.destructions.push_back(destruction);
 		}
 		snapshot.objectPlaces = objectPlaces.All();
+		for (const auto& place : bodyPlaces.All()) {
+			if (Protocol::IsShareableRef(place.refId) && deadActors.contains(place.refId)) {  // a spawn's ends with the run
+				snapshot.bodyPlaces.push_back(place);
+			}
+		}
 		for (const auto& [ref, identity] : npcIdentities) {
 			if (!Protocol::IsSpawnRef(ref) && !(identity.mask == 0 && (identity.flags & Protocol::NpcIdentity::kVendorFactions) != 0)) {  // a spawn ends with the run, a vendor list is said again
 				snapshot.npcIdentities.push_back(identity);
@@ -961,6 +980,9 @@ void Server::Run()
 		rewardLedger.Clear();
 		destructions.clear();
 		objectPlaces.Clear();
+		bodyMovers.Clear();
+		bodyPlaces.Clear();
+		deadSpawns.Clear();
 		spawns.clear();
 		loans.clear();
 		npcEquipment.clear();
@@ -1379,6 +1401,14 @@ void Server::Run()
 		for (const auto& place : objectPlaces.All()) {
 			send(a_to, Protocol::Encode(place, Protocol::MessageType::kObjectRested), true);
 		}
+		// How the corpses players moved or saw fall lie, after the dead list: the receiver poses each once its game has the
+		// body loaded and dead. A plugin's NPC's only (a spawn's corpse is in no game that wasn't there when it died), and
+		// not a fall the host's own game alone saw to that game (hostDeaths): its save has the corpse where it lies.
+		for (const auto& place : bodyPlaces.All()) {
+			if (Protocol::IsShareableRef(place.refId) && deadActors.contains(place.refId) && (place.kind == Protocol::BodyRestKind::kRest || sent(place.refId))) {
+				send(a_to, Protocol::Encode(place, Protocol::MessageType::kBodyRested), true);
+			}
+		}
 		// The health of the NPCs hurt here, as their runners last said (NpcHealths), as live reports: the receiver's copy
 		// takes it now or once loaded. Not to the game that runs the NPC: its own reading is the truth there.
 		std::size_t healths = 0;
@@ -1788,6 +1818,7 @@ void Server::Run()
 			updateSessionLevel(a_player.key);
 		}
 		objectMovers.Leave(a_player.id);
+		bodyMovers.Leave(a_player.id);
 		// They view no storage now, and what their game keeps closes to friends until it lists it again.
 		forgetLinks(a_player);
 		tellViewsClosed(storage.Left(a_player.id));
@@ -2428,6 +2459,19 @@ void Server::Run()
 			return;
 		}
 		spawns.erase(it);
+		// Its body's rest is the reporter's to say, as a plugin's NPC's is (handleBodyRest).
+		deadSpawns.Died(a_death.refId);
+		bodyPlaces.Forget(a_death.refId);
+		bodyMovers.Forget(a_death.refId);
+		{
+			const auto diedNow = Clock::now();
+			if (restFrom.size() >= Protocol::MAX_WORLD_STATE_ACTORS) {
+				std::erase_if(restFrom, [&](const auto& a_entry) { return diedNow - a_entry.second.at >= Protocol::CORPSE_REST_WINDOW; });
+			}
+			if (restFrom.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
+				restFrom[a_death.refId] = { a_player.id, diedNow };
+			}
+		}
 		actorOwners.erase(a_death.refId);
 		npcEquipment.erase(a_death.refId);
 		npcBuilds.Forget(a_death.refId);
@@ -2487,21 +2531,7 @@ void Server::Run()
 			if (healable.erase(death->refId)) {
 				touched();
 			}
-			// From the game that reported it as it began to fall: where the corpse came to rest. Kept for joiners and passed
-			// on, not as a kill (the kill feed had it with the death). Once, and only soon after the death.
-			const bool placed = death->x != 0.0f || death->y != 0.0f || death->z != 0.0f;
-			const auto rest = restFrom.find(death->refId);
-			if (rest != restFrom.end() && rest->second.playerId == a_player.id && placed && !death->foundDead &&
-				Clock::now() - rest->second.at < Protocol::CORPSE_REST_WINDOW) {
-				restFrom.erase(rest);
-				if (deathPositions.contains(death->refId) || deathPositions.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
-					deathPositions[death->refId] = { death->x, death->y, death->z };
-				}
-				death->killed = false;
-				death->killerId = 0;
-				death->playerId = a_player.id;
-				broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
-			}
+			// Where its corpse came to rest is a body message of its own now (kReportBodyRest, kDeath: handleBodyRest).
 			return;
 		}
 		if (deadActors.size() >= maxWorldEntries) {
@@ -2560,6 +2590,8 @@ void Server::Run()
 			}
 		}
 		deadActors.insert(death->refId);
+		bodyPlaces.Forget(death->refId);  // a new death, a new body: none of an earlier life's rests
+		bodyMovers.Forget(death->refId);
 		if (a_player.local && !friendNear(a_player, *death)) {
 			hostDeaths.insert(death->refId);  // the host's world's own, seen by no friend: never sent back to it (sendWorldState)
 		}
@@ -3430,6 +3462,8 @@ void Server::Run()
 				hostDeaths.erase(claim.refId);
 				deathPositions.erase(claim.refId);
 				restFrom.erase(claim.refId);
+				bodyPlaces.Forget(claim.refId);
+				bodyMovers.Forget(claim.refId);
 				diedAt.erase(claim.refId);
 				touched();
 				log(std::format("server: {:08X}, dead in the saved session, is alive in the host's world and can't die there (essential); no longer dead in the session", claim.refId));
@@ -3449,6 +3483,8 @@ void Server::Run()
 				hostDeaths.erase(claim.refId);
 				deathPositions.erase(claim.refId);
 				restFrom.erase(claim.refId);
+				bodyPlaces.Forget(claim.refId);
+				bodyMovers.Forget(claim.refId);
 				if (died != diedAt.end()) {
 					diedAt.erase(died);
 				}
@@ -4321,6 +4357,12 @@ void Server::Run()
 			return;
 		}
 		spawns[spawn->refId] = *spawn;
+		// The id names a new spawn now: a dead one's body under it is no longer one the session knows (each game drops its
+		// link to that corpse as it hears this spawn).
+		deadSpawns.Forget(spawn->refId);
+		bodyPlaces.Forget(spawn->refId);
+		bodyMovers.Forget(spawn->refId);
+		restFrom.erase(spawn->refId);
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
@@ -4726,6 +4768,111 @@ void Server::Run()
 				send(a_player.key, Protocol::Encode(*theirs, Protocol::MessageType::kObjectRested), true);
 			} else if (const auto holder = objectMovers.Holder(rest->refId, now)) {
 				send(a_player.key, Protocol::Encode(*holder, Protocol::MessageType::kObjectHeld), true);
+			}
+			break;
+		case ObjectMovers::Verdict::kDropped:
+			break;
+		}
+	};
+
+	// A body message names a corpse the session has: a plugin's NPC dead here, or a spawn that died this run (its id not
+	// granted to a new spawn since). Anything else is a mistake (a friend's copy that fell over while its runner's lives) or
+	// mischief, and is dropped.
+	const auto sessionBody = [&](std::uint32_t a_ref) {
+		return Protocol::IsSpawnRef(a_ref) ? deadSpawns.Contains(a_ref) : deadActors.contains(a_ref);
+	};
+	// Where a plugin's NPC's corpse lies now, for the catch-up's death places and the revive reach (deathPositions).
+	const auto bodyMoved = [&](const Protocol::BodyRest& a_rest) {
+		if (!Protocol::IsShareableRef(a_rest.refId)) {
+			return;
+		}
+		if (deathPositions.contains(a_rest.refId) || deathPositions.size() < Protocol::MAX_WORLD_STATE_ACTORS) {
+			deathPositions[a_rest.refId] = { a_rest.position[0], a_rest.position[1], a_rest.position[2] };
+		}
+		touched();  // saved with the session
+	};
+
+	// A corpse in the player's hands (BodyMovers: a loose object's rules, the first grab wins). As handleObjectHold, on a
+	// budget of its own.
+	const auto handleBodyHold = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		const auto now = Clock::now();
+		a_player.rate.Roll(now);
+		if (++a_player.rate.bodyHolds > Protocol::HOLDS_PER_SECOND) {
+			return;
+		}
+		auto hold = Protocol::DecodeBodyHold(a_data);
+		if (!hold || !sessionBody(hold->refId)) {
+			return;
+		}
+		hold->playerId = a_player.id;
+		switch (bodyMovers.Hold(*hold, a_player.id, now)) {
+		case ObjectMovers::Verdict::kRelay:
+			broadcast(Protocol::Encode(*hold, Protocol::MessageType::kBodyHeld), false, a_player.key);
+			break;
+		case ObjectMovers::Verdict::kRefused:
+			if (const auto holder = bodyMovers.Holder(hold->refId, now)) {
+				send(a_player.key, Protocol::Encode(*holder, Protocol::MessageType::kBodyHeld), true);
+			}
+			break;
+		case ObjectMovers::Verdict::kDropped:
+			break;
+		}
+	};
+
+	// How a corpse lies: let go of, come to rest after a hand or a knock moved it, or come to rest after its death
+	// (BodyRestKind). A hand's rests follow the loose objects' rules (handleObjectRest). A death's is its reporter's alone,
+	// once, within CORPSE_REST_WINDOW of the death, and never once a hand has it (BodyMovers::JudgeDeathRest): every game
+	// then lays its copy as the game that saw it fall has it, whether or not a player killed it and however far it fell.
+	// Kept (bodyPlaces) for a game that loads the body later. No share per player: a body's place needs a death the
+	// session has, and those have their own.
+	const auto handleBodyRest = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto rest = Protocol::DecodeBodyRest(a_data);
+		const auto now = Clock::now();
+		if (!rest || !sessionBody(rest->refId) || !budgetOf(a_player).bodyRests.Take(now)) {
+			return;
+		}
+		rest->playerId = a_player.id;
+		if (rest->kind == Protocol::BodyRestKind::kDeath) {
+			const auto from = restFrom.find(rest->refId);
+			const bool reporter = from != restFrom.end() && from->second.playerId == a_player.id;
+			const bool inWindow = reporter && now - from->second.at < Protocol::CORPSE_REST_WINDOW;
+			const bool moved = bodyMovers.Owner(rest->refId, now) != 0 || bodyPlaces.MovedByHand(rest->refId);
+			const auto verdict = BodyMovers::JudgeDeathRest(reporter, inWindow, moved);
+			if (verdict != BodyMovers::DeathRest::kTake) {
+				if (verdict != BodyMovers::DeathRest::kNotReporter) {
+					restFrom.erase(rest->refId);  // said, or too late: once
+				}
+				return;
+			}
+			restFrom.erase(from);
+			broadcast(Protocol::Encode(*rest, Protocol::MessageType::kBodyRested), true, a_player.key);
+			bodyPlaces.Rested(*rest);
+			bodyMoved(*rest);
+			return;
+		}
+		switch (bodyMovers.Rest(*rest, a_player.id, now)) {
+		case ObjectMovers::Verdict::kRelay:
+			broadcast(Protocol::Encode(*rest, Protocol::MessageType::kBodyRested), true, a_player.key);
+			if (rest->kind == Protocol::BodyRestKind::kRest) {
+				restFrom.erase(rest->refId);  // a hand has it now: no death's rest after this one
+				bodyPlaces.Rested(*rest);
+				bodyMoved(*rest);
+			}
+			break;
+		case ObjectMovers::Verdict::kRefused:
+			if (rest->kind != Protocol::BodyRestKind::kRest) {
+				break;
+			}
+			if (const auto theirs = bodyMovers.LastRest(rest->refId, now)) {
+				send(a_player.key, Protocol::Encode(*theirs, Protocol::MessageType::kBodyRested), true);
+			} else if (const auto holder = bodyMovers.Holder(rest->refId, now)) {
+				send(a_player.key, Protocol::Encode(*holder, Protocol::MessageType::kBodyHeld), true);
 			}
 			break;
 		case ObjectMovers::Verdict::kDropped:
@@ -5722,6 +5869,12 @@ void Server::Run()
 		case MessageType::kReportObjectRest:
 			handleObjectRest(a_player, a_data);
 			break;
+		case MessageType::kReportBodyHold:
+			handleBodyHold(a_player, a_data);
+			break;
+		case MessageType::kReportBodyRest:
+			handleBodyRest(a_player, a_data);
+			break;
 		case MessageType::kReportSpawn:
 			handleSpawn(a_player, a_data);
 			break;
@@ -5950,6 +6103,7 @@ void Server::Run()
 		}
 		if (tick % 64 == 0) {
 			objectMovers.Prune(now);  // moves over (about once a second)
+			bodyMovers.Prune(now);
 		}
 
 		for (const auto& line : TakeConsole()) {

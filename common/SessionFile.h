@@ -79,7 +79,11 @@ namespace SessionFile
 	// 47 adds to 46 container changes at the containers players built (a built holder: Protocol::ContainerChange::builder,
 	// written after the container, inside the world state packets, as on the wire), and the emptying numbered when such a
 	// piece is scrapped. A session with none is written as before (46 or older); a file before 47 never holds one.
-	inline constexpr std::uint16_t FORMAT = 47;
+	// 48 adds to 47 how the corpses players moved, or saw fall, lie (Snapshot::bodyPlaces, as kBodyRested packets: plugin
+	// NPCs only, whose deaths the session keeps; common/BodyMovers.h). A session with none is written as before (47 or older);
+	// a file before 48 never holds one.
+	inline constexpr std::uint16_t FORMAT = 48;
+	inline constexpr std::uint16_t BODY_PLACES = 48;
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -103,7 +107,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 48 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 49 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -125,15 +129,17 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStageGlobals(std::uint16_t a_format) { return a_format >= STAGE_GLOBALS; }
 	[[nodiscard]] constexpr bool HasStorageReleased(std::uint16_t a_format) { return a_format >= STORAGE_RELEASED; }
 	[[nodiscard]] constexpr bool HasBuiltHolders(std::uint16_t a_format) { return a_format >= BUILT_HOLDERS; }
+	[[nodiscard]] constexpr bool HasBodyPlaces(std::uint16_t a_format) { return a_format >= BODY_PLACES; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads.
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
-		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false)
+		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_bodyPlaces = false)
 	{
-		return a_builtHolders     ? BUILT_HOLDERS :
+		return a_bodyPlaces       ? BODY_PLACES :
+		       a_builtHolders     ? BUILT_HOLDERS :
 		       a_storageReleased ? STORAGE_RELEASED :
 		       a_stageGlobals ? STAGE_GLOBALS :
 		       a_hostDeaths   ? HOST_DEATHS :
@@ -202,12 +208,15 @@ namespace SessionFile
 		std::uint16_t                                       npcLevel = 0;
 		std::uint16_t                                       legendaryMult = 0;  // the session's legendary chance multiplier, thousandths (SessionWorld)
 		std::vector<Protocol::RollLife>                     rollLives;          // how many times each plugin's NPC died (a roll's seed takes it)
+		// How the corpses of plugins' NPCs players moved, or saw fall, lie (common/BodyMovers.h's Places), moved longest ago
+		// first: kRest or kDeath, playerId 0, as a catch-up has them. Layout 48.
+		std::vector<Protocol::BodyRest>                     bodyPlaces;
 
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
 			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
-			       rollLives.empty();
+			       rollLives.empty() && bodyPlaces.empty();
 		}
 	};
 
@@ -237,7 +246,8 @@ namespace SessionFile
 			!a_snapshot.npcIdentities.empty() || a_snapshot.npcLevel != 0 || a_snapshot.legendaryMult != 0 || !a_snapshot.rollLives.empty(), workshop, pickers,
 			!a_snapshot.hostDeaths.empty(), stageGlobals,
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
-			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }));
+			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
+			!a_snapshot.bodyPlaces.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -326,6 +336,11 @@ namespace SessionFile
 			Protocol::ForEachChunk(a_snapshot.rollLives, Protocol::MAX_ACTORS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 				packet(Protocol::Encode(std::vector<Protocol::RollLife>{ a_first, a_last }));
 			});
+		}
+		if (HasBodyPlaces(layout)) {
+			for (const auto& place : a_snapshot.bodyPlaces) {
+				packet(Protocol::Encode(place, Protocol::MessageType::kBodyRested));
+			}
 		}
 		return out;
 	}
@@ -522,6 +537,14 @@ namespace SessionFile
 					return std::nullopt;
 				}
 				snapshot.rollLives.insert(snapshot.rollLives.end(), lives->begin(), lives->end());
+				break;
+			}
+			case Protocol::MessageType::kBodyRested: {
+				const auto place = HasBodyPlaces(version) ? Protocol::DecodeBodyRest(packet) : std::nullopt;
+				if (!place || place->playerId != 0 || Protocol::IsLetGo(*place) || !Protocol::IsShareableRef(place->refId)) {
+					return std::nullopt;  // a plugin's NPC's, as a catch-up has it
+				}
+				snapshot.bodyPlaces.push_back(*place);
 				break;
 			}
 			default:

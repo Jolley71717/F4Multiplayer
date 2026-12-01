@@ -59,6 +59,8 @@ namespace WorldSync
 	// kill. With everyone on their own story, a unique or essential character dies here only if the reporter
 	// was there to see it (DeathReports).
 	void ApplyRemoteDeath(const Protocol::ActorDeath& a_death);
+	// A friend's rest of a plugin NPC's corpse (BodyMoves): a death still held here kills our copy there.
+	void OnCorpseRest(std::uint32_t a_refId, float a_x, float a_y, float a_z);
 
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);

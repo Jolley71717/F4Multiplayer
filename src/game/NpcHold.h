@@ -183,7 +183,7 @@ namespace NpcHold
 
 	// Our spawns reported dead as they began to fall (ReportSpawnAtFall), by our game's own id for them: their death
 	// events at the end of the fall are not reported again. A spawn's death is not kept with the session's dead (its id
-	// may name another spawn later), so this book stands in for the ledger's FellReported. An entry whose death event
+	// may name another spawn later), so this book is how its death event knows it was said. An entry whose death event
 	// never came (the corpse unloaded or was deleted mid-fall, a fast travel right after the kill) counts for nothing
 	// after DYING, and goes at the next report: the engine may give its id to a later spawn, whose own fall and death
 	// must be reported.
