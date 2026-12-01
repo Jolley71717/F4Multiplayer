@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T05:13:20+00:00",
+ "updated": "2026-12-01T06:05:20+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2138,8 +2138,9 @@
    "title": "Host's game speeds up over time: host walks faster than a friend runs, fast animations, NPC lines rushed and mixed (Nexus, 0.24.0)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 726
   },
   {
    "id": "eyzs",
@@ -3143,6 +3144,14 @@
    "title": "NPC hits on a stand-in by an attacker the victim can't see (or friendly fire) still skip the victim's perks",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "lnjo",
+   "title": "Disintegrated NPC's dropped weapon can lie in one game only (ash pile)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
