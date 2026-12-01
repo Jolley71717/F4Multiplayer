@@ -2571,7 +2571,12 @@ step_death_drop() {
 	c1=$(_dd_count deathDrops); f1=$(_dd_count deathDropsFailed)
 	if [ -n "$c0" ] && [ -n "$c1" ]; then
 		read -r h0 v0 <<<"$c0"; read -r h1 v1 <<<"$c1"
-		expect_ge "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "$((h1 - h0 + v1 - v0))" 1
+		# The engine drops a dying NPC's weapon only some of the time (a console kill often leaves it in the hand): with no
+		# drop there is nothing to put back, and the checks above (every weapon still in the body, none on the ground, the same
+		# in both games) are the step's verdict. Then the put-back itself was not exercised: said, never failed (0.27.0-rc2's
+		# gate: both guards kept their guns, deathDrops 1 -> 1 in both games, every other check passed).
+		if [ $((h1 - h0 + v1 - v0)) -ge 1 ]; then pass "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "$((h1 - h0 + v1 - v0))"
+		else warn "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "no guard dropped its weapon this run: the put-back was not exercised (the body checks above still hold)"; fi
 		expect_eq "death drops: no put-back left its drop lying (deathDropsFailed host vm)" "$f1" "$f0"
 	else fail "death drops: the drops went back into the bodies" "deathDrops not in net status (before '$c0', after '$c1'): a build without the fix"; fi
 }
