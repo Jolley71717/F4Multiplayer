@@ -3394,6 +3394,11 @@ namespace WorldSync
 		});
 	}
 
+	bool ContainerMenuOn(std::uint32_t a_refId)
+	{
+		return MenuOn(a_refId);
+	}
+
 	void ApplyRemotePickup(std::uint32_t a_refId)
 	{
 		OfferPickup(a_refId, CanApply());

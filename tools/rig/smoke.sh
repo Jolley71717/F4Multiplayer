@@ -37,7 +37,7 @@
 . "$RIG/state.sh"
 
 LOOP="movement combat terminals grenades trails workshop bench loot doors quests questactors drops downed pa_vm pa_host churn"
-ALL="preflight cleanup $LOOP reconnect fuzz final"
+ALL="preflight cleanup $LOOP deathdrop reconnect fuzz final"
 only=""; only_set=""; skip=""; churn_min=${SMOKE_CHURN_MIN:-3}; soak_min=""
 while [ $# -gt 0 ]; do
 	case "$1" in --only|--skip|--churn|--soak) [ $# -ge 2 ] || { echo "$1 wants a value"; exit 2; };; esac
@@ -141,6 +141,7 @@ if [ -n "$soak_min" ] && [ -z "$A_RIG_STOPPED" ]; then
 	elif [ $((SECONDS + last / 2)) -lt "$soak_end" ]; then fail "soak: ran as long as asked" "$(( (SECONDS - soak_end) / 60 + soak_min )) min of the $soak_min asked for, with more than half a round ($((last / 120)) min) left"; fi
 fi
 run radiants  step_radiants
+run deathdrop step_death_drop  # once a run, after the loop: kills up to DD_BODIES of Diamond City's guards (console kill) for the rest of the run
 run drops_stay step_drops stay  # opt-in (--only drops_stay): giving an item with the giver staying on it, taken by a press on the giver's stand-in
 run follow    step_follow     # opt-in (--only follow): it sets quest stages for good, on throwaway saves
 run direct    step_direct     # opt-in (--only direct): the VM hosts with join by address on, the host PC joins by the typed address (wrong password refused, the right one waits, the VM lets it in); changes both inis, so back them up first
