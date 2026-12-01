@@ -2479,6 +2479,80 @@ step_questactors() {
 	expect_match "quest actors ($QA_QUEST): both games up" "$(alive)" "host=ingame=true vm=ingame=true"
 }
 
+# ---- death drops: what an NPC drops as it dies is in one place, the same in both games (src/game/DeathDropRules.h) ------------------------------
+# As an NPC dies the engine drops the weapon in its hands to the ground, and each game's copy dropped what that copy held: before the fix
+# a Diamond City guard dropped its pipe gun in the host's game and its baton in the VM's, or dropped in one game only, and each player
+# could take one. Now every game in a session puts its body's drops back into it. At Diamond City (DiamondCityOrigin), up to DD_BODIES
+# (2) security guards alive and armed in both games are each rolled again in both games (console resetinventory, said so: both copies
+# then start the same, as the session's rolls make them) and killed with the console's kill (said so) in the game that runs it (`mirror`:
+# owned=true), the game a real kill lands in. DD_WAIT (8) s later, asserted:
+# - each guard lies dead in both games, every weapon it held is still in its body in both, and the two bodies hold the same;
+# - no weapon made at runtime (a drop) lies newly within DD_NEAR (700) u of either body, in either game;
+# - deathDrops= (the drops put back) rose by at least one over the two games: a drop happened and was undone. None is a FAIL
+#   (nothing was shown); a build without the counter fails too;
+# - deathDropsFailed= (a pickup that left its drop lying) did not rise.
+DD_BODIES=${DD_BODIES:-2}; DD_NEAR=${DD_NEAR:-700}; DD_WAIT=${DD_WAIT:-8}
+declare -A _DD_TYPE
+_dd_type() { [ -n "${_DD_TYPE[$1]}" ] || _DD_TYPE[$1]=$(dcf vm "edid $1" type); echo "${_DD_TYPE[$1]}"; }
+_dd_items() {  # _dd_items <who> <ref>: that copy's stacks, "<item>x<n>" sorted on one line; "?" when it can't be read
+	local r; dc "$1" "count $2 0000000F" >/dev/null; r=$(dc "$1" "contents $2")
+	contents_ok "$r" || { echo "?"; return; }
+	stacks_of "$r" | tr ' ' x | sort | paste -sd' ' -
+}
+_dd_weapons() { local s; for s in $1; do [ "$(_dd_type "${s%x*}")" = 43 ] && echo -n "$s "; done; }
+_dd_px() { local v; v=$(field "$1" "3d$2"); [ -n "$v" ] || v=$(field "$1" "$2"); echo "${v%.*}"; }
+_dd_ground() {  # _dd_ground <who> <refinfo>: the runtime weapon references lying within DD_NEAR of where that body is drawn
+	local x y; x=$(_dd_px "$2" x); y=$(_dd_px "$2" y); [ -n "$x" ] && [ -n "$y" ] || { echo "?"; return; }
+	dc "$1" "refs 43 8000" | tr ';' '\n' | grep -oE "FF[0-9A-F]{6} base=[0-9A-F]{8} .* at [-0-9]+ [-0-9]+" \
+		| awk -v x="$x" -v y="$y" -v r="$DD_NEAR" '{ n = split($0, f, " "); dx = f[n-1] - x; dy = f[n] - y; if (dx*dx + dy*dy <= r*r) print f[1] }' | sort | paste -sd' ' -
+}
+_dd_new() { comm -13 <(tr ' ' '\n' <<<"$1" | grep . | sort) <(tr ' ' '\n' <<<"$2" | grep . | sort) | paste -sd' ' -; }
+_dd_lost() {  # _dd_lost <before> <after>: the weapon stacks of before that after doesn't hold whole
+	local s; for s in $(_dd_weapons "$1"); do grep -qE "(^| )$s( |$)" <<<"$2" || echo -n "$s "; done
+}
+_dd_count() { local h v; h=$(dcf host 'net status' "$1"); v=$(dcf vm 'net status' "$1"); is_int "$h" && is_int "$v" && echo "$h $v"; }
+step_death_drop() {
+	section "death drops: a body's weapon stays in it, the same in both games"
+	local a name hi vi hb vb ha va hg0 vg0 hg1 vg1 runner killed=0 lost new c0 c1 f0 f1 h0 v0 h1 v1 note="$A_OUT/deathdrop.txt" list
+	: > "$note"
+	enter_both DiamondCityOrigin 16
+	expect_match "death drops: both up at the start" "$(alive)" '^host=ingame=true vm=ingame=true$'
+	c0=$(_dd_count deathDrops); f0=$(_dd_count deathDropsFailed)
+	list=$(host "refs 45 9000 Security" | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//")
+	while IFS='|' read -r a name; do
+		[ -n "$a" ] || continue; [ $killed -ge "$DD_BODIES" ] && break
+		[ "${a:0:2}" = FF ] && continue
+		hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
+		if [ "$(field "$hi" dead)" != false ] || [ "$(field "$vi" dead)" != false ] || [ "$(field "$vi" deleted)" != false ]; then echo "$a: left out (dead or missing in a game)" >> "$note"; continue; fi
+		runner=none; [ "$(dcf host "mirror $a" owned)" = true ] && runner=host; [ "$(dcf vm "mirror $a" owned)" = true ] && runner=vm
+		[ $runner = none ] && { echo "$a: left out (no game runs it)" >> "$note"; continue; }
+		host "console $a.resetinventory" >/dev/null; vm "console $a.resetinventory" >/dev/null; sleep 1.5
+		hb=$(_dd_items host "$a"); vb=$(_dd_items vm "$a")
+		if [ "$hb" = "?" ] || [ "$vb" = "?" ] || [ -z "$(_dd_weapons "$hb")" ] || [ -z "$(_dd_weapons "$vb")" ]; then echo "$a: left out (unread or unarmed: host [$hb] vm [$vb])" >> "$note"; continue; fi
+		hg0=$(_dd_ground host "$hi"); vg0=$(_dd_ground vm "$vi")
+		killed=$((killed + 1))
+		echo "$a '$name': run by the $runner's game; before: host [$hb] vm [$vb]; killed in the $runner's game (console kill)" >> "$note"
+		dc $runner "console $a.kill" >/dev/null; sleep "$DD_WAIT"
+		hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
+		ha=$(_dd_items host "$a"); va=$(_dd_items vm "$a")
+		hg1=$(_dd_ground host "$hi"); vg1=$(_dd_ground vm "$vi")
+		echo "$a: after: host [$ha] vm [$va]; ground before host [$hg0] vm [$vg0], after host [$hg1] vm [$vg1]; host: $(dc host "deathdrops $a") | vm: $(dc vm "deathdrops $a")" >> "$note"
+		expect_eq "death drops: guard $a lies dead in both games" "$(field "$hi" dead) $(field "$vi" dead)" "true true"
+		lost=$(_dd_lost "$hb" "$ha"); expect_eq "death drops: guard $a's weapons are all still in its body in the host's game" "${lost:-none}" none
+		lost=$(_dd_lost "$vb" "$va"); expect_eq "death drops: guard $a's weapons are all still in its body in the VM's game" "${lost:-none}" none
+		[ "$hb" = "$vb" ] && expect_eq "death drops: guard $a's body holds the same in both games" "$va" "$ha"
+		new=$(_dd_new "$hg0" "$hg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the host's game" "${new:-none}" none
+		new=$(_dd_new "$vg0" "$vg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the VM's game" "${new:-none}" none
+	done <<<"$list"
+	if [ $killed -eq 0 ]; then fail "death drops: an armed guard alive in both games was killed" "none within 9000 u (${note##*/}): nothing shown"; return; fi
+	c1=$(_dd_count deathDrops); f1=$(_dd_count deathDropsFailed)
+	if [ -n "$c0" ] && [ -n "$c1" ]; then
+		read -r h0 v0 <<<"$c0"; read -r h1 v1 <<<"$c1"
+		expect_ge "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "$((h1 - h0 + v1 - v0))" 1
+		expect_eq "death drops: no put-back left its drop lying (deathDropsFailed host vm)" "$f1" "$f0"
+	else fail "death drops: the drops went back into the bodies" "deathDrops not in net status (before '$c0', after '$c1'): a build without the fix"; fi
+}
+
 # ---- giving an item: drop and pickup, both ways ---------------------------------------------------------------------------------------------
 # A dropped item is the session's (src/game/Drops.cpp): the server numbers it, each other game places a copy where it lies, the first
 # to take it has it, and the other copies go. The giver walks off to the road, gets DROP_N of DROP_ITEM (console additem) and drops

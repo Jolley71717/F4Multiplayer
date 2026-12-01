@@ -107,6 +107,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
 | Weapons and armor in containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
+| The weapon a dying NPC drops | Synced | It goes back into the body in every game (from 0.27.0), so it is on the body for each of you, not on the ground in one game only. |
 | Keys, notes, holotapes, bobbleheads, magazines | Your own | Each of you collects your own. |
 | Items lying about | Synced | Picked up by one of you, gone for all. |
 | Things you pick up, carry and throw | Synced | Junk, bottles, tires and the like, and what players knock about. What a blast throws lands differently in each game. |

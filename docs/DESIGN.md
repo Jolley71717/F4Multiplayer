@@ -660,7 +660,8 @@
   from its own inventory only (`GearPlan`): it equips what it carries of the owner's items, unless that
   would take off something it wears that the owner's copy does not, and nothing is ever added or
   unequipped (the NPC is a real one of that game and goes into its saves: a settler the host dressed keeps
-  the host's armor, and a corpse holds only its own roll). An NPC in a power armor frame is left alone, and
+  the host's armor, and a corpse holds only its own roll, the weapon it dropped as it died put back: below, "What a dying
+  NPC drops"). An NPC in a power armor frame is left alone, and
   power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
   one thing it is given is a grenade or mine to hold for a replayed throw, which the throw spends.
 - Mods on the NPC itself (protocol 83, `ActorMods.h`, game-free and tested): a robot's parts from the robot workbench
@@ -2188,6 +2189,24 @@ stay (a loose weapon is taken from the friend's world as it is). The status line
 kept: `weaponArmor=`, `vendor=`, `barter=`, `perPlayer=`, `notYetDead=`, `unsupported=` (both ends),
 `personal=` (other players' personal items left alone, pickups included, as in 0.8.5), and on the
 sender `personalSent=`, `holderDropped=` and `lootSent=`.
+
+What a dying NPC drops goes back into its body, in every game of a session (src/game/DeathDrops.cpp, the rules in
+DeathDropRules.h, tests/DeathDropTests.cpp). As an NPC dies the engine drops the weapon in its hands to the ground: a new
+reference made at run time, so no other game has it, listed in the dying actor's dropped-item list. Each game's copy drops
+what it holds at that moment: the game that runs the NPC drops the weapon it fought with, a friend's copy the one it was
+dressed in from its own roll (GearPlan never unequips), or nothing. On the rig (2026-11-30) a Diamond City guard dropped
+its pipe gun in the host's game and its baton in the VM's, another dropped in one game only, and a copy killed by the
+console in the game that doesn't run it (the session drops that death and raises the copy) left its weapon lying beside an
+NPC alive in both. A ground weapon is only the game's it fell in, so each player could take one: a dupe. So every game
+watches each NPC that dies (its own sink: WorldSync's leaves a friend's copies out) for 8 s and picks each loose drop of
+its own back into the body with the engine's pickup (`Actor::PickUpObject`, which keeps the item's mods), one a sweep
+through the item-work gate below. Every body then holds its whole roll, which the session rolls the same everywhere, and
+what is taken from it goes by the rules above (a weapon is each player's own). Left as they lie: a drop a player took
+first, one a quest holds in an alias, one a plugin placed (not made at run time) and one more than 2000 units off. Out of
+a session nothing is done. No protocol change: each game undoes its own drop. `deathDrops=` counts the drops put back,
+`deathDropsFailed=` a pickup that left its drop lying (tried once), `deathDropsWatched=` the bodies watched now; the dev
+command `deathdrops <ref>` lists a body's dropped-item list and what the rules say of each entry. The rig's deathdrop
+step kills Diamond City's guards in the game that runs them and checks both bodies and the ground in both games.
 
 Until 0.27.0 each game rolled a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held
 different things in the two games of the rig), so a friend taking what their copy held left ours
