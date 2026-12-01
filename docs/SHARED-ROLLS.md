@@ -246,6 +246,12 @@ use flags.
 Code: `src/game/ItemRoll.h` (pure, tested in `tests/ItemRollTests.cpp`) and `src/game/ItemRollHook.cpp` (the engine
 side). No protocol change and nothing on the wire: every game makes the same roll from what it already has.
 
+Tested on the two-game rig (2026-11-30, `tools/rig/repro/loot-rolls.sh`, both games rolling each holder again with the
+console's `resetinventory` as a respawn's stand-in): before, every chest and body judged differed between the games
+(Sanctuary, Diamond City); after, every chest, NPC inventory and outfit, and a deathclaw's death items were the same,
+with per-player loot on and off, and again after the host's clock moved three days on (a new epoch: new rolls, still
+the same in both). The rig check `_loot_rolls` (tools/rig/steps.sh) asserts it at Red Rocket.
+
 **The problem.** A chest's contents, an NPC's inventory, its outfit and its death items come from leveled item lists
 (LVLI). Each game rolled them on its own, with its own dice and its own player's level, so the same chest and the same
 body held different things in each game. The shared loot (takes and puts) only moved items between two different

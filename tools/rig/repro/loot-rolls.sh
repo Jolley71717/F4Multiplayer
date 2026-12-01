@@ -13,7 +13,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 run_cap 1800
-RADIUS=${RADIUS:-2500}; CHESTS=${CHESTS:-8}; BODIES=${BODIES:-3}; KILL=${KILL:-0}
+RADIUS=${RADIUS:-2500}; CHESTS=${CHESTS:-8}; BODIES=${BODIES:-3}; KILL=${KILL:-0}   # BODY_LIST="<ref> ...": those NPCs, not the nearest
 need_session
 declare -A LOC
 for w in host vm; do LOC[$w]=$(dc $w status | grep -oE "location=[0-9A-F]+ '[^']*'"); done
@@ -59,13 +59,26 @@ while IFS='|' read -r a name; do
 	_plugin_ref "$a" || continue
 	[ "$(field "$(dc vm "refinfo $a")" deleted)" = false ] || continue
 	n=$((n + 1)); BODY_REFS="$BODY_REFS $a"; _reset "$a"; _judge body "$a" "$name"
-done < <(dc host "refs 45 $RADIUS" | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//")
+done < <(if [ -n "${BODY_LIST:-}" ]; then for a in $BODY_LIST; do echo "$a|"; done; else dc host "refs 45 $RADIUS" | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//"; fi)
 [ -n "$BODY_REFS" ] || say "no plugin NPC within $RADIUS of the host: no body judged"
 
+# _added <before> <after>: the stacks the death added (each item's count after less before, where it rose), sorted
+_added() { join -a2 -e0 -o 2.1,1.2,2.2 <(tr ' ' '\n' <<<"$1" | grep x | sed 's/x/ /' | sort) <(tr ' ' '\n' <<<"$2" | grep x | sed 's/x/ /' | sort) | awk '$3 > $2 { print $1 "x" ($3 - $2) }' | paste -sd' ' -; }
+# _gone <before> <after>: what left the body as it died (a weapon dropped to the ground in that game), sorted
+_gone() { _added "$2" "$1"; }
 if [ "$KILL" = 1 ]; then
+	# Judged: the death items (the stacks the death added in each game). What left the body as it died (its weapon, dropped to
+	# the ground in the killing game) is said, not judged: that is the death's sync, not its roll.
 	for a in $BODY_REFS; do
+		hb=$(_items host "$a"); vb=$(_items vm "$a")
 		say "killing $a in the host's game (console kill, said so)"; dc host "console $a.kill" >/dev/null; sleep 6
-		_judge "dead body" "$a" "(death items)"
+		ha=$(_items host "$a"); va=$(_items vm "$a")
+		hd=$(_added "$hb" "$ha"); vd=$(_added "$vb" "$va")
+		say "dead body $a: left the body as it died: host [$(_gone "$hb" "$ha")] vm [$(_gone "$vb" "$va")]"
+		if [ "$ha" = "?" ] || [ "$va" = "?" ]; then UNREAD=$((UNREAD + 1)); say "dead body $a: not read"; RESULTS="$RESULTS $a(dead):unread"
+		elif [ -z "$hd" ] && [ -z "$vd" ]; then EMPTY=$((EMPTY + 1)); say "dead body $a: no death items in either game (not judged)"; RESULTS="$RESULTS $a(dead):none"
+		elif [ "$hd" = "$vd" ]; then SAME=$((SAME + 1)); say "dead body $a: death items SAME in both: $hd"; RESULTS="$RESULTS $a(dead):same"
+		else DIFFER=$((DIFFER + 1)); say "dead body $a: death items DIFFER: host [$hd] | vm [$vd]"; RESULTS="$RESULTS $a(dead):DIFFER"; fi
 	done
 fi
 
