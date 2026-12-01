@@ -496,3 +496,13 @@ menu.join_let_in = {name}さんを入れる
 menu.join_refuse = {name}さんを断る
 menu.join_pick = 参加の許可を待っている人がいます。選んでください：
 menu.join_nobody = 参加待ちの人はいません。
+
+# --- 起動時: この MOD がこのゲームで動けないとき、ゲームが開く前に出るウィンドウ ---
+startup.title = F4Multiplayer はオフです
+startup.old_gen = F4Multiplayer には Fallout 4 {need}（次世代アップデート）が必要ですが、このゲームは旧世代版の {have} です（ダウングレードしたゲーム？）。今回の起動では MOD はオフです。Steam で Fallout 4 を更新し、{need} 用の F4SE と Address Library のファイルを入れるか、F4Multiplayer を削除してください。
+startup.older_game = F4Multiplayer には Fallout 4 {need} が必要ですが、このゲームは {have} です。今回の起動では MOD はオフです。Steam で Fallout 4 を {need} に更新し、そのバージョン用の F4SE と Address Library のファイルを入れてください。
+startup.newer_game = F4Multiplayer には Fallout 4 {need} が必要ですが、このゲームは {have} で、この F4Multiplayer が知っているより新しいバージョンです。今回の起動では MOD はオフです。Nexus の Files タブで F4Multiplayer の更新を探してください。
+startup.no_library = F4Multiplayer には Address Library for F4SE Plugins の Fallout 4 {need} 用ファイルが必要ですが、{file} が Data\F4SE\Plugins にありません。今回の起動では MOD はオフです。{need} 用の Address Library のファイルをインストールし（MOD マネージャーで有効にしてデプロイ）、ゲームを起動し直してください。
+startup.library_other = F4Multiplayer には Fallout 4 {need} 用の Address Library のファイル（{file}）が必要ですが、Data\F4SE\Plugins には {have} 用しかありません。今回の起動では MOD はオフです。{need} 用の Address Library のファイルをインストールし（MOD マネージャーで有効にしてデプロイ）、ゲームを起動し直してください。
+startup.library_damaged = Data\F4SE\Plugins の Address Library のファイル {file} が途中で切れているか空です。今回の起動では F4Multiplayer はオフです。{need} 用の Address Library のファイルをダウンロードし直し、ゲームを起動し直してください。
+startup.see_log = その後 F4SE が、プラグインを読み込めなかったと表示して続行するか尋ねることがあります。プレイを続ける方の答えを選ぶと、ゲームは MOD なしで起動します。Documents\My Games\Fallout4\F4SE の F4Multiplayer.log にも同じ内容があります。

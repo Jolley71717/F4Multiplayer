@@ -497,9 +497,11 @@ namespace NpcSync
 			WeaponFire::ReleaseSoundsOf(a_mirror.registeredId);  // a replayed burst may still follow the actor's 3D
 			WeaponFire::DropHandThrowable(a_mirror.registeredId);
 			// Out of the frame copy it was shown in, while it is still a mirror (MirrorFrames): the exit only ever takes a mirror
-			// out, so this comes before Puppets lets it go. Before a save or a load, at the session's end, and whenever its owner's
-			// game stops running it here, it is never left in a frame of ours. (One silent in its copy is held a while before it
-			// comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
+			// out, so this comes before Puppets lets it go. Before a load, at the session's end, and whenever its owner's game
+			// stops running it here, it is never left in a frame of ours. Before a save, a mirror kept in the world through it
+			// (ReleaseMirrors, RemotePlayers::KeepNpcCopyThroughSave) does not come here; none in a frame is ever kept, and
+			// MirrorFrames::LeaveAll took every mirror out of its copy just before. (One silent in its copy is held a while
+			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
 			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				Puppets::ReleaseNpc(a_mirror.registered);
@@ -2982,12 +2984,20 @@ namespace NpcSync
 		StopMirroring(a_refId);
 	}
 
-	void ReleaseMirrors()
+	void ReleaseMirrors(bool a_save)
 	{
-		for (auto& [id, mirror] : mirrors) {
+		// Before a save, a copy of a friend's NPC kept in the world through it (Spawns::DiscardCopies,
+		// RemotePlayers::KeepNpcCopyThroughSave: never one in a frame, seated or talking) stays mirrored: it is ours, never
+		// saved, and let go of to its own AI for the save it would act on its own until mirrored again. Our game's own NPCs are
+		// given back to their AI as always, so the save holds each as our game has it.
+		std::erase_if(mirrors, [&](auto& a_entry) {
+			auto& [id, mirror] = a_entry;
+			if (a_save && mirror.registered && SaveGuard::KeptThroughSave(mirror.registered)) {
+				return false;
+			}
 			StopMirroring(id, mirror);
-		}
-		mirrors.clear();
+			return true;
+		});
 	}
 
 	void OnRemoteDeath(std::uint32_t a_refId)

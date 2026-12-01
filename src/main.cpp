@@ -37,6 +37,7 @@
 #include "game/OpenMenus.h"
 #include "game/RealTime.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "BugReport.h"
 #include "CrashWatch.h"
@@ -46,6 +47,7 @@
 #include "MainThread.h"
 #include "Platform.h"
 #include "NestedPump.h"
+#include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
 #include "game/SyncAnimMark.h"
@@ -618,6 +620,7 @@ namespace
 								REX::ERROR("Frame: before the load, {}: an unknown exception", a_what);
 							}
 						};
+						step("the kept ones", [] { SaveGuard::TakeLeftFlagsOff(); });  // first: a flag a save left must be off before DespawnAll hands anything to the load
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // the player let go of: no load runs with it AI-driven
 						step("the shields", [] { WeaponFire::BeforeLoad(); });  // first: the shields Session ends below would send setghost 0 into the load
 						step("the waived prices", [] { QuestSync::BeforeLoad(); });  // a waived price is put back before the load can run frames that would set it to 0
@@ -661,6 +664,7 @@ namespace
 							}
 						};
 						step("the settlements' numbers", [] { WorkshopSync::BeforeSaveResources(); });  // first, on its own: no friend's piece's worth is saved on our workbenches
+						step("the kept ones", [] { SaveGuard::SaveBegins(); });  // before the session's: a flag an earlier save left (its end never told) comes off
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
@@ -683,6 +687,18 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostSaveGame:
 			AutoSave::OnPostSave(MessageText(a_msg));
+			// What stayed in the world through the save (friends' stand-ins and their copies) loses the engine's temporary flag
+			// before anything else runs: it is written. (A save's messages come on the main thread; posted otherwise, and the next
+			// frame's SaveGuard::Frame would take it off in any case.)
+			try {
+				if (OnMainThread()) {
+					SaveGuard::AfterSave();
+				} else {
+					MainThread::Post([] { SaveGuard::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the kept ones: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
@@ -786,6 +802,13 @@ namespace
 			return FrameWatch::Outcome::kHeld;  // a save or load is under way (counted, and logged after it)
 		}
 		workedAt = std::chrono::steady_clock::now();
+		// Before any of our frame work (Drops, Gifts, RackDisplays...): the temporary flag a save left on what stayed in the world
+		// through it, its end never told, comes off (none is left, normally).
+		try {
+			SaveGuard::TakeLeftFlagsOff();
+		} catch (...) {
+			REX::ERROR("Frame: the kept ones' flags: an exception");
+		}
 		CountFrameThread();
 		// Our work's cost per frame, part by part (the dev channel's `perf`): on the main thread only, as a frame there is one
 		// of the game's.
@@ -1215,14 +1238,21 @@ namespace MainThread
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	// A game the mod is not built for gets no further: it is told so in a log and a box of our own, and nothing touches
+	// the game or the Address Library (Startup.h; the query, which an old-gen F4SE calls first, does the same).
+	if (!Startup::GameAllowed(a_f4se)) {
+		return false;
+	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 892 of 896 bytes used: fifty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1004 of 1024 bytes used: sixty-two 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// TextureWait::Install's one call, Face::Install's six share one,
-	// Equipment::InstallFrameUse's two, RollHook::Install's one, WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// Equipment::InstallFrameUse's two, RollHook::Install's one, ItemRollHook::Install's forty-one calls share eight (the
+	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list and the two
+	// levels), WorkshopSync::InstallCrafting's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
@@ -1233,7 +1263,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
-	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 896 });
+	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 1024 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
 	if (notKept) {
@@ -1244,12 +1274,20 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	if constexpr (sizeof(F4MP_BUILD_LABEL) > 1) {
 		REX::INFO("F4Multiplayer build {}", F4MP_BUILD_LABEL);  // a release candidate names itself
 	}
+	// The game, F4SE, the Address Library file and Steam first: what a player's log is asked about first.
+	const auto setup = Startup::LogFacts(a_f4se);
 	Platform::LogStartup();  // Windows or Wine, and how the game was started (Steam, its overlay)
 
 	Config::Load();
+	Text::Load();
+	// A missing or broken Address Library file turns the mod off with a box that names the file, before the first
+	// REL::ID would close the game with CommonLib's own. Nothing of ours is installed yet (no handler, task or hook),
+	// so F4SE may unload the plugin once the load says no.
+	if (!Startup::Allowed(setup)) {
+		return false;
+	}
 	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
 	BugReport::Install();   // what of this PC the bug report takes out, read now (BugReport.h)
-	Text::Load();
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 
 	if (!F4SE::GetMessagingInterface()->RegisterListener(OnF4SEMessage)) {
@@ -1277,6 +1315,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
+	ItemRollHook::Install();  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)
 	WorkshopSync::InstallLights();    // a friend's light bulb shown powered here casts its light
 	WorkshopSync::InstallNumbers();   // a friend's workshop bar at the host's settlement shows the host's figures (WorkshopNumbers.h)

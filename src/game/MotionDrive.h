@@ -14,8 +14,9 @@
 // off the moment the sender's game really had the player there, so every 33 ms stretch of it has a speed of its own, and
 // the body was put on it at whatever moment its update ran. The rig measured it 19.5% off its pace frame to frame on a LAN.
 //
-// Driven instead, it is moved by a velocity on the engine frame's time (FrameClock::Now: every puppet steps by the delta the
-// engine moves all else by), and what it is off its path is blended out gently:
+// Driven instead, it is moved by a velocity on the time its update runs (Puppets::GlideClock: the engine frame timer's time,
+// the other choice, gives each frame the length of the one before it, a stall and a leap on frames of uneven length), and
+// what it is off its path is blended out gently:
 //   - the velocity is the path's own, averaged over the next LOOK_AHEAD (the stand-in is drawn in the past, so the points
 //     ahead are real states: the average sees a stop or a turn coming and adds no lag) and eased with half that as its time
 //     constant (the ease's lag is the half window's lead), so a stamp's noise moves it by a few percent, smoothly;
@@ -23,6 +24,8 @@
 //     (1 - e^(-dt/blend)) of it, no more than CORRECT_MAX units a second (HURRY_MAX further off than CATCH_UP_FROM);
 //   - running, it never steps back against its velocity: it slows instead;
 //   - placed on the path only on its first frame, after a stall (no frame for MAX_FRAME), or when further off than SNAP.
+//   - its height taken from its path at the frame's time instead (Tuning::heightFromPath, what stand-ins do): a jump's
+//     arc and its landing are the friend's, not rounded by the average.
 // Kept free of the game so it can be tested.
 namespace MotionDrive
 {
@@ -55,6 +58,11 @@ namespace MotionDrive
 		float snap = 256.0f;         // u: further off than this it is put there (StateBuffer::SNAP_DISTANCE)
 		float maxFrame = 0.25f;      // s: a longer frame is a stall: put there (EngineClock::MAX_FRAME)
 		float moving = 50.0f;        // u/s: faster than this a step never goes back against the velocity
+		// Its height from its path at the frame's time, not glided: only the way across the ground is driven by the eased
+		// velocity. Glided, a jump's arc is rounded by the average (the rig, 2026-11-29: 9 u under the friend's peak, a landing
+		// eased over 200 ms); its height has no stamp noise worth smoothing (a body on the ground goes up or down as the ground
+		// does), and taken from the path it is the friend's, drawn with the rest of the path's time.
+		bool heightFromPath = false;
 	};
 
 	inline constexpr Tuning DEFAULT{};
@@ -108,7 +116,7 @@ namespace MotionDrive
 		return (Of(*to) - Of(*from)) * (1.0f / a_window);
 	}
 
-	// One engine frame of a puppet: a_frameAt is the frame's time (FrameClock::Now), a_path its target's path (at least one
+	// One engine frame of a puppet: a_frameAt is the time of the update (Puppets::GlideClock), a_path its target's path (at least one
 	// point), a_found where the actor is now. A drive not started (a first frame, after a hold, the AI's own update, a
 	// placement of the caller's) starts from where it is found when that is within SNAP of its path, else is placed.
 	inline Step Advance(State& a_state, const MotionPath::Path& a_path, Clock::time_point a_frameAt, const Tuning& a_tuning = DEFAULT, std::optional<Vec> a_found = std::nullopt)
@@ -157,10 +165,20 @@ namespace MotionDrive
 			return place();
 		}
 
+		// Its height from its path (Tuning::heightFromPath): what follows is driven across the ground alone.
+		const bool flat = a_tuning.heightFromPath;
+		Vec        pathVelocity = path;
+		Vec        eased = a_state.velocity;
+		Vec        aim = target;
+		if (flat) {
+			pathVelocity.z = 0.0f;
+			eased.z = 0.0f;
+			aim.z = a_state.position.z;
+		}
 		// The path's velocity eased with half the window as its time constant: its lag is the window's lead.
-		const Vec velocity = a_state.velocity + (path - a_state.velocity) * (1.0f - std::exp(-dt / (window * 0.5f)));
+		const Vec velocity = eased + (pathVelocity - eased) * (1.0f - std::exp(-dt / (window * 0.5f)));
 		// What the body would be off its path after the velocity's step, partly blended out.
-		const Vec   off = target - (a_state.position + velocity * dt);
+		const Vec   off = aim - (a_state.position + velocity * dt);
 		const float offBy = off.Length();
 		const bool  hurry = offBy > a_tuning.catchUpFrom;
 		Vec         correction = off * (1.0f - std::exp(-dt / (hurry ? a_tuning.hurryBlend : a_tuning.blend)));
@@ -175,6 +193,9 @@ namespace MotionDrive
 			if (along < 0.0f) {
 				displacement = displacement - velocity * (along / speed);
 			}
+		}
+		if (flat) {
+			displacement.z = target.z - a_state.position.z;
 		}
 		a_state.position = a_state.position + displacement;
 		a_state.velocity = velocity;

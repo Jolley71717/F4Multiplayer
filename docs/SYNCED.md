@@ -105,7 +105,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves, the Mechanist's lair doors and Pulowski shelters aren't shared either. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
-| Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. Each game rolls a chest's loot on its own, so two copies can hold different extras. |
+| Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
 | Weapons and armor in containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
 | Keys, notes, holotapes, bobbleheads, magazines | Your own | Each of you collects your own. |
 | Items lying about | Synced | Picked up by one of you, gone for all. |

@@ -9,6 +9,7 @@
 #include "Name.h"
 #include "Protocol.h"
 #include "Redact.h"
+#include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
 #include "LocalAddress.h"
@@ -19,6 +20,7 @@
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
+#include "game/BodyFacing.h"
 #include "game/CharacterBinding.h"
 #include "game/ClickWatch.h"
 #include "game/CombatReactions.h"
@@ -70,6 +72,7 @@
 #include "game/RadiantSync.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
@@ -163,6 +166,11 @@ namespace Session
 
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionTime{};
+		// The facing and legs' Direction our states carry: in first person what a third-person body would do (BodyFacing.h),
+		// and what the last one carried, for the trace probe (LastSentFacing).
+		BodyFacing::Body               sentBody;
+		std::mutex                     sentFacingLock;
+		std::optional<SentFacing>      sentFacing;
 
 		// The session's own messages (connected, refused and why, disconnected) name nobody, so they go to
 		// the log at INFO too; players joining and leaving go to the HUD by name and to the log by ID. A
@@ -1098,12 +1106,21 @@ namespace Session
 			const auto  at = FrameClock::StampAt(a_now);
 			const auto& pos = player->data.location;
 			float       speed = 0.0f;
+			float       seconds = 0.0f;
+			float       vx = 0.0f;
+			float       vy = 0.0f;
 			if (lastPositionTime != Clock::time_point{}) {
 				const float dt = std::chrono::duration<float>(at - lastPositionTime).count();
 				if (dt > 0.0f) {
 					const float dx = pos.x - lastPosition.x;
 					const float dy = pos.y - lastPosition.y;
 					speed = std::sqrt(dx * dx + dy * dy) / dt;
+					seconds = dt;
+					// Not a way anyone goes: a load, a door, a fast travel or a console move (BodyFacing's travel).
+					if (speed < BodyFacing::JUMPED) {
+						vx = dx / dt;
+						vy = dy / dt;
+					}
 				}
 			}
 			lastPosition = pos;
@@ -1124,12 +1141,35 @@ namespace Session
 			// Where the player's own graph has them go, rather than guessed from their path by friends, and where they
 			// look: their angle x, which their own game aims their arms by (AimPoint.h). The graph's Pitch only read
 			// +-25.5 looking all the way up and down.
+			// In first person, not the camera's yaw and our graph's Direction as they are but what a third-person body would do
+			// with them (BodyFacing.h, public issue #704): facing the aim with the weapon out, turned to run where it goes with
+			// it away, backpedalling when it goes back, and the legs' Direction the way it goes against that, continuous.
+			// With the weapon out or an object held, our yaw exactly: MovedObjects sends a held object in our yaw's frame and the
+			// friend's game draws it in the stand-in's heading, and aims its arms and unaimed shots along it (FacesLook).
 			{
 				static const RE::BSFixedString directionVar{ "Direction" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 				float      direction = 0.0f;
-				state.direction = graph->GetGraphVariableImplFloat(directionVar, direction) ? Protocol::PackDirection(direction) : std::uint8_t{ 0 };
+				const bool read = graph->GetGraphVariableImplFloat(directionVar, direction);
+				const auto camera = RE::PlayerCamera::GetSingleton();
+				// First person, or aiming down the sights from it (the iron sights' own camera state).
+				const int  view = camera && camera->currentState ? static_cast<int>(camera->currentState->id.underlying()) : -1;
+				const bool first = view == RE::CameraStates::kFirstPerson || view == RE::CameraStates::kIronSights;
+				const auto body = sentBody.Next({ .yaw = player->data.angle.z,
+					.graphDirection = read ? direction : -1.0f,
+					.vx = vx,
+					.vy = vy,
+					.speed = state.speed,
+					.firstPerson = first,
+					.weaponDrawn = player->GetWeaponMagicDrawn(),
+					.holding = static_cast<bool>(player->grabbedObject.get()),
+					.sprinting = (state.moveMode & Gait::MOVE_SPRINTING) != 0,
+					.seconds = seconds });
+				state.heading = body.heading;
+				state.direction = Protocol::PackDirection(body.direction);
 				state.pitch = Protocol::PackPitch(AimPoint::PitchFromLooking(player->data.angle.x));
+				std::scoped_lock l{ sentFacingLock };
+				sentFacing = SentFacing{ .heading = body.heading, .direction = body.direction, .shaped = body.shaped };
 			}
 			// Not while on the ground: a downed player's stand-in lies down by their status (DownRules::StandInDown), and the
 			// sneak stance the down leaves is stood out of as they get up (DownRules::Self). Sent for being down, as it once
@@ -1228,6 +1268,7 @@ namespace Session
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
 			RollHook::Clear();   // and every game rolls its own leveled NPCs again
+			ItemRollHook::Clear();  // and its own leveled items
 			if (echo) {
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
@@ -1825,6 +1866,7 @@ namespace Session
 		if (welcomed) {
 			NpcSync::Frame(hostedServer && hostedServer->Running());
 			RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
+			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
 		}
@@ -2032,15 +2074,18 @@ namespace Session
 		step("the loot", [] { WorldSync::FlushLoot(); });
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
 		step("the world events", [] { SendWorldEvents(); });
-		step("the drops", [] {
-			Drops::DiscardCopies();  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
+		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
+		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.
+		const bool save = !a_load;
+		step("the drops", [save] {
+			Drops::DiscardCopies(save);  // no copy of an item lying in the session is saved (the graveyard DespawnAll empties)
 			for (auto& packet : Drops::TakeOutgoing()) {
 				if (welcomed) {
 					SendOut(std::move(packet), true);  // a take given back: before the save, as the moves
 				}
 			}
 		});
-		step("the rack weapons", [] { RackDisplays::DiscardCopies(); });  // no copy of a friend's rack weapon is saved
+		step("the rack weapons", [save] { RackDisplays::DiscardCopies(save); });  // no copy of a friend's rack weapon is saved
 		step("the gifts", [] {
 			Gifts::BeforeSaveOrLoad();  // no copy of a gift is saved; a take of one our player just made is claimed
 			for (auto& packet : Gifts::TakeOutgoing()) {
@@ -2055,8 +2100,8 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
-		step("the stand-ins", [] { RemotePlayers::DespawnAll(); });
-		step("the mirrors", [] { NpcSync::ReleaseMirrors(); });
+		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
+		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
@@ -2274,5 +2319,11 @@ namespace Session
 	void InjectPacket(std::span<const std::uint8_t> a_data)
 	{
 		HandlePacket(a_data);
+	}
+
+	std::optional<SentFacing> LastSentFacing()
+	{
+		std::scoped_lock l{ sentFacingLock };
+		return sentFacing;
 	}
 }

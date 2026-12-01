@@ -242,7 +242,12 @@ namespace WorldSync
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
 		std::unordered_map<std::uint32_t, Protocol::RefState> pendingRefStates;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
-		std::unordered_map<std::uint32_t, bool>                opensShared;  // per reference with an open state: whether a player's opening it is shared
+		struct DoorShares
+		{
+			bool open = false;    // a player's opening it is shared (DoorShare::SharesOpen)
+			bool polled = false;  // every loaded copy is read, for its open state if shared and its lock (DoorShare::Polled)
+		};
+		std::unordered_map<std::uint32_t, DoorShares>          opensShared;  // per reference with an open state: what of it is shared
 		std::unordered_set<std::uint32_t>                      opensUnlogged;  // ... of them, ones worked out by the poll and not logged (logged once the player uses one)
 		std::unordered_set<std::uint32_t>                      doorRefsOut;  // DoorShare::NEVER, by this game's IDs
 		bool                                                   doorListResolved = false;
@@ -1919,10 +1924,11 @@ namespace WorldSync
 			doorListResolved = !doorRefsOut.empty();  // else asked again: the game's data may not be loaded yet
 		}
 
-		// Whether a loaded reference's open state is a player's to share (DoorShare::SharesOpen), worked out
-		// once per reference: an elevator's, or a gear door's, is its script's. What it is is logged when the player
-		// used it (a_log), not for every door the poll comes across.
-		bool OpensShared(RE::TESObjectREFR* a_ref, bool a_log = true)
+		// Whether a loaded reference's open state is a player's to share (DoorShare::SharesOpen), and whether the poll
+		// reads it (DoorShare::Polled), worked out once per reference: an elevator's, or a gear door's, is its script's, a
+		// load door's its user's going through. What it is is logged when the player used it (a_log), not for every door
+		// the poll comes across.
+		DoorShares SharesOf(RE::TESObjectREFR* a_ref, bool a_log = true)
 		{
 			if (const auto it = opensShared.find(a_ref->GetFormID()); it != opensShared.end()) {
 				if (!a_log || !opensUnlogged.erase(a_ref->GetFormID())) {
@@ -1935,6 +1941,8 @@ namespace WorldSync
 			DoorShare::Facts facts;
 			facts.door = door != nullptr;
 			facts.doorFlags = door ? static_cast<std::uint8_t>(door->flags) : 0;
+			facts.loadDoor = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kTeleport);
+			facts.lock = a_ref->GetLock() != nullptr;
 			std::string others;
 			if (door) {
 				ResolveDoorList();
@@ -1949,23 +1957,30 @@ namespace WorldSync
 					}
 				});
 			}
-			const bool shared = DoorShare::SharesOpen(facts);
-			if (!shared && a_log) {
+			const DoorShares shares{ .open = DoorShare::SharesOpen(facts), .polled = DoorShare::Polled(facts) };
+			if (!shares.open && a_log) {
 				// Not a door: an activator's script, or a container's lid, a chair, a marker (by the base's type). A door
-				// only a quest stage opens is shared by that stage (ScriptDoors), not by its open state.
+				// only a quest stage opens is shared by that stage (ScriptDoors), not by its open state. A load door opens
+				// for whoever goes through it, in their game only.
 				REX::INFO("WorldSync: {:08X} (base {:08X}) is opened by {}; its open state isn't shared", a_ref->GetFormID(), base ? base->GetFormID() : 0,
 					!door                              ? std::format("a script or itself (a {}, not a door)", base ? base->GetFormTypeString() : "?") :
 					facts.listedOut                    ? std::string("the story (a door listed out)") :
 					facts.scripts > facts.quietScripts ? std::format("a script on the door ({})", others) :
+					facts.loadDoor                     ? std::string("whoever goes through it (a load door; its lock is shared)") :
 														 std::string("itself (an automatic door)"));
-			} else if (shared && facts.scripts > 0 && a_log) {
+			} else if (shares.open && facts.scripts > 0 && a_log) {
 				REX::INFO("WorldSync: {:08X} (base {:08X}) has {} quiet script(s); its open state is shared as a plain door's", a_ref->GetFormID(), base ? base->GetFormID() : 0, facts.scripts);
 			}
-			opensShared.emplace(a_ref->GetFormID(), shared);
+			opensShared.emplace(a_ref->GetFormID(), shares);
 			if (!a_log) {
 				opensUnlogged.insert(a_ref->GetFormID());
 			}
-			return shared;
+			return shares;
+		}
+
+		bool OpensShared(RE::TESObjectREFR* a_ref, bool a_log = true)
+		{
+			return SharesOf(a_ref, a_log).open;
 		}
 
 		// SharedGates::NOT_A_WAY and NEVER by the IDs this game has them under, once its data is loaded.
@@ -2312,9 +2327,9 @@ namespace WorldSync
 		}
 
 		// One loaded door in the poll's sweep: a plain one is put on watch quietly (its first read is where it stands)
-		// and looked at. A door gone from the world, one whose open state isn't a player's (an automatic door, a
-		// scripted one, the story's) or one with nothing to share is forgotten until it loads again; a scripted door's
-		// lock is still shared when the player uses it.
+		// and looked at (a plain load door for its lock only: DoorShare::Polled). A door gone from the world, one that
+		// isn't plain (an automatic door, a scripted one, the story's), a load door with no lock, or one with nothing to
+		// share is forgotten until it loads again; a scripted door's lock is still shared when the player uses it.
 		void PollDoor(std::uint32_t a_id, Clock::time_point a_now, RE::PlayerCharacter* a_player)
 		{
 			const auto loaded = loadedDoors.find(a_id);
@@ -2336,7 +2351,7 @@ namespace WorldSync
 					forget();
 					return;
 				}
-			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !OpensShared(ref, false)) {
+			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !SharesOf(ref, false).polled) {
 				forget();
 				return;
 			}
@@ -2425,7 +2440,7 @@ namespace WorldSync
 			}
 			doorWalk.Read(read, total, a_now);
 			for (const auto id : doors) {
-				if (const auto it = opensShared.find(id); it != opensShared.end() && !it->second) {
+				if (const auto it = opensShared.find(id); it != opensShared.end() && !it->second.polled) {
 					continue;
 				}
 				if (loadedDoors.try_emplace(id, a_now).second) {

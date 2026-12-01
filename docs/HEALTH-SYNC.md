@@ -101,7 +101,7 @@ camp that respawned in the host's world is killed again as it loads. Deleting th
 list. The joiner is told and kills its copy; the host is told nothing (fixed above: it is now refused and logged).
 
 Proposed rule: **deaths persist, stamped with the host's game time**. The host's game already reports game days. A
-death whose stamp is older than the game's own respawn interval (`iHoursToRespawnCell`, 7 days; 20 for a cleared cell)
+death whose stamp is older than the game's own respawn interval (the game setting `iHoursToRespawnCell`, 168 game hours or 7 days in Fallout4.esm; `iHoursToRespawnCellCleared`, 480 hours or 20 days, for a cleared cell)
 is stale the moment the host's game loads that NPC alive: the host's game revives it for everyone (the existing
 "alive again in the host's world" path), whatever its ledger's `seenDead` says. A death younger than that, with the
 NPC alive in the host's loaded world, means the host loaded an older save: the kill is replayed as today. That is one

@@ -1,8 +1,10 @@
 ﻿#pragma once
 
+#include "game/GraphChannels.h"
 #include "game/MirrorGait.h"
 #include "game/MotionDrive.h"
 #include "game/MotionPath.h"
+#include "game/StandInMove.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
 // another player's game. Their AI update is replaced with the engine's no-AI update, and their
@@ -60,6 +62,39 @@ namespace Puppets
 	};
 	void SetLegsFrom(LegsFrom a_from);
 	[[nodiscard]] LegsFrom GetLegsFrom();
+	// Gliding, the time each step is taken on: the moment its update runs (kWall), or the engine frame timer's time
+	// (kFrame, FrameClock::Now, as PR 686 shipped it), which on frames of uneven length is a frame out of step with when the
+	// frame is drawn. Dev: puppetdrive clock. Any thread.
+	enum class GlideClock : std::uint8_t
+	{
+		kWall,
+		kFrame,
+	};
+	void SetGlideClock(GlideClock a_clock);
+	[[nodiscard]] GlideClock GetGlideClock();
+	// Gliding, where its height comes from: its path at the time of the update, as placing has it (kPath), or glided with the rest
+	// (kGlide, as PR 686 had it), which rounds a jump's arc: the drive's velocity is the path's averaged over the next
+	// 100 ms and eased, so a jump peaked 9 u under the friend's on the rig and eased into its landing over 200 ms
+	// (MotionDrive::Tuning::heightFromPath). Dev: puppetdrive vertical. Any thread.
+	enum class GlideVertical : std::uint8_t
+	{
+		kPath,
+		kGlide,
+	};
+	void SetGlideVertical(GlideVertical a_vertical);
+	[[nodiscard]] GlideVertical GetGlideVertical();
+	// Whether the engine's own walk of a puppet our update places is let through or held (StandInMove.h: its movement
+	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
+	void SetEngineMove(StandInMove::Mode a_mode);
+	[[nodiscard]] StandInMove::Mode GetEngineMove();
+	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
+	[[nodiscard]] std::string DescribeEngineMove();
+	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
+	// Any thread.
+	void SetLegs(GraphChannels::Legs a_legs);
+	[[nodiscard]] GraphChannels::Legs GetLegs();
+	// Dev (puppetlegs): the mode, and with events how many move events were sent to puppets' graphs and taken.
+	[[nodiscard]] std::string DescribeLegs();
 
 	enum class Kind
 	{
@@ -153,6 +188,37 @@ namespace Puppets
 		std::uint8_t  flags = 0;              // Protocol::StateFlags of its target
 		MotionDrive::Moved mode = MotionDrive::Moved::kPlaced;  // how the update moved it (Drive)
 		float         error = 0.0f;           // gliding: how far it was off its path before the step (MotionDrive::Step::error); 0 placed
+		StandInMove::Tally engine;            // the engine's movement calls since our last update: asked and applied across the ground
+		bool          engineHeld = false;     // the engine's walk was held then (StandInMove::Mode::kHold or kAll)
+		std::uint16_t moveMode = 0;           // its target's moveMode: its friend's ActorState::moveMode bits as sent (Gait::MOVE_*)
+		std::uint8_t  gait = 0;               // the gait its graph was last told (Gait::Kind: 0 walk, 1 jog, 2 run)
+		// What the engine's Speed and Direction channels read from its process as this update began (GraphChannels.h): the
+		// movement direction as the Direction channel writes it (a turn; -1 not read) and the desired speed (-1 not read).
+		float         feedDirection = -1.0f;
+		float         feedSpeed = -1.0f;
+		// What held those channels as this update began (GraphChannels.h; -1 not read; with puppetlegs thaw, what our update
+		// before left, so they tell nothing then; heldAtPoll below is read where the channels ran): the
+		// process's freezeGraphLocomotionChannels (both; an animation-driven movement agent's) and freezeGraphLocomotionEvents,
+		// the graph's bFreezeDirectionUpdate and bFreezeSpeedUpdate; and its bGraphDriven and iSyncForwardState (the forward or
+		// backward locomotion the Direction channel's actions switch it to).
+		std::int8_t   channelsFrozen = -1;
+		std::int8_t   eventsFrozen = -1;
+		std::int8_t   freezeDirection = -1;
+		std::int8_t   freezeSpeed = -1;
+		std::int8_t   graphDriven = -1;
+		std::int32_t  forwardState = -1;
+		// The legs mode then (GraphChannels::Legs), and what the actor's post-channel functor (Puppets' PostChannelsHook) saw since
+		// our last update, just after the engine's channels ran and before ours were written there: how often it ran, the
+		// process's freezeGraphLocomotionChannels then (1 held; -1 not seen), the Direction and Speed channels' outputs (what they
+		// gave the graph; -1 not read), and the move actions we queued (kAction, kAll). The way the engine walked the body since
+		// (its asked steps summed, against the heading, a turn; -1 none): a clip's root motion goes the way the clip goes.
+		GraphChannels::Legs legs = GraphChannels::Legs::kProcess;
+		std::uint32_t polls = 0;
+		std::int8_t   heldAtPoll = -1;
+		float         channelDirection = -1.0f;
+		float         channelSpeed = -1.0f;
+		std::uint32_t actionsQueued = 0;
+		float         engineWay = -1.0f;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

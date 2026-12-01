@@ -107,10 +107,9 @@ namespace Equipment
 		// Both start afresh with each session (OnSessionStart).
 		OwnGear::Tally     ownGear;
 		OwnGear::LogBudget ownGearLog;
-		std::unordered_map<std::uint32_t, ItemWork::Track> itemWork;  // by actor: its 3D as last seen (ReadyForItems)
-		std::unordered_map<std::uint32_t, ItemWork::Track> graphWork; // by actor: its 3D as last seen (ReadyForGraph)
-		std::uint32_t                                      graphDeferred = 0;
-		std::uint32_t                                      itemWorkDeferred = 0;
+		// By actor: its 3D as last seen, behind a lock (ItemWork::Book): ReadyForGraph is asked on the engine's job threads too.
+		ItemWork::Book itemWork;   // ReadyForItems
+		ItemWork::Book graphWork;  // ReadyForGraph
 		// Our player's worn items already said in the log as left out of the gear report, or said in it without the mods
 		// made at runtime. Starts afresh with each session too.
 		GearReport::RuntimeWorn runtimeWorn;
@@ -265,16 +264,11 @@ namespace Equipment
 		const auto cell = a_actor->GetParentCell();
 		facts.cellAttached = cell && cell->cellState == RE::TESObjectCELL::CELL_STATE::kAttached;
 		const auto id = a_actor->GetFormID();
-		auto&      track = itemWork[id];
-		const auto verdict = ItemWork::Check(track, facts, ItemWork::Clock::now());
-		if (verdict == ItemWork::Verdict::kReady || (!a_waitQuiet && verdict == ItemWork::Verdict::kBusy)) {
-			return true;
+		const auto judged = itemWork.Judge(id, facts, ItemWork::Clock::now(), !a_waitQuiet);
+		if (judged.say) {
+			REX::INFO("Equipment: {} for {:08X} deferred: {} (item work waits for a loaded, settled actor; {} deferred so far)", a_what, id, ItemWork::Name(judged.verdict), judged.deferred);
 		}
-		++itemWorkDeferred;
-		if (ItemWork::FirstSay(track)) {
-			REX::INFO("Equipment: {} for {:08X} deferred: {} (item work waits for a loaded, settled actor; {} deferred so far)", a_what, id, ItemWork::Name(verdict), itemWorkDeferred);
-		}
-		return false;
+		return judged.ready;
 	}
 
 	bool ReadyForGraph(RE::Actor* a_actor, std::string_view a_what)
@@ -289,21 +283,17 @@ namespace Equipment
 		const auto cell = a_actor->GetParentCell();
 		facts.cellAttached = cell && cell->cellState == RE::TESObjectCELL::CELL_STATE::kAttached;
 		const auto id = a_actor->GetFormID();
-		auto&      track = graphWork[id];
-		const auto verdict = ItemWork::Check(track, facts, ItemWork::Clock::now());
-		if (verdict == ItemWork::Verdict::kReady || verdict == ItemWork::Verdict::kBusy) {
-			return true;
+		const auto judged = graphWork.Judge(id, facts, ItemWork::Clock::now(), true);
+		if (judged.say) {
+			REX::INFO("Equipment: {} for {:08X} deferred: {} (an action or graph event waits for a loaded, settled actor; {} deferred so far)", a_what, id,
+				ItemWork::Name(judged.verdict), judged.deferred);
 		}
-		++graphDeferred;
-		if (ItemWork::FirstSay(track)) {
-			REX::INFO("Equipment: {} for {:08X} deferred: {} (an action or graph event waits for a loaded, settled actor; {} deferred so far)", a_what, id, ItemWork::Name(verdict), graphDeferred);
-		}
-		return false;
+		return judged.ready;
 	}
 
 	std::uint32_t GraphDeferred()
 	{
-		return graphDeferred;
+		return graphWork.Deferred();
 	}
 
 	namespace
@@ -315,7 +305,7 @@ namespace Equipment
 			~WorkMark()
 			{
 				if (id != 0) {
-					ItemWork::Worked(itemWork[id], ItemWork::Clock::now());
+					itemWork.Worked(id, ItemWork::Clock::now());
 				}
 			}
 			std::uint32_t id;
@@ -324,7 +314,7 @@ namespace Equipment
 
 	std::uint32_t ItemWorkDeferred()
 	{
-		return itemWorkDeferred;
+		return itemWork.Deferred();
 	}
 
 	void ItemWorkDone(RE::Actor* a_actor)
@@ -349,9 +339,8 @@ namespace Equipment
 	{
 		ClearReached();
 		ClearLanding();
-		itemWork.clear();
-		graphWork.clear();
-		itemWorkDeferred = 0;
+		itemWork.Clear();
+		graphWork.Clear();
 		ownGear = {};
 		ownGearLog = {};
 		runtimeWorn.Clear();

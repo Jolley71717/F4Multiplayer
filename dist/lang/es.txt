@@ -477,3 +477,13 @@ menu.join_let_in = Dejar entrar a {name}
 menu.join_refuse = Rechazar a {name}
 menu.join_pick = Alguien espera a que le dejes entrar. Elige a quién:
 menu.join_nobody = Nadie espera para unirse.
+
+# --- Inicio: una ventana antes de que se abra el juego, cuando el mod no puede funcionar en este juego ---
+startup.title = F4Multiplayer está desactivado
+startup.old_gen = F4Multiplayer necesita Fallout 4 {need} (la actualización next-gen) y este juego es {have}, la versión old-gen (¿un juego con downgrade?). El mod queda desactivado esta vez. Actualiza Fallout 4 en Steam, con el F4SE y el archivo de Address Library para {need}, o quita F4Multiplayer.
+startup.older_game = F4Multiplayer necesita Fallout 4 {need} y este juego es {have}. El mod queda desactivado esta vez. Actualiza Fallout 4 en Steam a {need}, con el F4SE y el archivo de Address Library para esa versión.
+startup.newer_game = F4Multiplayer necesita Fallout 4 {need} y este juego es {have}, más nuevo de lo que conoce esta versión de F4Multiplayer. El mod queda desactivado esta vez. Busca una actualización de F4Multiplayer en la pestaña Files de Nexus.
+startup.no_library = F4Multiplayer necesita Address Library for F4SE Plugins, su archivo para Fallout 4 {need}: {file} no está en Data\F4SE\Plugins. El mod queda desactivado esta vez. Instala el archivo de Address Library para {need} (actívalo y despliégalo en tu gestor de mods) y vuelve a iniciar el juego.
+startup.library_other = F4Multiplayer necesita el archivo de Address Library para Fallout 4 {need} ({file}), pero Data\F4SE\Plugins solo lo tiene para {have}. El mod queda desactivado esta vez. Instala el archivo de Address Library para {need} (actívalo y despliégalo en tu gestor de mods) y vuelve a iniciar el juego.
+startup.library_damaged = El archivo de Address Library {file} en Data\F4SE\Plugins está cortado o vacío. F4Multiplayer queda desactivado esta vez. Vuelve a descargar el archivo de Address Library para {need} y vuelve a iniciar el juego.
+startup.see_log = Puede que F4SE diga después que un plugin no se pudo cargar y pregunte si quieres continuar: elige la respuesta que te deja seguir jugando y el juego se iniciará sin el mod. F4Multiplayer.log en Documents\My Games\Fallout4\F4SE dice lo mismo.

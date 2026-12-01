@@ -205,7 +205,7 @@
   Dev command `looks <playerId>` tells what was set on that friend's stand-in (sliders, overlays
   added and refused), its skin armor, and asks LooksMenu what it holds for it (GetMorphs, GetAll;
   answered into the log). Saves: the removal when a stand-in goes is itself a queued call, and a
-  save takes every stand-in out just before it is written, so LooksMenu's own co-save data (written
+  save keeps a stand-in in the world (or takes it out) just before it is written, so LooksMenu's own co-save data (written
   in the same save) could keep a friend's looks under the stand-in's runtime form ID, which a later
   reference in that save may get. So `BodyMorphs::StandIns` lists each ID until its RemoveAll calls
   are all answered, and the co-save record `LOOK` v1 (`src/game/LooksSave.h`, at most 512 runtime
@@ -241,6 +241,128 @@
   the engine's movement fields come from the way it is drawn going, so the legs cannot play a sideways run while the
   body goes forward (`puppetdrive direction sent` plays the sender's again). Every kind of puppet glides alike;
   a puppet's dev description (Puppets::Describe) shows `drive= gliding= driveErr= placements= legs=`.
+  Either way, what is drawn is not only where we put it: between our update and the frame's drawing the engine's
+  movement controller walked the body on, always forward along its heading, about 1.15 times the sender's speed times
+  the time since our update, and on about a quarter of the frames not at all (the rig's probe, 2026-11-29: found less
+  put, +9 u a frame on average at a run, whichever way the friend went). The body was drawn going back against its way on
+  18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
+  298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
+  across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
+  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
+  them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
+  D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
+  With the walk held (rig, 2026-11-29: found less put 0.8 u, back-steps 0.2%), the glided body stalled on a third of its
+  frames and leapt on the next: its steps were taken on the engine frame timer's time, which gives each frame the length
+  of the frame before it, and the VM's frames ran 8 and 69 ms in turn, so a 69 ms step was drawn 8 ms after the last. A
+  glide now steps on the time its update runs (`puppetdrive clock wall`, the default; `clock frame` is the timer's, as
+  before); the D line times each drawn place by the update that put it there and weights each frame by how long it is
+  shown.
+  The rig passed that on the flat (D: mean 6.5%, p95 25%, no stalls, no back-steps), and a jump still looked jittery:
+  with the walk held, the body dropped 6-29 u under the arc we put it on between two of our updates (the engine's fall, most
+  likely the vertical part `hold` kept: the probe's new vertical columns say) and our next update lifted it back.
+  `puppetdrive engine all` holds that too (its height is the
+  friend's alone, in a jump, off a ledge, on stairs). Glided, the height was also rounded by the drive's averaged
+  velocity (the peak 9 u under the friend's, the landing eased over 200 ms); a glide now takes its height from its path
+  (`puppetdrive vertical path`, the default; `vertical glide` as before), the way across the ground still glided.
+  jitter.awk's V line, given the mover's own trace too, measures the drawn height against theirs over every span they go
+  up or down.
+  `all` has no footing of ours, though: on the ground the engine's vertical part is the character controller keeping the
+  body on our ground (a stair, a slope, a ledge's foot), and where our ground is not the friend's (a mod's object, a wreck
+  in one game only, a settlement piece) the body would float or sink at their height alone. `puppetdrive engine air`
+  holds the vertical part only while the friend is off the ground by their states (`kInAir`, sent by every build: a jump,
+  a fall) and for 150 ms after (`StandInMove::Air`: the flags are read from the state after the drawn moment, up to 50 ms
+  ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
+  footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
+  update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
+  our ground already. The defaults (`place`, `let`) stay until the rig has passed glide with `air` on the jump, stairs,
+  slope, ledge and uneven-ground takes.
+  Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
+  speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
+  with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
+  stand-in now walks once its friend has gone under `Gait::WALK_PACE` (150 u/s, by the speed sent and the smoothed one
+  both) for `WALK_HOLD` (0.2 s) with the running bit alone, and runs again as soon as either is over `RUN_PACE` (175):
+  the hold keeps a run's set-off a run (its first speeds read 70 to 190), the gap keeps a pace at the line from
+  flickering the gait, and both paces sit between a walk's (90 to 135) and the slowest run seen (a sneak's, 200 to 209;
+  backward 236; power armor 312). The walking and sprinting bits, and none, go as before. Receiver-side only: no
+  protocol change, an older friend's game is drawn right too. jitter.awk's G line judges it on the probe's moveMode and
+  gait columns (steady walk-pace frames told run at most 2%, steady run-pace frames told walk at most 1%, no flicker).
+  A friend in first person (public issue #704, `src/game/BodyFacing.h`): a state carries the sender's heading and their
+  graph's Direction. In third person that is the body their engine shows (weapon away it turns to run where it goes,
+  weapon out it faces the aim). In first person the heading is the camera's yaw, turned at once by every flick of the
+  mouse or the right stick, so the stand-in spun on the spot without a step, and ran sideways or backwards wherever the
+  look was not the way. The sender now sends, in first person (aiming down the sights too), what a third-person body
+  would do: weapon out, or an object held with the grab key (a box, a body), it faces the aim exactly, as a third-person
+  body with its weapon out does; weapon away, it turns
+  (eased, at no more than 450 a second) to run forward where it goes, except going back (more than 120 degrees off the
+  look, until under 100), where it faces the look and backpedals; a sprint runs where it goes; standing with the weapon
+  away it keeps its facing until the look is 45 degrees off, then turns to it. The legs' Direction is the way the
+  friend goes over the ground (smoothed over 0.1 s; below 60 u/s from their graph's Direction) against the heading sent,
+  continuous. Leaving first person with the weapon away and empty hands, the heading turns to the engine's at no more than
+  720 degrees a second, then is the engine's again.
+  Sender-side only, no protocol change: an older friend's game draws it too. The sme rows carry the heading and
+  Direction sent (`sentHeading sentDir shaped`).
+  The heading sent is a frame as well as a facing: the friend's game puts things relative to it. An object we carry goes
+  out in our yaw's frame (`MovedObjects::Frame`, `ObjectShare::ToHolderFrame` with `data.angle.z`) and is drawn in the
+  stand-in's heading (`DrawHeld`); the stand-in's arms aim along the heading and the pitch (`Puppets::Aim`); a shot or
+  launch whose own aim did not come with it flies along them (`InertShots`, `Puppets::AimOf`). So with the weapon out or an
+  object held the heading sent is our yaw itself (`BodyFacing::FacesLook`), one frame at both ends; turned toward the
+  aim at a capped rate, or facing the way it runs with the box in its hands, the box was drawn up to 75 u off where the
+  friend held it and the arms trailed every flick (review of PR 697). Gunshots, the let-go of a thrown object and its rest
+  carry world angles and places of their own and need no frame. With the weapon away and empty hands only the stand-in's
+  look-at point goes by the heading, so it looks where its body faces: the yaw itself is not sent, and where a friend
+  looks past their body (at most 45 degrees standing) is not shown. Placed, a puppet's movement velocity for the engine
+  (`pathingDesiredMovementSpeed`) goes along the heading turned by the Direction sent, the way the friend goes, not along
+  the heading.
+  The legs' Direction reaches a puppet's graph through its process, not through the graph (`src/game/GraphChannels.h`):
+  the engine binds channels to every actor's graph that, on each animation update, write the graph's `Speed` from the
+  process's `desiredSpeed` and its `Direction` from the process's movement direction (`MiddleHighProcessData::rotation.z`,
+  radians against the facing, divided by a turn), over whatever was set. We set `Direction` on the graph, so every
+  stand-in and mirrored NPC played Direction 0, forward, whatever its friend did: going backwards a forward run slid
+  back, a strafe was a forward run sideways, in every drive and both cameras (2026-11-29, main's build filmed side-on;
+  the probe's `dirRead`, the graph's Direction read back, was 0 on every moving frame of every trace since the probe
+  began). The engine's root-motion mover (`Actor::ApplyMovementDelta`) writes the same two fields as its motion
+  feedback, from how the body moved under the clip, so a forward clip kept itself forward. A puppet's update now gives
+  its process the speed and the Direction as that angle (`Puppets::UpdateHook`), and puts them back after the engine's
+  movement call writes its feedback over them (`Puppets::ApplyMovementDeltaHook`); a puppet furniture holds, one its own
+  AI drives for a while, one lying down and a mirrored NPC that died keep the engine's (every update clears what was fed
+  and only one that drives the legs feeds again, `StandInMove::FeedsBack`). The probe's `feedDir feedSpeed` columns are what the
+  channels read.
+  Fed so, a strafe came through but going back did not (the rig, the same evening): fed 0.5, the graph read back
+  Direction 0 and Speed 0 on every frame of the back leg, and on the first 1.3 s of the strafe until both came through
+  on the same frame. The channels keep the value they last wrote, and write it over ours, while they are held: by the
+  process's `HighProcessData::freezeGraphLocomotionChannels`, which the movement controller's animation-driven agents
+  set as they take over the body to walk it by its clip's root motion (the probe's `engAsked`, on exactly those
+  frames), and by the graph's own `bFreezeSpeedUpdate` and `bFreezeDirectionUpdate` (`GraphChannels::SpeedHeld`,
+  `DirectionHeld`, read in the engine's polls). A stand-in's graph has no `bFreezeDirectionUpdate`, so with both held
+  it was the agent's flag. Taking the flag and the graph's freeze variables off every update made it worse (the rig,
+  that night): Direction 0 and Speed 0 on every row, forward too, the agent setting its hold again between our update
+  and the channels' poll on every frame. So `puppetlegs` (`GraphChannels::Legs`) tries the ways in one rig session:
+  the process's fields only (`process`), the holds taken off as above (`thaw`), each channel's kept value and output
+  set to ours so that held or not it gives the graph ours (`channel`: `Puppets::KeepChannels`), the
+  graph's Speed and Direction written just after the channels ran (`post`: the actor's post-channel functor,
+  `Puppets::PostChannelsHook`), the engine's ActionMoveForward/Backward/Left/Right queued as the Direction crosses, as
+  the Direction poll would for a graph with an `iSyncForwardState` (a stand-in's has none: `action`), or the last three
+  at once (`all`), or `post` with the graph's Forward or Backward locomotion told (`events`, the default). That last is what the
+  rig's `post` traces (Direction 0.50, Speed ~233 going back, a forward run drawn) and the human graph itself showed:
+  in WeaponBehavior each walk and run state machine (CombatWalk, CombatRun, their blends, sneak and relaxed copies) has
+  a Forward state and a Backward state, and Forward's cyclic blend of clips by Direction holds forward, forward-right,
+  right, back-right-turned-forward and forward-left, but no backpedal: no Direction plays one there. Only the
+  `moveBackward` event takes the machine to Backward (whose blend holds the backpedal, back-left, left), and
+  `moveForward` back; a machine entered anew starts in the state its `iSyncDirection` says. Nothing in the graphs sends
+  either event, and the engine's ActionMoveBackward idles are the creatures' (brahmin, mole rat, dog...), so what tells
+  our own player's graph is not read yet; `legsprobe` (`GraphProbe`, a dev command, off until started) records every
+  event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
+  ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
+  and sends `runbackstart` or `runForwardStart` (what `legsprobe` saw our own player's graph get; it refused
+  `moveBackward` and `moveForward`) as its way changes and again each second while it moves, not in the air or crouched
+  (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
+  update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
+  just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
+  is the way the clip it played goes (read off the body's own-frame delta, +y ahead, with no heading taken off it: it
+  had been taken off twice). jitter.awk's H line counts the holds and the frames read back off the Direction
+  fed; its P line judges each mode. jitter.awk's L line, with the mover's trace, checks the legs the graph played (`dirRead` on the next
+  row) against the friend's way, by camera: legs off the way at most 5% of the frames, going back shown back at least
+  90%, a forward run sliding back at most 1%. On every trace up to this change it fails: going back, 0% shown back.
   `net status` shows the average gap between a friend's states
   (`gapMs`, about 33) and `held=a/b`: frames, out of b with the friend moving, where the next state
   was late and the stand-in stood still. More than a few percent means the delay is too short for
@@ -248,18 +370,30 @@
   (their state says speed 0: one held still only by a late state is not counted), where the
   stand-in was found more than 2 units from where it was put (w the furthest): anything but 0
   means something in the engine is moving it, such as a power armor frame copy. A stand-in is put at
-  its friend's spot, with two exceptions, both only in where we draw them (their game is not told).
-  A friend who stands where we do is drawn a body's room out from us, never through our own body
-  (`src/game/StandInSpace.h`, `spaced=`). And a stand-in steps aside for us: it has a body and no AI
-  to move it out of our way, so walked into dead-centre it was a pillar, and a friend in a doorway
-  shut it. When our player pushes at a stand-in right ahead (the movement input the game reads, at
-  least half, within 60 degrees of the way to it, two bodies touching) and has not moved 6 units in
-  750 ms, it is drawn a lane to the side of the way we push (the side it is already on, our right
-  when dead ahead), sliding there at 240 units a second, and we walk on through where they stand; it
-  slides back once we are two body's rooms from their spot. Not while either of us is down, sits, or
-  the stand-in is in furniture or held (`src/game/StandInYield.h`, game-free, tested; `net status`
-  `steppedAside=` and `asideFrames=`; the log says each step aside and each return). Before every save
-  and load, all puppets are deleted so they never end up in a save file.
+  its friend's spot, with one exception, only in where we draw them (their game is not told):
+  a friend who stands where we do is drawn a body's room out from us, never through our own body
+  (`src/game/StandInSpace.h`, `spaced=`). And our player walks through a stand-in it is held by or
+  that is put inside its body: a stand-in has a body and no AI to move it out of our way, so walked
+  into dead-centre it was a pillar, a friend in a doorway shut it, and friends standing close round a
+  player kept them from moving at all (a group of five, 0.26.0); and one put closer to us than two
+  bodies touching (their game saw us a moment late as both moved, they came onto our spot, a crowd
+  shoved them in their game) pushed our body out of it, sideways and off walls and billboards. So
+  once our player has pushed at a stand-in for 1.5 s (the movement input the game reads, at least
+  a quarter (a slow walk on the stick), toward it within 80 degrees, two bodies touching; moving meanwhile does not count against it,
+  in a crowd we are jostled), or at once when one is put into our body (closer than 0.9 bodies' room,
+  36 units, which no push of ours reaches: pushing into one presses to 41.5 to 46, where a slow walk at it
+  dead-centre is held for seconds; or closer than 1.3, 52 units, while we are not pushing at it, so it came to us),
+  the stand-in's character controller gets the flag the
+  engine's own down sets (bit 27, which lets characters through it, as a player walks through a
+  downed companion), and it is taken off once we are 1.8 bodies' room (72 units) apart, never while it
+  could be in our body. The stand-in stays drawn where its friend stands, and each is judged alone,
+  so any number of them is the same. It replaced a step aside (0.19.0 to 0.26.0) that drew the stand-in
+  a lane to the side: in a crowd or a doorway that lane was another friend or a wall, and a jostled
+  player never stood still long enough for it (`src/game/StandInPass.h`, game-free, tested; `net status`
+  `letThrough=`, `letThroughInside=` and `letThroughFrames=`; the log says each let-through and each end; dev
+  `standinpass [on|off]` switches it, and says each friend's state). Before every load,
+  all puppets are deleted so they never end up in a save file; before a save, one standing in a cell stays drawn and is kept
+  out of the save all the same (see "Kept through a save" below), and the others are deleted as at a load.
   A friend who is near us and not shown (`src/game/StandInDraw.h`, game-free, tested). A player's report (0.20.1): a friend on
   the compass and acting on the world, not drawn, three times in 25-30 h; a disconnect and a reload did not bring them back, a
   restart did. The cause was not found in the code, so the whole class is watched instead of one way
@@ -918,7 +1052,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   game fights its own, as before spawns were shared; the friend's hits on theirs reach nobody here, as no copy is
   loaded. `net status`: `npcOursThere=` is one number, the copies withheld; the no-copy log names the reason.
 - A living copy goes when its player leaves it 9000 units behind (placed again on coming back), when its cell
-  unloads, before every save and load, and when the spawn is over.
+  unloads, before every load (and before a save, unless it is kept through it: "Kept through a save"), and when the
+  spawn is over.
 - A dead copy is a corpse, and a corpse is never deleted while the session lasts in this world: where a living copy
   would go (9000 units behind, its cell unloading, before a save, the session ending) it is handed to this game as it
   lies, with what is on it (`Spawns::LeaveCorpse`, `corpsesLeft=`). From then on it is an ordinary corpse of this
@@ -1225,8 +1360,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   still disabled there) are removed as they come (`followRemoved=`). A stage is set only while the quest runs: one
   that comes after it stopped never starts it again without its trigger (EncounterRuns and QuestSync both refuse,
   `lateStages=`). Its aliases that name the owner's actors are forced again (`ReferenceAlias.ForceRefTo`) onto a copy
-  placed anew, once per copy (`refilled=`): a save deletes every copy (none is ever saved) and places them again as new
-  references, and so does our player coming back after theirs were let go. The owner's quest that stops sends its last
+  placed anew, once per copy (`refilled=`): a load deletes every copy (none is ever saved), and so does a save for one it
+  cannot keep in the world, and places them again as new references, and so does our player coming back after theirs were let go. The owner's quest that stops sends its last
   stages (a final or clean-up stage that stops it within the poll, read after the stop) and then `RUN_OVER` (stage
   65535, no quest's) under the run: the friend's quest still running `RUN_END_WAIT` (5 s) later is stopped
   (`endedHere=`), or later still while one of those last stages waits in the quest queue (a combat hold), up to
@@ -2125,9 +2260,11 @@ kept: `weaponArmor=`, `vendor=`, `barter=`, `perPlayer=`, `notYetDead=`, `unsupp
 `personal=` (other players' personal items left alone, pickups included, as in 0.8.5), and on the
 sender `personalSent=`, `holderDropped=` and `lootSent=`.
 
-Each game rolls a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held
+Until 0.27.0 each game rolled a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held
 different things in the two games of the rig), so a friend taking what their copy held left ours
-holding its own roll. A take that leaves a holder with nothing the session shares is followed by an
+holding its own roll. Now a plugin's holder rolls the same in every game: the engine's dice and level are the session's
+while it rolls (docs/SHARED-ROLLS.md, "Leveled items"). A runtime holder (a spawn) and one rolled before the session
+still differ, and so does an item only one game's mods add, which is what the marker below is for. A take that leaves a holder with nothing the session shares is followed by an
 emptied marker (`Protocol::CONTAINER_EMPTIED`: the player's ref as the item, count -1, an ordinary
 numbered change, so it is caught up on after a load or a join like any other; one also follows a weapon, a key or a note taken from a holder that then holds nothing the session shares, once, though that take itself is not reported): every receiver takes out
 what its own copy has left of each item another player took from the holder since it was last emptied there (its roll
@@ -2564,7 +2701,15 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
 - a plain door a player opens, and a door whose scripts are all on `DoorShare::QUIET_SCRIPTS` (ChainedDoor's
   53 chained doors, DefaultRefOnActivate, DefaultRefEnableLinkedRefOnActivate...: scripts that act only on
   activation or on the lock, which the engine's `SetOpenState` in a friend's game doesn't raise, and never
-  move the door themselves); `DoorShare::NEVER` keeps Mass Fusion's out;
+  move the door themselves); `DoorShare::NEVER` keeps Mass Fusion's out. Not a load door's (a door to another cell,
+  one with a teleport: an interior's, a Vault's, a workshop's; `DoorShare::SharesOpen`, `Facts::loadDoor`): its
+  opening is its user's going through, the door swinging open as they leave and shutting behind them. Shared, a
+  friend's copy played the same animation in the friend's game, and the game takes no activation of a door while it
+  moves, so the friend's "Enter" was greyed out until it had run (and again as it shut): players went through one at
+  a time, seconds apart, five players half a minute at a door. Now any number go through at once, each in their own
+  game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
+  applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
+  the poll below when it has a lock (`DoorShare::Polled`);
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -2572,7 +2717,8 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   Med-Tek's lab doors, Jamaica Plain's treasure gates), with nothing beside the script but `SharedGates::SIBLINGS`
   (scripts that act on activation only): set in a friend's game by calling that script's own `SetOpenNoWait`;
 - a plain door a script opens, closes, locks or unlocks (a quest stage that unlocks the way, a trigger the player
-  walks into, a script shutting a door behind them): every loaded plain door is read every 500 ms
+  walks into, a script shutting a door behind them): every loaded plain door (and plain load door with a lock, for
+  its lock only) is read every 500 ms
   (`DoorShare::POLL_INTERVAL`, WorldSync's `PollDoor`), whoever changed it, by a sweep that reads 32 a frame
   (`DoorShare::POLL_PER_FRAME`; `doorPollUs=` last/most per frame) from 2 s after the door loads
   (`DoorShare::LOAD_SETTLE`). The loaded doors are the game's load event's (TESObjectLoadedEvent, which names few of
@@ -2605,7 +2751,7 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   DLC04_UpstairsHallCollisionRef, a quest each game runs for itself (not shared with sQuests = story), so the friend's
   door was open in the host's game with its wall still up. A live report is judged against the thing's own cell (the
   sender in that cell, within 1500), not only our player's (`RemotePlayers::PositionIn`), and a refusal says why.
-Not shared: elevators and their cars, load elevators, automatic doors, doors whose script answers OnOpen (an ambush,
+Not shared: elevators and their cars, load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
 a stage), blocks activation or opens the door itself, the Mechanist's lair doors (their controls' state is each
 game's), the track system's doors, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
 
@@ -2795,7 +2941,8 @@ So players give each other items by dropping them, and the server decides who ha
 - Reports and claims are not counted against the server's event budget (a dropped one would leave an
   item in two inventories or none); the list answering a record goes after a welcome and then at most
   every 10 s (up to ~385 KB).
-- Copies are never saved: they go before every save and load (with the stand-ins) and are placed again.
+- Copies are never saved: they go before every load and are placed again; before a save one lying in a cell stays, kept
+  out of it ("Kept through a save"), and the others go as at a load.
   What a world holds of the transfers is the co-save record `DROP` (v1, `DropBook::Record`): per session
   (the last 8), the nonces of the drops whose item left it and the drop numbers it took in. It goes to
   the server after every welcome and after a load that stays in the session (`kDropRecord`, answered at
@@ -2876,8 +3023,8 @@ answer matched by a serial), kept out of workshop mode's reach (`WorkshopBlockIn
 collision at the owner's place from the frame their bodies are made and again whenever their 3D is made anew
 (`reheld=`: a new 3D at the old address is told by its first body's no-collision mark being gone, read back after the
 move into place; a copy whose mark doesn't read back, or that is held again twice within a second at the same 3D, is
-told by its 3D's address alone, the latter said once, `marksOff=`), never saved (they go before every save and load,
-`SaveGuard`), removed as any copy is judged (`OwnGear` kDropCopy; one it refuses stays tracked),
+told by its 3D's address alone, the latter said once, `marksOff=`), never saved (they go before every load, and before a save
+unless kept through it, `SaveGuard`), removed as any copy is judged (`OwnGear` kDropCopy; one it refuses stays tracked),
 and not shown where our own rack shows a weapon in that slot. Nobody can take one: a rack is not a way to give an item
 (a weapon in a container stays its owner's, and a drop is the way to give one), so the rack script's own weapon is never
 touched and nothing is copied. A copy an inventory takes all the same, past its block, is taken back out of it
@@ -4532,6 +4679,33 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   included, as it already disabled and deleted from there. A created actor of the game's on a generic settler base,
   deleted and in no cell, reads as a stand-in: its record is dropped (as before) and it goes to the next load, as the
   load would take it anyway.
+  Kept through a save (`src/game/ThroughSave.h`, game-free, tested; `SaveGuard::KeepThroughSave`). A player's report: a
+  friend vanished for a moment at every quicksave and autosave. Every save took each stand-in, its frame copies and light,
+  each friend's item lying here, rack copy and living NPC copy out of the world and placed them again after; read from the
+  log, the friend was gone 1.7-1.95 s a save, the save's own write 56-60 ms of it (the new stand-in is placed with no 3D,
+  its head made ~1.8 s later). Now, before a save, one standing in a cell (anchored, not deleted, not disabled, and a
+  created reference the session placed: `SaveGuard::Placed`; any other is refused, `notKeptNotOurs=`) stays where it is, drawn, and is kept out of the save all the same: its record of changes is dropped (`SaveGuard::Exclude`), and
+  until the save is written it carries the engine's temporary flag (`TESForm` flag 0x4000), with which the engine adds no
+  record for it (read from disk, 1.11.240: `AddChange`, `CanAddChange` and the save's per-form write all skip a form with
+  it). Only the bit is set, not `TESForm::SetTemporary`, which also takes the form out of the global forms map. The save's
+  messages come on the main thread, and no frame of ours runs between the save's start and its end (`SaveLoadHold`), so
+  the flag is on exactly for the write: it comes off at `kPostSaveGame` (`SaveGuard::AfterSave`), and again, as a
+  safety, at the top of the next frame (before any of our frame work), and first at the next save and load (before
+  anything is handed to the load), only from what is still the same reference under its id (a load gives our records
+  back with `AddChange`, so it must be off by then). A record still there after it is dropped is warned and counted
+  (`recordsLeft=`); the flag keeps it unwritten all the same. A stand-in and a copy of a friend's NPC stay or go by one
+  rule (`ThroughSave::Stays`): either one seated, in a talk, not ours or not in a cell goes as before, with all of its
+  copies. A stand-in in its friend's frame copy stays only with its frame copies and light (nobody else in one, nobody
+  sent out of one). A frame copy stays when switched on, or when it is the one the stand-in kept with it wears: the engine
+  disables a worn frame, and it has no 3D of its own then (`ThroughSave::Stays(Frame)`; read as off, every save took a
+  friend in power armor out for 4.6 s on the rig). A parked frame copy, and Spawns' copy of a frame left standing, stay as
+  an item's copy does, with nobody in them (`keptThroughSaves=` in `spawns` is NPC copies/frame copies); an NPC copy in a frame never stays, as its frame copy would be let go of as the game's
+  (`RemotePlayers::Discard`) or by `MirrorFrames`, and saved. So does anything past `MAX_KEPT` (4096). LooksMenu's co-save record already lists every live stand-in, so one kept is covered. Still left at
+  a save: our frame copies of our own NPCs (`MirrorFrames::LeaveAll`, so our NPCs are never saved inside one), a twin
+  pair (unpaired), and our own NPCs mirrored to the friend (released). `saveguard`: `keptThroughSaves=`,
+  `keptLastSave=`, `flagsTakenOff=`, `flagsTakenOffLate=` (taken off by a safety: the save's end was never told),
+  `notKeptFull=`, `notKeptNotOurs=`, `recordsLeft=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and
+  `notKeptForSave=` (stand-ins/NPC copies, each logged with why).
   A friend's frame is theirs (`FriendFrame.h`, `RemotePlayers::KeepOutOfFrame`, through `Equipment::SetFrameGate`):
   every frame copy the session placed here is kept from our player, whoever used it last (a friend's parked one, the
   one their stand-in wears or got out of, and every copy of a frame their game shares), and they are told whose it is

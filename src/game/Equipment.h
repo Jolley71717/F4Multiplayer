@@ -22,14 +22,15 @@ namespace Equipment
 	// runs it a frame or more later, and a 3D that was not there, or was replaced, crashed a joining game in that queue.
 	// A deferral is logged once for each stretch of waiting (a_what names the change). Whoever asked tries again a frame later.
 	// a_waitQuiet false: a one-shot change that is never asked again (a replayed throw's grenade) does not wait out the QUIET
-	// after the last item work; only the actor's readiness and its settled 3D. Main thread.
+	// after the last item work; only the actor's readiness and its settled 3D. Any thread (ItemWork::Book).
 	[[nodiscard]] bool ReadyForItems(RE::Actor* a_actor, std::string_view a_what, bool a_waitQuiet = true);
 	[[nodiscard]] std::uint32_t ItemWorkDeferred();  // deferrals this session
 	// Whether the actor's animation graph may be told something now: an action performed on it (Actor::PerformAction), a graph event or a
 	// graph variable set. The same readiness as item work's (ItemWork.h: a 3D, a process, an attached cell, the 3D unchanged for a
 	// moment) without the wait behind earlier item work: the engine makes an actor's graph again whenever it makes its 3D again, and an
 	// event handled by a graph still being built or swapped (hkbStateMachine::getStateIndex through a null array) crashed a host as a
-	// friend joined. A deferral is logged once for each stretch of waiting; whoever asked tries again later. Main thread.
+	// friend joined. A deferral is logged once for each stretch of waiting; whoever asked tries again later. Any thread: Puppets
+	// asks it in the engine's update of the actor, on the engine's job threads (ItemWork::Book keeps the tracks behind a lock).
 	[[nodiscard]] bool ReadyForGraph(RE::Actor* a_actor, std::string_view a_what);
 	[[nodiscard]] std::uint32_t GraphDeferred();  // deferrals this session
 	// Item work on the actor was done just now by a caller outside Equipment (the shared loot's change to a corpse or an NPC):
