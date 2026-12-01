@@ -25,6 +25,7 @@
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
+#include "game/FastLoad.h"
 #include "game/FadeWatch.h"
 #include "game/FrameClock.h"
 #include "game/GameStop.h"
@@ -5858,6 +5859,7 @@ namespace DevCommands
 			Entry{ "hotkeys", HotkeysCommand },
 			Entry{ "paused", Paused },
 			Entry{ "timescale", TimeScale },
+			Entry{ "vsync", FastLoad::Command },
 			Entry{ "vatstime", VatsTimeCommand },
 			Entry{ "vatstargets", VatsTargetsCommand },
 			Entry{ "menuclock", MenuClockCommand },

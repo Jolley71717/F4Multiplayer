@@ -8644,6 +8644,145 @@ step_slowed_friend() {
 	local who mode
 	for mode in $SF_MODES; do for who in host vm; do _sf_one "$who" "$mode"; done; done
 }
+# time_speed: the game's time multiplier and vsync stay the engine's own (GitHub #723: a host's game ran fast after a while,
+# walking faster than a friend ran, its animations and NPCs' voices rushed). In a session (enter_both, console coc, said so),
+# in each game in turn (TS_WHO), read from its own `timescale` (mult=, the game's global time multiplier; vsync=, the renderer's
+# present interval, which the engine sets from the screen's refresh rate: 3 at 144 Hz, 2 at 64 Hz):
+# - VATS opened by the real key (Q) and closed (Tab), TS_VATS times: in VATS mult= is 1 (real time VATS) and after it 1;
+# - VATS with the pause menu opened over it (Escape) and closed again, then VATS closed: mult= 1 after;
+# - loading screens: a console coc away and back, then two back to back (the second sent TS_BACK_S s into the first's screen):
+#   vsync= after each is what it was before them, never 0 (fast loading puts back only what it took), mult= 1;
+# - a while of play (TS_LONG_S s, read every 10 s): mult= never above 1.01, vsync= unchanged;
+# - at the end, the log has no "vsync was turned off again" (another mod fighting fast loading: a WARN, not the mod's
+#   fault), and its periodic "RealTime: time:" lines are counted.
+# A VATS that never opened on the key (no `vatsMenu=true`) is a rig fault (input), no verdict.
+TS_WHO=${TS_WHO:-"host vm"}; TS_VATS=${TS_VATS:-5}; TS_LONG_S=${TS_LONG_S:-120}; TS_BACK_S=${TS_BACK_S:-1.5}
+TS_CELL=${TS_CELL:-SanctuaryExt}; TS_AWAY=${TS_AWAY:-RedRocketExt}
+_ts() { dc "$1" timescale; }
+_ts_one() {
+	local who=$1 t v0 m i bad=0 hi=0 lines label="time_speed ($1)"
+	dc "$who" focus >/dev/null; sleep 1
+	t=$(_ts "$who"); v0=$(field "$t" vsync)
+	if ! is_int "$v0"; then rig_fault state "$label: set-up: its timescale has vsync=" "'$(cut -c1-200 <<<"$t")': a build without it?"; return; fi
+	echo "  $label: before: mult=$(field "$t" mult) vsync=$v0 refresh=$(field "$t" refresh)"
+	[ "$v0" = 0 ] && warn "$label: vsync is on in this game before the test" "vsync=0: its own settings (iPresentInterval 0); the vsync checks below say nothing"
+	win_mark timespeed "$who"
+	# VATS in and out on the real keys.
+	for i in $(seq 1 "$TS_VATS"); do
+		dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5; t=$(_ts "$who")
+		if [ "$(field "$t" vatsMenu)" != true ]; then rig_fault input "$label: VATS opens on Q (cycle $i)" "vatsMenu='$(field "$t" vatsMenu)'"; return; fi
+		_cmp "$(field "$t" mult)" '==' 1 || { bad=1; echo "  $label: cycle $i in VATS: mult=$(field "$t" mult)"; }
+		dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who")
+		[ "$(field "$t" vatsMenu)" = false ] || { dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who"); }
+		_cmp "$(field "$t" mult)" '==' 1 || { bad=1; echo "  $label: cycle $i after VATS: mult=$(field "$t" mult)"; }
+	done
+	if [ $bad = 0 ]; then pass "$label: VATS in and out $TS_VATS times: the multiplier is 1 in VATS (real time) and after it" "every read mult=1"
+	else fail "$label: VATS in and out $TS_VATS times: the multiplier is 1 in VATS (real time) and after it" "reads above"; fi
+	# The pause menu over VATS.
+	dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 2; m=$(dc "$who" menus | grep -oE 'open=[^ ]*')
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 1.5; dc "$who" "key 0x09 120" >/dev/null; sleep 2
+	_menu_open "$who" VATSMenu && { dc "$who" "key 0x09 120" >/dev/null; sleep 2; }
+	clear_menus "$who" >/dev/null; sleep 3; t=$(_ts "$who")
+	echo "  $label: menus with the pause menu over VATS: $m"
+	expect_eq "$label: the pause menu over VATS, then VATS closed: the multiplier is 1" "$(field "$t" mult)" 1.0000
+	# Loading screens: away and back, then two back to back.
+	dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3; t=$(_ts "$who")
+	expect_eq "$label: after a loading screen (coc $TS_AWAY), vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep "$TS_BACK_S"; dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3; t=$(_ts "$who")
+	expect_eq "$label: after two loading screens back to back, vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	expect_eq "$label: after the loading screens, the multiplier is 1" "$(field "$t" mult)" 1.0000
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3
+	# A while of play.
+	bad=0
+	for i in $(seq 1 $((TS_LONG_S / 10))); do
+		sleep 10; t=$(_ts "$who"); m=$(field "$t" mult)
+		is_num "$m" && _cmp "$m" '>' "$hi" && hi=$m
+		{ is_num "$m" && _cmp "$m" '<=' 1.01; } || bad=1
+		[ "$(field "$t" vsync)" = "$v0" ] || { bad=1; echo "  $label: after $((i * 10)) s: vsync=$(field "$t" vsync)"; }
+	done
+	if [ $bad = 0 ]; then pass "$label: $TS_LONG_S s of play: the multiplier never above 1.01 and vsync unchanged" "highest mult=$hi, vsync=$v0"
+	else fail "$label: $TS_LONG_S s of play: the multiplier never above 1.01 and vsync unchanged" "highest mult=$hi (reads above)"; fi
+	lines=$(grep -cE 'FastLoad: vsync was turned off again' "$(win_read timespeed "$who")")
+	[ "$lines" = 0 ] || warn "$label: nothing else turns vsync off after a loading screen" "$lines line(s) 'FastLoad: vsync was turned off again': another mod; set back each time"
+	lines=$(grep -cE 'RealTime: time: mult=' "$(win_read timespeed "$who")")
+	echo "  $label: the log's periodic time lines in the window: $lines (every 5 min)"
+}
+step_time_speed() {
+	section "the game's time multiplier and vsync stay the engine's own through VATS, menus over VATS, loading screens and a while of play"
+	enter_both "$TS_CELL" 14
+	local who
+	for who in $TS_WHO; do _ts_one "$who"; done
+}
+
+# vsync_other_mod: fast loading never leaves a game with no vsync when another mod turns vsync off for loading screens too
+# (GitHub #723: with no vsync the frame rate is uncapped, and Fallout 4 runs fast). The rig plays the other mod, in each game
+# in VOM_WHO, in a session (enter_both, console coc, said so): vsync set to 0 just before a loading screen opens (the other
+# mod, first to hear the screen open), the screen made (console coc VOM_AWAY), and VOM_AFTER_MS into it vsync put back to
+# the engine's own value (the other mod putting its own back, first to hear the screen close). Before the fix, fast loading
+# saved the 0 it found as the screen opened and put that 0 back as the screen closed, after the other mod: vsync stayed 0
+# for the rest of the run, and this step FAILs on such a build (main's DLL up to 0.26.1). Fast loading now leaves vsync it
+# found off alone and puts back only what it took: vsync is the engine's value after the load, a PASS. VOM_ROUNDS rounds.
+# The writes before the screen go through the `vsync N` dev command where the build has it, else through tools/rig/vsync.ps1
+# (the renderer's present interval read and written in the game's memory, read-only otherwise); the put-back while the
+# screen is up is always the script's (the game's main thread is in the load then and answers no dev command); reads are
+# the script's. Rig faults, no verdict: vsync already 0 before (the game's own settings), not 0 after the forced write, or a
+# load over before the put-back (it then proves nothing). Each game's vsync is set back to its own value at the end.
+VOM_WHO=${VOM_WHO:-"host vm"}; VOM_ROUNDS=${VOM_ROUNDS:-2}; VOM_AFTER_MS=${VOM_AFTER_MS:-300}
+VOM_CELL=${VOM_CELL:-SanctuaryExt}; VOM_AWAY=${VOM_AWAY:-RedRocketExt}; VOM_MARGIN_S=${VOM_MARGIN_S:-3}
+VOM_PS1_VM='C:\F4MP\rig-vsync.ps1'
+# _vom_ps <host|vm> [-Set N] [-AfterMs MS]: tools/rig/vsync.ps1 on that machine; its "vsync=N refresh=R" line
+_vom_ps() {
+	local who=$1; shift
+	if [ "$who" = host ]; then
+		powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/vsync.ps1")" -GamePath "$(cygpath -w "$HOST_GAME")" "$@" 2>&1 | tr -d '\r' | tail -1
+	else
+		vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VOM_PS1_VM -GamePath '$(sed 's#/#\\#g' <<<"$VM_GAME")' $*" | tail -1
+	fi
+}
+_vom_read() { field "$(_vom_ps "$1")" vsync; }
+# _vom_set <host|vm> <n>: the dev command where the build has it, else the script
+_vom_set() { local a; a=$(dc "$1" "vsync $2"); grep -q '^vsync set to' <<<"$a" || _vom_ps "$1" -Set "$2" >/dev/null; }
+_vom_one() {
+	local who=$1 v0 v r t0 tw t1 secs margin label="vsync_other_mod ($1)"
+	if [ "$who" = vm ]; then
+		scp -q -i "$VM_KEY" -o LogLevel=ERROR "$RIG/vsync.ps1" "$VM_SSH:C:/F4MP/rig-vsync.ps1" 2>/dev/null || { rig_fault setup "$label: set-up: the vsync script is copied to the VM" "scp failed"; return; }
+	fi
+	v0=$(_vom_read "$who")
+	if ! is_int "$v0"; then rig_fault setup "$label: set-up: the game's vsync is read" "'$(_vom_ps "$who")'"; return; fi
+	if [ "$v0" = 0 ]; then rig_fault setup "$label: set-up: vsync is on in this game before the test" "vsync=0 (its own settings): the check says nothing"; return; fi
+	echo "  $label: the engine's vsync: $v0 ($(_vom_ps "$who"))"
+	win_mark vsyncmod "$who"
+	for r in $(seq 1 "$VOM_ROUNDS"); do
+		sleep 6   # fast loading watches vsync for 5 s after it puts it back (FastLoadCap::Keeper): the other mod comes later
+		_vom_set "$who" 0; v=$(_vom_read "$who")
+		if [ "$v" != 0 ]; then rig_fault setup "$label: set-up: the other mod's vsync 0 is set before the load (round $r)" "vsync='$v'"; _vom_set "$who" "$v0"; return; fi
+		t0=$(date +%s%N)
+		dc "$who" "console coc $VOM_AWAY" >/dev/null
+		_vom_ps "$who" -Set "$v0" -AfterMs "$VOM_AFTER_MS" >/dev/null   # the other mod puts its own back, the screen still up
+		tw=$(date +%s%N); wait_ingame "$who" 40; t1=$(date +%s%N); sleep 3
+		secs=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		margin=$(awk -v a="$tw" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		v=$(_vom_read "$who")
+		# The game answers again as its load ends (wait_ingame asks every 2 s): the put-back is inside the screen when the
+		# answer came VOM_MARGIN_S s or more after it.
+		if _cmp "$margin" '<' "$VOM_MARGIN_S"; then
+			rig_fault setup "$label: the load outlasts the other mod's put-back (round $r)" "the game was in again $margin s after the put-back (load $secs s), under $VOM_MARGIN_S s: raise the load (VOM_AWAY) or lower VOM_AFTER_MS"
+		else
+			expect_eq "$label: after a loading screen another mod turned vsync off for, vsync is the engine's again (round $r, load $secs s)" "$v" "$v0"
+		fi
+		_vom_set "$who" "$v0"   # whatever happened: the next round, and the game after the step, start from the engine's
+		dc "$who" "console coc $VOM_CELL" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3
+	done
+	echo "  $label: its log: $(grep -E 'FastLoad: (vsync was already off|vsync was set to|vsync was turned off again|dev: vsync set)' "$(win_read vsyncmod "$who")" | tail -3 | cut -c1-200 | tr '\n' '|')"
+	v=$(_vom_read "$who"); [ "$v" = "$v0" ] || { _vom_set "$who" "$v0"; echo "  $label: vsync set back to $v0 at the end (was $v)"; }
+}
+step_vsync_other_mod() {
+	section "fast loading never leaves vsync off when another mod turns it off for loading screens too"
+	enter_both "$VOM_CELL" 14
+	local who
+	for who in $VOM_WHO; do _vom_one "$who"; done
+}
 
 # bump: a player pressed against a friend's stand-in is let through it (StandInPass). Before, a push dead-centre into a stand-in
 # stuck fast against it: two bodies touching, the stick pushed for 20 s and nothing moved (2026-11-07); a step aside (0.19.0 to
