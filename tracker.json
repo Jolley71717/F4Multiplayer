@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T01:51:10+00:00",
+ "updated": "2026-12-01T02:02:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1684,7 +1684,7 @@
    "title": "Containers and bodies start with different loot in each game: leveled item rolls aren't shared (GH #718)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
