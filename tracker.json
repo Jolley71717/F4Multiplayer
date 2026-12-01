@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T12:19:39+00:00",
+ "updated": "2026-12-01T12:21:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -478,7 +478,7 @@
    "title": "Death drops: a gun put back into a body brings its ammo with it, so the body holds more ammo in the runner's game than the other",
    "kind": "feature",
    "priority": 3,
-   "stage": 4,
+   "stage": 5,
    "note": "Fixed: a put-back takes back the rounds the pickup added; rig-tested, waiting for review",
    "pr": 722
   },
@@ -4894,7 +4894,7 @@
    "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
+   "stage": 5,
    "note": ""
   },
   {
