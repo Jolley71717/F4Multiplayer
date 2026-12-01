@@ -72,6 +72,7 @@
 #include "game/RadiantSync.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
@@ -1267,6 +1268,7 @@ namespace Session
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
 			RollHook::Clear();   // and every game rolls its own leveled NPCs again
+			ItemRollHook::Clear();  // and its own leveled items
 			if (echo) {
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
@@ -1864,6 +1866,7 @@ namespace Session
 		if (welcomed) {
 			NpcSync::Frame(hostedServer && hostedServer->Running());
 			RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
+			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
 		}

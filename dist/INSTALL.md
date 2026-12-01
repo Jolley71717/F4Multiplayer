@@ -224,7 +224,8 @@ next time you host: choose *Stop hosting*, then *Host a session* again.
     the item is given finds it given once they rejoin (until then nobody can take it), or still in the container if
     it never reached the session. The dedicated server takes it as `--container-gifts`. Once a gift has been
     given in a session, an older version of the mod can't open that session any more, even after the gift is taken.
-- `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot. What anyone takes from or
+- `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot (the same loot: a chest
+  or a body starts with the same things in every game). What anyone takes from or
   puts into a chest or a corpse, and the loose items and plants they pick up, stays in their own game, and friends'
   moves there don't reach it. Containers a player built always stay shared. Homes' and settlements' containers stay
   shared only with `bSharedStorage` on (the host's game keeps them for everyone, from when it has loaded them); with it

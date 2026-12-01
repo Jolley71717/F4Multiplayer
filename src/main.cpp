@@ -37,6 +37,7 @@
 #include "game/OpenMenus.h"
 #include "game/RealTime.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "BugReport.h"
 #include "CrashWatch.h"
@@ -1244,12 +1245,14 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 892 of 896 bytes used: fifty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1004 of 1024 bytes used: sixty-two 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// TextureWait::Install's one call, Face::Install's six share one,
-	// Equipment::InstallFrameUse's two, RollHook::Install's one, WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// Equipment::InstallFrameUse's two, RollHook::Install's one, ItemRollHook::Install's forty-one calls share eight (the
+	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list and the two
+	// levels), WorkshopSync::InstallCrafting's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
@@ -1260,7 +1263,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
-	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 896 });
+	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 1024 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
 	if (notKept) {
@@ -1312,6 +1315,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
+	ItemRollHook::Install();  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)
 	WorkshopSync::InstallLights();    // a friend's light bulb shown powered here casts its light
 	WorkshopSync::InstallNumbers();   // a friend's workshop bar at the host's settlement shows the host's figures (WorkshopNumbers.h)

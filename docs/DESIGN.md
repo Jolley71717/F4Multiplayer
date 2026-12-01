@@ -2189,9 +2189,11 @@ kept: `weaponArmor=`, `vendor=`, `barter=`, `perPlayer=`, `notYetDead=`, `unsupp
 `personal=` (other players' personal items left alone, pickups included, as in 0.8.5), and on the
 sender `personalSent=`, `holderDropped=` and `lootSent=`.
 
-Each game rolls a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held
+Until 0.27.0 each game rolled a chest's and an NPC's leveled loot on its own (the same corpse and the same chest held
 different things in the two games of the rig), so a friend taking what their copy held left ours
-holding its own roll. A take that leaves a holder with nothing the session shares is followed by an
+holding its own roll. Now a plugin's holder rolls the same in every game: the engine's dice and level are the session's
+while it rolls (docs/SHARED-ROLLS.md, "Leveled items"). A runtime holder (a spawn) and one rolled before the session
+still differ, and so does an item only one game's mods add, which is what the marker below is for. A take that leaves a holder with nothing the session shares is followed by an
 emptied marker (`Protocol::CONTAINER_EMPTIED`: the player's ref as the item, count -1, an ordinary
 numbered change, so it is caught up on after a load or a join like any other; one also follows a weapon, a key or a note taken from a holder that then holds nothing the session shares, once, though that take itself is not reported): every receiver takes out
 what its own copy has left of each item another player took from the holder since it was last emptied there (its roll

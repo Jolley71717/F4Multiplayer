@@ -241,6 +241,69 @@ fault turns the hooks off for the rest of the run and is logged once. A template
 anything unexpected, leaves the engine's own roll. A session roll's slots are not checked against our NPC's template
 use flags.
 
+## Leveled items: one roll per chest and body
+
+Code: `src/game/ItemRoll.h` (pure, tested in `tests/ItemRollTests.cpp`) and `src/game/ItemRollHook.cpp` (the engine
+side). No protocol change and nothing on the wire: every game makes the same roll from what it already has.
+
+**The problem.** A chest's contents, an NPC's inventory, its outfit and its death items come from leveled item lists
+(LVLI). Each game rolled them on its own, with its own dice and its own player's level, so the same chest and the same
+body held different things in each game. The shared loot (takes and puts) only moved items between two different
+rolls; with `bPerPlayerLoot` each player got a full but different roll.
+
+**How the engine rolls them (1.11.240).** Every roll goes through `TESLeveledList::CalculateCurrentFormList` (ID
+2193259, +317630). Its dice are the engine's one global Mersenne twister (+142F4A690), drawn through eight float
+wrappers (IDs 2267948, 2267950, 2267952-2267954, 2267956-2267958), each of which calls `generate_canonical<float>`
+(ID 2267959, +165B6A0). The level comes from the caller: a container's own leveled entries (ID 2200959, +5045B0) are
+read at the reference's calc level (ID 2202630, +562AA0: its encounter zone at our player's level), an NPC's inventory
+and its death items (ID 2230799, +CBF220) at `TESActorBaseData::GetLevel` (ID 2192891, +30A7E0: our player's level
+times the NPC's multiplier), and its outfit (ID 2219442, +989D90, through +98FC20) at the actor's calc level. A
+reference's inventory is made or reset from its base by ID 2200961 (+504D80): a chest's first stock, `ResetInventory`
+and a cell's respawn, a vendor's restock, and the leveled actor resolver's call. The integer random functions (IDs
+2267949 and 2267951) use another generator, which the list code never reads.
+
+**What every game does now.** Hooks at the calls that start a holder's roll (41 calls, eight hook functions, each call
+checked to be 1.11.240's before anything is written) arm a context on that thread for the holder:
+
+- **The seed** is the session's id, the holder's stable key (its plugin's file name and its id there, as an NPC's
+  roll above: the same whatever the load order, more than 127 plugins included), what is rolled (inventory, outfit or
+  death items) and the **respawn epoch**: the session's `GameDaysPassed` (the host's, from its time reports) divided by
+  three, rounded down. A cell resets no sooner than 72 game hours after it was left, so a respawn always rolls in a
+  later epoch than the roll before it, while two games rolling the same chest minutes apart nearly always share one.
+- **The dice.** While a context is armed, the eight float wrappers' draws come from its stream (SplitMix64, giving
+  what `generate_canonical` gives: a float in [0, 1)) instead of the twister. Outside one, nothing changes.
+- **Each list on its own.** Each list the roll reads starts from a seed of its own (the list's key and how many times
+  this roll read it), and what follows it (the items' mods) from another. A list that one game's mods change, and so
+  draws more or less, changes that list's items alone.
+- **The level** is the session's (`sNpcLevel`): the calc level through the holder's zone (`SharedRoll::ListLevel`,
+  the same zone read as an NPC's pick), and an NPC's level times its multiplier (`SharedRoll::NpcLevel`). With `own`,
+  the dice are the session's and the level is each game's own, so a list whose entries start at different levels can
+  still give different items.
+
+A nested call for the same holder and kind (the inventory's start calls its leveled entries) goes on with the same
+roll; the outfit put on inside the inventory's start is a roll of its own. `net status` shows `itemRolls=` (hooked,
+off, unhooked), `itemRollsSeeded=`, `itemDraws=`, `itemLists=`, `itemLevels=`, `itemRollsUnkeyed=` and `itemEpoch=`;
+the first 16 seeded rolls of a session are logged.
+
+**What is and isn't covered.**
+
+- Covered: plugins' containers (a dungeon's chest, a desk, a toolbox), vendors' chests (the same stock where they
+  restock in the same epoch; what each player trades stays their own), plugins' NPCs' inventories, outfits and death
+  items, and a leveled NPC a plugin places (its body is the session's pick, above, and its items are rolled from it).
+- A runtime reference (FF: a random encounter's NPC, a script's spawn) has no key every game shares at the moment it is
+  rolled (a spawn's id is granted later), so it keeps each game's own roll. A friend's copy of a spawn takes the
+  owner's worn gear from the owner's report. Containers a player built start empty anyway.
+- A holder already rolled before the session (in a player's own save) keeps that roll until it respawns.
+- Two games whose rolls of one holder straddle an epoch's end (every three game days) roll it differently.
+- Shared storage (`bSharedStorage`) and built containers keep their own rules. With `bPerPlayerLoot`, every player
+  starts each holder with the same full roll.
+- No session, no key, no epoch yet (a joiner's first seconds before the host's clock reaches it), or any call not as
+  1.11.240 has it: the engine's own roll, as before. Nothing is ever emptied or skipped.
+- A guest with `bSyncTime` off still counts epochs on the host's days (its reports are kept whatever the guest's
+  setting). A host with it off sends none, so after 20 seconds each game counts its own save's days: games whose day
+  counts are in different epochs roll differently, as before.
+- Off with `bSharedRolls = false`, as the NPC rolls.
+
 ## Where we differ from the engine, on purpose or not yet
 
 - **A zone's locked level** comes from each game's own first visit. The pick reads the zone's bounds, not its lock, so

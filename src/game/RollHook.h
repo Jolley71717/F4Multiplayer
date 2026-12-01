@@ -96,6 +96,22 @@ namespace RollHook
 	// Dev: what the session's pick of a_ref would be now, as a line (without making it).
 	[[nodiscard]] std::string DescribePick(RE::TESObjectREFR* a_ref);
 
+	// For the leveled items' hooks (ItemRollHook): the session's id and its NPC level (0: none, or the host's rule is `own`).
+	struct ItemSession
+	{
+		std::uint64_t id = 0;
+		std::uint16_t level = 0;
+	};
+	[[nodiscard]] ItemSession ForItems();
+
+	// A plugin's form by its plugin's name and its id there (SharedRoll::StableKey), the same in every game whatever the load
+	// order: nothing for a runtime form or before the plugins' names are read (OnDataReady). Any thread.
+	[[nodiscard]] std::optional<std::uint64_t> StableKeyOf(std::uint32_t a_formId);
+
+	// The level a_ref's leveled lists are read at for the session's NPC level a_session: SharedRoll::ListLevel through the
+	// zone the NPC picks read (its own, else its cell's from the cell's own data), no modifier. Nothing on a fault reading it.
+	[[nodiscard]] std::optional<std::uint16_t> ZoneListLevel(RE::TESObjectREFR* a_ref, std::uint16_t a_session);
+
 	// Counted by NpcSync::CheckRolls: a runner's report that differs from what our game built (the check the report
 	// became: with one roll per session, it should be 0).
 	void NoteDiffer();
