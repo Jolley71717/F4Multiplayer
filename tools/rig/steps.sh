@@ -440,6 +440,35 @@ _loot() {
 	elif [ -z "$left" ]; then pass "loot: the VM's takes reach the host's chests" "$taken shared stack(s) both games held gone from the host's copies; $other only the VM's roll had; $kept weapon/armor/personal stack(s) stay by design"
 	else fail "loot: the VM's takes reach the host's chests" "still in the host's copy:$left (of $taken shared stacks taken; details in ${LOOTED##*/})"; fi
 }
+# _loot_rolls: a chest starts with the same leveled loot in both games (GitHub #718; docs/SHARED-ROLLS.md, "Leveled items"). Up to
+# LOOT_ROLLS (3) plugin chests within 2500 u of the host (no workshop, rack or display) are rolled again in BOTH games with the
+# console's `<ref>.resetinventory` (said so: it stands in for a respawn, the engine's own reset), then each game's copy is read
+# (`count` makes it, `contents` lists it) and the two compared stack for stack. Asserted: the item hooks are on in both games, and
+# every chest that holds something in either game holds the same in both. Before _loot: its stocking and takes come after.
+LOOT_ROLLS=${LOOT_ROLLS:-3}
+_loot_rolls() {
+	local c name h v n=0 same=0 differ="" empty=0 unread="" note="$A_OUT/lootrolls$(rsuf).txt"
+	: > "$note"
+	expect_eq "loot rolls: the item hooks are on in the host's game" "$(dcf host 'net status' itemRolls)" hooked
+	expect_eq "loot rolls: the item hooks are on in the VM's game" "$(dcf vm 'net status' itemRolls)" hooked
+	while IFS='|' read -r c name; do
+		[ -n "$c" ] || continue; [ $n -ge "$LOOT_ROLLS" ] && break
+		[ "${c:0:2}" = FF ] && continue
+		case "$name" in *Workshop*|*Rack*|*Display*|*Mannequin*) continue ;; esac
+		[ "$(dcf host "refinfo $c" locked)" = yes ] && continue
+		host "console $c.resetinventory" >/dev/null; vm "console $c.resetinventory" >/dev/null; sleep 1.5
+		host "count $c 0000000F" >/dev/null; vm "count $c 0000000F" >/dev/null
+		h=$(host "contents $c"); v=$(vm "contents $c")
+		echo "$c $name: host $h | vm $v" >> "$note"
+		if ! contents_ok "$h" || ! contents_ok "$v"; then unread="$unread $c"; continue; fi
+		n=$((n + 1))
+		if ! has_items "$h" && ! has_items "$v"; then empty=$((empty + 1)); continue; fi
+		if [ "$(stacks_of "$h" | sort)" = "$(stacks_of "$v" | sort)" ]; then same=$((same + 1)); else differ="$differ $c"; fi
+	done < <(host 'refs 31 2500' | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//")
+	if [ -n "$differ" ]; then fail "loot rolls: a chest starts with the same loot in both games" "different in the two games:$differ ($same the same; ${note##*/})"
+	elif [ $same -gt 0 ]; then pass "loot rolls: a chest starts with the same loot in both games" "$same chest(s) the same in both after a reset in each${empty:+, $empty empty}${unread:+; not read:$unread}"
+	else fail "loot rolls: a chest starts with the same loot in both games" "no chest held anything in either game ($empty empty${unread:+; not read:$unread}; ${note##*/}): inconclusive"; fi
+}
 # ---- terminals, loot, the safe -----------------------------------------------------------------------------------------
 _useterm() { local who=$1 ref=$2; dc "$who" focus >/dev/null; sleep 0.5; dc "$who" "console $ref.activate player" >/dev/null; sleep 3; dc "$who" "key 0x0D 60" >/dev/null; sleep 2; dc "$who" "key 0x09 60" >/dev/null; sleep 1.5; clear_menus "$who" >/dev/null; sleep 1; }   # a blind second Tab opened the Pip-Boy when the first closed the terminal
 # _safe_term <who> <terminal> <safe>: that player opens the storage terminal (waiting for its menu, not a fixed 3 s; the activate tried
@@ -512,6 +541,7 @@ step_terminals() {
 		l=$(dcf $who 'net status' linked)
 		expect_ge "terminal used by $who: linked refs watched" "$l" 1
 	done
+	_loot_rolls
 	_loot
 	expect_match "loot: both games up" "$(alive)" '^host=ingame=true vm=ingame=true$'
 	ns host; ns vm
