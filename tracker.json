@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T05:09:49+00:00",
+ "updated": "2026-12-01T05:11:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2134,6 +2134,14 @@
    "note": ""
   },
   {
+   "id": "ewo7",
+   "title": "Host's game speeds up over time: host walks faster than a friend runs, fast animations, NPC lines rushed and mixed (Nexus, 0.24.0)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "eyzs",
    "title": "Shared workshop: a friend's move of the host's piece across a cell's edge is refused and the piece put back",
    "kind": "bug",
@@ -2448,6 +2456,14 @@
    "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
    "pr": 481,
    "partial": "0.19.0"
+  },
+  {
+   "id": "he7t",
+   "title": "Crash for both players after ~10 min or at load doors after updating 0.24.0 -> 0.26.0 over the old files (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "hi59",
