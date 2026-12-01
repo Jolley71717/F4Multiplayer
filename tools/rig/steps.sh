@@ -2513,7 +2513,7 @@ _dd_lost() {  # _dd_lost <before> <after>: the weapon stacks of before that afte
 _dd_count() { local h v; h=$(dcf host 'net status' "$1"); v=$(dcf vm 'net status' "$1"); is_int "$h" && is_int "$v" && echo "$h $v"; }
 step_death_drop() {
 	section "death drops: a body's weapon stays in it, the same in both games"
-	local a name hi vi hb vb ha va hg0 vg0 hg1 vg1 runner killed=0 lost new c0 c1 f0 f1 h0 v0 h1 v1 note="$A_OUT/deathdrop.txt" list
+	local a name t hi vi hb vb ha va hg0 vg0 hg1 vg1 runner killed=0 lost new c0 c1 f0 f1 h0 v0 h1 v1 note="$A_OUT/deathdrop.txt" list
 	: > "$note"
 	enter_both DiamondCityOrigin 16
 	expect_match "death drops: both up at the start" "$(alive)" '^host=ingame=true vm=ingame=true$'
@@ -2530,12 +2530,20 @@ step_death_drop() {
 		hb=$(_dd_items host "$a"); vb=$(_dd_items vm "$a")
 		if [ "$hb" = "?" ] || [ "$vb" = "?" ] || [ -z "$(_dd_weapons "$hb")" ] || [ -z "$(_dd_weapons "$vb")" ]; then echo "$a: left out (unread or unarmed: host [$hb] vm [$vb])" >> "$note"; continue; fi
 		hg0=$(_dd_ground host "$hi"); vg0=$(_dd_ground vm "$vi")
+		[ "$hg0" = "?" ] || [ "$vg0" = "?" ] && { echo "$a: left out (its place unread)" >> "$note"; continue; }
 		killed=$((killed + 1))
 		echo "$a '$name': run by the $runner's game; before: host [$hb] vm [$vb]; killed in the $runner's game (console kill)" >> "$note"
 		dc $runner "console $a.kill" >/dev/null; sleep "$DD_WAIT"
-		hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
-		ha=$(_dd_items host "$a"); va=$(_dd_items vm "$a")
-		hg1=$(_dd_ground host "$hi"); vg1=$(_dd_ground vm "$vi")
+		for t in 1 2 3 4; do  # a read that timed out (a busy game just after a death) is read again, never judged
+			hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
+			ha=$(_dd_items host "$a"); va=$(_dd_items vm "$a")
+			hg1=$(_dd_ground host "$hi"); vg1=$(_dd_ground vm "$vi")
+			[ -n "$(field "$hi" dead)" ] && [ -n "$(field "$vi" dead)" ] && [ "$ha" != "?" ] && [ "$va" != "?" ] && [ "$hg1" != "?" ] && [ "$vg1" != "?" ] && break
+			sleep 2
+		done
+		if [ -z "$(field "$hi" dead)" ] || [ -z "$(field "$vi" dead)" ] || [ "$ha" = "?" ] || [ "$va" = "?" ] || [ "$hg1" = "?" ] || [ "$vg1" = "?" ]; then
+			fail "death drops: guard $a read in both games after its death" "unread after 4 tries: host dead='$(field "$hi" dead)' [$ha] ground [$hg1] | vm dead='$(field "$vi" dead)' [$va] ground [$vg1]"; continue
+		fi
 		echo "$a: after: host [$ha] vm [$va]; ground before host [$hg0] vm [$vg0], after host [$hg1] vm [$vg1]; host: $(dc host "deathdrops $a") | vm: $(dc vm "deathdrops $a")" >> "$note"
 		expect_eq "death drops: guard $a lies dead in both games" "$(field "$hi" dead) $(field "$vi" dead)" "true true"
 		lost=$(_dd_lost "$hb" "$ha"); expect_eq "death drops: guard $a's weapons are all still in its body in the host's game" "${lost:-none}" none
