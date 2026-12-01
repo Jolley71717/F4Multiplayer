@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T04:33:51+00:00",
+ "updated": "2026-12-01T05:09:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3010,7 +3010,7 @@
    "title": "Menu: all player-facing settings in F1 › Settings (about 50 are ini-only)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 1,
    "note": "queued: all settings in the menu (#698)"
   },
   {
