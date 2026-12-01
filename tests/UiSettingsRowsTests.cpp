@@ -376,5 +376,5 @@ TEST("settings rows: a name typed into the ini stays a value of the name row, re
 	CHECK(UiSettingsRows::Next(*name, settings, custom) == 0);
 	// With no name of its own, a row flips between its options only.
 	Config::Settings plain;
-	CHECK(UiSettingsRows::Next(*name, plain) == 1);
+	CHECK(UiSettingsRows::Next(*name, plain) == 0);  // the default is the Steam name, the last option
 }
