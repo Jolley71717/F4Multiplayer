@@ -18,6 +18,11 @@ rules that keep the project safe to publish.
 
 The maintainer reviews every issue and pull request.
 
+Attach files with GitHub's own uploader (drag them into the text box). A comment that links a download hosted
+elsewhere (a Discord upload, a file locker, a shortened link, or an archive or program on another site) is hidden as
+spam by `.github/workflows/link-guard.yml`, and an issue with such a link gets the `suspicious-link` label, until the
+maintainer has looked: that is how malware is spread on GitHub.
+
 ## Building
 
 You need Visual Studio 2022 (the "Desktop development with C++" workload), Git and

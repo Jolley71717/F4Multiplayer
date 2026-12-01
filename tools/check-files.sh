@@ -250,5 +250,44 @@ else
 	missing_tool tools/rig/setoff.awk gawk
 fi
 
+# The link guard's matcher (.github/scripts/link_guard.py, run by link-guard.yml on every issue and comment) on made-up
+# texts: the malware-spam pattern (a Discord CDN zip with its ?ex= query, a file locker, a shortener, a program on any
+# other host) is flagged; GitHub's own attachments, this repository's own files and plain links to pages are not.
+if [ -n "$py" ]; then
+	guard=.github/scripts/link_guard.py
+	while IFS='|' read -r want text; do
+		[ -n "$want" ] || continue
+		status=0
+		out=$(printf '%s\n' "$text" | "$py" -I "$guard" --repo Jolley71717/F4Multiplayer 2>&1) || status=$?
+		case "$want:$status" in
+			flag:1 | clean:0) ;;
+			*) fail "$guard" "the matcher's self-test: should be $want (exit ${status}, ${out//$'\n'/; }): $text" ;;
+		esac
+	done <<'EOF'
+flag|Here is a fix that cleans the crash log: https://cdn.discordapp.com/attachments/1312345678/1312345679/fix.zip?ex=6750a1b2&is=674f5032&hm=0a1b2c3d&
+flag|Download the tool [here](https://www.mediafire.com/file/abc123def/log_sanitizer.rar/file)
+flag|bare host: cdn.discordapp.com/attachments/1/2/fix.zip
+flag|https://media.discordapp.net/attachments/1/2/screenshot.png
+flag|join discord.gg/abcdef for the patch
+flag|https://drive.google.com/file/d/1AbCdEf/view?usp=sharing
+flag|https://bit.ly/3xYzAbc
+flag|Setup here: https://example.org/downloads/F4MP-Setup.EXE
+flag|percent-encoded: https://files.example.net/get/f%69x%2Ezip
+flag|in a query: https://dl.example.net/get?file=patch.7z
+flag|another repository's release: https://github.com/someone/thing/releases/download/v1/fix.7z
+clean|My logs: https://github.com/user-attachments/files/34226735/F4Multiplayer-logs.zip
+clean|Screenshot: https://github.com/user-attachments/assets/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b
+clean|old upload: https://github.com/Jolley71717/F4Multiplayer/files/12345678/F4Multiplayer.log.zip
+clean|https://private-user-images.githubusercontent.com/123/456-abc.png?jwt=eyJ0eXAi
+clean|See https://www.nexusmods.com/fallout4/mods/109812?tab=files and https://github.com/Jolley71717/F4Multiplayer/issues/684
+clean|Release: https://github.com/Jolley71717/F4Multiplayer/releases/download/v0.26.1/F4Multiplayer-0.26.1.zip
+clean|The script: https://github.com/Jolley71717/F4Multiplayer/blob/main/dist/F4Multiplayer-report.ps1
+clean|I unpacked F4Multiplayer-0.26.1.zip and ran F4MPServer.exe, then mailed someone@mega.nz
+clean|no links at all
+EOF
+else
+	missing_tool .github/scripts/link_guard.py "python 3.11+"
+fi
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

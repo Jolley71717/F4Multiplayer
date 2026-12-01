@@ -1,0 +1,110 @@
+# Hides the usual malware spam: a comment from a throwaway account offering a "fix" or a "log tool" to download from a
+# Discord CDN, a file locker or a link shortener, or any archive or program hosted outside GitHub's own attachments. The
+# rules are in .github/scripts/link_guard.py (checked by tools/check-files.sh); files players attach with GitHub's own
+# uploader, and this repository's own files and releases, are never flagged.
+#   comment  (on an issue, a pull request's conversation or code, a discussion) hidden as spam with GraphQL's
+#            minimizeComment: reversible ("Show comment", then "Unhide"), nothing is deleted, no reply is posted.
+#   issue    an issue's own text can't be hidden: it gets the `suspicious-link` label instead.
+# The run's summary names the comment or issue and the flagged hosts (never the URL), so the maintainer can look.
+# The repository owner's and bots' text is not checked.
+# The text is read from the event's JSON file with jq, never put into a script's text, and nothing from it but a
+# flagged host cut to [a-z0-9.-] reaches the summary. Only main's link_guard.py runs: issue and comment events run this
+# file from the default branch, and the checkout is that branch's .github/scripts, never a pull request's code.
+# A review comment on a fork's pull request comes with a read-only token: hiding it fails, the run goes red, and the
+# summary (written first) still says what was found.
+name: link-guard
+
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+  pull_request_review_comment:
+    types: [created, edited]
+  discussion_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read      # main's .github/scripts
+  issues: write       # hide issue comments, label issues
+  pull-requests: write  # hide pull request comments
+  discussions: write  # hide discussion comments
+
+jobs:
+  check:
+    if: >-
+      (github.event_name == 'issues' && github.event.issue.user.login != github.repository_owner
+        && github.event.issue.user.type != 'Bot')
+      || (github.event_name != 'issues' && github.event.comment.user.login != github.repository_owner
+        && github.event.comment.user.type != 'Bot')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: trusted
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Check the text's links
+        id: check
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = issues ]; then field=.issue.body; else field=.comment.body; fi
+          jq -r "$field // \"\"" "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.txt"
+          status=0
+          python3 -I trusted/.github/scripts/link_guard.py --repo "$REPO" "$RUNNER_TEMP/body.txt" \
+            > "$RUNNER_TEMP/found.txt" || status=$?
+          case $status in
+            0) echo "flagged=false" >> "$GITHUB_OUTPUT"; echo "No outside download links" ;;
+            1) echo "flagged=true" >> "$GITHUB_OUTPUT"; echo "$(wc -l < "$RUNNER_TEMP/found.txt") flagged host(s)" ;;
+            *) echo "::error::link_guard.py failed ($status)"; exit 1 ;;
+          esac
+
+      - name: Say what was found
+        if: steps.check.outputs.flagged == 'true'
+        env:
+          # GitHub's own URLs for the comment or the issue, not text anyone wrote
+          WHERE: ${{ github.event_name == 'issues' && github.event.issue.html_url || github.event.comment.html_url }}
+        run: |
+          set -euo pipefail
+          what="Comment hidden as spam"
+          if [ "$EVENT" = issues ]; then what="Issue labelled \`suspicious-link\`"; fi
+          {
+            echo "### Outside download link"
+            echo
+            echo "$what: $WHERE"
+            echo
+            echo "Flagged hosts (the link was not opened):"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/found.txt"
+            echo
+            echo "A false positive: unhide the comment (its menu, Unhide) or take the label off."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Hide the comment as spam
+        if: steps.check.outputs.flagged == 'true' && github.event_name != 'issues'
+        env:
+          NODE_ID: ${{ github.event.comment.node_id }}
+        run: |
+          set -euo pipefail
+          [[ "$NODE_ID" =~ ^[A-Za-z0-9_=-]+$ ]] || { echo "::error::the comment's node id is not one"; exit 1; }
+          gh api graphql -f id="$NODE_ID" -f query='
+            mutation($id: ID!) {
+              minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } }
+            }' --jq .data.minimizeComment.minimizedComment.isMinimized
+
+      - name: Label the issue
+        if: steps.check.outputs.flagged == 'true' && github.event_name == 'issues'
+        env:
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          gh label create suspicious-link --repo "$REPO" --color b60205 \
+            --description "Links a download outside GitHub (link-guard.yml): don't open it" 2> /dev/null || true
+          gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=suspicious-link" > /dev/null
