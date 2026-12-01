@@ -8,6 +8,7 @@ Fixed:
 - **Wiring a pylon in a shared settlement works for friends.** A friend's wire to a pylon now powers the lights in its range in both games, and a second wire to the same spot is recognised as one.
 - **No forward run when a friend backs away after standing still.** A friend who stood still for a moment, or stood up from a crouch, and then backed away could show a short forward run first. Now their character backs away straight away.
 - **Fast loading leaves your vsync alone.** After a loading screen the mod only turns back on the vsync it turned off itself, so a vsync setting from your game or another mod stays as you set it.
+- **A burning NPC's health stays the same in every game.** An NPC standing in a fire set by the other player's Molotov could slowly lose health in one game only, a few points over a minute. Now that game gives the health back like any other damage it shouldn't have taken.
 
 New:
 
