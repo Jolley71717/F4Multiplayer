@@ -63,9 +63,10 @@ Edit `Data\F4SE\Plugins\F4Multiplayer.ini`. The mod writes the file the first ti
 every setting at its default and a note on each (so it is not in the zip, and updating the mod never replaces it:
 your settings stay, and settings a new version adds are appended at the end at their defaults). In Vortex or Mod
 Organizer 2 the file is where the game's `Data\F4SE\Plugins` folder is for them (Vortex: the game's own folder; MO2:
-its `overwrite` folder). The file is read when the game starts: change it, then restart the game. The one exception
-is the F1 menu's *Settings* page: a switch there applies to your game at once and is saved to the file (for the host's
-rules, see below).
+its `overwrite` folder). The file is read when the game starts: change it, then restart the game. Most settings can
+instead be changed in the game, in the F1 menu's *Settings*: a change there is saved to the file and applies at once,
+unless the menu says it waits for your next session, the next start of the game or (the host's rules) the next
+session you host. See [In the F1 menu](#in-the-f1-menu) for which are there.
 
 If the mod can't write in `Data\F4SE\Plugins` (the folder or the file is read-only, or Windows keeps the game's
 folder from being written to), it still runs: every setting the file lacks, or all of them when there is no file, is
@@ -122,14 +123,45 @@ mods differ (F1, *Compare mods*). To share a mod's content, everyone needs that 
 mod count as the same mod, so keep those the same. The host can list cosmetic plugins (textures, sounds,
 UI) in `sIgnoredPlugins` (comma-separated) so the joiner is not told about them.
 
+### In the F1 menu
+
+F1, *Settings* has a page for each group of your own settings, and *Session options* (a row of it) a page for each
+group of the host's rules. Each row shows its value: a row with two values flips when you choose it, one with more
+opens the list of its values. A value written in the ini by hand that the menu doesn't offer is shown as it is, until
+you pick another.
+
+- *Friends you see*: `bFriendFaces` (from your next session), `bGrenadeInHand`, `bFriendShotTrails`,
+  `bCompassMarkers`, `bFriendsOnMap`, `bFriendsOnMapNames`, `fFriendsOnMapScale`.
+- *Voice*: `bVoiceChat`, `bVoiceOpenMic`, `fVoiceRange`, `bSpokenLines`.
+- *Playing together*: `bVatsSkipsFriends`, `bVatsSkipsFriendsCompanions`, `bLendPowerArmor`,
+  `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`.
+- *Sharing*: `bSyncQuests`, `bSharedRadiants`, `bShareMap`, `bSyncTime`, `fXpShare`.
+- *Game*: `bFastLoading`, `bRunInBackground`, `sPlayerName` (your character's name or your Steam name, from your
+  next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
+- *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
+- *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
+  `sQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`), *Down and revive* (`bRevive`,
+  `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
+  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
+  (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
+  `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  a friend's session the page says the friend's are the ones in play.
+- *Host a session* and *Stop hosting* set `bHost`; *Host controls* sets `bDirectJoin`.
+
+Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
+`sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
+`iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`bSharedRolls`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
+
 ### Host settings
 
 These count only in the host's `F4Multiplayer.ini`. A guest's own value of them is not used: the game takes the
 host's when it joins, so there is nothing for a guest to set. The two exceptions are `sPassword` (a guest sends their
 own as the password to join) and `iPort` (a guest joining without Steam connects on their own `iPort`, unless
 `sServerAddress` names a port). The ini is read once, when the game starts: after editing it by hand, restart the
-game before you host. A switch in the F1 menu (friendly fire, story) is saved at once but counts from the
-next time you host: choose *Stop hosting*, then *Host a session* again.
+game before you host. A change in the F1 menu's *Session options* is saved at once but counts from the next time you
+host: choose *Stop hosting*, then *Host a session* again.
 
 - `iMaxPlayers` (4): how many players can be in the session at once, the host included. More is allowed, but each
   extra player adds traffic and NPC work for the host, and sessions of more than two players have been tested
