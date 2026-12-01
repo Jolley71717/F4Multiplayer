@@ -128,13 +128,23 @@ namespace GraphChannels
 	inline constexpr std::string_view MOVE_FORWARD_EVENT = "runForwardStart";
 	inline constexpr std::string_view MOVE_BACKWARD_EVENT = "runbackstart";
 	inline constexpr std::string_view SYNC_DIRECTION_VARIABLE = "iSyncDirection";  // 0 Forward, 1 Backward, as a machine is entered
-	inline constexpr float            WAY_RETELL_SECONDS = 1.0f;                     // the event sent again this often while it moves
-	// After a landing, going back: MOVE_BACKWARD_EVENT sent on every update until the graph takes it, this long at most. The
-	// jump's end enters the forward Run whatever iSyncDirection says, 0.15 to 0.3 s after jumpLand, and the tell on the
-	// landing's own update goes before jumpLand: refused, the legs glided a forward stride back until the next retell (the
-	// rig's legsprobe, 2026-11-29; our player's graph lands straight into RunBack). A gait event (runStart after walkStart,
-	// a resync's) enters the forward Run the same way: the way is told again right after it.
-	inline constexpr float WAY_LANDING_SECONDS = 0.6f;
+	inline constexpr float            WAY_RETELL_SECONDS = 1.0f;                     // going forward, the event sent again this often
+
+	// Whether the way is told on this update (kEvents; while it moves, not in the air and not crouched: Puppets): going back,
+	// on every update; going forward, as it crosses over from back (a_toldBackward: the way last told) and every
+	// WAY_RETELL_SECONDS (a_retellDue). Whatever iSyncDirection says, every way into the Run enters its Forward state: a
+	// set-off, a gait event (runStart after walkStart, a resync's), a jump's end 0.15 to 0.3 s after jumpLand (the rig's
+	// legsprobe, 2026-11-29; our player's graph lands straight into RunBack), and a set-off out of the weapon-drawn relaxed
+	// idle that the drive learns of a frame late (MoveSync::SET_OFF_CHECK); a draw mid-move or the end of a stagger or a
+	// get-up enters it again too. Told only after those, each one missed left the legs in a forward run going back until the
+	// next retell (the landing's 0.38 s, the gait change's 0.99 s, issue #711's 0.2 to 0.45 s). The Backward state refuses
+	// MOVE_BACKWARD_EVENT (every retell in RunBack on the rig: taken=0), as do the walk, a jump and the idles; only the
+	// Forward one takes it. So telling it on every update going back costs a refused event, and puts any of those right on
+	// the update after it.
+	[[nodiscard]] constexpr bool TellWay(bool a_backward, bool a_toldBackward, bool a_retellDue)
+	{
+		return a_backward || a_backward != a_toldBackward || a_retellDue;
+	}
 
 	// The engine's move actions, as its process's action queue takes them.
 	inline constexpr std::int32_t ACTION_MOVE_FORWARD = 0x63;

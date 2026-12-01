@@ -58,6 +58,8 @@ namespace Puppets
 		// puppetlegs events: the move events sent to puppets' graphs, and of those taken (dev: puppetlegs).
 		std::atomic<std::uint32_t>       wayTold{ 0 };
 		std::atomic<std::uint32_t>       wayTaken{ 0 };
+		// Set-offs a puppet's graph refused and acted on all the same, found by MoveSync::Drive's set-off check (dev: puppetlegs).
+		std::atomic<std::uint32_t>       setOffsFound{ 0 };
 
 		// Gives a_actor's process what its graph's channels are to write over the graph's Speed and Direction on its next
 		// animation update. With puppetlegs thaw (a4c3feb28, kept to compare on the rig) it also clears the movement
@@ -204,6 +206,7 @@ namespace Puppets
 			std::uint32_t                         idleStopsTaken = 0;
 			std::uint32_t                         idleGiveUps = 0;   // stuck spells whose stops all went unheeded
 			std::chrono::steady_clock::time_point nextResync{};      // DriveAnimation tells the graph again then whether it moves
+			std::chrono::steady_clock::time_point setOffCheck{};     // ... and until then a set-off it refused, every frame (MoveSync::SET_OFF_CHECK)
 			std::uint32_t                         resyncsTaken = 0;  // of those, taken: the graph was in the other state (dev: mirror)
 			std::uint32_t                         seatExits = 0;     // stood up out of furniture (see ReleaseIdle)
 			bool                                  held = false;      // held for furniture: neither placed nor driven (see Hold)
@@ -248,7 +251,6 @@ namespace Puppets
 			// the move event is next sent again while it moves.
 			bool                                  wayBackward = false;
 			std::chrono::steady_clock::time_point wayRetell{};
-			std::chrono::steady_clock::time_point wayLanding{};  // until when a backward way is told on every update (WAY_LANDING_SECONDS)
 		};
 
 		std::mutex                                    lock;
@@ -545,6 +547,7 @@ namespace Puppets
 						entry->lastWeaponState.reset();
 						entry->holsterWatch.Clear();
 						entry->nextResync = {};
+						entry->setOffCheck = {};
 					}
 				}
 				REX::INFO("Puppets: {:08X} was in furniture {:08X} (base {:08X}, sit state {}) while its owner's copy moves; stood it up (let go={})", a_actor->GetFormID(), furniture->GetFormID(), base ? base->GetFormID() : 0, sit, letGo);
@@ -777,16 +780,14 @@ namespace Puppets
 					}
 					return taken;
 				},
-				restart);
+				restart, a_puppet.setOffCheck);
 			const bool moving = step.moving;
-			bool       gaitSent = false;  // a gait event went: it enters the forward walk or run, whatever iSyncDirection says
 			if (humanoid) {
 				graph->SetGraphVariableFloat(walkMultVar, person.walkRate);
 				graph->SetGraphVariableFloat(runMultVar, person.runRate);
 				graph->SetGraphVariableFloat(weaponWalkMultVar, person.weaponWalkRate);
 				graph->SetGraphVariableFloat(weaponRunMultVar, person.weaponRunRate);
 				if (Gait::Send(moving, a_puppet.moving, gait, a_puppet.gait, step.resent != nullptr || step.restarted)) {
-					gaitSent = true;
 					// The graph in use takes its own one and refuses the other. A jog has no weapon-away event: its
 					// start entered it by the sync variable.
 					if (const auto event = Gait::Event(gait)) {
@@ -808,28 +809,21 @@ namespace Puppets
 					graph->NotifyAnimationGraphImpl(VariableName(dogGait.range->event));
 				}
 			}
-			// puppetlegs events: moving, the way it goes told as it crosses between the halves, and again every WAY_RETELL (a
-			// machine its gait or a landing entered again started by iSyncDirection; this is the net under that). Not in the
-			// air (the jump's own states would be left, and its landing refused) or crouched (the run events are the standing
-			// machine's: its sneaking one starts the way iSyncDirection says); the retell after tells it. Going back, told again
-			// after a gait event, and on every update after a landing until taken (WAY_LANDING_SECONDS): both enter the
-			// forward walk or run whatever iSyncDirection says.
+			// puppetlegs events: moving, the way it goes (GraphChannels::TellWay): going back on every update, since every way
+			// into the Run (a set-off, a gait event just above, a landing, a draw) enters its Forward state whatever
+			// iSyncDirection says, and its Backward state refuses the event; going forward as it crosses over and every
+			// WAY_RETELL. Not in the air (the jump's own states would be left, and its landing refused) or crouched (the run
+			// events are the standing machine's: its sneaking one starts the way iSyncDirection says); the next update after
+			// tells it.
 			auto       wayRetell = a_puppet.wayRetell;
-			auto       wayLanding = a_puppet.wayLanding;
 			const bool wayTellable = (motion.flags & Protocol::kInAir) == 0 && !sneaking;
-			if (wayTellable && (a_puppet.appliedFlags & Protocol::kInAir) != 0) {
-				wayLanding = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_LANDING_SECONDS));
-			}
-			if (tellsWay && moving && wayTellable && (backward != a_puppet.wayBackward || now >= wayRetell || (backward && (gaitSent || now < wayLanding)))) {
+			if (tellsWay && moving && wayTellable && GraphChannels::TellWay(backward, a_puppet.wayBackward, now >= wayRetell)) {
 				static const RE::BSFixedString moveForwardEvent{ GraphChannels::MOVE_FORWARD_EVENT };
 				static const RE::BSFixedString moveBackwardEvent{ GraphChannels::MOVE_BACKWARD_EVENT };
 				const bool taken = graph->NotifyAnimationGraphImpl(backward ? moveBackwardEvent : moveForwardEvent);
 				wayTold.fetch_add(1, std::memory_order_relaxed);
 				wayTaken.fetch_add(taken ? 1 : 0, std::memory_order_relaxed);
 				wayRetell = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<float>(GraphChannels::WAY_RETELL_SECONDS));
-				if (taken) {
-					wayLanding = {};
-				}
 			}
 			// What the engine's own move actions keep and our bare events do not: a jump's take-off and
 			// landing, sneaking and standing up, the end of a stagger and the attacks pick their standing or
@@ -867,6 +861,7 @@ namespace Puppets
 					std::scoped_lock l{ lock };
 					if (const auto entry = Find(a_actor)) {
 						entry->nextResync = step.nextResync;
+						entry->setOffCheck = step.setOffCheck;
 						entry->resyncsTaken += step.resent != nullptr;
 						resyncs = entry->resyncsTaken;
 						entry->moving = moving;
@@ -880,7 +875,6 @@ namespace Puppets
 						entry->appliedFlags = motion.flags;
 						entry->wayBackward = backward;
 						entry->wayRetell = wayRetell;
-						entry->wayLanding = wayLanding;
 						entry->lastWeaponState = weaponState;
 						entry->holsterRestarts += step.restarted;
 						entry->holsterWatch = watch;
@@ -913,7 +907,15 @@ namespace Puppets
 						}
 					}
 				}
-				if (step.resent) {
+				if (step.setOffFound) {
+					// A set-off its graph refused and acted on all the same (MoveSync::SET_OFF_CHECK: the weapon-drawn relaxed
+					// idle's ExitOnMoveStart), found by the check: ms after the refusal, for the rig's standin-relaxed-back.
+					const auto found = setOffsFound.fetch_add(1, std::memory_order_relaxed) + 1;
+					if (MoveSync::Loggable(found)) {
+						const auto after = std::chrono::duration_cast<std::chrono::milliseconds>(now - (a_puppet.setOffCheck - MoveSync::SET_OFF_CHECK)).count();
+						REX::INFO("Puppets: {:08X}'s graph set off on a start it refused; found moving {} ms after and started again ({} so far)", a_actor->GetFormID(), after, found);
+					}
+				} else if (step.resent) {
 					if (a_puppet.kind == Kind::kPlayer) {
 						standInResyncs.fetch_add(1, std::memory_order_relaxed);
 					}
@@ -1051,6 +1053,7 @@ namespace Puppets
 			a_puppet.lastWeaponState.reset();
 			a_puppet.holsterWatch.Clear();
 			a_puppet.nextResync = {};
+			a_puppet.setOffCheck = {};
 			a_puppet.idleRelease = {};
 			a_puppet.forceSetUp = false;
 			std::uint32_t setUps = 0;
@@ -1062,6 +1065,7 @@ namespace Puppets
 					entry->lastWeaponState.reset();
 					entry->holsterWatch.Clear();
 					entry->nextResync = {};
+					entry->setOffCheck = {};
 					entry->idleRelease = {};
 					entry->forceSetUp = false;
 					setUps = ++entry->setUps;
@@ -2083,6 +2087,7 @@ namespace Puppets
 				entry->lastWeaponState.reset();
 				entry->holsterWatch.Clear();
 				entry->nextResync = {};
+				entry->setOffCheck = {};
 				Restart(*entry);  // it glides on from where it was left standing
 			}
 			entry->held = a_hold;
@@ -2140,6 +2145,7 @@ namespace Puppets
 				entry->lastWeaponState.reset();
 				entry->holsterWatch.Clear();
 				entry->nextResync = {};
+				entry->setOffCheck = {};
 				entry->idleRelease = {};
 				entry->redraw = true;
 				entry->nextDrawAttempt = std::chrono::steady_clock::now() + 1s;  // the get-up plays first
@@ -2186,6 +2192,7 @@ namespace Puppets
 			entry->lastWeaponState.reset();
 			entry->holsterWatch.Clear();
 			entry->nextResync = {};
+			entry->setOffCheck = {};
 			entry->idleRelease = {};
 			Restart(*entry);
 		}
@@ -2532,8 +2539,8 @@ namespace Puppets
 
 	std::string DescribeLegs()
 	{
-		return std::format("legs={} wayTold={} wayTaken={}", GraphChannels::NameOf(legsMode.load(std::memory_order_relaxed)), wayTold.load(std::memory_order_relaxed),
-			wayTaken.load(std::memory_order_relaxed));
+		return std::format("legs={} wayTold={} wayTaken={} setOffsFound={}", GraphChannels::NameOf(legsMode.load(std::memory_order_relaxed)), wayTold.load(std::memory_order_relaxed),
+			wayTaken.load(std::memory_order_relaxed), setOffsFound.load(std::memory_order_relaxed));
 	}
 
 	LegsFrom GetLegsFrom()
