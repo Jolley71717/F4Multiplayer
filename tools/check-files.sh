@@ -269,6 +269,7 @@ flag|Download the tool [here](https://www.mediafire.com/file/abc123def/log_sanit
 flag|bare host: cdn.discordapp.com/attachments/1/2/fix.zip
 flag|https://media.discordapp.net/attachments/1/2/screenshot.png
 flag|join discord.gg/abcdef for the patch
+flag|https://discord.com/x/../invite/abcdef
 flag|https://drive.google.com/file/d/1AbCdEf/view?usp=sharing
 flag|https://bit.ly/3xYzAbc
 flag|Setup here: https://example.org/downloads/F4MP-Setup.EXE

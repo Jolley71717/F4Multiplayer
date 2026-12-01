@@ -16,6 +16,7 @@ Prints one line per flagged host, "<host> <why>", the host cut to [a-z0-9.-] so 
 markdown, and never the URL. Exit 0: nothing flagged, 1: flagged, 2: bad arguments."""
 
 import argparse
+import posixpath
 import re
 import sys
 import urllib.parse
@@ -83,9 +84,10 @@ def clean_host(host):
 
 def outside_host(host, path):
     """The OUTSIDE_HOSTS entry that host (and path) fall under, or None."""
+    path = posixpath.normpath("/" + path.lower())  # as a browser resolves "." and ".."
     for entry in OUTSIDE_HOSTS:
         name, _, prefix = entry.partition("/")
-        if (host == name or host.endswith("." + name)) and (not prefix or path.lower().startswith("/" + prefix)):
+        if (host == name or host.endswith("." + name)) and (not prefix or path.lstrip("/").startswith(prefix)):
             return entry
     return None
 
