@@ -620,7 +620,7 @@ _hang_list() {
 				if (at == "") why = "the hang watch logged no place for the main thread"
 				else if (at ~ /^0x/) why = "the main thread was outside every module (" at ")"
 				else if (k == 0) why = "no return address of its stack was logged"
-				else if (k >= cap) why = "the " k " return addresses logged are as many as the watch logs, so the mod could be further down the stack"
+				else if (k >= cap && !modnone) why = "the " k " return addresses logged are as many as the watch logs, so the mod could be further down the stack"
 				else if (unk) why = "a busy thread was at an unknown place"
 				else if (stk == "") why = "the hang watch did not say how much of the stack it read (a plugin from before it did), so the mod could be further down"
 				else if (!whole) why = "the hang watch did not read the stack to its base (" stk "), so the mod could be further down"
@@ -637,18 +637,21 @@ _hang_list() {
 		{ sub(/\r$/, "") }
 		!/\] Hang: / { next }
 		{ ts = substr($1, 2, 8) }
-		/\] \[W\] Hang: the game.s main thread .* for [0-9]+ s, / { out(); t = ts; n = $0; sub(/.* for /, "", n); ph = n; sub(/ s, .*/, "", n); sub(/^[0-9]+ s, /, "", ph); at = from = frame = ans = after = stk = bcut = badc = ""; mod = 0; k = 0; unk = 0; whole = 0; timed = 0; done = 0; next }
+		/\] \[W\] Hang: the game.s main thread .* for [0-9]+ s, / { out(); t = ts; n = $0; sub(/.* for /, "", n); ph = n; sub(/ s, .*/, "", n); sub(/^[0-9]+ s, /, "", ph); at = from = frame = ans = after = stk = bcut = badc = ""; mod = 0; modnone = 0; k = 0; unk = 0; whole = 0; timed = 0; done = 0; next }
 		t == "" { next }
 		/\] \[W\] Hang: it was at / {
-			s = $0; sub(/.*Hang: it was at /, "", s); at = s; sub(/;.*/, "", at)
+			s = $0; sub(/.*Hang: it was at /, "", s); ms = ""; if (match(s, /; mod frames?: .*$/)) { ms = substr(s, RSTART + 2); s = substr(s, 1, RSTART - 1) }; at = s; sub(/;.*/, "", at)
 			stk = stackread(s); whole = index(stk, "its stack read to its base (") == 1
 			c = s; if (!sub(/.*return addresses on its stack: /, "", c) || c == "none found") c = ""
 			k = split(c, a, ", "); from = (k >= 1 ? a[1] : "") (k >= 2 ? ", " a[2] : "") (k >= 3 ? ", " a[3] : "")
 			for (i = 1; i <= k; i++) if (badc == "" && a[i] !~ /^[^ ]+\+0x[0-9A-Fa-f]+$/) badc = a[i]
 			if (index(at, "F4Multiplayer.dll") == 1) { mod = 2; frame = at } else if ((fr = modframe(c)) != "") { if (mod < 1) mod = 1; frame = fr }
+			modnone = (ms ~ /^mod frames: none in /); if (mod < 1 && ms ~ /^mod frame: #/) { mod = 1; frame = "mod code further down (" ms ")" }
 			next }
 		/\] \[W\] Hang: thread [0-9]+ kept a processor / {
 			if (mod < 1 && (fr = modframe($0)) != "") { mod = 1; frame = fr " (where a busy thread was)" } if ($0 ~ /meanwhile, at an unknown place/) unk = 1
+			if (mod < 1 && match($0, /; mod frame: #[0-9]+ of [0-9]+$/)) { mod = 1; frame = "mod code (" substr($0, RSTART + 2) ", on a busy thread)" }
+			sub(/; mod frames?: .*$/, "")
 			s = $0; sub(/.* busy meanwhile, at /, "", s); bs = stackread(s); nb = $0; sub(/.*Hang: /, "", nb); sub(/ kept a processor.*/, "", nb)
 			if (bcut == "" && index(bs, "its stack read to its base (") != 1) bcut = nb ": " (bs == "" ? "not said" : bs)
 			timed = 1
@@ -1055,6 +1058,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "hang list: one fewer and nothing of the mod: the stack is known" "$(_hang_list "$d/hang-15.txt" | cut -f6,7)" "$(printf '0\t-')"
 	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: ${c16%, *}, F4Multiplayer.dll+0x99" 113 > "$d/hang-16mod.txt"
 	t "hang list: the mod's frame the 16th of 16: among the callers" "$(_hang_list "$d/hang-16mod.txt" | cut -f6,7)" "$(printf '1\tF4Multiplayer.dll+0x99')"
+	# the watch's own scan of the whole copied stack ("mod frames: none in N ..." / "mod frame: #D of N", appended to the line)
+	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frames: none in 40 return addresses (whole stack)" 113 > "$d/hang-16none.txt"
+	t "hang list: 16 return addresses, the whole stack scanned, none of the mod: the stack is known" "$(_hang_list "$d/hang-16none.txt" | cut -f4,5,6,7)" "$(printf 'win32u.dll+0x8C44\tFallout4.exe+0xC33001, Fallout4.exe+0xC33002, Fallout4.exe+0xC33003\t0\t-')"
+	HL_STACK='only the top 64 KB of its 130 KB stack read' hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frames: none in 40 return addresses (top of the stack only)" 113 > "$d/hang-16top.txt"
+	t "hang list: ... a stack read in part stays one that can't be said" "$(_hang_list "$d/hang-16top.txt" | cut -f6,7)" "$(printf '3\tthe hang watch did not read the stack to its base (only the top 64 KB of its 130 KB stack read), so the mod could be further down')"
+	hang_log 100 18 "win32u.dll+0x8C44; return addresses on its stack: $c16; mod frame: #20 of 40" 113 > "$d/hang-16deep.txt"
+	t "hang list: the mod's frame past the 16 logged: the mod's, never set aside" "$(_hang_list "$d/hang-16deep.txt" | cut -f4,6,7)" "$(printf 'win32u.dll+0x8C44\t1\tmod code further down (mod frame: #20 of 40)')"
+	{ hang_head 100 18; hl 100 W "it was at win32u.dll+0x8C44; its stack read to its base (9 KB); return addresses on its stack: Fallout4.exe+0x1; mod frames: none in 3 return addresses (whole stack)"; hl 100 W "thread 12 kept a processor 97% busy meanwhile, at Fallout4.exe+0x5; its stack read to its base (20 KB); return addresses on its stack: Fallout4.exe+0x2; mod frame: #30 of 50"; hl 113 I "the game answers again, after about 31 s"; } > "$d/hang-busydeep.txt"
+	t "hang list: the mod's frame deep on a busy thread: the mod's" "$(_hang_list "$d/hang-busydeep.txt" | cut -f6,7)" "$(printf '1\tmod code (mod frame: #30 of 50, on a busy thread)')"
 	hang_log 100 18 'win32u.dll+0x8C44; return addresses on its stack: none found' 113 > "$d/hang-nocallers.txt"
 	t "hang list: no return address logged: can't be said" "$(_hang_list "$d/hang-nocallers.txt" | cut -f6,7)" "$(printf '3\tno return address of its stack was logged')"
 	hang_log 100 18 '0x7FF612345678; return addresses on its stack: Fallout4.exe+0x1' 113 > "$d/hang-0x.txt"

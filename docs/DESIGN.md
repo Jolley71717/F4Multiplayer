@@ -73,6 +73,9 @@
   crash logger. The dump holds file paths and the Windows user name; it is for sending to the
   maintainer privately, never for a public issue. The one game value the watch reads is `Main`'s
   quit flag: once the game is quitting (its shutdown reads no messages for a while) the watch stops.
+  The hang watch also scans the whole copied stack (not only the 16 addresses it lists) for the plugin's own
+  image and logs "mod frames: none in N return addresses (whole stack)" or "mod frame: #D of N" on each such
+  line, so the rig's `hang_check` can judge a stack as deep as the log's list is long.
   The judgement is `src/HangDetector.h`, unit tested.
 - **Crash report:** `src/CrashWatch.cpp`, an unhandled-exception filter put in at plugin load (`bCrashReport`), in
   front of whatever filter was there (a crash logger that loaded before the plugin) and handing the exception on to
