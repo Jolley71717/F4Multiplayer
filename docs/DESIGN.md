@@ -485,7 +485,8 @@
 - The Settler base (0024A037) randomizes looks per spawn. Magnolia (0002268A) is consistent.
   Curie's 001846CB is her robot form.
 - Loading screens are tied to presentation. Setting `presentInterval = 0` while `LoadingMenu` is open
-  cuts load times substantially.
+  cuts load times substantially. The engine sets the interval itself from the screen's refresh rate (3 at 144 Hz, 2 at
+  64 Hz, the rig 2026-11-30); fast loading puts back only what it took (see "The game's speed").
 - `ModActorValue(kDamage, health, -x)` on the player kills them at 0 health (normal death and reload).
 - `TESQuest::SetStage` doesn't start a stopped quest; the console `setstage` does.
 - A hit queues the victim's reaction to its attacker (2231180, +CD6F70), run later by the task queue (2229323, at
@@ -5017,6 +5018,29 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   camera (0.001 or the shot's own). While VATS is up (its menu, or a shot playing out) a global time
   multiplier under 1 is set back to 1 each frame (`BSTimer::SetGlobalTimeMultiplier(1, true)`), unless the
   slowdown was already on the frame before VATS came up (Jet or the like).
+- The game's speed (GitHub #723: a host's game ran fast after a while, walking faster than a friend ran, its
+  animations and NPCs' voices rushed; the cause is not known yet). RealTime.cpp's `SetMultiplier` is the plugin's one
+  writer of the global time multiplier (real time VATS, the group's slow motion); nothing saves a "previous" multiplier
+  to restore it, so nothing of ours can compound it, and nothing of ours sets it above 1. The multiplier is not
+  guarded: nothing showed one was needed, and a guard would fight mods that slow time on purpose. The other way a game
+  runs fast is an uncapped frame rate: fast loading turns vsync off for loading screens (below), and before this saved whatever interval it
+  found as a screen opened and put that back as it closed, so with vsync already off at that moment (another mod
+  that turns it off for loading screens and heard the event first, then put its own back) it "put back" 0 for good.
+  `FastLoadCap::Keeper` now only puts back what it took: vsync found off is left so, a writer that set it meanwhile
+  wins, and vsync turned off again within 5 s of our putting it back (another mod that saved our 0) is set back once.
+  Vsync off outside loading screens for 10 s is said once in the log (`FastLoad: vsync is off outside loading
+  screens`) and never changed. On the rig (2026-11-30, 0.26.1, a real session, the renderer read from each game's
+  memory) the engine's interval was 3 on the host's 144 Hz screen and 2 on the VM's 64 Hz one, it came back after
+  every loading screen (coc, two back to back, a coc inside a loading screen, both games loading at once), and the
+  multiplier and its target stayed 1 through four VATS in and out: the host's own set-up never showed the speed-up.
+  A line every 5 minutes (`RealTime: time: mult= target= useTarget= slowdown= vats= session= fps= vsync= refresh=
+  ... multiplierWrites=`) puts both in a player's log. Rig checks: `smoke.sh --only vsync_other_mod` (the rig plays
+  another mod: vsync set to 0 just before a loading screen, through the dev `vsync 0` or tools/rig/vsync.ps1 on a
+  build without it, and put back while the screen is up; vsync must be the engine's after the load, and each round
+  must show the screen opened on the 0 (the build's foundOff count and its log line) or it is an inconclusive FAIL;
+  builds up to 0.26.1 fail, their 0 after the load proving the order) and `smoke.sh --only time_speed` (VATS, the
+  pause menu over VATS, loading screens and a while of play: the multiplier is what the host's rules make it in VATS
+  and 1 otherwise, and vsync the engine's; a game whose vsync was off before the test gets no vsync verdict).
 - VATS and the time scale (src/game/VatsTime.h, common/TimeScaleBook.h, src/game/RealTime.cpp; kReportTimeScale 83,
   kTimeScales 138, no protocol number of their own). Each game reports whether its player is in VATS (its menu, or a
   shot playing out) and the global time multiplier it runs at, at once when VATS comes up or goes down or the game
