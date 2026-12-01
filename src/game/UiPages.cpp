@@ -12,6 +12,7 @@
 #include "game/UiSettingsRows.h"
 #include "game/UiPanel.h"
 #include "game/VatsTargets.h"
+#include "game/WeaponFire.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
@@ -1163,24 +1164,9 @@ namespace UiPages
 		}
 
 		// --- Keybinds (the panel only: it can hear a key). Hotkeys and Voice read the settings as they go, so a change is
-		// live at once, and it goes to the ini as the rest of the settings do.
-		struct Keybind
-		{
-			const char* name;  // the key of its name
-			std::uint32_t Config::Settings::*value;
-			const char* key;
-		};
-		constexpr std::array<Keybind, 9> KEYBINDS{ {
-			{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
-			{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
-			{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
-			{ "menu.kb_ping", &Config::Settings::keyPing, "iKeyPing" },
-			{ "menu.kb_where", &Config::Settings::keyWhere, "iKeyWhere" },
-			{ "menu.kb_point", &Config::Settings::keyEmotePoint, "iKeyEmotePoint" },
-			{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
-			{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
-			{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
-		} };
+		// live at once, and it goes to the ini as the rest of the settings do. The table is UiSettingsRows's.
+		using UiSettingsRows::Keybind;
+		using UiSettingsRows::KEYBINDS;
 		std::string KeyText(std::uint32_t a_vk)
 		{
 			return a_vk == 0 ? Text::Get("menu.key_off") : UiKeyNames::Display(a_vk) + ")";  // W), as the game's Controls page has it
@@ -1226,59 +1212,135 @@ namespace UiPages
 		}
 
 		void ShowSessionOptions(std::size_t a_page);
+		void ShowSessionOptions(std::size_t a_page);
+		void ShowGroupPage(std::size_t a_page);
+		void ShowChoicePage(std::size_t a_page);
 
-		// One of the two pages of switches (UiSettingsRows): the player's own, or the rules of a session they host.
-		void ShowToggles(bool a_host, std::size_t a_page)
+		UiSettingsRows::Page       shownGroup = UiSettingsRows::Page::kSeeing;  // the page of settings showing (ShowGroupPage)
+		const UiSettingsRows::Row* choosing = nullptr;                          // the setting whose values are showing (ShowChoicePage)
+
+		// What the pages of the host's rules say of them: whose they are, and in a friend's session, that the friend's are in play.
+		std::string RulesBody()
 		{
-			const auto          again = a_host ? ShowSessionOptions : ShowSettings;
+			auto       body = Text::Get("menu.session_options_what");
+			const auto status = Session::GetStatus();
+			if (!status.hosting && status.link == Session::Status::Link::kJoined) {
+				body += "\n" + Text::Get("menu.session_options_joined");
+			}
+			return body;
+		}
+
+		// A setting set to one of its values: in the running game at once (read as the ini's line is read, its limits
+		// included), in the ini for next time, and in the hooks that keep a copy of their own (they ask from any thread).
+		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)
+		{
+			auto& settings = Config::Mutable();
+			bool  warned = false;
+			UiSettingsRows::Apply(a_row, a_option, settings, &warned);
+			if (warned) {
+				REX::WARN("Menu: {} = {} did not read as a value of its own", a_row.key, a_row.options[a_option].value);
+			}
+			Config::Write(a_row.key, a_row.options[a_option].value);
+			const std::string_view key = a_row.key;
+			if (key == "bVatsSkipsFriends") {
+				VatsTargets::SetSkipFriends(settings.vatsSkipsFriends);
+			} else if (key == "bVatsSkipsFriendsCompanions") {
+				VatsTargets::SetSkipFriendsCompanions(settings.vatsSkipsFriendsCompanions);
+			} else if (key == "bGrenadeInHand") {
+				WeaponFire::SetHandThrowables(settings.grenadeInHand);
+			} else if (key == "bFriendShotTrails") {
+				WeaponFire::SetShotTrails(settings.friendShotTrails);
+			}
+		}
+
+		// A page of settings (UiSettingsRows): each shows its value; a press flips one of two values, or opens the choice of more.
+		void ShowGroup(UiSettingsRows::Page a_group, std::size_t a_page)
+		{
+			shownGroup = a_group;
+			const bool          host = UiSettingsRows::IsHost(a_group);
 			const auto&         settings = Config::Get();
-			std::string         body = a_host && inPanel ? Text::Get("menu.session_options_what") : std::string{};
+			std::string         body = host && inPanel ? RulesBody() : std::string{};
 			std::vector<Button> entries;
-			for (const auto& toggle : UiSettingsRows::TOGGLES) {
-				if (toggle.host != a_host) {
+			for (const auto& row : UiSettingsRows::ROWS) {
+				if (row.page != a_group) {
 					continue;
 				}
-				const bool on = settings.*toggle.value;
-				const auto name = Text::Get(toggle.name);
+				const auto name = Text::Get(row.name);
+				const auto state = UiSettingsRows::Shown(row, settings);
 				if (!inPanel) {
-					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", OnOff(on) }, { "what", Text::Get(toggle.what) } });
+					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", state }, { "what", Text::Get(row.what) } });
 				}
-				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", OnOff(on) } }), [&toggle, a_page, again] {
-									   auto&      s = Config::Mutable();
-									   const bool now = !(s.*toggle.value);
-									   s.*toggle.value = now;
-									   Config::Write(toggle.key, now ? toggle.onValue : toggle.offValue);
-									   // VATS's hook keeps its own copy (it asks from any thread): given the new one at once.
-									   if (toggle.value == &Config::Settings::vatsSkipsFriends) {
-										   VatsTargets::SetSkipFriends(now);
-									   } else if (toggle.value == &Config::Settings::vatsSkipsFriendsCompanions) {
-										   VatsTargets::SetSkipFriendsCompanions(now);
+				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", state } }), [&row, a_page] {
+									   if (row.options.size() == 2) {
+										   Choose(row, UiSettingsRows::Next(row, Config::Get()));
+										   nextPage.keepRow = true;
+										   ShowGroupPage(a_page);
+									   } else {
+										   choosing = &row;
+										   ShowChoicePage(0);
 									   }
-									   nextPage.keepRow = true;
-									   again(a_page);
 								   },
-					inPanel ? Text::Get(toggle.what) : std::string{} });
-			}
-			if (!a_host) {
-				if (inPanel) {
-					entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
-				}
-				entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
+					inPanel ? Text::Get(row.what) : std::string{} });
 			}
 			body += (body.empty() ? "" : "\n") + Text::Get("menu.settings_saved");
-			ShowPaged(body, std::move(entries), a_page, again, a_host ? Button{ Text::Get("menu.back"), [] { ShowSettings(0); } } : Button{ Text::Get("menu.back"), ShowMain });
+			Button back{ Text::Get("menu.back"), host ? std::function<void()>{ [] { ShowSessionOptions(0); } } : std::function<void()>{ [] { ShowSettings(0); } } };
+			ShowPaged(body, std::move(entries), a_page, ShowGroupPage, std::move(back));
 		}
 
-		// Settings: the player's own switches, the password, and the way to Session options.
+		void ShowGroupPage(std::size_t a_page)
+		{
+			ShowGroup(shownGroup, a_page);
+		}
+
+		// The values of a setting with more than two: the one it has marked; a press sets it and the page stays, showing so.
+		void ShowChoicePage(std::size_t a_page)
+		{
+			if (!choosing) {
+				ShowGroupPage(0);
+				return;
+			}
+			const auto&         row = *choosing;
+			const auto&         settings = Config::Get();
+			const auto          current = UiSettingsRows::Current(row, settings);
+			const auto          body = Text::Format("menu.setting_line", { { "name", Text::Get(row.name) }, { "state", UiSettingsRows::Shown(row, settings) }, { "what", Text::Get(row.what) } }) + "\n" +
+			                  Text::Get("menu.settings_saved");
+			std::vector<Button> entries;
+			for (std::size_t i = 0; i < row.options.size(); ++i) {
+				auto label = UiSettingsRows::Label(row, row.options[i]);
+				if (current == i) {
+					label = Text::Format("menu.option_now", { { "option", label } });
+				}
+				entries.push_back({ std::move(label), [&row, i, a_page] {
+									   Choose(row, i);
+									   nextPage.keepRow = true;
+									   ShowChoicePage(a_page);
+								   } });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowChoicePage, { Text::Get("menu.back"), [] { ShowGroupPage(0); } });
+		}
+
+		// Settings: the pages of the player's own settings, the password, and the way to Session options.
 		void ShowSettings(std::size_t a_page)
 		{
-			ShowToggles(false, a_page);
+			std::vector<Button> entries;
+			for (const auto group : UiSettingsRows::OWN_PAGES) {
+				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
+			}
+			if (inPanel) {
+				entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
+			}
+			entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
+			ShowPaged(Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSettings, { Text::Get("menu.back"), ShowMain });
 		}
 
-		// Session options: the rules of a session the player hosts, which everyone in it plays by.
+		// Session options: the pages of the rules of a session the player hosts, which everyone in it plays by.
 		void ShowSessionOptions(std::size_t a_page)
 		{
-			ShowToggles(true, a_page);
+			std::vector<Button> entries;
+			for (const auto group : UiSettingsRows::HOST_PAGES) {
+				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
+			}
+			ShowPaged(RulesBody() + "\n" + Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSessionOptions, { Text::Get("menu.back"), [] { ShowSettings(0); } });
 		}
 	}
 
