@@ -31,6 +31,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -152,6 +153,7 @@ namespace NpcSync
 		std::uint32_t                                        talksRefused = 0;
 		std::uint32_t                                        talksForced = 0;  // refused ones that needed the forced ending, not the menu's own cancel
 		std::vector<std::uint32_t>                           holding;        // loaded NPCs holding our player (Dialogue::Holds), as of the last scan
+		std::unordered_set<std::uint32_t>                    yieldedHolds;   // ...left unclaimed while a friend talks to them (TalkOwner::KeepsHold), logged once each
 		Clock::time_point                                    nextTalkClaim{};
 		// Workshop mode (SettlerCommand): the workbench our player is at, and its shared settlers as of the last scan.
 		std::uint32_t                                        commandBench = 0;
@@ -686,6 +688,12 @@ namespace NpcSync
 			// A settlement the host's game runs for us (the shared workshop): its settlers stay the host's, a job is a request.
 			const bool commandHostRuns = commandBench != 0 && WorkshopSync::HostRunsSettlement(commandBench);
 
+			// The scene our player is in, if it is of a quest the session shares: its NPCs stay claimed for it whoever talks to
+			// them (TalkOwner::KeepsHold).
+			const auto ourPlayer = RE::PlayerCharacter::GetSingleton();
+			const auto ourScene = ourPlayer ? ourPlayer->GetCurrentScene() : nullptr;
+			const auto sharedScene = ourScene && ourScene->parentQuest && QuestSync::SharesHere(ourScene->parentQuest) ? ourScene : nullptr;
+
 			const auto lists = RE::ProcessLists::GetSingleton();
 			// Our companions no other game runs (one made here at runtime too, in no list of the session's): what they throw
 			// and fire is ours to report (WeaponFire: their throws and shots arm its watches).
@@ -727,8 +735,17 @@ namespace NpcSync
 					loaded.insert(id);
 					// ... and the NPCs of a town's scene our game runs for the session (PlacedScenes): claimed as a
 					// conversation's speaker is, taken over if a friend's game ran them till now.
+					// Not one a friend is in a conversation with while it only holds us in a scene: their conversation needs it
+					// run in their game (TalkOwner::KeepsHold).
 					if ((Dialogue::Holds(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
-						holding.push_back(id);
+						const bool sharedQuest = sharedScene && actor->GetCurrentScene() == sharedScene;
+						if (TalkOwner::KeepsHold(peerTalks, localId, id, id == talkingTo && talkFirm, sharedQuest, a_now)) {
+							holding.push_back(id);
+							yieldedHolds.erase(id);
+						} else if (yieldedHolds.size() < 256 && yieldedHolds.insert(id).second) {
+							REX::INFO("NpcSync: {:08X} holds our player in a scene, but player {} is in a conversation with it: no longer claimed for our scene, so their game can take it over and it can talk there",
+								id, peerTalks.Holder(id, localId, a_now).value_or(0));
+						}
 					}
 
 					const auto owner = OwnerOf(id);
@@ -884,6 +901,7 @@ namespace NpcSync
 			talkFirm = false;
 			refusedTalk = 0;
 			holding.clear();
+			yieldedHolds.clear();
 			commanding.clear();
 			commandBench = 0;
 			sentFrames.clear();
@@ -2951,6 +2969,7 @@ namespace NpcSync
 		peerTalks.Clear();
 		refusedTalk = 0;
 		holding.clear();
+		yieldedHolds.clear();
 		commanding.clear();
 		commandBench = 0;
 		owned.clear();
