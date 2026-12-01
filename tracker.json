@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T12:21:35+00:00",
+ "updated": "2026-12-01T14:46:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3381,6 +3381,14 @@
    "stage": 7,
    "note": "Merged to main (PR 337) for 0.15.0",
    "pr": 337
+  },
+  {
+   "id": "mr658",
+   "title": "Corvega combat: NPC health differs 27/30 after the VM's shots in 0.27.0-rc1 soak round 2 (new since Nov)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "mrc3",
