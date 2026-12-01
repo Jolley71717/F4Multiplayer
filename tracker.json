@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T00:17:40+00:00",
+ "updated": "2026-12-01T01:51:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1676,6 +1676,14 @@
    "title": "Show a friend's workshop-mode preview (the piece being placed, before it's set down) so players can help each other line up builds",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "c3qg",
+   "title": "Containers and bodies start with different loot in each game: leveled item rolls aren't shared (GH #718)",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
