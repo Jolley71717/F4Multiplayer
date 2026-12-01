@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T06:14:24+00:00",
+ "updated": "2026-12-01T06:27:40+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3881,8 +3881,9 @@
    "title": "Stand-in shows a forward run for 0.2-0.45 s at the start of a back move after standing up",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 728
   },
   {
    "id": "r2av",
