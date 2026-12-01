@@ -3844,6 +3844,12 @@ namespace WorkshopSync
 		constexpr REL::ID WORKSHOP_GET_RECIPE{ 2194980 };
 		constexpr REL::ID PLACED_EVENT_SOURCE{ 2195289 };      // Workshop::QSource<Workshop::ItemPlacedEvent>()
 		constexpr REL::ID ADD_CONNECTION{ 2194998 };           // Workshop::ExtraData::AddConnection(TESObjectREFR&, TESObjectREFR&, TESObjectREFR* wire)
+		// PowerUtils::UpdateMovingWirelessItem(TESObjectREFR&, Workshop::ExtraData&) (1.11.240, read statically): on a radiator
+		// (the PowerRadiation value), GatherPotentialConnectionsAroundRadiator, and ConnectToRadiator for each receiver in its
+		// range it doesn't reach yet; then, only on a receiver (ItemIsPowerReceiver), its wireless link read again (RemoveConnection,
+		// UpdateWirelessConnection, PowerOff/PowerOn, SwitchLight). Run only on radiator ends that aren't receivers
+		// (SharedWorkshop::GathersReceivers): the receiver half unpowers a wired light outside workshop mode.
+		constexpr REL::ID UPDATE_MOVING_WIRELESS{ 2195088 };
 		// Workshop mode's current workbench (an ObjectRefHandle; null outside workshop mode): the budget, MakeReferenceStatic and
 		// the snapped-power check read it. Set to the piece's workbench for the finish, and put back after (BenchScope).
 		constexpr REL::ID CURRENT_WORKSHOP{ 4797241 };
@@ -6312,14 +6318,37 @@ namespace WorkshopSync
 			return engine.log;
 		}
 
+		// The radiator half of the engine's wiring, for one end of a new wire: an end that radiates power (a pylon, a conduit) and
+		// takes none itself gets PowerUtils::UpdateMovingWirelessItem, which connects the receivers in its range it doesn't reach
+		// yet (a light placed under a pylon that stood on an unpowered grid isn't always connected when it is placed; the
+		// engine's own wiring connects it then). A receiver end, or one that radiates nothing, is left alone (GathersReceivers).
+		// What was done, for the log ("" when nothing). The caller has the bench set as workshop mode's current one.
+		std::string GatherAtRadiator(RE::TESObjectREFR& a_end, RE::Workshop::ExtraData& a_data)
+		{
+			using update_t = void (*)(RE::TESObjectREFR&, RE::Workshop::ExtraData&);
+			static REL::Relocation<update_t> update{ UPDATE_MOVING_WIRELESS };
+			const auto                       values = RE::ActorValue::GetSingleton();
+			const auto                       radiation = values && values->powerRadation ? a_end.GetActorValue(*values->powerRadation) : 0.0f;
+			if (radiation <= 0.0f) {
+				return {};
+			}
+			const bool receiver = RE::PowerUtils::ItemIsPowerReceiver(&a_end);
+			if (!SharedWorkshop::GathersReceivers(radiation > 0.0f, receiver)) {
+				return std::format("{:08X}(radiates {:.0f}, a receiver: left)", a_end.GetFormID(), radiation);
+			}
+			update(a_end, a_data);
+			return std::format("{:08X}(radiates {:.0f}: its receivers gathered)", a_end.GetFormID(), radiation);
+		}
+
 		// A wire between two of our pieces, strung with SharedWorkshop::StringWire's steps: as wswire strings one (SplineUtils::
-		// ConnectSpline, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the wire static, the bench's
-		// totals and the placed event. Nothing after the connection decides an end's power again (SharedWorkshop.h, WireStep).
-		// The engine's own wiring (Workshop::PlaceCurrentReference) does run PowerUtils::UpdateMovingWirelessItem on both ends
-		// after AddConnection, but inside workshop mode; this path runs outside it, where nothing re-evaluates the light
-		// afterwards. The first version made that call here, and on the rig it unpowered the light the friend wired (out of the
-		// grid's powered set, PowerOff fired, the wired edge kept): don't add it back for parity. Its shape is reported once
-		// drawn (the moved-wire check), as a moved piece's wires are.
+		// ConnectSpline, Workshop::ExtraData::AddConnection, the bench link, the spline rebuilt), plus the radiator ends'
+		// receivers gathered, the wire static, the bench's totals and the placed event. Nothing after the connection decides an
+		// end's power again (SharedWorkshop.h, WireStep). The engine's own wiring (Workshop::PlaceCurrentReference) runs
+		// PowerUtils::UpdateMovingWirelessItem on both ends after AddConnection, but inside workshop mode; this path runs outside
+		// it, where on a receiver end the call unpowers the light (the first version made it on both ends, and on the rig the
+		// light the friend wired went dark: out of the grid's powered set, PowerOff fired, the wired edge kept). So it runs on
+		// radiator ends only (kRadiatorWireless, GatherAtRadiator), never on a receiver. Its shape is reported once drawn (the
+		// moved-wire check), as a moved piece's wires are.
 		struct WireEngine
 		{
 			RE::TESObjectREFR&       from;
@@ -6351,6 +6380,13 @@ namespace WorkshopSync
 					break;
 				case SharedWorkshop::WireStep::kConnect:
 					addConnection(&data, from, to, &wire);  // the grids merged and evaluated: the ends' power decided here
+					break;
+				case SharedWorkshop::WireStep::kRadiatorWireless:
+					for (const auto end : { &from, &to }) {
+						if (const auto done = GatherAtRadiator(*end, data); !done.empty()) {
+							log += std::format("({})", done);
+						}
+					}
 					break;
 				case SharedWorkshop::WireStep::kCount:
 					// Counted in the budget once its spline is drawn (CountWiresLater): the engine counts a placed wire's drawn 3D, and
@@ -6406,6 +6442,8 @@ namespace WorkshopSync
 				NewItemScope newItem;  // a new piece for MakeReferenceStatic
 				WireEngine   engine{ a_from, a_to, a_bench, *wire, *data, {} };
 				SharedWorkshop::StringWire(engine);  // the bench set as workshop mode's current one for every step
+				REX::INFO("WorkshopSync: wire {:08X} strung from {:08X} to {:08X} at workbench {:08X}: {}", wire->GetFormID(), a_from.GetFormID(), a_to.GetFormID(),
+					a_bench.GetFormID(), engine.log);
 			}
 			CheckWiresLater(&a_from, &a_bench);  // reported again with its shape once drawn
 			++wiresMadeHere;
@@ -10334,6 +10372,23 @@ namespace WorkshopSync
 		PushShared(request);
 		++wiresAsked;
 		return std::format("requested seq={} wire between player {}'s {:08X} and {:08X} at workbench {:08X}", *seq, from->first, from->second, to->second, benchId);
+	}
+
+	std::string GatherAtRadiatorsForDev(RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to, RE::TESObjectREFR& a_bench)
+	{
+		const auto data = WorkshopDataOf(&a_bench);
+		if (!data) {
+			return "no workshop data";
+		}
+		BenchScope  bench{ a_bench };
+		std::string log;
+		for (const auto end : { &a_from, &a_to }) {
+			if (auto done = GatherAtRadiator(*end, *data); !done.empty()) {
+				log += (log.empty() ? "" : " ") + done;
+			}
+		}
+		gridNamedFrame = ~0ull;
+		return log.empty() ? "no radiator end" : log;
 	}
 
 	void Reset()

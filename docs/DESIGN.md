@@ -5920,15 +5920,23 @@ spline is drawn (so a later scrap takes out what was put in), `MakeReferenceStat
 event (`SharedWorkshop::StringWire`, `WIRE_STEPS`). `AddConnection` decides the ends' power (it merges the grids and evaluates
 them at once), and no step after it may decide it again. The engine's own wiring has one more step: `Workshop::PlaceCurrentReference`
 (1.11.240), for a placed spline, runs `PowerUtils::UpdateMovingWirelessItem` (2195088) on both ends right after `AddConnection`,
-then the totals. It does that inside workshop mode, where a wired light still ends up lit. The host strings a friend's
-wire outside workshop mode: there, on a wired light no radiator reaches, the call takes it out of its grid's powered set and
-fires its PowerOff (the wired edge stays), and nothing turns the light back on. The first version copied the
-engine's order, and on the rig the light a friend wired stayed dark on the host and on the friend's copy while the host's grid
-kept both edges and said powered. So the call is left out, and adding it back "for parity with the engine" unpowers the light on
-this path (`KeepsEndPower` holds the order to that; its test's fake engine encodes this reading, so it guards the order, not the
-engine). A radiator end (a conduit or pylon) should lose nothing by it: `MakeReferenceStatic` already runs the same call on each
-piece as it is placed, which connects a radiator's receivers in range, and `AddConnection` carries those connections along when
-it merges the grids (the sharedws-power rig step's pylon check, `_sws_radiator`, is there to prove it; not yet run). The wire is reported again with its shape
+then the totals. The call has two halves (read statically). On a radiator (the PowerRadiation value: a pylon, a conduit) it
+gathers the receivers in range it doesn't reach yet (`GatherPotentialConnectionsAroundRadiator`, `ConnectToRadiator`). Then,
+only on a receiver (`ItemIsPowerReceiver`: a light, a beacon), it reads the end's wireless link again (`RemoveConnection`,
+`UpdateWirelessConnection`, PowerOff/PowerOn, `SwitchLight`). The engine runs it inside workshop mode, where a wired light still
+ends up lit. The host strings a friend's wire outside workshop mode: there, on a wired light no radiator reaches, the receiver
+half takes it out of its grid's powered set and fires its PowerOff (the wired edge stays), and nothing turns the light back on.
+The first version copied the engine's order, and on the rig the light a friend wired stayed dark on the host and on the friend's
+copy while the host's grid kept both edges and said powered. So a receiver end never gets the call (`kEndWireless` is never in
+`WIRE_STEPS`; `KeepsEndPower` holds the order to that; its test's fake engine encodes this reading, so it guards the order, not
+the engine). A radiator end that takes no power does get it, after the connection and before the totals (`kRadiatorWireless`,
+`GathersReceivers`, `GathersAfterConnect`; dev `wswire` runs the same on the host's own wire). Without it the rig's pylon check
+failed twice (2026-11-24): a light placed in range of a pylon that already stood on an unpowered grid with another receiver
+(there, a bulb the set-up's build left by accident) is on no grid at all, since `UpdateWirelessConnection` looks at the grids and
+then only at radiators no grid holds yet; the host's own wiring connects it when the pylon is wired, and the friend's wire left it
+dark in both games. `MakeReferenceStatic` runs the call as each piece is placed, which covers a light placed before its pylon,
+but not one placed after the pylon was on a grid. The check now builds that case on purpose (bulb A, the pylon, bulb B) for a
+friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
 are today.
 
@@ -5986,7 +5994,12 @@ copies up in this game (off by default); `wsstored <bench> [use <ref>]` shows a 
 takes one off it; `wsgrid`, `wsinfo` and `wspower` as before. The rig check
 `sharedws-power` (tools/rig/steps.sh, opt-in like `follow`) builds a generator on the host, a light from the VM, wires them from
 the VM through the request path, and asserts the host's grid holds all three, the VM's copies show powered, and the VM's grids
-name no copy and no runtime reference before and after an in-session save.
+name no copy and no runtime reference before and after an in-session save. Its pylon cases (`_sws_radiator`) put two unwired
+bulbs in a host pylon's range, one before the pylon and one after, and assert both powered on the host and lit on the VM, once
+for the VM's wire to the pylon (a request) and once for the host's own (`wswire`). The answer to a friend's wire the host's grid
+already joins says so (`workshop.shared.wire_already`), as does one to an end that takes no wire (`wire_no_end`): a friend's
+game can't see the host's grid, so its workshop mode lets a second wire be strung, and "couldn't be strung" sent a player back
+to string the same wire seven times.
 
 **A scrap (phase 2a).** A friend's Scrap on a copy of the host's piece goes the vanilla way up to the engine's own
 confirmation, and the confirmation's Yes asks the host instead of scrapping. The gates: with the host's `bSharedWorkshopEdit`
