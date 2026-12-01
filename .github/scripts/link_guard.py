@@ -3,11 +3,12 @@
 Throwaway accounts comment with a "fix" or a "log tool" to download from outside GitHub: an archive or program on a
 Discord CDN, a file locker or a shortener. A text is flagged when it has
   - a link to an archive or a program (.zip, .7z, .exe, .msi, .scr, .ps1, ...: ARCHIVE_OR_PROGRAM, also with a query
-    string such as ?ex=) on any host but GitHub's own attachment hosts (ALLOWED), or
+    string such as ?ex=), or a GitHub zipball, tarball or codeload download, outside the allowed hosts and paths
+    (ALLOWED_*), or
   - a link of any kind to a Discord upload or invite host, a file locker or a link shortener (OUTSIDE_HOSTS), with or
-    without http://.
-Files players attach through GitHub's own uploader (github.com/user-attachments/..., the githubusercontent hosts) and
-this repository's own files and release downloads are not flagged.
+    without http:// (without it, only with a path after the host).
+Files players attach through GitHub's own uploader (github.com/user-attachments/..., the githubusercontent hosts), this
+repository's releases and main branch, and F4SE's downloads are not flagged.
 
     python3 -I link_guard.py [--repo owner/name] [FILE]     the text from FILE, or from stdin
 
@@ -51,17 +52,28 @@ OUTSIDE_HOSTS = {
 # GitHub's own attachment hosts: files players attach with GitHub's uploader.
 ALLOWED_HOSTS = {"user-images.githubusercontent.com", "private-user-images.githubusercontent.com",
                  "objects.githubusercontent.com", "github-production-user-asset-6210df.s3.amazonaws.com"}
-# On github.com: the uploader's paths (new and old), and this repository's own files and releases (added from --repo,
-# also on raw.githubusercontent.com). Another repository's archives are flagged: the summary says which host, and
-# unhiding a comment is one click.
-ALLOWED_GITHUB_PATHS = [re.compile(r"^/user-attachments/(files|assets)/"),
-                        re.compile(r"^/[^/]+/[^/]+/files/\d+/")]
+# F4SE, which players install and link: its own site, and its releases on GitHub.
+ALLOWED_DOWNLOAD_HOSTS = {"f4se.silverlock.org"}
+# Paths allowed per GitHub host: the uploader's (new and old) on github.com, F4SE's releases, and this repository's
+# releases and main branch (added from --repo). Not any ref of this repository: GitHub serves a commit pushed to any
+# fork under the parent's path too. Another repository's archives, and GitHub's zipball, tarball and codeload
+# downloads, are flagged: the summary says which host, and unhiding a comment is one click.
+ALLOWED_GITHUB_PATHS = {
+    "github.com": [re.compile(r"^/user-attachments/(files|assets)/"), re.compile(r"^/[^/]+/[^/]+/files/\d+/"),
+                   re.compile(r"^/ianpatt/f4se/releases/download/")],
+    "raw.githubusercontent.com": [],
+}
+# GitHub downloads whose path has no file extension
+GITHUB_ARCHIVE_PATH = re.compile(r"^/[^/]+/[^/]+/(zipball|tarball)(/|$)")
 
-# A link: with a scheme, or starting with www. (GitHub links both).
-LINK = re.compile(r"""(?i)\b(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"'`\\\]\[(){}|]+""")
-# A bare host and path (no scheme): "cdn.discordapp.com/attachments/...". Checked only against OUTSIDE_HOSTS: a bare
-# "F4Multiplayer-0.26.1.zip" is a file name, not a host on the .zip domain.
-BARE = re.compile(r"""(?i)(?<![\w.@/-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(/[^\s<>"'`\\\]\[(){}|]*)?""")
+# A link: with a scheme, or starting with www. (GitHub links both). The scheme's and a host's lengths are bounded so a
+# long run of letters and dots can't make the search quadratic (a comment holds up to 65,536 characters).
+LINK = re.compile(r"""(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.)[^\s<>"'`\\\]\[(){}|]+""")
+# A bare host and path (no scheme): "cdn.discordapp.com/attachments/...". It must have a path, so prose and code
+# ("this->s.id") don't match, and it is checked only against OUTSIDE_HOSTS: a bare "F4Multiplayer-0.26.1.zip" is a
+# file name, not a host on the .zip domain.
+BARE = re.compile(r"""(?i)(?<![\w.@/>-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,10}[a-z]{2,63})"""
+                  r"""(/[^\s<>"'`\\\]\[(){}|]*)""")
 
 
 def clean_host(host):
@@ -88,9 +100,11 @@ def names_a_file(text):
 
 def check(text, repo=""):
     """[(host, why)] for each flagged link in text, one per host and reason."""
-    allowed_paths = list(ALLOWED_GITHUB_PATHS)
+    allowed_paths = {host: list(paths) for host, paths in ALLOWED_GITHUB_PATHS.items()}
     if re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
-        allowed_paths.append(re.compile("^/" + re.escape(repo.lower()) + "/"))
+        own = "^/" + re.escape(repo.lower())
+        allowed_paths["github.com"].append(re.compile(own + r"/(releases/download|(blob|tree|raw)/main)/"))
+        allowed_paths["raw.githubusercontent.com"].append(re.compile(own + r"/(refs/heads/)?main/"))
     found = []
 
     def add(host, why):
@@ -114,16 +128,17 @@ def check(text, repo=""):
         if entry:
             add(host, "download, invite or shortener host")
             continue
-        if host in ALLOWED_HOSTS:
+        if host in ALLOWED_HOSTS or host in ALLOWED_DOWNLOAD_HOSTS:
             continue
-        on_github = host in ("github.com", "www.github.com", "raw.githubusercontent.com")
-        if on_github and any(p.search(path.lower()) for p in allowed_paths):
+        github = "github.com" if host == "www.github.com" else host
+        if any(p.search(path.lower()) for p in allowed_paths.get(github, [])):
             continue
         query = [value for _, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)]
-        if names_a_file(parts.path) or any(names_a_file(v) for v in query) or host.endswith((".zip", ".mov")):
+        if (names_a_file(parts.path) or any(names_a_file(v) for v in query) or host.endswith((".zip", ".mov"))
+                or host == "codeload.github.com" or (github == "github.com" and GITHUB_ARCHIVE_PATH.search(path))):
             add(host, "link to an archive or program outside GitHub's attachments")
     for match in BARE.finditer(text):
-        host, path = match.group(1).lower(), match.group(2) or "/"
+        host, path = match.group(1).lower(), match.group(2)
         if outside_host(host, path):
             add(host, "download, invite or shortener host")
     return found

@@ -1,17 +1,19 @@
 # Hides the usual malware spam: a comment from a throwaway account offering a "fix" or a "log tool" to download from a
 # Discord CDN, a file locker or a link shortener, or any archive or program hosted outside GitHub's own attachments. The
 # rules are in .github/scripts/link_guard.py (checked by tools/check-files.sh); files players attach with GitHub's own
-# uploader, and this repository's own files and releases, are never flagged.
-#   comment  (on an issue, a pull request's conversation or code, a discussion) hidden as spam with GraphQL's
-#            minimizeComment: reversible ("Show comment", then "Unhide"), nothing is deleted, no reply is posted.
+# uploader, this repository's releases and main branch, and F4SE's downloads are never flagged.
+#   comment  (on an issue, a pull request's conversation or code, a discussion) or a pull request review: hidden as spam
+#            with GraphQL's minimizeComment, which is reversible ("Show comment", then "Unhide"). Nothing is deleted
+#            and no reply is posted.
 #   issue    an issue's own text can't be hidden: it gets the `suspicious-link` label instead.
 # The run's summary names the comment or issue and the flagged hosts (never the URL), so the maintainer can look.
-# The repository owner's and bots' text is not checked.
+# The repository owner's and bots' text is not checked. Not covered: discussion and pull request descriptions (an
+# outside pull request is vetted anyway) and commit comments.
 # The text is read from the event's JSON file with jq, never put into a script's text, and nothing from it but a
-# flagged host cut to [a-z0-9.-] reaches the summary. Only main's link_guard.py runs: issue and comment events run this
-# file from the default branch, and the checkout is that branch's .github/scripts, never a pull request's code.
-# A review comment on a fork's pull request comes with a read-only token: hiding it fails, the run goes red, and the
-# summary (written first) still says what was found.
+# flagged host cut to [a-z0-9.-] reaches the summary. The checkout is always main's .github/scripts, never a pull
+# request's code. Issue and comment events run this file from main; a pull request's review and review-comment events
+# run the pull request's own copy of it, which for a fork comes with a read-only token and no secrets: hiding then
+# fails, the run goes red, and the summary (written first) still says what was found.
 name: link-guard
 
 on:
@@ -19,24 +21,29 @@ on:
     types: [created, edited]
   issues:
     types: [opened, edited]
+  pull_request_review:
+    types: [submitted, edited]
   pull_request_review_comment:
     types: [created, edited]
   discussion_comment:
     types: [created, edited]
 
 permissions:
-  contents: read      # main's .github/scripts
-  issues: write       # hide issue comments, label issues
-  pull-requests: write  # hide pull request comments
-  discussions: write  # hide discussion comments
+  contents: read        # main's .github/scripts
+  issues: write         # hide issue comments, label issues
+  pull-requests: write  # hide pull request comments and reviews
+  discussions: write    # hide discussion comments
 
 jobs:
   check:
+    # the author of the text this event is about: the issue, the review or the comment
     if: >-
       (github.event_name == 'issues' && github.event.issue.user.login != github.repository_owner
         && github.event.issue.user.type != 'Bot')
-      || (github.event_name != 'issues' && github.event.comment.user.login != github.repository_owner
-        && github.event.comment.user.type != 'Bot')
+      || (github.event_name == 'pull_request_review' && github.event.review.user.login != github.repository_owner
+        && github.event.review.user.type != 'Bot')
+      || (github.event_name != 'issues' && github.event_name != 'pull_request_review'
+        && github.event.comment.user.login != github.repository_owner && github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -55,8 +62,19 @@ jobs:
         id: check
         run: |
           set -euo pipefail
-          if [ "$EVENT" = issues ]; then field=.issue.body; else field=.comment.body; fi
-          jq -r "$field // \"\"" "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.txt"
+          case "$EVENT" in
+            issues) item=.issue ;;
+            pull_request_review) item=.review ;;
+            *) item=.comment ;;
+          esac
+          jq -r "$item.body // \"\"" "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.txt"
+          # GitHub's own URL and id for the item, checked so they can go into the summary and the mutation as they are
+          where=$(jq -r "$item.html_url // \"\"" "$GITHUB_EVENT_PATH")
+          node=$(jq -r "$item.node_id // \"\"" "$GITHUB_EVENT_PATH")
+          [[ "$where" =~ ^https://github\.com/[A-Za-z0-9._/#-]+$ ]] || where="(no URL in the event)"
+          [[ "$node" =~ ^[A-Za-z0-9_=-]+$ ]] || node=""
+          echo "where=$where" >> "$GITHUB_OUTPUT"
+          echo "node=$node" >> "$GITHUB_OUTPUT"
           status=0
           python3 -I trusted/.github/scripts/link_guard.py --repo "$REPO" "$RUNNER_TEMP/body.txt" \
             > "$RUNNER_TEMP/found.txt" || status=$?
@@ -69,11 +87,10 @@ jobs:
       - name: Say what was found
         if: steps.check.outputs.flagged == 'true'
         env:
-          # GitHub's own URLs for the comment or the issue, not text anyone wrote
-          WHERE: ${{ github.event_name == 'issues' && github.event.issue.html_url || github.event.comment.html_url }}
+          WHERE: ${{ steps.check.outputs.where }}
         run: |
           set -euo pipefail
-          what="Comment hidden as spam"
+          what="Hidden as spam"
           if [ "$EVENT" = issues ]; then what="Issue labelled \`suspicious-link\`"; fi
           {
             echo "### Outside download link"
@@ -84,16 +101,16 @@ jobs:
             echo
             sed 's/^/- /' "$RUNNER_TEMP/found.txt"
             echo
-            echo "A false positive: unhide the comment (its menu, Unhide) or take the label off."
+            echo "A false positive: unhide it (its menu, Unhide) or take the label off."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Hide the comment as spam
+      - name: Hide it as spam
         if: steps.check.outputs.flagged == 'true' && github.event_name != 'issues'
         env:
-          NODE_ID: ${{ github.event.comment.node_id }}
+          NODE_ID: ${{ steps.check.outputs.node }}
         run: |
           set -euo pipefail
-          [[ "$NODE_ID" =~ ^[A-Za-z0-9_=-]+$ ]] || { echo "::error::the comment's node id is not one"; exit 1; }
+          [ -n "$NODE_ID" ] || { echo "::error::no node id in the event"; exit 1; }
           gh api graphql -f id="$NODE_ID" -f query='
             mutation($id: ID!) {
               minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } }

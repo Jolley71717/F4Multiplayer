@@ -275,6 +275,10 @@ flag|Setup here: https://example.org/downloads/F4MP-Setup.EXE
 flag|percent-encoded: https://files.example.net/get/f%69x%2Ezip
 flag|in a query: https://dl.example.net/get?file=patch.7z
 flag|another repository's release: https://github.com/someone/thing/releases/download/v1/fix.7z
+flag|a branch named files: https://raw.githubusercontent.com/someone/thing/files/1/fix.zip
+flag|a fork's commit under this repository's path: https://raw.githubusercontent.com/Jolley71717/F4Multiplayer/0123abc/fix.zip
+flag|https://github.com/Jolley71717/F4Multiplayer/archive/0123abc.zip
+flag|https://github.com/someone/thing/zipball/main
 clean|My logs: https://github.com/user-attachments/files/34226735/F4Multiplayer-logs.zip
 clean|Screenshot: https://github.com/user-attachments/assets/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b
 clean|old upload: https://github.com/Jolley71717/F4Multiplayer/files/12345678/F4Multiplayer.log.zip
@@ -283,6 +287,8 @@ clean|See https://www.nexusmods.com/fallout4/mods/109812?tab=files and https://g
 clean|Release: https://github.com/Jolley71717/F4Multiplayer/releases/download/v0.26.1/F4Multiplayer-0.26.1.zip
 clean|The script: https://github.com/Jolley71717/F4Multiplayer/blob/main/dist/F4Multiplayer-report.ps1
 clean|I unpacked F4Multiplayer-0.26.1.zip and ran F4MPServer.exe, then mailed someone@mega.nz
+clean|F4SE: https://f4se.silverlock.org/beta/f4se_0_06_23.7z or https://github.com/ianpatt/f4se/releases/download/v0.7.2/f4se_0_07_02.7z
+clean|code, not a link: if (this->s.id == player's.id) return;
 clean|no links at all
 EOF
 else
