@@ -26,7 +26,7 @@ namespace DeathDrops
 
 		DeathDropRules::Book              book;
 		std::unordered_set<std::uint32_t> logged;
-		std::uint32_t                     putBack = 0, failed = 0, held = 0, ashLeft = 0;
+		std::uint32_t                     putBack = 0, failed = 0, held = 0, ashLeft = 0, trimmed = 0;
 
 		// Each death's two events (the fall's start, then its end), for any actor but our player: a friend's copies and
 		// stand-ins too (WorldSync's sink leaves puppets out; their drops are the same problem). Only the ID is taken here.
@@ -132,21 +132,60 @@ namespace DeathDrops
 			}
 		}
 
-		// How many of a_base the actor's inventory holds (every stack, equipped or not).
-		std::int64_t Holds(RE::TESObjectREFR* a_actor, std::uint32_t a_base)
+		// The actor's inventory: each stack's base and count, equipped or not.
+		DeathDropRules::Inventory InventoryOf(RE::TESObjectREFR* a_actor)
 		{
-			const auto list = a_actor->inventoryList;
-			if (!list || a_base == 0) {
-				return 0;
+			DeathDropRules::Inventory out;
+			const auto                list = a_actor->inventoryList;
+			if (!list) {
+				return out;
 			}
-			std::int64_t n = 0;
 			RE::BSAutoReadLock l{ list->rwLock };
 			for (auto& entry : list->data) {
-				if (entry.object && entry.object->GetFormID() == a_base) {
-					n += entry.GetCount();
+				if (entry.object) {
+					out.push_back({ entry.object->GetFormID(), static_cast<std::int64_t>(entry.GetCount()) });
 				}
 			}
-			return n;
+			return out;
+		}
+
+		std::string Listed(const DeathDropRules::Inventory& a_items)
+		{
+			std::string out;
+			for (const auto& c : a_items) {
+				out += std::format("{}{:08X} x{}", out.empty() ? "" : ", ", c.item, c.count);
+			}
+			return out;
+		}
+
+		// What the body's put-backs brought into it past their drops (DeathDropRules::Surplus: the rounds the engine's pickup
+		// of a gun hands over), taken back out, through the same gear rules and item-work gate as the pickup. True when nothing
+		// is owed now; false while it waits (nothing else is asked of the body until it is done).
+		bool GiveBack(RE::Actor* a_actor, std::uint32_t a_id)
+		{
+			const auto owed = book.Owed(a_id);
+			if (owed.empty()) {
+				return true;
+			}
+			if (!Equipment::MayChange(a_actor, OwnGear::Change::kDeathDrop) || !Equipment::ReadyForItems(a_actor, "DeathDrops give-back")) {
+				return false;
+			}
+			const auto held = InventoryOf(a_actor);
+			for (const auto& extra : owed) {
+				const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(extra.item);
+				// never more than the body holds of it now (a player may have taken some since)
+				const auto count = (std::min)(extra.count, DeathDropRules::Total(held, extra.item));
+				if (!object || count <= 0) {
+					continue;
+				}
+				RE::TESObjectREFR::RemoveItemData data{ object, static_cast<std::int32_t>((std::min)(count, std::int64_t{ DeathDropRules::MAX_COUNT })) };
+				a_actor->RemoveItem(data);
+				trimmed += static_cast<std::uint32_t>(count);
+			}
+			Equipment::ItemWorkDone(a_actor);
+			book.GaveBack(a_id);
+			REX::INFO("DeathDrops: {:08X}'s put-back brought in what the body never held ({}): taken back out", a_id, Listed(owed));
+			return true;
 		}
 
 		bool LyingLoose(RE::Actor* a_actor, std::uint32_t a_key)
@@ -167,7 +206,7 @@ namespace DeathDrops
 			const auto baseId = base ? base->GetFormID() : 0;
 			const auto count = CountOf(a_ref);
 			const auto itemId = a_ref->GetFormID();
-			book.Asked(a_id, a_key, baseId, Holds(a_actor, baseId));
+			book.Asked(a_id, a_key, baseId, count, InventoryOf(a_actor));
 			a_actor->PickUpObject(a_ref, count, false);
 			Equipment::ItemWorkDone(a_actor);
 			if (logged.size() < LOGGED || logged.contains(a_id)) {
@@ -177,8 +216,9 @@ namespace DeathDrops
 		}
 
 		// One watched body. First the drops asked for on earlier sweeps, judged by what the body holds now (DeathDropRules::
-		// Book::Settle), whether its dropped-item list still names them or not. Then the drops the list names that were never
-		// asked for. At most one ask a sweep: the next waits for this one's item work to settle (ItemWork.h).
+		// Book::Settle), whether its dropped-item list still names them or not; what a landing brought past its drop (a gun's
+		// rounds) is taken back out before anything else is asked. Then the drops the list names that were never asked for. At
+		// most one piece of item work a sweep: the next waits for this one's to settle (ItemWork.h).
 		void Sweep(std::uint32_t a_id, Clock::time_point a_now)
 		{
 			using DeathDropRules::Step;
@@ -188,7 +228,7 @@ namespace DeathDrops
 			}
 			const auto drops = DroppedBy(actor);
 			const auto asking = book.Asking(a_id);
-			if (drops.empty() && asking.empty()) {
+			if (drops.empty() && asking.empty() && book.Owed(a_id).empty()) {
 				return;
 			}
 			if (WorldSync::ContainerMenuOn(a_id)) {
@@ -201,11 +241,16 @@ namespace DeathDrops
 				}
 				return;
 			}
-			bool asked = false;
+			if (!GiveBack(actor, a_id)) {
+				return;  // what an earlier put-back brought in goes out first
+			}
+			const auto now = InventoryOf(actor);
+			bool       asked = false;
+			std::optional<std::uint32_t> again;  // the first drop still lying after its pickup: asked again this sweep
 			for (const auto& pending : asking) {
 				const auto ref = HandleOf(pending.key).get();
 				const bool lying = LyingLoose(actor, pending.key);
-				switch (book.Settle(a_id, pending.key, lying, Holds(actor, pending.base))) {
+				switch (book.Settle(a_id, pending.key, lying, now)) {
 				case Step::kLanded:
 					++putBack;
 					break;
@@ -215,14 +260,21 @@ namespace DeathDrops
 						DeathDropRules::TRIES);
 					break;
 				case Step::kTry:
-					if (!asked) {
-						asked = true;
-						Ask(actor, a_id, pending.key, ref.get());
+					if (!again) {
+						again = pending.key;
 					}
 					break;
 				default:
 					break;
 				}
+			}
+			if (!book.Owed(a_id).empty()) {
+				GiveBack(actor, a_id);  // a landing just now brought more than its drop: that goes out before any other ask
+				return;
+			}
+			if (again) {
+				asked = true;
+				Ask(actor, a_id, *again, HandleOf(*again).get().get());
 			}
 			const bool ash = actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef);
 			for (const auto& [handle, key] : drops) {
@@ -297,7 +349,8 @@ namespace DeathDrops
 
 	std::string Describe()
 	{
-		return std::format("deathDrops={} deathDropsFailed={} deathDropsHeld={} deathDropsAsh={} deathDropsWatched={}", putBack, failed, held, ashLeft, book.Size());
+		return std::format("deathDrops={} deathDropsFailed={} deathDropsHeld={} deathDropsAsh={} deathDropsTrimmed={} deathDropsWatched={}", putBack, failed, held, ashLeft, trimmed,
+			book.Size());
 	}
 
 	std::string DescribeBody(std::uint32_t a_refId)

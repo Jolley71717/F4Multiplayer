@@ -25,12 +25,50 @@ done
 ps=""
 for p in pwsh powershell; do command -v "$p" >/dev/null 2>&1 && { ps=$p; break; }; done
 
+# A missing `}` that a later extra `}` balances parses: the functions after it are defined only inside the one above,
+# when it runs, and a call of them before that is "command not found" (an empty result a check may take as a pass: the
+# rig's death-drop checks, #732). bash --pretty-print (5.2+) prints the parsed script without running it, a top-level
+# function from its "name () " line at column 0 to its "}" at column 0: a function our source starts at column 0 (meant
+# as a top-level one) that it prints indented inside such a body was nested by a missing brace. One inside a top-level
+# if or a here-document is not.
+pretty=0
+if bash --pretty-print -c ':' >/dev/null 2>&1; then pretty=1; fi
+nested_functions() {  # nested_functions <file>: "<name> (line N)" for each column-0 function that parses as nested
+	local text parsed inner top
+	text=$(tr -d '\r' < "$1")
+	parsed=$(bash --pretty-print <<<"$text" 2>/dev/null)
+	inner=$(awk '
+		/^[A-Za-z_][A-Za-z0-9_:.-]* \(\) *$/ { body = 1; next }
+		/^\} *$/ { body = 0; next }
+		body && /^[ \t]+[A-Za-z_][A-Za-z0-9_:.-]* \(\) *$/ { sub(/^[ \t]+/, ""); sub(/ \(\) *$/, ""); print }' <<<"$parsed")
+	[ -n "$inner" ] || return 0
+	top=$(sed -nE 's/^([A-Za-z_][A-Za-z0-9_:.-]*) \(\) *$/\1/p' <<<"$parsed")
+	# by name: a name defined in a function on purpose (indented) and again at the top level is nested only when the source
+	# has more of it at column 0 than the parse has at the top level
+	grep -nE '^[A-Za-z_][A-Za-z0-9_:.-]*[[:space:]]*\(\)[[:space:]]*(\{|$)' <<<"$text" | sed -nE 's/^([0-9]+):([A-Za-z_][A-Za-z0-9_:.-]*).*/\2 \1/p' |
+		while read -r name line; do
+			grep -qxF -- "$name" <<<"$inner" || continue
+			written=$(grep -cE "^${name}[[:space:]]*\(\)[[:space:]]*(\{|\$)" <<<"$text")
+			parsed_top=$(grep -cxF -- "$name" <<<"$top")
+			[ "$written" -le "$parsed_top" ] || echo "$name (line $line)"
+		done
+}
+
 structured=()
 scripts=()
 for f in "${files[@]}"; do
 	case "$f" in
 		# the rig scripts are checked out with CRLF (they run on Windows): bash -n reads them as Git Bash runs them
-		*.sh) out=$(tr -d '\r' < "$f" | bash -n 2>&1) || fail "$f" "shell syntax: ${out//$'\n'/ }" ;;
+		*.sh)
+			if ! out=$(tr -d '\r' < "$f" | bash -n 2>&1); then
+				fail "$f" "shell syntax: ${out//$'\n'/ }"
+			elif [ $pretty -eq 0 ]; then
+				missing_tool "$f" "bash 5.2+ (--pretty-print) to find a function nested by a missing }"
+			else
+				nested=$(nested_functions "$f")
+				[ -z "$nested" ] || fail "$f" "defined inside the function above it (a missing } before it?): ${nested//$'\n'/, }"
+			fi
+			;;
 		*.ps1) scripts+=("$f") ;;
 		*) structured+=("$f") ;;
 	esac

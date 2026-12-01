@@ -19,7 +19,8 @@ namespace DeathDrops
 
 	// For `net status`: deathDrops=<drops put back> deathDropsFailed=<drops still lying after every pickup asked>
 	// deathDropsHeld=<bodies whose put-back waited for our player's loot menu on them> deathDropsAsh=<bodies turned to ash,
-	// their drops left> deathDropsWatched=<bodies watched now>.
+	// their drops left> deathDropsTrimmed=<items a put-back brought in past its drop (a gun's rounds), taken back out>
+	// deathDropsWatched=<bodies watched now>.
 	[[nodiscard]] std::string Describe();
 
 	// For the dev channel (`deathdrops <ref>`): the entries of that actor's dropped-item list, each with its base, whether it

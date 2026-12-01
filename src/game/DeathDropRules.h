@@ -33,7 +33,11 @@
 // A pickup is judged on a later sweep (the engine may finish it a frame or two late) by what the body holds, not by its
 // dropped-item list (the engine may take the entry out as it picks the item up): more of the drop's base than before the first
 // ask is put back, and is never asked again (a late pickup must not add a second one). Still lying and not in the body, it is
-// asked again: only after TRIES asks is it counted failed and left. Each body keeps its own drops' state, keyed by the drop's
+// asked again: only after TRIES asks is it counted failed and left. A put-back adds the drop to the body and nothing else:
+// the engine's pickup of a gun also hands over rounds for it that the body never held (on the rig, 2026-12-01: a guard's
+// pipe gun put back in the VM's game brought 24 .38 rounds, its body 36 to the host's 12; GitHub #731), so whatever the body
+// holds more of when the drop lands than before the first ask, past the drop itself, is taken back out of it (Surplus):
+// ammo or any other item, the drop's own base beyond its count too. Each game's body then holds what it held as it died. Each body keeps its own drops' state, keyed by the drop's
 // handle, and forgets it when its watch ends: the pickup frees the drop's form ID, the engine hands it out again (quite likely
 // to the next body's drop), and a set of IDs kept across bodies skipped that drop. While our player has the body's loot menu
 // open nothing is put back (the menu lists the drop as an entry of its own, on the reference lying there): the watch runs on
@@ -89,6 +93,46 @@ namespace DeathDropRules
 	constexpr std::int32_t CountOf(std::int32_t a_read)
 	{
 		return a_read >= 1 && a_read <= MAX_COUNT ? a_read : 1;
+	}
+
+	// A body's inventory as (base, count): any order, a base in several stacks counted in each.
+	struct Count
+	{
+		std::uint32_t item = 0;
+		std::int64_t  count = 0;
+		bool          operator==(const Count&) const = default;
+	};
+	using Inventory = std::vector<Count>;
+
+	constexpr std::int64_t Total(const Inventory& a_inventory, std::uint32_t a_item)
+	{
+		std::int64_t n = 0;
+		for (const auto& c : a_inventory) {
+			if (c.item == a_item) {
+				n += c.count;
+			}
+		}
+		return n;
+	}
+
+	// What a put-back brought into the body that it never held: every base a_after holds more of than a_before, less the drop
+	// itself (a_count of a_base). Never a base it holds no more of, never more than it gained; in a_after's order.
+	inline Inventory Surplus(const Inventory& a_before, const Inventory& a_after, std::uint32_t a_base, std::int64_t a_count)
+	{
+		Inventory surplus;
+		for (const auto& c : a_after) {
+			if (c.item == 0 || std::ranges::any_of(surplus, [&](const Count& a_s) { return a_s.item == c.item; })) {
+				continue;
+			}
+			auto more = Total(a_after, c.item) - Total(a_before, c.item);
+			if (c.item == a_base) {
+				more -= (std::max)(a_count, std::int64_t{ 0 });
+			}
+			if (more > 0) {
+				surplus.push_back({ c.item, more });
+			}
+		}
+		return surplus;
 	}
 
 	// What to do with one drop of a watched body at a sweep (Book::Look for a drop never asked for, Book::Settle for one asked).
@@ -181,16 +225,18 @@ namespace DeathDropRules
 			return !d->second.settled && d->second.tries == 0 && a_lying ? Step::kTry : Step::kNothing;
 		}
 
-		// The pickup of a_key was asked for just now (after Look or Settle said kTry and the actor was ready). a_base: the
-		// drop's base form; a_have: how many of it the body held just before the ask. The first ask's count is the one the
-		// drop is judged against: a pickup the engine finishes late must not be asked again once the body holds more.
-		void Asked(std::uint32_t a_id, std::uint32_t a_key, std::uint32_t a_base, std::int64_t a_have)
+		// The pickup of a_key was asked for just now (after Look or Settle said kTry and the actor was ready). a_base and
+		// a_count: the drop's base form and its stack's count; a_held: the body's inventory just before the ask. The first
+		// ask's is the one the drop is judged against: a pickup the engine finishes late must not be asked again once the body
+		// holds more, and what it brought past the drop is measured from there (Surplus).
+		void Asked(std::uint32_t a_id, std::uint32_t a_key, std::uint32_t a_base, std::int64_t a_count, Inventory a_held)
 		{
 			if (const auto it = watched.find(a_id); it != watched.end()) {
 				if (const auto d = it->second.drops.find(a_key); d != it->second.drops.end()) {
 					if (d->second.tries == 0) {
 						d->second.base = a_base;
-						d->second.before = a_have;
+						d->second.count = a_count;
+						d->second.held = std::move(a_held);
 					}
 					++d->second.tries;
 				}
@@ -217,11 +263,11 @@ namespace DeathDropRules
 			return out;
 		}
 
-		// A drop asked for, judged by what the body holds (a_have: its count of the drop's base now), not by the dropped-item
-		// list: more than before the first ask, it landed (even if the reference still lies there: never asked again, so a
-		// late pickup can't put a second one in); not in the body and gone from the ground, a player took it first; still
-		// lying, asked again, until TRIES asks.
-		Step Settle(std::uint32_t a_id, std::uint32_t a_key, bool a_lying, std::int64_t a_have)
+		// A drop asked for, judged by what the body holds (a_now: its inventory now), not by the dropped-item list: more of
+		// the drop's base than before the first ask, it landed (even if the reference still lies there: never asked again, so
+		// a late pickup can't put a second one in), and what the pickup brought past the drop is owed back (Owed); not in the
+		// body and gone from the ground, a player took it first; still lying, asked again, until TRIES asks.
+		Step Settle(std::uint32_t a_id, std::uint32_t a_key, bool a_lying, const Inventory& a_now)
 		{
 			const auto it = watched.find(a_id);
 			if (it == watched.end()) {
@@ -232,8 +278,18 @@ namespace DeathDropRules
 				return Step::kNothing;
 			}
 			auto& drop = d->second;
-			if (a_have > drop.before) {
+			if (Total(a_now, drop.base) > Total(drop.held, drop.base)) {
 				drop.settled = true;
+				auto& owed = it->second.owed;
+				for (const auto& extra : Surplus(drop.held, a_now, drop.base, drop.count)) {
+					const auto o = std::ranges::find(owed, extra.item, &Count::item);
+					if (o != owed.end()) {
+						o->count = (std::max)(o->count, extra.count);  // two drops' landings seen at once: one surplus, not two
+					} else {
+						owed.push_back(extra);
+					}
+				}
+				drop.held = {};
 				return Step::kLanded;
 			}
 			if (!a_lying) {
@@ -247,6 +303,23 @@ namespace DeathDropRules
 			return Step::kTry;
 		}
 
+		// What a_id's put-backs brought into it past their drops (Settle), to be taken back out: nothing more is asked of it
+		// until it is (GaveBack), so the next drop's first ask measures from a body that holds only what it held. Empty when
+		// nothing is owed.
+		[[nodiscard]] Inventory Owed(std::uint32_t a_id) const
+		{
+			const auto it = watched.find(a_id);
+			return it != watched.end() ? it->second.owed : Inventory{};
+		}
+
+		// What Owed said was taken out of a_id.
+		void GaveBack(std::uint32_t a_id)
+		{
+			if (const auto it = watched.find(a_id); it != watched.end()) {
+				it->second.owed.clear();
+			}
+		}
+
 		// True the first time it is asked for this watch of a_id with a_what (a TOLD_ bit): a word said once per body.
 		bool First(std::uint32_t a_id, std::uint8_t a_what)
 		{
@@ -258,7 +331,8 @@ namespace DeathDropRules
 			return true;
 		}
 
-		// Drops whose pickup was asked and never seen land before their body's watch ended (counted failed), since last asked.
+		// Drops whose pickup was asked and never seen land before their body's watch ended, and bodies whose owed surplus was
+		// never taken back out (each counted failed), since last asked.
 		std::uint32_t TakeUnsettled()
 		{
 			return std::exchange(unsettled, 0);
@@ -277,8 +351,9 @@ namespace DeathDropRules
 		{
 			std::uint8_t  tries = 0;
 			bool          settled = false;
-			std::uint32_t base = 0;    // its base form (the first ask's)
-			std::int64_t  before = 0;  // the body's count of that base just before the first ask
+			std::uint32_t base = 0;   // its base form (the first ask's)
+			std::int64_t  count = 0;  // its stack's count (the first ask's)
+			Inventory     held;       // the body's inventory just before the first ask (let go once it lands)
 		};
 
 		struct Entry
@@ -287,10 +362,14 @@ namespace DeathDropRules
 			Clock::time_point                          next;
 			std::uint8_t                               told = 0;  // TOLD_ bits
 			std::unordered_map<std::uint32_t, Drop> drops;
+			Inventory                                owed;  // brought in past the drops, to be taken back out (Owed)
 		};
 
 		void End(const Entry& a_entry)
 		{
+			if (!a_entry.owed.empty()) {
+				++unsettled;
+			}
 			for (const auto& [key, drop] : a_entry.drops) {
 				if (drop.tries > 0 && !drop.settled) {
 					++unsettled;
