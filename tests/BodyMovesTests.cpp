@@ -452,8 +452,8 @@ TEST("body ragdoll: an armed corpse's held weapon (bodies never in the world) is
 	};
 	auto pick = BodyShare::PickRagdoll(raider);
 	CHECK(pick.what == Ragdoll::kReady);
-	CHECK(pick.kept == std::vector<std::size_t>{ 0, 1, 2, 6 });
-	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2 });  // hung on the hand, the nearest kept body above
+	CHECK((pick.kept == std::vector<std::size_t>{ 0, 1, 2, 6 }));
+	CHECK((pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2 }));  // hung on the hand, the nearest kept body above
 	CHECK(pick.leftOut == 3);
 
 	// Half of the ragdoll's own system out of the world (loading, unloading): not read, not laid, whatever else is in.
@@ -479,8 +479,8 @@ TEST("body ragdoll: an armed corpse's held weapon (bodies never in the world) is
 	keyed[4] = { true, W, DYN, 3 };
 	pick = BodyShare::PickRagdoll(keyed);
 	CHECK(pick.what == Ragdoll::kReady);
-	CHECK(pick.kept == std::vector<std::size_t>{ 0, 1, 2, 4, 6 });
-	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2, 3 });
+	CHECK((pick.kept == std::vector<std::size_t>{ 0, 1, 2, 4, 6 }));
+	CHECK((pick.parents == std::vector<std::int32_t>{ -1, 0, 1, 2, 3 }));
 	CHECK(pick.leftOut == 2);
 
 	// A corpse with every body its ragdoll's: all kept, parents as walked (the plugin NPCs the rig laid on 2026-11-28).
@@ -494,8 +494,8 @@ TEST("body ragdoll: an armed corpse's held weapon (bodies never in the world) is
 	std::vector<BodyMember> unknown{ { true, nullptr, DYN, -1 }, { false, nullptr, DYN, 0 }, { true, nullptr, DYN, 1 }, { true, nullptr, BodyShare::BODY_KEYFRAMED, 0 } };
 	pick = BodyShare::PickRagdoll(unknown);
 	CHECK(pick.what == Ragdoll::kReady);
-	CHECK(pick.kept == std::vector<std::size_t>{ 0, 2 });
-	CHECK(pick.parents == std::vector<std::int32_t>{ -1, 0 });
+	CHECK((pick.kept == std::vector<std::size_t>{ 0, 2 }));
+	CHECK((pick.parents == std::vector<std::int32_t>{ -1, 0 }));
 	unknown[0].inWorld = false;
 	CHECK(BodyShare::PickRagdoll(unknown).what == Ragdoll::kNotYet);
 
@@ -504,7 +504,7 @@ TEST("body ragdoll: an armed corpse's held weapon (bodies never in the world) is
 	const std::vector<BodyMember> bad{ { true, R, DYN, 5 }, { true, R, DYN, 1 }, { true, R, DYN, 99 } };
 	pick = BodyShare::PickRagdoll(bad);
 	CHECK(pick.what == Ragdoll::kReady);
-	CHECK(pick.parents == std::vector<std::int32_t>{ -1, -1, -1 });
+	CHECK((pick.parents == std::vector<std::int32_t>{ -1, -1, -1 }));
 }
 
 // --- come to rest -------------------------------------------------------------------------------------------------
