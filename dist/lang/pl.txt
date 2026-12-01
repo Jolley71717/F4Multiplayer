@@ -392,6 +392,7 @@ menu.vats_skips_companions = VATS pomija towarzyszy znajomych
 menu.vats_skips_companions_what = VATS nigdy nie celuje w towarzysza znajomego, chyba że jest wobec ciebie wrogi
 menu.session_options = Opcje sesji
 menu.session_options_what = Zasady sesji, którą hostujesz. Obowiązują wszystkich jej graczy, od następnej hostowanej sesji.
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = Jesteś w sesji znajomego: obowiązują jego zasady. To są twoje, dla sesji, którą hostujesz.
 menu.option_now = {option} (teraz)
 menu.group_seeing = Widoczni znajomi
@@ -453,7 +454,7 @@ menu.xp_share_what = jaką część PD za zabójstwa znajomego też dostajesz
 menu.run_in_background = Praca w tle
 menu.run_in_background_what = w sesji gra działa dalej, gdy przełączasz się przez alt-tab
 menu.player_name = Twoje imię
-menu.player_name_what = imię, które widzą znajomi; własne imię zapisuje się w ini (od twojej następnej sesji)
+menu.player_name_what = imię, które widzą znajomi; własne imię zapisuje się w ini
 menu.language = Język
 menu.language_what = język tekstów moda (od następnego uruchomienia gry)
 menu.max_players = Gracze

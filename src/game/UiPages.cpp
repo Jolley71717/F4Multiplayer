@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <random>
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names): the clipboard, for a pasted address or password.
@@ -1231,15 +1232,15 @@ namespace UiPages
 
 		// A setting set to one of its values: in the running game at once (read as the ini's line is read, its limits
 		// included), in the ini for next time, and in the hooks that keep a copy of their own (they ask from any thread).
-		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)
+		void ChooseValue(const UiSettingsRows::Row& a_row, std::string_view a_value)
 		{
 			auto& settings = Config::Mutable();
 			bool  warned = false;
-			UiSettingsRows::Apply(a_row, a_option, settings, &warned);
+			UiSettingsRows::ApplyValue(a_row, a_value, settings, &warned);
 			if (warned) {
-				REX::WARN("Menu: {} = {} did not read as a value of its own", a_row.key, a_row.options[a_option].value);
+				REX::WARN("Menu: {} = {} did not read as a value of its own", a_row.key, a_value);
 			}
-			Config::Write(a_row.key, a_row.options[a_option].value);
+			Config::Write(a_row.key, a_value);
 			const std::string_view key = a_row.key;
 			if (key == "bVatsSkipsFriends") {
 				VatsTargets::SetSkipFriends(settings.vatsSkipsFriends);
@@ -1251,6 +1252,15 @@ namespace UiPages
 				WeaponFire::SetShotTrails(settings.friendShotTrails);
 			}
 		}
+
+		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)
+		{
+			ChooseValue(a_row, a_row.options[a_option].value);
+		}
+
+		// A value of a row's own that the ini held (a name typed by hand), kept as one more stop of its flip until the menu
+		// is left for good: pressing past it reaches it again, so one press does not lose it.
+		std::map<std::string, std::string> customValues;
 
 		// A page of settings (UiSettingsRows): each shows its value; a press flips one of two values, or opens the choice of more.
 		void ShowGroup(UiSettingsRows::Page a_group, std::size_t a_page)
@@ -1271,7 +1281,12 @@ namespace UiPages
 				}
 				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", state } }), [&row, a_page] {
 									   if (row.options.size() == 2) {
-										   Choose(row, UiSettingsRows::Next(row, Config::Get()));
+										   auto& custom = customValues[row.key];
+										   if (const auto own = UiSettingsRows::CustomValue(row, Config::Get()); !own.empty()) {
+											   custom = own;
+										   }
+										   const auto stop = UiSettingsRows::Next(row, Config::Get(), custom);
+										   ChooseValue(row, UiSettingsRows::ValueOf(row, stop, custom));
 										   nextPage.keepRow = true;
 										   ShowGroupPage(a_page);
 									   } else {

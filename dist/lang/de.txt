@@ -390,6 +390,7 @@ menu.vats_skips_companions = VATS überspringt Begleiter von Freunden
 menu.vats_skips_companions_what = VATS visiert nie den Begleiter eines Freundes an, außer er ist dir feindlich gesinnt
 menu.session_options = Sitzungsoptionen
 menu.session_options_what = Die Regeln einer Sitzung, die du hostest. Alle darin spielen danach, ab der nächsten gehosteten Sitzung.
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = Du bist in der Sitzung eines Freundes: Seine Regeln gelten. Das hier sind deine, für eine Sitzung, die du hostest.
 menu.option_now = {option} (jetzt)
 menu.group_seeing = Sichtbare Freunde
@@ -451,7 +452,7 @@ menu.xp_share_what = Wie viel der EP für die Kills eines Freundes du auch bekom
 menu.run_in_background = Im Hintergrund laufen
 menu.run_in_background_what = In einer Sitzung läuft dein Spiel weiter, wenn du mit Alt-Tab wechselst
 menu.player_name = Dein Name
-menu.player_name_what = Der Name, den Freunde sehen; ein eigener Name wird in die ini geschrieben (ab deiner nächsten Sitzung)
+menu.player_name_what = Der Name, den Freunde sehen; ein eigener Name wird in die ini geschrieben
 menu.language = Sprache
 menu.language_what = Die Sprache der Texte der Mod (ab dem nächsten Spielstart)
 menu.max_players = Spieler

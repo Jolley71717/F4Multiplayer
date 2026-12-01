@@ -184,7 +184,7 @@ namespace UiSettingsRows
 
 		{ "menu.fast_loading", "menu.fast_loading_what", "bFastLoading", Page::kGame, Applies::kNow, ON_OFF },
 		{ "menu.run_in_background", "menu.run_in_background_what", "bRunInBackground", Page::kGame, Applies::kNow, ON_OFF },
-		{ "menu.player_name", "menu.player_name_what", "sPlayerName", Page::kGame, Applies::kNextSession, PLAYER_NAME, nullptr, 1,
+		{ "menu.player_name", "menu.player_name_what", "sPlayerName", Page::kGame, Applies::kNow, PLAYER_NAME, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.language; } },
@@ -294,6 +294,11 @@ namespace UiSettingsRows
 		});
 	}
 
+	inline void Apply(const Row& a_row, std::size_t a_option, Config::Settings& a_settings, bool* a_warned = nullptr)
+	{
+		ApplyValue(a_row, a_row.options[a_option].value, a_settings, a_warned);
+	}
+
 	// The option a_settings has for a_row: the one that, set, changes nothing. None: the ini holds a value no option has.
 	[[nodiscard]] inline std::optional<std::size_t> Current(const Row& a_row, const Config::Settings& a_settings)
 	{
@@ -307,11 +312,26 @@ namespace UiSettingsRows
 		return std::nullopt;
 	}
 
-	// The option a press moves to: the other of two, or (a value no option has) the first.
-	[[nodiscard]] inline std::size_t Next(const Row& a_row, const Config::Settings& a_settings)
+	// The option a press moves to: the next, or (a value no option has) the first. a_custom: a value of the player's own
+	// that the row keeps as one more stop after the options (a name typed into the ini), reached as the index
+	// options.size(); ValueOf gives its text.
+	[[nodiscard]] inline std::size_t Next(const Row& a_row, const Config::Settings& a_settings, std::string_view a_custom = {})
 	{
 		const auto current = Current(a_row, a_settings);
-		return current ? (*current + 1) % a_row.options.size() : 0;
+		const auto count = a_row.options.size() + (a_custom.empty() ? 0 : 1);
+		return current ? (*current + 1) % count : 0;
+	}
+
+	// The ini's value for a stop Next gave: an option's, or a_custom.
+	[[nodiscard]] inline std::string_view ValueOf(const Row& a_row, std::size_t a_stop, std::string_view a_custom)
+	{
+		return a_stop < a_row.options.size() ? std::string_view{ a_row.options[a_stop].value } : a_custom;
+	}
+
+	// The value a_settings holds for a_row that no option has (a custom one), as the ini's line says it; empty if none.
+	[[nodiscard]] inline std::string CustomValue(const Row& a_row, const Config::Settings& a_settings)
+	{
+		return a_row.now && !Current(a_row, a_settings) ? a_row.now(a_settings) : std::string{};
 	}
 
 	// An ini value in a_row's unit ("45 s", "50%"), or as it is.

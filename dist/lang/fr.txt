@@ -394,6 +394,7 @@ menu.vats_skips_companions = Le SVAV ignore les compagnons des amis
 menu.vats_skips_companions_what = le SVAV ne cible jamais le compagnon d'un ami, sauf s'il vous est hostile
 menu.session_options = Options de session
 menu.session_options_what = Les règles d'une session que vous hébergez. Tous ceux qui y jouent les suivent, dès la prochaine session hébergée.
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = Vous êtes dans la session d'un ami : ce sont ses règles qui s'appliquent. Voici les vôtres, pour une session que vous hébergez.
 menu.option_now = {option} (actuel)
 menu.group_seeing = Amis visibles
@@ -455,7 +456,7 @@ menu.xp_share_what = quelle part de l'XP d'une élimination d'un ami vous receve
 menu.run_in_background = Tourner en arrière-plan
 menu.run_in_background_what = en session, votre jeu continue de tourner quand vous faites alt-tab
 menu.player_name = Votre nom
-menu.player_name_what = le nom que voient les amis ; un nom personnel s'écrit dans le fichier ini (dès votre prochaine session)
+menu.player_name_what = le nom que voient les amis ; un nom personnel s'écrit dans le fichier ini
 menu.language = Langue
 menu.language_what = la langue des textes du mod (dès le prochain démarrage du jeu)
 menu.max_players = Joueurs

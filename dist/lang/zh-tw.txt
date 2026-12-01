@@ -390,6 +390,7 @@ menu.vats_skips_companions = VATS 跳過好友的同伴
 menu.vats_skips_companions_what = VATS 永遠不會瞄準好友的同伴，除非它對你有敵意
 menu.session_options = 工作階段選項
 menu.session_options_what = 你擔任主機時工作階段的規則。所有玩家都依這些規則遊玩，下次擔任主機時生效。
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = 你在好友的工作階段中：生效的是他們的規則。這裡是你擔任主機時工作階段的設定。
 menu.option_now = {option}（目前）
 menu.group_seeing = 看到的好友
@@ -451,7 +452,7 @@ menu.xp_share_what = 好友擊殺獲得的經驗值中，你也能得到的比�
 menu.run_in_background = 背景執行
 menu.run_in_background_what = 工作階段中，按 Alt+Tab 切換視窗後遊戲繼續執行
 menu.player_name = 你的名稱
-menu.player_name_what = 好友看到的名稱；自訂名稱會寫入 ini 檔（下次工作階段生效）
+menu.player_name_what = 好友看到的名稱；自訂名稱會寫入 ini 檔
 menu.language = 語言
 menu.language_what = 本模組文字的語言（遊戲下次啟動時生效）
 menu.max_players = 玩家人數

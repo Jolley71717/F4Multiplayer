@@ -345,3 +345,36 @@ TEST("settings rows: the keybinds are each their own key's")
 		CHECK(settings.*bind.value == 0x7Au);
 	}
 }
+
+TEST("settings rows: a name typed into the ini stays a value of the name row, reachable after a press")
+{
+	const auto name = RowOf("sPlayerName");
+	REQUIRE(name);
+	CHECK(name->applies == UiSettingsRows::Applies::kNow);
+	Config::Settings settings;
+	settings.playerName = "Sam";
+	CHECK(!UiSettingsRows::Current(*name, settings));
+	const auto custom = UiSettingsRows::CustomValue(*name, settings);
+	CHECK(custom == "Sam");
+	CHECK(UiSettingsRows::Shown(*name, settings) == "Sam");
+	// A press from the custom name goes to the first built-in option, not past it.
+	auto stop = UiSettingsRows::Next(*name, settings, custom);
+	CHECK(stop == 0);
+	UiSettingsRows::ApplyValue(*name, UiSettingsRows::ValueOf(*name, stop, custom), settings);
+	CHECK(UiSettingsRows::Shown(*name, settings) == "Character's name");
+	CHECK(UiSettingsRows::CustomValue(*name, settings).empty());
+	// The name is kept as one more stop: character, Steam name, then the name again, then round.
+	stop = UiSettingsRows::Next(*name, settings, custom);
+	CHECK(stop == 1);
+	UiSettingsRows::ApplyValue(*name, UiSettingsRows::ValueOf(*name, stop, custom), settings);
+	CHECK(UiSettingsRows::Shown(*name, settings) == "Steam name");
+	stop = UiSettingsRows::Next(*name, settings, custom);
+	CHECK(stop == name->options.size());
+	UiSettingsRows::ApplyValue(*name, UiSettingsRows::ValueOf(*name, stop, custom), settings);
+	CHECK(settings.playerName == "Sam");
+	CHECK(UiSettingsRows::Shown(*name, settings) == "Sam");
+	CHECK(UiSettingsRows::Next(*name, settings, custom) == 0);
+	// With no name of its own, a row flips between its options only.
+	Config::Settings plain;
+	CHECK(UiSettingsRows::Next(*name, plain) == 1);
+}

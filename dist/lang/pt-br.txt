@@ -390,6 +390,7 @@ menu.vats_skips_companions = O VATS ignora companheiros de amigos
 menu.vats_skips_companions_what = o VATS nunca mira no companheiro de um amigo, a menos que ele seja hostil a você
 menu.session_options = Opções da sessão
 menu.session_options_what = As regras de uma sessão que você hospeda. Todos nela jogam por elas, a partir da próxima sessão hospedada.
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = Você está na sessão de um amigo: valem as regras dele. Estas são as suas, para uma sessão que você hospeda.
 menu.option_now = {option} (agora)
 menu.group_seeing = Amigos que você vê
@@ -451,7 +452,7 @@ menu.xp_share_what = quanto da XP de abates de um amigo você também recebe
 menu.run_in_background = Executar em segundo plano
 menu.run_in_background_what = em uma sessão, seu jogo continua rodando quando você usa alt-tab
 menu.player_name = Seu nome
-menu.player_name_what = o nome que os amigos veem; um nome próprio é gravado no ini (a partir da sua próxima sessão)
+menu.player_name_what = o nome que os amigos veem; um nome próprio é gravado no ini
 menu.language = Idioma
 menu.language_what = o idioma dos textos do mod (a partir da próxima vez que o jogo for iniciado)
 menu.max_players = Jogadores

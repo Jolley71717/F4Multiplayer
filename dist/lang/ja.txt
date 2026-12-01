@@ -409,6 +409,7 @@ menu.vats_skips_companions = V.A.T.S.でフレンドの仲間を除外
 menu.vats_skips_companions_what = V.A.T.S.はフレンドの仲間を狙いません (あなたに敵対している場合を除く)
 menu.session_options = セッションオプション
 menu.session_options_what = あなたがホストするセッションのルールです。参加者全員に適用され、次にホストするセッションから有効になります。
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = フレンドのセッションに参加中です：適用されるのはそのルールです。ここにあるのは、自分がホストするセッション用の設定です。
 menu.option_now = {option}（現在）
 menu.group_seeing = 表示するフレンド
@@ -470,7 +471,7 @@ menu.xp_share_what = フレンドの撃破XPのうち、自分も受け取る割
 menu.run_in_background = バックグラウンドで実行
 menu.run_in_background_what = セッション中は、Alt+Tabで切り替えてもゲームが動き続けます
 menu.player_name = 自分の名前
-menu.player_name_what = フレンドに表示される名前です。独自の名前はiniに書き込まれます（次のセッションから）
+menu.player_name_what = フレンドに表示される名前です。独自の名前はiniに書き込まれます
 menu.language = 言語
 menu.language_what = Modのテキストの言語です（ゲームの次回起動から）
 menu.max_players = 人数

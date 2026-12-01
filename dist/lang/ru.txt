@@ -415,6 +415,7 @@ menu.vats_skips_companions = VATS пропускает спутников дру
 menu.vats_skips_companions_what = VATS никогда не наводится на спутника друга, если он не враждебен вам
 menu.session_options = Параметры сессии
 menu.session_options_what = Правила сессии, которую вы создаёте. По ним играют все её участники, со следующей созданной сессии.
+# Machine-translated, not yet reviewed: the lines below, up to the next blank line (corrections welcome).
 menu.session_options_joined = Вы в сессии друга: действуют его правила. Здесь ваши правила, для сессии, которую вы создадите.
 menu.option_now = {option} (сейчас)
 menu.group_seeing = Друзья на экране
@@ -476,7 +477,7 @@ menu.xp_share_what = какую часть опыта за убийства др
 menu.run_in_background = Работа в фоне
 menu.run_in_background_what = во время сессии игра продолжает работать, когда вы переключаетесь через alt-tab
 menu.player_name = Ваше имя
-menu.player_name_what = имя, которое видят друзья; собственное имя записывается в ini (со следующей вашей сессии)
+menu.player_name_what = имя, которое видят друзья; собственное имя записывается в ini
 menu.language = Язык
 menu.language_what = язык текстов мода (со следующего запуска игры)
 menu.max_players = Игроки

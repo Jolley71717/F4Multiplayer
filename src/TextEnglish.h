@@ -511,7 +511,7 @@ namespace Text
 		{ "menu.run_in_background", "Run in background" },
 		{ "menu.run_in_background_what", "in a session, your game keeps running when you alt-tab" },
 		{ "menu.player_name", "Your name" },
-		{ "menu.player_name_what", "the name friends see; a name of your own is written in the ini (from your next session)" },
+		{ "menu.player_name_what", "the name friends see; a name of your own is written in the ini" },
 		{ "menu.language", "Language" },
 		{ "menu.language_what", "the language of the mod's texts (from the next start of the game)" },
 		{ "menu.max_players", "Players" },
