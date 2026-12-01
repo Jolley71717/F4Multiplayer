@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T11:21:16+00:00",
+ "updated": "2026-12-01T12:19:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -478,8 +478,9 @@
    "title": "Death drops: a gun put back into a body brings its ammo with it, so the body holds more ammo in the runner's game than the other",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": "found in the 2026-12-01 combined rig run"
+   "stage": 4,
+   "note": "Fixed: a put-back takes back the rounds the pickup added; rig-tested, waiting for review",
+   "pr": 722
   },
   {
    "id": "3a2c",
