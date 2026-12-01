@@ -72,13 +72,29 @@ TEST("ItemRoll: the respawn epoch is the session's days in threes")
 
 TEST("ItemRoll: a respawn always lands in a later epoch than the roll before it")
 {
-	// The engine resets a cell no sooner than iHoursToRespawnCell (72 h = 3 days) after it was left, and its holders were
-	// rolled before that: whatever the days, the new roll's epoch is another.
+	// The engine resets a cell no sooner than iHoursToRespawnCell after it was left (168 h, 7 days, in Fallout4.esm; 480 h
+	// for a cleared cell), and its holders were rolled before that. An epoch is 3 days, so even a setting cut to 72 h by a
+	// mod or an ini gives the new roll another epoch, whatever the days.
 	for (double rolled = 0.0; rolled < 30.0; rolled += 0.137) {
 		for (double left = rolled; left < rolled + 5.0; left += 0.71) {
 			CHECK(ItemRoll::EpochOf(left + ItemRoll::EPOCH_DAYS) > ItemRoll::EpochOf(rolled));
 		}
 	}
+}
+
+TEST("ItemRoll: no seeded roll before the session's NPC level has come, as the NPC picks")
+{
+	using ItemRoll::RollLevel;
+	// The window between the welcome (the session's id) and the session's world (its NPC level): under a shared rule, the
+	// engine's own roll, not the session's dice at each game's own level.
+	CHECK(!RollLevel(false, 0).has_value());
+	// Once it has come, the lists are read at it.
+	CHECK(RollLevel(false, 1) == std::optional<std::uint16_t>{ 1 });
+	CHECK(RollLevel(false, 37) == std::optional<std::uint16_t>{ 37 });
+	// Under `own` there is no session level to wait for: the session's dice at each game's own level (0), whatever came.
+	CHECK(RollLevel(true, 0) == std::optional<std::uint16_t>{ 0 });
+	CHECK(RollLevel(true, 37) == std::optional<std::uint16_t>{ 0 });
+	static_assert(!ItemRoll::RollLevel(false, 0).has_value() && *ItemRoll::RollLevel(false, 12) == 12 && *ItemRoll::RollLevel(true, 12) == 0);
 }
 
 TEST("ItemRoll: a roll's seed is its session's, its holder's, its kind's and its epoch's")

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 // The leveled items a container, an NPC's inventory, its outfit and its death items start with, the same in every game
 // (docs/SHARED-ROLLS.md, "Leveled items").
@@ -51,10 +52,12 @@ namespace ItemRoll
 
 	// ---- The respawn epoch ------------------------------------------------------------------------------------------
 
-	// A respawned holder is rolled again: the engine resets a cell's references no sooner than iHoursToRespawnCell (72 game
-	// hours) after it was left, so every respawn is at least one epoch after the roll before it, while two games rolling
-	// the same holder seconds apart are in the same epoch. The days are the session's clock (the host's GameDaysPassed:
-	// WorldClock::SessionDays), not each player's own save's count.
+	// A respawned holder is rolled again: the engine resets a cell's references no sooner than the game setting
+	// iHoursToRespawnCell after it was left (168 game hours, 7 days, in Fallout4.esm; iHoursToRespawnCellCleared, 480 h, for a
+	// cleared cell). An epoch is three days, so every respawn is at least one epoch after the roll before it even where a mod
+	// or an ini shortens the setting down to 72 h, while two games rolling the same holder seconds apart are in the same
+	// epoch. The days are the session's clock (the host's GameDaysPassed: WorldClock::HostDays), not each player's own save's
+	// count.
 	inline constexpr double EPOCH_DAYS = 3.0;
 	inline constexpr std::uint32_t NO_EPOCH = (std::numeric_limits<std::uint32_t>::max)();
 
@@ -65,6 +68,24 @@ namespace ItemRoll
 		}
 		const double epoch = std::floor(a_days / EPOCH_DAYS);
 		return epoch >= static_cast<double>(NO_EPOCH) ? NO_EPOCH - 1 : static_cast<std::uint32_t>(epoch);
+	}
+
+	// ---- The level ------------------------------------------------------------------------------------------------
+
+	// The level a holder's lists are read at, from the host's NPC level rule and the session's NPC level (sNpcLevel, 0 until
+	// it has come): 0 under `own` (the session's dice, each game's own level); the session's level once it has come; and
+	// nothing (no seeded roll: the engine's own, as before) in the window between the welcome and the session's level, as
+	// the NPC picks (RollHook) refuse then. Seeded at each game's own level there, a holder would be rolled with the same
+	// dice at different levels and kept that roll until it respawned.
+	[[nodiscard]] constexpr std::optional<std::uint16_t> RollLevel(bool a_ownRule, std::uint16_t a_sessionLevel)
+	{
+		if (a_ownRule) {
+			return std::uint16_t{ 0 };
+		}
+		if (a_sessionLevel == 0) {
+			return std::nullopt;
+		}
+		return a_sessionLevel;
 	}
 
 	// ---- Seeds ------------------------------------------------------------------------------------------------------

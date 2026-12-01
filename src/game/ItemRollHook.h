@@ -24,6 +24,7 @@ namespace ItemRollHook
 	// The session ended: the engine's own rolls again.
 	void Clear();
 
-	// net status: itemRolls= (hooked, off, unhooked) itemRollsSeeded= itemDraws= itemLists= itemLevels= itemEpoch=
+	// net status: itemRolls= (hooked, off, unhooked) itemRollsSeeded= itemDraws= itemLists= itemLevels= itemRollsUnkeyed=
+	// itemRollsNoLevel= (a roll left to the engine: the session's level not come yet) itemEpoch=
 	[[nodiscard]] std::string Describe();
 }

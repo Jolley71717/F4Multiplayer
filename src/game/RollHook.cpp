@@ -988,8 +988,8 @@ namespace RollHook
 	{
 		ItemSession out;
 		out.id = sessionId.load(std::memory_order_relaxed);
-		const bool own = static_cast<Protocol::NpcLevelRule>(rule.load(std::memory_order_relaxed)) == Protocol::NpcLevelRule::kOwn;
-		out.level = own ? 0 : sessionLevel.load(std::memory_order_relaxed);
+		out.own = static_cast<Protocol::NpcLevelRule>(rule.load(std::memory_order_relaxed)) == Protocol::NpcLevelRule::kOwn;
+		out.level = sessionLevel.load(std::memory_order_relaxed);
 		return out;
 	}
 

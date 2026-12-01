@@ -96,10 +96,12 @@ namespace RollHook
 	// Dev: what the session's pick of a_ref would be now, as a line (without making it).
 	[[nodiscard]] std::string DescribePick(RE::TESObjectREFR* a_ref);
 
-	// For the leveled items' hooks (ItemRollHook): the session's id and its NPC level (0: none, or the host's rule is `own`).
+	// For the leveled items' hooks (ItemRollHook): the session's id, whether the host's NPC level rule is `own`, and the
+	// session's NPC level (0 until it has come); ItemRoll::RollLevel makes the level a roll is read at from the last two.
 	struct ItemSession
 	{
 		std::uint64_t id = 0;
+		bool          own = true;
 		std::uint16_t level = 0;
 	};
 	[[nodiscard]] ItemSession ForItems();

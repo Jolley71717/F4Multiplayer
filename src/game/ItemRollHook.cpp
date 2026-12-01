@@ -18,7 +18,7 @@ namespace ItemRollHook
 	namespace
 	{
 		// 1.11.240, by Address Library ID: each site is a call (E8 rel32) in the function with that ID, at that offset, to the
-		// group's target, checked before anything is written (docs/SHARED-ROLLS.md, "Leveled items": how each was found).
+		// group's target, checked before anything is written (docs/SHARED-ROLLS.md, "Leveled items", names each target).
 		struct Site
 		{
 			std::uint64_t id;
@@ -80,7 +80,7 @@ namespace ItemRollHook
 
 		std::atomic<bool>          installed{ false };
 		std::atomic<std::uint32_t> epoch{ ItemRoll::NO_EPOCH };  // main thread writes, the rolling threads read
-		std::atomic<std::uint32_t> seeded{ 0 }, draws{ 0 }, lists{ 0 }, levels{ 0 }, unseeded{ 0 }, logBudget{ 0 };
+		std::atomic<std::uint32_t> seeded{ 0 }, draws{ 0 }, lists{ 0 }, levels{ 0 }, unseeded{ 0 }, noLevel{ 0 }, logBudget{ 0 };
 		std::chrono::steady_clock::time_point inSessionSince{};  // main thread
 
 		constinit thread_local ItemRoll::Context tl{};
@@ -103,12 +103,18 @@ namespace ItemRollHook
 			if (session.id == 0 || now == ItemRoll::NO_EPOCH) {
 				return {};
 			}
+			// The session's level not come yet (a rule other than `own`): the engine's own roll, as the NPC picks.
+			const auto level = ItemRoll::RollLevel(session.own, session.level);
+			if (!level) {
+				++noLevel;
+				return {};
+			}
 			const auto key = RollHook::StableKeyOf(id);
 			if (!key) {
 				++unseeded;
 				return {};
 			}
-			return ItemRoll::Context::Arm(a_kind, id, ItemRoll::SeedOf(session.id, *key, a_kind, now), now, session.level);
+			return ItemRoll::Context::Arm(a_kind, id, ItemRoll::SeedOf(session.id, *key, a_kind, now), now, *level);
 		}
 
 		// The context for one hooked call: armed for its holder (or disarmed), and what was before put back after.
@@ -326,8 +332,8 @@ namespace ItemRollHook
 	std::string Describe()
 	{
 		const auto now = epoch.load();
-		return std::format("itemRolls={} itemRollsSeeded={} itemDraws={} itemLists={} itemLevels={} itemRollsUnkeyed={} itemEpoch={}",
-			installed ? "hooked" : (Config::Get().sharedRolls ? "unhooked" : "off"), seeded.load(), draws.load(), lists.load(), levels.load(), unseeded.load(),
+		return std::format("itemRolls={} itemRollsSeeded={} itemDraws={} itemLists={} itemLevels={} itemRollsUnkeyed={} itemRollsNoLevel={} itemEpoch={}",
+			installed ? "hooked" : (Config::Get().sharedRolls ? "unhooked" : "off"), seeded.load(), draws.load(), lists.load(), levels.load(), unseeded.load(), noLevel.load(),
 			now == ItemRoll::NO_EPOCH ? std::string{ "none" } : std::to_string(now));
 	}
 }
