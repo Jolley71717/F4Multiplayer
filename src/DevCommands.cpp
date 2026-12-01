@@ -71,6 +71,7 @@
 #include "game/SyncAnimMark.h"
 #include "game/Storage.h"
 #include "game/StateBuffer.h"
+#include "game/DeathDrops.h"
 #include "game/Traps.h"
 #include "game/VatsTargets.h"
 #include "game/QuestStageLayout.h"
@@ -1868,6 +1869,17 @@ namespace DevCommands
 
 		// traps [refHex]: the world traps around our player we watch, and what the session holds of them (Traps); with a
 		// reference, what it was taken for and the scripts bound to it now.
+		// deathdrops [<refHex>]: alone, the counters (as in `net status`); with an actor, its dropped-item list: each entry's base,
+		// whether it lies in the world, how far from the body and whether the session puts it back (DeathDropRules.h).
+		std::string DeathDropsCommand(std::string_view a_args)
+		{
+			if (SplitArgs(a_args).empty()) {
+				return DeathDrops::Describe();
+			}
+			const auto id = ParseHex(a_args);
+			return id ? DeathDrops::DescribeBody(*id) : "error: usage: deathdrops [<refHex>]";
+		}
+
 		std::string TrapsList(std::string_view a_args)
 		{
 			if (a_args == "probe on" || a_args == "probe off") {
@@ -5809,6 +5821,7 @@ namespace DevCommands
 			Entry{ "contents", Contents },
 			Entry{ "drops", DropsList },
 			Entry{ "traps", TrapsList },
+			Entry{ "deathdrops", DeathDropsCommand },
 			Entry{ "dropitem", DropItem },
 			Entry{ "activate", ActivateCommand },
 			Entry{ "itemmods", ItemModsCommand },
