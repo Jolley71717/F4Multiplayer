@@ -30,6 +30,10 @@ namespace WorldClock
 		std::uint32_t                          hourSets = 0;
 		std::uint32_t                          weatherSets = 0;
 		std::uint32_t                          midnightSteps = 0;
+		// The host's day count as last reported, and when: HostDays.
+		constexpr auto                         HOST_DAYS_FRESH = 30s;
+		std::optional<double>                  hostDays;
+		Clock::time_point                      hostDaysAt{};
 
 		RE::Calendar* Calendar()
 		{
@@ -162,6 +166,10 @@ namespace WorldClock
 
 	void Apply(const Protocol::WorldTime& a_time)
 	{
+		if (Protocol::Finite(a_time.daysPassed)) {
+			hostDays = a_time.daysPassed;
+			hostDaysAt = Clock::now();
+		}
 		if (Config::Get().syncTime) {
 			target = a_time;
 		}
@@ -178,7 +186,25 @@ namespace WorldClock
 	{
 		outgoing.clear();
 		target.reset();
+		hostDays.reset();
 		Rebaseline();
+	}
+
+	std::optional<double> HostDays()
+	{
+		if (hostDays && Clock::now() - hostDaysAt <= HOST_DAYS_FRESH) {
+			return hostDays;
+		}
+		return std::nullopt;
+	}
+
+	std::optional<double> OwnDays()
+	{
+		const auto calendar = Calendar();
+		if (!calendar || !Protocol::Finite(calendar->gameDaysPassed->value)) {
+			return std::nullopt;
+		}
+		return static_cast<double>(calendar->gameDaysPassed->value);
 	}
 
 	std::string Describe()

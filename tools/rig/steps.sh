@@ -440,6 +440,72 @@ _loot() {
 	elif [ -z "$left" ]; then pass "loot: the VM's takes reach the host's chests" "$taken shared stack(s) both games held gone from the host's copies; $other only the VM's roll had; $kept weapon/armor/personal stack(s) stay by design"
 	else fail "loot: the VM's takes reach the host's chests" "still in the host's copy:$left (of $taken shared stacks taken; details in ${LOOTED##*/})"; fi
 }
+# _loot_rolls: a chest starts with the same leveled loot in both games (GitHub #718; docs/SHARED-ROLLS.md, "Leveled items"). At
+# Super Duper Mart (SuperDuperMart01: an interior no settlement, workshop or shared storage reaches, its chests stocked from leveled
+# lists), plugin chests within 3000 u of the host (no workshop, rack, display or safe; not locked in either game) are rolled again in
+# BOTH games with the console's `<ref>.resetinventory` (said so: it stands in for a respawn, the engine's own reset), then each game's
+# copy is read (`count` makes it, `contents` lists it) and the two compared stack for stack, until LOOT_ROLLS (4) chests that hold
+# something were judged (at most LOOT_ROLLS_TRIES, 40, reset: there are about 40). Desks, lockers and cabinets go last: their lists
+# often roll nothing (2026-11-30: 9 of 11 chests tried were empty in both games), where a first aid box, a cooler or a crate seldom is.
+# Asserted, so that a match can't come from anything but the seeded roll:
+# - the item hooks are on in both games and both are in one respawn epoch (itemRolls=hooked, the same itemEpoch=);
+# - itemRollsSeeded= rose in BOTH games by at least the number of chests reset (each reset was a seeded roll, not the engine's);
+# - lootSent= did not change in either game across the step (no take or put carried one game's items into the other's copy);
+# - a chest is judged only when its reset read a leveled list (the host's itemLists= rose): fixed contents match on any build;
+# - every chest judged that holds something in either game holds the same in both, and at least one does.
+# On a build without the item hooks (main before 0.27.0) there is no itemRolls= or itemRollsSeeded=: those checks fail. Run before
+# the safe: its terminal and lock come after.
+LOOT_ROLLS=${LOOT_ROLLS:-4}; LOOT_ROLLS_TRIES=${LOOT_ROLLS_TRIES:-40}
+_loot_rolls() {
+	local c name h v hs0 vs0 hs1 vs1 hl0 hl1 n=0 tried=0 same=0 differ="" empty=0 unread="" fixed="" w d note="$A_OUT/lootrolls$(rsuf).txt"
+	: > "$note"
+	hs0=$(host 'net status'); vs0=$(vm 'net status')
+	expect_eq "loot rolls: the item hooks are on in the host's game" "$(field "$hs0" itemRolls)" hooked
+	expect_eq "loot rolls: the item hooks are on in the VM's game" "$(field "$vs0" itemRolls)" hooked
+	expect_match "loot rolls: the host's game has a respawn epoch" "$(field "$hs0" itemEpoch)" '^[0-9]+$'
+	expect_match "loot rolls: the VM's game has a respawn epoch" "$(field "$vs0" itemEpoch)" '^[0-9]+$'
+	is_int "$(field "$hs0" itemEpoch)" && is_int "$(field "$vs0" itemEpoch)" && expect_eq "loot rolls: both games are in one respawn epoch" "$(field "$vs0" itemEpoch)" "$(field "$hs0" itemEpoch)"
+	while IFS='|' read -r c name; do
+		[ -n "$c" ] || continue; [ $n -ge "$LOOT_ROLLS" ] && break; [ $tried -ge "$LOOT_ROLLS_TRIES" ] && break
+		[ "${c:0:2}" = FF ] && continue
+		case "$name" in *Workshop*|*Rack*|*Display*|*Mannequin*|*Safe*) echo "$c $name: left out (its kind)" >> "$note"; continue ;; esac
+		[ "$(dcf host "refinfo $c" locked)" = yes ] && { echo "$c $name: left out (locked in the host's game)" >> "$note"; continue; }
+		[ "$(dcf vm "refinfo $c" locked)" = yes ] && { echo "$c $name: left out (locked in the VM's game)" >> "$note"; continue; }
+		[ "$(dcf vm "refinfo $c" deleted)" = false ] || { echo "$c $name: left out (not in the VM's game)" >> "$note"; continue; }
+		tried=$((tried + 1))
+		hl0=$(dcf host 'net status' itemLists)
+		host "console $c.resetinventory" >/dev/null; vm "console $c.resetinventory" >/dev/null; sleep 1.5
+		host "count $c 0000000F" >/dev/null; vm "count $c 0000000F" >/dev/null
+		h=$(host "contents $c"); v=$(vm "contents $c")
+		hl1=$(dcf host 'net status' itemLists)
+		echo "$c $name: lists read in the host's game $hl0 -> $hl1; host $h | vm $v" >> "$note"
+		# fixed contents (no leveled list read) are the same on any build: not judged. Without the counter (an older build) every
+		# chest is judged.
+		if is_int "$hl0" && is_int "$hl1" && [ "$hl1" -le "$hl0" ]; then fixed="$fixed $c"; continue; fi
+		if ! contents_ok "$h" || ! contents_ok "$v"; then unread="$unread $c"; continue; fi
+		if ! has_items "$h" && ! has_items "$v"; then empty=$((empty + 1)); continue; fi
+		n=$((n + 1))
+		if [ "$(stacks_of "$h" | sort)" = "$(stacks_of "$v" | sort)" ]; then same=$((same + 1)); else differ="$differ $c"; fi
+	done < <(host 'refs 31 3000' | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//" \
+		| awk -F'|' '{ print ($2 ~ /Desk|Locker|Cabinet/ ? 1 : 0) "|" $0 }' | sort -t'|' -s -k1,1n | cut -d'|' -f2-)
+	sleep 2
+	hs1=$(host 'net status'); vs1=$(vm 'net status')
+	for w in host vm; do
+		local b a s0 s1
+		if [ $w = host ]; then b=$hs0; a=$hs1; else b=$vs0; a=$vs1; fi
+		s0=$(field "$b" itemRollsSeeded); s1=$(field "$a" itemRollsSeeded)
+		if is_int "$s0" && is_int "$s1"; then expect_ge "loot rolls: each reset was a seeded roll in the $w's game (itemRollsSeeded rose by the $tried chest(s) reset)" "$((s1 - s0))" "$tried"
+		else fail "loot rolls: each reset was a seeded roll in the $w's game" "itemRollsSeeded not reported (before '$s0', after '$s1'): no item hooks in this build"; fi
+		s0=$(field "$b" lootSent); s1=$(field "$a" lootSent)
+		if is_int "$s0" && is_int "$s1"; then expect_eq "loot rolls: the resets sent no loot change from the $w's game (lootSent)" "$s1" "$s0"
+		else fail "loot rolls: the resets sent no loot change from the $w's game (lootSent)" "lootSent not read (before '$s0', after '$s1')"; fi
+	done
+	echo "seeded: host $(field "$hs0" itemRollsSeeded) -> $(field "$hs1" itemRollsSeeded), vm $(field "$vs0" itemRollsSeeded) -> $(field "$vs1" itemRollsSeeded); lootSent: host $(field "$hs0" lootSent) -> $(field "$hs1" lootSent), vm $(field "$vs0" lootSent) -> $(field "$vs1" lootSent)" >> "$note"
+	d="$same the same${empty:+, $empty empty in both}${fixed:+; fixed contents, not judged:$fixed}${unread:+; not read:$unread}; ${note##*/}"
+	if [ -n "$differ" ]; then fail "loot rolls: a chest starts with the same leveled loot in both games" "different in the two games:$differ ($d)"
+	elif [ $same -gt 0 ]; then pass "loot rolls: a chest starts with the same leveled loot in both games" "$same chest(s) of leveled loot the same in both after a reset in each ($d)"
+	else fail "loot rolls: a chest starts with the same leveled loot in both games" "no chest of leveled loot held anything in either game after $tried reset(s) ($d): inconclusive"; fi
+}
 # ---- terminals, loot, the safe -----------------------------------------------------------------------------------------
 _useterm() { local who=$1 ref=$2; dc "$who" focus >/dev/null; sleep 0.5; dc "$who" "console $ref.activate player" >/dev/null; sleep 3; dc "$who" "key 0x0D 60" >/dev/null; sleep 2; dc "$who" "key 0x09 60" >/dev/null; sleep 1.5; clear_menus "$who" >/dev/null; sleep 1; }   # a blind second Tab opened the Pip-Boy when the first closed the terminal
 # _safe_term <who> <terminal> <safe>: that player opens the storage terminal (waiting for its menu, not a fixed 3 s; the activate tried
@@ -517,6 +583,7 @@ step_terminals() {
 	ns host; ns vm
 	expect_le "loot: host pending loot settled" "$(nsf host pendingLoot)" 5; expect_le "loot: vm pending loot settled" "$(nsf vm pendingLoot)" 5
 	enter_both SuperDuperMart01 16
+	_loot_rolls
 	_safe_unlock host; _safe_unlock vm
 	expect_match "terminals: both up at the end" "$(alive)" '^host=ingame=true vm=ingame=true$'
 }
