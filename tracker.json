@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T07:04:19+00:00",
+ "updated": "2026-12-01T11:21:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -390,7 +390,7 @@
    "title": "A console-spawned leveled raider (base 00047162, shared spawn) has different clothes, accessories and weapon in the two games",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 5,
    "note": "reviewed; rig session running",
    "pr": 672
   },
@@ -472,6 +472,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 487
+  },
+  {
+   "id": "37je",
+   "title": "Death drops: a gun put back into a body brings its ammo with it, so the body holds more ammo in the runner's game than the other",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "found in the 2026-12-01 combined rig run"
   },
   {
    "id": "3a2c",
@@ -556,7 +564,7 @@
    "title": "Hang watch: say whether the mod is anywhere on the whole stack, not only in the 16 return addresses it logs",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 5,
    "note": ""
   },
   {
@@ -783,6 +791,14 @@
    "stage": 7,
    "note": "",
    "pr": 270
+  },
+  {
+   "id": "59um",
+   "title": "Menu: Settings > Password while hosting goes Back to Host controls",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found on the rig: Back from Password while hosting goes to Host controls"
   },
   {
    "id": "5a8r",
@@ -1328,7 +1344,7 @@
    "title": "Rig/shared workshop: sharedws-power fails on 0.21.3 too: the host's unwired light in a VM-wired pylon's range is not powered in 20 s, and the VM's copy shows no power",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 5,
    "note": "Fixed and reviewed; waits for the rig",
    "pr": 670
   },
@@ -3027,7 +3043,7 @@
    "title": "Menu: all player-facing settings in F1 › Settings (about 50 are ini-only)",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
+   "stage": 5,
    "note": "queued: all settings in the menu (#698)"
   },
   {
@@ -3881,7 +3897,7 @@
    "title": "Stand-in shows a forward run for 0.2-0.45 s at the start of a back move after standing up",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
+   "stage": 5,
    "note": "",
    "pr": 728
   },
