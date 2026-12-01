@@ -73,6 +73,9 @@
   crash logger. The dump holds file paths and the Windows user name; it is for sending to the
   maintainer privately, never for a public issue. The one game value the watch reads is `Main`'s
   quit flag: once the game is quitting (its shutdown reads no messages for a while) the watch stops.
+  The hang watch also scans the whole copied stack (not only the 16 addresses it lists) for the plugin's own
+  image and logs "mod frames: none in N return addresses (whole stack)" or "mod frame: #D of N" on each such
+  line, so the rig's `hang_check` can judge a stack as deep as the log's list is long.
   The judgement is `src/HangDetector.h`, unit tested.
 - **Crash report:** `src/CrashWatch.cpp`, an unhandled-exception filter put in at plugin load (`bCrashReport`), in
   front of whatever filter was there (a crash logger that loaded before the plugin) and handing the exception on to
@@ -354,7 +357,7 @@
   event sent to and out of the watched graphs and every change of their locomotion variables, for the rig to compare
   ours backpedalling with a stand-in's. `events` sets a stand-in's `iSyncDirection` to 1 going back and 0 otherwise,
   and sends `runbackstart` or `runForwardStart` (what `legsprobe` saw our own player's graph get; it refused
-  `moveBackward` and `moveForward`) as its way changes and again each second while it moves, not in the air or crouched
+  `moveBackward` and `moveForward`) while it moves, not in the air or crouched: going back on every update (each way into the Run, a set-off, a gait event, a landing, a draw, enters its Forward state whatever `iSyncDirection` says, and the Backward one refuses the event: `GraphChannels::TellWay`), forward as its way changes and again each second
   (`GraphChannels::BackwardFor`, the same bands with hysteresis as `action`). The probe's `frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState` columns are as each
   update began; `legs polls heldPoll chDir chSpeed queued engWay` are the mode and what the post-channel functor saw
   just after the channels ran (their hold and what they gave the graph), and the way the engine walked the body, which
@@ -485,7 +488,8 @@
 - The Settler base (0024A037) randomizes looks per spawn. Magnolia (0002268A) is consistent.
   Curie's 001846CB is her robot form.
 - Loading screens are tied to presentation. Setting `presentInterval = 0` while `LoadingMenu` is open
-  cuts load times substantially.
+  cuts load times substantially. The engine sets the interval itself from the screen's refresh rate (3 at 144 Hz, 2 at
+  64 Hz, the rig 2026-11-30); fast loading puts back only what it took (see "The game's speed").
 - `ModActorValue(kDamage, health, -x)` on the player kills them at 0 health (normal death and reload).
 - `TESQuest::SetStage` doesn't start a stopped quest; the console `setstage` does.
 - A hit queues the victim's reaction to its attacker (2231180, +CD6F70), run later by the task queue (2229323, at
@@ -573,6 +577,7 @@
   stand-in's left thigh is watched (`HolsterWatch`, the bone read `ArmorFrames::Stride` uses): while it should walk
   crouched and the thigh has stood still for 0.6 s, the start is sent again, five times at most. Legs that move are
   never set off again, so a walk that went on through the holster replays no clip. Not proven in a game.
+- A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
@@ -663,6 +668,77 @@
   the host's armor, and a corpse holds only its own roll). An NPC in a power armor frame is left alone, and
   power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
   one thing it is given is a grenade or mine to hold for a replayed throw, which the throw spends.
+- Rolled gear (0.25.0, `RolledGear.h`, game-free and tested; `Equipment::WearRolled`): the NPC's template is the
+  session's (Roll, below), but its outfit's leveled lists, its inventory's lists (its weapon) and each weapon's object
+  template were still each game's own: a raider spawned from a leveled base had a knife and no goggles in the host's
+  game, a pool cue and goggles in the friend's (the rig), and the rule above left the copy in its own. The report now
+  says the rest of what the owner's copy has (`NpcEquipment::rolledRead`: the armor and weapons it carries besides what
+  it wears, and the mods on what it wears; not said for a dead one, one with nothing yet, more than the wire carries, or
+  an item or mod the receiving game lacks, which FormTranslate takes off whole), and a living copy we mirror is made to
+  match it in what its own game rolled: an item is touched only when the copy's own leveled sources can give it
+  (`RolledGear::Walk`: its NPC, the NPC it was placed as and the roll's templates, their outfits and inventories, through
+  at least one leveled list). Its rolled items the owner's copy has none of are taken out, the owner's it lacks given
+  (built with the owner's mods), a worn one with other mods swapped (a gun in its hand taken away and given 300 ms later,
+  as for a stand-in), and one it wears that the owner's only carries taken off. Nothing its lists can't give is given or
+  taken (a unique, power armor, what a player or this game's story gave it); where the owner wears something that can't
+  be had here, the copy keeps its own in that slot, and nothing of theirs for a slot its own kept item fills is given.
+  What a dressing gave a copy, and what it found the copy holding of the owner's (`RolledGear::Matched`), is its own
+  from then on (`RolledGear::Rollable`, `RolledGear::Given`, kept for that reference until our copy dies; a report that
+  leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
+  player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
+  for every visit. The cost: a matched or given item stays the copy's own for as long as it lives, whatever the owner's
+  does with theirs. A weapon the owner's NPC is disarmed of stays on our copy; and a matched piece the copy keeps
+  wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the copy keeps its own in
+  that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
+  give): the report says how many of each the owner's copy holds (`NpcEquipment::counts`, in the 0.25.0 part of the
+  wire), and our copy holds no more (`RolledGear::Plan::trim`, some of a stack taken out) and none once the owner's has
+  thrown its last, given or matched or not (`Held::spent`). More is never given for a count: a pickpocketed grenade
+  would come back. By design this goes for any throwable of a kind the copy's lists can give, however it came by it: a
+  grenade a player slipped into the copy's pockets (a reverse pickpocket) is taken too once the owner's NPC holds none of
+  that kind, as it can't be told from one of the roll. The rig's corpse held two molotovs in a friend's game that the owner's NPC had thrown.
+  What the owner's NPC came by in play is not its roll and is never given (`RolledGear::Unrolled`, said as `unrolled=`
+  by `gear`): the rig's raider (2026-11-29) picked up a dead gunner's laser gun, which no raider list gives, and its
+  copy kept its own pipe gun in its hand by the rule above. Given, a weapon an NPC picks up would be had twice (where it
+  fell in the friend's game, and on the copy), and a player's dropped gun picked up by a raider once for each player.
+  This covers only items the copy's own lists can't give: a pickup its lists can roll (a raider picking up another
+  raider's pipe gun) can't be told from its roll and is given like one, so if the ground item isn't synced as gone in the
+  friend's game, there are two (a rig step checks it).
+  The rest of a corpse (its chems, caps and other inventory an NPC's lists or death items add) is not gear and not this
+  dressing's: each game rolls it for its own copy, and the loot of a shared corpse is a matter for its loot sharing.
+  Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
+  settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
+  with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
+  linked). The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
+  and when a new report comes; one the engine undoes 6 times in a row is given up on until its owner's gear changes, and
+  then loses what the engine rolled on top of it last, all but its last marked item (`RolledGear::Leftovers`), so its
+  corpse holds no more than the owner's. A corpse keeps what it was dressed in, so the shared loot is the owner's.
+  The outfit's mark: the engine marks each item an outfit gave (`ExtraOutfitItem`, the outfit's ID on the stack) and
+  rolls the outfit afresh whenever the actor holds none of them: `Actor::InitDefaultWornImpl` (1.11.240 +CA8BE0), which
+  the AI runs again and again (`AIProcess::CheckforNewPackage_High` and others) and the NPC's parts as its 3D is built,
+  asks `TESObjectREFR::HasOutfitItems`, and with none adds every entry of the outfit again (rolled at the actor's level)
+  and puts the outfit's items on. The rig's first run (2026-11-29) took every piece of each raider copy's own roll and
+  gave the owner's unmarked: a few seconds later each copy wore a new hood, leg or arm piece as well. So the owner's
+  worn armor a copy is given carries the copy's outfit's mark, a dressing that would take the last marked item swaps one
+  of the owner's pieces the copy holds unmarked for a marked one, and a marked piece the owner only carries is swapped
+  for an unmarked one (taken off, the engine would put it on again). The gives go before the takes, marked ones first
+  (`RolledGear::Order`; a swapped item's take spares the stack just given), so the copy never holds none of its outfit's
+  items in between. The mark is the outfit the engine marked the copy's items with (`RolledGear::MarkOutfit`): its NPC's
+  default outfit, else its inventory template's, unless its items carry another outfit's mark and none of that one's (a
+  sleep outfit's mark never counts as its own, and a piece carrying it is swapped like a marked one).
+  A dressing's equips and unequips are the equip manager's own (`ActorEquipManager::EquipObject` and `UnequipObject`),
+  without the engine's sound and done at once rather than queued; the console's `equipitem` (only when the manager
+  refuses one) played each equip's sound and landed a moment later. On the rig (2026-11-29) a friend's game played 41
+  equip sounds in 10 s as 15 copies were dressed, some twice: a gunner's copy whose gun was swapped was dressed again
+  300 ms later, found the armor its first dressing had put on not on yet, and put it on again. What a dressing put on is
+  read as worn for 1.5 s after (`RolledGear::Landing`), so a second dressing never asks for it again.
+  A dressed copy is looked at again every 2 s while
+  loaded (`NpcSync`'s CheckRolled; `Equipment::RolledCheck`, read only) and dressed again when the engine changed it
+  anyway, at most 6 times in a row. `net status`: `gearRolled=` dressings/taken/given/kept own/given up/found changed
+  since, and `dressEquips=` the dressings' equips and unequips without the engine's sound/with it (the manager refused one); `gear <ref>` on the dev channel prints one NPC's worn and carried items under its session id, its outfit and
+  the items that carry its mark, and for a copy its owner's last report and `match=yes`, what a dressing would do, or
+  `unloaded` (no 3D, not dressed), its throwables' counts and its `unrolled=` items, for comparing two games
+  (`tools/rig/gearcmp.sh` spawns leveled NPCs out of every faction and unaggressive in both games, so none fight, and
+  compares them).
 - Mods on the NPC itself (protocol 83, `ActorMods.h`, game-free and tested): a robot's parts from the robot workbench
   (Automatron: Ada's arms, legs, head, torso, armor and paint) are mods attached to the robot's own reference, not items
   it wears, so a friend saw the robot as it was before the workbench (a Nexus report on 0.16.0). The gear report now
@@ -5088,6 +5164,29 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   camera (0.001 or the shot's own). While VATS is up (its menu, or a shot playing out) a global time
   multiplier under 1 is set back to 1 each frame (`BSTimer::SetGlobalTimeMultiplier(1, true)`), unless the
   slowdown was already on the frame before VATS came up (Jet or the like).
+- The game's speed (GitHub #723: a host's game ran fast after a while, walking faster than a friend ran, its
+  animations and NPCs' voices rushed; the cause is not known yet). RealTime.cpp's `SetMultiplier` is the plugin's one
+  writer of the global time multiplier (real time VATS, the group's slow motion); nothing saves a "previous" multiplier
+  to restore it, so nothing of ours can compound it, and nothing of ours sets it above 1. The multiplier is not
+  guarded: nothing showed one was needed, and a guard would fight mods that slow time on purpose. The other way a game
+  runs fast is an uncapped frame rate: fast loading turns vsync off for loading screens (below), and before this saved whatever interval it
+  found as a screen opened and put that back as it closed, so with vsync already off at that moment (another mod
+  that turns it off for loading screens and heard the event first, then put its own back) it "put back" 0 for good.
+  `FastLoadCap::Keeper` now only puts back what it took: vsync found off is left so, a writer that set it meanwhile
+  wins, and vsync turned off again within 5 s of our putting it back (another mod that saved our 0) is set back once.
+  Vsync off outside loading screens for 10 s is said once in the log (`FastLoad: vsync is off outside loading
+  screens`) and never changed. On the rig (2026-11-30, 0.26.1, a real session, the renderer read from each game's
+  memory) the engine's interval was 3 on the host's 144 Hz screen and 2 on the VM's 64 Hz one, it came back after
+  every loading screen (coc, two back to back, a coc inside a loading screen, both games loading at once), and the
+  multiplier and its target stayed 1 through four VATS in and out: the host's own set-up never showed the speed-up.
+  A line every 5 minutes (`RealTime: time: mult= target= useTarget= slowdown= vats= session= fps= vsync= refresh=
+  ... multiplierWrites=`) puts both in a player's log. Rig checks: `smoke.sh --only vsync_other_mod` (the rig plays
+  another mod: vsync set to 0 just before a loading screen, through the dev `vsync 0` or tools/rig/vsync.ps1 on a
+  build without it, and put back while the screen is up; vsync must be the engine's after the load, and each round
+  must show the screen opened on the 0 (the build's foundOff count and its log line) or it is an inconclusive FAIL;
+  builds up to 0.26.1 fail, their 0 after the load proving the order) and `smoke.sh --only time_speed` (VATS, the
+  pause menu over VATS, loading screens and a while of play: the multiplier is what the host's rules make it in VATS
+  and 1 otherwise, and vsync the engine's; a game whose vsync was off before the test gets no vsync verdict).
 - VATS and the time scale (src/game/VatsTime.h, common/TimeScaleBook.h, src/game/RealTime.cpp; kReportTimeScale 83,
   kTimeScales 138, no protocol number of their own). Each game reports whether its player is in VATS (its menu, or a
   shot playing out) and the global time multiplier it runs at, at once when VATS comes up or goes down or the game
@@ -5963,15 +6062,23 @@ spline is drawn (so a later scrap takes out what was put in), `MakeReferenceStat
 event (`SharedWorkshop::StringWire`, `WIRE_STEPS`). `AddConnection` decides the ends' power (it merges the grids and evaluates
 them at once), and no step after it may decide it again. The engine's own wiring has one more step: `Workshop::PlaceCurrentReference`
 (1.11.240), for a placed spline, runs `PowerUtils::UpdateMovingWirelessItem` (2195088) on both ends right after `AddConnection`,
-then the totals. It does that inside workshop mode, where a wired light still ends up lit. The host strings a friend's
-wire outside workshop mode: there, on a wired light no radiator reaches, the call takes it out of its grid's powered set and
-fires its PowerOff (the wired edge stays), and nothing turns the light back on. The first version copied the
-engine's order, and on the rig the light a friend wired stayed dark on the host and on the friend's copy while the host's grid
-kept both edges and said powered. So the call is left out, and adding it back "for parity with the engine" unpowers the light on
-this path (`KeepsEndPower` holds the order to that; its test's fake engine encodes this reading, so it guards the order, not the
-engine). A radiator end (a conduit or pylon) should lose nothing by it: `MakeReferenceStatic` already runs the same call on each
-piece as it is placed, which connects a radiator's receivers in range, and `AddConnection` carries those connections along when
-it merges the grids (the sharedws-power rig step's pylon check, `_sws_radiator`, is there to prove it; not yet run). The wire is reported again with its shape
+then the totals. The call has two halves (read statically). On a radiator (the PowerRadiation value: a pylon, a conduit) it
+gathers the receivers in range it doesn't reach yet (`GatherPotentialConnectionsAroundRadiator`, `ConnectToRadiator`). Then,
+only on a receiver (`ItemIsPowerReceiver`: a light, a beacon), it reads the end's wireless link again (`RemoveConnection`,
+`UpdateWirelessConnection`, PowerOff/PowerOn, `SwitchLight`). The engine runs it inside workshop mode, where a wired light still
+ends up lit. The host strings a friend's wire outside workshop mode: there, on a wired light no radiator reaches, the receiver
+half takes it out of its grid's powered set and fires its PowerOff (the wired edge stays), and nothing turns the light back on.
+The first version copied the engine's order, and on the rig the light a friend wired stayed dark on the host and on the friend's
+copy while the host's grid kept both edges and said powered. So a receiver end never gets the call (`kEndWireless` is never in
+`WIRE_STEPS`; `KeepsEndPower` holds the order to that; its test's fake engine encodes this reading, so it guards the order, not
+the engine). A radiator end that takes no power does get it, after the connection and before the totals (`kRadiatorWireless`,
+`GathersReceivers`, `GathersAfterConnect`; dev `wswire` runs the same on the host's own wire). Without it the rig's pylon check
+failed twice (2026-11-24): a light placed in range of a pylon that already stood on an unpowered grid with another receiver
+(there, a bulb the set-up's build left by accident) is on no grid at all, since `UpdateWirelessConnection` looks at the grids and
+then only at radiators no grid holds yet; the host's own wiring connects it when the pylon is wired, and the friend's wire left it
+dark in both games. `MakeReferenceStatic` runs the call as each piece is placed, which covers a light placed before its pylon,
+but not one placed after the pylon was on a grid. The check now builds that case on purpose (bulb A, the pylon, bulb B) for a
+friend's wire and for the host's. The wire is reported again with its shape
 once drawn (the moved-wire check), and comes back to the friend as a copy drawn from its `WireShape`, unconnected, as wire copies
 are today.
 
@@ -6029,7 +6136,12 @@ copies up in this game (off by default); `wsstored <bench> [use <ref>]` shows a 
 takes one off it; `wsgrid`, `wsinfo` and `wspower` as before. The rig check
 `sharedws-power` (tools/rig/steps.sh, opt-in like `follow`) builds a generator on the host, a light from the VM, wires them from
 the VM through the request path, and asserts the host's grid holds all three, the VM's copies show powered, and the VM's grids
-name no copy and no runtime reference before and after an in-session save.
+name no copy and no runtime reference before and after an in-session save. Its pylon cases (`_sws_radiator`) put two unwired
+bulbs in a host pylon's range, one before the pylon and one after, and assert both powered on the host and lit on the VM, once
+for the VM's wire to the pylon (a request) and once for the host's own (`wswire`). The answer to a friend's wire the host's grid
+already joins says so (`workshop.shared.wire_already`), as does one to an end that takes no wire (`wire_no_end`): a friend's
+game can't see the host's grid, so its workshop mode lets a second wire be strung, and "couldn't be strung" sent a player back
+to string the same wire seven times.
 
 **A scrap (phase 2a).** A friend's Scrap on a copy of the host's piece goes the vanilla way up to the engine's own
 confirmation, and the confirmation's Yes asks the host instead of scrapping. The gates: with the host's `bSharedWorkshopEdit`

@@ -276,6 +276,42 @@ namespace HangWatch
 		return std::format("only the top {} KB of its {} KB stack read", kb(a_read), kb(a_depth));
 	}
 
+	// Where the plugin's own code is on a stack. Made from all the likely return addresses found on the copy (not only
+	// the few the log lists), nearest first.
+	struct ModFrames
+	{
+		std::size_t                scanned = 0;  // how many return addresses were looked at
+		std::optional<std::size_t> firstDepth;   // the first one inside the plugin's image: its place in the list, 0 the nearest
+		std::uintptr_t             firstAddress = 0;
+	};
+
+	// The first return address in [a_modBegin, a_modEnd) (the end is not in it).
+	inline ModFrames FindModFrames(std::span<const std::uintptr_t> a_returnAddresses, std::uintptr_t a_modBegin, std::uintptr_t a_modEnd)
+	{
+		ModFrames frames;
+		frames.scanned = a_returnAddresses.size();
+		for (std::size_t i = 0; i < a_returnAddresses.size(); ++i) {
+			if (a_returnAddresses[i] >= a_modBegin && a_returnAddresses[i] < a_modEnd) {
+				frames.firstDepth = i;
+				frames.firstAddress = a_returnAddresses[i];
+				break;
+			}
+		}
+		return frames;
+	}
+
+	// What the log says of ModFrames. "mod frames: none in N return addresses (whole stack)" only when a_stackWhole
+	// (the stack was read to its base, StackRead) says nothing is further down; "mod frame: #D of N" when the plugin's
+	// code is on the stack, wherever. The rig's harness reads both (tools/rig/assert.sh): the first lets it judge a
+	// stack with as many return addresses as the log lists, the second never lets a hang be taken as the rig's.
+	inline std::string DescribeModFrames(const ModFrames& a_frames, bool a_stackWhole)
+	{
+		if (a_frames.firstDepth) {
+			return std::format("mod frame: #{} of {}", *a_frames.firstDepth, a_frames.scanned);
+		}
+		return std::format("mod frames: none in {} return addresses ({})", a_frames.scanned, a_stackWhole ? "whole stack" : "top of the stack only");
+	}
+
 	// What a hang report says (HangWatch.cpp fills it in).
 	struct Report
 	{
@@ -287,6 +323,7 @@ namespace HangWatch
 			std::string              where;    // as the main thread's; empty: it couldn't be looked at
 			std::vector<std::string> callers;
 			std::string              stack;    // StackRead's; empty: not said
+			std::string              mods;     // DescribeModFrames'; empty: not said
 		};
 
 		std::string              version;  // the plugin's
@@ -298,6 +335,7 @@ namespace HangWatch
 		std::string              where;    // the main thread's instruction ("Fallout4.exe+0x1A2B3C"); empty: not looked at
 		std::vector<std::string> callers;  // return addresses found on its stack, nearest first
 		std::string              stack;    // how much of its stack was read (StackRead); empty: not said
+		std::string              mods;     // where the plugin's code is on it (DescribeModFrames); empty: not said
 		bool                     timed = false;  // the game's threads were timed (THREAD_LOOK); nothing below is known otherwise
 		std::optional<int>       mainPercent;    // how busy the main thread itself was then
 		std::vector<Busy>        busy;           // the other threads that were busy then, busiest first
@@ -324,6 +362,9 @@ namespace HangWatch
 			if (!a_report.stack.empty()) {
 				text += std::format("How much of its stack was looked at: {}.\n", a_report.stack);
 			}
+			if (!a_report.mods.empty()) {
+				text += std::format("The plugin's own code on it: {}.\n", a_report.mods);
+			}
 			text += "Return addresses on its stack, nearest first (a scan, so some may be left over from earlier calls):\n";
 			callers(a_report.callers, "  ");
 		}
@@ -345,8 +386,8 @@ namespace HangWatch
 				text += std::format("  thread {} ({}%): couldn't be looked at\n", thread.id, thread.percent);
 				continue;
 			}
-			text += std::format("  thread {} ({}%) at {}{}{}; return addresses on its stack, nearest first:\n", thread.id, thread.percent, thread.where,
-				thread.stack.empty() ? "" : "; ", thread.stack);
+			text += std::format("  thread {} ({}%) at {}{}{}{}{}; return addresses on its stack, nearest first:\n", thread.id, thread.percent, thread.where,
+				thread.stack.empty() ? "" : "; ", thread.stack, thread.mods.empty() ? "" : "; ", thread.mods);
 			callers(thread.callers, "    ");
 		}
 		return text;

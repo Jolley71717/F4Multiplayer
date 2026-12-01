@@ -123,6 +123,20 @@ TEST("graph channels: a stand-in going back is told the Backward state, with the
 	CHECK(!BackwardFor(true, true, false, 0.24f));
 }
 
+TEST("graph channels: going back, the way is told on every update; forward, as it crosses and every retell")
+{
+	using GraphChannels::TellWay;
+	// Back: every update, told back already or not, retell due or not. Each way into the Run (a set-off, a gait event, a
+	// landing, the relaxed idle's late set-off, a draw) enters its Forward state; the Backward one refuses the event.
+	CHECK(TellWay(true, true, false));
+	CHECK(TellWay(true, false, false));
+	CHECK(TellWay(true, true, true));
+	// Forward: as it crosses over from back, and on the retell.
+	CHECK(TellWay(false, true, false));
+	CHECK(TellWay(false, false, true));
+	CHECK(!TellWay(false, false, false));
+}
+
 TEST("graph channels: the move actions the engine's Direction poll would queue")
 {
 	using namespace GraphChannels;

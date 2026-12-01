@@ -26,6 +26,7 @@
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
+#include "game/FastLoad.h"
 #include "game/FadeWatch.h"
 #include "game/FrameClock.h"
 #include "game/GameStop.h"
@@ -3414,11 +3415,14 @@ namespace DevCommands
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
 			addConnection(data, *from, *to, wire.get());
+			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
+			// friend runs it: so the rig's host-side wire powers what the player's own would.
+			const auto radiators = WorkshopSync::GatherAtRadiatorsForDev(*from, *to, *bench);
 			wire->SetLinkedRef(bench, keyword);
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X}", wire->GetFormID());
+			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
@@ -3743,6 +3747,14 @@ namespace DevCommands
 			return std::format("{:08X} ghost={} baseGhost={} questAlias={} hostile={} shareable={} dead={} loaded={} owner={}", actor->GetFormID(), CopyWatch::GhostState(actor),
 				npc && npc->IsGhost(), actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray), player && actor->GetHostileToActor(player),
 				Protocol::IsShareableRef(actor->GetFormID()), actor->IsDead(false), actor->Get3D() != nullptr, NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())));
+		}
+
+		// gear <refHex>: an NPC's armor and weapons here (worn, carried, the worn items' mods) under the session's id for it, and
+		// its owner's last report: the line two games compare for one NPC (a spawn by its spawn id, sid=, in both).
+		std::string Gear(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? NpcSync::DescribeGear(*id) : "error: usage: gear <refHex>";
 		}
 
 		// mirror <refHex>: why an NPC is or isn't mirrored here.
@@ -5866,6 +5878,7 @@ namespace DevCommands
 			Entry{ "hotkeys", HotkeysCommand },
 			Entry{ "paused", Paused },
 			Entry{ "timescale", TimeScale },
+			Entry{ "vsync", FastLoad::Command },
 			Entry{ "vatstime", VatsTimeCommand },
 			Entry{ "vatstargets", VatsTargetsCommand },
 			Entry{ "menuclock", MenuClockCommand },
@@ -5905,6 +5918,7 @@ namespace DevCommands
 			Entry{ "piplight", PipLight },
 			Entry{ "sneak", Sneak },
 			Entry{ "motion", MotionInfo },
+			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },

@@ -135,6 +135,10 @@ namespace Spawns
 	};
 	[[nodiscard]] CopyHere CopyFor(std::uint32_t a_id);
 
+	// Whether a_id is a friend's settler spawn (SpawnKind::kSettler, the host's settlers: a beacon's recruit among them) we
+	// hold a copy of or wait for. Its gear is what a player gave it, never a roll to put right (NpcSync, RolledGear).
+	[[nodiscard]] bool IsSettlerCopy(std::uint32_t a_id);
+
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
 	void OnPlayerHitBy(std::uint32_t a_local);

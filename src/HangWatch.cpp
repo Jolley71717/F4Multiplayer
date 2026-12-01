@@ -10,6 +10,7 @@
 #include <TlHelp32.h>
 
 #include <array>
+#include <limits>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -199,6 +200,40 @@ namespace HangWatch
 			return callers;
 		}
 
+		// The plugin's own image, found once at start (VirtualQuery and the PE header: GetModuleHandleEx would take the
+		// loader lock, which a hang may hold).
+		std::uintptr_t modBegin = 0, modEnd = 0;
+
+		void FindOwnImage()
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (VirtualQuery(reinterpret_cast<void*>(&FindOwnImage), &info, sizeof(info)) != sizeof(info) || !info.AllocationBase) {
+				return;
+			}
+			const auto base = reinterpret_cast<std::uintptr_t>(info.AllocationBase);
+			const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+			if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+				return;
+			}
+			const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+			if (nt->Signature != IMAGE_NT_SIGNATURE) {
+				return;
+			}
+			modBegin = base;
+			modEnd = base + nt->OptionalHeader.SizeOfImage;
+		}
+
+		// Whether the plugin's code is anywhere on the whole copied stack (not only in the MAX_CALLERS the log lists), as
+		// DescribeModFrames says it. Empty when the plugin's image is not known.
+		std::string ModSay(const Snapshot& a_snapshot, Modules& a_modules)
+		{
+			if (modEnd == 0) {
+				return {};
+			}
+			const auto all = ReturnAddresses(a_snapshot, a_modules, (std::numeric_limits<std::size_t>::max)());
+			return DescribeModFrames(FindModFrames(all, modBegin, modEnd), a_snapshot.depth != 0 && a_snapshot.stack.size() >= a_snapshot.depth);
+		}
+
 		std::vector<std::string> Callers(const Snapshot& a_snapshot, Modules& a_modules)
 		{
 			std::vector<std::string> callers;
@@ -254,6 +289,7 @@ namespace HangWatch
 					busy.where = a_modules.Describe(snapshot.ip);
 					busy.callers = Callers(snapshot, a_modules);
 					busy.stack = StackRead(snapshot.depth, snapshot.stack.size());
+					busy.mods = ModSay(snapshot, a_modules);
 				}
 				CloseHandle(thread);
 			}
@@ -328,6 +364,7 @@ namespace HangWatch
 				report.where = modules.Describe(snapshot.ip);
 				report.callers = Callers(snapshot, modules);
 				report.stack = StackRead(snapshot.depth, snapshot.stack.size());
+				report.mods = ModSay(snapshot, modules);
 			}
 			// Then every thread of the game, timed for a moment: one that kept a processor busy while the main
 			// thread waits is likely what it waits for, and a busy main thread is in a loop of its own.
@@ -347,14 +384,16 @@ namespace HangWatch
 
 			REX::WARN("Hang: the game's main thread (thread {}) hasn't read its window messages for {} s, {}", report.threadId, report.stalledSeconds, Describe(a_phase));
 			if (captured) {
-				REX::WARN("Hang: it was at {}; {}; return addresses on its stack: {}", report.where, report.stack, Joined(report.callers));
+				REX::WARN("Hang: it was at {}; {}; return addresses on its stack: {}{}", report.where, report.stack, Joined(report.callers),
+					report.mods.empty() ? ""s : "; " + report.mods);
 			}
 			if (report.mainPercent) {
 				REX::WARN("Hang: it used {}% of a processor over {} ms", *report.mainPercent, std::chrono::duration_cast<std::chrono::milliseconds>(THREAD_LOOK).count());
 			}
 			for (const auto& busy : report.busy) {
-				REX::WARN("Hang: thread {} kept a processor {}% busy meanwhile, at {}; {}; return addresses on its stack: {}", busy.id, busy.percent,
-					busy.where.empty() ? "an unknown place"s : busy.where, busy.stack.empty() ? StackRead(0, 0) : busy.stack, Joined(busy.callers));
+				REX::WARN("Hang: thread {} kept a processor {}% busy meanwhile, at {}; {}; return addresses on its stack: {}{}", busy.id, busy.percent,
+					busy.where.empty() ? "an unknown place"s : busy.where, busy.stack.empty() ? StackRead(0, 0) : busy.stack, Joined(busy.callers),
+					busy.mods.empty() ? ""s : "; " + busy.mods);
 			}
 			if (report.timed && report.busy.empty()) {
 				REX::WARN("Hang: no other thread of the game kept a processor busy meanwhile");
@@ -436,6 +475,7 @@ namespace HangWatch
 
 	void Start()
 	{
+		FindOwnImage();
 		const auto folder = Identity::DataFolder();
 		if (folder) {
 			PruneFiles(*folder);

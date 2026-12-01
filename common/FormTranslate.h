@@ -618,7 +618,26 @@ namespace FormTranslate
 				if (!ctx.Key(m.refId)) {
 					return false;
 				}
+				const auto worn = m.items.size();
 				ctx.Ids(m.items);
+				// Its rolled gear (0.25.0) goes whole or not at all too: a friend's copy is given what it lacks and has taken what
+				// its owner's has none of, so a list missing one item would have it lose one it should keep. Off, its copy is
+				// dressed from its own inventory (GearPlan), as before.
+				if (m.rolledRead) {
+					const bool whole = m.items.size() == worn && std::ranges::all_of(m.carried, [&](std::uint32_t& a_item) { return ctx.Key(a_item); }) &&
+					                   std::ranges::all_of(m.mods, [&](Protocol::ItemMods& a_entry) {
+										   return ctx.Key(a_entry.item) && std::ranges::all_of(a_entry.mods, [&](Protocol::ItemMod& a_mod) { return ctx.Key(a_mod.mod); });
+									   }) &&
+					                   std::ranges::all_of(m.counts, [&](Protocol::ItemCount& a_entry) { return ctx.Key(a_entry.item); });
+					if (!whole) {
+						m.rolledRead = false;
+						m.carried.clear();
+						m.mods.clear();
+						m.counts.clear();
+						++ctx.out.fields;
+						ctx.changed = true;
+					}
+				}
 				// The NPC's own mods go whole or not at all: a robot built without one of its parts would be another robot,
 				// so its copy keeps its own build then (modsRead off).
 				if (m.modsRead && !std::ranges::all_of(m.actorMods, [&](Protocol::ItemMod& a_mod) { return ctx.Key(a_mod.mod); })) {
