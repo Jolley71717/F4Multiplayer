@@ -445,7 +445,8 @@ _loot() {
 # lists), plugin chests within 3000 u of the host (no workshop, rack, display or safe; not locked in either game) are rolled again in
 # BOTH games with the console's `<ref>.resetinventory` (said so: it stands in for a respawn, the engine's own reset), then each game's
 # copy is read (`count` makes it, `contents` lists it) and the two compared stack for stack, until LOOT_ROLLS (4) chests that hold
-# something were judged (at most LOOT_ROLLS_TRIES, 12, reset).
+# something were judged (at most LOOT_ROLLS_TRIES, 40, reset: there are about 40). Desks, lockers and cabinets go last: their lists
+# often roll nothing (2026-11-30: 9 of 11 chests tried were empty in both games), where a first aid box, a cooler or a crate seldom is.
 # Asserted, so that a match can't come from anything but the seeded roll:
 # - the item hooks are on in both games and both are in one respawn epoch (itemRolls=hooked, the same itemEpoch=);
 # - itemRollsSeeded= rose in BOTH games by at least the number of chests reset (each reset was a seeded roll, not the engine's);
@@ -454,7 +455,7 @@ _loot() {
 # - every chest judged that holds something in either game holds the same in both, and at least one does.
 # On a build without the item hooks (main before 0.27.0) there is no itemRolls= or itemRollsSeeded=: those checks fail. Run before
 # the safe: its terminal and lock come after.
-LOOT_ROLLS=${LOOT_ROLLS:-4}; LOOT_ROLLS_TRIES=${LOOT_ROLLS_TRIES:-12}
+LOOT_ROLLS=${LOOT_ROLLS:-4}; LOOT_ROLLS_TRIES=${LOOT_ROLLS_TRIES:-40}
 _loot_rolls() {
 	local c name h v hs0 vs0 hs1 vs1 hl0 hl1 n=0 tried=0 same=0 differ="" empty=0 unread="" fixed="" w d note="$A_OUT/lootrolls$(rsuf).txt"
 	: > "$note"
@@ -463,7 +464,7 @@ _loot_rolls() {
 	expect_eq "loot rolls: the item hooks are on in the VM's game" "$(field "$vs0" itemRolls)" hooked
 	expect_match "loot rolls: the host's game has a respawn epoch" "$(field "$hs0" itemEpoch)" '^[0-9]+$'
 	expect_match "loot rolls: the VM's game has a respawn epoch" "$(field "$vs0" itemEpoch)" '^[0-9]+$'
-	expect_eq "loot rolls: both games are in one respawn epoch" "$(field "$vs0" itemEpoch)" "$(field "$hs0" itemEpoch)"
+	is_int "$(field "$hs0" itemEpoch)" && is_int "$(field "$vs0" itemEpoch)" && expect_eq "loot rolls: both games are in one respawn epoch" "$(field "$vs0" itemEpoch)" "$(field "$hs0" itemEpoch)"
 	while IFS='|' read -r c name; do
 		[ -n "$c" ] || continue; [ $n -ge "$LOOT_ROLLS" ] && break; [ $tried -ge "$LOOT_ROLLS_TRIES" ] && break
 		[ "${c:0:2}" = FF ] && continue
@@ -485,7 +486,8 @@ _loot_rolls() {
 		if ! has_items "$h" && ! has_items "$v"; then empty=$((empty + 1)); continue; fi
 		n=$((n + 1))
 		if [ "$(stacks_of "$h" | sort)" = "$(stacks_of "$v" | sort)" ]; then same=$((same + 1)); else differ="$differ $c"; fi
-	done < <(host 'refs 31 3000' | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//")
+	done < <(host 'refs 31 3000' | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//" \
+		| awk -F'|' '{ print ($2 ~ /Desk|Locker|Cabinet/ ? 1 : 0) "|" $0 }' | sort -t'|' -s -k1,1n | cut -d'|' -f2-)
 	sleep 2
 	hs1=$(host 'net status'); vs1=$(vm 'net status')
 	for w in host vm; do
