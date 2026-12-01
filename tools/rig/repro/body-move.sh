@@ -223,20 +223,27 @@ if [ $NPC_SOURCE = spawn ]; then
 	say "set-up: the VM's player waits at $(pos_of vm), the host's stands at $(pos_of host) facing along the road"
 	arm_host
 	# make_raider: one raider SPAWN_AT ahead of the host (dev spawnenemies), held where it stands (console setrestrained); its id
-	# on the host's ground: spawnenemies sets it on the first thing its ray down hits, and on 2026-11-28 and 12-01 that was a
-	# house's upper floor by the road, ~330 units up (its corpse out of the host's reach, the VM's copy on the road). One more
-	# than RAISED above or below the host is removed (dev remove, said) and made again farther on, up to three distances.
+	# on the host's ground: spawnenemies sets it on the first thing its ray down hits, and along Sanctuary's road that is
+	# something over it (trees or a house), ~310 units up (2026-11-28 and 12-01, at 300, 450 and 600 ahead: the corpse lay asleep up there, out
+	# of the host's reach, the VM's copy on the road). One more than RAISED above or below the host is put down at the host's
+	# height (console setpos z, said) before it is held; one that does not come down is removed (dev remove), and made again
+	# farther on, up to three distances.
 	make_raider() {
 		local r at hz rz radius
+		_off() { hz=$(field "$(dc host pos)" z); rz=$(field "$(dc host "refinfo $r")" z)
+			at=$(awk -v a="$hz" -v b="$rz" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", (b > a ? b - a : a - b) }'); }
 		for radius in $SPAWN_AT $((SPAWN_AT + 150)) $((SPAWN_AT + 300)); do
 			r=$(dc host "spawnenemies $RAIDER 1 $radius" | grep -oE 'ids=[0-9A-F]{8}' | cut -d= -f2)
 			[ -n "$r" ] || continue
-			hz=$(field "$(dc host pos)" z); rz=$(field "$(dc host "refinfo $r")" z)
-			at=$(awk -v a="$hz" -v b="$rz" 'BEGIN { if (a == "" || b == "") print ""; else printf "%d", (b > a ? b - a : a - b) }')
+			_off
+			if ! { is_int "$at" && [ "$at" -le "$RAISED" ]; }; then
+				say "set-up: raider $r was made ${at:-?} units off the host's height at $radius ahead (z=$rz, the host's $hz: on something over the road): put down at the host's height (console setpos z)" >&2
+				dc host "console $r.setpos z $hz" >/dev/null; sleep 1.5; _off
+			fi
 			if is_int "$at" && [ "$at" -le "$RAISED" ]; then
 				dc host "console $r.setrestrained 1" >/dev/null; echo "$r"; return 0
 			fi
-			say "set-up: raider $r was made ${at:-?} units off the host's height at ${radius} ahead (z=$rz, the host's $hz: on a house or a ledge): removed (dev remove), made again farther on" >&2
+			say "set-up: raider $r stays ${at:-?} units off the host's height (z=$rz): removed (dev remove), made again farther on" >&2
 			dc host "remove $r" >/dev/null; sleep 0.5
 		done
 		return 1
