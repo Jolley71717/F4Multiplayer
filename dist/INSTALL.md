@@ -18,7 +18,7 @@ The mod checks this at start-up. With another game version (the old-gen 1.10.163
 
 ## Linux and Steam Deck
 
-F4SE and this mod run under Proton, and a Linux player can play with Windows players (same mods, same load order).
+F4SE and this mod run under Proton, and a Linux player can play with Windows players (the same mods, in any order, as above).
 What matters is that **Steam starts the game**: Steam puts its overlay into a game only when Steam itself launches it.
 Started any other way (a mod manager running `f4se_loader.exe` straight in the Proton prefix, a "non-Steam game"
 shortcut), Shift+Tab, *Invite to Game* and the F1 menu's invite do nothing, and the game may not reach Steam at all
