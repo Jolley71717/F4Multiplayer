@@ -1,7 +1,7 @@
 {
  "release": "0.26.1",
  "known_issues": [],
- "updated": "2026-12-01T06:27:40+00:00",
+ "updated": "2026-12-01T06:30:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -556,7 +556,7 @@
    "title": "Hang watch: say whether the mod is anywhere on the whole stack, not only in the 16 return addresses it logs",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
