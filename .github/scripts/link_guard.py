@@ -68,7 +68,8 @@ GITHUB_ARCHIVE_PATH = re.compile(r"^/[^/]+/[^/]+/(zipball|tarball)(/|$)")
 
 # A link: with a scheme, or starting with www. (GitHub links both). The scheme's and a host's lengths are bounded so a
 # long run of letters and dots can't make the search quadratic (a comment holds up to 65,536 characters).
-LINK = re.compile(r"""(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.)[^\s<>"'`\\\]\[(){}|]+""")
+# A backslash is part of the link: browsers read it as a slash.
+LINK = re.compile(r"""(?i)\b(?:[a-z][a-z0-9+.-]{0,30}://|www\.)[^\s<>"'`\]\[(){}|]+""")
 # A bare host and path (no scheme): "cdn.discordapp.com/attachments/...". It must have a path, so prose and code
 # ("this->s.id") don't match, and it is checked only against OUTSIDE_HOSTS: a bare "F4Multiplayer-0.26.1.zip" is a
 # file name, not a host on the .zip domain.
@@ -113,7 +114,7 @@ def check(text, repo=""):
             found.append(item)
 
     for match in LINK.finditer(text):
-        url = match.group(0).rstrip(".,;:!?*_~'\"")
+        url = match.group(0).rstrip(".,;:!?*_~'\"").replace("\\", "/")
         if url.lower().startswith("www."):
             url = "http://" + url
         try:
@@ -123,7 +124,9 @@ def check(text, repo=""):
             continue
         if not host:
             continue
-        path = urllib.parse.unquote(parts.path or "/")
+        path = urllib.parse.unquote(urllib.parse.unquote(parts.path or "/")).replace("\\", "/")
+        # A browser resolves "." and ".." (also written %2e) before it asks: such a path gets no allowance.
+        dotted = any(segment in (".", "..") for segment in path.split("/"))
         entry = outside_host(host, path)
         if entry:
             add(host, "download, invite or shortener host")
@@ -131,11 +134,12 @@ def check(text, repo=""):
         if host in ALLOWED_HOSTS or host in ALLOWED_DOWNLOAD_HOSTS:
             continue
         github = "github.com" if host == "www.github.com" else host
-        if any(p.search(path.lower()) for p in allowed_paths.get(github, [])):
+        if not dotted and any(p.search(path.lower()) for p in allowed_paths.get(github, [])):
             continue
         query = [value for _, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)]
-        if (names_a_file(parts.path) or any(names_a_file(v) for v in query) or host.endswith((".zip", ".mov"))
-                or host == "codeload.github.com" or (github == "github.com" and GITHUB_ARCHIVE_PATH.search(path))):
+        if (names_a_file(path) or any(names_a_file(v) for v in query) or host.endswith((".zip", ".mov"))
+                or host == "codeload.github.com"
+                or (github == "github.com" and GITHUB_ARCHIVE_PATH.search(path.lower()))):
             add(host, "link to an archive or program outside GitHub's attachments")
     for match in BARE.finditer(text):
         host, path = match.group(1).lower(), match.group(2)

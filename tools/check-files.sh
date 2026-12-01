@@ -279,6 +279,10 @@ flag|a branch named files: https://raw.githubusercontent.com/someone/thing/files
 flag|a fork's commit under this repository's path: https://raw.githubusercontent.com/Jolley71717/F4Multiplayer/0123abc/fix.zip
 flag|https://github.com/Jolley71717/F4Multiplayer/archive/0123abc.zip
 flag|https://github.com/someone/thing/zipball/main
+flag|dot segments: https://raw.githubusercontent.com/Jolley71717/F4Multiplayer/main/%2e%2e/0123abc/fix.zip
+flag|dot segments: https://github.com/ianpatt/f4se/releases/download/../../../../someone/thing/releases/download/v1/fix.zip
+flag|a backslash: https://files.example.net/a\fix.zip
+flag|upper case: https://github.com/someone/thing/ZIPBALL/main
 clean|My logs: https://github.com/user-attachments/files/34226735/F4Multiplayer-logs.zip
 clean|Screenshot: https://github.com/user-attachments/assets/0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b
 clean|old upload: https://github.com/Jolley71717/F4Multiplayer/files/12345678/F4Multiplayer.log.zip
