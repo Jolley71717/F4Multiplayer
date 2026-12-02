@@ -7890,6 +7890,11 @@ namespace StageRules
 	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
 	// that game for the whole job (the rig, 2026-11-28: both players at the box). Taken until 200 (the job done: its 500
 	// clears the global, and a 20 after it would leave it at 1). The scenes and the travellers have no 30.
+	// Join the Cult (DN019JoinCult): the door to the amphitheater paid for (700) or threatened open (710) sets 720, whose script
+	// sets 400, the leader's office scene; the leader's answer in it is 500 (the cult turned on the player) or 600 (everything
+	// the player carries given to him). In a friend's game that took the 720 both would be passed as behind it (the rig,
+	// 2026-12-01: the host's 600 and 500 never reached the VM). The quest never completes and neither answer is taken back, so
+	// no stage ends the rows (NO_UNTIL).
 	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
@@ -7899,8 +7904,11 @@ namespace StageRules
 		std::uint16_t stage;  // ...this lower one,
 		std::uint16_t until;  // ...as long as this stage, higher than both, isn't done here
 	};
+	inline constexpr std::uint16_t NO_UNTIL = 0xFFFF;  // SetAfter::until: no stage ends the row (no quest stage is 0xFFFF)
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 0, 0x0C5093, 720, 500, NO_UNTIL },  // DN019JoinCult: the door paid for or threatened open (720 sets 400, the office scene), then
+		{ 0, 0x0C5093, 720, 600, NO_UNTIL },  // the leader's answer in it: 500 (the cult turned on the player) or 600 (everything given)
 		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box
 		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02

@@ -1247,6 +1247,18 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
 		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));
 	}
+
+	// Join the Cult: the leader's answer in the office scene (500 hostile, 600 everything given) comes after the door's 720,
+	// whichever way the door was opened, and is taken where 720 is done; never ended by a stage.
+	const std::uint32_t cult = 0x0C5093;
+	for (const std::uint16_t answer : { 500, 600 }) {
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 700, 720 }));
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 710, 720, 730 }));
+		CHECK(!SetAfterWith(cult, answer, { 10, 100 }));  // the door not opened here: in order, judged as before
+		CHECK(!SetAfterWith(cult, answer, { 10, 100, 400, 720 }, File::kFallout4, false));  // not running here
+	}
+	CHECK(!SetAfterWith(cult, 400, { 10, 100, 720 }));  // 720's own script sets 400 here
+	CHECK(!SetAfterWith(cult, 700, { 10, 100, 720 }));  // the payment is the payer's (kPays)
 }
 
 TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
