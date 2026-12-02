@@ -70,8 +70,10 @@ namespace CopyKill
 	// game lets it die. A protected one only to a player's kill: their copy may lack the alias that protects ours (RRR07's
 	// courser is protected by its alias alone) and fall to their NPCs, and the console's kill with its protection lifted
 	// killed ours for it. An essential one never (the game only knocks it down; its kill would be tried and given up). Kept,
-	// ours lives on, and their copy is raised again as their game hears it alive (Spawns, RaiseCopies). Not protected: killed
-	// as it is. A copy (kCopy) is not asked: its NPC is dead in its own game.
+	// ours lives on: their copy is raised again as their game hears it alive when the server dropped the death (Spawns,
+	// RaiseCopies); a death the session took ends the spawn, and their copy stays dead while ours stands (rare: a runtime NPC
+	// protected here that their NPCs killed there). Not protected: killed as it is. A copy (kCopy) is not asked: its NPC is
+	// dead in its own game.
 	constexpr Protection ForOwnDeath(bool a_protected, bool a_essential, Whose a_whose)
 	{
 		if (a_whose == Whose::kCopy) {
