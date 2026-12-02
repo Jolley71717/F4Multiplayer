@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T08:21:28+00:00",
+ "updated": "2026-12-02T13:48:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -265,6 +265,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "1euhi",
+   "title": "ItemPickup.tla: the server delivers to a connection the game has closed (Reaches lacks HelloPending)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 3,
+   "note": "",
+   "pr": 755
   },
   {
    "id": "1kqy",
@@ -590,6 +599,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed in 0.15.1"
+  },
+  {
+   "id": "3vxl6",
+   "title": "Containers: three players racing for one item can still double it (put back after a lost race, taken by a third before the correction)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3w7m",
@@ -4476,8 +4493,9 @@
    "title": "Drops: a second grant in the same frame overwrites the take in progress (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Reproduced (injected server stall); fix rig-tested",
+   "pr": 758
   },
   {
    "id": "th7g",
@@ -4755,8 +4773,8 @@
    "title": "Drops: a take judged not done is given back while the item is in the inventory (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Not reproduced: needs-repro"
   },
   {
    "id": "vl9s",
@@ -5491,8 +5509,9 @@
    "title": "Containers: two players taking the last item at once both keep it; copies can differ (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Reproduced on the rig; fix in progress",
+   "pr": 760
   },
   {
    "id": "zt8a",
