@@ -7797,7 +7797,7 @@ namespace StageRules
 	// settling with Clarke), which stay passed. So do FFBunkerHill03's prisoners' stages below its 200, which is set only
 	// once each prisoner is rescued or killed: one prisoner rescued there may be killed here. Which stages follow is read
 	// by hand (NEXT in tools/questscan.cs, with why); tools/questscan.ps1 -GoesBack finds the go-backs and lists those
-	// with nothing following (28 of the 39) and any not read by hand (no row). What it cannot see is said there: a lower
+	// with nothing following (28 of the 41) and any not read by hand (no row). What it cannot see is said there: a lower
 	// stage that play sets after a higher one with no stage's script between them has no row. Sorted by file, quest, the
 	// higher stage, the lower and the one that follows.
 	struct GoBack
@@ -7854,6 +7854,12 @@ namespace StageRules
 		{ 0, 0x043275, 11200, 900, 1275 },  // RR303: 11200 sets 900, then 1275 follows
 		{ 0, 0x043275, 11200, 900, 1300 },  // RR303: 11200 sets 900, then 1300 follows
 		{ 0, 0x043275, 11200, 900, 1400 },  // RR303: 11200 sets 900, then 1400 follows
+		{ 0, 0x0684D0, 140, 20, 50 },  // DN123: 140 sets 20, then 50 follows
+		{ 0, 0x0684D0, 140, 20, 60 },  // DN123: 140 sets 20, then 60 follows
+		{ 0, 0x0684D0, 140, 20, 61 },  // DN123: 140 sets 20, then 61 follows
+		{ 0, 0x0684D0, 140, 20, 110 },  // DN123: 140 sets 20, then 110 follows
+		{ 0, 0x0684D0, 150, 20, 110 },  // DN123: 150 sets 20, then 110 follows
+		{ 0, 0x0684D0, 150, 20, 140 },  // DN123: 150 sets 20, then 140 follows
 		{ 1, 0x004F2C, 300, 200, 240 },  // DLC03MQPostQuest: 300 sets 200, then 240 follows
 		{ 1, 0x004F2C, 300, 200, 255 },  // DLC03MQPostQuest: 300 sets 200, then 255 follows
 		{ 3, 0x000800, 810, 400, 500 },  // DLC04MQ00: 810 sets 400, then 500 follows

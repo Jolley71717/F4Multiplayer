@@ -3420,6 +3420,8 @@ public static class OrderScan
         new Next { Quest = "RR301", From = 210, To = 200, Stages = new int[0], Why = "nothing between" },
         new Next { Quest = "V81_00_Intro", From = 300, To = 55, Stages = new int[0], Why = "100 and 200 (the quest accepted, the cores found) come before 300 or not at all" },
         new Next { Quest = "Inst307", From = 85, To = 36, Stages = new int[0], Why = "37 to 80 (the jammers, the generators, Prime online) all come before 85" },
+        new Next { Quest = "DN123", From = 140, To = 20, Stages = new[] { 50, 60, 61, 110 }, Why = "the plane's raiders dead (140, from the assault's 100) shows \"Investigate Crash Site\" again: then Ness's reward scene (50, from the assault's 110, then 60 and 61, her pay) or the compartment opened (110); 30 and 40, the job taken and the plane secured, come before 140" },
+        new Next { Quest = "DN123", From = 150, To = 20, Stages = new[] { 110, 140 }, Why = "Ness killed (150): the compartment opened (110), and the raiders' death (140) when she died mid-fight; no pay (50, 60, 61: hers) and nothing before the job (30, 40: hers too)" },
         new Next { Quest = "DN070", From = 30, To = 20, Stages = new int[0], Why = "25 (Carl's holotape taken) is a clue found in any order: none" },
         new Next { Quest = "DN070", From = 35, To = 20, Stages = new int[0], Why = "25 and 30 are clues found in any order: none" },
         new Next { Quest = "DN070", From = 35, To = 30, Stages = new int[0], Why = "nothing between" },
@@ -4398,6 +4400,7 @@ public static class SafeScan
         { "DN136_Attack BoSMarshal", "the Institute attack's 2000 sets the repeatable BoSMarshal 240 (the Brotherhood's squads sent on): every game sets it from the story's own MQ302 800, whose fragment sets DN136_Attack 2000" },
         { "DNPrime_BoS304 DN035_EasyCityRadioOverrides", "Liberty Prime's march's 15 starts the repeatable DN035_EasyCityRadioOverrides (Easy City Downs' radio chatter while Prime passes): every game starts it from the story's own BoS304 55, whose fragment sets DNPrime_BoS304 15, and a radio is each game's (DENY_PATTERNS)" },
         { "DNPrime_BoS304 BoSMarshal", "its 15 sets the repeatable BoSMarshal 40 too, from the same BoS304 55 in every game" },
+        { "DN123 REAssaultSC01_DN123SkylanesAssault", "Skylanes Flight 1981's 110 (the plane's compartment opened) sets the plane's assault 150, Ness's theft scene (a random encounter, no objectives; the story manager starts it in each game as its player enters the plane's trigger): set only where the assault runs (an event quest is not started by a stage set on it). The assault and Ness's pointer, the encounters that move DN123, are shared by their run while DN123 is (src/game/EncounterRunBook.h DRIVERS), so a friend near the owner's fight runs the same assault, and its 150 is both games'; a friend far from it has none running, as a game whose player opened the compartment alone" },
     };
 
     // A key ending in * matches by its prefix (a family of quests: the RECheckpoint* encounters).

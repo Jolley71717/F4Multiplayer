@@ -1078,7 +1078,7 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 	const auto key = [](const GoBack& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.from, a_row.to, a_row.next }; };
 	CHECK(std::ranges::is_sorted(GOES_BACK, {}, key));
 	CHECK(std::ranges::adjacent_find(GOES_BACK, {}, key) == std::end(GOES_BACK));
-	CHECK(std::size(GOES_BACK) == 48);
+	CHECK(std::size(GOES_BACK) == 54);
 	for (const auto& row : GOES_BACK) {
 		CHECK(row.to < row.next);  // what follows lies between the two stages, never one of them
 		CHECK(row.next < row.from);
@@ -1105,6 +1105,20 @@ TEST("stage rules: a stage a quest goes on to after going back is taken from a f
 	CHECK(!WentBackWith(ms07, 5, { 99 }));   // what it goes back to: 99's own script set it here
 	CHECK(!WentBackWith(ms07, 99, { 99 }));  // the higher stage itself, and what is past it, in order as ever
 	CHECK(!WentBackWith(ms07, 100, { 99 }));
+
+	// Skylanes Flight 1981 (shared with sQuests = safe): the raiders dead (140) shows "Investigate Crash Site" (20) again,
+	// then Ness's reward (50, 60, 61: her pay) or the compartment opened (110) follow. The job taken (30) and the plane
+	// secured (40) came before 140. Ness dead (150): the compartment and the raiders' end, never her pay.
+	const std::uint32_t dn123 = 0x0684D0;
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 50, 60, 61, 110 }) {
+		CHECK(WentBackWith(dn123, stage, { 140 }));
+		CHECK(!WentBackWith(dn123, stage, { 40 }));
+	}
+	CHECK(!WentBackWith(dn123, 30, { 140 }));
+	CHECK(!WentBackWith(dn123, 40, { 140 }));
+	CHECK(WentBackWith(dn123, 110, { 150 }));
+	CHECK(WentBackWith(dn123, 140, { 150 }));
+	CHECK(!WentBackWith(dn123, 61, { 150 }));
 
 	// Here There Be Monsters: 710 ("Spoke to Captain") sets 300 ("Go get warhead"); 305 and 310 follow. The dampening
 	// rods' 500 and 700 came before 710.

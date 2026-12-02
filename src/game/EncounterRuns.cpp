@@ -9,9 +9,12 @@
 #include "game/RadiantSync.h"
 #include "game/RemoteEdits.h"
 #include "game/Spawns.h"
+#include "game/StageRules.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
 
+#include <algorithm>
+#include <string_view>
 #include <unordered_map>
 
 namespace EncounterRuns
@@ -32,11 +35,28 @@ namespace EncounterRuns
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		Clock::time_point                      polled{};
 
-		// The encounters with an objective in our game's files (Encounters::SharesRun), gathered once; and since when each
-		// has run here (a run the encounter book doesn't know stands by its time running: Encounters::RunStands).
+		// The encounters with an objective in our game's files (Encounters::SharesRun) and those that move a shared quest
+		// (Encounters::DRIVERS), gathered once; and since when each has run here (a run the encounter book doesn't know
+		// stands by its time running: Encounters::RunStands).
 		std::vector<std::uint32_t>                           objectiveQuests;
 		bool                                                 gathered = false;
 		std::unordered_map<std::uint32_t, Clock::time_point> runningSince;
+
+		// A DRIVERS row as our game has it: the quest it moves by its runtime form ID.
+		struct Driver
+		{
+			const Encounters::Drives* row = nullptr;
+			std::uint32_t             quest = 0;
+		};
+		std::unordered_map<std::uint32_t, Driver> drivers;  // by the encounter's runtime form ID
+
+		// Our stops of a run that set its clean-up stage first (Encounters::EndFirst): stopped once END_FIRST_WAIT is over.
+		struct PendingStop
+		{
+			std::uint32_t     quest = 0;
+			Clock::time_point at{};
+		};
+		std::vector<PendingStop> pendingStops;
 
 		std::uint32_t announced = 0, heard = 0, started = 0, followed = 0, dropped = 0, startsFailed = 0, stagesSent = 0, stagesSet = 0, logged = 0;
 		// Runs ended here as their owner's did (RUN_OVER, or the owner left, or reloaded); our hollow runs stopped for a
@@ -76,13 +96,75 @@ namespace EncounterRuns
 			if (!handler) {
 				return;
 			}
-			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
-				const char* name = quest ? quest->formEditorID.c_str() : nullptr;
-				if (name && Encounters::IsEncounterName(name) && Encounters::SharesRun(Spawns::IsEncounter(quest), quest->objectives.size())) {
-					objectiveQuests.push_back(quest->GetFormID());
+			for (const auto& row : Encounters::DRIVERS) {
+				const auto file = StageRules::FileName(static_cast<StageRules::File>(row.file));
+				const auto encounter = handler->LookupFormID(row.encounter, file);
+				const auto quest = handler->LookupFormID(row.quest, file);
+				if (encounter != 0 && quest != 0) {
+					drivers.emplace(encounter, Driver{ &row, quest });
 				}
 			}
-			REX::INFO("EncounterRuns: {} random encounters show an objective; their runs are shared as well as their actors", objectiveQuests.size());
+			std::size_t objectives = 0;
+			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+				const char* name = quest ? quest->formEditorID.c_str() : nullptr;
+				const auto  driver = quest ? drivers.find(quest->GetFormID()) : drivers.end();
+				if (name && Encounters::IsEncounterName(name) &&
+					Encounters::Watches(Spawns::IsEncounter(quest), quest->objectives.size(), driver != drivers.end() ? driver->second.row : nullptr)) {
+					objectiveQuests.push_back(quest->GetFormID());
+					objectives += !quest->objectives.empty();
+				}
+			}
+			REX::INFO("EncounterRuns: {} random encounters show an objective; their runs are shared as well as their actors; {} more move a quest the session may share "
+			          "(Skylanes Flight 1981's), shared by their run while it is",
+				objectives, objectiveQuests.size() - objectives);
+		}
+
+		const Driver* DriverOf(std::uint32_t a_quest)
+		{
+			const auto it = drivers.find(a_quest);
+			return it != drivers.end() ? &it->second : nullptr;
+		}
+
+		// Whether a watched encounter's run is shared now (Encounters::SharesRunNow): one with an objective, or a driver
+		// while the session shares the quest it moves.
+		bool SharedNow(std::uint32_t a_quest)
+		{
+			const auto quest = QuestOf(a_quest);
+			const auto driver = DriverOf(a_quest);
+			return quest && Encounters::SharesRunNow(quest->objectives.size(), driver ? driver->row : nullptr, driver && QuestSync::SharesHere(QuestOf(driver->quest)));
+		}
+
+		// Our game stops a run of an encounter itself (not by the run's own end): a driver's clean-up stage is set first
+		// where it isn't done (Encounters::EndFirst: its trigger armed again), and the stop made END_FIRST_WAIT later.
+		void StopRun(std::uint32_t a_quest, std::string_view a_why)
+		{
+			const auto quest = QuestOf(a_quest);
+			if (!Running(quest) || std::ranges::contains(pendingStops, a_quest, &PendingStop::quest)) {
+				return;
+			}
+			const auto driver = DriverOf(a_quest);
+			if (const auto end = Encounters::EndFirst(driver ? driver->row : nullptr, driver && QuestStageLayout::IsStageDone(quest, driver->row->end))) {
+				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", a_quest, *end).c_str());
+				pendingStops.push_back({ a_quest, Clock::now() + Encounters::END_FIRST_WAIT });
+				REX::INFO("EncounterRuns: {:08X} '{}' stopped here ({}): its clean-up stage {} set first, its trigger armed again; stopped in {} s", a_quest, NameOf(a_quest), a_why,
+					*end, std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count());
+				return;
+			}
+			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_quest).c_str());
+		}
+
+		// The stops StopRun put off, once their wait is over (in a session or out of one: the session's end books them).
+		void StopPending(Clock::time_point a_now)
+		{
+			std::erase_if(pendingStops, [&](const PendingStop& a_stop) {
+				if (a_now < a_stop.at) {
+					return false;
+				}
+				if (Running(QuestOf(a_stop.quest))) {
+					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_stop.quest).c_str());
+				}
+				return true;
+			});
 		}
 
 		RemoteEdits::Spot SpotOf(const RE::TESObjectREFR* a_ref)
@@ -239,7 +321,7 @@ namespace EncounterRuns
 				if (book.Shares(id) || Spawns::EncounterGivingWay(id) || !Encounters::EndsHollow(Hollow(quest), heard, a_now - since)) {
 					continue;
 				}
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+				StopRun(id, "a save's run with none of its actors, nobody's");
 				runningSince.erase(id);  // asked again on a later poll if it still runs (counted from then)
 				if (++hollowEnded <= LOGGED) {
 					REX::INFO("EncounterRuns: our {:08X} '{}' has run {} s with none of its actors (a save's of a run we followed) and nobody's run of it: stopped", id, NameOf(id),
@@ -277,6 +359,9 @@ namespace EncounterRuns
 				}
 				if (book.Shares(id)) {
 					continue;  // ours shared already, or a friend's followed
+				}
+				if (!SharedNow(id)) {
+					continue;  // a driver whose quest the session doesn't share: its actors alone, as before
 				}
 				if (Spawns::EncounterGivingWay(id) || !Encounters::RunStands(Spawns::EncounterStands(id), a_now - since) || !ActorsShared(quest) || Hollow(quest)) {
 					continue;
@@ -364,7 +449,7 @@ namespace EncounterRuns
 				const auto run = book.Find(key);
 				const auto id = run ? run->quest : 0;
 				if (Running(QuestOf(id))) {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					StopRun(id, std::format("player {}'s run ended in their game", key.origin));
 					++endedHere;
 					if (Log()) {
 						REX::INFO("EncounterRuns: player {}'s {:08X} '{}' (run {}) ended in their game: stopped here too", key.origin, id, NameOf(id), key.serial);
@@ -540,6 +625,10 @@ namespace EncounterRuns
 		if (!RadiantSync::Enabled() || a_start.playerId == book.Self()) {
 			return true;
 		}
+		Gather();
+		if (!SharedNow(a_start.quest)) {
+			return true;  // a driver whose quest the session doesn't share (no game sends one then)
+		}
 		if (book.Hear(a_start, Clock::now())) {
 			++heard;
 			if (Log()) {
@@ -599,7 +688,7 @@ namespace EncounterRuns
 		// nothing. Our own actors of it were removed as they came, so it ends.
 		for (const auto& run : book.Runs()) {
 			if ((run.state == State::kFollowing || run.state == State::kStarting) && Running(QuestOf(run.quest))) {
-				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+				StopRun(run.quest, "the session ends");
 				++endedHere;
 				REX::INFO("EncounterRuns: player {}'s {:08X} '{}' (run {}) followed here: stopped as the session ends", run.key.origin, run.quest, NameOf(run.quest), run.key.serial);
 			}
@@ -626,6 +715,7 @@ namespace EncounterRuns
 			return;
 		}
 		polled = now;
+		StopPending(now);  // stops put off for a clean-up stage (StopRun), the session's end's among them
 		SweepHollow(now);  // a hollow run of ours is nobody's in or out of a session
 		if (!a_inSession || book.Self() == 0 || !RadiantSync::Enabled()) {
 			return;
@@ -647,6 +737,11 @@ namespace EncounterRuns
 		book.Clear();
 		runningSince.clear();
 		outgoing.clear();
+	}
+
+	void ForgetStops()
+	{
+		pendingStops.clear();
 	}
 
 	std::string Describe()

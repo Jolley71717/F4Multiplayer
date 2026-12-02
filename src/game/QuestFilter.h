@@ -205,9 +205,10 @@ namespace QuestFilter
 	// SetOwnedByPlayer (a settlement's owner); calls RemoveAllItems or UnequipAll on the player; sends a story event
 	// (the story manager starts quests from it with each game's own picks); starts a quest each game runs its own way
 	// (a radiant, PER_GAME, a repeatable quest or one with an alias each game fills), by Start or by setting a stage of
-	// one the game doesn't start itself: a friend's game would start it there, unshared (DN123 and
-	// DLC04DialogueRaiderBossOperators are left out so; tools/questscan.cs ALLOW_STARTS lets one such start through, each
-	// with why: DN054's Atom Cats radio station, each game's own as every radio station is). A fixed, run-once quest it
+	// one the game doesn't start itself: a friend's game would start it there, unshared (DLC04DialogueRaiderBossOperators
+	// is left out so; tools/questscan.cs ALLOW_STARTS lets one such start through, each with why: DN054's Atom Cats radio
+	// station, each game's own as every radio station is; DN123's Skylanes assault, shared by its run while DN123 is,
+	// Encounters::DRIVERS). A fixed, run-once quest it
 	// starts runs in the friend's game as the friend plays it. A stage 0 that is a developer's quickstart is not read
 	// (MS07's, BoSM04Postquest's): no start-up stage, its fragment moves the player to a marker, and nothing in the
 	// game's files sets it (no script that holds the quest, nor one of its own, its aliases' or a fragment whose owning
@@ -251,6 +252,7 @@ namespace QuestFilter
 		{ 0, 0x04ACE8 },  // CZMisc
 		{ 0, 0x04F623 },  // FFDiamondCity01Misc
 		{ 0, 0x0502AC },  // FFDiamondCity08
+		{ 0, 0x0684D0 },  // DN123
 		{ 0, 0x0704F4 },  // MS01MiscObjSold
 		{ 0, 0x0747C9 },  // MS16MiscObj
 		{ 0, 0x084E40 },  // MS13MarowskiRevenge

@@ -4123,6 +4123,7 @@ namespace QuestSync
 		baselineQueued = false;
 		RadiantSync::Rebaseline();
 		EncounterRuns::Clear();
+		EncounterRuns::ForgetStops();  // a stop put off at the last session's end is the world before the load's
 		PlacedScenes::Rebaseline();
 	}
 

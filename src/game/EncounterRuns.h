@@ -54,5 +54,9 @@ namespace EncounterRuns
 	// The session ended, another server, a save loaded: the runs are of another world.
 	void Clear();
 
+	// A save loaded: the stops put off for an encounter's clean-up stage (a run ended as the session did) are of the world before
+	// it, dropped. The session's end keeps them: they are made once their wait is over, out of the session.
+	void ForgetStops();
+
 	std::string Describe();
 }
