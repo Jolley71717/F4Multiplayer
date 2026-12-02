@@ -229,3 +229,40 @@ TEST("through save: after the save only what is still the same reference under i
 	// A second take gives nothing back: the safeties after the save find nothing left.
 	CHECK(book.TakeBack([](std::uint32_t) -> const void* { return nullptr; }).empty());
 }
+
+TEST("through save: a form's vtable is the game's only inside the game's image and aligned; a freed form's (null, the heap) is not")
+{
+	constexpr std::uintptr_t BEGIN = 0x7FF6'0000'0000, END = BEGIN + 0x0700'0000;
+	static_assert(ThroughSave::GameVtable(BEGIN + 0x2C8'1E18, BEGIN, END));
+	static_assert(ThroughSave::GameVtable(BEGIN, BEGIN, END));
+	static_assert(!ThroughSave::GameVtable(END, BEGIN, END));
+	static_assert(!ThroughSave::GameVtable(0, BEGIN, END));                    // a block on the allocator's free list (GitHub #756)
+	static_assert(!ThroughSave::GameVtable(0x0000'01F3'4A2C'0040, BEGIN, END));  // a link into the heap
+	static_assert(!ThroughSave::GameVtable(BEGIN + 0x2C8'1E1C, BEGIN, END));    // not aligned
+	static_assert(!ThroughSave::GameVtable(BEGIN + 8, 0, 0));                   // no image known
+}
+
+TEST("through save: the history finds the newest reference kept with an id or at an address, and forgets past its size")
+{
+	ThroughSave::History history;
+	int                  first = 0, second = 0, other = 0;
+	CHECK(!history.Find(0xFF000010, &first).has_value());
+	history.Note(0xFF000010, &first, 1);
+	history.Note(0xFF000011, &second, 1);
+	history.Note(0xFF000010, &second, 2);  // the id again, at another address, a save later
+
+	const auto byId = history.Find(0xFF000010, nullptr);
+	CHECK(byId.has_value() && byId->save == 2 && byId->ref == &second);
+	const auto byAddress = history.Find(0, &first);
+	CHECK(byAddress.has_value() && byAddress->id == 0xFF000010 && byAddress->save == 1);
+	CHECK(!history.Find(0xFF000099, &other).has_value());
+	CHECK(!history.Find(0, nullptr).has_value());
+
+	// Past SIZE more, the first ones are forgotten; the newest is still found.
+	for (std::uint32_t i = 0; i < ThroughSave::History::SIZE; ++i) {
+		history.Note(0xFF100000 + i, &other, 3);
+	}
+	CHECK(!history.Find(0xFF000010, &first).has_value());
+	const auto newest = history.Find(0xFF100000 + ThroughSave::History::SIZE - 1, nullptr);
+	CHECK(newest.has_value() && newest->save == 3);
+}

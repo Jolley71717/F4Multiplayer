@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -23,8 +24,14 @@
 //    and +88) skips a form with the bit before it looks at anything else.
 //  - Actor::SaveGame (2230069, +C8A380), the only writer of an actor's AI process, is called directly only by
 //    PlayerCharacter::SaveGame (2233028); every other actor's goes through its record.
-// No game frame runs between the save's message (kPreSaveGame) and its end (kPostSaveGame): the bit is off again before
-// the engine, or anything of ours, could delete or look up the reference with it.
+//  - TESForm::RemoveFromDataStructures (2193111, +312680), called by ~TESForm, leaves the forms' map alone for a form
+//    with the bit (a temporary one is out of it already). So a reference freed while it has the bit stays in the map, a
+//    dangling pointer: the next look through the map (SaveGuard's sweep at the next save) calls into freed memory, and
+//    the save crashes (Fallout4.exe+5172F3 reading 5F0, a null vtable: GitHub #756).
+// Hence each reference kept is also held (a strong reference, SaveGuard) until its bit is off: one deleted meanwhile, or
+// let go of by its cell or its holder, is freed only after that, and the engine takes it out of the map as usual. The bit
+// comes off when the save ends (kPostSaveGame), or at the next frame, save or load if no end was told; game threads may
+// run in between, so no one is to count on the window being short.
 namespace ThroughSave
 {
 	// TESForm::formFlags bit 14 (see above).
@@ -114,6 +121,51 @@ namespace ThroughSave
 	{
 		return a_flags & ~TEMPORARY;
 	}
+
+	// Whether a form's first word, its vtable, points into the game's image [a_begin, a_end), as every live form's does.
+	// A freed one's is the allocator's (null, or a link into the heap).
+	[[nodiscard]] constexpr bool GameVtable(std::uintptr_t a_vtable, std::uintptr_t a_begin, std::uintptr_t a_end)
+	{
+		return a_begin < a_end && a_vtable >= a_begin && a_vtable < a_end && a_vtable % alignof(void*) == 0;
+	}
+
+	// The references kept through the last saves (the newest SIZE), for the log of a broken form a sweep meets: whether
+	// its id, or its address, was one of them, and in which save.
+	class History
+	{
+	public:
+		static constexpr std::size_t SIZE = 1024;
+
+		struct Noted
+		{
+			std::uint32_t id = 0;
+			const void*   ref = nullptr;
+			std::uint32_t save = 0;  // the save it was kept through, counted from 1
+		};
+
+		void Note(std::uint32_t a_id, const void* a_ref, std::uint32_t a_save)
+		{
+			ring[next % SIZE] = { a_id, a_ref, a_save };
+			++next;
+		}
+
+		// The newest one noted with the id or at the address, if any.
+		[[nodiscard]] std::optional<Noted> Find(std::uint32_t a_id, const void* a_ref) const
+		{
+			const auto count = std::min<std::size_t>(next, SIZE);
+			for (std::size_t i = 1; i <= count; ++i) {
+				const auto& noted = ring[(next - i) % SIZE];
+				if ((a_id != 0 && noted.id == a_id) || (a_ref && noted.ref == a_ref)) {
+					return noted;
+				}
+			}
+			return std::nullopt;
+		}
+
+	private:
+		std::array<Noted, SIZE> ring{};
+		std::size_t             next = 0;
+	};
 
 	// The references given the temporary bit for one save, to take it off again once it is written. A reference is
 	// compared by its address and its id, never read through.
