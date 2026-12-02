@@ -170,7 +170,15 @@ namespace
 					switch (static_cast<MT>(packet[0])) {
 					case MT::kContainerChanged:
 						if (const auto change = Protocol::DecodeIndexedContainerChange(data)) {
-							if (Who(change->playerId) != q) {
+							if (change->change.item == Protocol::CONTAINER_EMPTIED && Who(change->playerId) != q) {
+								// A friend's take that left the container bare of the session's things is followed by its
+								// emptying (LootSync::Report; TryEmpty here): the model has none, so it goes with the take.
+								if (!s2c[q].empty() && s2c[q].back().text.starts_with("c-1:")) {
+									s2c[q].back().packets.push_back(std::move(packet));
+									continue;
+								}
+								in.text = "emptied";
+							} else if (Who(change->playerId) != q) {
 								in.text = std::format("c{:+d}:{}", change->change.count, Who(change->playerId));
 							}
 						} else {
@@ -246,7 +254,12 @@ namespace
 					reports.push_back(std::move(packet));
 				}
 			}
-			if (reports.size() != 1) {
+			// The move, and after a take that left the container bare of the session's things its emptying (LootSync::Report).
+			const auto emptied = [](const std::vector<std::uint8_t>& a_packet) {
+				const auto change = Protocol::DecodeContainerChange(a_packet);
+				return change && change->item == Protocol::CONTAINER_EMPTIED;
+			};
+			if (reports.empty() || reports.size() > 2 || emptied(reports.front()) || (reports.size() == 2 && (a_count > 0 || !emptied(reports.back())))) {
 				return std::format("the game sent {} reports of the move", reports.size());
 			}
 			c2s[a_player].push_back(std::move(reports));

@@ -366,10 +366,16 @@ namespace
 		// kept as what a crash leaves.
 		std::string Write()
 		{
-			f->server.RequestSave();
-			f->fake->Settle();
+			// The save is the server loop's, on its own time: the file is taken away first, and is there again once written
+			// (it is written beside and renamed over, whole).
 			f->fake->Settle();
 			std::error_code error;
+			std::filesystem::remove(file.path, error);
+			f->server.RequestSave();
+			const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (!std::filesystem::exists(file.path, error) && std::chrono::steady_clock::now() < until) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
 			std::filesystem::copy_file(file.path, kept, std::filesystem::copy_options::overwrite_existing, error);
 			return error ? "the session file wasn't written" : "";
 		}
