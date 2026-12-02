@@ -2703,6 +2703,17 @@ namespace WorldSync
 			return out;
 		}
 
+		// Whether the game's kill takes it as protected now. The kill works the actor's flags out again before it asks who
+		// may kill it (Actor::CalculateEssentialProtected, 1.11.240 +C5B2B0: the reference's override, else its base's flag,
+		// else its aliases'; KillNamingNoKiller), so Actor::boolFlags alone may be stale: one protected by an alias alone
+		// (RRR07's courser) has it there only once a kill was tried. Worked out here the same way.
+		bool ProtectedForKill(RE::Actor* a_actor)
+		{
+			static REL::Relocation<void (*)(RE::Actor*)> calculate{ REL::ID(2229621) };  // Actor::CalculateEssentialProtected +C5B2B0
+			calculate(a_actor);
+			return a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected);
+		}
+
 		DamageHold::Decision TakeDamage(std::uint32_t a_refId, float a_damage, Clock::time_point a_now, bool a_retry, std::uint32_t a_seq, std::uint32_t a_from, const DamageFacts& a_of)
 		{
 			const auto& [facts, local, actor, info] = a_of;
@@ -2760,14 +2771,15 @@ namespace WorldSync
 				// SessionDeaths::RunnerKeeps), so it is not kept as the kill (NpcHold::FriendsBlowKills): the death that may
 				// follow is whoever's the engine names. Said for each one, now and then: a death of one here without a player's
 				// kill would be a bug (DeathWatcher says those, with their killer).
-				const float after = values.GetActorValue(*info);
-				const bool  isProtected = actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected);
-				const bool  essential = IsEssential(actor);
-				if (NpcHold::FriendsBlowKills(isProtected, essential)) {
-					friendsBlows.Took(local, a_from, before, after, a_now);
-				} else if (NpcHold::FellBy(before, after) && ++friendsDowns <= 20) {
-					REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down, and the blow is no kill", a_from, a_refId,
-						essential ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
+				if (const float after = values.GetActorValue(*info); NpcHold::FellBy(before, after)) {
+					const bool essential = IsEssential(actor);
+					const bool isProtected = !essential && ProtectedForKill(actor);
+					if (NpcHold::FriendsBlowKills(isProtected, essential)) {
+						friendsBlows.Took(local, a_from, before, after, a_now);
+					} else if (++friendsDowns <= 20) {
+						REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down, and the blow is no kill", a_from,
+							a_refId, essential ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
+					}
 				}
 				break;
 			}
