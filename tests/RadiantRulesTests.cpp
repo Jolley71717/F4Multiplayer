@@ -280,12 +280,12 @@ TEST("radiants: Learning Curve and the Minutemen's synth boss, offered only whil
 	CHECK(Restarts(0, 0x000EDE28));  // Reclamation
 	CHECK(Restarts(0, 0x00186C79));  // Variable Removal
 	CHECK(Restarts(0, RRR04));
-	// Only a shared radiant whose actors are made at runtime is ever run again (replaced, or hollow): the exception is one.
+	// Only a shared radiant whose actors are made at runtime (hollow) or that is replaced is ever run again: the exception is one.
 	for (const auto filed : NOT_RESTARTED) {
 		const auto entry = Find(filed.file, filed.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
-		CHECK(entry->spawned);
+		CHECK((entry->spawned || entry->replace));
 	}
 }
 
@@ -1916,12 +1916,14 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 	CHECK(Find(2, 0x00EB51) == nullptr);
 	CHECK(ShareOf(0, 0x00EB51) == Share::kNotRadiant);
 	CHECK(Find(0, 0x019088) == nullptr);
-	CHECK(Find(3, 0x017F46) == nullptr);  // DLC04_RQ_KillRivalBoss: kept in PER_GAME
+	CHECK(Find(3, 0x01B170) == nullptr);  // DLC04_RQ_StealCache: kept in PER_GAME
+	CHECK(Find(0, 0x017F46) == nullptr);  // DLC04_RQ_KillRivalBoss is Nuka-World's
 	CHECK(Find(3, 0x026340) == nullptr);  // Saugus Ironworks is Fallout4.esm's
 	CHECK(Find(0, 0x11B36E) != nullptr);  // MinRecruit00
 	CHECK(Find(1, 0x11B36E) == nullptr);
 	// The add-ons' runs that make NPCs at runtime stay each player's own (QuestFilter::PER_GAME), so they are not listed
-	// here; but Automatron's Rogue Robot jobs, the owner's robots followed (spawned), never started again by this game.
+	// here; but Automatron's Rogue Robot jobs, the owner's robots followed (spawned), never started again by this game. Nuka-World's
+	// gang jobs on one person are below (RAIDER_JOBS).
 	for (const auto quest : TRIGGERED) {
 		const auto entry = Find(TRIGGERED_FILE, quest);
 		REQUIRE(entry != nullptr);
@@ -1945,6 +1947,58 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 		CHECK(MayBeRadiant(entry.quest));
 	}
 	CHECK(!MayBeRadiant(0x000001));
+}
+
+TEST("radiants: Nuka-World's gang jobs on one person are shared by their run, a friend's untaken one replaced, and joined only by a raider")
+{
+	// Every gang job on a rival boss or a troublemaker: shared, replaced while untaken, never started again by this game
+	// (the giver comes from the event), and a raider's. The troublemaker, made at runtime, is the owner's (spawned); the
+	// rival boss is a place's own, the same in every game.
+	struct Job
+	{
+		std::uint32_t quest;
+		bool          spawned;
+	};
+	for (const auto [quest, spawned] : { Job{ 0x017F46, false }, Job{ 0x0322DA, true }, Job{ 0x032A66, true }, Job{ 0x04BD3C, false } }) {
+		const auto entry = Find(RAIDER_FILE, quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->share == Share::kShared);
+		CHECK(entry->replace);
+		CHECK(entry->spawned == spawned);
+		CHECK(!entry->attack);
+		CHECK(!entry->kill);
+		CHECK(!Restarts(RAIDER_FILE, quest));
+		CHECK(IsRaiderJob(RAIDER_FILE, quest));
+		CHECK(!IsRaiderJob(0, quest));
+		CHECK(!IsTriggered(RAIDER_FILE, quest));
+		// A friend's own run, untaken and unknown to the book, gives way; one taken (the objective shown) or shared doesn't.
+		CHECK(Replaces(*entry, false, false, false));
+		CHECK(!Replaces(*entry, false, true, false));
+		CHECK(!Replaces(*entry, true, false, false));
+		CHECK(!Replaces(*entry, false, false, true));
+		CHECK(!Replaces(quest, false, false, false));  // the runtime-ID rule is Fallout4.esm's
+	}
+	CHECK(std::size(RAIDER_JOBS) == 4);
+	for (const auto& job : RAIDER_JOBS) {
+		const auto entry = Find(job.file, job.quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->editorId.starts_with("DLC04_RQ_"));
+	}
+	// The cache jobs and the raids are no radiants of this file's: each player's own (QuestFilter::PER_GAME).
+	for (const auto quest : { 0x01B170u, 0x02191Cu, 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
+		CHECK(Find(RAIDER_FILE, quest) == nullptr);
+		CHECK(!IsRaiderJob(RAIDER_FILE, quest));
+	}
+	CHECK(!IsRaiderJob(0, 0x11B36E));  // MinRecruit00: anyone's
+
+	// The raiders' path: the Overboss (DLC04MQ04's 10), not thrown out since (DLC04PlayerKickedOut 0).
+	CHECK(OnRaiderPath(true, 0.0f));
+	CHECK(!OnRaiderPath(false, 0.0f));
+	CHECK(!OnRaiderPath(true, 1.0f));
+	CHECK(!OnRaiderPath(false, 1.0f));
+	CHECK(RAIDER_QUEST == 0x000804);
+	CHECK(RAIDER_STAGE == 10);
+	CHECK(KICKED_OUT == 0x00CCC1);
 }
 
 TEST("radiants: StageRules names the game files in the order questscan reads them (tools/questscan.cs MASTERS)")

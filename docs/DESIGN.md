@@ -1657,6 +1657,22 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   kPays row: RadiantSync reports a run's stages itself (RadiantSync::OnDone), which never reaches the shared rewards
   (QuestRewards::OnOwnStage), so a kPays 100 would give a friend nothing. Never replaced (it runs once: a run stopped
   here could never be given again) and never started again (NOT_RESTARTED). Not tested in a game.
+- Nuka-World's gang jobs on one person (`DLC04_RQ_KillRivalBoss`, `CollarRivalBoss`, `KillTroubleMaker`,
+  `CollarTroubleMaker`: `RadiantRules::RAIDER_JOBS`) are shared by their run. DLC04_RQ_Manager rolls one as a giver (Mags,
+  Nisha, Mason) comes near, in every save with Nuka-World; it waits untaken at the giver until its 10 (the job taken,
+  objective 10 shown), when its run goes to the friends. A friend's own untaken job is stopped for the owner's
+  (`Entry::replace`, now by the radiant's row of any file: `RadiantRules::Replaces(const Entry&)`), and none is started
+  again by this game (the giver comes from the event; it rolls a new one as it comes near). A friend's game takes the
+  run only where its own player is on the raiders' path (`RadiantRules::OnRaiderPath`: DLC04MQ04's 10 done, the
+  Overboss, and `DLC04PlayerKickedOut` 0), else it declines it with the reason in the log. The rival boss is the boss
+  placed at the picked place, the same in every game; the troublemaker is made at a marker there (`Entry::spawned`: the
+  owner's stands in every game, the friend's own removed). Either player may kill or collar the target (each game
+  allows its collar on its own copy); the 100 sets the giver's affinity stages and the 150 pays the reward
+  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the cache jobs (`StealCache`,
+  `DefendCache`: their enemies made at runtime by script, the enemy faction rolled in each game and turned on the
+  player by their 11, a random encounter's trigger turned off and on) and the four raids (their gang set up only from
+  the story event's value, their 20 taking the raided settlement from the player) stay each player's own
+  (QuestFilter::PER_GAME).
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm

@@ -233,8 +233,8 @@ namespace RadiantRules
 		// friend's own run of it with other targets is not stopped (replace stays false). Left in PER_GAME, as not shared by
 		// a run: the cache jobs (StealCache, DefendCache: their attackers and defenders are made at runtime and the enemy
 		// gang is rolled in each game) and DLC04RaidCoerce (its 20 takes the settlement from the player; tools/questscan.ps1
-		// -Safe reports a shared radiant's stage that does), and the gang jobs Kill and Collar Rival Boss (DLC04_RQ_Manager runs in
-		// every save with Nuka-World, so nothing says the player took the raiders' path: they return with a check tested on a raider save).
+		// -Safe reports a shared radiant's stage that does). Nuka-World's gang jobs on a boss or a troublemaker are below
+		// (RAIDER_JOBS).
 		Entry{ 0, 0x026340, "DN121", Share::kShared },                        // Saugus Ironworks: the settlement from the event; 2 aliases made at runtime
 		Entry{ 0, 0x0482CD, "DN151", Share::kShared },                        // Weston Water Treatment: the settlement from the event (its 500 places something at runtime)
 		Entry{ 1, 0x00EB51, "DLC03WorkshopRadiantOwned02", Share::kShared },  // Far Harbor: a settlement's request
@@ -256,6 +256,21 @@ namespace RadiantRules
 		Entry{ 2, 0x00AF4D, "DLC01MQPostQuestRadiantAssault02", Share::kShared, false, true },      // three robots and five settlers
 		Entry{ 2, 0x00AF50, "DLC01MQPostQuestRadiantAssault03_Min", Share::kShared, false, true },  // robots and the Minutemen
 		Entry{ 2, 0x00D5FC, "DLC01MQPostQuestRadiantScene02", Share::kShared, false, true },        // a robot and its enemies by a dungeon
+		// Nuka-World's gang jobs on one person (DLC04:DLC04_RQ_QuestScript; a raider's, RAIDER_JOBS): DLC04_RQ_Manager sends
+		// DLC04_RQ_Start with the giver (Mags, Nisha or Mason) as a giver comes near, and the story manager rolls one job;
+		// its 0 fills the rest (the reason and the target's faction are each game's, for its lines only). The job waits
+		// for the player at the giver, untaken, until its 10 (taken: objective 10 shown; the 9, turned down, stops it and the
+		// giver rolls another), so a friend's own untaken one is stopped for the owner's (replace: its OnQuestShutdown frees
+		// the giver's slot, nothing else). The rival boss is the boss placed at a place picked by conditions, the same in
+		// every game; the troublemaker is made at runtime at a marker there (Entry::spawned: the owner's stands in every
+		// game), its sex rolled in each game. Its 100 (the target dead or collared, by either player: the friend's game
+		// lets its player collar its copy too, its OnQuestInit allows it) sets the giver's affinity stages in each game; its
+		// 150 pays the reward in each game (RewardPlayer, a levelled list), the chooser's outcome for both. Never started
+		// again here (NOT_RESTARTED): the giver is filled from the event, and the giver rolls a new one as it comes near.
+		Entry{ 3, 0x017F46, "DLC04_RQ_KillRivalBoss", Share::kShared, true },             // a place's boss to kill
+		Entry{ 3, 0x0322DA, "DLC04_RQ_KillTroubleMaker", Share::kShared, true, true },    // a troublemaker made at a place, to kill
+		Entry{ 3, 0x032A66, "DLC04_RQ_CollarTroubleMaker", Share::kShared, true, true },  // a troublemaker made at a place, to collar
+		Entry{ 3, 0x04BD3C, "DLC04_RQ_CollarRivalBoss", Share::kShared, true },           // a place's boss to collar
 	};
 
 	// The radiant filed under a quest's file and its form ID there (no load index).
@@ -453,6 +468,10 @@ namespace RadiantRules
 		Filed{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02
 		Filed{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min
 		Filed{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02
+		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss: the giver from the event, which rolls a new one as it comes near
+		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
+		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
+		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
 	};
 
 	// Whether this game's own run of the quest (its file and form ID there), stopped, is started again by this game
@@ -460,6 +479,34 @@ namespace RadiantRules
 	inline bool Restarts(std::uint8_t a_file, std::uint32_t a_quest)
 	{
 		return std::ranges::none_of(NOT_RESTARTED, [&](const Filed& a_filed) { return a_filed.file == a_file && a_filed.quest == a_quest; });
+	}
+
+	// Nuka-World's gang jobs (above) are a raider's: DLC04_RQ_Manager runs in every save with Nuka-World, and the givers
+	// roll a job as they come near whatever the player did, but only a raider is handed one. A friend's game takes the
+	// owner's run only where its own player is on the raiders' path too: the Overboss (DLC04MQ04's 10, set as DLC04MQ03
+	// crowns the player) and not thrown out since (DLC04PlayerKickedOut, 1 once the gangs turn on the player:
+	// DLC04KickOutHandlerScript). Anywhere else the job would be handed to a player the gangs don't serve, or shoot.
+	// By file and form ID there, as RADIANTS.
+	inline constexpr std::array RAIDER_JOBS{
+		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss
+		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
+		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
+		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
+	};
+	inline constexpr std::uint8_t  RAIDER_FILE = 3;           // DLCNukaWorld.esm
+	inline constexpr std::uint32_t RAIDER_QUEST = 0x000804;   // DLC04MQ04
+	inline constexpr std::uint16_t RAIDER_STAGE = 10;         // the player made Overboss
+	inline constexpr std::uint32_t KICKED_OUT = 0x00CCC1;     // DLC04PlayerKickedOut, a global
+
+	inline bool IsRaiderJob(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return std::ranges::any_of(RAIDER_JOBS, [&](const Filed& a_filed) { return a_filed.file == a_file && a_filed.quest == a_quest; });
+	}
+
+	// Whether this game's player is on the raiders' path (RAIDER_JOBS): Overboss, and not thrown out since.
+	inline bool OnRaiderPath(bool a_overboss, float a_kickedOut)
+	{
+		return a_overboss && a_kickedOut == 0.0f;
 	}
 
 	// The radiants this game starts again itself (RestartOwn: Entry::replace or Entry::spawned, and Restarts), each read
@@ -1353,10 +1400,16 @@ namespace RadiantRules
 	// A friend's run of a quest that runs here with other targets: whether this game's run is stopped for theirs. Only one
 	// the book doesn't know (no run shared here, ours or a friend's), that this player hasn't been given (a_given: an
 	// objective shown), of a quest that may be (Entry::replace) and can run again (a_runOnce: the quest's own flag).
+	// By the radiant's row, of any file (RadiantSync looks it up by file: EntryOf): Nuka-World's gang jobs are replaced too.
+	inline bool Replaces(const Entry& a_entry, bool a_known, bool a_given, bool a_runOnce)
+	{
+		return a_entry.share == Share::kShared && a_entry.replace && !a_known && !a_given && !a_runOnce;
+	}
+
 	inline bool Replaces(std::uint32_t a_quest, bool a_known, bool a_given, bool a_runOnce)
 	{
 		const auto entry = Find(0, a_quest);  // Fallout4.esm's only (see above)
-		return entry && entry->share == Share::kShared && entry->replace && !a_known && !a_given && !a_runOnce;
+		return entry && Replaces(*entry, a_known, a_given, a_runOnce);
 	}
 
 	// ---- Fills ------------------------------------------------------------------------------------
