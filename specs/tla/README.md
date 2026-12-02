@@ -99,11 +99,18 @@ finding needs only one.
 The models above are only as good as their match with the code. Two tools keep that match checked: unit tests that
 replay the model's behaviours against the real code (this section), and a checker of real runs' logs (the next one).
 
-TLC simulates `ItemPickupGen.tla` (the spec's `Next`, plus a history of the server's steps: the message read, the book
-after it and what each game was sent), and `tools/tla/vectors.py` turns each distinct behaviour into lines of
-`tests/ItemPickupVectors.h`. `tests/ItemPickupReplayTests.cpp` replays every behaviour twice in F4MPTests: against the
-real `DropStore` (its book must be the model's `sBook` after every step), and against the real `Server` over a fake
-transport (each game must be sent what the model's server sends, step by step).
+Three specs have them. TLC simulates `<Spec>Gen.tla` (the spec's `Next`, plus a history of its steps: what each read
+or sent and the state after it), and `tools/tla/vectors.py` turns each distinct behaviour into lines of
+`tests/<Spec>Vectors.h`, which a replay test in F4MPTests drives through the real code:
+
+| Spec | Replay test | Real code it drives | Compared after every step |
+| --- | --- | --- | --- |
+| ItemPickup | `tests/ItemPickupReplayTests.cpp` | `DropStore`; the `Server` over a fake transport | the book (`sBook`); what each game is sent |
+| JoinSync | `tests/JoinSyncReplayTests.cpp` | two games' `LootSync::Loot` and its ledger (`ContainerLedger.h`); the `Server` and its session file | each game's count, waiting changes, request and world; what each game is sent |
+| ContainerDoor | `tests/ContainerDoorReplayTests.cpp` | two games' `LootSync::Loot`; `DoorShare` (`OnLook`, `Book`, `Heard`); the `Server` | each copy of the container, what each player carries, each door and its watcher; what each game is sent |
+
+Each spec's "Replay tests" section says what stands in for the game code round them, and where the model's abstraction
+and the code part (steps a replay leaves out or reads differently).
 
 ```sh
 export TLA2TOOLS=/path/to/tla2tools.jar
@@ -115,14 +122,13 @@ F4MP_TLA_VECTORS_ItemPickup=big.txt build/windows/x64/releasedbg/F4MPTests.exe "
 
 How it catches drift: a change to the model changes the vectors, so `tla.yml` fails (`--check`) until they are
 regenerated, and then F4MPTests says whether the code still agrees; a change to the code that the model doesn't know
-fails F4MPTests on the step where they part (the test prints the behaviour, the step and the server's last log lines).
-A disagreement is a bug in one of the two: the failing test is its reproduction. Results so far: the committed 388
-behaviours, and 8,539 distinct ones (74,898 server steps, seed 7) on a local run, with no disagreement on either side.
+fails F4MPTests on the step where they part (the test prints the behaviour and the step). A disagreement is a bug in one
+of the two: the failing test is its reproduction. Results so far: RESULTS_TODO
 
 Another spec gets the same: a `<Spec>Gen.tla` with its history, a formatter in `vectors.py`, and a replay test
-(`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are the
-game-free code the other specs model: JoinSync's container ledger (`src/game/ContainerLedger.h`) and the server's log
-of changes, and ContainerDoor's `src/game/LootSync.h` and `src/game/DoorShare.h`.
+(`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are
+QuestStage's `StageLog.h`, KillLoot's `NpcHold.h`, `CopyKill.h` and `XpClaim.h`, and Workshop's game-free parts (their
+sections, "Replay-testable code").
 
 ## Checking a real run
 
@@ -629,13 +635,38 @@ With the server's numbering logged (`SrvReport`) and the game's per-change outco
 
 ### Replay tests
 
-The ledger (`ContainerLedger.h`) and `LootSync.h` are game-free, and `common/Server.cpp` runs in a test process:
-`tests/LootGame.h`'s `Game` (`Join`, `Take`, `Receive`, `SaveGame`, `Restart`) drives them against a real server, and a
-server restart is a new `Fixture` on a copy of the session file (`ContainerLedgerTests.cpp:372-428`). So `RecvLive`,
-`RecvWelcome`, `RecvWorld`, `AskGap`, `Rejoin`, `SrvReport`, `SrvHello`, `SrvGap`, `SrvPayOwed`, `SrvWrite` and
-`SrvRestart` can be driven by a TLC trace. Finding 1's replay is that test with the host's next takes made before
-`joiner.Join` in the third `Fixture`. `Make`'s engine event and `SendWorldEvents`' check of `welcomed` (finding 2) are
-game code; a replay stands in for them by not sending a report made while the game is out.
+`tests/JoinSyncReplayTests.cpp` replays `tests/JoinSyncVectors.h` (from `JoinSyncGen.tla`; models `JoinSyncGen.cfg`,
+and `JoinSyncGen_Budget.cfg` with the world-state budget) twice:
+
+- The games' steps on two games' real `LootSync::Loot` (`tests/LootGame.h`'s `Game`, its world the chest's contents):
+  `Make` is a move in the world and `FlushLoot`'s report, `RecvLive` is `Live`, `RecvWelcome` `OnWelcome`, `RecvWorld`
+  `CatchUp`, `AskGap` `Due` once the ledger's quiet time is over (it must ask from the model's number), `ClientDrop`
+  `OnDisconnected`, `Rejoin` `Hello` (its request must be the model's). After every step each game's count, the
+  changes waiting behind a gap, whether it waits for an answer, and how often each change went into its world must be
+  the model's. The host's `SrvRestart` is its game loading a save that matches the session file (`LoadRecord`, the
+  world as the file had it, `Hello`, `OnWelcome`).
+- The server's steps on the real `Server` over a fake transport with a session file: `SrvReport`, `SrvHello` (on a new
+  connection when the server had dropped the game), `SrvGap` and `ServerDrop` are the messages and the disconnect,
+  `SrvWrite` is `RequestSave` (the file kept as written), `SrvRestart` a new `Fixture` on the kept file (the host's game
+  welcomed back at once, in the same session). After every step each game the model's link reaches (`Reaches`) must
+  have been sent what the model's server sends (welcome, live changes, world states, each change under the reporter's
+  player id).
+
+Where the model and the code part, and what the replay does about it:
+
+- The world-state budget: the model's `SrvHello` welcomes at once and owes the world state when the budget is spent
+  (`owed`, paid by `SrvPayOwed`); the real server holds the whole welcome back until its budget refills
+  (`waitingHello`), and pays what it owes on its own clock, every player's at once. The server replay skips
+  `JoinSyncGen_Budget`'s traces (the games' replay takes them: the ledger can't tell the two apart).
+- `AskGap` asks only with no request out; the real ledger asks again after each quiet time whether or not one is out.
+  The replay calls `Due` only where the model asks.
+- `ClientDrop` forgets the game's request; the real ledger keeps it until the next hello asks anew. The replay compares
+  the request only while the game has a link.
+- `Reaches` delivers everything sent after the server read the game's hello; the real transport also loses what the
+  server sent between the new connection and that read (README, "A note on the link model"). The replay compares only
+  what reaches the game, which is the same in both.
+- `Make` and `SendWorldEvents`' check of `welcomed` (finding 2) are game code: the replay makes the move in the world
+  and drops the report, and the server hears a report only at the model's `SrvReport`.
 
 ## ContainerDoor: what is modelled
 
@@ -761,12 +792,27 @@ NO: it opens in the host's game.
 
 ### Replay tests
 
-`DoorShare.h` (`OnLook`, `Heard`, `Book`) is game-free and tested (`tests/DoorShareTests.cpp`), and `handleRefState`
-runs in a server test (`tests/ServerFixture.h`): `Look`, `SrvReport`, `SrvRepeat` and `RecvDoor`'s `Book::Take` can be
-driven by a TLC trace. `OfferRefState`'s distance check, `LookAt`'s polling and `TryApplyRefState` are game code; a
-replay stands in for the refusal by not applying the report. The container part runs in `tests/LootGame.h` (its `Take`
-takes what there is, as `removeitem` does): finding A's replay is two games' `Take` of the last item before either
-`Receive`.
+`tests/ContainerDoorReplayTests.cpp` replays `tests/ContainerDoorVectors.h` (from `ContainerDoorGen.tla`; models
+`ContainerDoorGen_Container.cfg`, both players moving two of an item, and `ContainerDoorGen_Door.cfg`, both working
+the door with refusals and repeated world states) on two games and the real `Server` over a fake transport. Each link's
+messages are held in the test and handed over at the model's step, so the server reads them, and the games read what it
+sent, in the model's order.
+
+- Container: `Take` and `Put` are a move in the game's copy (`tests/LootGame.h`) and `FlushLoot`'s one report,
+  `SrvMove` the server reading it, `RecvChanged` `LootSync::Live` putting the friend's move into our copy (a take takes
+  what there is, as `removeitem` does). The mover's own move comes back numbered (the model leaves it out); the test
+  hands it to the mover's ledger as it comes to the front, so the count stays the server's.
+- Door: `Look` is `DoorShare::OnLook` (our player near, reports not paced: it must say `kSend`) and `Book::Sent`;
+  `SrvReport` the server reading the report; `SrvRepeat` the game asking for the world state (a gap's request), whose
+  `refStates` entry is the repeat; `RecvDoor` is `WorldSync::OfferRefState` done as it does it: refused (an action of
+  its own in the vectors, `refuse`: the code decides it from where the friend's stand-in is, which the test can't
+  see), or `Book::Take`, whose news must be the model's, then `DoorShare::Heard` and the door set to the state.
+- After every step each copy of the container, what each player carries, each door and what its watcher holds as said
+  must be the model's, and each game must have been sent what the model's server sends.
+
+`LookAt`'s polling and pacing (`DoorShare::Pace`), the distance check and `TryApplyRefState` are game code; the model
+takes the player as near and the reports as unpaced, and so does the replay. Finding A's dupe and finding B's refusal
+are in the vectors: the code does what the model does there.
 
 <!-- QuestStage, KillLoot and Workshop: line numbers in these sections are those of main at c12a79fe38. -->
 

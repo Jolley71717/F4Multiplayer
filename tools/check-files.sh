@@ -355,6 +355,9 @@ if [ -f "$tla/models.txt" ]; then
 		[ -f "tests/${spec}Vectors.h" ] || fail "$f" "no committed vectors tests/${spec}Vectors.h (tools/tla/vectors.py $spec)"
 		tr -d '\r' < .github/workflows/tla.yml | grep -qF "tools/tla/vectors.py $spec --check" ||
 			fail "$f" ".github/workflows/tla.yml doesn't check tests/${spec}Vectors.h (tools/tla/vectors.py $spec --check)"
+		# ... and a test replays them (F4MPTests builds every tests/*.cpp)
+		grep -lqF "#include \"${spec}Vectors.h\"" tests/*.cpp 2>/dev/null ||
+			fail "$f" "no test in tests/ includes ${spec}Vectors.h (nothing replays the vectors)"
 	done
 	# The log checker (README.md, "Checking a real run"): its spec and model, and each sample run listed in
 	# trace/samples.txt with what it must give, every sample folder listed, and tla.yml running them.
