@@ -92,6 +92,10 @@ namespace WorldSync
 		// that fells one stands, and counts for nothing after NpcHold::FriendsBlows::KEEP.
 		NpcHold::FriendsBlows friendsBlows;
 		std::uint32_t         friendsKills = 0;  // deaths our game reported as a friend's kill (`net status`)
+		std::uint32_t         friendsDowns = 0;  // protected or essential NPCs a friend's blow knocked down here (TakeDamage)
+		// Deaths of protected or essential NPCs here, said with their killer (DeathWatcher): the game lets only the player kill
+		// a protected one, and nobody an essential one.
+		std::atomic<std::uint32_t> protectedDeaths{ 0 };
 		// Our copies of friends' spawns whose last health a report of their owner's game took (TrySetHealth), and when, by
 		// our game's own id: one that then dies with nobody named died of its owner's word, and its owner's game reports
 		// it (NpcHold::ReportCopyDeath). An entry goes when a later report gives it health again, at its death, and after
@@ -628,6 +632,15 @@ namespace WorldSync
 				const bool byPlayer = killer && killer->IsPlayerRef() && !ref->IsPlayerRef();
 				if (actor && Puppets::IsPuppet(actor)) {
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				// A protected or essential NPC dying here, with its killer, now and then: in single play only the player kills a
+				// protected one and nothing an essential one (Actor::KillImpl asks CanKillMe), so one dying with another killer
+				// is the session's doing: a friend's reported death landing here (WorldSync's TryKill, Spawns: the console's kill,
+				// which names nobody) or a bug. The flags are its reference's own as the kill worked them out.
+				if (!a_event.dead && actor && !ref->IsPlayerRef() && (actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected) || actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential)) &&
+					++protectedDeaths <= 40) {
+					REX::INFO("WorldSync: {:08X} ({}) dying here, killed by {}", id, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? "essential" : "protected",
+						byPlayer ? "our player"s : killer ? std::format("{:08X}", killer->GetFormID()) : "nobody (a kill that names no killer)"s);
 				}
 				// The dying event, as the fall begins: one our game runs may be reported dead now (ReportFalling), with the
 				// killer this event names. Its death event follows at the end of the fall.
@@ -2743,6 +2756,15 @@ namespace WorldSync
 				// health read before it: the engine marks the NPC dead at its next update, so a later hit of this frame
 				// lands on one with none left, and that overkill never takes the kill (NpcHold::FriendsBlows).
 				friendsBlows.Took(local, a_from, before, values.GetActorValue(*info), a_now);
+				// The friend's blow names no attacker: a protected NPC (only the player may kill it) or an essential one is only
+				// knocked down by it, as by any blow but the player's own in single play (Actor::KillImpl asks CanKillMe;
+				// SessionDeaths::RunnerKeeps). Said for each one, now and then: a death of one here without a player's kill
+				// would be a bug (the death event's line, ProtectedDeath).
+				if (NpcHold::FellBy(before, values.GetActorValue(*info)) && (actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected) || IsEssential(actor)) &&
+					++friendsDowns <= 20) {
+					REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down", a_from, a_refId,
+						IsEssential(actor) ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
+				}
 				break;
 			}
 			}

@@ -58,6 +58,43 @@ namespace CopyKill
 		return a_reportersKill ? Protection::kLift : Protection::kKept;
 	}
 
+	// Whose death waits in the Book (Spawns::ApplyDeath).
+	enum class Whose
+	{
+		kCopy,         // our copy of a friend's spawn: it stands in for their NPC, dead there, so it dies here whatever killed it
+		kOwnByPlayer,  // our own spawn, whose copy fell in a friend's game to a player's kill (Protocol::KillerOf)
+		kOwnByNobody,  // our own spawn, whose copy fell there to anything else (an NPC, a fall, a relayed blow)
+	};
+
+	// Our own spawn, a friend's copy of which fell (Spawns::ApplyDeath): ours is the NPC itself, so it dies here only as the
+	// game lets it die. A protected one only to a player's kill: their copy may lack the alias that protects ours (RRR07's
+	// courser is protected by its alias alone) and fall to their NPCs, and the console's kill with its protection lifted
+	// killed ours for it. An essential one never (the game only knocks it down; its kill would be tried and given up). Kept,
+	// ours lives on, and their copy is raised again as their game hears it alive (Spawns, RaiseCopies). Not protected: killed
+	// as it is. A copy (kCopy) is not asked: its NPC is dead in its own game.
+	constexpr Protection ForOwnDeath(bool a_protected, bool a_essential, Whose a_whose)
+	{
+		if (a_whose == Whose::kCopy) {
+			return LiftsProtection(a_protected, a_essential) ? Protection::kLift : Protection::kNone;
+		}
+		if (a_essential) {
+			return Protection::kKept;
+		}
+		if (!a_protected) {
+			return Protection::kNone;
+		}
+		return a_whose == Whose::kOwnByPlayer ? Protection::kLift : Protection::kKept;
+	}
+
+	// Whether our reference lies dead for a death that waits (Facts::deadHere): the engine's IsDead(false) (a_isDead) answers
+	// true for one knocked down too (essential-down: a_down), which gets up again. A protected copy our NPCs knocked down
+	// was taken for dead when its friend's report came, and stood up later alive in our game, dead in theirs. Down, it is
+	// killed like a standing one; an essential one is as dead as the game lets it be when down.
+	constexpr bool LiesDead(bool a_isDead, bool a_down, bool a_essential)
+	{
+		return a_isDead && (!a_down || a_essential);
+	}
+
 	struct Facts
 	{
 		bool there = false;     // our reference exists and is not deleted
@@ -79,7 +116,7 @@ namespace CopyKill
 	{
 	public:
 		// Its NPC died in another player's game. Known already: kept as it is (its tries go on).
-		void Add(std::uint32_t a_local)
+		void Add(std::uint32_t a_local, Whose a_whose = Whose::kCopy)
 		{
 			if (a_local == 0 || waiting.contains(a_local)) {
 				return;
@@ -87,8 +124,18 @@ namespace CopyKill
 			if (waiting.size() >= MAX) {
 				waiting.erase(waiting.begin());
 			}
-			waiting.emplace(a_local, Entry{});
+			waiting.emplace(a_local, Entry{ .whose = a_whose });
 		}
+
+		// Whose death waits for it (kCopy when none does).
+		[[nodiscard]] Whose WhoseOf(std::uint32_t a_local) const
+		{
+			const auto it = waiting.find(a_local);
+			return it != waiting.end() ? it->second.whose : Whose::kCopy;
+		}
+
+		// A death that is not to land (ForOwnDeath: kept): forgotten.
+		void Forget(std::uint32_t a_local) { waiting.erase(a_local); }
 
 		Verdict Judge(std::uint32_t a_local, const Facts& a_facts, Clock::time_point a_now)
 		{
@@ -141,6 +188,7 @@ namespace CopyKill
 		{
 			std::uint32_t     tries = 0;
 			Clock::time_point triedAt{};
+			Whose             whose = Whose::kCopy;
 		};
 		std::unordered_map<std::uint32_t, Entry> waiting;
 	};

@@ -1401,3 +1401,17 @@ TEST("session deaths: a death told by another game or the session's list is one 
 	deaths.Add(0x0001F103, t0);  // the session's dead list: nobody's report of ours
 	CHECK(deaths.ToldDead(0x0001F103));
 }
+
+TEST("session deaths: the runner keeps an NPC that is down, not dead, and lets go of a dead one")
+{
+	using namespace SessionDeaths;
+	// Scribe Haylen (protected) knocked down by ghouls in the host's game: IsDead(false) says dead, the life state says
+	// essential-down. Let go then, the joiner's game took her over standing (rig, 2026-12-02).
+	CHECK(RunnerKeeps(true, LIFE_ESSENTIAL_DOWN, false));
+	CHECK(RunnerKeeps(true, LIFE_ESSENTIAL_DOWN, true));
+	CHECK(RunnerKeeps(true, LIFE_BLEEDOUT, false));
+	CHECK(RunnerKeeps(false, 0, false));  // standing
+	CHECK(!RunnerKeeps(true, LIFE_DYING, false));
+	CHECK(!RunnerKeeps(true, LIFE_DEAD, false));
+	CHECK(!RunnerKeeps(true, LIFE_DEAD, true));  // an essential one a quest's script killed is dead
+}

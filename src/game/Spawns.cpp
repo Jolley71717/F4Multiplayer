@@ -468,18 +468,19 @@ namespace Spawns
 		CopyKill::Book pendingKills;
 		std::uint32_t  killsTried = 0, protectionsLifted = 0, killsGivenUp = 0;
 		std::uint32_t  endlessKept = 0;  // deaths of friends' copies of ours, whose health has no end here: it stands (ApplyDeath)
+		std::uint32_t  ownKept = 0;      // ... and of ours a player didn't kill there, protected or essential here (CopyKill::ForOwnDeath)
 
 		// The kill itself (the console's, the engine's death path: animation, ragdoll, the quests' and scripts' death
-		// events). A protected one (only the player may kill it) has that lifted for this kill alone: the console's kill
-		// names no killer (WorldSync::KillNamingNoKiller). True when its protection was lifted.
-		bool Kill(RE::Actor* a_actor)
+		// events). A protected one (only the player may kill it) has that lifted for this kill alone when a_mayLift: the
+		// console's kill names no killer (WorldSync::KillNamingNoKiller). True when its protection was lifted.
+		bool Kill(RE::Actor* a_actor, bool a_mayLift)
 		{
 			const auto local = a_actor->GetFormID();
 			if (killedHere.size() >= MAX_KILLED_HERE) {
 				killedHere.clear();
 			}
 			killedHere.insert(local);
-			const bool lift = WorldSync::KillNamingNoKiller(a_actor);
+			const bool lift = WorldSync::KillNamingNoKiller(a_actor, a_mayLift);
 			protectionsLifted += lift;
 			++killsTried;
 			return lift;
@@ -490,13 +491,28 @@ namespace Spawns
 		{
 			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
-			const CopyKill::Facts facts{ .there = there, .deadHere = there && actor->IsDead(false), .inWorld = WorldSync::InWorld(), .loaded = there && actor->Get3D() != nullptr };
+			const bool essential = there && WorldSync::IsEssential(actor);
+			// Knocked down is not dead (CopyKill::LiesDead): it is killed all the same.
+			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
+			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
+				.loaded = there && actor->Get3D() != nullptr };
 			const auto tries = pendingKills.Tries(a_local);
+			const auto whose = pendingKills.WhoseOf(a_local);
 			switch (pendingKills.Judge(a_local, facts, a_now)) {
 			case CopyKill::Verdict::kKill:
 				{
 					const auto id = theirs.IdOf(a_local) ? theirs.IdOf(a_local) : ours.IdOf(a_local);
-					const bool lifted = Kill(actor);
+					const auto rule = CopyKill::ForOwnDeath(actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential, whose);
+					if (whose != CopyKill::Whose::kCopy && rule == CopyKill::Protection::kKept) {
+						// Our own, which the game keeps (protected, and no player's kill; or essential): it lives on here.
+						pendingKills.Forget(a_local);
+						if (++ownKept <= LOGGED) {
+							REX::INFO("Spawns: a friend's copy of our {:08X} (spawn {:08X}) fell to no player's kill there; {} here, it lives on", a_local, id,
+								essential ? "essential" : "protected (only a player may kill it)");
+						}
+						break;
+					}
+					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift);
 					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
 						tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
 					break;
@@ -2532,10 +2548,12 @@ namespace Spawns
 			return;
 		}
 		std::uint32_t local = 0;
+		auto          whose = CopyKill::Whose::kCopy;
 		if (theirs.Knows(a_death.refId)) {
 			local = theirs.Died(a_death.refId);
 			copiesKilled += local != 0;
 		} else if ((local = ours.LocalOf(a_death.refId)) != 0) {
+			whose = Protocol::KillerOf(a_death) != 0 ? CopyKill::Whose::kOwnByPlayer : CopyKill::Whose::kOwnByNobody;
 			// A friend's copy of ours fell, while ours has a health with no end here (an infinite maximum: a script or the
 			// console made it immortal). Nothing fells it in our game, and a friend's damage on it is refused (DamageHold):
 			// it stands, as an essential one does.
@@ -2549,7 +2567,7 @@ namespace Spawns
 		}
 		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame).
 		if (local != 0) {
-			pendingKills.Add(local);
+			pendingKills.Add(local, whose);
 			TryKill(local, Clock::now());
 		}
 	}

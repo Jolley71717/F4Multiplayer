@@ -40,6 +40,21 @@ namespace SessionDeaths
 		return down || (a_essential && a_lifeState != LIFE_DYING && a_lifeState != LIFE_DEAD);
 	}
 
+	// Whether the game that runs an NPC goes on running it: alive, or down and getting up again (a_isDead: the engine's
+	// IsDead(false), true for one in essential-down too). A protected NPC an NPC's blow (or a friend's, which names no
+	// attacker) takes to the end of its health is only knocked down: the kill (Actor::KillImpl) asks CanKillMe, which lets
+	// only the player kill a protected one and nobody an essential one, and puts it in essential-down instead (1.11.240,
+	// +C83F80). While it lies there the game's hits do nothing to it (Actor::HandleHealthDamage returns at once for one
+	// IsDead(false) calls dead), so not even the player can finish it, and it gets up again later. Taken for dead, it was
+	// let go as it went down and a friend's game took it over standing, at the health its copy had: Scribe Haylen, knocked
+	// down by ghouls in the host's game, was up and fighting in the joiner's a few seconds later, where a stray shot could
+	// kill her (rig, 2026-12-02; GitHub 761). Its runner keeps it, and hands it to nobody (nor claims one nobody runs) until
+	// it is up: a friend's copy would take over standing (NpcSync).
+	constexpr bool RunnerKeeps(bool a_isDead, std::int32_t a_lifeState, bool a_essential)
+	{
+		return !a_isDead || GetsUp(a_lifeState, a_essential);
+	}
+
 	// The session's dead list follows every welcome and every request after a load at once, on the reliable
 	// channel. If it never comes (the server refuses world states asked for too often), we carry on after this.
 	constexpr auto SETTLE_FALLBACK = std::chrono::seconds(15);

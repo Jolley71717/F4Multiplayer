@@ -40,6 +40,7 @@
 #include "game/RollHook.h"
 #include "game/Rolls.h"
 #include "game/SaveGuard.h"
+#include "game/SessionDeaths.h"
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
 #include "game/StandInRange.h"
@@ -209,6 +210,9 @@ namespace NpcSync
 		std::uint32_t                                        handOffsCameBack = 0;  // of those, the ones no game claimed
 		FriendlyHandOff::Book                                friendly;  // ours that a friend stands next to (FriendlyHandOff)
 		std::uint32_t                                        friendlyHandOffs = 0;
+		// Ours or nobody's, down here (essential-down: SessionDeaths::RunnerKeeps), kept till they are up: each down once.
+		std::unordered_set<std::uint32_t>                    downNow;
+		std::uint32_t                                        downKept = 0;
 		// Handed to a friend standing next to them, and back with us unclaimed (the friend's game could not claim it:
 		// switched off in their story, refused, or stopped by a menu we don't count; or its claim was late): twice in a
 		// row and it is not offered to that friend again for HandOffClaim::BACKOFF, or it would go and come back every
@@ -467,10 +471,17 @@ namespace NpcSync
 			return LinkedTargets::IdUnder(a_ref, WORKSHOP_ITEM_KEYWORD);
 		}
 
+		// Alive, or down and getting up again (SessionDeaths::RunnerKeeps): the game keeps a knocked-down protected or
+		// essential NPC, and so does the game that runs it.
+		bool RunnerKeeps(RE::Actor* a_actor)
+		{
+			return SessionDeaths::RunnerKeeps(a_actor->IsDead(false), static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState), WorldSync::IsEssential(a_actor));
+		}
+
 		bool IsCandidate(RE::Actor* a_actor)
 		{
 			return a_actor && !a_actor->IsPlayerRef() && Protocol::IsShareableRef(a_actor->GetFormID()) && !Puppets::IsPuppet(a_actor) &&
-			       !a_actor->IsDead(false) && !a_actor->IsDisabled() && a_actor->Get3D();
+			       !a_actor->IsDisabled() && a_actor->Get3D() && RunnerKeeps(a_actor);
 		}
 
 		// Where a reference is, as sent in states: (interior cell, 0) or (0, worldspace).
@@ -757,6 +768,19 @@ namespace NpcSync
 					WeaponFire::InstallForNpcs(actor);  // no-op once hooked
 					const auto id = actor->GetFormID();
 					loaded.insert(id);
+					// Down (a candidate the engine calls dead: RunnerKeeps): kept by whoever runs it, never handed off or claimed
+					// while it lies there, or a friend's copy would take over standing. Counted, and logged now and then.
+					if (actor->IsDead(false)) {
+						if (downNow.size() >= 256) {
+							downNow.clear();
+						}
+						if (downNow.insert(id).second && ++downKept <= 20) {
+							REX::INFO("NpcSync: {:08X} is down here (life state {}), not dead: {} till it is up", id,
+								static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), OwnerOf(id) == localId ? "ours to run, handed to nobody" : "claimed by nobody");
+						}
+						continue;
+					}
+					downNow.erase(id);
 					// ... and the NPCs of a town's scene our game runs for the session (PlacedScenes): claimed as a
 					// conversation's speaker is, taken over if a friend's game ran them till now.
 					if ((Dialogue::Holds(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
@@ -3391,7 +3415,7 @@ namespace NpcSync
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
-		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
-				   Equipment::DressingEquips().first, Equipment::DressingEquips().second);
+		       std::format(" gearRolled={}/{}/{}/{}/{}/{} dressEquips={}/{} downKept={}", rolledDressings, rolledTaken, rolledGiven, rolledOwn, rolledBook.GaveUp(), rolledUndone,
+				   Equipment::DressingEquips().first, Equipment::DressingEquips().second, downKept);
 	}
 }
