@@ -3382,6 +3382,17 @@ namespace WorldSync
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change)
 	{
 		MainThread::Assert("WorldSync::ApplyContainerChange");
+		// Our player moved something at that container since the frame's report (the move waits in the inbox): it is
+		// reported now, so the change, numbered before it, goes in ahead of it (LootSync::TryApply). Two players who take its
+		// last item at once: without this, our take was made and not yet ours to put after, and both kept it.
+		bool ownThere = false;
+		{
+			std::scoped_lock l{ inboxLock };
+			ownThere = std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_change.change.container; });
+		}
+		if (ownThere) {
+			FlushLoot();
+		}
 		loot.Live(a_change, Clock::now(), engine);
 	}
 
