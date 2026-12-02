@@ -233,10 +233,15 @@ host: choose *Stop hosting*, then *Host a session* again.
     so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
-- `bContainerGifts` (false, experimental): on, a weapon or a piece of armor a player puts in a container gives it to
-  the others. Any container works except a workbench, a vendor's and a companion's, and a container built in a
-  settlement. The item then shows in that container for every player who opens it, and the first who takes it has it.
-  Off, what a player puts in a container stays in their own copy of it, as in 0.9.x: drop an item to give it instead.
+- `bContainerGifts` (true; *Chests share weapons and armor* in the F1 menu): a weapon or a piece of armor a player
+  puts in a container is shared with the others (ammo, aid and junk in a container are shared loot already). Any
+  container works except a workbench, a vendor's and a companion's, and a container built in a settlement. The item
+  then shows in that container for every player who opens it, and the first who takes it has it. Off, what a player
+  puts in a container stays in their own copy of it, as in 0.9.x: drop an item to give it instead. It was off by
+  default up to 0.27.0, so a settings file written by then says `false` until you change it.
+  - Until someone takes it, the item is kept by the host's session, not by the giver's save: played without that
+    session (alone, or with another host), it isn't in the container; it is there again the next time that session
+    runs. To keep a weapon to yourself, keep it in your inventory or a workbench.
   - Taking a gift: it goes into your inventory a moment after you press Take, once the session says you were first.
     If a friend was first, you get nothing and a notice says so. Until someone takes it, its giver can take it back
     the same way.
@@ -506,9 +511,9 @@ from you or puts on you any item, and a friend paying for something in a convers
   the burnt-out hulk, and it can't blow up a second time. A mine one of you shoots goes off for everyone too.
 - **Giving items:** drop it from your Pip-Boy near your friend and they pick it up; it moves from
   your game to theirs, with its mods, legendary effect and name, and only one of you can take it.
-  Weapons and armor put in a container stay in your game only, so drop them instead, unless the host turns on
-  `bContainerGifts` (see [Host settings](#host-settings)): then one put in a container is given to whoever takes it
-  first. Keys, notes,
+  A weapon or armor put in a container is given too, to whoever takes it first, unless the host turned
+  `bContainerGifts` off (see [Host settings](#host-settings)): then it stays in your game only, so drop it instead.
+  Keys, notes,
   holotapes, bobbleheads, magazines and quest items can't be given (each player collects their own).
   Items left lying about are kept with the host's session.
 - **Quests:** when a side quest moves forward in one game, it moves forward in the others (never
@@ -690,7 +695,8 @@ without it they last until it stops.
 
 - Friends' faces haven't been tried with LooksMenu or with a heavily sculpted character yet; reports welcome.
 - Keys, notes, holotapes, bobbleheads, magazines and quest items can't be given to a friend, and a weapon or armor put
-  in a container is given only with the host's experimental `bContainerGifts` on: otherwise drop it near them.
+  in a container is given only with the host's `bContainerGifts` on (the default; a settings file from 0.27.0 or
+  earlier says off): otherwise drop it near them.
 - If you and a friend hit the same enemy in the same instant, one of the two hits can be lost.
 - Misc quests (holotapes, notes, "talk to" errands, but Diamond City's wanted posters, and those the host's `sQuests = safe`
   shares) and radiant quests other than those listed under "Radiant quests" are not shared, nor are attacks on a friend's own settlements: each game runs its own (attacks on the host's settlements are the host's, `bSharedAttacks`).
