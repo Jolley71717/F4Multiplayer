@@ -7,6 +7,7 @@
 #include "game/Hud.h"
 #include "game/Official.h"
 #include "game/Papyrus.h"
+#include "game/Puppets.h"
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestStart.h"
@@ -482,20 +483,25 @@ namespace RadiantSync
 		}
 
 		// Our form as the friends' games name it: a plugin's as it is, our runtime NPC by the spawn id the session
-		// knows it by (or as one it doesn't share). The player is in no friend's game: left out (nullopt).
-		std::optional<std::uint32_t> Wire(Kind a_kind, std::uint32_t a_local)
+		// knows it by (or as one it doesn't share). A player, ours or a friend's stand-in here, is in no friend's game as
+		// such: left out (nullopt), except in a death's run (a_players: RadiantRules::SendsPlayers), where it is sent as
+		// the player (Protocol::PLAYER_REF_ID), which each game reads as its own (the killer).
+		std::optional<std::uint32_t> Wire(Kind a_kind, std::uint32_t a_local, bool a_players)
 		{
 			if (a_local == 0) {
 				return 0u;
 			}
 			if (a_local == Protocol::PLAYER_REF_ID) {
-				return std::nullopt;
+				return a_players && a_kind == Kind::kRef ? std::optional{ Protocol::PLAYER_REF_ID } : std::nullopt;
 			}
 			if ((a_local >> 24) != 0xFF) {
 				return a_local;
 			}
 			if (a_kind == Kind::kLoc) {
 				return std::nullopt;
+			}
+			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local); a_players && actor && Puppets::IsPuppet(actor)) {
+				return Protocol::PLAYER_REF_ID;
 			}
 			const auto spawn = Spawns::IdOf(a_local);
 			return spawn ? spawn : Protocol::RADIANT_UNSHARED_REF;
@@ -520,8 +526,10 @@ namespace RadiantSync
 		std::vector<Protocol::RadiantFill> FillsOf(RE::TESQuest* a_quest)
 		{
 			std::vector<Protocol::RadiantFill> out;
+			const auto rules = RadiantSync::EntryOf(a_quest);
+			const bool players = rules && RadiantRules::SendsPlayers(*rules);
 			for (const auto& entry : AliasesOf(a_quest)) {
-				const auto wire = Wire(entry.rules.kind, Here(a_quest, entry.rules.kind, entry.rules.id));
+				const auto wire = Wire(entry.rules.kind, Here(a_quest, entry.rules.kind, entry.rules.id), players);
 				if (wire && out.size() < Protocol::MAX_RADIANT_FILLS) {
 					out.push_back({ entry.rules.id, static_cast<std::uint8_t>(entry.rules.kind), *wire });
 				}
@@ -1945,6 +1953,55 @@ namespace RadiantSync
 		// Why no friend's run is started here when QuestStart::Usable fails (QuestStart warns once with what it read).
 		constexpr std::string_view NOT_USABLE = "this game's quest start isn't the one this mod knows (another game version, or another plugin's patch)";
 
+		// A friend's run of a death (RadiantRules::Entry::kill) with a victim alive in this game, no death of it known here
+		// (RadiantRules::KillJoins): why it isn't started; empty for any other run, or one whose victims are all dead here.
+		std::string VictimLives(const RE::TESQuest* a_quest, std::span<const Alias> a_rules, const RadiantRules::Plan& a_plan)
+		{
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			if (!entry || !entry->kill) {
+				return {};
+			}
+			for (const auto victim : RadiantRules::Victims(a_rules, a_plan)) {
+				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(victim);
+				if (!RadiantRules::KillJoins(actor && actor->IsDead(false), WorldSync::ToldDead(victim))) {
+					return std::format("its victim {:08X} lives in this game (no death of it is known here)", victim);
+				}
+			}
+			return {};
+		}
+
+		// Friends' runs of a death whose victim lived here when their turn came, by quest and run: since when.
+		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Clock::time_point> victimWaits;
+
+		// Whether a friend's run of a death waits for its turn again: its victim lives here, and the session's word of the
+		// death has had less than RadiantRules::VICTIM_WAIT to come. After that it is processed, and turned down (VictimLives).
+		bool VictimWaitsHere(const Protocol::RadiantStart& a_start, Clock::time_point a_now)
+		{
+			const auto key = std::tuple{ a_start.quest, a_start.playerId, a_start.serial };
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_start.quest);
+			const auto entry = RadiantSync::EntryOf(quest);
+			if (!quest || !entry || !entry->kill || !Calibrated()) {
+				return false;
+			}
+			const auto aliases = AliasesOf(quest);
+			const auto rules = Rules(aliases);
+			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
+			if (!plan.Ok() || VictimLives(quest, rules, plan).empty()) {
+				victimWaits.erase(key);
+				return false;
+			}
+			const auto [since, added] = victimWaits.try_emplace(key, a_now);
+			if (added) {
+				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' waits up to {} s for its victim's death here", a_start.playerId, a_start.serial, a_start.quest,
+					QuestName(quest), RadiantRules::VICTIM_WAIT.count());
+			}
+			if (RadiantRules::VictimWaits(a_now - since->second)) {
+				return true;
+			}
+			victimWaits.erase(since);
+			return false;
+		}
+
 		// Why a friend's run can't be started here with its fills (empty: it can be tried), asked before StartHere stops
 		// anything.
 		std::string CannotStart(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start)
@@ -1961,6 +2018,9 @@ namespace RadiantSync
 			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
 			if (!plan.Ok()) {
 				return plan.fallback;
+			}
+			if (auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
+				return lives;
 			}
 			if (!CanForce(a_quest, plan)) {
 				return "an alias of theirs couldn't be forced here";
@@ -2032,6 +2092,10 @@ namespace RadiantSync
 			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
 			if (!plan.Ok()) {
 				decline(plan.fallback);
+				return;
+			}
+			if (const auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
+				decline(lives);
 				return;
 			}
 			Starting next{ a_start.quest, a_run, a_start };
@@ -3394,6 +3458,7 @@ namespace RadiantSync
 		if (!a_inSession || !Enabled() || self == 0 || Story::InOpening()) {
 			if (!Enabled()) {
 				pending.clear();
+				victimWaits.clear();
 			}
 			return;
 		}
@@ -3406,13 +3471,17 @@ namespace RadiantSync
 
 		// Friends' runs, one at a time, with the game running (a start runs scripts).
 		if (!starting && !pending.empty() && !Paused()) {
-			const auto next = std::move(pending.front());
+			auto next = std::move(pending.front());
 			pending.pop_front();
-			Process(next);
+			if (VictimWaitsHere(next, now)) {
+				pending.push_back(std::move(next));  // a death's whose victim lives here yet: the others go first
+			} else {
+				Process(next);
+			}
 		}
 
-		// Runs of ours: a shared radiant handed out here (an objective shown), not one of a friend's. An attack only if this
-		// game hosts (RadiantRules::Begins).
+		// Runs of ours: a shared radiant handed out here (an objective shown, or a death's as soon as it runs:
+		// RadiantRules::Handed), not one of a friend's. An attack only if this game hosts (RadiantRules::Begins).
 		ResolveRadiants();
 		for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
 			const auto  id = radiantQuests[i];  // 0: the add-on is not in this load order
@@ -3421,7 +3490,7 @@ namespace RadiantSync
 				continue;
 			}
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-			if (!quest || !Official::IsOfficialForm(quest) || !(quest->data.flags & QUEST_RUNNING) || !QuestSync::PlayerStarted(quest)) {
+			if (!quest || !Official::IsOfficialForm(quest) || !(quest->data.flags & QUEST_RUNNING) || !RadiantRules::Handed(entry, QuestSync::PlayerStarted(quest))) {
 				continue;
 			}
 			if (std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == id; })) {
@@ -3465,6 +3534,7 @@ namespace RadiantSync
 	{
 		AbortStart();
 		pending.clear();
+		victimWaits.clear();
 		if (session != 0) {
 			// Shared again as they were if the player comes back to this session (Adopt), with any kept from another.
 			auto ending = book.Save(session);
@@ -3493,6 +3563,7 @@ namespace RadiantSync
 	{
 		AbortStart();
 		pending.clear();
+		victimWaits.clear();
 		book.Clear();
 		followed.Clear();
 		forced.clear();
@@ -3517,6 +3588,7 @@ namespace RadiantSync
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
 		pending.clear();
+		victimWaits.clear();
 		book.Reloaded();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
 		forced.clear();

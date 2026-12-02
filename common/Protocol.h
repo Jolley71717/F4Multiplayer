@@ -2718,8 +2718,9 @@ namespace Protocol
 	};
 
 	// A radiant quest's alias and what fills it in the sender's game (RadiantRules): a reference (a plugin's, or a
-	// spawn id for an NPC a game made at runtime that the session shares, RADIANT_UNSHARED_REF for one it doesn't) or a
-	// location; 0 when it is empty.
+	// spawn id for an NPC a game made at runtime that the session shares, RADIANT_UNSHARED_REF for one it doesn't, or
+	// PLAYER_REF_ID for a player, the sender's or a friend's stand-in there, which each game reads as its own player: a
+	// death's killer) or a location; 0 when it is empty.
 	struct RadiantFill
 	{
 		std::uint32_t alias = 0;  // BGSBaseAlias::aliasID
@@ -7398,8 +7399,9 @@ namespace Protocol
 			fill.alias = r.U32();
 			fill.kind = r.U8();
 			fill.form = r.U32();
-			// A location is a plugin's form; a reference a plugin's or a spawn; nothing else names the same thing in two games.
-			const bool known = fill.form == 0 || (fill.kind == 0 ? IsActorRef(fill.form) || fill.form == RADIANT_UNSHARED_REF : fill.kind == 1 && IsShareableRef(fill.form));
+			// A location is a plugin's form; a reference a plugin's or a spawn, or a player (PLAYER_REF_ID: each game's own); nothing else names
+			// the same thing in two games.
+			const bool known = fill.form == 0 || (fill.kind == 0 ? IsActorRef(fill.form) || fill.form == RADIANT_UNSHARED_REF || fill.form == PLAYER_REF_ID : fill.kind == 1 && IsShareableRef(fill.form));
 			if (fill.kind > 1 || !known) {
 				return std::nullopt;
 			}
