@@ -150,8 +150,12 @@ tools/tla/logtrace.py host/F4Multiplayer.log vm/F4Multiplayer.log
   output (`TraceDone.out` holds a behaviour that fits).
 
 It stops at a load (the model has none) and leaves out gifts, quest items and scrapped drops; each drop is one model
-item, followed by lineage. `specs/tla/trace` holds three hand-written runs that CI checks (`--samples`): one that fits,
-one where the server grants a drop twice (misfit), and finding 3 below (dupe).
+item, followed by lineage. One step is the trace spec's own (`Stale`): what the server sends a game between that game
+dropping its link and the server reading its new hello is lost on the closed connection, which `ItemPickup.tla`'s
+`Reaches` doesn't model (see "A note on the link model" below); without it a run with a broadcast in that window was a
+false misfit at the rejoined game's welcome (the `stale-on-rejoin` sample). `specs/tla/trace` holds four hand-written
+runs that CI checks (`--samples`): one that fits, one where the server grants a drop twice (misfit), finding 3 below
+(dupe), and a grant lost on a closed connection (pass).
 
 ## ItemPickup: what is modelled
 
@@ -1163,10 +1167,11 @@ host); NO when the host has it.
 
 ### A note on the link model
 
-The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a
-game dropping its connection and the server reading the new hello, what the server sends goes down the closed
-connection and is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game
-on a connection that game has closed; whether that hides or makes a trace there is not checked here. `Workshop.tla`'s
-`ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail before its welcome
-and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage` and `KillLoot`
-run one failure, where that can't happen.
+The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a game
+dropping its connection and the server reading the new hello, what the server sends goes down the closed connection and
+is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game on a connection
+that game has closed; whether that hides or makes a trace there is not checked here. The log checker of real runs
+(`ItemPickupTrace.tla`) has that loss as a step of its own (`Stale`): a run that met it was a false misfit.
+`Workshop.tla`'s `ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail
+before its welcome and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage`
+and `KillLoot` run one failure, where that can't happen.
