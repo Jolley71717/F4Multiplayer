@@ -1,0 +1,98 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 25 and seed 5826113039166175552 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 71636] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-world\specs\tla\Workshop.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Workshop
+Starting... (2026-12-01 23:28:07)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 23:28:07.
+Error: Invariant OnceAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hCopyF = FALSE
+/\ fReq = "none"
+/\ fPiece = "none"
+/\ h2s = <<>>
+/\ nDisc = 0
+/\ asked = FALSE
+/\ book = {}
+/\ fCopyH = FALSE
+/\ hPiece = "none"
+/\ sIn = TRUE
+/\ c2s = <<>>
+/\ scrapped = FALSE
+/\ cState = "in"
+/\ s2c = <<>>
+/\ s2h = <<>>
+
+State 2: <FBuild line 85, col 5 to line 89, col 86 of module Workshop>
+/\ fReq = "open"
+/\ fPiece = "pending"
+/\ asked = TRUE
+/\ c2s = <<[t |-> "req", p |-> F]>>
+
+State 3: <FExpire line 95, col 5 to line 100, col 93 of module Workshop>
+/\ fReq = "expired"
+/\ fPiece = "kept"
+/\ c2s = <<[t |-> "req", p |-> F], [t |-> "item", p |-> F]>>
+
+State 4: <SrvFromF line 225, col 5 to line 231, col 82 of module Workshop>
+/\ c2s = <<[t |-> "item", p |-> F]>>
+/\ s2h = <<[t |-> "req", p |-> F]>>
+
+State 5: <SrvFromF line 225, col 5 to line 231, col 82 of module Workshop>
+/\ book = {F}
+/\ c2s = <<>>
+/\ s2h = <<[t |-> "req", p |-> F], [t |-> "item", p |-> F]>>
+
+State 6: <HRecvReq line 171, col 5 to line 176, col 88 of module Workshop>
+/\ hPiece = "making"
+/\ s2h = <<[t |-> "item", p |-> F]>>
+
+State 7: <HFinish line 181, col 5 to line 185, col 93 of module Workshop>
+/\ h2s = <<[t |-> "ans", p |-> H], [t |-> "item", p |-> H]>>
+/\ hPiece = "built"
+
+State 8: <HRecvItem line 189, col 5 to line 192, col 93 of module Workshop>
+/\ s2h = <<>>
+
+State 9: <SrvFromH line 214, col 5 to line 220, col 82 of module Workshop>
+/\ h2s = <<[t |-> "item", p |-> H]>>
+/\ s2c = <<[t |-> "ans", p |-> H]>>
+
+State 10: <FRecvAns line 109, col 5 to line 121, col 80 of module Workshop>
+/\ s2c = <<>>
+
+State 11: <SrvFromH line 214, col 5 to line 220, col 82 of module Workshop>
+/\ h2s = <<>>
+/\ book = {H, F}
+/\ s2c = <<[t |-> "item", p |-> H]>>
+
+State 12: <FRecvItem line 127, col 5 to line 130, col 99 of module Workshop>
+/\ hCopyF = FALSE
+/\ fReq = "expired"
+/\ fPiece = "kept"
+/\ h2s = <<>>
+/\ nDisc = 0
+/\ asked = TRUE
+/\ book = {H, F}
+/\ fCopyH = FALSE
+/\ hPiece = "built"
+/\ sIn = TRUE
+/\ c2s = <<>>
+/\ scrapped = FALSE
+/\ cState = "in"
+/\ s2c = <<>>
+/\ s2h = <<>>
+
+317 states generated, 150 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 15.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
+Finished in 00s at (2026-12-01 23:28:07)

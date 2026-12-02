@@ -1,0 +1,112 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 71 and seed -6731711705136693209 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 83236] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-world\specs\tla\QuestStage.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module QuestStage
+Starting... (2026-12-01 23:27:27)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 23:27:28.
+Error: Invariant AgreeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ mine = (p1 :> {} @@ p2 :> {})
+/\ done = (p1 :> {1} @@ p2 :> {1})
+/\ sList = {}
+/\ runs = (p1 :> <<1, 0, 0>> @@ p2 :> <<1, 0, 0>>)
+/\ recent = (p1 :> FALSE @@ p2 :> FALSE)
+/\ nDisc = 0
+/\ outbox = (p1 :> {1} @@ p2 :> {})
+/\ sIn = (p1 :> TRUE @@ p2 :> FALSE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ known = (p1 :> {1} @@ p2 :> {1})
+/\ waiting = (p1 :> {} @@ p2 :> {})
+/\ cState = (p1 :> "in" @@ p2 :> "out")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 2: <Rejoin line 261, col 5 to line 264, col 84 of module QuestStage>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[t |-> "hello", s |-> 0, a |-> {}]>>)
+/\ cState = (p1 :> "in" @@ p2 :> "joining")
+
+State 3: <Send line 140, col 5 to line 145, col 88 of module QuestStage>
+/\ outbox = (p1 :> {} @@ p2 :> {})
+/\ c2s = ( p1 :> <<[t |-> "report", s |-> 1, a |-> {}]>> @@
+  p2 :> <<[t |-> "hello", s |-> 0, a |-> {}]>> )
+
+State 4: <SrvReport line 218, col 5 to line 228, col 46 of module QuestStage>
+/\ sList = {1}
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[t |-> "hello", s |-> 0, a |-> {}]>>)
+
+State 5: <SrvHello line 208, col 5 to line 213, col 48 of module QuestStage>
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "welcome", s |-> 0, a |-> {}],
+         [t |-> "world", s |-> 0, a |-> {1}] >> )
+
+State 6: <ServerDrop line 250, col 5 to line 257, col 46 of module QuestStage>
+/\ nDisc = 1
+/\ sIn = (p1 :> TRUE @@ p2 :> FALSE)
+
+State 7: <Play line 111, col 5 to line 117, col 79 of module QuestStage>
+/\ mine = (p1 :> {} @@ p2 :> {2})
+/\ done = (p1 :> {1} @@ p2 :> {1, 2})
+/\ runs = (p1 :> <<1, 0, 0>> @@ p2 :> <<1, 1, 0>>)
+
+State 8: <Poll line 124, col 5 to line 129, col 77 of module QuestStage>
+/\ outbox = (p1 :> {} @@ p2 :> {2})
+/\ known = (p1 :> {1} @@ p2 :> {1, 2})
+
+State 9: <RecvWelcome line 172, col 5 to line 177, col 76 of module QuestStage>
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "world", s |-> 0, a |-> {1}]>>)
+
+State 10: <Send line 140, col 5 to line 145, col 88 of module QuestStage>
+/\ outbox = (p1 :> {} @@ p2 :> {})
+
+State 11: <ClientDrop line 237, col 5 to line 246, col 60 of module QuestStage>
+/\ cState = (p1 :> "in" @@ p2 :> "out")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 12: <Rejoin line 261, col 5 to line 264, col 84 of module QuestStage>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[t |-> "hello", s |-> 0, a |-> {}]>>)
+/\ cState = (p1 :> "in" @@ p2 :> "joining")
+
+State 13: <SrvHello line 208, col 5 to line 213, col 48 of module QuestStage>
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "welcome", s |-> 0, a |-> {}],
+         [t |-> "world", s |-> 0, a |-> {1}] >> )
+
+State 14: <RecvWelcome line 172, col 5 to line 177, col 76 of module QuestStage>
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "world", s |-> 0, a |-> {1}]>>)
+
+State 15: <RecvWorld line 181, col 5 to line 185, col 83 of module QuestStage>
+/\ mine = (p1 :> {} @@ p2 :> {2})
+/\ done = (p1 :> {1} @@ p2 :> {1, 2})
+/\ sList = {1}
+/\ runs = (p1 :> <<1, 0, 0>> @@ p2 :> <<1, 1, 0>>)
+/\ recent = (p1 :> FALSE @@ p2 :> FALSE)
+/\ nDisc = 1
+/\ outbox = (p1 :> {} @@ p2 :> {})
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ known = (p1 :> {1} @@ p2 :> {1, 2})
+/\ waiting = (p1 :> {} @@ p2 :> {})
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+61345 states generated, 16445 distinct states found, 2619 states left on queue.
+The depth of the complete state graph search is 18.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 01s at (2026-12-01 23:27:28)

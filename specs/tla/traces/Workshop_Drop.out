@@ -1,0 +1,84 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 101 and seed -91622179874822755 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 79116] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-world\specs\tla\Workshop.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module Workshop
+Starting... (2026-12-01 23:28:08)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 23:28:08.
+Error: Invariant NoLossAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ hCopyF = FALSE
+/\ fReq = "none"
+/\ fPiece = "none"
+/\ h2s = <<>>
+/\ nDisc = 0
+/\ asked = FALSE
+/\ book = {}
+/\ fCopyH = FALSE
+/\ hPiece = "none"
+/\ sIn = TRUE
+/\ c2s = <<>>
+/\ scrapped = FALSE
+/\ cState = "in"
+/\ s2c = <<>>
+/\ s2h = <<>>
+
+State 2: <FBuild line 85, col 5 to line 89, col 86 of module Workshop>
+/\ fReq = "open"
+/\ fPiece = "pending"
+/\ asked = TRUE
+/\ c2s = <<[t |-> "req", p |-> F]>>
+
+State 3: <ClientDrop line 256, col 5 to line 273, col 65 of module Workshop>
+/\ fReq = "none"
+/\ fPiece = "none"
+/\ nDisc = 1
+/\ cState = "out"
+
+State 4: <ServerDrop line 276, col 5 to line 281, col 81 of module Workshop>
+/\ sIn = FALSE
+/\ c2s = <<>>
+
+State 5: <Rejoin line 284, col 5 to line 287, col 85 of module Workshop>
+/\ c2s = <<[t |-> "hello", p |-> F]>>
+/\ cState = "joining"
+
+State 6: <SrvHello line 241, col 5 to line 245, col 83 of module Workshop>
+/\ sIn = TRUE
+/\ c2s = <<>>
+/\ s2c = <<[t |-> "welcome", p |-> {}], [t |-> "own", p |-> {}]>>
+
+State 7: <FRecvWelcome line 144, col 5 to line 149, col 86 of module Workshop>
+/\ cState = "in"
+/\ s2c = <<[t |-> "own", p |-> {}]>>
+
+State 8: <FRecvOwn line 156, col 5 to line 159, col 88 of module Workshop>
+/\ hCopyF = FALSE
+/\ fReq = "none"
+/\ fPiece = "none"
+/\ h2s = <<>>
+/\ nDisc = 1
+/\ asked = TRUE
+/\ book = {}
+/\ fCopyH = FALSE
+/\ hPiece = "none"
+/\ sIn = TRUE
+/\ c2s = <<>>
+/\ scrapped = FALSE
+/\ cState = "in"
+/\ s2c = <<>>
+/\ s2h = <<>>
+
+629 states generated, 280 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 16.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
+Finished in 00s at (2026-12-01 23:28:08)

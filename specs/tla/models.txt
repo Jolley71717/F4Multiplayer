@@ -32,3 +32,28 @@ ContainerDoor_RaceCopies.cfg       ContainerDoor  2   violates CopiesAgreeAtRest
 ContainerDoor_DoorCalm.cfg         ContainerDoor  2   pass
 ContainerDoor_DoorRefused.cfg      ContainerDoor  2   violates DoorsAgreeAtRest
 ContainerDoor_FixDoorRefused.cfg   ContainerDoor  2   pass
+# Quest stages, kills and loot, the shared workshop (README.md: QuestStage, KillLoot, Workshop)
+QuestStage_Calm.cfg               QuestStage   1   pass
+QuestStage_Drop.cfg               QuestStage   1   violates AgreeAtRest
+QuestStage_Quick.cfg              QuestStage   1   violates AgreeAtRest
+QuestStage_Ahead.cfg              QuestStage   1   violates NoGapAtRest
+QuestStage_FixResend.cfg          QuestStage   2   pass
+QuestStage_FixReaction.cfg        QuestStage   1   pass
+QuestStage_FixCarry.cfg           QuestStage   1   pass
+QuestStage_Fixed.cfg              QuestStage   3   pass
+KillLoot_Calm.cfg                 KillLoot     1   pass
+KillLoot_LootRace.cfg             KillLoot     1   violates NoDupeAtRest
+KillLoot_LootOffline.cfg          KillLoot     1   violates NoDupeAtRest
+KillLoot_XpTwice.cfg              KillLoot     1   violates XpOnceAtRest
+KillLoot_FixLootCheck.cfg         KillLoot     1   pass
+KillLoot_FixLootKeep.cfg          KillLoot     1   pass
+KillLoot_FixXpOnce.cfg            KillLoot     1   pass
+KillLoot_Fixed.cfg                KillLoot     2   pass
+Workshop_Calm.cfg                 Workshop     1   pass
+Workshop_Slow.cfg                 Workshop     1   violates OnceAtRest
+Workshop_Drop.cfg                 Workshop     1   violates NoLossAtRest
+Workshop_Unnoticed.cfg            Workshop     1   violates AgreeAtRest
+Workshop_FixLate.cfg              Workshop     1   pass
+Workshop_FixResend.cfg            Workshop     1   pass
+Workshop_FixReask.cfg             Workshop     1   pass
+Workshop_Fixed.cfg                Workshop     2   pass
