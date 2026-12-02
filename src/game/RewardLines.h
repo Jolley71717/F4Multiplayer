@@ -152,7 +152,9 @@ namespace RewardLines
 		{ 0, 0x04542B, 711, 0 },
 		{ 0, 0x0498B5, 35, 0 },
 		{ 0, 0x0502AC, 100, kCompletes | kStops },  // a Complete Quest log entry, Stop
+		{ 0, 0x082579, 250, 0 },
 		{ 0, 0x084E40, 400, 0 },
+		{ 0, 0x08806F, 310, 0 },
 		{ 0, 0x0986C7, 35, 0 },
 		{ 0, 0x099848, 90, 0 },
 		{ 0, 0x0B8464, 400, 0 },

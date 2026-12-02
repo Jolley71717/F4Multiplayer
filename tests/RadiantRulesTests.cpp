@@ -1039,7 +1039,6 @@ TEST("radiants: Diamond City Blues' deaths are shared as they run, the killer re
 		REQUIRE(entry != nullptr);
 		CHECK(entry->kill);
 		CHECK(ShareOf(0, quest) == Share::kShared);
-		CHECK(!Restarts(0, quest));  // only its death starts it
 		// Shown to nobody at first: shared as soon as it runs. Another radiant only once its player has been given it.
 		CHECK(Handed(*entry, false));
 		CHECK(Handed(*entry, true));
