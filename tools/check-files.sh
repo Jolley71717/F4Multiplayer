@@ -343,10 +343,11 @@ if [ -f "$tla/models.txt" ]; then
 	elif [ -z "$hash" ]; then
 		fail "$tla/README.md" "says no sha256 of tla2tools.jar"
 	else
-		grep -qE "^  TLA2TOOLS_SHA256: $hash\$" "$flow" || fail "$flow" "does not pin tla2tools.jar to the sha256 $tla/README.md gives ($hash)"
-		grep -qE 'TLA2TOOLS_URL: https://github\.com/tlaplus/tlaplus/releases/download/v1\.7\.4/tla2tools\.jar$' "$flow" ||
+		flowtext=$(tr -d '\r' < "$flow")  # checked out with CRLF
+		grep -qE "^  TLA2TOOLS_SHA256: $hash\$" <<<"$flowtext" || fail "$flow" "does not pin tla2tools.jar to the sha256 $tla/README.md gives ($hash)"
+		grep -qE 'TLA2TOOLS_URL: https://github\.com/tlaplus/tlaplus/releases/download/v1\.7\.4/tla2tools\.jar$' <<<"$flowtext" ||
 			fail "$flow" "does not download tla2tools.jar v1.7.4 from the TLA+ project's release"
-		grep -qF 'sha256sum -c' "$flow" || fail "$flow" "does not check tla2tools.jar's sha256 before using it"
+		grep -qF 'sha256sum -c' <<<"$flowtext" || fail "$flow" "does not check tla2tools.jar's sha256 before using it"
 	fi
 fi
 
