@@ -370,6 +370,10 @@ TEST("stage rules: a developer's quickstart stage 0 (kDebug) is never set from a
 	CHECK(FlagsOf(0x145722, 0) == kDebug);  // BoSM04Postquest: MoveTo BoS301IngramGantryMarker (its 0 sets the repeatable DN053)
 	CHECK(FlagsOf(0x0254B7, 0) == kDebug);  // DN154: MoveTo DN154_QuickstartMarker
 	CHECK(FlagsOf(0x16854F, 0) == kDebug);  // MS05BTapes (SILENT): MoveTo pPlayerTestMarker
+	// DN053's 0 (Virgil's lab: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player) is a quickstart by hand: the
+	// scan can't rule out that CustomItemQuest's struct sets it, so SafeScan.QuickStart leaves it out.
+	CHECK(FlagsOf(0x0ADCE7, 0) == kDebug);
+	CHECK(Find(File::kFallout4, 0x0ADCE7, 0)->wait == 0);
 	// MS07's later stages start it with their own rules: its 50 waits 1 s, judged alone (no move).
 	const auto ms07 = Starting(Find(0x0229FC, 0), Find(0x0229FC, 50));
 	REQUIRE(ms07);
@@ -1036,11 +1040,11 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 				return a_row.byFile == rule.file && a_row.byQuest == rule.quest && a_row.byStage == rule.stage;
 			});
 			// All but MQ00's three that only turn a faction ("Simulate the player getting kicked out of ..."), and the ones that
-			// only move the player: DLC04Grandchester 0, the Combat Zone's 1, MS05BTapes 0, MS07c 219 and 263, MS16 149,
+			// only move the player: DLC04Grandchester 0, the Combat Zone's 1, MS05BTapes 0, DN053 0, MS07c 219 and 263, MS16 149,
 			// BoS100Fight 0, the Nucleus's 1 and DLC04MS02 0. No stage set.
 			const bool setsNothing = (rule.file == 0 && rule.quest == 0x0C9B0B && (rule.stage == 10 || rule.stage == 30 || rule.stage == 40)) ||
 			                         (rule.file == 3 && rule.quest == 0x000808 && rule.stage == 0) || (rule.file == 0 && rule.quest == 0x02074B && rule.stage == 1) ||
-			                         (rule.file == 0 && rule.quest == 0x16854F && rule.stage == 0) ||
+			                         (rule.file == 0 && rule.quest == 0x16854F && rule.stage == 0) || (rule.file == 0 && rule.quest == 0x0ADCE7 && rule.stage == 0) ||
 			                         (rule.file == 0 && rule.quest == 0x0229FE && (rule.stage == 219 || rule.stage == 263)) ||
 			                         (rule.file == 0 && rule.quest == 0x022A07 && rule.stage == 149) || (rule.file == 0 && rule.quest == 0x068D7B && rule.stage == 0) ||
 			                         (rule.file == 1 && rule.quest == 0x004C8E && rule.stage == 1) || (rule.file == 3 && rule.quest == 0x000807 && rule.stage == 0);
@@ -1055,8 +1059,8 @@ TEST("stage rules: the stages the quickstarts' scripts set (QUICKSTART_SETS) are
 	// DLC01Lair 3 to 9 and DLC04MQ05 0 to 3: 179; MQ105 0 ("TESTING ONLY"), left out
 	// once for QuestSync's RepairStory: 180; the developers' stages that only move the player (MS07c 219 and 263, MS16
 	// 149, BoSM01 2 to 9, the Nucleus's 1, the stage 0s of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair
-	// and DLC03MQ02Fight and the last two's 1): 200 in the scan's DEBUG list; and SafeScan.QuickStart's four stage 0s: 204.
-	CHECK(quickstarts == 204);
+	// and DLC03MQ02Fight and the last two's 1): 200 in the scan's DEBUG list; SafeScan.QuickStart's four stage 0s; and DN053 0, by hand (Virgil's lab is SAFE's, and the scan can't rule out that CustomItemQuest's struct sets it): 205.
+	CHECK(quickstarts == 205);
 }
 
 namespace
@@ -1243,6 +1247,18 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	for (const std::uint32_t other : { 0x003E8Fu, 0x003E90u, 0x008508u, 0x00D5FCu }) {  // Scene01, Travel01, Travel02, Scene02
 		CHECK(!SetAfterWith(other, 20, { 10, 30 }, File::kRobot));
 	}
+
+	// Join the Cult: the leader's answer in the office scene (500 hostile, 600 everything given) comes after the door's 720,
+	// whichever way the door was opened, and is taken where 720 is done; never ended by a stage.
+	const std::uint32_t cult = 0x0C5093;
+	for (const std::uint16_t answer : { 500, 600 }) {
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 700, 720 }));
+		CHECK(SetAfterWith(cult, answer, { 10, 100, 400, 710, 720, 730 }));
+		CHECK(!SetAfterWith(cult, answer, { 10, 100 }));  // the door not opened here: in order, judged as before
+		CHECK(!SetAfterWith(cult, answer, { 10, 100, 400, 720 }, File::kFallout4, false));  // not running here
+	}
+	CHECK(!SetAfterWith(cult, 400, { 10, 100, 720 }));  // 720's own script sets 400 here
+	CHECK(!SetAfterWith(cult, 700, { 10, 100, 720 }));  // the payment is the payer's (kPays)
 }
 
 TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
@@ -2367,10 +2383,13 @@ TEST("stage rules: a companion's quest's stages that are its owner's (kEach) are
 	// The table is sorted (a stage's acts kept in their order), every row's stage is kEach, and only the companions'
 	// quests have kEach stages: those shared as the companions' (COMPANION_QUESTS), Nick's and Cait's shared by their
 	// type, and Nick's misc quest after the Memory Den shared as SAFE's; and Automatron's Rogue Robot jobs, whose run's
-	// owner sends the companion's affinity event and owns the rescued settlers.
+	// owner sends the companion's affinity event and owns the rescued settlers; and a SAFE quest with no companion and
+	// no driver (DriverOf: every other game mirrors it), whose scene and strip run in the chooser's game alone: the cult
+	// (DN019JoinCult).
 	const auto companions = [](std::uint8_t a_file, std::uint32_t a_quest) {
 		return QuestFilter::IsCompanionQuest(a_file, a_quest) ||
 		       (a_file == 0 && (a_quest == 0x0229FE || a_quest == 0x1666C5 || a_quest == 0x0FAC86)) ||  // MS07c, COMCaitQuest, MQ202NickPostSurgery
+		       (a_file == 0 && a_quest == 0x0C5093) ||                                                    // DN019JoinCult
 		       RadiantRules::IsTriggered(a_file, a_quest);
 	};
 	for (auto it = std::next(std::begin(EACH)); it != std::end(EACH); ++it) {
@@ -2534,7 +2553,8 @@ TEST("stage rules: Curie's new body in a friend's game: the globals her base rea
 	const auto curie = DriverOf(File::kFallout4, 0x16454E);
 	CHECK(curie && curie->metQuest == 0x022A0A && curie->metStage == 750);  // MS19 750: her room opened, CaptiveFaction left
 
-	// Nothing of a kEach stage's acts gives XP but the quest's own reward.
+	// Nothing of a kEach stage's acts gives XP but the quest's own reward (Curie's end; Virgil's cure, DN053 55, is plain,
+	// its XP each game's own fragment's).
 	for (const auto& each : EACH) {
 		if (each.act == Act::kXp) {
 			CHECK(each.quest == 0x16454E && each.stage == 600 && each.form == 0x0AEF8B);
@@ -3575,4 +3595,59 @@ TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue ar
 	for (const auto quest : RadiantRules::TRIGGERED) {
 		CHECK(!DriverOf(File::kRobot, quest));
 	}
+}
+
+TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's game runs is marked done in a friend's, and no friend is stripped or charged")
+{
+	using namespace StageRules;
+	constexpr std::uint32_t CULT = 0x0C5093;    // DN019JoinCult, Join the Cult (Charles View Amphitheater)
+	constexpr std::uint32_t VIRGIL = 0x0ADCE7;  // DN053, Virgil's Lab act III
+	// Neither has a companion or a driver: every game but the chooser's mirrors the cult's kEach stages (marked done,
+	// their EACH acts alone), and the chooser's runs them with their scripts as its own play set them. Virgil's lab has
+	// none.
+	CHECK(!DriverOf(File::kFallout4, CULT));
+	CHECK(!DriverOf(File::kFallout4, VIRGIL));
+	// The cult: 600 gives everything the player carries to the leader (RemoveAllItems): never its script in a friend's
+	// game. 700 pays Thomas 500 caps: the payer's, skipped whole. The office scene (400, 500, 600; 720 sets 400, 710 sets
+	// 720) plays in the chooser's game alone; 500 completes objective 10 in both, and turns the cult on the player in both
+	// (HOSTILE, held until none of them is near; a mirror makes the call itself).
+	CHECK(FlagsOf(CULT, 600) == kEach);
+	CHECK(EachOf(File::kFallout4, CULT, 600).empty());
+	CHECK(FlagsOf(CULT, 700) == kPays);
+	CHECK(Judge(Find(CULT, 700), { .live = true, .nearFriend = true }) == Verdict::kSkip);
+	for (const std::uint16_t stage : { 400, 500, 710, 720 }) {
+		CHECK(FlagsOf(CULT, stage) == kEach);
+	}
+	const auto hostile = EachOf(File::kFallout4, CULT, 500);
+	REQUIRE(hostile.size() == 1);
+	CHECK(hostile[0].act == Act::kComplete);
+	CHECK(hostile[0].value == 10);
+	CHECK(!HostileOf(File::kFallout4, CULT, 500).empty());
+	// The rest are the world's and the story's, set as any shared stage: the leader met (100, DN019 20), MS09's 700 (650),
+	// the door unlocked (730).
+	for (const std::uint16_t stage : { 90, 100, 650, 730 }) {
+		CHECK(!Find(CULT, stage));
+	}
+	CHECK(!Find(0x0BDB0E, 100));  // DN019 100 (ResetLocation): DN019 is not shared, its 100 each game's own
+	// Virgil's lab: its 0 is a developer's quickstart (never shared, by hand). The cure (55) is plain: every game runs its
+	// own 72-hour timer, so a friend's Virgil is cured even when the chooser has left; the first game's 60 (his bodies
+	// swapped) is every game's, and a later timer's SetStage 60 does nothing. A kEach 55 would leave the friend's cure to
+	// the chooser's timer alone.
+	CHECK(FlagsOf(VIRGIL, 0) == kDebug);
+	CHECK(!Find(VIRGIL, 55));
+	CHECK(EachOf(File::kFallout4, VIRGIL, 55).empty());
+	// The serum handed over (34: taken from the player who holds it, the XP each player's), the suicide and the kill
+	// (40-49), the cure (55, 60) and BoSM04's steps (63, 64, 80) are plain; 90 turns Virgil on the player (HOSTILE).
+	for (const std::uint16_t stage : { 34, 40, 45, 49, 55, 60, 63, 64, 80, 90, 100 }) {
+		CHECK(FlagsOf(VIRGIL, stage) == 0);
+	}
+	CHECK(!HostileOf(File::kFallout4, VIRGIL, 90).empty());
+	// The stages that set another shared quest's wait for it (SETS_ANOTHER): the cult's 650 (MS09 700), Virgil's 63, 64
+	// (BoSM04Postquest), 80 and 100 (BoSM04); his 55 and 60 set only his own.
+	CHECK(SetsAnother(File::kFallout4, CULT, 650));
+	for (const std::uint16_t stage : { 63, 64, 80, 100 }) {
+		CHECK(SetsAnother(File::kFallout4, VIRGIL, stage));
+	}
+	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
+	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
 }

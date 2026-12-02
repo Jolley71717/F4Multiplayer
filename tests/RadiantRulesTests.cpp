@@ -179,6 +179,17 @@ TEST("radiants: every faction's jobs at a settlement, a dungeon or a place are s
 	CHECK(ShareOf(0, 0x0014182C) == Share::kShared);
 	CHECK(ShareOf(0, 0x0018127D) == Share::kShared);
 	CHECK(ShareOf(0, 0x00181280) == Share::kShared);
+	// Fly Fishing: shared by its run, the owner's bloatfly standing in every game (spawned); it runs once, so a friend's own
+	// run is never stopped for it (no replace) and it is never started again here (only its giver's line starts it).
+	const auto flyFishing = Find(0, 0x02C59B);
+	REQUIRE(flyFishing != nullptr);
+	CHECK(flyFishing->share == Share::kShared);
+	CHECK(flyFishing->spawned);
+	CHECK(!flyFishing->replace);
+	CHECK(!flyFishing->attack);
+	CHECK(!Restarts(0, 0x02C59B));
+	CHECK(!std::ranges::binary_search(RESTARTED_WITHOUT_EVENT, 0x0002C59Bu));
+	CHECK(!Replaces(0x0002C59Bu, false, false, false));  // not replace: never stopped for a friend's run, given or not
 }
 
 TEST("radiants: a run here its player hasn't been given is stopped for a friend's only where that changes nothing else")

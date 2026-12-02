@@ -153,13 +153,15 @@ namespace QuestFilter
 
 	// Quests SAFE leaves out whatever the rule it is made by (below) says: a backstop. Six are quests the rule passes that
 	// are each player's all the same (tools/questscan.ps1 -Safe prints them as "denied:": HC_Manager, CZ_Arena and the
-	// four DLC04 bookkeeping quests). The other two, MQ101 and DogmeatQuest, the rule leaves out by itself, for a stage
-	// (empties the inventory, AllowCompanion); they stay here in case the rule changes.
+	// four DLC04 bookkeeping quests). The other three the rule leaves out by itself: MQ101 and DogmeatQuest for a stage
+	// (empties the inventory, AllowCompanion), the Last Plank's room for running again with each rent; they stay here in
+	// case the rule changes.
 	inline constexpr Local DENIED[] = {
 		{ 0, 0x00080E },  // HC_Manager: survival mode's, each game's difficulty
 		{ 0, 0x01ED86 },  // MQ101: the opening, War Never Changes (every player's own; StageRules::IsOpening)
 		{ 0, 0x020748 },  // CZ_Arena: the Combat Zone's fight, its fighters filled by its script in each game
 		{ 0, 0x06DFAF },  // DogmeatQuest: each player's own dog (the shared MQ105 410 runs its 1 and 4, his recruit, in each game; its other stages are his dialogue's recruits and dismissals and his bark triggers)
+		{ 1, 0x04DE89 },  // DLC03DiallogueLastPlankRental: the Last Plank's room in Far Harbor, rented and slept in by each player: its 1 shows "sleep in the bed", its 100 (the bed used) hides it and stops it; the room is paid for in the renter's game, and each rent runs it again (repeatable)
 		{ 3, 0x032A4A },  // DLC04MQ04_RaiderOutpostTracker: each game's own raider outposts, their perks, the achievement
 		{ 3, 0x03C5A7 },  // DLC04PowerTracker: Nuka-World's park power, kept by each game's scripts
 		{ 3, 0x0447E8 },  // DLC04ParkPopulationHandler: who stands in the parks, each game's
@@ -175,6 +177,8 @@ namespace QuestFilter
 	inline constexpr Local RUNS_ONCE[] = {
 		{ 0, 0x028657 },  // MS01MiscObj, Wasteland Refrigerator: MS01 10 starts it (or a caravan trader's tip, RETravelKMK08 40 and RETravelKMK12), MS01 100 or 1000 stops it; one objective, no alias made at runtime
 		{ 0, 0x0704F4 },  // MS01MiscObjSold, Save From Bullet: only MS01 70 starts it (MS01 starts with the game and runs once there), its 20 (set by MS01 900) stops it; one objective, no alias made at runtime
+		{ 0, 0x0ADCE7 },  // DN053, Virgil's Lab act III: started by DN053_ChangeLocation (run once: the lab's first entry, in The Glowing Sea) or by MQ206 1200 setting its 20 (the story's, once); a second run (Virgil killed before MQ206 1200, which stopped it at 255) is its own 10 and 20 alone, nothing made at runtime
+		{ 0, 0x0C5093 },  // DN019JoinCult, Join the Cult: only DN019 10 starts it (DN019 starts with the game and runs once), and nothing stops it; nothing made at runtime
 		{ 0, 0x0FCB15 },  // DN143, Vault 75: only the vault's entry trigger starts it (DefaultRefOnTriggerEnter: its 100, then the trigger deletes itself), and nothing stops it (800 completes it); what its aliases make are the four ID cards in its key holders' inventories
 	};
 
@@ -258,7 +262,9 @@ namespace QuestFilter
 		{ 0, 0x09F09F },  // FFDiamondCity07FIN
 		{ 0, 0x0A07F3 },  // ReconScopeQuest
 		{ 0, 0x0AD463 },  // Min01Misc
+		{ 0, 0x0ADCE7 },  // DN053
 		{ 0, 0x0C44D7 },  // FFDiamondCity11
+		{ 0, 0x0C5093 },  // DN019JoinCult
 		{ 0, 0x0E9914 },  // DN070
 		{ 0, 0x0EBE71 },  // MQ00MamaMurphy
 		{ 0, 0x0EC4D9 },  // MS09MiscParsons
@@ -388,8 +394,10 @@ namespace QuestFilter
 	// 25, 200 and 300 only the host's game reports and no game takes; its 1000, the shutdown stage, only the host's
 	// game reports and every game takes). The rule's start of a quest each game runs its own way leaves out the
 	// change-location hooks that send a
-	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017 or
-	// DN053. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
+	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017
+	// (DN053_ChangeLocation is in: DN053 is read as run once, RUNS_ONCE). The cult's DN019, which starts
+	// DN019JoinCult, is left out: its 100 (ResetLocation) turns the cult on the player with no HOSTILE row and disables
+	// its boss, each game's own. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
 	// Nucleus's door DLC03CoA_DialogueNucleusEntrance (its guards, the Children of Atom's kick-out; its 250 stopping it
 	// below its 750 read by hand: STOPS_EARLY_READ), Automatron's master quest DLC01MasterQuest (its name no reason: it
 	// is no bookkeeping), the Mechanist's lair DLC01Lair and DLC01Lair_ChangeLocation, which starts it, and Sierra
@@ -429,6 +437,7 @@ namespace QuestFilter
 		{ 0, 0x0ABF55 },  // DN029FirstWave
 		{ 0, 0x0ADCA6 },  // DN029SecondWaveA
 		{ 0, 0x0AE44C },  // DN029SecondWaveB
+		{ 0, 0x0AEC4E },  // DN053_ChangeLocation
 		{ 0, 0x0BACBC },  // DN119Fight
 		{ 0, 0x0D39B9 },  // DN024
 		{ 0, 0x0D51C1 },  // DN129

@@ -190,7 +190,17 @@ namespace RadiantRules
 		Entry{ 0, 0x14182C, "FFDiamondCityWanted01", Share::kShared },
 		Entry{ 0, 0x18127D, "FFDiamondCityWanted04", Share::kShared },
 		Entry{ 0, 0x181280, "FFDiamondCityWanted07", Share::kShared },
-		Entry{ 0, 0x02C59B, "FFDiamondCity05", Share::kLeftAlone },  // a bloatfly's gland: the bloatfly is made at runtime
+		// Fly Fishing (misc, runs once; Diamond City's giver hands it out by a line of dialogue): its Dungeon by conditions,
+		// the bloatfly made at the dungeon's edge marker as it starts, and the gland made in the bloatfly, which its 15 (the
+		// bloatfly dying) enables and adds to it. Shared by its run with the owner's bloatfly standing in every game
+		// (Entry::spawned: the friend's own is removed as the owner's copy comes), so both players hunt the one bloatfly at
+		// the one dungeon; the gland is each game's own, put in that game's copy by its own 15. Its 100 (the gland handed
+		// in) is a plain stage set once in each game, as the wanted posters' payment is: each game's script pays its own
+		// player the reward once and takes that player's gland, if they hold one (the player who handed it in has none
+		// left; a friend who looted their own loses that one). A friend's own run with another dungeon is kept (replace
+		// stays false: it runs once, so a stopped run of it could never be offered again), and it is never started again
+		// here (NOT_RESTARTED): only the giver's line starts it.
+		Entry{ 0, 0x02C59B, "FFDiamondCity05", Share::kShared, false, true },  // a bloatfly made at the dungeon, its gland made in it
 		// The add-ons' radiants and the story manager's side quests that were each player's own (QuestFilter::PER_GAME,
 		// which said these four could be shared by their run): every alias is filled by its conditions, from the start's
 		// event or is the game's own reference, and what the quest makes at runtime (the settlement's two created
@@ -361,7 +371,9 @@ namespace RadiantRules
 	// being done. Preston's attacks are started by the same event, but are never run again here: never stopped for a
 	// friend's run (Entry::replace) and never hollow (no actor of theirs is followed: Entry::spawned).
 	// Automatron's Rogue Robot jobs (TRIGGERED) are started by the giver's story event alone (DLC01MQ03's, with no
-	// reference or location: TRIGGER is picked by its conditions), and the player asks the giver for the next.
+	// reference or location: TRIGGER is picked by its conditions), and the player asks the giver for the next. Fly
+	// Fishing (FFDiamondCity05) runs once and only its giver's line starts it: a run of it started by hand would hand out
+	// no job, and one stopped could never be given again.
 	// By file and form ID there, as RADIANTS: an add-on's form ID is no Fallout4.esm quest's.
 	struct Filed
 	{
@@ -369,6 +381,7 @@ namespace RadiantRules
 		std::uint32_t quest;
 	};
 	inline constexpr std::array NOT_RESTARTED{
+		Filed{ 0, 0x02C59B },  // FFDiamondCity05: runs once, started by its giver's line alone
 		Filed{ 0, 0x0CF3E2 },  // BoSR04
 		Filed{ 0, 0x157577 },  // MinRecruit08
 		Filed{ 0, 0x164167 },  // MinRecruit09

@@ -2914,14 +2914,55 @@ namespace QuestSync
 			};
 			const bool liveHere = cameLive.contains(Key(a_quest, a_stage)) || !followed.empty();  // the achievement gate's view: came live since the load, however long it waited
 			if (each && drive == StageRules::Drive::kMirror) {
+				// A stage whose script is the chooser's and turns a faction on the player as well (HOSTILE: the cult's 500,
+				// which starts the leader's office scene too) has its faction turned here all the same, as the chooser chose,
+				// once none of it is near (held above as any HOSTILE stage): the rows' calls not made here yet (pending), as
+				// for a mover the player didn't go with (Verdict::kHostileOnly); a call the VM wouldn't queue is tried again
+				// next poll, the quest waiting, up to CALL_TRIES. A companion's quest has no such row.
+				std::string turned;
+				bool        retry = false;
+				for (const auto& row : pending) {
+					const auto faction = FactionOf(row);
+					const auto factionId = faction ? faction->GetFormID() : 0u;
+					const auto made = TurnOnPlayer(row);
+					switch (made.outcome) {
+					case Turned::kMade:
+						hostilityMade.insert(MadeKey(row));
+						turned += std::format("{}{:08X} '{}' by {}", turned.empty() ? "" : ", ", factionId, FactionName(factionId), made.called);
+						break;
+					case Turned::kNever:
+						REX::WARN("QuestSync: {:08X} '{}' stage {} turns {:08X} '{}' on the player, which can't be done here without its script ({})", a_quest, name ? name : "",
+							a_stage, factionId, FactionName(factionId), !faction ? "its faction isn't in this game" : "the stage's actor is put in the faction");
+						break;
+					case Turned::kRetry:
+						retry = true;
+						break;
+					}
+				}
+				if (retry) {
+					const auto tries = ++hostileCallTries[Key(a_quest, a_stage)];
+					if (tries <= HostileHold::CALL_TRIES) {
+						if (tries == 1) {
+							REX::INFO("QuestSync: {:08X} '{}' stage {} turns a faction on the player, and the call couldn't be queued (a load on?); trying again next poll, up to {} times",
+								a_quest, name ? name : "", a_stage, HostileHold::CALL_TRIES);
+						}
+						return StageLog::Set::kQuestWaits;
+					}
+					REX::WARN("QuestSync: {:08X} '{}' stage {} turns a faction on the player, and the call couldn't be queued in {} tries; given up on", a_quest, name ? name : "", a_stage,
+						HostileHold::CALL_TRIES);
+				}
+				hostileCallTries.erase(Key(a_quest, a_stage));
+				if (!turned.empty()) {
+					++hostileApplied;
+				}
 				eachStarts.erase(a_quest);
 				// Its script isn't run here, so nothing decides by the globals: none is written (no carried stage is a companion's).
 				const auto  was = quest->currentStage;
 				std::string body;
 				const auto  missed = SetEachHere(quest, *file, a_stage, a_now, body);
-				REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}) without its script, the companion's owner's ({}): {} acts{}{}{}{}{}", a_quest, name ? name : "", a_stage, was,
+				REX::INFO("QuestSync: set {:08X} '{}' stage {} (was {}) without its script, its chooser's or its companion's owner's ({}): {} acts{}{}{}{}{}{}", a_quest, name ? name : "", a_stage, was,
 					driveText, StageRules::EachOf(*file, local, a_stage).size(), missed ? std::format(", {} could not be done", missed) : std::string{}, body,
-					liveHere ? "" : " (catching up)", followed, hostileNote);
+					turned.empty() ? std::string{} : std::format("; turned on the player here: {}", turned), liveHere ? "" : " (catching up)", followed, hostileNote);
 			} else if (each) {
 				RenewBodies(quest, *file, a_stage);  // her script's reset builds her again: no kept roll of her old body forced on it
 				setCarried();

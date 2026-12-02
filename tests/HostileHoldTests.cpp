@@ -367,6 +367,12 @@ TEST("hostile hold: the HOSTILE table is sorted, each row a shared quest's stage
 	CHECK(has(File::kNukaWorld, 0x000805, 8, File::kNukaWorld, 0x00F43A));    // the Pack
 	CHECK(HostileOf(File::kNukaWorld, 0x000805, 1).empty());                  // its quickstarts: no row (kMoves alone)
 	CHECK(HostileOf(File::kFallout4, 0x04542B, 120).size() == 1);  // DN049 120: one shop's robots
+	// Virgil turned on the player (DN053 90, and 91, Virgil hit, which sets it) and the cult (DN019JoinCult 500), read by
+	// hand from the quests' script properties (DN053's VirgilFaction, DN019Script's DN019CultistFaction).
+	CHECK(has(File::kFallout4, 0x0ADCE7, 90, File::kFallout4, 0x0ADDF7));
+	CHECK(has(File::kFallout4, 0x0ADCE7, 91, File::kFallout4, 0x0ADDF7));
+	CHECK(has(File::kFallout4, 0x0C5093, 500, File::kFallout4, 0x0C518D));
+	CHECK(HostileOf(File::kFallout4, 0x0C5093, 600).empty());  // the strip: no faction turned
 	// Not one: the opening, a stage with no faction, another file's same IDs.
 	CHECK(HostileOf(File::kFallout4, 0x01CC2A, 10).empty());
 	CHECK(HostileOf(File::kRobot, 0x004C8E, 70).empty());
@@ -388,7 +394,7 @@ TEST("hostile hold: the HOSTILE table is sorted, each row a shared quest's stage
 		setPlayerEnemy += row.call == kSetPlayerEnemy;
 		added += row.call == kAddToFaction;
 	}
-	CHECK(setEnemy == 261);
+	CHECK(setEnemy == 264);
 	CHECK(setPlayerEnemy == 34);
 	CHECK(added == 23);
 }
@@ -683,8 +689,8 @@ TEST("hostile hold: a developer's quickstart is never shared: skipped whatever t
 	// quickstart whose designer's note says so that sets a stage a friend's game would be sent, DLC04Grandchester 0,
 	// a move alone, and the quickstarts of the quests shared since (CZ 1, RRAct3Pickup 1-2, DLC01Lair 3-9, DLC04MQ05 0-3 and
 	// Far Harbor's three) and MQ105 0; the 20 developers' stages that only move the player (their warps, teleports and
-	// stage 0 quickstarts: 200 in the scan now); and the four stage 0s of SafeScan.QuickStart (MS07, BoSM04Postquest,
-	// DN154, MS05BTapes): 204.
+	// stage 0 quickstarts: 200 in the scan now); the four stage 0s of SafeScan.QuickStart (MS07, BoSM04Postquest,
+	// DN154, MS05BTapes); and DN053 0, a quickstart by hand: 205.
 	std::vector<std::tuple<std::uint8_t, std::uint32_t, std::uint16_t>> debug;
 	for (const auto& rule : RULES) {
 		if (rule.flags & kDebug) {
@@ -707,7 +713,7 @@ TEST("hostile hold: a developer's quickstart is never shared: skipped whatever t
 	for (const auto& quickstart : first) {
 		CHECK(std::ranges::find(debug, quickstart) != debug.end());
 	}
-	CHECK(debug.size() == 204);
+	CHECK(debug.size() == 205);
 	// Each is skipped in every situation a friend's stage can meet: next to the friend or far, live or caught up, the
 	// faction near or not, the story shared or not, the player warned or offered. Never set, never kHostileOnly (which
 	// would make its row's bare call), never held for later.
