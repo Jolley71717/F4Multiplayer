@@ -98,8 +98,11 @@ SumP(f, S) == IF S = {} THEN 0
 \* The client sends: lost when the server no longer has this player (each handler's `welcomed` check, Server.cpp:3638, 3687).
 SendC(g, ms) == IF sIn[g] THEN [c2s EXCEPT ![g] = @ \o ms] ELSE c2s
 
-\* The server sends to q: only while q is welcomed there (Server.cpp:1073-1079); lost if q's game has no link.
-Reaches(q) == sIn[q] /\ cState[q] # "out"
+\* The server sends to q: only while q is welcomed there (Server.cpp:1073-1079); lost if q's game has no link, and lost
+\* after q's game dropped its link and until the server reads q's new hello: what the server sends then goes down the
+\* connection q's game closed (README.md, "A note on the link model").
+HelloPending(q) == \E j \in 1..Len(c2s[q]) : c2s[q][j].t = "hello"
+Reaches(q) == sIn[q] /\ cState[q] # "out" /\ ~HelloPending(q)
 ToAll(chan, ms, except) == [q \in Players |-> IF Reaches(q) /\ q # except THEN chan[q] \o ms ELSE chan[q]]
 ToOne(chan, q, ms) == IF Reaches(q) THEN [chan EXCEPT ![q] = @ \o ms] ELSE chan
 
@@ -397,14 +400,16 @@ LeaveOffers(g) ==
     IF "offers" \in Fixes THEN sBook
     ELSE [n \in DropIds |-> IF sBook[n] = "offer" /\ dOwner[n] = g THEN "none" ELSE sBook[n]]
 
-\* kHello: a hello again on a welcomed connection leaves first (DropOffers), then the welcome.
+\* kHello: a hello again on a welcomed connection leaves first (DropOffers), then the welcome. The welcome reaches the
+\* game only if it is still on the connection that hello came on (no later hello of it waits behind this one).
 SrvHello(g) ==
     /\ c2s[g] # << >>
     /\ SrvHead(g).t = "hello"
     /\ SrvTake(g)
     /\ sBook' = LeaveOffers(g)
     /\ sIn' = [sIn EXCEPT ![g] = TRUE]
-    /\ s2c' = IF cState[g] # "out" THEN [s2c EXCEPT ![g] = Append(@, MWelcome)] ELSE s2c
+    /\ s2c' = IF cState[g] # "out" /\ ~\E j \in 2..Len(c2s[g]) : c2s[g][j].t = "hello"
+                 THEN [s2c EXCEPT ![g] = Append(@, MWelcome)] ELSE s2c
     /\ UNCHANGED <<world, client, drops, sTaker, counts>>
 
 \* kReportDrop: DropStore::Add, an offer to the giver alone.
