@@ -41,7 +41,27 @@ can be read without running anything; CI keeps its own as the artifact `tla-trac
 Results (GitHub's ubuntu-24.04 runner, 4 cores; "depth" is the longest shortest path TLC explored, "steps" the
 length of the trace it found):
 
-RESULTS_TABLE
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ItemPickup` | 2 drops, 3 claims, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 343,604 | 19 steps | 12 s |
+| `ItemPickup_Calm` | 1 drop, 3 claims, no failure | pass | pass | 4,538 | 31 | 2 s |
+| `ItemPickup_TakeOverwriteDupe` | 2 drops, 3 claims, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 560,316 | 34 steps | 15 s |
+| `ItemPickup_TakeOverwrite` | 2 drops, 3 claims, no failure | violates `NoLossAtRest` | violates `NoLossAtRest` | 270,038 | 27 steps | 9 s |
+| `ItemPickup_Unblocked` | 1 drop, 3 claims, 1 failure, `Unblocked` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 11,779 | 17 steps | 2 s |
+| `ItemPickup_Late` | 1 drop, 3 claims, no failure, `LateEngine` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 3,337 | 19 steps | 2 s |
+| `ItemPickup_FixOffers` | as `ItemPickup` with 1 drop, fix `offers` | pass | pass | 81,698 | 36 | 3 s |
+| `ItemPickup_FixTakeQueue` | as `TakeOverwriteDupe`, fix `takequeue` | pass | pass | 542,574 | 41 | 16 s |
+| `ItemPickup_FixUnblocked` | as `Unblocked`, fix `unblocked` | pass | pass | 61,466 | 36 | 4 s |
+| `ItemPickup_FixLate` | as `Late`, fix `late` | pass | pass | 4,974 | 31 | 1 s |
+| `ItemPickup_Fixed` | 2 drops, 3 claims, 1 failure, both switches, every fix | pass | pass | 15,804,446 | 46 | 7 min 37 s |
+| `LoosePickup_Calm` | 1 picker, no failure, every report kept | pass | pass | 18 | 7 | 1 s |
+| `LoosePickup_Race` | 2 pickers, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 77 | 6 steps | 1 s |
+| `LoosePickup_Offline` | 1 picker, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 218 | 6 steps | 0 s |
+| `LoosePickup_Budget` | 1 picker, no failure, `Budget` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 23 | 3 steps | 1 s |
+
+TLC runs with one worker per core, so the counts of a model that stops at a violation vary a little from run to run
+(the trace's length does not). `ItemPickup_FixOffers` has one drop where `ItemPickup` has two, to keep it small: the
+finding needs only one.
 
 ## ItemPickup: what is modelled
 
@@ -153,15 +173,19 @@ one link failure).
    (`handleReportDrop` 3637-3684, `DropStore::Add`).
 2. p1's game swaps it for a copy: the real item is deleted, `record.Made`, `kPlaced` sent, the drop kept in
    `Unconfirmed` (`OnPlaced` 1335-1394).
-3. p1's link fails at p1's end (its 20 s timeout). `Drops::Reset` gives every unconfirmed drop back to p1's world and
-   unmakes it in the record (`GiveBackUnconfirmed`, `Drops.cpp:712-727`): the item lies at p1's feet again, a real one.
-4. The server still has p1 and reads the `kPlaced` p1 sent before: the drop lies in the session for everyone
-   (`DropStore::Confirm`, `Server.cpp:3701-3708`).
-5. p2 places a copy, claims it and is granted it (`DropStore::Take`), and finishes the take.
+3. The server reads the `kPlaced`: the drop lies in the session for everyone (`DropStore::Confirm`,
+   `Server.cpp:3701-3708`), and the server tells both games.
+4. p2 hears it first, places a copy, claims it and is granted it (`DropStore::Take`).
+5. p1's link fails at p1's end (its 20 s timeout) before p1 has read the server's answers, which are lost.
+   `Drops::Reset` gives every unconfirmed drop back to p1's world and unmakes it in the record (`GiveBackUnconfirmed`,
+   `Drops.cpp:712-727`): the item lies at p1's feet again, a real one.
 6. p1 rejoins. The hello on the same connection makes the server `leave` and welcome again (`Server.cpp:5206-5225`);
-   p1's record lacks the drop, so the server counts `dupRisk` (`DropStore.h:245-246`) and can't undo p2's take.
+   p1's record lacks the drop, so the server counts `dupRisk` (`DropStore.h:245-246`) and can't undo p2's take. p2
+   reads its grant and finishes the take.
 
-At rest p1 has the item on the ground and p2 in the inventory. DESIGN.md already lists it.
+At rest p1 has the item on the ground and p2 in the inventory. The link may as well fail before the server reads the
+`kPlaced` (it still reads what p1 sent before), and p2 may claim after the failure: every order gives the same. DESIGN.md
+already lists it.
 
 Suggested fix (`"offers"`): treat a swapped drop as gone from the giver's world, as a gift is: no give-back on reset,
 `made` kept, and the server keeps a loose offer when its giver leaves (`DropOffers` keeps it, as it does a gift's); the
@@ -222,8 +246,9 @@ block hadn't taken, the press picks it up and the game claims it and notes it in
 (`Drops.cpp:1033-1045`); `OnGone` then records it (ours) or takes it back out of the inventory (someone else's,
 `Drops.cpp:1465-1474`). But `Drops::Reset` clears `pickedUnblocked` (`OnGameLoaded`, `Drops.cpp:1598`) without taking
 the item back or recording it. Trace: p2's drop lies in the session, p1 picks its copy up unblocked and claims it, p1's
-link fails before the answer; at the rejoin p1's record lacks the take, so the server lays the item out again for
-everyone (`Reconcile`, `DropStore.h:238-243`), while p1 has it in the inventory. A load does the same (the save holds the
+link fails before the answer; at the rejoin p1's record lacks the take, so the item lies there for everyone (in the
+trace the claim was lost with the link and the drop never left `lying`; had it been granted, `Reconcile` lays it out
+again, `DropStore.h:238-243`), while p1 has it in the inventory. A load does the same (the save holds the
 item, and the claim is forgotten). How often a block fails is the engine's; the code counts and warns
 (`unblocked=` in `net status`, `Drops.cpp:1039-1040`).
 
