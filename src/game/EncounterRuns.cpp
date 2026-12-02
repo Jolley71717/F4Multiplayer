@@ -392,8 +392,8 @@ namespace EncounterRuns
 		{
 			Resolved out;
 			for (const auto& fill : a_run.fills) {
-				if (fill.form == 0 || fill.form == Protocol::RADIANT_UNSHARED_REF) {
-					continue;  // empty there, or an actor their game doesn't share: our game fills it (and removes the actor it makes)
+				if (fill.form == 0 || fill.form == Protocol::RADIANT_UNSHARED_REF || fill.form == Protocol::PLAYER_REF_ID) {
+					continue;  // empty there, an actor their game doesn't share, or a player: our game fills it (and removes the actor it makes)
 				}
 				if (fill.kind == static_cast<std::uint8_t>(RadiantRules::Kind::kLoc)) {
 					if (RE::TESForm::GetFormByID<RE::BGSLocation>(fill.form)) {

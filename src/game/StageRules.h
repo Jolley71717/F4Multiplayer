@@ -474,7 +474,9 @@ namespace StageRules
 		{ 0, 0x07CC61, 100, 0, 1 },  // RR301
 		{ 0, 0x07CC61, 200, 0, 10 },
 		{ 0, 0x07CC61, 210, 0, 20 },
+		{ 0, 0x082579, 250, kPays, 0 },  // MS13NelsonDies: 2000 caps (a radiant's run: RadiantRules::Entry::kill)
 		{ 0, 0x084E40, 400, kPays, 0 },  // MS13MarowskiRevenge: caps
+		{ 0, 0x08806F, 310, kPays, 0 },  // MS13PaulDies: caps to Darcy (a radiant's run: RadiantRules::Entry::kill)
 		{ 0, 0x0986C7, 0, kMoves | kDebug, 20 },  // InstM01: MoveTo InstM03Playtest1 [a quickstart]
 		{ 0, 0x0986C7, 35, kPays, 0 },
 		{ 0, 0x099848, 90, kPays, 0 },  // MinRecruit02

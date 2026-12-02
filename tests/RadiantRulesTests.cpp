@@ -1019,6 +1019,111 @@ TEST("radiants: this player's own run is reported with its stages so far, and fr
 	CHECK((book.Begin(MIN_RECRUIT02, 5, {}).serial != ours.serial));
 }
 
+TEST("radiants: Diamond City Blues' deaths are shared as they run, the killer read as each game's player, and started in a friend's game only for a victim dead there")
+{
+	constexpr std::uint32_t COOKE_DIES = 0x0008C106;
+	constexpr std::uint32_t NELSON_DIES = 0x00082579;
+	constexpr std::uint32_t PAUL_DIES = 0x0008806F;
+	constexpr std::uint32_t HENRY_COOKE = 0x0002F1F0;  // a plugin reference, the same in every game
+	constexpr std::uint32_t COLETTE = 0x0002F1F1;
+	std::size_t kills = 0;
+	for (const auto& entry : RADIANTS) {
+		kills += entry.kill ? 1 : 0;
+		// A death's run is no attack, never stops ours (there is none to stop: it runs once), and has no actor made at runtime.
+		CHECK((!entry.kill || (entry.share == Share::kShared && !entry.attack && !entry.replace && !entry.spawned && entry.file == 0)));
+		CHECK(SendsPlayers(entry) == entry.kill);
+	}
+	CHECK(kills == 3);
+	for (const auto quest : { COOKE_DIES, NELSON_DIES, PAUL_DIES }) {
+		const auto entry = Find(0, quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->kill);
+		CHECK(ShareOf(0, quest) == Share::kShared);
+		CHECK(!Restarts(0, quest));  // only its death starts it
+		// Shown to nobody at first: shared as soon as it runs. Another radiant only once its player has been given it.
+		CHECK(Handed(*entry, false));
+		CHECK(Handed(*entry, true));
+	}
+	CHECK(!Handed(*Find(0, MIN_RECRUIT01), false));
+	CHECK(Handed(*Find(0, MIN_RECRUIT01), true));
+
+	// MS13CookeDies' aliases as the game files them: the victim, the killer and the place from the KILL event, the rest unique.
+	const std::vector<Alias> cookeDies{
+		{ 0, REF, Fill::kSource, false, "HenryCooke" },
+		{ 1, REF, Fill::kSource, true, "Killer" },
+		{ 4, LOC, Fill::kSource, true, "DeathLocation" },
+		{ 13, REF, Fill::kFixed, false, "Colette" },
+		{ 12, REF, Fill::kFixed, false, "PaulPembroke" },
+	};
+	// The owner killed him: their player in the killer's fill, read here as this game's player.
+	const std::vector<RadiantFill> fills{ { 0, 0, HENRY_COOKE }, { 1, 0, Protocol::PLAYER_REF_ID }, { 4, 1, LEXINGTON }, { 13, 0, COLETTE } };
+	const auto plan = MakePlan(cookeDies, fills, Resolve);
+	REQUIRE(plan.Ok());
+	const std::vector<Force> want{ { 0, REF, HENRY_COOKE }, { 1, REF, Protocol::PLAYER_REF_ID }, { 4, LOC, LEXINGTON } };
+	CHECK(plan.forces == want);
+	// The victim is the needed alias filled from the event; the killer (optional) and the place (a location) are not.
+	CHECK((Victims(cookeDies, plan) == std::vector<std::uint32_t>{ HENRY_COOKE }));
+	// Killed by someone else (an enemy, Paul): their killer's fill, the victim the same.
+	const auto byPaul = MakePlan(cookeDies, std::vector<RadiantFill>{ { 0, 0, HENRY_COOKE }, { 1, 0, 0x0002F1F2 } }, Resolve);
+	REQUIRE(byPaul.Ok());
+	CHECK((Victims(cookeDies, byPaul) == std::vector<std::uint32_t>{ HENRY_COOKE }));
+	// No victim in their fills: no run to start here.
+	CHECK(!MakePlan(cookeDies, std::vector<RadiantFill>{ { 1, 0, Protocol::PLAYER_REF_ID } }, Resolve).Ok());
+
+	// Started here only for a victim dead here, or whose death the session told this game; never one alive.
+	CHECK(KillJoins(true, false));
+	CHECK(KillJoins(false, true));
+	CHECK(!KillJoins(false, false));
+	// A victim alive here yet waits a while for the session's word of the death, then the run is turned down.
+	CHECK(VictimWaits(std::chrono::seconds{ 0 }));
+	CHECK(VictimWaits(VICTIM_WAIT - std::chrono::seconds{ 1 }));
+	CHECK(!VictimWaits(VICTIM_WAIT));
+
+	// The friend's own run of the death (its copy killed by the session's word fires the event too): the same victim and
+	// place are the same run, whoever each game names the killer (the player, or no one: the session's kill names none).
+	std::map<std::pair<Kind, std::uint32_t>, std::uint32_t> here{ { { REF, 0 }, HENRY_COOKE }, { { LOC, 4 }, LEXINGTON }, { { REF, 13 }, COLETTE } };
+	const auto ours = [&](Kind a_kind, std::uint32_t a_alias) {
+		const auto it = here.find({ a_kind, a_alias });
+		return it != here.end() ? it->second : 0u;
+	};
+	auto mismatches = Compare(cookeDies, fills, Resolve, ours);
+	REQUIRE(mismatches.size() == 1);
+	CHECK(mismatches[0].alias == 1);
+	CHECK(!mismatches[0].decisive);
+	CHECK(SameTargets(mismatches));
+	// Ours names our player, theirs no one: the same too.
+	here[{ REF, 1 }] = Protocol::PLAYER_REF_ID;
+	const std::vector<RadiantFill> noKiller{ { 0, 0, HENRY_COOKE }, { 1, 0, 0 }, { 4, 1, LEXINGTON }, { 13, 0, COLETTE } };
+	CHECK(SameTargets(Compare(cookeDies, noKiller, Resolve, ours)));
+	CHECK(Compare(cookeDies, fills, Resolve, ours).empty());
+	// Another victim, or another place of death: another run.
+	here[{ REF, 0 }] = 0x0002F1F3;
+	CHECK(!SameTargets(Compare(cookeDies, fills, Resolve, ours)));
+	here[{ REF, 0 }] = HENRY_COOKE;
+	here[{ LOC, 4 }] = CORVEGA;
+	CHECK(!SameTargets(Compare(cookeDies, fills, Resolve, ours)));
+	// A killer that is an NPC in both games still counts: another NPC's kill is another run.
+	here[{ LOC, 4 }] = LEXINGTON;
+	here[{ REF, 1 }] = 0x0002F1F2;
+	CHECK(!SameTargets(Compare(cookeDies, std::vector<RadiantFill>{ { 0, 0, HENRY_COOKE }, { 1, 0, 0x0002F1F4 }, { 4, 1, LEXINGTON } }, Resolve, ours)));
+
+	// The player passes the wire as a reference's fill (each game reads it as its own); never as a location's.
+	const Protocol::RadiantStart start{ 2, COOKE_DIES, 9, fills, { 10 } };
+	const auto back = Protocol::DecodeRadiantStart(Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart));
+	REQUIRE(back);
+	CHECK(back->fills == start.fills);
+	const Protocol::RadiantStart placeIsPlayer{ 2, COOKE_DIES, 9, { { 4, 1, Protocol::PLAYER_REF_ID } }, { 10 } };
+	CHECK(!Protocol::DecodeRadiantStart(Protocol::Encode(placeIsPlayer, Protocol::MessageType::kReportRadiantStart)));
+
+	// Their later stages pay (Nelson's caps from Malcolm, Paul's caps to Darcy): each game's own reward, never a friend's.
+	const auto nelsonPays = StageRules::Find(StageRules::File::kFallout4, NELSON_DIES, 250);
+	const auto paulPays = StageRules::Find(StageRules::File::kFallout4, PAUL_DIES, 310);
+	REQUIRE(nelsonPays != nullptr);
+	REQUIRE(paulPays != nullptr);
+	CHECK(nelsonPays->flags == StageRules::kPays);
+	CHECK(paulPays->flags == StageRules::kPays);
+}
+
 TEST("radiants: a friend's run of a quest already running here is shared only if the fills match; one turned down stays so")
 {
 	Book      book;

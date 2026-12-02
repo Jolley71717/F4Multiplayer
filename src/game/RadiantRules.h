@@ -74,6 +74,13 @@ namespace RadiantRules
 		// before. In a friend's game that shares the host's run, its own attack never starts (HoldsAttack): its attackers
 		// stay disabled where its start made them, and the host's, copies there (Spawns), are the attack.
 		bool attack = false;
+		// Started by the story manager at a death (its KILL event: the victim, the killer and the place in its aliases),
+		// shown to no one first: a run of it is shared as soon as it runs (Handed), not once an objective shows. The run's
+		// victim is its needed reference alias filled from the event (Victims): a friend's game starts the run only once
+		// that NPC is dead there or the session has told it so (KillJoins), never for one alive in its world. The killer,
+		// a player in the owner's game, is this game's player in a friend's (a player in a fill stands for the player:
+		// Protocol::PLAYER_REF_ID), so the quest's own script reads "killed by the player" in every game alike.
+		bool kill = false;
 	};
 
 	// The radiants by file and form ID (tools/questscan.cs reads them; their aliases were read the same way). Fallout4.esm's first.
@@ -208,6 +215,17 @@ namespace RadiantRules
 		// stays false: it runs once, so a stopped run of it could never be offered again), and it is never started again
 		// here (NOT_RESTARTED): only the giver's line starts it.
 		Entry{ 0, 0x02C59B, "FFDiamondCity05", Share::kShared, false, true },  // a bloatfly made at the dungeon, its gland made in it
+		// Diamond City Blues' (MS13) deaths (misc, run once, Entry::kill): MS13KillActorNode starts one when Henry Cooke,
+		// Nelson Latimer or Paul Pembroke dies, by anyone's hand, once MS13 has reached them: the victim (needed), the
+		// killer and the place (both optional) from the KILL event, the rest unique actors. Each quest's Startup reads the
+		// killer (the player, an enemy of theirs, or Paul) and MS13's stages to set how the death is looked into (Colette's,
+		// Malcolm's, Darcy's), and its later stages pay a reward (each game's own, once) or take caps (StageRules kPays).
+		// Before, no friend's game could start the owner's: the victim comes only from the event, which a friend's game
+		// never has (its copy dies by the session's word, or not at all while unloaded). Now the owner's run is shared with
+		// its fills, the victim forced into the friend's alias and the killer read as the friend's own player.
+		Entry{ 0, 0x08C106, "MS13CookeDies", Share::kShared, false, false, false, true },   // Colette looks into Cooke's death
+		Entry{ 0, 0x082579, "MS13NelsonDies", Share::kShared, false, false, false, true },  // Malcolm looks into Nelson's death; his men may come after the player
+		Entry{ 0, 0x08806F, "MS13PaulDies", Share::kShared, false, false, false, true },    // Darcy mourns Paul; Marowski's photo
 		// The add-ons' radiants and the story manager's side quests that were each player's own (QuestFilter::PER_GAME,
 		// which said these four could be shared by their run): every alias is filled by its conditions, from the start's
 		// event or is the game's own reference, and what the quest makes at runtime (the settlement's two created
@@ -845,6 +863,22 @@ namespace RadiantRules
 	inline bool Begins(const Entry& a_entry, bool a_hosting)
 	{
 		return a_entry.share == Share::kShared && (!a_entry.attack || a_hosting);
+	}
+
+	// Whether our run of it counts as handed out here, to be shared (Begins): its player has been given it (an objective
+	// shown, a_shown: QuestSync::PlayerStarted), or it is a death's (Entry::kill), which shows nothing at first and is the
+	// death's from the moment it runs.
+	inline bool Handed(const Entry& a_entry, bool a_shown)
+	{
+		return a_shown || a_entry.kill;
+	}
+
+	// Whether a run's fills name a player (ours, or a friend's stand-in here) as the player (Protocol::PLAYER_REF_ID):
+	// only a death's, whose killer each game reads as its own player. Every other run leaves a player out, as before:
+	// an older game refuses a start naming one, and an encounter's run would read the player as a target near ours.
+	inline bool SendsPlayers(const Entry& a_entry)
+	{
+		return a_entry.kill;
 	}
 
 	// Whether a friend's run of a radiant, sent here, may be shared here: not an attack while this game hosts (only the
@@ -1632,19 +1666,23 @@ namespace RadiantRules
 			}
 			// A place is the run's target whichever way it is filled (a fill type read wrong leaves it checked).
 			const bool unforced = alias.kind == Kind::kRef && alias.fill != Fill::kSource && samePlace && std::ranges::find(a_unforced, alias.id) != a_unforced.end();
-			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced;
+			const std::uint32_t ours = a_here(alias.kind, alias.id);
+			// A player in either game's fill (a death's killer: Protocol::PLAYER_REF_ID, which each game reads as its own) is
+			// no target either game picks: whoever the alias holds in the other (its player, a stand-in, no one: a death the
+			// session told it of names no killer), the run is the same.
+			const bool player = alias.kind == Kind::kRef && (fill->form == Protocol::PLAYER_REF_ID || ours == Protocol::PLAYER_REF_ID);
+			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced && !player;
 			std::uint32_t theirs = 0;
 			if (fill->form != 0) {
 				const std::optional<std::uint32_t> local = a_resolve(alias.kind, fill->form);
 				if (!local || *local == 0) {
 					if (alias.fill == Fill::kSource || alias.kind == Kind::kLoc) {
-						out.push_back({ alias.id, alias.name, true, fill->form, a_here(alias.kind, alias.id) });
+						out.push_back({ alias.id, alias.name, true, fill->form, ours });
 					}
 					continue;
 				}
 				theirs = *local;
 			}
-			const std::uint32_t ours = a_here(alias.kind, alias.id);
 			if (ours != theirs) {
 				out.push_back({ alias.id, alias.name, picked, theirs, ours });
 			}
@@ -1655,6 +1693,39 @@ namespace RadiantRules
 	inline bool SameTargets(std::span<const Mismatch> a_mismatches)
 	{
 		return std::ranges::none_of(a_mismatches, &Mismatch::decisive);
+	}
+
+	// ---- A death's run (Entry::kill) ----------------------------------------------------------------
+
+	// The run's victims, as this game's references: what a_plan forces into the reference aliases that must fill from the
+	// event (Fill::kSource, not optional). A death's killer is optional, its place a location.
+	inline std::vector<std::uint32_t> Victims(std::span<const Alias> a_aliases, const Plan& a_plan)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& force : a_plan.forces) {
+			const auto alias = std::ranges::find_if(a_aliases, [&](const Alias& a_alias) { return a_alias.id == force.alias && a_alias.kind == force.kind; });
+			if (alias != a_aliases.end() && alias->kind == Kind::kRef && alias->fill == Fill::kSource && !alias->optional && force.form != 0) {
+				out.push_back(force.form);
+			}
+		}
+		return out;
+	}
+
+	// Whether a friend's run of a death starts here, for one victim: dead in this game (a_deadHere), or its death told by
+	// the session and held until our copy is loaded (a_toldDead: WorldSync). Never for one alive here: the quest would look
+	// into the death of someone standing in this player's world.
+	constexpr bool KillJoins(bool a_deadHere, bool a_toldDead)
+	{
+		return a_deadHere || a_toldDead;
+	}
+
+	// How long a friend's run of a death whose victim lives here waits its turn before it is turned down: the session's word
+	// of the death (or our copy's kill for it) may come a little after the run's start, and a run turned down stays so.
+	inline constexpr std::chrono::seconds VICTIM_WAIT{ 20 };
+
+	constexpr bool VictimWaits(std::chrono::steady_clock::duration a_waited)
+	{
+		return a_waited < VICTIM_WAIT;
 	}
 
 	// ---- Runs -------------------------------------------------------------------------------------

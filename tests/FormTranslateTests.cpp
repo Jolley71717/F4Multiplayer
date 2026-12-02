@@ -565,16 +565,18 @@ TEST("form translate: a Far Harbor radiant's start goes between games that load 
 	constexpr std::uint32_t FAR_HARBOR = 0x02001234;  // a location of the add-on
 	constexpr std::uint32_t SESSION_FAR_HARBOR = 0x05001234;
 	constexpr std::uint32_t SANCTUARY = 0x000250FE;  // Fallout4.esm's: the same in every game
-	const RadiantStart start{ 3, QUEST, 7, { RadiantFill{ 4, 1, FAR_HARBOR }, RadiantFill{ 9, 0, SANCTUARY } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
+	// A player (a death's killer: PLAYER_REF_ID) is each game's own, passed as it is.
+	const RadiantStart start{ 3, QUEST, 7, { RadiantFill{ 4, 1, FAR_HARBOR }, RadiantFill{ 9, 0, SANCTUARY }, RadiantFill{ 1, 0, Protocol::PLAYER_REF_ID } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
 
 	const auto toSession = After(Encode(start, MT::kReportRadiantStart), both, Way::kToSession);
 	REQUIRE(toSession);
 	const auto sent = DecodeRadiantStart(*toSession);
 	REQUIRE(sent);
 	CHECK(sent->quest == SESSION_QUEST);
-	REQUIRE(sent->fills.size() == 2);
+	REQUIRE(sent->fills.size() == 3);
 	CHECK(sent->fills[0].form == SESSION_FAR_HARBOR);
 	CHECK(sent->fills[1].form == SANCTUARY);
+	CHECK(sent->fills[2].form == Protocol::PLAYER_REF_ID);
 	CHECK(sent->serial == 7);
 	CHECK((sent->stages == std::vector<std::uint16_t>{ 10 }));
 	CHECK(sent->intro == Protocol::RADIANT_INTRO_PRESTON);  // how the job was given names no form: passed on as it is
