@@ -1,0 +1,17 @@
+# The TLC models CI runs (.github/workflows/tla.yml), and what each must give. One per line:
+#   <config.cfg> <Spec> <timeout in minutes> pass
+#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
+# pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
+# as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
+# code or the spec changed, and README.md's findings and results table need updating with it.
+ItemPickup.cfg                    ItemPickup   20  violates NoDupeAtRest
+ItemPickup_Calm.cfg               ItemPickup   20  pass
+ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   20  violates NoDupeAtRest
+ItemPickup_TakeOverwrite.cfg      ItemPickup   20  violates NoLossAtRest
+ItemPickup_Unblocked.cfg          ItemPickup   20  violates NoDupeAtRest
+ItemPickup_Late.cfg               ItemPickup   20  violates NoDupeAtRest
+ItemPickup_Fixed.cfg              ItemPickup   300 pass
+LoosePickup_Calm.cfg              LoosePickup  10  pass
+LoosePickup_Race.cfg              LoosePickup  10  violates NoDupeAtRest
+LoosePickup_Offline.cfg           LoosePickup  10  violates NoDupeAtRest
+LoosePickup_Budget.cfg            LoosePickup  10  violates NoDupeAtRest

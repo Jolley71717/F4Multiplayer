@@ -1,0 +1,62 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 82 and seed 2094966295909713292 with 1 worker on 16 cores with 989MB heap and 64MB offheap memory [pid: 80572] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla\specs\tla\LoosePickup.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LoosePickup
+Starting... (2026-12-01 21:31:30)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 21:31:30.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ has = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ picker = (i1 :> NoP @@ i2 :> NoP)
+/\ nDisc = 0
+/\ lies = (p1 :> (i1 :> TRUE @@ i2 :> TRUE) @@ p2 :> (i1 :> TRUE @@ i2 :> TRUE))
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 2: <Pick line 59, col 5 to line 64, col 52 of module LoosePickup>
+/\ has = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ lies = (p1 :> (i1 :> FALSE @@ i2 :> TRUE) @@ p2 :> (i1 :> TRUE @@ i2 :> TRUE))
+/\ c2s = (p1 :> <<[i |-> i1, t |-> "report", s |-> {}]>> @@ p2 :> <<>>)
+
+State 3: <Pick line 59, col 5 to line 64, col 52 of module LoosePickup>
+/\ has = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 1 @@ i2 :> 0))
+/\ lies = (p1 :> (i1 :> FALSE @@ i2 :> TRUE) @@ p2 :> (i1 :> FALSE @@ i2 :> TRUE))
+/\ c2s = ( p1 :> <<[i |-> i1, t |-> "report", s |-> {}]>> @@
+  p2 :> <<[i |-> i1, t |-> "report", s |-> {}]>> )
+
+State 4: <SrvReport line 69, col 5 to line 79, col 50 of module LoosePickup>
+/\ picker = (i1 :> p1 @@ i2 :> NoP)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[i |-> i1, t |-> "report", s |-> {}]>>)
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[i |-> i1, t |-> "picked", s |-> {}]>>)
+
+State 5: <SrvReport line 69, col 5 to line 79, col 50 of module LoosePickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 6: <RecvPicked line 84, col 5 to line 89, col 57 of module LoosePickup>
+/\ has = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 1 @@ i2 :> 0))
+/\ picker = (i1 :> p1 @@ i2 :> NoP)
+/\ nDisc = 0
+/\ lies = (p1 :> (i1 :> FALSE @@ i2 :> TRUE) @@ p2 :> (i1 :> FALSE @@ i2 :> TRUE))
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+56 states generated, 31 distinct states found, 14 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 4 and the 95th percentile is 4).
+Finished in 00s at (2026-12-01 21:31:30)

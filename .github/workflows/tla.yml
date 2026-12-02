@@ -1,0 +1,80 @@
+# Checks the TLA+ specifications (specs/tla) with TLC: every model specs/tla/models.txt lists must give what it says,
+# either "pass" (no error in any state) or "violates <Invariant>" (a known finding of specs/tla/README.md, which must still
+# be found: one that stops violating means the code or the spec changed, and the README needs updating with it). It runs
+# for pull requests into main and pushes to main that change specs/tla or this workflow, by hand (workflow_dispatch), and
+# weekly. One job, untrusted (it runs the pull request's specs): contents: read, no secrets, no credentials kept, no cache.
+# TLC is tla2tools.jar v1.7.4 from the TLA+ project's GitHub release, checked against its sha256 before it is used; a
+# mismatch fails the run. The job summary has a table of the models (expected, got, states, time) and the artifact
+# "tla-traces" holds TLC's output for each (each trace step shows only the variables it changed). Every action is pinned
+# by commit, as in the other workflows.
+name: TLA+ models
+run-name: TLA+ models ${{ github.event_name == 'pull_request' && format('PR {0}', github.event.pull_request.number) || github.ref_name }}
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["specs/tla/**", ".github/workflows/tla.yml"]
+  push:
+    branches: [main]
+    paths: ["specs/tla/**", ".github/workflows/tla.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"  # Mondays: the specs cite the code's lines, so a weekly run says when they drift from what TLC finds
+
+permissions: {}
+
+concurrency:
+  group: tla-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+  TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+jobs:
+  models:
+    name: TLC models (specs/tla/models.txt)
+    runs-on: ubuntu-24.04
+    # the longest model's limit in models.txt, and the rest's, fit in this
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # No cache (its cache input defaults to none).
+      - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78  # v6.2.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download tla2tools.jar and check its sha256
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/tla"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/tla/tla2tools.jar" "$TLA2TOOLS_URL"
+          if ! echo "$TLA2TOOLS_SHA256  $RUNNER_TEMP/tla/tla2tools.jar" | sha256sum -c -; then
+            echo "::error::tla2tools.jar does not have the pinned sha256 ($TLA2TOOLS_SHA256): not used"
+            rm -f "$RUNNER_TEMP/tla/tla2tools.jar"
+            exit 1
+          fi
+
+      - name: Run the models
+        env:
+          JAVA_OPTS: -XX:+UseParallelGC -Xmx10g
+          TLC_WORKERS: auto
+        run: |
+          export TLA2TOOLS="$RUNNER_TEMP/tla/tla2tools.jar"
+          sh specs/tla/runall.sh
+
+      - name: Keep the traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: tla-traces
+          retention-days: 30
+          if-no-files-found: warn
+          path: specs/tla/traces/

@@ -300,5 +300,55 @@ else
 	missing_tool .github/scripts/link_guard.py "python 3.11+"
 fi
 
+# The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
+# "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
+# among the model's INVARIANTS and defined in the spec), and the workflow checking tla2tools.jar against the sha256 the
+# README gives before it uses it.
+tla=specs/tla
+if [ -f "$tla/models.txt" ]; then
+	listed=()
+	while read -r cfg spec minutes expect inv rest; do
+		case "$cfg" in '' | '#'*) continue ;; esac
+		where="$tla/models.txt"
+		listed+=("$cfg")
+		[ -f "$tla/$cfg" ] && [[ "$cfg" == *.cfg ]] || { fail "$where" "$cfg: no such model in $tla"; continue; }
+		[ -f "$tla/$spec.tla" ] || fail "$where" "$cfg: no spec $spec.tla"
+		[[ "$minutes" =~ ^[1-9][0-9]*$ ]] || fail "$where" "$cfg: the time limit '$minutes' is not a number of minutes"
+		[ -z "$rest" ] || fail "$where" "$cfg: more than an expectation: $rest"
+		case "$expect" in
+			pass) [ -z "$inv" ] || fail "$where" "$cfg: pass takes no invariant ($inv)" ;;
+			violates)
+				if ! [[ "$inv" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
+					fail "$where" "$cfg: violates needs an invariant's name"
+				else
+					tr -d '\r' < "$tla/$cfg" | awk '/^INVARIANTS?([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
+						/^[^[:space:]]/ { on = 0 } on { print $1 }' | grep -qxF "$inv" ||
+						fail "$where" "$cfg: $inv is not among the model's INVARIANTS"
+					[ ! -f "$tla/$spec.tla" ] || grep -qE "^$inv ==" "$tla/$spec.tla" || fail "$where" "$cfg: $spec.tla defines no $inv"
+				fi
+				;;
+			*) fail "$where" "$cfg: expected 'pass' or 'violates <Invariant>', got '$expect'" ;;
+		esac
+	done < <(tr -d '\r' < "$tla/models.txt")
+	dupes=$(printf '%s\n' "${listed[@]}" | sort | uniq -d)
+	[ -z "$dupes" ] || fail "$tla/models.txt" "listed twice: ${dupes//$'\n'/, }"
+	for f in "$tla"/*.cfg; do
+		[ -e "$f" ] || continue
+		printf '%s\n' "${listed[@]}" | grep -qxF "$(basename "$f")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
+	done
+	flow=.github/workflows/tla.yml
+	hash=$(sed -nE 's/.*sha256 `([0-9a-f]{64})`.*/\1/p' "$tla/README.md" | head -n 1)
+	if [ ! -f "$flow" ]; then
+		fail "$tla/models.txt" "no $flow to run the models"
+	elif [ -z "$hash" ]; then
+		fail "$tla/README.md" "says no sha256 of tla2tools.jar"
+	else
+		grep -qE "^  TLA2TOOLS_SHA256: $hash\$" "$flow" || fail "$flow" "does not pin tla2tools.jar to the sha256 $tla/README.md gives ($hash)"
+		grep -qE 'TLA2TOOLS_URL: https://github\.com/tlaplus/tlaplus/releases/download/v1\.7\.4/tla2tools\.jar$' "$flow" ||
+			fail "$flow" "does not download tla2tools.jar v1.7.4 from the TLA+ project's release"
+		grep -qF 'sha256sum -c' "$flow" || fail "$flow" "does not check tla2tools.jar's sha256 before using it"
+	fi
+fi
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad
