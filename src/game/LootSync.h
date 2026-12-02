@@ -1040,8 +1040,8 @@ namespace LootSync
 						counts.tookFirstItems = static_cast<std::uint32_t>((std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(counts.tookFirstItems) - moved));
 						a_world.Reordered(a_change, was - now, moved);
 						// What our player no longer had of it: put back in this container since (a put of ours ahead), it is
-						// taken out of it again, here and, reported as our player's take, in every game. (Used or put elsewhere
-						// meanwhile, it can't be had back.)
+						// taken out of it again, here and, reported as a take of ours (nothing of it to our player), in every
+						// game. (Used or put elsewhere meanwhile, it can't be had back.)
 						if (const auto missing = (now - was) + moved; now > was && missing > 0) {
 							std::int64_t puts = 0;
 							for (const auto& move : ahead) {
