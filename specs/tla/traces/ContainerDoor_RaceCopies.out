@@ -1,0 +1,100 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 99 and seed 3386432328821627693 with 1 worker on 16 cores with 7282MB heap and 64MB offheap memory [pid: 73820] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-more\specs\tla\ContainerDoor.tla
+Parsing file ~\AppData\Local\Temp\Integers.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module ContainerDoor
+Starting... (2026-12-01 23:22:41)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 23:22:41.
+Error: Invariant CopiesAgreeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ door = (h :> 0 @@ f :> 0)
+/\ heard = (h :> None @@ f :> None)
+/\ nToggles = 0
+/\ lastSent = (h :> 0 @@ f :> 0)
+/\ sDoor = None
+/\ nRepeats = 0
+/\ cnt = (h :> 1 @@ f :> 1)
+/\ inv = (h :> 0 @@ f :> 0)
+/\ c2s = (h :> <<>> @@ f :> <<>>)
+/\ s2c = (h :> <<>> @@ f :> <<>>)
+/\ nMoves = 0
+/\ held = (h :> None @@ f :> None)
+
+State 2: <Take line 85, col 5 to line 90, col 80 of module ContainerDoor>
+/\ cnt = (h :> 0 @@ f :> 1)
+/\ inv = (h :> 1 @@ f :> 0)
+/\ c2s = (h :> <<[t |-> "move", d |-> -1, p |-> None]>> @@ f :> <<>>)
+/\ nMoves = 1
+
+State 3: <Put line 93, col 5 to line 98, col 80 of module ContainerDoor>
+/\ cnt = (h :> 1 @@ f :> 1)
+/\ inv = (h :> 0 @@ f :> 0)
+/\ c2s = ( h :>
+      << [t |-> "move", d |-> -1, p |-> None],
+         [t |-> "move", d |-> 1, p |-> None] >> @@
+  f :> <<>> )
+/\ nMoves = 2
+
+State 4: <SrvMove line 103, col 5 to line 107, col 93 of module ContainerDoor>
+/\ c2s = (h :> <<[t |-> "move", d |-> 1, p |-> None]>> @@ f :> <<>>)
+/\ s2c = (h :> <<>> @@ f :> <<[t |-> "changed", d |-> -1, p |-> h]>>)
+
+State 5: <SrvMove line 103, col 5 to line 107, col 93 of module ContainerDoor>
+/\ c2s = (h :> <<>> @@ f :> <<>>)
+/\ s2c = ( h :> <<>> @@
+  f :>
+      << [t |-> "changed", d |-> -1, p |-> h],
+         [t |-> "changed", d |-> 1, p |-> h] >> )
+
+State 6: <Take line 85, col 5 to line 90, col 80 of module ContainerDoor>
+/\ cnt = (h :> 1 @@ f :> 0)
+/\ inv = (h :> 0 @@ f :> 1)
+/\ c2s = (h :> <<>> @@ f :> <<[t |-> "move", d |-> -1, p |-> None]>>)
+/\ nMoves = 3
+
+State 7: <SrvMove line 103, col 5 to line 107, col 93 of module ContainerDoor>
+/\ c2s = (h :> <<>> @@ f :> <<>>)
+/\ s2c = ( h :> <<[t |-> "changed", d |-> -1, p |-> f]>> @@
+  f :>
+      << [t |-> "changed", d |-> -1, p |-> h],
+         [t |-> "changed", d |-> 1, p |-> h] >> )
+
+State 8: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoor>
+/\ cnt = (h :> 0 @@ f :> 0)
+/\ s2c = ( h :> <<>> @@
+  f :>
+      << [t |-> "changed", d |-> -1, p |-> h],
+         [t |-> "changed", d |-> 1, p |-> h] >> )
+
+State 9: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoor>
+/\ s2c = (h :> <<>> @@ f :> <<[t |-> "changed", d |-> 1, p |-> h]>>)
+
+State 10: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoor>
+/\ door = (h :> 0 @@ f :> 0)
+/\ heard = (h :> None @@ f :> None)
+/\ nToggles = 0
+/\ lastSent = (h :> 0 @@ f :> 0)
+/\ sDoor = None
+/\ nRepeats = 0
+/\ cnt = (h :> 0 @@ f :> 1)
+/\ inv = (h :> 0 @@ f :> 1)
+/\ c2s = (h :> <<>> @@ f :> <<>>)
+/\ s2c = (h :> <<>> @@ f :> <<>>)
+/\ nMoves = 3
+/\ held = (h :> None @@ f :> None)
+
+167 states generated, 91 distinct states found, 7 states left on queue.
+The depth of the complete state graph search is 10.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-01 23:22:41)

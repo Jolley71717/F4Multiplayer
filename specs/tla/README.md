@@ -334,3 +334,341 @@ loses or ignores the report leaves the item in the picker's inventory and in the
   budget too, or answer a dropped one to its sender. Repro: not on the rig (no real play reaches the limits); a server
   test as in `tests/ServerBudgetTests.cpp` ("shares: a junk flood of pickups ...") that checks what the picker's game is
   told shows it.
+
+<!-- JoinSync and ContainerDoor: their own block, so other specs' sections merge around it. -->
+
+## JoinSync and ContainerDoor
+
+| Spec | What it models |
+| --- | --- |
+| `JoinSync.tla` | Joining and rejoining a session, and the session's numbered container changes: the server's log of them, live changes, world states that catch a game up (asked for at a hello or for a gap, or owed while the player's budget is spent), the session file, and a server that stops and starts again from that file (`common/Server.cpp`, `src/game/ContainerLedger.h`, `src/game/LootSync.h`, `src/game/WorldSync.cpp`, `src/net/Session.cpp`). |
+| `ContainerDoor.tla` | Two players at the same ordinary container at once (each game's own copy, moves reported after the fact), and at the same door (the server's kept state, its relay naming the reporter and its answer naming nobody, `DoorShare::Book`, and a game refusing a friend's report when their stand-in is far) (`src/game/WorldSync.cpp`, `src/game/LootSync.h`, `src/game/DoorShare.h`, `common/Server.cpp`). |
+
+Line numbers in these sections are those of `main` at c12a79fe38. As above, every finding is a hypothesis until a rig
+run shows it: none has been tried in a game yet.
+
+Results (a local run with one TLC worker, `TLC_WORKERS=1`, whose traces are the ones in `traces/`; CI runs one worker
+per core, so its counts and traces can differ a little):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `JoinSync_Calm` | host makes 3 changes, 1 link failure, 1 gap ask, owed world states, no restart | pass | pass | 5,216 | 20 | 2 s |
+| `JoinSync_Restart` | host makes 3, 1 server restart, no link failure | violates `NoLossAtRest` | violates `NoLossAtRest` | 1,199 | 12 steps | 1 s |
+| `JoinSync_Dropped` | the joiner makes 2, 1 link failure | violates `NoDroppedAtRest` | violates `NoDroppedAtRest` | 170 | 7 steps | 1 s |
+| `JoinSync_FixRestart` | as `Restart`, owed world states, fix `rewind` | pass | pass | 2,457 | 18 | 1 s |
+| `JoinSync_FixDropped` | as `Dropped`, owed world states, fix `keep` | pass | pass | 1,248 | 16 | 1 s |
+| `JoinSync_Fixed` | both make 3, 1 link failure, 1 restart, 1 gap ask, owed world states, both fixes | pass | pass | 759,833 | 26 | 38 s |
+| `ContainerDoor_ContainerCalm` | one mover, 2 items, 4 moves | pass | pass | 89 | 13 | 1 s |
+| `ContainerDoor_Race` | two movers, 1 item, 2 moves | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 27 | 7 steps | 1 s |
+| `ContainerDoor_RaceCopies` | two movers, 1 item, 3 moves | violates `CopiesAgreeAtRest` | violates `CopiesAgreeAtRest` | 91 | 10 steps | 2 s |
+| `ContainerDoor_DoorCalm` | both toggle, 4 toggles, 2 repeats, no refusals | pass | pass | 40,229 | 22 | 3 s |
+| `ContainerDoor_DoorRefused` | both toggle, 2 toggles, 1 repeat, `Refusals` | violates `DoorsAgreeAtRest` | violates `DoorsAgreeAtRest` | 43 | 6 steps | 2 s |
+| `ContainerDoor_FixDoorRefused` | as `DoorCalm` with `Refusals`, fix `recheck` | pass | pass | 72,525 | 24 | 4 s |
+
+A model that must find a violation checks that invariant only (with `TypeOK`): with several workers TLC reports
+whichever violation it meets first, and the expectation must not depend on which.
+
+## JoinSync: what is modelled
+
+Every container change a game reports (`kReportContainer`) is numbered by the server in its log (`containerChanges`,
+`takeContainerChange`, `Server.cpp:2936-2958`) and sent live (`kContainerChanged`) to every game that is welcomed, not
+owed a world state and not waiting for its hello's answer, the reporter too (2949-2958). A game counts what its world
+has (`Ledger::next`); a change that comes early waits (`ahead`) for the ones before it, one below its count is a
+duplicate, and its own change, heard back, is counted and not applied again (`Receiver::Deliver`). At a hello the game
+asks for every change from its count (`LootSync::Hello`); the server answers with the welcome and a world state
+starting there (`containerFirstIndex`), or owes the world state while the player's budget is spent and sends it when
+the budget refills. A game whose changes wait behind a gap asks again (`kRequestWorldState` `kGap`). The server writes
+its log to the session file when the session changed, checked every 15 s (`Server.cpp:6046-6052`); a server that stops
+without writing, and starts again, reads back a log shorter than what the games' worlds have. The answer to a request
+that starts below what the game asked for and has nothing counts the game again from there (`Ledger::OnChunk`, the
+"rewind", `ContainerLedger.h:135-165`).
+
+A change is a take from or a put into a container; what counts here is that every game's world gets every change of
+the session once. Each change is a distinct value (`1..MaxChanges`), so a change applied under the wrong number shows.
+The host's game runs the server on loopback: its link never fails, and it restarts with the server. `Makers` says who
+makes changes (the host alone keeps the restart finding apart from the other).
+
+### Variables
+
+| Variable | Code |
+| --- | --- |
+| `has[g][c]` | How many times change `c` went into game `g`'s world (the engine's containers). The maker's is 1 at once. |
+| `cState[g]` | The game's session state: `"in"` welcomed (`Session.cpp` `welcomed`), `"joining"` hello sent, `"out"` no link. |
+| `next[g]`, `ahead[g]`, `req[g]` | `Ledger::next`, `Ledger::ahead`, `Ledger::requested` (`ContainerLedger.h:220-222`). |
+| `log` | `containerChanges` (index 1 is number 0). |
+| `saved` | How much of the log the session file holds (written every `saveInterval` when changed, `Server.cpp:941`, 6046-6052). |
+| `sIn[g]`, `owed[g]`, `owedFrom[g]` | `Player::welcomed`, `Player::worldStateOwed`, `Player::owedFrom`. |
+| `c2s[g]`, `s2c[g]` | The reliable, ordered Steam channel each way. A link failure loses what is on it. |
+| `runOf[g]`, `unacked[g]`, `restored`, `run` | Only for the suggested fixes (below); unused by the code as it is. |
+| `maker`, `nMade`, `crashLost`, `nDisc`, `nRestarts`, `nAsks` | Bookkeeping and bounds. `crashLost`: changes a restart lost before they were written (a crash's loss, not judged). |
+
+### Actions
+
+| Action | Code | What it does |
+| --- | --- | --- |
+| `Make(g)` | `WorldSync.cpp` `ContainerWatcher` 1150-1171, `ReportMoves` 1672-1686; `Session.cpp` `SendWorldEvents` 1338-1345; `WorldSync::Reset` 3798-3800 | The change is in our world at once; the report goes only while welcomed (else dropped). |
+| `RecvLive(g)` | `Session.cpp:784-788` -> `WorldSync::ApplyContainerChange` 3372 -> `Receiver::Live`, `ContainerLedger.h:354-359` | Offered to the ledger: applied, waits, or is a duplicate. |
+| `RecvWelcome(g)` | `Session.cpp:518-541`; `Receiver::OnWelcome`, `ContainerLedger.h:283-295` | The same session: the count stays. |
+| `RecvWorld(g)` | `Session.cpp:1077-1081` -> `WorldSync::ApplyWorldState` 3191-3226 -> `Receiver::CatchUp`, `ContainerLedger.h:363-373` | `OnChunk` (rewind, strays), then every change offered. Taken before the welcome too. |
+| `AskGap(g)` | `WorldSync.cpp:3583-3592`, `LootSync::Due` 561 | Changes wait behind a gap: ask from our count. |
+| `ClientDrop(g)` | `Session.cpp` `OnDisconnected` 1223; `LootSync::OnDisconnected` 423 | Our link goes; the count stays ("a reconnect carries on from it"). |
+| `Rejoin(g)` | `LootSync::Hello` 366 -> `Receiver::Request`, `ContainerLedger.h:345-349` | A hello asking from our count. |
+| `SrvReport(g)` | `Server.cpp` `handleContainer` 2962 -> `takeContainerChange` 2936-2958 | Numbered and sent live to every welcomed game not owed a world state. |
+| `SrvHello(g)` | `welcome` 5206-5225 -> `handleHello` 1812-2081 (`giveWorldState`, 2081) | The welcome, then the world state from the hello's count (clamped to the log, 1339), or owed. |
+| `SrvGap(g)` | `handleWorldRequest` 5139-5204 (`giveWorldState`, 5195) | The world state from the request's count, or owed (asking again while owed only moves where it starts, 1409-1423). |
+| `SrvPayOwed(g)` | `Server.cpp:6002-6011` | The budget refilled: the owed world state goes. |
+| `SrvWrite` | `Server.cpp:6046-6052` | The session file is written, the log with it. |
+| `SrvRestart` | the session file read back at the server's start (logged at `Server.cpp:848`) | The server starts again from the file; the host's game is welcomed first, with a world as the file had it; every other link is gone. |
+| `ServerDrop(g)` | `SteamTransport.cpp:177-183` -> `leave`, `Server.cpp:1737-1742` | The server times the link out; what the game sent and the server hadn't read is lost. |
+
+### What "at rest" means, and the invariants
+
+At rest (`Quiescent`) every game is welcomed at both ends, nothing is on its way, no world state is owed or asked for,
+and nothing waits behind a gap. `NoDoubleApply` (always): no change goes into a world twice. `NoLossAtRest`: every
+game's world has every change the session numbered. `NoDroppedAtRest`: every change made in a game is in the session's
+log, unless a restart lost it before the file had it.
+
+### Left out
+
+- Saves and loads (the save's record of the count, `WorldSync.cpp:3840`; a load's undone moves; `DupWatch`): a game's
+  count changes only as above. The host's game after a restart has a world as the file had it (its save is taken to
+  match the file); a save that doesn't is the crash's loss, not modelled.
+- Container scopes (per-player loot, vendors, kept weapons and armor, built containers, shared storage): every change
+  is an ordinary one. A change to a container that isn't loaded waits for it (`LootSync`); here it goes in at once.
+- The skip after five asks (`Ledger::Skip`), chunks (`WORLD_STATE_CHUNK` is 4000, more than any model's log), the
+  hello-too-often budget (`waitingHello`, `Server.cpp:5550`), another session's id (a different session starts the
+  count from 0), the event budget and share (`allowEvent`, `withinShare`), and the fuzz command.
+- Dead NPCs, pickups, doors and quest stages in the world state (other specs, or `ContainerDoor` below).
+
+## JoinSync: findings
+
+`JoinSync_Calm.cfg` (the host makes the changes; a link failure, a gap ask and owed world states, no restart) passes:
+the count, the live changes, the ledger and owed world states agree. Both findings are new.
+
+### 1. A restarted server gives numbers a rejoining game already counted to new changes, which never reach it
+
+`JoinSync_Restart.cfg`, `NoLossAtRest`, 12 steps (`traces/JoinSync_Restart.out`):
+
+1. The host takes from a container: change 1, numbered #0 (`SrvReport`); the joiner applies it, its count goes to 1.
+2. The host's game stops before the session file is written (`SrvRestart`, the file holds nothing): change 1 is lost to
+   the session (a crash's loss; it stays in the joiner's world). The joiner's link is gone; its count stays 1
+   (`LootSync::OnDisconnected`).
+3. The host, back, takes from another container: change 2, numbered #0 again (`Server.cpp:2938`, the log's length).
+4. The joiner says hello asking from #1 (`Rejoin`). The log has 1 entry: the world state starts at `min(1, 1)` = 1 and
+   carries nothing (`Server.cpp:1339-1354`). The server's "has container changes up to" warning (1335-1337) is only for
+   a count past the log's end, so it says nothing.
+5. The joiner's `OnChunk` (`ContainerLedger.h:135-165`): the answer starts where it asked, so nothing is counted again.
+   Change 2 (#0) never goes into the joiner's world: the container there still holds what the host took. The host has
+   the item and the joiner can take it again: a dupe.
+
+The rewind (`OnChunk`, its comment at 123-133) assumes the server's next change comes after the joiner's hello. When
+the host (or another player already back) makes changes first, the joiner misses them whatever their number: as many
+new changes as it was ahead give the trace above (no rewind, no warning); fewer give a rewind to past the new ones
+(the `WorldSync.cpp:3206` warning, counting again from the log's end); more give a world state starting at its count,
+past the new ones it lacks. A variant: changes waiting (`ahead`) from before the restart, whose numbers the new log
+gives to other changes, go in under those numbers, and the real ones are dropped as duplicates. The test "loot sync:
+after the host's game stops without writing its last changes, a friend's next loot still reaches the others"
+(`tests/ContainerLedgerTests.cpp:372`) has the joiner say hello before the host's next take, and passes.
+
+Suggested fix (`Fixes = {"rewind"}`, `JoinSync_FixRestart.cfg` and `JoinSync_Fixed.cfg`, pass): the server gets a run
+id, new at each start, carried in the world state and live changes. A game keeps the run its count is of and sends it
+with a request; the server answers a request of another run from no later than what it read back from the file. A
+world state of another run than the count's starts the count again at its first index (nothing waiting from the
+earlier run is kept), and a live change of another run than the count's is let go (that run's world state, still to
+come, carries it). The model found three gaps in earlier versions of this fix: the run must be taken from the world
+state, not the welcome; waiting changes must go; and live changes of the new run before its world state must wait.
+
+Rig repro (real input; the host's game is ended as a crash would end it): both players stand by two containers A and
+B, both loaded in both games. The host takes one item from A, and within 5 s its `Fallout4.exe` is ended
+(`taskkill /F`), before the session file is written. The VM's game must not load anything: it notices the link is gone
+and stays in its world. The host starts the game, loads the same save and hosts the same session (the server's log
+says "loaded the saved session" with the loot changes the file had, `Server.cpp:848`). Before the VM rejoins, the host
+walks to B and takes one item. Then the VM rejoins. YES: the VM opens B and the item the host took is still there (the
+VM's log has no "counting again" warning, and its "session state" line, `WorldSync.cpp:3222`, starts at the count it
+had). NO: B in the VM's game lacks it. (A in the VM's game lacking the first item while the host's A has it is the
+crash's loss.)
+
+### 2. A container move made while not welcomed is never numbered (the container twin of LoosePickup B)
+
+`JoinSync_Dropped.cfg`, `NoDroppedAtRest`, 7 steps (`traces/JoinSync_Dropped.out`): the joiner's link fails
+(`ClientDrop`); in the reconnect it takes from a container (`Make`): in its world at once, but `SendWorldEvents` sends
+world events only while welcomed and drops the rest (`Session.cpp:1338-1345`; `WorldSync::Reset` clears the queue,
+3798-3800). After the rejoin (hello, welcome, world state) the change is in nobody's world but the joiner's: the host's
+copy of the container still holds the item the joiner carries. The same happens on a dead link before either end
+notices: the report goes into a link the server then times out (`ServerDrop` empties `c2s`). The window is the
+reconnect: up to 20 s before the game notices, and the time to the next welcome.
+
+Suggested fix (`Fixes = {"keep"}`, `JoinSync_FixDropped.cfg` and `JoinSync_Fixed.cfg`, pass): a game keeps each move
+report until it hears its own change back numbered (`Receiver::Deliver`'s own-change branch), and sends again what it
+hasn't heard back after the next world state of the same session; the server doesn't number again a report it has
+numbered (the model's dedup by change needs a per-game sequence number in the report).
+
+Rig repro: the VM's player opens a container (E, real input), `net drop` on the VM, and in the ~5 s before it rejoins
+takes one item from it. YES: after the rejoin the host's copy of the container still holds the item while the VM's
+player carries it. NO: the host's copy lacks it.
+
+### Log events needed
+
+What a trace check (a log replayed against the spec's actions) would read for each action, and whether the code logs
+it today.
+
+| Action | Logged today | Needed |
+| --- | --- | --- |
+| `Make` | No. The status line's counters only (`Session.cpp:2221` with `WorldSync::Describe`, `WorldSync.cpp:3860`). A report dropped by `SendWorldEvents` is neither logged nor counted. | Game: container, item, count, a per-game report sequence number, and sent or dropped (not welcomed). |
+| `RecvLive` | No per change; counters `applied=`, `dupChanges=`, `gap=`, `containerNext=` in the status line. | Game: number, maker's player id, container, item, count, and what became of it (applied, own, waiting, duplicate). |
+| `RecvWelcome` | The session's own "connected" message (`Session.cpp:183`, `Say`). | Session id and our count at the welcome. |
+| `RecvWorld` | Yes: "session state: ... {} container changes from #{} ..." (`WorldSync.cpp:3222`), the rewind (3206) and strays let go (3209). | The number it answers (our `requested`). |
+| `AskGap` | Yes: "still missing container change #{} ({} waiting); asking again" (`WorldSync.cpp:3589`), giving up (3593). | Enough as it is. |
+| `ClientDrop` | The session's "disconnected" message (`Session.cpp:183`). | Our count at the drop. |
+| `Rejoin` | No: the hello's `containerFrom` is in no log. | Game or server: the hello's `containerFrom`. |
+| `SrvReport` | No (only a storage shortfall, `Server.cpp:2942`). | Server: number, player id, container, item, count, and who it was sent to. |
+| `SrvHello` | "player {} joined/came back from {}" (`Server.cpp:2228`); "{} says hello too often" (5550); "has container changes up to #{}, the session only {}" (1336, once a run). | The world state's first index and count, or that it is owed. |
+| `SrvGap` | Only when owed: "player {} has asked for the world too often" (`Server.cpp:1422`). | The request's `containerFrom`, the answer's first index and count. |
+| `SrvPayOwed` | "sent player {} the world they asked for" (`Server.cpp:6010`). | `owedFrom`. |
+| `SrvWrite` | No (only a failed save at stop, `Server.cpp:6064`). | The log's length written. |
+| `SrvRestart` | "loaded the saved session (... {} loot changes ...)" (`Server.cpp:848`). | Enough: the loot changes are the log's length read back. |
+| `ServerDrop` | "player {} left" (`Server.cpp:1742`), without the reason. | Timed out or left. |
+
+With the server's numbering logged (`SrvReport`) and the game's per-change outcome (`RecvLive`, `RecvWorld`), finding
+1 shows in a log as numbers below the joiner's count, numbered after a restart and never applied in the joiner's game.
+
+### Replay tests
+
+The ledger (`ContainerLedger.h`) and `LootSync.h` are game-free, and `common/Server.cpp` runs in a test process:
+`tests/LootGame.h`'s `Game` (`Join`, `Take`, `Receive`, `SaveGame`, `Restart`) drives them against a real server, and a
+server restart is a new `Fixture` on a copy of the session file (`ContainerLedgerTests.cpp:372-428`). So `RecvLive`,
+`RecvWelcome`, `RecvWorld`, `AskGap`, `Rejoin`, `SrvReport`, `SrvHello`, `SrvGap`, `SrvPayOwed`, `SrvWrite` and
+`SrvRestart` can be driven by a TLC trace. Finding 1's replay is that test with the host's next takes made before
+`joiner.Join` in the third `Fixture`. `Make`'s engine event and `SendWorldEvents`' check of `welcomed` (finding 2) are
+game code; a replay stands in for them by not sending a report made while the game is out.
+
+## ContainerDoor: what is modelled
+
+Container (an ordinary one: not shared storage, not per-player loot, not a built one). Every game has its own copy. A
+take or a put is the engine's, at once, in the mover's copy; the game reports it after, and the server numbers it and
+tells the others (`kNotStorage`, `Server.cpp:2879`), whose games make the same move in their copies with the engine's
+`removeitem` or `additem` (`LootSync::TryApply`, `LootSync.h:921-1003`): `removeitem` takes no more than the copy holds.
+Nobody asks first. One kind of item, `Items` of it at the start; numbering and gaps are `JoinSync`'s, so here every
+move reaches the other game in order.
+
+Door. Each game polls the doors near its player (`LookAt`, `WorldSync.cpp:2265-2330`, `DoorShare::OnLook`,
+`DoorShare.h:350-370`) and reports a change from what it last said or took (`kReportRefState`). The server keeps the
+latest state of each door (`refStates`); a report of the state it keeps is nothing; else it sends the others the state
+naming the reporter, and the reporter the state naming nobody (`handleRefState`, `Server.cpp:3313-3346`). A game takes
+a report naming a friend only when the friend's stand-in is near the door (`OfferRefState`, `WorldSync.cpp:3051-3092`:
+within `ACTIVATION_REACH`, 1500 units, and placed); one naming nobody only when it differs from what it last heard
+(`DoorShare::Book::Take`, `DoorShare.h:423-429`). A world state (a rejoin, a load, a gap's answer) repeats the server's
+state naming nobody.
+
+The two parts share nothing; each model runs one (the other's bound 0).
+
+### Variables
+
+| Variable | Code |
+| --- | --- |
+| `cnt[g]`, `inv[g]` | How many the container holds in `g`'s world, and how many `g`'s player carries. |
+| `door[g]` | The door's open state in `g`'s world (1 open). |
+| `heard[g]` | `DoorShare::Book`'s `known` state of the door (`None`: nothing yet). |
+| `lastSent[g]` | The watcher's last state said or taken (`Watched::lastSent`; the first poll's read is its baseline, `Look::kBaseline`). |
+| `sDoor` | The server's `refStates` entry for the door. |
+| `held[g]` | Only for the fix "recheck": a friend's report refused here, kept. |
+| `c2s[g]`, `s2c[g]` | The reliable, ordered channel each way. |
+| `nMoves`, `nToggles`, `nRepeats` | Bounds. |
+
+### Actions
+
+| Action | Code | What it does |
+| --- | --- | --- |
+| `Take(g)`, `Put(g)` | `WorldSync.cpp` `ContainerWatcher` 1150-1171, `ReportMoves` 1672-1686 | One from or into our copy, at once; reported. |
+| `SrvMove(g)` | `Server.cpp` `takeContainerChange` 2799-2958 | Numbered and sent to the other game (the mover's echo is skipped there, `ContainerLedger.h:392-414`). |
+| `RecvChanged(g)` | `LootSync::TryApply`, `LootSync.h:921-1003` | The friend's move in our copy; a take of more than there is takes what there is. |
+| `Toggle(g)` | the engine | Our player opens or shuts the door. |
+| `Look(g)` | `WorldSync.cpp` `LookAt` 2265-2330 (500 ms), `DoorShare::OnLook` 350-370, `refBook.Sent` 2313 | A change from `lastSent` is reported, and is what we last heard. |
+| `SrvReport(g)` | `Server.cpp` `handleRefState` 3313-3346 | The same as kept: nothing (3331-3333). Else kept, sent to the other naming the reporter (3337-3339) and to the reporter naming nobody (3345). |
+| `SrvRepeat(g)` | `sendWorldState`, `Server.cpp:1329` (`refStates`) | A world state repeats the kept state, naming nobody. |
+| `RecvDoor(g)` | `Session.cpp:1062-1066` -> `OfferRefState`, `WorldSync.cpp:3051-3092` (refusal 3058-3076), `DoorShare::Heard` 3080-3085, `TryApplyRefState` 2211-2214 | A named report: refused (switch `Refusals`) or taken; one naming nobody: taken only if news. |
+| `Recheck(g)` | none (fix "recheck") | A kept, refused report is taken once the friend is near. |
+
+At rest (`Quiescent`): nothing on its way, every door change said, no refused report kept. `NoDupeAtRest` and
+`NoLossAtRest`: the item is in one place, counting what the players carry and each game's copy. `CopiesAgreeAtRest`:
+every game's copy holds the same. `DoorsAgreeAtRest`: every game's door stands as the server keeps it.
+
+### Left out
+
+- Shared storage (`StorageBook`, `StorageView`): the server checks a friend's move at storage another game keeps and
+  refuses what it can't back. A model of it needs the view's in-flight accounting (what was taken but not yet
+  numbered); a coarse one gave false dupes. It has its own tests (`StorageBookTests`, `StorageViewTests`,
+  `StorageGameTests`).
+- Per-player loot, vendors, kept weapons and armor, gifts (`Gifts`), built containers, a container that isn't loaded
+  (its moves wait), saves and loads.
+- A door's lock, gates, invisible walls and blockers; reports held while our player is far (`kHold`) or paced
+  (`Pace`): they wait by design and go when they may. The event budget (`allowEvent` drops a door report past it, as
+  it does a pickup: LoosePickup C).
+
+## ContainerDoor: findings
+
+`ContainerDoor_ContainerCalm.cfg` (one mover) and `ContainerDoor_DoorCalm.cfg` (both players work the door, every
+report taken) pass: the server's answer naming nobody settles two players working the same door at once.
+
+### A. Two players take the last of an item from the same container before either hears the other: both keep it
+
+`ContainerDoor_Race.cfg`, `NoDupeAtRest`, 7 steps (`traces/ContainerDoor_Race.out`): the host takes the container's
+one item (its copy 0, carries 1); before the host's change reaches the friend, the friend takes it from their copy too.
+Each game then applies the other's take: `removeitem` of what isn't there takes nothing. Both carry the item. With a
+put in the window (`ContainerDoor_RaceCopies.cfg`, `CopiesAgreeAtRest`, 10 steps) the copies differ for good: the host
+takes the item and puts it back, and before either move reaches the friend, the friend takes it from their copy. The
+host's copy then loses it to the friend's take; in the friend's copy the host's take finds nothing and the host's put
+adds one. The friend carries one and their copy holds one more, while the host's copy is empty.
+Nothing repairs it later: a world state carries only the numbered moves, which every game applied. Shared storage is
+checked by the server for this reason (`StorageBook`); ordinary containers are not. The window is the round trip
+(tens to hundreds of ms); two players looting the same corpse or chest together hit it.
+
+Suggested fix (prose; no fix model): the server answers a take it can't back, as it does for storage: it keeps a count
+of each container's items as moves are numbered (from the first report of the container), and refuses a take past it,
+whose game puts the item back (`kStorageRefused` does this for storage). Or the game that applies a friend's take
+and finds less than it takes says so, and the server takes the rest back from the later taker.
+
+Rig repro: both players stand at one chest holding a single item, both open it (E), and take it in the same moment
+(`key` to both games back to back: `dcfast.sh both`). YES: both inventories hold it and both copies of the chest are
+empty. For the copies: the host takes it and puts it back while the VM takes it, all within a second. YES: a few
+seconds later the VM's copy of the chest holds it and the host's is empty, while the VM's player carries one.
+
+### B. A friend's door change refused on arrival is never taken later
+
+`ContainerDoor_DoorRefused.cfg`, `DoorsAgreeAtRest`, 6 steps (`traces/ContainerDoor_DoorRefused.out`): the host opens
+the door; its watcher reports it; the server keeps "open", answers the host (naming nobody: no news there) and tells
+the friend naming the host. The friend's game refuses it: the host's stand-in is more than 1500 units from the door,
+or not placed yet (`WorldSync.cpp:3058-3076`, logged at 3071). Nothing tries again: the session and the host keep it
+open, the friend's game keeps it shut, until a world state repeats the server's state (a gap's answer, a rejoin, a
+load). A stand-in is unplaced or behind right after a welcome (before the first player state) and after its player's
+load screen, which is when a player arriving through a load door opens the first door.
+
+Suggested fix (`Fixes = {"recheck"}`, `ContainerDoor_FixDoorRefused.cfg`, pass): a refused report is kept (the latest
+per door) and taken once the reporter's stand-in is near, or dropped when a later state of that door comes.
+
+Rig repro: both players in one interior; the host's player stands by a shut door near the entrance. The VM's player
+comes in through the load door and within a second of the load screen opens that door (E). YES: the host's log has
+"... state from player N refused: they are ... away" for the door (`WorldSync.cpp:3071`) and the door stays shut in
+the host's game (the host can't walk through) while it is open in the VM's, still after 30 s with neither touching it.
+NO: it opens in the host's game.
+
+### Log events needed
+
+| Action | Logged today | Needed |
+| --- | --- | --- |
+| `Take`, `Put` | No (as `Make` above). | Game: container, item, count, sequence number. |
+| `SrvMove` | No (as `SrvReport` above). | Server: number, player id, container, item, count. |
+| `RecvChanged` | No per move. | Game: number, container, item, count asked, count the engine moved (a short take is the race). |
+| `Toggle`, `Look` | No for an ordinary door (only invisible walls, `WorldSync.cpp:2317`). | Game: door, state reported, held or paced. |
+| `SrvReport` | No. | Server: door, state, player id, kept or the same. |
+| `SrvRepeat` | The world state's count of doors (`WorldSync.cpp:3222`). | Enough for a check that a repeat came. |
+| `RecvDoor` | A refusal: "{:08X} (cell {:08X}) state from player {} refused: they are {} away" (`WorldSync.cpp:3071`); a lock (2194, paced) or gate (2207) applied; an open state applied only counts (`refStatesApplied`, 2213, in the status line); `Book::Take` saying no news is not logged. | Game: door, state, named player, and taken, refused or no news. |
+
+### Replay tests
+
+`DoorShare.h` (`OnLook`, `Heard`, `Book`) is game-free and tested (`tests/DoorShareTests.cpp`), and `handleRefState`
+runs in a server test (`tests/ServerFixture.h`): `Look`, `SrvReport`, `SrvRepeat` and `RecvDoor`'s `Book::Take` can be
+driven by a TLC trace. `OfferRefState`'s distance check, `LookAt`'s polling and `TryApplyRefState` are game code; a
+replay stands in for the refusal by not applying the report. The container part runs in `tests/LootGame.h` (its `Take`
+takes what there is, as `removeitem` does): finding A's replay is two games' `Take` of the last item before either
+`Receive`.

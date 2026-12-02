@@ -18,4 +18,17 @@ LoosePickup_Calm.cfg              LoosePickup  5   pass
 LoosePickup_Race.cfg              LoosePickup  5   violates NoDupeAtRest
 LoosePickup_Offline.cfg           LoosePickup  5   violates NoDupeAtRest
 LoosePickup_Budget.cfg            LoosePickup  5   violates NoDupeAtRest
-ItemPickup_Fixed.cfg              ItemPickup   200 pass
+ItemPickup_Fixed.cfg              ItemPickup   30  pass
+# JoinSync and ContainerDoor (README.md, their sections)
+JoinSync_Calm.cfg                  JoinSync       2   pass
+JoinSync_Restart.cfg               JoinSync       2   violates NoLossAtRest
+JoinSync_Dropped.cfg               JoinSync       2   violates NoDroppedAtRest
+JoinSync_FixRestart.cfg            JoinSync       2   pass
+JoinSync_FixDropped.cfg            JoinSync       2   pass
+JoinSync_Fixed.cfg                 JoinSync       5   pass
+ContainerDoor_ContainerCalm.cfg    ContainerDoor  2   pass
+ContainerDoor_Race.cfg             ContainerDoor  2   violates NoDupeAtRest
+ContainerDoor_RaceCopies.cfg       ContainerDoor  2   violates CopiesAgreeAtRest
+ContainerDoor_DoorCalm.cfg         ContainerDoor  2   pass
+ContainerDoor_DoorRefused.cfg      ContainerDoor  2   violates DoorsAgreeAtRest
+ContainerDoor_FixDoorRefused.cfg   ContainerDoor  2   pass
