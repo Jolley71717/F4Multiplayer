@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T18:59:31+00:00",
+ "updated": "2026-12-02T19:03:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1954,7 +1954,7 @@
    "title": "Shared radiant: friend's run fails where the friend's game holds the settlement with its own untold job",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 5,
    "note": "Rig-tested: both Far Harbor attacks shared as the host's run; ready for merge",
    "pr": 754
   },
