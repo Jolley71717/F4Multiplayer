@@ -36,6 +36,22 @@ namespace RadiantSync
 		using RadiantRules::Run;
 		using StageLog::QUEST_RUNNING;
 
+		std::optional<std::pair<std::uint8_t, std::uint32_t>> LocalOf(const RE::TESQuest* a_quest);  // below
+
+		// RadiantRules::Takes and Reports for a quest by its runtime form ID: their rows name a quest by its file and its form
+		// ID there (Far Harbor's too). A quest the rules can't name (a mod's) has no rows.
+		bool TakesOf(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto local = LocalOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
+			return !local || RadiantRules::Takes(local->first, local->second, a_stage);
+		}
+
+		bool ReportsOf(std::uint32_t a_quest, std::uint16_t a_stage, bool a_ours)
+		{
+			const auto local = LocalOf(RE::TESForm::GetFormByID<RE::TESQuest>(a_quest));
+			return !local || RadiantRules::Reports(local->first, local->second, a_stage, a_ours);
+		}
+
 		// A friend's run started here is running by then, or it isn't shared here (and this game's own run, stopped for
 		// theirs, has stopped by then).
 		constexpr auto START_TIMEOUT = 10s;
@@ -763,7 +779,7 @@ namespace RadiantSync
 		{
 			std::vector<std::uint16_t> out;
 			for (const auto stage : a_stages) {
-				if (RadiantRules::Takes(a_quest, stage)) {
+				if (TakesOf(a_quest, stage)) {
 					out.push_back(stage);
 				}
 			}
@@ -1803,7 +1819,7 @@ namespace RadiantSync
 		{
 			std::ranges::sort(a_stages);
 			for (const auto stage : a_stages) {
-				if (!RadiantRules::Takes(a_quest, stage)) {
+				if (!TakesOf(a_quest, stage)) {
 					continue;
 				}
 				if (book.Accept(a_quest, a_run, stage)) {
@@ -3173,7 +3189,7 @@ namespace RadiantSync
 		}
 		const bool ours = OursRun(id);
 		for (const auto stage : a_stages) {
-			if (!RadiantRules::Reports(id, stage, ours)) {
+			if (!ReportsOf(id, stage, ours)) {
 				continue;  // the owner's to report (an escort sent home as its owner gets back: RadiantRules::OWNER_STAGES)
 			}
 			if (!RadiantRules::ReportsStage(ours && !FollowsRun(id), OwnersStage(id, stage))) {

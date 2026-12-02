@@ -36,8 +36,8 @@
 // squire and scribe, the Minutemen's synth boss and refugees) are shared by their run too, with those actors the run's owner's
 // (Entry::spawned): one game's runtime NPCs are in its friends' games already, as copies (Spawns), placed while both
 // players stand near them, and a friend's game puts its copies into the quest's aliases in place of the second set its
-// own start made. Preston's "defend the settlement" jobs are attacks (Entry::attack): shared only from the game that
-// hosts the session, whose attackers are the only ones; a friend's game holds its own attack back. Left alone, each
+// own start made. Preston's "defend the settlement" jobs and Far Harbor's two settlement attacks are attacks
+// (Entry::attack): shared only from the game that hosts the session, whose attackers are the only ones; a friend's game holds its own attack back. Left alone, each
 // player's own: a vertibird flown by a scene. The Castle's siege is the session host's, as the settlement attacks are
 // (common/AttackBook.h, SIEGES: src/game/SettlementAttacks.cpp), not a run shared here. Those stay unshared even
 // when the story is (before, a friend's stage started them here with this game's own targets). Kept free of the game
@@ -121,6 +121,13 @@ namespace RadiantRules
 		Entry{ 0, 0x186A08, "MinRadiantOwned08", Share::kShared, false, false, true },  // gunners
 		Entry{ 0, 0x0E477F, "MinRadiantOwned04_BOS", Share::kShared, false, false, true },
 		Entry{ 0, 0x1533A9, "MinRadiantOwned11", Share::kShared, false, false, true },  // synths (WorkshopSynthAttackScript)
+		// Far Harbor's two settlement attacks (DLC03:WorkshopRadiantOwnedDefendScript, which extends MinRecruitQuestScript,
+		// with a WorkshopAttackScript of theirs): the same stages, clock and Workshop alias as Preston's, so the same rule.
+		// 01's attackers keep coming on a timer from its 130 to its 200 (DLC03:WorkshopTimedAttackScript): only where the
+		// attack started, the host's game. 03 then has the player follow the settlement's spokesman to the trappers'
+		// dungeon (405-450): the spokesman made a teammate (415) is the owner's escort, its scene (418) the owner's too.
+		Entry{ 1, 0x00EB4C, "DLC03WorkshopRadiantOwned01", Share::kShared, false, false, true },  // fog condensers broken, then an attack
+		Entry{ 1, 0x039953, "DLC03WorkshopRadiantOwned03", Share::kShared, false, false, true },  // trappers, then their dungeon
 		// The Castle's siege: scripted waves from a holding cell (its _Attackers quest fills each wave), vertibirds and
 		// Preston's lines, started by its starter at a story event. Not shared by its run: the session's host decides it
 		// as the settlement attacks (common/AttackBook.h, SIEGES): a friend's game holds its own fight back while the
@@ -258,9 +265,10 @@ namespace RadiantRules
 		return std::ranges::any_of(RADIANTS, [&](const Entry& a_entry) { return a_entry.quest == a_quest; });
 	}
 
-	// Takes, OfferOf, LeavesCounted and Replaces below are keyed by a quest's runtime form ID, as RadiantSync holds it. All
-	// their rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there the runtime ID
-	// is the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them.
+	// OfferOf, LeavesCounted and Replaces below are keyed by a quest's runtime form ID, as RadiantSync holds it. All their
+	// rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there the runtime ID is
+	// the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them. Takes and Reports
+	// name the quest by its file and its form ID there (their rows hold Far Harbor's attacks too).
 
 	// Stages of a shared radiant never taken from a friend: the developers' shortcuts, which a player never reaches
 	// (BoSR01's, BosR02's, BoSR03's, BoSR04's and BoSR05's 0 make the player a member of the Brotherhood, set its
@@ -273,11 +281,18 @@ namespace RadiantRules
 	// enables this game's own attackers, or kills them all where its start had no story event to size the attack); their
 	// 300 resolves it, rolling the settlement's damage (CheckResolveAttack) unless the attackers are dead here or the
 	// settlement is loaded. A friend's game has the host's attack instead: the end of it comes as the host's 200 (the
-	// attackers dead), 310 (failed) or 400 (the reward).
+	// attackers dead), 310 (failed) or 400 (the reward). Far Harbor's two (DLC03WorkshopRadiantOwned01 and 03) are the same
+	// script family (DLC03:WorkshopRadiantOwnedDefendScript extends MinRecruitQuestScript, and a WorkshopAttackScript of
+	// theirs, DLC03:WorkshopTimedAttackScript for 01, starts the attack): their 130 and 300 too. 03 then sends the player
+	// to the trappers' dungeon with the settlement's spokesman: its 415 makes the spokesman the player's teammate
+	// (SetPlayerTeammate: the escort) and its 418 starts the spokesman's scene at the dungeon, each game's own, as the
+	// Brotherhood's escorts are their owner's alone. Rows by file and form ID there (file 0, Fallout4.esm, unless named: an
+	// add-on's runtime form ID carries its load index, so RadiantSync looks its rows up by file).
 	struct Untaken
 	{
 		std::uint32_t quest;
 		std::uint16_t stage;
+		std::uint8_t  file = 0;  // StageRules::File, as Entry::file
 	};
 	inline constexpr std::array UNTAKEN{
 		Untaken{ 0x00064EC7, 0 },  // BoSR01
@@ -298,11 +313,24 @@ namespace RadiantRules
 		Untaken{ 0x000E477F, 300 },
 		Untaken{ 0x001533A9, 130 },  // MinRadiantOwned11
 		Untaken{ 0x001533A9, 300 },
+		Untaken{ 0x00EB4C, 130, 1 },  // DLC03WorkshopRadiantOwned01 (Far Harbor)
+		Untaken{ 0x00EB4C, 300, 1 },
+		Untaken{ 0x039953, 130, 1 },  // DLC03WorkshopRadiantOwned03 (Far Harbor)
+		Untaken{ 0x039953, 300, 1 },
+		Untaken{ 0x039953, 415, 1 },  // the spokesman made the player's teammate: the owner's escort
+		Untaken{ 0x039953, 418, 1 },  // the spokesman's scene at the trappers' dungeon
 	};
 
+	// Whether a friend's stage of a shared radiant is set here, by the quest's file and its form ID there.
+	inline bool Takes(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::none_of(UNTAKEN, [&](const Untaken& a_untaken) { return a_untaken.file == a_file && a_untaken.quest == a_quest && a_untaken.stage == a_stage; });
+	}
+
+	// The same for a Fallout4.esm quest (its runtime form ID is its form ID there).
 	inline bool Takes(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
-		return std::ranges::none_of(UNTAKEN, [&](const Untaken& a_untaken) { return a_untaken.quest == a_quest && a_untaken.stage == a_stage; });
+		return Takes(0, a_quest, a_stage);
 	}
 
 	// Stages of a shared radiant with actors made at runtime (Entry::spawned) that only the run's owner reports: a
@@ -320,7 +348,7 @@ namespace RadiantRules
 	// failed (310: the settlers dead, or the settlement's damage too high) are the host's, where the attack is. A friend's
 	// game sets its own as they happen there (its settlers, its settlement's damage), but its arrival never starts the
 	// host's attack while the host is away, and its own count never ends the host's. The reward (400) is either player's
-	// turn-in, as any job's.
+	// turn-in, as any job's. Far Harbor's two settlement attacks the same (their rows by file: Untaken::file).
 	inline constexpr std::array OWNER_STAGES{
 		Untaken{ 0x000C8675, 45 },  // BoSR03
 		Untaken{ 0x000CF3E2, 65 },  // BoSR04
@@ -348,13 +376,27 @@ namespace RadiantRules
 		Untaken{ 0x001533A9, 200 },
 		Untaken{ 0x001533A9, 290 },
 		Untaken{ 0x001533A9, 310 },
+		Untaken{ 0x00EB4C, 70, 1 },  // DLC03WorkshopRadiantOwned01 (Far Harbor: its CheckLocation sets 70 and starts the clock, as MinRadiantOwned01Script's)
+		Untaken{ 0x00EB4C, 200, 1 },
+		Untaken{ 0x00EB4C, 290, 1 },
+		Untaken{ 0x00EB4C, 310, 1 },
+		Untaken{ 0x039953, 70, 1 },  // DLC03WorkshopRadiantOwned03 (Far Harbor: the same)
+		Untaken{ 0x039953, 200, 1 },
+		Untaken{ 0x039953, 290, 1 },
+		Untaken{ 0x039953, 310, 1 },
 	};
 
 	// Whether a stage of a run shared here is reported to the friends: every stage of our own run, and of a friend's run
-	// every stage but OWNER_STAGES' (a_ours: the run is this game's).
+	// every stage but OWNER_STAGES' (a_ours: the run is this game's). By the quest's file and its form ID there.
+	inline bool Reports(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_ours)
+	{
+		return a_ours || std::ranges::none_of(OWNER_STAGES, [&](const Untaken& a_stage_) { return a_stage_.file == a_file && a_stage_.quest == a_quest && a_stage_.stage == a_stage; });
+	}
+
+	// The same for a Fallout4.esm quest (its runtime form ID is its form ID there).
 	inline bool Reports(std::uint32_t a_quest, std::uint16_t a_stage, bool a_ours)
 	{
-		return a_ours || std::ranges::none_of(OWNER_STAGES, [&](const Untaken& a_stage_) { return a_stage_.quest == a_quest && a_stage_.stage == a_stage; });
+		return Reports(0, a_quest, a_stage, a_ours);
 	}
 
 	// Shared radiants this game never starts again itself (RadiantSync::RestartOwn: `startquest`, after its own run was

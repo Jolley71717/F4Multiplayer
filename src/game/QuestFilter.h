@@ -128,11 +128,10 @@ namespace QuestFilter
 	// (DLC04_RQ_Manager runs in every save with Nuka-World), tested on a raider save. Eight more are RadiantRules's since:
 	// Automatron's Rogue Robot jobs, shared by their run with the owner's robots standing in every game (Entry::spawned)
 	// and one run per trigger (RadiantRules::TRIGGERED). The others make NPCs at runtime (the Brotherhood's robot
-	// assault, whose vertibird a scene flies; Far Harbor's other settlement requests, the raids' raiders and defenders,
-	// the troublemakers), as the attacks RadiantRules leaves alone.
+	// assault, whose vertibird a scene flies; the raids' raiders and defenders, the troublemakers), as the attacks
+	// RadiantRules leaves alone. Far Harbor's other two settlement requests (DLC03WorkshopRadiantOwned01 and 03) are
+	// RadiantRules's since too: settlement attacks, shared from the session's host only (Entry::attack).
 	inline constexpr Local PER_GAME[] = {
-		{ 1, 0x00EB4C },  // DLC03WorkshopRadiantOwned01: event SCPT; aliases 3 by conditions, 1 from the event, 1 made at runtime
-		{ 1, 0x039953 },  // DLC03WorkshopRadiantOwned03: event SCPT; aliases 2 by conditions, 1 from the event, 1 made at runtime
 		{ 2, 0x00AF51 },  // DLC01MQPostQuestRadiantAssault05_BOS: event SCPT; aliases 22 by conditions, 12 made at runtime
 		{ 3, 0x00DB37 },  // DLC04RaidWipeOut: event SCPT; aliases 1 by conditions, 2 from the event, 8 made at runtime
 		{ 3, 0x014352 },  // DLC04RaidChaseOff: event SCPT; aliases 3 by conditions, 2 from the event, 3 made at runtime
