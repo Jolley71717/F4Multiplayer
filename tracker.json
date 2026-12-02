@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T17:19:22+00:00",
+ "updated": "2026-12-02T17:36:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -396,8 +396,9 @@
    "title": "Call to Arms: Scribe Haylen killed by ferals in one game; every time they host after, the Brotherhood turns hostile and the quest fails, even after reloading saves",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": ""
+   "stage": 4,
+   "note": "",
+   "pr": 763
   },
   {
    "id": "2gx2",
@@ -3286,6 +3287,14 @@
    "pr": 174,
    "partial": "0.9.0",
    "desc": "Players asked for a friend's LooksMenu look to show on their character. Since 0.9.0 a friend's LooksMenu tattoos, face and body paint and skin override show when both games have LooksMenu and the overlay mods, but this has not been tried with LooksMenu installed yet, so reports are welcome. The next release also stops a save from carrying a friend's LooksMenu look onto an unrelated object."
+  },
+  {
+   "id": "l9l6o",
+   "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "l9wu",
