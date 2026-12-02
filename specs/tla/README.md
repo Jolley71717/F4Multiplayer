@@ -119,7 +119,9 @@ A disagreement is a bug in one of the two: the failing test is its reproduction.
 behaviours, and 8,539 distinct ones (74,898 server steps, seed 7) on a local run, with no disagreement on either side.
 
 Another spec gets the same: a `<Spec>Gen.tla` with its history, a formatter in `vectors.py`, and a replay test
-(`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors).
+(`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are the
+game-free code the other specs model: JoinSync's container ledger (`src/game/ContainerLedger.h`) and the server's log
+of changes, and ContainerDoor's `src/game/LootSync.h` and `src/game/DoorShare.h`.
 
 ## Checking a real run
 
