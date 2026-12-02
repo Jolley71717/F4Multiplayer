@@ -123,7 +123,12 @@ F4MP_TLA_VECTORS_ItemPickup=big.txt build/windows/x64/releasedbg/F4MPTests.exe "
 How it catches drift: a change to the model changes the vectors, so `tla.yml` fails (`--check`) until they are
 regenerated, and then F4MPTests says whether the code still agrees; a change to the code that the model doesn't know
 fails F4MPTests on the step where they part (the test prints the behaviour and the step). A disagreement is a bug in one
-of the two: the failing test is its reproduction. Results so far: RESULTS_TODO
+of the two: the failing test is its reproduction. Results so far, the committed vectors, with no
+disagreement on any side: ItemPickup's 365 behaviours (2,437 server steps; before its link lost what goes to a closed
+connection, 8,539 more on a local run, seed 7); JoinSync's 784 on the games (11,677 steps) and the 393 without the
+world-state budget on the server (5,647 steps); ContainerDoor's 813 (10,293 steps). ContainerDoor's findings are among
+them (both players keeping the items they took from one copy each; a friend's door report refused and never taken
+again): the code does what the model does there.
 
 Another spec gets the same: a `<Spec>Gen.tla` with its history, a formatter in `vectors.py`, and a replay test
 (`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are
