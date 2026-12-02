@@ -180,6 +180,9 @@ namespace Drops
 			Clock::time_point   triedAt{};
 		};
 		std::optional<Take> taking;
+		// Grants to our player that came while `taking` held another drop's take: each started once the take before it is over
+		// (DropBook::GrantsWaiting). Their copies stay placed (and blocked) meanwhile.
+		DropBook::GrantsWaiting grantsWaiting;
 
 		// References of an item's base seen near our player at a drop the event named none for, that weren't it: not taken
 		// for a later one.
@@ -202,6 +205,7 @@ namespace Drops
 		std::uint32_t dropped = 0, notGiven = 0, reported = 0, refused = 0, swapped = 0, received = 0, placed = 0, placeFailed = 0, removed = 0;
 		std::uint32_t claimed = 0, taken = 0, takeFailed = 0, givenBack = 0, lost = 0, reclaimed = 0, unblocked = 0, dupRisk = 0, takenFirst = 0, foundByScan = 0;
 		std::uint32_t notScanned = 0, blockLate = 0, takenBack = 0, restored = 0, restoreFailed = 0;
+		std::uint32_t grantsWaited = 0;  // grants that waited for the take at hand to finish (GrantsWaiting)
 		std::uint32_t scrapped = 0, scrapLost = 0;  // copies scrapped in workshop mode: granted to us / someone else had it first
 		std::uint32_t scrapTakenBack = 0, scrapShort = 0;  // lost scraps whose yield was taken out of the workbench / with none seen
 		std::uint32_t scrapRefused = 0;  // items of lost scraps left in the workbench: stored whole, not to be told from our player's own
@@ -628,7 +632,7 @@ namespace Drops
 					it = copies.erase(it);
 					continue;
 				}
-				if (drop == lying.end() || !Near(drop->second, cell, at, REMOVE_RANGE)) {
+				if (drop == lying.end() ? !grantsWaiting.Has(it->first) : !Near(drop->second, cell, at, REMOVE_RANGE)) {
 					const auto id = it->first;
 					++it;
 					RemoveCopy(id);
@@ -886,6 +890,8 @@ namespace Drops
 			a_ref->ActivateRef(Player(), nullptr, a_count, true, false, false);
 		}
 
+		void SettleTakeNow();
+
 		void StartTake(std::uint32_t a_dropId, const Protocol::DroppedItem* a_drop)
 		{
 			const auto it = copies.find(a_dropId);
@@ -899,6 +905,11 @@ namespace Drops
 					copies.erase(it);
 				}
 				return;
+			}
+			if (taking) {
+				// Never two takes at once (BeginTake waits for the one at hand): one replaced here would be left unjudged.
+				REX::WARN("Drops: the take of drop {} starts while drop {}'s is being finished; that one is settled first", a_dropId, taking->dropId);
+				SettleTakeNow();
 			}
 			REX::INFO("[tla] g take drop={} result=started replaced={}", a_dropId, taking ? taking->dropId : 0);
 			taking = Take{ a_dropId, it->second.ref, it->second.refId, a_drop->base, a_drop->count, Carried(a_drop->base), 0, it->second.placedAt, Clock::now() };
@@ -943,15 +954,87 @@ namespace Drops
 			}
 		}
 
+		// The take at hand recorded when the engine has finished it already: before a grant that would start another, so a take
+		// done in this frame is never left unjudged.
+		void SettleTake()
+		{
+			if (taking && TakeDone(*taking)) {
+				RecordTake(*taking);
+				taking.reset();
+			}
+		}
+
+		// The take at hand over now, whatever its state: recorded if done, else given back (StartTake's guard only).
+		void SettleTakeNow()
+		{
+			if (!taking) {
+				return;
+			}
+			if (TakeDone(*taking)) {
+				RecordTake(*taking);
+			} else {
+				FailTake(*taking);
+			}
+			taking.reset();
+		}
+
+		// A grant to our player that would start a take while another drop's take is being finished: it waits for that one
+		// (OnGone). The model's grant waits on the link until then (ItemPickup.tla, fix "takequeue").
+		[[nodiscard]] bool GrantWaits(const Protocol::DropGone& a_gone)
+		{
+			return taking && taking->dropId != a_gone.dropId && a_gone.takerId == localId && localId != 0 && claims.Waiting(a_gone.dropId) &&
+			       !scraps.Waiting(a_gone.dropId) && !pickedUnblocked.contains(a_gone.dropId) && !grantsWaiting.Has(a_gone.dropId);
+		}
+
+		// A grant to our player (OnGone): its take starts now, or, while another drop's take is being finished, once that one
+		// is over (GrantsWaiting). A grant that waits says its "[tla] g gone" line as its take starts (StartWaitingTakes).
+		void BeginTake(std::uint32_t a_dropId, std::optional<Protocol::DroppedItem> a_item)
+		{
+			if (!taking) {
+				StartTake(a_dropId, a_item ? &*a_item : nullptr);
+				return;
+			}
+			if (grantsWaiting.Add(a_dropId, std::move(a_item))) {
+				++grantsWaited;
+				if (Log()) {
+					REX::INFO("Drops: drop {} is ours while the take of drop {} is being finished; its take waits for that one", a_dropId, taking->dropId);
+				}
+				return;
+			}
+			// More grants waiting than any run of presses makes: this one lies there again for anyone.
+			REX::WARN("Drops: drop {} is ours while {} grants wait for the take at hand already; it lies there again", a_dropId, grantsWaiting.Size());
+			REX::INFO("[tla] g gone drop={} taker={} claimed=1 taking={}", a_dropId, localId, taking->dropId);
+			REX::INFO("[tla] g take drop={} result=giveback", a_dropId);
+			Claim(a_dropId, Protocol::DropClaim::kGiveBack);
+			++givenBack;
+			RemoveCopy(a_dropId);
+		}
+
+		// The grants that waited, started in the order they came once no take is being finished (a grant whose copy went
+		// meanwhile is given back by StartTake, and the next one starts).
+		void StartWaitingTakes()
+		{
+			while (!taking) {
+				auto grant = grantsWaiting.Next();
+				if (!grant) {
+					return;
+				}
+				REX::INFO("[tla] g gone drop={} taker={} claimed=1 taking=0", grant->dropId, localId);
+				StartTake(grant->dropId, grant->drop ? &*grant->drop : nullptr);
+			}
+		}
+
 		void FinishTake(Clock::time_point a_now)
 		{
 			if (!taking) {
+				StartWaitingTakes();
 				return;
 			}
 			auto& take = *taking;
 			if (TakeDone(take)) {
 				RecordTake(take);
 				taking.reset();
+				StartWaitingTakes();
 				return;
 			}
 			if (a_now - take.triedAt < TAKE_EVERY) {
@@ -974,6 +1057,7 @@ namespace Drops
 				ref && Loose(ref.get()) ? "still lying" : "gone", Carried(take.base), take.before);
 			FailTake(take);
 			taking.reset();
+			StartWaitingTakes();
 		}
 
 		// a_count of the drop taken out of a_from: from the stack that is that item (its mods and name), never another of
@@ -1443,7 +1527,12 @@ namespace Drops
 
 	void OnGone(const Protocol::DropGone& a_gone)
 	{
-		REX::INFO("[tla] g gone drop={} taker={} claimed={} taking={}", a_gone.dropId, a_gone.takerId, claims.Waiting(a_gone.dropId) ? 1 : 0, taking ? taking->dropId : 0);
+		// A take the engine finished already is recorded before anything else comes in: a grant in the same frame then finds
+		// no take at hand.
+		SettleTake();
+		if (!GrantWaits(a_gone)) {  // one that waits says its line as its take starts (StartWaitingTakes)
+			REX::INFO("[tla] g gone drop={} taker={} claimed={} taking={}", a_gone.dropId, a_gone.takerId, claims.Waiting(a_gone.dropId) ? 1 : 0, taking ? taking->dropId : 0);
+		}
 		unconfirmed.Heard(a_gone.dropId);
 		const auto drop = lying.find(a_gone.dropId);
 		std::optional<Protocol::DroppedItem> item;
@@ -1493,6 +1582,9 @@ namespace Drops
 			if (taking && taking->dropId == a_gone.dropId) {
 				return;  // already being taken
 			}
+			if (grantsWaiting.Has(a_gone.dropId)) {
+				return;  // its take waits for the one at hand already (a repeated claim's answer)
+			}
 			if (!ours) {
 				bool held = false;
 				{
@@ -1507,7 +1599,7 @@ namespace Drops
 				}
 				return;  // else our record says our world has it (the server made the session agree with it)
 			}
-			StartTake(a_gone.dropId, item ? &*item : nullptr);
+			BeginTake(a_gone.dropId, std::move(item));
 			return;
 		}
 		// Someone else's now, or back with its owner: our copy goes, and the item too if our player picked it up all the same.
@@ -1645,6 +1737,13 @@ namespace Drops
 			}
 			taking.reset();
 		}
+		// Grants whose take never started: the item never came to our world, so it lies there again for anyone (their copies
+		// went with the others above, or stay through a save as the others do).
+		for (const auto& grant : grantsWaiting.TakeAll()) {
+			REX::WARN("Drops: drop {} was ours, its take waiting for another; it lies there again", grant.dropId);
+			Claim(grant.dropId, Protocol::DropClaim::kGiveBack);
+			++givenBack;
+		}
 	}
 
 	void OnGameLoaded()
@@ -1654,6 +1753,7 @@ namespace Drops
 		copies.clear();
 		pending.clear();
 		taking.reset();
+		grantsWaiting.Clear();
 		pickedUnblocked.clear();
 		claims.Clear();
 		scraps.Clear();  // the loaded world's record says whether it took them
@@ -1808,9 +1908,9 @@ namespace Drops
 	{
 		return std::format("drops: lying={} copies={} dropped={} notGiven={} reported={} refused={} swapped={} received={} placed={} placeFailed={} removed={} claimed={} taken={} "
 		                   "takeFailed={} givenBack={} takenFirst={} reclaimed={} unblocked={} takenBack={} dupRisk={} lost={} byScan={} notScanned={} blockLate={} unconfirmed={} restored={} restoreFailed={} "
-		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={}",
+		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={} grantsWaited={}",
 			lying.size(), copies.size(), dropped, notGiven, reported, refused, swapped, received, placed, placeFailed, removed, claimed, taken, takeFailed, givenBack, takenFirst,
 			reclaimed, unblocked, takenBack, dupRisk, lost, foundByScan, notScanned, blockLate, unconfirmed.Size(), restored, restoreFailed, scrapped, scrapLost, scraps.Size(), scrapTakenBack, scrapShort, scrapRefused,
-			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn);
+			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn, grantsWaited);
 	}
 }
