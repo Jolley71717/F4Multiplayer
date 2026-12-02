@@ -801,7 +801,10 @@ sent, in the model's order.
 - Container: `Take` and `Put` are a move in the game's copy (`tests/LootGame.h`) and `FlushLoot`'s one report,
   `SrvMove` the server reading it, `RecvChanged` `LootSync::Live` putting the friend's move into our copy (a take takes
   what there is, as `removeitem` does). The mover's own move comes back numbered (the model leaves it out); the test
-  hands it to the mover's ledger as it comes to the front, so the count stays the server's.
+  hands it to the mover's ledger as it comes to the front, so the count stays the server's. A take that leaves the
+  container bare of the session's things is reported with its emptying (`CONTAINER_EMPTIED`; a friend's copy gives up
+  what is left of what friends took, `TryEmpty`); the model has the move only, so the replay sends, numbers and hands
+  over the two together.
 - Door: `Look` is `DoorShare::OnLook` (our player near, reports not paced: it must say `kSend`) and `Book::Sent`;
   `SrvReport` the server reading the report; `SrvRepeat` the game asking for the world state (a gap's request), whose
   `refStates` entry is the repeat; `RecvDoor` is `WorldSync::OfferRefState` done as it does it: refused (an action of
