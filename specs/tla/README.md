@@ -9,6 +9,9 @@ for the rig.
 | --- | --- |
 | `ItemPickup.tla` | Giving an item by dropping it, and a friend picking it up: the offer, the swap for a copy, claims, grants, takes, give-backs, links that drop and come back, and the record each game sends after its welcome (`src/game/Drops.cpp`, `src/game/DropBook.h`, `common/DropStore.h`, `common/Server.cpp`). |
 | `LoosePickup.tla` | Picking up a loose item a plugin placed in the world, which every game has its own copy of (`src/game/WorldSync.cpp`, `common/Server.cpp`). |
+| `QuestStage.tla` | Sharing a quest's stages: each game's poll and outbox, the server's list, the queue that sets a friend's stage, the script-reaction window, a joiner's own progress, links that drop (`src/game/QuestSync.cpp`, `src/game/StageLog.h`, `common/Server.cpp`). |
+| `KillLoot.tla` | Who owns a kill and its loot: the runner's NPC and the friends' copies, death reports and their credit, kill XP and its shares, takes from the body and the numbered container changes (`src/game/WorldSync.cpp`, `src/game/Party.cpp`, `src/game/NpcHold.h`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/Server.cpp`). |
+| `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -58,6 +61,33 @@ length of the trace it found):
 | `LoosePickup_Race` | 2 pickers, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 77 | 6 steps | 1 s |
 | `LoosePickup_Offline` | 1 picker, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 218 | 6 steps | 0 s |
 | `LoosePickup_Budget` | 1 picker, no failure, `Budget` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 23 | 3 steps | 1 s |
+| `QuestStage_Calm` | 3 stages, joiner with the host's progress, no failure | pass | pass | 4,127 | 23 | 2 s |
+| `QuestStage_Drop` | 3 stages, the joiner's link fails once | violates `AgreeAtRest` | violates `AgreeAtRest` | 16,445 | 15 steps | 2 s |
+| `QuestStage_Quick` | 3 stages, no failure, `Quick` | violates `AgreeAtRest` | violates `AgreeAtRest` | 2,576 | 13 steps | 1 s |
+| `QuestStage_Ahead` | 3 stages, no failure, `JoinerAhead` | violates `NoGapAtRest` | violates `NoGapAtRest` | 1,129 | 13 steps | 1 s |
+| `QuestStage_FixResend` | as `Drop`, fix `resend` | pass | pass | 125,003 | 30 | 3 s |
+| `QuestStage_FixReaction` | as `Quick`, fix `reaction` | pass | pass | 4,354 | 23 | 2 s |
+| `QuestStage_FixCarry` | as `Ahead`, fix `carry` | pass | pass | 1,286 | 19 | 1 s |
+| `QuestStage_Fixed` | 4 stages, 1 failure, `Quick`, every fix | pass | pass | 1,867,213 | 37 | 14 s |
+| `KillLoot_Calm` | the runner kills, the friend loots, no failure | pass | pass | 104 | 13 | 1 s |
+| `KillLoot_LootRace` | both loot, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 604 | 16 steps | 1 s |
+| `KillLoot_LootOffline` | the friend loots, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 946 | 13 steps | 1 s |
+| `KillLoot_XpTwice` | both fight, no failure | violates `XpOnceAtRest` | violates `XpOnceAtRest` | 816 | 15 steps | 2 s |
+| `KillLoot_FixLootCheck` | as `LootRace`, fix `lootcheck` | pass | pass | 484 | 15 | 1 s |
+| `KillLoot_FixLootKeep` | as `LootOffline`, fix `lootkeep` | pass | pass | 926 | 16 | 1 s |
+| `KillLoot_FixXpOnce` | as `XpTwice`, fix `xponce` | pass | pass | 762 | 16 | 1 s |
+| `KillLoot_Fixed` | both fight and loot, 1 failure, every fix | pass | pass | 95,270 | 25 | 2 s |
+| `Workshop_Calm` | no failure, the host answers in time | pass | pass | 32 | 12 | 1 s |
+| `Workshop_Slow` | no failure, `Slow` | violates `OnceAtRest` | violates `OnceAtRest` | 150 | 12 steps | 1 s |
+| `Workshop_Drop` | 1 failure, noticed in time | violates `NoLossAtRest` | violates `NoLossAtRest` | 280 | 8 steps | 2 s |
+| `Workshop_Unnoticed` | 1 failure, `Silent`, fix `resend` | violates `AgreeAtRest` | violates `AgreeAtRest` | 638 | 9 steps | 1 s |
+| `Workshop_FixLate` | as `Slow`, fix `late` | pass | pass | 177 | 16 | 1 s |
+| `Workshop_FixResend` | as `Drop`, fix `resend` | pass | pass | 482 | 18 | 1 s |
+| `Workshop_FixReask` | as `Unnoticed`, fixes `resend` and `reask` | pass | pass | 517 | 18 | 1 s |
+| `Workshop_Fixed` | 2 failures, `Slow`, `Silent`, every fix | pass | pass | 31,776 | 34 | 2 s |
+
+The `QuestStage`, `KillLoot` and `Workshop` rows are from a local run (16 cores); the counts of a model that passes are
+the same anywhere, the times are not.
 
 TLC runs with one worker per core, so the counts of a model that stops at a violation vary a little from run to run
 (the trace's length does not). `ItemPickup_FixOffers` has one drop where `ItemPickup` has two, to keep it small: the
@@ -672,3 +702,411 @@ driven by a TLC trace. `OfferRefState`'s distance check, `LookAt`'s polling and 
 replay stands in for the refusal by not applying the report. The container part runs in `tests/LootGame.h` (its `Take`
 takes what there is, as `removeitem` does): finding A's replay is two games' `Take` of the last item before either
 `Receive`.
+
+<!-- QuestStage, KillLoot and Workshop: line numbers in these sections are those of main at c12a79fe38. -->
+
+## QuestStage: what is modelled
+
+One quest whose stages are done in order (1, 2, 3, ...), two games: the host's (`Host`, on the loopback link, which
+never fails) and a joiner's (`Joiner`, out of the session at the start, joining with its own save's progress). A stage's
+script (its items, XP, doors) runs in a game when the stage is set there; `runs[g][s]` counts it. The host's game reports
+its progress so far once its own server welcomes it (`QueueBaseline`, `QuestSync.cpp:3726-3737`), so the session starts
+from the host's story. Links are as in ItemPickup (ordered, reliable, lost when they fail). Radiant quests' stages go by
+their run (`RadiantSync`, `QuestSync.cpp:3859`), not by this path, and are left out.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `done[g]` | the stages done in `g`'s world | the engine's quest data |
+| `runs[g][s]` | how many times stage `s`'s script ran in `g`'s world | the engine's stage fragments |
+| `known[g]` | the stages the last poll saw done | `QuestSync.cpp` `doneStages`; `NoteSetHere` adds a friend's at once |
+| `recent[g]` | a friend's stage was set here less than `SCRIPT_REACTION_WINDOW` (3 s, `QuestSync.cpp:133`) ago | `remoteStageAt` (`QuestSync.cpp:3850-3851`) |
+| `outbox[g]` | stages waiting to be reported | `StageLog::Outbox` (`StageLog.h:166-197`) |
+| `waiting[g]` | friends' stages queued to set here | `StageLog::Queue` (`StageLog.h:458-607`) |
+| `mine[g]` | stages `g`'s own play did in the session (only the fix `resend` reads it) | - |
+| `cState[g]`, `sIn[g]` | as in ItemPickup | `Session.cpp`, `Server.cpp` |
+| `sList` | the session's stages | `Server.cpp` `questStages` / `questStageKeys` |
+| `c2s[g]`, `s2c[g]`, `nDisc` | the links, the failures so far | - |
+
+Constants: `MaxStage`, `MaxDisconnects`, `Fragile`; the switches `Quick` (a player can do the next stage within 3 s of a
+friend's stage set in their game) and `JoinerAhead` (the joiner's save is a stage ahead of the host's); `Fixes`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Play` (our player does the next stage, in or out of the session) | the engine; its script runs here |
+| `Poll` | the 500 ms poll, `QuestSync.cpp:3773-3925`: `StageLog::NewlyDone` 3816, the reaction window 3850-3851 and 3865, `outgoing.Add` 3915 |
+| `Tick` | `SCRIPT_REACTION_WINDOW` passing |
+| `Send` | `StageLog::Outbox::Take` (`StageLog.h:166-197`), sent while welcomed (`Session.cpp:1907-1912`) |
+| `SetNext` | `StageLog::Queue::Poll` (`StageLog.h:458-607`; `QuestSync.cpp:3600-3620`): the lowest waiting stage, dropped if settled here (`IsSettled`, `QuestSync.cpp:1070-1080`), else set (`SetStageHere` 1490-1515: known at once, so never reported back, and the reaction window starts) |
+| `RecvWelcome` | `Session.cpp:518-541` |
+| `RecvWorld` | `kWorldState`'s stages, each `Apply(stage, false)` (`WorldSync.cpp:3217-3221`), queued unless settled (`QuestSync::Queue` 3447-3464) |
+| `RecvStage` | `kQuestStage`, live (`Session.cpp:794-799`, `QuestSync::Apply` 3407-3418) |
+| `SrvHello`, `SrvIgnore` | `Server.cpp` `welcome` 5206-5225, `giveWorldState` 1409-1423, `sendWorldState` 1279-1365 (stages at 1362) |
+| `SrvReport` | `handleQuestStage` (`Server.cpp:5041-5079`): the first report of a stage kept and relayed to the others, a repeat dropped (5050-5063) |
+| `ClientDrop` | `Session.cpp` `OnDisconnected` 1223-1275 -> `QuestSync::OnSessionEnded` (3951-): the queue dropped; the outbox kept (`StageLog.h:168-176`) |
+| `ServerDrop`, `Rejoin` | as in ItemPickup |
+
+Invariants: `NoScriptTwice` (no stage's script runs twice in a game), and, at rest (`Quiescent`: everyone in at both
+ends, nothing in flight, queued, in an outbox or unpolled), `AgreeAtRest` (every game at the same stage) and
+`NoGapAtRest` (every stage up to a game's current one ran its script there once).
+
+### Left out
+
+Radiant quests (`RadiantSync`) and the actors a radiant run spawns; quests done out of order, stages that reset a quest,
+objectives, globals carried with a stage (`QuestSync.cpp:1236-1251`), the story and opening rules (`Story`), quests not
+started here (`StageLog::Unstarted`), the rules that skip a stage (`StageRules`), `RECONNECT_GRACE`, loading a save, more
+than two games, rewards sent again (`RewardBook`).
+
+## QuestStage: findings
+
+Each finding's model runs the code as it is; `QuestStage_Fix*.cfg` runs its setting with its suggested fix, and
+`QuestStage_Fixed.cfg` runs findings 1 and 2 together (four stages, one failure, `Quick`) with every fix. All three are
+about ordinary (not radiant) shared quests.
+
+### 1. A stage reported into a link that has failed is never reported again
+
+`QuestStage_Drop.cfg`, `AgreeAtRest`. The joiner's hello is answered (`SrvHello`), and the server then stops hearing the
+joiner (`ServerDrop`) before the joiner's game notices (its 20 s timeout). The joiner does stage 2 (`Play`); the poll
+puts it in the outbox (`Poll`, `QuestSync.cpp:3915`); the welcome arrives and the outbox goes (`Send`:
+`Outbox::Take` hands the stage over for good, `StageLog.h:166-197`) into the dead connection. The joiner's game then
+notices (`ClientDrop`), rejoins and is welcomed with the session's list, which lacks 2. Nothing reports 2 again: the
+joiner's game knows it as reported, and only the host's game sends a baseline. At rest the joiner's quest is at 2 and
+the host's at 1, until someone does the next stage (then 2's script never runs in the host's game).
+
+Suggested fix (`"resend"`): after each welcome, report again every stage the player's own play did in this session
+(the server drops repeats, `Server.cpp:5050-5063`); or keep each report until the server's relay echoes it.
+
+Rig repro: the VM is the joiner, in a quest whose next stage it can do by its own play (pick up a quest item, talk to
+the quest giver). Suspend the host's game process (`NtSuspendProcess` from PowerShell; the hosted server is in that
+process) for 25 s; while it is suspended the VM's player does the stage. On resume the VM's game has timed out and
+rejoins. YES when, after the rejoin, the host's log has no `QuestSync: set <quest> ... stage <N>` for that stage, and
+`sqs <quest>` differs in the two games at rest; NO when the host sets it.
+
+### 2. Own play within 3 s of a friend's stage is taken for that stage's script and not reported
+
+`QuestStage_Quick.cfg`, `AgreeAtRest`. The host does stage 2; the joiner joins, its game sets 2 from the session's list
+(`SetStageHere`, which starts `SCRIPT_REACTION_WINDOW`), and within 3 s the joiner's player does 3 by their own play. The
+poll takes 3 for a reaction of 2's script (`reaction`, `QuestSync.cpp:3851`, skipped at 3865) and never reports it. At
+rest the joiner is at 3, the host at 2. The same happens after a live stage of a friend.
+
+Suggested fix (`"reaction"`): tell the script's reaction from the player's own play, for instance by noting what the
+stage's script set during the set itself (the call that runs it) and reporting anything else; the model's fix reports
+all own play.
+
+Rig repro: a quest with two stages a player can do in quick succession (pick up two quest items lying side by side, or
+an item next to the quest giver). The host does the first by its own play; the VM, standing at the second, does it as
+soon as its log says `QuestSync: set <quest> ... stage <N>` (within 3 s, real input: `key` to the VM). YES when the
+VM's `net status` `quests: reported=` does not rise and the host's quest stays at N; NO when the host sets N+1.
+
+### 3. A joiner's stage ahead of the host's skips the host's stage between
+
+`QuestStage_Ahead.cfg`, `NoGapAtRest` (`AgreeAtRest` is left out of this model: that a joiner's progress before joining
+stays theirs is the design, `QuestSync.cpp:3265`). The joiner's save has stage 2 done, the host's has 1. The joiner
+does 3 and reports it; the host's game queues 3 and sets it (an ordered quest's 3 is not settled at 1), and 2 is never
+set there: its script (items, XP, objectives it starts) never runs in the host's game.
+
+Suggested fix (`"carry"`): a stage's report carries the stages done before it in the reporter's game (as the session's
+list carries them for a joiner), and a game sets the missing ones first, in order.
+
+Rig repro: two saves at different points of one quest: the VM's a stage ahead (a stage that adds an item or starts an
+objective, so its script shows). The VM joins and does the next stage by play. YES when the host's log has
+`QuestSync: set <quest> ... stage <N+1> (was <N-1>)` and the host lacks stage N's item or objective; NO when N is set
+first.
+
+### Log events needed (QuestStage)
+
+A trace check needs, for each action, the game (`player N`), the quest's form id, the stage, and for messages the kind
+and the connection's episode (a welcome count):
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `Play`, `Poll` | `QuestSync: <quest> stage <s> done here (own play)` or `(reaction of <s'>)` | no: only counts in `net status` (`reported=`, `QuestSync.cpp:4165`); a reaction drop is not logged |
+| `Send` | `QuestSync: reported <quest> stage <s>` | no |
+| `SrvReport` | `server: player N reported <quest> stage <s>: kept` / `already kept` | no (only the globals fill-in, `Server.cpp:5059`) |
+| `SetNext` | `QuestSync: set <quest> stage <s> (was <cur>)` / `not setting` | yes, `QuestSync.cpp:2938` and `2584` (no reporting player: the relay would need to carry it) |
+| `RecvWorld` | `WorldSync: session state: ... <n> quest stages` | yes, `WorldSync.cpp:3222` (a count, not the stages) |
+| `ClientDrop`, `ServerDrop`, `Rejoin` | as in ItemPickup | `Server.cpp:1742` (`player N left`) |
+
+### Replay-testable code (QuestStage)
+
+`StageLog.h` is free of the game: `NewlyDone` (`Poll`), `Outbox` (`Send`, and what `ClientDrop` keeps) and `Queue`
+(`RecvWorld`, `RecvStage`, `SetNext`), with `tests/StageLogTests.cpp`. A test could drive them with a TLC trace's
+sequence of actions, each game's `IsSettled` replaced by the model's `Settled`. The reaction window and the poll's
+filters are in `QuestSync.cpp`, in the game; the server's side (`handleQuestStage`) runs in `tests/ServerFixture.h`.
+
+## KillLoot: what is modelled
+
+One NPC, run by one game (`Runner`); every other game has a copy. One stack of shared loot in its body (ammo, chems,
+junk: `LootScope`'s shared scope; weapons and armour are each game's own, `LootScope.h:123-125`, and left out). A blow
+kills the NPC in the striker's world: the runner's own, or a friend's copy (a lethal blow on a copy is not given back,
+`CopyHealth.h:25`), whose damage then goes to the runner. The server keeps the first death report and tells everyone;
+the other games kill their reference with the console, which gives no XP. Each engine gives its own player kill XP,
+which `Party` reports for the friends' shares. A take from the body is reported, numbered by the server and taken out of
+the body in the other games. Death drops (0.27.0) are each game's own and send nothing.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `alive[g]` | the NPC (or `g`'s copy) stands in `g`'s world | the engine |
+| `rHit` | the runner's player hit it (the engine's last attacker there) | `NpcHold.h:103-104` |
+| `body[g]`, `inv[g]` | the stack in `g`'s copy of the body; stacks in `g`'s inventory | the engine |
+| `engXp[g]`, `xpRep[g]` | kill XP `g`'s engine gave; held to report | `WorldSync.cpp:652`; `Party.cpp` `heldXp` (116, 829-834) |
+| `shares[g]` | friends' kill XP shares given to `g` | `Party::ApplyXp` (`Party.cpp:1213-1239`) |
+| `ap[g]` | container changes `g`'s ledger has | `ContainerLedger::Ledger` `next` |
+| `lootPend[g]` | takes not yet echoed (fix `lootkeep` only) | - |
+| `sDead`, `sCredit`, `nCredit` | the server's dead list, whose kill, how many credits | `Server.cpp` `deadActors` 2486-2506 |
+| `sChg`, `sBody` | the numbered changes (who took); the body's count (fix `lootcheck` only: the code keeps none) | `containerChanges` |
+
+Constants: `Runner`, `Fighters` (whose blow can kill), `Looters`, `Fragile`, `MaxDisconnects`, `Fixes`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `RunnerHit`, `RunnerKill` | the engine; `DeathWatcher` (`WorldSync.cpp:652`), `Party` holds the XP (`Party.cpp:829-834`), `ReportDeaths` (`WorldSync.cpp:1711-1752`) |
+| `FriendKill` | `CopyHealth.h:25`; the damage reported, the death reported as theirs (`Server.cpp:2530-2544`) |
+| `ReportXp` | `Party.cpp:854-872`, sent while welcomed (`Session.cpp:1938-1941`) |
+| `Loot` | `ContainerWatcher` (`WorldSync.cpp:1147-1171`), `LootSync::Loot::Report` (`LootSync.h:239-345`), sent while welcomed (`Session.cpp:1338-1345`) |
+| `SrvDamage` | to the runner (protocol 56) |
+| `SrvDeath` | `handleDeath` (`Server.cpp:2472-2606`): the first kept (2486-2506), `kActorDied` with its credit (2595-2597) |
+| `SrvXp` | `handleXp` (`Server.cpp:4911-4936`): to everyone else, no check of which kill |
+| `SrvTake` | `takeContainerChange` (`Server.cpp:2799-2960`): numbered, echoed to everyone (2938-2958), no check against the body (only shared storage is checked, 2879-2912) |
+| `RecvDamage` | `ApplyRemoteDamage` (`WorldSync.cpp:3266`), `FriendsBlows` (`NpcHold.h:126-164`), `CreditOf` (`NpcHold.h:100-108`) |
+| `RecvDied` | `Session.cpp:756-767`, `ApplyRemoteDeath` (`WorldSync.cpp:3095`), `TryKill` 456-572 |
+| `RecvXp` | `Party::ApplyXp` (`Party.cpp:1213-1239`) |
+| `RecvChg` | `Ledger::Offer` (`ContainerLedger.h:85-114`), `Receiver::Deliver` skips our own (392-414), not before the NPC is dead here (`LootSync.h:921-1003`), `removeitem` takes only what is there (`WorldSync.cpp:1615-1634`) |
+| `RecvWelcome`, `SrvHello` | `ApplyWorldState` (`WorldSync.cpp:3191-3226`), `Ledger::OnChunk` (`ContainerLedger.h:135-165`), `Loot::Hello` (`LootSync.h:366-370`) |
+| `ClientDrop` | `OnDisconnected` -> `WorldSync::Reset` empties the outgoing events (`WorldSync.cpp:3741-3800`), `Party::Reset` the held XP; the ledger is kept (`ContainerLedger.h:283-295`) |
+
+Invariants: `CreditOnce` (one credit), and at rest `NoDupeAtRest` / `NoLossAtRest` (the stack in exactly one place: an
+inventory, or the body in any game still holding it), `BodiesAgreeAtRest`, `XpOnceAtRest` (at most one engine gave
+kill XP for it).
+
+### Left out
+
+Weapons and armour (each game's own), death drops, more than one stack, an NPC that lives again (`WorldSync.cpp:866`),
+catch-up XP (`common/CatchUpXp.h`), XP claims (`XpClaim.h`), copy kills' own path (`CopyKill.h`), the spawn rules, the
+server's death budget (`Server.cpp:2557`), more than two games.
+
+## KillLoot: findings
+
+`KillLoot_Calm.cfg` (the runner kills, the friend loots, no failure) passes; each finding has its fix model, and
+`KillLoot_Fixed.cfg` runs every setting at once (both fight, both loot, one failure) with every fix.
+
+### 1. Two players take the same stack from one body
+
+`KillLoot_LootRace.cfg`, `NoDupeAtRest`. The runner kills the NPC and takes the stack from the body; before the
+server's numbered change reaches the friend, the friend (whose copy has died by `kActorDied`) takes it too. The server
+numbers both takes (`takeContainerChange` checks nothing against the body; `Server.cpp:2879-2912` checks only shared
+storage) and each game's `removeitem` of the other's take finds nothing. Both inventories hold the stack. ContainerDoor finding A is the same for any container; this model adds a fix model for it.
+
+Suggested fix (`"lootcheck"`): the server keeps a body's count of shared loot (as it does for shared storage) and
+refuses a take past it; the refused game takes the item back out of the inventory, as `Drops` does with `TakeBack`.
+
+Rig repro: kill an NPC carrying ammo (real gunfire). Both players stand at the body, open it (E) and take all, in the
+same moment (`dcfast.sh both` sends the keys back to back). YES when both inventories gained the ammo (count before and
+after) and neither body shows it; NO when one of them gets nothing.
+
+### 2. A take while out of the session is never reported
+
+`KillLoot_LootOffline.cfg`, `NoDupeAtRest`. The friend's link fails (noticed: `ClientDrop`); in the seconds before the
+rejoin the friend takes the stack from the body. The take is not sent (`SendWorldEvents` sends only while welcomed,
+`Session.cpp:1338-1345`; `WorldSync::Reset` empties what waits). After the rejoin the runner's body still holds the
+stack, and the friend's inventory too. LoosePickup's finding B and JoinSync's finding 2 are the same for loose items and for containers.
+
+Suggested fix (`"lootkeep"`): keep each take until the server's echo of it comes back, and send the ones still kept
+after the next welcome in the session (the ledger knows which of its own came back).
+
+Rig repro: kill an NPC carrying ammo near the VM's player. `net drop` on the VM and, in the 5 s before it rejoins, open
+the body on the VM and take all. YES when, after the rejoin, the host's copy of the body still holds the ammo (the host
+can take it) while the VM's inventory has it.
+
+### 3. Two engines give kill XP for one kill
+
+`KillLoot_XpTwice.cfg`, `XpOnceAtRest`. Both players fight the runner's NPC. The friend's lethal blow kills its copy
+(not given back, `CopyHealth.h:25`): its engine gives the friend kill XP. Before the friend's damage or death reaches the
+runner, the runner's player kills the NPC in the runner's world: that engine gives the runner kill XP too. The server
+keeps one death and one credit (`CreditOnce` holds), but both engines' XP stand, and each is reported and shared
+(`Party.cpp:854-872`; `handleXp` doesn't check which kill). A second path, the one in the trace: the runner's player
+hits the NPC (`RunnerHit`), the friend's lethal blow kills its copy (`FriendKill`), and the friend's damage then fells
+the runner's NPC (`RecvDamage`) while the engine's last attacker there is the runner's player (`NpcHold.h:103-104`),
+whose engine gives the XP as well. TLC runs several workers, so a run can show either path.
+
+Suggested fix (`"xponce"`): kill XP follows the session's credit: a game whose player isn't the credited killer takes
+back the kill XP its engine gave for that NPC and doesn't report it (`kActorDied` and the welcome's dead list name the
+killer).
+
+Rig repro: both players shoot the same NPC (real gunfire; the host's may be injected). The host hits it first, then the
+VM kills it with one shot, or both fire their killing shot together. YES when both games' logs have `Party: our kill XP`
+(`Party.cpp:875`) for that kill while the kill feed (`Party.cpp:1290`) names one player.
+
+### Log events needed (KillLoot)
+
+| Action | Line needed (player N, NPC form id, kind, number) | Logged today |
+| --- | --- | --- |
+| `RunnerKill`, `FriendKill` | `<npc> died of player N's blow here` | in part: `WorldSync.cpp:1696` (a friend's blow); our own kill no |
+| `ReportXp` | `our kill XP <x> ... reported`, with the NPC | yes, `Party.cpp:875` (no NPC: the line would need it) |
+| `SrvDeath` | `server: death of <npc> from player N: kept (credit player K)` / `dropped` | dropped only, `Server.cpp:2539` |
+| `RecvDied` | `killed <npc> (died in another player's world)` | yes, `WorldSync.cpp:570`; kill feed `Party.cpp:1290` |
+| `SrvXp`, `RecvXp` | `server: player N's kill XP <x> relayed`; `+<x> XP, our share of player N's kill` | relay no; share yes, `Party.cpp:1233` |
+| `Loot`, `SrvTake`, `RecvChg` | `took <count> <item> from <container>` with the change's number | no (only gaps and catch-up: `WorldSync.cpp:3209`, `3222`, `3589`) |
+
+### Replay-testable code (KillLoot)
+
+`ContainerLedger.h` (`Ledger`, `Receiver`: `RecvChg`, `RecvWelcome`, `ClientDrop`), `LootSync.h` with `LootScope.h`
+(`Loot`: what a take reports; `tests/LootGame.h` is a stand-in game for it), `NpcHold.h` (`CreditOf`, `FriendsBlows`:
+`RecvDamage`), `CopyKill.h`, `XpClaim.h` and `common/CatchUpXp.h` are free of the game, with their tests
+(`ContainerLedgerTests`, `LootScopeTests`, `NpcHoldTests`, `CopyKillTests`, `XpClaimTests`, `CatchUpXpTests`). The
+server's `SrvDeath`, `SrvXp` and `SrvTake` run in `tests/ServerFixture.h`. The engine's kill XP and `removeitem` are the
+game's.
+
+## Workshop: what is modelled
+
+The host-owned shared settlement (`bSharedWorkshop`). A friend's build at one of the host's settlements is a numbered
+request the host's game performs on its own pieces (`WorkshopSync.cpp` `HandOver`, `OnRequest`, `MakeRequests`;
+`SharedWorkshop.h` `Requests`). Its answer makes the friend's piece their copy of the host's (`Adopt`); no answer in
+`ANSWER_WAIT` (15 s, `SharedWorkshop.h:123`) is taken as a refusal, and the friend keeps the piece as their own and
+reports it (`KeepOwn`). Every game places a copy of what the others report, unless a piece of its own of the same object
+stands at the spot (`WorkshopApply.h` `OursAt`). The server keeps every reported piece (`common/WorkshopStore.h`) and
+relays requests and answers. One spot: the friend builds one piece there, and the host may scrap its own. Two games:
+the host's (loopback, never fails) and the friend's.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `fPiece` | the friend's piece: `none`, `pending` (asked of the host), `kept` (their own, `KeepOwn`), `adopted` (their copy of the host's) | `SharedWorkshop::Pending`, `Adopt` |
+| `fCopyH` | the friend's world has a copy of the host's piece | `WorkshopApply` copies |
+| `fReq` | the request: `none`, `open`, `expired` (taken as refused) | `SharedWorkshop::Requests` |
+| `hPiece` | the host's piece: `none`, `making` (its 3D awaited), `built` | `MakeRequests` (`WorkshopSync.cpp:7281-7347`) |
+| `hCopyF` | the host's world has a copy of the friend's own piece | `WorkshopApply` copies |
+| `book` | the pieces the server keeps at the spot, by builder | `WorkshopStore` `built` |
+| `sIn`, `cState`, `c2s`, `s2c`, `nDisc` | the friend's link, as in ItemPickup | - |
+| `h2s`, `s2h` | the host's loopback link | - |
+| `asked`, `scrapped` | ghosts: the friend built; the host scrapped its piece | - |
+
+Constants: `MaxDisconnects`; the switches `Slow` (the host's answer can take longer than `ANSWER_WAIT` with the link
+up: a busy host) and `Silent` (the link can fail unnoticed past `ANSWER_WAIT`: the transport's timeout is 20 s,
+`SteamTransport.cpp:15`); `Fixes`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `FBuild` | `OnPlaced` (`WorkshopSync.cpp:786-796`) -> `HandOver` 5573-5665, `Requests::Open` (`SharedWorkshop.h:139`) |
+| `FExpire` | `Requests::Expire` (`SharedWorkshop.h:174`), the WARN at `WorkshopSync.cpp:7456`, `KeepOwn` 5441-5452 |
+| `FRecvAns` | `OnAnswer` (`WorkshopSync.cpp:8123-8129`: an answer to no open request is dropped), `Answered` 5524-5569 -> `Adopt` 5397-5438 |
+| `FRecvItem`, `FRecvGone` | `Session.cpp:976-985` -> `Apply` 10320 -> `WorkshopApply::Place` (`WorkshopApply.h:261-330`, `OursAt` 321-328), `Discard` 407-419 |
+| `FRecvWelcome` | `kWelcome` and the others' pieces (`Server.cpp` `sendWorkshop` 1429-1450) |
+| `FRecvOwn` | `kOwnWorkshopItems` (`sendOwnWorkshop` 1451; `Session.cpp:988-992` -> `AuditOwn`, `WorkshopAudit.h:16-24`): pieces our world lacks are reported gone (`Server.cpp:3592-3620`); a piece our world has that the list lacks is not looked for |
+| `HRecvReq` | `OnRequest` (`WorkshopSync.cpp:8061-8121`) |
+| `HFinish` | `FinishPiece`, the answer `kApplied` (6186-6189) and the piece's report (`ReportRef` 552), in either order |
+| `HRecvItem`, `HRecvGone`, `HScrap` | as `FRecvItem`; `OnDestroyed` 810-827 |
+| `SrvFromH` | `handleWorkshopAnswer` (`Server.cpp:3905-3920`: dropped if the friend is gone), `handleWorkshopItem` 3536-3587, `WorkshopStore::Report` (`WorkshopStore.h:78-122`) |
+| `SrvFromF` | `handleWorkshopRequest` (`Server.cpp:3874-3901`), `handleWorkshopItem` |
+| `SrvHello` | `welcome` 5206-5225, `sendWorkshop` at 2216, `sendOwnWorkshop` after the record 3727-3779 |
+| `ClientDrop` | `OnDisconnected` -> `WorkshopSync::Reset` (`WorkshopSync.cpp:10394-10402`: every copy removed), `ResetShared` 7546-7575: a build still waiting goes (`DropPending` 7488-7503), the requests are forgotten, a kept piece stays |
+| `ServerDrop`, `Rejoin` | as in ItemPickup; a hello not yet read when the game drops goes with its connection |
+
+Invariants, at rest (`Quiescent`: both ends in, nothing in flight, no piece being made, no request open): `OnceAtRest`
+(the piece at most once in each world and once in the server's book), `AgreeAtRest` (both worlds show the same, and the
+book says what they show), `NoLossAtRest` (a piece built and not scrapped stands in the host's world).
+
+### Left out
+
+Refusals (`SharedWorkshop::Refusal`: every request passes here), moves, wires and power, damage, storage (the shared
+pile and its last item: `StorageBook`, checked by the server and tested in `tests/StorageBookTests.cpp` and
+`tests/StorageGameTests.cpp`), the audit's look timings (`WorkshopAudit::CONFIRM`), loading a save, the friend's save
+(a friend's save keeps none of the host's pieces), settlers, more than one piece or spot, a third game.
+
+## Workshop: findings
+
+`Workshop_Calm.cfg` passes. Each finding has its fix model; `Workshop_Fixed.cfg` runs every setting at once (`Slow`,
+`Silent`, two link failures) with every fix.
+
+### 1. An answer later than 15 s leaves the piece twice in the server's book
+
+`Workshop_Slow.cfg`, `OnceAtRest`. The friend builds; the host's game is slow to answer, the request expires
+(`WorkshopSync.cpp:7456`), and the friend keeps the piece and reports it (`KeepOwn`). Then the host's game makes the
+piece and answers; the answer meets no open request and is dropped (`OnAnswer` 8123-8129). The server's book now holds
+the friend's piece and the host's at one spot: each world shows its own (a copy is not placed over a piece of one's
+own, `OursAt`), and a third player, or anyone after a reload, gets both. In another order (the friend's report before
+the host's piece is made) the host's world shows its piece and a copy of the friend's.
+
+Suggested fix (`"late"`): a `kApplied` for a request taken as refused still adopts the piece, and withdraws the
+friend's own report of it (a scrap of their own).
+
+Rig repro: the VM builds a piece at the host's settlement while the host's game is stalled for 16-19 s (shorter than
+the 20 s timeout): suspend the host's game process, place the piece on the VM (real input in workshop mode), resume. Or,
+in play, the host takes a long loading screen (fast travel) while the VM builds. YES when the VM's log has the
+`got no answer in 15 s` WARN and then the host's `built for player N` line, and the server keeps two pieces at the
+spot (seen after `net drop` on the VM and its rejoin: both placed in the VM's world, or the host's has a copy over its
+own); NO when the VM adopts (`is the host's piece now`).
+
+### 2. A build asked into a failing link vanishes
+
+`Workshop_Drop.cfg`, `NoLossAtRest`. The friend builds; the request is lost with the link (the server stops hearing
+the friend before it reads it); the friend's game notices the failure before 15 s and drops the waiting piece
+(`DropPending`, `WorkshopSync.cpp:7488-7503`: the host's copy is to come "if it was built"). It wasn't: after the rejoin
+no world has the piece, and the friend's materials are spent.
+
+Suggested fix (`"resend"`): a waiting build survives the drop (the piece stays, the request open) and is asked again
+after the welcome; the host's game answers again, without building twice, a request for a piece it made already.
+
+Rig repro: suspend the host's game process; within 10 s the VM places a piece at the host's settlement and then
+`net drop` on the VM (before 15 s). Resume the host after the VM's drop. YES when the VM's log has `still waiting for
+the host's answer, goes`, the host's log has no request line from that player, and after the rejoin neither world has
+the piece; NO when the host builds it (the request got through).
+
+### 3. A piece kept while the link fails unnoticed stands only in the friend's world
+
+`Workshop_Unnoticed.cfg`, `AgreeAtRest` (with finding 2's fix on, so finding 2 doesn't show first). The server stops
+hearing the friend; the friend builds, the request expires before the friend's game notices (15 s against the
+transport's 20 s), and the friend keeps the piece and reports it, into the dead link. The friend's game notices, keeps
+the piece, rejoins; the own-pieces list after the welcome lacks it, and the audit only looks for pieces the list has
+(`WorkshopAudit.h:16-24`). At rest the piece stands in the friend's world alone, in the host's settlement.
+
+Suggested fix (`"reask"`, with `"resend"`): at a link failure, a piece kept because its request expired waits again:
+it is asked anew after the welcome, and its own report, if the server kept it, is withdrawn by the audit. The host's
+game answers at once if it made the piece already, so the same fix covers finding 1 when its answer was lost with the
+link.
+
+Rig repro: suspend the host's game process for 25 s; while it is suspended the VM places a piece at the host's
+settlement. The VM's request expires at 15 s (the WARN), its game times out at 20 s and rejoins after the resume. YES
+when, after the rejoin, the piece stands in the VM's world and not in the host's (and no `built for player N` on the
+host); NO when the host has it.
+
+### Log events needed (Workshop)
+
+| Action | Line needed (player N, piece and workbench form ids, request number) | Logged today |
+| --- | --- | --- |
+| `FBuild` | `our <piece> ... asked of the host as request <seq>` | yes, `WorkshopSync.cpp:5663` |
+| `FExpire` | `request <seq> ... got no answer in 15 s: taken as refused` | yes, `WorkshopSync.cpp:7456` (WARN) |
+| `FRecvAns` | `request <seq> (...): <answer>` / `adopted as our copy` | yes, `5545`, `5435` |
+| `HRecvReq`, `HFinish` | `player N's request <seq> ...: <answer>`; `built for player N` | yes, `6189`, `7343` |
+| `SrvFromF`, `SrvFromH` | `server: player N's request <seq> to the host` / `answer <seq> dropped (player gone)` / piece kept or erased | no (only the audit's removals, `Server.cpp:3615`) |
+| `FRecvOwn` | `own pieces: <n> listed, <m> reported gone` | in part: `Server.cpp:3615` |
+| `ClientDrop` | `still waiting for the host's answer, goes`; `leaving: <n> copies removed` | yes, `7502`, `10402` |
+| `FRecvItem`, `HRecvItem` | `placed a copy of player N's <piece>` / `not placed: ours stands there` | no |
+
+### Replay-testable code (Workshop)
+
+`SharedWorkshop.h` (`Requests`: `FBuild`, `FExpire`, `FRecvAns`; `Judge`), `WorkshopApply.h` (`OursAt`, `Place`,
+`Discard`: `FRecvItem`, `HRecvItem`), `WorkshopAudit.h` (`FRecvOwn`) and `common/WorkshopStore.h` (the book: `SrvFromH`,
+`SrvFromF`, `SrvHello`) are free of the game, with `tests/SharedWorkshopTests.cpp`, `WorkshopApplyTests.cpp`,
+`WorkshopAuditTests.cpp` and `WorkshopStoreTests.cpp`; the server's relays run in `tests/ServerFixture.h`. `HandOver`,
+`Adopt`, `KeepOwn` and `MakeRequests` are in `WorkshopSync.cpp`, in the game.
+
+### A note on the link model
+
+The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a
+game dropping its connection and the server reading the new hello, what the server sends goes down the closed
+connection and is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game
+on a connection that game has closed; whether that hides or makes a trace there is not checked here. `Workshop.tla`'s
+`ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail before its welcome
+and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage` and `KillLoot`
+run one failure, where that can't happen.
