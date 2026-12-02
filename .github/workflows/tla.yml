@@ -77,6 +77,7 @@ jobs:
           export TLA2TOOLS="$RUNNER_TEMP/tla/tla2tools.jar"
           python3 tools/tla/vectors.py ItemPickup --check
           python3 tools/tla/vectors.py JoinSync --check
+          python3 tools/tla/vectors.py ContainerDoor --check
 
       # The log checker on its hand-written runs (specs/tla/README.md, "Checking a real run"): runs that fit, one with a
       # step the model forbids, one that ends in a dupe; each must give what specs/tla/trace/samples.txt says.

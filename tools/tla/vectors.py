@@ -193,7 +193,57 @@ def join_sync(hist):
     return lines
 
 
-FORMATTERS = {"ItemPickup": item_pickup, "JoinSync": join_sync}
+# ---- ContainerDoor: an ordinary container's moves (src/game/LootSync.h, the server's numbering) and a door's state
+# (src/game/DoorShare.h, the server's refStates) ----
+#
+# One trace per behaviour: "trace <k> <model>", then one line per step of the model (every action, the games' and the
+# server's):
+#   <act> <g> <msg> | <cnt> | <inv> | <door> | <said> | <heard> | <server> | <sent to 1> ; <sent to 2>
+# act    a game's step: take put changed toggle look refuse door; the server's: move report repeat (ContainerDoor.tla's
+#        Take Put RecvChanged Toggle Look, RecvDoor refused or taken, SrvMove SrvReport SrvRepeat); g the player (1, 2)
+# msg    what the step read, or what the game sent: m<d> (a move reported, -1 a take, +1 a put), c<d>:<p> (player p's
+#        move, numbered), r<s> (a door state reported), d<s>:<p> (a door's state naming its reporter p, 0: nobody), -
+# cnt    after the step, how many each game's copy of the container holds; inv how many each player carries
+# door   after the step, each game's door (1 open); said what its watcher last said or took; heard what it last heard
+#        (- nothing); server the server's door (- none)
+# sent   what each game was sent in the step, in order (a server's step only), as msg
+
+
+def _cd_who(p):
+    return 0 if p == "None" else _player(p)
+
+
+def _cd_msg(m):
+    t = m["t"]
+    if t == "move":
+        return f"m{m['d']:+d}"
+    if t == "changed":
+        return f"c{m['d']:+d}:{_cd_who(m['p'])}"
+    if t == "report":
+        return f"r{m['d']}"
+    if t == "door":
+        return f"d{m['d']}:{_cd_who(m['p'])}"
+    if t == "none":
+        return "-"
+    raise ValueError(f"a message ContainerDoor doesn't have: {t}")
+
+
+def _cd_state(v):
+    return "-" if v == "None" else str(v)
+
+
+def container_door(hist):
+    lines = []
+    for e in hist:
+        players = _players(e["cnt"])
+        each = lambda f, sep=" ": sep.join(_cd_state(e[f][q]) for q in players)
+        sent = " ; ".join(" ".join(_cd_msg(x) for x in e["sent"][q]) for q in players)
+        lines.append(f"{e['a']} {_player(e['g'])} {_cd_msg(e['m'])} | {each('cnt')} | {each('inv')} | {each('door', '')} | "
+                     f"{each('lastSent', '')} | {each('heard', '')} | {_cd_state(e['sDoor'])} | {sent}")
+    return lines
+
+
+FORMATTERS = {"ItemPickup": item_pickup, "JoinSync": join_sync, "ContainerDoor": container_door}
 
 
 def build(spec, traces, seed, depth):
