@@ -83,6 +83,38 @@ TEST("drop book: one claim per item until answered, again after the retry time, 
 	CHECK(claims.Size() == 0u);
 }
 
+TEST("drop book: a grant that comes while another take is being finished waits, in order, once each, and keeps its drop")
+{
+	// Two presses of Take answered in one frame (a server hitch bunched the grants): the second take must not replace the
+	// first, which would then never be judged (a dupe once the record lacks it, or a copy left blocked: a loss).
+	DropBook::GrantsWaiting waiting;
+	Protocol::DroppedItem   rada;
+	rada.dropId = 6;
+	rada.base = 0x00023742;
+	rada.count = 1;
+	CHECK(waiting.Empty());
+	CHECK(waiting.Add(6, rada));
+	CHECK(!waiting.Add(6, rada));  // a repeated claim's answer: it waits once
+	CHECK(waiting.Add(9, std::nullopt));
+	CHECK(!waiting.Add(0, std::nullopt));  // no drop
+	CHECK(waiting.Has(6) && waiting.Has(9) && !waiting.Has(7));
+	CHECK(waiting.Size() == 2u);
+	auto first = waiting.Next();
+	CHECK(first && first->dropId == 6u && first->drop && first->drop->base == 0x00023742u && first->drop->count == 1);
+	auto second = waiting.Next();
+	CHECK(second && second->dropId == 9u && !second->drop);
+	CHECK(!waiting.Next());
+	for (std::uint32_t id = 1; id <= DropBook::GrantsWaiting::MAX; ++id) {
+		CHECK(waiting.Add(id, std::nullopt));
+	}
+	CHECK(!waiting.Add(1000, std::nullopt));  // full: the caller gives it back
+	CHECK(waiting.TakeAll().size() == DropBook::GrantsWaiting::MAX);
+	CHECK(waiting.Empty());
+	CHECK(waiting.Add(1000, std::nullopt));
+	waiting.Clear();
+	CHECK(waiting.Size() == 0u);
+}
+
 TEST("drop book: a press on a friend's stand-in takes a copy at its feet, nearest first, the friend's own first, never ours, none out of reach")
 {
 	using DropBook::LyingCopy;

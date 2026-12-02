@@ -15,6 +15,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // The game-free half of giving items by dropping them (Drops): what may be given, when a dropped item has come to rest,
@@ -501,6 +502,62 @@ namespace DropBook
 
 		std::vector<In>    added;
 		std::vector<Scrap> scraps;
+	};
+
+	// ---- grants waiting for the take at hand ---------------------------------------------------------------
+
+	// One take is finished at a time (Drops' `taking`): it is judged done by our player's count of its base, read against the
+	// count when it began, and a second take started in the same frame would leave the first unjudged, so never recorded (a
+	// dupe at the next welcome, when the server lays out again what our record lacks) or never tried again (a loss). Two
+	// grants reach our game in one frame when our player pressed Take on two copies in quick succession and the server
+	// answered both at once (a hitch of the server, or the network bunching them). A grant that comes while another take is
+	// being finished waits here, in the order the grants came, and its take starts once that one is done (recorded or given
+	// back). Each keeps the drop as it lay, which its take needs. Full (MAX), a grant is not kept: the caller gives it back.
+	class GrantsWaiting
+	{
+	public:
+		static constexpr std::size_t MAX = 16;
+
+		// Keeps a grant of a_dropId; false (nothing kept) when it waits already, or the queue is full.
+		bool Add(std::uint32_t a_dropId, std::optional<Protocol::DroppedItem> a_drop)
+		{
+			if (a_dropId == 0 || Has(a_dropId) || waiting.size() >= MAX) {
+				return false;
+			}
+			waiting.push_back({ a_dropId, std::move(a_drop) });
+			return true;
+		}
+
+		[[nodiscard]] bool Has(std::uint32_t a_dropId) const
+		{
+			return std::ranges::any_of(waiting, [&](const Grant& a_grant) { return a_grant.dropId == a_dropId; });
+		}
+
+		// The oldest grant waiting, taken off the queue.
+		struct Grant
+		{
+			std::uint32_t                         dropId = 0;
+			std::optional<Protocol::DroppedItem> drop;
+		};
+		std::optional<Grant> Next()
+		{
+			if (waiting.empty()) {
+				return std::nullopt;
+			}
+			auto grant = std::move(waiting.front());
+			waiting.erase(waiting.begin());
+			return grant;
+		}
+
+		// Every grant waiting, taken off the queue (a save, a load or a link lost settles them).
+		std::vector<Grant> TakeAll() { return std::exchange(waiting, {}); }
+
+		[[nodiscard]] std::size_t Size() const { return waiting.size(); }
+		[[nodiscard]] bool        Empty() const { return waiting.empty(); }
+		void                      Clear() { waiting.clear(); }
+
+	private:
+		std::vector<Grant> waiting;  // oldest first
 	};
 
 	// ---- our drops the server hasn't confirmed ---------------------------------------------------------------
