@@ -7782,6 +7782,202 @@ namespace StageRules
 		return std::ranges::any_of(rows, [&](const QuickstartSet& a_row) { return a_done(static_cast<File>(a_row.byFile), a_row.byQuest, a_row.byStage); });
 	}
 
+	// A faction's kick-out that a player's kill of one of its own ran: the killer's own, as a quickstart is the typing
+	// player's (GitHub issue 761). Scribe Haylen and Knight Rhys are protected, so only the player can kill them: anything
+	// else knocks them down. A stray shot at a ghoul on top of one who is down kills her, and BoSKickOutCustomScript's
+	// OnDying (akKiller == Game.GetPlayer()) sets BoSKickOut 30, whose BoSKickOutScript.KickOut makes the Brotherhood the
+	// player's enemy and fails every one of its quests, Call to Arms among them. In one game that is the game's own rule,
+	// undone by a load of a save from before. Shared, it was every player's, and kept: the session holds every stage it is
+	// sent and sends them all again to each game that loads, so every hosting from a save before the death ran the
+	// kick-out again, for good. Such a kick-out (a row here, done in a game where the stage that sets it otherwise is not)
+	// is not reported, live or in the host's baseline, and neither is what its script set there (KILL_KICKOUT_SETS),
+	// while it is done in that game; a friend's, from a session kept before this (or an older game's), is not set either,
+	// nor what came with it (QuestSync.cpp: KillKickoutOwn, KillKickoutHeard). The killer's game stays out of the
+	// Brotherhood, as the game has it; the friends stay in it, and the death itself is shared as any (a protected NPC's,
+	// by a player's hand, kills the friends' copy too, WorldSync's CopyKill, with no killer named: no kick-out there).
+	// A kick-out the player chose (InstMassFusion 30, the side taken at Mass Fusion, which sets BoSKickOut 20 through
+	// KICKOUTS too) is still the chooser's for both (docs/DESIGN.md, the maintainer's choice of 2026-11-11).
+	// Read off tools/questscan.ps1 -NeverSet -Show '^BoSKickOut$': BoSKickOut 30 is set in play only by the death of a
+	// member its aliases hold by the player's hand (aliases 0, 1 and 5: Danse, Rhys, Haylen), and by DN084's
+	// quickstarts (kDebug, never shared); BoSKickOut 20 by such a death after the player joined (aliases 0 to 3, the
+	// last two DefaultAliasOnDeath with KilledBy filters) or by InstMassFusion 30. Other kick-outs a kill can run are
+	// not rows: their kill is the quest's own goal (Nuka-World's raider kick-out: Open Season's gang leaders), or the
+	// same stage is set by a line of dialogue the stages here cannot tell from a kill (the Railroad's RRKickOut 100).
+	struct KillKickout
+	{
+		std::uint8_t  file;          // File: the kick-out quest's
+		std::uint32_t quest;
+		std::uint16_t stage;
+		std::uint8_t  byFile = 0;    // the stage that sets it in play otherwise, a choice (byQuest 0: none): done in a game, the
+		std::uint32_t byQuest = 0;   // kick-out there is that stage's, not a kill's
+		std::uint16_t byStage = 0;
+	};
+	inline constexpr KillKickout KILL_KICKOUTS[] = {
+		{ 0, 0x16FF04, 20, 0, 0x15BD39, 30 },  // BoSKickOut 20 "Player Kicked Out": a member's death by the player's hand after joining, or InstMassFusion 30
+		{ 0, 0x16FF04, 30 },                   // BoSKickOut 30 "Player Kicked Out Pre-Join": Haylen's, Rhys's or Danse's death by the player's hand
+	};
+
+	// Whether a stage is a kick-out that a kill ran (KILL_KICKOUTS), in a game where a_done(File, quest, stage) says which
+	// stages are done: a row's, unless the stage that sets it otherwise is done there.
+	template <class Done>
+	[[nodiscard]] inline bool IsKillKickout(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Done&& a_done)
+	{
+		for (const auto& row : KILL_KICKOUTS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.stage == a_stage) {
+				return row.byQuest == 0 || !a_done(static_cast<File>(row.byFile), row.byQuest, row.byStage);
+			}
+		}
+		return false;
+	}
+
+	// What a kill's kick-out sets in the game where it ran: the stages its script sets, itself and through the stages it sets
+	// and the quests it starts (their start-up stages), as far down as the scan follows them, but not through a Stop (the
+	// shutdown stages run only on a quest that runs then: BoS303's 250 would reach the Minutemen's and the Institute's
+	// quests). The Brotherhood's quests failed (355, Call to Arms' 655) or set past, its places' scenes and markers. Not
+	// reported while their kick-out is done in that game and a kill's (IsKillKickout), nor set from a friend's with it
+	// (QuestSync.cpp). Generated with tools/questscan.ps1 -KillKickouts (KillKickoutScan in tools/questscan.cs; the calls
+	// it did not follow are listed after its rows: a companion's affinity stages, a radio scene's start). Sorted by file,
+	// quest and stage, then the kick-out's file, quest and stage: one row for each kick-out that sets the stage.
+	struct KillKickoutSet
+	{
+		std::uint8_t  file;    // File: the quest's whose stage the kick-out's script sets
+		std::uint32_t quest;
+		std::uint16_t stage;
+		std::uint8_t  byFile;  // File: the kick-out's (a KILL_KICKOUTS row)
+		std::uint32_t byQuest;
+		std::uint16_t byStage;
+	};
+	inline constexpr KillKickoutSet KILL_KICKOUT_SETS[] = {
+		{ 0, 0x02BF20, 355, 0, 0x16FF04, 20 },  // BoS200 355 <- BoSKickOut 20
+		{ 0, 0x02BF20, 355, 0, 0x16FF04, 30 },  // BoS200 355 <- BoSKickOut 30
+		{ 0, 0x02BF21, 355, 0, 0x16FF04, 20 },  // BoS201 355 <- BoSKickOut 20
+		{ 0, 0x02BF21, 355, 0, 0x16FF04, 30 },  // BoS201 355 <- BoSKickOut 30
+		{ 0, 0x04402C, 10, 0, 0x16FF04, 20 },  // BoSM02 10 <- BoSKickOut 20
+		{ 0, 0x04402C, 10, 0, 0x16FF04, 30 },  // BoSM02 10 <- BoSKickOut 30
+		{ 0, 0x04402C, 11, 0, 0x16FF04, 20 },  // BoSM02 11 <- BoSKickOut 20
+		{ 0, 0x04402C, 11, 0, 0x16FF04, 30 },  // BoSM02 11 <- BoSKickOut 30
+		{ 0, 0x04402C, 499, 0, 0x16FF04, 20 },  // BoSM02 499 <- BoSKickOut 20
+		{ 0, 0x04402C, 499, 0, 0x16FF04, 30 },  // BoSM02 499 <- BoSKickOut 30
+		{ 0, 0x04402C, 500, 0, 0x16FF04, 20 },  // BoSM02 500 <- BoSKickOut 20
+		{ 0, 0x04402C, 500, 0, 0x16FF04, 30 },  // BoSM02 500 <- BoSKickOut 30
+		{ 0, 0x0537FC, 355, 0, 0x16FF04, 20 },  // BoS201B 355 <- BoSKickOut 20
+		{ 0, 0x0537FC, 355, 0, 0x16FF04, 30 },  // BoS201B 355 <- BoSKickOut 30
+		{ 0, 0x0537FF, 5, 0, 0x16FF04, 20 },  // BoS202 5 <- BoSKickOut 20
+		{ 0, 0x0537FF, 5, 0, 0x16FF04, 30 },  // BoS202 5 <- BoSKickOut 30
+		{ 0, 0x0537FF, 355, 0, 0x16FF04, 20 },  // BoS202 355 <- BoSKickOut 20
+		{ 0, 0x0537FF, 355, 0, 0x16FF04, 30 },  // BoS202 355 <- BoSKickOut 30
+		{ 0, 0x05DDAB, 355, 0, 0x16FF04, 20 },  // BoS100 355 <- BoSKickOut 20
+		{ 0, 0x05DDAB, 355, 0, 0x16FF04, 30 },  // BoS100 355 <- BoSKickOut 30
+		{ 0, 0x06D646, 10, 0, 0x16FF04, 20 },  // DN084 10 <- BoSKickOut 20
+		{ 0, 0x06D646, 10, 0, 0x16FF04, 30 },  // DN084 10 <- BoSKickOut 30
+		{ 0, 0x06D646, 13, 0, 0x16FF04, 20 },  // DN084 13 <- BoSKickOut 20
+		{ 0, 0x06D646, 13, 0, 0x16FF04, 30 },  // DN084 13 <- BoSKickOut 30
+		{ 0, 0x06F08A, 10, 0, 0x16FF04, 20 },  // DN130 10 <- BoSKickOut 20
+		{ 0, 0x06F08A, 10, 0, 0x16FF04, 30 },  // DN130 10 <- BoSKickOut 30
+		{ 0, 0x06F08A, 11, 0, 0x16FF04, 20 },  // DN130 11 <- BoSKickOut 20
+		{ 0, 0x06F08A, 11, 0, 0x16FF04, 30 },  // DN130 11 <- BoSKickOut 30
+		{ 0, 0x06F102, 255, 0, 0x16FF04, 20 },  // BoS100Radio 255 <- BoSKickOut 20
+		{ 0, 0x06F102, 255, 0, 0x16FF04, 30 },  // BoS100Radio 255 <- BoSKickOut 30
+		{ 0, 0x06F5BB, 355, 0, 0x16FF04, 20 },  // BoSDialoguePoliceStation 355 <- BoSKickOut 20
+		{ 0, 0x06F5BB, 355, 0, 0x16FF04, 30 },  // BoSDialoguePoliceStation 355 <- BoSKickOut 30
+		{ 0, 0x06F5C1, 655, 0, 0x16FF04, 20 },  // BoS101 655 <- BoSKickOut 20
+		{ 0, 0x06F5C1, 655, 0, 0x16FF04, 30 },  // BoS101 655 <- BoSKickOut 30
+		{ 0, 0x087304, 10, 0, 0x16FF04, 20 },  // BoSM01Pointer 10 <- BoSKickOut 20
+		{ 0, 0x087304, 10, 0, 0x16FF04, 30 },  // BoSM01Pointer 10 <- BoSKickOut 30
+		{ 0, 0x087304, 11, 0, 0x16FF04, 20 },  // BoSM01Pointer 11 <- BoSKickOut 20
+		{ 0, 0x087304, 11, 0, 0x16FF04, 30 },  // BoSM01Pointer 11 <- BoSKickOut 30
+		{ 0, 0x09FF4E, 355, 0, 0x16FF04, 20 },  // BoS203 355 <- BoSKickOut 20
+		{ 0, 0x09FF4E, 355, 0, 0x16FF04, 30 },  // BoS203 355 <- BoSKickOut 30
+		{ 0, 0x0ADCE5, 10, 0, 0x16FF04, 20 },  // BoSM04 10 <- BoSKickOut 20
+		{ 0, 0x0ADCE5, 10, 0, 0x16FF04, 30 },  // BoSM04 10 <- BoSKickOut 30
+		{ 0, 0x0ADCE5, 11, 0, 0x16FF04, 20 },  // BoSM04 11 <- BoSKickOut 20
+		{ 0, 0x0ADCE5, 11, 0, 0x16FF04, 30 },  // BoSM04 11 <- BoSKickOut 30
+		{ 0, 0x0ADCE5, 254, 0, 0x16FF04, 20 },  // BoSM04 254 <- BoSKickOut 20
+		{ 0, 0x0ADCE5, 254, 0, 0x16FF04, 30 },  // BoSM04 254 <- BoSKickOut 30
+		{ 0, 0x0ADCE5, 255, 0, 0x16FF04, 20 },  // BoSM04 255 <- BoSKickOut 20
+		{ 0, 0x0ADCE5, 255, 0, 0x16FF04, 30 },  // BoSM04 255 <- BoSKickOut 30
+		{ 0, 0x0ADCE7, 10, 0, 0x16FF04, 20 },  // DN053 10 <- BoSKickOut 20
+		{ 0, 0x0ADCE7, 10, 0, 0x16FF04, 30 },  // DN053 10 <- BoSKickOut 30
+		{ 0, 0x0ADCE7, 255, 0, 0x16FF04, 20 },  // DN053 255 <- BoSKickOut 20
+		{ 0, 0x0ADCE7, 255, 0, 0x16FF04, 30 },  // DN053 255 <- BoSKickOut 30
+		{ 0, 0x0AE51C, 355, 0, 0x16FF04, 20 },  // BoS301 355 <- BoSKickOut 20
+		{ 0, 0x0AE51C, 355, 0, 0x16FF04, 30 },  // BoS301 355 <- BoSKickOut 30
+		{ 0, 0x0B1D79, 10, 0, 0x16FF04, 20 },  // BoSM01 10 <- BoSKickOut 20
+		{ 0, 0x0B1D79, 10, 0, 0x16FF04, 30 },  // BoSM01 10 <- BoSKickOut 30
+		{ 0, 0x0B1D79, 11, 0, 0x16FF04, 20 },  // BoSM01 11 <- BoSKickOut 20
+		{ 0, 0x0B1D79, 11, 0, 0x16FF04, 30 },  // BoSM01 11 <- BoSKickOut 30
+		{ 0, 0x0B1D79, 12, 0, 0x16FF04, 20 },  // BoSM01 12 <- BoSKickOut 20
+		{ 0, 0x0B1D79, 12, 0, 0x16FF04, 30 },  // BoSM01 12 <- BoSKickOut 30
+		{ 0, 0x0B3562, 10, 0, 0x16FF04, 20 },  // BoSM01Postquest 10 <- BoSKickOut 20
+		{ 0, 0x0B3562, 10, 0, 0x16FF04, 30 },  // BoSM01Postquest 10 <- BoSKickOut 30
+		{ 0, 0x0B3562, 11, 0, 0x16FF04, 20 },  // BoSM01Postquest 11 <- BoSKickOut 20
+		{ 0, 0x0B3562, 11, 0, 0x16FF04, 30 },  // BoSM01Postquest 11 <- BoSKickOut 30
+		{ 0, 0x0B3562, 15, 0, 0x16FF04, 20 },  // BoSM01Postquest 15 <- BoSKickOut 20
+		{ 0, 0x0B3562, 15, 0, 0x16FF04, 30 },  // BoSM01Postquest 15 <- BoSKickOut 30
+		{ 0, 0x0B3562, 19, 0, 0x16FF04, 20 },  // BoSM01Postquest 19 <- BoSKickOut 20
+		{ 0, 0x0B3562, 19, 0, 0x16FF04, 30 },  // BoSM01Postquest 19 <- BoSKickOut 30
+		{ 0, 0x0B9F9D, 355, 0, 0x16FF04, 20 },  // BoS302 355 <- BoSKickOut 20
+		{ 0, 0x0B9F9D, 355, 0, 0x16FF04, 30 },  // BoS302 355 <- BoSKickOut 30
+		{ 0, 0x0BACE9, 10, 0, 0x16FF04, 20 },  // BoSM01DistressSignals 10 <- BoSKickOut 20
+		{ 0, 0x0BACE9, 10, 0, 0x16FF04, 30 },  // BoSM01DistressSignals 10 <- BoSKickOut 30
+		{ 0, 0x0FDC8C, 355, 0, 0x16FF04, 20 },  // BoS303 355 <- BoSKickOut 20
+		{ 0, 0x0FDC8C, 355, 0, 0x16FF04, 30 },  // BoS303 355 <- BoSKickOut 30
+		{ 0, 0x107A1C, 355, 0, 0x16FF04, 20 },  // BoS302B 355 <- BoSKickOut 20
+		{ 0, 0x107A1C, 355, 0, 0x16FF04, 30 },  // BoS302B 355 <- BoSKickOut 30
+		{ 0, 0x112D10, 10, 0, 0x16FF04, 20 },  // DN165 10 <- BoSKickOut 20
+		{ 0, 0x112D10, 10, 0, 0x16FF04, 30 },  // DN165 10 <- BoSKickOut 30
+		{ 0, 0x112D10, 11, 0, 0x16FF04, 20 },  // DN165 11 <- BoSKickOut 20
+		{ 0, 0x112D10, 11, 0, 0x16FF04, 30 },  // DN165 11 <- BoSKickOut 30
+		{ 0, 0x112D10, 30, 0, 0x16FF04, 20 },  // DN165 30 <- BoSKickOut 20
+		{ 0, 0x112D10, 30, 0, 0x16FF04, 30 },  // DN165 30 <- BoSKickOut 30
+		{ 0, 0x13C640, 355, 0, 0x16FF04, 20 },  // BoS204 355 <- BoSKickOut 20
+		{ 0, 0x13C640, 355, 0, 0x16FF04, 30 },  // BoS204 355 <- BoSKickOut 30
+		{ 0, 0x142EDC, 10, 0, 0x16FF04, 20 },  // BoSM00 10 <- BoSKickOut 20
+		{ 0, 0x142EDC, 10, 0, 0x16FF04, 30 },  // BoSM00 10 <- BoSKickOut 30
+		{ 0, 0x142EDC, 11, 0, 0x16FF04, 20 },  // BoSM00 11 <- BoSKickOut 20
+		{ 0, 0x142EDC, 11, 0, 0x16FF04, 30 },  // BoSM00 11 <- BoSKickOut 30
+		{ 0, 0x142EDC, 255, 0, 0x16FF04, 20 },  // BoSM00 255 <- BoSKickOut 20
+		{ 0, 0x142EDC, 255, 0, 0x16FF04, 30 },  // BoSM00 255 <- BoSKickOut 30
+		{ 0, 0x145528, 10, 0, 0x16FF04, 20 },  // BoSM01DanseOverrides 10 <- BoSKickOut 20
+		{ 0, 0x145528, 10, 0, 0x16FF04, 30 },  // BoSM01DanseOverrides 10 <- BoSKickOut 30
+		{ 0, 0x145722, 10, 0, 0x16FF04, 20 },  // BoSM04Postquest 10 <- BoSKickOut 20
+		{ 0, 0x145722, 10, 0, 0x16FF04, 30 },  // BoSM04Postquest 10 <- BoSKickOut 30
+		{ 0, 0x145722, 11, 0, 0x16FF04, 20 },  // BoSM04Postquest 11 <- BoSKickOut 20
+		{ 0, 0x145722, 11, 0, 0x16FF04, 30 },  // BoSM04Postquest 11 <- BoSKickOut 30
+		{ 0, 0x145722, 255, 0, 0x16FF04, 20 },  // BoSM04Postquest 255 <- BoSKickOut 20
+		{ 0, 0x145722, 255, 0, 0x16FF04, 30 },  // BoSM04Postquest 255 <- BoSKickOut 30
+		{ 0, 0x16FF04, 255, 0, 0x16FF04, 20 },  // BoSKickOut 255 <- BoSKickOut 20
+		{ 0, 0x16FF04, 255, 0, 0x16FF04, 30 },  // BoSKickOut 255 <- BoSKickOut 30
+		{ 0, 0x173ED9, 59, 0, 0x16FF04, 20 },  // BoS304 59 <- BoSKickOut 20
+		{ 0, 0x173ED9, 59, 0, 0x16FF04, 30 },  // BoS304 59 <- BoSKickOut 30
+		{ 0, 0x173ED9, 355, 0, 0x16FF04, 20 },  // BoS304 355 <- BoSKickOut 20
+		{ 0, 0x173ED9, 355, 0, 0x16FF04, 30 },  // BoS304 355 <- BoSKickOut 30
+		{ 0, 0x1826BF, 355, 0, 0x16FF04, 20 },  // BoS000 355 <- BoSKickOut 20
+		{ 0, 0x1826BF, 355, 0, 0x16FF04, 30 },  // BoS000 355 <- BoSKickOut 30
+		{ 0, 0x182EAE, 355, 0, 0x16FF04, 20 },  // BoS305 355 <- BoSKickOut 20
+		{ 0, 0x182EAE, 355, 0, 0x16FF04, 30 },  // BoS305 355 <- BoSKickOut 30
+		{ 0, 0x1A7BD2, 10, 0, 0x16FF04, 20 },  // BoS101POI 10 <- BoSKickOut 20
+		{ 0, 0x1A7BD2, 10, 0, 0x16FF04, 30 },  // BoS101POI 10 <- BoSKickOut 30
+		{ 0, 0x1A7BD2, 30, 0, 0x16FF04, 20 },  // BoS101POI 30 <- BoSKickOut 20
+		{ 0, 0x1A7BD2, 30, 0, 0x16FF04, 30 },  // BoS101POI 30 <- BoSKickOut 30
+		{ 0, 0x1A7BD2, 255, 0, 0x16FF04, 20 },  // BoS101POI 255 <- BoSKickOut 20
+		{ 0, 0x1A7BD2, 255, 0, 0x16FF04, 30 },  // BoS101POI 255 <- BoSKickOut 30
+		{ 0, 0x1B2B08, 355, 0, 0x16FF04, 20 },  // BoSFFMaster 355 <- BoSKickOut 20
+		{ 0, 0x1B2B08, 355, 0, 0x16FF04, 30 },  // BoSFFMaster 355 <- BoSKickOut 30
+		{ 0, 0x2269A9, 355, 0, 0x16FF04, 20 },  // BoSStoragePointer 355 <- BoSKickOut 20
+		{ 0, 0x2269A9, 355, 0, 0x16FF04, 30 },  // BoSStoragePointer 355 <- BoSKickOut 30
+	};
+
+	// Whether a stage is one that a kill's kick-out (IsKillKickout) sets (KILL_KICKOUT_SETS), with a_kickout(File, quest,
+	// stage) saying whether that kick-out stage counts (done in this game and a kill's; or, for a friend's, sent with it).
+	template <class Kickout>
+	[[nodiscard]] inline bool SetByKillKickout(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Kickout&& a_kickout)
+	{
+		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest, a_stage };
+		const auto rows = std::ranges::equal_range(KILL_KICKOUT_SETS, key, {}, [](const KillKickoutSet& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage }; });
+		return std::ranges::any_of(rows, [&](const KillKickoutSet& a_row) { return a_kickout(static_cast<File>(a_row.byFile), a_row.byQuest, a_row.byStage); });
+	}
+
 	// Where a quest whose stages are steps in order goes on from a LOWER stage after a higher one: the higher stage's
 	// script sets a lower stage of its own quest, and that one shows an objective nothing on the way closes, so the
 	// quest's next steps are numbered from the lower stage up. The Detective Case Files' MS07 99 (back in Valentine's

@@ -317,6 +317,9 @@ namespace QuestSync
 		std::uint32_t                                    debugDropped = 0;    // a developer's quickstart's, never shared (StageRules::IsDebug)
 		std::uint32_t                                    debugKept = 0;       // a developer's quickstart done in this game, not reported
 		std::uint32_t                                    quickstartSet = 0;   // set by a quickstart done in this game, not reported (StageRules::QUICKSTART_SETS)
+		std::uint32_t                                    killKickoutKept = 0;     // a kick-out this game's player's kill ran, or what its script set: not reported (StageRules::KILL_KICKOUTS)
+		std::uint32_t                                    killKickoutDropped = 0;  // a friend's such, from a session kept before or an older game: not set
+		std::unordered_set<std::uint64_t>                heard;  // every stage another game or the session sent since the last load (KillKickoutHeard)
 		std::uint32_t                                    othersMemory = 0;    // the memory's stages done here, whose player isn't in it: not reported (OthersMemory)
 		std::unordered_set<std::uint32_t>                perGameDropped;      // side quests each game fills its own way (PerGame), logged once
 		std::uint32_t                                    completed = 0;
@@ -956,6 +959,47 @@ namespace QuestSync
 		{
 			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
 			return file && StageRules::SetByQuickstart(*file, a_quest->GetFormID() & 0x00FFFFFF, a_stage, QuickstartDone);
+		}
+
+		// A kick-out this game's player's kill ran (StageRules::IsKillKickout: BoSKickOut 30, or 20 without Mass Fusion's
+		// choice), or a stage its script set (KILL_KICKOUT_SETS) while that kick-out is done here: the killer's own, not
+		// reported, live or in the host's baseline, as a quickstart's (StageRules.h says why). The kick-out reads done as it is
+		// set, before its script sets the others. Only a stage with a row looks anything up.
+		bool KillKickoutOwn(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto file = Official::IsOfficialForm(a_quest) ? FileOf(a_quest) : std::nullopt;
+			if (!file) {
+				return false;
+			}
+			const auto local = a_quest->GetFormID() & 0x00FFFFFF;
+			return StageRules::IsKillKickout(*file, local, a_stage, QuickstartDone) ||
+			       StageRules::SetByKillKickout(*file, local, a_stage, [](StageRules::File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage) {
+				       return QuickstartDone(a_by, a_byQuest, a_byStage) && StageRules::IsKillKickout(a_by, a_byQuest, a_byStage, QuickstartDone);
+			       });
+		}
+
+		// Whether another game or the session sent that stage (its file, quest and stage) since the last load.
+		bool Heard(StageRules::File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto by = handler ? handler->LookupForm<RE::TESQuest>(a_byQuest, StageRules::FileName(a_by)) : nullptr;
+			return by && heard.contains(Key(by->GetFormID(), a_byStage));
+		}
+
+		// A friend's kick-out that their kill ran, or a stage its script set that came with it: theirs, not set here. Only a
+		// session kept before such kick-outs were the killer's own has them (or an older game's report), and every hosting
+		// from a save before the death ran the kick-out again. A kick-out sent is a kill's unless the stage that sets it
+		// otherwise (Mass Fusion's choice) is done here or was sent too; a stage of its script's is dropped only with such a
+		// kick-out sent as well, whichever of them came first: judged as it comes up to be set, the session's whole list in.
+		bool KillKickoutHeard(StageRules::File a_file, std::uint32_t a_local, std::uint16_t a_stage)
+		{
+			const auto doneOrHeard = [](StageRules::File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage) {
+				return QuickstartDone(a_by, a_byQuest, a_byStage) || Heard(a_by, a_byQuest, a_byStage);
+			};
+			return StageRules::IsKillKickout(a_file, a_local, a_stage, doneOrHeard) ||
+			       StageRules::SetByKillKickout(a_file, a_local, a_stage, [&](StageRules::File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage) {
+				       return Heard(a_by, a_byQuest, a_byStage) && StageRules::IsKillKickout(a_by, a_byQuest, a_byStage, doneOrHeard);
+			       });
 		}
 
 		// Whether a stage of this quest goes on from a lock stage set here (MQ206's 1000, 1050 and 1200
@@ -2399,6 +2443,15 @@ namespace QuestSync
 			}
 			const auto  file = FileOf(quest);
 			const auto  local = a_quest & 0x00FFFFFF;
+			// A friend's kick-out that their kill ran, or what its script set that came with it (StageRules::KILL_KICKOUTS): theirs.
+			if (file && KillKickoutHeard(*file, local, a_stage)) {
+				if (killKickoutDropped++ == 0) {
+					REX::INFO("QuestSync: not setting {:08X} '{}' stage {}: a faction's kick-out another player's kill ran, or what its script set, is that player's own "
+							  "(kept in a session from before that was so; and any more like it)",
+						a_quest, name ? name : "", a_stage);
+				}
+				return StageLog::Set::kSkipped;
+			}
 			// Whether the quest wasn't running before this stage: it isn't, or the game's own start started it for this stage
 			// at the last poll (an event-scoped quest, StartsFromFriend), which ran its start-up stages and left this one to set.
 			const bool  startedForIt = eventStartedFor.contains(Key(a_quest, a_stage));
@@ -3310,6 +3363,7 @@ namespace QuestSync
 			std::size_t quests = 0;
 			std::size_t left = 0;
 			std::size_t byQuickstart = 0;
+			std::size_t byKill = 0;
 			for (const auto quest : AllQuests()) {
 				if (!quest || !Shareable(quest) || (quest->GetFormID() >> 24) == 0xFF || (IsStory(quest) && !Story::Shared()) || (SafeOnly(quest) && !SafeShared())) {
 					continue;
@@ -3333,6 +3387,10 @@ namespace QuestSync
 						++byQuickstart;
 						continue;  // ... and so is what its script set: the save has the quickstart done, whenever it was typed
 					}
+					if (KillKickoutOwn(quest, stage)) {
+						++byKill;
+						continue;  // a kick-out this game's player's kill ran, and what its script set: that player's own
+					}
 					if (DoorsStage(quest, stage)) {
 						continue;  // ScriptDoors'
 					}
@@ -3343,9 +3401,10 @@ namespace QuestSync
 					}
 				}
 			}
-			REX::INFO("QuestSync: the session starts from this game's story: {} stages of {} quests{}{}", baseline.size(), quests,
+			REX::INFO("QuestSync: the session starts from this game's story: {} stages of {} quests{}{}{}", baseline.size(), quests,
 				left ? std::format(" ({} more left out)", left) : std::string(),
-				byQuickstart ? std::format(" ({} not shared: a developer's quickstart set at this game's console set them)", byQuickstart) : std::string());
+				byQuickstart ? std::format(" ({} not shared: a developer's quickstart set at this game's console set them)", byQuickstart) : std::string(),
+				byKill ? std::format(" ({} not shared: a faction's kick-out this game's player's kill ran, and what it set)", byKill) : std::string());
 		}
 	}
 
@@ -3490,6 +3549,7 @@ namespace QuestSync
 		if (!Config::Get().syncQuests) {
 			return;
 		}
+		heard.insert(Key(a_stage.quest, a_stage.stage));  // before any filter: a kick-out dropped here still says its stages came with it
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest);
 		// A side quest whose targets each game picks itself (an older game's report, or a session file's from before).
 		if (quest && Official::IsOfficialForm(quest) && PerGame(quest)) {
@@ -3828,7 +3888,8 @@ namespace QuestSync
 				const char* name = quest->GetFullName();
 				// Not one that a console quickstart finished here (its current stage is one the quickstart's script set): that is
 				// this game's only, as the stage is, and the friends get no "completed" line for it.
-				if (done && report && !byOther && name && *name && (id >> 24) != 0xFF && !Unordered(quest) && !SetByQuickstart(quest, quest->currentStage)) {
+				if (done && report && !byOther && name && *name && (id >> 24) != 0xFF && !Unordered(quest) && !SetByQuickstart(quest, quest->currentStage) &&
+					!KillKickoutOwn(quest, quest->currentStage)) {
 					outgoing.Add(Protocol::Encode(Protocol::QuestDone{ 0, id }, Protocol::MessageType::kReportQuestDone), false, SafeOnly(quest));
 					++completed;
 				}
@@ -3930,6 +3991,15 @@ namespace QuestSync
 					}
 					continue;
 				}
+				if (KillKickoutOwn(quest, stage)) {
+					// A kick-out this player's kill ran is theirs, as the game has it: shared and kept, it ran again in every game
+					// that loaded a save from before the death, for good (StageRules::KILL_KICKOUTS).
+					if (killKickoutKept++ == 0) {
+						REX::INFO("QuestSync: not reporting {:08X} stage {}: a faction's kick-out this game's player's kill ran, or what its script set, is that player's own (and any more like it)",
+							id, stage);
+					}
+					continue;
+				}
 				if (DoorsStage(quest, stage)) {
 					continue;  // ScriptDoors reports it
 				}
@@ -3984,6 +4054,7 @@ namespace QuestSync
 	{
 		outgoing.NewSession();
 		cameLive.clear();  // another session: its stages are its own catch-up
+		heard.clear();
 		RadiantSync::OnServerChanged();
 		EncounterRuns::Clear();
 		PlacedScenes::OnServerChanged();
@@ -4075,6 +4146,7 @@ namespace QuestSync
 		waited.clear();
 		liveAt.clear();
 		cameLive.clear();
+		heard.clear();
 		offers.clear();
 		caughtUpNames.clear();
 		warnedAt.reset();
@@ -4203,8 +4275,8 @@ namespace QuestSync
 
 	std::string Describe()
 	{
-		return std::format("quests: reported={} baseline={} applied={} caughtUp={} startedHere={} waiting={} setting={} gaveUp={} skipped={} openingStages={} debugStages={} debugKept={} quickstartSet={} othersMemory={} unknown={} refused={} completed={} repaired={} released={} waivedPrices={}{} eachStages={} drivenStages={} newBodies={} bodiesResumed={} adopted={} mirrorTimers={} hostileHeld={} hostileWaiting={} hostileApplied={} unsent={} unstarted={}{}",
-			reported, baselined, applied, caughtUp, startedHere.size(), waiting.Size(), waiting.Setting(), gaveUp, skipped, openingDropped, debugDropped, debugKept, quickstartSet, othersMemory, unknown, refused, completed, repaired, released,
+		return std::format("quests: reported={} baseline={} applied={} caughtUp={} startedHere={} waiting={} setting={} gaveUp={} skipped={} openingStages={} debugStages={} debugKept={} quickstartSet={} killKickoutKept={} killKickoutDropped={} othersMemory={} unknown={} refused={} completed={} repaired={} released={} waivedPrices={}{} eachStages={} drivenStages={} newBodies={} bodiesResumed={} adopted={} mirrorTimers={} hostileHeld={} hostileWaiting={} hostileApplied={} unsent={} unstarted={}{}",
+			reported, baselined, applied, caughtUp, startedHere.size(), waiting.Size(), waiting.Setting(), gaveUp, skipped, openingDropped, debugDropped, debugKept, quickstartSet, killKickoutKept, killKickoutDropped, othersMemory, unknown, refused, completed, repaired, released,
 			waivedPrices, waiver.On() ? " (one waived now)" : "", eachStages, drivenStages, newBodies, bodiesResumed, adopted, mirrorTimers, hostileHeld, hostileWaits.Size(), hostileApplied, outgoing.Size(), unstarted.Size(), locked ? " locked" : "") +
 		       std::format(" carriedSent={} carriedSet={} carriedSkipped={} carriedDropped={} carriedWaiting={}", carriedSent, carriedSet, carriedSkipped, carriedDropped, carriedValues.size()) +
 		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs) +

@@ -4251,7 +4251,7 @@ battles) stays sQuests = safe's.
 
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is
-the chooser's for both): the Brotherhood's kick-out BoSKickOut (its 20, and 30 for Mass Fusion's: the player out of the
+the chooser's for both; one a player's kill ran is the killer's own, "A kick-out a player's kill ran is the killer's own" below): the Brotherhood's kick-out BoSKickOut (its 20, and 30 for Mass Fusion's: the player out of the
 faction and its enemy, their quests failed, the airport's workshop and the vertibird rides taken), its soft expulsion
 BoSKickOutSoft (their quests failed or set past, no faction turned: up to 0.16.1 denied by hand as "their companion's
 too", which its script does not do), the Railroad's RRKickOut (100: the player its enemy, its people made mortal, 300 its
@@ -4490,6 +4490,42 @@ fight writes it), so -NeverSet lists the counter as a setter. They are marked on
 quickstarts only. A stage play never sets changes nothing in play when marked, and what one sets is the typing
 player's own only while it is done in that game (QUICKSTART_SETS), so a stage the fight sets in play is shared as
 before.
+
+### A kick-out a player's kill ran is the killer's own (StageRules::KILL_KICKOUTS, KILL_KICKOUT_SETS, QuestSync.cpp)
+
+GitHub issue 761 (0.27.0): on the way to Call to Arms, Scribe Haylen died in one player's game; the players loaded saves
+from before her death, and every time they hosted again the HUD said the Brotherhood had turned on the group and Call to
+Arms failed. Haylen and Knight Rhys are protected (ACBS 0x800): the engine lets only the player kill them (its
+CanKillMe: an essential actor never dies; a protected one only with the player as the killer), so ghouls knock them
+down, and a player's shot at one who is down kills her. Her alias in BoSKickOut runs BoSKickOutCustomScript.OnDying,
+which for akKiller == Game.GetPlayer() sets BoSKickOut 30 ("Player Kicked Out Pre-Join"; 20 after joining), and its
+script (BoSKickOutScript.KickOut) makes the Brotherhood the player's enemy and fails or sets past every one of its
+quests: Fire Support's 355, Call to Arms' 655. In one game that is the game's rule, and a load of a save from before
+undoes it. In a session BoSKickOut is shared (SILENT's: "a faction's kick-out is the chooser's for both", above), so
+the stage and the 59 its script set went to the session, which keeps every stage it is sent and sends them all again
+to each game that loads: every hosting from a save before the death ran the kick-out again, for good.
+
+The rule now: a faction's kick-out that a player's kill of the faction's own ran is the killer's own, as a console
+quickstart is the typing player's. KILL_KICKOUTS has the kick-outs, read off tools/questscan.ps1 -NeverSet: BoSKickOut
+30, which play sets only by Haylen's, Rhys's or Danse's death by the player's hand (and DN084's quickstarts), and
+BoSKickOut 20, which play sets by a member's death by the player's hand after joining, or by InstMassFusion 30, the side
+taken at Mass Fusion: done in a game, that choice makes the kick-out its own, the chooser's for both as before.
+KILL_KICKOUT_SETS has what their script sets (tools/questscan.ps1 -KillKickouts: MoveScan.Sets as for a quickstart, but
+not through a Stop, whose shutdown stages run only on a quest that runs then: BoS303's 250 would reach the Minutemen's
+and the Institute's quests, and BoS303 runs only late in the story). While such a kick-out is done in a game and a
+kill's there, that game reports neither it nor what its script set, live or in its baseline, nor a "completed" line
+for them. A friend's that comes all the same, from a session file kept before this or an older game, is not set, and
+neither is a stage of its script's that came with it (judged as it comes up to be set, so the whole catch-up is in:
+the session keeps stages in the order they were reported, and the kick-out's poll can report the stages it set before
+it). So a session stuck before this frees itself: the host's next load from a save before the death gets no kick-out.
+
+What it does: the killer's game stays out of the Brotherhood, as the game has it; the friends stay in it. The death is
+shared as any (WorldSync, CopyKill): a protected NPC's death by a player's hand kills the friends' copies too, with a
+console kill that names no killer, so no kick-out runs there. A death by anything else is no death at all for a
+protected NPC: the game knocks them down, and a death the session replays (no killer named) leaves a protected NPC
+standing (CopyKill::Protection::kKept). Not rows: kick-outs whose kill is the quest's own goal (Nuka-World's raider
+kick-out, Open Season's gang leaders, shared as story progress), and a kick-out a line of dialogue sets as well as a
+kill (the Railroad's RRKickOut 100), which the stages cannot tell apart.
 
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 

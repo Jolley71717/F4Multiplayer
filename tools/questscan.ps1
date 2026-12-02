@@ -85,7 +85,7 @@
 # quest goes on to afterwards (read by hand there, NEXT): a friend's such stage is then taken although it is below the
 # quest's current stage.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$KillKickouts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack,
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
@@ -104,12 +104,13 @@ if ($Actors) { [ParentScan]::Actors($Data, [string[]]$Actors); return }
 if ($Companion) { [CompanionScan]::Run($Data, $filter, $stageRules, [string[]]$Quests); return }
 if ($Globals) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [GlobalScan]::Run(($Quests -join '|')); return }  # one -Quests for both scans: a list here is alternatives
 if ($StoryEvents) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [StoryEventScan]::Run($radiants, (Join-Path $PSScriptRoot '..\common\AttackBook.h'), ($Quests -join '|')); return }
-if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
-if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $KillKickouts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
+if ($Safe -or $Hostile -or $Quickstarts -or $KillKickouts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
 if ($Own) { [RuleScan]::OwnStages($Data); return }
 if ($Hostile) { [HostileScan]::Run($Data); return }
 if ($HostileActors) { [ActorScan]::Run($Data); return }
 if ($Quickstarts) { [QuickstartScan]::Run($Data); return }
+if ($KillKickouts) { [KillKickoutScan]::Run($Data); return }
 if ($GoesBack) { [OrderScan]::Run($Data); return }
 if ($NeverSet) { [ParentScan]::NeverSet($Data, $Show); return }
 if ($Moves) { [MoveScan]::Run($Data) }

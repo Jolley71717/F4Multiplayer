@@ -3651,3 +3651,81 @@ TEST("stage rules: the cult and Virgil's lab (SAFE's): what only the chooser's g
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 55));
 	CHECK(!SetsAnother(File::kFallout4, VIRGIL, 60));
 }
+
+namespace
+{
+	// StageRules::IsKillKickout in a game where these stages of Fallout4.esm's quests are done.
+	bool IsKillKickoutWith(std::uint32_t a_quest, std::uint16_t a_stage, Pairs a_done)
+	{
+		return StageRules::IsKillKickout(File::kFallout4, a_quest, a_stage, [&](File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage) {
+			return a_by == File::kFallout4 && std::ranges::find(a_done, std::pair{ a_byQuest, a_byStage }) != a_done.end();
+		});
+	}
+
+	// StageRules::SetByKillKickout with these kick-outs counted (done here and a kill's).
+	bool SetByKillKickoutWith(std::uint32_t a_quest, std::uint16_t a_stage, Pairs a_kickouts)
+	{
+		return StageRules::SetByKillKickout(File::kFallout4, a_quest, a_stage, [&](File a_by, std::uint32_t a_byQuest, std::uint16_t a_byStage) {
+			return a_by == File::kFallout4 && std::ranges::find(a_kickouts, std::pair{ a_byQuest, a_byStage }) != a_kickouts.end();
+		});
+	}
+
+	constexpr std::uint32_t BOS_KICKOUT = 0x16FF04, INST_MASS_FUSION = 0x15BD39, BOS100 = 0x05DDAB, BOS101 = 0x06F5C1, BOS_KICKOUT_SOFT = 0x16426D;
+}
+
+TEST("stage rules: a faction's kick-out a player's kill ran (KILL_KICKOUTS): the Brotherhood's before joining always, after it unless Mass Fusion's choice set it")
+{
+	// Haylen's, Rhys's or Danse's death by the player's hand before joining (GitHub issue 761: Call to Arms failed in every
+	// hosting from a save before Haylen's death): a kill's whatever else is done.
+	CHECK(IsKillKickoutWith(BOS_KICKOUT, 30, {}));
+	CHECK(IsKillKickoutWith(BOS_KICKOUT, 30, { { INST_MASS_FUSION, 30 } }));
+	// After joining: a member's death by the player's hand, unless the side taken at Mass Fusion set it (the chooser's for both).
+	CHECK(IsKillKickoutWith(BOS_KICKOUT, 20, {}));
+	CHECK(!IsKillKickoutWith(BOS_KICKOUT, 20, { { INST_MASS_FUSION, 30 } }));
+	// Nothing else: the kick-out's own end, the soft expulsion (a choice in the Minutemen's ending), Mass Fusion's stage.
+	CHECK(!IsKillKickoutWith(BOS_KICKOUT, 255, {}));
+	CHECK(!IsKillKickoutWith(BOS_KICKOUT, 10, {}));
+	CHECK(!IsKillKickoutWith(BOS_KICKOUT_SOFT, 10, {}));
+	CHECK(!IsKillKickoutWith(INST_MASS_FUSION, 30, {}));
+	// Each is a kick-out the game shares (BoSKickOut is SILENT's) and turns the Brotherhood on the player (a HOSTILE row): what
+	// the table keeps in the killer's game is what would have turned the friends' Brotherhood.
+	for (const auto& row : StageRules::KILL_KICKOUTS) {
+		CHECK(!StageRules::IsDebug(static_cast<File>(row.file), row.quest, row.stage));
+		CHECK(!StageRules::HostileRows(static_cast<File>(row.file), row.quest, row.stage, {}).empty());
+	}
+}
+
+TEST("stage rules: what a kill's kick-out sets (KILL_KICKOUT_SETS) is sorted for the lookup, names only KILL_KICKOUTS, holds no kick-out nor quickstart, and fails Fire Support and Call to Arms")
+{
+	using namespace StageRules;
+	const auto key = [](const KillKickoutSet& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage, a_row.byFile, a_row.byQuest, a_row.byStage }; };
+	CHECK(std::ranges::is_sorted(KILL_KICKOUT_SETS, {}, key));
+	CHECK(std::ranges::adjacent_find(KILL_KICKOUT_SETS, {}, key) == std::end(KILL_KICKOUT_SETS));
+	for (const auto& row : KILL_KICKOUT_SETS) {
+		CHECK(std::ranges::any_of(KILL_KICKOUTS, [&](const KillKickout& a_kickout) {
+			return a_kickout.file == row.byFile && a_kickout.quest == row.byQuest && a_kickout.stage == row.byStage;
+		}));
+		CHECK(!std::ranges::any_of(KILL_KICKOUTS, [&](const KillKickout& a_kickout) {
+			return a_kickout.file == row.file && a_kickout.quest == row.quest && a_kickout.stage == row.stage;
+		}));
+		CHECK(!IsDebug(static_cast<File>(row.file), row.quest, row.stage));
+	}
+	// Every kick-out has its rows, and both the same ones: BoSKickOut 20 and 30 both run BoSKickOutScript.KickOut.
+	for (const auto& kickout : KILL_KICKOUTS) {
+		CHECK(std::ranges::count_if(KILL_KICKOUT_SETS, [&](const KillKickoutSet& a_row) { return a_row.byQuest == kickout.quest && a_row.byStage == kickout.stage; }) ==
+		      std::ranges::count_if(KILL_KICKOUT_SETS, [&](const KillKickoutSet& a_row) { return a_row.byQuest == BOS_KICKOUT && a_row.byStage == 30; }));
+	}
+	// The report's quests: Fire Support's and Call to Arms' failure, and the kick-out's own end.
+	CHECK(SetByKillKickoutWith(BOS100, 355, { { BOS_KICKOUT, 30 } }));
+	CHECK(SetByKillKickoutWith(BOS101, 655, { { BOS_KICKOUT, 30 } }));
+	CHECK(SetByKillKickoutWith(BOS101, 655, { { BOS_KICKOUT, 20 } }));
+	CHECK(SetByKillKickoutWith(BOS_KICKOUT, 255, { { BOS_KICKOUT, 30 } }));
+	// Not without such a kick-out counted, nor the quests' own play (Call to Arms done, 600), nor anything past a Stop: the
+	// Institute's and the Minutemen's quests BoS303's shutdown would reach (its 250), which runs only late in the story.
+	CHECK(!SetByKillKickoutWith(BOS101, 655, {}));
+	CHECK(!SetByKillKickoutWith(BOS101, 600, { { BOS_KICKOUT, 30 } }));
+	for (const auto& row : KILL_KICKOUT_SETS) {
+		CHECK(!(row.quest == 0x0FDC8C && row.stage == 250));  // BoS303 250
+		CHECK(row.quest != 0x16D036);                         // InstKickOut
+	}
+}

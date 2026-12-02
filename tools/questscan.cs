@@ -1300,8 +1300,11 @@ public static class MoveScan
     // setstage starts the quest). Every branch is taken that a literal argument doesn't decide: what a stage sets only
     // on a condition of the game it runs in is in the set. a_unresolved gets each SetStage or Start it could not follow
     // (on a variable that names no quest, or with a stage that is no literal). What it does not see is what Walk does
-    // not: a scene, a timer or event a script waits for, a call through a variable whose type has no script.
-    public static List<Reached> Sets(int a_file, GearScan.Quest a_quest, int a_stage, bool a_starts, List<string> a_unresolved)
+    // not: a scene, a timer or event a script waits for, a call through a variable whose type has no script. With
+    // a_stops false a Stop adds nothing: its shutdown stages run only on a quest that is running, and what they set is
+    // then that quest's ending, not the stage's (KillKickoutScan: the Brotherhood's kick-out stops BoS303, whose 250
+    // would reach the Minutemen's and the Institute's quests, and runs only late in the Brotherhood's story).
+    public static List<Reached> Sets(int a_file, GearScan.Quest a_quest, int a_stage, bool a_starts, List<string> a_unresolved, bool a_stops = true)
     {
         var found = new HashSet<string>();
         var order = new List<Reached>();
@@ -1349,7 +1352,7 @@ public static class MoveScan
                     var own = Own(i.Args[1]);
                     var target = own ? quest : QuestOfProp(quest, i.Args[1]) ?? QuestOf(i.Args[1]) ?? QuestOfScript(TypeOf(f, i.Args[1]));
                     if (target == null) { if (a_unresolved != null && Is(TypeOf(f, i.Args[1]) ?? "", "Quest")) a_unresolved.Add(by + ": " + f.Obj + "." + f.Name + ": Stop on " + i.Args[1]); continue; }  // a scene's Stop is no quest's
-                    foreach (var s in target.Item1.Shutdown) add(target.Item2, target.Item1, s, by + ", stopping " + target.Item1.Edid);
+                    if (a_stops) foreach (var s in target.Item1.Shutdown) add(target.Item2, target.Item1, s, by + ", stopping " + target.Item1.Edid);
                     continue;
                 }
                 string type, name;
@@ -3356,6 +3359,71 @@ public static class QuickstartScan
             sb.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6}, {2}, {3}, 0x{4:X6}, {5} }},  // {6}", r.Key.Item1, r.Key.Item2, r.Key.Item3, r.Key.Item4, r.Key.Item5, r.Key.Item6, r.Value));
         sb.AppendLine(string.Format("# {0} rows; left out (counted once per quickstart): {1} of quests no friend's stage is set on, {2} that are quickstarts themselves, {3} the quest's record doesn't have, {4} Mass Fusion's side markers (DN084 11 and 12: reported, by hand)", rows.Count, notShared, quickstarts, missing, sideMarkers));
         sb.AppendLine("# stages set, by quickstart:");
+        foreach (var c in counts) sb.AppendLine(c);
+        if (unresolved.Count > 0)
+        {
+            sb.AppendLine("# not followed (the stage whose script it is: the function: the call):");
+            foreach (var u in unresolved) sb.AppendLine("#   " + u);
+        }
+        return sb.ToString();
+    }
+}
+
+// The rows of src/game/StageRules.h's KILL_KICKOUT_SETS: for each faction kick-out that a player's kill of one of the
+// faction's own runs (ROOTS, by hand: src/game/StageRules.h's KILL_KICKOUTS, read off -NeverSet -Show '^BoSKickOut$'),
+// every stage its script sets, as deep as it goes (MoveScan.Sets, as QuickstartScan walks a quickstart, but the quest is
+// running already: no start-up stages of its own). The kick-out's quests failed, the faction's other quests' stages
+// moved past, its companion dismissed. Only the stages of quests a friend's stage is set on have a row (the others are
+// never sent anyway); a developer's quickstart has none (never sent as it is), nor the kick-out's own stages (ROOTS).
+// One row per stage set and kick-out, sorted by the stage set. Listed after the rows: what each kick-out sets, by
+// count, and each SetStage or Start on the way that could not be followed.
+public static class KillKickoutScan
+{
+    // The kick-outs a player's kill runs, as StageRules::KILL_KICKOUTS has them (quest, stage). BoSKickOut 30 ("Player
+    // Kicked Out Pre-Join") is set in play only by the death of a member its aliases hold, Haylen, Rhys or Danse, by
+    // the player's hand (BoSKickOutCustomScript, BoSKickOutDanseCustomScript: akKiller == Game.GetPlayer()), and by
+    // DN084's quickstarts; BoSKickOut 20 by such a death after the player joined (and the aliases 2 and 3,
+    // DefaultAliasOnDeath with KilledBy filters), or by InstMassFusion 30, the player's choice at Mass Fusion.
+    static readonly Tuple<string, int>[] ROOTS = { Tuple.Create("BoSKickOut", 20), Tuple.Create("BoSKickOut", 30) };
+
+    static bool IsRoot(GearScan.Quest a_quest, int a_stage) { return ROOTS.Any(r => r.Item1.Equals(a_quest.Edid, StringComparison.OrdinalIgnoreCase) && r.Item2 == a_stage); }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var rows = new SortedDictionary<Tuple<int, uint, int, int, uint, int>, string>();
+        var unresolved = new SortedSet<string>();
+        var counts = new List<string>();
+        int notShared = 0, quickstarts = 0, missing = 0, roots = 0;
+        foreach (var root in ROOTS)
+        {
+            int file = -1; GearScan.Quest quest = null;
+            for (int f = 0; f < MoveScan.perFile.Count && quest == null; f++)
+            {
+                quest = MoveScan.perFile[f].Values.FirstOrDefault(q => q.Edid.Equals(root.Item1, StringComparison.OrdinalIgnoreCase));
+                if (quest != null) file = f;
+            }
+            if (quest == null || !quest.StageIds.Contains(root.Item2)) { counts.Add("#   " + root.Item1 + " " + root.Item2 + ": NOT FOUND"); continue; }
+            var open = new List<string>();
+            int n = 0;
+            foreach (var set in MoveScan.Sets(file, quest, root.Item2, false, open, false))
+            {
+                if (IsRoot(set.Quest, set.Stage)) { roots++; continue; }
+                if (RuleScan.IsQuickstart(set.File, set.Quest, set.Stage)) { quickstarts++; continue; }
+                if (!set.Quest.StageIds.Contains(set.Stage)) { missing++; continue; }
+                if (QuestScan.Shared(set.Quest, set.File) == "not shared" || !QuestScan.ReachesFriend(set.Quest, set.File)) { notShared++; continue; }
+                var key = Tuple.Create(set.File, set.Quest.Id & 0xFFFFFF, set.Stage, file, quest.Id & 0xFFFFFF, root.Item2);
+                rows[key] = set.Quest.Edid + " " + set.Stage + " <- " + quest.Edid + " " + root.Item2;
+                n++;
+            }
+            counts.Add(string.Format("#   {0} {1}: {2}", quest.Edid, root.Item2, n));
+            foreach (var o in open) unresolved.Add(o);
+        }
+        var sb = new StringBuilder();
+        foreach (var r in rows)
+            sb.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6}, {2}, {3}, 0x{4:X6}, {5} }},  // {6}", r.Key.Item1, r.Key.Item2, r.Key.Item3, r.Key.Item4, r.Key.Item5, r.Key.Item6, r.Value));
+        sb.AppendLine(string.Format("# {0} rows; left out (counted once per kick-out): {1} of quests no friend's stage is set on, {2} that are quickstarts, {3} the quest's record doesn't have, {4} the kick-outs' own", rows.Count, notShared, quickstarts, missing, roots));
+        sb.AppendLine("# stages set, by kick-out:");
         foreach (var c in counts) sb.AppendLine(c);
         if (unresolved.Count > 0)
         {
