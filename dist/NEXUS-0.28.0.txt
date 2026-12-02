@@ -1,0 +1,9 @@
+Fixed: Scribe Haylen and other protected or essential NPCs no longer die when a friend's shots knock them down (Call to Arms no longer fails for everyone)
+Fixed: two players taking the last item from a container at the same moment no longer both keep it
+Fixed: picking up two dropped items in the same moment no longer loses one
+Fixed: one possible cause of a crash when saving
+New: Fly Fishing, Virgil's lab, Join the Cult and Diamond City Blues' follow-ups are shared
+New: Far Harbor's two settlement attacks are shared as the host's attack
+New: the log notes game speed and vsync every few minutes; nothing about them is changed
+New: the install guide says how to host and join by address without Steam
+0.28 can't play with 0.27.x; any 0.28 can play with any other 0.28
