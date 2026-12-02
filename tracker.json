@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T03:16:01+00:00",
+ "updated": "2026-12-02T08:21:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -30,6 +30,14 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 333
+  },
+  {
+   "id": "01r7t",
+   "title": "Quests: a joiner a stage ahead makes the host skip the stage between, whose script never runs there (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "02ni",
@@ -65,6 +73,14 @@
    "priority": 4,
    "stage": 1,
    "note": "Taken on 2026-11-21: moved ahead of other work at the maintainer's request"
+  },
+  {
+   "id": "0b12j",
+   "title": "Quests: own play within 3 s of a friend's stage is taken for its script's reaction and never reported (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0bhu",
@@ -243,6 +259,14 @@
    "pr": 501
   },
   {
+   "id": "1dnig",
+   "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "1kqy",
    "title": "Dev command wsinfo crashed the host's game reading a ref's linked refs (WorkshopSync::DescribeRef)",
    "kind": "bug",
@@ -250,6 +274,22 @@
    "stage": 7,
    "note": "Merged after rig run 5",
    "pr": 497
+  },
+  {
+   "id": "1lo5u",
+   "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "1mj3s",
+   "title": "Host without Steam: the menu never shows the host's own address",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1nbs",
@@ -1212,6 +1252,14 @@
    "pr": 485
   },
   {
+   "id": "85dj5",
+   "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "86fm",
    "title": "Kellogg's memory: a friend who lies on their own lounger while the other player is in the memory gets a half-done memory",
    "kind": "bug",
@@ -1425,6 +1473,14 @@
    "priority": 4,
    "stage": 7,
    "note": "Being fixed in the stand-in Pip-Boy PR 173"
+  },
+  {
+   "id": "9qqoq",
+   "title": "Kill XP: two engines can give kill XP for one kill (friend's lethal blow on a copy and the runner's kill) (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "9r15",
@@ -2647,6 +2703,14 @@
    "pr": 246
   },
   {
+   "id": "i32f9",
+   "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "i4vz",
    "title": "Build: follow-ups to the unoptimised test build (an optimised test run somewhere, slow tests)",
    "kind": "feature",
@@ -2924,6 +2988,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Queued"
+  },
+  {
+   "id": "jojyr",
+   "title": "Start-up log says 'multiplayer goes through Steam' when the game has no Steam",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "js2d",
@@ -3660,6 +3732,14 @@
    "pr": 303
   },
   {
+   "id": "om6vt",
+   "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ont9",
    "title": "DLC radiant side quests are shared by type though each game fills them differently",
    "kind": "bug",
@@ -4053,12 +4133,28 @@
    "note": "Not the mod's: a fresh-rig re-run passed."
   },
   {
+   "id": "rl90b",
+   "title": "Loose pickups: the server drops pickup reports past the budget or share silently (TLA+ finding)",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "rnae",
    "title": "Stand-in gear: Equipment::Apply and SwitchIntoPowerArmor empty with console removeallitems then add in the same frame; if the console call runs later it may take the gear just given",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "rqvjx",
+   "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "rzd3",
@@ -4221,6 +4317,14 @@
    "note": ""
   },
   {
+   "id": "squio",
+   "title": "Drops: an unblocked pickup is forgotten at a reset or load (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "st04",
    "title": "After a revive you can be stuck sneaking",
    "kind": "bug",
@@ -4366,6 +4470,14 @@
    "stage": 7,
    "note": "Fixed; checked in two games; waits on the chest redraw fix in the same change.",
    "pr": 202
+  },
+  {
+   "id": "tevk3",
+   "title": "Drops: a second grant in the same frame overwrites the take in progress (TLA+ finding)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "th7g",
@@ -4562,6 +4674,14 @@
    "pr": 294
   },
   {
+   "id": "uvy1m",
+   "title": "Shared workshop: an answer later than 15 s leaves the piece twice in the server's book (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uyru",
    "title": "Quest sim: a stage the plugin defers for the opening is set at once (kOpeningWaits not handled)",
    "kind": "bug",
@@ -4615,12 +4735,28 @@
    "pr": 666
   },
   {
+   "id": "vfvud",
+   "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vhhm",
    "title": "Shared workshop (PR 398): a friend's buried copy comes back alive after its cell reloads and stays in the friend's save (the unload writes a new record)",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "vkx8x",
+   "title": "Drops: a take judged not done is given back while the item is in the inventory (TLA+ finding)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "vl9s",
@@ -5265,6 +5401,14 @@
    "pr": 419
   },
   {
+   "id": "zbwil",
+   "title": "Shared workshop: a build asked into a failing link vanishes (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "zc9n",
    "title": "Preston's defend job (PR 411): does the host's 290 taken in the friend's game make the friend's own script set 300 and roll settlement damage there? Needs a rig run",
    "kind": "bug",
@@ -5341,6 +5485,14 @@
    "note": "Shipped in 0.9.2 and tested for most cases; picking up mines and a bear trap closing on a player weren't tested.",
    "partial": "0.9.2",
    "desc": "Players asked for world traps to go off the same way for everyone. Since 0.9.2, mines, tripwires, bear traps and grenade bouquets go off once in every game, including for a friend who arrives later. Picking up a mine and a bear trap closing on a player have not been tested yet."
+  },
+  {
+   "id": "zrg5u",
+   "title": "Containers: two players taking the last item at once both keep it; copies can differ (TLA+ finding)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zt8a",
