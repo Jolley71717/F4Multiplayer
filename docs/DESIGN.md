@@ -4501,7 +4501,8 @@ down, and a player's shot at one who is down kills her. Her alias in BoSKickOut 
 which for akKiller == Game.GetPlayer() sets BoSKickOut 30 ("Player Kicked Out Pre-Join"; 20 after joining), and its
 script (BoSKickOutScript.KickOut) makes the Brotherhood the player's enemy and fails or sets past every one of its
 quests: Fire Support's 355, Call to Arms' 655. In one game that is the game's rule, and a load of a save from before
-undoes it. In a session BoSKickOut is shared (SILENT's: "a faction's kick-out is the chooser's for both", above), so
+undoes it. In a session with sQuests = safe BoSKickOut is shared (SILENT's: "a faction's kick-out is the chooser's for
+both", above), and with story (the default) the story quests its script fails are (Fire Support's 355 on the rig), so
 the stage and the 59 its script set went to the session, which keeps every stage it is sent and sends them all again
 to each game that loads: every hosting from a save before the death ran the kick-out again, for good.
 
@@ -4517,11 +4518,15 @@ kill's there, that game reports neither it nor what its script set, live or in i
 for them. A friend's that comes all the same, from a session file kept before this or an older game, is not set, and
 neither is a stage of its script's that came with it (judged as it comes up to be set, so the whole catch-up is in:
 the session keeps stages in the order they were reported, and the kick-out's poll can report the stages it set before
-it). So a session stuck before this frees itself: the host's next load from a save before the death gets no kick-out.
+it). So a session stuck before this with the kick-out in it (sQuests = safe) frees itself: the host's next load from a
+save before the death gets no kick-out. One with only the failed story stages (story: no kick-out came to tell them by)
+still fails them, as the rig showed (tools/rig/repro/kickout-replayed.sh): its players start a new session.
 
 What it does: the killer's game stays out of the Brotherhood, as the game has it; the friends stay in it. The death is
 shared as any (WorldSync, CopyKill): a protected NPC's death by a player's hand kills the friends' copies too, with a
-console kill that names no killer, so no kick-out runs there. A death by anything else is no death at all for a
+console kill that names no killer, so no kick-out runs there. (On the rig, 2026-12-02, Haylen fighting the joiner's
+ferals died in the host's game under its shots three times out of four with no kick-out, so not as the player's kill:
+how is not known yet, the joiner's relayed blows being the likeliest.) A death by anything else is no death at all for a
 protected NPC: the game knocks them down, and a death the session replays (no killer named) leaves a protected NPC
 standing (CopyKill::Protection::kKept). Not rows: kick-outs whose kill is the quest's own goal (Nuka-World's raider
 kick-out, Open Season's gang leaders, shared as story progress), and a kick-out a line of dialogue sets as well as a

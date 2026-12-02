@@ -7792,7 +7792,11 @@ namespace StageRules
 	// kick-out again, for good. Such a kick-out (a row here, done in a game where the stage that sets it otherwise is not)
 	// is not reported, live or in the host's baseline, and neither is what its script set there (KILL_KICKOUT_SETS),
 	// while it is done in that game; a friend's, from a session kept before this (or an older game's), is not set either,
-	// nor what came with it (QuestSync.cpp: KillKickoutOwn, KillKickoutHeard). The killer's game stays out of the
+	// nor what came with it (QuestSync.cpp: KillKickoutOwn, KillKickoutHeard). With sQuests = story (the default)
+	// BoSKickOut itself is SILENT and never shared, but the story quests its script fails are: Fire Support's 355 is what
+	// reached the friends and every hosting on the rig (2026-12-02). A session kept before this with only those, and no
+	// kick-out to tell them by, still fails them: its players start a new session (rig: tools/rig/repro/kickout-replayed.sh).
+	// The killer's game stays out of the
 	// Brotherhood, as the game has it; the friends stay in it, and the death itself is shared as any (a protected NPC's,
 	// by a player's hand, kills the friends' copy too, WorldSync's CopyKill, with no killer named: no kick-out there).
 	// A kick-out the player chose (InstMassFusion 30, the side taken at Mass Fusion, which sets BoSKickOut 20 through
