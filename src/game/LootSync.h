@@ -107,6 +107,10 @@ namespace LootSync
 		// a_count of the item given back to them (> 0) or taken back (< 0: no more than they have). What moved. Nothing, by
 		// default.
 		virtual std::int64_t                     ChangePlayer(const StorageView::PlayerChange&) { return 0; }
+		// A friend's change numbered before our player's own move of the same item at an ordinary container went in first
+		// (ContainerLedger::FriendBeforeOurs): a_wanted of the item into our player's inventory (< 0: out of it, the friend
+		// took it first), a_moved of it moved (ChangePlayer). Nothing, by default.
+		virtual void                             Reordered(const Protocol::ContainerChange&, std::int64_t /*a_wanted*/, std::int64_t /*a_moved*/) {}
 
 		// Every player loots on their own (the session's rule, the host's bPerPlayerLoot: WorldSync has it from the welcome,
 		// the same in every game of the session, never from our own ini; SessionRule): at a holder that is each player's own
@@ -227,6 +231,9 @@ namespace LootSync
 			std::uint32_t builtRefusedOld = 0; // ...answered for a move not made in the world we have now (a load since): left
 			std::uint32_t builtStale = 0;      // other players' changes at a piece of ours numbered before its emptying: left out
 			std::uint32_t builtCaughtUp = 0;   // copies brought to the book as they were found behind it (ShowCopies: made again)
+			std::uint32_t reordered = 0;       // friends' changes put in before our own moves of the item there (FriendBeforeOurs)
+			std::uint32_t tookFirst = 0;       // ...that took back out of our player's inventory what their take had first
+			std::uint32_t tookFirstItems = 0;  // ...the items those moved out (less what a friend's put filled again)
 		};
 
 		// ---- the player's own moves --------------------------------------------------------------------
@@ -981,13 +988,40 @@ namespace LootSync
 				return Applied::kNotLoaded;
 			}
 			const auto before = CountOf(a_change.container, a_change.item, a_world);
+			// Our player moved the same item there in the same moment (our moves not yet back numbered: the session numbers them
+			// after this change): it goes in as the session orders it (ContainerLedger::FriendBeforeOurs), so the copies agree
+			// and nobody keeps what the other has too. Two players who take the last one at once: the first numbered has it.
+			auto change = a_change;
+			if (keeper == StorageView::Keeper::kNone) {
+				if (const auto ahead = receiver.Ahead(a_change.container, a_change.item); !ahead.empty()) {
+					const auto order = ContainerLedger::FriendBeforeOurs(before, a_change.count, ahead);
+					const auto lo = (std::min)(std::int64_t{ 0 }, static_cast<std::int64_t>(a_change.count));
+					const auto hi = (std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(a_change.count));
+					change.count = static_cast<std::int32_t>(std::clamp(order.copy - before, lo, hi));
+					std::int64_t was = 0, now = 0;
+					for (std::size_t k = 0; k < ahead.size(); ++k) {
+						was += ahead[k].back;
+						now += order.backs[k];
+					}
+					receiver.SetBacks(a_change.container, a_change.item, order.backs);
+					++counts.reordered;
+					if (now != was) {
+						const auto moved = a_world.ChangePlayer(StorageView::PlayerChange{ a_change.item, was - now });
+						if (now > was) {
+							++counts.tookFirst;
+						}
+						counts.tookFirstItems = static_cast<std::uint32_t>((std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(counts.tookFirstItems) - moved));
+						a_world.Reordered(a_change, was - now, moved);
+					}
+				}
+			}
 			if (keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kTake && before < -static_cast<std::int64_t>(a_change.count)) {
 				// Our storage is the true copy: a friend took more than it holds (our world was reloaded since we listed it).
 				// What it had goes; the rest the taker gives back.
 				a_world.Short(a_index, a_change, static_cast<std::int32_t>(-static_cast<std::int64_t>(a_change.count) - before));
 			}
 			if (keeper == StorageView::Keeper::kNone) {
-				Track(a_change, before);
+				Track(change, before);
 				// Their copy held it: an emptying after takes ours too. Only for a holder an emptying acts on (Rolled: an
 				// emptying of storage is left out, and would never clear the record).
 				if (direction == LootScope::Direction::kTake && LootScope::Rolled(holder)) {
@@ -997,8 +1031,10 @@ namespace LootSync
 			if (!a_world.Loaded(a_change.container)) {
 				++counts.fromAfar;
 			}
-			a_world.Apply(a_change);
-			a_world.ItemWorked(a_change.container);
+			if (change.count != 0) {
+				a_world.Apply(change);
+				a_world.ItemWorked(a_change.container);
+			}
 			return Applied::kDone;
 		}
 

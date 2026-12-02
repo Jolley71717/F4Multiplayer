@@ -1069,3 +1069,172 @@ TEST("loot sync: a gap whose answers never arrive is skipped after five asks, an
 	CHECK(bob.In(CHEST, AMMO) == 75);
 	CHECK(alice.In(CHEST, AMMO) == 65);  // the change Bob gave up is the difference
 }
+
+TEST("container ledger: a friend's change numbered before our own move of the same item goes in as the session orders it")
+{
+	using ContainerLedger::FriendBeforeOurs;
+	using ContainerLedger::OwnAhead;
+	// Both took the last one: ours is numbered second, so it was short; the copy stays empty and ours goes back.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(0, -1, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 1 });
+	}
+	// Plenty for both: nothing goes back, and the copy loses what the friend took.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(3, -2, ahead);
+		CHECK(order.copy == 1);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// Two left, the friend took two and we one: ours was short by one.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -2, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 1 });
+	}
+	// Our put in the same moment stays in the container: the friend's take never takes it.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { 1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -1, ahead);
+		CHECK(order.copy == 1);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// A friend's put numbered before our short take fills it: it comes to our player, not the container.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 1 } } };
+		const auto order = FriendBeforeOurs(0, 1, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// A take and a put of ours in a row: the put fills nothing of the take before it.
+	{
+		const std::array<OwnAhead, 2> ahead{ { { -1, 0 }, { 1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -1, ahead);
+		CHECK(order.copy == 1);
+		CHECK(order.backs == std::vector<std::int64_t>{ 1, 0 });
+	}
+}
+
+TEST("container ledger: our moves not yet back numbered are the ones a friend's change comes before, with what went back of each")
+{
+	ContainerLedger::Receiver receiver;
+	receiver.OnWelcome(1, 3);
+	receiver.Reported({ CHEST, STIMPAK, -1 });
+	receiver.Reported({ CHEST, AMMO, -5 });
+	receiver.Reported({ SAFE, STIMPAK, 2 });
+	receiver.Reported({ CHEST, STIMPAK, 1 });
+	auto ahead = receiver.Ahead(CHEST, STIMPAK);
+	REQUIRE(ahead.size() == 2u);
+	CHECK(ahead[0].count == -1);
+	CHECK(ahead[1].count == 1);
+	const std::array<std::int64_t, 2> backs{ 1, 0 };
+	receiver.SetBacks(CHEST, STIMPAK, backs);
+	CHECK(receiver.Ahead(CHEST, STIMPAK)[0].back == 1);
+	// Its echo: gone from what is ahead.
+	Applied applied;
+	receiver.Live({ 0, 3, { CHEST, STIMPAK, -1 } }, Clock::now(), applied.Fn());
+	ahead = receiver.Ahead(CHEST, STIMPAK);
+	REQUIRE(ahead.size() == 1u);
+	CHECK(ahead[0].count == 1);
+	// A load: what we reported before it isn't in the world we have.
+	receiver.Load(1, 1);
+	CHECK(receiver.Ahead(CHEST, STIMPAK).empty());
+}
+
+TEST("loot sync: two players who take a chest's last stimpak at the same moment don't both keep it: the first numbered has it, the copies agree")
+{
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	for (auto* game : { &alice, &bob }) {
+		game->holders[CHEST] = { { STIMPAK, 1 } };
+	}
+	// Each takes it from their own copy before the other's take has come.
+	alice.Take(f, CHEST, STIMPAK, 1);
+	bob.Take(f, CHEST, STIMPAK, 1);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.Carried(STIMPAK) == 1);
+	CHECK(bob.Carried(STIMPAK) == 0);  // numbered second: short, and it went back
+	CHECK(alice.In(CHEST, STIMPAK) == 0);
+	CHECK(bob.In(CHEST, STIMPAK) == 0);
+	CHECK(bob.loot.Stats().tookFirst == 1);
+	CHECK(bob.loot.Stats().tookFirstItems == 1);
+	CHECK(alice.loot.Stats().tookFirst == 0);
+	CHECK(bob.lacked == 0);
+
+	// The copies variant: Alice takes and puts back while Bob takes. Numbered take, put, take: Bob's take gets what she put back.
+	for (auto* game : { &alice, &bob }) {
+		game->holders[SAFE] = { { STIMPAK, 1 } };
+	}
+	alice.Take(f, SAFE, STIMPAK, 1);
+	alice.Put(f, SAFE, STIMPAK, 1);
+	bob.Take(f, SAFE, STIMPAK, 1);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.In(SAFE, STIMPAK) == bob.In(SAFE, STIMPAK));
+	CHECK(alice.In(SAFE, STIMPAK) + alice.Carried(STIMPAK) + bob.Carried(STIMPAK) == 2);  // one each from the two boxes, none twice
+	CHECK(bob.Carried(STIMPAK) == 1);
+	CHECK(alice.Carried(STIMPAK) == 1);
+}
+
+TEST("loot sync: two or three players taking and putting one item at one chest in any order, their changes arriving late, end with the same chest and nothing had twice")
+{
+	std::mt19937 rng{ 20261202 };
+	for (int run = 0; run < 300; ++run) {
+		Fixture f;
+		Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B }, carol{ 3, 0xCA401 };
+		std::vector<Game*> games{ &alice, &bob };
+		if (run % 3 == 0) {
+			games.push_back(&carol);
+		}
+		const auto start = static_cast<std::int64_t>(rng() % 4);
+		std::int64_t total = start;
+		for (auto* game : games) {
+			game->Join(f, "P");
+			game->holders[CHEST] = { { STIMPAK, start } };
+			game->carried[STIMPAK] = rng() % 3;
+			total += game->carried[STIMPAK];
+		}
+		std::string story;
+		for (int step = 0; step < 10; ++step) {
+			auto* game = games[rng() % games.size()];
+			const auto who = game == &alice ? 'A' : game == &bob ? 'B' : 'C';
+			switch (rng() % 4) {
+			case 0:
+			case 1:
+				story += std::format(" {}take", who);
+				game->Take(f, CHEST, STIMPAK, 1 + rng() % 2);
+				break;
+			case 2:
+				story += std::format(" {}put", who);
+				game->Put(f, CHEST, STIMPAK, 1);
+				break;
+			default:
+				story += std::format(" {}recv", who);
+				game->Receive(f);
+				break;
+			}
+		}
+		for (int round = 0; round < 3; ++round) {
+			for (auto* game : games) {
+				game->Receive(f);
+			}
+		}
+		std::int64_t had = alice.In(CHEST, STIMPAK);
+		bool same = true;
+		for (auto* game : games) {
+			same = same && game->In(CHEST, STIMPAK) == alice.In(CHEST, STIMPAK);
+			had += game->Carried(STIMPAK) + game->lacked;
+		}
+		if (!same || had != total) {
+			Test::Fail(__FILE__, __LINE__, std::format("run {}: start {}{} -> chest {}/{}/{} carried {}/{}/{} (total {} had {})", run, start, story, alice.In(CHEST, STIMPAK),
+				bob.In(CHEST, STIMPAK), carol.In(CHEST, STIMPAK), alice.Carried(STIMPAK), bob.Carried(STIMPAK), carol.Carried(STIMPAK), total, had));
+			break;
+		}
+	}
+}
