@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 9 and seed 3957422291831015167 with 1 worker on 16 cores with 7282MB heap and 64MB offheap memory [pid: 79084] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-more\specs\tla\ContainerDoor.tla
+Running breadth-first search Model-Checking with fp 2 and seed 8051807423850944386 with 4 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 87204] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-repro\specs\tla\ContainerDoor.tla
 Parsing file ~\AppData\Local\Temp\Integers.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -12,18 +12,20 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module ContainerDoor
-Starting... (2026-12-01 23:22:39)
+Starting... (2026-12-02 05:41:07)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-01 23:22:40.
+Finished computing initial states: 1 distinct state generated at 2026-12-02 05:41:08.
 Error: Invariant NoDupeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
 /\ door = (h :> 0 @@ f :> 0)
 /\ heard = (h :> None @@ f :> None)
+/\ ahead = (h :> <<>> @@ f :> <<>>)
 /\ nToggles = 0
 /\ lastSent = (h :> 0 @@ f :> 0)
 /\ sDoor = None
 /\ nRepeats = 0
+/\ sN = 0
 /\ cnt = (h :> 1 @@ f :> 1)
 /\ inv = (h :> 0 @@ f :> 0)
 /\ c2s = (h :> <<>> @@ f :> <<>>)
@@ -31,37 +33,38 @@ State 1: <Initial predicate>
 /\ nMoves = 0
 /\ held = (h :> None @@ f :> None)
 
-State 2: <Take line 85, col 5 to line 90, col 80 of module ContainerDoor>
+State 2: <Take line 100, col 5 to line 106, col 84 of module ContainerDoor>
 /\ cnt = (h :> 0 @@ f :> 1)
 /\ inv = (h :> 1 @@ f :> 0)
 /\ c2s = (h :> <<[t |-> "move", d |-> -1, p |-> None]>> @@ f :> <<>>)
 /\ nMoves = 1
 
-State 3: <SrvMove line 103, col 5 to line 107, col 93 of module ContainerDoor>
+State 3: <SrvMove line 122, col 5 to line 131, col 93 of module ContainerDoor>
 /\ c2s = (h :> <<>> @@ f :> <<>>)
-/\ s2c = (h :> <<>> @@ f :> <<[t |-> "changed", d |-> -1, p |-> h]>>)
+/\ s2c = (h :> <<>> @@ f :> <<[n |-> 0, t |-> "changed", d |-> -1, p |-> h]>>)
 
-State 4: <Take line 85, col 5 to line 90, col 80 of module ContainerDoor>
+State 4: <Take line 100, col 5 to line 106, col 84 of module ContainerDoor>
 /\ cnt = (h :> 0 @@ f :> 0)
 /\ inv = (h :> 1 @@ f :> 1)
 /\ c2s = (h :> <<>> @@ f :> <<[t |-> "move", d |-> -1, p |-> None]>>)
 /\ nMoves = 2
 
-State 5: <SrvMove line 103, col 5 to line 107, col 93 of module ContainerDoor>
+State 5: <RecvChanged line 158, col 5 to line 184, col 87 of module ContainerDoor>
+/\ s2c = (h :> <<>> @@ f :> <<>>)
+
+State 6: <SrvMove line 122, col 5 to line 131, col 93 of module ContainerDoor>
 /\ c2s = (h :> <<>> @@ f :> <<>>)
-/\ s2c = ( h :> <<[t |-> "changed", d |-> -1, p |-> f]>> @@
-  f :> <<[t |-> "changed", d |-> -1, p |-> h]>> )
+/\ s2c = (h :> <<[n |-> 0, t |-> "changed", d |-> -1, p |-> f]>> @@ f :> <<>>)
 
-State 6: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoor>
-/\ s2c = (h :> <<>> @@ f :> <<[t |-> "changed", d |-> -1, p |-> h]>>)
-
-State 7: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoor>
+State 7: <RecvChanged line 158, col 5 to line 184, col 87 of module ContainerDoor>
 /\ door = (h :> 0 @@ f :> 0)
 /\ heard = (h :> None @@ f :> None)
+/\ ahead = (h :> <<>> @@ f :> <<>>)
 /\ nToggles = 0
 /\ lastSent = (h :> 0 @@ f :> 0)
 /\ sDoor = None
 /\ nRepeats = 0
+/\ sN = 0
 /\ cnt = (h :> 0 @@ f :> 0)
 /\ inv = (h :> 1 @@ f :> 1)
 /\ c2s = (h :> <<>> @@ f :> <<>>)
@@ -69,7 +72,7 @@ State 7: <RecvChanged line 112, col 5 to line 116, col 93 of module ContainerDoo
 /\ nMoves = 2
 /\ held = (h :> None @@ f :> None)
 
-39 states generated, 27 distinct states found, 3 states left on queue.
+41 states generated, 27 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 7.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
-Finished in 00s at (2026-12-01 23:22:40)
+Finished in 00s at (2026-12-02 05:41:08)

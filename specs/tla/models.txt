@@ -29,6 +29,9 @@ JoinSync_Fixed.cfg                 JoinSync       5   pass
 ContainerDoor_ContainerCalm.cfg    ContainerDoor  2   pass
 ContainerDoor_Race.cfg             ContainerDoor  2   violates NoDupeAtRest
 ContainerDoor_RaceCopies.cfg       ContainerDoor  2   violates CopiesAgreeAtRest
+ContainerDoor_FixRace.cfg          ContainerDoor  2   pass
+ContainerDoor_FixRaceCopies.cfg    ContainerDoor  2   pass
+ContainerDoor_FixRaceMore.cfg      ContainerDoor  2   pass
 ContainerDoor_DoorCalm.cfg         ContainerDoor  2   pass
 ContainerDoor_DoorRefused.cfg      ContainerDoor  2   violates DoorsAgreeAtRest
 ContainerDoor_FixDoorRefused.cfg   ContainerDoor  2   pass

@@ -19,7 +19,7 @@
 (* GenNext is Next with a history entry on each disjunct: a change to     *)
 (* Next must be made here too (vectors.py --check then fails until the    *)
 (* vectors are made again). Fix "recheck" isn't in the code: no model     *)
-(* here has it.                                                             *)
+(* here has it. Fix "reorder" is: the container model has it.               *)
 (***************************************************************************)
 EXTENDS ContainerDoor
 
