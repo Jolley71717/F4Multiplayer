@@ -518,12 +518,15 @@ SrvRecord(g) ==
 \* Drops::Reset (Drops.cpp:1671-1686): our unconfirmed drops come back to our world (GiveBackUnconfirmed 712-727),
 \* copies go and a take not finished is settled (DiscardCopies 1556-1589; the kGiveBack it queues is cleared with
 \* `outgoing`), everything else but the record is forgotten (OnGameLoaded 1591-1621). What the server had sent and we
-\* hadn't read is lost; what we had sent may still reach it while it has us.
+\* hadn't read is lost; what we had sent may still reach it while it has us. A failure the server noticed first is the
+\* same one (not counted again); a rejoin that fails too is one more (without that, a game could rejoin and fail for ever,
+\* each time with one more hello on its way, and the model would have no end).
 ClientDrop(g) ==
     /\ g \in Fragile
     /\ cState[g] \in {"in", "joining"}
-    /\ sIn[g] => nDisc < MaxDisconnects
-    /\ nDisc' = IF sIn[g] THEN nDisc + 1 ELSE nDisc
+    /\ LET another == sIn[g] \/ cState[g] = "joining"
+       IN /\ another => nDisc < MaxDisconnects
+          /\ nDisc' = IF another THEN nDisc + 1 ELSE nDisc
     /\ LET \* Fix "offers": nothing is given back; the record says the item left, and the server keeps the offer.
            back(i) == IF "offers" \in Fixes THEN 0 ELSE Cardinality({n \in unconf[g] : dItem[n] = i})
            \* Fix "unblocked": a copy picked up past its block and not yet granted goes out of the inventory again.

@@ -10,8 +10,12 @@ ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   20  violates NoDupeAtRest
 ItemPickup_TakeOverwrite.cfg      ItemPickup   20  violates NoLossAtRest
 ItemPickup_Unblocked.cfg          ItemPickup   20  violates NoDupeAtRest
 ItemPickup_Late.cfg               ItemPickup   20  violates NoDupeAtRest
-ItemPickup_Fixed.cfg              ItemPickup   300 pass
+ItemPickup_FixOffers.cfg          ItemPickup   30  pass
+ItemPickup_FixTakeQueue.cfg       ItemPickup   30  pass
+ItemPickup_FixUnblocked.cfg       ItemPickup   30  pass
+ItemPickup_FixLate.cfg            ItemPickup   30  pass
 LoosePickup_Calm.cfg              LoosePickup  10  pass
 LoosePickup_Race.cfg              LoosePickup  10  violates NoDupeAtRest
 LoosePickup_Offline.cfg           LoosePickup  10  violates NoDupeAtRest
 LoosePickup_Budget.cfg            LoosePickup  10  violates NoDupeAtRest
+ItemPickup_Fixed.cfg              ItemPickup   120 pass

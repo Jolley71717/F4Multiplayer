@@ -18,6 +18,11 @@ on:
     branches: [main]
     paths: ["specs/tla/**", ".github/workflows/tla.yml"]
   workflow_dispatch:
+    inputs:
+      models:
+        description: "Only these models (config names from models.txt, separated by spaces); empty: every model"
+        required: false
+        default: ""
   schedule:
     - cron: "23 5 * * 1"  # Mondays: the specs cite the code's lines, so a weekly run says when they drift from what TLC finds
 
@@ -66,9 +71,12 @@ jobs:
         env:
           JAVA_OPTS: -XX:+UseParallelGC -Xmx10g
           TLC_WORKERS: auto
+          MODELS: ${{ inputs.models }}
         run: |
           export TLA2TOOLS="$RUNNER_TEMP/tla/tla2tools.jar"
-          sh specs/tla/runall.sh
+          case "$MODELS" in *[!A-Za-z0-9_.\ ]*) echo "::error::models: config names only"; exit 1 ;; esac
+          # shellcheck disable=SC2086 # the names are words
+          sh specs/tla/runall.sh $MODELS
 
       - name: Keep the traces
         if: always()

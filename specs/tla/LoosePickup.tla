@@ -108,11 +108,14 @@ RecvWorld(g) ==
     /\ lies' = [lies EXCEPT ![g] = [i \in Items |-> @[i] /\ i \notin Head(s2c[g]).s]]
     /\ UNCHANGED <<has, sIn, picker, c2s, nDisc>>
 
+\* Our game's link goes (Session.cpp OnDisconnected; WorldSync::Reset). A failure the server noticed first is the same
+\* one; a rejoin that fails too is one more (as in ItemPickup: this bounds the hellos on their way).
 ClientDrop(g) ==
     /\ g \in Fragile
     /\ cState[g] \in {"in", "joining"}
-    /\ sIn[g] => nDisc < MaxDisconnects
-    /\ nDisc' = IF sIn[g] THEN nDisc + 1 ELSE nDisc
+    /\ LET another == sIn[g] \/ cState[g] = "joining"
+       IN /\ another => nDisc < MaxDisconnects
+          /\ nDisc' = IF another THEN nDisc + 1 ELSE nDisc
     /\ cState' = [cState EXCEPT ![g] = "out"]
     /\ s2c' = [s2c EXCEPT ![g] = << >>]
     /\ UNCHANGED <<lies, has, sIn, picker, c2s>>
