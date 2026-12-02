@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T17:16:56+00:00",
+ "updated": "2026-12-02T17:19:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2584,7 +2584,7 @@
    "title": "Host's game crashes on every autosave or quicksave in a 2-player session (0.27.0, GitHub 756)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
+   "stage": 5,
    "note": "A crash at quicksaves and autosaves: a fix with extra logging is built; it could not be reproduced on our test machines.",
    "pr": 764
   },
