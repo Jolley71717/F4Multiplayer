@@ -52,11 +52,11 @@ length of the trace it found):
 | `ItemPickup_TakeOverwrite` | 2 drops, 3 claims, no failure | violates `NoLossAtRest` | violates `NoLossAtRest` | 270,038 | 27 steps | 9 s |
 | `ItemPickup_Unblocked` | 1 drop, 3 claims, 1 failure, `Unblocked` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 11,779 | 17 steps | 2 s |
 | `ItemPickup_Late` | 1 drop, 3 claims, no failure, `LateEngine` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 3,337 | 19 steps | 2 s |
-| `ItemPickup_FixOffers` | as `ItemPickup` with 1 drop, fix `offers` | pass | pass | 81,698 | 36 | 3 s |
+| `ItemPickup_FixOffers` | as `ItemPickup` with 1 drop, fix `offers` | pass | pass | 47,612 | 36 | 3 s |
 | `ItemPickup_FixTakeQueue` | as `TakeOverwriteDupe`, fix `takequeue` | pass | pass | 542,574 | 41 | 16 s |
-| `ItemPickup_FixUnblocked` | as `Unblocked`, fix `unblocked` | pass | pass | 61,466 | 36 | 4 s |
+| `ItemPickup_FixUnblocked` | as `Unblocked`, fix `unblocked` | pass | pass | 43,312 | 36 | 3 s |
 | `ItemPickup_FixLate` | as `Late`, fix `late` | pass | pass | 4,974 | 31 | 1 s |
-| `ItemPickup_Fixed` | 2 drops, 3 claims, 1 failure, both switches, every fix | pass | pass | 15,804,446 | 46 | 7 min 37 s |
+| `ItemPickup_Fixed` | 2 drops, 3 claims, 1 failure, both switches, every fix | pass | pass | 8,449,755 | 45 | 2 min 3 s |
 | `LoosePickup_Calm` | 1 picker, no failure, every report kept | pass | pass | 18 | 7 | 1 s |
 | `LoosePickup_Race` | 2 pickers, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 77 | 6 steps | 1 s |
 | `LoosePickup_Offline` | 1 picker, 1 failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 218 | 6 steps | 0 s |
@@ -86,8 +86,9 @@ length of the trace it found):
 | `Workshop_FixReask` | as `Unnoticed`, fixes `resend` and `reask` | pass | pass | 517 | 18 | 1 s |
 | `Workshop_Fixed` | 2 failures, `Slow`, `Silent`, every fix | pass | pass | 31,776 | 34 | 2 s |
 
-The `QuestStage`, `KillLoot` and `Workshop` rows are from a local run (16 cores); the counts of a model that passes are
-the same anywhere, the times are not.
+The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
+`ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
+run (8 workers on 16 cores); the counts of a model that passes are the same anywhere, the times are not.
 
 TLC runs with one worker per core, so the counts of a model that stops at a violation vary a little from run to run
 (the trace's length does not). `ItemPickup_FixOffers` has one drop where `ItemPickup` has two, to keep it small: the
@@ -150,10 +151,10 @@ tools/tla/logtrace.py host/F4Multiplayer.log vm/F4Multiplayer.log
   output (`TraceDone.out` holds a behaviour that fits).
 
 It stops at a load (the model has none) and leaves out gifts, quest items and scrapped drops; each drop is one model
-item, followed by lineage. One step is the trace spec's own (`Stale`): what the server sends a game between that game
-dropping its link and the server reading its new hello is lost on the closed connection, which `ItemPickup.tla`'s
-`Reaches` doesn't model (see "A note on the link model" below); without it a run with a broadcast in that window was a
-false misfit at the rejoined game's welcome (the `stale-on-rejoin` sample). `specs/tla/trace` holds four hand-written
+item, followed by lineage. What the server sends a game between that game dropping its link and the server reading its
+new hello is lost on the closed connection (`ItemPickup.tla`'s `HelloPending`, see "A note on the link model" below);
+before the model had that, a run with a broadcast in that window was a false misfit at the rejoined game's welcome (the
+`stale-on-rejoin` sample). `specs/tla/trace` holds four hand-written
 runs that CI checks (`--samples`): one that fits, one where the server grants a drop twice (misfit), finding 3 below
 (dupe), and a grant lost on a closed connection (pass).
 
@@ -1167,11 +1168,21 @@ host); NO when the host has it.
 
 ### A note on the link model
 
-The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a game
-dropping its connection and the server reading the new hello, what the server sends goes down the closed connection and
-is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game on a connection
-that game has closed; whether that hides or makes a trace there is not checked here. The log checker of real runs
-(`ItemPickupTrace.tla`) has that loss as a step of its own (`Stale`): a run that met it was a false misfit.
+`ItemPickup`, `QuestStage`, `KillLoot` and `Workshop` have `Reaches` hold only while no hello of the player waits in its
+link (`HelloPending`): between a game dropping its connection and the server reading the new hello, what the server
+sends goes down the closed connection and is lost. `ItemPickup` got it last; before, its server delivered those to the
+rejoined game ahead of its welcome, and the log checker needed a step of its own to lose them (a run that met it was a
+false misfit). With it, `ItemPickup`'s findings 1 to 4 are found as before (the same trace lengths), and its passing
+models still pass with fewer states. `ItemPickup`'s `SrvHello` sends the welcome only when no later hello of the game
+waits behind the one it reads (with two failures, a welcome to the first hello must not reach the second connection).
+
+Neither delivery rule is exactly the transport. A rejoining game opens its Steam connection anew
+(`SteamTransport.cpp` `SteamClient::Run`): it drops what the server sends until it hears the server's keepalive (once a
+second), and only then sends its hello. While the server still has the old connection, what it sends before that
+keepalive is lost, and what it sends after it and before it reads the hello reaches the new connection ahead of the
+welcome: a lost prefix and a delivered rest, within about a second. `JoinSync`'s `Reaches` delivers all of it (a
+game takes container changes at any time, its comment says); the four specs above lose all of it. A model
+with both would let the server's sends in the window be lost or delivered, the delivered ones after the lost ones.
 `Workshop.tla`'s `ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail
 before its welcome and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage`
 and `KillLoot` run one failure, where that can't happen.

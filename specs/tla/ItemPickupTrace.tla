@@ -99,23 +99,12 @@ SrvStep(e) ==
 \* The steps no log shows: the engine's pickups, our player picking up an ordinary item in their own world (one that
 \* forgets a drop not yet reported is logged, "unreported"), copies placed (by range), and a packet from a player the
 \* server no longer has (each handler's `welcomed` check returns before its line).
-\* Lost on the closed connection: what the server sent a game between that game dropping its link and the server
-\* reading its new hello went down the old connection (README.md, "A note on the link model": ItemPickup's Reaches
-\* lacks this, so its server delivers those to the rejoined game ahead of the welcome). Anything in a joining game's
-\* link ahead of the welcome is such a message: ClientDrop empties the link, and SrvHello puts the welcome after them.
-Stale(g) ==
-    /\ cState[g] = "joining"
-    /\ s2c[g] # << >>
-    /\ Head(s2c[g]).t # "welcome"
-    /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
-    /\ UNCHANGED <<world, client, drops, server, c2s, counts>>
-
 Silent ==
     \/ \E g \in Players, i \in Items :
           \/ LocalPickup(g, i) /\ ~\E n \in pend[g] \ pendRep[g] : dItem[n] = i
           \/ LimboArrive(g, i)
     \/ \E g \in Players, n \in DropIds : PlaceCopy(g, n)
-    \/ \E g \in Players : EngineTake(g) \/ EngineLate(g) \/ EngineLateArrive(g) \/ SrvIgnore(g) \/ Stale(g)
+    \/ \E g \in Players : EngineTake(g) \/ EngineLate(g) \/ EngineLateArrive(g) \/ SrvIgnore(g)
 
 -----------------------------------------------------------------------------
 \* The model's state before the logs begin: no game in the session yet, each item in its first giver's inventory.

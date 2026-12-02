@@ -60,7 +60,8 @@ def run_tlc(spec, cfg, traces, seed, depth):
 # act    hello report placed kept take giveback record leave ignore (the message the server read, or leave: it stopped
 #        hearing g); g the player (1, 2); n the drop the message names (0: none); made, took a record's sets ("-": none)
 # sIn    before the step, whom the server had welcomed ("10": player 1 only)
-# reach  before the step, whose game hears what the server sends (welcomed there, and its game not out of the session)
+# reach  after the step, whose game hears what the server sent in it (welcomed there, its game in the session, and no
+#        hello of it waiting: what goes to a game whose new hello the server hasn't read is lost on the old connection)
 # book   after the step, each drop 1..MaxDrops: n (none), o<owner> (an offer to its owner), l (lying), t<taker> (taken)
 # sent   what each game was sent in the step, in order: w (welcome), p<n> (kDropPlaced), g<n>:<taker> (kDropGone, 0:
 #        no taker), L<n,...> or L- (kDropList)
