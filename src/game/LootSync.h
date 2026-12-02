@@ -234,6 +234,8 @@ namespace LootSync
 			std::uint32_t reordered = 0;       // friends' changes put in before our own moves of the item there (FriendBeforeOurs)
 			std::uint32_t tookFirst = 0;       // ...that took back out of our player's inventory what their take had first
 			std::uint32_t tookFirstItems = 0;  // ...the items those moved out (less what a friend's put filled again)
+			std::uint32_t tookFromPut = 0;     // ...items our player no longer had, put back in the container since: taken out of it
+			std::uint32_t tookFromPutShort = 0;  // ...of those, items a friend's take numbered before ours had taken out already
 		};
 
 		// ---- the player's own moves --------------------------------------------------------------------
@@ -244,6 +246,22 @@ namespace LootSync
 		// each game rolls a chest's and an NPC's leveled loot on its own, so taking the same items can leave a friend's
 		// copy holding more of them than ours did (TryEmpty says what a friend's copy gives up).
 		std::vector<std::vector<std::uint8_t>> Report(std::span<const Move> a_moves, World& a_world)
+		{
+			// Takes our game made to put a reordered take right (TryApply: what our player put back of an item they had only
+			// through a take a friend's came before), in the order the receiver has them: they go first.
+			std::vector<std::vector<std::uint8_t>> packets;
+			for (const auto& change : std::exchange(corrections, {})) {
+				packets.push_back(Protocol::Encode(change, Protocol::MessageType::kReportContainer));
+				++counts.sent;
+			}
+			for (auto& packet : ReportMoves(a_moves, a_world)) {
+				packets.push_back(std::move(packet));
+			}
+			return packets;
+		}
+
+	private:
+		std::vector<std::vector<std::uint8_t>> ReportMoves(std::span<const Move> a_moves, World& a_world)
 		{
 			std::vector<std::vector<std::uint8_t>> packets;
 			std::vector<std::uint32_t>             takenFrom;
@@ -351,6 +369,7 @@ namespace LootSync
 			return packets;
 		}
 
+	public:
 		// ---- which session our world is in -------------------------------------------------------------
 
 		// The server welcomed us into a_session.
@@ -366,6 +385,7 @@ namespace LootSync
 				book.NewSession();  // (what our copies show stays: it is still the old session's loot in them)
 				builtFlights.clear();
 				ownEmptied.clear();
+				corrections.clear();
 			}
 		}
 
@@ -383,6 +403,7 @@ namespace LootSync
 			toldBare.clear();  // the world is the save's: a chest looted bare since may hold its things again
 			sessionPut.clear();
 			friendTook.clear();
+			corrections.clear();  // made in the world before the load
 			receiver.Load(a_session, a_next);
 			pending = std::move(a_pending);
 			book = std::move(a_book);
@@ -991,7 +1012,8 @@ namespace LootSync
 			// Our player moved the same item there in the same moment (our moves not yet back numbered: the session numbers them
 			// after this change): it goes in as the session orders it (ContainerLedger::FriendBeforeOurs), so the copies agree
 			// and nobody keeps what the other has too. Two players who take the last one at once: the first numbered has it.
-			auto change = a_change;
+			auto         change = a_change;
+			std::int64_t correction = 0;
 			if (keeper == StorageView::Keeper::kNone) {
 				if (const auto ahead = receiver.Ahead(a_change.container, a_change.item); !ahead.empty()) {
 					const auto order = ContainerLedger::FriendBeforeOurs(before, a_change.count, ahead);
@@ -1000,8 +1022,13 @@ namespace LootSync
 					change.count = static_cast<std::int32_t>(std::clamp(order.copy - before, lo, hi));
 					std::int64_t was = 0, now = 0;
 					for (std::size_t k = 0; k < ahead.size(); ++k) {
-						was += ahead[k].back;
-						now += order.backs[k];
+						if (ahead[k].player) {
+							was += ahead[k].back;
+							now += order.backs[k];
+						} else if (order.backs[k] > ahead[k].back) {
+							// A take of ours that put a reordered take right, short now too: a friend took the item it was for.
+							counts.tookFromPutShort += static_cast<std::uint32_t>(order.backs[k] - ahead[k].back);
+						}
 					}
 					receiver.SetBacks(a_change.container, a_change.item, order.backs);
 					++counts.reordered;
@@ -1012,6 +1039,16 @@ namespace LootSync
 						}
 						counts.tookFirstItems = static_cast<std::uint32_t>((std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(counts.tookFirstItems) - moved));
 						a_world.Reordered(a_change, was - now, moved);
+						// What our player no longer had of it: put back in this container since (a put of ours ahead), it is
+						// taken out of it again, here and, reported as our player's take, in every game. (Used or put elsewhere
+						// meanwhile, it can't be had back.)
+						if (const auto missing = (now - was) + moved; now > was && missing > 0) {
+							std::int64_t puts = 0;
+							for (const auto& move : ahead) {
+								puts += move.player ? (std::max)(std::int32_t{ 0 }, move.count) : 0;
+							}
+							correction = (std::min)({ missing, puts, order.copy });
+						}
 					}
 				}
 			}
@@ -1034,6 +1071,17 @@ namespace LootSync
 			if (change.count != 0) {
 				a_world.Apply(change);
 				a_world.ItemWorked(a_change.container);
+			}
+			if (correction > 0) {
+				// Ours from here: the receiver has it ahead now (a friend's change of the item later in this batch is put before
+				// it too), and Report sends it ahead of any move our player makes after this.
+				const Protocol::ContainerChange fix{ a_change.container, a_change.item, -static_cast<std::int32_t>(correction) };
+				const auto                      had = CountOf(fix.container, fix.item, a_world);
+				a_world.Apply(fix);
+				receiver.Reported(fix, false);
+				Track(fix, had);
+				corrections.push_back(fix);
+				counts.tookFromPut += static_cast<std::uint32_t>(correction);
 			}
 			return Applied::kDone;
 		}
@@ -1250,6 +1298,7 @@ namespace LootSync
 		}
 
 		ContainerLedger::Receiver receiver;
+		std::vector<Protocol::ContainerChange> corrections;  // takes our game made to put a reordered take right, sent by the next Report (TryApply)
 		std::uint64_t             live = 0;    // the session we are welcomed into (0: none, or the connection went)
 		std::uint32_t             liveId = 0;  // our player ID in it
 		std::uint32_t             asked = 0;   // world states asked for on this connection (the hello first): see Asked

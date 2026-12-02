@@ -270,6 +270,7 @@ namespace ContainerLedger
 	{
 		std::int32_t count = 0;  // as reported (< 0: a take)
 		std::int64_t back = 0;   // of a take: what of it went back out of our player's inventory since (FriendBeforeOurs)
+		bool         player = true;  // false: a take our game made to put a reordered take right, nothing of it in our player's inventory
 	};
 
 	struct Reordered
@@ -356,12 +357,13 @@ namespace ContainerLedger
 		// We reported one of our own moves. It comes back numbered (live, or in a catch-up when our world
 		// lacks its number), maybe after a load: a move made in the frame before one goes out ahead of the
 		// load's request (WorldSync::FlushLoot), and its echo can arrive after the load either way.
-		void Reported(const Protocol::ContainerChange& a_change)
+		// a_player false: not a move of our player's (OwnAhead::player).
+		void Reported(const Protocol::ContainerChange& a_change, bool a_player = true)
 		{
 			if (reports.size() >= MAX_REPORTS) {
 				reports.pop_front();
 			}
-			reports.push_back({ a_change, world });
+			reports.push_back({ a_change, world, 0, a_player });
 		}
 
 		// A report of ours the server refused (it was never numbered): forgotten. True when it was made in the world we have now.
@@ -445,7 +447,7 @@ namespace ContainerLedger
 			std::vector<OwnAhead> out;
 			for (const auto& report : reports) {
 				if (Matches(report, a_container, a_item)) {
-					out.push_back({ report.change.count, report.back });
+					out.push_back({ report.change.count, report.back, report.player });
 				}
 			}
 			return out;
@@ -506,7 +508,8 @@ namespace ContainerLedger
 		{
 			Protocol::ContainerChange change;
 			std::uint32_t             world = 0;
-			std::int64_t              back = 0;  // OwnAhead::back
+			std::int64_t              back = 0;       // OwnAhead::back
+			bool                      player = true;  // OwnAhead::player
 		};
 
 		[[nodiscard]] bool Matches(const Report& a_report, std::uint32_t a_container, std::uint32_t a_item) const
