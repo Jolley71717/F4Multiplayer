@@ -616,6 +616,7 @@ namespace Session
 						hello.password.clear();
 						hello.proof.assign(answer->begin(), answer->end());
 						SendOut(Protocol::Encode(hello), true);
+						REX::INFO("[tla] g hello proof=1");  // the same hello, answering the challenge
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
 					}
@@ -1660,6 +1661,7 @@ namespace Session
 					hello.plugins = plugins;
 					sentHello = hello;
 					SendOut(Protocol::Encode(hello), true);
+					REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)
 					hostMods.OnConnected();
 				}
 				break;
@@ -2163,6 +2165,7 @@ namespace Session
 		MovedObjects::Reset();
 		Destructibles::Reset();
 		WorkshopSync::OnGameLoaded(a_newGame);
+		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
 		Drops::OnGameLoaded();
 		Drops::OnWorldStarted(a_newGame, CurrentCharacter());  // whose world the record speaks for (sent below)
 		Gifts::OnGameLoaded();

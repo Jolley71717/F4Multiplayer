@@ -1736,6 +1736,7 @@ void Server::Run()
 	// game are answered for it.
 	const auto leave = [&](const Player& a_player) {
 		if (a_player.welcomed) {
+			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
 			if (const auto member = members.find(a_player.helloId); member != members.end()) {
 				member->second.lastSeen = Clock::now();
 			}
@@ -3634,6 +3635,24 @@ void Server::Run()
 		saveRequested = true;
 	};
 
+	// The check of a real run against the TLA+ model of item pickups (specs/tla/README.md, "Checking a real run"): a line
+	// "[tla] s <event> ..." for each step of specs/tla/ItemPickup.tla the server takes, read by tools/tla/logtrace.py. Each
+	// is a player's report, claim or record (a few a minute), players by number: no names. Nothing here changes what the
+	// server does.
+	const auto tlaIds = [](const auto& a_ids, auto a_format) {
+		std::string out;
+		std::size_t n = 0;
+		for (const auto& id : a_ids) {
+			if (n++ == 64) {
+				return out + std::format(",+{}", a_ids.size() - 64);
+			}
+			out += (out.empty() ? "" : ",") + a_format(id);
+		}
+		return out.empty() ? std::string{ "-" } : out;
+	};
+	const auto tlaNonce = [](std::uint64_t a_nonce) { return std::format("{:016X}", a_nonce); };
+	const auto tlaDrop = [](std::uint32_t a_dropId) { return std::to_string(a_dropId); };
+
 	const auto handleReportDrop = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
@@ -3642,6 +3661,9 @@ void Server::Run()
 		if (!item) {
 			return;
 		}
+		const auto tlaReport = [&](std::uint32_t a_dropId, std::string_view a_result) {
+			log(std::format("[tla] s report player={} nonce={} drop={} gift={} result={}", a_player.id, tlaNonce(item->nonce), a_dropId, item->holder != 0 ? 1 : 0, a_result));
+		};
 		const auto refuse = [&] {
 			// Not kept: their game keeps the item as it is (an ordinary item on its ground, or in its container). Said by a
 			// kDropPlaced with no drop ID.
@@ -3652,10 +3674,13 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(refused, Protocol::MessageType::kDropPlaced), true);
 		};
 		if (item->holder != 0 && !options.rules.containerGifts) {
+			tlaReport(0, "refused");
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
 			return;
 		}
 		const auto added = drops.Add(a_player.id, *item);
+		tlaReport(added.drop ? added.drop->dropId : 0,
+			added.outcome == DropStore::Outcome::kAdded ? "added" : added.outcome == DropStore::Outcome::kRepeat ? (added.drop ? "repeat" : "taken") : added.outcome == DropStore::Outcome::kInvalid ? "invalid" : "refused");
 		switch (added.outcome) {
 		case DropStore::Outcome::kAdded:
 			send(a_player.key, Protocol::Encode(*added.drop, Protocol::MessageType::kDropPlaced), true);  // the offer
@@ -3691,33 +3716,44 @@ void Server::Run()
 		if (!claim) {
 			return;
 		}
+		const auto tlaClaim = [&](std::string_view a_op, std::string_view a_result) {
+			log(std::format("[tla] s claim player={} drop={} op={} result={}", a_player.id, claim->dropId, a_op, a_result));
+		};
 		switch (claim->op) {
 		case Protocol::DropClaim::kGiveBack:
 			if (const auto back = drops.GiveBack(a_player.id, claim->dropId)) {
+				tlaClaim("giveback", "laid");
 				dropsChanged();
 				broadcast(Protocol::Encode(*back, Protocol::MessageType::kDropPlaced), true, 0);
+			} else {
+				tlaClaim("giveback", "none");
 			}
 			return;
 		case Protocol::DropClaim::kPlaced:
 			// Their game swapped its item for a copy: it lies there for the others now. Their game hears it too: until it does,
 			// it gives the item back to its world if it leaves (its kPlaced may have gone with the link, and the offer with it).
 			if (const auto laid = drops.Confirm(a_player.id, claim->dropId)) {
+				tlaClaim("placed", "laid");
 				dropsChanged();
 				broadcast(Protocol::Encode(*laid, Protocol::MessageType::kDropPlaced), true, 0);
+			} else {
+				tlaClaim("placed", "none");
 			}
 			return;
 		case Protocol::DropClaim::kKept:
-			drops.Keep(a_player.id, claim->dropId);  // nobody else heard of it
+			tlaClaim("kept", drops.Keep(a_player.id, claim->dropId) ? "kept" : "none");  // nobody else heard of it
 			return;
 		case Protocol::DropClaim::kTake:
 			break;
 		}
 		if (const auto gone = drops.Take(a_player.id, claim->dropId)) {
+			tlaClaim("take", "granted");
 			dropsChanged();
 			broadcast(Protocol::Encode(*gone), true, 0);
 			return;
 		}
 		// Someone else's already, or gone: their copy goes (naming who has it, as everyone heard).
+		tlaClaim("take", std::format("taker{}", drops.TakerOf(claim->dropId)));
 		send(a_player.key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId) }), true);
 	};
 
@@ -3727,6 +3763,9 @@ void Server::Run()
 			sendOwnWorkshop(a_player);  // whose world it plays is known now (handleDropRecord)
 		}
 		const auto out = drops.Reconcile(a_player.id, a_record, sessionId);
+		const bool listNow = !a_player.dropListAt || a_now - *a_player.dropListAt >= DROP_LIST_INTERVAL;
+		log(std::format("[tla] s record player={} session={} made={} took={} list={}", a_player.id, a_record.sessionId == sessionId ? 1 : 0, tlaIds(a_record.made, tlaNonce),
+			tlaIds(a_record.taken, tlaDrop), listNow ? 1 : 0));
 		for (const auto& gone : out.withdrawn) {
 			broadcast(Protocol::Encode(gone), true, 0);
 		}
@@ -5222,6 +5261,9 @@ void Server::Run()
 			a_player = std::move(fresh);
 		}
 		handleHello(a_player, a_data, again);
+		if (a_player.welcomed) {
+			log(std::format("[tla] s hello player={} again={}", a_player.id, again ? 1 : 0));  // the TLA+ check of a run (tlaDrop below)
+		}
 	};
 
 	// --- Host controls: the host's own game (kHostCommand) or the dedicated server's console. a_by says which, in the

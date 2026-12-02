@@ -1,0 +1,9 @@
+# Hand-written logs tools/tla/logtrace.py --samples checks (CI: .github/workflows/tla.yml), and what each must give.
+# Each is a folder of logs (games in name order; the server's lines in the host's log). README.md, "Checking a real run".
+#   fit-take        game 2 takes what game 1 dropped
+#   double-grant    the server grants one drop to both games: a step the model forbids
+#   unblocked-dupe  game 2 picks a copy up past its block and its link drops before the claim arrives; game 1 then
+#                   takes the drop too (the "unblocked" finding of README.md)
+fit-take        pass
+double-grant    misfit
+unblocked-dupe  dupe

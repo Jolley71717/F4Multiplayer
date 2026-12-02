@@ -339,8 +339,48 @@ if [ -f "$tla/models.txt" ]; then
 	[ -z "$dupes" ] || fail "$tla/models.txt" "listed twice: ${dupes//$'\n'/, }"
 	for f in "$tla"/*.cfg; do
 		[ -e "$f" ] || continue
+		case "$(basename "$f")" in
+			# a generator's model (tools/tla/vectors.py) or a log checker's (tools/tla/logtrace.py): checked below
+			*Gen.cfg | *Gen_*.cfg | *Trace.cfg) continue ;;
+		esac
 		printf '%s\n' "${listed[@]}" | grep -qxF "$(basename "$f")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
 	done
+	# Test vectors (specs/tla/README.md, "Model-driven tests of the code"): each generator's models have their spec, the
+	# spec has a formatter in tools/tla/vectors.py, its vectors are committed, and tla.yml checks they are what it gives.
+	for f in "$tla"/*Gen.cfg "$tla"/*Gen_*.cfg; do
+		[ -e "$f" ] || continue
+		gen=$(basename "$f" .cfg); gen=${gen%%_*}; spec=${gen%Gen}
+		[ -f "$tla/$gen.tla" ] || fail "$f" "no generator spec $gen.tla"
+		grep -qE "^FORMATTERS = .*\"$spec\"" tools/tla/vectors.py || fail "$f" "tools/tla/vectors.py has no formatter for $spec"
+		[ -f "tests/${spec}Vectors.h" ] || fail "$f" "no committed vectors tests/${spec}Vectors.h (tools/tla/vectors.py $spec)"
+		tr -d '\r' < .github/workflows/tla.yml | grep -qF "tools/tla/vectors.py $spec --check" ||
+			fail "$f" ".github/workflows/tla.yml doesn't check tests/${spec}Vectors.h (tools/tla/vectors.py $spec --check)"
+	done
+	# The log checker (README.md, "Checking a real run"): its spec and model, and each sample run listed in
+	# trace/samples.txt with what it must give, every sample folder listed, and tla.yml running them.
+	for f in "$tla"/*Trace.cfg; do
+		[ -e "$f" ] || continue
+		[ -f "${f%.cfg}.tla" ] || fail "$f" "no spec $(basename "${f%.cfg}").tla"
+	done
+	if [ -d "$tla/trace" ]; then
+		samples="$tla/trace/samples.txt"
+		if [ ! -f "$samples" ]; then
+			fail "$tla/trace" "no samples.txt (tools/tla/logtrace.py --samples)"
+		else
+			while read -r name want rest; do
+				case "$name" in '' | '#'*) continue ;; esac
+				case "$want" in pass | misfit | dupe) ;; *) fail "$samples" "$name: expected pass, misfit or dupe, not '$want'" ;; esac
+				[ -z "$rest" ] || fail "$samples" "$name: more than a folder and what it must give"
+				ls "$tla/trace/$name"/*.log > /dev/null 2>&1 || fail "$samples" "$name: no folder of .log files"
+			done < <(tr -d '\r' < "$samples")
+			for d in "$tla"/trace/*/; do
+				[ -d "$d" ] || continue
+				tr -d '\r' < "$samples" | grep -qE "^$(basename "$d")[[:space:]]" || fail "$d" "not in $samples (CI would never check it)"
+			done
+		fi
+		tr -d '\r' < .github/workflows/tla.yml | grep -qF "tools/tla/logtrace.py --samples" ||
+			fail "$samples" ".github/workflows/tla.yml doesn't run tools/tla/logtrace.py --samples"
+	fi
 	flow=.github/workflows/tla.yml
 	hash=$(sed -nE 's/.*sha256 `([0-9a-f]{64})`.*/\1/p' "$tla/README.md" | head -n 1)
 	if [ ! -f "$flow" ]; then
