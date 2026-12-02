@@ -298,9 +298,10 @@ namespace RadiantRules
 		return std::ranges::any_of(RADIANTS, [&](const Entry& a_entry) { return a_entry.quest == a_quest; });
 	}
 
-	// OfferOf, LeavesCounted and Replaces below are keyed by a quest's runtime form ID, as RadiantSync holds it. All their
-	// rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there the runtime ID is
-	// the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them. Takes and Reports
+	// OfferOf, LeavesCounted and Replaces(std::uint32_t, ...) below are keyed by a quest's runtime form ID, as RadiantSync
+	// holds it. All their rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there
+	// the runtime ID is the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them.
+	// RadiantSync calls Replaces by the radiant's row (Replaces(const Entry&, ...)), which holds for every file. Takes and Reports
 	// name the quest by its file and its form ID there (their rows hold Far Harbor's attacks too).
 
 	// Stages of a shared radiant never taken from a friend: the developers' shortcuts, which a player never reaches
@@ -1907,7 +1908,7 @@ namespace RadiantRules
 
 	inline constexpr std::uint16_t SAVED_VERSION = 1;
 	inline constexpr std::uint16_t SAVED_VERSION_INTROS = 2;  // with Saved::intros after the rest: written only when there is one
-	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (66; room for the settlement attacks to come)
+	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (75; room for the jobs to come)
 	inline constexpr std::size_t   MAX_SAVED_RUNS = 8;        // of one quest's (the latest kept)
 	inline constexpr std::size_t   MAX_SAVED_FINISHED = 256;  // of one session's (the oldest forgotten)
 	inline constexpr std::size_t   MAX_SAVED_SESSIONS = 4;    // the one played longest ago forgotten

@@ -2315,6 +2315,14 @@ namespace RadiantSync
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
+			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
+			if (answer == Answer::kStart || answer == Answer::kCompare) {
+				if (const auto off = OffRaiderPath(quest); !off.empty()) {
+					Decline(a_start.quest, run, off);
+					return;
+				}
+			}
 			// One run per trigger (RadiantRules::JudgeClash): a new run of a Rogue Robot job of theirs where one of ours, or
 			// one we follow, runs at its trigger.
 			bool yielded = false;      // ours of the same quest gives way to theirs (kCompare, below)
