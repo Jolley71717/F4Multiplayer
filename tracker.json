@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T02:24:14+00:00",
+ "updated": "2026-12-02T02:39:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1409,6 +1409,14 @@
    "stage": 7,
    "note": "",
    "pr": 282
+  },
+  {
+   "id": "9ogb3",
+   "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "9op0",
