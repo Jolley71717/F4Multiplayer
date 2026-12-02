@@ -93,8 +93,7 @@ TEST("session rules: the host's bContainerGifts is on by default, in the shipped
 	Config::Read(shipped, read, [](bool, const std::string&) {});
 	CHECK(read.containerGifts);
 	// A player's file from before, which says false, keeps it off: an update never changes what a file says.
-	Config::Read("bContainerGifts = false
-", read, [](bool, const std::string&) {});
+	Config::Read("bContainerGifts = false\n", read, [](bool, const std::string&) {});
 	CHECK(!read.containerGifts);
 	settings.containerGifts = false;
 	const auto off = HostRules::FromSettings(settings);
