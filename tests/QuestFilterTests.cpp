@@ -113,11 +113,11 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 13);
-	// Far Harbor's settlement requests that make a settler at runtime, Automatron's Brotherhood assault (its vertibird),
-	// Nuka-World's raids and the gangs' troublemakers.
-	CHECK(QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
-	CHECK(QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
+	CHECK(std::size(QuestFilter::PER_GAME) == 11);
+	// Automatron's Brotherhood assault (its vertibird), Nuka-World's raids and the gangs' troublemakers. Far Harbor's two
+	// settlement attacks are RadiantRules's (the host's run, Entry::attack).
+	CHECK(!QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
+	CHECK(!QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
 	CHECK(QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS
 	// Automatron's other Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
 	for (const auto quest : RadiantRules::TRIGGERED) {

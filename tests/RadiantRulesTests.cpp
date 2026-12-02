@@ -121,12 +121,21 @@ TEST("radiants: every faction's jobs at a settlement, a dungeon or a place are s
 		CHECK(!entry->spawned);
 		CHECK(!entry->replace);
 	}
+	// Far Harbor's two settlement attacks: the same.
+	for (const std::uint32_t attack : { 0x00EB4Cu, 0x039953u }) {
+		const auto entry = Find(1, attack);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->share == Share::kShared);
+		CHECK(entry->attack);
+		CHECK(!entry->spawned);
+		CHECK(!entry->replace);
+	}
 	// The Castle's siege, its starter and its waves' helper: no shared run (the host decides the siege: AttackBook::SIEGES).
 	for (const std::uint32_t castle : { 0x000BDB04u, 0x00176328u, 0x0022FD6Eu }) {
 		CHECK(ShareOf(0, castle) == Share::kLeftAlone);
 	}
-	// Only those six are attacks.
-	CHECK(std::ranges::count_if(RADIANTS, [](const Entry& a_entry) { return a_entry.attack; }) == 6);
+	// Only those eight are attacks.
+	CHECK(std::ranges::count_if(RADIANTS, [](const Entry& a_entry) { return a_entry.attack; }) == 8);
 	// The Brotherhood's: Cleansing the Commonwealth, Quartermastery, Feeding the Troops.
 	CHECK(ShareOf(0, BOSR01) == Share::kShared);
 	CHECK(ShareOf(0, BOSR02) == Share::kShared);
@@ -253,7 +262,7 @@ TEST("radiants: the developers' shortcuts (the Brotherhood's 0, which makes the 
 	CHECK(Takes(INSTR01, 0));
 	// Every untaken stage is a shared radiant's.
 	for (const auto& untaken : UNTAKEN) {
-		const auto entry = Find(0, untaken.quest);
+		const auto entry = Find(untaken.file, untaken.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
 	}
@@ -359,7 +368,7 @@ TEST("radiants: the Brotherhood's escort goes home (the squire's 45, the scribe'
 	// Every owner-only stage belongs to a shared job whose actors are the owner's: made at runtime and followed, or an attack
 	// (the host's, its attackers copies in the friends' games).
 	for (const auto& owner : OWNER_STAGES) {
-		const auto entry = Find(0, owner.quest);
+		const auto entry = Find(owner.file, owner.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->share == Share::kShared);
 		CHECK((entry->spawned || entry->attack));
@@ -613,6 +622,44 @@ TEST("radiants: the attack's start and its damage roll are never taken from the 
 		// Never run again here (never stopped for a friend's run, never hollow), so not listed with those that aren't.
 		CHECK(Restarts(0, quest));
 	}
+}
+
+TEST("radiants: Far Harbor's settlement attacks follow Preston's stage rules by their file; the trappers' spokesman and his scene stay the owner's")
+{
+	constexpr std::uint8_t                   COAST = 1;
+	constexpr std::array<std::uint32_t, 2> FAR_HARBOR{ 0x00EB4Cu, 0x039953u };  // DLC03WorkshopRadiantOwned01, 03
+	for (const auto quest : FAR_HARBOR) {
+		CHECK(!Takes(COAST, quest, ATTACK_STARTED));
+		CHECK(!Takes(COAST, quest, 300));
+		for (const std::uint16_t stage : { 10, 20, 50, 70, 100, 110, 120, 200, 290, 310, 400, 500 }) {
+			CHECK(Takes(COAST, quest, stage));
+		}
+		for (const std::uint16_t stage : { ATTACK_ARRIVED, std::uint16_t{ 200 }, std::uint16_t{ 290 }, std::uint16_t{ 310 } }) {
+			CHECK(!Reports(COAST, quest, stage, false));
+			CHECK(Reports(COAST, quest, stage, true));
+		}
+		for (const std::uint16_t stage : { 50, 100, 110, 120, 400, 500 }) {
+			CHECK(Reports(COAST, quest, stage, false));
+		}
+		CHECK(Restarts(COAST, quest));
+		// The same form ID in another file (or a runtime ID without its file) is not theirs.
+		CHECK(Takes(0, quest, ATTACK_STARTED));
+		CHECK(Takes(quest, ATTACK_STARTED));
+		CHECK(Reports(0, quest, ATTACK_ARRIVED, false));
+		CHECK(Reports(2, quest, ATTACK_ARRIVED, false));
+	}
+	// 03's escort to the trappers' dungeon: the spokesman made the player's teammate, and his scene, are the owner's.
+	CHECK(!Takes(COAST, 0x039953u, 415));
+	CHECK(!Takes(COAST, 0x039953u, 418));
+	CHECK(Takes(COAST, 0x039953u, 405));
+	CHECK(Takes(COAST, 0x039953u, 450));
+	CHECK(Takes(COAST, 0x00EB4Cu, 415));
+	// Preston's rows are still found by the runtime ID (Fallout4.esm's) and by file 0.
+	CHECK(!Takes(0x000A1412u, ATTACK_STARTED));
+	CHECK(!Takes(0, 0x000A1412u, ATTACK_STARTED));
+	CHECK(Takes(COAST, 0x000A1412u, ATTACK_STARTED));
+	CHECK(!Reports(0x000A1412u, ATTACK_ARRIVED, false));
+	CHECK(Reports(COAST, 0x000A1412u, ATTACK_ARRIVED, false));
 }
 
 TEST("radiants: a Railroad job stopped for a friend's run while on offer is counted off the jobs on offer, as its take would have")
@@ -1783,7 +1830,6 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 		CHECK(!IsTriggered(0, quest));
 	}
 	CHECK(Find(2, 0x00AF51) == nullptr);  // DLC01MQPostQuestRadiantAssault05_BOS: the Brotherhood's vertibird, kept in PER_GAME
-	CHECK(Find(1, 0x00EB4C) == nullptr);  // DLC03WorkshopRadiantOwned01
 	CHECK(Find(3, 0x00DB37) == nullptr);  // DLC04RaidWipeOut
 	// The replacement rules, keyed by runtime ID, never match an add-on's quest (its ID carries its load index).
 	CHECK(!Replaces(0x0200EB51u, false, false, false));
@@ -2894,4 +2940,36 @@ TEST("radiants: a Rogue Robot run started here with other markers is stopped as 
 	CHECK(!SetsOnRadiant(0, ON_RADIANT_BOS));
 	CHECK(!SetsOnRadiant(TRIGGERED_FILE, 0x001234));
 	CHECK(!IsTriggered(TRIGGERED_FILE, ON_RADIANT_BOS));
+}
+
+TEST("radiants: a friend's run whose settlement a job of ours holds here: only a job never given to this player gives way")
+{
+	// The friend's run forces its workshop (a reference) and its location here.
+	const std::vector<Force> theirs{ Force{ 9, Kind::kRef, 0x02038EA8 }, Force{ 2, Kind::kLoc, 0x02038EAE }, Force{ 22, Kind::kRef, 0x00000014 } };
+	// Ours holds the same workshop in an alias that reserves it (Far Harbor's Deadliest Catch at Dalton Farm): it holds a target.
+	CHECK(HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kRef, 0x02038EA8 } }));
+	// Or only the location: a target too.
+	CHECK(HoldsTargetOf(theirs, std::vector<Force>{ Force{ 0, Kind::kLoc, 0x02038EAE } }));
+	// Another settlement's, or the same number as another kind (a location form ID never names a reference): no.
+	CHECK(!HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kRef, 0x0201C6AA }, Force{ 0, Kind::kLoc, 0x0200F101 } }));
+	CHECK(!HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kLoc, 0x02038EA8 } }));
+	// An empty alias holds nothing, even where their run forces an alias empty.
+	CHECK(!HoldsTargetOf(std::vector<Force>{ Force{ 20, Kind::kRef, 0 } }, std::vector<Force>{ Force{ 44, Kind::kRef, 0 } }));
+	CHECK(!HoldsTargetOf(theirs, {}));
+
+	// A job of ours the player was never given (no objective shown, never sent): it gives way.
+	CHECK(HolderYields({ .shared = false, .starting = false, .told = false }));
+	// One the player was given, one shared (ours sent, or a friend's we follow), one of a friend's starting here: it stands,
+	// and the friend's run stays each player's own, as before.
+	CHECK(!HolderYields({ .told = true }));
+	CHECK(!HolderYields({ .shared = true }));
+	CHECK(!HolderYields({ .starting = true }));
+	CHECK(ALIAS_RESERVES == 1u);
+	// Only a needed alias that takes no reserved reference is kept out: an optional one, and one that allows a reserved
+	// reference (the Player alias, 0x200), take it.
+	CHECK(ReservationBlocks(0x000001));  // Workshop: reserves, needed
+	CHECK(ReservationBlocks(0x010101));  // ActualLocation
+	CHECK(!ReservationBlocks(0x000002));
+	CHECK(!ReservationBlocks(0x000200));
+	CHECK(!ReservationBlocks(0x001002));
 }
