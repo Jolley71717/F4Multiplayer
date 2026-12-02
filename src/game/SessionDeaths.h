@@ -44,11 +44,12 @@ namespace SessionDeaths
 	// IsDead(false), true for one in essential-down too). A protected NPC an NPC's blow (or a friend's, which names no
 	// attacker) takes to the end of its health is only knocked down: the kill (Actor::KillImpl) asks CanKillMe, which lets
 	// only the player kill a protected one and nobody an essential one, and puts it in essential-down instead (1.11.240,
-	// +C83F80), and gets up again later; the player's own shot still finishes it as it lies there (rig, 2026-12-02). Taken
-	// for dead, it was let go as it went down: Scribe Haylen, knocked down in the host's game by the joiner's ghouls (their
-	// damage), was handed to the joiner's game, back again six seconds later, then killed in the host's game while she stood
-	// alive in the joiner's (rig, 2026-12-02; GitHub 761). Its runner keeps it, and hands it to nobody (nor claims one nobody
-	// runs) until it is up (NpcSync).
+	// +C83F80), and gets up again later. An essential one nothing kills as it lies there, the player's shots included
+	// (Scribe Haylen while Fire Support runs: its alias makes her essential); a protected one the player's own shot still
+	// finishes (Haylen after it; rig, 2026-12-02). Taken for dead, it was let go as it went down: Haylen, knocked down in
+	// the host's game by the joiner's ghouls (their damage), went back and forth between the games five times in a minute
+	// and lay down in the host's while she stood and fought in the joiner's (rig, 2026-12-02; GitHub 761). Its runner keeps
+	// it, and hands it to nobody (nor claims one nobody runs) until it is up (NpcSync).
 	constexpr bool RunnerKeeps(bool a_isDead, std::int32_t a_lifeState, bool a_essential)
 	{
 		return !a_isDead || GetsUp(a_lifeState, a_essential);
