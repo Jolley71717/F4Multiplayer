@@ -60,7 +60,8 @@ def run_tlc(spec, cfg, traces, seed, depth):
 # act    hello report placed kept take giveback record leave ignore (the message the server read, or leave: it stopped
 #        hearing g); g the player (1, 2); n the drop the message names (0: none); made, took a record's sets ("-": none)
 # sIn    before the step, whom the server had welcomed ("10": player 1 only)
-# reach  before the step, whose game hears what the server sends (welcomed there, and its game not out of the session)
+# reach  after the step, whose game hears what the server sent in it (welcomed there, its game in the session, and no
+#        hello of it waiting: what goes to a game whose new hello the server hasn't read is lost on the old connection)
 # book   after the step, each drop 1..MaxDrops: n (none), o<owner> (an offer to its owner), l (lying), t<taker> (taken)
 # sent   what each game was sent in the step, in order: w (welcome), p<n> (kDropPlaced), g<n>:<taker> (kDropGone, 0:
 #        no taker), L<n,...> or L- (kDropList)
@@ -121,7 +122,128 @@ def item_pickup(hist):
     return lines
 
 
-FORMATTERS = {"ItemPickup": item_pickup}
+# ---- JoinSync: the games' ledger and LootSync (src/game/ContainerLedger.h, src/game/LootSync.h) and the server's
+# numbering, welcome and world states (common/Server.cpp) ----
+#
+# One trace per behaviour: "trace <k> <model>", then one line per step of the model (every action, the games' and the
+# server's):
+#   <act> <g> <msg> | <sIn> | <game 1> ; <game 2> | <log> <saved> <owed> | <sent to 1> ; <sent to 2> | <reach>
+# act    a game's step: make live welcome world ask cdrop rejoin; the server's: report hello gap pay write restart leave
+#        (JoinSync.tla's Make RecvLive RecvWelcome RecvWorld AskGap ClientDrop Rejoin, SrvReport SrvHello SrvGap
+#        SrvPayOwed SrvWrite SrvRestart ServerDrop); g the player (1 the host, 2)
+# msg    what the step read, or what the game sent: R<c> (change c reported), L<i>:<c> (live: number i is change c), w
+#        (welcome), W<f>:<i>=<c>,... or W<f>:- (a world state from number f), H<f> (a hello asking from f), G<f> (a gap's
+#        request from f), - (none)
+# sIn    before the step, whom the server had welcomed ("11": both)
+# game   after the step: <state> <next> <waiting> <asked> <has>: state i (welcomed), j (hello sent), o (no link); next
+#        the first number its world lacks; waiting the numbers that wait behind a gap (- none); asked the number its
+#        request asked from (- none out); has the changes its world got, each as often as it got it (- none)
+# log    after the step, the server's log: the change of each number from 0 (- empty); saved how much of it the session
+#        file holds; owed whose world state is owed ("01": player 2's)
+# sent   what each game was sent in the step, in order (a server's step only), as msg
+# reach  after the step, whose game hears what the server sends
+
+
+def _js_msg(m):
+    t = m["t"]
+    if t == "report":
+        return f"R{m['c']}"
+    if t == "live":
+        return f"L{m['i']}:{m['c']}"
+    if t == "welcome":
+        return "w"
+    if t == "world":
+        return f"W{m['i']}:" + (",".join(f"{x[0]}={x[1]}" for x in m["s"]) or "-")
+    if t == "hello":
+        return f"H{m['i']}"
+    if t == "gap":
+        return f"G{m['i']}"
+    if t == "none":
+        return "-"
+    raise ValueError(f"a message JoinSync doesn't have: {t}")
+
+
+def _seq(f):
+    """A TLC function over 1..n (printed as a sequence or a :> function) as a list."""
+    if isinstance(f, list):
+        return f
+    return [f[k] for k in sorted(f)]
+
+
+def join_sync(hist):
+    lines = []
+    for e in hist:
+        players = _players(e["sIn0"])
+        sin = "".join("1" if e["sIn0"][q] else "0" for q in players)
+        games = []
+        for q in players:
+            state = {"in": "i", "joining": "j", "out": "o"}[e["cState"][q]]
+            req = e["req"][q]
+            asked = "-" if req == "NoReq" else str(req)
+            has = []
+            for c, k in enumerate(_seq(e["has"][q]), 1):
+                has += [str(c)] * k
+            games.append(f"{state} {e['next'][q]} {_ids(e['ahead'][q])} {asked} {','.join(has) or '-'}")
+        log = ",".join(str(c) for c in e["log"]) or "-"
+        owed = "".join("1" if e["owed"][q] else "0" for q in players)
+        sent = " ; ".join(" ".join(_js_msg(x) for x in e["sent"][q]) for q in players)
+        reach = "".join("1" if e["reach"][q] else "0" for q in players)
+        lines.append(f"{e['a']} {_player(e['g'])} {_js_msg(e['m'])} | {sin} | {' ; '.join(games)} | {log} {e['saved']} {owed} | "
+                     f"{sent} | {reach}")
+    return lines
+
+
+# ---- ContainerDoor: an ordinary container's moves (src/game/LootSync.h, the server's numbering) and a door's state
+# (src/game/DoorShare.h, the server's refStates) ----
+#
+# One trace per behaviour: "trace <k> <model>", then one line per step of the model (every action, the games' and the
+# server's):
+#   <act> <g> <msg> | <cnt> | <inv> | <door> | <said> | <heard> | <server> | <sent to 1> ; <sent to 2>
+# act    a game's step: take put changed toggle look refuse door; the server's: move report repeat (ContainerDoor.tla's
+#        Take Put RecvChanged Toggle Look, RecvDoor refused or taken, SrvMove SrvReport SrvRepeat); g the player (1, 2)
+# msg    what the step read, or what the game sent: m<d> (a move reported, -1 a take, +1 a put), c<d>:<p> (player p's
+#        move, numbered), r<s> (a door state reported), d<s>:<p> (a door's state naming its reporter p, 0: nobody), -
+# cnt    after the step, how many each game's copy of the container holds; inv how many each player carries
+# door   after the step, each game's door (1 open); said what its watcher last said or took; heard what it last heard
+#        (- nothing); server the server's door (- none)
+# sent   what each game was sent in the step, in order (a server's step only), as msg
+
+
+def _cd_who(p):
+    return 0 if p == "None" else _player(p)
+
+
+def _cd_msg(m):
+    t = m["t"]
+    if t == "move":
+        return f"m{m['d']:+d}"
+    if t == "changed":
+        return f"c{m['d']:+d}:{_cd_who(m['p'])}"
+    if t == "report":
+        return f"r{m['d']}"
+    if t == "door":
+        return f"d{m['d']}:{_cd_who(m['p'])}"
+    if t == "none":
+        return "-"
+    raise ValueError(f"a message ContainerDoor doesn't have: {t}")
+
+
+def _cd_state(v):
+    return "-" if v == "None" else str(v)
+
+
+def container_door(hist):
+    lines = []
+    for e in hist:
+        players = _players(e["cnt"])
+        each = lambda f, sep=" ": sep.join(_cd_state(e[f][q]) for q in players)
+        sent = " ; ".join(" ".join(_cd_msg(x) for x in e["sent"][q]) for q in players)
+        lines.append(f"{e['a']} {_player(e['g'])} {_cd_msg(e['m'])} | {each('cnt')} | {each('inv')} | {each('door', '')} | "
+                     f"{each('lastSent', '')} | {each('heard', '')} | {_cd_state(e['sDoor'])} | {sent}")
+    return lines
+
+
+FORMATTERS = {"ItemPickup": item_pickup, "JoinSync": join_sync, "ContainerDoor": container_door}
 
 
 def build(spec, traces, seed, depth):

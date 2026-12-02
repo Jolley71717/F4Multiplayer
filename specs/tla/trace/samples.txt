@@ -5,7 +5,7 @@
 #   unblocked-dupe  game 2 picks a copy up past its block and its link drops before the claim arrives; game 1 then
 #                   takes the drop too (the "unblocked" finding of README.md)
 #   stale-on-rejoin game 2's link drops and it rejoins before the server notices; a grant sent meanwhile goes down the
-#                   closed connection and never reaches it (ItemPickupTrace.tla's Stale)
+#                   closed connection and never reaches it (ItemPickup.tla's HelloPending)
 fit-take        pass
 double-grant    misfit
 unblocked-dupe  dupe

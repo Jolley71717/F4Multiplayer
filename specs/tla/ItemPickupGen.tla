@@ -28,7 +28,7 @@ Sent(q) == SubSeq(s2c'[q], Len(s2c[q]) + 1, Len(s2c'[q]))
 Entry(a, g, m) ==
     [a |-> a, g |-> g, m |-> m,
      sIn |-> sIn,                                   \* before the step: whom the server has welcomed
-     reach |-> [q \in Players |-> Reaches(q)],      \* before the step: whose game hears what the server sends
+     reach |-> [q \in Players |-> Reaches(q)'],     \* after the step: whose game hears what the server sent in it
      book |-> sBook', taker |-> sTaker', owner |-> dOwner',
      sent |-> [q \in Players |-> Sent(q)]]
 

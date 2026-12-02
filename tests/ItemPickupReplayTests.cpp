@@ -377,7 +377,7 @@ namespace
 			for (int q = 1; q <= PLAYERS; ++q) {
 				auto got = r.Sent(q);
 				if (!s->reach[q]) {
-					continue;  // lost: the server no longer has them, or their game left the session
+					continue;  // lost: the server no longer has them, their game left the session, or it is on a new connection whose hello the server hasn't read
 				}
 				const auto want = Canonical(s->sent[q]);
 				got = Canonical(std::move(got));
