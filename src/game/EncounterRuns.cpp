@@ -54,6 +54,7 @@ namespace EncounterRuns
 		struct PendingStop
 		{
 			std::uint32_t     quest = 0;
+			std::uint16_t     end = 0;  // the clean-up stage set: a run started anew meanwhile has it undone, and is left alone
 			Clock::time_point at{};
 		};
 		std::vector<PendingStop> pendingStops;
@@ -145,7 +146,7 @@ namespace EncounterRuns
 			const auto driver = DriverOf(a_quest);
 			if (const auto end = Encounters::EndFirst(driver ? driver->row : nullptr, driver && QuestStageLayout::IsStageDone(quest, driver->row->end))) {
 				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", a_quest, *end).c_str());
-				pendingStops.push_back({ a_quest, Clock::now() + Encounters::END_FIRST_WAIT });
+				pendingStops.push_back({ a_quest, *end, Clock::now() + Encounters::END_FIRST_WAIT });
 				REX::INFO("EncounterRuns: {:08X} '{}' stopped here ({}): its clean-up stage {} set first, its trigger armed again; stopped in {} s", a_quest, NameOf(a_quest), a_why,
 					*end, std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count());
 				return;
@@ -160,8 +161,15 @@ namespace EncounterRuns
 				if (a_now < a_stop.at) {
 					return false;
 				}
-				if (Running(QuestOf(a_stop.quest))) {
+				const auto quest = QuestOf(a_stop.quest);
+				if (!Running(quest)) {
+					REX::INFO("EncounterRuns: {:08X} '{}' stopped itself after its clean-up stage {}", a_stop.quest, NameOf(a_stop.quest), a_stop.end);
+				} else if (!QuestStageLayout::IsStageDone(quest, a_stop.end)) {
+					REX::INFO("EncounterRuns: {:08X} '{}' runs anew (its clean-up stage {} not done): left running", a_stop.quest, NameOf(a_stop.quest), a_stop.end);
+				} else {
 					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_stop.quest).c_str());
+					REX::INFO("EncounterRuns: {:08X} '{}' stopped, {} s after its clean-up stage {}", a_stop.quest, NameOf(a_stop.quest),
+						std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count(), a_stop.end);
 				}
 				return true;
 			});
@@ -544,7 +552,8 @@ namespace EncounterRuns
 				const auto judged = book.Judge(run, facts, a_now);
 				if (judged.verdict == Encounters::Verdict::kStopOurs) {
 					// Ours is a save's of a run we followed, with none of its actors: it makes way for theirs (started next time).
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
+					// A driver's gets its clean-up stage first (StopRun), so its trigger is armed again should theirs not start here.
+					StopRun(run.quest, std::format("making way for player {}'s run {}", run.key.origin, run.key.serial));
 					if (++hollowStopped <= LOGGED) {  // asked again each poll until it has stopped
 						REX::INFO("EncounterRuns: our {:08X} '{}' runs with none of its actors (a save's): stopped for player {}'s run {}", run.quest, NameOf(run.quest),
 							run.key.origin, run.key.serial);

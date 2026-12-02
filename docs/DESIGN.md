@@ -1673,7 +1673,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   same raiders; with `story` they stay shared by their actors alone, as any encounter with no objective. GOES_BACK holds
   DN123's 140 and 150, which set 20 again before the reward and the compartment. A followed run of a driver stopped
   early (the session ends, the owner leaves, a hollow run) has its clean-up stage set first (200, 1000; `EndFirst`), which
-  arms the encounter's trigger again, and is stopped 2 s later, so the friend's own flight is never left unstartable.
+  arms the encounter's trigger again, and is stopped 2 s later (only if that stage is still done: a run started anew
+  meanwhile is left running), so the friend's own flight is never left unstartable. The two are watched in every mode,
+  so a save's hollow run of one (none of its made actors left) is swept as any watched encounter's, in story mode too.
 - Not yet (random encounters): two encounters both already running as the world came up (a load, a session's start)
   are both settled and run side by side until one ends on its own, their actors shared both ways; idles are not mirrored (a copy's AI is off, so hands up, cowering, sitting and the
   pointed gun's pose are not played; `AIProcess::PlayIdle` would, given a hook on the owner's `SetupSpecialIdle`);
