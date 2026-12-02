@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T18:00:46+00:00",
+ "updated": "2026-12-02T18:59:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -573,6 +573,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 452
+  },
+  {
+   "id": "3i76r",
+   "title": "Shared settlement job: friend's game may refuse the host's run if the settlement wasn't loaded since its last load (population reads 0)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Needs a repro on the rig"
   },
   {
    "id": "3jt1",
@@ -1940,6 +1948,15 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 195,
    "desc": "After being revived, a player can end up partly inside the ground on their own screen, while friends see them moving normally."
+  },
+  {
+   "id": "cre5v",
+   "title": "Shared radiant: friend's run fails where the friend's game holds the settlement with its own untold job",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 4,
+   "note": "Rig-tested: both Far Harbor attacks shared as the host's run; ready for merge",
+   "pr": 754
   },
   {
    "id": "csrp",
