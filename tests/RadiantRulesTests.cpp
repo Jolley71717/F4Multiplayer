@@ -2941,3 +2941,35 @@ TEST("radiants: a Rogue Robot run started here with other markers is stopped as 
 	CHECK(!SetsOnRadiant(TRIGGERED_FILE, 0x001234));
 	CHECK(!IsTriggered(TRIGGERED_FILE, ON_RADIANT_BOS));
 }
+
+TEST("radiants: a friend's run whose settlement a job of ours holds here: only a job never given to this player gives way")
+{
+	// The friend's run forces its workshop (a reference) and its location here.
+	const std::vector<Force> theirs{ Force{ 9, Kind::kRef, 0x02038EA8 }, Force{ 2, Kind::kLoc, 0x02038EAE }, Force{ 22, Kind::kRef, 0x00000014 } };
+	// Ours holds the same workshop in an alias that reserves it (Far Harbor's Deadliest Catch at Dalton Farm): it holds a target.
+	CHECK(HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kRef, 0x02038EA8 } }));
+	// Or only the location: a target too.
+	CHECK(HoldsTargetOf(theirs, std::vector<Force>{ Force{ 0, Kind::kLoc, 0x02038EAE } }));
+	// Another settlement's, or the same number as another kind (a location form ID never names a reference): no.
+	CHECK(!HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kRef, 0x0201C6AA }, Force{ 0, Kind::kLoc, 0x0200F101 } }));
+	CHECK(!HoldsTargetOf(theirs, std::vector<Force>{ Force{ 1, Kind::kLoc, 0x02038EA8 } }));
+	// An empty alias holds nothing, even where their run forces an alias empty.
+	CHECK(!HoldsTargetOf(std::vector<Force>{ Force{ 20, Kind::kRef, 0 } }, std::vector<Force>{ Force{ 44, Kind::kRef, 0 } }));
+	CHECK(!HoldsTargetOf(theirs, {}));
+
+	// A job of ours the player was never given (no objective shown, never sent): it gives way.
+	CHECK(HolderYields({ .shared = false, .starting = false, .told = false }));
+	// One the player was given, one shared (ours sent, or a friend's we follow), one of a friend's starting here: it stands,
+	// and the friend's run stays each player's own, as before.
+	CHECK(!HolderYields({ .told = true }));
+	CHECK(!HolderYields({ .shared = true }));
+	CHECK(!HolderYields({ .starting = true }));
+	CHECK(ALIAS_RESERVES == 1u);
+	// Only a needed alias that takes no reserved reference is kept out: an optional one, and one that allows a reserved
+	// reference (the Player alias, 0x200), take it.
+	CHECK(ReservationBlocks(0x000001));  // Workshop: reserves, needed
+	CHECK(ReservationBlocks(0x010101));  // ActualLocation
+	CHECK(!ReservationBlocks(0x000002));
+	CHECK(!ReservationBlocks(0x000200));
+	CHECK(!ReservationBlocks(0x001002));
+}

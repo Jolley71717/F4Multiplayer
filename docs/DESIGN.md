@@ -1511,7 +1511,13 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   quest sync off too (`RadiantSync::FrameUnsynced`). A game without the plugin can't: a save made while an attack was
   held, loaded there, keeps the hold's timer, and `PlayerIsWaiting` set until its player next waits. The host's run
   is turned down by a friend's game whose own attack of the same job at the same settlement has started already (its
-  130 done, its attackers out: `JoinsRunning`), which would make two waves; each player's own then. The friend's
+  130 done, its attackers out: `JoinsRunning`), which would make two waves; each player's own then. A friend's
+  run whose target (its settlement's workshop or location) another radiant of this game holds in an alias that
+  reserves it can't start there (a forced alias keeps the reservations): a job of this game's own its player was never
+  given (no objective shown, never sent: the story manager's own roll, such as Far Harbor's Deadliest Catch at the
+  same farm) is stopped, and the friend's run started once it has (`RadiantRules::HolderYields`, `HoldersOf`,
+  `holdersStopped=`); any other holder (a job its player was given, a friend's run, a story quest) keeps it, and the
+  run stays each player's own. This holds for every shared radiant, not only the attacks. The friend's
   settler count is held too: its script counts its own settlers' deaths (`REScript.IncrementDeadCount` on the
   `DeadCountGroups` group whose stage is 290, sized to its own settlers at the start), and settlers its game has that
   the host's lacks could die there while the host's job goes on, failing the job in the friend's game alone (290, 300,

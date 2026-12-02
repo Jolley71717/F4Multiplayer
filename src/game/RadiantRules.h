@@ -1484,6 +1484,50 @@ namespace RadiantRules
 		[[nodiscard]] bool Ok() const { return fallback.empty(); }
 	};
 
+	// ---- A settlement held here by a job of ours the player was never given -----------------------------
+	//
+	// Each game's story manager rolls its own settlement jobs, and one it rolls is often never handed out: no objective
+	// shown, its player never told (Far Harbor's Deadliest Catch, a trapper attack let run to its own end). Such a run still
+	// holds its settlement: its workshop and location sit in aliases that reserve them (flag 1), and a friend's run at that
+	// settlement needs both in aliases that reserve them too, which a forced alias keeps (ForcedFlags). So the friend's
+	// run never started here, whatever settlement job it was (the rig, 2026-12-02: the host's Far Harbor attack at Dalton
+	// Farm, held in the friend's game by its own untold Deadliest Catch there). A run of ours that holds a target of
+	// theirs gives way only where nothing of it was the player's: a shared radiant (RADIANTS) of this game's own, never
+	// given (no objective shown, never sent), not a friend's run followed nor one starting here. It is stopped, and
+	// theirs started once it has (the game rolls new jobs of its own later). Any other holder (a job the player was given,
+	// a friend's run, a story or companion quest) keeps it, and theirs stays each player's own, as before.
+	inline constexpr std::uint32_t ALIAS_RESERVES = 1u << 0;
+
+	// Whether a run here holds a target of a friend's run: a reference or location it holds in an alias that reserves
+	// it (a_reserved) that their run forces here (a_theirs).
+	inline bool HoldsTargetOf(std::span<const Force> a_theirs, std::span<const Force> a_reserved)
+	{
+		return std::ranges::any_of(a_reserved, [&](const Force& a_held) {
+			return a_held.form != 0 && std::ranges::any_of(a_theirs, [&](const Force& a_force) { return a_force.kind == a_held.kind && a_force.form == a_held.form; });
+		});
+	}
+
+	// Whether a friend's pick forced into an alias with these flags fails where another quest here reserves it: a needed
+	// alias that doesn't take a reserved one (an optional alias takes one for the start: ForcedFlags).
+	constexpr bool ReservationBlocks(std::uint32_t a_flags)
+	{
+		return !(a_flags & ALIAS_OPTIONAL) && !(a_flags & ALIAS_ALLOW_RESERVED);
+	}
+
+	// What a run here that holds a target of a friend's run is (above).
+	struct HolderFacts
+	{
+		bool shared = false;    // shared in the session (ours handed out and sent, or a friend's we follow)
+		bool starting = false;  // a friend's run of it starting here
+		bool told = false;      // its player has been given it (an objective shown: QuestSync::PlayerStarted)
+	};
+
+	// Whether it gives way to the friend's run (stopped, theirs started after): only a job of ours never given.
+	constexpr bool HolderYields(const HolderFacts& a_facts)
+	{
+		return !a_facts.shared && !a_facts.starting && !a_facts.told;
+	}
+
 	inline const Protocol::RadiantFill* FillFor(std::span<const Protocol::RadiantFill> a_fills, const Alias& a_alias)
 	{
 		const auto it = std::ranges::find_if(a_fills, [&](const Protocol::RadiantFill& a_fill) { return a_fill.alias == a_alias.id && a_fill.kind == static_cast<std::uint8_t>(a_alias.kind); });

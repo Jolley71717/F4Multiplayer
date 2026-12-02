@@ -575,6 +575,9 @@ namespace RadiantSync
 			bool                       stopping = false;  // a run of it here is stopping first (ours, stopped for it, or one that just ended): started once that is over
 			bool                       uncount = false;   // ... ours, whose offer stays counted at the Railroad's HQ: counted off once stopped
 			bool                       replaced = false;  // this game's own run of it was stopped for it: started again if theirs isn't (RestartOwn)
+			// Other radiants of ours, never given to the player, stopped because they held a target of it (RadiantRules::HolderYields):
+			// it waits for them to be over, and they aren't started again (the game rolls its own jobs anew).
+			std::vector<std::uint32_t> holders;
 		};
 		std::optional<Starting> starting;
 
@@ -1382,6 +1385,7 @@ namespace RadiantSync
 		};
 		std::vector<TriggerStop> triggerStops;
 		std::uint32_t            triggerYields = 0, triggerKept = 0, triggerStopped = 0, triggerRearms = 0, triggerSwept = 0, onRadiantCleared = 0;
+		std::uint32_t            holdersStopped = 0;  // friends' runs for which jobs of ours holding their targets were stopped (HoldersOf)
 		std::uint32_t            triggerRebooked = 0, triggerStoppedDirect = 0, triggerGivenUp = 0, triggerRearmedDirect = 0;
 
 		bool StoppingTriggered(std::uint32_t a_quest)
@@ -1964,13 +1968,50 @@ namespace RadiantSync
 			return {};
 		}
 
+		// What a running quest here holds in its aliases that reserve what they hold (RadiantRules::ALIAS_RESERVES).
+		std::vector<RadiantRules::Force> ReservedBy(RE::TESQuest* a_quest)
+		{
+			std::vector<RadiantRules::Force> out;
+			for (const auto alias : a_quest->aliases) {
+				if (!alias || alias->aliasID == NO_ALIAS || !(Flags(alias) & RadiantRules::ALIAS_RESERVES)) {
+					continue;
+				}
+				const auto kind = AsRef(alias) ? Kind::kRef : AsLoc(alias) ? Kind::kLoc : std::optional<Kind>{};
+				if (kind) {
+					if (const auto form = Here(a_quest, *kind, alias->aliasID)) {
+						out.push_back({ alias->aliasID, *kind, form });
+					}
+				}
+			}
+			return out;
+		}
+
+		struct Holder
+		{
+			std::uint32_t quest = 0;
+			bool          yields = false;  // RadiantRules::HolderYields
+		};
+
+		// The shared radiants running here, other than a_quest, that hold a target a friend's run of it forces (a_plan): its
+		// settlement's workshop or location, most often (RadiantRules::HolderYields).
+		std::vector<Holder> HoldersOf(const RE::TESQuest* a_quest, const RadiantRules::Plan& a_plan);
+
+		// Whether a run of ours stopped for a friend's (Starting::holders) still runs, or the game hasn't shut it down yet.
+		bool HoldersStopping(const std::vector<std::uint32_t>& a_holders)
+		{
+			return std::ranges::any_of(a_holders, [&](std::uint32_t a_id) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
+				return quest && StopUnderWay(quest);
+			});
+		}
+
 		// Starts a friend's run here with its fills (the quest not running here), a_stages: theirs that came while this
 		// game's own run of it stopped (a_replaced: that run is started again if theirs isn't), a_newerFills: the run's
 		// fills as sent again meanwhile (Starting::newerFills). Through the game's own start (QuestStart), at once: the
 		// run is shared, or declined with the reason, before this returns. One whose last run here the game is still
 		// shutting down waits for that first (Frame).
 		void StartHere(RE::TESQuest* a_quest, const Protocol::RadiantStart& a_start, const Run& a_run, std::vector<std::uint16_t> a_stages, bool a_replaced = false,
-			std::optional<std::vector<Protocol::RadiantFill>> a_newerFills = std::nullopt)
+			std::optional<std::vector<Protocol::RadiantFill>> a_newerFills = std::nullopt, bool a_holdersGone = false)
 		{
 			const auto decline = [&](std::string_view a_why) {
 				Decline(a_start.quest, a_run, a_why);
@@ -2006,6 +2047,28 @@ namespace RadiantSync
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' waits for {} to be over ({})", a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest),
 					StopUnderWay(a_quest) ? "the last run of it here" : "our stop of a Rogue Robot job at its trigger",
 					StopUnderWay(a_quest) ? QuestStartRules::Why(QuestStart::Judge(a_quest)) : std::string_view{ "its trigger armed again and DLC01PlayerOnRadiant set back first" });
+				starting = std::move(next);
+				return;
+			}
+			// A target of theirs (its settlement's workshop or location) held here by another radiant (RadiantRules::HolderYields):
+			// a job of ours the player was never given is stopped, and theirs started once it has; anything else keeps it.
+			if (const auto holders = HoldersOf(a_quest, plan); !holders.empty()) {
+				const auto kept = std::ranges::find_if(holders, [](const Holder& a_holder) { return !a_holder.yields; });
+				const auto first = RE::TESForm::GetFormByID<RE::TESQuest>(kept != holders.end() ? kept->quest : holders.front().quest);
+				if (kept != holders.end() || a_holdersGone) {
+					decline(std::format("{:08X} '{}' holds its target here ({})", first ? first->GetFormID() : 0u, QuestName(first),
+						kept != holders.end() ? "a job this player was given, or a friend's run" : "again, after ours gave way"));
+					return;
+				}
+				for (const auto& holder : holders) {
+					next.holders.push_back(holder.quest);
+					REX::INFO("RadiantSync: {:08X} '{}', a job of ours never given to this player, holds a target of player {}'s run {} of {:08X} '{}': stopped for theirs",
+						holder.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(holder.quest)), a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest));
+					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", holder.quest).c_str());
+				}
+				++holdersStopped;
+				next.stopping = true;
+				book.Starting(a_start.quest, a_run, a_start.fills);
 				starting = std::move(next);
 				return;
 			}
@@ -2059,7 +2122,7 @@ namespace RadiantSync
 				book.Refuse(start.quest, start.run);
 				return;
 			}
-			StartHere(quest, start.start, start.run, std::move(start.stages), start.replaced, std::move(start.newerFills));
+			StartHere(quest, start.start, start.run, std::move(start.stages), start.replaced, std::move(start.newerFills), !start.holders.empty());
 		}
 
 		// The runs of the family running here (RadiantRules::TRIGGERED), by their runtime form IDs.
@@ -2696,6 +2759,34 @@ namespace RadiantSync
 			return out;
 		}
 
+		std::vector<Holder> HoldersOf(const RE::TESQuest* a_quest, const RadiantRules::Plan& a_plan)
+		{
+			ResolveRadiants();
+			std::vector<Holder> out;
+			// Only their picks a reservation here would keep out (RadiantRules::ReservationBlocks).
+			std::vector<RadiantRules::Force> blocked;
+			for (const auto& force : a_plan.forces) {
+				const auto it = std::ranges::find_if(a_quest->aliases, [&](const RE::BGSBaseAlias* a_alias) { return a_alias && a_alias->aliasID == force.alias; });
+				if (it != a_quest->aliases.end() && RadiantRules::ReservationBlocks(Flags(*it))) {
+					blocked.push_back(force);
+				}
+			}
+			if (blocked.empty()) {
+				return out;
+			}
+			for (const auto id : radiantQuests) {
+				if (id == 0 || id == a_quest->GetFormID()) {
+					continue;
+				}
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!quest || !(quest->data.flags & QUEST_RUNNING) || !RadiantRules::HoldsTargetOf(blocked, ReservedBy(quest))) {
+					continue;
+				}
+				out.push_back({ id, RadiantRules::HolderYields({ .shared = book.Shares(id) || followed.Follows(id), .starting = book.IsStarting(id), .told = QuestSync::PlayerStarted(quest) }) });
+			}
+			return out;
+		}
+
 		bool OtherHoldsOnRadiant(std::uint32_t a_except)
 		{
 			const auto holding = [&](std::uint32_t a_id) {
@@ -3250,14 +3341,15 @@ namespace RadiantSync
 				// A stop of ours of a Rogue Robot job at their trigger (or of this quest) is over only once that run has stopped and
 				// DLC01PlayerOnRadiant is set back (TriggerStopFrame, above): theirs starts after, its stage 10 after our 1000.
 				const auto limit = START_TIMEOUT + (quest && Triggered(starting->quest) ? Clock::duration{ RadiantRules::STOP_LONGEST } : Clock::duration{});
-				if (!quest || !StartWaitsHere(quest, starting->start)) {
+				if (!quest || (!StartWaitsHere(quest, starting->start) && !HoldersStopping(starting->holders))) {
 					StoppedForThem();
 				} else if (now - starting->since >= limit) {
 					const auto stuck = std::move(*starting);
 					starting.reset();
 					Decline(stuck.quest, stuck.run,
-						StopUnderWay(quest) ? std::format("the last run of it here didn't come to an end ({})", QuestStartRules::Why(QuestStart::Judge(quest))) :
-						                      std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" });
+						StopUnderWay(quest)            ? std::format("the last run of it here didn't come to an end ({})", QuestStartRules::Why(QuestStart::Judge(quest))) :
+						HoldersStopping(stuck.holders) ? std::string{ "a job of ours holding its target here didn't come to an end" } :
+						                                 std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" });
 					if (stuck.replaced && !running) {
 						if (stuck.uncount) {
 							CountOff(stuck.quest);
@@ -3509,9 +3601,9 @@ namespace RadiantSync
 		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={}; ", introSent.Size(), introsResent, introsSet,
 				   intros.Size(), introsCleared, introsReleased) +
 		       std::format("triggerYields={} triggerKept={} triggerStops={} triggerStopped={} triggerRearms={} triggerSwept={} onRadiantCleared={} ownersHeld={} ownersHeldNow={} "
-						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={}; ",
+						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={} holdersStopped={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
-				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect) +
+				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
 		       QuestStart::Describe();
 	}
 
