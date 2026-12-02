@@ -47,9 +47,11 @@ namespace FastLoad
 			const auto othersBefore = keeper.OthersFirst();
 			if (const auto value = keeper.PutBack(before)) {
 				renderer->presentInterval = *value;
-			} else if (keeper.OthersFirst() != othersBefore && MoveSync::Loggable(keeper.OthersFirst())) {
 				// Only when we had it off ourselves: a screen that found vsync off took nothing, and says nothing here.
-				REX::INFO("FastLoad: vsync was set to {} by something else while the loading screen had it off: left to it ({} so far)", before, keeper.OthersFirst());
+				if (keeper.OthersFirst() != othersBefore && MoveSync::Loggable(keeper.OthersFirst())) {
+					REX::INFO("FastLoad: vsync was set to {} by something else while the loading screen had it off: put back {}, what fast loading took ({} so far)", before, *value,
+						keeper.OthersFirst());
+				}
 			}
 			if (a_change != Change::kOnClosed) {
 				// The screen is still up: a long load finishes at the game's frame rate, a stuck one stops drawing at 1800 fps.
@@ -107,10 +109,9 @@ namespace FastLoad
 		if (!renderer) {
 			return;
 		}
-		if (const auto value = keeper.Tick(renderer->presentInterval, a_loading || cap.Off(), now)) {
-			renderer->presentInterval = *value;
-			REX::WARN("FastLoad: vsync was turned off again after the loading screen closed (another mod that turns it off for loading screens?): set back to {}, as it was before the screen ({} so far)",
-				*value, keeper.Repairs());
+		if (keeper.Tick(renderer->presentInterval, a_loading || cap.Off(), now) && MoveSync::Loggable(keeper.OffAgain())) {
+			REX::WARN("FastLoad: vsync was turned off again after the loading screen closed (another mod that turns it off for loading screens?): left as it is ({} so far)",
+				keeper.OffAgain());
 		}
 		if (keeper.Uncapped()) {
 			const auto& rate = renderer->actualRefreshRate;
@@ -141,8 +142,8 @@ namespace FastLoad
 	std::string Describe()
 	{
 		std::scoped_lock l{ lock };
-		return std::format("vsync={} refresh={}Hz fastLoadOff={} foundOff={} othersFirst={} vsyncRepairs={}", PresentInterval(), RefreshRate(), cap.Off(), keeper.FoundOff(),
-			keeper.OthersFirst(), keeper.Repairs());
+		return std::format("vsync={} refresh={}Hz fastLoadOff={} foundOff={} othersFirst={} vsyncOffAgain={}", PresentInterval(), RefreshRate(), cap.Off(), keeper.FoundOff(),
+			keeper.OthersFirst(), keeper.OffAgain());
 	}
 }
 
