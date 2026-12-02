@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T19:28:21+00:00",
+ "updated": "2026-12-02T20:34:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1958,6 +1958,14 @@
    "desc": "After being revived, a player can end up partly inside the ground on their own screen, while friends see them moving normally."
   },
   {
+   "id": "cqna4",
+   "title": "A protected NPC killed in the host's game stays alive in a friend's game nearby, though its log says killed",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "cre5v",
    "title": "Shared radiant: friend's run fails where the friend's game holds the settlement with its own untold job",
    "kind": "bug",
@@ -3326,8 +3334,8 @@
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Cause found: a knocked-down protected NPC was taken for dead and handed to the other game; fix in review",
+   "stage": 4,
+   "note": "Fixed and tested in two games: a knocked-down protected NPC stays with its game and isn't counted as a friend's kill",
    "pr": 766
   },
   {
