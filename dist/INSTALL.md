@@ -2,7 +2,7 @@
 
 Four players by default; the host can allow more (`iMaxPlayers`, see [Settings](#settings)). Everyone needs:
 
-- Fallout 4 **1.11.240** on Steam
+- Fallout 4 **1.11.240**. The mod checks the game's version at start-up, not the store it came from. It is built and tested on the Steam version, and Steam brings invites, *Join Game*, the friends list and voice chat; without Steam you can still host and join by address (see [Playing without Steam](#playing-without-steam))
 - Windows, or Linux / Steam Deck through Proton (see [Linux and Steam Deck](#linux-and-steam-deck): start the game through Steam there)
 - [F4SE 0.7.9](https://www.nexusmods.com/fallout4/mods/42147?tab=files): copy `f4se_loader.exe` and `f4se_1_11_240.dll` next to `Fallout4.exe`
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327?tab=files) (1.11.240 file)
@@ -22,7 +22,7 @@ F4SE and this mod run under Proton, and a Linux player can play with Windows pla
 What matters is that **Steam starts the game**: Steam puts its overlay into a game only when Steam itself launches it.
 Started any other way (a mod manager running `f4se_loader.exe` straight in the Proton prefix, a "non-Steam game"
 shortcut), Shift+Tab, *Invite to Game* and the F1 menu's invite do nothing, and the game may not reach Steam at all
-(then nobody can join you, and you can't join anyone).
+(then only joining by address works: see [Playing without Steam](#playing-without-steam)).
 
 1. Install F4SE, the Address Library and this mod into the game folder as on Windows
    (`steamapps/common/Fallout 4`, with `Data/F4SE/Plugins/F4Multiplayer.dll`, the
@@ -115,6 +115,8 @@ English game has no font for them and shows boxes instead (a friend's name writt
 Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Traffic goes through Steam's relays,
 so nobody sees anyone's IP address. Only Steam friends of the host (or players the host invites)
 can join. Optionally set the same `sPassword` for everyone.
+
+Without Steam, the host's game hosts on a UDP port instead and friends join by its address: see [Playing without Steam](#playing-without-steam).
 
 Friends may have other mods than you, or the same ones in another order: the mod matches what you
 share by plugin file name, so a reorder changes nothing. What comes from a mod only one of you has (an
@@ -366,16 +368,18 @@ them; they can join again), ban one (kicked, and refused every later join with "
 you from this session"), lift bans, lock the session (nobody new can join; those in it stay, and a player
 whose game crashes or whose connection drops can rejoin, but not one who was kicked or banned) and unlock it, and make up or remove the
 password. A new password is shown on the page and saved to your `sPassword`; friends put the same
-in theirs. Bans are kept by Steam account in `Documents\My Games\Fallout4\F4SE\F4Multiplayer.bans`,
+in theirs. Bans are kept by Steam account and by the game's own player id in `Documents\My Games\Fallout4\F4SE\F4Multiplayer.bans`,
 so they survive restarts; the file holds salted hashes, never names or Steam IDs, and the log calls a
 banned player by a short alias (`~3fa2c1`). Deleting the file lifts every ban. Only the host can do
 any of this: the server refuses the commands from anyone else.
 
 ### Joining by address (without Steam friends, on a LAN or over a VPN)
 
-Steam is still the easy way. Joining by address is for friends who can't use Steam's friends list, or who are on the same network.
+Steam is still the easy way. Joining by address is for friends who can't use Steam's friends list, who are on the same network, or who play without Steam (see [Playing without Steam](#playing-without-steam)).
 
-**The host** keeps hosting through Steam, then opens the F1 menu, *Host controls*, and turns on *Join by address*. The mod makes up a password if you have none, and shows the address friends type (for example `192.168.1.20:7779`). Turn it off the same way: friends who joined through Steam stay, friends who joined by address are dropped.
+**A host with Steam** hosts as usual, then opens the F1 menu, *Host controls*, and turns on *Join by address*. The mod makes up a password if you have none, and shows the address friends type (for example `192.168.1.20:7779`). Turn it off the same way: friends who joined through Steam stay, friends who joined by address are dropped.
+
+**A host without Steam** has nothing to turn on: *Host a session* opens the UDP port at once, and the menu says "Hosting on UDP port 7779 (no Steam: friends join by address)". No password is made up for you, so set one (F1, *Settings*, *Password*, or *Host controls*, *Password* while hosting). The menu doesn't show your address here: on Windows, `ipconfig` in a command prompt shows it (the *IPv4 Address* line), and Tailscale shows its own.
 
 **A friend** opens the F1 menu, *Join a friend*, *Join by address*, types or pastes the host's address (`:7779` is only needed if the host changed `iPort`) and chooses *Join*. The password is the one in their multiplayer settings (F1, *Settings*, *Password*); if it is wrong the menu offers *Type the host's password*. The password is never sent as typed. Addresses are hidden on screen except while you type them, and the menu keeps the last few you joined.
 
@@ -385,9 +389,20 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 Everyone in the session needs the same version of the mod.
 
-**By hand (the older way).** Without Steam at all, everyone sets `sTransport = enet` in their `F4Multiplayer.ini`, and friends set `sServerAddress` to the host's address. The host's game listens on UDP port 7779. This is also how to join a dedicated server.
+**By hand in the ini.** A friend can put the host's address in `sServerAddress` in their `F4Multiplayer.ini` instead of typing it: their game joins it once a save is loaded, and *Join a friend* offers it too. The plain message-box menu (without `MPMenu.swf`) can't type, so there this or a recent address is the way. A host who has Steam but wants to host on the UDP port alone, with no Steam lobby, sets `sTransport = enet`. A dedicated server is joined the same way, by address.
 
 Each player keeps their own save, character and inventory.
+
+### Playing without Steam
+
+The mod runs without Steam. When the game can't reach Steam (the Steam client isn't running, or the game has no `steam_api64.dll`), the mod hosts and joins over UDP by address instead, with no setting to change: `sTransport = auto`, the default, picks Steam when the game has it and UDP otherwise. The log says which ("Session: transport 'auto' -> udp").
+
+- **Hosting:** F1, *Host a session*, as with Steam. The game listens on UDP port 7779 (`iPort`) on all of the PC's network addresses, so Windows may ask to let Fallout 4 through its firewall: allow it. See *A host without Steam* above for the password and the address.
+- **Joining:** F1, *Join a friend*, *Join by address*, then the host's address. The page says Steam isn't available, so it lists no friends.
+- **The same as with Steam:** the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
+- **Off without Steam:** invites and *Join Game*, the friends list on *Join a friend*, Steam's relays (friends reach the host's address directly, so the network rules under *Firewall and router* above apply), voice chat (it is Steam's), and the Steam name: players are named after their character or `sPlayerName`, and "Vault Dweller" stands in where the Steam name would.
+
+At start-up the mod checks the game's version (it needs exactly 1.11.240) and the Address Library file for it, not the store the game came from; a game without Steam only gets a line in the log saying Steam's features are off. The mod is built and tested on the Steam version; a copy from another store at 1.11.240 is not refused by the mod, but we have not tested one.
 
 ### Hotkeys
 
@@ -407,7 +422,7 @@ work while a menu or the console is open.
 
 Hold the mouse's back side button to talk (`iKeyVoice`; set `bVoiceOpenMic = true` to talk without
 a key). You hear a friend at full volume within 8 meters, fading out by 60 meters (`fVoiceRange`;
-0 = you hear everyone, wherever they are). It uses the microphone chosen in Steam > Settings > Voice.
+0 = you hear everyone, wherever they are). It is Steam's voice chat, with the microphone chosen in Steam > Settings > Voice, so it is off in a game without Steam.
 
 ### Going down
 
@@ -676,8 +691,8 @@ welcome.
 ## Dedicated server (optional)
 
 `F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
-without playing (over UDP only). Everyone, including you, then joins with `sTransport = enet` and
-`sServerAddress`, or by address from the F1 menu (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
+without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
+`sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
 
 Its console takes commands while it runs: `players` lists who is in (by number), `kick <n>` and
 `ban <n>` remove one, `bans` lists the bans and `unban <n>`, `unban ~alias` or `unban all` lifts

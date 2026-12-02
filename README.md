@@ -46,7 +46,7 @@ How far along each feature and fix for the next release is. Click the picture fo
 
 ## Requirements
 
-- Fallout 4 **1.11.240** (Steam)
+- Fallout 4 **1.11.240** (built and tested on the Steam version; without Steam you host and join by address, see [Playing without Steam](dist/INSTALL.md#playing-without-steam))
 - [F4SE](https://f4se.silverlock.org/) 0.7.9
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) (1.11.240 version)
 
