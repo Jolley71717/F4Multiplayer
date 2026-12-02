@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T19:03:35+00:00",
+ "updated": "2026-12-02T19:28:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -73,6 +73,14 @@
    "priority": 4,
    "stage": 1,
    "note": "Taken on 2026-11-21: moved ahead of other work at the maintainer's request"
+  },
+  {
+   "id": "07ybc",
+   "title": "A kill by a friend's NPC (their ghoul, settler, companion) is reported as the friend's player's kill",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found while fixing the Haylen bug"
   },
   {
    "id": "0b12j",
