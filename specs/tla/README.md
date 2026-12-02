@@ -126,9 +126,11 @@ fails F4MPTests on the step where they part (the test prints the behaviour and t
 of the two: the failing test is its reproduction. Results so far, the committed vectors, with no
 disagreement on any side: ItemPickup's 365 behaviours (2,437 server steps; before its link lost what goes to a closed
 connection, 8,539 more on a local run, seed 7); JoinSync's 784 on the games (11,677 steps) and the 393 without the
-world-state budget on the server (5,647 steps); ContainerDoor's 813 (10,293 steps). ContainerDoor's findings are among
-them (both players keeping the items they took from one copy each; a friend's door report refused and never taken
-again): the code does what the model does there.
+world-state budget on the server (5,647 steps); ContainerDoor's 813 (10,339 steps). ContainerDoor's finding B is
+among them (a friend's door report refused and never taken again): the code does what the model does there. Its
+container model has fix `reorder`, which the code has since finding A was fixed: 146 of its 390 behaviours take an item
+back out of a player's inventory, 23 take a put-back item out of the container again, and the code does each as the
+model does.
 
 Another spec gets the same: a `<Spec>Gen.tla` with its history, a formatter in `vectors.py`, and a replay test
 (`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are
@@ -467,6 +469,9 @@ per core, so its counts and traces can differ a little):
 | `ContainerDoor_ContainerCalm` | one mover, 2 items, 4 moves | pass | pass | 89 | 13 | 1 s |
 | `ContainerDoor_Race` | two movers, 1 item, 2 moves | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 27 | 7 steps | 1 s |
 | `ContainerDoor_RaceCopies` | two movers, 1 item, 3 moves | violates `CopiesAgreeAtRest` | violates `CopiesAgreeAtRest` | 91 | 10 steps | 2 s |
+| `ContainerDoor_FixRace` | as `Race`, fix `reorder` (the code) | pass | pass | 32 | 7 | 1 s |
+| `ContainerDoor_FixRaceCopies` | as `RaceCopies`, fix `reorder` | pass | pass | 128 | 12 | 1 s |
+| `ContainerDoor_FixRaceMore` | two movers, 2 items, 4 moves, fix `reorder` | pass | pass | 1,052 | 15 | 1 s |
 | `ContainerDoor_DoorCalm` | both toggle, 4 toggles, 2 repeats, no refusals | pass | pass | 40,229 | 22 | 3 s |
 | `ContainerDoor_DoorRefused` | both toggle, 2 toggles, 1 repeat, `Refusals` | violates `DoorsAgreeAtRest` | violates `DoorsAgreeAtRest` | 43 | 6 steps | 2 s |
 | `ContainerDoor_FixDoorRefused` | as `DoorCalm` with `Refusals`, fix `recheck` | pass | pass | 72,525 | 24 | 4 s |
@@ -682,6 +687,14 @@ tells the others (`kNotStorage`, `Server.cpp:2879`), whose games make the same m
 Nobody asks first. One kind of item, `Items` of it at the start; numbering and gaps are `JoinSync`'s, so here every
 move reaches the other game in order.
 
+Fix `reorder` (the code since finding A's fix): the server numbers the moves (`sN`) and each game keeps its own moves
+not yet back numbered (`ahead`, `ContainerLedger::Receiver::Ahead`). A friend's change that comes while some of them are
+numbered after it goes in before them (`ContainerLedger::FriendBeforeOurs`): our copy goes to what the session's order
+gives, a take of ours that now gets less gives the rest back out of our player's inventory, and an item our player put
+back since that they had only through such a take is taken out of our copy again and reported, a take of the game's
+own (`LootSync::TryApply`). The echo of each of our moves is read where the server put it in our link, so a friend's
+change reads `ahead` by the numbers.
+
 Door. Each game polls the doors near its player (`LookAt`, `WorldSync.cpp:2265-2330`, `DoorShare::OnLook`,
 `DoorShare.h:350-370`) and reports a change from what it last said or took (`kReportRefState`). The server keeps the
 latest state of each door (`refStates`); a report of the state it keeps is nothing; else it sends the others the state
@@ -754,10 +767,15 @@ Nothing repairs it later: a world state carries only the numbered moves, which e
 checked by the server for this reason (`StorageBook`); ordinary containers are not. The window is the round trip
 (tens to hundreds of ms); two players looting the same corpse or chest together hit it.
 
-Suggested fix (prose; no fix model): the server answers a take it can't back, as it does for storage: it keeps a count
-of each container's items as moves are numbered (from the first report of the container), and refuses a take past it,
-whose game puts the item back (`kStorageRefused` does this for storage). Or the game that applies a friend's take
-and finds less than it takes says so, and the server takes the rest back from the later taker.
+Fixed (fix `reorder`, in the code; `ContainerDoor_FixRace.cfg`, `ContainerDoor_FixRaceCopies.cfg` and
+`ContainerDoor_FixRaceMore.cfg` pass `NoDupeAtRest`, `NoLossAtRest` and `CopiesAgreeAtRest`): a friend's change goes
+in before our own moves the server numbered after it, and the game numbered second takes the item back out of its
+player's inventory ("A friend took it first"). No protocol change. `Race` and `RaceCopies` keep `Fixes = {}`: they are
+the code as it was, and must still find the dupe. With three players a chain is left that two can't make: a player who
+put back an item they had only through a lost race, and a third who takes that item before the game's correcting take
+is numbered (the randomized test in `tests/ContainerLedgerTests.cpp` sees it in a few of its three-player runs; the
+copies still agree). The server keeping a count of each container and refusing a take past it (KillLoot's `lootcheck`)
+would close that too, with a protocol change.
 
 Rig repro: both players stand at one chest holding a single item, both open it (E), and take it in the same moment
 (`key` to both games back to back: `dcfast.sh both`). YES: both inventories hold it and both copies of the chest are
@@ -805,7 +823,7 @@ sent, in the model's order.
 
 - Container: `Take` and `Put` are a move in the game's copy (`tests/LootGame.h`) and `FlushLoot`'s one report,
   `SrvMove` the server reading it, `RecvChanged` `LootSync::Live` putting the friend's move into our copy (a take takes
-  what there is, as `removeitem` does). The mover's own move comes back numbered (the model leaves it out); the test
+  what there is, as `removeitem` does), and the next `FlushLoot`'s report of a put-right take, if the game made one. The mover's own move comes back numbered (the model leaves it out); the test
   hands it to the mover's ledger as it comes to the front, so the count stays the server's. A take that leaves the
   container bare of the session's things is reported with its emptying (`CONTAINER_EMPTIED`; a friend's copy gives up
   what is left of what friends took, `TryEmpty`); the model has the move only, so the replay sends, numbers and hands
@@ -819,8 +837,8 @@ sent, in the model's order.
   must be the model's, and each game must have been sent what the model's server sends.
 
 `LookAt`'s polling and pacing (`DoorShare::Pace`), the distance check and `TryApplyRefState` are game code; the model
-takes the player as near and the reports as unpaced, and so does the replay. Finding A's dupe and finding B's refusal
-are in the vectors: the code does what the model does there.
+takes the player as near and the reports as unpaced, and so does the replay. Finding B's refusal is in the vectors, and
+finding A's race with fix `reorder`: the code does what the model does there.
 
 <!-- QuestStage, KillLoot and Workshop: line numbers in these sections are those of main at c12a79fe38. -->
 
@@ -1021,7 +1039,7 @@ server's death budget (`Server.cpp:2557`), more than two games.
 `KillLoot_LootRace.cfg`, `NoDupeAtRest`. The runner kills the NPC and takes the stack from the body; before the
 server's numbered change reaches the friend, the friend (whose copy has died by `kActorDied`) takes it too. The server
 numbers both takes (`takeContainerChange` checks nothing against the body; `Server.cpp:2879-2912` checks only shared
-storage) and each game's `removeitem` of the other's take finds nothing. Both inventories hold the stack. ContainerDoor finding A is the same for any container; this model adds a fix model for it.
+storage) and each game's `removeitem` of the other's take finds nothing. Both inventories hold the stack. ContainerDoor finding A is the same for any container; this model adds a fix model for it. The code has fixed it since without the server (ContainerDoor's fix `reorder`, a corpse's loot included); `LootRace` is the code as it was.
 
 Suggested fix (`"lootcheck"`): the server keeps a body's count of shared loot (as it does for shared storage) and
 refuses a take past it; the refused game takes the item back out of the inventory, as `Drops` does with `TakeBack`.

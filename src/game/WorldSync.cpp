@@ -1574,6 +1574,16 @@ namespace WorldSync
 			// A refused move of ours at one of those undone (LootSync's BuiltRefused): Storage changes our player, unreported.
 			std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change) override { return Storage::UndoOnPlayer(a_change); }
 
+			void Reordered(const Protocol::ContainerChange& a_change, std::int64_t a_wanted, std::int64_t a_moved) override
+			{
+				REX::WARN("WorldSync: a friend's change of {} of {:08X} at {:08X} is numbered before our player's own move of it in the same moment: {} of it {} "
+						  "our player's inventory ({} moved)",
+					a_change.count, a_change.item, a_change.container, a_wanted < 0 ? -a_wanted : a_wanted, a_wanted < 0 ? "went back out of" : "came into", a_moved);
+				if (a_wanted < 0) {
+					Hud::Notify(Text::Get("gifts.taken_first"));  // "A friend took it first"
+				}
+			}
+
 			std::vector<LootSync::Stack> Stacks(std::uint32_t a_holder) override
 			{
 				std::vector<LootSync::Stack> stacks;
@@ -3372,6 +3382,17 @@ namespace WorldSync
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change)
 	{
 		MainThread::Assert("WorldSync::ApplyContainerChange");
+		// Our player moved something at that container since the frame's report (the move waits in the inbox): it is
+		// reported now, so the change, numbered before it, goes in ahead of it (LootSync::TryApply). Two players who take its
+		// last item at once: without this, our take was made and not yet ours to put after, and both kept it.
+		bool ownThere = false;
+		{
+			std::scoped_lock l{ inboxLock };
+			ownThere = std::ranges::any_of(lootInbox, [&](const Move& a_move) { return a_move.holder == a_change.change.container; });
+		}
+		if (ownThere) {
+			FlushLoot();
+		}
 		loot.Live(a_change, Clock::now(), engine);
 	}
 
@@ -3871,7 +3892,7 @@ namespace WorldSync
 		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} rests={}/{} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
-			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp);
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}
 }

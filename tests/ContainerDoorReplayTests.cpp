@@ -328,6 +328,22 @@ namespace
 			if (a_s.act == "changed") {
 				g.Handle(nullptr, in.packets);  // LootSync::Live: the friend's move goes into our copy
 				g.outbox.clear();
+				// Numbered before our own moves of the item, it went in before them (LootSync::TryApply): an item our player
+				// put back after a take that lost the race is taken out again, and that take is reported with the frame's
+				// report (the model's RecvChanged sends it at once).
+				g.FlushLoot();
+				LootTest::Packets reports;
+				for (auto& packet : std::exchange(g.outbox, {})) {
+					if (LootTest::IsType(packet, MT::kReportContainer)) {
+						reports.push_back(std::move(packet));
+					}
+				}
+				if (reports.size() > 1) {
+					return std::format("the game sent {} reports after a friend's move", reports.size());
+				}
+				if (!reports.empty()) {
+					c2s[q].push_back(std::move(reports));
+				}
 				return {};
 			}
 			if (!in.door) {
