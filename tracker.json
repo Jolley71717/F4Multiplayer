@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T20:34:39+00:00",
+ "updated": "2026-12-02T20:37:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -404,7 +404,7 @@
    "title": "Call to Arms: Scribe Haylen killed by ferals in one game; every time they host after, the Brotherhood turns hostile and the quest fails, even after reloading saves",
    "kind": "bug",
    "priority": 1,
-   "stage": 4,
+   "stage": 5,
    "note": "",
    "pr": 763
   },
@@ -3334,7 +3334,7 @@
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
    "priority": 1,
-   "stage": 4,
+   "stage": 5,
    "note": "Fixed and tested in two games: a knocked-down protected NPC stays with its game and isn't counted as a friend's kill",
    "pr": 766
   },
