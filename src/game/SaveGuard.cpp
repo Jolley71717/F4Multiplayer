@@ -882,16 +882,20 @@ namespace SaveGuard
 			}
 			const auto kept = throughSave.Size();
 			const auto back = throughSave.TakeBack([](std::uint32_t a_id) -> const void* { return RE::TESForm::GetFormByID(a_id); });
-			// Every reference kept is held, so still there: the flag comes off each (one atomic write, as game threads may set
-			// other flags meanwhile), whether or not it is still under its id.
-			for (const auto& ref : held) {
-				std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_and(~ThroughSave::TEMPORARY);
+			// Each still the same reference under its id (TakeBack compared it; held, so not freed) gets the flag off, in one
+			// atomic write, as game threads may set other flags meanwhile. One the engine took out of the map itself is left
+			// as it is: the bit is then the engine's, and a form out of the map is never left in it.
+			for (const auto& entry : back) {
+				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.ref));
+				std::atomic_ref<std::uint32_t>{ form->formFlags }.fetch_and(~ThroughSave::TEMPORARY);
 			}
 			// Then each is let go of. One held by nothing else was deleted or let go of by its cell while kept: freed with the
 			// flag, it would have stayed in the forms' map, freed memory a later save would call into (GitHub #756). Freed
-			// here, with the flag off, the engine takes it out of the map as usual.
+			// here, with the flag off, the engine takes it out of the map as usual. Moved out first: a destructor that comes
+			// back into SaveGuard finds the list empty, never one being cleared.
+			const auto    letGo = std::exchange(held, {});
 			std::uint32_t last = 0;
-			for (const auto& ref : held) {
+			for (const auto& ref : letGo) {
 				if (ref->QRefCount() == 1) {
 					++last;
 					if (keptAliveTold++ < 32) {
@@ -899,7 +903,6 @@ namespace SaveGuard
 					}
 				}
 			}
-			held.clear();
 			keptAlive += last;
 			flagsTakenOff += static_cast<std::uint32_t>(back.size());
 			if (last != 0) {
