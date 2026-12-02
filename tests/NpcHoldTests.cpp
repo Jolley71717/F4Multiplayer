@@ -332,6 +332,14 @@ TEST("npc hold: the blow that fells an NPC is the one that takes its health from
 	CHECK(!NpcHold::FellBy(-10.0f, 0.0f));
 }
 
+TEST("npc hold: a friend's blow that takes the last health of a protected or essential NPC is no kill: it only knocks it down")
+{
+	CHECK(NpcHold::FriendsBlowKills(false, false));
+	CHECK(!NpcHold::FriendsBlowKills(true, false));  // protected: only the player's own kill (the engine's, not a friend's damage)
+	CHECK(!NpcHold::FriendsBlowKills(false, true));  // essential: nobody's
+	CHECK(!NpcHold::FriendsBlowKills(true, true));
+}
+
 TEST("npc hold: the first friend's blow that fells an NPC our game runs is the kill; an overkill or a hit on a healthy NPC records nothing")
 {
 	NpcHold::FriendsBlows blows;

@@ -2755,15 +2755,19 @@ namespace WorldSync
 				// runtime reports: Protocol::ActorDeath::killerId). Only the blow that took the last of its health, by the
 				// health read before it: the engine marks the NPC dead at its next update, so a later hit of this frame
 				// lands on one with none left, and that overkill never takes the kill (NpcHold::FriendsBlows).
-				friendsBlows.Took(local, a_from, before, values.GetActorValue(*info), a_now);
 				// The friend's blow names no attacker: a protected NPC (only the player may kill it) or an essential one is only
 				// knocked down by it, as by any blow but the player's own in single play (Actor::KillImpl asks CanKillMe;
-				// SessionDeaths::RunnerKeeps). Said for each one, now and then: a death of one here without a player's kill
-				// would be a bug (the death event's line, ProtectedDeath).
-				if (NpcHold::FellBy(before, values.GetActorValue(*info)) && (actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected) || IsEssential(actor)) &&
-					++friendsDowns <= 20) {
-					REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down", a_from, a_refId,
-						IsEssential(actor) ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
+				// SessionDeaths::RunnerKeeps), so it is not kept as the kill (NpcHold::FriendsBlowKills): the death that may
+				// follow is whoever's the engine names. Said for each one, now and then: a death of one here without a player's
+				// kill would be a bug (DeathWatcher says those, with their killer).
+				const float after = values.GetActorValue(*info);
+				const bool  isProtected = actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected);
+				const bool  essential = IsEssential(actor);
+				if (NpcHold::FriendsBlowKills(isProtected, essential)) {
+					friendsBlows.Took(local, a_from, before, after, a_now);
+				} else if (NpcHold::FellBy(before, after) && ++friendsDowns <= 20) {
+					REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down, and the blow is no kill", a_from, a_refId,
+						essential ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
 				}
 				break;
 			}

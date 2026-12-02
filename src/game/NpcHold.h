@@ -115,6 +115,16 @@ namespace NpcHold
 		return a_before > 0.0f && a_after <= 0.0f;
 	}
 
+	// Whether a friend's blow that took the last of an NPC's health here can be its kill: their damage names no attacker, and
+	// the engine's kill lets nobody but the player kill a protected NPC and nobody at all an essential one (Actor::KillImpl
+	// asks CanKillMe): such a one is only knocked down, and the death that may follow is another's. Kept as the felling blow,
+	// it stood for KEEP: Scribe Haylen, knocked down in the host's game by the joiner's ghouls (their damage), was finished by
+	// the host's own shot seconds later, and the death was reported as the joiner's kill (rig, 2026-12-02; GitHub 761).
+	[[nodiscard]] constexpr bool FriendsBlowKills(bool a_protected, bool a_essential)
+	{
+		return !a_protected && !a_essential;
+	}
+
 	// The NPCs our game runs whose last health a friend's damage took here (WorldSync's ApplyRemoteDamage), when and
 	// whose, by our game's own id (a spawn's too): the kill is that friend's, and our report of the death names them
 	// (CreditOf, Protocol::ActorDeath::killerId). The first blow that fells an NPC (FellBy) stands for KEEP: a later hit
