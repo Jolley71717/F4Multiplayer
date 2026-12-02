@@ -5131,10 +5131,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   runs fast is an uncapped frame rate: fast loading turns vsync off for loading screens (below), and before this saved whatever interval it
   found as a screen opened and put that back as it closed, so with vsync already off at that moment (another mod
   that turns it off for loading screens and heard the event first, then put its own back) it "put back" 0 for good.
-  `FastLoadCap::Keeper` now only puts back what it took: vsync found off is left so, a writer that set it meanwhile
-  wins, and vsync turned off again within 5 s of our putting it back (another mod that saved our 0) is set back once.
-  Vsync off outside loading screens for 10 s is said once in the log (`FastLoad: vsync is off outside loading
-  screens`) and never changed. On the rig (2026-11-30, 0.26.1, a real session, the renderer read from each game's
+  `FastLoadCap::Keeper` now only puts back what it took: vsync found off is left so (a unit test plays that sequence
+  through the old code and shows it left vsync 0). That is the only change to what fast loading writes: nothing of
+  this is a fix for #723, which was never reproduced. The rest only logs: a writer that set vsync while fast loading
+  had it off is counted (`othersFirst=`, ours still put back as before), vsync turned off again within 5 s of our
+  putting it back (another mod that saved our 0) is a WARN, counted (`vsyncOffAgain=`) and left as it is, and vsync
+  off outside loading screens for 10 s is said once (`FastLoad: vsync is off outside loading screens`) and never
+  changed. On the rig (2026-11-30, 0.26.1, a real session, the renderer read from each game's
   memory) the engine's interval was 3 on the host's 144 Hz screen and 2 on the VM's 64 Hz one, it came back after
   every loading screen (coc, two back to back, a coc inside a loading screen, both games loading at once), and the
   multiplier and its target stayed 1 through four VATS in and out: the host's own set-up never showed the speed-up.

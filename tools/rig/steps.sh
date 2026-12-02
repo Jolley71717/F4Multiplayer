@@ -8872,7 +8872,7 @@ _ts_one() {
 	if [ $bad = 0 ]; then pass "$label: $what" "highest mult=$hi, vsync=$v0"
 	elif [ $bad = 1 ]; then fail "$label: $what" "highest mult=$hi (reads above)"; fi
 	lines=$(grep -cE 'FastLoad: vsync was turned off again' "$(win_read timespeed "$who")")
-	[ "$lines" = 0 ] || warn "$label: nothing else turns vsync off after a loading screen" "$lines line(s) 'FastLoad: vsync was turned off again': another mod; set back each time"
+	[ "$lines" = 0 ] || warn "$label: nothing else turns vsync off after a loading screen" "$lines line(s) 'FastLoad: vsync was turned off again': another mod; left as it is (logged only)"
 	lines=$(grep -cE 'RealTime: time: mult=' "$(win_read timespeed "$who")")
 	echo "  $label: the log's periodic time lines in the window: $lines (every 5 min)"
 }
@@ -8931,7 +8931,7 @@ _vom_one() {
 	echo "  $label: the engine's vsync: $v0 ($(_vom_ps "$who")); the build's vsync command: $(dc "$who" vsync | cut -c1-160)"
 	win_mark vsyncmod "$who"
 	for r in $(seq 1 "$VOM_ROUNDS"); do
-		sleep 6   # fast loading watches vsync for 5 s after it puts it back (FastLoadCap::Keeper): the other mod comes later
+		sleep 6   # fast loading watches vsync for 5 s after it puts it back, for its log (FastLoadCap::Keeper): the round starts after
 		f0=$(_vom_found "$who")
 		_vom_set "$who" 0; v=$(_vom_read "$who")
 		if [ "$v" != 0 ]; then rig_fault setup "$label: set-up: the other mod's vsync 0 is set before the load (round $r)" "vsync='$v'"; _vom_set "$who" "$v0"; return; fi

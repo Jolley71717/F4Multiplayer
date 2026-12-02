@@ -117,13 +117,15 @@ namespace FastLoadCap
 	// What fast loading may write to the renderer's vsync, its presentInterval. The engine sets it from the monitor's
 	// refresh rate (3 on a 144 Hz screen, 2 on a 64 Hz one: the rig, 2026-11-30); 0 is no vsync, an uncapped frame rate,
 	// and above its frame limit Fallout 4 runs fast (walking, animations, voices). Fast loading only puts back what it
-	// took itself:
-	// - a screen that opens with vsync already off (the player's own settings, or another mod that turns it off for
-	//   loading screens and heard the event first) is left as it is, and nothing is put back after it. Before, the 0 found
-	//   was saved and "put back" as the screen closed, which could leave a game with no vsync for the rest of its run;
-	// - as it puts back, a writer that set the interval meanwhile (another mod putting back its own) is left to it;
+	// took itself: a screen that opens with vsync already off (the player's own settings, or another mod that turns it off
+	// for loading screens and heard the event first) is left as it is, and nothing is put back after it. Before, the 0
+	// found was saved and "put back" as the screen closed: with another mod heard first that left a game with no vsync for
+	// the rest of its run (the test "the old put-back left vsync off" plays that sequence through the old code). That is
+	// the only change to what fast loading writes; the rest is for the log (GitHub #723, not reproduced, cause unknown):
+	// - as it puts back, a writer that set the interval meanwhile is counted (OthersFirst); what we took is put back, as
+	//   it always was;
 	// - for WATCH after it put vsync back, with no screen up: vsync found off again (another mod that saved our 0 and put
-	//   it back after us) is set back once to what we took;
+	//   it back after us) is counted and said (Tick true), never changed;
 	// - vsync off outside loading screens for UNCAPPED_AFTER ticks is said once (Uncapped) and never changed: the
 	//   player's settings are theirs.
 	// Ticks come once a second (the frame watch's thread), the menu events on the UI's; the caller holds a lock. Free of
@@ -148,7 +150,7 @@ namespace FastLoadCap
 			return true;
 		}
 
-		// Cap says vsync goes back (the screen closed, its limit, a stall). The interval to set, if any.
+		// Cap says vsync goes back (the screen closed, its limit, a stall). The interval to set, if any: what we took.
 		[[nodiscard]] std::optional<std::uint32_t> PutBack(std::uint32_t a_current)
 		{
 			if (taken == 0) {
@@ -159,33 +161,31 @@ namespace FastLoadCap
 			watch = value;
 			watchFrom.reset();
 			if (a_current != 0) {
-				++othersFirst;  // set by someone else while we had it off: theirs stands
-				return std::nullopt;
+				++othersFirst;  // set by someone else while we had it off: counted for the log, ours put back as always
 			}
 			return value;
 		}
 
-		// Once a second. a_screenUp: a loading screen is up, or fast loading has vsync off. The interval to set again when
-		// another writer turned vsync off after we put it back.
-		[[nodiscard]] std::optional<std::uint32_t> Tick(std::uint32_t a_current, bool a_screenUp, Clock::time_point a_now)
+		// Once a second. a_screenUp: a loading screen is up, or fast loading has vsync off. True when another writer turned
+		// vsync off within WATCH after we put it back: for the log only, nothing is written.
+		[[nodiscard]] bool Tick(std::uint32_t a_current, bool a_screenUp, Clock::time_point a_now)
 		{
 			offTicks = (a_current == 0 && !a_screenUp) ? offTicks + 1 : 0;
 			if (watch == 0 || a_screenUp) {
-				return std::nullopt;
+				return false;
 			}
 			if (!watchFrom) {
 				watchFrom = a_now;
 			}
 			if (a_current == 0) {
-				const auto value = watch;
 				watch = 0;
-				++repairs;
-				return value;
+				++offAgain;
+				return true;
 			}
 			if (a_now - *watchFrom >= WATCH) {
 				watch = 0;
 			}
-			return std::nullopt;
+			return false;
 		}
 
 		// True once a run: on the tick vsync has been off outside loading screens for UNCAPPED_AFTER ticks.
@@ -201,7 +201,7 @@ namespace FastLoadCap
 		[[nodiscard]] std::uint32_t Taken() const { return taken; }
 		[[nodiscard]] std::uint32_t FoundOff() const { return foundOff; }
 		[[nodiscard]] std::uint32_t OthersFirst() const { return othersFirst; }
-		[[nodiscard]] std::uint32_t Repairs() const { return repairs; }
+		[[nodiscard]] std::uint32_t OffAgain() const { return offAgain; }
 
 	private:
 		std::uint32_t                    taken = 0;  // the interval we turned off, to put back (0: nothing of ours)
@@ -211,6 +211,6 @@ namespace FastLoadCap
 		bool                             said = false;
 		std::uint32_t                    foundOff = 0;
 		std::uint32_t                    othersFirst = 0;
-		std::uint32_t                    repairs = 0;
+		std::uint32_t                    offAgain = 0;
 	};
 }
