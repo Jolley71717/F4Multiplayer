@@ -1114,7 +1114,7 @@ TEST("container ledger: a friend's change numbered before our own move of the sa
 		const std::array<OwnAhead, 2> ahead{ { { -1, 0 }, { 1, 0 } } };
 		const auto order = FriendBeforeOurs(1, -1, ahead);
 		CHECK(order.copy == 1);
-		CHECK(order.backs == std::vector<std::int64_t>{ 1, 0 });
+		CHECK((order.backs == std::vector<std::int64_t>{ 1, 0 }));
 	}
 }
 
