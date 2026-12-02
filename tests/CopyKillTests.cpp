@@ -112,3 +112,50 @@ TEST("copy kill: the book holds MAX deaths at most")
 	book.Clear();
 	CHECK(book.Size() == 0);
 }
+
+TEST("copy kill: our own spawn whose friend's copy fell dies here only as the game lets it")
+{
+	using CopyKill::Protection;
+	using CopyKill::Whose;
+	// A protected one (RRR07's courser, protected by its alias in our game alone): only a player's kill there lifts it.
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kOwnByPlayer) == Protection::kLift);
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kOwnByNobody) == Protection::kKept);
+	// Essential: never, whoever killed their copy (the game only knocks it down).
+	CHECK(CopyKill::ForOwnDeath(false, true, Whose::kOwnByPlayer) == Protection::kKept);
+	CHECK(CopyKill::ForOwnDeath(true, true, Whose::kOwnByPlayer) == Protection::kKept);
+	CHECK(CopyKill::ForOwnDeath(false, true, Whose::kOwnByNobody) == Protection::kKept);
+	// Neither: killed as it is, whoever's kill it was.
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kOwnByNobody) == Protection::kNone);
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kOwnByPlayer) == Protection::kNone);
+	// Our copy of a friend's spawn stands in for their NPC, which is dead there: it dies here, lifted if protected.
+	CHECK(CopyKill::ForOwnDeath(true, false, Whose::kCopy) == Protection::kLift);
+	CHECK(CopyKill::ForOwnDeath(false, false, Whose::kCopy) == Protection::kNone);
+	CHECK(CopyKill::ForOwnDeath(true, true, Whose::kCopy) == Protection::kNone);
+}
+
+TEST("copy kill: a copy knocked down is not dead yet; an essential one down is as dead as it gets")
+{
+	CHECK(!CopyKill::LiesDead(true, true, false));  // protected, knocked down by our NPCs: killed for the report all the same
+	CHECK(CopyKill::LiesDead(true, false, false));  // dead
+	CHECK(CopyKill::LiesDead(true, true, true));    // essential and down: the kill can do no more
+	CHECK(!CopyKill::LiesDead(false, false, false));
+	CHECK(!CopyKill::LiesDead(false, true, true));  // essential, standing
+}
+
+TEST("copy kill: the book keeps whose death waits, and forgets one that is not to land")
+{
+	using CopyKill::Whose;
+	CopyKill::Book book;
+	const auto     t0 = Clock::now();
+	book.Add(COURSER_COPY, Whose::kOwnByNobody);
+	book.Add(RAIDER_COPY);
+	CHECK(book.WhoseOf(COURSER_COPY) == Whose::kOwnByNobody);
+	CHECK(book.WhoseOf(RAIDER_COPY) == Whose::kCopy);
+	CHECK(book.WhoseOf(0xFF00FFFF) == Whose::kCopy);  // none waits
+	book.Add(COURSER_COPY, Whose::kOwnByPlayer);       // told again: the first word stands
+	CHECK(book.WhoseOf(COURSER_COPY) == Whose::kOwnByNobody);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0) == Verdict::kKill);
+	book.Forget(COURSER_COPY);
+	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + 5s) == Verdict::kNone);
+	CHECK(book.Size() == 1);
+}
