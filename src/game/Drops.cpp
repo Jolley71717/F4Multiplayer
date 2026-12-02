@@ -211,6 +211,29 @@ namespace Drops
 
 		bool Log() { return logged++ < LOGGED; }
 
+		// The check of a real run against the TLA+ model of item pickups (specs/tla/README.md, "Checking a real run"): a line
+		// "[tla] g <event> ..." for each step of specs/tla/ItemPickup.tla this game takes, read by tools/tla/logtrace.py. Not
+		// capped as the lines above are: each is our player's action or the server's answer to one, a few a minute at most.
+		// Players by number, drops by id and nonce: no names. Diagnostics only: nothing here changes what the game does.
+		bool tlaResetting = false;  // Reset settles the take at hand: said in its own line, not as a take of our player's
+
+		// Ids for a [tla] line: "-" for none, else comma-separated, the first 64 and "+<more>" (logtrace.py stops there).
+		template <class Ids, class Format>
+		std::string TlaIds(const Ids& a_ids, Format a_format)
+		{
+			std::string out;
+			std::size_t n = 0;
+			for (const auto& id : a_ids) {
+				if (n++ == 64) {
+					return out + std::format(",+{}", a_ids.size() - 64);
+				}
+				out += (out.empty() ? "" : ",") + a_format(id);
+			}
+			return out.empty() ? std::string{ "-" } : out;
+		}
+		std::string TlaNonce(std::uint64_t a_nonce) { return std::format("{:016X}", a_nonce); }
+		std::string TlaDrop(std::uint32_t a_dropId) { return std::to_string(a_dropId); }
+
 		RE::PlayerCharacter* Player() { return RE::PlayerCharacter::GetSingleton(); }
 
 		std::uint64_t NewNonce()
@@ -793,6 +816,7 @@ namespace Drops
 					continue;
 				}
 				pending.push_back({ ref->GetHandle(), ref->GetFormID(), left.base, left.count, NewNonce(), a_now, a_now, ref->data.location, false, placedRef });
+				REX::INFO("[tla] g drop nonce={} base={:08X} count={}", TlaNonce(pending.back().nonce), left.base, left.count);
 				if (Log()) {
 					REX::INFO("Drops: {:08X} ({:08X} x{}) dropped{}{}; reported once it rests", ref->GetFormID(), left.base, left.count, left.ref ? "" : " (found near the player)",
 						placedRef ? " (a plugin's reference, picked up from the world)" : "");
@@ -819,6 +843,7 @@ namespace Drops
 				}
 				const auto ref = a_pending.ref.get();
 				if (!ref || !Lies(ref.get())) {
+					REX::INFO("[tla] g unreported nonce={} why=gone", TlaNonce(a_pending.nonce));
 					return true;  // picked up again, or scrapped, before it was reported: nothing to tell anyone
 				}
 				const auto& at = ref->data.location;
@@ -832,12 +857,14 @@ namespace Drops
 				const auto item = ItemOf(ref.get(), a_pending.count, a_pending.nonce);
 				if (!item) {
 					++notGiven;
+					REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
 					return true;
 				}
 				// A copy of a friend's lent piece (FrameLoans): never given, as it is not ours. Left lying in our world, and
 				// its owner takes theirs out at the return, as for one sold or stored.
 				if (FrameLoans::IsLentItem(item->base, item->name)) {
 					++notGiven;
+					REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
 					if (Log()) {
 						REX::INFO("Drops: {:08X} ({:08X}) dropped is a copy of a friend's lent piece; not given", ref->GetFormID(), item->base);
 					}
@@ -846,6 +873,7 @@ namespace Drops
 				Send(Protocol::Encode(*item, Protocol::MessageType::kReportDrop));
 				a_pending.reported = true;
 				++reported;
+				REX::INFO("[tla] g report nonce={}", TlaNonce(a_pending.nonce));
 				return false;
 			});
 		}
@@ -866,11 +894,13 @@ namespace Drops
 				// Our copy went in the meantime: it lies there again for anyone.
 				Claim(a_dropId, Protocol::DropClaim::kGiveBack);
 				++givenBack;
+				REX::INFO("[tla] g take drop={} result=giveback", a_dropId);
 				if (it != copies.end()) {
 					copies.erase(it);
 				}
 				return;
 			}
+			REX::INFO("[tla] g take drop={} result=started replaced={}", a_dropId, taking ? taking->dropId : 0);
 			taking = Take{ a_dropId, it->second.ref, it->second.refId, a_drop->base, a_drop->count, Carried(a_drop->base), 0, it->second.placedAt, Clock::now() };
 			copies.erase(it);
 			Activate(ref.get(), a_drop->count);
@@ -891,6 +921,9 @@ namespace Drops
 				record.Took(a_take.dropId);
 			}
 			++taken;
+			if (!tlaResetting) {
+				REX::INFO("[tla] g took drop={}", a_take.dropId);
+			}
 			if (Log()) {
 				REX::INFO("Drops: took drop {} ({:08X} x{})", a_take.dropId, a_take.base, a_take.count);
 			}
@@ -905,6 +938,9 @@ namespace Drops
 			}
 			Claim(a_take.dropId, Protocol::DropClaim::kGiveBack);
 			++takeFailed;
+			if (!tlaResetting) {
+				REX::INFO("[tla] g takefail drop={}", a_take.dropId);
+			}
 		}
 
 		void FinishTake(Clock::time_point a_now)
@@ -1027,11 +1063,14 @@ namespace Drops
 						Claim(dropId, Protocol::DropClaim::kTake);
 						++claimed;
 						++takesViaStandIn;
+						REX::INFO("[tla] g press drop={} unblocked=0 claim=1", dropId);
 					}
 					continue;
 				}
 				const auto dropId = it->first;
+				bool       pickedUp = false;
 				if (const auto ref = it->second.ref.get(); !ref || !Loose(ref.get())) {
+					pickedUp = true;
 					// Picked up all the same: its block hadn't taken. Claimed like any take; counted if someone else gets it.
 					pickedUnblocked.insert(dropId);
 					SaveGuard::Release(refId);
@@ -1039,9 +1078,13 @@ namespace Drops
 					++unblocked;
 					REX::WARN("Drops: our player picked up copy {:08X} of drop {} although its activation was blocked", refId, dropId);
 				}
-				if (claims.Start(dropId, a_now)) {
+				const bool claim = claims.Start(dropId, a_now);
+				if (claim) {
 					Claim(dropId, Protocol::DropClaim::kTake);
 					++claimed;
+				}
+				if (claim || pickedUp) {
+					REX::INFO("[tla] g press drop={} unblocked={} claim={}", dropId, pickedUp ? 1 : 0, claim ? 1 : 0);
 				}
 			}
 		}
@@ -1072,6 +1115,7 @@ namespace Drops
 				Claim(a_dropId, Protocol::DropClaim::kTake);
 				++claimed;
 			}
+			REX::INFO("[tla] g scrap drop={}", a_dropId);  // outside the model: logtrace.py leaves this drop out
 			REX::INFO("Drops: our copy {:08X} of drop {} was scrapped in workshop mode; claimed as our take", refId, a_dropId);
 		}
 
@@ -1343,6 +1387,7 @@ namespace Drops
 		if (a_drop.dropId == 0) {
 			// Not kept by the server (the session has too many lying about): the item stays on our ground, ours alone.
 			if (it != pending.end()) {
+				REX::INFO("[tla] g placed drop=0 nonce={} owner={} result=refused", TlaNonce(a_drop.nonce), a_drop.ownerId);
 				pending.erase(it);
 				++refused;
 				SayRefused();
@@ -1350,6 +1395,7 @@ namespace Drops
 			return;
 		}
 		if (it == pending.end()) {
+			REX::INFO("[tla] g placed drop={} nonce={} owner={} result=lying", a_drop.dropId, TlaNonce(a_drop.nonce), a_drop.ownerId);
 			lying[a_drop.dropId] = a_drop;
 			unplaceable.erase(a_drop.dropId);
 			unconfirmed.Heard(a_drop.dropId);  // one of ours: the server has our kPlaced
@@ -1379,6 +1425,7 @@ namespace Drops
 			lying[a_drop.dropId] = a_drop;
 			unplaceable.erase(a_drop.dropId);
 			++swapped;
+			REX::INFO("[tla] g placed drop={} nonce={} owner={} result=swapped", a_drop.dropId, TlaNonce(a_drop.nonce), a_drop.ownerId);
 			if (Log()) {
 				REX::INFO("Drops: drop {} is the session's: {:08X} makes way for a copy", a_drop.dropId, it->refId);
 			}
@@ -1386,6 +1433,7 @@ namespace Drops
 			// Our player picked it up again before the offer came (or scrapped it, or it is gone): it never lay there for anyone.
 			Claim(a_drop.dropId, Protocol::DropClaim::kKept);
 			++reclaimed;
+			REX::INFO("[tla] g placed drop={} nonce={} owner={} result=kept", a_drop.dropId, TlaNonce(a_drop.nonce), a_drop.ownerId);
 			if (Log()) {
 				REX::INFO("Drops: drop {} kept: {:08X} was picked up again before the server's answer", a_drop.dropId, it->refId);
 			}
@@ -1395,6 +1443,7 @@ namespace Drops
 
 	void OnGone(const Protocol::DropGone& a_gone)
 	{
+		REX::INFO("[tla] g gone drop={} taker={} claimed={} taking={}", a_gone.dropId, a_gone.takerId, claims.Waiting(a_gone.dropId) ? 1 : 0, taking ? taking->dropId : 0);
 		unconfirmed.Heard(a_gone.dropId);
 		const auto drop = lying.find(a_gone.dropId);
 		std::optional<Protocol::DroppedItem> item;
@@ -1491,6 +1540,13 @@ namespace Drops
 			now[drop.dropId] = std::move(drop);
 		}
 		listing.clear();
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [id, drop] : now) {
+				ids.push_back(id);
+			}
+			REX::INFO("[tla] g list drops={}", TlaIds(ids, TlaDrop));
+		}
 		for (const auto& [id, drop] : lying) {
 			if (!now.contains(id)) {
 				RemoveCopy(id);
@@ -1542,7 +1598,9 @@ namespace Drops
 		refusalSaid = false;
 		standInMissSaid = false;
 		listening = true;
-		Send(Protocol::Encode(RecordForServer(true)));
+		const auto told = RecordForServer(true);
+		Send(Protocol::Encode(told));
+		REX::INFO("[tla] g welcome me={} made={} took={}", a_playerId, TlaIds(told.made, TlaNonce), TlaIds(told.taken, TlaDrop));
 		REX::INFO("Drops: welcomed; our record of this session sent");
 	}
 
@@ -1550,6 +1608,7 @@ namespace Drops
 	{
 		if (listening) {
 			Send(Protocol::Encode(RecordForServer(true)));
+			REX::INFO("[tla] g record");  // after a load: outside the model (logtrace.py stops there)
 		}
 	}
 
@@ -1670,11 +1729,17 @@ namespace Drops
 
 	void Reset()
 	{
+		const auto tlaTake = taking ? taking->dropId : 0;
+		const auto tlaTaken = taken;
+		const auto tlaRestored = restored;
 		listening = false;
 		placedPickups.Clear();  // the session's pickups: one from before the next session is no drop of it (DropBook::MayBeOurs)
 		runtimeSaid.clear();
+		tlaResetting = true;
 		GiveBackUnconfirmed();  // before our copies go: the session may never have heard those left our world
 		DiscardCopies();
+		tlaResetting = false;
+		REX::INFO("[tla] g reset take={} result={} restored={}", tlaTake, tlaTake == 0 ? "none" : taken != tlaTaken ? "took" : "failed", restored - tlaRestored);
 		OnGameLoaded();
 		lying.clear();
 		listing.clear();

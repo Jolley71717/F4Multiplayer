@@ -1,8 +1,10 @@
 # Checks the TLA+ specifications (specs/tla) with TLC: every model specs/tla/models.txt lists must give what it says,
 # either "pass" (no error in any state) or "violates <Invariant>" (a known finding of specs/tla/README.md, which must still
-# be found: one that stops violating means the code or the spec changed, and the README needs updating with it). It runs
-# for pull requests into main and pushes to main that change specs/tla or this workflow, by hand (workflow_dispatch), and
-# weekly. One job, untrusted (it runs the pull request's specs): contents: read, no secrets, no credentials kept, no cache.
+# be found: one that stops violating means the code or the spec changed, and the README needs updating with it). It also
+# checks the test vectors F4MPTests replays are the model's, and the log checker's sample runs. It runs for pull requests
+# into main and pushes to main that change specs/tla, tools/tla, the test vectors or this workflow, by hand
+# (workflow_dispatch), and weekly. One job, untrusted (it runs the pull request's specs): contents: read, no secrets, no
+# credentials kept, no cache.
 # TLC is tla2tools.jar v1.7.4 from the TLA+ project's GitHub release, checked against its sha256 before it is used; a
 # mismatch fails the run. The job summary has a table of the models (expected, got, states, time) and the artifact
 # "tla-traces" holds TLC's output for each (each trace step shows only the variables it changed). Every action is pinned
@@ -13,10 +15,10 @@ run-name: TLA+ models ${{ github.event_name == 'pull_request' && format('PR {0}'
 on:
   pull_request:
     branches: [main]
-    paths: ["specs/tla/**", ".github/workflows/tla.yml"]
+    paths: ["specs/tla/**", "tools/tla/**", "tests/*Vectors.h", ".github/workflows/tla.yml"]
   push:
     branches: [main]
-    paths: ["specs/tla/**", ".github/workflows/tla.yml"]
+    paths: ["specs/tla/**", "tools/tla/**", "tests/*Vectors.h", ".github/workflows/tla.yml"]
   workflow_dispatch:
     inputs:
       models:
@@ -66,6 +68,21 @@ jobs:
             rm -f "$RUNNER_TEMP/tla/tla2tools.jar"
             exit 1
           fi
+
+      # The committed test vectors F4MPTests replays on the real code must be what the model gives now
+      # (specs/tla/README.md, "Model-driven tests of the code"): a model change regenerates them, and tests.yml then
+      # says whether the code still agrees.
+      - name: Test vectors are the model's
+        run: |
+          export TLA2TOOLS="$RUNNER_TEMP/tla/tla2tools.jar"
+          python3 tools/tla/vectors.py ItemPickup --check
+
+      # The log checker on its hand-written runs (specs/tla/README.md, "Checking a real run"): runs that fit, one with a
+      # step the model forbids, one that ends in a dupe; each must give what specs/tla/trace/samples.txt says.
+      - name: Log checker samples
+        run: |
+          export TLA2TOOLS="$RUNNER_TEMP/tla/tla2tools.jar"
+          python3 tools/tla/logtrace.py --samples
 
       - name: Run the models
         env:

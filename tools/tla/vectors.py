@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Test vectors for the real code from a TLA+ spec's behaviours (specs/tla/README.md, "Model-driven tests of the code").
+
+TLC simulates the spec's generator module (specs/tla/<Spec>Gen.tla: the spec's Next plus a history of the steps the code
+under test takes, printed as <<"VECTOR", history>> when a behaviour ends), and a formatter of this script turns each
+distinct history into lines of a replay file that a unit test reads and replays against the real code, checking after
+every step that the code agrees with the model.
+
+    tools/tla/vectors.py ItemPickup                 # tests/ItemPickupVectors.h, the committed set F4MPTests replays
+    tools/tla/vectors.py ItemPickup --traces 20000 --seed 7 --out big.txt
+        # a bigger set as a text file: F4MP_TLA_VECTORS_ItemPickup=big.txt F4MPTests.exe ItemPickup replays it instead
+    tools/tla/vectors.py ItemPickup --check         # exit 1 if the committed header isn't what the model gives now
+
+Environment: TLA2TOOLS (the jar, default specs/tla/tla2tools.jar), JAVA (default java), TLC_WORKERS is ignored (one
+worker, so a seed gives the same vectors on every machine). Standard library only.
+
+Adding a spec: write specs/tla/<Spec>Gen.tla and .cfg (see ItemPickupGen.tla) and a formatter below, registered in
+FORMATTERS; the replay test is the code's side (tests/ItemPickupReplayTests.cpp is the pattern).
+"""
+
+import argparse
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tlcvalue  # noqa: E402
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+SPECS = os.path.join(ROOT, "specs", "tla")
+
+
+def configs(spec):
+    """The generator's models: specs/tla/<Spec>Gen.cfg and <Spec>Gen_*.cfg."""
+    return sorted(f for f in os.listdir(SPECS) if f.startswith(f"{spec}Gen") and f.endswith(".cfg")
+                  and (f == f"{spec}Gen.cfg" or f.startswith(f"{spec}Gen_")))
+
+
+def run_tlc(spec, cfg, traces, seed, depth):
+    jar = os.environ.get("TLA2TOOLS") or os.path.join(SPECS, "tla2tools.jar")
+    java = os.environ.get("JAVA") or "java"
+    with tempfile.TemporaryDirectory() as meta:
+        cmd = [java, "-XX:+UseParallelGC", "-Xmx1g", "-cp", jar, "tlc2.TLC", "-simulate", f"num={traces}",
+               "-seed", str(seed), "-depth", str(depth), "-workers", "1", "-nowarning", "-metadir",
+               os.path.join(meta, "states"), "-config", cfg, f"{spec}Gen.tla"]
+        out = subprocess.run(cmd, cwd=SPECS, capture_output=True, text=True)
+    text = out.stdout + out.stderr
+    if "Error:" in text or out.returncode not in (0,):
+        sys.stderr.write(text[-4000:])
+        raise SystemExit(f"TLC failed (exit {out.returncode})")
+    return tlcvalue.find_all(text, "VECTOR")
+
+
+# ---- ItemPickup: the server's side (common/DropStore.h, common/Server.cpp) ----
+#
+# One trace per behaviour: "trace <k> <model>", then one line per server step:
+#   <act> <g> <n> <made> <took> | <sIn> | <reach> | <book> | <sent to 1> ; <sent to 2>
+# act    hello report placed kept take giveback record leave ignore (the message the server read, or leave: it stopped
+#        hearing g); g the player (1, 2); n the drop the message names (0: none); made, took a record's sets ("-": none)
+# sIn    before the step, whom the server had welcomed ("10": player 1 only)
+# reach  before the step, whose game hears what the server sends (welcomed there, and its game not out of the session)
+# book   after the step, each drop 1..MaxDrops: n (none), o<owner> (an offer to its owner), l (lying), t<taker> (taken)
+# sent   what each game was sent in the step, in order: w (welcome), p<n> (kDropPlaced), g<n>:<taker> (kDropGone, 0:
+#        no taker), L<n,...> or L- (kDropList)
+
+
+def _player(v):
+    if v == "NoP":
+        return 0
+    if not str(v).startswith("p"):
+        raise ValueError(f"not a player: {v!r}")
+    return int(str(v)[1:])
+
+
+def _ids(s):
+    return ",".join(str(n) for n in sorted(s)) if s else "-"
+
+
+def _msg(m):
+    t = m["t"]
+    if t == "welcome":
+        return "w"
+    if t == "dplaced":
+        return f"p{m['n']}"
+    if t == "gone":
+        return f"g{m['n']}:{_player(m['p'])}"
+    if t == "list":
+        return "L" + _ids(m["a"])
+    raise ValueError(f"a message the server doesn't send: {t}")
+
+
+def _players(f):
+    return sorted(f.keys(), key=_player)
+
+
+def item_pickup(hist):
+    lines = []
+    for e in hist:
+        m = e["m"]
+        made, took = (m["a"], m["b"]) if m["t"] == "record" else (frozenset(), frozenset())
+        players = _players(e["sIn"])
+        sin = "".join("1" if e["sIn"][q] else "0" for q in players)
+        reach = "".join("1" if e["reach"][q] else "0" for q in players)
+        book = []
+        for n, state in enumerate(e["book"]):
+            if state == "none":
+                book.append("n")
+            elif state == "offer":
+                book.append(f"o{_player(e['owner'][n])}")
+            elif state == "lying":
+                book.append("l")
+            elif state == "taken":
+                book.append(f"t{_player(e['taker'][n])}")
+            else:
+                raise ValueError(state)
+        sent = " ; ".join(" ".join(_msg(x) for x in e["sent"][q]) for q in players)
+        lines.append(f"{e['a']} {_player(e['g'])} {m['n']} {_ids(made)} {_ids(took)} | {sin} | {reach} | "
+                     f"{' '.join(book)} | {sent}".rstrip())
+    return lines
+
+
+FORMATTERS = {"ItemPickup": item_pickup}
+
+
+def build(spec, traces, seed, depth):
+    """[(model, [lines of one trace]), ...]: each model's distinct histories, shortest first."""
+    fmt = FORMATTERS[spec]
+    seen = set()
+    out = []
+    for cfg in configs(spec):
+        mine = []
+        for hist in run_tlc(spec, cfg, traces, seed, depth):
+            lines = fmt(hist)
+            key = "\n".join(lines)
+            if not lines or key in seen:
+                continue
+            seen.add(key)
+            mine.append(lines)
+        # a fixed order: the same vectors whatever order TLC printed them in
+        mine.sort(key=lambda ls: (len(ls), hashlib.sha256("\n".join(ls).encode()).hexdigest()))
+        out.extend((cfg[:-4], lines) for lines in mine)
+    return out
+
+
+def write(spec, traces_out, args):
+    text = [f"# {spec}: {len(traces_out)} traces from the models specs/tla/{', '.join(configs(spec))}, each simulated by TLC "
+            f"(-simulate num={args.traces}, seed {args.seed}, depth {args.depth}).",
+            "# Generated by tools/tla/vectors.py; the format is described there. Not to be edited by hand."]
+    for k, (cfg, lines) in enumerate(traces_out, 1):
+        text.append(f"trace {k} {cfg}")
+        text.extend(lines)
+    return "\n".join(text) + "\n"
+
+
+def as_header(spec, text):
+    """The vectors as a C++ header (tests/<Spec>Vectors.h): one string per line, so the test needs no file at run time."""
+    out = ["#pragma once", "",
+           f"// {spec}'s test vectors: generated by tools/tla/vectors.py {spec} (the format is described there); not to be",
+           "// edited by hand.", "", "#include <string_view>", "", "namespace TlaVectors", "{",
+           f"\tinline constexpr std::string_view {spec}[] = {{"]
+    for line in text.rstrip("\n").split("\n"):
+        if '"' in line or "\\" in line:
+            raise ValueError(f"a line the header can't hold: {line!r}")
+        out.append(f'\t\t"{line}",')
+    out += ["\t};", "}", ""]
+    return "\n".join(out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("spec", choices=sorted(FORMATTERS))
+    ap.add_argument("--traces", type=int, default=400, help="behaviours TLC simulates for each model (default 400)")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--depth", type=int, default=400, help="TLC's -depth: steps in a behaviour at most")
+    ap.add_argument("--out", help="write the vectors as plain text to this file (for F4MP_TLA_VECTORS_<Spec>) instead of the "
+                                  "committed header tests/<Spec>Vectors.h")
+    ap.add_argument("--check", action="store_true", help="compare with the committed header instead of writing it")
+    args = ap.parse_args()
+    text = write(args.spec, build(args.spec, args.traces, args.seed, args.depth), args)
+    traces = text.count("\ntrace ")
+    if args.out:
+        with open(args.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print(f"wrote {args.out}: {traces} traces")
+        return 0
+    path = os.path.join(ROOT, "tests", f"{args.spec}Vectors.h")
+    header = as_header(args.spec, text)
+    if args.check:
+        try:
+            with open(path, encoding="utf-8", newline="") as f:
+                old = f.read().replace("\r\n", "\n")
+        except FileNotFoundError:
+            old = ""
+        if old != header:
+            print(f"tests/{args.spec}Vectors.h is not what the model gives now: run tools/tla/vectors.py {args.spec} and "
+                  "commit it (F4MPTests then says whether the code still agrees with the model)", file=sys.stderr)
+            return 1
+        print(f"tests/{args.spec}Vectors.h is what the model gives ({traces} traces)")
+        return 0
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(header)
+    print(f"wrote tests/{args.spec}Vectors.h: {traces} traces, {len(header)} bytes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+

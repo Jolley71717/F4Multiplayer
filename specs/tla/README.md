@@ -93,6 +93,70 @@ TLC runs with one worker per core, so the counts of a model that stops at a viol
 (the trace's length does not). `ItemPickup_FixOffers` has one drop where `ItemPickup` has two, to keep it small: the
 finding needs only one.
 
+## Model-driven tests of the code
+
+The models above are only as good as their match with the code. Two tools keep that match checked: unit tests that
+replay the model's behaviours against the real code (this section), and a checker of real runs' logs (the next one).
+
+TLC simulates `ItemPickupGen.tla` (the spec's `Next`, plus a history of the server's steps: the message read, the book
+after it and what each game was sent), and `tools/tla/vectors.py` turns each distinct behaviour into lines of
+`tests/ItemPickupVectors.h`. `tests/ItemPickupReplayTests.cpp` replays every behaviour twice in F4MPTests: against the
+real `DropStore` (its book must be the model's `sBook` after every step), and against the real `Server` over a fake
+transport (each game must be sent what the model's server sends, step by step).
+
+```sh
+export TLA2TOOLS=/path/to/tla2tools.jar
+tools/tla/vectors.py ItemPickup            # rewrite tests/ItemPickupVectors.h (seed 1, 400 behaviours per model)
+tools/tla/vectors.py ItemPickup --check    # exit 1 if the committed vectors aren't what the model gives now
+tools/tla/vectors.py ItemPickup --traces 30000 --seed 7 --out big.txt
+F4MP_TLA_VECTORS_ItemPickup=big.txt build/windows/x64/releasedbg/F4MPTests.exe "model's item pickups"
+```
+
+How it catches drift: a change to the model changes the vectors, so `tla.yml` fails (`--check`) until they are
+regenerated, and then F4MPTests says whether the code still agrees; a change to the code that the model doesn't know
+fails F4MPTests on the step where they part (the test prints the behaviour, the step and the server's last log lines).
+A disagreement is a bug in one of the two: the failing test is its reproduction. Results so far: the committed 388
+behaviours, and 8,539 distinct ones (74,898 server steps, seed 7) on a local run, with no disagreement on either side.
+
+Another spec gets the same: a `<Spec>Gen.tla` with its history, a formatter in `vectors.py`, and a replay test
+(`tools/check-files.sh` checks the pieces are there and that `tla.yml` checks the vectors). The next candidates are the
+game-free code the other specs model: JoinSync's container ledger (`src/game/ContainerLedger.h`) and the server's log
+of changes, and ContainerDoor's `src/game/LootSync.h` and `src/game/DoorShare.h`.
+
+## Checking a real run
+
+Both games and the server log a `[tla]` line for each step of `ItemPickup.tla` they take (`src/game/Drops.cpp`,
+`src/net/Session.cpp`, `common/Server.cpp`: a drop, a report, a press, an answer, a take, a reset, a hello, a record),
+players by number and drops by id and nonce. `tools/tla/logtrace.py` reads them, writes the run as a TLA+ module, and
+has TLC look for a behaviour of the model that takes exactly those steps (`ItemPickupTrace.tla`: each step either is
+the next line of one log, as the action it names with the effect it says, or is one of the steps no log shows: the
+engine's pickups, copies placed, a player picking up an ordinary item). The logs' clocks may be apart by `--tol` ms
+(default 1000); the order between games and the server comes from the messages.
+
+After a rig run or a soak, with both plugin logs (the host's holds the server's lines when a game hosts; give a
+dedicated server's log as well):
+
+```sh
+export TLA2TOOLS=/path/to/tla2tools.jar
+tools/tla/logtrace.py host/F4Multiplayer.log vm/F4Multiplayer.log
+```
+
+- `pass: the run fits the model and ends clean (...)`: exit 0.
+- `misfit: the first 20 events fit the model; event 21 doesn't: the server, host.log:1234: claim player=3 drop=12
+  op=take result=granted`: exit 1. The code took a step the model has no room for: a bug, a change the model needs, or
+  a line missing. Look at that line and the ones before it in each log.
+- `dupe: the run fits the model, and every behaviour of the model that fits it ends with an item in two places or in
+  none`: exit 1. A dupe or a loss the model explains, step by step; `--keep DIR` keeps the module, the model and TLC's
+  output (`TraceDone.out` holds a behaviour that fits).
+
+It stops at a load (the model has none) and leaves out gifts, quest items and scrapped drops; each drop is one model
+item, followed by lineage. One step is the trace spec's own (`Stale`): what the server sends a game between that game
+dropping its link and the server reading its new hello is lost on the closed connection, which `ItemPickup.tla`'s
+`Reaches` doesn't model (see "A note on the link model" below); without it a run with a broadcast in that window was a
+false misfit at the rejoined game's welcome (the `stale-on-rejoin` sample). `specs/tla/trace` holds four hand-written
+runs that CI checks (`--samples`): one that fits, one where the server grants a drop twice (misfit), finding 3 below
+(dupe), and a grant lost on a closed connection (pass).
+
 ## ItemPickup: what is modelled
 
 Two games and a server (the dedicated server, or the one in the host's game: the host's own game is one of the players,
@@ -1103,10 +1167,11 @@ host); NO when the host has it.
 
 ### A note on the link model
 
-The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a
-game dropping its connection and the server reading the new hello, what the server sends goes down the closed
-connection and is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game
-on a connection that game has closed; whether that hides or makes a trace there is not checked here. `Workshop.tla`'s
-`ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail before its welcome
-and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage` and `KillLoot`
-run one failure, where that can't happen.
+The three specs' `Reaches` holds only while no hello of the player waits in its link (`HelloPending`): between a game
+dropping its connection and the server reading the new hello, what the server sends goes down the closed connection and
+is lost. ItemPickup's `Reaches` (`ItemPickup.tla:102`) lacks that, so its server can deliver to a game on a connection
+that game has closed; whether that hides or makes a trace there is not checked here. The log checker of real runs
+(`ItemPickupTrace.tla`) has that loss as a step of its own (`Stale`): a run that met it was a false misfit.
+`Workshop.tla`'s `ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail
+before its welcome and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage`
+and `KillLoot` run one failure, where that can't happen.
