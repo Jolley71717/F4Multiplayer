@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T13:48:31+00:00",
+ "updated": "2026-12-02T15:53:58+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -388,6 +388,14 @@
    "title": "TLA+ specs of sync logic (item pickup first, then join-while-syncing, container/door races)",
    "kind": "feature",
    "priority": 2,
+   "stage": 1,
+   "note": ""
+  },
+  {
+   "id": "2bttn",
+   "title": "Call to Arms: Scribe Haylen killed by ferals in one game; every time they host after, the Brotherhood turns hostile and the quest fails, even after reloading saves",
+   "kind": "bug",
+   "priority": 1,
    "stage": 1,
    "note": ""
   },
@@ -897,6 +905,14 @@
    "title": "Stand-in stepped faster than real time (up to x1.96) while a friend's Jet ramps in",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "5qwmy",
+   "title": "A player's game won't hold a 60 fps cap with iPresentInterval=1 (vsync off?); fast loading's vsync switch a suspect",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -2561,6 +2577,14 @@
    "kind": "bug",
    "priority": 4,
    "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "haost",
+   "title": "Host's game crashes on every autosave or quicksave in a 2-player session (0.27.0, GitHub 756)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
    "note": ""
   },
   {
