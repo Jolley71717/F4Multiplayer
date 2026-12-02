@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T17:36:54+00:00",
+ "updated": "2026-12-02T18:00:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1560,6 +1560,14 @@
    "stage": 5,
    "note": "GitHub #741; waiting for vet (needs-vetting)",
    "pr": 742
+  },
+  {
+   "id": "a7rwi",
+   "title": "A friend's copy of a knocked-down NPC stands and fights while it is down in its runner's game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found while fixing the Haylen bug"
   },
   {
    "id": "a9l7",
@@ -3292,9 +3300,10 @@
    "id": "l9l6o",
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "priority": 1,
+   "stage": 2,
+   "note": "Cause found: a knocked-down protected NPC was taken for dead and handed to the other game; fix in review",
+   "pr": 766
   },
   {
    "id": "l9wu",
