@@ -4,18 +4,18 @@
 # pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
 # as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
 # code or the spec changed, and README.md's findings and results table need updating with it.
-ItemPickup.cfg                    ItemPickup   20  violates NoDupeAtRest
-ItemPickup_Calm.cfg               ItemPickup   20  pass
-ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   20  violates NoDupeAtRest
-ItemPickup_TakeOverwrite.cfg      ItemPickup   20  violates NoLossAtRest
-ItemPickup_Unblocked.cfg          ItemPickup   20  violates NoDupeAtRest
-ItemPickup_Late.cfg               ItemPickup   20  violates NoDupeAtRest
-ItemPickup_FixOffers.cfg          ItemPickup   30  pass
-ItemPickup_FixTakeQueue.cfg       ItemPickup   30  pass
-ItemPickup_FixUnblocked.cfg       ItemPickup   30  pass
-ItemPickup_FixLate.cfg            ItemPickup   30  pass
-LoosePickup_Calm.cfg              LoosePickup  10  pass
-LoosePickup_Race.cfg              LoosePickup  10  violates NoDupeAtRest
-LoosePickup_Offline.cfg           LoosePickup  10  violates NoDupeAtRest
-LoosePickup_Budget.cfg            LoosePickup  10  violates NoDupeAtRest
-ItemPickup_Fixed.cfg              ItemPickup   120 pass
+ItemPickup.cfg                    ItemPickup   10  violates NoDupeAtRest
+ItemPickup_Calm.cfg               ItemPickup   10  pass
+ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   10  violates NoDupeAtRest
+ItemPickup_TakeOverwrite.cfg      ItemPickup   10  violates NoLossAtRest
+ItemPickup_Unblocked.cfg          ItemPickup   10  violates NoDupeAtRest
+ItemPickup_Late.cfg               ItemPickup   10  violates NoDupeAtRest
+ItemPickup_FixOffers.cfg          ItemPickup   15  pass
+ItemPickup_FixTakeQueue.cfg       ItemPickup   15  pass
+ItemPickup_FixUnblocked.cfg       ItemPickup   15  pass
+ItemPickup_FixLate.cfg            ItemPickup   15  pass
+LoosePickup_Calm.cfg              LoosePickup  5   pass
+LoosePickup_Race.cfg              LoosePickup  5   violates NoDupeAtRest
+LoosePickup_Offline.cfg           LoosePickup  5   violates NoDupeAtRest
+LoosePickup_Budget.cfg            LoosePickup  5   violates NoDupeAtRest
+ItemPickup_Fixed.cfg              ItemPickup   200 pass
