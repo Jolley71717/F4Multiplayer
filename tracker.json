@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T20:12:42+00:00",
+ "updated": "2026-12-03T20:14:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -271,8 +271,8 @@
    "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "1euhi",
@@ -297,8 +297,8 @@
    "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "1mj3s",
@@ -1314,8 +1314,8 @@
    "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "86fm",
@@ -2825,8 +2825,8 @@
    "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "i4vz",
@@ -3232,8 +3232,8 @@
    "title": "Save: 764's held refs let go off the main thread at a second save in one loading screen",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on: prove the cause in code, then fix."
   },
   {
    "id": "kgr0",
@@ -3945,8 +3945,8 @@
    "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "ont9",
@@ -4362,8 +4362,8 @@
    "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "rzd3",
@@ -4999,7 +4999,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "Not reproduced: needs-repro"
+   "note": "Taken on: prove the cause in code, then fix."
   },
   {
    "id": "vl9s",
@@ -5648,8 +5648,8 @@
    "title": "Shared workshop: a build asked into a failing link vanishes (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
   },
   {
    "id": "zc9n",
