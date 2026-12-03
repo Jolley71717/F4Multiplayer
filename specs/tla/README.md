@@ -1434,7 +1434,11 @@ order and timing, each taken or refused, a taken one firing once or twice, and e
   `puppetHits=` and `puppetHitsOnUs=` +0. With `trails=` still, no fire of the burst escaped the hold, so the 2 rounds
   fired nothing: the graph refused them (a new attack while the last played). The trails-on burst just before shows the
   same refusals: 12 shots, 10 trails. With the fires in time (`Late` off) every fire is held (`HeldMatchesTaken` passes),
-  so `firesHeld=` 6 is the 6 attacks the graph took; the check now asks exactly that (`_tr_held_need`, #774).
+  so `firesHeld=` 6 is the 6 attacks the graph took. #774 had the check ask exactly that (`_tr_held_need`), but the
+  re-run's round 2 (soak-20261202-230549) had the graph take 10 of 10 replayed attacks and 9 fires held, with `trails=`
+  still: a taken attack does not always fire either, so the model's "a taken one fires once or twice" is not the whole
+  graph (it can fire none). The check no longer reads the takes: the rig's guns are fixed to the plain semi-automatic
+  10mm and laser (one round a click), which launch or hold every shot (`steps.sh` `_tr_roll`, `_tr_need`).
 
 What would show a real bullet, in the watcher's (the VM's) log and status: `InertShots: <stand-in>'s launch of <record>
 sent where its friend aimed` (the engine's own record, and `standInsAimed=` rising), or `a launch of <record> that could not

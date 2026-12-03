@@ -1196,17 +1196,28 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	hasnt "reach: a heal before the start is not" "$o" "an old heal"
 	t "reach: recorded once" "$(grep -c "reached again (15:14:40)" <<<"$o")" 1   # the summary's line (the subshell's own was not shown)
 	has "reach: the verdict is a PASS" "$o" "VERDICT: PASS"; t "reach: exit 0" "$r" 0
-	# a trails-off burst's held fires (steps.sh _tr_held_need <played> <asked> <trailsHeld>): one for every attack of a held shot the
-	# graph took, never a share of the shots
-	eval "$(sed -n '/^_tr_held_need() /p' "$RIG/steps.sh")"
-	t "trails off: 8 held shots, the graph took 6 (the 2026-12-02 soak): 6 to hold" "$(_tr_held_need 6 8 8)" 6
-	t "trails off: 10 held shots, all taken: 10 to hold" "$(_tr_held_need 10 10 10)" 10
-	t "trails off: 10 held shots, 9 taken: 9 to hold" "$(_tr_held_need 9 10 10)" 9
-	t "trails off: an NPC's taken shot in the burst is counted as the stand-in's refusal" "$(_tr_held_need 6 9 8)" 5
-	t "trails off: every attack refused: still 1 to hold" "$(_tr_held_need 0 8 8)" 1
-	t "trails off: others' replays outnumber the taken ones: still 1" "$(_tr_held_need 2 12 5)" 1
-	expect_ge a 6 "$(_tr_held_need 6 8 8)" >/dev/null; t "trails off: 6 held of 6 taken passes" "$(last)" PASS
-	expect_ge a 6 "$(_tr_held_need 7 8 8)" >/dev/null; t "trails off: 6 held of 7 taken (a fire escaped the hold) fails" "$(last)" FAIL
+	# the trails step's plain guns and its bar (steps.sh _tr_plain, _tr_need): a copy is the plain gun only with the plain mods,
+	# in any order; every shot of a burst but T_TRAIL_LOST
+	eval "$(sed -n '/^_gs_stack() /p;/^_tr_plain() /p;/^_tr_need() /p;/^_tr_stack1() /p' "$RIG/steps.sh")"
+	T_TRAIL_LOST=1; pm=000231AB,0004F21D,00091FC2,00091FC4,00100E27,00148409
+	im1="00004822: stacks=1; stack x1 tpl=2 mods=00091FC4,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Pistol'"
+	im4="00004822: stacks=1; stack x1 tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'"
+	im5="00004822: stacks=1; stack x1 tpl=5 mods=00043220,001601D5,0015FA2B,001601D6,001564FE,0004321E,000EA8FD,0004321F,00091FC1,00043222,0004F21D,000E34D8, name='Ported Rapid 10mm Pistol'"
+	_tr_plain "$im1" "$pm"; t "trails: the '10mm Pistol' (tpl 2) is the plain gun" "$?" 0
+	_tr_plain "$im4" "$pm"; t "trails: the '10mm Auto Pistol' (tpl 4) is not" "$?" 1
+	_tr_plain "$im5" "$pm"; t "trails: a random tpl 5 roll is not" "$?" 1
+	_tr_plain "00004822: stacks=0" "$pm"; t "trails: no copy is not" "$?" 1
+	_tr_plain "$im1" ""; t "trails: no mods asked: never the plain gun" "$?" 1
+	_tr_plain "$im1" "0004F21D,00148409,00091FC4,000231AB,00091FC2,00100E27"; t "trails: the mods in another order match" "$?" 0
+	lm=0004F21D,0009983D,00099836,0012ECED,001877FA
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=1 mods=0012ECED,0009983D,00099836,001877FA,0004F21D, name='Laser Gun'" "$lm"; t "trails: the plain laser pistol is the plain laser" "$?" 0
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=4 mods=0012ECED,000997C9,00099836,001877FA,0004F21D, name='Automatic Laser Gun'" "$lm"; t "trails: the spinning (automatic) barrel is not" "$?" 1
+	_tr_plain "0009983B: stacks=1; stack x1 tpl=6 mods=0012ECED,0009983D,00091FB7,001877FA,00020BD1, name='Scattered Laser Gun'" "$lm"; t "trails: the beam splitter is not" "$?" 1
+	t "trails: the stack printed" "$(_tr_stack1 "$im4")" "stack x1 tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'"
+	t "trails: 6 shots, 5 to launch or hold" "$(_tr_need 6)" 5
+	t "trails: 1 shot, still 1" "$(_tr_need 1)" 1
+	expect_ge a 4 "$(_tr_need 5)" >/dev/null; t "trails: 4 of 5 passes" "$(last)" PASS
+	expect_ge a 3 "$(_tr_need 5)" >/dev/null; t "trails: 3 of 5 fails" "$(last)" FAIL
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi
