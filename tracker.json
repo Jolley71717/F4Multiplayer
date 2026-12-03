@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T22:51:50+00:00",
+ "updated": "2026-12-03T23:15:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -521,6 +521,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
+  },
+  {
+   "id": "34t0z",
+   "title": "Shared workshop: taking items out of a settlement workbench leaves two sets, resources duplicated between players (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
    "id": "358u",
@@ -1221,6 +1229,14 @@
    "pr": 689
   },
   {
+   "id": "7fp2k",
+   "title": "Crash after fast travel, then levelling up with a perk, then closing the Pip-Boy (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus report 2026-12-03; repro on the rig first."
+  },
+  {
    "id": "7gi3",
    "title": "Friends' faces look a bit narrower than in their own game",
    "kind": "bug",
@@ -1629,6 +1645,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ad883",
+   "title": "Shared workshop: a workbench moved by one player (Chemistry Bench at Sanctuary) doesn't move in the other's game, while the other's moves and scraps do show (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
    "id": "adya",
@@ -5339,6 +5363,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays"
+  },
+  {
+   "id": "xzjtt",
+   "title": "Share mod-added quests (America Rising 2): dialogue and stages stay in each player's game, both must talk to every NPC (Nexus)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
    "id": "y0yk",
