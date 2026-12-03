@@ -1396,7 +1396,7 @@ for a moment in power armor, its AI's, which are better held). The map's cap the
 refusing a new one. The hold's bookkeeping is in `WeaponFire.cpp`'s anonymous namespace with the engine; moved to a
 game-free header (say `FireHold.h`: `Arm`, `Forget`, `Holds`), it could be replay-tested against this model (below).
 
-Written as fix `sticky` on the branch fix/sticky-fire-hold (a draft until the rig repro below says YES): the hold's
+Written as fix `sticky` in PR 785 (a draft until the rig repro below says YES): the hold's
 bookkeeping moved to `src/game/FireHold.h` (`Book`: `Arm`, `Forget`, `Holds`, `Clear`, unit tested in
 `tests/FireHoldTests.cpp`), `AttackKind::HoldsOwnFire` with no window, the map's cap evicting the hold armed longest ago.
 Where the code goes past the model: a sticky hold must end when the actor stops being a puppet, which the model has no
