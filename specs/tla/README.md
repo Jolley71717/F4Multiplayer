@@ -1351,7 +1351,7 @@ replays of different kinds, the hook in or not, every fire within 1.5 s of its r
 between them never let a stand-in's bullet or beam fly as the engine's, and never let a blast go off twice. Each finding
 below has its fix model, and `WeaponFire_Fixed.cfg` runs every setting at once with both fixes.
 
-### 1. A stand-in's trail launched neutral can hit whoever it reaches (new)
+### 1. A stand-in's trail launched neutral can hit whoever it reaches (fix `passneutral` in the code since PR 784)
 
 `WeaponFire_NoRoom.cfg`, `NoStandInHit`. With the trails on, a stand-in's plain bullet or beam is decided "inert"
 (`AttackKind::ShotReplay` does not ask whether a copy can be had), the hold is forgotten, and the graph's fire reaches
@@ -1370,6 +1370,17 @@ puts the projectile it made (when the shooter is a stand-in and the record is a 
 and `ValidImpactHook` refuses its impacts on an actor as for a `trailCopies` base (the record can't be the key: a copy's
 plain shot of the same record must still hit). With it, the decision could also hold a stand-in's plain shot when
 `Prepare` could make no copy (arm the hold, no trail), so only a fire that escapes the hold is ever neutral.
+
+In the code since PR 784, for the whole class rather than the neutral launch alone: every launch of a stand-in's plain
+bullet or beam that does not fly from an inert trail copy lists the projectile itself (`InertImpact::Lists`,
+`InertImpact::Flying`, by address and form id, off the list once the shot is gone or after `MAX_LIFE`, 64 slots, the oldest
+overwritten), and `ValidImpactHook` refuses its impacts on an actor as for a `trailCopies` base: `LaunchNeutral` at its
+three callers, a swapped launch made from the copy of a record that goes off (a friend's shot that named an Explosive
+round: that copy is not in `trailCopies`, a hole the model does not have, as its `Launch` has no sent record), and a
+stand-in's plain record left to the engine when it was unregistered between `IsPuppet` and `IsRegistered` (the model's
+"stand-in unregistered", left out). `NoRoom` still models the code before it (`Fixes = {}`) and must still violate;
+`FixPassNeutral` is the code now. The second half of the suggestion (hold a stand-in's plain shot when `Prepare` made no
+copy) is not done.
 
 Rig repro: needs a way to fill the room, which no dev command has: a test build with `MAX_COPIES` lowered to 33 (room for
 one plain record), or a friend equipping that many modded calibres. Then the VM's player fires a second gun of another
@@ -1455,7 +1466,7 @@ first 20). The plugin logs of that run were not read for this (the soak held the
 | `Replay` | `<actor>'s shot replayed: <held|inert|fired>, attackStart taken|refused` | in part: `firesInert=` lines, the first 20 (`WeaponFire.cpp:786-789`); the decision and the take no |
 | `Fire` held | `<actor> fired <n> ms after a replayed shot; kept from the engine` | yes, the first 20 (`WeaponFire.cpp:277`) |
 | `Fire` let through | `<actor> fired <n> ms after its last replay (<armed|forgotten>): not held` | no: `HoldsReplayedFire` returns false silently |
-| `Fire` neutral | `a launch of <record> that could not be made inert (<why>) flew as the engine's`, and a status counter | the line yes, the first 20 (`InertShots.cpp:278`); `neutralLaunched` is not in `net status` |
+| `Fire` neutral | `a launch of <record> that could not be made inert (<why>) flew as the engine's`, and a status counter | the line yes, the first 20 (`InertShots.cpp:278`); `neutralLaunched=` is in `net status` since PR 784, with `neutralListed=` and `neutralPassThrough=` |
 | `Fire` the engine's | `<actor>'s launch of <record> sent where its friend aimed` | yes, the first 20 (`InertShots.cpp:344`) |
 
 ### Replay-testable code (WeaponFire)
