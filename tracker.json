@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T21:44:39+00:00",
+ "updated": "2026-12-03T22:51:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -271,8 +271,8 @@
    "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "stage": 5,
+   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
    "pr": 788
   },
   {
@@ -1315,8 +1315,8 @@
    "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "stage": 5,
+   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
    "pr": 788
   },
   {
@@ -2827,8 +2827,8 @@
    "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "stage": 5,
+   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
    "pr": 788
   },
   {
@@ -3949,8 +3949,8 @@
    "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "stage": 5,
+   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
    "pr": 788
   },
   {
@@ -4367,8 +4367,8 @@
    "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "stage": 5,
+   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
    "pr": 788
   },
   {
