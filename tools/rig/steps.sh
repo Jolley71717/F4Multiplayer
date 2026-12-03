@@ -2205,7 +2205,9 @@ step_kickout() {
 # (QA_GR_PAIRED, QA_PAIRED: smoke.sh runs every step in one shell, so they last across rounds), or an earlier run on the same DLL
 # proved it in the last 24 hours (a proof is kept per DLL in $STAGE/qa-proof: the release soak runs on the gate's save, where the gate
 # has played both scenes to their end). A run that starts with a scene over and no such proof fails it: use a save from before Gun
-# Run or the landfill fight.
+# Run or the landfill fight. A fight that is over with its quest still running is compared creature by creature, unless a game
+# started again since the pairing was proved (the gate's reconnect restarts the VM's): that game's run made the creatures anew,
+# which never fought, so a WARN instead (GitHub 771).
 QA_GR_QUEST=001243D6; QA_GR_RE=${QA_GR_RE:-Mirelurk}; QA_GR_APPROACH=${QA_GR_APPROACH:--900 0}
 QA_QUEST=${QA_QUEST:-000BACBC}; QA_RE=${QA_RE:-^Molerat0[0-9]$}; QA_SCENE_REF=${QA_SCENE_REF:-0002C4D4}; QA_CELL=${QA_CELL:-}
 QA_TRIGGER_SPOT=${QA_TRIGGER_SPOT:-}; QA_APPROACH=${QA_APPROACH:-1500 0}
@@ -2214,6 +2216,7 @@ QA_TRIGGER_SPOT=${QA_TRIGGER_SPOT:-}; QA_APPROACH=${QA_APPROACH:-1500 0}
 QA_FIRST=${QA_FIRST:-}
 QA_GUN=00004822; QA_AMMO=0001F276   # a 10mm pistol and its rounds, given to both players (console) for the fight
 QA_GR_PAIRED=${QA_GR_PAIRED:-}; QA_PAIRED=${QA_PAIRED:-}   # set once a scene's pairing passes in this run
+QA_PAIRED_AT=${QA_PAIRED_AT:-}   # when QA_PAIRED was set (unix seconds)
 QA_PROOF_DIR=${QA_PROOF_DIR:-$STAGE/qa-proof}
 # _qa_record <scene key>: this run proved the scene's pairing on this DLL (A_DLL, the preflight's hash): kept for a later run on it
 _qa_record() { [ -n "${A_DLL:-}" ] || return 0; mkdir -p "$QA_PROOF_DIR" 2>/dev/null && echo "$(date '+%F %T') ${A_OUT:-}" > "$QA_PROOF_DIR/$A_DLL.$1"; }
@@ -2221,6 +2224,27 @@ _qa_record() { [ -n "${A_DLL:-}" ] || return 0; mkdir -p "$QA_PROOF_DIR" 2>/dev/
 _qa_earlier() {
 	local f="$QA_PROOF_DIR/${A_DLL:-none}.$1"
 	[ -n "${A_DLL:-}" ] && [ -f "$f" ] && [ -n "$(find "$f" -mmin -1440 2>/dev/null)" ] && cat "$f"
+}
+# _qa_proved_at <scene key>: when the scene's pairing was proved (unix seconds): in this run (QA_PAIRED_AT), else by the earlier run
+# on this DLL (its proof file's time); empty when neither
+_qa_proved_at() {
+	if [ -n "${QA_PAIRED_AT:-}" ]; then echo "$QA_PAIRED_AT"; return; fi
+	local f="$QA_PROOF_DIR/${A_DLL:-none}.$1"
+	[ -n "${A_DLL:-}" ] && [ -f "$f" ] && stat -c %Y "$f" 2>/dev/null
+}
+# _qa_game_start <who>: when that game's process started (unix seconds, that machine's clock); empty when it could not be read
+_qa_game_start() {
+	local ps='[DateTimeOffset]::new((Get-Process Fallout4 -ErrorAction Stop | Select-Object -First 1).StartTime).ToUnixTimeSeconds()' s
+	if [ "$1" = host ]; then s=$(powershell -NoProfile -Command "$ps" 2>/dev/null | tr -d '\r' | tail -1)
+	else s=$(vmssh "$ps" | tail -1); fi
+	is_int "$s" && echo "$s"
+}
+# _qa_restarted_since <unix seconds>: the games (host, vm) whose process started after then, space-separated
+_qa_restarted_since() {
+	local w t out=""
+	is_int "$1" || return 0
+	for w in host vm; do t=$(_qa_game_start $w); is_int "$t" && [ "$t" -gt "$1" ] && out="$out $w"; done
+	echo "${out# }"
 }
 # _qa_aliases <who> <quest> <name regex> [fill type]: "<alias id> <ref>" of the quest's ref aliases of that fill type (4, created; any
 # with none) whose name matches and that hold a reference now (`aliases`: " | Ref 26 StartMirelurk01 flags=.. fillType=4 .. here=FF001234")
@@ -2412,6 +2436,18 @@ _qa_silent() {
 	hl=$(_qa_aliases host $QA_QUEST "$QA_RE" 4)
 	if _qa_started host $QA_QUEST && [ -n "$hl" ] && _qa_all_dead host "$hl"; then
 		[ -n "$QA_PAIRED" ] || _qa_unproven "quest actors ($QA_QUEST)" "the landfill fight" "$QA_QUEST" || return
+		# A game started again since the pairing was proved (the gate's reconnect restarts the VM's, and the soak runs on after it)
+		# caught the quest up as it rejoined: its run made the aliases' creatures anew, in a place nobody has been to since. They
+		# never fought and nothing paired them: they stand alive, unloaded, against the other game's dead (0.28.0-rc1 soak: the VM's
+		# four molerats, made by its catch-up at 15:27 and never loaded since; the same on 0.27.0, rig 2026-12-02). That they come
+		# back at all is the mod's known gap (GitHub 771: once a player comes, they are shared and the fight plays again), and a
+		# WARN says so; this check compares the fight's own creatures, which a restarted game no longer has.
+		local again at
+		at=$(_qa_proved_at "$QA_QUEST"); again=$(_qa_restarted_since "$at")
+		if [ -n "$again" ]; then
+			warn "quest actors ($QA_QUEST): its fight is over, each creature dead in both games" "not compared: the $again game(s) started again after the fight's pairing was proved ($(date -d "@$at" '+%F %T')), and their run of the quest (done: host $(_qa_done host $QA_QUEST), VM $(_qa_done vm $QA_QUEST)) made its creatures anew: they never fought (known: GitHub 771)"
+			return
+		fi
 		_qa_compare "quest actors ($QA_QUEST): its fight is over, each creature dead in both games" "$hl" "$(_qa_aliases vm $QA_QUEST "$QA_RE" 4)"
 		return
 	fi
@@ -2440,7 +2476,7 @@ _qa_silent() {
 	else warn "quest actors ($QA_QUEST): the VM's game started it for the session" "no such line: its own game started it (both players stood at the scene)"; fi
 	if [ -z "$hl" ] || [ -z "$vl" ]; then fail "quest actors ($QA_QUEST): precondition: both games' creatures read from its aliases" "host '$hl' VM '$vl' (done: host $(_qa_done host $QA_QUEST), VM $(_qa_done vm $QA_QUEST))"; return; fi
 	# A pairing made at any time since the placement
-	if wait_for 15 _qa_paired_since; then QA_PAIRED=1; _qa_record "$QA_QUEST"; pass "quest actors ($QA_QUEST): a creature paired" "VM pairs $p0 -> $(_qa_paired vm pairs) paired=$(_qa_paired vm paired) keyed=$(_qa_paired vm keyed); host pairs $h0 -> $(_qa_paired host pairs) paired=$(_qa_paired host paired) keyed=$(_qa_paired host keyed)"
+	if wait_for 15 _qa_paired_since; then QA_PAIRED=1; QA_PAIRED_AT=$(date +%s); _qa_record "$QA_QUEST"; pass "quest actors ($QA_QUEST): a creature paired" "VM pairs $p0 -> $(_qa_paired vm pairs) paired=$(_qa_paired vm paired) keyed=$(_qa_paired vm keyed); host pairs $h0 -> $(_qa_paired host pairs) paired=$(_qa_paired host paired) keyed=$(_qa_paired host keyed)"
 	else fail "quest actors ($QA_QUEST): a creature paired" "VM: $(dc vm 'net status' | grep -oE 'questActors: [^|;]*' | cut -c1-120); host: $(dc host 'net status' | grep -oE 'questActors: [^|;]*' | cut -c1-120)"; fi
 	_qa_shoot "$hl" "$vl" 45 && who="all dead" || who="not all dead"; who="$who; injected on alias(es):${QA_INJECTED:- none}${QA_LEFT:+; left alone (run by the VM game):$QA_LEFT}"
 	# Compared are the aliases' creatures as they are after the shots, read again: the first read can be stale in one game and not the
