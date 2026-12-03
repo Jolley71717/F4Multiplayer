@@ -287,8 +287,8 @@ step_combat() {
 	expect_ge "NPC trace: NPCs tracked in both games" "$tracks" "$T_NPC_TRACKS"
 	expect_zero "NPC trace: NPCs floating or sunk (dz over 120 u)" "$flagged"
 	if [ "$shots" -gt 0 ]; then sleep 4; hp_compare "after the host shot"; else echo "after the host shot: health not compared (the host's click was refused, no shot went)"; fi
-	# the joiner's turn: gun, ammo, aim at each living actor in turn, real clicks
-	vm "console player.additem 00004822 1" >/dev/null; vm "console player.additem 0001F276 200" >/dev/null; vm "console player.equipitem 00004822" >/dev/null; vm "draw on" >/dev/null; sleep 1
+	# the joiner's turn: gun (the plain 10mm, the same every run: _plain_10mm), ammo, aim at each living actor in turn, real clicks
+	_plain_10mm vm combat 200; vm "draw on" >/dev/null; sleep 1
 	for a in $(actors_on_host | head -10); do
 		[ "$(field "$(vm "combat $a")" dead)" = "true" ] && continue
 		for i in 1 2; do vm "turnto $a 300" >/dev/null; sleep 0.4; vm "click 120" >/dev/null; sleep 1.2; done
@@ -709,6 +709,7 @@ _tr_snap() { local s r; s=$(dc "$1" 'net status'); r=$(field "$s" replayed); ech
 # _tr_strip <who> <gun>: every copy of that gun out of the player's inventory. One `removeitem <gun> 99` did not always
 # take them all (2026-11-08: the host kept an unequipped modded, enchanted 10mm, which `equipitem` then took), so it is
 # repeated until the player's count of it reads 0; a rig fault if it never does. The counts are printed to the log.
+# [label]: the step the rig fault is named for (trails when none: _plain_10mm's callers give their own).
 _tr_strip() {
 	local i n first
 	first=$(dc "$1" "count 00000014 $2")
@@ -719,8 +720,10 @@ _tr_strip() {
 	done
 	n=$(dc "$1" "count 00000014 $2")
 	echo "  $1: $2 copies before ${first:-?}, after ${n:-?}"
-	[ "$n" = 0 ] || rig_fault state "trails: $1's copies of $2 removed" "still '$n' after 5 removeitem tries (before '$first')"
+	[ "$n" = 0 ] || rig_fault state "${3:-trails}: $1's copies of $2 removed" "still '$n' after 5 removeitem tries (before '$first')"
 }
+# _tr_has_stack <who> <gun>: dev `itemmods` lists a stack of that gun in the player's inventory (an `additem` has landed)
+_tr_has_stack() { tr ';' '\n' <<<"$(dc "$1" "itemmods $2")" | grep -q '^ stack'; }
 _tr_idle() { [ "$(field "$(dc "$1" 'net status')" inertLive)" = 0 ]; }
 # _tr_roll <who> <gun> <mods>: the plain copy of the gun for that player (the caller has stripped every copy): one copy is added
 # (`additem` rolls the gun's object template) and dev `itemmods` read; a copy with other mods than <mods> is taken out and
@@ -733,20 +736,24 @@ _tr_idle() { [ "$(field "$(dc "$1" 'net status')" inertLive)" = 0 ]; }
 # friend's stand-in. (Before the guns were fixed, the laser's rolls gave a fire-setting receiver at times, whose shots a
 # stand-in holds by design, trailsHeldGun: every burst of that gun was a rig fault, 2026-11-14.) A build whose `proj` has no
 # such field, or no answer: said, and the bursts' own check speaks.
+#   [label]: the step its rig fault and FAIL are named for (trails when none). Each roll's `itemmods` is read once the copy is
+# listed (_tr_has_stack, up to 5 s), not after a fixed second: a slow game's read of no stack was taken for a roll that isn't
+# the plain gun, and the copy stripped and rolled again.
 TRAIL_ROLLS=${TRAIL_ROLLS:-64}
 # A TRAIL_ROLLS that is no count of 1 or more (0, empty, a word) is taken as 1 and said.
 _tr_roll() {
-	local i im="" p="" e="" rolls=$TRAIL_ROLLS ok=0
+	local i im="" p="" e="" rolls=$TRAIL_ROLLS ok=0 lb=${4:-trails}
 	[[ $rolls =~ ^[0-9]+$ ]] && [ "$rolls" -ge 1 ] || { echo "  $1: $2: TRAIL_ROLLS='$TRAIL_ROLLS' is no count of 1 or more: one roll is made"; rolls=1; }
 	for i in $(seq 1 "$rolls"); do
-		dc "$1" "console player.additem $2 1" >/dev/null; sleep 1
+		dc "$1" "console player.additem $2 1" >/dev/null
+		wait_for 5 _tr_has_stack "$1" "$2"
 		im=$(dc "$1" "itemmods $2")
 		if _tr_plain "$im" "$3"; then ok=1; break; fi
 		echo "  $1: $2: roll $i is not the plain gun ($(_tr_stack1 "$im")): taken out, rolled again"
-		_tr_strip "$1" "$2"
+		_tr_strip "$1" "$2" "$lb"
 	done
 	if [ $ok = 0 ]; then
-		rig_fault state "trails: set-up: the $1's plain $2 (mods $3)" "none of $rolls rolls had those mods; the last: $(_tr_stack1 "$im")"
+		rig_fault state "$lb: set-up: the $1's plain $2 (mods $3)" "none of $rolls rolls had those mods; the last: $(_tr_stack1 "$im")"
 		return 1
 	fi
 	echo "  $1: $2: roll $i is the plain gun: $(_tr_stack1 "$im")"
@@ -756,10 +763,32 @@ _tr_roll() {
 	[ -n "$e" ] || { dc "$1" "draw on" >/dev/null; sleep 1.5; p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit); }
 	case "$e" in
 		false) echo "  $1: $2: the plain copy carries no enchantment that lands on a hit" ;;
-		true) fail "trails: the $1's game reads the plain $2 as carrying no enchantment that lands on a hit" "enchantedOnHit=true for the copy with the plain mods ($(_tr_stack1 "$im")): the mod would hold every shot of this gun by a friend's stand-in; its proj: $(cut -c1-200 <<<"$p")" ;;
+		true) fail "$lb: the $1's game reads the plain $2 as carrying no enchantment that lands on a hit" "enchantedOnHit=true for the copy with the plain mods ($(_tr_stack1 "$im")): the mod would hold every shot of this gun by a friend's stand-in; its proj: $(cut -c1-200 <<<"$p")" ;;
 		*) echo "  $1: $2: enchantedOnHit not read ('$(cut -c1-80 <<<"$p")': a build whose proj has no such field, or no gun in the hand)" ;;
 	esac
 	return 0
+}
+# _plain_10mm <who> <label> [rounds]: the plain 10mm in the player's hand (TRAIL_PISTOL with TRAIL_PISTOL_MODS, the trails
+# step's gun: _tr_roll) and <rounds> (300) of its ammo, for every step that shoots the 10mm. Those steps used to `additem` a
+# fresh copy and `equipitem` it, and equipitem takes any copy in the inventory: a rolled receiver (automatic, two-round), or
+# one the save or an earlier run left (a legendary among them), so each run shot another gun (hits.sh's equipped read showed
+# the automatic receiver 00100E2E once, and a copy was added every run and never taken out). Now every 10mm copy goes first
+# (_tr_strip) and the plain one is rolled; a player who holds one copy only, the plain one, keeps it (no strip, no roll).
+# The kept copy's mods are printed. 1 when no plain copy was had (a rig fault, said by _tr_roll): the caller's shots then
+# have no gun to fire, and its section's FAILs are marked as maybe following from the set-up fault.
+_gun_in_hand() { grep -q " $2 '" <<<"$(dc "$1" 'equipped 00000014')"; }   # _gun_in_hand <who> <gun>: the player has it equipped
+_plain_10mm() {
+	local who=$1 lb=$2 n=${3:-300} im
+	dc "$who" "console player.additem $TRAIL_PISTOL_AMMO $n" >/dev/null
+	im=$(dc "$who" "itemmods $TRAIL_PISTOL")
+	if [ "$(dc "$who" "count 00000014 $TRAIL_PISTOL")" = 1 ] && _tr_plain "$im" "$TRAIL_PISTOL_MODS"; then
+		echo "  $who: $TRAIL_PISTOL: the plain gun is held already, kept: $(_tr_stack1 "$im")"
+		dc "$who" "console player.equipitem $TRAIL_PISTOL" >/dev/null
+		wait_for 5 _gun_in_hand "$who" "$TRAIL_PISTOL" || echo "  $who: $TRAIL_PISTOL: not read in the hand 5 s after equipitem ($(dc "$who" 'equipped 00000014' | cut -c1-80))"
+		return 0
+	fi
+	_tr_strip "$who" "$TRAIL_PISTOL" "$lb"
+	_tr_roll "$who" "$TRAIL_PISTOL" "$TRAIL_PISTOL_MODS" "$lb"
 }
 # _trail_burst <shooter> <gun> <label> <clicks> <on|off> [beam]: the shooter fires that gun; its friend's game (the watcher) has its trails
 # on or off. "beam": the gun's projectile is a tracer on every shot (the laser), so every trail must come out a tracer (trailTracers): a
@@ -2262,7 +2291,6 @@ QA_TRIGGER_SPOT=${QA_TRIGGER_SPOT:-}; QA_APPROACH=${QA_APPROACH:-1500 0}
 # QA_FIRST=vm: the landfill's VM placed there alone first, and the host only once the VM's game has started the quest and made its
 # creatures (the joiner's game first, on purpose: the 0.14.0-rc1 soak's failing round, where both stood there and the VM's started it)
 QA_FIRST=${QA_FIRST:-}
-QA_GUN=00004822; QA_AMMO=0001F276   # a 10mm pistol and its rounds, given to both players (console) for the fight
 QA_GR_PAIRED=${QA_GR_PAIRED:-}; QA_PAIRED=${QA_PAIRED:-}   # set once a scene's pairing passes in this run
 QA_PAIRED_AT=${QA_PAIRED_AT:-}   # when QA_PAIRED was set (unix seconds)
 QA_PROOF_DIR=${QA_PROOF_DIR:-$STAGE/qa-proof}
@@ -2309,9 +2337,8 @@ _qa_any_paired() { local h v; h=$(_qa_paired host paired); v=$(_qa_paired vm pai
 _qa_all_dead() {  # _qa_all_dead <who> <"alias ref" lines>
 	local a r; while read -r a r; do [ -z "$r" ] && continue; [ "$(field "$(dc "$1" "combat $r")" dead)" = true ] || return 1; done <<<"$2"; return 0
 }
-_qa_arm() {  # _qa_arm <who>: a pistol and rounds, drawn
-	dc "$1" "console player.additem $QA_GUN 1" >/dev/null; dc "$1" "console player.additem $QA_AMMO 300" >/dev/null
-	dc "$1" "console player.equipitem $QA_GUN" >/dev/null; dc "$1" "draw on" >/dev/null; sleep 1
+_qa_arm() {  # _qa_arm <who> [label]: the plain 10mm (_plain_10mm, the same gun every run) and 300 rounds, drawn
+	_plain_10mm "$1" "${2:-quest actors}" 300; dc "$1" "draw on" >/dev/null; sleep 1
 }
 # _qa_first_alive <who> <"alias ref" lines>: the first of them alive in that game
 _qa_first_alive() { local a r; while read -r a r; do [ -n "$r" ] && [ "$(field "$(dc "$1" "combat $r")" dead)" = false ] && { echo "$r"; return; }; done <<<"$2"; }
@@ -4892,7 +4919,7 @@ step_sharedws_repair() {
 	# ---- the damage: the host's gunfire, else the dev wreck -----------------------------------------------------------------
 	local destructible; destructible=$(_swr_of host "$hg" destructible)
 	if [ "$destructible" = 1 ]; then
-		pads_off; _qa_arm host; host focus >/dev/null
+		pads_off; _qa_arm host sharedws-repair; host focus >/dev/null
 		for i in $(seq 1 "$SWS_REPAIR_BURSTS"); do
 			host "turnto $hg 400 aim 0" >/dev/null; sleep 0.6
 			host_input "$label: the host's click reaches its game" -Click -HoldMs 400 || break
@@ -4995,7 +5022,7 @@ step_sharedws_repair() {
 	local m0 w0 hs0
 	if _swr_whole vm "$vg"; then
 		m0=$(_swr_counter vm mended); w0=$(_swr_counter vm wrecked); hs0=$(host "wsdamage $hg" | grep -oE 'said=[0-9] saidHealth=[^ ]* saidDestroyed=[0-9]')
-		_qa_arm vm
+		_qa_arm vm sharedws-repair
 		for i in 1 2 3 4 5 6; do vm "turnto $vg 400 aim 0" >/dev/null; sleep 0.6; vm "click 150" >/dev/null; sleep 0.8; done
 		vm "draw off" >/dev/null
 		if wait_for 8 _swr_whole vm "$vg"; then pass "$label: after the VM shoots its own copy, the copy is whole again (as the host's piece is)" "$(vm "wsdamage $vg" | cut -c1-200); mended +$(( $(_swr_counter vm mended) - ${m0:-0} ))"
@@ -5677,8 +5704,8 @@ step_radiant_rr() {
 	dc host "console $courser.kill 14" >/dev/null
 	echo "radiant-rr: the host's console killed its courser with the player as killer (kill 14: set-up)"
 	if ! wait_for 10 _e_dead host "$courser"; then
-		echo "radiant-rr: the courser still stands after kill 14: the host is given a pistol (00004822) and 300 rounds (0001F276), equips and draws it (console additem and equipitem: set-up), then fires at it (injected gunfire, set-up)"
-		_e_arm host; sleep 2
+		echo "radiant-rr: the courser still stands after kill 14: the host is given the plain 10mm (00004822, _plain_10mm) and 300 rounds (0001F276), equips and draws it (console removeitem, additem and equipitem: set-up), then fires at it (injected gunfire, set-up)"
+		_e_arm host radiant-rr; sleep 2
 		for i in 1 2 3 4 5 6 7 8; do _e_shoot host "$courser"; sleep 1.5; _e_dead host "$courser" && break; done
 	fi
 	if wait_for 10 _e_dead host "$courser"; then pass "radiant-rr: precondition: the host's courser is dead (killed by the player)" "$(dc host "ghosts $courser" | cut -c1-120)"
@@ -6305,7 +6332,8 @@ _e_near_run() {
 	else echo "encounter-fight: the $other's game has no copy of some of the $owner's actors of $q after $ENC_SETTLE s: $(dc "$other" 'net status' | grep -oE 'spawns: [^;|]*' | cut -c1-200)$(dc "$other" 'net status' | grep -oE ' notShared=[0-9]+ unplaced=[0-9/]+')"; fi
 	return 0
 }
-_e_arm() { dc "$1" "console player.additem 00004822 1" >/dev/null; dc "$1" "console player.additem 0001F276 300" >/dev/null; dc "$1" "console player.equipitem 00004822" >/dev/null; dc "$1" "draw on" >/dev/null; }
+# _e_arm <who> [label]: the plain 10mm (_plain_10mm: the same gun every run) and 300 rounds, drawn
+_e_arm() { _plain_10mm "$1" "${2:-encounter-fight}" 300; dc "$1" "draw on" >/dev/null; }
 # _e_cp_running <who>: the checkpoint attacks (RECheckpoint01_... to RECheckpoint16_...) running in that game. Dev `quests edid:`
 # prints "<id> <editor id> '<name>' ... running=<bool>", 25 at most a call: RECheckpoint0 and RECheckpoint1 match 9 and 7.
 # (2026-11-12: this read `quests running:6`, which prints a quest's name, 'RE Checkpoint: Enemy Raiders', not its editor
@@ -8648,7 +8676,9 @@ _sh_one() {
 	place "$walker" $SH_START; place "$watcher" $SH_WATCH_SPOT; sleep 3
 	si=$(_sh_standin "$watcher")
 	[ -n "$si" ] || { fail "$label: precondition: the walker's stand-in is found in the watcher's game" "no puppet= in its net status"; return; }
-	dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2
+	# the 10mm is the plain one every run (_plain_10mm); another SH_PISTOL is given as before
+	if [ "$SH_PISTOL" = "$TRAIL_PISTOL" ]; then _plain_10mm "$walker" sneak_holster
+	else dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2; fi
 	dc "$walker" "draw on" >/dev/null; sleep 2; dc "$walker" "sneak on" >/dev/null; sleep 2
 	r0=$(field "$(dc "$watcher" "anim $si")" holsterRestarts)
 	win_mark sneakholster "$watcher"

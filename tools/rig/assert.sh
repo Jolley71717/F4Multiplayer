@@ -1218,6 +1218,43 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "trails: 1 shot, still 1" "$(_tr_need 1)" 1
 	expect_ge a 4 "$(_tr_need 5)" >/dev/null; t "trails: 4 of 5 passes" "$(last)" PASS
 	expect_ge a 3 "$(_tr_need 5)" >/dev/null; t "trails: 3 of 5 fails" "$(last)" FAIL
+	# the plain 10mm of every step that shoots it (steps.sh _plain_10mm), against a stand-in dev channel: an inventory of 10mm
+	# copies ($P10_INV, one stack a line) and the templates the next `additem`s roll ($P10_ROLLS: p plain, a automatic)
+	eval "$(sed -n '/^_tr_strip() {/,/^}/p;/^_tr_has_stack() /p;/^_tr_roll() {/,/^}/p;/^_gun_in_hand() /p;/^_plain_10mm() {/,/^}/p;/^wait_for() /p' "$RIG/steps.sh")"
+	TRAIL_PISTOL=00004822; TRAIL_PISTOL_AMMO=0001F276; TRAIL_PISTOL_MODS=$pm; TRAIL_ROLLS=64
+	P10_INV=$(mktemp); P10_ROLLS=$(mktemp); P10_LOG=$(mktemp)
+	p10_stack() { case "$1" in p) echo "tpl=2 mods=00091FC4,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Pistol'";; *) echo "tpl=4 mods=00100E2E,000231AB,00100E27,00091FC2,00148409,0004F21D, name='10mm Auto Pistol'";; esac; }
+	p10_stub() {  # p10_stub <stacks held> <rolls>: e.g. "a p" "a a p"
+		local s; : > "$P10_INV"; : > "$P10_LOG"; for s in $1; do p10_stack "$s" >> "$P10_INV"; done; tr ' ' '\n' <<<"$2" | grep . > "$P10_ROLLS"
+		sleep() { :; }
+		dc() {
+			echo "$2" >> "$P10_LOG"
+			case "$2" in
+				"count 00000014 00004822") grep -c . "$P10_INV" ;;
+				"itemmods 00004822") printf '00004822: stacks=%s' "$(grep -c . "$P10_INV")"; while read -r l; do printf '; stack x1 %s' "$l"; done < "$P10_INV"; echo ;;
+				"console player.removeitem 00004822 99") : > "$P10_INV"; echo ok ;;
+				"console player.additem 00004822 1") p10_stack "$(head -1 "$P10_ROLLS")" >> "$P10_INV"; sed -i 1d "$P10_ROLLS"; echo ok ;;
+				"equipped 00000014") if grep -q 'equipitem 00004822' "$P10_LOG"; then echo "drawn=false weaponState=0 00004822 '10mm'"; else echo "drawn=false weaponState=0"; fi ;;
+				"proj 00000014") echo "weapon=00004822 enchantedOnHit=false" ;;
+				*) echo ok ;;
+			esac
+		}
+	}
+	o=$(brk 'p10_stub "p" ""; _plain_10mm host hits 400; echo "rc=$?"')
+	has "plain 10mm: one plain copy held is kept" "$o" "the plain gun is held already, kept: stack x1 tpl=2"
+	t "plain 10mm: ... with no roll and nothing taken out" "$(grep -cE 'additem 00004822|removeitem' "$P10_LOG")" 0
+	t "plain 10mm: ... and it is put in the hand" "$(grep -c 'equipitem 00004822' "$P10_LOG")" 1
+	has "plain 10mm: ... and the step goes on" "$o" "rc=0"
+	o=$(brk 'p10_stub "p p" "a p"; _plain_10mm host hits 400; echo "rc=$?"')
+	has "plain 10mm: two copies held, both taken out, rolled until the plain gun" "$o" "host: 00004822: roll 2 is the plain gun"
+	has "plain 10mm: ... the other roll printed" "$o" "roll 1 is not the plain gun (stack x1 tpl=4"
+	t "plain 10mm: ... one copy left, the plain one" "$(cat "$P10_INV")" "$(p10_stack p)"
+	hasnt "plain 10mm: ... no rig fault" "$o" "rig fault"
+	o=$(brk 'p10_stub "a" "a a a"; TRAIL_ROLLS=3 _plain_10mm vm encounter-fight; echo "rc=$?"')
+	has "plain 10mm: no plain roll: a rig fault named for the step" "$o" $'encounter-fight: set-up: the vm\'s plain 00004822'
+	has "plain 10mm: ... and 1" "$o" "rc=1"
+	hasnt "plain 10mm: ... and not a FAIL of the mod" "$o" "VERDICT: FAIL"
+	rm -f "$P10_INV" "$P10_ROLLS" "$P10_LOG"
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi
