@@ -6014,9 +6014,9 @@ kept: asked again, it is judged again. A build taken as refused after 15 s is re
 64): an "applied" that comes later still adopts the piece kept as ours, and `Adopt` withdraws our own report of it first (a
 scrap of ours) and puts it back where it was asked if the player moved it since. At a link failure such a piece, still
 standing as kept, is asked again too, as reported (its report may have gone into the dead link, or the host's answer).
-Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away does not hide
-them after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
-still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. The budget is taken out only for what the engine counted in: an adopted
+Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
+them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
+still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
 build and a detached wire (`Budget::RemoveObject` 2195108), never a copy a wire's end was linked to (the engine's wire
 placement counts the wire alone and only links the ends). And the budget's totals are workshop mode's globals, loaded from a
 workbench only when workshop mode is entered there (`Workshop::Budget::Initialize` 2195106 reads the bench's maximum and

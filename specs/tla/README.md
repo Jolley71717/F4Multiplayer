@@ -1321,11 +1321,11 @@ withdrawn when the answer makes it the host's (`Adopt`) or says the host's piece
 audit as suggested: the audit sees the piece standing (`kStands`) and leaves it. Refused again, it stays ours and is
 reported again. A reasked piece is ours: a save or leaving never deletes it, and a scrap of it meanwhile is reported
 (`Requests::IsReported`). The model's `FRecvOwn` now says what the audit does (gone only for a piece our world doesn't
-have as ours: `none` or `adopted`), and the withdrawal is `FRecvAns`'s. The code had a second effect the model leaves
-out: `ResetShared` cleared `keptOwnPieces`, so after the rejoin the put-away of our own pieces at the host's settlements
-(`PutAway.h`) took the kept piece for one from before the session and hid it in the friend's world too; any piece kept
-as ours (refused as well as expired) went hidden after a reconnect while the host still showed a copy. `keptOwnPieces` now
-lasts until the session is left for good or a load. `Unnoticed` still models the code before it.
+have as ours: `none` or `adopted`), and the withdrawal is `FRecvAns`'s. `ResetShared` also cleared `keptOwnPieces`, which
+the put-away of our own pieces at the host's settlements (`PutAway.h`) reads; that put-away hides only a piece a copy of
+the host's covers at its spot (`PutAwayCovered`), so a kept piece with no host piece over it stays shown either way (the
+rig's control run on the code before, `sharedws-link`, 2026-12-03). `keptOwnPieces` now lasts until the session is left
+for good or a load. `Unnoticed` still models the code before it.
 
 ### Log events needed (Workshop)
 
