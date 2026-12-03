@@ -141,6 +141,7 @@ namespace WorkshopSync
 	void                      SetSharedModeForDev(std::optional<bool> a_on);
 	// Dev, the host's game: friends' requests taken but not made or answered while held (wsmode hold), then served (wsmode serve).
 	void                      HoldAnswersForDev(bool a_hold);
+	void                      LoseAnswersForDev(bool a_lose);  // wsmode lose (dev): builds and wires made, their answers not sent
 	// Dev: what workshop mode holds and highlights, for the workshop dev command: "held=<ref> heldBase=<base> newItem=<bool>
 	// selected=<ref> editing=<bool> canPlace=<bool> placeStatus=<n> [wireStatus=<name> wireFrom=<ref> wireTarget=<ref>]
 	// scrapGate=<n>". held is a new piece's ghost or a grabbed piece (00000000: nothing held); selected is the placement item

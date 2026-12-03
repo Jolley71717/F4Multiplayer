@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/WorkshopMove.h"
 #include "game/WorkshopPower.h"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <random>
 #include <set>
 #include <span>
 #include <utility>
@@ -123,6 +125,9 @@ namespace SharedWorkshop
 	inline constexpr auto        ANSWER_WAIT = 15s;   // no answer in this long: taken as refused (the host's game is gone or stuck)
 	inline constexpr std::size_t MAX_PENDING = 256;   // requests waiting for an answer at once
 	inline constexpr std::size_t MAX_LATE = 64;       // builds taken as refused whose late answer is still matched (the oldest forgotten first)
+	// ...and for how long after they were taken as refused: a piece kept as ours for longer is ours (the player builds on it,
+	// moves it, wires it); a host's answer later than this leaves both pieces standing, as before.
+	inline constexpr auto LATE_KEEP = 3min;
 
 	struct Pending
 	{
@@ -135,7 +140,24 @@ namespace SharedWorkshop
 		                                     // withdrawn when the host's answer makes the piece its copy after all
 		bool              resend = false;    // kept open through a link failure: asked again after the next welcome
 		std::optional<Protocol::WorkshopRequest> asked;  // a build or a wire: the request as it was sent (asked again as it was)
+		Clock::time_point keptAt{};  // a build taken as refused (Expire): when, first (LATE_KEEP counts from here, across asks again)
 	};
+
+	// A piece kept as ours (no answer in time), as it stood then: what the host's late answer may still take over.
+	struct KeptAs
+	{
+		WorkshopMove::Transform at{};
+		bool                    tied = false;   // on a power grid already (snapped to a powered piece as it was placed)
+		bool                    links = false;  // with wires already
+	};
+
+	// Whether a piece kept as ours has been made more of ours since: moved, or wired (a wire, or a grid that names it, that it
+	// didn't have when it was kept). Such a piece is not taken over by the host's late answer: our wires to it would be left
+	// hanging from a copy, and the player's move undone. Both pieces then stand, as with any answer later than LATE_KEEP.
+	[[nodiscard]] inline bool ChangedSinceKept(const KeptAs& a_kept, const WorkshopMove::Transform& a_now, bool a_tiedNow, bool a_linksNow)
+	{
+		return !WorkshopMove::Same(a_kept.at, a_now) || (a_tiedNow && !a_kept.tied) || (a_linksNow && !a_kept.links);
+	}
 
 	// A link failure (Requests::LinkLost): what of the open requests is kept, to be asked again after the welcome, and what goes.
 	struct LinkLoss
@@ -149,6 +171,18 @@ namespace SharedWorkshop
 	class Requests
 	{
 	public:
+		// The numbers start anywhere in [1, 2^30] each time the game starts: the host remembers what it made for each friend's
+		// number for the whole hosting session (Served), and a friend whose game started again (same player) would otherwise
+		// ask its first builds under numbers the host made pieces for already. No protocol change: any number but 0 is valid.
+		Requests() : last(FirstNumber()) {}
+		explicit Requests(std::uint32_t a_last) : last(a_last) {}  // (tests: a known start)
+
+		[[nodiscard]] static std::uint32_t FirstNumber()
+		{
+			std::random_device device;
+			return std::uniform_int_distribution<std::uint32_t>{ 0, (1u << 30) - 1 }(device);
+		}
+
 		// A request sent: its number, or none when too many wait.
 		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now)
 		{
@@ -206,6 +240,9 @@ namespace SharedWorkshop
 			std::vector<std::pair<std::uint32_t, Pending>> expired;
 			for (auto it = pending.begin(); it != pending.end();) {
 				if (a_now - it->second.sentAt >= ANSWER_WAIT) {
+					if (it->second.keptAt == Clock::time_point{}) {
+						it->second.keptAt = a_now;
+					}
 					expired.emplace_back(it->first, it->second);
 					if (IsBuild(it->second) && it->second.asked) {
 						late.insert_or_assign(it->first, it->second);
@@ -218,11 +255,12 @@ namespace SharedWorkshop
 					++it;
 				}
 			}
+			std::erase_if(late, [&](const auto& a_entry) { return TooOld(a_entry.second, a_now); });
 			return expired;
 		}
 
-		// An answer to no open request: the build it answers, if it was taken as refused (Expire), once.
-		std::optional<Pending> TakeLate(std::uint32_t a_seq)
+		// An answer to no open request: the build it answers, if it was taken as refused (Expire) within LATE_KEEP, once.
+		std::optional<Pending> TakeLate(std::uint32_t a_seq, Clock::time_point a_now)
 		{
 			const auto it = late.find(a_seq);
 			if (it == late.end()) {
@@ -230,6 +268,9 @@ namespace SharedWorkshop
 			}
 			auto taken = it->second;
 			late.erase(it);
+			if (TooOld(taken, a_now)) {
+				return std::nullopt;
+			}
 			return taken;
 		}
 
@@ -240,7 +281,7 @@ namespace SharedWorkshop
 		// report of it may have been. What else waits (a scrap, a store, a move, a repair, a settler's job) loses nothing of
 		// ours and goes, as before; a build never sent (kept back for its components) goes with its piece.
 		template <class StillOurs>
-		LinkLoss LinkLost(StillOurs&& a_stillOurs)
+		LinkLoss LinkLost(StillOurs&& a_stillOurs, Clock::time_point a_now)
 		{
 			LinkLoss loss;
 			for (auto it = pending.begin(); it != pending.end();) {
@@ -260,7 +301,7 @@ namespace SharedWorkshop
 				it = pending.erase(it);
 			}
 			for (auto& [seq, request] : late) {
-				if (pending.size() < MAX_PENDING && a_stillOurs(request.piece)) {
+				if (pending.size() < MAX_PENDING && !TooOld(request, a_now) && a_stillOurs(request.piece)) {
 					request.reported = true;
 					request.resend = true;
 					pending.insert_or_assign(seq, request);
@@ -381,6 +422,12 @@ namespace SharedWorkshop
 		}
 
 	private:
+		// Kept as ours longer than LATE_KEEP: ours for good.
+		[[nodiscard]] static bool TooOld(const Pending& a_request, Clock::time_point a_now)
+		{
+			return a_request.keptAt != Clock::time_point{} && a_now - a_request.keptAt > LATE_KEEP;
+		}
+
 		// A build whose piece stands (not dropped at a save).
 		[[nodiscard]] static bool IsBuild(const Pending& a_request)
 		{
@@ -797,6 +844,51 @@ namespace SharedWorkshop
 		std::map<std::pair<std::uint32_t, std::uint32_t>, Entry> made;
 		std::vector<std::pair<std::uint32_t, std::uint32_t>>    order;
 	};
+
+	// What the host's game finds as a build or a wire is asked of it, before it makes one (WorkshopSync's OnRequest), for
+	// AskedAgain.
+	struct AgainFacts
+	{
+		bool                         beingMade = false;  // an equal request waits to be made (making)
+		std::optional<std::uint32_t> served;             // Served::MadeFor: the piece made for this very request before
+		bool                         servedStands = false;  // a reference stands under that id (not deleted, not disabled)...
+		bool                         servedFits = false;    // ...of the request's base, at its workbench and its spot (a build; a wire: any)
+		std::uint32_t                atSpot = 0;  // a build: a piece of ours (not a copy) of its base, at its workbench, at its spot
+	};
+
+	enum class Again : std::uint8_t
+	{
+		kNew,       // made now
+		kWait,      // being made: answered once it is
+		kMadeThen,  // answered applied with `piece`, never made twice
+		kGone,      // made before and scrapped or stored since: answered "no such piece" (the friend's piece goes)
+	};
+
+	struct AgainVerdict
+	{
+		Again         what = Again::kNew;
+		std::uint32_t piece = 0;
+	};
+
+	// A request asked again (the friend's link failed before the answer reached it, or before the request reached us), or
+	// asked once more after our game reloaded or started again (Served is empty then). One being made is answered once it is.
+	// One made already is answered with the piece made then, if a reference of its base still stands under that id at its
+	// workbench and spot; one that does not (the id went to another piece after ours was deleted, or ours was moved) is gone.
+	// A build with no memory of it whose piece of ours already stands at its spot (made before a reload or a restart, its
+	// answer lost) is answered with that piece. Anything else is new.
+	[[nodiscard]] constexpr AgainVerdict AskedAgain(std::uint8_t a_op, const AgainFacts& a_facts)
+	{
+		if (a_facts.beingMade) {
+			return { Again::kWait, 0 };
+		}
+		if (a_facts.served) {
+			return a_facts.servedStands && a_facts.servedFits ? AgainVerdict{ Again::kMadeThen, *a_facts.served } : AgainVerdict{ Again::kGone, 0 };
+		}
+		if (a_op == Protocol::WorkshopRequestOp::kBuild && a_facts.atSpot != 0) {
+			return { Again::kMadeThen, a_facts.atSpot };
+		}
+		return { Again::kNew, 0 };
+	}
 
 	// What the host's game finds of a request, in the order it looks.
 	struct Facts

@@ -6189,7 +6189,7 @@ and move requests:
 
 **Dev and rig.** `wsmode [on|off|host]` forces the rule in one game (and shows the counters); `wsmode hold|serve` on the host's
 game takes friends' requests without making or answering them until served, or until the session ends (the rig's save in the
-pending window); `workshop` shows what workshop mode holds (`held=`, `heldBase=`: a new piece's ghost or a grabbed piece, 0
+pending window); `wsmode lose` makes builds and wires and never sends their answers (a lost answer; `serve` ends it); `workshop` shows what workshop mode holds (`held=`, `heldBase=`: a new piece's ghost or a grabbed piece, 0
 otherwise; `newItem=`, `editing=`), what it highlights (`selected=`) and whether the ghost may be put down (`canPlace=`);
 `turnto <ref> <ms> aim [dz]` points the camera at the middle of a reference's 3D, as the pick casts its ray, and
 `turnto <ref> <ms> aim node <i> [dz]` at the middle of one node of it; `nodes <ref>` lists that 3D's nodes (each one's bound
