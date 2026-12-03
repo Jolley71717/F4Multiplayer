@@ -2,8 +2,10 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <span>
 
 #include "game/TextureFlush.h"
@@ -84,7 +86,7 @@ namespace InertImpact
 	}
 
 	// Whether an impact the engine found valid (a_valid) is refused: a stand-in's trail (a_trail: its projectile's base
-	// is an inert copy of a plain record, Trails) reaching an actor (a_actor: the collidee is one, alive or dead, ours, a
+	// is an inert copy of a plain record, Trails; or the projectile itself is listed, Flying) reaching an actor (a_actor: the collidee is one, alive or dead, ours, a
 	// friend's stand-in or a mirrored NPC). It flies on through the body, as through its own shooter. Anything else is
 	// the engine's as before, a trail's impact on a wall or a crate among them (no force, no damage: its look alone).
 	constexpr bool Refused(bool a_valid, bool a_trail, bool a_actor)
@@ -134,5 +136,175 @@ namespace InertImpact
 	private:
 		std::array<std::atomic<const void*>, N> slots_{};
 		std::atomic<std::size_t>                count_{ 0 };
+	};
+
+	// Whether a stand-in's launch puts the projectile it made on the Flying list: a stand-in's (a_standIn) plain bullet or
+	// beam (a_plainTrail: its own gun's record is InertShot::IsPlainTrail and goes off nowhere) that did not fly from an
+	// inert copy of a plain record (a_trailCopy: its base is in Trails, so its impacts are refused already). That is the
+	// launch hook's neutral launch (no copy to be had: the copies' room full, GitHub 554; the live list full; the engine
+	// made nothing from the copy), a launch made from the copy of a record that goes off (a friend's shot that named an
+	// Explosive round, ShotAim::UsesSentRecord), and a stand-in's launch left to the engine (unregistered between the
+	// hook's two looks at it). Each is a projectile with its damage zeroed, and a 0-damage hit is a hit all the same. A
+	// copy's plain shot is never listed: it must still hit (its owner's game reports what it hits), so the record can't
+	// be the key; the projectile is.
+	constexpr bool Lists(bool a_standIn, bool a_plainTrail, bool a_trailCopy)
+	{
+		return a_standIn && a_plainTrail && !a_trailCopy;
+	}
+
+	// The projectiles Lists says pass through bodies, by their address and their form id (an address the engine frees and
+	// makes another projectile at, our player's or an NPC's, is not taken for the listed one: both must match), from their
+	// launch until they are gone (Forget: the engine deleted it, or it was ended) or a_life has passed (a missed Forget:
+	// the entry is then matched no more, and its slot is free). Fixed room: with every slot still in its life, the oldest
+	// is overwritten (Add says so), so the list never grows. Add, Forget and Clear take the list's own lock (launches come
+	// on several threads); Contains takes none, as it is asked on whatever thread the engine runs a projectile's update:
+	// each slot is read whole or not at all (a count per slot, odd while it is being written).
+	template <std::size_t N>
+	class Flying
+	{
+	public:
+		using Ms = std::chrono::milliseconds;
+
+		explicit Flying(Ms a_life) :
+			life_(a_life)
+		{}
+
+		// Lists a_projectile (a_id: its form id) as launched at a_now. Whether one still in its life was overwritten for want
+		// of room (it hits again, 0 damage). Listing one already listed renews it.
+		bool Add(const void* a_projectile, std::uint32_t a_id, Ms a_now)
+		{
+			if (!a_projectile) {
+				return false;
+			}
+			std::scoped_lock l{ lock_ };
+			std::size_t      at = N;
+			std::size_t      oldest = 0;
+			for (std::size_t i = 0; i < N; ++i) {
+				const auto& slot = slots_[i];
+				if (slot.projectile.load(std::memory_order_relaxed) == a_projectile && slot.id.load(std::memory_order_relaxed) == a_id) {
+					at = i;
+					break;
+				}
+				if (at == N && !Live(slot, a_now)) {
+					at = i;
+				}
+				if (slot.until.load(std::memory_order_relaxed) < slots_[oldest].until.load(std::memory_order_relaxed)) {
+					oldest = i;
+				}
+			}
+			const bool evicted = at == N;
+			Write(slots_[evicted ? oldest : at], a_projectile, a_id, a_now.count() + life_.count());
+			return evicted;
+		}
+
+		// Takes a_projectile off the list: it is gone. Whether it was listed.
+		bool Forget(const void* a_projectile, std::uint32_t a_id)
+		{
+			if (!a_projectile) {
+				return false;
+			}
+			std::scoped_lock l{ lock_ };
+			for (auto& slot : slots_) {
+				if (slot.projectile.load(std::memory_order_relaxed) == a_projectile && slot.id.load(std::memory_order_relaxed) == a_id) {
+					Write(slot, nullptr, 0, 0);
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Everything off the list (a load frees every projectile).
+		void Clear()
+		{
+			std::scoped_lock l{ lock_ };
+			for (auto& slot : slots_) {
+				if (slot.projectile.load(std::memory_order_relaxed)) {
+					Write(slot, nullptr, 0, 0);
+				}
+			}
+		}
+
+		// Whether a_projectile (a_id: its form id) is listed and within its life at a_now. No lock.
+		[[nodiscard]] bool Contains(const void* a_projectile, std::uint32_t a_id, Ms a_now) const
+		{
+			if (!a_projectile) {
+				return false;
+			}
+			for (const auto& slot : slots_) {
+				Entry entry;
+				if (Read(slot, entry) && entry.projectile == a_projectile && entry.id == a_id && a_now.count() <= entry.until) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// How many are listed and within their life at a_now.
+		[[nodiscard]] std::size_t Size(Ms a_now) const
+		{
+			std::size_t n = 0;
+			for (const auto& slot : slots_) {
+				Entry entry;
+				n += Read(slot, entry) && entry.projectile && a_now.count() <= entry.until;
+			}
+			return n;
+		}
+
+	private:
+		struct Slot
+		{
+			std::atomic<std::uint32_t> sequence{ 0 };  // odd while the slot is being written
+			std::atomic<const void*>   projectile{ nullptr };
+			std::atomic<std::uint32_t> id{ 0 };
+			std::atomic<std::int64_t>  until{ 0 };  // ms, on the clock Add was given
+		};
+
+		struct Entry
+		{
+			const void*   projectile = nullptr;
+			std::uint32_t id = 0;
+			std::int64_t  until = 0;
+		};
+
+		// Under lock_: a slot that holds a projectile within its life.
+		static bool Live(const Slot& a_slot, Ms a_now)
+		{
+			return a_slot.projectile.load(std::memory_order_relaxed) && a_now.count() <= a_slot.until.load(std::memory_order_relaxed);
+		}
+
+		// Under lock_: one writer at a time.
+		static void Write(Slot& a_slot, const void* a_projectile, std::uint32_t a_id, std::int64_t a_until)
+		{
+			const auto s = a_slot.sequence.load(std::memory_order_relaxed);
+			a_slot.sequence.store(s + 1, std::memory_order_relaxed);
+			std::atomic_thread_fence(std::memory_order_release);
+			a_slot.projectile.store(a_projectile, std::memory_order_relaxed);
+			a_slot.id.store(a_id, std::memory_order_relaxed);
+			a_slot.until.store(a_until, std::memory_order_relaxed);
+			a_slot.sequence.store(s + 2, std::memory_order_release);
+		}
+
+		// The slot as one write left it; false when a write was under way every time it was read (taken as not listed).
+		static bool Read(const Slot& a_slot, Entry& a_entry)
+		{
+			for (int tries = 0; tries < 4; ++tries) {
+				const auto before = a_slot.sequence.load(std::memory_order_acquire);
+				if (before & 1) {
+					continue;
+				}
+				a_entry.projectile = a_slot.projectile.load(std::memory_order_relaxed);
+				a_entry.id = a_slot.id.load(std::memory_order_relaxed);
+				a_entry.until = a_slot.until.load(std::memory_order_relaxed);
+				std::atomic_thread_fence(std::memory_order_acquire);
+				if (a_slot.sequence.load(std::memory_order_relaxed) == before) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		Ms                  life_;
+		std::array<Slot, N> slots_{};
+		std::mutex          lock_;
 	};
 }
