@@ -75,6 +75,10 @@ namespace QuestSync
 	// nothing kept for the last session is sent to the next.
 	void OnServerChanged();
 
+	// A welcome into another session at the same address (the host started a new one while our link was down): the
+	// stages kept for the last session aren't sent to this one (LinkOutbox::Sessions).
+	void OnSessionChanged();
+
 	// The session ended: the stages still waiting from it are dropped, not set in the player's own
 	// game, except those that give the player their controls back after a stage set here took them
 	// (set even though the story is the player's own again). What other players moved lately goes too.
