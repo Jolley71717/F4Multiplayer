@@ -340,6 +340,9 @@ pick_targets() {
 		# them T_TOUGH_HP (health syncs as a fraction of the most, so both must agree on the most).
 		if [ $k -lt 2 ]; then make_tough "$a" || continue; fi
 		TG+=("$r:$a:$a:${ROLES[$k]}"); echo "target $r:$a role ${ROLES[$k]} at $x $y ($off degrees off the shooter's heading)" >> "$A_OUT/targets.txt"; k=$((k + 1))
+		# Corvega's raiders are leveled (LvlRaider_Male, LvlRaiderAuto, LvlRaiderBoltAction): each run's level, gear and legendary
+		# roll can differ, and a legendary one mutates (heals) when hurt. Written down so a run shows what it shot (dev `rolls show`).
+		echo "  rolled $a: host $(dc host "rolls show $a" | cut -c10-260); vm $(dc vm "rolls show $a" | cut -c10-260)" >> "$A_OUT/targets.txt"
 	done
 	sleep 3
 	# fewer than 4: the roles without a raider (the last of kill, pause, round, round2) are not run. With every raider left out
@@ -842,9 +845,14 @@ rig_up "both games up"
 rig_host_load "preflight: the host is not building or testing"
 crash_snapshot; log_mark host; log_mark vm
 dll_preflight
-# arm: each player gets the pistol and its ammo, drawn; the baseline counters (snap A) and each game's session id read after
+# arm: each player gets the pistol and its ammo, drawn; the baseline counters (snap A) and each game's session id read after.
+# The pistol is the plain 10mm every run, one round a click (steps.sh _plain_10mm: every 10mm copy out, then rolled until it has
+# the plain mods, which are printed). It used to be a fresh `additem` copy, its receiver rolled from the gun's object templates
+# (automatic and two-round among them: this check's own equipped read showed the automatic receiver 00100E2E once), and
+# `equipitem` took any of the copies every run had added: a pair_shot's "one click" was one to three rounds, and the damage
+# that kills a T_TOUGH_HP raider changed with it.
 arm() {
-	for g in host vm; do dc $g "console player.additem 00004822 1" >/dev/null; dc $g "console player.additem 0001F276 400" >/dev/null; dc $g "console player.equipitem 00004822" >/dev/null; dc $g "draw on" >/dev/null; done
+	for g in host vm; do _plain_10mm $g hits 400; dc $g "draw on" >/dev/null; done
 	sleep 2; snap A
 	for g in host vm; do ns $g; MYID[$g]=$(nsf $g id); done
 }
