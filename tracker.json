@@ -1,7 +1,7 @@
 {
  "release": "0.27.0",
  "known_issues": [],
- "updated": "2026-12-02T20:46:20+00:00",
+ "updated": "2026-12-03T01:40:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1427,6 +1427,15 @@
    "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
    "pr": 481,
    "partial": "0.19.0"
+  },
+  {
+   "id": "8x1y7",
+   "title": "0.28.0-rc1 soak: landfill fight's creatures dead in the host's game, alive in the VM's after its restart (quest actors check)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 4,
+   "note": "",
+   "pr": 772
   },
   {
    "id": "8xkz",
@@ -3266,6 +3275,14 @@
    "pr": 227
   },
   {
+   "id": "kvbwz",
+   "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kwoh",
    "title": "Shared workshop: the host strings any wire a friend asks for, without the engine's wire-end rules or a duplicate check",
    "kind": "bug",
@@ -3439,6 +3456,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Question: a game-backed dedicated server"
+  },
+  {
+   "id": "m0jqk",
+   "title": "Share Nuka-World's raids (WipeOut, ChaseOff, Subdue, Coerce) by their run, settlement outcome behind a host setting",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "m0y6",
@@ -4502,6 +4527,14 @@
    "note": "Setup agent running: private repo, build, pipelines, rules and docs. Game not installed, nothing game-tested."
   },
   {
+   "id": "t6hxw",
+   "title": "Skylanes assault stopped for a friend's plain encounter that ran first at the same spot: DN123 left at 100 with no fight",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "t7ak",
    "title": "DESIGN.md: the ours-there paragraph still describes the old stopgap (hostile counts, latched, placed copy goes)",
    "kind": "bug",
@@ -4843,6 +4876,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "vjfsj",
+   "title": "Share Nuka-World's cache gang jobs (StealCache, DefendCache) by their run",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "vkx8x",
