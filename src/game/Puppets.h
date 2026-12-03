@@ -95,6 +95,10 @@ namespace Puppets
 	[[nodiscard]] GraphChannels::Legs GetLegs();
 	// Dev (puppetlegs): the mode, and with events how many move events were sent to puppets' graphs and taken.
 	[[nodiscard]] std::string DescribeLegs();
+	// Dev (sneakwalk), to compare on the rig: whether a crouched stand-in with its weapon away is fed the Speed its owner's own
+	// graph plays (Gait::GraphSpeed, the default) or the reported speed as before. Any thread.
+	void SetSneakWalk(bool a_owners);
+	[[nodiscard]] std::string DescribeSneakWalk();
 
 	enum class Kind
 	{

@@ -131,8 +131,7 @@ namespace GraphProbe
 					return patch.original.load(std::memory_order_acquire);
 				}
 			}
-			// Not a vtable we patched (cannot be: only those call the hook), so the first one's: every class's slot was the
-			// same function when it was read (HookSlot checks).
+			// Not a vtable we patched (cannot be: only those call the hook), so the first one's.
 			return a_patches[0].original.load(std::memory_order_acquire);
 		}
 
@@ -178,8 +177,10 @@ namespace GraphProbe
 			return original(a_this, a_event, a_source);
 		}
 
-		// a_object's class's vtable slot a_index goes through a_hook (once a class). False when there is no room, or its slot
-		// holds another function than the classes patched before did (another plugin's patch): not patched then.
+		// a_object's class's vtable slot a_index goes through a_hook (once a class), which calls the function that class's slot
+		// held (OriginalOf). The classes' functions differ: PlayerCharacter's event sink is not Actor's, so a probe of the
+		// player's own graph and then of a stand-in's in one session must keep each (rig 2026-12-03: the second was refused and
+		// its foot events were lost). False when there is no room: not patched then.
 		bool HookSlot(std::array<Patch, MAX_VTABLES>& a_patches, const void* a_object, std::size_t a_index, std::uintptr_t a_hook, std::string_view a_what)
 		{
 			const auto vtable = VtableOf(a_object);
@@ -192,11 +193,6 @@ namespace GraphProbe
 			const auto original = *reinterpret_cast<const std::uintptr_t*>(slot);
 			if (original == a_hook) {
 				return true;
-			}
-			const auto first = a_patches[0].original.load(std::memory_order_acquire);
-			if (first != 0 && first != original) {
-				REX::WARN("GraphProbe: the {} slot of vtable {:X} holds {:X}, not {:X} as the others did; not watched", a_what, vtable, original, first);
-				return false;
 			}
 			for (auto& patch : a_patches) {
 				if (patch.vtable.load(std::memory_order_acquire) == 0) {

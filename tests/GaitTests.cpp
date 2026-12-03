@@ -714,3 +714,66 @@ TEST("gait: a power armor graph the stops do not reach gets two in the time the 
 	CHECK(graph.refused >= frames);  // the start every frame, as before
 	CHECK(frames >= 30);
 }
+
+TEST("gait: a crouched stand-in with its weapon away is fed the Speed its owner's own graph plays at that pace")
+{
+	// The rig's samples, crouched with the weapon away in third person: the speed the owner's game reported, and the Speed
+	// its own graph was fed meanwhile.
+	struct Sample
+	{
+		float reported;
+		float graph;
+	};
+	constexpr Sample samples[] = { { 27.0f, 99.0f }, { 57.0f, 122.7f }, { 155.0f, 199.7f }, { 167.0f, 205.0f } };
+	for (const auto& sample : samples) {
+		const float fed = Gait::GraphSpeed(sample.reported, true);
+		CHECK(fed > sample.graph * 0.97f);
+		CHECK(fed < sample.graph * 1.03f);
+	}
+	// Every pace a moving stand-in has is fed well clear of the blend's slowed child (under about 100 the legs all but
+	// stop): fed the reported speed, 60 had been one foot event in 15 s.
+	for (float reported = MoveSync::START; reported < 400.0f; reported += 1.0f) {
+		CHECK(Gait::GraphSpeed(reported, true) >= 97.0f);
+	}
+	CHECK(Gait::GraphSpeed(0.0f, true) == 0.0f);  // standing stays standing
+}
+
+TEST("gait: a crouched stand-in under the set-off pace is fed no more than the reported speed")
+{
+	// Under MoveSync::START it is not set off, or slows to a stop (it stops under MoveSync::STOP): its legs do not quicken as
+	// it comes to a stand, nor on the frame after a stop.
+	for (float reported = 0.0f; reported < MoveSync::START; reported += 0.25f) {
+		CHECK(Gait::GraphSpeed(reported, true) == reported);
+		CHECK(Gait::GraphSpeed(reported, true) <= Gait::GraphSpeed(reported, false));
+	}
+	CHECK(Gait::GraphSpeed(MoveSync::STOP, true) == MoveSync::STOP);
+	CHECK(Gait::GraphSpeed(24.9f, true) == 24.9f);
+	CHECK(Gait::GraphSpeed(1.0f, true) == 1.0f);
+	// From the set-off pace up, the line.
+	CHECK(Gait::GraphSpeed(MoveSync::START, true) == Gait::SNEAK_BASE + Gait::SNEAK_SLOPE * MoveSync::START);
+}
+
+TEST("gait: only a friend's stand-in out of power armor, crouched with its weapon away, is fed its owner's sneak Speed")
+{
+	// player stand-in, in power armor, humanoid, sneaking, weapon away
+	CHECK(Gait::OwnersSneak(true, false, true, true, true));
+	CHECK(!Gait::OwnersSneak(false, false, true, true, true));  // a mirrored NPC crouched (NpcSync's kSneaking): as before
+	CHECK(!Gait::OwnersSneak(true, true, true, true, true));    // a stand-in in power armor: as before
+	CHECK(!Gait::OwnersSneak(false, true, true, true, true));
+	CHECK(!Gait::OwnersSneak(true, false, false, true, true));  // not a humanoid graph
+	CHECK(!Gait::OwnersSneak(true, false, true, false, true));  // standing
+	CHECK(!Gait::OwnersSneak(true, false, true, true, false));  // its weapon drawn
+	// A mirrored NPC at a sneak's pace keeps the reported speed.
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(false, false, true, true, true)) == 60.0f);
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(true, true, true, true, true)) == 60.0f);
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(true, false, true, true, true)) > 120.0f);
+}
+
+TEST("gait: every other humanoid's graph is fed the reported speed as it was")
+{
+	// The weapon-drawn sneak (79.6 on the rig, the owner's own graph fed the same), and anything upright.
+	CHECK(Gait::GraphSpeed(79.6f, false) == 79.6f);
+	CHECK(Gait::GraphSpeed(60.0f, false) == 60.0f);
+	CHECK(Gait::GraphSpeed(373.0f, false) == 373.0f);
+	CHECK(Gait::GraphSpeed(0.0f, false) == 0.0f);
+}

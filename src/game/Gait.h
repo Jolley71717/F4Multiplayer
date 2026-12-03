@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "game/MoveSync.h"
+
 // Walk or run for a humanoid puppet (a friend's stand-in, a mirrored person). The humanoid graph does not pick
 // its gait by Speed: MTLocomotionBlend_SM (weapon away) leaves Walk for Run, and comes back, only on the
 // events "Run" and "Walk" (the jog's, if it has one, is not known: see Event), and the weapon-drawn
@@ -174,6 +176,38 @@ namespace Gait
 	constexpr const char* SneakEvent(Kind a_gait)
 	{
 		return a_gait == Kind::kWalk ? "sneakWalkStart" : "sneakRunStart";
+	}
+
+	// The Speed a moving humanoid's graph is fed. The weapon-away sneak's locomotion (MTBehavior's
+	// MTSneakLocomotionBlend, "SneakForward") and its set-off (MT_SneakLocoEnterBlend) are synced blends by Speed
+	// whose slowest child plays the walk at a twentieth of its rate: under about 100 the legs all but stop while the
+	// body moves on (a stand-in fed 60 gave one foot event in 15 s, its owner one a second). The owner's own graph is
+	// not fed the speed it reports (MiddleHighProcessData::animationSpeed, which in a third-person sneak is the ground
+	// its clips cover): on the rig, crouched with the weapon away in third person, its graph's Speed against the speed
+	// it reported was 99 at 27, 122.7 at 57, 199.7 at 155 and 205 at 167, a straight line (SNEAK_BASE + SNEAK_SLOPE x
+	// the reported speed). So a crouched stand-in with its weapon away is fed what its owner's graph plays at that pace,
+	// and its feet keep to the ground as its owner's do: in first person, where the owner moves faster at the same
+	// stick (98 after a holster mid-walk, against 57 in third person), the same line gives 154. Every other
+	// locomotion's Speed is the reported speed as before: the standing weapon-away walk, run and jog pick their clip by
+	// a sync variable, and the weapon-drawn walk and run, standing or crouched, blend from 80 with no slowed child (the
+	// owner's own graph is fed the reported speed there: 79.6 crouched with a pistol drawn, both feet a second).
+	// The line holds from the pace a stand-in sets off at (MoveSync::START) up: under it a stand-in is not set off, or is
+	// slowing to a stop (it stops under MoveSync::STOP), and is fed the reported speed as before, never more, so its legs
+	// do not quicken as it comes to a stand.
+	inline constexpr float SNEAK_BASE = 78.6f;
+	inline constexpr float SNEAK_SLOPE = 0.768f;
+	constexpr float GraphSpeed(float a_speed, bool a_ownersSneak)
+	{
+		return a_ownersSneak && a_speed >= MoveSync::START ? SNEAK_BASE + SNEAK_SLOPE * a_speed : a_speed;
+	}
+
+	// Whether a humanoid's graph is fed its owner's sneak Speed (GraphSpeed): a friend's stand-in, out of power armor,
+	// crouched with its weapon away. The line was measured only there, on a player in third person out of power armor:
+	// a mirrored NPC (NpcSync's kSneaking; its owner's game feeds its graph what the engine's AI does) and a stand-in in
+	// power armor (the power armor's own graph) are fed the reported speed as before.
+	constexpr bool OwnersSneak(bool a_playerStandIn, bool a_inPowerArmor, bool a_humanoid, bool a_sneaking, bool a_weaponAway)
+	{
+		return a_playerStandIn && !a_inPowerArmor && a_humanoid && a_sneaking && a_weaponAway;
 	}
 
 	// Whether the gait's events go this frame: while moving, when the gait changed, when the graph has just

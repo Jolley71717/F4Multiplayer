@@ -51,7 +51,8 @@ namespace GraphInfo
 
 		std::string Variable(const RE::IAnimationGraphManagerHolder* a_graph, std::string_view a_name)
 		{
-			const RE::BSFixedString name{ a_name };
+			// A copy: BSFixedString reads a view up to a NUL, and a dev command's names are views into its whole argument line.
+			const RE::BSFixedString name{ std::string{ a_name }.c_str() };
 			float                   f = 0.0f;
 			std::int32_t            n = 0;
 			bool                    b = false;
@@ -106,6 +107,9 @@ namespace GraphInfo
 			// leaves it the same.
 			float leg[9];
 			out += Equipment::LegRotation(actor, leg) ? std::format(" leg=({:.3f},{:.3f},{:.3f})", leg[0], leg[1], leg[2]) : std::string{ " leg=none" };
+			// How far apart its feet are as drawn: what a watcher sees of a stride (a walk swings it, a held pose keeps it).
+			float feet = 0.0f;
+			out += Equipment::FeetApart(actor, feet) ? std::format(" feet={:.1f}", feet) : std::string{ " feet=none" };
 			out += std::format(" moveMode={:04X} ", static_cast<const RE::ActorState&>(*actor).moveMode);
 			out += Puppets::Describe(actor);
 		}
