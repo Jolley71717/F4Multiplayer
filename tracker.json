@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T21:14:51+00:00",
+ "updated": "2026-12-03T21:43:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3235,8 +3235,8 @@
    "title": "Save: 764's held refs let go off the main thread at a second save in one loading screen",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Proven by code trace; fixed: a let-go off the main thread is handed to the main thread. In review.",
+   "stage": 5,
+   "note": "Merged: holds a save's thread hands over are let go of by the next frame or before the next load, never at exit.",
    "pr": 787
   },
   {
@@ -5012,8 +5012,8 @@
    "title": "Drops: a take judged not done is given back while the item is in the inventory (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Proven by a unit test; fixed: a copy that leaves the world during our own pickup counts as taken. In review.",
+   "stage": 5,
+   "note": "Merged: a drop whose copy our own pickup took counts as taken.",
    "pr": 787
   },
   {
