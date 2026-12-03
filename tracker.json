@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T19:42:16+00:00",
+ "updated": "2026-12-03T20:12:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2795,6 +2795,14 @@
    "pr": 298
   },
   {
+   "id": "hwwt9",
+   "title": "Measure the sneak weapon-away walk speed for a crouched companion and a power-armor stand-in",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "hyzt",
    "title": "Crash on launch with only the requirements installed (Nexus, Vortex)",
    "kind": "bug",
@@ -3734,8 +3742,8 @@
    "title": "Stand-in glides ~2 s in its sneak idle after a friend holsters mid sneak-walk; HolsterWatch takes the idle's fidget for a stride",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Two causes: wrong speed for a crouched stand-in with its weapon away, and restarts at the holster. Fix rig-tested both ways (12/0); in review.",
+   "stage": 5,
+   "note": "Merged: a crouched stand-in with its weapon away gets its owner's speed; no restart at a holster or draw.",
    "pr": 786
   },
   {
