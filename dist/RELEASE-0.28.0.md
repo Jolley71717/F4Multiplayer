@@ -9,6 +9,8 @@
 **Quests**
 - Now shared: Fly Fishing, Virgil's lab, Join the Cult, and Diamond City Blues' follow-ups when Henry Cooke, Nelson Latimer or Paul Pembroke dies (the quest starts in your friend's game too, with the same victim).
 - Far Harbor: the two settlement attacks are shared as the host's attack.
+- Skylanes Flight 1981 is shared when the host shares quests on the "safe" setting: both players get the same job, the same pay and the same raiders at the plane.
+- Nuka-World: Kill or Collar Rival Boss and Kill or Collar Troublemaker are shared for players on the raider path. Either player can finish the job, and the reward comes once in each game. The cache jobs and raids are still each player's own.
 
 **Other**
 - The game's speed and vsync are logged every few minutes, to track down a report of the game running fast after a while. Nothing about them is changed.
