@@ -176,6 +176,26 @@ namespace Gait
 		return a_gait == Kind::kWalk ? "sneakWalkStart" : "sneakRunStart";
 	}
 
+	// The Speed a moving humanoid's graph is fed. The weapon-away sneak's locomotion (MTBehavior's
+	// MTSneakLocomotionBlend, "SneakForward") and its set-off (MT_SneakLocoEnterBlend) are synced blends by Speed
+	// whose slowest child plays the walk at a twentieth of its rate: under about 100 the legs all but stop while the
+	// body moves on (a stand-in fed 60 gave one foot event in 15 s, its owner one a second). The owner's own graph is
+	// not fed the speed it reports (MiddleHighProcessData::animationSpeed, which in a third-person sneak is the ground
+	// its clips cover): on the rig, crouched with the weapon away in third person, its graph's Speed against the speed
+	// it reported was 99 at 27, 122.7 at 57, 199.7 at 155 and 205 at 167, a straight line (SNEAK_BASE + SNEAK_SLOPE x
+	// the reported speed). So a crouched stand-in with its weapon away is fed what its owner's graph plays at that pace,
+	// and its feet keep to the ground as its owner's do: in first person, where the owner moves faster at the same
+	// stick (98 after a holster mid-walk, against 57 in third person), the same line gives 154. Every other
+	// locomotion's Speed is the reported speed as before: the standing weapon-away walk, run and jog pick their clip by
+	// a sync variable, and the weapon-drawn walk and run, standing or crouched, blend from 80 with no slowed child (the
+	// owner's own graph is fed the reported speed there: 79.6 crouched with a pistol drawn, both feet a second).
+	inline constexpr float SNEAK_BASE = 78.6f;
+	inline constexpr float SNEAK_SLOPE = 0.768f;
+	constexpr float GraphSpeed(float a_speed, bool a_sneakingWeaponAway)
+	{
+		return a_sneakingWeaponAway && a_speed > 0.0f ? SNEAK_BASE + SNEAK_SLOPE * a_speed : a_speed;
+	}
+
 	// Whether the gait's events go this frame: while moving, when the gait changed, when the graph has just
 	// started moving (a moveStart enters by the sync variable, which a graph that was moving before may have
 	// kept), or when the graph was found out of step and told again (a jump, a stagger or a weapon change put

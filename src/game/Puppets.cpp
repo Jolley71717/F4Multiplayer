@@ -8,7 +8,6 @@
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
-#include "game/HolsterWatch.h"
 #include "game/IdleRelease.h"
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
@@ -55,6 +54,7 @@ namespace Puppets
 
 		// How a puppet's legs reach its graph (SetLegs, dev: puppetlegs; GraphChannels::Legs).
 		std::atomic<GraphChannels::Legs> legsMode{ GraphChannels::Legs::kEvents };
+		std::atomic<bool>                sneakSpeed{ true };  // dev: sneakwalk (SetSneakWalk)
 		// puppetlegs events: the move events sent to puppets' graphs, and of those taken (dev: puppetlegs).
 		std::atomic<std::uint32_t>       wayTold{ 0 };
 		std::atomic<std::uint32_t>       wayTaken{ 0 };
@@ -190,11 +190,6 @@ namespace Puppets
 			GaitGraph                             graph;      // which locomotion graph it has (GaitGraphOf), asked again while it had none
 			std::chrono::steady_clock::time_point gaitAt{};
 			std::uint8_t                          appliedFlags = 0;  // flags whose animation events were sent
-			// Its weapon state when DriveAnimation last ran (none: not known since its graph was last reset), so a holster
-			// ending mid sneak-walk is seen (MoveSync::RestartAfterHolster).
-			std::optional<DrawMatch::State>       lastWeaponState;
-			std::uint32_t                         holsterRestarts = 0;  // sneak-walk set-offs sent again after a holster (dev: puppet)
-			HolsterWatch::Watch                   holsterWatch;         // its legs watched for a while after a holster while it sneaks (DriveAnimation)
 			std::chrono::steady_clock::time_point aiUntil{};        // the engine's own update (with AI) runs until then: furniture use (power armor) needs it
 			std::chrono::steady_clock::time_point nextIdleRefresh{};
 			std::chrono::steady_clock::time_point nextDrawAttempt{};
@@ -235,6 +230,9 @@ namespace Puppets
 			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
+			// Crouched with its weapon away as DriveAnimation last found it: its graph's Speed is then the one its owner's own graph
+			// plays at that pace (Gait::GraphSpeed), written after the channels (PostChannelsHook).
+			bool                                  sneakWeaponAway = false;
 			StandInMove::Air                      air;  // in the air by its friend's states, or just landed (engine air)
 			// What its post-channel functor saw since our last update (PostChannelsHook; the probe's): how often it ran, and as it
 			// last ran the process's hold (-1 not seen) and the channels' outputs (-1 not read); the move actions we queued.
@@ -544,8 +542,6 @@ namespace Puppets
 						// before: DriveAnimation sends the sneak event again next frame if its owner's copy
 						// sneaks, and tests its start at once.
 						entry->appliedFlags = 0;
-						entry->lastWeaponState.reset();
-						entry->holsterWatch.Clear();
 						entry->nextResync = {};
 						entry->setOffCheck = {};
 					}
@@ -658,11 +654,6 @@ namespace Puppets
 		// Player stand-ins whose graph was found moving while they should stand, or the other way round, and
 		// put back (see DriveAnimation): for the dev status line.
 		std::atomic<std::uint64_t> standInResyncs{ 0 };
-		// Puppets whose sneak-walk was set off again as their holster ended (MoveSync::RestartAfterHolster).
-		std::atomic<std::uint32_t> sneakRestarts{ 0 };
-		// ... and watches of a stand-in's legs after a holster that ended with them moving again after a set-off, or given
-		// up (HolsterWatch).
-		std::atomic<std::uint32_t> sneakWatchEnds{ 0 };
 
 		// With AI off nothing feeds the animation graph, so we do: Speed/Direction every frame,
 		// moveStart/moveStop when the remote player starts or stops, and jump events when they
@@ -747,29 +738,8 @@ namespace Puppets
 			// A refused start is tested with a stop; a mirrored NPC's that the stop does not explain (an idle
 			// holds it) is ReleaseIdle's, right after.
 			// Sneaking, a humanoid's set-off is "moveStartAnimated" or "moveStart", whichever its graph has (MoveSync::NamesOf).
-			// Its holster just ended mid sneak-walk: its graph is in the weapon-away sneak's idle, which takes only the
-			// set-off, so that is sent again (MoveSync::RestartAfterHolster). That one set-off did not bring the legs back on
-			// the rig (the weapon counts as away part-way through the holster's clip), so for a while after the holster its
-			// thigh is watched, and while it stays still though it should walk the set-off is sent again (HolsterWatch).
-			const auto weaponState = WeaponStateOf(a_actor);
-			const bool sheathed = weaponState == DrawMatch::State::kSheathed;
-			const bool wasSheathed = !a_puppet.lastWeaponState || *a_puppet.lastWeaponState == DrawMatch::State::kSheathed;
-			auto       watch = a_puppet.holsterWatch;
-			if (HolsterWatch::Starts(sneaking && humanoid, wasSheathed, sheathed)) {
-				watch.Arm(now);
-			} else if (watch.Armed() && !(sneaking && humanoid && sheathed)) {
-				watch.Clear();  // stood up, or drew again: its next holster starts it anew
-			}
-			auto watched = HolsterWatch::Do::kNothing;
-			if (watch.Armed()) {
-				// The thigh is read only while it is watched and should walk (a bone looked up by name).
-				HolsterWatch::Leg leg;
-				const bool        walks = a_puppet.moving && motion.speed > MoveSync::START && (motion.flags & Protocol::kInAir) == 0;
-				const bool        read = walks && Equipment::LegRotation(a_actor, leg.m);
-				watched = watch.Update(walks, read ? &leg : nullptr, now);
-			}
-			const bool atHolster = MoveSync::RestartAfterHolster(sneaking && humanoid, a_puppet.moving, motion.speed, wasSheathed, sheathed);
-			const bool restart = atHolster || watched == HolsterWatch::Do::kSetOff;
+			// A draw or a holster while it moves sends nothing: the graph enters the other locomotion as iSyncIdleLocomotion
+			// says, moving (MoveSync::Drive).
 			const auto step = MoveSync::Drive(
 				a_puppet.moving, a_puppet.nextResync, motion.speed, now,
 				[&](MoveSync::Event a_event) {
@@ -780,14 +750,14 @@ namespace Puppets
 					}
 					return taken;
 				},
-				restart, a_puppet.setOffCheck);
+				a_puppet.setOffCheck);
 			const bool moving = step.moving;
 			if (humanoid) {
 				graph->SetGraphVariableFloat(walkMultVar, person.walkRate);
 				graph->SetGraphVariableFloat(runMultVar, person.runRate);
 				graph->SetGraphVariableFloat(weaponWalkMultVar, person.weaponWalkRate);
 				graph->SetGraphVariableFloat(weaponRunMultVar, person.weaponRunRate);
-				if (Gait::Send(moving, a_puppet.moving, gait, a_puppet.gait, step.resent != nullptr || step.restarted)) {
+				if (Gait::Send(moving, a_puppet.moving, gait, a_puppet.gait, step.resent != nullptr)) {
 					// The graph in use takes its own one and refuses the other. A jog has no weapon-away event: its
 					// start entered it by the sync variable.
 					if (const auto event = Gait::Event(gait)) {
@@ -849,9 +819,17 @@ namespace Puppets
 			}
 
 			// The animation runs at the speed the owner reported (the speed their own legs play), and only while the
-			// graph is in its moving state; it goes the way they go. Pitch moves nothing on an NPC (its blend is
-			// weighted by IsPlayer); it is set so a reading shows what arrived. The arms follow the aim point (Aim).
-			graph->SetGraphVariableFloat(speedVar, moving ? motion.speed : 0.0f);
+			// graph is in its moving state; it goes the way they go. Crouched with the weapon away, at the Speed the owner's
+			// own graph plays at that pace (Gait::GraphSpeed): the reported speed is far under it there, and slowed that
+			// blend all but stops the legs. Away is the engine's kSheathed or kWantToDraw: a weapon on its way out or back is
+			// still in the weapon-drawn graph, which is fed the reported speed as its owner's is. The engine's Speed channel
+			// writes over this one on every animation update (GraphChannels.h): PostChannelsHook writes the same after it, from
+			// sneakWeaponAway. Pitch moves nothing on an NPC (its blend is weighted by IsPlayer); it is set so a reading shows
+			// what arrived. The arms follow the aim point (Aim).
+			const auto weaponState = WeaponStateOf(a_actor);
+			const bool weaponAway = weaponState == DrawMatch::State::kSheathed || weaponState == DrawMatch::State::kWantToDraw;
+			const bool sneakAway = sneaking && humanoid && weaponAway && sneakSpeed.load(std::memory_order_relaxed);
+			graph->SetGraphVariableFloat(speedVar, moving ? Gait::GraphSpeed(motion.speed, sneakAway) : 0.0f);
 			graph->SetGraphVariableFloat(directionVar, motion.direction);
 			graph->SetGraphVariableFloat(pitchVar, motion.pitch);
 
@@ -875,35 +853,9 @@ namespace Puppets
 						entry->appliedFlags = motion.flags;
 						entry->wayBackward = backward;
 						entry->wayRetell = wayRetell;
-						entry->lastWeaponState = weaponState;
-						entry->holsterRestarts += step.restarted;
-						entry->holsterWatch = watch;
+						entry->sneakWeaponAway = sneakAway;
 						if (retellSneak) {
 							entry->sneakRetell = {};
-						}
-					}
-				}
-				if (step.restarted) {
-					const auto restarts = sneakRestarts.fetch_add(1, std::memory_order_relaxed) + 1;
-					if (MoveSync::Loggable(restarts)) {
-						// taken: whether the graph took the set-off (the sneak idle takes it, and the sneak's walk too).
-						if (atHolster) {
-							REX::INFO("Puppets: {:08X} sneak-walk set off again after a holster: as its weapon reached it (taken={}; {} so far)", a_actor->GetFormID(), step.restartTaken, restarts);
-						} else {
-							REX::INFO("Puppets: {:08X} sneak-walk set off again after a holster: its legs stood still {} ms while it should walk (try {} of {}, taken={}; {} so far)",
-								a_actor->GetFormID(), HolsterWatch::STILL.count(), watch.Tries(), HolsterWatch::MAX_TRIES,
-								step.restartTaken, restarts);
-						}
-					}
-				}
-				if (watched == HolsterWatch::Do::kWalks || watched == HolsterWatch::Do::kGaveUp) {
-					const auto ends = sneakWatchEnds.fetch_add(1, std::memory_order_relaxed) + 1;
-					if (MoveSync::Loggable(ends)) {
-						if (watched == HolsterWatch::Do::kWalks) {
-							REX::INFO("Puppets: {:08X}'s legs move again after its holster ({} set-offs since its weapon reached it)", a_actor->GetFormID(), watch.Tries());
-						} else {
-							REX::INFO("Puppets: {:08X}'s legs still stand after {} set-offs since its holster, while it should walk crouched; let be until its next holster",
-								a_actor->GetFormID(), HolsterWatch::MAX_TRIES);
 						}
 					}
 				}
@@ -1050,8 +1002,6 @@ namespace Puppets
 			// The graph is in its base state now, whatever it was told before (as for GraphRebuilt).
 			a_puppet.moving = false;
 			a_puppet.appliedFlags = 0;
-			a_puppet.lastWeaponState.reset();
-			a_puppet.holsterWatch.Clear();
 			a_puppet.nextResync = {};
 			a_puppet.setOffCheck = {};
 			a_puppet.idleRelease = {};
@@ -1062,8 +1012,6 @@ namespace Puppets
 				if (const auto entry = Find(a_actor)) {
 					entry->moving = false;
 					entry->appliedFlags = 0;
-					entry->lastWeaponState.reset();
-					entry->holsterWatch.Clear();
 					entry->nextResync = {};
 					entry->setOffCheck = {};
 					entry->idleRelease = {};
@@ -1692,11 +1640,13 @@ namespace Puppets
 			bool                    found = false;
 			bool                    backward = false;
 			float                   before = 0.0f;
+			bool                    sneakAway = false;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(actor)) {
 					found = true;
 					fed = entry->fed;
+					sneakAway = entry->sneakWeaponAway;
 					backward = entry->actionBackward;
 					before = entry->actionDirection;
 				}
@@ -1742,7 +1692,9 @@ namespace Puppets
 				static const RE::BSFixedString directionVar{ "Direction" };
 				const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(actor);
 				graph->SetGraphVariableFloat(directionVar, direction);
-				graph->SetGraphVariableFloat(speedVar, fed->speed);
+				// The speed it is fed, but crouched with its weapon away the Speed its owner's own graph plays at that pace: fed the
+				// speed, that blend all but stopped its legs (Gait::GraphSpeed).
+				graph->SetGraphVariableFloat(speedVar, Gait::GraphSpeed(fed->speed, sneakAway));
 			}
 			{
 				std::scoped_lock l{ lock };
@@ -2084,8 +2036,6 @@ namespace Puppets
 				// Its graph is in its base state again, or still standing where it was held: what DriveAnimation sent before
 				// is sent again (the sneak) and tested (the start) as it follows its target once more.
 				entry->appliedFlags = 0;
-				entry->lastWeaponState.reset();
-				entry->holsterWatch.Clear();
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				Restart(*entry);  // it glides on from where it was left standing
@@ -2142,8 +2092,6 @@ namespace Puppets
 				// for one a blow here put down (not laid down by us: RemotePlayers' KnockedDown), whose graph played the same pose.
 				entry->moving = false;
 				entry->appliedFlags = 0;
-				entry->lastWeaponState.reset();
-				entry->holsterWatch.Clear();
 				entry->nextResync = {};
 				entry->setOffCheck = {};
 				entry->idleRelease = {};
@@ -2189,8 +2137,6 @@ namespace Puppets
 			// half a second on (0.8.7-rc1 soak: moving=true, Speed=312, legs still).
 			entry->moving = false;
 			entry->appliedFlags = 0;
-			entry->lastWeaponState.reset();
-			entry->holsterWatch.Clear();
 			entry->nextResync = {};
 			entry->setOffCheck = {};
 			entry->idleRelease = {};
@@ -2400,8 +2346,8 @@ namespace Puppets
 		}
 		const auto furniture = OccupiedFurniture(a_actor);
 		constexpr const char* FAMILIES[] = { "none", "person", "dog", "creature" };
-		auto       out = std::format("puppet: moving={} speed={:.0f} idleStops={} taken={} resyncs={} holsterRestarts={} sit={} furniture={:08X} seatExits={} held={} ownerGait={} played={} graph: family={}", puppet.moving, puppet.target.speed, puppet.idleStops,
-			puppet.idleStopsTaken, puppet.resyncsTaken, puppet.holsterRestarts, static_cast<int>(a_actor->DoGetSitSleepState()), furniture ? furniture->GetFormID() : 0, puppet.seatExits, puppet.held,
+		auto       out = std::format("puppet: moving={} speed={:.0f} idleStops={} taken={} resyncs={} sit={} furniture={:08X} seatExits={} held={} ownerGait={} played={} graph: family={}", puppet.moving, puppet.target.speed, puppet.idleStops,
+			puppet.idleStopsTaken, puppet.resyncsTaken, static_cast<int>(a_actor->DoGetSitSleepState()), furniture ? furniture->GetFormID() : 0, puppet.seatExits, puppet.held,
 			(puppet.target.flags & Protocol::kOwnGait) ? std::format("{}@{:.2f}", puppet.target.gait, CreatureGait::UnpackRate(puppet.target.gaitRate)) : std::string{ "none" }, puppet.range,
 			FAMILIES[std::to_underlying(GaitGraphOf(a_actor).family)]);
 		// What the locomotion graph holds: a dog that refuses to move shows bForceIdleStop (sitting or
@@ -2532,6 +2478,17 @@ namespace Puppets
 		REX::INFO("Puppets: legs mode {} (puppetlegs)", GraphChannels::NameOf(a_legs));
 	}
 
+	void SetSneakWalk(bool a_owners)
+	{
+		sneakSpeed.store(a_owners, std::memory_order_relaxed);
+		REX::INFO("Puppets: sneak walk speed {} (sneakwalk)", a_owners ? "owners" : "reported");
+	}
+
+	std::string DescribeSneakWalk()
+	{
+		return std::format("speed={}", sneakSpeed.load(std::memory_order_relaxed) ? "owners" : "reported");
+	}
+
 	GraphChannels::Legs GetLegs()
 	{
 		return legsMode.load(std::memory_order_relaxed);
@@ -2606,9 +2563,6 @@ namespace Puppets
 		}
 		if (const auto restarts = drawRestarts.load(std::memory_order_relaxed); restarts != 0) {
 			out += std::format("{}drawRestarts={}", out.empty() ? "" : " ", restarts);
-		}
-		if (const auto restarts = sneakRestarts.load(std::memory_order_relaxed); restarts != 0) {
-			out += std::format("{}holsterRestarts={}", out.empty() ? "" : " ", restarts);
 		}
 		if (const auto dropped = doNothingsDropped.load(std::memory_order_relaxed); dropped != 0) {
 			out += std::format("{}doNothingsDropped={}", out.empty() ? "" : " ", dropped);

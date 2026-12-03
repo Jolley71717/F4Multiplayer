@@ -2851,7 +2851,7 @@ namespace DevCommands
 			}
 			std::string out = std::format("{:08X} {} state='{}'", id, args[1], object->currentState.c_str() ? object->currentState.c_str() : "");
 			for (std::size_t i = 2; i < args.size(); ++i) {
-				const RE::BSScript::Variable* var = object->GetProperty(RE::BSFixedString{ args[i] });
+				const RE::BSScript::Variable* var = object->GetProperty(RE::BSFixedString{ std::string{ args[i] }.c_str() });
 				if (!var) {
 					// A script variable (a property with its own getter keeps its value in "::<name>_var"): the object's variables
 					// hold its parents' first, the oldest parent's at the front.
@@ -3021,6 +3021,20 @@ namespace DevCommands
 				Puppets::SetLegs(*legs);
 			}
 			return Puppets::DescribeLegs();
+		}
+
+		// sneakwalk [owners|reported]: whether a crouched stand-in with its weapon away is fed the Speed its owner's own graph plays
+		// at that pace (the default) or the reported speed as before (Puppets::SetSneakWalk), to compare on the rig. Without an
+		// argument, the setting.
+		std::string SneakWalkCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() == 1 && (args[0] == "owners" || args[0] == "reported")) {
+				Puppets::SetSneakWalk(args[0] == "owners");
+			} else if (!args.empty()) {
+				return "error: usage: sneakwalk [owners|reported]";
+			}
+			return Puppets::DescribeSneakWalk();
 		}
 
 		// legsprobe start [me] [standins] [<formid hex>...] | stop | mark <text> | vars [<name>...]: the dev graph probe
@@ -3875,7 +3889,8 @@ namespace DevCommands
 			if (args[1] == "get") {
 				std::string out;
 				for (std::size_t i = 2; i < args.size(); ++i) {
-					const RE::BSFixedString name{ args[i] };
+					// A copy: BSFixedString reads a view up to a NUL, which for any name but the last is the rest of the line.
+					const RE::BSFixedString name{ std::string{ args[i] }.c_str() };
 					float                   f = 0.0f;
 					std::int32_t            n = 0;
 					bool                    b = false;
@@ -3906,7 +3921,7 @@ namespace DevCommands
 			if (args.size() < 4) {
 				return "error: missing value";
 			}
-			const RE::BSFixedString name{ args[2] };
+			const RE::BSFixedString name{ std::string{ args[2] }.c_str() };
 			bool                    ok = false;
 			if (args[1] == "setf") {
 				ok = holder->SetGraphVariableFloat(name, ParseFloat(args[3]).value_or(0.0f));
@@ -5853,6 +5868,7 @@ namespace DevCommands
 			Entry{ "puppetvoice", PuppetVoice },
 			Entry{ "puppetdrive", PuppetDrive },
 			Entry{ "puppetlegs", PuppetLegs },
+			Entry{ "sneakwalk", SneakWalkCommand },
 			Entry{ "legsprobe", LegsProbe },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },

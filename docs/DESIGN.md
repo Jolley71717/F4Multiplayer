@@ -569,14 +569,21 @@
   (`MoveSync::NamesOf`, tested in SneakMoveTests). The resend every `MoveSync::RESYNC` is `moveStart` alone:
   `moveStartAnimated` is a wildcard there and would replay the set-off clip. The weapon-drawn sneak walks or runs by
   `iSyncSneakWalkRun` and `sneakWalkStart`/`sneakRunStart`; `iIsInSneak` is set every frame as
-  `Actor::SetSneaking` would, so a graph rebuilt or back from a jump enters its sneaking states. A holster mid
-  sneak-walk lands the graph in the weapon-away sneak's idle, which refuses the resend: the frame the stand-in's weapon
-  reaches its holster while it sneak-walks, the start is sent again once (`MoveSync::RestartAfterHolster`;
-  `puppet` holsterRestarts=). On the rig that one start left it gliding (the weapon counts as away part-way through
-  the holster's clip, and what the graph does until the clip ends is not known), so for 8 s after the holster the
-  stand-in's left thigh is watched (`HolsterWatch`, the bone read `ArmorFrames::Stride` uses): while it should walk
-  crouched and the thigh has stood still for 0.6 s, the start is sent again, five times at most. Legs that move are
-  never set off again, so a walk that went on through the holster replays no clip. Not proven in a game.
+  `Actor::SetSneaking` would, so a graph rebuilt or back from a jump enters its sneaking states.
+- The weapon-away sneak's Speed (`Gait::GraphSpeed`). Its walk (`MTSneakLocomotionBlend`, and the stand-to-walk
+  `MT_SneakLocoEnterBlend`) blends a slow child whose clips play at 0.05 with the walk and the run, by Speed, and the
+  children are synced: a little weight on the slow one slows the whole cycle to a near stop. The owner's own graph is
+  fed more than the speed they report there (78.6 + 0.768 × it, measured on the rig: 99 at 27, 122.7 at 57, 199.7 at
+  155), so a stand-in fed the reported speed held one crouched pose and slid, worst at a slow walk and in the 17 s
+  enter clip. Puppets' post-channel write (the Speed the graph steps with: the engine's channel overwrites what is set
+  before it) feeds a crouched humanoid with its weapon away that same mapping, and every other stand-in the reported
+  speed as before; `sneakwalk reported` turns it off to compare. The weapon-drawn sneak is fed what its owner's is,
+  the reported speed.
+- A draw or a holster while the stand-in moves sends nothing: the graph enters the other locomotion moving or
+  standing as `iSyncIdleLocomotion` says, which is set every frame. A start sent again there (once at the holster,
+  then while a thigh bone looked still for 0.6 s) replayed the stand-to-walk clip from standing each time: holds of
+  0.6 to 2.8 s on the rig (2026-12-03), and the thigh read saw no swing on a skeleton the watcher's camera did not
+  pose. Both are gone (tested in SneakMoveTests).
 - A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).

@@ -250,6 +250,22 @@ else
 	missing_tool tools/rig/setoff.awk gawk
 fi
 
+# The step counter (tools/rig/strides.awk: sneak_holster's probe of the walker's own graph and of its stand-in) on made-up legsprobe
+# rows: steps every 800 ms through a 4 s window from 1 s after the mark are 6 steps with no stretch over 800 ms; the same with none
+# between 1 s and 3.8 s after the mark (a pose held) is a 3200 ms stretch; with no mark there is no window.
+if command -v gawk >/dev/null 2>&1; then
+	for c in "0 1 feet=6 gap=800" "1 1 feet=3 gap=3200" "0 0 feet=0 gap=-"; do
+		set -- $c
+		out=$(gawk -v hold="$1" -v marked="$2" 'BEGIN { print "ms,who,kind,name,value,taken,thread"
+				if (marked) print "10000.000,-,mark,holster,,-1,main"
+				for (t = 9400; t < 16000; t += 800) if (!(hold && t > 11000 && t < 13800)) printf "%.3f,p1,out,%s,,-1,job\n", t, (t / 800) % 2 ? "FootLeft" : "FootRight" }' |
+			gawk -v MARK=holster -v SETTLE=1000 -v WINDOW=4000 -f tools/rig/strides.awk)
+		grep -q "^$3 $4 " <<<"$out" || fail tools/rig/strides.awk "the step counter's self-test: hold $1, mark $2 should give '$3 $4', got: ${out:-nothing}"
+	done
+else
+	missing_tool tools/rig/strides.awk gawk
+fi
+
 # The link guard's matcher (.github/scripts/link_guard.py, run by link-guard.yml on every issue and comment) on made-up
 # texts: the malware-spam pattern (a Discord CDN zip with its ?ex= query, a file locker, a shortener, a program on any
 # other host) is flagged; GitHub's own attachments, this repository's own files and plain links to pages are not.

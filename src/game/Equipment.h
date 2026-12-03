@@ -239,6 +239,11 @@ namespace Equipment
 	// bone is not there.
 	bool LegRotation(RE::Actor* a_actor, float (&a_out)[9]);
 
+	// How far apart the actor's feet are as drawn (the world positions of its LLeg_Foot and RLeg_Foot, units): a walk swings
+	// it from about nothing to a stride and back, a pose held while gliding keeps it. False when its 3D or a bone is not there.
+	// For the rig's reads (anim feet=).
+	bool FeetApart(RE::Actor* a_actor, float& a_out);
+
 	// The engine keeps a frame persistent while an actor is in it (BGSDynamicPersistenceManager::PromoteReference, owner
 	// the power armor race) and lets it go as the actor's exit finishes; an actor deleted in its frame never gets out, so
 	// the frame is let go here, as that exit does, before both are deleted. Nothing is done to a frame no actor was

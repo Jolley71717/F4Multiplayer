@@ -66,7 +66,7 @@ namespace
 		void Frame(Graph& a_graph, float a_speed, MoveSync::Clock::time_point a_now)
 		{
 			a_graph.Update();
-			const auto step = MoveSync::Drive(moving, nextResync, a_speed, a_now, a_graph, false, setOffCheck);
+			const auto step = MoveSync::Drive(moving, nextResync, a_speed, a_now, a_graph, setOffCheck);
 			moving = step.moving;
 			nextResync = step.nextResync;
 			setOffCheck = keepsCheck ? step.setOffCheck : MoveSync::Clock::time_point{};
@@ -230,7 +230,7 @@ TEST("move sync: the set-off check opens again at the next set-off, and not whil
 TEST("move sync: a set-off the graph took opens no check")
 {
 	Graph      graph;
-	const auto step = MoveSync::Drive(false, t0 + 1s, 300.0f, t0, graph, false, MoveSync::Clock::time_point{});
+	const auto step = MoveSync::Drive(false, t0 + 1s, 300.0f, t0, graph, MoveSync::Clock::time_point{});
 	CHECK(step.moving && graph.walking);
 	CHECK(step.setOffCheck == MoveSync::Clock::time_point{});
 	CHECK(!step.setOffFound && graph.stops == 0);

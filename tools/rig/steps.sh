@@ -8633,63 +8633,65 @@ step_throwables() {
 	for who in host vm; do dc $who "console player.equipitem $GRENADE_ITEM" >/dev/null; done   # the grenades step's own again
 }
 
-# sneak_holster: a friend who holsters mid sneak-walk (MoveSync::RestartAfterHolster): the walker crouches with a pistol drawn,
-# walks a straight line through the SanctuaryExt marker's spot (walkto.sh, real movement: from SH_START, 500 u behind the spot,
-# to SH_WALK_TO, about 3500 u at a heading of 60, about 31 s at the sneak's pace on the rig; at least SH_MIN_WALK_S, as with the
-# VM watching every read is an ssh round trip and the old 19 s walk to the doors step's gate ended before the last. The line from
-# 1000 u behind the spot to the gate ran into a yard's picket fence 180 u in, at a run too, 2026-11-14; this one is clear at a run
-# 3000 u each way from the spot) and holsters 2.5 + SH_CONTROL_S s in, walking on. Every read is made inside the walk: the walker's
-# `walkto` says it still walks after the last one (else the reads are a rig fault: no verdict on the stand-in's walk). In the
-# watcher's game, for the walker's stand-in: `anim` holsterRestarts up by at least one (one set-off as its weapon reaches the
-# holster, and one more each 0.6 s its legs then stand still while it should walk, five at most: HolsterWatch), and the log's
-# lines of them echoed ("sneak-walk set off again after a holster", each saying whether the graph took it, taken=; "legs move
-# again after its holster" follows one that worked, "legs still stand after" five that did not, which fails; the log holds a
-# session's first five and every 50th, so none in a long session is a WARN); the mod
-# holds it moving (anim moving=, the mod's own flag) on every read after the holster; and its graph walks from SH_SETTLE_S s
-# after the holster was asked (its clip, about a second, and the first of those set-offs: the one set-off at the holster left it
-# gliding, 2026-11-14), by two probes, each with a control of SH_CONTROL_S s before the holster (the pistol drawn, when it surely
-# walks): its foot events (animlog) in each of the SH_AFTER_S s after that, and its left thigh's swing (anim leg=, read back to back:
-# the bone's rotation, which a graph playing a walk moves and one gliding in its sneak idle holds still), at least SH_SWING_RATIO
-# of the control's swing: a gliding graph's blend settling drifts the thigh one way, a sixth of a stride (2026-11-14: 0.126
-# against a control's 0.741, and 0.112 against 0.541, both with no foot events). A probe whose control sees no walk (no foot events, or a swing under SH_LEG_SWING) can't tell a walk from a glide: a WARN, not a verdict. Not judged:
-# iSyncIdleLocomotion, which the mod sets from that same moving flag every frame (Puppets::DriveAnimation), not the graph's state.
-# The watcher's own player stands still meanwhile, off the walker's line (animlog records its events too: a standing player has
-# no foot events).
+# sneak_holster: a friend who holsters mid sneak-walk walks on (Gait::GraphSpeed): the walker crouches with a pistol drawn, walks
+# a straight line through the SanctuaryExt marker's spot (walkto.sh, real movement: from SH_START, 500 u behind the spot, to
+# SH_WALK_TO, about 3500 u at a heading of 60, about 31 s at the sneak's pace on the rig; at least SH_MIN_WALK_S, as with the VM
+# watching every read is an ssh round trip. The line from 1000 u behind the spot to the gate ran into a yard's picket fence 180 u
+# in, at a run too, 2026-11-14; this one is clear at a run 3000 u each way from the spot) and holsters 2.5 + SH_CONTROL_S s in,
+# walking on. Every read is made inside the walk: the walker's `walkto` says it still walks after the last one (else the reads are
+# a rig fault: no verdict on the stand-in's walk).
+# Its stand-in in the watcher's game glided crouched in one pose after the holster (2026-11-14 to 2026-12-03): the weapon-away
+# sneak's walk is a synced blend by Speed whose slowest child plays at a twentieth of its rate, and it was fed the speed its
+# friend's game reported (about 60 in third person at half stick, 98 in first person), far under the Speed the friend's own graph
+# plays there (122.7). The set-offs then sent after the holster each replayed the stand-to-walk clip from standing: the legs held
+# for 0.6 to 2.8 s more. Judged, from SH_SETTLE_S s after the holster was asked, for SH_AFTER_S s:
+# - its graph's steps keep pace with the walker's own: the foot events each game's `legsprobe` records (the walker's own graph in
+#   the walker's game, the stand-in's in the watcher's; tools/rig/strides.awk), the stand-in's at least SH_FEET_RATIO of the
+#   walker's, and its longest stretch with no step at most SH_GAP_RATIO times the walker's longest (and SH_GAP_MIN_MS): a held
+#   pose is one long gap. The walker's own count is its first-person graph's in first person (2026-12-03: 1.8 a second against its
+#   stand-in's 1.3 at the same pace), so the bar is a share. A walker with fewer than 2 steps in the window can't tell: a WARN;
+# - what the watcher sees of it: how far apart its feet are as drawn (`anim` feet=, the world positions of its foot bones, read
+#   back to back), whose swing over the window is at least SH_SWING_RATIO of the same swing in a control of SH_CONTROL_S s before
+#   the holster (the pistol drawn, the weapon-drawn sneak, which always walked). The thigh's rotation it used to read (`anim`
+#   leg=, its first row) stood still through real walks and moved through idles, and a skeleton out of the watcher's sight is not
+#   posed at all (2026-12-03): a control whose swing is under SH_FEET_SWING can't tell, a WARN;
+# - the mod holds it moving (anim moving=, the mod's own flag) on every read after the holster.
+# The watcher's own player stands still meanwhile, off the walker's line, facing along it.
 SH_WALK_TO=${SH_WALK_TO:-"-77751 91100"}   # 3000 u from the SanctuaryExt marker's spot (-80350 89600) at a heading of 60; a ref or "x y"
 SH_START=${SH_START:-"-80783 89350 7800 60"}   # x y z heading of the walker: 500 u behind the marker's spot on that line, facing along it
 SH_WATCH_SPOT=${SH_WATCH_SPOT:-"-80700 88994 7800 60"}   # the watcher: about 350 u off the walker's line, level with its start, facing the way it walks
-SH_CONTROL_S=${SH_CONTROL_S:-2}; SH_AFTER_S=${SH_AFTER_S:-3}
-SH_SETTLE_S=${SH_SETTLE_S:-3}   # from the holster asked to the first read after it: the holster's clip and the leg watch's first set-offs (0.6 s apart)
-SH_LEG_SWING=${SH_LEG_SWING:-0.05}   # the least control swing (the largest range of a thigh rotation entry over a window) that is a walk
+SH_CONTROL_S=${SH_CONTROL_S:-2}; SH_AFTER_S=${SH_AFTER_S:-4}
+SH_SETTLE_S=${SH_SETTLE_S:-1}   # from the holster asked to the window: the holster's clip (its weapon reaches the holster about 0.5 s on)
+SH_FEET_RATIO=${SH_FEET_RATIO:-0.5}   # the stand-in's steps in the window, at least this share of the walker's own
+SH_GAP_RATIO=${SH_GAP_RATIO:-2}; SH_GAP_MIN_MS=${SH_GAP_MIN_MS:-1300}   # its longest stretch with no step: at most this many times the walker's (or the floor)
+SH_FEET_SWING=${SH_FEET_SWING:-8}   # the least control swing of the feet's distance apart (units) that shows a drawn walk
 SH_SWING_RATIO=${SH_SWING_RATIO:-0.5}   # the least swing after the holster, as a share of the control's
 SH_MIN_WALK_S=${SH_MIN_WALK_S:-28}   # the shortest walk that holds every read when they go over ssh (a shorter one is a WARN)
 SH_PISTOL=${SH_PISTOL:-00004822}
 _sh_standin() { dc "$1" 'net status' | grep -oE "puppet=FF[0-9A-F]+" | head -1 | cut -d= -f2; }   # the other player's stand-in in that game
 _sh_walking() { case "$(dc "$1" walkto)" in "walking to"*) return 0;; esac; return 1; }
-# _sh_window <watcher> <stand-in> <seconds>: over that many seconds, the stand-in's foot events per second (SH_FEET: " n n ..."),
-# its thigh's swing over `anim` reads made back to back (SH_SWING; SH_LEGS the reads), how many of those reads said moving=true
-# (SH_MOVING of SH_READS) and the event tags seen (SH_TAGS, for the report).
+# _sh_csv <host|vm> <file>: that game's legsprobe file, copied here
+_sh_csv() {
+	if [ "$1" = host ]; then cp -f "$HOST_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null
+	else scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:$VM_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null; fi
+}
+# _sh_window <watcher> <stand-in> <seconds>: `anim` reads of the stand-in back to back for that long: the swing of its feet's
+# distance apart as drawn (SH_SWING: the largest less the smallest; SH_FEET the reads) and how many reads said moving=true
+# (SH_MOVING of SH_READS).
 _sh_window() {
-	local w=$1 si=$2 s end a ev legs="" tags=""
-	SH_FEET=""; SH_MOVING=0; SH_READS=0
-	dc "$w" "animlog on $si" >/dev/null   # from here on
-	for s in $(seq 1 "$3"); do
-		end=$(( $(date +%s%N) + 1000000000 ))
-		while [ "$(date +%s%N)" -lt "$end" ]; do
-			a=$(dc "$w" "anim $si")
-			legs="$legs $(grep -oE 'leg=\([^)]*\)' <<<"$a" | head -1 | sed -E 's/^leg=\((.*)\)$/\1/')"
-			SH_READS=$((SH_READS + 1)); [ "$(field "$a" moving)" = true ] && SH_MOVING=$((SH_MOVING + 1))
-		done
-		ev=$(dc "$w" "animlog on $si")
-		SH_FEET="$SH_FEET $(grep -oE 'Foot[A-Za-z]*(Left|Right)' <<<"$ev" | wc -l)"
-		tags="$tags $(grep -oE '[A-Za-z0-9_.:]+\(' <<<"$ev" | tr -d '(' | tr '\n' ' ')"
+	local w=$1 si=$2 end a f feet=""
+	SH_MOVING=0; SH_READS=0
+	end=$(( $(date +%s%N) + $3 * 1000000000 ))
+	while [ "$(date +%s%N)" -lt "$end" ]; do
+		a=$(dc "$w" "anim $si")
+		f=$(field "$a" feet); is_num "$f" && feet="$feet $f"
+		SH_READS=$((SH_READS + 1)); [ "$(field "$a" moving)" = true ] && SH_MOVING=$((SH_MOVING + 1))
 	done
-	SH_LEGS=$legs
-	SH_SWING=$(awk -v l="$legs" 'BEGIN{n=split(l,r," "); m=-1; for (i=1;i<=n;i++) {if (split(r[i],v,",")!=3) continue; for (k=1;k<=3;k++) {if (!(k in lo) || v[k]+0<lo[k]) lo[k]=v[k]+0; if (!(k in hi) || v[k]+0>hi[k]) hi[k]=v[k]+0}}; for (k=1;k<=3;k++) if ((k in lo) && hi[k]-lo[k]>m) m=hi[k]-lo[k]; if (m<0) print ""; else printf "%.3f", m}')
-	SH_TAGS=$(tr ' ' '\n' <<<"$tags" | grep -v '^$' | sort | uniq -c | sort -rn | head -8 | awk '{printf "%s%s:%s", (NR>1?" ":""), $2, $1}')
+	SH_FEET=$feet
+	SH_SWING=$(awk -v l="$feet" 'BEGIN{n=split(l,v," "); if (n < 2) {print ""; exit} lo=hi=v[1]+0; for (i=2;i<=n;i++) {if (v[i]+0<lo) lo=v[i]+0; if (v[i]+0>hi) hi=v[i]+0}; printf "%.1f", hi-lo}')
 }
 _sh_one() {
-	local walker=$1 watcher wp si r0 r1 lines wlog cfeet cswing cmoving creads clegs ctags walked=1 n f secs want label="sneak_holster ($1 walks)"
+	local walker=$1 watcher wp si walked=1 secs want cswing cfeet cmoving creads wsum ssum wfeet wgap sfeet sgap gapmax label="sneak_holster ($1 walks)"
 	watcher=$(other_game "$walker")
 	place "$walker" $SH_START; place "$watcher" $SH_WATCH_SPOT; sleep 3
 	si=$(_sh_standin "$watcher")
@@ -8698,31 +8700,29 @@ _sh_one() {
 	if [ "$SH_PISTOL" = "$TRAIL_PISTOL" ]; then _plain_10mm "$walker" sneak_holster
 	else dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2; fi
 	dc "$walker" "draw on" >/dev/null; sleep 2; dc "$walker" "sneak on" >/dev/null; sleep 2
-	r0=$(field "$(dc "$watcher" "anim $si")" holsterRestarts)
-	win_mark sneakholster "$watcher"
+	# each reply says what it watches; "(no events out)" is a graph whose foot events it can't see (the step's window would be empty)
+	wp=$(dc "$walker" "legsprobe start me"); echo "  $label: the walker's probe: $wp"
+	wp=$(dc "$watcher" "legsprobe start $si"); echo "  $label: the watcher's probe: $wp"
 	bash "$RIG/walkto.sh" "$walker" $SH_WALK_TO 0.5 120 60 > "$A_OUT/sneakholster-$walker.log" 2>&1 & wp=$!
 	sleep 2.5
 	_sh_walking "$walker" || walked=0
 	_sh_window "$watcher" "$si" "$SH_CONTROL_S"   # the control: walking, the pistol drawn
-	cfeet=$SH_FEET; cswing=$SH_SWING; cmoving=$SH_MOVING; creads=$SH_READS; clegs=$SH_LEGS; ctags=$SH_TAGS
+	cswing=$SH_SWING; cfeet=$SH_FEET; cmoving=$SH_MOVING; creads=$SH_READS
+	dc "$walker" "legsprobe mark holster" >/dev/null; dc "$watcher" "legsprobe mark holster" >/dev/null
 	dc "$walker" "draw off" >/dev/null
-	sleep "$SH_SETTLE_S"   # the holster plays, and legs that stood still after it are set off again
+	sleep "$SH_SETTLE_S"   # the holster plays
 	_sh_window "$watcher" "$si" "$SH_AFTER_S"
 	_sh_walking "$walker" || walked=0
-	dc "$watcher" "animlog off" >/dev/null
-	r1=$(field "$(dc "$watcher" "anim $si")" holsterRestarts)
+	dc "$walker" "legsprobe stop" >/dev/null; dc "$watcher" "legsprobe stop" >/dev/null
 	wait "$wp" || rig_fault walk "$label: the walk arrived (real movement)" "$(tail -1 "$A_OUT/sneakholster-$walker.log")"
 	dc "$walker" "sneak off" >/dev/null
-	echo "  $label: before the holster: feet/s:$cfeet swing=$cswing moving=$cmoving/$creads tags: $ctags"
-	echo "  $label: after the holster: feet/s:$SH_FEET swing=$SH_SWING moving=$SH_MOVING/$SH_READS tags: $SH_TAGS"
-	echo "  $label: thigh reads before:$clegs | after:$SH_LEGS"
-	wlog=$(win_read sneakholster "$watcher")
-	grep -E "Puppets: $si sneak-walk set off again after a holster|Puppets: $si's legs (move again after its holster|still stand after)" "$wlog" | sed -E 's/^/  log: /'
-	lines=$(grep -cE "Puppets: $si sneak-walk set off again after a holster" "$wlog")
-	if is_int "$r0" && is_int "$r1"; then expect_ge "$label: the stand-in's sneak-walk is set off again after the holster, at least once (anim holsterRestarts)" "$((r1 - r0))" 1; else fail "$label: the stand-in's sneak-walk is set off again after the holster, at least once (anim holsterRestarts)" "unreadable ('$r0' '$r1')"; fi
-	# The log says a session's first five set-offs and every 50th after: none of this one's is no fault in a long session.
-	if [ "$lines" -ge 1 ]; then pass "$label: the set-offs are in the log" "$lines line(s), echoed above"; else warn "$label: the set-offs are in the log" "no line (the log holds a session's first five and every 50th: a fresh session shows them)"; fi
-	expect_zero "$label: the stand-in's legs are not given up on (log: \"legs still stand after\")" "$(grep -cE "Puppets: $si's legs still stand after" "$wlog")"
+	_sh_csv "$walker" "$A_OUT/sneakholster-$walker-walker.csv"; _sh_csv "$watcher" "$A_OUT/sneakholster-$walker-standin.csv"
+	# the marks are a moment apart in the two games (two dev calls): each file's window is from its own
+	wsum=$(awk -v MARK=holster -v SETTLE=$((SH_SETTLE_S * 1000)) -v WINDOW=$((SH_AFTER_S * 1000)) -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-walker.csv" 2>/dev/null)
+	ssum=$(awk -v MARK=holster -v SETTLE=$((SH_SETTLE_S * 1000)) -v WINDOW=$((SH_AFTER_S * 1000)) -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-standin.csv" 2>/dev/null)
+	echo "  $label: before the holster: feet apart:$cfeet (swing $cswing) moving=$cmoving/$creads"
+	echo "  $label: after the holster: feet apart:$SH_FEET (swing $SH_SWING) moving=$SH_MOVING/$SH_READS"
+	echo "  $label: steps in the window: the walker's own graph $wsum; its stand-in's $ssum"
 	if [ "$walked" = 0 ]; then
 		rig_fault walk "$label: every read falls inside the walk (walkto still walking after the last)" "the walk had ended: $(tail -1 "$A_OUT/sneakholster-$walker.log")"
 		return
@@ -8731,25 +8731,33 @@ _sh_one() {
 	secs=$(tail -1 "$A_OUT/sneakholster-$walker.log" | grep -oE 'after [0-9.]+ s' | grep -oE '[0-9.]+')
 	if is_num "$secs" && _cmp "$secs" '<' "$SH_MIN_WALK_S"; then warn "$label: the walk lasts at least $SH_MIN_WALK_S s (the reads' margin)" "$(tail -1 "$A_OUT/sneakholster-$walker.log")"; fi
 	expect_eq "$label: the mod holds the stand-in moving on every read after the holster (anim moving=)" "$SH_MOVING/$SH_READS" "$SH_READS/$SH_READS"
-	# Foot events: judged only if the control saw some.
-	n=0; for f in $cfeet; do n=$((n + f)); done
-	if [ "$n" = 0 ]; then
-		warn "$label: foot events in each of the $SH_AFTER_S s after the holster (animlog)" "none in the control either (the $SH_CONTROL_S s before, walking, the pistol drawn; per second:$cfeet): the probe can't tell a walk from a glide"
+	# Its graph's steps against the walker's own.
+	wfeet=$(field "$wsum" feet); wgap=$(field "$wsum" gap); sfeet=$(field "$ssum" feet); sgap=$(field "$ssum" gap)
+	if [ "$(field "$ssum" mark)" = - ] || [ -z "$ssum" ] || [ "$(field "$wsum" mark)" = - ] || [ -z "$wsum" ]; then
+		fail "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "no window: walker '$wsum', stand-in '$ssum' (a legsprobe file did not come back, or has no holster mark)"
+	elif ! is_int "$wfeet" || [ "$wfeet" -lt 2 ]; then
+		warn "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "the walker's own graph took $wfeet steps in the $SH_AFTER_S s: the probe can't tell a walk from a glide"
 	else
-		n=0; for f in $SH_FEET; do [ "$f" -ge 1 ] && n=$((n + 1)); done
-		expect_eq "$label: foot events in each of the $SH_AFTER_S s after the holster (animlog; per second:$SH_FEET, control:$cfeet)" "$n" "$SH_AFTER_S"
-	fi
-	# The thigh's swing: judged only if the control's is a walk's, and against the control (a one-way drift is no stride).
-	if ! is_num "$cswing" || ! is_num "$SH_SWING"; then
-		fail "$label: the stand-in's thigh swings after the holster (anim leg=)" "unreadable (control '$cswing', after '$SH_SWING')"
-	elif _cmp "$cswing" '<' "$SH_LEG_SWING"; then
-		warn "$label: the stand-in's thigh swings after the holster (anim leg=)" "the control's swing (the $SH_CONTROL_S s before, walking, the pistol drawn) is $cswing, under $SH_LEG_SWING: the probe can't tell a walk from a glide"
-	else
-		want=$(awk -v c="$cswing" -v r="$SH_SWING_RATIO" 'BEGIN{printf "%.3f", c * r}')
-		if _cmp "$SH_SWING" '>=' "$want"; then
-			pass "$label: the stand-in's thigh swings after the holster (anim leg=)" "swing $SH_SWING (at least $want, $SH_SWING_RATIO of the control's $cswing)"
+		want=$(awk -v w="$wfeet" -v r="$SH_FEET_RATIO" 'BEGIN{printf "%d", (w * r == int(w * r)) ? w * r : int(w * r) + 1}')
+		expect_ge "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe: $sfeet steps, the walker's own $wfeet, from $SH_SETTLE_S s after the holster for $SH_AFTER_S s)" "$sfeet" "$want"
+		gapmax=$(awk -v g="$wgap" -v r="$SH_GAP_RATIO" -v m="$SH_GAP_MIN_MS" 'BEGIN{x=g*r; if (x<m) x=m; printf "%.0f", x}')
+		if is_num "$sgap" && _cmp "$sgap" '<=' "$gapmax"; then
+			pass "$label: the stand-in holds no pose after the holster (its longest stretch with no step)" "${sgap} ms, at most $gapmax (the walker's own longest ${wgap} ms)"
 		else
-			fail "$label: the stand-in's thigh swings after the holster (anim leg=)" "swing $SH_SWING, under $want ($SH_SWING_RATIO of the control's $cswing): it glides"
+			fail "$label: the stand-in holds no pose after the holster (its longest stretch with no step)" "${sgap} ms, over $gapmax (the walker's own longest ${wgap} ms): it held a pose"
+		fi
+	fi
+	# What the watcher sees: its feet's distance apart swings as a walk's does.
+	if ! is_num "$cswing" || ! is_num "$SH_SWING"; then
+		fail "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "unreadable (control '$cswing', after '$SH_SWING')"
+	elif _cmp "$cswing" '<' "$SH_FEET_SWING"; then
+		warn "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "the control's swing (the $SH_CONTROL_S s before, walking, the pistol drawn) is $cswing, under $SH_FEET_SWING: not posed in the watcher's sight, the probe can't tell"
+	else
+		want=$(awk -v c="$cswing" -v r="$SH_SWING_RATIO" 'BEGIN{printf "%.1f", c * r}')
+		if _cmp "$SH_SWING" '>=' "$want"; then
+			pass "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "swing $SH_SWING (at least $want, $SH_SWING_RATIO of the control's $cswing)"
+		else
+			fail "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "swing $SH_SWING, under $want ($SH_SWING_RATIO of the control's $cswing): it glides"
 		fi
 	fi
 }

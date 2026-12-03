@@ -1869,6 +1869,22 @@ namespace Equipment
 		return true;
 	}
 
+	bool FeetApart(RE::Actor* a_actor, float& a_out)
+	{
+		const auto root = a_actor ? a_actor->Get3D() : nullptr;
+		static const RE::BSFixedString leftName{ "LLeg_Foot" };
+		static const RE::BSFixedString rightName{ "RLeg_Foot" };
+		const auto left = root ? root->GetObjectByName(leftName) : nullptr;
+		const auto right = root ? root->GetObjectByName(rightName) : nullptr;
+		if (!left || !right) {
+			return false;
+		}
+		const auto& l = left->world.translate;
+		const auto& r = right->world.translate;
+		a_out = std::sqrt((l.x - r.x) * (l.x - r.x) + (l.y - r.y) * (l.y - r.y) + (l.z - r.z) * (l.z - r.z));
+		return true;
+	}
+
 	void ReleasePowerArmorFrame(RE::TESObjectREFR* a_frame)
 	{
 		static REL::Relocation<RE::TESRace* (*)()> powerArmorRace{ POWER_ARMOR_RACE };
