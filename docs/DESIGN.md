@@ -5984,7 +5984,22 @@ finishes the pieces it has made whose 3D is there (unless it holds a piece of it
 and refuses the rest, and a friend's pending pieces go, with the destroyed event, as on leaving. Their requests stay open,
 marked dropped (`Requests::DropBuilds`; `wsmode` counts them as `dropped=`, not `pending=`), so the host's late answer is still
 matched: an "applied" finds ours dropped and lets the host's copy come on its own, and a dropped piece is never adopted or
-reported (its runtime id may name another reference by then). The budget is taken out only for what the engine counted in: an adopted
+reported (its runtime id may name another reference by then).
+
+A failing link, a late answer and a request asked again (since 0.29.0; specs/tla/README.md, Workshop findings 1 to 3). A
+link failure is not leaving: a build or a wire that was sent stays open through it, its piece standing, and the first
+frame after the welcome asks it again, unchanged and under its number (`Requests::LinkLost`, `Resend`;
+`ResendAfterFailure`). Either the request or its answer may be what was lost, so the host's game remembers what it made
+for each request (`SharedWorkshop::Served`: who asked, the number and the whole request, the last 1024) and answers one
+asked again with the same piece, never making it twice; one still being made is answered once it is, and one made and
+scrapped or stored since is answered `kNoSuchPiece`, on which the friend's piece goes (`Outcome::kDrop`). A refusal is not
+kept: asked again, it is judged again. A build taken as refused after 15 s is remembered (`Requests::TakeLate`, the last
+64): an "applied" that comes later still adopts the piece kept as ours, and `Adopt` withdraws our own report of it first (a
+scrap of ours) and puts it back where it was asked if the player moved it since. At a link failure such a piece, still
+standing as kept, is asked again too, as reported (its report may have gone into the dead link, or the host's answer).
+Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away does not hide
+them after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
+still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. The budget is taken out only for what the engine counted in: an adopted
 build and a detached wire (`Budget::RemoveObject` 2195108), never a copy a wire's end was linked to (the engine's wire
 placement counts the wire alone and only links the ends). And the budget's totals are workshop mode's globals, loaded from a
 workbench only when workshop mode is entered there (`Workshop::Budget::Initialize` 2195106 reads the bench's maximum and

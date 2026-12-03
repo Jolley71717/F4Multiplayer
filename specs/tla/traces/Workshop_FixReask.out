@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 9 and seed 8217371967275188092 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 74760] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-world\specs\tla\Workshop.tla
+Running breadth-first search Model-Checking with fp 50 and seed 2490252621342874191 with 2 workers on 16 cores with 981MB heap and 64MB offheap memory [pid: 90496] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-workshop\specs\tla\Workshop.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -10,14 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module Workshop
-Starting... (2026-12-01 23:28:13)
+Starting... (2026-12-03 14:58:51)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-01 23:28:14.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 14:58:51.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 2.1E-14
-1253 states generated, 517 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 18.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
-Finished in 00s at (2026-12-01 23:28:14)
+  calculated (optimistic):  val = 6.2E-14
+2170 states generated, 927 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 21.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 2).
+Finished in 00s at (2026-12-03 14:58:51)

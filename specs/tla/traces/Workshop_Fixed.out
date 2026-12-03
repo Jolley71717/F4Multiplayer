@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 125 and seed 8206765257042649589 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 13524] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-world\specs\tla\Workshop.tla
+Running breadth-first search Model-Checking with fp 127 and seed -6499624938070283337 with 2 workers on 16 cores with 981MB heap and 64MB offheap memory [pid: 103580] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-workshop\specs\tla\Workshop.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -10,15 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module Workshop
-Starting... (2026-12-01 23:28:15)
+Starting... (2026-12-03 14:58:53)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-01 23:28:15.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 14:58:53.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 1.5E-10
-  based on the actual fingerprints:  val = 8.5E-10
-117317 states generated, 31776 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 34.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 01s at (2026-12-01 23:28:16)
+  calculated (optimistic):  val = 8.3E-11
+87080 states generated, 24566 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 32.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
+Finished in 01s at (2026-12-03 14:58:54)
