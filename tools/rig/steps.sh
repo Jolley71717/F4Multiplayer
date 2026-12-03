@@ -660,18 +660,34 @@ step_grenades() {
 # (the one with the shooter's stand-in) must launch one inert trail per shot (`trails=`, `firesInert=`), hold none (`firesHeld=`), see no
 # hit by the stand-in on its player (`puppetHitsOnUs=`) or on any actor (`puppetHits=`), and have none left in flight afterwards
 # (`inertLive=`). Then each fires the laser once more facing the other (the watcher's player in the line of fire, 300 u): still no hit.
-# Then `trails off` on the watcher: the same shots are held as before (`firesHeld=`, `trailsHeld=` rise; `firesInert=`, `trails=` don't). What it measures is the
+# Then `trails off` on the watcher: the same shots are held as before (`trailsHeld=` rises, and `firesHeld=` with every attack the
+# graph took; `firesInert=`, `trails=` don't). What it measures is the
 # counters, not pixels: every laser trail must come out a tracer (`trailTracers=`), which a beam needs for its 3D; the beam itself was seen
 # drawn on the rig by eye (2026-11-07, docs/DESIGN.md, Weapon fire). The graph refuses an
 # attack while the last one plays, so a few of an automatic gun's shots launch nothing (T_TRAIL_FRACTION: the share of the shooter's shots
-# that must have launched a trail; the pistol and the laser lost 0 to 1 in 20 on the rig, 2026-11-06).
+# that must have launched a trail, or with the trails off been held, `trailsHeld=`; the pistol and the laser lost 0 to 1 in 20 on the
+# rig, 2026-11-06).
+# With the trails off, `firesHeld=` counts the stand-in's own "WeaponFire" kept from the engine, and only an attack its graph took fires
+# one: a refused round fires nothing, so there is nothing to hold. So firesHeld= is held to the attacks the graph took (_tr_held_need,
+# from `replayed=`'s played/asked), not to a share of the shots: a 10mm whose rolled receiver fires two rounds a click has its second
+# refused at times, and 6 held of 8 shots, one for each of the 6 attacks taken, failed the share (2026-12-02 soak). A fire that escapes
+# the hold (more than 1.5 s after its replay) still fails: its attack was taken, so firesHeld= falls short, and its launch is swapped
+# inert by the hook all the same (docs/DESIGN.md, Weapon fire), so `trails=` rises too and "nothing launched inert" fails as well.
 # Then each player swaps the 10mm in their hand for another copy with other mods (_gear_swap: the stand-in must hold the new copy),
 # and the VM fires the laser from inside power armor, then is shot at in it (_trails_pa).
 TRAIL_PISTOL=${TRAIL_PISTOL:-00004822}; TRAIL_PISTOL_AMMO=${TRAIL_PISTOL_AMMO:-0001F276}
 TRAIL_LASER=${TRAIL_LASER:-0009983B};   TRAIL_LASER_AMMO=${TRAIL_LASER_AMMO:-000C1897}
 T_TRAIL_FRACTION=${T_TRAIL_FRACTION:-80}
-# _tr_snap <who>: that game's "firesInert firesHeld trails trailsHeld puppetHitsOnUs inertLive inertRefusedFull shots trailTracers puppetHits trailsHeldGun", one `net status`
-_tr_snap() { local s; s=$(dc "$1" 'net status'); echo "$(field "$s" firesInert) $(field "$s" firesHeld) $(field "$s" trails) $(field "$s" trailsHeld) $(field "$s" puppetHitsOnUs) $(field "$s" inertLive) $(field "$s" inertRefusedFull) $(field "$s" shots) $(field "$s" trailTracers) $(field "$s" puppetHits) $(field "$s" trailsHeldGun)"; }
+# _tr_snap <who>: that game's "firesInert firesHeld trails trailsHeld puppetHitsOnUs inertLive inertRefusedFull shots trailTracers puppetHits trailsHeldGun
+# played asked", one `net status` (the last two are `replayed=played/asked`: every shot replayed on anyone, and of those the ones whose
+# "attackStart" the graph took)
+_tr_snap() { local s r; s=$(dc "$1" 'net status'); r=$(field "$s" replayed); echo "$(field "$s" firesInert) $(field "$s" firesHeld) $(field "$s" trails) $(field "$s" trailsHeld) $(field "$s" puppetHitsOnUs) $(field "$s" inertLive) $(field "$s" inertRefusedFull) $(field "$s" shots) $(field "$s" trailTracers) $(field "$s" puppetHits) $(field "$s" trailsHeldGun) $(part "$r" 1) $(part "$r" 2)"; }
+# _tr_held_need <played> <asked> <trailsHeld>: of a trails-off burst (the rises of `replayed=`'s two halves and of `trailsHeld=`), how
+# many of the stand-in's own fires must have been held: the attacks of its held shots that the graph took, at least 1. The replay
+# counters are everyone's, so every replay that is not one of the stand-in's held shots (an NPC copy's shot, a swing, one given up
+# before it was decided) is counted as taken: another actor can only lower the bound, never fail the stand-in. At least 1: a burst
+# whose every attack was refused held nothing and showed nothing, which measures no hold.
+_tr_held_need() { local n=$(( $1 - ($2 - $3) )); [ "$n" -ge 1 ] || n=1; echo "$n"; }
 # _tr_strip <who> <gun>: every copy of that gun out of the player's inventory. One `removeitem <gun> 99` did not always
 # take them all (2026-11-08: the host kept an unequipped modded, enchanted 10mm, which `equipitem` then took), so it is
 # repeated until the player's count of it reads 0; a rig fault if it never does. The counts are printed to the log.
@@ -728,7 +744,7 @@ _tr_roll() {
 # on or off. "beam": the gun's projectile is a tracer on every shot (the laser), so every trail must come out a tracer (trailTracers): a
 # beam without the projectile's tracer flag gets no 3D and draws nothing.
 _trail_burst() {
-	local shooter=$1 gun=$2 label=$3 n=$4 mode=$5 beam=${6:-} watcher b a s0 s1 v i shots need ok=1
+	local shooter=$1 gun=$2 label=$3 n=$4 mode=$5 beam=${6:-} watcher b a s0 s1 v i shots need held ok=1
 	watcher=$(other_game "$shooter")
 	dc "$watcher" "trails $mode" >/dev/null
 	dc "$shooter" "console player.equipitem $gun" >/dev/null; sleep 3; dc "$shooter" "draw on" >/dev/null; sleep 1.5; dc "$shooter" focus >/dev/null; sleep 0.5
@@ -741,7 +757,7 @@ _trail_burst() {
 	a=($(_tr_snap "$watcher")); s1=$(field "$(dc "$shooter" 'net status')" shots)
 	dc "$watcher" "trails on" >/dev/null
 	for v in "${b[@]}" "${a[@]}" "$s0" "$s1"; do is_int "$v" || ok=0; done
-	[ ${#b[@]} = 11 ] && [ ${#a[@]} = 11 ] || ok=0
+	[ ${#b[@]} = 13 ] && [ ${#a[@]} = 13 ] || ok=0
 	[ $ok = 1 ] || { fail "$label: counters read" "before '${b[*]}' after '${a[*]}' shooter's shots '$s0' '$s1'"; return; }
 	shots=$((s1 - s0))
 	if [ "$shots" -lt 1 ]; then rig_broken input "$label: the shooter's gun fired" "no shot counted in $shooter's game after $n clicks (before $s0, after $s1)"; return; fi
@@ -769,7 +785,10 @@ _trail_burst() {
 	else
 		expect_zero "$label (trails off): nothing launched inert" "$((a[2] - b[2]))"
 		expect_zero "$label (trails off): firesInert did not rise" "$((a[0] - b[0]))"
-		expect_ge "$label (trails off): held as before (firesHeld)" "$((a[1] - b[1]))" "$need"
+		# one held fire for every attack of a held shot the graph took (a refused round fires nothing to hold; _tr_held_need)
+		held=$(_tr_held_need "$((a[11] - b[11]))" "$((a[12] - b[12]))" "$((a[3] - b[3]))")
+		echo "  $label (trails off): the graph took $((a[11] - b[11])) of $((a[12] - b[12])) replayed attacks, $((a[3] - b[3])) of them held shots: $held fire(s) to hold"
+		expect_ge "$label (trails off): held as before (firesHeld)" "$((a[1] - b[1]))" "$held"
 		expect_ge "$label (trails off): counted in trailsHeld" "$((a[3] - b[3]))" "$need"
 	fi
 }

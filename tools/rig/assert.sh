@@ -1196,6 +1196,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	hasnt "reach: a heal before the start is not" "$o" "an old heal"
 	t "reach: recorded once" "$(grep -c "reached again (15:14:40)" <<<"$o")" 1   # the summary's line (the subshell's own was not shown)
 	has "reach: the verdict is a PASS" "$o" "VERDICT: PASS"; t "reach: exit 0" "$r" 0
+	# a trails-off burst's held fires (steps.sh _tr_held_need <played> <asked> <trailsHeld>): one for every attack of a held shot the
+	# graph took, never a share of the shots
+	eval "$(sed -n '/^_tr_held_need() /p' "$RIG/steps.sh")"
+	t "trails off: 8 held shots, the graph took 6 (the 2026-12-02 soak): 6 to hold" "$(_tr_held_need 6 8 8)" 6
+	t "trails off: 10 held shots, all taken: 10 to hold" "$(_tr_held_need 10 10 10)" 10
+	t "trails off: 10 held shots, 9 taken: 9 to hold" "$(_tr_held_need 9 10 10)" 9
+	t "trails off: an NPC's taken shot in the burst is counted as the stand-in's refusal" "$(_tr_held_need 6 9 8)" 5
+	t "trails off: every attack refused: still 1 to hold" "$(_tr_held_need 0 8 8)" 1
+	t "trails off: others' replays outnumber the taken ones: still 1" "$(_tr_held_need 2 12 5)" 1
+	expect_ge a 6 "$(_tr_held_need 6 8 8)" >/dev/null; t "trails off: 6 held of 6 taken passes" "$(last)" PASS
+	expect_ge a 6 "$(_tr_held_need 7 8 8)" >/dev/null; t "trails off: 6 held of 7 taken (a fire escaped the hold) fails" "$(last)" FAIL
 	[ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"
 	rm -rf "$d" "$F4MP_CHECKS"; exit $bad
 fi
