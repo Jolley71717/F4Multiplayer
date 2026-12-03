@@ -164,17 +164,17 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	for (auto it = std::next(std::begin(QuestFilter::DENIED)); it != std::end(QuestFilter::DENIED); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
-	// 114: Fallout4.esm's 56, Far Harbor's 38, Automatron's 1, Nuka-World's 19 (seventeen of them shared for their outcomes, below,
+	// 117: Fallout4.esm's 59, Far Harbor's 38, Automatron's 1, Nuka-World's 19 (seventeen of them shared for their outcomes, below,
 	// and Power Play's clean-up, whose alias fills by the enemy gang Power Play's stages carry). Fallout4.esm's
 	// hold Nick's quest after the Memory Den and Sheffield's Nuka-Cola (their companion stages kEach or kPays).
-	CHECK(std::size(QuestFilter::SAFE) == 116);
+	CHECK(std::size(QuestFilter::SAFE) == 117);
 	std::size_t perFile[4]{};
 	for (const auto& safe : QuestFilter::SAFE) {
 		REQUIRE(safe.file <= 3);
 		CHECK(safe.quest <= 0x00FFFFFF);
 		++perFile[safe.file];
 	}
-	CHECK(perFile[0] == 58);  // with Nick's quest after the Memory Den, Sheffield's Nuka-Cola, the cult and Virgil's lab
+	CHECK(perFile[0] == 59);  // with Nick's quest after the Memory Den, Sheffield's Nuka-Cola, the cult, Virgil's lab and Skylanes Flight 1981
 	CHECK(perFile[1] == 38);
 	CHECK(perFile[2] == 1);
 	CHECK(perFile[3] == 19);
@@ -191,10 +191,12 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	CHECK(QuestFilter::IsSafe(0, 0x0EBE71));  // MQ00MamaMurphy
 	// A stage that starts or sets a quest each game runs its own way (a repeatable one, PER_GAME) leaves its quest out:
 	// a friend's game would start that one there, unshared.
-	CHECK(!QuestFilter::IsSafe(0, 0x0684D0));  // DN123: sets the repeatable Skylanes assault
 	CHECK(!QuestFilter::IsSafe(3, 0x010D91));  // DLC04DialogueRaiderBossOperators: sets DLC04RaidCoerce (PER_GAME)
 	// ... but for one tools/questscan.cs ALLOW_STARTS lets through: Atom Cats Garage's radio station, each game's own.
 	CHECK(QuestFilter::IsSafe(0, 0x048516));  // DN054: starts the repeatable DN054Radio
+	// And Skylanes Flight 1981: its 110 sets the plane's assault (a random encounter), shared by its run while DN123 is
+	// (Encounters::DRIVERS).
+	CHECK(QuestFilter::IsSafe(0, 0x0684D0));  // DN123
 	// A developer's quickstart stage 0 (no start-up stage, nothing in the game's files sets it) is not read: what it does
 	// only a console does (StageRules' kDebug row never sets it from a friend's game).
 	CHECK(QuestFilter::IsSafe(0, 0x0229FC));  // MS07, Detective Case Files: its 0 changes companions

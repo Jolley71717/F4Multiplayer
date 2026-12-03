@@ -9,6 +9,7 @@
 
 #include "game/EncounterRunBook.h"
 #include "game/Encounters.h"
+#include "game/QuestFilter.h"
 #include "game/QuestStartRules.h"
 #include "game/SpawnBook.h"
 
@@ -935,6 +936,42 @@ TEST("encounters: which encounters are shared by their run, and the run on the w
 	CHECK(Encounters::SharesRun(true, 1));
 	CHECK(!Encounters::SharesRun(true, 0));   // a scene with no objective: its actors alone
 	CHECK(!Encounters::SharesRun(false, 3));  // no encounter
+
+	// Skylanes Flight 1981: its assault and its pointer show no objective (their quest DN123 does), so they are watched
+	// for the quest's sake and shared by their run only while DN123 is shared (sQuests = safe). A run the friend's game
+	// follows and stops early has its clean-up stage set first, so the encounter's trigger is armed again.
+	CHECK(std::size(Encounters::DRIVERS) == 2);
+	for (const auto& row : Encounters::DRIVERS) {
+		CHECK(Encounters::DriverOf(row.file, row.encounter) == &row);
+		CHECK(QuestFilter::IsSafe(row.file, row.quest));  // a driven quest is one the safe level shares
+		CHECK(row.end > 0);
+		CHECK(!row.editorId.empty());
+	}
+	const auto* assault = Encounters::DriverOf(0, 0x047917);
+	const auto* pointer = Encounters::DriverOf(0, 0x0684D1);
+	REQUIRE(assault);
+	REQUIRE(pointer);
+	CHECK(assault->quest == 0x0684D0);
+	CHECK(pointer->quest == 0x0684D0);
+	CHECK(assault->end == 200);
+	CHECK(pointer->end == 1000);
+	CHECK(Encounters::DriverOf(0, 0x0684D0) == nullptr);  // the quest itself drives nothing
+	CHECK(Encounters::DriverOf(1, 0x047917) == nullptr);  // the same id in another file
+
+	CHECK(Encounters::Watches(true, 0, assault));
+	CHECK(Encounters::Watches(true, 1, nullptr));
+	CHECK(!Encounters::Watches(true, 0, nullptr));
+	CHECK(!Encounters::Watches(false, 0, assault));  // not an encounter
+
+	CHECK(Encounters::SharesRunNow(0, assault, true));
+	CHECK(!Encounters::SharesRunNow(0, assault, false));  // sQuests = story: the raiders are shared by their actors alone
+	CHECK(Encounters::SharesRunNow(2, nullptr, false));   // an encounter with an objective, as ever
+	CHECK(!Encounters::SharesRunNow(0, nullptr, true));
+
+	CHECK(Encounters::EndFirst(assault, false) == std::optional<std::uint16_t>{ 200 });
+	CHECK(Encounters::EndFirst(pointer, false) == std::optional<std::uint16_t>{ 1000 });
+	CHECK(!Encounters::EndFirst(assault, true));  // already cleaned up: stopped at once
+	CHECK(!Encounters::EndFirst(nullptr, false));
 
 	// A run's fills name the trigger (a plugin's reference, no actor), the attackers by their spawn ids, and an actor the
 	// owner doesn't share; all of them pass the wire as a radiant's run does.
