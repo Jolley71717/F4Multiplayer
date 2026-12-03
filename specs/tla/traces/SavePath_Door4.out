@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 81 and seed 3541538401722839973 with 2 workers on 16 cores with 2731MB heap and 64MB offheap memory [pid: 72332] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-save\specs\tla\SavePath.tla
+Running breadth-first search Model-Checking with fp 27 and seed -2143692300644472944 with 4 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 109800] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-save-drops\specs\tla\SavePath.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
 Parsing file ~\AppData\Local\Temp\TLC.tla
@@ -10,13 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SavePath
-Starting... (2026-12-03 01:05:33)
+Starting... (2026-12-03 14:08:31)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 01:05:33.
-Progress(10) at 2026-12-03 01:05:36: 79,546 states generated (79,546 s/min), 16,780 distinct states found (16,780 ds/min), 8,230 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 14:08:31.
+Progress(12) at 2026-12-03 14:08:34: 163,438 states generated (163,438 s/min), 33,293 distinct states found (33,293 ds/min), 14,768 states left on queue.
 Error: Invariant NoCrash is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
+/\ handed = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
 /\ srv = 0
 /\ inMap = ( <<h, j1>> :> TRUE @@
   <<h, j2>> :> TRUE @@
@@ -106,6 +107,7 @@ State 1: <Initial predicate>
   <<j3, j2>> :> "none" )
 /\ due = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ crashed = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ stale = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ uaf = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ bit = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> FALSE @@
@@ -197,7 +199,33 @@ State 1: <Initial predicate>
   <<j3, j1>> :> TRUE @@
   <<j3, j2>> :> TRUE )
 
-State 2: <CellDrop line 197, col 5 to line 201, col 38 of module SavePath>
+State 2: <Leave line 272, col 5 to line 276, col 102 of module SavePath>
+/\ rec = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ mod = ( <<h, j1>> :> "del" @@
+  <<h, j2>> :> "in" @@
+  <<h, j3>> :> "in" @@
+  <<j1, h>> :> "in" @@
+  <<j1, j2>> :> "in" @@
+  <<j1, j3>> :> "in" @@
+  <<j2, h>> :> "in" @@
+  <<j2, j1>> :> "in" @@
+  <<j2, j3>> :> "in" @@
+  <<j3, h>> :> "in" @@
+  <<j3, j1>> :> "in" @@
+  <<j3, j2>> :> "in" )
+
+State 3: <CellDrop line 205, col 5 to line 209, col 38 of module SavePath>
 /\ dying = ( <<h, j1>> :> TRUE @@
   <<h, j2>> :> FALSE @@
   <<h, j3>> :> FALSE @@
@@ -223,7 +251,7 @@ State 2: <CellDrop line 197, col 5 to line 201, col 38 of module SavePath>
   <<j3, j1>> :> TRUE @@
   <<j3, j2>> :> TRUE )
 
-State 3: <Begin line 282, col 5 to line 293, col 84 of module SavePath>
+State 4: <Begin line 291, col 5 to line 302, col 99 of module SavePath>
 /\ loading = (h :> TRUE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ ph = (h :> "pre" @@ j1 :> "play" @@ j2 :> "play" @@ j3 :> "play")
 /\ kind = (h :> "door" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
@@ -242,38 +270,14 @@ State 3: <Begin line 282, col 5 to line 293, col 84 of module SavePath>
   <<j3, j2>> :> FALSE )
 /\ saves = (h :> 1 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
 
-State 4: <Timeout line 305, col 5 to line 308, col 125 of module SavePath>
+State 5: <Timeout line 314, col 5 to line 317, col 140 of module SavePath>
 /\ step = (h :> "begin" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
 /\ worker = (h :> "save" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
 
-State 5: <SaveBegins line 312, col 5 to line 316, col 143 of module SavePath>
+State 6: <SaveBegins line 321, col 5 to line 325, col 143 of module SavePath>
 /\ step = (h :> "keep" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
 
-State 6: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
-/\ rec = ( <<h, j1>> :> FALSE @@
-  <<h, j2>> :> TRUE @@
-  <<h, j3>> :> TRUE @@
-  <<j1, h>> :> TRUE @@
-  <<j1, j2>> :> TRUE @@
-  <<j1, j3>> :> TRUE @@
-  <<j2, h>> :> TRUE @@
-  <<j2, j1>> :> TRUE @@
-  <<j2, j3>> :> TRUE @@
-  <<j3, h>> :> TRUE @@
-  <<j3, j1>> :> TRUE @@
-  <<j3, j2>> :> TRUE )
-/\ mod = ( <<h, j1>> :> "grave" @@
-  <<h, j2>> :> "in" @@
-  <<h, j3>> :> "in" @@
-  <<j1, h>> :> "in" @@
-  <<j1, j2>> :> "in" @@
-  <<j1, j3>> :> "in" @@
-  <<j2, h>> :> "in" @@
-  <<j2, j1>> :> "in" @@
-  <<j2, j3>> :> "in" @@
-  <<j3, h>> :> "in" @@
-  <<j3, j1>> :> "in" @@
-  <<j3, j2>> :> "in" )
+State 7: <Keep line 336, col 5 to line 355, col 79 of module SavePath>
 /\ todo = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> TRUE @@
   <<h, j3>> :> TRUE @@
@@ -287,7 +291,7 @@ State 6: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
   <<j3, j1>> :> FALSE @@
   <<j3, j2>> :> FALSE )
 
-State 7: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
+State 8: <Keep line 336, col 5 to line 355, col 79 of module SavePath>
 /\ rec = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> FALSE @@
   <<h, j3>> :> TRUE @@
@@ -349,7 +353,7 @@ State 7: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
   <<j3, j1>> :> FALSE @@
   <<j3, j2>> :> FALSE )
 
-State 8: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
+State 9: <Keep line 336, col 5 to line 355, col 79 of module SavePath>
 /\ rec = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> FALSE @@
   <<h, j3>> :> FALSE @@
@@ -411,10 +415,10 @@ State 8: <Keep line 327, col 5 to line 346, col 79 of module SavePath>
   <<j3, j1>> :> FALSE @@
   <<j3, j2>> :> FALSE )
 
-State 9: <KeepDone line 349, col 5 to line 351, col 133 of module SavePath>
+State 10: <KeepDone line 358, col 5 to line 360, col 148 of module SavePath>
 /\ step = (h :> "pick" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
 
-State 10: <Pick line 363, col 5 to line 368, col 124 of module SavePath>
+State 11: <Pick line 372, col 5 to line 377, col 139 of module SavePath>
 /\ step = (h :> "look" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
 /\ sw = ( <<h, j1>> :> "picked" @@
   <<h, j2>> :> "none" @@
@@ -429,7 +433,7 @@ State 10: <Pick line 363, col 5 to line 368, col 124 of module SavePath>
   <<j3, j1>> :> "none" @@
   <<j3, j2>> :> "none" )
 
-State 11: <Look line 375, col 5 to line 377, col 108 of module SavePath>
+State 12: <Look line 384, col 5 to line 386, col 108 of module SavePath>
 /\ sw = ( <<h, j1>> :> "ptr" @@
   <<h, j2>> :> "none" @@
   <<h, j3>> :> "none" @@
@@ -443,7 +447,7 @@ State 11: <Look line 375, col 5 to line 377, col 108 of module SavePath>
   <<j3, j1>> :> "none" @@
   <<j3, j2>> :> "none" )
 
-State 12: <Release line 206, col 5 to line 210, col 38 of module SavePath>
+State 13: <Release line 214, col 5 to line 218, col 38 of module SavePath>
 /\ inMap = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> TRUE @@
   <<h, j3>> :> TRUE @@
@@ -481,7 +485,8 @@ State 12: <Release line 206, col 5 to line 210, col 38 of module SavePath>
   <<j3, j1>> :> FALSE @@
   <<j3, j2>> :> FALSE )
 
-State 13: <Use line 384, col 5 to line 393, col 117 of module SavePath>
+State 14: <Use line 393, col 5 to line 402, col 132 of module SavePath>
+/\ handed = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
 /\ srv = 0
 /\ inMap = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> TRUE @@
@@ -571,6 +576,7 @@ State 13: <Use line 384, col 5 to line 393, col 117 of module SavePath>
   <<j3, j2>> :> "none" )
 /\ due = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ crashed = (h :> TRUE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ stale = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ uaf = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
 /\ bit = ( <<h, j1>> :> FALSE @@
   <<h, j2>> :> TRUE @@
@@ -584,7 +590,7 @@ State 13: <Use line 384, col 5 to line 393, col 117 of module SavePath>
   <<j3, h>> :> FALSE @@
   <<j3, j1>> :> FALSE @@
   <<j3, j2>> :> FALSE )
-/\ mod = ( <<h, j1>> :> "grave" @@
+/\ mod = ( <<h, j1>> :> "del" @@
   <<h, j2>> :> "in" @@
   <<h, j3>> :> "in" @@
   <<j1, h>> :> "in" @@
@@ -662,7 +668,7 @@ State 13: <Use line 384, col 5 to line 393, col 117 of module SavePath>
   <<j3, j1>> :> TRUE @@
   <<j3, j2>> :> TRUE )
 
-435859 states generated, 78865 distinct states found, 27675 states left on queue.
-The depth of the complete state graph search is 13.
-The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 10 and the 95th percentile is 5).
-Finished in 12s at (2026-12-03 01:05:45)
+538409 states generated, 95227 distinct states found, 30746 states left on queue.
+The depth of the complete state graph search is 14.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 11 and the 95th percentile is 5).
+Finished in 07s at (2026-12-03 14:08:38)
