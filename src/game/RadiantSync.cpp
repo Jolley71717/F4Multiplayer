@@ -1970,6 +1970,26 @@ namespace RadiantSync
 			return {};
 		}
 
+		// A friend's run of a raider's gang job (RadiantRules::RAIDER_JOBS) where this game's player isn't on the raiders'
+		// path (RadiantRules::OnRaiderPath): why it isn't started; empty for any other run, or for a raider here.
+		std::string OffRaiderPath(const RE::TESQuest* a_quest)
+		{
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			if (!entry || !RadiantRules::IsRaiderJob(entry->file, entry->quest)) {
+				return {};
+			}
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto file = StageRules::FileName(static_cast<StageRules::File>(RadiantRules::RAIDER_FILE));
+			const auto mq04 = handler ? handler->LookupForm<RE::TESQuest>(RadiantRules::RAIDER_QUEST, file) : nullptr;
+			const auto kickedOut = handler ? handler->LookupForm<RE::TESGlobal>(RadiantRules::KICKED_OUT, file) : nullptr;
+			const bool overboss = mq04 && QuestStageLayout::IsStageDone(mq04, RadiantRules::RAIDER_STAGE);
+			if (RadiantRules::OnRaiderPath(overboss, kickedOut ? kickedOut->value : 0.0f)) {
+				return {};
+			}
+			return overboss ? "this game's player was thrown out of Nuka-World's gangs (a raider's gang job)"
+			                : "this game's player isn't the Overboss of Nuka-World's gangs (a raider's gang job)";
+		}
+
 		// Friends' runs of a death whose victim lived here when their turn came, by quest and run: since when.
 		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Clock::time_point> victimWaits;
 
@@ -2021,6 +2041,9 @@ namespace RadiantSync
 			}
 			if (auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
 				return lives;
+			}
+			if (auto off = OffRaiderPath(a_quest); !off.empty()) {
+				return off;
 			}
 			if (!CanForce(a_quest, plan)) {
 				return "an alias of theirs couldn't be forced here";
@@ -2096,6 +2119,10 @@ namespace RadiantSync
 			}
 			if (const auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
 				decline(lives);
+				return;
+			}
+			if (const auto off = OffRaiderPath(a_quest); !off.empty()) {
+				decline(off);
 				return;
 			}
 			Starting next{ a_start.quest, a_run, a_start };
@@ -2288,6 +2315,14 @@ namespace RadiantSync
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
+			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
+			if (answer == Answer::kStart || answer == Answer::kCompare) {
+				if (const auto off = OffRaiderPath(quest); !off.empty()) {
+					Decline(a_start.quest, run, off);
+					return;
+				}
+			}
 			// One run per trigger (RadiantRules::JudgeClash): a new run of a Rogue Robot job of theirs where one of ours, or
 			// one we follow, runs at its trigger.
 			bool yielded = false;      // ours of the same quest gives way to theirs (kCompare, below)
@@ -2355,7 +2390,7 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
-					} else if (RadiantRules::Replaces(a_start.quest, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
+					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
