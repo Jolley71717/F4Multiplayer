@@ -81,7 +81,7 @@ namespace SaveGuard
 		std::uint32_t     savesBegun = 0;        // saves begun this run, the save number in keptHistory
 		std::uint32_t     keptAlive = 0;         // kept, and let go of by everything else while kept: freed with the flag, it would have stayed in the forms' map
 		std::uint32_t     keptAliveTold = 0;
-		std::uint32_t     holdsPosted = 0;       // times the flags came off off the main thread, the holds handed to it (ThroughSave::LetGo)
+		std::uint32_t     holdsPosted = 0;       // times the flags came off on a save's own thread, the holds handed to the main thread (HandedOver)
 		std::uint32_t     brokenForms = 0;       // entries of the forms' map a sweep found with no game vtable (freed memory), passed over
 		ThroughSave::History keptHistory;        // what the last saves kept, for the log of a broken entry
 
@@ -874,11 +874,31 @@ namespace SaveGuard
 
 	namespace
 	{
-		// The temporary flag off everything kept through the last save that is still the same reference under its id.
-		// a_late: from a safety (no kPostSaveGame came first), worth a warning.
-		void TakeFlagsOff(bool a_late)
+		// What the main thread is to let go of (TakeFlagsOff on a save's own thread): kept here, never in a piece of posted
+		// work, so the next load lets go of it before the load as well, and nothing is let go of at exit (ThroughSave::Handover).
+		ThroughSave::Handover<RE::NiPointer<RE::TESObjectREFR>>& HandedOver()
 		{
-			auto& held = Held();
+			static auto* const handed = new ThroughSave::Handover<RE::NiPointer<RE::TESObjectREFR>>();
+			return *handed;
+		}
+
+		// The temporary flag off everything kept through the last save that is still the same reference under its id.
+		// a_late: from a safety (no kPostSaveGame came first), worth a warning. a_save: a save's (SaveBegins, AfterSave),
+		// which may run on the save's own thread; otherwise a frame's or a load's (TakeLeftFlagsOff, BeforeLoad), which lets
+		// go here of whatever it holds, the holds handed over included.
+		void TakeFlagsOff(bool a_late, bool a_save)
+		{
+			auto&      held = Held();
+			const bool handOver = a_save && !MainThread::IsMain();
+			if (!handOver && !HandedOver().Empty()) {
+				// Holds an earlier save's thread handed over, let go of here: by the main thread's frame, or before a load on
+				// whichever thread runs its work, as before the hand-over existed. Never into the load's world: RevertAllChanges,
+				// the id reset and DespawnAll must not meet a reference we still hold. Taken out under the lock, so none is let go
+				// of twice.
+				const auto earlier = HandedOver().TakeAll();
+				REX::INFO("SaveGuard: {} reference(s) held through a save, handed over by its thread, are let go of now{}", earlier.size(),
+					MainThread::IsMain() ? "" : " (before a load, on its thread)");
+			}
 			if (throughSave.Empty() && held.empty()) {
 				return;
 			}
@@ -892,32 +912,35 @@ namespace SaveGuard
 				std::atomic_ref<std::uint32_t>{ form->formFlags }.fetch_and(~ThroughSave::TEMPORARY);
 			}
 			// Then each is let go of. One held by nothing else was deleted or let go of by its cell while kept: freed with the
-			// flag, it would have stayed in the forms' map, freed memory a later save would call into (GitHub #756). Freed
-			// here, with the flag off, the engine takes it out of the map as usual. Moved out first: a destructor that comes
-			// back into SaveGuard finds the list empty, never one being cleared. Off the main thread (a save's or load's work
-			// its own thread took back, main.cpp's RunBeforeSaveOrLoad) the list is handed to the main thread instead
-			// (ThroughSave::LetGo): one let go of by its cell is ours alone, and its destructor must not run beside the main
-			// thread's work on that cell.
+			// flag, it would have stayed in the forms' map, freed memory a later save would call into (GitHub #756). Freed once
+			// let go of, with the flag off, the engine takes it out of the map as usual. Moved out first: a destructor that
+			// comes back into SaveGuard finds the list empty, never one being cleared. On a save's own thread (its work taken
+			// back, main.cpp's RunBeforeSaveOrLoad) the list is handed over instead (HandedOver): one let go of by its cell is
+			// ours alone, and its destructor must not run beside the main thread's work on that cell. The main thread's next
+			// frame lets go of it (TakeLeftFlagsOff), or the next load's work does, first.
 			auto          letGo = std::exchange(held, {});
 			std::uint32_t last = 0;
 			for (const auto& ref : letGo) {
 				if (ref->QRefCount() == 1) {
 					++last;
 					if (keptAliveTold++ < 32) {
-						REX::INFO("SaveGuard: {}, kept through the save, was let go of by everything else meanwhile; freed now, its flag off", RefTag::Of(ref.get()));
+						REX::INFO("SaveGuard: {}, kept through the save, was let go of by everything else meanwhile; freed {}, its flag off", RefTag::Of(ref.get()),
+							handOver ? "by the main thread's next frame or the next load" : "now");
 					}
 				}
 			}
 			keptAlive += last;
 			flagsTakenOff += static_cast<std::uint32_t>(back.size());
-			const auto count = letGo.size();
-			if (ThroughSave::LetGo(std::move(letGo), MainThread::IsMain(), [](std::function<void()> a_fn) { MainThread::Post(std::move(a_fn)); })) {
+			if (handOver && !letGo.empty()) {
+				const auto count = letGo.size();
+				HandedOver().Add(std::move(letGo));
 				++holdsPosted;
-				REX::INFO("SaveGuard: the flags came off on a thread that is not the main thread; the {} reference(s) held through the save are let go of on the main thread ({} time(s))",
+				REX::INFO("SaveGuard: the flags came off on the save's own thread; the {} reference(s) held through the save are handed to the main thread ({} time(s))",
 					count, holdsPosted);
 			}
 			if (last != 0) {
-				REX::WARN("SaveGuard: {} reference(s) kept through the save were let go of by everything else while kept, and are freed only now that their flag is off ({} so far)", last, keptAlive);
+				REX::WARN("SaveGuard: {} reference(s) kept through the save were let go of by everything else while kept, and are freed only once their flag is off ({} so far)", last,
+					keptAlive);
 			}
 			if (a_late) {
 				flagsTakenOffLate += static_cast<std::uint32_t>(back.size());
@@ -978,19 +1001,19 @@ namespace SaveGuard
 
 	void TakeLeftFlagsOff()
 	{
-		TakeFlagsOff(true);
+		TakeFlagsOff(true, false);  // a frame's, or a load's first step: let go of here, whatever thread
 	}
 
 	void SaveBegins()
 	{
-		TakeFlagsOff(true);
+		TakeFlagsOff(true, true);
 		++savesBegun;
 		keptLastSave = 0;
 	}
 
 	void AfterSave()
 	{
-		TakeFlagsOff(false);
+		TakeFlagsOff(false, true);
 	}
 
 	void Track(RE::TESObjectREFR* a_ref)
@@ -1116,7 +1139,7 @@ namespace SaveGuard
 
 	void BeforeLoad()
 	{
-		TakeFlagsOff(true);  // before anything is handed to the load: AddChange refuses a form with the flag
+		TakeFlagsOff(true, false);  // let go of here, the holds handed over included; before anything is handed to the load: AddChange refuses a form with the flag
 		noted.clear();
 		std::vector<std::pair<RE::TESObjectREFR*, bool>> wayOut;  // and whether it lingers from the last load
 		book.ForEachHeld([&](std::uint32_t a_id, std::uint32_t a_base) {

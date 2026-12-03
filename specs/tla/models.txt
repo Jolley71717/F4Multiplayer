@@ -87,6 +87,7 @@ SavePath_Door4.cfg                SavePath     2   violates NoCrash
 SavePath_FixPin.cfg               SavePath     1   pass
 SavePath_OffMain.cfg              SavePath     1   violates FreedOnMain
 SavePath_FixMainRelease.cfg       SavePath     1   pass
+SavePath_MainReleaseLoad.cfg      SavePath     1   violates NoHoldIntoLoad
 SavePath_Late.cfg                 SavePath     1   violates NoOursWritten
 SavePath_FixWait.cfg              SavePath     1   pass
 SavePath_Session.cfg              SavePath     5   pass

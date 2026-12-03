@@ -3,7 +3,6 @@
 #include "game/ThroughSave.h"
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <initializer_list>
 #include <unordered_map>
@@ -284,40 +283,55 @@ namespace
 	};
 }
 
-TEST("through save: the holds are let go of at once on the main thread, and handed to it whole from any other")
+TEST("through save: holds handed over by a save's thread are let go of once, by the load or the frame that comes first")
 {
-	int                                freed = 0;
-	std::vector<std::function<void()>> posted;
-	const auto                         post = [&](std::function<void()> a_fn) { posted.push_back(std::move(a_fn)); };
-	const auto                         held = [&] {
+	int        freed = 0;
+	const auto held = [&] {
 		std::vector<std::shared_ptr<Probe>> list;
 		list.push_back(std::make_shared<Probe>(&freed));
 		list.push_back(std::make_shared<Probe>(&freed));
 		return list;
 	};
 
-	// On the main thread: freed here, nothing posted.
-	auto onMain = held();
-	CHECK(!ThroughSave::LetGo(std::move(onMain), true, post));
-	CHECK(freed == 2);
-	CHECK(posted.empty());
+	ThroughSave::Handover<std::shared_ptr<Probe>> handed;
+	CHECK(handed.Empty());
 
-	// On a save's or load's own thread (a second save in one loading screen, its work taken back after 2 s): nothing is
-	// freed there; the main thread lets go of them when it runs what was posted.
-	auto offMain = held();
-	freed = 0;
-	CHECK(ThroughSave::LetGo(std::move(offMain), false, post));
+	// A save's own thread hands two holds over, then a second save in the same loading screen two more: none freed.
+	handed.Add(held());
+	handed.Add(held());
 	CHECK(freed == 0);
-	REQUIRE(posted.size() == 1);
-	auto copy = posted.front();  // a copy of the posted work takes no hold of its own
-	posted.front()();
-	CHECK(freed == 2);
-	copy();
-	CHECK(freed == 2);
+	CHECK(!handed.Empty());
 
-	// Nothing held: nothing posted.
-	std::vector<std::shared_ptr<Probe>> none;
-	posted.clear();
-	CHECK(!ThroughSave::LetGo(std::move(none), false, post));
-	CHECK(posted.empty());
+	// A load begins before any frame: its work takes them all and lets go of them before the load, on its thread.
+	{
+		const auto atLoad = handed.TakeAll();
+		CHECK(atLoad.size() == 4);
+		CHECK(freed == 0);
+	}
+	CHECK(freed == 4);
+	CHECK(handed.Empty());
+
+	// The main thread's next frame drains the same list: nothing is left, nothing let go of twice.
+	{
+		const auto atFrame = handed.TakeAll();
+		CHECK(atFrame.empty());
+	}
+	CHECK(freed == 4);
+}
+
+TEST("through save: holds still handed over when the list goes (a quit, no frame ever) are never let go of by its destructor")
+{
+	int  freed = 0;
+	auto kept = std::make_shared<Probe>(&freed);
+	{
+		ThroughSave::Handover<std::shared_ptr<Probe>> handed;
+		std::vector<std::shared_ptr<Probe>>           list;
+		list.push_back(kept);
+		list.push_back(std::make_shared<Probe>(&freed));
+		handed.Add(std::move(list));
+		CHECK(list.empty());
+	}
+	// Leaked on purpose: the one only the list held is never freed, and the other is still held there as well.
+	CHECK(freed == 0);
+	CHECK(kept.use_count() == 2);
 }
