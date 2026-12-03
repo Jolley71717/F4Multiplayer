@@ -60,3 +60,13 @@ Workshop_FixLate.cfg              Workshop     1   pass
 Workshop_FixResend.cfg            Workshop     1   pass
 Workshop_FixReask.cfg             Workshop     1   pass
 Workshop_Fixed.cfg                Workshop     2   pass
+# A friend's shot replayed on a stand-in or a copy, and the hold of its own fire (README.md: WeaponFire)
+WeaponFire_Calm.cfg               WeaponFire   10  pass
+WeaponFire_Toggle.cfg             WeaponFire   10  pass
+WeaponFire_NoRoom.cfg             WeaponFire   1   violates NoStandInHit
+WeaponFire_Late.cfg               WeaponFire   1   violates NoRealBullet
+WeaponFire_LateNoHook.cfg         WeaponFire   1   violates NoDoubleBlast
+WeaponFire_FixPassNeutral.cfg     WeaponFire   2   pass
+WeaponFire_FixSticky.cfg          WeaponFire   10  pass
+WeaponFire_Fixed.cfg              WeaponFire   20  pass
+WeaponFire_Soak1202.cfg           WeaponFire   2   pass
