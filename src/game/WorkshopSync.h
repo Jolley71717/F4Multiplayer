@@ -218,6 +218,10 @@ namespace WorkshopSync
 	// Removes every copy (leaving the session). One whose cell isn't loaded then is deleted when it is (Sweep).
 	void Reset();
 
+	// The session is left for good (after Reset: a switch of server, or leaving), not a link failure the game rejoins after:
+	// nothing asked of the host is asked again, and our pieces still waiting for its answer go.
+	void OnSessionLeft();
+
 	// Out of a session, every frame: the copies left to delete (their cell wasn't loaded, or their 3D was still loading) go
 	// once they may.
 	void Sweep();
