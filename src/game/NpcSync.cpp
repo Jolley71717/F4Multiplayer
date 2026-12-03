@@ -507,6 +507,7 @@ namespace NpcSync
 			}
 			WeaponFire::ReleaseSoundsOf(a_mirror.registeredId);  // a replayed burst may still follow the actor's 3D
 			WeaponFire::DropHandThrowable(a_mirror.registeredId);
+			WeaponFire::EndReplays(a_mirror.registeredId);  // its own fire is its own again (ours may run it now)
 			// Out of the frame copy it was shown in, while it is still a mirror (MirrorFrames): the exit only ever takes a mirror
 			// out, so this comes before Puppets lets it go. Before a load, at the session's end, and whenever its owner's game
 			// stops running it here, it is never left in a frame of ours. Before a save, a mirror kept in the world through it
