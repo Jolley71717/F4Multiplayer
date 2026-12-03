@@ -13,7 +13,7 @@ for the rig.
 | `KillLoot.tla` | Who owns a kill and its loot: the runner's NPC and the friends' copies, death reports and their credit, kill XP and its shares, takes from the body and the numbered container changes (`src/game/WorldSync.cpp`, `src/game/Party.cpp`, `src/game/NpcHold.h`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/Server.cpp`). |
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
-| `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 10 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
+| `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -1507,7 +1507,7 @@ The model takes the thread as a switch: `ThreadKinds` is the set of save kinds w
 `SelfKinds` those whose work may fall to that thread. The findings say which reading each needs. The first step of the
 rig repro below settles it.
 
-The model: games `{Host} \cup Joiners` (N = 1..10 players). In game g the stand-in of each friend f is the ref `<<g, f>>`,
+The model: games `{Host} \cup Joiners` (N = 1..4 players). In game g the stand-in of each friend f is the ref `<<g, f>>`,
 and stands for anything of ours a save keeps or takes out by the same rules (frame copies, lights, item and NPC copies:
 `ThroughSave::Stays`). The engine's main thread may let go of a ref at any time it runs (its cell unloads: a friend gone
 out of the loaded area, a door's or fast travel's old cells, a cell purged from the buffer), and frees it once nothing
@@ -1532,14 +1532,14 @@ What each N covers. N is the number of games; the host's world holds N - 1 stand
 | 1 | exhaustive | `Solo`: the host alone, every kind, every switch and fix (no stand-in: nothing to keep) |
 | 2 | exhaustive | every finding and fix model, `Calm`, the session's |
 | 3 | exhaustive, with symmetry (the joiners are interchangeable) | `Fix764` (PR 764 with every kind and three saves), `Door3`, `Fixed3` (every fix, every switch) |
-| 4 | simulation | `Sim4`: 10,000 behaviours of up to 150 steps, every game saving, every kind and switch, the session with a restart, every fix |
-| 10 | simulation | `Sim10`: 1,000 behaviours of up to 400 steps, the same; `SimDoor10`: finding 2 found again among 9 stand-ins |
+| 4 | exhaustive, with symmetry | `Door4` (finding 2 among three stand-ins) |
+| 4 | simulation | `Sim4`: 10,000 behaviours of up to 150 steps, every game saving, every kind and switch, the session with a restart, every fix. `Fix764` at N = 4 run exhaustively did not finish in 10 minutes (2.3 million distinct states, the queue still growing), so N = 4 is covered by simulation |
 
-N = 5 to 9 were not run on their own: the refs of one world meet only in the save's steps (each kept or taken out, each
-swept), never each other, so more players add more refs dropping in the same save, which N = 3 already has two of and
-`Sim10` nine. The simulations draw behaviours at random (`-seed 1`, a stream per worker): they pass when none of those
-drawn breaks an invariant, which is evidence, not proof. As a check that they can fail, `Sim4` and `Sim10` without the
-fixes find finding 4 within their first 1,500 states, and `SimDoor10` finds finding 2 in every seed tried (1-3).
+Sessions of more than 4 players are not modelled. The refs of one world meet only in the save's steps (each kept or
+taken out, each swept), never each other, so more players add more refs dropping in the same save, which N = 3 already
+has two of. A simulation draws behaviours at random (`-seed 1`, a stream per worker): it passes when none of those drawn
+breaks an invariant, which is evidence, not proof. As a check that it can fail, `Sim4` without the fixes finds finding 4
+within its first 1,500 states.
 A config's `\* TLC options:` line gives `run.sh` its simulation options, and `runall.sh` counts a simulation that ends
 without an error as a pass.
 
@@ -1562,7 +1562,7 @@ distinct ones:
 | `SavePath_Fix764` | N = 3, every kind, queued, no self, `NoPost`, 764, 3 saves, 1 load | pass | pass | 505,772 | 43 | 42 s |
 | `SavePath_Door` | 1 door autosave, queued, self door, 764 | violates `NoCrash` | violates `NoCrash` | 1,078 | 11 steps | 1 s |
 | `SavePath_Door3` | as `Door`, N = 3 | violates `NoCrash` | violates `NoCrash` | 11,523 | 12 steps | 1 s |
-| `SavePath_SimDoor10` | N = 10, door and travel autosaves, self both, 764, 3 saves; 500 behaviours of up to 200 steps | violates `NoCrash` | violates `NoCrash` | 11,948 drawn | 83 steps | 3 s |
+| `SavePath_Door4` | as `Door`, N = 4 | violates `NoCrash` | violates `NoCrash` | 78,865 | 13 steps | 12 s |
 | `SavePath_FixPin` | as `Door`, 2 saves, fix `pin` | pass | pass | 6,088 | 28 | 1 s |
 | `SavePath_OffMain` | as `FixPin` | violates `FreedOnMain` | violates `FreedOnMain` | 2,696 | 16 steps | 1 s |
 | `SavePath_FixMainRelease` | as `FixPin`, fixes `pin`, `mainrelease` | pass | pass | 6,832 | 29 | 1 s |
@@ -1572,7 +1572,6 @@ distinct ones:
 | `SavePath_SessionLate` | as `Session`, `HelloLate` | violates `SessionMatchesSave` | violates `SessionMatchesSave` | 3,671 | 7 steps | 1 s |
 | `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,294,948 | 38 | 1 min 49 s |
 | `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 3,714,775 drawn | - | 1 min 53 s |
-| `SavePath_Sim10` | as `Sim4`, N = 10; 1,000 behaviours of up to 400 steps | pass | pass | 1,047,067 drawn | - | 6 min 30 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
 TLC 2.19's simulation reached states no exhaustive run reaches, with functions applied outside their domain, and reported
@@ -1655,6 +1654,19 @@ and a load) passes; the one way left to finding 1 there is a save whose `kPostSa
 (`SavePath_AllOnMainNoPost`, below), and `SavePath_AllOnMainNoPost764` (0.28.0, every kind) passes. Findings 2 to 4 need
 a save's messages, or its work, on the save's own thread (`ThreadKinds`, `SelfKinds`): they are real only if the rig's
 first step below shows that thread in a save.
+
+When can the save's thread run our work? A save's message that comes off the main thread posts the work and wakes the
+main thread with a window message. The main thread runs it from its window procedure (`WindowCalls::Posted`,
+`main.cpp:939`), and it does so inside the engine's own pump during a loading screen too. The save's thread runs the work
+itself only in two cases: no message is pumped for 2 s (logged as a WARN, "the main thread didn't come in"), or the window
+hook failed, which turns multiplayer off for the run. So finding 2 needs a gap of over 2 s in the main thread's pumping,
+with cells unloading in that same gap. A main thread that is blocked waiting on the save frees nothing, and then there is
+no race. #756's two reports do not settle it. Report 1, from our crash handler, has the sweep on the main thread. Report
+2's stack puts the sweep under F4SE's dispatch, under `Fallout4.exe+0BF96A0`, which its crash logger names
+`BGSSaveLoadThread::ThreadProc` by address, not by thread. The plugin log it quotes goes from "a save ... begins" straight
+to "0 of 1 friend(s)' stand-ins stay", with no "didn't come in" between. If that log is complete there, the work ran on
+the thread that loaded the plugin, which means the procedure ran on the main thread, and that report is finding 1 too.
+Nothing seen so far shows the 2 s path taken in a save.
 
 ### 1. 0.27.0: a queued save's flag outlasts its hold, and a ref freed with it is a dangling entry (GitHub #756; fixed by PR 764)
 
