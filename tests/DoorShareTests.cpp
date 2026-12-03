@@ -1026,3 +1026,46 @@ TEST("door share: a friend's door refused as it came is offered again until it i
 	refused.Clear();
 	CHECK(refused.Due(t0 + 3min).empty());
 }
+
+TEST("door share: a friend's refused door isn't offered again over our player's later change of it, sent or held")
+{
+	using Refused = DoorShare::Refused;
+	using namespace std::chrono_literals;
+	constexpr std::uint32_t DOOR = 0x0001A001;
+	const Refused::Clock::time_point t0{ 1h };
+
+	// The host opens the door as they come through a load door; our game refuses it (their stand-in isn't placed yet).
+	const RS hostOpen{ DOOR, RS::kYes, RS::kUnknown, 1 };
+	// Then our player closes it, near enough to say so: our report goes, the book has ours.
+	DoorShare::Watch look;
+	look.seen = true;
+	look.changed = true;
+	look.near = true;
+	for (const bool near : { true, false }) {  // said now, or held until we are near
+		look.near = near;
+		Refused refused;
+		DoorShare::Book book;
+		refused.Keep(hostOpen, t0);
+		const auto said = DoorShare::OnLook(look);
+		CHECK(said == (near ? DoorShare::Look::kSend : DoorShare::Look::kHold));
+		REQUIRE(DoorShare::OursSupersedes(said));
+		refused.Settled(DOOR);
+		book.Sent(RS{ DOOR, RS::kNo, RS::kUnknown, 0 });
+		// The host's stand-in arrives: nothing older is offered over ours. (Offered, the book would take it: a state
+		// other than the last said, and the door would open here while the session has it shut.)
+		CHECK(refused.Due(t0 + Refused::RETRY).empty());
+		CHECK(book.Take(hostOpen));
+	}
+
+	// Nothing of ours (no change, a first read taken as where it stands, a friend's state still being applied) leaves a
+	// refused report where it was.
+	DoorShare::Watch quiet;
+	quiet.seen = true;
+	CHECK(!DoorShare::OursSupersedes(DoorShare::OnLook(quiet)));
+	DoorShare::Watch first;
+	first.quiet = true;
+	CHECK(!DoorShare::OursSupersedes(DoorShare::OnLook(first)));
+	DoorShare::Watch pending = look;
+	pending.pending = true;
+	CHECK(!DoorShare::OursSupersedes(DoorShare::OnLook(pending)));
+}

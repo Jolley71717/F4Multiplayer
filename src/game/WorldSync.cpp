@@ -2321,7 +2321,11 @@ namespace WorldSync
 			            a_player->data.location.GetDistance(ref->data.location) <= (IsSharedGate(ref) ? SharedGates::REPORT_REACH : DoorShare::REPORT_REACH);
 			look.pending = pendingRefStates.contains(a_id);
 			look.paced = !a_entry.pace.May(a_now);
-			switch (DoorShare::OnLook(look)) {
+			const auto said = DoorShare::OnLook(look);
+			if (DoorShare::OursSupersedes(said)) {
+				refusedStates.Settled(a_id);  // a friend's older report refused before isn't offered over ours
+			}
+			switch (said) {
 			case DoorShare::Look::kBaseline:
 				a_entry.lastSent = *state;  // where it stands: a save's door, or the session's
 				break;

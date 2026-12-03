@@ -100,3 +100,48 @@ TEST("link outbox: without a rate our world's events all go in the frame they ar
 	}
 	CHECK(out.Take(now, IN).size() == 1000);
 }
+
+TEST("link outbox: a welcome into a new session at the same address empties both outboxes; a first welcome only the world's")
+{
+	constexpr std::uint64_t OLD = 0x7A00000000000001ull, NEW = 0x7A00000000000002ull;
+	const Clock::time_point t0{ 1h };
+	LinkOutbox::Sessions keptFor;
+	Outbox world{ Outbox::UNLIMITED }, quests;
+
+	// Joining: a stage made while connecting goes to the session joined; a move made then is of our own world.
+	auto empty = keptFor.Welcome(OLD);
+	CHECK(empty.world);
+	CHECK(!empty.quests);
+
+	// The link fails; both keep what our player does meanwhile.
+	world.Add("pickup", false, false, true);
+	quests.Add("stage 10", false, false, true);
+	CHECK(world.Take(t0, DOWN).empty());
+	CHECK(quests.Take(t0, DOWN).empty());
+
+	// The same session again (the host's server came back from its file): what was kept goes.
+	empty = keptFor.Welcome(OLD);
+	CHECK(!empty.world);
+	CHECK(!empty.quests);
+	CHECK((world.Take(t0 + 5s, IN) == std::vector<std::string>{ "pickup" }));
+	CHECK((quests.Take(t0 + 5s, IN) == std::vector<std::string>{ "stage 10" }));
+
+	// Down again, and the host starts a new session at the same address: nothing of the old one goes into it.
+	world.Add("move", false, false, false);
+	quests.Add("stage 20", false, false, true);
+	CHECK(world.Take(t0 + 10s, DOWN).empty());
+	CHECK(quests.Take(t0 + 10s, DOWN).empty());
+	empty = keptFor.Welcome(NEW);
+	REQUIRE(empty.world);
+	REQUIRE(empty.quests);
+	world.NewSession();
+	quests.NewSession();
+	CHECK(world.Take(t0 + 15s, IN).empty());
+	CHECK(quests.Take(t0 + 15s, IN).empty());
+
+	// Switching servers starts over: the next welcome is a first one, whichever session it is.
+	keptFor.Left();
+	empty = keptFor.Welcome(OLD);
+	CHECK(empty.world);
+	CHECK(!empty.quests);
+}

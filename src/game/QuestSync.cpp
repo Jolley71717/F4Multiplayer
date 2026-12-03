@@ -3989,6 +3989,14 @@ namespace QuestSync
 		PlacedScenes::OnServerChanged();
 	}
 
+	void OnSessionChanged()
+	{
+		if (const auto dropped = outgoing.Size(); dropped != 0) {
+			REX::INFO("QuestSync: {} stage reports kept for the last session dropped: this welcome is into another", dropped);
+		}
+		outgoing.NewSession();
+	}
+
 	void OnSessionEnded()
 	{
 		// Nothing of the session reaches a solo game: no stage still waiting is set, and what other players

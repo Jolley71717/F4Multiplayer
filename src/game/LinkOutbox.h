@@ -125,7 +125,7 @@ namespace LinkOutbox
 		}
 
 		// The server address changed (an invite accepted, hosting started or stopped, leaving), or a welcome is into
-		// another session than the last: nothing kept for the last session goes to the next.
+		// another session than the last (Sessions, for both outboxes): nothing kept for the last session goes to the next.
 		void NewSession()
 		{
 			reports.clear();
@@ -177,5 +177,32 @@ namespace LinkOutbox
 		Clock::time_point                windowStart{};
 		std::size_t                      sentThisSecond = 0;
 		std::size_t                      resentCount = 0;
+	};
+
+	// The session the kept reports are for (Session: each welcome, and SwitchServer). A welcome into another session than
+	// the last one (the host started a new session at the same address while our link was down) empties both outboxes:
+	// what they kept was the last session's. The world's is emptied at a first welcome too, after joining or switching:
+	// only a reconnect into the same session sends what our world did while the link was down (a move made before the
+	// welcome of a join was made in the player's own world). The quests' isn't: a stage made while connecting goes to the
+	// session joined, as it always has. Left (leaving, switching) starts over.
+	class Sessions
+	{
+	public:
+		struct Empty
+		{
+			bool world = false;
+			bool quests = false;
+		};
+
+		Empty Welcome(std::uint64_t a_session)
+		{
+			const auto last = std::exchange(session, a_session);
+			return { last != a_session, last != 0 && last != a_session };
+		}
+
+		void Left() { session = 0; }
+
+	private:
+		std::uint64_t session = 0;  // the last welcome's; none since leaving or switching
 	};
 }

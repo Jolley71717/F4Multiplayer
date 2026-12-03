@@ -125,7 +125,7 @@ namespace Session
 		// while the link is down in a session are kept for the next welcome into the same session, and the pickups and the
 		// door's quest stages sent just before a failure our game noticed late go again (LinkOutbox).
 		LinkOutbox::Outbox<std::vector<std::uint8_t>> worldOut{ LinkOutbox::Outbox<std::vector<std::uint8_t>>::UNLIMITED };
-		std::uint64_t     worldOutSession = 0;  // the session of our last welcome: what worldOut keeps is that session's
+		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		Clock::time_point nextSend{};
@@ -532,8 +532,12 @@ namespace Session
 					}
 					welcomed = true;
 					welcomedTo = msg->sessionId;
-					if (std::exchange(worldOutSession, msg->sessionId) != msg->sessionId) {
-						worldOut.NewSession();  // what the link's failure kept was another session's: none of it goes here
+					const auto empty = keptFor.Welcome(msg->sessionId);  // what was kept is another session's: none of it goes here
+					if (empty.world) {
+						worldOut.NewSession();
+					}
+					if (empty.quests) {
+						QuestSync::OnSessionChanged();
 					}
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
@@ -1305,6 +1309,7 @@ namespace Session
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
 			worldOut.NewSession();         // ... nor what our world did while the link was down
+			keptFor.Left();
 			QuestRewards::OnServerChanged();
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);

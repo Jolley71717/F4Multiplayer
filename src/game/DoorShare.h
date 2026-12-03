@@ -361,6 +361,14 @@ namespace DoorShare
 		return a_watch.near && !a_watch.paced ? Look::kSend : Look::kHold;
 	}
 
+	// Our player changed or used the door (reported now, or held for when we are near): our word of it is newer than a
+	// friend's report of it refused before, which isn't offered again (Refused::Settled). Offered again, it would be
+	// taken over ours here while the session has ours.
+	constexpr bool OursSupersedes(Look a_look)
+	{
+		return a_look == Look::kSend || a_look == Look::kHold;
+	}
+
 	// An entry with a change not yet sent outlives the door's 3D (its cell unloaded, a reset): its last-sent state is still
 	// the old baseline, so when the door is back the change reads as one and goes when we are near, or reads as gone
 	// back and clears. Forgotten, the door's unlocked state would be taken as a fresh baseline and never reported.
