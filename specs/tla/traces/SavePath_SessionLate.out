@@ -1,0 +1,120 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 41 and seed -2170287553399181521 with 2 workers on 16 cores with 2731MB heap and 64MB offheap memory [pid: 96352] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-save\specs\tla\SavePath.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SavePath
+Starting... (2026-12-03 00:48:58)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-03 00:48:58.
+Error: Invariant SessionMatchesSave is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ srv = 0
+/\ inMap = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
+/\ loading = (h :> FALSE @@ j1 :> FALSE)
+/\ loads = (h :> 0 @@ j1 :> 0)
+/\ saveRev = (h :> 0 @@ j1 :> 0)
+/\ written = (h :> {} @@ j1 :> {})
+/\ ph = (h :> "play" @@ j1 :> "play")
+/\ file = 0
+/\ applied = (h :> 0 @@ j1 :> 0)
+/\ kind = (h :> "none" @@ j1 :> "none")
+/\ hello = (h :> FALSE @@ j1 :> FALSE)
+/\ rec = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
+/\ offMain = (h :> FALSE @@ j1 :> FALSE)
+/\ atRestart = 0
+/\ req = FALSE
+/\ life = (<<h, j1>> :> "live" @@ <<j1, h>> :> "live")
+/\ missed = (h :> FALSE @@ j1 :> FALSE)
+/\ kept = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ step = (h :> "none" @@ j1 :> "none")
+/\ dying = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ sw = (<<h, j1>> :> "none" @@ <<j1, h>> :> "none")
+/\ due = (h :> FALSE @@ j1 :> FALSE)
+/\ crashed = (h :> FALSE @@ j1 :> FALSE)
+/\ uaf = (h :> FALSE @@ j1 :> FALSE)
+/\ bit = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ mod = (<<h, j1>> :> "in" @@ <<j1, h>> :> "in")
+/\ restarts = 0
+/\ todo = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ junk = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ pin = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ worker = (h :> "none" @@ j1 :> "none")
+/\ writtenDel = (h :> {} @@ j1 :> {})
+/\ held = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ busy = (h :> FALSE @@ j1 :> FALSE)
+/\ saves = (h :> 0 @@ j1 :> 0)
+/\ cell = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
+
+State 2: <LoadingStarts line 224, col 5 to line 226, col 130 of module SavePath>
+/\ loading = (h :> TRUE @@ j1 :> FALSE)
+
+State 3: <Make line 503, col 5 to line 507, col 94 of module SavePath>
+/\ srv = 1
+/\ applied = (h :> 0 @@ j1 :> 1)
+
+State 4: <Restart line 527, col 5 to line 553, col 107 of module SavePath>
+/\ srv = 0
+/\ inMap = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
+/\ loading = (h :> FALSE @@ j1 :> FALSE)
+/\ hello = (h :> TRUE @@ j1 :> TRUE)
+/\ life = (<<h, j1>> :> "gone" @@ <<j1, h>> :> "live")
+/\ restarts = 1
+/\ cell = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
+
+State 5: <Hello line 559, col 5 to line 563, col 84 of module SavePath>
+/\ hello = (h :> FALSE @@ j1 :> TRUE)
+
+State 6: <Make line 503, col 5 to line 507, col 94 of module SavePath>
+/\ srv = 1
+/\ applied = (h :> 1 @@ j1 :> 1)
+
+State 7: <Hello line 559, col 5 to line 563, col 84 of module SavePath>
+/\ srv = 1
+/\ inMap = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
+/\ loading = (h :> FALSE @@ j1 :> FALSE)
+/\ loads = (h :> 0 @@ j1 :> 0)
+/\ saveRev = (h :> 0 @@ j1 :> 0)
+/\ written = (h :> {} @@ j1 :> {})
+/\ ph = (h :> "play" @@ j1 :> "play")
+/\ file = 0
+/\ applied = (h :> 1 @@ j1 :> 1)
+/\ kind = (h :> "none" @@ j1 :> "none")
+/\ hello = (h :> FALSE @@ j1 :> FALSE)
+/\ rec = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
+/\ offMain = (h :> FALSE @@ j1 :> FALSE)
+/\ atRestart = 0
+/\ req = FALSE
+/\ life = (<<h, j1>> :> "gone" @@ <<j1, h>> :> "live")
+/\ missed = (h :> FALSE @@ j1 :> TRUE)
+/\ kept = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ step = (h :> "none" @@ j1 :> "none")
+/\ dying = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ sw = (<<h, j1>> :> "none" @@ <<j1, h>> :> "none")
+/\ due = (h :> FALSE @@ j1 :> FALSE)
+/\ crashed = (h :> FALSE @@ j1 :> FALSE)
+/\ uaf = (h :> FALSE @@ j1 :> FALSE)
+/\ bit = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ mod = (<<h, j1>> :> "in" @@ <<j1, h>> :> "in")
+/\ restarts = 1
+/\ todo = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ junk = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ pin = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ worker = (h :> "none" @@ j1 :> "none")
+/\ writtenDel = (h :> {} @@ j1 :> {})
+/\ held = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
+/\ busy = (h :> FALSE @@ j1 :> FALSE)
+/\ saves = (h :> 0 @@ j1 :> 0)
+/\ cell = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
+
+10600 states generated, 3671 distinct states found, 2306 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 12 and the 95th percentile is 7).
+Finished in 01s at (2026-12-03 00:48:59)

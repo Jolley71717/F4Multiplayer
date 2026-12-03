@@ -13,6 +13,7 @@ for the rig.
 | `KillLoot.tla` | Who owns a kill and its loot: the runner's NPC and the friends' copies, death reports and their credit, kill XP and its shares, takes from the body and the numbered container changes (`src/game/WorldSync.cpp`, `src/game/Party.cpp`, `src/game/NpcHold.h`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/Server.cpp`). |
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
+| `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 10 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -1462,3 +1463,329 @@ The decisions are free of the game and unit tested: `AttackKind::ShotReplay`, `H
 which live in `WeaponFire.cpp`'s anonymous namespace beside the engine calls, so no test reaches them. Moved to a game-free
 header with fix `sticky`, a `WeaponFireGen.tla` and a replay test could drive it (the decision as an input, the
 graph's takes and fires as steps, compared on what each fire comes to).
+
+## SavePath: what is modelled
+
+Line numbers in the SavePath sections are those of `main` at ad60a335f8 (PR 764, 7de19edcb8, is in it; `Code = "pre764"`
+models 0.27.0 as it was before).
+
+A game's save while friends' stand-ins stand in its world. Before the save each of ours standing in a cell is kept
+through it (`SaveGuard::KeepThroughSave`, `SaveGuard.cpp:922-966`; `RemotePlayers::DespawnAll`, `RemotePlayers.cpp:2587`):
+its record of changes is dropped and it carries the engine's temporary flag, `formFlags` bit 14, until the save is
+written, so the engine adds no record for it and the save's write skips it (`ThroughSave.h:18-37`). Any other of ours is
+taken out (disabled, its record dropped, deleted after the save). Then `SaveGuard::BeforeSave` sweeps the forms' map for
+loose created references (`Sweep`, `SaveGuard.cpp:738-797`): ids picked under the map's read lock, each looked up again
+after it and read through (its base, `IsDeleted`, and `Anchored`, the engine's save anchor, which calls
+`TESObjectREFR::GetWorldSpace` through the vtable). The flag comes off in `TakeFlagsOff` (`SaveGuard.cpp:877-919`): at
+`kPostSaveGame` (`AfterSave`), at the top of the next frame (`TakeLeftFlagsOff`), and first thing at the next save
+(`SaveBegins`) and load.
+
+The engine fact the model turns on (`ThroughSave.h:27`): `TESForm::RemoveFromDataStructures` (+312680), called from
+`~TESForm`, leaves the forms' map alone for a form with bit 14. A ref freed while it has the flag stays in the map as a
+dangling entry, and whatever walks the map next (the next save's sweep) calls into freed memory. GitHub #756 is that call:
+`EXCEPTION_ACCESS_VIOLATION` at `call [rax+0x5F0]` (`GetWorldSpace`), `rax` a garbage vtable, from the save anchor
+(`BGSSaveLoadInitialData::SaveInitialData`), from our sweep.
+
+Threads. Which thread a save's F4SE messages come on decides almost everything here, and it is not settled:
+
+- The code expects them on the main thread ("A save's message comes on the main thread", `main.cpp:192` and `:691`;
+  DESIGN.md, "Kept through a save"). There `RunBeforeSaveOrLoad` runs our work at once (`main.cpp:199-204`), the save
+  holds the main thread to `kPostSaveGame`, and `AfterSave` takes the flag off at once (`main.cpp:694-695`): no cell
+  unloads while a ref has the flag. #756's first report, from our own crash handler, says the sweep crashed "on thread
+  26432 (the main thread)", with F4SE's frames under ours.
+- It also has a path for messages that come on another thread, as a load's do: the work is handed to the main thread,
+  which takes it at the top of its next frame (`RunPosted`, `main.cpp:793`); when the main thread does not come in
+  `MAIN_THREAD_WAIT`, 2 s, the message's thread takes the work back and runs it itself, beside the main thread
+  (`main.cpp:222-232`, "the main thread didn't come in"); when the main thread took it but has not finished in 4 s, the
+  save goes on without it ("late ..., and is still at it"). `kPostSaveGame` off the main thread posts `AfterSave`
+  (`main.cpp:697`), whose flags come off at the next frame, and `RunFrame` returns before `TakeLeftFlagsOff` while a
+  loading screen is up (`main.cpp:796-797`). #756's second report (a crash logger's stack) has F4SE's dispatch and our
+  sweep above `Fallout4.exe+0BF96A0`, which it names `BGSSaveLoadThread::ThreadProc`: the save's own thread, unless the
+  main thread runs that procedure itself.
+
+The model takes the thread as a switch: `ThreadKinds` is the set of save kinds whose messages come off the main thread,
+`SelfKinds` those whose work may fall to that thread. The findings say which reading each needs. The first step of the
+rig repro below settles it.
+
+The model: games `{Host} \cup Joiners` (N = 1..10 players). In game g the stand-in of each friend f is the ref `<<g, f>>`,
+and stands for anything of ours a save keeps or takes out by the same rules (frame copies, lights, item and NPC copies:
+`ThroughSave::Stays`). The engine's main thread may let go of a ref at any time it runs (its cell unloads: a friend gone
+out of the loaded area, a door's or fast travel's old cells, a cell purged from the buffer), and frees it once nothing
+else holds it. A friend may leave or drop at any time a frame of ours runs (or one still working as the save began). The
+session part is the host's server: changes numbered, the session file written when asked (the host's `kPreSaveGame`,
+`Session.cpp:2122`) or every `saveInterval` (`Server.cpp:6088-6097`), the host's process dying and starting again from
+the file, each game's hello after it.
+
+Switches: `Code` (`"pre764"`, 0.27.0; `"post764"`, main), `Kinds` (the saves made), `ThreadKinds` (the kinds whose
+messages come on the save's thread), `SelfKinds` (of those, the ones whose work may fall to the save's thread),
+`MainWrites` (the main thread runs on during a queued save's write), `Late` (the save goes on after 4 s without our work
+done), `NoPost` (`kPostSaveGame` may never come), `Fixes`. To keep the models small, `Savers` names the games that save
+(only their worlds change: another game's saves are the same model again, and games share nothing but the session), and
+`Churn = FALSE` freezes the worlds for the session's models. In the model a fast travel's autosave is a door's (both
+come with a loading screen and may find the main thread in the transition), and a sleep's, a wait's and the timed one
+are a quicksave's (queued, no loading screen), so most models use `door` and `quick` for them.
+
+What each N covers. N is the number of games; the host's world holds N - 1 stand-ins.
+
+| N | How | Models |
+| --- | --- | --- |
+| 1 | exhaustive | `Solo`: the host alone, every kind, every switch and fix (no stand-in: nothing to keep) |
+| 2 | exhaustive | every finding and fix model, `Calm`, the session's |
+| 3 | exhaustive, with symmetry (the joiners are interchangeable) | `Fix764` (PR 764 with every kind and three saves), `Door3`, `Fixed3` (every fix, every switch) |
+| 4 | simulation | `Sim4`: 10,000 behaviours of up to 150 steps, every game saving, every kind and switch, the session with a restart, every fix |
+| 10 | simulation | `Sim10`: 1,000 behaviours of up to 400 steps, the same; `SimDoor10`: finding 2 found again among 9 stand-ins |
+
+N = 5 to 9 were not run on their own: the refs of one world meet only in the save's steps (each kept or taken out, each
+swept), never each other, so more players add more refs dropping in the same save, which N = 3 already has two of and
+`Sim10` nine. The simulations draw behaviours at random (`-seed 1`, a stream per worker): they pass when none of those
+drawn breaks an invariant, which is evidence, not proof. As a check that they can fail, `Sim4` and `Sim10` without the
+fixes find finding 4 within their first 1,500 states, and `SimDoor10` finds finding 2 in every seed tried (1-3).
+A config's `\* TLC options:` line gives `run.sh` its simulation options, and `runall.sh` counts a simulation that ends
+without an error as a pass.
+
+Results (a local run with two TLC workers, `TLC_WORKERS=2`, while the host's PC ran a release soak; its traces are the
+ones in `traces/`; CI's counts, times and traces can differ a little). N = 2 unless said; "queued" is
+`ThreadKinds` = every autosave and the quicksave, "self" `SelfKinds`; a simulation's count is of the states it drew, not
+distinct ones:
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `SavePath_Solo` | N = 1, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 370 | 19 | 1 s |
+| `SavePath_Calm` | manual and exit saves only, 0.27.0, 3 saves, 1 load | pass | pass | 5,320 | 35 | 1 s |
+| `SavePath_Quick` | 1 quicksave, queued, the main thread stopped while it is written, 0.27.0 | violates `NoDanglingForm` | violates `NoDanglingForm` | 246 | 11 steps | 1 s |
+| `SavePath_QuickCrash` | as `Quick`, 2 quicksaves | violates `NoCrash` | violates `NoCrash` | 858 | 21 steps | 1 s |
+| `SavePath_QuickThenManual` | as `Quick`, a quicksave and a manual save | violates `NoCrash` | violates `NoCrash` | 1,416 | 20 steps | 1 s |
+| `SavePath_FreedWrite` | as `QuickCrash` | violates `NoFreedWrite` | violates `NoFreedWrite` | 377 | 14 steps | 1 s |
+| `SavePath_AllOnMain` | every kind, every save on the main thread, 0.27.0, 3 saves, 1 load | pass | pass | 11,944 | 34 | 1 s |
+| `SavePath_AllOnMainNoPost` | door autosaves on the main thread, `NoPost`, 0.27.0, 2 saves | violates `NoCrash` | violates `NoCrash` | 1,134 | 19 steps | 1 s |
+| `SavePath_AllOnMainNoPost764` | as `AllOnMain` with `NoPost`, 764 | pass | pass | 13,792 | 34 | 2 s |
+| `SavePath_Fix764` | N = 3, every kind, queued, no self, `NoPost`, 764, 3 saves, 1 load | pass | pass | 505,772 | 43 | 42 s |
+| `SavePath_Door` | 1 door autosave, queued, self door, 764 | violates `NoCrash` | violates `NoCrash` | 1,078 | 11 steps | 1 s |
+| `SavePath_Door3` | as `Door`, N = 3 | violates `NoCrash` | violates `NoCrash` | 11,523 | 12 steps | 1 s |
+| `SavePath_SimDoor10` | N = 10, door and travel autosaves, self both, 764, 3 saves; 500 behaviours of up to 200 steps | violates `NoCrash` | violates `NoCrash` | 11,948 drawn | 83 steps | 3 s |
+| `SavePath_FixPin` | as `Door`, 2 saves, fix `pin` | pass | pass | 6,088 | 28 | 1 s |
+| `SavePath_OffMain` | as `FixPin` | violates `FreedOnMain` | violates `FreedOnMain` | 2,696 | 16 steps | 1 s |
+| `SavePath_FixMainRelease` | as `FixPin`, fixes `pin`, `mainrelease` | pass | pass | 6,832 | 29 | 1 s |
+| `SavePath_Late` | 1 quicksave, queued, `Late`, 764 | violates `NoOursWritten` | violates `NoOursWritten` | 69 | 4 steps | 1 s |
+| `SavePath_FixWait` | quick and door, self door, `Late`, 764, every fix, 2 saves | pass | pass | 7,644 | 28 | 1 s |
+| `SavePath_Session` | both games save (quick, manual), 2 changes, 1 host restart, 1 load, frozen worlds, 764 | pass | pass | 2,309,872 | 39 | 1 min 7 s |
+| `SavePath_SessionLate` | as `Session`, `HelloLate` | violates `SessionMatchesSave` | violates `SessionMatchesSave` | 3,671 | 7 steps | 1 s |
+| `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,294,948 | 38 | 1 min 49 s |
+| `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 3,714,775 drawn | - | 1 min 53 s |
+| `SavePath_Sim10` | as `Sim4`, N = 10; 1,000 behaviours of up to 400 steps | pass | pass | 1,047,067 drawn | - | 6 min 30 s |
+
+`Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
+TLC 2.19's simulation reached states no exhaustive run reaches, with functions applied outside their domain, and reported
+a violation that was not there.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `life` | live, freed, or gone with its process | the ref's memory |
+| `cell`, `dying` | in a loaded cell; let go of by its cell, the unload still holding it | `parentCell`; the engine's unload |
+| `mod` | ours in use, taken out for the save (`grave`), deleted (`del`) | `DeleteActor`, the graveyard, `SetDelete` |
+| `rec` | the engine's list of changes has a record for it | `BGSSaveLoadGame`'s change map (`SaveGuard::HasRecord`) |
+| `bit` | `formFlags` bit 14 | `ThroughSave::TEMPORARY` |
+| `inMap` | the forms' map has an entry for it | `TESForm::GetAllForms` |
+| `junk` | freed, and its first word no longer a game vtable | `ThroughSave::GameVtable`, `LiveForm` (`SaveGuard.cpp:701`) |
+| `kept`, `held` | in the book of the save under way; our strong reference (since 764) | `throughSave`, `Held()` (`SaveGuard.cpp:88`) |
+| `pin` | fix `pin`: the sweep's strong reference | (none today) |
+| `sw` | the sweep's progress on the ref: picked under the lock, looked up again | `Sweep`'s `loose`, the second loop |
+| `todo` | not yet judged by this save's `DespawnAll` | `RemotePlayers::DespawnAll` |
+| `ph`, `kind` | the save's phase and kind | F4SE's `kPreSaveGame` / `kPostSaveGame`, `AutoSave::OnPreSave` |
+| `worker`, `step` | who runs the pre-save work and where it is | `RunBeforeSaveOrLoad`; the steps in `main.cpp:655-679` |
+| `busy` | a frame of ours that began before the save's hold is still working | `SaveLoadHold`'s working count |
+| `loading` | a loading screen is up | `Hud::LoadingScreenUp` |
+| `due` | the save's end came off the main thread or not at all: the next frame takes the flags off | the posted `AfterSave`, `TakeLeftFlagsOff` |
+| `crashed`, `uaf` | the game called into freed memory; our code wrote into it | |
+| `offMain` | a ref of ours was destroyed by our release on a thread that is not the main thread | the last `NiPointer` let go of in `TakeFlagsOff` |
+| `written`, `writtenDel` | refs of ours the last save wrote; of them, written as deleted | the save's write |
+| `srv`, `file`, `req` | changes numbered; in the session file; a write asked for | `Server.cpp`, `RequestSave` |
+| `applied`, `saveRev` | changes a game's world holds; its last save's | the co-save's resync point (`WorldSync::SaveResyncPoint`, `WorldSync.cpp:3862`) |
+| `restarts`, `atRestart`, `hello`, `missed` | host restarts; the changes the file had; a hello owed; changes lost and not told | `Server.cpp:1336` |
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `CellDrop`, `Release` | the engine's cell unload: the ref leaves its cell, then is let go of; freed unless we hold it (`~TESForm` leaves the map entry with bit 14) |
+| `Change` | `AddChange`: the engine records a change (refused with bit 14) |
+| `LoadingStarts`, `LoadingEnds` | a door or fast travel without a save |
+| `Frame` | `RunFrame` past the loading screen and the hold: `TakeLeftFlagsOff` (`main.cpp:808`), and what a save took out deleted |
+| `Leave` | a friend leaves or drops: their stand-in deleted (`DeleteActor`, `SetDelete`) |
+| `Begin(g, k)` | `kPreSaveGame` (`main.cpp:645`): `AutoSave::OnPreSave`, `BeginSaveOrLoad`; a queued save's `Post` |
+| `Take` | the main thread runs the work handed over (`RunPosted`) |
+| `Timeout` | the main thread didn't come in 2 s: the save's thread runs it (`main.cpp:222-232`) |
+| `SaveBegins` | `SaveGuard::SaveBegins` (`SaveGuard.cpp:973`): `TakeFlagsOff` on the worker's thread |
+| `Keep`, `KeepDone` | `DespawnAll` / `KeepThroughSave`: kept with the flag (held first since 764), or taken out |
+| `Pick`, `Look`, `Use`, `SweepDone` | `Sweep`'s two passes, then `Anchored` (`SaveGuard.cpp:738-797`, `860-864`) |
+| `Request` | `Session::OnBeforeSaveOrLoad`'s last step: `RequestSave` (`Session.cpp:2122`) |
+| `Write`, `WriteEnd`, `Fail` | the engine's write (a ref with a record and no bit goes in); a failed or cancelled save writes nothing |
+| `Post` | `kPostSaveGame` (`main.cpp:688-715`): `AfterSave` at once on the main thread, posted otherwise; `NoPost`: never comes |
+| `Load` | a load: `TakeLeftFlagsOff` first (`SaveGuard.cpp:1108`), everything of ours handed to it |
+| `Make`, `Apply` | a shared change made or applied by a frame |
+| `FileWrite` | the server's session write (it may fail: `SaveRetry`) |
+| `Restart` | the host's process dies (the sweep's crash, or any) and starts again from the file |
+| `Hello` | a game's hello to the restarted server; a count past the log is told (`Server.cpp:1336`) |
+
+### Left out
+
+The other pre-save steps' own objects (frame loans, inert shots, ghosts, settlement pieces) beyond what `ThroughSave::
+Stays` keeps with a stand-in; the graveyard's flush and deferred delete beyond "deleted after the save"; a ref taken out
+for the save getting a record again (disabled and still, it does not move); the book's cap (`MAX_KEPT`) and the engine
+owning the flag (`notKeptFull`); `WindowFailed` (multiplayer off: the save's thread always runs the work); a load during
+a save; the order of the forms' map (the sweep sees every ref, in any order). `MainWrites`: whether the engine's main
+thread goes on during a queued save's write. A ref's refcount is abstracted to who holds it: its cell's unload, our
+`Held()` list, the sweep's pin. The session part keeps one count of changes per game (JoinSync models them one by one).
+Thread timing is not modelled as time: "the main thread didn't come in 2 s" is a step that may happen for a `SelfKinds`
+save at any point before the main thread takes the work, and "late" one that may happen while it is in it.
+
+## SavePath: findings
+
+`SavePath_Calm` (saves on the main thread only, the code before 764) passes every invariant: a manual save could not
+crash 0.27.0 on its own. `SavePath_Fix764` (every kind, the main thread running every queued save's work, a
+`kPostSaveGame` that may never come) passes every invariant: PR 764 closes the case it was written for.
+`NoDeletedKeptRef` (cde33b6's class: a kept ref written as deleted) and `FlagCleared` (bit 14 is on a live ref only
+while its save is under way or until the next frame after it, including a failed save and one whose `kPostSaveGame`
+never comes) hold in every model.
+
+With every save's messages on the main thread, as the code expects, `SavePath_AllOnMain` (0.27.0, every kind, three saves
+and a load) passes; the one way left to finding 1 there is a save whose `kPostSaveGame` does not come
+(`SavePath_AllOnMainNoPost`, below), and `SavePath_AllOnMainNoPost764` (0.28.0, every kind) passes. Findings 2 to 4 need
+a save's messages, or its work, on the save's own thread (`ThreadKinds`, `SelfKinds`): they are real only if the rig's
+first step below shows that thread in a save.
+
+### 1. 0.27.0: a queued save's flag outlasts its hold, and a ref freed with it is a dangling entry (GitHub #756; fixed by PR 764)
+
+`SavePath_Quick`, `NoDanglingForm` (11 steps); `SavePath_QuickCrash` and `SavePath_QuickThenManual`, `NoCrash`;
+`SavePath_FreedWrite`, `NoFreedWrite`. A quicksave: the main thread runs our work (the stand-in kept, bit 14 on), goes
+back to the engine, and the save is written on the save thread. `kPostSaveGame` comes there too, so `AfterSave` is posted
+to the main thread; meanwhile the main thread runs on, and the stand-in's cell lets go of it (its friend walked out of
+the loaded area, or a cell purge) and frees it with bit 14: its entry stays in the map. The next save, of any kind,
+picks the entry in its sweep (before 764 nothing checked what it pointed at) and calls `GetWorldSpace` through freed
+memory: #756's crash. Before that, the next frame's `TakeLeftFlagsOff` writes the flag into the freed memory
+(`TakeBack` compares the map's entry with the book's pointer: the dangling entry is "still the same reference"), a heap
+write that can crash later anywhere.
+
+Why only autosaves and quicksaves: the window opens only when the main thread runs between the flag going on and coming
+off. A save on the main thread holds it for the whole save, and `AfterSave` runs at once. A queued save frees the main
+thread for its write and posts its `AfterSave`, and a door's or fast travel's loading screen keeps `RunFrame` from
+reaching `TakeLeftFlagsOff` for the whole transition, which is when cells unload. The save that crashes may be a manual
+one (`QuickThenManual`): the kind that matters is the kind of the save before it.
+
+With every save on the main thread (`SavePath_AllOnMainNoPost`, `NoCrash`, 19 steps) the same crash needs a door's or
+fast travel's autosave that ends without `kPostSaveGame` (a failed or cancelled write, or a message F4SE does not send):
+the hold ends at its limit, the flags are left to the next frame, and the transition's loading screen keeps that frame
+from coming while the old cell unloads and frees the stand-in with the flag. The next save's sweep finds its entry.
+
+PR 764 holds each kept ref (`Held()`) until its flag is off, so no ref is freed with the flag, and the sweep passes over
+an entry with no game vtable: `SavePath_Fix764` passes.
+
+### 2. An autosave whose work falls to the save thread: the sweep calls into a ref the main thread frees meanwhile (new, not covered by 764; needs the save thread)
+
+`SavePath_Door`, `NoCrash`, 11 steps, with the code as it is on main:
+
+1. The stand-in's cell lets go of it (the host goes through a door; the friend stays behind): it is in no cell, the
+   unload still holding it.
+2. The door's autosave begins on the save thread and hands our work to the main thread, which is in the transition's
+   pump and does not come in 2 s.
+3. The save thread runs the work itself: `SaveBegins`, `DespawnAll` (the stand-in is in no cell, so it is not kept and
+   not held: it is taken out, or passed over when its handle no longer resolves),
+   then `Sweep`: under the forms' lock it picks the stand-in (loose: no parent cell), and after the lock it looks it up
+   again and `LiveForm` finds a live vtable.
+4. The main thread's unload lets go of it: freed (no bit, so out of the map, but our pointer is already read).
+5. The sweep reads it through: `GetObjectReference`, `IsDeleted`, `Anchored` -> `GetWorldSpace` through the freed vtable.
+
+764's `LiveForm` check is the right test at the wrong time: between it and the call the main thread runs on. The sweep
+picks exactly the refs most likely to be freed in that moment, ones in no cell. This finding needs the save's thread to
+run our work; if it ever does, the crash is reachable on 0.28.0 too. #756's two reports disagree on the thread (above),
+and neither log has a line saying which thread ran that save's work, so which of findings 1 and 2 #756 was is not known.
+
+Suggested fix (`"pin"`, `SavePath_FixPin` passes): the sweep holds what it examines. Under the forms' read lock, for each
+loose candidate, take a strong reference only if its count is above 0 (a compare-and-swap loop on `refCount`: a ref
+whose count is 0 is being destroyed and is skipped), and read it through with that reference held; let go of the
+references on the main thread (`MainThread::Post`, or at once when the sweep runs there). Simpler and nearly as good: when
+the save's own thread runs the work, the sweep and `DespawnAll` should not run beside the main thread at all; but the
+save cannot wait for a main thread that is inside the engine's pump, so the pin is the fix. A cheaper stopgap: skip
+`Anchored` when the sweep runs off the main thread (the anchor is the one virtual call; the rest reads fields, which a
+freed ref answers with junk, not a crash), at the cost of a stray's anchor being guessed.
+
+### 3. With 764's holds, a save on the save thread can destroy a ref off the main thread (new, hypothesis)
+
+`SavePath_OffMain`, `FreedOnMain`, 16 steps (found with fix `pin`; without it, finding 2 comes first). A door's autosave
+keeps the stand-in (held); its end is posted, and the loading screen keeps the next frame from taking the flags off. The
+stand-in's cell lets go of it (held by us alone now). A second save in the same transition (fast travel's autosave
+straight after, or a quicksave pressed in the loading screen) has its work run by the save thread, whose `SaveBegins`
+lets go of the holds: the last reference, so `~TESObjectREFR` runs on the save thread, beside the main thread's own work
+on the cell. `keptAlive=` counts these but not the thread. Needs two saves in one loading screen, so rare; the damage of a
+destructor off the main thread is not known (actor destructors touch the process lists and the cell).
+
+Suggested fix (`"mainrelease"`, `SavePath_FixMainRelease` passes): `TakeFlagsOff` off the main thread clears the flags
+but hands the `NiPointer`s to the main thread (`MainThread::Post` of the moved list) instead of letting go of them.
+
+### 4. A save that stops waiting for a main thread still in our work is written before it is done (hypothesis)
+
+`SavePath_Late`, `NoOursWritten`, 4 steps. The main thread took the work but is still in it after 2 s, and the save's
+thread waits 2 s more and then lets the engine write (`main.cpp:224-226`: "late ..., and is still at it"). The write
+may then hold stand-ins not yet kept or taken out: a stand-in written into the save comes back from it broken
+(`SaveGuard.h`). Needs our pre-save work to take over 4 s on the main thread. Never seen; the log line says when.
+
+Suggested fix (`"waitwork"`, `SavePath_FixWait` passes with every fix): once the main thread has taken the work, the
+save's thread waits for it to finish, without a limit (it is our own work, and the main thread is in it, not in the
+engine). The hang watch's save phase already allows 60 s.
+
+### 5. The session file and the save
+
+`SessionMatchesSave`: after the host's process dies (the sweep's crash is one way) and starts again from the session
+file, no game holds changes the session lost without being told so. The host's save and its session file are written at
+different times (the server's thread writes the file when asked at `kPreSaveGame` or every 15 s; the co-save records the
+count the game holds), so they never agree exactly, and the model does not ask them to. What it asks is that a mismatch
+be found on the next hello: a count past the log is told (`Server.cpp:1336`). `SavePath_Session` passes. With changes
+made after the restart before every game has said hello (`HelloLate`, `SavePath_SessionLate`), it fails: a game's count
+within the new log, counting changes the file lost, is taken as it is. That is JoinSync's finding 1 seen from the save
+side; nothing new, and its fix there covers it.
+
+### The autosave-only interleaving most likely behind #756, and a rig repro
+
+Every autosave-only path the model finds goes through a door's or fast travel's loading screen, the one time the main
+thread unloads cells while a save's work is pending or its flags are still on. On 0.27.0 the likeliest is finding 1: an
+earlier autosave's (or quicksave's) flag outlives its hold, the transition unloads the old cell and frees the friend's
+stand-in with the flag, and the next save of any kind sweeps the dangling entry, with no timing needed. If the save's
+thread ever runs our work, the likeliest on 0.28.0 is finding 2: the host walks through a door (or fast travels) while a
+friend's stand-in is near the edge of the loaded area or in the old cell; the door's autosave finds the main thread in
+the transition's pump; after 2 s the save thread runs the pre-save work itself, and while it sweeps, the main thread
+unloads the old cell and frees the stand-in (or a copy of it) the sweep has just picked.
+
+Rig repro (both games on main's build, the host's ini with `bSaveOnTravel=1`, the friend standing still):
+
+1. First, which thread: the host quicksaves (F5) and saves from the pause menu, then goes through a door with the friend
+   beside it. Grep the host's log for `Frame: the main thread took the stand-ins out for the save (<n> ms)` (a queued
+   save, the main thread came) and `Frame: the main thread didn't come in <n> ms; the save's thread takes the stand-ins
+   out` (finding 2's precondition). A manual save logs neither.
+2. Then the race: the friend stands just inside the host's loaded area, in the cell the host leaves; the host goes
+   through a door (an interior's, both ways) 30 times, and fast travels 10 times, with the autosave on. Each time look for
+   the "didn't come in" line, then `RemotePlayers: <k> of <n> friend(s)' stand-ins stay` with k < n (the stand-in
+   out of its cell), and `brokenForms=` and `keptAlive=` in `net status`.
+3. YES for finding 2: a crash at `GetWorldSpace` from `Anchored` on the save thread, or (more often, the window is
+   short) "didn't come in" with k < n and a `brokenForms` WARN naming the stand-in's id. NO: 30 doors with "didn't come
+   in" every time and nothing. If "didn't come in" never shows, finding 2 cannot happen on that machine and #756 was
+   finding 1 (0.27.0 only).
+
+### Log events needed (SavePath)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `Begin` | which thread the save's message came on (`OnMainThread()`), with the save's kind | no: the "a save named ... begins" line has the name's length only |
+| `Take` / `Timeout` | the main thread took it (ms), or the save thread runs it | yes (`main.cpp:218`, `228`) |
+| `Keep` | each stand-in kept or not, and why (not in a cell, deleted) | in part: "<k> of <n> friend(s)' stand-ins stay" (`RemotePlayers.cpp:2607`), no reason |
+| `Pick` / `Use` | the sweep's thread, and each loose ref it read through | no |
+| `SaveBegins` / `TakeFlagsOff` | the thread that let go of the holds, and `keptAlive` freed there | `keptAlive` yes (`SaveGuard.cpp:899-909`), the thread no |
+
+### Replay-testable code (SavePath)
+
+The book is game-free and unit tested (`ThroughSave::Book`, `MayKeep`, `Stays`, `GameVtable`: `tests/ThroughSaveTests.cpp`),
+and so is `SaveLoadHold` (`tests/SaveLoadHoldTests.cpp`). What the model checks lives with the engine: which thread runs
+the work, the engine's unloads and frees, the sweep's reads; a replay test cannot reach it without the game. The thread
+hand-over (`RunBeforeSaveOrLoad`'s post, wait, take back) could move into `SaveLoadHold` and be replay-tested against
+`Begin`/`Take`/`Timeout`/`Write` with a fake clock; that is where fix `waitwork` would go.
