@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T21:43:49+00:00",
+ "updated": "2026-12-03T21:44:39+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -299,7 +299,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Proven by code trace; needs the host to answer a request it already built again, a separate change."
+   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
   },
   {
    "id": "1mj3s",
@@ -4927,8 +4927,8 @@
    "title": "Shared workshop: an answer later than 15 s leaves the piece twice in the server's book (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
   },
   {
    "id": "uyru",
@@ -5672,7 +5672,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Proven by code trace; needs the host to answer a request it already built again, a separate change."
+   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
   },
   {
    "id": "zc9n",
