@@ -25,6 +25,8 @@ JoinSync_Restart.cfg               JoinSync       2   violates NoLossAtRest
 JoinSync_Dropped.cfg               JoinSync       2   violates NoDroppedAtRest
 JoinSync_FixRestart.cfg            JoinSync       2   pass
 JoinSync_FixDropped.cfg            JoinSync       2   pass
+JoinSync_FixReread.cfg             JoinSync       2   pass
+JoinSync_RereadDropped.cfg         JoinSync       2   violates NoLossAtRest
 JoinSync_Fixed.cfg                 JoinSync       5   pass
 ContainerDoor_ContainerCalm.cfg    ContainerDoor  2   pass
 ContainerDoor_Race.cfg             ContainerDoor  2   violates NoDupeAtRest

@@ -361,6 +361,14 @@ namespace DoorShare
 		return a_watch.near && !a_watch.paced ? Look::kSend : Look::kHold;
 	}
 
+	// Our player changed or used the door (reported now, or held for when we are near): our word of it is newer than a
+	// friend's report of it refused before, which isn't offered again (Refused::Settled). Offered again, it would be
+	// taken over ours here while the session has ours.
+	constexpr bool OursSupersedes(Look a_look)
+	{
+		return a_look == Look::kSend || a_look == Look::kHold;
+	}
+
 	// An entry with a change not yet sent outlives the door's 3D (its cell unloaded, a reset): its last-sent state is still
 	// the old baseline, so when the door is back the change reads as one and goes when we are near, or reads as gone
 	// back and clears. Forgotten, the door's unlocked state would be taken as a fresh baseline and never reported.
@@ -434,5 +442,78 @@ namespace DoorShare
 
 	private:
 		std::unordered_map<std::uint32_t, RefState> known;
+	};
+
+	// A friend's live report of a door refused as it came: their stand-in wasn't near it (WorldSync::OfferRefState). The
+	// server kept it and told everyone, so nothing would ever bring it again but a world state (a gap's answer, a rejoin,
+	// a load): the door stayed shut here while open in the session. A stand-in is unplaced or behind right after a welcome
+	// and after its player's loading screen, which is when a player coming in through a load door opens the first door.
+	// So the latest refused report of each door is kept and offered again every RETRY, until it is taken (their stand-in
+	// came near), a later state of that door is taken (a world state, or another player's), or KEEP has passed since the
+	// first refusal (a report from across the map stays refused).
+	class Refused
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto        RETRY = std::chrono::milliseconds(500);
+		static constexpr auto        KEEP = std::chrono::seconds(60);
+		static constexpr std::size_t MAX_KEPT = 256;
+
+		// a_state was refused now. A door already kept keeps its first refusal's time: a report refused again as it is
+		// offered again doesn't wait longer.
+		void Keep(const RefState& a_state, Clock::time_point a_now)
+		{
+			if (const auto it = kept.find(a_state.refId); it != kept.end()) {
+				it->second.state = a_state;
+				return;
+			}
+			if (kept.size() >= MAX_KEPT) {
+				return;
+			}
+			kept.emplace(a_state.refId, Entry{ a_state, a_now });
+		}
+
+		// A state of this door was taken: what was kept of it is older.
+		void Settled(std::uint32_t a_refId) { kept.erase(a_refId); }
+
+		// The reports to offer again now (each then taken, or refused and kept again), those past KEEP dropped.
+		std::vector<RefState> Due(Clock::time_point a_now)
+		{
+			if (kept.empty() || a_now < nextTry) {
+				return {};
+			}
+			nextTry = a_now + RETRY;
+			std::vector<RefState> due;
+			for (auto it = kept.begin(); it != kept.end();) {
+				if (a_now - it->second.since >= KEEP) {
+					++expired;
+					it = kept.erase(it);
+					continue;
+				}
+				due.push_back(it->second.state);
+				++it;
+			}
+			return due;
+		}
+
+		void Clear()
+		{
+			kept.clear();
+			nextTry = {};
+		}
+
+		[[nodiscard]] std::size_t Size() const { return kept.size(); }
+		[[nodiscard]] std::uint32_t Expired() const { return expired; }
+
+	private:
+		struct Entry
+		{
+			RefState          state;
+			Clock::time_point since;
+		};
+
+		std::unordered_map<std::uint32_t, Entry> kept;
+		Clock::time_point                        nextTry{};
+		std::uint32_t                            expired = 0;
 	};
 }

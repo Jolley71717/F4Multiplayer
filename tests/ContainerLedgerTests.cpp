@@ -490,6 +490,77 @@ TEST("loot sync: a change the host's game lost, still waiting for its chest in a
 	std::filesystem::remove(kept);
 }
 
+TEST("loot sync: after the host's game stops without writing its last loot, its next loot made before a friend is back still reaches the friend")
+{
+	// The host takes from the chest (numbered from #0) and its game is ended before the session file has it. Back from
+	// its save, the host takes from the safe before the joiner rejoins: the server gives that the numbers the joiner
+	// already counted. The joiner stayed in its world, and asks from its count: it must still get the safe's take,
+	// however many changes it was ahead and however many the host made first.
+	for (const std::uint32_t ahead : { 1u, 2u, 3u }) {
+		for (const std::uint32_t fresh : { 1u, 2u, 3u }) {
+			const auto path = SessionPath(std::format("restart-{}-{}", ahead, fresh));
+			const auto kept = path + ".15s-ago";
+			std::filesystem::remove(path);
+			Server::Options options;
+			options.sessionFile = path;
+			Game host{ 1, 0xA11CE }, joiner{ 2, 0xB0B };
+			for (auto* game : { &host, &joiner }) {
+				game->holders[CHEST] = { { AMMO, 100 } };
+				game->holders[SAFE] = { { CAPS, 300 } };
+			}
+			Game::Save hostSave;
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				joiner.Join(f, "Joiner");
+				host.Receive(f);
+				joiner.Receive(f);
+				hostSave = host.SaveGame(f);
+			}  // the file: no loot yet
+			std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing);
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				joiner.Join(f, "Joiner");
+				host.Receive(f);
+				joiner.Receive(f);
+				for (std::uint32_t i = 0; i < ahead; ++i) {
+					host.Take(f, CHEST, AMMO, 1);
+				}
+				joiner.Receive(f);
+				CHECK(joiner.loot.Numbers().Numbers().Next() == ahead);
+			}
+			std::filesystem::copy_file(kept, path, std::filesystem::copy_options::overwrite_existing);  // ended before writing them
+			host.Restart(hostSave);
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				host.Receive(f);
+				for (std::uint32_t i = 0; i < fresh; ++i) {
+					host.Take(f, SAFE, CAPS, 10);  // numbered from #0 again
+				}
+				joiner.Join(f, "Joiner");  // asks from its count, `ahead`
+				host.Receive(f);
+				joiner.Receive(f);
+				CHECK(joiner.In(SAFE, CAPS) == 300 - 10 * static_cast<std::int64_t>(fresh));
+				CHECK(joiner.loot.Numbers().Numbers().Next() == fresh);
+				CHECK(joiner.loot.Waiting().empty());
+
+				// And the next loot by either side reaches the other.
+				joiner.Take(f, SAFE, CAPS, 5);
+				host.Take(f, SAFE, CAPS, 5);
+				host.Receive(f);
+				joiner.Receive(f);
+				CHECK(host.In(SAFE, CAPS) == joiner.In(SAFE, CAPS));
+				CHECK(host.loot.Numbers().Numbers().Next() == fresh + 2);
+				CHECK(joiner.loot.Numbers().Numbers().Next() == fresh + 2);
+			}
+			std::filesystem::remove(path);
+			std::filesystem::remove(kept);
+		}
+	}
+}
+
 TEST("loot sync: a save with no session's record, loaded in a session, catches up once and its next save carries the record")
 {
 	Fixture f;

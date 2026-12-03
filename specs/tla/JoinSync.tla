@@ -31,7 +31,8 @@ CONSTANTS
     MaxAsks,         \* gap requests (kRequestWorldState kGap) in a run
     Budget,          \* TRUE: a world state can be owed (the player's world-state budget is spent)
     NoReq,           \* no request out (a model value)
-    Fixes            \* suggested fixes (README): a subset of {"rewind", "keep"}; {} is the code as it is
+    Fixes            \* suggested fixes (README): a subset of {"rewind", "keep", "reread"}; {} is the code before
+                     \* "reread", which the code has now ({"reread"} is the code as it is, README.md)
 
 Changes == 1..MaxChanges
 
@@ -48,8 +49,9 @@ VARIABLES
     \* ---- the server (common/Server.cpp)
     log,       \* containerChanges: the change of each number (index 1 is number 0)
     saved,     \* how much of the log the session file holds
-    restored,  \* (fix "rewind") how much of the log was read back from the file at the last start
-    run,       \* (fix "rewind") which start of the server this is
+    restored,  \* (fixes "rewind", "reread") how much of the log was read back from the file at the last start (changesReadBack)
+    run,       \* (fixes "rewind", "reread") which start of the server this is
+    counted,   \* (fix "reread") the games sent a world state since the server last started (countedThisRun)
     sIn,       \* Player::welcomed
     owed,      \* Player::worldStateOwed
     owedFrom,  \* Player::owedFrom
@@ -60,7 +62,7 @@ VARIABLES
     nMade, crashLost, nDisc, nRestarts, nAsks
 
 client == <<cState, next, ahead, req, runOf, unacked>>
-server == <<log, saved, restored, run, sIn, owed, owedFrom>>
+server == <<log, saved, restored, run, counted, sIn, owed, owedFrom>>
 counts == <<maker, nMade, crashLost, nDisc, nRestarts, nAsks>>
 vars == <<has, client, server, c2s, s2c, counts>>
 
@@ -89,7 +91,20 @@ WorldFrom(f) == [k \in 1..(Len(log) - f) |-> <<f + k - 1, log[f + k]>>]
 
 \* What the server answers a request from `from` with (giveWorldState 1409-1423; the hello's, 2081; a request's, 5195).
 \* Fix "rewind": a request whose count is of an earlier run starts no later than what the file gave back.
-FromFor(from, r) == IF "rewind" \in Fixes /\ r # run THEN Min(Min(from, restored), Len(log)) ELSE Min(from, Len(log))
+\* An owed one keeps what was asked; the log's end is taken when it is sent (WorldMsgs).
+FromFor(from, r) == IF "rewind" \in Fixes /\ r # run THEN Min(from, restored) ELSE from
+
+\* The world state asked from `asked` as the server sends it to g (sendWorldState 1279-1396): from no later than the log's
+\* end. Fix "reread" (the code now): the first one a game gets since the server read its log back from the file, asked
+\* from past what the file held while this run has numbered more since, goes back to the file's end: an empty one there
+\* first (OnChunk counts again from it: an answer below what was asked that has nothing), then the changes from there.
+\* The server can't tell whether the game took it.
+Reread(g, from) == "reread" \in Fixes /\ run > 0 /\ g \notin counted /\ from > restored
+WorldMsgs(g, asked) ==
+    LET from == Min(asked, Len(log)) IN
+    IF Reread(g, from) THEN <<MWorld(restored, << >>), MWorld(restored, WorldFrom(restored))>>
+    ELSE <<MWorld(from, WorldFrom(from))>>
+Counted(g) == IF "reread" \in Fixes THEN counted \cup {g} ELSE counted
 
 -----------------------------------------------------------------------------
 (* The receiving end: ContainerLedger::Ledger and Receiver, as one record st = [next, ahead, got, unacked]. *)
@@ -149,6 +164,7 @@ Init ==
     /\ saved = 0
     /\ restored = 0
     /\ run = 0
+    /\ counted = {}
     /\ sIn = [g \in Players |-> TRUE]
     /\ owed = [g \in Players |-> FALSE]
     /\ owedFrom = [g \in Players |-> 0]
@@ -272,20 +288,22 @@ SrvReport(g) ==
              THEN /\ log' = Append(log, c)
                   /\ s2c' = [q \in Players |-> IF Reaches(q) /\ ~owed[q] THEN Append(s2c[q], MLive(i, c)) ELSE s2c[q]]
              ELSE UNCHANGED <<log, s2c>>
-    /\ UNCHANGED <<has, client, saved, restored, run, sIn, owed, owedFrom, counts>>
+    /\ UNCHANGED <<has, client, saved, restored, run, counted, sIn, owed, owedFrom, counts>>
 
 \* The world state, now or owed (giveWorldState 1409-1423: owed when the budget is spent; asking again while it is
 \* owed only moves where it starts).
 Give(g, from) ==
     IF owed[g] THEN /\ owedFrom' = [owedFrom EXCEPT ![g] = Min(@, from)]
-                    /\ UNCHANGED owed
+                    /\ UNCHANGED <<owed, counted>>
                     /\ s2c' = s2c
-    ELSE \/ /\ s2c' = [s2c EXCEPT ![g] = Append(@, MWorld(from, WorldFrom(from)))]
+    ELSE \/ /\ s2c' = [s2c EXCEPT ![g] = @ \o WorldMsgs(g, from)]
+            /\ counted' = Counted(g)
             /\ UNCHANGED <<owed, owedFrom>>
          \/ /\ Budget
             /\ owed' = [owed EXCEPT ![g] = TRUE]
             /\ owedFrom' = [owedFrom EXCEPT ![g] = from]
             /\ s2c' = s2c
+            /\ UNCHANGED counted
 
 \* A hello (welcome 5206-5225 -> handleHello 1812-2081): a hello on a connection the server still has leaves first.
 \* The welcome, then the world state from where the hello asks (the same session).
@@ -295,18 +313,21 @@ SrvHello(g) ==
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ sIn' = [sIn EXCEPT ![g] = TRUE]
     /\ IF cState[g] = "out"
-          THEN /\ s2c' = s2c
+          THEN /\ s2c' = s2c  \* the welcome and world state go, and are lost with the link
+               /\ counted' = Counted(g)
                /\ owed' = [owed EXCEPT ![g] = FALSE]
                /\ UNCHANGED owedFrom
           ELSE LET from == FromFor(Head(c2s[g]).i, Head(c2s[g]).r)
                    withWelcome == [s2c EXCEPT ![g] = Append(@, MWelcome)]
-               IN \/ /\ s2c' = [withWelcome EXCEPT ![g] = Append(@, MWorld(from, WorldFrom(from)))]
+               IN \/ /\ s2c' = [withWelcome EXCEPT ![g] = @ \o WorldMsgs(g, from)]
+                     /\ counted' = Counted(g)
                      /\ owed' = [owed EXCEPT ![g] = FALSE]
                      /\ UNCHANGED owedFrom
                   \/ /\ Budget
                      /\ s2c' = withWelcome
                      /\ owed' = [owed EXCEPT ![g] = TRUE]
                      /\ owedFrom' = [owedFrom EXCEPT ![g] = from]
+                     /\ UNCHANGED counted
     /\ UNCHANGED <<has, client, log, saved, restored, run, counts>>
 
 \* A gap request (handleWorldRequest 5139-5204).
@@ -316,21 +337,23 @@ SrvGap(g) ==
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ IF sIn[g] /\ cState[g] # "out"
           THEN Give(g, FromFor(Head(c2s[g]).i, Head(c2s[g]).r))
-          ELSE UNCHANGED <<s2c, owed, owedFrom>>
+          ELSE /\ UNCHANGED <<s2c, owed, owedFrom>>
+               /\ counted' = IF sIn[g] /\ ~owed[g] THEN Counted(g) ELSE counted  \* sent, and lost with the link
     /\ UNCHANGED <<has, client, log, saved, restored, run, sIn, counts>>
 
 \* The budget refilled: the owed world state goes (the tick, Server.cpp 6002-6011).
 SrvPayOwed(g) ==
     /\ owed[g]
     /\ owed' = [owed EXCEPT ![g] = FALSE]
-    /\ s2c' = IF Reaches(g) THEN [s2c EXCEPT ![g] = Append(@, MWorld(owedFrom[g], WorldFrom(owedFrom[g])))] ELSE s2c
+    /\ s2c' = IF Reaches(g) THEN [s2c EXCEPT ![g] = @ \o WorldMsgs(g, owedFrom[g])] ELSE s2c
+    /\ counted' = Counted(g)
     /\ UNCHANGED <<has, client, log, saved, restored, run, sIn, owedFrom, c2s, counts>>
 
 \* The session file is written (every 15 s; the log with it).
 SrvWrite ==
     /\ saved < Len(log)
     /\ saved' = Len(log)
-    /\ UNCHANGED <<has, client, log, restored, run, sIn, owed, owedFrom, c2s, s2c, counts>>
+    /\ UNCHANGED <<has, client, log, restored, run, counted, sIn, owed, owedFrom, c2s, s2c, counts>>
 
 \* The server goes away for good and starts again from the session file (the host's game crashed or quit, and hosts
 \* again): the log is what the file held; what was numbered after it, or was on its way, is lost to the session
@@ -345,6 +368,7 @@ SrvRestart ==
           /\ has' = [g \in Players |-> IF g = Host THEN [c \in Changes |-> IF c \in Range(kept) THEN 1 ELSE 0] ELSE has[g]]
     /\ restored' = saved
     /\ run' = run + 1
+    /\ counted' = IF "reread" \in Fixes THEN {Host} ELSE {}  \* the host's game, welcomed first, counts what the file has
     /\ cState' = [g \in Players |-> IF g = Host THEN "in" ELSE "out"]
     /\ next' = [next EXCEPT ![Host] = saved]
     /\ ahead' = [ahead EXCEPT ![Host] = {}]
@@ -367,7 +391,7 @@ ServerDrop(g) ==
     /\ sIn' = [sIn EXCEPT ![g] = FALSE]
     /\ owed' = [owed EXCEPT ![g] = FALSE]
     /\ c2s' = [c2s EXCEPT ![g] = << >>]
-    /\ UNCHANGED <<has, client, log, saved, restored, run, owedFrom, s2c, maker, nMade, crashLost, nRestarts, nAsks>>
+    /\ UNCHANGED <<has, client, log, saved, restored, run, counted, owedFrom, s2c, maker, nMade, crashLost, nRestarts, nAsks>>
 
 -----------------------------------------------------------------------------
 Next ==

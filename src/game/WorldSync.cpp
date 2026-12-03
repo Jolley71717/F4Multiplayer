@@ -246,6 +246,8 @@ namespace WorldSync
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
 		std::unordered_map<std::uint32_t, Protocol::RefState> pendingRefStates;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
+		DoorShare::Refused                                     refusedStates;  // friends' live reports refused as they came, offered again (Frame)
+		std::uint32_t                                          refStatesRetaken = 0;  // ... taken later, their stand-in near by then
 		struct DoorShares
 		{
 			bool open = false;    // a player's opening it is shared (DoorShare::SharesOpen)
@@ -2319,7 +2321,11 @@ namespace WorldSync
 			            a_player->data.location.GetDistance(ref->data.location) <= (IsSharedGate(ref) ? SharedGates::REPORT_REACH : DoorShare::REPORT_REACH);
 			look.pending = pendingRefStates.contains(a_id);
 			look.paced = !a_entry.pace.May(a_now);
-			switch (DoorShare::OnLook(look)) {
+			const auto said = DoorShare::OnLook(look);
+			if (DoorShare::OursSupersedes(said)) {
+				refusedStates.Settled(a_id);  // a friend's older report refused before isn't offered over ours
+			}
+			switch (said) {
 			case DoorShare::Look::kBaseline:
 				a_entry.lastSent = *state;  // where it stands: a save's door, or the session's
 				break;
@@ -3096,14 +3102,16 @@ namespace WorldSync
 			}
 		}
 
-		void OfferRefState(const Protocol::RefState& a_state, bool a_inWorld)
+		// a_retry: a report refused before, offered again (DoorShare::Refused): a refusal again is neither logged nor counted.
+		void OfferRefState(const Protocol::RefState& a_state, bool a_inWorld, bool a_retry = false)
 		{
 			if (!IsShareableRef(a_state.refId)) {
 				return;
 			}
 			// A live report (one that names its reporter) counts only when they are near the thing, if the
 			// thing is here to measure against: a lock changed from across the map is a mistake or mischief.
-			// A world state names nobody and is taken as it is.
+			// A world state names nobody and is taken as it is. A refused report is kept and offered again for a
+			// while (DoorShare::Refused): the server kept it, so nothing else would bring it here before a world state.
 			if (a_state.playerId != 0) {
 				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_state.refId);
 				if (ref && ref->Get3D()) {
@@ -3115,13 +3123,24 @@ namespace WorldSync
 					const auto  senderAt = thingCell ? RemotePlayers::PositionIn(a_state.playerId, thingCell, &why) : RemotePlayers::PositionOf(a_state.playerId);
 					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : ACTIVATION_REACH;  // a gate's terminal can be down the corridor
 					if (!senderAt || senderAt->GetDistance(ref->data.location) > reach) {
-						++refStatesRefused;
-						REX::INFO("WorldSync: {:08X} (cell {:08X}) state from player {} refused: they are {} away", a_state.refId, thingCell ? thingCell->GetFormID() : 0, a_state.playerId,
-							senderAt ? std::format("{:.0f}", senderAt->GetDistance(ref->data.location)) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why));
+						refusedStates.Keep(a_state, Clock::now());
+						if (!a_retry) {
+							++refStatesRefused;
+							REX::INFO("WorldSync: {:08X} (cell {:08X}) state from player {} refused: they are {} away; offered again for {} s", a_state.refId,
+								thingCell ? thingCell->GetFormID() : 0, a_state.playerId,
+								senderAt ? std::format("{:.0f}", senderAt->GetDistance(ref->data.location)) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
+								std::chrono::duration_cast<std::chrono::seconds>(DoorShare::Refused::KEEP).count());
+						}
 						return;
 					}
 				}
 			}
+			// Taken (or a world state, the session's latest word): whatever was refused of this door before is older.
+			if (a_retry) {
+				++refStatesRetaken;
+				REX::INFO("WorldSync: {:08X} state from player {} refused before, taken now: their stand-in is near", a_state.refId, a_state.playerId);
+			}
+			refusedStates.Settled(a_state.refId);
 			// A world state repeats what we know each time it comes: only news is applied (DoorShare::Book).
 			if (!refBook.Take(a_state)) {
 				return;
@@ -3631,6 +3650,9 @@ namespace WorldSync
 			++harvestsSent;
 		}
 		WatchNpcDoors(now, newNpcDoors);
+		for (const auto& state : refusedStates.Due(now)) {
+			OfferRefState(state, CanApply(), true);  // a friend's door refused as it came: their stand-in may be near now
+		}
 		WatchRefStates(now, newActivations);
 		LookAtScriptDoors(now, a_hosting);
 		// Container changes that came before one we still lack, with nothing arriving for a while: the
@@ -3824,6 +3846,7 @@ namespace WorldSync
 		watched.clear();
 		pendingRefStates.clear();
 		refBook.Clear();
+		refusedStates.Clear();
 		opensShared.clear();
 		opensUnlogged.clear();
 		gates.clear();
@@ -3926,7 +3949,7 @@ namespace WorldSync
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
-		       std::format(" friendsKills={}", friendsKills) +
+		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} rests={}/{} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +

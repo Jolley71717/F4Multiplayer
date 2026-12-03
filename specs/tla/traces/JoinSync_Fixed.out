@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 110 and seed 6464832657239317654 with 1 worker on 16 cores with 7282MB heap and 64MB offheap memory [pid: 68372] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-more\specs\tla\JoinSync.tla
+Running breadth-first search Model-Checking with fp 38 and seed -2728929387053332853 with 1 worker on 16 cores with 14546MB heap and 64MB offheap memory [pid: 113848] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-unwelcome\specs\tla\JoinSync.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -10,16 +10,16 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module JoinSync
-Starting... (2026-12-01 23:21:59)
+Starting... (2026-12-03 13:47:21)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-01 23:22:00.
-Progress(13) at 2026-12-01 23:22:03: 195,816 states generated (195,816 s/min), 75,386 distinct states found (75,386 ds/min), 31,608 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 13:47:21.
+Progress(13) at 2026-12-03 13:47:24: 221,622 states generated (221,622 s/min), 85,098 distinct states found (85,098 ds/min), 35,345 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 6.8E-8
-  based on the actual fingerprints:  val = 9.2E-8
+  based on the actual fingerprints:  val = 1.7E-8
 2405634 states generated, 759833 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 26.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
-Finished in 36s at (2026-12-01 23:22:35)
+Finished in 25s at (2026-12-03 13:47:46)
