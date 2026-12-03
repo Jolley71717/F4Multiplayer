@@ -268,10 +268,14 @@ step_combat() {
 	local a n gun rows flagged tracks i ids shots=0
 	enter_both CorvegaAssemblyPlant01 18
 	echo "owners: host $(host 'net status' | grep -o 'npcs: owned=[0-9]* fast=[0-9]* mirrored=[0-9]*') vm $(vm 'net status' | grep -o 'npcs: owned=[0-9]* fast=[0-9]* mirrored=[0-9]*')"
-	host "console player.equipitem 0015B043" >/dev/null; host "draw on" >/dev/null; sleep 1
+	# the host's gun: the plain 10mm, one round a click, the same every run (_plain_10mm). It was the save's SMG (0015B043) held
+	# 700 ms, a burst of whatever rounds that hold gave, at whatever the actors list named third, dead or alive: the damage the
+	# health compare after it saw changed run to run. Now each shot is aimed at the third LIVING actor listed (the first when fewer).
+	_plain_10mm host combat 200; host "draw on" >/dev/null; sleep 1
 	bash "$RIG/dcfast.sh" both "trace start 20" >/dev/null; host focus >/dev/null; sleep 0.5
 	for n in 1 2 3 4 5 6; do
-		a=$(host 'actors 3000' | grep -o "^[0-9A-F]\{8\}\|; [0-9A-F]\{8\}" | tr -d '; ' | head -3 | tail -1)
+		ids=$(host 'actors 3000' | tr ';' '\n' | sed -nE "s/^ *([0-9A-F]{8}) .*dead=false.*/\1/p")
+		a=$(sed -n 3p <<<"$ids"); [ -n "$a" ] || a=$(head -1 <<<"$ids")
 		[ -n "$a" ] && host "turnto $a 300 12" >/dev/null
 		# a real click (assert.sh host_input): refused when another window covers the host's game, which is the rig's failure, recorded
 		# as such, and the rest of the host's shots are not tried (with none sent, the health check after the host shot would agree trivially: it is not made)
@@ -6168,6 +6172,7 @@ ENC_CP_CELL=${ENC_CP_CELL:-POIMilitaryBB09}; ENC_CP_TRIGGER=${ENC_CP_TRIGGER:-00
 ENC_CP_INIT=${ENC_CP_INIT:-000AC513}   # RECheckpointMinWon01_Init: the checkpoint's Minutemen defenders (ENC_CP_QUEST's Defender01); "-" for none
 ENC_CP_INIT_OTHER=${ENC_CP_INIT_OTHER:-$ENC_CP_INIT}   # the same for the VM's game alone; "-": no defenders there, and its follow of the host's run must start with the defender's alias loosened
 ENC_ROLL=${ENC_ROLL:-30}; ENC_SETTLE=${ENC_SETTLE:-30}; ENC_SHOTS=${ENC_SHOTS:-3}
+ENC_LOW_HP=${ENC_LOW_HP:-5}   # each living actor of the fight brought down to this health by its owner's console before the shots (0: left alone)
 ENC_SHOTS_MORE=${ENC_SHOTS_MORE:-6}   # when the first bursts kill none: up to that many more rounds of ENC_SHOTS bursts at the weakest actor, before any console kill
 ENC_FIGHT_NEAR=${ENC_FIGHT_NEAR:-1500}   # how far from ENC_FIGHT_TRIGGER both are placed before the walk in (_e_place_near)
 ENC_AWAY_CELL=${ENC_AWAY_CELL:-SanctuaryExt}; ENC_AWAY_WAIT=${ENC_AWAY_WAIT:-120}; ENC_SAVE=${ENC_SAVE:-f4mpencf}
@@ -6560,6 +6565,19 @@ _e_fight() {
 	elif [ "$ownHostile" = 0 ]; then
 		fail "encounter-fight: the $other's copies of the $owner's $q are as hostile to its player as the $owner's actors are to its own" "the $owner's $n actor(s) hostile to none, $calm shared '(calm)'; the $other's copies hostile: $hostile"
 	else expect_eq "encounter-fight: the $other's copies of the $owner's $q are hostile to its player, as the $owner's actors are to its own" "$hostile" "$ownHostile"; fi
+	# Each living actor of the run is brought down to ENC_LOW_HP health by the owner's console before the shots (damageav, set-up,
+	# said so; as hits.sh sets its targets' health), so the first shot that lands kills: the XP share, which only a kill by a shot
+	# gives, is then checked every run. Its rolled level and gear, and with them its health, changed run to run, and in 4 runs
+	# of 6 on 2026-11-14 the shots killed none (the extra rounds of bursts below came of that). The health the copies follow is
+	# the mod's health sync, as for any hit. ENC_LOW_HP=0 leaves their health alone.
+	if [ "$ENC_LOW_HP" -gt 0 ]; then
+		local low="" h0
+		while read -r local spawn; do
+			h0=$(_e_hp "$owner" "$local"); is_int "$h0" && [ "$h0" -gt "$ENC_LOW_HP" ] || continue
+			dc "$owner" "console $local.damageav health $((h0 - $ENC_LOW_HP))" >/dev/null; low="$low $local:$h0->$(_e_hp "$owner" "$local")"
+		done < "$alive"
+		echo "encounter-fight: set-up: the $owner's console brings its actors of $q down to $ENC_LOW_HP health before the shots (damageav):${low:- none above it}"
+	fi
 	for a in $(seq 1 "$ENC_SHOTS"); do
 		while read -r local spawn; do _e_dead "$owner" "$local" || _e_shoot "$owner" "$local"; done < "$alive"
 	done
