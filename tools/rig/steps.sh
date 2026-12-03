@@ -4201,7 +4201,8 @@ step_sharedws_link() {
 	local label r
 	r=$(dc host rules)
 	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "sharedws-link: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
-	case "$(vm wsmode)" in *"link: resent="*) ;; *) fail "sharedws-link: precondition: the VM's build counts requests asked again (wsmode's link: part)" "$(vm wsmode | cut -c1-200)"; return;; esac
+	# (SWL_CONTROL=1: the control run on a build from before the fix, which has no such counters: its cases are expected to fail)
+	[ -n "$SWL_CONTROL" ] || case "$(vm wsmode)" in *"link: resent="*) ;; *) fail "sharedws-link: precondition: the VM's build counts requests asked again (wsmode's link: part)" "$(vm wsmode | cut -c1-200)"; return;; esac
 	enter_both SanctuaryExt 14
 	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
 	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "sharedws-link: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
