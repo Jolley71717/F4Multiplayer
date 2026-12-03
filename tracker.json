@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T20:57:03+00:00",
+ "updated": "2026-12-03T21:14:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -271,8 +271,9 @@
    "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "stage": 2,
+   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "pr": 788
   },
   {
    "id": "1euhi",
@@ -298,7 +299,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "note": "Proven by code trace; needs the host to answer a request it already built again, a separate change."
   },
   {
    "id": "1mj3s",
@@ -1314,8 +1315,9 @@
    "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "stage": 2,
+   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "pr": 788
   },
   {
    "id": "86fm",
@@ -2825,8 +2827,9 @@
    "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "stage": 2,
+   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "pr": 788
   },
   {
    "id": "i4vz",
@@ -3946,8 +3949,9 @@
    "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "stage": 2,
+   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "pr": 788
   },
   {
    "id": "ont9",
@@ -4363,8 +4367,9 @@
    "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "stage": 2,
+   "note": "Proven in code; fixed in the link-outbox PR, in review.",
+   "pr": 788
   },
   {
    "id": "rzd3",
@@ -4600,6 +4605,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "t4kwg",
+   "title": "Container sync: a container move sent into a link that had already failed is never resent (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Left open by the link-outbox PR; needs a protocol change (minor release)."
   },
   {
    "id": "t5ji",
@@ -5304,6 +5317,14 @@
    "pr": 460
   },
   {
+   "id": "xtbql",
+   "title": "Container sync: a server's restart answer is lost when a game's link fails between its hello and the answer (TLA+ finding)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Left open by the link-outbox PR; needs a protocol change (minor release)."
+  },
+  {
    "id": "xund",
    "title": "Killed NPC's weapon stays in one game's body only (dupe risk)",
    "kind": "bug",
@@ -5651,7 +5672,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": "Taken on with the other changes lost while a game isn't welcomed: prove each in code, then one fix for the class."
+   "note": "Proven by code trace; needs the host to answer a request it already built again, a separate change."
   },
   {
    "id": "zc9n",
