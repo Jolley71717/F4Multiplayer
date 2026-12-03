@@ -3,6 +3,8 @@
 #include "game/ThroughSave.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <initializer_list>
 #include <unordered_map>
 #include <vector>
@@ -265,4 +267,57 @@ TEST("through save: the history finds the newest reference kept with an id or at
 	CHECK(!history.Find(0xFF000010, &first).has_value());
 	const auto newest = history.Find(0xFF100000 + ThroughSave::History::SIZE - 1, nullptr);
 	CHECK(newest.has_value() && newest->save == 3);
+}
+
+namespace
+{
+	// A reference held through a save: says when its last holder lets go of it.
+	struct Probe
+	{
+		explicit Probe(int* a_freed) :
+			freed(a_freed) {}
+		Probe(const Probe&) = delete;
+		Probe& operator=(const Probe&) = delete;
+		~Probe() { ++*freed; }
+
+		int* freed;
+	};
+}
+
+TEST("through save: the holds are let go of at once on the main thread, and handed to it whole from any other")
+{
+	int                                freed = 0;
+	std::vector<std::function<void()>> posted;
+	const auto                         post = [&](std::function<void()> a_fn) { posted.push_back(std::move(a_fn)); };
+	const auto                         held = [&] {
+		std::vector<std::shared_ptr<Probe>> list;
+		list.push_back(std::make_shared<Probe>(&freed));
+		list.push_back(std::make_shared<Probe>(&freed));
+		return list;
+	};
+
+	// On the main thread: freed here, nothing posted.
+	auto onMain = held();
+	CHECK(!ThroughSave::LetGo(std::move(onMain), true, post));
+	CHECK(freed == 2);
+	CHECK(posted.empty());
+
+	// On a save's or load's own thread (a second save in one loading screen, its work taken back after 2 s): nothing is
+	// freed there; the main thread lets go of them when it runs what was posted.
+	auto offMain = held();
+	freed = 0;
+	CHECK(ThroughSave::LetGo(std::move(offMain), false, post));
+	CHECK(freed == 0);
+	REQUIRE(posted.size() == 1);
+	auto copy = posted.front();  // a copy of the posted work takes no hold of its own
+	posted.front()();
+	CHECK(freed == 2);
+	copy();
+	CHECK(freed == 2);
+
+	// Nothing held: nothing posted.
+	std::vector<std::shared_ptr<Probe>> none;
+	posted.clear();
+	CHECK(!ThroughSave::LetGo(std::move(none), false, post));
+	CHECK(posted.empty());
 }

@@ -4,7 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 // What of ours stays in the world through a save, kept out of it all the same (SaveGuard::KeepThroughSave). Every
@@ -127,6 +130,25 @@ namespace ThroughSave
 	[[nodiscard]] constexpr bool GameVtable(std::uintptr_t a_vtable, std::uintptr_t a_begin, std::uintptr_t a_end)
 	{
 		return a_begin < a_end && a_vtable >= a_begin && a_vtable < a_end && a_vtable % alignof(void*) == 0;
+	}
+
+	// Lets go of the references held through a save (a_held, moved out of the holder's list) where a game object may be
+	// destroyed: at once on the main thread (a_onMain), else handed to it whole through a_post (MainThread::Post), so the last
+	// reference to one is never let go of on a save's or a load's own thread. Flags come off wherever the save's end is told
+	// (SaveGuard::SaveBegins on the save's thread when the main thread didn't come in 2 s, a load's BeforeLoad likewise), and
+	// a reference its cell let go of meanwhile is held by us alone: its destructor would run beside the main thread's own
+	// work on that cell. Whether any was handed over.
+	template <class Held, class Post>
+	bool LetGo(Held&& a_held, bool a_onMain, Post&& a_post)
+	{
+		using List = std::decay_t<Held>;
+		if (a_onMain || a_held.empty()) {
+			[[maybe_unused]] const List gone = std::move(a_held);  // let go of here, now
+			return false;
+		}
+		// Shared, so the work posted is copyable as std::function wants, and a copy of it never takes another hold.
+		a_post([held = std::make_shared<List>(std::move(a_held))] { held->clear(); });
+		return true;
 	}
 
 	// The references kept through the last saves (the newest SIZE), for the log of a broken form a sweep meets: whether

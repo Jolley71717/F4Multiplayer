@@ -397,6 +397,15 @@ reset), and judge the take by the item itself (the copy's reference in the inven
 rather than by the count. The code's reason for the count, a copy whose cell unloaded, would need its own check
 (the copy's reference unloaded, not taken).
 
+In the code since (the count variant): a take whose copy left the world inside our player's own pickup of it (`Drops`'
+`PickUp`, the engine's pickup running there and then: the rig's ~3500 takes were all judged in the frame that started
+them) is taken whatever the count says (`DropBook::JudgeTake`'s `a_pickedUp`). The window it closes is that frame: the
+take starts as the grant's packet is heard and is judged in `Drops::Frame`, and between them `WorldSync` can take items
+of the same base back out of our player's inventory (a friend's container take numbered before ours, `Reordered`), or
+a lost gift can. A copy that leaves the world outside our pickup (its cell unloaded, or the engine delivering late as
+the model has it) is still judged by the count, so `ItemPickup_Late` still finds the model's version: the rig never saw
+the engine deliver late. `takenShort=` in `net status` counts takes judged by the pickup with the count short.
+
 Rig repro (giver: the host, taker: the VM, the count variant): the VM's player carries a 10mm pistol with a few rounds
 and the host drops a stack of 10mm rounds (`dropitem 0001F276 50`) near them. The VM presses E on the copy while firing
 the pistol (the fire button held, real input), so its 10mm count falls while the take is judged. YES when the
@@ -1756,6 +1765,13 @@ destructor off the main thread is not known (actor destructors touch the process
 Suggested fix (`"mainrelease"`, `SavePath_FixMainRelease` passes): `TakeFlagsOff` off the main thread clears the flags
 but hands the `NiPointer`s to the main thread (`MainThread::Post` of the moved list) instead of letting go of them.
 
+In the code since (fix `mainrelease`): `TakeFlagsOff` hands the held list to the main thread through `MainThread::Post`
+whenever it runs elsewhere (`ThroughSave::LetGo`, unit tested in `tests/ThroughSaveTests.cpp`): every caller is covered,
+`SaveBegins` and `AfterSave` for every save kind, and `TakeLeftFlagsOff` and `BeforeLoad` in a load's work its own
+thread took back. The flags still come off where they did. Each hand-over is logged ("the flags came off on a thread
+that is not the main thread") and counted (`holdsPosted=` in `net status`). `SavePath_OffMain` still models the code
+before it.
+
 ### 4. A save that stops waiting for a main thread still in our work is written before it is done (hypothesis)
 
 `SavePath_Late`, `NoOursWritten`, 4 steps. The main thread took the work but is still in it after 2 s, and the save's
@@ -1812,7 +1828,7 @@ Rig repro (both games on main's build, the host's ini with `bSaveOnTravel=1`, th
 | `Take` / `Timeout` | the main thread took it (ms), or the save thread runs it | yes (`main.cpp:218`, `228`) |
 | `Keep` | each stand-in kept or not, and why (not in a cell, deleted) | in part: "<k> of <n> friend(s)' stand-ins stay" (`RemotePlayers.cpp:2607`), no reason |
 | `Pick` / `Use` | the sweep's thread, and each loose ref it read through | no |
-| `SaveBegins` / `TakeFlagsOff` | the thread that let go of the holds, and `keptAlive` freed there | `keptAlive` yes (`SaveGuard.cpp:899-909`), the thread no |
+| `SaveBegins` / `TakeFlagsOff` | the thread that let go of the holds, and `keptAlive` freed there | `keptAlive` yes (`SaveGuard.cpp:899-909`); a hand-over to the main thread yes (`holdsPosted`) |
 
 ### Replay-testable code (SavePath)
 

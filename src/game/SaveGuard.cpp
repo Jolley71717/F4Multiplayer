@@ -12,6 +12,7 @@
 #include "game/Spawns.h"
 #include "game/ThroughSave.h"
 #include "game/WorkshopSync.h"
+#include "MainThread.h"
 #include "Text.h"
 
 #include <atomic>
@@ -80,6 +81,7 @@ namespace SaveGuard
 		std::uint32_t     savesBegun = 0;        // saves begun this run, the save number in keptHistory
 		std::uint32_t     keptAlive = 0;         // kept, and let go of by everything else while kept: freed with the flag, it would have stayed in the forms' map
 		std::uint32_t     keptAliveTold = 0;
+		std::uint32_t     holdsPosted = 0;       // times the flags came off off the main thread, the holds handed to it (ThroughSave::LetGo)
 		std::uint32_t     brokenForms = 0;       // entries of the forms' map a sweep found with no game vtable (freed memory), passed over
 		ThroughSave::History keptHistory;        // what the last saves kept, for the log of a broken entry
 
@@ -892,8 +894,11 @@ namespace SaveGuard
 			// Then each is let go of. One held by nothing else was deleted or let go of by its cell while kept: freed with the
 			// flag, it would have stayed in the forms' map, freed memory a later save would call into (GitHub #756). Freed
 			// here, with the flag off, the engine takes it out of the map as usual. Moved out first: a destructor that comes
-			// back into SaveGuard finds the list empty, never one being cleared.
-			const auto    letGo = std::exchange(held, {});
+			// back into SaveGuard finds the list empty, never one being cleared. Off the main thread (a save's or load's work
+			// its own thread took back, main.cpp's RunBeforeSaveOrLoad) the list is handed to the main thread instead
+			// (ThroughSave::LetGo): one let go of by its cell is ours alone, and its destructor must not run beside the main
+			// thread's work on that cell.
+			auto          letGo = std::exchange(held, {});
 			std::uint32_t last = 0;
 			for (const auto& ref : letGo) {
 				if (ref->QRefCount() == 1) {
@@ -905,6 +910,12 @@ namespace SaveGuard
 			}
 			keptAlive += last;
 			flagsTakenOff += static_cast<std::uint32_t>(back.size());
+			const auto count = letGo.size();
+			if (ThroughSave::LetGo(std::move(letGo), MainThread::IsMain(), [](std::function<void()> a_fn) { MainThread::Post(std::move(a_fn)); })) {
+				++holdsPosted;
+				REX::INFO("SaveGuard: the flags came off on a thread that is not the main thread; the {} reference(s) held through the save are let go of on the main thread ({} time(s))",
+					count, holdsPosted);
+			}
 			if (last != 0) {
 				REX::WARN("SaveGuard: {} reference(s) kept through the save were let go of by everything else while kept, and are freed only now that their flag is off ({} so far)", last, keptAlive);
 			}
@@ -1291,8 +1302,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted);
 	}
 }
