@@ -8670,18 +8670,30 @@ SH_MIN_WALK_S=${SH_MIN_WALK_S:-28}   # the shortest walk that holds every read w
 SH_PISTOL=${SH_PISTOL:-00004822}
 _sh_standin() { dc "$1" 'net status' | grep -oE "puppet=FF[0-9A-F]+" | head -1 | cut -d= -f2; }   # the other player's stand-in in that game
 _sh_walking() { case "$(dc "$1" walkto)" in "walking to"*) return 0;; esac; return 1; }
-# _sh_csv <host|vm> <file>: that game's legsprobe file, copied here
+# _sh_csv <host|vm> <file>: that game's legsprobe file, copied here (the copy here deleted first: a copy that fails leaves none)
 _sh_csv() {
+	rm -f "$2"
 	if [ "$1" = host ]; then cp -f "$HOST_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null
 	else scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:$VM_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null; fi
 }
+# _sh_csv_clear <host|vm>: deletes that game's legsprobe file before a probe starts, so a stop that writes nothing leaves no file of
+# an earlier run to be judged; false while one is still there
+_sh_csv_clear() {
+	if [ "$1" = host ]; then rm -f "$HOST_F4SE/F4Multiplayer_legs.csv"; [ ! -e "$HOST_F4SE/F4Multiplayer_legs.csv" ]
+	else
+		local p="\$env:USERPROFILE/$VM_F4SE/F4Multiplayer_legs.csv"   # PowerShell takes / in a path
+		[ "$(vmssh "Remove-Item -Force -LiteralPath \"$p\" -ErrorAction SilentlyContinue; Test-Path -LiteralPath \"$p\"")" = False ]
+	fi
+}
+# _sh_ms <seconds>: the same in whole ms (a setting may have a decimal point, which $(( )) refuses)
+_sh_ms() { awk -v s="$1" 'BEGIN{printf "%d", s * 1000 + 0.5}'; }
 # _sh_window <watcher> <stand-in> <seconds>: `anim` reads of the stand-in back to back for that long: the swing of its feet's
 # distance apart as drawn (SH_SWING: the largest less the smallest; SH_FEET the reads) and how many reads said moving=true
 # (SH_MOVING of SH_READS).
 _sh_window() {
 	local w=$1 si=$2 end a f feet=""
 	SH_MOVING=0; SH_READS=0
-	end=$(( $(date +%s%N) + $3 * 1000000000 ))
+	end=$(( $(date +%s%N) + $(_sh_ms "$3") * 1000000 ))
 	while [ "$(date +%s%N)" -lt "$end" ]; do
 		a=$(dc "$w" "anim $si")
 		f=$(field "$a" feet); is_num "$f" && feet="$feet $f"
@@ -8691,7 +8703,7 @@ _sh_window() {
 	SH_SWING=$(awk -v l="$feet" 'BEGIN{n=split(l,v," "); if (n < 2) {print ""; exit} lo=hi=v[1]+0; for (i=2;i<=n;i++) {if (v[i]+0<lo) lo=v[i]+0; if (v[i]+0>hi) hi=v[i]+0}; printf "%.1f", hi-lo}')
 }
 _sh_one() {
-	local walker=$1 watcher wp si walked=1 secs want cswing cfeet cmoving creads wsum ssum wfeet wgap sfeet sgap gapmax label="sneak_holster ($1 walks)"
+	local walker=$1 watcher wp si silabel probe="" r g walked=1 secs want cswing cfeet cmoving creads wsum ssum wfeet wgap sfeet sgap gapmax label="sneak_holster ($1 walks)"
 	watcher=$(other_game "$walker")
 	place "$walker" $SH_START; place "$watcher" $SH_WATCH_SPOT; sleep 3
 	si=$(_sh_standin "$watcher")
@@ -8700,9 +8712,15 @@ _sh_one() {
 	if [ "$SH_PISTOL" = "$TRAIL_PISTOL" ]; then _plain_10mm "$walker" sneak_holster
 	else dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2; fi
 	dc "$walker" "draw on" >/dev/null; sleep 2; dc "$walker" "sneak on" >/dev/null; sleep 2
-	# each reply says what it watches; "(no events out)" is a graph whose foot events it can't see (the step's window would be empty)
-	wp=$(dc "$walker" "legsprobe start me"); echo "  $label: the walker's probe: $wp"
-	wp=$(dc "$watcher" "legsprobe start $si"); echo "  $label: the watcher's probe: $wp"
+	# Each game's file of an earlier run is deleted first, and each reply checked (a probe that did not start or stop is a failed
+	# check, never a file from before). Each reply says what it watches, by the label its rows carry (strides.awk's WHO: "me", the
+	# stand-in's form id); "(no events out)" is a graph whose foot events it can't see (the step's window would be empty).
+	silabel=$(printf '%08X' "0x$si")
+	for g in "$walker" "$watcher"; do _sh_csv_clear "$g" || probe="$probe; $g's legsprobe file of an earlier run could not be deleted"; done
+	r=$(dc "$walker" "legsprobe start me"); echo "  $label: the walker's probe: $r"
+	case "$r" in "watching me="*) ;; *) probe="$probe; the walker's legsprobe start: '${r:-no reply}'";; esac
+	r=$(dc "$watcher" "legsprobe start $si"); echo "  $label: the watcher's probe: $r"
+	case "$r" in "watching $silabel="*) ;; *) probe="$probe; the watcher's legsprobe start: '${r:-no reply}'";; esac
 	bash "$RIG/walkto.sh" "$walker" $SH_WALK_TO 0.5 120 60 > "$A_OUT/sneakholster-$walker.log" 2>&1 & wp=$!
 	sleep 2.5
 	_sh_walking "$walker" || walked=0
@@ -8713,13 +8731,18 @@ _sh_one() {
 	sleep "$SH_SETTLE_S"   # the holster plays
 	_sh_window "$watcher" "$si" "$SH_AFTER_S"
 	_sh_walking "$walker" || walked=0
-	dc "$walker" "legsprobe stop" >/dev/null; dc "$watcher" "legsprobe stop" >/dev/null
+	# a stop that wrote its file says "<n> rows (<m> not kept: full) -> <path>"; none, or no rows, is a probe that failed
+	for g in "$walker" "$watcher"; do
+		r=$(dc "$g" "legsprobe stop"); echo "  $label: $g's probe stopped: $r"
+		[[ "$r" =~ ^([0-9]+)\ rows\ .*\ -\>\  ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] || probe="$probe; $g's legsprobe stop: '${r:-no reply}'"
+	done
 	wait "$wp" || rig_fault walk "$label: the walk arrived (real movement)" "$(tail -1 "$A_OUT/sneakholster-$walker.log")"
 	dc "$walker" "sneak off" >/dev/null
 	_sh_csv "$walker" "$A_OUT/sneakholster-$walker-walker.csv"; _sh_csv "$watcher" "$A_OUT/sneakholster-$walker-standin.csv"
 	# the marks are a moment apart in the two games (two dev calls): each file's window is from its own
-	wsum=$(awk -v MARK=holster -v SETTLE=$((SH_SETTLE_S * 1000)) -v WINDOW=$((SH_AFTER_S * 1000)) -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-walker.csv" 2>/dev/null)
-	ssum=$(awk -v MARK=holster -v SETTLE=$((SH_SETTLE_S * 1000)) -v WINDOW=$((SH_AFTER_S * 1000)) -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-standin.csv" 2>/dev/null)
+	# and each counts only the rows of the actor it watched (WHO)
+	wsum=$(awk -v MARK=holster -v WHO=me -v SETTLE="$(_sh_ms "$SH_SETTLE_S")" -v WINDOW="$(_sh_ms "$SH_AFTER_S")" -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-walker.csv" 2>/dev/null)
+	ssum=$(awk -v MARK=holster -v WHO="$silabel" -v SETTLE="$(_sh_ms "$SH_SETTLE_S")" -v WINDOW="$(_sh_ms "$SH_AFTER_S")" -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-standin.csv" 2>/dev/null)
 	echo "  $label: before the holster: feet apart:$cfeet (swing $cswing) moving=$cmoving/$creads"
 	echo "  $label: after the holster: feet apart:$SH_FEET (swing $SH_SWING) moving=$SH_MOVING/$SH_READS"
 	echo "  $label: steps in the window: the walker's own graph $wsum; its stand-in's $ssum"
@@ -8733,7 +8756,9 @@ _sh_one() {
 	expect_eq "$label: the mod holds the stand-in moving on every read after the holster (anim moving=)" "$SH_MOVING/$SH_READS" "$SH_READS/$SH_READS"
 	# Its graph's steps against the walker's own.
 	wfeet=$(field "$wsum" feet); wgap=$(field "$wsum" gap); sfeet=$(field "$ssum" feet); sgap=$(field "$ssum" gap)
-	if [ "$(field "$ssum" mark)" = - ] || [ -z "$ssum" ] || [ "$(field "$wsum" mark)" = - ] || [ -z "$wsum" ]; then
+	if [ -n "$probe" ]; then
+		fail "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "the probe failed: ${probe#; }"
+	elif [ "$(field "$ssum" mark)" = - ] || [ -z "$ssum" ] || [ "$(field "$wsum" mark)" = - ] || [ -z "$wsum" ]; then
 		fail "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "no window: walker '$wsum', stand-in '$ssum' (a legsprobe file did not come back, or has no holster mark)"
 	elif ! is_int "$wfeet" || [ "$wfeet" -lt 2 ]; then
 		warn "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "the walker's own graph took $wfeet steps in the $SH_AFTER_S s: the probe can't tell a walk from a glide"

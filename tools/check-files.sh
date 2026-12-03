@@ -252,15 +252,20 @@ fi
 
 # The step counter (tools/rig/strides.awk: sneak_holster's probe of the walker's own graph and of its stand-in) on made-up legsprobe
 # rows: steps every 800 ms through a 4 s window from 1 s after the mark are 6 steps with no stretch over 800 ms; the same with none
-# between 1 s and 3.8 s after the mark (a pose held) is a 3200 ms stretch; with no mark there is no window.
+# between 1 s and 3.8 s after the mark (a pose held) is a 3200 ms stretch; with no mark there is no window. Only the named actor's
+# rows count: another actor's steps between them (every 800 ms, 400 ms off) change nothing, and a file whose rows are all another
+# actor's has no steps (a stale or wrong file is no walk).
 if command -v gawk >/dev/null 2>&1; then
-	for c in "0 1 feet=6 gap=800" "1 1 feet=3 gap=3200" "0 0 feet=0 gap=-"; do
+	for c in "0 1 FF000ABC feet=6 gap=800" "1 1 FF000ABC feet=3 gap=3200" "0 0 FF000ABC feet=0 gap=-" "0 1 FF000DEF feet=0 gap=4000"; do
 		set -- $c
 		out=$(gawk -v hold="$1" -v marked="$2" 'BEGIN { print "ms,who,kind,name,value,taken,thread"
 				if (marked) print "10000.000,-,mark,holster,,-1,main"
-				for (t = 9400; t < 16000; t += 800) if (!(hold && t > 11000 && t < 13800)) printf "%.3f,p1,out,%s,,-1,job\n", t, (t / 800) % 2 ? "FootLeft" : "FootRight" }' |
-			gawk -v MARK=holster -v SETTLE=1000 -v WINDOW=4000 -f tools/rig/strides.awk)
-		grep -q "^$3 $4 " <<<"$out" || fail tools/rig/strides.awk "the step counter's self-test: hold $1, mark $2 should give '$3 $4', got: ${out:-nothing}"
+				for (t = 9400; t < 16000; t += 800) {
+					if (!(hold && t > 11000 && t < 13800)) printf "%.3f,FF000ABC,out,%s,,-1,job\n", t, (t / 800) % 2 ? "FootLeft" : "FootRight"
+					printf "%.3f,me,out,%s,,-1,job\n", t + 400, (t / 800) % 2 ? "FootRight" : "FootLeft"
+				} }' |
+			gawk -v MARK=holster -v WHO="$3" -v SETTLE=1000 -v WINDOW=4000 -f tools/rig/strides.awk)
+		grep -q "^$4 $5 " <<<"$out" || fail tools/rig/strides.awk "the step counter's self-test: hold $1, mark $2, who $3 should give '$4 $5', got: ${out:-nothing}"
 	done
 else
 	missing_tool tools/rig/strides.awk gawk
