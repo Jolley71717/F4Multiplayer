@@ -1,7 +1,7 @@
 {
- "release": "0.27.0",
+ "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T01:40:45+00:00",
+ "updated": "2026-12-03T14:32:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -404,7 +404,7 @@
    "title": "Call to Arms: Scribe Haylen killed by ferals in one game; every time they host after, the Brotherhood turns hostile and the quest fails, even after reloading saves",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 763
   },
@@ -908,6 +908,14 @@
    "stage": 7,
    "note": "",
    "pr": 302
+  },
+  {
+   "id": "5gasf",
+   "title": "Save: sweep can call into a ref the main thread frees, when the save thread runs our pre-save work",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "5if6",
@@ -1433,7 +1441,7 @@
    "title": "0.28.0-rc1 soak: landfill fight's creatures dead in the host's game, alive in the VM's after its restart (quest actors check)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 7,
    "note": "",
    "pr": 772
   },
@@ -1979,7 +1987,7 @@
    "title": "Shared radiant: friend's run fails where the friend's game holds the settlement with its own untold job",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Rig-tested: both Far Harbor attacks shared as the host's run; ready for merge",
    "pr": 754
   },
@@ -2631,11 +2639,19 @@
    "note": ""
   },
   {
+   "id": "h9x5s",
+   "title": "Stand-in fire hold is a 1.5 s window: a late fire escapes (spin-up/charge guns)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "haost",
    "title": "Host's game crashes on every autosave or quicksave in a 2-player session (0.27.0, GitHub 756)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "A crash at quicksaves and autosaves: a fix with extra logging is built; it could not be reproduced on our test machines.",
    "pr": 764
   },
@@ -2941,6 +2957,14 @@
    "pr": 480
   },
   {
+   "id": "iq9ln",
+   "title": "Neutral stand-in trails can hit actors for 0 damage (no inert copy room)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "iqd6",
    "title": "Curie's quest: a friend who carries it on after stage 300 keeps her pre-swap aliases, so 500 and 600 act on an empty alias",
    "kind": "bug",
@@ -3011,6 +3035,14 @@
    "note": ""
   },
   {
+   "id": "j6132",
+   "title": "Friend's automatic or multi-round gun shows fewer tracers than shots",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "j802",
    "title": "Power Play 8 hostile hold waits on all three gangs, allies included",
    "kind": "bug",
@@ -3036,6 +3068,14 @@
    "stage": 7,
    "note": "Fixed in 0.9.0 and tested on two real games, in and out of power armor.",
    "desc": "A friend downed in power armor was not shown downed on the host's screen: the empty frame lay crumpled on the road while the friend's character stood elsewhere. 0.9.0 makes a downed friend's character lie where they are, and you can walk over to revive them."
+  },
+  {
+   "id": "j9wer",
+   "title": "TLA CI time limits near the job cap (334 of 350 min)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "jbqf",
@@ -3178,6 +3218,14 @@
    "note": ""
   },
   {
+   "id": "kex59",
+   "title": "Save: 764's held refs let go off the main thread at a second save in one loading screen",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kgr0",
    "title": "Some NPCs appear in the wrong place or stacked on each other",
    "kind": "bug",
@@ -3300,6 +3348,14 @@
    "pr": 621
   },
   {
+   "id": "l0r1j",
+   "title": "Dev channel click: place the spot again just before the press",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "l15g",
    "title": "Shared rolls: a respawned NPC is rebuilt as the same roll, so a legendary spot stays legendary for the whole session",
    "kind": "bug",
@@ -3351,7 +3407,7 @@
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "Fixed and tested in two games: a knocked-down protected NPC stays with its game and isn't counted as a friend's kill",
    "pr": 766
   },
@@ -3482,6 +3538,14 @@
    "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
    "pr": 489,
    "partial": "0.19.0"
+  },
+  {
+   "id": "m5ffn",
+   "title": "TLA WeaponFire: a taken attack can send no WeaponFire",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "mc0s",
@@ -3654,6 +3718,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Planned for 1.0"
+  },
+  {
+   "id": "n0r44",
+   "title": "Stand-in glides ~2 s in its sneak idle after a friend holsters mid sneak-walk; HolsterWatch takes the idle's fidget for a stride",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "n22z",
@@ -4598,11 +4670,27 @@
    "pr": 202
   },
   {
+   "id": "tbwmr",
+   "title": "Host crash (engine only) re-entering Corvega after the rig's resurrect + resetinterior: MovementPlannerAgentNavmeshBounds::GetAgentType",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "tdywy",
+   "title": "Save: a queued save is written after 4 s while our pre-save work still runs",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "tevk3",
    "title": "Drops: a second grant in the same frame overwrites the take in progress (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Reproduced (injected server stall); fix rig-tested",
    "pr": 758
   },
@@ -5626,7 +5714,7 @@
    "title": "Containers: two players taking the last item at once both keep it; copies can differ (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Reproduced on the rig; fix in progress",
    "pr": 760
   },
