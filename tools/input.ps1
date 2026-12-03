@@ -16,11 +16,21 @@
 # SetCursorPos makes no raw mouse movement: the camera does not turn. The dev channel's `click` keeps the cursor where it is
 # when it is over the game's window, so -Spot before a `click` places that click too.
 #
+# The cursor can move between the placing and the press. The game, in front, pulls it into the middle half of its client area
+# on its next frame (measured 2026-12-02: a cursor set at -1000,300 beside a window at -3440,0 2560x1440 was at -1521,360 one
+# frame later); while the game is not in front nothing holds it, and a person using the PC moves it. The 0.28.0-rc1 soak
+# (2026-12-02) placed the cursor, then won the front, waited 400 ms and checked once: with the host in use (another window in
+# front, the game unfocused) the cursor was found off the game twice and the run stopped, and the second refusal named the
+# point the game had already pulled it back to (the cursor was read again for the line). So the front is won first, the spot
+# is placed again just before each press, a game frame is let pass, and the reading that is checked is the one a refusal
+# names; a press whose spot won't hold after 5 tries is refused with the game's window and client area, the front window and
+# the DPI awareness, so a failure explains itself.
+#
 # The host is the maintainer's own PC: input from here must never land anywhere but the game. No click or key is sent when
 #   - Fallout 4 is not running: exit 2;
 #   - for -Click / -RightClick: no point of the game's client area is free (spot=covered), its window is parked off every
-#     screen (spot=offscreen) or it has no window (spot=nogame), or, checked again just before each press, the window under
-#     the cursor is not the game's: exit 3;
+#     screen (spot=offscreen) or it has no window (spot=nogame), or, placed again just before each press, the cursor won't
+#     stay on a point of the game's client area with the game's window under it (5 tries): exit 3;
 #   - for -Key: the game is not the foreground window (checked before each press): exit 4.
 # Each prints one line starting "input=refused". -Spot sends no input and always exits 0 with its spot= line.
 param(
@@ -57,6 +67,9 @@ public static class F4Input {
 	[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 	[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 	[DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint mapType);
+	[DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+	[DllImport("user32.dll")] public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr context);
+	[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hWnd);
 }
 '@
 
@@ -95,14 +108,29 @@ function Get-ClientArea([IntPtr]$w) {
 	[pscustomobject]@{ Left = $o.X; Top = $o.Y; Right = $o.X + $cr.Right; Bottom = $o.Y + $cr.Bottom }
 }
 
-# Is the cursor on the game's client area, with the game's own window under it? (a press there reaches the game)
+# Is the cursor on the game's client area, with the game's own window under it? (a press there reaches the game) One reading of
+# the cursor: Ok, and Seen, what was at that very point (a refusal names it, never a second reading).
 function Test-CursorOnGame($game) {
-	$a = Get-ClientArea $game.MainWindowHandle
-	if (-not $a) { return $false }
 	$c = New-Object F4Input+POINT
 	[F4Input]::GetCursorPos([ref]$c) | Out-Null
-	$inside = $c.X -ge $a.Left -and $c.X -lt $a.Right -and $c.Y -ge $a.Top -and $c.Y -lt $a.Bottom
-	$inside -and (Get-RootAt $c.X $c.Y).ProcessId -eq $game.Id
+	$a = Get-ClientArea $game.MainWindowHandle
+	$at = Get-RootAt $c.X $c.Y
+	$inside = [bool]$a -and $c.X -ge $a.Left -and $c.X -lt $a.Right -and $c.Y -ge $a.Top -and $c.Y -lt $a.Bottom
+	$seen = "the cursor $($c.X),$($c.Y) $(if ($inside) { 'on' } else { 'off' }) the game's client area, over $(Get-WindowName $at.Window $at.ProcessId)"
+	[pscustomobject]@{ Ok = ($inside -and $at.ProcessId -eq $game.Id); Seen = $seen }
+}
+
+# Where things were, for a refusal: the game's window and client area, the front window, this script's DPI awareness and the
+# game window's DPI (window and cursor coordinates agree only when both sides see the same pixels).
+function Get-ClickState($game) {
+	$w = $game.MainWindowHandle
+	$r = New-Object F4Input+RECT
+	[F4Input]::GetWindowRect($w, [ref]$r) | Out-Null
+	$a = Get-ClientArea $w
+	$client = if ($a) { "$($a.Left),$($a.Top) to $($a.Right),$($a.Bottom)" } else { 'none' }
+	$aware = try { switch ([F4Input]::GetAwarenessFromDpiAwarenessContext([F4Input]::GetThreadDpiAwarenessContext())) { 0 { 'unaware' } 1 { 'system aware' } 2 { 'per-monitor aware' } default { 'unknown' } } } catch { 'unknown' }
+	$dpi = try { [F4Input]::GetDpiForWindow($w) } catch { 'unknown' }
+	"the game's window $($r.Left),$($r.Top) to $($r.Right),$($r.Bottom), its client area $client, in front: $(if (Test-GameInFront $game) { 'the game' } else { Get-FrontName }), DPI: this script $aware, the game's window $dpi"
 }
 
 # Puts the cursor on a point of the game's client area that the game itself has under it: the cursor's own point when it is
@@ -161,7 +189,7 @@ if (-not $game) {
 if ($Spot) { Set-ClickSpot $game; exit 0 }
 
 # A click's spot is checked before anything is sent: a refused click sends nothing at all, not even the Alt tap below (which
-# goes to whatever window is in front). Checked again before each press.
+# goes to whatever window is in front). Placed again before each press (Confirm-ClickSpot).
 if ($Click -or $RightClick) {
 	$s = Set-ClickSpot $game
 	if ($s -notlike 'spot=ok*' -and $s -notlike 'spot=moved*') { "input=refused ($s): no click was sent"; exit 3 }
@@ -170,18 +198,41 @@ if ($Click -or $RightClick) {
 
 # Windows only lets the foreground process change the foreground window; Alt held across the call lifts that. Its release
 # comes after the game has the front, so it goes to the game. Not done when the game is in front already (the rig's scripts
-# bring it to the front through the dev channel first, so this is the rare case).
-if (-not (Test-GameInFront $game)) {
+# bring it to the front through the dev channel first, so this is the rare case). Waited for (up to a second), then a little
+# more for the game's first frames in front, where it takes the mouse and pulls the cursor onto itself; the spot is placed after.
+function Set-GameInFront($game) {
+	if (Test-GameInFront $game) { return }
 	[F4Input]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
 	[F4Input]::SetForegroundWindow($game.MainWindowHandle) | Out-Null
 	[F4Input]::keybd_event(0x12, 0, 0x0002, [UIntPtr]::Zero)
-	Start-Sleep -Milliseconds 400
+	for ($t = 0; $t -lt 20 -and -not (Test-GameInFront $game); $t++) { Start-Sleep -Milliseconds 50 }
+	Start-Sleep -Milliseconds 150
+}
+Set-GameInFront $game
+
+# Just before a press: the game in front again if it lost it, the spot placed again (the cursor may have moved since: see the
+# top), a game frame let pass, and the cursor checked where it is then. Up to 5 tries a quarter second apart, so a mouse
+# moved for a moment (by a person, or by the game taking it) is outlasted, and one kept moving is not fought for long. $null
+# when it holds, else the refusal's reason: each try's spot and what was under the cursor after it, and Get-ClickState.
+function Confirm-ClickSpot($game) {
+	$tries = @()
+	for ($t = 1; $t -le 5; $t++) {
+		if ($t -gt 1) { Start-Sleep -Milliseconds 250 }
+		Set-GameInFront $game
+		$s = Set-ClickSpot $game
+		if ($s -notlike 'spot=ok*' -and $s -notlike 'spot=moved*') { $tries += "try ${t}: $s"; continue }
+		Start-Sleep -Milliseconds 50
+		$check = Test-CursorOnGame $game
+		if ($check.Ok) { return $null }
+		$tries += "try ${t}: $s, then $($check.Seen)"
+	}
+	"the cursor would not stay on the game's client area ($($tries -join '; ')); $(Get-ClickState $game)"
 }
 
 for ($i = 0; $i -lt $Times; $i++) {
-	if (($Click -or $RightClick) -and -not (Test-CursorOnGame $game)) {
-		$c = New-Object F4Input+POINT; [F4Input]::GetCursorPos([ref]$c) | Out-Null; $at = Get-RootAt $c.X $c.Y
-		"input=refused (press $($i + 1) of ${Times}: the cursor $($c.X),$($c.Y) is not on the game's client area, it is over $(Get-WindowName $at.Window $at.ProcessId)): no click was sent"; exit 3
+	if ($Click -or $RightClick) {
+		$why = Confirm-ClickSpot $game
+		if ($why) { "input=refused (press $($i + 1) of ${Times}: $why): no click was sent"; exit 3 }
 	}
 	if ($Click) {
 		[F4Input]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)  # left down
