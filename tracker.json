@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T23:15:32+00:00",
+ "updated": "2026-12-03T23:42:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -298,8 +298,9 @@
    "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
+   "stage": 2,
+   "note": "Proven by code trace; fixed: builds and wires stay open through a failed link and are asked again after the rejoin. In review.",
+   "pr": 789
   },
   {
    "id": "1mj3s",
@@ -4951,8 +4952,9 @@
    "title": "Shared workshop: an answer later than 15 s leaves the piece twice in the server's book (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
+   "stage": 2,
+   "note": "Reproduced on the rig; fixed: a late answer is still matched and adopted. In review.",
+   "pr": 789
   },
   {
    "id": "uyru",
@@ -5703,8 +5705,9 @@
    "title": "Shared workshop: a build asked into a failing link vanishes (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Taken on with the other workshop link findings: one fix for a build request and answer that survive a failing link."
+   "stage": 2,
+   "note": "Proven by code trace; fixed: builds and wires stay open through a failed link and are asked again after the rejoin. In review.",
+   "pr": 789
   },
   {
    "id": "zc9n",
