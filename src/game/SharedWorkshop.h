@@ -145,6 +145,10 @@ namespace SharedWorkshop
 		std::size_t          reasked = 0; // builds taken as refused, their pieces still ours: asked again
 		std::size_t          forgotten = 0;  // scraps, stores, moves, repairs and settlers' jobs: nothing of ours is lost with them
 	};
+
+	class Requests
+	{
+	public:
 		// A request sent: its number, or none when too many wait.
 		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now)
 		{

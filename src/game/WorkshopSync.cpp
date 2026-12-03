@@ -199,6 +199,7 @@ namespace WorkshopSync
 		// whether a piece of ours waits for the host's answer (its moves and scraps are not reported meanwhile).
 		bool HandOver(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench);
 		bool IsPendingPiece(std::uint32_t a_id);
+		bool IsReportedPiece(std::uint32_t a_id);  // ...waits as a build asked again that we had kept and reported as ours
 		// A friend's own pieces at the host's settlements put away (PutAway, defined below): whether this workbench is one whose
 		// pieces of ours are, and all of them shown again.
 		bool PutsAwayAt(std::uint32_t a_bench);
@@ -817,7 +818,7 @@ namespace WorkshopSync
 			if (Drops::OnScrapped(id, a_bench ? a_bench->GetFormID() : 0)) {
 				return;
 			}
-			if (IsPendingPiece(id) && !requests.IsReported(id)) {
+			if (IsPendingPiece(id) && !IsReportedPiece(id)) {
 				return;  // never reported placed: nothing to report scrapped (the host's piece, if made, stands)
 			}
 			// The wires strung to it go with it: the game takes them away and tells of no scrap of theirs.
@@ -6229,6 +6230,8 @@ namespace WorkshopSync
 			}
 			return std::ranges::any_of(adoptLater, [&](const auto& a_later) { return a_later.first.piece == a_id; });  // answered, not yet ours to adopt: still not ours to report
 		}
+
+		bool IsReportedPiece(std::uint32_t a_id) { return requests.IsReported(a_id); }
 
 		const char* PendingNoticeOf(std::uint32_t a_id)
 		{
