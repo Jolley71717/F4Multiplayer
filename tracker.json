@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T14:32:45+00:00",
+ "updated": "2026-12-03T19:42:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2643,8 +2643,9 @@
    "title": "Stand-in fire hold is a 1.5 s window: a late fire escapes (spin-up/charge guns)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Not seen on the rig with spin-up or charge guns; fix parked until a game shows it.",
+   "pr": 785
   },
   {
    "id": "haost",
@@ -2961,8 +2962,9 @@
    "title": "Neutral stand-in trails can hit actors for 0 damage (no inert copy room)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Merged: proven on the rig, stand-in shots with no room for a harmless copy now pass through people.",
+   "pr": 784
   },
   {
    "id": "iqd6",
@@ -3420,6 +3422,14 @@
    "note": "Request: show if a friend is above or below you"
   },
   {
+   "id": "lc73c",
+   "title": "GitHub blocks pull_request_target by default since 2026-12-02: review-label and vet-label never start (needs an Actions policy, maintainer setting)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "lisn",
    "title": "NPC hits on a stand-in by an attacker the victim can't see (or friendly fire) still skip the victim's perks",
    "kind": "bug",
@@ -3724,8 +3734,9 @@
    "title": "Stand-in glides ~2 s in its sneak idle after a friend holsters mid sneak-walk; HolsterWatch takes the idle's fidget for a stride",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Two causes: wrong speed for a crouched stand-in with its weapon away, and restarts at the holster. Fix rig-tested both ways (12/0); in review.",
+   "pr": 786
   },
   {
    "id": "n22z",
@@ -4674,8 +4685,9 @@
    "title": "Host crash (engine only) re-entering Corvega after the rig's resurrect + resetinterior: MovementPlannerAgentNavmeshBounds::GetAgentType",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "The rig no longer raises dead raiders; two runs in a row passed.",
+   "pr": 782
   },
   {
    "id": "tdywy",
