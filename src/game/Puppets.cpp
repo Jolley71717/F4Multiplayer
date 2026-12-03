@@ -822,13 +822,17 @@ namespace Puppets
 			// graph is in its moving state; it goes the way they go. Crouched with the weapon away, at the Speed the owner's
 			// own graph plays at that pace (Gait::GraphSpeed): the reported speed is far under it there, and slowed that
 			// blend all but stops the legs. Away is the engine's kSheathed or kWantToDraw: a weapon on its way out or back is
-			// still in the weapon-drawn graph, which is fed the reported speed as its owner's is. The engine's Speed channel
-			// writes over this one on every animation update (GraphChannels.h): PostChannelsHook writes the same after it, from
-			// sneakWeaponAway. Pitch moves nothing on an NPC (its blend is weighted by IsPlayer); it is set so a reading shows
-			// what arrived. The arms follow the aim point (Aim).
+			// still in the weapon-drawn graph, which is fed the reported speed as its owner's is. Only a friend's stand-in out of
+			// power armor (Gait::OwnersSneak, where the line was measured); a mirrored NPC and power armor as before. The engine's
+			// Speed channel writes over this one on every animation update (GraphChannels.h): PostChannelsHook writes the same
+			// after it, from sneakWeaponAway. Pitch moves nothing on an NPC (its blend is weighted by IsPlayer); it is set so a
+			// reading shows what arrived. The arms follow the aim point (Aim).
 			const auto weaponState = WeaponStateOf(a_actor);
 			const bool weaponAway = weaponState == DrawMatch::State::kSheathed || weaponState == DrawMatch::State::kWantToDraw;
-			const bool sneakAway = sneaking && humanoid && weaponAway && sneakSpeed.load(std::memory_order_relaxed);
+			const bool standIn = a_puppet.kind == Kind::kPlayer;
+			// Looked up only for a crouched stand-in (an extra data search).
+			const bool inArmor = standIn && sneaking && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kPowerArmor);
+			const bool sneakAway = Gait::OwnersSneak(standIn, inArmor, humanoid, sneaking, weaponAway) && sneakSpeed.load(std::memory_order_relaxed);
 			graph->SetGraphVariableFloat(speedVar, moving ? Gait::GraphSpeed(motion.speed, sneakAway) : 0.0f);
 			graph->SetGraphVariableFloat(directionVar, motion.direction);
 			graph->SetGraphVariableFloat(pitchVar, motion.pitch);

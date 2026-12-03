@@ -576,9 +576,10 @@
   fed more than the speed they report there (78.6 + 0.768 × it, measured on the rig: 99 at 27, 122.7 at 57, 199.7 at
   155), so a stand-in fed the reported speed held one crouched pose and slid, worst at a slow walk and in the 17 s
   enter clip. Puppets' post-channel write (the Speed the graph steps with: the engine's channel overwrites what is set
-  before it) feeds a crouched humanoid with its weapon away that same mapping, and every other stand-in the reported
-  speed as before; `sneakwalk reported` turns it off to compare. The weapon-drawn sneak is fed what its owner's is,
-  the reported speed.
+  before it) feeds a friend's stand-in crouched with its weapon away, out of power armor (where the line was measured),
+  that same mapping from the set-off pace up (`MoveSync::START`: slowing to a stop under it, the reported speed), and
+  everything else (a mirrored NPC that sneaks, power armor) the reported speed as before; `sneakwalk reported` turns it
+  off to compare. The weapon-drawn sneak is fed what its owner's is, the reported speed.
 - A draw or a holster while the stand-in moves sends nothing: the graph enters the other locomotion moving or
   standing as `iSyncIdleLocomotion` says, which is set every frame. A start sent again there (once at the holster,
   then while a thigh bone looked still for 0.6 s) replayed the stand-to-walk clip from standing each time: holds of

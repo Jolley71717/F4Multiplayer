@@ -3979,7 +3979,8 @@ namespace DevCommands
 				return "error: usage: event <refHex> <eventName>";
 			}
 			const auto holder = static_cast<RE::IAnimationGraphManagerHolder*>(ref);
-			return holder->NotifyAnimationGraphImpl(RE::BSFixedString{ args[1] }) ? "ok" : "rejected";
+			// A copy: BSFixedString reads a view up to a NUL, which for a name with more after it is the rest of the line.
+			return holder->NotifyAnimationGraphImpl(RE::BSFixedString{ std::string{ args[1] }.c_str() }) ? "ok" : "rejected";
 		}
 
 		// throw <actorHex>: the actor performs the engine's throw action (ActionThrow 00004E32) with the throwable it holds,

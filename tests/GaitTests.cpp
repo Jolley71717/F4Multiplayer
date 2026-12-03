@@ -738,6 +738,37 @@ TEST("gait: a crouched stand-in with its weapon away is fed the Speed its owner'
 	CHECK(Gait::GraphSpeed(0.0f, true) == 0.0f);  // standing stays standing
 }
 
+TEST("gait: a crouched stand-in under the set-off pace is fed no more than the reported speed")
+{
+	// Under MoveSync::START it is not set off, or slows to a stop (it stops under MoveSync::STOP): its legs do not quicken as
+	// it comes to a stand, nor on the frame after a stop.
+	for (float reported = 0.0f; reported < MoveSync::START; reported += 0.25f) {
+		CHECK(Gait::GraphSpeed(reported, true) == reported);
+		CHECK(Gait::GraphSpeed(reported, true) <= Gait::GraphSpeed(reported, false));
+	}
+	CHECK(Gait::GraphSpeed(MoveSync::STOP, true) == MoveSync::STOP);
+	CHECK(Gait::GraphSpeed(24.9f, true) == 24.9f);
+	CHECK(Gait::GraphSpeed(1.0f, true) == 1.0f);
+	// From the set-off pace up, the line.
+	CHECK(Gait::GraphSpeed(MoveSync::START, true) == Gait::SNEAK_BASE + Gait::SNEAK_SLOPE * MoveSync::START);
+}
+
+TEST("gait: only a friend's stand-in out of power armor, crouched with its weapon away, is fed its owner's sneak Speed")
+{
+	// player stand-in, in power armor, humanoid, sneaking, weapon away
+	CHECK(Gait::OwnersSneak(true, false, true, true, true));
+	CHECK(!Gait::OwnersSneak(false, false, true, true, true));  // a mirrored NPC crouched (NpcSync's kSneaking): as before
+	CHECK(!Gait::OwnersSneak(true, true, true, true, true));    // a stand-in in power armor: as before
+	CHECK(!Gait::OwnersSneak(false, true, true, true, true));
+	CHECK(!Gait::OwnersSneak(true, false, false, true, true));  // not a humanoid graph
+	CHECK(!Gait::OwnersSneak(true, false, true, false, true));  // standing
+	CHECK(!Gait::OwnersSneak(true, false, true, true, false));  // its weapon drawn
+	// A mirrored NPC at a sneak's pace keeps the reported speed.
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(false, false, true, true, true)) == 60.0f);
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(true, true, true, true, true)) == 60.0f);
+	CHECK(Gait::GraphSpeed(60.0f, Gait::OwnersSneak(true, false, true, true, true)) > 120.0f);
+}
+
 TEST("gait: every other humanoid's graph is fed the reported speed as it was")
 {
 	// The weapon-drawn sneak (79.6 on the rig, the owner's own graph fed the same), and anything upright.
