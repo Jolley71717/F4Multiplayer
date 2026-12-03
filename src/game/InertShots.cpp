@@ -74,6 +74,7 @@ namespace InertShots
 		{
 			RE::ProjectileHandle handle;  // the engine's own, from the launch
 			Clock::time_point    launched;
+			InertImpact::Listing flying;  // its listing on the Flying list, if it has one (ListFlying): taken off once the shot is gone
 		};
 		std::mutex            liveLock;
 		std::vector<Live>     live;  // under liveLock
@@ -125,6 +126,61 @@ namespace InertShots
 		// Of copies, those of a plain record (one that goes off nowhere): a stand-in's trail's base, which passes through
 		// bodies (InertImpact.h). Added under copyLock, read with none by the impact check on the engine's threads.
 		InertImpact::Trails<InertShot::MAX_COPIES + InertShot::MAX_SENT_COPIES> trailCopies;
+
+		// A stand-in's plain bullet or beam that flew from no trail's copy (InertImpact::Lists: a neutral launch, a copy of a
+		// record that goes off): the projectile itself, which passes through bodies all the same. Read with no lock by the
+		// impact check. Every one listed is kept in live and taken off when it is gone (Frame, BeforeSave; a load clears
+		// all), by its own listing (InertImpact::Listing), so the engine's next projectile at the same address and form id,
+		// made before the gone one is seen gone, keeps its own listing; its life is only the guard against a missed one.
+		InertImpact::Flying<MAX_LIVE> flyingTrails{ InertShot::MAX_LIFE };
+		std::atomic<std::uint32_t>    flyingListed{ 0 };   // projectiles put on it
+		std::atomic<std::uint32_t>    flyingEvicted{ 0 };  // ... of those, still flying when a newer one took their slot (they hit again)
+
+		std::chrono::milliseconds SinceEpoch(Clock::time_point a_at)
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(a_at.time_since_epoch());
+		}
+
+		// A projectile as the Flying list knows it (InertImpact::Flyer): its address, form id, shooter's handle and base. Only
+		// plain reads of the projectile: asked on the engine's job threads too.
+		InertImpact::Flyer FlyerOf(RE::Projectile* a_projectile)
+		{
+			return { .projectile = a_projectile, .id = a_projectile->GetFormID(), .shooter = a_projectile->shooter.get_handle(), .base = a_projectile->GetObjectReference() };
+		}
+
+		// Puts what a launch made (a_out) on the Flying list when InertImpact::Lists says so: a stand-in's (a_standIn) launch of
+		// a plain bullet or beam (a_record, the stand-in's own gun's) whose base is no trail's copy (a_madeFrom: what it was
+		// made from). The listing it made (none: nothing listed), which Keep holds to take it off once the shot is gone.
+		InertImpact::Listing ListFlying(RE::ProjectileHandle* a_out, bool a_standIn, const RE::BGSProjectile* a_record, const RE::BGSProjectile* a_madeFrom)
+		{
+			if (!a_out || !a_record) {
+				return {};
+			}
+			const bool plain = InertShot::IsPlainTrail(a_record->data.flags) && !InertShot::GoesOff(a_record->data.flags, a_record->data.explosionType != nullptr);
+			if (!InertImpact::Lists(a_standIn, plain, trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_madeFrom)))) {
+				return {};
+			}
+			const RE::NiPointer<RE::Projectile> made = a_out->get();
+			const auto                          projectile = made.get();
+			if (!projectile) {
+				return {};
+			}
+			const auto added = flyingTrails.Add(FlyerOf(projectile), SinceEpoch(Clock::now()));
+			if (added.evicted) {
+				flyingEvicted.fetch_add(1, std::memory_order_relaxed);
+			}
+			flyingListed.fetch_add(1, std::memory_order_relaxed);
+			return added.listing;
+		}
+
+		// A kept shot is gone (the engine deleted it, or we ended it or handed it to a load): its own listing off the Flying
+		// list. A newer shot the engine made at its address and form id meanwhile was listed anew and stays listed.
+		void Gone(const Live& a_live)
+		{
+			if (a_live.flying) {
+				flyingTrails.Forget(a_live.flying);
+			}
+		}
 
 		// Whose room a copy is made in, if one is to be made: a stand-in's own gun's record's, a record a friend's shot named
 		// (Expect, main thread), or none (only one there already is looked up).
@@ -259,8 +315,10 @@ namespace InertShots
 		// An engine caller's launch that we cannot make inert (no room for a copy, the live list full, the engine made nothing from
 		// the copy): the engine's weapon fire reads the projectile it asked for unchecked and crashes on an empty handle
 		// (InertShot::MayComeBackEmpty), so the engine's own record is launched, and what it made has no blast and no damage, and
-		// is ended with the inert ones (Keep, over the cap: there are few of these). a_data's record is the engine's again.
-		RE::ProjectileHandle* LaunchNeutral(RE::ProjectileHandle* a_out, RE::ProjectileLaunchData* a_data, RE::BGSProjectile* a_base, const char* a_why)
+		// is ended with the inert ones (Keep, over the cap: there are few of these). a_data's record is the engine's again. A
+		// stand-in's (a_standIn) plain bullet or beam so launched passes through bodies as its inert trail would have
+		// (ListFlying): its damage zeroed, it would still hit, and an NPC react or turn on the stand-in.
+		RE::ProjectileHandle* LaunchNeutral(RE::ProjectileHandle* a_out, RE::ProjectileLaunchData* a_data, RE::BGSProjectile* a_base, const char* a_why, bool a_standIn)
 		{
 			a_data->projectileBase = a_base;
 			const auto result = continuation(a_out, a_data);
@@ -268,14 +326,17 @@ namespace InertShots
 			if (a_out) {
 				made = a_out->get();
 			}
+			InertImpact::Listing listed;
 			if (const auto projectile = made.get()) {
 				projectile->explosion = nullptr;
 				projectile->damage = 0.0f;
-				Keep({ .handle = *a_out, .launched = Clock::now() });
+				listed = ListFlying(a_out, a_standIn, a_base, a_base);
+				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed });
 			}
 			neutralLaunched.fetch_add(1, std::memory_order_relaxed);
 			if (neutralLogged.fetch_add(1) < 20) {
-				REX::WARN("InertShots: a launch of {:08X} that could not be made inert ({}) flew as the engine's, with no blast and no damage{}", a_base->GetFormID(), a_why, made ? "" : " (the engine made none)");
+				REX::WARN("InertShots: a launch of {:08X} that could not be made inert ({}) flew as the engine's, with no blast and no damage{}", a_base->GetFormID(), a_why,
+					!made ? " (the engine made none)" : listed ? ", passing through bodies as a trail" : "");
 			}
 			return result;
 		}
@@ -368,7 +429,7 @@ namespace InertShots
 					*ourNote = "refused (live list full)";
 				}
 				if (!InertShot::MayComeBackEmpty(ours)) {
-					return LaunchNeutral(a_out, a_data, base, "the live list is full");
+					return LaunchNeutral(a_out, a_data, base, "the live list is full", standIn);
 				}
 				if (a_out) {
 					a_out->reset();
@@ -395,7 +456,7 @@ namespace InertShots
 					*ourNote = "refused (no inert copy)";
 				}
 				if (!InertShot::MayComeBackEmpty(ours)) {
-					return LaunchNeutral(a_out, a_data, base, "no inert copy of the record to be had");
+					return LaunchNeutral(a_out, a_data, base, "no inert copy of the record to be had", standIn);
 				}
 				if (a_out) {
 					a_out->reset();
@@ -427,7 +488,7 @@ namespace InertShots
 			}
 			if (!InertShot::MayComeBackEmpty(ours) && (!a_out || !a_out->get())) {
 				// The engine made nothing from the copy: its caller would crash on that, so the engine's own record flies instead.
-				return LaunchNeutral(a_out, a_data, base, "the engine made no projectile from the copy");
+				return LaunchNeutral(a_out, a_data, base, "the engine made no projectile from the copy", standIn);
 			}
 			++swapped;
 			if (spawned) {
@@ -464,7 +525,10 @@ namespace InertShots
 			if (projectile) {
 				projectile->explosion = nullptr;
 				projectile->damage = 0.0f;
-				Keep({ .handle = *a_out, .launched = Clock::now() });
+				// A stand-in's plain bullet or beam made from the copy of a record that goes off (its friend's shot named an
+				// Explosive round, ShotAim::UsesSentRecord): its base is no trail's copy, so the projectile itself passes through.
+				const auto listed = ListFlying(a_out, standIn, base, copy);
+				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed });
 			}
 			if (logged.fetch_add(1) < 20) {
 				REX::INFO("InertShots: {:08X}'s {:08X} launched inert{}{}{} as projectile {:08X}{}{}", shooterId, base->GetFormID(),
@@ -645,10 +709,12 @@ namespace InertShots
 		ValidImpactFn              originalValidImpact = nullptr;
 		std::atomic<bool>          impactsInstalled{ false };
 		std::atomic<std::uint32_t> passedThrough{ 0 };  // impacts of a trail on an actor refused: it flew on through the body
+		std::atomic<std::uint32_t> flyingPassedThrough{ 0 };  // ... of a listed one (InertImpact::Flying), not an inert copy
 		std::atomic<std::uint32_t> passedLogged{ 0 };
 
 		// Asked on whatever thread the engine updates the projectile on (a job thread, Havok's): only the engine's own answer,
-		// two reads of the projectile and the collidee, and the copies' list, which takes no lock. Nothing here may throw.
+		// plain reads of the projectile and the collidee, and the copies' and the Flying lists, which take no lock. Nothing here
+		// may throw.
 		bool ValidImpactHook(RE::TESObjectREFR* a_collidee, std::uint32_t a_filter, RE::Projectile* a_projectile, std::uint32_t a_body)
 		{
 			const bool valid = originalValidImpact(a_collidee, a_filter, a_projectile, a_body);
@@ -656,14 +722,21 @@ namespace InertShots
 				return valid;
 			}
 			const bool actor = a_collidee->GetFormType() == RE::ENUM_FORM_ID::kACHR;
-			if (!InertImpact::Refused(valid, actor && trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_projectile->GetObjectReference())), actor)) {
+			if (!actor) {
 				return valid;
 			}
-			passedThrough.fetch_add(1, std::memory_order_relaxed);
+			// An inert copy of a plain record (its base), or a stand-in's plain bullet or beam that flew from none (the
+			// projectile itself, InertImpact::Flying: a neutral launch).
+			const bool copied = trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_projectile->GetObjectReference()));
+			const bool listed = !copied && flyingTrails.Contains(FlyerOf(a_projectile), SinceEpoch(Clock::now()));
+			if (!InertImpact::Refused(valid, copied || listed, actor)) {
+				return valid;
+			}
+			(listed ? flyingPassedThrough : passedThrough).fetch_add(1, std::memory_order_relaxed);
 			if (passedLogged.fetch_add(1, std::memory_order_relaxed) < 10) {
 				const auto base = a_projectile->GetObjectReference();
-				REX::INFO("InertShots: inert trail {:08X} (copy {:08X}) passed through actor {:08X}{} (layer {}): no hit{}", a_projectile->GetFormID(), base ? base->GetFormID() : 0,
-					a_collidee->GetFormID(), a_collidee == RE::PlayerCharacter::GetSingleton() ? " (our player)" : "", a_filter & 0x7F,
+				REX::INFO("InertShots: {} {:08X} ({} {:08X}) passed through actor {:08X}{} (layer {}): no hit{}", listed ? "stand-in's plain shot" : "inert trail", a_projectile->GetFormID(),
+					listed ? "the engine's record" : "copy", base ? base->GetFormID() : 0, a_collidee->GetFormID(), a_collidee == RE::PlayerCharacter::GetSingleton() ? " (our player)" : "", a_filter & 0x7F,
 					std::this_thread::get_id() == mainThread ? "" : " (off the main thread)");
 			}
 			return false;
@@ -962,6 +1035,7 @@ namespace InertShots
 			const auto ref = a_live.handle.get();
 			if (!ref || ref->IsDeleted()) {
 				++dropped;
+				Gone(a_live);
 				if (const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - a_live.launched); age < std::chrono::milliseconds(500) && droppedEarlyLogged++ < 10) {
 					REX::INFO("InertShots: an inert shot was gone {} ms after its launch ({})", age.count(), ref ? "deleted" : "its handle no longer resolves");
 				}
@@ -977,6 +1051,7 @@ namespace InertShots
 			if (InertShot::Stale(std::chrono::duration_cast<std::chrono::milliseconds>(now - a_live.launched), cell && cell->IsAttached())) {
 				End(ref.get());
 				++endedStale;
+				Gone(a_live);
 				return true;
 			}
 			return false;
@@ -994,6 +1069,7 @@ namespace InertShots
 				End(ref.get());
 				++ended;
 			}
+			Gone(shot);
 		}
 		if (ended) {
 			endedForSave += ended;
@@ -1005,6 +1081,7 @@ namespace InertShots
 	std::uint32_t BeforeLoad()
 	{
 		ForgetExpected();  // no stand-in of before the load fires after it
+		flyingTrails.Clear();  // the load frees every projectile, the engine's own listed ones too
 		std::uint32_t handed = 0;
 		for (const auto& shot : TakeLive()) {
 			if (const auto ref = shot.handle.get(); ref && !ref->IsDeleted()) {
@@ -1047,8 +1124,10 @@ namespace InertShots
 			std::scoped_lock l{ liveLock };
 			flying = live.size();
 		}
-		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
+		return std::format("inert={}/{} trails={} trailTracers={} inertRefused={} inertCopies={} inertOffMain={} inertLive={} inertEnded={}/{} inertHanded={} inertDropped={} inertRefusedFull={} inertSpawned={} standInsAimed={} trailsDirect={} trailsDirectNone={} trailsDirectRefused={} shotAims={} sentRecords={} sentRecordsLeft={} sentCopies={}/{} sentCopiesFull={} trailPassThrough={} neutralLaunched={} neutralListed={} neutralListFull={} neutralPassThrough={}", swapped.load(), launches.load(), trails.load(), trailsTraced.load(), refused.load(), made, offMain.load(),
 			flying, endedStale, endedForSave, handedToLoad, dropped, refusedFull.load(), spawnedSwapped.load(), standInsAimed.load(), trailsDirect.load(), trailsDirectNone.load(), directRefused.load(), shotAims.load(), sentRecords.load(), sentRecordsLeft.load(),
-			forSent, InertShot::MAX_SENT_COPIES, sentCopiesFull.load(), impactsInstalled ? std::to_string(passedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"));
+			forSent, InertShot::MAX_SENT_COPIES, sentCopiesFull.load(), impactsInstalled ? std::to_string(passedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"),
+			neutralLaunched.load(std::memory_order_relaxed), flyingListed.load(std::memory_order_relaxed), flyingEvicted.load(std::memory_order_relaxed),
+			impactsInstalled ? std::to_string(flyingPassedThrough.load(std::memory_order_relaxed)) : std::string("unhooked"));
 	}
 }
