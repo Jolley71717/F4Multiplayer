@@ -50,6 +50,23 @@ back() {
 	grep -E "Session: .*(kept while the link was down|wait for the next welcome|go again)|QuestSync: .*dropped" "$REPRO_OUT/vm-$1.log" | tail -4 | while read -r l; do say "($1) friend's log: $l"; done
 }
 
+# judge <part> <made: yes|...> <what> <host's value> <friend's value>: the part's check. Different values: FAIL (a take or pickup
+# made after the welcome would have reached the host, so the lost one was made in the window). The same: PASS only when the
+# friend's log shows it was made before the welcome (the fix's "made while the link is down" or "kept ... go now"); main's build
+# logs nothing then, so the same values there are a VOID (made after the welcome, nothing tested)
+judge() {
+	local part=$1 made=$2 what=$3 hv=$4 fv=$5 inwin=""
+	grep -qE "Session: .*(made while the link is down wait for the next welcome|kept while the link was down go now)" "$REPRO_OUT/vm-$part.log" && inwin=1
+	if [ "$made" != yes ]; then say "CHECK $part: VOID - the real E made nothing ($(press_facts vm))"; return; fi
+	if [ "$hv" != "$fv" ]; then
+		tested="$tested $part"; lost="$lost $part"
+		say "CHECK $part: FAIL - $what: '$hv' in the host's game, '$fv' in the friend's: made while reconnecting and never reached the host"
+	elif [ -n "$inwin" ]; then
+		tested="$tested $part"
+		say "CHECK $part: PASS - $what: '$hv' in both games; made while the link was down (the friend's log: kept for the welcome)"
+	else say "CHECK $part: VOID - $what: '$hv' in both games, and nothing shows it was made before the welcome"; fi
+}
+
 say "set-up: both games to Concord (console coc ConcordExt)"
 enter_both ConcordExt 14
 wait_for 30 _joined || verdict VOID "the friend's game is not joined after the coc ($(dc vm 'net status' | grep -oE 'status=[a-z]+'))"
@@ -69,34 +86,23 @@ if is_int "$HB" && is_int "$VB" && [ "$HB" -ge "$LOOT_N" ] && [ "$VB" -ge "$LOOT
 	if [ -n "$ok" ]; then _look "$LOOT_BOX"; _reach || { say "container: VOID - the friend is out of the mailbox's reach (${LOOK_DIST:-?} u from the eye)"; ok=""; }; fi
 	if [ -n "$ok" ]; then rcross vm; [ "$CROSS_KIND" = container ] || { say "container: VOID - the crosshair shows no quick container on the mailbox: $CROSS"; ok=""; }; fi
 	if [ -n "$ok" ]; then
+		dc vm focus >/dev/null; sleep 0.3
 		drop container
-		took=""; for i in 1 2 3 4; do
-			_joined && break
-			rkey vm "$VK_E" 100; sleep 0.5
-			[ "$(dc vm "count $LOOT_BOX $LOOT_ITEM")" = 0 ] && { took=yes; break; }
-		done
-		at=$((SECONDS - T0)); late=no; _joined && late=yes
-		say "(container) the take: ${took:-none} at ${at}s after the drop; welcomed again by then: $late"
+		dc vm "key $VK_E 100" >/dev/null   # at once: the rejoin takes 1.5-3 s, a dev call about 1 s
+		took=""; [ "$(dc vm "count $LOOT_BOX $LOOT_ITEM")" = 0 ] && took=yes
+		say "(container) the take: ${took:-none} by $((SECONDS - T0))s after the drop"
 		back container
-		if [ "$took" != yes ]; then say "CHECK container: VOID - the E presses took nothing before the welcome ($(press_facts vm))"
-		elif [ "$late" = yes ]; then say "CHECK container: VOID - the take came after the friend's game was welcomed again"
-		else
-			tested="$tested container"
-			HA=$(dc host "count $LOOT_BOX $LOOT_ITEM"); VA=$(dc vm "count $LOOT_BOX $LOOT_ITEM")
-			if [ "$HA" = "$VA" ]; then say "CHECK container: PASS - the host's mailbox holds $HA, as the friend's ($VA): the take reached the host"
-			else say "CHECK container: FAIL - the host's mailbox holds $HA, the friend's $VA: the take made while reconnecting never reached the host"; lost="$lost container"; fi
-		fi
+		judge container "$took" "the host's mailbox" "$(dc host "count $LOOT_BOX $LOOT_ITEM")" "$(dc vm "count $LOOT_BOX $LOOT_ITEM")"
 	fi
 else say "container: VOID - the stack is not in both copies (host '$HB', friend '$VB')"; fi
 
 # ---- drop 2: a loose item, and the stage (control) ----------------------------------------------------------------------------------
-LOOSE=""; LOOSE_NAME=""; best=""
-while read -r id name; do
+CANDS=$(while read -r -u 3 id name; do   # fd 3: the dev calls (ssh) read stdin
 	case "$id" in FF*|'') continue;; esac
 	[ "$(field "$(dc host "refinfo $id")" disabled)" = false ] || continue
 	d=$(field "$(dc vm "turnto $id 300 aim")" dist); is_int "${d%.*}" || continue
-	if [ -z "$best" ] || [ "${d%.*}" -lt "$best" ]; then best=${d%.*}; LOOSE=$id; LOOSE_NAME=$name; fi
-done < <(dc vm "items 1500" | tr ';' '\n' | sed -nE "s/^ ?([0-9A-F]{8}) '([^']*)'.*/\1 \2/p")
+	echo "${d%.*} $id $name"
+done 3< <(dc vm "items 4000" | tr ';' '\n' | sed -nE "s/^ ?([0-9A-F]{8}) '([^']*)'.*/\1 \2/p") | sort -n | head -12)
 STAGE=""
 q=$(dc host "stages $QUEST_SILENT")
 if grep -q 'not shared' <<<"$q"; then say "set-up: the stage control is skipped: the host's sQuests isn't safe"
@@ -105,27 +111,33 @@ else
 	for s in $QUEST_STAGES; do case ",$hd,$vd," in *",$s,"*) ;; *) STAGE=$s; break;; esac; done
 	if [ -n "$STAGE" ]; then say "set-up: stage $STAGE of $QUEST_SILENT is done in neither game"; else say "set-up: the stage control is skipped: every stage of $QUEST_SILENT ($QUEST_STAGES) is done already"; fi
 fi
-if [ -z "$LOOSE" ]; then say "loose: VOID - no loose item of the plugins' within 1500 u of the friend that the host's game has too"
+# The nearest loose items of the plugins' that the host's game has too, tried in turn: walked to, looked at, and taken only when
+# the crosshair names that item, all of it (a bottle in a vending machine named the machine)
+LOOSE=""; LOOSE_NAME=""; ok=""
+while read -r -u 3 d id name; do
+	[ -n "$id" ] || continue
+	rwalk vm "$id" 90 0.6 || { say "loose: $id '$name': the walk did not arrive ($WALKED)"; continue; }
+	_look "$id"; _reach || { say "loose: $id '$name': out of reach (${LOOK_DIST:-?} u from the eye)"; continue; }
+	rcross vm
+	# the whole name: 'Nuka-Cola' is in 'NUKA-COLA MACHINE' too
+	if [ "$CROSS_KIND" = rollover ] && [ "${CROSS_NAME,,}" = "${name,,}" ]; then LOOSE=$id; LOOSE_NAME=$name; ok=1; break; fi
+	say "loose: $id '$name': the crosshair shows $CROSS"
+done 3<<<"$CANDS"
+if [ -z "$LOOSE" ]; then say "loose: VOID - no loose item of the plugins' near the friend could be looked at with the crosshair naming it"
 else
-	say "set-up: the loose item $LOOSE '$LOOSE_NAME', ${best} u from the friend's eye, in both games"
-	ok=1
-	rwalk vm "$LOOSE" 90 0.6 || { say "loose: VOID - the walk to it did not arrive ($WALKED)"; ok=""; }
-	if [ -n "$ok" ]; then _look "$LOOSE"; _reach || { say "loose: VOID - the friend is out of its reach (${LOOK_DIST:-?} u from the eye)"; ok=""; }; fi
+	say "set-up: the loose item $LOOSE '$LOOSE_NAME', in both games, under the friend's crosshair"
 	if [ -n "$ok" ]; then
+		dc vm focus >/dev/null; sleep 0.3
 		drop loose
-		picked=""
-		if ! _joined; then rpress_e vm "$LOOSE"; wait_for 2 _gone vm "$LOOSE" && picked=yes; fi
-		at=$((SECONDS - T0)); late=no; _joined && late=yes
+		dc vm "key $VK_E 100" >/dev/null   # at once, as for the container
+		picked=""; _gone vm "$LOOSE" && picked=yes
+		# the drop can take the crosshair's rollover with it (the friend's puppets go): E again while the link is still down
+		[ -n "$picked" ] || _joined || { dc vm "key $VK_E 100" >/dev/null; _gone vm "$LOOSE" && picked=yes; }
 		[ -n "$STAGE" ] && ! _joined && { say "STEP (loose): the friend's game sets stage $STAGE of $QUEST_SILENT (console setstage)"; dc vm "console setstage $QUEST_SILENT $STAGE" >/dev/null; }
-		say "(loose) the pickup: ${picked:-none} at ${at}s after the drop (the crosshair named '$ROLLOVER'); welcomed again by then: $late"
+		say "(loose) the pickup: ${picked:-none} by $((SECONDS - T0))s after the drop"
 		back loose
-		if [ "$picked" != yes ]; then say "CHECK loose: VOID - the E press picked nothing up before the welcome ($(press_facts vm))"
-		elif [ "$late" = yes ]; then say "CHECK loose: VOID - the pickup came after the friend's game was welcomed again"
-		else
-			tested="$tested loose"
-			if _gone host "$LOOSE"; then say "CHECK loose: PASS - the host's $LOOSE '$LOOSE_NAME' is gone, as in the friend's world"
-			else say "CHECK loose: FAIL - the host's $LOOSE '$LOOSE_NAME' still lies there while the friend carries it"; lost="$lost loose"; fi
-		fi
+		hl=present; _gone host "$LOOSE" && hl=gone
+		judge loose "$picked" "the host's $LOOSE '$LOOSE_NAME'" "$hl" gone
 		if [ -n "$STAGE" ]; then
 			_hstage() { case ",$(dc host "stages $QUEST_SILENT" | sed -nE 's/.* done\([0-9]+\)=([0-9,]+|none).*/\1/p')," in *",$STAGE,"*) return 0;; esac; return 1; }
 			if wait_for 10 _hstage; then say "CHECK stage (control): PASS - stage $STAGE is done in the host's game"

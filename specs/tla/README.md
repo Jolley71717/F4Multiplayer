@@ -136,8 +136,8 @@ regenerated, and then F4MPTests says whether the code still agrees; a change to 
 fails F4MPTests on the step where they part (the test prints the behaviour and the step). A disagreement is a bug in one
 of the two: the failing test is its reproduction. Results so far, the committed vectors, with no
 disagreement on any side: ItemPickup's 365 behaviours (2,437 server steps; before its link lost what goes to a closed
-connection, 8,539 more on a local run, seed 7); JoinSync's 784 on the games (11,677 steps) and the 393 without the
-world-state budget on the server (5,647 steps); ContainerDoor's 813 (10,339 steps). ContainerDoor's finding B is
+connection, 8,539 more on a local run, seed 7); JoinSync's 785 on the games (11,670 steps) and the 394 without the
+world-state budget on the server (5,640 steps); ContainerDoor's 813 (10,339 steps). ContainerDoor's finding B is
 among them (a friend's door report refused and never taken again): the code does what the model does there. Its
 container model has fix `reorder`, which the code has since finding A was fixed: 146 of its 390 behaviours take an item
 back out of a player's inventory, 23 take a put-back item out of the container again, and the code does each as the
