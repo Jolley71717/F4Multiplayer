@@ -687,6 +687,10 @@ void Server::Run()
 	std::unordered_map<std::uint32_t, StorageGivenBack>   storageGivenBack;
 	TokenBucket                                          storageViewsAll{ STORAGE_VIEW_TOTAL_BURST, STORAGE_VIEWS_TOTAL_PER_SECOND };  // every player's views' contents
 	bool                                                  aheadLogged = false;  // a player counting more container changes than we have
+	// The container changes read back from the session file at this run's start (none: a session this run began). The
+	// changes past them in a game's count that this run hasn't sent it are the last run's, lost with its end (sendWorldState).
+	std::optional<std::size_t>                            changesReadBack;
+	std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 	std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
 	std::unordered_set<std::uint64_t>                     questStageKeys;
 	std::unordered_map<std::uint32_t, std::uint32_t>      containersAuthored;  // player id -> changes they made this session
@@ -778,6 +782,7 @@ void Server::Run()
 				}
 			}
 			containerChanges = saved->containerChanges;
+			changesReadBack = containerChanges.size();
 			containersAuthored.clear();
 			builtHolders.clear();
 			for (const auto& change : containerChanges) {
@@ -945,6 +950,7 @@ void Server::Run()
 		healable.clear();
 		hostDeaths.clear();
 		containerChanges.clear();
+		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
 		deathPositions.clear();
@@ -1336,7 +1342,22 @@ void Server::Run()
 			log(std::format("server: {} has container changes up to #{}, the session only {}; the last ones weren't saved", describe(a_to), a_containerFrom,
 				containerChanges.size()));
 		}
-		const std::size_t containerFrom = (std::min<std::size_t>)(a_containerFrom, containerChanges.size());
+		std::size_t containerFrom = (std::min<std::size_t>)(a_containerFrom, containerChanges.size());
+		// A game this run hasn't sent a world state counts the session's changes from the last run (its world, or its save):
+		// past what the file had, those numbers were lost with that run, and this run gave them to its own changes. Its count
+		// goes back to the file's end: an empty answer there first (ContainerLedger::Ledger::OnChunk counts again from an
+		// answer below what was asked that has nothing), then this run's changes from there. A game that rejoins without
+		// loading anything kept counting while the host's game restarted, and would miss the host's changes made first.
+		const auto identity = receiver != players.end() ? receiver->second.helloId : 0;
+		if (identity != 0 && countedThisRun.insert(identity).second && changesReadBack && a_containerFrom > *changesReadBack &&
+			containerChanges.size() > *changesReadBack) {
+			containerFrom = *changesReadBack;
+			Protocol::WorldState rewind;
+			rewind.containerFirstIndex = static_cast<std::uint32_t>(containerFrom);
+			send(a_to, Protocol::Encode(rewind), true);
+			log(std::format("server: {} counts container changes up to #{} from before the restart; the file had {}, and this run numbered {} since: sent again from #{}",
+				describe(a_to), a_containerFrom, *changesReadBack, containerChanges.size() - *changesReadBack, containerFrom));
+		}
 
 		const auto slice = [](const auto& a_list, std::size_t a_offset, std::size_t a_from = 0) {
 			using T = typename std::decay_t<decltype(a_list)>::value_type;

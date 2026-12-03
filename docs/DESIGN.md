@@ -2820,7 +2820,10 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   `polledDoors=` put on watch / loaded, `reportsHeld=`), and no reference is reported more than 8 times at once and
   then once every 2 s (`DoorShare::Pace`, `reportsPaced=`: a door a script flips over and over, or two games'
   scripts fighting over it). A friend's state taken is what our watcher holds as said, with ours for what it leaves
-  out and no open state where we read none (`DoorShare::Heard`), so nothing goes back;
+  out and no open state where we read none (`DoorShare::Heard`), so nothing goes back. A friend's live report refused as it came (their stand-in more than 1500 from the door, or
+  not placed yet: right after a welcome or their loading screen) is kept, the latest of each door, and offered again every
+  500 ms for up to 60 s (`DoorShare::Refused`; `refusedDoors=` kept / taken later / given up): the server kept it, and
+  nothing else would bring it here again before a world state;
 - a door only a quest stage opens (Vault 114's gear door): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
@@ -3279,6 +3282,20 @@ container) until own changes are replayed as moves. A player who reconnects gets
 number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and the server remembers
 which ID each identity had during its run (not while the old connection is still open; the client
 also remembers every ID it had in the session).
+
+Our player's pickups and container moves made while the link is down in a session (the 20 s before our game notices a
+failure, and the reconnect) are seen only once, so they are kept and sent after the next welcome into the same session
+(`Session::SendWorldEvents`, `src/game/LinkOutbox.h`, the outbox the quest stages use too); the server numbers a kept
+move after the world state of the welcome, and its echo comes back as our own. They are dropped when the player leaves or
+joins another session, loads a save, or has been down for 5 minutes (playing alone by then). A pickup and a quest stage
+sent within 60 s before our game noticed a failure go again too (the server takes each once): the server may have
+dropped us first, and they went into a dead link. A container move sent then isn't sent again (it would be numbered
+twice); that would need a number of the game's own in the report. And a server restarted from its session file sends
+a game it hasn't sent a world state this run, whose count is past what the file had, an empty world state at the
+file's end first when this run has numbered changes of its own (the rewind above), then the changes from there: a
+game that rejoined without loading anything still counted the last run's lost changes, whose numbers this run gave to
+the host's new loot, and missed that loot. (Not covered: a game whose link fails between its hello and that answer is
+taken as sent; it needs a run id in the protocol, specs/tla/README.md JoinSync finding 1.)
 
 The health of the NPCs hurt in the session comes with the world state too (protocol 57, no new message:
 `kActorHealth`, as live reports; `common/NpcHealths.h`). A game that runs an NPC reports its health only when

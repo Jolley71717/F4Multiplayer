@@ -828,6 +828,28 @@ TEST("stage outbox: a connection down for a long time keeps the oldest stages, w
 	CHECK(sent.back() == Outbox<std::size_t>::MAX_UNSENT - 1);
 }
 
+TEST("stage outbox: a stage handed to a connection that had already failed is sent again after the next welcome")
+{
+	// The server stopped hearing us (its 20 s timeout) before our game noticed: what went out meanwhile is lost with
+	// the connection. The server drops a stage it has, so it is sent again once we are back; the rest only once.
+	Outbox<int> outbox;
+	auto        now = Start();
+	outbox.Add(1, false, false, true);
+	CHECK((outbox.Take(now, SENDING) == std::vector<int>{ 1 }));
+	now += 2min;
+	outbox.Add(2, false, false, true);
+	outbox.Add(20);  // a quest's completion, a radiant's run: relayed as they come, so never twice
+	CHECK((outbox.Take(now, SENDING) == std::vector<int>{ 2, 20 }));  // into the dead connection
+	now += 25s;
+	CHECK(outbox.Take(now, RECONNECTING).empty());  // our game notices
+	outbox.Add(3, false, false, true);
+	now += 5s;
+	CHECK((outbox.Take(now, SENDING) == std::vector<int>{ 2, 3 }));  // 1 went long before: the server had it
+	now += 2min;
+	CHECK(outbox.Take(now, RECONNECTING).empty());  // a drop long after sends nothing a second time
+	CHECK(outbox.Take(now + 1s, SENDING).empty());
+}
+
 TEST("stage outbox: a save loaded drops the progress of the game before it")
 {
 	Outbox<int> outbox;

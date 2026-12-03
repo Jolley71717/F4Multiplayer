@@ -31,6 +31,7 @@
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
+#include "game/LinkOutbox.h"
 #include "game/MenuBadges.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
@@ -120,6 +121,11 @@ namespace Session
 
 		bool              welcomed = false;
 		std::uint64_t     welcomedTo = 0;  // the session of this connection's welcome (kSessionRules changes its rules)
+		// Our world's events on their way to the server (SendWorldEvents): the player's pickups and container moves made
+		// while the link is down in a session are kept for the next welcome into the same session, and the pickups and the
+		// door's quest stages sent just before a failure our game noticed late go again (LinkOutbox).
+		LinkOutbox::Outbox<std::vector<std::uint8_t>> worldOut{ LinkOutbox::Outbox<std::vector<std::uint8_t>>::UNLIMITED };
+		std::uint64_t     worldOutSession = 0;  // the session of our last welcome: what worldOut keeps is that session's
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		Clock::time_point nextSend{};
@@ -526,6 +532,9 @@ namespace Session
 					}
 					welcomed = true;
 					welcomedTo = msg->sessionId;
+					if (std::exchange(worldOutSession, msg->sessionId) != msg->sessionId) {
+						worldOut.NewSession();  // what the link's failure kept was another session's: none of it goes here
+					}
 					if (std::exchange(joiningTyped, false)) {
 						Config::RememberAddress(serverAddress);  // only an address that was joined is kept
 					}
@@ -1295,6 +1304,7 @@ namespace Session
 			OnDisconnected();
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
+			worldOut.NewSession();         // ... nor what our world did while the link was down
 			QuestRewards::OnServerChanged();
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);
@@ -1334,14 +1344,65 @@ namespace Session
 			}
 		}
 
-		// Events from our world go to the server only while we're in a session, and not from the
-		// opening (see Story::InOpening).
+		// What becomes of one of our world's events while the link is down in a session (LinkOutbox). Our player's pickups
+		// and container moves are made in our world at once and seen only once: dropped, the other worlds would keep for
+		// good the item our player carries. They are kept for the next welcome into the same session. A pickup and a
+		// door's quest stage the server takes once whatever comes again (Server.cpp handlePickup, handleQuestStage): one
+		// sent just before a failure our game noticed late goes again. A container move it would number twice: never again.
+		// The rest (health, hits, activations, deaths, a door's state, a request for the world) is of the moment, or comes
+		// again with the world state that follows the welcome, and our game's own door watcher takes the session's state.
+		enum class WorldKeep
+		{
+			kDrop,
+			kKeep,
+			kResend,
+		};
+
+		WorldKeep KeepOf(const std::vector<std::uint8_t>& a_packet)
+		{
+			switch (Protocol::PeekType(a_packet).value_or(Protocol::MessageType{})) {
+			case Protocol::MessageType::kReportPickup:
+			case Protocol::MessageType::kReportQuestStage:
+				return WorldKeep::kResend;
+			case Protocol::MessageType::kReportContainer:
+				return WorldKeep::kKeep;
+			default:
+				return WorldKeep::kDrop;
+			}
+		}
+
+		// Events from our world go to the server while we're in a session, and never from the opening (see
+		// Story::InOpening). Those made while the link is down in a session wait for the next welcome (KeepOf).
 		void SendWorldEvents()
 		{
+			const bool opening = Story::InOpening();
+			const auto held = worldOut.Size();  // welcomed, the outbox is empty after every frame: these were kept
 			for (auto& packet : WorldSync::TakeOutgoing()) {
-				if (welcomed && !Story::InOpening()) {
-					SendOut(std::move(packet), true);
+				if (opening) {
+					continue;
 				}
+				const auto keep = KeepOf(packet);
+				if (welcomed || keep != WorldKeep::kDrop) {
+					worldOut.Add(std::move(packet), false, false, keep == WorldKeep::kResend);
+				}
+			}
+			if (opening) {
+				return;
+			}
+			const auto resent = worldOut.Resent();
+			auto       out = worldOut.Take(Clock::now(), { welcomed, welcomed || !serverAddress.empty(), true, true });
+			if (worldOut.Resent() != resent) {
+				REX::INFO("Session: the link failed; {} pickups and stages sent in the {} s before go again after the next welcome", worldOut.Resent() - resent,
+					std::chrono::duration_cast<std::chrono::seconds>(decltype(worldOut)::RESEND_WINDOW).count());
+			}
+			if (!welcomed && held == 0 && worldOut.Size() != 0) {
+				REX::INFO("Session: our world's pickups or container moves made while the link is down wait for the next welcome");
+			}
+			if (welcomed && held != 0) {
+				REX::INFO("Session: {} of our world's reports kept while the link was down go now", held);
+			}
+			for (auto& packet : out) {
+				SendOut(std::move(packet), true);
 			}
 		}
 	}
@@ -2147,6 +2208,7 @@ namespace Session
 	{
 		// What we knew about the world described the game before the load.
 		WorldSync::Reset();
+		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		QuestSync::Rebaseline();
 		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
 		Storage::OnGameLoaded();

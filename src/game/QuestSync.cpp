@@ -3773,7 +3773,7 @@ namespace QuestSync
 		while (!baseline.empty() && outgoing.Size() < BASELINE_BATCH) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(baseline.front().quest);
 			const auto stage = quest ? WithCarried(quest, baseline.front().stage) : Protocol::QuestStage{ baseline.front().quest, baseline.front().stage };
-			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe);
+			outgoing.Add(Protocol::Encode(stage, Protocol::MessageType::kReportQuestStage), baseline.front().story, baseline.front().safe, true);
 			baseline.pop_front();
 			++baselined;
 		}
@@ -3791,7 +3791,7 @@ namespace QuestSync
 			if ((story && a_inSession && !Story::Shared()) || (safe && a_inSession && !SafeShared())) {
 				continue;
 			}
-			outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe);
+			outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
 			++reported;
 		}
 
@@ -3953,7 +3953,7 @@ namespace QuestSync
 					}
 					continue;
 				}
-				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe);
+				outgoing.Add(Protocol::Encode(WithCarried(quest, stage), Protocol::MessageType::kReportQuestStage), story, safe, true);
 				// A payment's stage (a delivery turned in) is never set in the friends' games: what it gave goes to them as a
 				// reward (QuestRewards).
 				if (const auto rule = RuleFor(id, stage); rule && a_inSession) {

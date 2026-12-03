@@ -446,6 +446,9 @@ loses or ignores the report leaves the item in the picker's inventory and in the
   and in the 5 s before it rejoins presses E on the item. YES when, after the rejoin, the host's game still shows the
   item where it lay (and the host can pick it up too) while the VM's inventory holds it; the server's log has no pickup
   of it.
+  Fixed (no protocol change): `Session::SendWorldEvents` keeps a pickup made while the link is down in a session and
+  sends it after the next welcome into the same session, and a pickup sent within 60 s before our game noticed a link
+  failure goes again then too (the server ignores repeats; `src/game/LinkOutbox.h`).
 - C. A report the server drops (`LoosePickup_Budget.cfg`): `allowEvent` (500 events a second, `Server.cpp:1175-1188`),
   `withinShare` (15000 entries a player a run) and `maxWorldEntries` (`Server.cpp:3302-3304`) drop it silently. Drops are
   outside the event budget for this reason (DESIGN.md, "Reports and claims are not counted against the server's event
@@ -476,6 +479,8 @@ per core, so its counts and traces can differ a little):
 | `JoinSync_Dropped` | the joiner makes 2, 1 link failure | violates `NoDroppedAtRest` | violates `NoDroppedAtRest` | 170 | 7 steps | 1 s |
 | `JoinSync_FixRestart` | as `Restart`, owed world states, fix `rewind` | pass | pass | 2,457 | 18 | 1 s |
 | `JoinSync_FixDropped` | as `Dropped`, owed world states, fix `keep` | pass | pass | 1,248 | 16 | 1 s |
+| `JoinSync_FixReread` | as `Restart`, owed world states, fix `reread` (the code) | pass | pass | 2,740 | 19 | 2 s |
+| `JoinSync_RereadDropped` | as `FixReread`, 1 link failure | violates `NoLossAtRest` | violates `NoLossAtRest` | 24,722 | 15 steps | 3 s |
 | `JoinSync_Fixed` | both make 3, 1 link failure, 1 restart, 1 gap ask, owed world states, both fixes | pass | pass | 759,833 | 26 | 38 s |
 | `ContainerDoor_ContainerCalm` | one mover, 2 items, 4 moves | pass | pass | 89 | 13 | 1 s |
 | `ContainerDoor_Race` | two movers, 1 item, 2 moves | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 27 | 7 steps | 1 s |
@@ -521,14 +526,15 @@ makes changes (the host alone keeps the restart finding apart from the other).
 | `saved` | How much of the log the session file holds (written every `saveInterval` when changed, `Server.cpp:941`, 6046-6052). |
 | `sIn[g]`, `owed[g]`, `owedFrom[g]` | `Player::welcomed`, `Player::worldStateOwed`, `Player::owedFrom`. |
 | `c2s[g]`, `s2c[g]` | The reliable, ordered Steam channel each way. A link failure loses what is on it. |
-| `runOf[g]`, `unacked[g]`, `restored`, `run` | Only for the suggested fixes (below); unused by the code as it is. |
+| `runOf[g]`, `unacked[g]` | Only for the suggested fixes `rewind` and `keep` (below). |
+| `restored`, `run`, `counted` | The server's `changesReadBack` (how many changes the file had at this start) and `countedThisRun` (the games, by `Hello::identity`, sent a world state since): fix `reread`, which the code has (finding 1); `run` also for `rewind`. |
 | `maker`, `nMade`, `crashLost`, `nDisc`, `nRestarts`, `nAsks` | Bookkeeping and bounds. `crashLost`: changes a restart lost before they were written (a crash's loss, not judged). |
 
 ### Actions
 
 | Action | Code | What it does |
 | --- | --- | --- |
-| `Make(g)` | `WorldSync.cpp` `ContainerWatcher` 1150-1171, `ReportMoves` 1672-1686; `Session.cpp` `SendWorldEvents` 1338-1345; `WorldSync::Reset` 3798-3800 | The change is in our world at once; the report goes only while welcomed (else dropped). |
+| `Make(g)` | `WorldSync.cpp` `ContainerWatcher` 1150-1171, `ReportMoves` 1672-1686; `Session.cpp` `SendWorldEvents` 1338-1345; `WorldSync::Reset` 3798-3800 | The change is in our world at once; the report goes only while welcomed (else dropped). The code now keeps one made while not welcomed for the next welcome into the same session (finding 2); the model is the code before that. |
 | `RecvLive(g)` | `Session.cpp:784-788` -> `WorldSync::ApplyContainerChange` 3372 -> `Receiver::Live`, `ContainerLedger.h:354-359` | Offered to the ledger: applied, waits, or is a duplicate. |
 | `RecvWelcome(g)` | `Session.cpp:518-541`; `Receiver::OnWelcome`, `ContainerLedger.h:283-295` | The same session: the count stays. |
 | `RecvWorld(g)` | `Session.cpp:1077-1081` -> `WorldSync::ApplyWorldState` 3191-3226 -> `Receiver::CatchUp`, `ContainerLedger.h:363-373` | `OnChunk` (rewind, strays), then every change offered. Taken before the welcome too. |
@@ -536,7 +542,7 @@ makes changes (the host alone keeps the restart finding apart from the other).
 | `ClientDrop(g)` | `Session.cpp` `OnDisconnected` 1223; `LootSync::OnDisconnected` 423 | Our link goes; the count stays ("a reconnect carries on from it"). |
 | `Rejoin(g)` | `LootSync::Hello` 366 -> `Receiver::Request`, `ContainerLedger.h:345-349` | A hello asking from our count. |
 | `SrvReport(g)` | `Server.cpp` `handleContainer` 2962 -> `takeContainerChange` 2936-2958 | Numbered and sent live to every welcomed game not owed a world state. |
-| `SrvHello(g)` | `welcome` 5206-5225 -> `handleHello` 1812-2081 (`giveWorldState`, 2081) | The welcome, then the world state from the hello's count (clamped to the log, 1339), or owed. |
+| `SrvHello(g)` | `welcome` 5206-5225 -> `handleHello` 1812-2081 (`giveWorldState`, 2081) | The welcome, then the world state from the hello's count (clamped to the log, 1339), or owed. With fix `reread` (the code): the first one after a restart for a game counting past the file goes back to the file's end (`WorldMsgs`, `sendWorldState`). |
 | `SrvGap(g)` | `handleWorldRequest` 5139-5204 (`giveWorldState`, 5195) | The world state from the request's count, or owed (asking again while owed only moves where it starts, 1409-1423). |
 | `SrvPayOwed(g)` | `Server.cpp:6002-6011` | The budget refilled: the owed world state goes. |
 | `SrvWrite` | `Server.cpp:6046-6052` | The session file is written, the log with it. |
@@ -600,6 +606,22 @@ earlier run is kept), and a live change of another run than the count's is let g
 come, carries it). The model found three gaps in earlier versions of this fix: the run must be taken from the world
 state, not the welcome; waiting changes must go; and live changes of the new run before its world state must wait.
 
+Fixed in the code without a run id (no protocol change, server only): a server that read its session back from the file
+remembers how many container changes the file had, and the games (by `Hello::identity`) it has sent a world state this
+run. The first world state of this run for a game counting past the file's changes, when this run has numbered changes
+of its own, is preceded by an empty one at the file's end: the game's ledger counts again from there (the existing
+rewind, `ContainerLedger::Ledger::OnChunk`, an answer below what was asked that has nothing), and the world state then
+brings this run's changes from there. An older game gets the same from a newer server. In the model this is fix
+`reread` (`JoinSync_FixReread.cfg`, finding 1's setting with owed world states, passes), and the vector models
+(`JoinSyncGen*.cfg`) have it, as the code does. Left open, both needing the run id above (a protocol change):
+`JoinSync_RereadDropped.cfg` (`NoLossAtRest`, 15 steps) is a game whose link fails after its hello went and before the
+answer came: the server sent the empty world state into the failing link and takes the game as counted, so the next
+hello is answered from where it asks and the host's first changes of the run are lost to it; and a game already
+counted this run that loads a save made in the last run, past the file's end (its load's request isn't told apart).
+`JoinSync_Restart` keeps `Fixes = {}`: it is the code as it was. Test: "loot sync: after the host's game stops without
+writing its last loot, its next loot made before a friend is back still reaches the friend"
+(`tests/ContainerLedgerTests.cpp`).
+
 Rig repro (real input; the host's game is ended as a crash would end it): both players stand by two containers A and
 B, both loaded in both games. The host takes one item from A, and within 5 s its `Fallout4.exe` is ended
 (`taskkill /F`), before the session file is written. The VM's game must not load anything: it notices the link is gone
@@ -624,6 +646,14 @@ Suggested fix (`Fixes = {"keep"}`, `JoinSync_FixDropped.cfg` and `JoinSync_Fixed
 report until it hears its own change back numbered (`Receiver::Deliver`'s own-change branch), and sends again what it
 hasn't heard back after the next world state of the same session; the server doesn't number again a report it has
 numbered (the model's dedup by change needs a per-game sequence number in the report).
+
+Fixed for a move made while not welcomed (no protocol change): `Session::SendWorldEvents` keeps the player's container
+moves and pickups made while the link is down in a session and sends them after the next welcome into the same session
+(`src/game/LinkOutbox.h`); dropped when the player leaves, joins another session, loads a save or has been down for 5
+minutes (playing alone by then). The server numbers the kept move after the world state it welcomed us with, and its
+echo comes back as our own. Not fixed: a move sent into a link that had already failed, unnoticed. It can't simply go
+again (the server would number it twice); that needs the per-game sequence number above, a protocol change.
+`JoinSync_Dropped` keeps `Fixes = {}`: it is the code as it was.
 
 Rig repro: the VM's player opens a container (E, real input), `net drop` on the VM, and in the ~5 s before it rejoins
 takes one item from it. YES: after the rejoin the host's copy of the container still holds the item while the VM's
@@ -657,7 +687,7 @@ With the server's numbering logged (`SrvReport`) and the game's per-change outco
 ### Replay tests
 
 `tests/JoinSyncReplayTests.cpp` replays `tests/JoinSyncVectors.h` (from `JoinSyncGen.tla`; models `JoinSyncGen.cfg`,
-and `JoinSyncGen_Budget.cfg` with the world-state budget) twice:
+and `JoinSyncGen_Budget.cfg` with the world-state budget, both with fix `reread`, which the server has) twice:
 
 - The games' steps on two games' real `LootSync::Loot` (`tests/LootGame.h`'s `Game`, its world the chest's contents):
   `Make` is a move in the world and `FlushLoot`'s report, `RecvLive` is `Live`, `RecvWelcome` `OnWelcome`, `RecvWorld`
@@ -806,6 +836,12 @@ load screen, which is when a player arriving through a load door opens the first
 Suggested fix (`Fixes = {"recheck"}`, `ContainerDoor_FixDoorRefused.cfg`, pass): a refused report is kept (the latest
 per door) and taken once the reporter's stand-in is near, or dropped when a later state of that door comes.
 
+Fixed (fix `recheck`, in the code; `ContainerDoor_FixDoorRefused.cfg` passes): the latest refused report of each door
+is kept and offered again every 500 ms (`DoorShare::Refused`, `WorldSync::OfferRefState` and `Frame`), until it is
+taken (the stand-in came near: "refused before, taken now"), a later state of that door is taken (a world state, or
+another report), or 60 s have passed since the first refusal (a report from across the map stays refused). No
+protocol change. `ContainerDoor_DoorRefused` and the replay keep the code as it was (`Fixes = {}`).
+
 Rig repro: both players in one interior; the host's player stands by a shut door near the entrance. The VM's player
 comes in through the load door and within a second of the load screen opens that door (E). YES: the host's log has
 "... state from player N refused: they are ... away" for the door (`WorldSync.cpp:3071`) and the door stays shut in
@@ -926,6 +962,14 @@ the host's at 1, until someone does the next stage (then 2's script never runs i
 
 Suggested fix (`"resend"`): after each welcome, report again every stage the player's own play did in this session
 (the server drops repeats, `Server.cpp:5050-5063`); or keep each report until the server's relay echoes it.
+
+Fixed (fix `"resend"`, in the code, bounded): each stage report is kept for `RESEND_WINDOW` (60 s) after it goes, and
+when our game notices a link failure the ones sent within that window go again after the next welcome
+(`src/game/LinkOutbox.h`, `QuestSync`'s outbox; the server drops a stage it has). A report sent earlier reached a
+server that still had us: each end gives up after 20 s of silence, so a report into a link the server had dropped was
+sent at most 40 s before our game noticed. No protocol change. `QuestStage_Drop` keeps `Fixes = {}`: it is the code as
+it was. Unit test: "stage outbox: a stage handed to a connection that had already failed is sent again after the next
+welcome" (`tests/StageLogTests.cpp`).
 
 Rig repro: the VM is the joiner, in a quest whose next stage it can do by its own play (pick up a quest item, talk to
 the quest giver). Suspend the host's game process (`NtSuspendProcess` from PowerShell; the hosted server is in that
@@ -1069,6 +1113,10 @@ stack, and the friend's inventory too. LoosePickup's finding B and JoinSync's fi
 Suggested fix (`"lootkeep"`): keep each take until the server's echo of it comes back, and send the ones still kept
 after the next welcome in the session (the ledger knows which of its own came back).
 
+Fixed for a take made while not welcomed, as JoinSync's finding 2 (the take is kept and sent after the next welcome:
+`Session::SendWorldEvents`, `src/game/LinkOutbox.h`). A take sent into a link that had already failed is not sent
+again: the server would number it twice.
+
 Rig repro: kill an NPC carrying ammo near the VM's player. `net drop` on the VM and, in the 5 s before it rejoins, open
 the body on the VM and take all. YES when, after the rejoin, the host's copy of the body still holds the ammo (the host
 can take it) while the VM's inventory has it.
@@ -1205,6 +1253,8 @@ no world has the piece, and the friend's materials are spent.
 Suggested fix (`"resend"`): a waiting build survives the drop (the piece stays, the request open) and is asked again
 after the welcome; the host's game answers again, without building twice, a request for a piece it made already.
 
+Not fixed in the code: see finding 3.
+
 Rig repro: suspend the host's game process; within 10 s the VM places a piece at the host's settlement and then
 `net drop` on the VM (before 15 s). Resume the host after the VM's drop. YES when the VM's log has `still waiting for
 the host's answer, goes`, the host's log has no request line from that player, and after the rejoin neither world has
@@ -1222,6 +1272,12 @@ Suggested fix (`"reask"`, with `"resend"`): at a link failure, a piece kept beca
 it is asked anew after the welcome, and its own report, if the server kept it, is withdrawn by the audit. The host's
 game answers at once if it made the piece already, so the same fix covers finding 1 when its answer was lost with the
 link.
+
+Not fixed in the code. A failure our game notices drops every waiting build at once (`WorkshopSync::Reset`,
+`ResetShared`, the same step as leaving), and a piece kept on expiry is reported once into the link (`KeepOwn`). The
+fix needs the host's game to answer a request asked again for a piece it built already, which the request and answer
+(`SharedWorkshop.h` `Requests`, `WorkshopSync.cpp`) don't do today: it is a change of its own, not the kept and resent
+reports the other findings here now have (`src/game/LinkOutbox.h`).
 
 Rig repro: suspend the host's game process for 25 s; while it is suspended the VM places a piece at the host's
 settlement. The VM's request expires at 15 s (the WARN), its game times out at 20 s and rejoins after the resume. YES
