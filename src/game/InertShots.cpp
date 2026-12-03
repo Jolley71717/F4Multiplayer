@@ -74,8 +74,7 @@ namespace InertShots
 		{
 			RE::ProjectileHandle handle;  // the engine's own, from the launch
 			Clock::time_point    launched;
-			const void*          flying = nullptr;  // the projectile, when it is on the Flying list (ListFlying): taken off it once gone
-			std::uint32_t        flyingId = 0;      // ... and its form id
+			InertImpact::Listing flying;  // its listing on the Flying list, if it has one (ListFlying): taken off once the shot is gone
 		};
 		std::mutex            liveLock;
 		std::vector<Live>     live;  // under liveLock
@@ -129,9 +128,10 @@ namespace InertShots
 		InertImpact::Trails<InertShot::MAX_COPIES + InertShot::MAX_SENT_COPIES> trailCopies;
 
 		// A stand-in's plain bullet or beam that flew from no trail's copy (InertImpact::Lists: a neutral launch, a copy of a
-		// record that goes off, the engine's own record): the projectile itself, which passes through bodies all the same.
-		// Read with no lock by the impact check; ended shots are taken off (Frame, BeforeSave, BeforeLoad), the engine's own
-		// ones (not kept in live) after their life.
+		// record that goes off): the projectile itself, which passes through bodies all the same. Read with no lock by the
+		// impact check. Every one listed is kept in live and taken off when it is gone (Frame, BeforeSave; a load clears
+		// all), by its own listing (InertImpact::Listing), so the engine's next projectile at the same address and form id,
+		// made before the gone one is seen gone, keeps its own listing; its life is only the guard against a missed one.
 		InertImpact::Flying<MAX_LIVE> flyingTrails{ InertShot::MAX_LIFE };
 		std::atomic<std::uint32_t>    flyingListed{ 0 };   // projectiles put on it
 		std::atomic<std::uint32_t>    flyingEvicted{ 0 };  // ... of those, still flying when a newer one took their slot (they hit again)
@@ -141,36 +141,44 @@ namespace InertShots
 			return std::chrono::duration_cast<std::chrono::milliseconds>(a_at.time_since_epoch());
 		}
 
+		// A projectile as the Flying list knows it (InertImpact::Flyer): its address, form id, shooter's handle and base. Only
+		// plain reads of the projectile: asked on the engine's job threads too.
+		InertImpact::Flyer FlyerOf(RE::Projectile* a_projectile)
+		{
+			return { .projectile = a_projectile, .id = a_projectile->GetFormID(), .shooter = a_projectile->shooter.get_handle(), .base = a_projectile->GetObjectReference() };
+		}
+
 		// Puts what a launch made (a_out) on the Flying list when InertImpact::Lists says so: a stand-in's (a_standIn) launch of
 		// a plain bullet or beam (a_record, the stand-in's own gun's) whose base is no trail's copy (a_madeFrom: what it was
-		// made from). What it put there (null: nothing), for Keep to take it off once the shot is gone.
-		const RE::Projectile* ListFlying(RE::ProjectileHandle* a_out, bool a_standIn, const RE::BGSProjectile* a_record, const RE::BGSProjectile* a_madeFrom)
+		// made from). The listing it made (none: nothing listed), which Keep holds to take it off once the shot is gone.
+		InertImpact::Listing ListFlying(RE::ProjectileHandle* a_out, bool a_standIn, const RE::BGSProjectile* a_record, const RE::BGSProjectile* a_madeFrom)
 		{
 			if (!a_out || !a_record) {
-				return nullptr;
+				return {};
 			}
 			const bool plain = InertShot::IsPlainTrail(a_record->data.flags) && !InertShot::GoesOff(a_record->data.flags, a_record->data.explosionType != nullptr);
 			if (!InertImpact::Lists(a_standIn, plain, trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_madeFrom)))) {
-				return nullptr;
+				return {};
 			}
 			const RE::NiPointer<RE::Projectile> made = a_out->get();
 			const auto                          projectile = made.get();
 			if (!projectile) {
-				return nullptr;
+				return {};
 			}
-			if (flyingTrails.Add(projectile, projectile->GetFormID(), SinceEpoch(Clock::now()))) {
+			const auto added = flyingTrails.Add(FlyerOf(projectile), SinceEpoch(Clock::now()));
+			if (added.evicted) {
 				flyingEvicted.fetch_add(1, std::memory_order_relaxed);
 			}
 			flyingListed.fetch_add(1, std::memory_order_relaxed);
-			return projectile;
+			return added.listing;
 		}
 
-		// A kept shot is gone (the engine deleted it, or we ended it or handed it to a load): off the Flying list, so its
-		// address and form id, once the engine makes another projectile with them, are never taken for it.
+		// A kept shot is gone (the engine deleted it, or we ended it or handed it to a load): its own listing off the Flying
+		// list. A newer shot the engine made at its address and form id meanwhile was listed anew and stays listed.
 		void Gone(const Live& a_live)
 		{
 			if (a_live.flying) {
-				flyingTrails.Forget(a_live.flying, a_live.flyingId);
+				flyingTrails.Forget(a_live.flying);
 			}
 		}
 
@@ -318,12 +326,12 @@ namespace InertShots
 			if (a_out) {
 				made = a_out->get();
 			}
-			const RE::Projectile* listed = nullptr;
+			InertImpact::Listing listed;
 			if (const auto projectile = made.get()) {
 				projectile->explosion = nullptr;
 				projectile->damage = 0.0f;
 				listed = ListFlying(a_out, a_standIn, a_base, a_base);
-				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed, .flyingId = listed ? listed->GetFormID() : 0 });
+				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed });
 			}
 			neutralLaunched.fetch_add(1, std::memory_order_relaxed);
 			if (neutralLogged.fetch_add(1) < 20) {
@@ -385,10 +393,6 @@ namespace InertShots
 				// sent where its friend aimed rather than at whoever the engine has it look at (InertShot::Aims).
 				const auto given = AimByOwner(a_data, actor, shotAim);
 				const auto result = continuation(a_out, a_data);
-				// Its plain bullet or beam comes here only when it was unregistered between Puppets' two looks above (Swaps takes
-				// every one of a registered stand-in's): the engine's record, which passes through bodies as a trail would
-				// (InertImpact::Lists). Not kept in live (it is the engine's own): it leaves the list when its life is over.
-				ListFlying(a_out, standIn, base, base);
 				if (given) {
 					if (ourNote) {
 						*ourNote = std::format("the engine's record, {} z={:.3f} x={:.3f}", given->byShot ? "aimed by its shot" : "owner-aimed", given->aimed.z, given->aimed.x);
@@ -524,7 +528,7 @@ namespace InertShots
 				// A stand-in's plain bullet or beam made from the copy of a record that goes off (its friend's shot named an
 				// Explosive round, ShotAim::UsesSentRecord): its base is no trail's copy, so the projectile itself passes through.
 				const auto listed = ListFlying(a_out, standIn, base, copy);
-				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed, .flyingId = listed ? listed->GetFormID() : 0 });
+				Keep({ .handle = *a_out, .launched = Clock::now(), .flying = listed });
 			}
 			if (logged.fetch_add(1) < 20) {
 				REX::INFO("InertShots: {:08X}'s {:08X} launched inert{}{}{} as projectile {:08X}{}{}", shooterId, base->GetFormID(),
@@ -709,7 +713,8 @@ namespace InertShots
 		std::atomic<std::uint32_t> passedLogged{ 0 };
 
 		// Asked on whatever thread the engine updates the projectile on (a job thread, Havok's): only the engine's own answer,
-		// two reads of the projectile and the collidee, and the copies' list, which takes no lock. Nothing here may throw.
+		// plain reads of the projectile and the collidee, and the copies' and the Flying lists, which take no lock. Nothing here
+		// may throw.
 		bool ValidImpactHook(RE::TESObjectREFR* a_collidee, std::uint32_t a_filter, RE::Projectile* a_projectile, std::uint32_t a_body)
 		{
 			const bool valid = originalValidImpact(a_collidee, a_filter, a_projectile, a_body);
@@ -723,7 +728,7 @@ namespace InertShots
 			// An inert copy of a plain record (its base), or a stand-in's plain bullet or beam that flew from none (the
 			// projectile itself, InertImpact::Flying: a neutral launch).
 			const bool copied = trailCopies.Contains(static_cast<const RE::TESBoundObject*>(a_projectile->GetObjectReference()));
-			const bool listed = !copied && flyingTrails.Contains(a_projectile, a_projectile->GetFormID(), SinceEpoch(Clock::now()));
+			const bool listed = !copied && flyingTrails.Contains(FlyerOf(a_projectile), SinceEpoch(Clock::now()));
 			if (!InertImpact::Refused(valid, copied || listed, actor)) {
 				return valid;
 			}

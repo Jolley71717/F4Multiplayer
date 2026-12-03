@@ -1373,14 +1373,19 @@ plain shot of the same record must still hit). With it, the decision could also 
 
 In the code since PR 784, for the whole class rather than the neutral launch alone: every launch of a stand-in's plain
 bullet or beam that does not fly from an inert trail copy lists the projectile itself (`InertImpact::Lists`,
-`InertImpact::Flying`, by address and form id, off the list once the shot is gone or after `MAX_LIFE`, 64 slots, the oldest
-overwritten), and `ValidImpactHook` refuses its impacts on an actor as for a `trailCopies` base: `LaunchNeutral` at its
-three callers, a swapped launch made from the copy of a record that goes off (a friend's shot that named an Explosive
-round: that copy is not in `trailCopies`, a hole the model does not have, as its `Launch` has no sent record), and a
-stand-in's plain record left to the engine when it was unregistered between `IsPuppet` and `IsRegistered` (the model's
-"stand-in unregistered", left out). `NoRoom` still models the code before it (`Fixes = {}`) and must still violate;
-`FixPassNeutral` is the code now. The second half of the suggestion (hold a stand-in's plain shot when `Prepare` made no
-copy) is not done.
+`InertImpact::Flying`, 64 slots, the oldest overwritten), and `ValidImpactHook` refuses its impacts on an actor as for a
+`trailCopies` base: `LaunchNeutral` at its three callers, and a swapped launch made from the copy of a record that goes
+off (a friend's shot that named an Explosive round: that copy is not in `trailCopies`, a hole the model does not have,
+as its `Launch` has no sent record). A projectile is known by its address, form id, shooter's handle and base, and each
+listing is taken off by its own token once the shot is gone: the engine hands a freed projectile's address and form id
+straight to the next it makes, often the same stand-in's next shot, before the frame sees the first gone, so neither
+address nor form id is a key, and a forget by key would take the next shot's listing off. The one-frame window between a
+listed shot's end and the frame that sees it is closed for everyone but the same stand-in's shot of the same record,
+which passes through anyway. The model has no address reuse, so none of this is in it. A stand-in's plain record left to
+the engine when it was unregistered between `IsPuppet` and `IsRegistered` (the model's "stand-in unregistered", left out)
+is not listed: it is not kept, so nothing would take it off. `NoRoom` still models the code before it (`Fixes = {}`) and
+must still violate; `FixPassNeutral` is the code now. The second half of the suggestion (hold a stand-in's plain shot when
+`Prepare` made no copy) is not done.
 
 Rig repro: needs a way to fill the room, which no dev command has: a test build with `MAX_COPIES` lowered to 33 (room for
 one plain record), or a friend equipping that many modded calibres. Then the VM's player fires a second gun of another
