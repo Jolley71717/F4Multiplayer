@@ -12,6 +12,7 @@ for the rig.
 | `QuestStage.tla` | Sharing a quest's stages: each game's poll and outbox, the server's list, the queue that sets a friend's stage, the script-reaction window, a joiner's own progress, links that drop (`src/game/QuestSync.cpp`, `src/game/StageLog.h`, `common/Server.cpp`). |
 | `KillLoot.tla` | Who owns a kill and its loot: the runner's NPC and the friends' copies, death reports and their credit, kill XP and its shares, takes from the body and the numbered container changes (`src/game/WorldSync.cpp`, `src/game/Party.cpp`, `src/game/NpcHold.h`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/Server.cpp`). |
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
+| `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -85,8 +86,17 @@ length of the trace it found):
 | `Workshop_FixResend` | as `Drop`, fix `resend` | pass | pass | 482 | 18 | 1 s |
 | `Workshop_FixReask` | as `Unnoticed`, fixes `resend` and `reask` | pass | pass | 517 | 18 | 1 s |
 | `Workshop_Fixed` | 2 failures, `Slow`, `Silent`, every fix | pass | pass | 31,776 | 34 | 2 s |
+| `WeaponFire_Calm` | a stand-in and a copy, every gun, gun changes, the hook in or not, every fire in time | pass | pass | 3,015,180 | 17 | 40 s |
+| `WeaponFire_Toggle` | as `Calm`, `Toggle` | pass | pass | 3,678,200 | 18 | 49 s |
+| `WeaponFire_NoRoom` | a stand-in's plain gun, no inert copy to be had | violates `NoStandInHit` | violates `NoStandInHit` | 19 | 3 steps | 2 s |
+| `WeaponFire_Late` | a stand-in's hitscan gun, `Late` | violates `NoRealBullet` | violates `NoRealBullet` | 115 | 5 steps | 1 s |
+| `WeaponFire_LateNoHook` | a copy's missile launcher, no hook, `Late` | violates `NoDoubleBlast` | violates `NoDoubleBlast` | 114 | 5 steps | 1 s |
+| `WeaponFire_FixPassNeutral` | as `NoRoom` with `Toggle`, fix `passneutral` | pass | pass | 8,552 | 14 | 2 s |
+| `WeaponFire_FixSticky` | as `Calm` with `Late`, fix `sticky` | pass | pass | 3,795,380 | 17 | 48 s |
+| `WeaponFire_Soak1202` | the 2026-12-02 soak's trails-off burst: 8 replays, 2 fires a take, `Late` | pass | pass | 38,302 | 17 | 2 s |
+| `WeaponFire_Fixed` | everything at once (`Toggle`, `Late`, the copy room and the hook either way), both fixes | pass | pass | 13,863,120 | 19 | 3 min 22 s |
 
-The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
+The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
 run (8 workers on 16 cores); the counts of a model that passes are the same anywhere, the times are not.
 
@@ -1258,3 +1268,197 @@ with both would let the server's sends in the window be lost or delivered, the d
 `Workshop.tla`'s `ClientDrop` also drops a hello the server hasn't read yet: with two failures a game can rejoin, fail
 before its welcome and rejoin again, and a welcome to the first hello must not reach the second connection. `QuestStage`
 and `KillLoot` run one failure, where that can't happen.
+
+## WeaponFire: what is modelled
+
+Line numbers in the WeaponFire sections are those of `main` at 530d0c4cd0.
+
+A friend's shot (or the shot of an NPC their game runs) reaches the watcher's game and is replayed on the actor that
+stands for the shooter there: the friend's stand-in, or our copy of the NPC. Both are puppets: one hold map
+(`fireReplays`, by form id), one animation-event hook and one `Projectile::Launch` hook serve both, and neither fights
+on its own (`PuppetCombat::Runs`, `Puppets.cpp:1605`), so every fire of theirs comes from a replayed attack. The replay
+decides what the actor's own fire comes to (`ShotReplayOf`, `WeaponFire.cpp:176`; `AttackKind::ShotReplay`,
+`AttackKind.h:136`), arms the hold for a held one or forgets it for any other, before the graph is told
+(`WeaponFire.cpp:739-745`), then asks the graph for "attackStart" (`770-776`), which it takes or refuses. A taken attack
+has the graph send its own "WeaponFire" a little later, once, or twice for a two-round burst. That fire is kept from the
+engine when the actor's hold is armed and no older than `HOLD_FIRE_FOR`, 1.5 s (`HoldsReplayedFire` `257-279`,
+called at `414`; `AttackKind::HoldsOwnFire` `AttackKind.h:60`). A fire the hold lets through has the engine launch the
+gun's projectile, and the hook (`InertShots.cpp` `LaunchInner`, 283) swaps it for an inert copy when `InertShot::Swaps`
+says so (`InertShot.h:77`: a stand-in's or a copy's record that goes off, a stand-in's plain bullet or beam; the hook
+does not read the trails toggle), launches it neutral when no copy can be had (`LaunchNeutral` `263-281`: the engine's
+record with its blast and damage taken off; an engine caller is never handed an empty projectile, which crashed games,
+GitHub 554), and leaves it as the engine's own otherwise (a stand-in's sent where its friend aimed, `330-350`). An
+inert copy of a plain record passes through bodies (`ValidImpactHook` `652-668`, `InertImpact.h`); nothing else does.
+
+Time is in ticks of `HOLD_FIRE_FOR`. The guns are abstracted by what they fire: a plain bullet or beam (what every game gun that fires a bullet or a beam has;
+its record), the same from a gun whose enchantment lands on a hit, a hitscan record (no game gun has one; a mod's), a record
+that goes off, and a stream (a flamer, a harpoon: fired as the engine's own by design, hurting nobody at the puppet's
+zero attack damage, `Puppets.cpp:1960`).
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `hook` | the inert launch is in (set at start) | `InertShots::Installed` |
+| `room` | an inert copy of the actor's record can be had (set at start) | `CopyOf` (`InertShots.cpp:141`), `CopyRoom` (`InertShot.h`), `HasRoom` (`109`, `MAX_LIVE` 64) |
+| `trails` | the trails are on | `shotTrailsOn` (`WeaponFire.cpp:150`), bFriendShotTrails, dev `trails` |
+| `now` | the time, in ticks of `HOLD_FIRE_FOR` | `steady_clock` |
+| `gun[a]`, `drawn[a]` | what the actor's gun fires; its gun is out | `MuzzleFlash::GunProjectile`; `GetWeaponMagicDrawn` |
+| `armed[a]` | when the actor's hold was last armed (`NoArm`: none) | `fireReplays` (`WeaponFire.cpp:142-145`) |
+| `pend[a]` | the fires its taken attacks still owe, each with its replay's decision and the tick it comes by | the animation graph |
+| `shots` | replays so far | - |
+| `launches` | what each fire came to: held, inert, neutral or the engine's own ("real"), with the replay's decision | `firesHeld=`, `trails=`/`firesInert=`, `neutralLaunched`, `firesLetGo=` |
+
+Constants: `StandIns`, `Copies`, `StandInGuns`, `CopyGuns`, `HookAt`, `RoomAt`, `TrailsAt` (the values a run may start
+with), `Toggle`, `Equips`, `Late`, `MaxShots`, `MaxFires`, `MaxTime`, `Fixes`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Replay` | `PlayShot` (`WeaponFire.cpp:689-806`): `AttackKind::ReplayShot` (gun put away: sound only, nothing armed or forgotten), `ShotReplayOf` (176-198), `ArmReplayedFire` (244-254) or `ForgetReplayedFire` (238-242) at 739-745, then `NotifyAnimationGraphImpl("attackStart")` and the retry after `bAnimationDriven` (768-776) |
+| `Fire` | `OnActorAnimationEvent` (`WeaponFire.cpp:397-465`): `HoldsReplayedFire` (257-279, at 414); not held, the engine's weapon fire calls `Projectile::Launch`: `LaunchInner` (`InertShots.cpp:283-481`): `Swaps` at 312, `LaunchNeutral` (263-281) at 363-389 and 391-408 |
+| `Tick` | time; a taken attack's fire comes within `HOLD_FIRE_FOR` of its replay (`Late`: later) |
+| `ToggleTrails` | dev `trails on|off` (`DevCommands.cpp:2009`), `SetShotTrails` (`WeaponFire.cpp:1610`) |
+| `Equip`, `Draw` | the stand-in's equipment follows its friend's; after every change it holsters and draws again (`docs/DESIGN.md`, "Weapon fire"), which ends the attack it was playing |
+
+Invariants: `NoRealBullet` (no stand-in's bullet or beam leaves as the engine's own record: every fire is held or
+swapped), `NoStandInHit` (no stand-in's bullet or beam can hit anyone: the engine's record, or a neutral one, whose
+damage is zeroed but whose impact on an actor stands; a hit is a hit event, a reaction and the damage marker, with or
+without damage), `NoDoubleBlast` (no stand-in's or copy's shot that goes off leaves with its blast, which is the
+shooter's game's report), `HeldMatchesTaken` (every fire of a taken attack whose replay decided "held" is held; asked
+where the trails stay as they started, see below), `UnheldIsCounted` (a stand-in's plain bullet or beam the hold misses is swapped inert, so the watcher's `trails=` counts it). A copy's plain shot is the engine's own by design (its owner's game
+reports what it hits), and so is anyone's stream: neither is asked about.
+
+### Left out
+
+The direct launch (`InertShots::Launch`, dev `trails mode refused|always`, off by default: `LaunchDirect`), the aim and
+the shooter's record a launch is made from (`ShotAim`, `Expect`), the muzzle flash and the sound, throws (`ThrowReplays`,
+held by their own map) and swings, an unknown projectile (`a_known` false) and an enchantment that goes off (no game gun
+has one), the hold map's cap (`MAX_FIRE_REPLAYS`, 64 actors armed within 1.5 s: a new one is then not armed, and none
+are that many), a puppet's AI let run for a moment (`Puppets::AllowAI`, getting into power armor), a stand-in
+unregistered with a fire still to come (`IsRegistered` false: the hook leaves its launch to the engine), and the impact
+patch not going in (`InertShots.cpp:672-704`: then every trail hits, 0 damage, with a WARN). A fire comes from the gun the
+actor holds when it comes; a gun change ends the attack (`Equip`), so a fire never comes from another gun than the one its
+replay decided for. Two actors, three replays, two fires an attack.
+
+## WeaponFire: findings
+
+`WeaponFire_Calm.cfg` (a stand-in and a copy, every gun, gun changes, two-round bursts, refused attacks, back-to-back
+replays of different kinds, the hook in or not, every fire within 1.5 s of its replay) passes all four, and
+`WeaponFire_Toggle.cfg` (the trails toggled mid-burst) the three safety ones: with fires in time, the hold and the hook
+between them never let a stand-in's bullet or beam fly as the engine's, and never let a blast go off twice. Each finding
+below has its fix model, and `WeaponFire_Fixed.cfg` runs every setting at once with both fixes.
+
+### 1. A stand-in's trail launched neutral can hit whoever it reaches (new)
+
+`WeaponFire_NoRoom.cfg`, `NoStandInHit`. With the trails on, a stand-in's plain bullet or beam is decided "inert"
+(`AttackKind::ShotReplay` does not ask whether a copy can be had), the hold is forgotten, and the graph's fire reaches
+the hook. With no inert copy of its record to be had (the room for copies of the stand-ins' and copies' own records full: 96 copies for a plain record,
+`MAX_COPIES - COPIES_FOR_BLASTS`, copies never freed; or 64 inert shots in flight, `MAX_LIVE`; or the engine made nothing
+from the copy) the hook launches it neutral, `LaunchNeutral` (`InertShots.cpp:263-281`): the engine's own record, its
+damage zeroed. Its impact on an actor is not refused: `ValidImpactHook` (652-668) refuses only a projectile whose base is
+in `trailCopies`, the inert copies of plain records, and a neutral launch's base is the engine's record. So the trail
+hits with 0 damage, which is what 0.21.0 ended for trails: a hit event, a reaction, an NPC that flees, turns on the
+stand-in or becomes shared, the player's hit counters (`puppetHits=`). The fire that escapes the hold (finding 2, and the
+trails toggled on, below) goes the same way when there is no copy. Reachable: GitHub 554 was a friend whose mod's dozens of
+rounds filled the room; after it, every new plain record of every stand-in flies neutral for the rest of the game.
+
+Suggested fix (`"passneutral"`): a stand-in's neutral launch passes through bodies as an inert trail does: `LaunchNeutral`
+puts the projectile it made (when the shooter is a stand-in and the record is a plain trail) in a small lock-free list,
+and `ValidImpactHook` refuses its impacts on an actor as for a `trailCopies` base (the record can't be the key: a copy's
+plain shot of the same record must still hit). With it, the decision could also hold a stand-in's plain shot when
+`Prepare` could make no copy (arm the hold, no trail), so only a fire that escapes the hold is ever neutral.
+
+Rig repro: needs a way to fill the room, which no dev command has: a test build with `MAX_COPIES` lowered to 33 (room for
+one plain record), or a friend equipping that many modded calibres. Then the VM's player fires a second gun of another
+plain record at the host's player (trails on, 300 u). YES when the host's `net status` shows `neutralLaunched` rising
+with `puppetHitsOnUs=` or `puppetHits=` above 0; NO when the hits stay 0.
+
+### 2. A fire that comes more than 1.5 s after its replay is not held (hypothesis)
+
+`WeaponFire_Late.cfg`, `NoRealBullet`; `WeaponFire_LateNoHook.cfg`, `NoDoubleBlast`. The hold is a window from the
+actor's last replay, not the attack's own: a taken attack whose "WeaponFire" comes later than `HOLD_FIRE_FOR` with no
+replay in between (a lone shot, the last of a burst) is let through (`HoldsOwnFire`'s `a_sinceReplay <= HOLD_FIRE_FOR`).
+What then flies depends on the hook: a plain bullet or beam is swapped inert all the same (harmless: it shows as a trail
+with the trails off), but a stand-in's hitscan record (a mod's: `Swaps` takes no hitscan record) leaves as the engine's own
+bullet (`Late`), and without the hook (another plugin's hook on `Projectile::Launch`'s entry, `EntryMatches`) every held
+record does, a copy's missile with its blast, so it goes off in both games (`LateNoHook`). Not shown to happen: it needs
+the graph to fire more than 1.5 s after it took "attackStart". The fires seen on the rig came at once
+(`fired <n> ms after a replayed shot`, the first 20 logged); a gun with a wind-up (the Gatling laser's spin, the Gauss
+rifle's charge) is where to look. Fires in time, the model passes (`Calm`).
+
+Suggested fix (`"sticky"`): no window. A replay's decision stands until the actor's next replay makes another
+(`ArmReplayedFire` keeps the entry; `HoldsReplayedFire` drops the time test; `ForgetReplayedFire` as now). A puppet never
+fires on its own (`PuppetCombat`), so the only fires a sticky hold could keep are those of its own replayed attacks (and,
+for a moment in power armor, its AI's, which are better held). The map's cap then evicts the oldest entry rather than
+refusing a new one. The hold's bookkeeping is in `WeaponFire.cpp`'s anonymous namespace with the engine; moved to a
+game-free header (say `FireHold.h`: `Arm`, `Forget`, `Holds`), it could be replay-tested against this model (below).
+
+Rig repro: the trails off on the watcher, the VM's player fires single shots of the Gatling laser and then of the Gauss
+rifle (charged) at a wall. YES when the host's log has `fired <n> ms after a replayed shot` with n above 1500, or
+`firesHeld=` short of the attacks the graph took while `trails=` rises (an escaped fire swapped inert: `steps.sh`
+`_trail_burst` checks exactly that); NO when every fire comes well inside 1.5 s.
+
+### Seen, and left as they are
+
+- The trails toggled on while a held shot's fire is still to come: the next replay decides "inert" and forgets the hold
+  (`ForgetReplayedFire`, as for a pistol's shot before a flamer's), the held shot's fire is let through and the hook swaps
+  it inert (it doesn't read the toggle). So `HeldMatchesTaken` fails (TLC: 5 steps, a scratch copy of `Toggle` asking
+  it) and `NoRealBullet` holds: one shot flies as a trail. Toggled off, the other way, an inert shot's fire is held: one
+  trail fewer. `docs/DESIGN.md` says the same of the hook. The rig's trails step toggles before its burst and reads the
+  counters before it toggles back, so it never meets it.
+- A late fire of a stand-in's plain record with the hook in (finding 2's timing, the game's own guns) is swapped inert:
+  `HeldMatchesTaken` fails, `NoRealBullet` holds (TLC, 5 steps). `steps.sh` counts it as a failed hold.
+- Over-holding: a later held replay's arm holds an earlier not-held attack's fire still to come (a trail not drawn).
+
+### The 2026-12-02 soak's trails-off burst: no real bullet
+
+The soak's trails step failed `10mm shot by host (trails off): held as before (firesHeld)`, 6 where it asked 7: the
+host's rolled 10mm fires two rounds a click, four clicks 1.4 s apart, so 8 shots were replayed on the VM's stand-in
+with the trails off there, `trailsHeld=` rose 8 and `firesHeld=` 6. Were the 2 rounds not held fired, and could one have
+left as a real bullet? `WeaponFire_Soak1202.cfg` is that burst: one stand-in, its plain 10mm record, the trails off, the
+hook in, the inert copy made (the trails-on bursts before it had launched the same record inert), eight replays in any
+order and timing, each taken or refused, a taken one firing once or twice, and each fire as late as past the window
+(`Late`, more than the burst's own timing allows). It passes `NoRealBullet`, `NoStandInHit` and `UnheldIsCounted`.
+
+- Round 2 of a pair is decided like round 1 (held: the trails off, the same gun), so its replay re-arms the hold at its
+  own time (`ArmReplayedFire`); nothing forgets it. Round 1's fire arriving after round 2's replay is held, the window
+  then counted from round 2's replay, the later one. Only a non-held decision forgets the hold (the trails on, another
+  gun), and the burst had none. So a fire escapes only by coming more than 1.5 s after the latest replay.
+- A fire that escapes goes to `Projectile::Launch`, whose hook swaps a stand-in's plain record whatever the trails
+  (`InertShot::Swaps`), and counts it: `++trails` in `LaunchInner` for every swapped trail (`UnheldIsCounted`). The
+  engine's own record could fly only with no hook, or with no copy (neutral, not counted in `trails=`), and the hook and
+  the copy were both there. TLC finds such an escape (a scratch copy asking `HeldMatchesTaken`: 5 steps), and it ends inert.
+- The watcher's counters over the burst: `trails=` +0 (`nothing launched inert`), `inertRefusedFull=` +0,
+  `puppetHits=` and `puppetHitsOnUs=` +0. With `trails=` still, no fire of the burst escaped the hold, so the 2 rounds
+  fired nothing: the graph refused them (a new attack while the last played). The trails-on burst just before shows the
+  same refusals: 12 shots, 10 trails. With the fires in time (`Late` off) every fire is held (`HeldMatchesTaken` passes),
+  so `firesHeld=` 6 is the 6 attacks the graph took; the check now asks exactly that (`_tr_held_need`, #774).
+
+What would show a real bullet, in the watcher's (the VM's) log and status: `InertShots: <stand-in>'s launch of <record>
+sent where its friend aimed` (the engine's own record, and `standInsAimed=` rising), or `a launch of <record> that could not
+be made inert (...) flew as the engine's` (neutral; a WARN, the first 20, and no status counter), together with
+`puppetHits=` or `puppetHitsOnUs=` above 0 and, in the host's game, a hit from the stand-in. An escaped but harmless fire
+shows as `trails=` rising with the trails off (and `InertShots: <stand-in>'s plain <record> ... launched as a trail`, the
+first 20). The plugin logs of that run were not read for this (the soak held the rig); those are the lines to grep for.
+
+### Log events needed (WeaponFire)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `Replay` | `<actor>'s shot replayed: <held|inert|fired>, attackStart taken|refused` | in part: `firesInert=` lines, the first 20 (`WeaponFire.cpp:786-789`); the decision and the take no |
+| `Fire` held | `<actor> fired <n> ms after a replayed shot; kept from the engine` | yes, the first 20 (`WeaponFire.cpp:277`) |
+| `Fire` let through | `<actor> fired <n> ms after its last replay (<armed|forgotten>): not held` | no: `HoldsReplayedFire` returns false silently |
+| `Fire` neutral | `a launch of <record> that could not be made inert (<why>) flew as the engine's`, and a status counter | the line yes, the first 20 (`InertShots.cpp:278`); `neutralLaunched` is not in `net status` |
+| `Fire` the engine's | `<actor>'s launch of <record> sent where its friend aimed` | yes, the first 20 (`InertShots.cpp:344`) |
+
+### Replay-testable code (WeaponFire)
+
+The decisions are free of the game and unit tested: `AttackKind::ShotReplay`, `HoldsOwnFire`, `ReplayShot`
+(`tests/AttackKindTests.cpp`), `InertShot::Swaps`, `MayComeBackEmpty`, `LaunchDirect` (`tests/InertShotTests.cpp`),
+`InertImpact::Refused` (`tests/InertImpactTests.cpp`). What the model checks is their bookkeeping: the hold map
+(`fireReplays`, `ArmReplayedFire`, `ForgetReplayedFire`, `HoldsReplayedFire`) and the order `PlayShot` calls them in,
+which live in `WeaponFire.cpp`'s anonymous namespace beside the engine calls, so no test reaches them. Moved to a game-free
+header with fix `sticky`, a `WeaponFireGen.tla` and a replay test could drive it (the decision as an input, the
+graph's takes and fires as steps, compared on what each fire comes to).
