@@ -660,34 +660,52 @@ step_grenades() {
 # (the one with the shooter's stand-in) must launch one inert trail per shot (`trails=`, `firesInert=`), hold none (`firesHeld=`), see no
 # hit by the stand-in on its player (`puppetHitsOnUs=`) or on any actor (`puppetHits=`), and have none left in flight afterwards
 # (`inertLive=`). Then each fires the laser once more facing the other (the watcher's player in the line of fire, 300 u): still no hit.
-# Then `trails off` on the watcher: the same shots are held as before (`trailsHeld=` rises, and `firesHeld=` with every attack the
-# graph took; `firesInert=`, `trails=` don't). What it measures is the
-# counters, not pixels: every laser trail must come out a tracer (`trailTracers=`), which a beam needs for its 3D; the beam itself was seen
-# drawn on the rig by eye (2026-11-07, docs/DESIGN.md, Weapon fire). The graph refuses an
-# attack while the last one plays, so a few of an automatic gun's shots launch nothing (T_TRAIL_FRACTION: the share of the shooter's shots
-# that must have launched a trail, or with the trails off been held, `trailsHeld=`; the pistol and the laser lost 0 to 1 in 20 on the
-# rig, 2026-11-06).
-# With the trails off, `firesHeld=` counts the stand-in's own "WeaponFire" kept from the engine, and only an attack its graph took fires
-# one: a refused round fires nothing, so there is nothing to hold. So firesHeld= is held to the attacks the graph took (_tr_held_need,
-# from `replayed=`'s played/asked), not to a share of the shots: a 10mm whose rolled receiver fires two rounds a click has its second
-# refused at times, and 6 held of 8 shots, one for each of the 6 attacks taken, failed the share (2026-12-02 soak). A fire that escapes
-# the hold (more than 1.5 s after its replay) still fails: its attack was taken, so firesHeld= falls short, and its launch is swapped
-# inert by the hook all the same (docs/DESIGN.md, Weapon fire), so `trails=` rises too and "nothing launched inert" fails as well.
+# Then `trails off` on the watcher: the same shots are held as before (`trailsHeld=` and `firesHeld=` rise; `firesInert=`, `trails=`
+# don't). What it measures is the counters, not pixels: every laser trail must come out a tracer (`trailTracers=`), which a beam needs
+# for its 3D; the beam itself was seen drawn on the rig by eye (2026-11-07, docs/DESIGN.md, Weapon fire).
+#   The guns are fixed: each player is given the plain semi-automatic 10mm and the plain laser pistol, the same mods every run
+# (TRAIL_PISTOL_MODS, TRAIL_LASER_MODS; _tr_roll), and the mods are printed. `additem` rolls one of the gun's object templates,
+# and those rolls were the step's flakiness. Fallout4.esm's templates (its WEAP records' OBTS, read off the game's file;
+# `itemmods` numbers the rolled ones from 1): the 10mm rolls 5, three the plain '10mm Pistol' (mod_10mm_Receiver_Standard
+# 00091FC4), one the '10mm Auto Pistol' (mod_10mm_Receiver_Automatic1 00100E2E) and one random from the mod collections
+# (automatic and rapid receivers among them); the laser rolls 11, two the plain pistol, three with the spinning (automatic)
+# barrel, one with the beam splitter, one random, the rest rifles. The rig saw them: 10mm bursts of 12, 11 and 10 shots of 6
+# clicks, a laser's 8 shots of 6 clicks, a laser's 30 trails of 6 shots (2026-12-02's soaks).
+# A friend's stand-in replays each round as an attack, which its graph refuses while the last one plays, and an attack it takes
+# does not always fire either (the 2026-12-02 re-run, trails off: the graph took 10 of 10 replayed attacks and 9 fires were held,
+# with nothing launched and no hit, so none escaped). So the bursts of the 10mm that fired more than one round a click lost 1 to
+# 3 of 9 to 12 shots (2026-12-02, the host's 10mm: 12 shots 9 trails, 11/9, 10/9, 12/10; trails off 8 shots 6 held, 10/9), and
+# two soaks of 0.28.0-rc1 failed on them, while every burst of one round a click in those soaks launched or held all its shots
+# (6 of 6, 5 of 5).
+#   What the counters can prove, and what is asked of them:
+#   - Safety, strict: no hit by the stand-in on the watcher's player or on any actor (puppetHitsOnUs=, puppetHits=), none refused
+#     for want of room, none left in flight; with the trails off nothing launched inert (`trails=`: a fire that escapes the hold
+#     is swapped inert by the hook all the same and counted there, docs/DESIGN.md, Weapon fire) and firesInert= still.
+#   - Animation-rate counts (trails launched, firesInert=, firesHeld=, trailsHeld=): every shot of the plain gun's burst but
+#     T_TRAIL_LOST (1) (_tr_need; the pistol and the laser lost 0 to 1 in 20 on the rig, 2026-11-06). Not the attacks the graph
+#     took (`replayed=` played/asked, printed for the reader): a taken attack is not always a fire.
+#   - A burst with more shots than clicks is not the plain gun's: a rig fault (state), not a verdict on the mod.
 # Then each player swaps the 10mm in their hand for another copy with other mods (_gear_swap: the stand-in must hold the new copy),
 # and the VM fires the laser from inside power armor, then is shot at in it (_trails_pa).
 TRAIL_PISTOL=${TRAIL_PISTOL:-00004822}; TRAIL_PISTOL_AMMO=${TRAIL_PISTOL_AMMO:-0001F276}
 TRAIL_LASER=${TRAIL_LASER:-0009983B};   TRAIL_LASER_AMMO=${TRAIL_LASER_AMMO:-000C1897}
-T_TRAIL_FRACTION=${T_TRAIL_FRACTION:-80}
+# the plain guns' mods, as `itemmods` lists a copy's (any order). The 10mm's: receiver standard, grip standard, barrel very short,
+# magazine small, iron sights, no muzzle ('10mm Pistol'). The laser's: laser receiver standard 0012ECED, barrel short 0009983D,
+# grip standard 00099836, iron sights 001877FA, no muzzle 0004F21D (the 'Laser Gun' pistol).
+TRAIL_PISTOL_MODS=${TRAIL_PISTOL_MODS:-000231AB,0004F21D,00091FC2,00091FC4,00100E27,00148409}
+TRAIL_LASER_MODS=${TRAIL_LASER_MODS:-0004F21D,0009983D,00099836,0012ECED,001877FA}
+T_TRAIL_LOST=${T_TRAIL_LOST:-1}
+# _tr_need <shots>: of a burst of the plain gun, how many shots must have launched a trail (or, the trails off, been held): all but
+# T_TRAIL_LOST, at least 1
+_tr_need() { local n=$(( $1 - T_TRAIL_LOST )); [ "$n" -ge 1 ] || n=1; echo "$n"; }
+# _tr_plain <itemmods answer> <mods>: 0 when the first stack's mods are those, in any order (a player stripped of the gun and given one copy)
+_tr_plain() { [ -n "$2" ] && [ "$(_gs_stack "$1" 1)" = "$(tr ',' '\n' <<<"$2" | grep . | sort | paste -sd, -)" ]; }
+# _tr_stack1 <itemmods answer>: the first stack, as itemmods gives it (its template, mods and name), for the log
+_tr_stack1() { tr ';' '\n' <<<"$1" | grep '^ stack' | head -1 | sed 's/^ //' | cut -c1-300; }
 # _tr_snap <who>: that game's "firesInert firesHeld trails trailsHeld puppetHitsOnUs inertLive inertRefusedFull shots trailTracers puppetHits trailsHeldGun
 # played asked", one `net status` (the last two are `replayed=played/asked`: every shot replayed on anyone, and of those the ones whose
-# "attackStart" the graph took)
+# "attackStart" the graph took: printed for the reader, not asked of, since a taken attack is not always a fire)
 _tr_snap() { local s r; s=$(dc "$1" 'net status'); r=$(field "$s" replayed); echo "$(field "$s" firesInert) $(field "$s" firesHeld) $(field "$s" trails) $(field "$s" trailsHeld) $(field "$s" puppetHitsOnUs) $(field "$s" inertLive) $(field "$s" inertRefusedFull) $(field "$s" shots) $(field "$s" trailTracers) $(field "$s" puppetHits) $(field "$s" trailsHeldGun) $(part "$r" 1) $(part "$r" 2)"; }
-# _tr_held_need <played> <asked> <trailsHeld>: of a trails-off burst (the rises of `replayed=`'s two halves and of `trailsHeld=`), how
-# many of the stand-in's own fires must have been held: the attacks of its held shots that the graph took, at least 1. The replay
-# counters are everyone's, so every replay that is not one of the stand-in's held shots (an NPC copy's shot, a swing, one given up
-# before it was decided) is counted as taken: another actor can only lower the bound, never fail the stand-in. At least 1: a burst
-# whose every attack was refused held nothing and showed nothing, which measures no hold.
-_tr_held_need() { local n=$(( $1 - ($2 - $3) )); [ "$n" -ge 1 ] || n=1; echo "$n"; }
 # _tr_strip <who> <gun>: every copy of that gun out of the player's inventory. One `removeitem <gun> 99` did not always
 # take them all (2026-11-08: the host kept an unequipped modded, enchanted 10mm, which `equipitem` then took), so it is
 # repeated until the player's count of it reads 0; a rig fault if it never does. The counts are printed to the log.
@@ -704,47 +722,50 @@ _tr_strip() {
 	[ "$n" = 0 ] || rig_fault state "trails: $1's copies of $2 removed" "still '$n' after 5 removeitem tries (before '$first')"
 }
 _tr_idle() { [ "$(field "$(dc "$1" 'net status')" inertLive)" = 0 ]; }
-# _tr_roll <who> <gun>: a fresh copy of the gun for that player, one whose shots the watcher's game will not hold for the gun.
-# `additem` rolls the gun's object template, and the laser rolls a fire-setting receiver at times: an enchantment that lands on
-# a hit, whose shots a stand-in holds by design (trailsHeldGun). That measured the roll, not the build: every burst of that gun
-# was a rig fault and the whole step was run again (2026-11-14: three in one run, about 8 min of a soak's round). So the copy is
-# put in the player's hand and dev `proj 00000014` asked for enchantedOnHit= (the mod's own reading of the gun in that hand,
-# MuzzleFlash::GunEnchanted: what the watcher's game decides by for the stand-in's copy, built with the same mods); a copy that
-# carries one is taken out and another rolled, up to TRAIL_ROLLS, the last kept. A build whose `proj` has no such field, or no
-# answer: the first copy is kept as before, and the bursts' own rig fault speaks if it is enchanted.
-# Every one of the rolls read as enchanted is a FAIL, not the rig's: the receiver comes "at times", so TRAIL_ROLLS (6) fresh
-# copies in a row all read so are far likelier the mod reading a plain gun as enchanted, and that reading is the one a
-# friend's game holds the stand-in's shots by: it would hold every shot of that gun for good. The FAIL carries the kept
-# copy's mods (dev `itemmods`), so a reader can tell a real fire receiver from a misread. It is recorded before the bursts,
-# whose own rig fault stays as the backstop (and is all there is with TRAIL_ROLLS=1: one roll shows nothing either way).
-TRAIL_ROLLS=${TRAIL_ROLLS:-6}
-# A TRAIL_ROLLS that is no count of 1 or more (0, empty, a word) is taken as 1 and said: the step is never left with no gun.
+# _tr_roll <who> <gun> <mods>: the plain copy of the gun for that player (the caller has stripped every copy): one copy is added
+# (`additem` rolls the gun's object template) and dev `itemmods` read; a copy with other mods than <mods> is taken out and
+# another rolled, up to TRAIL_ROLLS (64: the laser's plain template is 2 of the 11 it rolls, (9/11)^64 is about 1 in
+# 370,000; the 10mm's is 3 of 5). Each roll's
+# template, mods and name are printed. No plain copy in TRAIL_ROLLS: a rig fault (state), and 1 (the bursts are not made with
+# another gun). The plain copy is then put in the player's hand and dev `proj 00000014` asked for enchantedOnHit= (the mod's own
+# reading of the gun in that hand, MuzzleFlash::GunEnchanted: what the watcher's game decides by for the stand-in's copy, built
+# with the same mods). The plain gun has no enchantment, so true is a FAIL: the mod would hold every shot of that gun by a
+# friend's stand-in. (Before the guns were fixed, the laser's rolls gave a fire-setting receiver at times, whose shots a
+# stand-in holds by design, trailsHeldGun: every burst of that gun was a rig fault, 2026-11-14.) A build whose `proj` has no
+# such field, or no answer: said, and the bursts' own check speaks.
+TRAIL_ROLLS=${TRAIL_ROLLS:-64}
+# A TRAIL_ROLLS that is no count of 1 or more (0, empty, a word) is taken as 1 and said.
 _tr_roll() {
-	local i p="" e="" rolls=$TRAIL_ROLLS
+	local i im="" p="" e="" rolls=$TRAIL_ROLLS ok=0
 	[[ $rolls =~ ^[0-9]+$ ]] && [ "$rolls" -ge 1 ] || { echo "  $1: $2: TRAIL_ROLLS='$TRAIL_ROLLS' is no count of 1 or more: one roll is made"; rolls=1; }
 	for i in $(seq 1 "$rolls"); do
 		dc "$1" "console player.additem $2 1" >/dev/null; sleep 1
-		dc "$1" "console player.equipitem $2" >/dev/null; sleep 3
-		p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit)
-		# no gun found in the hand: asked once more with it drawn
-		[ -n "$e" ] || { dc "$1" "draw on" >/dev/null; sleep 1.5; p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit); }
-		[ "$e" = true ] && [ "$i" -lt "$rolls" ] || break
-		echo "  $1: roll $i of $2 carries an enchantment that lands on a hit (its shots would be held for the gun): taken out, rolled again"
+		im=$(dc "$1" "itemmods $2")
+		if _tr_plain "$im" "$3"; then ok=1; break; fi
+		echo "  $1: $2: roll $i is not the plain gun ($(_tr_stack1 "$im")): taken out, rolled again"
 		_tr_strip "$1" "$2"
 	done
+	if [ $ok = 0 ]; then
+		rig_fault state "trails: set-up: the $1's plain $2 (mods $3)" "none of $rolls rolls had those mods; the last: $(_tr_stack1 "$im")"
+		return 1
+	fi
+	echo "  $1: $2: roll $i is the plain gun: $(_tr_stack1 "$im")"
+	dc "$1" "console player.equipitem $2" >/dev/null; sleep 3
+	p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit)
+	# no gun found in the hand: asked once more with it drawn
+	[ -n "$e" ] || { dc "$1" "draw on" >/dev/null; sleep 1.5; p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit); }
 	case "$e" in
-		false) echo "  $1: $2: roll $i carries no enchantment that lands on a hit" ;;
-		true)
-			echo "  $1: $2: all $i rolls carry an enchantment that lands on a hit: the last is kept (its bursts' trail checks will be a rig fault)"
-			[ "$i" -lt 2 ] || fail "trails: set-up: the $1's game reads a fresh copy of $2 as carrying no enchantment that lands on a hit, within $i rolls" "all $i fresh copies read enchantedOnHit=true: the mod would hold every shot of this gun by a friend's stand-in; the kept copy's mods: $(dc "$1" "itemmods $2" | cut -c1-400); its proj: $(cut -c1-200 <<<"$p")" ;;
-		*) echo "  $1: $2: enchantedOnHit not read ('$(cut -c1-80 <<<"$p")': a build whose proj has no such field, or no gun in the hand): the first roll is kept" ;;
+		false) echo "  $1: $2: the plain copy carries no enchantment that lands on a hit" ;;
+		true) fail "trails: the $1's game reads the plain $2 as carrying no enchantment that lands on a hit" "enchantedOnHit=true for the copy with the plain mods ($(_tr_stack1 "$im")): the mod would hold every shot of this gun by a friend's stand-in; its proj: $(cut -c1-200 <<<"$p")" ;;
+		*) echo "  $1: $2: enchantedOnHit not read ('$(cut -c1-80 <<<"$p")': a build whose proj has no such field, or no gun in the hand)" ;;
 	esac
+	return 0
 }
 # _trail_burst <shooter> <gun> <label> <clicks> <on|off> [beam]: the shooter fires that gun; its friend's game (the watcher) has its trails
 # on or off. "beam": the gun's projectile is a tracer on every shot (the laser), so every trail must come out a tracer (trailTracers): a
 # beam without the projectile's tracer flag gets no 3D and draws nothing.
 _trail_burst() {
-	local shooter=$1 gun=$2 label=$3 n=$4 mode=$5 beam=${6:-} watcher b a s0 s1 v i shots need held ok=1
+	local shooter=$1 gun=$2 label=$3 n=$4 mode=$5 beam=${6:-} watcher b a s0 s1 v i shots need ok=1
 	watcher=$(other_game "$shooter")
 	dc "$watcher" "trails $mode" >/dev/null
 	dc "$shooter" "console player.equipitem $gun" >/dev/null; sleep 3; dc "$shooter" "draw on" >/dev/null; sleep 1.5; dc "$shooter" focus >/dev/null; sleep 0.5
@@ -761,34 +782,39 @@ _trail_burst() {
 	[ $ok = 1 ] || { fail "$label: counters read" "before '${b[*]}' after '${a[*]}' shooter's shots '$s0' '$s1'"; return; }
 	shots=$((s1 - s0))
 	if [ "$shots" -lt 1 ]; then rig_broken input "$label: the shooter's gun fired" "no shot counted in $shooter's game after $n clicks (before $s0, after $s1)"; return; fi
-	need=$(( (shots * T_TRAIL_FRACTION + 99) / 100 ))
+	need=$(_tr_need "$shots")
+	# safety, whatever the gun: no hit, none refused for room; with the trails off nothing launched inert (an escaped fire would be)
 	expect_zero "$label: no hit on the watcher's player by the stand-in (puppetHitsOnUs)" "$((a[4] - b[4]))"
 	expect_zero "$label: no hit on any actor by the stand-in (puppetHits)" "$((a[9] - b[9]))"
 	# the trails that reached a body and flew on through it (InertImpact.h): for the reader, not a check (a burst may miss)
 	echo "  $label: the watcher's trailPassThrough=$(field "$(dc "$watcher" 'net status')" trailPassThrough)"
 	expect_zero "$label: no inert shot refused for want of room" "$((a[6] - b[6]))"
-	# A shot held for its gun (trailsHeldGun: an enchantment of the gun lands on a hit) is by design (AttackKind::ShotReplay,
-	# EnchantmentOnHit): `additem` rolls the gun's object template, and the laser rolls a fire-setting receiver at times.
-	# That measures the roll, not the build: a rig fault, and the trail checks are not made. (The 10mm's rolls of this kind,
-	# 0.15.0 to 0.16.0-rc1, "12 mods": an armor-piercing automatic receiver, a constant effect on the wielder, which
-	# builds up to 0.16.0 held too; not a legendary, and not a copy removeitem left behind.)
-	if [ "$mode" = on ] && [ "$((a[10] - b[10]))" -gt 0 ]; then
-		rig_fault state "$label: the shooter's gun has no on-hit enchantment" "$((a[10] - b[10])) of $shots shot(s) held for the gun in the watcher's game (trailsHeldGun): the shooter's rolled copy carries one"
+	if [ "$mode" = off ]; then
+		expect_zero "$label (trails off): nothing launched inert" "$((a[2] - b[2]))"
+		expect_zero "$label (trails off): firesInert did not rise" "$((a[0] - b[0]))"
+	fi
+	# the burst's counts, for the reader and the comment block above (the rig's numbers)
+	echo "  $label: $shots shot(s) of $n clicks; in the watcher's game trails +$((a[2] - b[2])) firesInert +$((a[0] - b[0])) firesHeld +$((a[1] - b[1])) trailsHeld +$((a[3] - b[3])) trailsHeldGun +$((a[10] - b[10])) trailTracers +$((a[8] - b[8])); the graph took $((a[11] - b[11])) of $((a[12] - b[12])) replayed attacks"
+	# The plain gun fires one round a click: more shots than clicks is another gun in the shooter's hand, and its rounds the
+	# stand-in's graph refuses or swallows (the comment block above): a rig fault, and the counts of the animation are not judged.
+	if [ "$shots" -gt "$n" ]; then
+		rig_fault state "$label: the shooter's gun fires one round a click (the plain gun)" "$shots shots of $n clicks: the copy in $shooter's hand is not the plain one ($(_tr_stack1 "$(dc "$shooter" "itemmods $gun")"))"
 		return
 	fi
+	# A shot held for its gun (trailsHeldGun: an enchantment of the gun lands on a hit) is by design (AttackKind::ShotReplay,
+	# EnchantmentOnHit), but the plain gun has none (_tr_roll read enchantedOnHit=false): a shot of it held so is the mod's.
+	# (Before the guns were fixed: the laser's fire-setting receiver, and the 10mm's armor-piercing automatic one, 0.15.0 to
+	# 0.16.0-rc1, "12 mods", a constant effect on the wielder, which builds up to 0.16.0 held too.)
 	if [ "$mode" = on ]; then
+		expect_zero "$label: no shot held for the gun (trailsHeldGun: the plain gun carries no on-hit enchantment)" "$((a[10] - b[10]))"
 		expect_ge "$label: trails launched inert in the watcher's game (of $shots shots)" "$((a[2] - b[2]))" "$need"
 		expect_ge "$label: firesInert rose with them" "$((a[0] - b[0]))" "$need"
 		expect_zero "$label: none held (firesHeld)" "$((a[1] - b[1]))"
 		[ -z "$beam" ] || expect_ge "$label: every trail a tracer, so the beam is drawn (trailTracers)" "$((a[8] - b[8]))" "$((a[2] - b[2]))"
 		if wait_for 15 _tr_idle "$watcher"; then pass "$label: no inert shot left in flight" "inertLive back to 0"; else fail "$label: no inert shot left in flight" "inertLive still $(field "$(dc "$watcher" 'net status')" inertLive) after 15 s"; fi
 	else
-		expect_zero "$label (trails off): nothing launched inert" "$((a[2] - b[2]))"
-		expect_zero "$label (trails off): firesInert did not rise" "$((a[0] - b[0]))"
-		# one held fire for every attack of a held shot the graph took (a refused round fires nothing to hold; _tr_held_need)
-		held=$(_tr_held_need "$((a[11] - b[11]))" "$((a[12] - b[12]))" "$((a[3] - b[3]))")
-		echo "  $label (trails off): the graph took $((a[11] - b[11])) of $((a[12] - b[12])) replayed attacks, $((a[3] - b[3])) of them held shots: $held fire(s) to hold"
-		expect_ge "$label (trails off): held as before (firesHeld)" "$((a[1] - b[1]))" "$held"
+		# every shot of the plain gun's burst held but T_TRAIL_LOST (_tr_need), its own fire and the shot itself
+		expect_ge "$label (trails off): held as before (firesHeld)" "$((a[1] - b[1]))" "$need"
 		expect_ge "$label (trails off): counted in trailsHeld" "$((a[3] - b[3]))" "$need"
 	fi
 }
@@ -961,34 +987,37 @@ _trails_pa() {
 }
 step_trails() {
 	section "friend shot trails (a stand-in's plain bullet and laser beam fly inert, both ways)"
-	local who gun h0="$C_HOST0" v0="$C_VM0" t0="$C_T0"   # the run's crash baseline, put back at the end: the end check counts from the start
+	local who gun plain=1 h0="$C_HOST0" v0="$C_VM0" t0="$C_T0"   # the run's crash baseline, put back at the end: the end check counts from the start
 	enter_both SanctuaryExt 14
 	crash_snapshot
 	place host -80650 89300 7784 270; place vm -80350 89300 7784 90   # 300 u apart, each facing away from the other
 	# Each player's own copies of the two guns go first, so `equipitem` takes the one given here: a copy picked up in play
 	# may carry a legendary whose effect lands on a hit, held by design (AttackKind::ShotReplay), and the step would
-	# measure the save, not the build. A fresh copy of each is then given (its object template rolled, as any `additem`).
+	# measure the save, not the build. Then the plain copy of each is given (_tr_roll: the same mods every run).
 	for who in host vm; do
 		for gun in "$TRAIL_PISTOL" "$TRAIL_LASER"; do _tr_strip "$who" "$gun"; done
 		for gun in "$TRAIL_PISTOL_AMMO 300" "$TRAIL_LASER_AMMO 300"; do dc "$who" "console player.additem $gun" >/dev/null; done
-		# each gun's copy: rolled again while it carries an enchantment that lands on a hit (the laser's did, 2026-11-14)
-		_tr_roll "$who" "$TRAIL_PISTOL"; _tr_roll "$who" "$TRAIL_LASER"
+		_tr_roll "$who" "$TRAIL_PISTOL" "$TRAIL_PISTOL_MODS" || plain=0
+		_tr_roll "$who" "$TRAIL_LASER" "$TRAIL_LASER_MODS" || plain=0
 	done
-	sleep 4
-	for who in host vm; do
-		_trail_burst "$who" "$TRAIL_PISTOL" "10mm shot by $who" 6 on
-		_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who" 6 on beam
-	done
-	# Facing each other: the watcher's player in the line of fire of the friend's inert laser.
-	place host -80650 89300 7784 90; place vm -80350 89300 7784 270; sleep 1
-	for who in host vm; do
-		_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who at the watcher" 5 on beam
-	done
-	place host -80650 89300 7784 270; place vm -80350 89300 7784 90; sleep 1
-	_trail_burst host "$TRAIL_PISTOL" "10mm shot by host" 5 off
-	for who in host vm; do dc "$who" "trails on" >/dev/null; done
+	# a player without the plain guns (a rig fault, said by _tr_roll): no burst is made with another gun
+	if [ "$plain" = 1 ]; then
+		sleep 4
+		for who in host vm; do
+			_trail_burst "$who" "$TRAIL_PISTOL" "10mm shot by $who" 6 on
+			_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who" 6 on beam
+		done
+		# Facing each other: the watcher's player in the line of fire of the friend's inert laser.
+		place host -80650 89300 7784 90; place vm -80350 89300 7784 270; sleep 1
+		for who in host vm; do
+			_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who at the watcher" 5 on beam
+		done
+		place host -80650 89300 7784 270; place vm -80350 89300 7784 90; sleep 1
+		_trail_burst host "$TRAIL_PISTOL" "10mm shot by host" 5 off
+		for who in host vm; do dc "$who" "trails on" >/dev/null; done
+	fi
 	for who in host vm; do _gear_swap "$who"; done
-	_trails_pa
+	[ "$plain" = 1 ] && _trails_pa
 	for who in host vm; do dc "$who" "trails on" >/dev/null; done
 	crash_verdict "friend shot trails"
 	C_HOST0="$h0"; C_VM0="$v0"; C_T0="$t0"   # (it used to stay this step's, so a crash before the last trails step of a soak went unseen at the end)
