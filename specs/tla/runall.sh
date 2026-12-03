@@ -32,6 +32,8 @@ while read -r cfg spec minutes expect inv rest <&3; do
 		got="violates $violated"
 	elif grep -q 'No error has been found' "$out"; then
 		got="pass"
+	elif [ "$code" = 0 ] && grep -q '^Finished in' "$out" && tr -d '\r' < "$cfg" | grep -qE '^\\\* TLC options: .*-simulate'; then
+		got="pass"   # a simulation says no "No error has been found": every behaviour it drew kept the invariants
 	elif [ "$code" = 124 ]; then
 		got="timeout"
 	else
@@ -39,6 +41,8 @@ while read -r cfg spec minutes expect inv rest <&3; do
 	fi
 	# the last count TLC gave: its final one, or its last progress report if it was stopped
 	states="$(sed -nE 's/.* ([0-9,]+) distinct states found.*/\1/p' "$out" | tail -n 1)"
+	# a simulation counts the states it drew, not distinct ones
+	[ -n "$states" ] || states="$(sed -nE 's/.* ([0-9,]+) states (checked|generated).*/\1 drawn/p' "$out" | tail -n 1)"
 	if [ -n "$violated" ]; then
 		depth="$(grep -cE '^State [0-9]+:' "$out") steps"
 	else

@@ -70,3 +70,26 @@ WeaponFire_FixPassNeutral.cfg     WeaponFire   2   pass
 WeaponFire_FixSticky.cfg          WeaponFire   10  pass
 WeaponFire_Fixed.cfg              WeaponFire   20  pass
 WeaponFire_Soak1202.cfg           WeaponFire   2   pass
+# A game's save while friends' stand-ins stand in its world, 1 to 4 players (README.md: SavePath)
+SavePath_Solo.cfg                 SavePath     1   pass
+SavePath_Calm.cfg                 SavePath     1   pass
+SavePath_Quick.cfg                SavePath     1   violates NoDanglingForm
+SavePath_QuickCrash.cfg           SavePath     1   violates NoCrash
+SavePath_QuickThenManual.cfg      SavePath     1   violates NoCrash
+SavePath_FreedWrite.cfg           SavePath     1   violates NoFreedWrite
+SavePath_AllOnMain.cfg            SavePath     1   pass
+SavePath_AllOnMainNoPost.cfg      SavePath     1   violates NoCrash
+SavePath_AllOnMainNoPost764.cfg   SavePath     1   pass
+SavePath_Fix764.cfg               SavePath     5   pass
+SavePath_Door.cfg                 SavePath     1   violates NoCrash
+SavePath_Door3.cfg                SavePath     1   violates NoCrash
+SavePath_Door4.cfg                SavePath     2   violates NoCrash
+SavePath_FixPin.cfg               SavePath     1   pass
+SavePath_OffMain.cfg              SavePath     1   violates FreedOnMain
+SavePath_FixMainRelease.cfg       SavePath     1   pass
+SavePath_Late.cfg                 SavePath     1   violates NoOursWritten
+SavePath_FixWait.cfg              SavePath     1   pass
+SavePath_Session.cfg              SavePath     5   pass
+SavePath_SessionLate.cfg          SavePath     1   violates SessionMatchesSave
+SavePath_Fixed3.cfg               SavePath     8   pass
+SavePath_Sim4.cfg                 SavePath     8   pass
