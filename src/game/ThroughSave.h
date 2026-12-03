@@ -4,7 +4,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // What of ours stays in the world through a save, kept out of it all the same (SaveGuard::KeepThroughSave). Every
@@ -128,6 +130,50 @@ namespace ThroughSave
 	{
 		return a_begin < a_end && a_vtable >= a_begin && a_vtable < a_end && a_vtable % alignof(void*) == 0;
 	}
+
+	// The holds a save's own thread hands to the main thread (SaveGuard::TakeFlagsOff off the main thread: a second save in
+	// one loading screen whose work its thread took back after 2 s): a reference its cell let go of meanwhile is held by us
+	// alone, and its destructor must not run beside the main thread's own work on that cell. Kept by SaveGuard, never inside
+	// a piece of posted work, so whoever comes first lets go of them: the main thread's next frame (TakeLeftFlagsOff), or
+	// the next load's work before the load, on whichever thread runs it (a reference held into the load's world would meet
+	// RevertAllChanges, the id reset and DespawnAll). TakeAll empties the list under its lock, so none is let go of twice.
+	// Never let go of by a destructor: the list's storage is never freed, so holds still waiting as the game quits (or with
+	// no frame ever running, the window hook failed) stay held; nothing is let go of into the game at exit.
+	template <class Ptr>
+	class Handover
+	{
+	public:
+		Handover() = default;
+		Handover(const Handover&) = delete;
+		Handover& operator=(const Handover&) = delete;
+		~Handover() = default;  // waiting is left as it is (above)
+
+		void Add(std::vector<Ptr>&& a_holds)
+		{
+			std::scoped_lock l{ lock };
+			for (auto& hold : a_holds) {
+				waiting->push_back(std::move(hold));
+			}
+			a_holds.clear();
+		}
+
+		// Everything waiting, for the caller to let go of once the lock is let go of (a destructor may come back here).
+		[[nodiscard]] std::vector<Ptr> TakeAll()
+		{
+			std::scoped_lock l{ lock };
+			return std::exchange(*waiting, {});
+		}
+
+		[[nodiscard]] bool Empty() const
+		{
+			std::scoped_lock l{ lock };
+			return waiting->empty();
+		}
+
+	private:
+		mutable std::mutex lock;
+		std::vector<Ptr>*  waiting = new std::vector<Ptr>();  // never deleted (above)
+	};
 
 	// The references kept through the last saves (the newest SIZE), for the log of a broken form a sweep meets: whether
 	// its id, or its address, was one of them, and in which save.

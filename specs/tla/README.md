@@ -397,6 +397,15 @@ reset), and judge the take by the item itself (the copy's reference in the inven
 rather than by the count. The code's reason for the count, a copy whose cell unloaded, would need its own check
 (the copy's reference unloaded, not taken).
 
+In the code since (the count variant): a take whose copy left the world inside our player's own pickup of it (`Drops`'
+`PickUp`, the engine's pickup running there and then: the rig's ~3500 takes were all judged in the frame that started
+them) is taken whatever the count says (`DropBook::JudgeTake`'s `a_pickedUp`). The window it closes is that frame: the
+take starts as the grant's packet is heard and is judged in `Drops::Frame`, and between them `WorldSync` can take items
+of the same base back out of our player's inventory (a friend's container take numbered before ours, `Reordered`), or
+a lost gift can. A copy that leaves the world outside our pickup (its cell unloaded, or the engine delivering late as
+the model has it) is still judged by the count, so `ItemPickup_Late` still finds the model's version: the rig never saw
+the engine deliver late. `takenShort=` in `net status` counts takes judged by the pickup with the count short.
+
 Rig repro (giver: the host, taker: the VM, the count variant): the VM's player carries a 10mm pistol with a few rounds
 and the host drops a stack of 10mm rounds (`dropitem 0001F276 50`) near them. The VM presses E on the copy while firing
 the pistol (the fire button held, real input), so its 10mm count falls while the take is judged. YES when the
@@ -1585,7 +1594,8 @@ distinct ones:
 | `SavePath_Door4` | as `Door`, N = 4 | violates `NoCrash` | violates `NoCrash` | 78,865 | 13 steps | 12 s |
 | `SavePath_FixPin` | as `Door`, 2 saves, fix `pin` | pass | pass | 6,088 | 28 | 1 s |
 | `SavePath_OffMain` | as `FixPin` | violates `FreedOnMain` | violates `FreedOnMain` | 2,696 | 16 steps | 1 s |
-| `SavePath_FixMainRelease` | as `FixPin`, fixes `pin`, `mainrelease` | pass | pass | 6,832 | 29 | 1 s |
+| `SavePath_FixMainRelease` | as `FixPin`, 1 load, fixes `pin`, `mainrelease`, `loadrelease` | pass | pass | 18,064 | 31 | 3 s |
+| `SavePath_MainReleaseLoad` | as `FixMainRelease`, fixes `pin`, `mainrelease` | violates `NoHoldIntoLoad` | violates `NoHoldIntoLoad` | 13,656 | 22 steps | 2 s |
 | `SavePath_Late` | 1 quicksave, queued, `Late`, 764 | violates `NoOursWritten` | violates `NoOursWritten` | 69 | 4 steps | 1 s |
 | `SavePath_FixWait` | quick and door, self door, `Late`, 764, every fix, 2 saves | pass | pass | 7,644 | 28 | 1 s |
 | `SavePath_Session` | both games save (quick, manual), 2 changes, 1 host restart, 1 load, frozen worlds, 764 | pass | pass | 2,309,872 | 39 | 1 min 7 s |
@@ -1619,6 +1629,7 @@ a violation that was not there.
 | `due` | the save's end came off the main thread or not at all: the next frame takes the flags off | the posted `AfterSave`, `TakeLeftFlagsOff` |
 | `crashed`, `uaf` | the game called into freed memory; our code wrote into it | |
 | `offMain` | a ref of ours was destroyed by our release on a thread that is not the main thread | the last `NiPointer` let go of in `TakeFlagsOff` |
+| `handed`, `stale` | fix `mainrelease`: holds a save's own thread handed to the main thread; one still held as a load began | `HandedOver` (`ThroughSave::Handover`) |
 | `written`, `writtenDel` | refs of ours the last save wrote; of them, written as deleted | the save's write |
 | `srv`, `file`, `req` | changes numbered; in the session file; a write asked for | `Server.cpp`, `RequestSave` |
 | `applied`, `saveRev` | changes a game's world holds; its last save's | the co-save's resync point (`WorldSync::SaveResyncPoint`, `WorldSync.cpp:3862`) |
@@ -1642,7 +1653,7 @@ a violation that was not there.
 | `Request` | `Session::OnBeforeSaveOrLoad`'s last step: `RequestSave` (`Session.cpp:2122`) |
 | `Write`, `WriteEnd`, `Fail` | the engine's write (a ref with a record and no bit goes in); a failed or cancelled save writes nothing |
 | `Post` | `kPostSaveGame` (`main.cpp:688-715`): `AfterSave` at once on the main thread, posted otherwise; `NoPost`: never comes |
-| `Load` | a load: `TakeLeftFlagsOff` first (`SaveGuard.cpp:1108`), everything of ours handed to it |
+| `Load` | a load: `TakeLeftFlagsOff` first (`SaveGuard.cpp:1108`; fix `loadrelease`: the holds handed over too), everything of ours handed to it |
 | `Make`, `Apply` | a shared change made or applied by a frame |
 | `FileWrite` | the server's session write (it may fail: `SaveRetry`) |
 | `Restart` | the host's process dies (the sweep's crash, or any) and starts again from the file |
@@ -1756,6 +1767,22 @@ destructor off the main thread is not known (actor destructors touch the process
 Suggested fix (`"mainrelease"`, `SavePath_FixMainRelease` passes): `TakeFlagsOff` off the main thread clears the flags
 but hands the `NiPointer`s to the main thread (`MainThread::Post` of the moved list) instead of letting go of them.
 
+In the code since (fixes `mainrelease` and `loadrelease`): `TakeFlagsOff` in a save's work run on the save's own thread
+(`SaveBegins`, `AfterSave`) clears the flags there but lets go of none of the holds: it moves the held list into a list
+SaveGuard keeps (`HandedOver`, a `ThroughSave::Handover`: under a lock, unit tested in `tests/ThroughSaveTests.cpp`).
+Whichever comes first lets go of it: the main thread's next frame (`TakeLeftFlagsOff` in `RunFrame`), a save on the main
+thread, or the next load's work (`BeforeLoad`, and `TakeLeftFlagsOff` as the load's first step), before the load and
+on whichever thread runs that work, as before the hand-over existed. `TakeAll` empties the list under its lock, so none
+is let go of twice. Nothing is posted (`MainThread::Post`): a hold inside posted work would wait for the main thread past
+a load (`RunFrame` runs the queue only in a frame that does game work, not in a loading screen or under the save's hold)
+and be let go of in the load's world, past `RevertAllChanges`, the id reset and `DespawnAll`; and one still queued at a
+quit would be let go of by the queue's destructor as the plugin unloads. The list's storage is never freed, so holds
+still waiting as the game quits stay held. The flags still come off where they did. Each hand-over is logged ("the flags
+came off on the save's own thread") and counted (`holdsPosted=` in `net status`), and each let-go of them as well ("handed
+over by its thread, are let go of now"). `SavePath_OffMain` still models the code before `mainrelease`, and
+`SavePath_MainReleaseLoad` (`NoHoldIntoLoad`, a load after two door saves in one loading screen, before any frame) the
+first version of it, which posted the holds; `SavePath_FixMainRelease` (1 load) passes.
+
 ### 4. A save that stops waiting for a main thread still in our work is written before it is done (hypothesis)
 
 `SavePath_Late`, `NoOursWritten`, 4 steps. The main thread took the work but is still in it after 2 s, and the save's
@@ -1812,7 +1839,7 @@ Rig repro (both games on main's build, the host's ini with `bSaveOnTravel=1`, th
 | `Take` / `Timeout` | the main thread took it (ms), or the save thread runs it | yes (`main.cpp:218`, `228`) |
 | `Keep` | each stand-in kept or not, and why (not in a cell, deleted) | in part: "<k> of <n> friend(s)' stand-ins stay" (`RemotePlayers.cpp:2607`), no reason |
 | `Pick` / `Use` | the sweep's thread, and each loose ref it read through | no |
-| `SaveBegins` / `TakeFlagsOff` | the thread that let go of the holds, and `keptAlive` freed there | `keptAlive` yes (`SaveGuard.cpp:899-909`), the thread no |
+| `SaveBegins` / `TakeFlagsOff` | the thread that let go of the holds, and `keptAlive` freed there | `keptAlive` yes (`TakeFlagsOff`); a hand-over to the main thread, and its let-go, yes (`holdsPosted`) |
 
 ### Replay-testable code (SavePath)
 

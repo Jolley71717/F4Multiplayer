@@ -42,7 +42,7 @@ CONSTANTS
     Late,          \* TRUE: the save thread may stop waiting on a main thread still in our pre-save work (4 s) and save
     NoPost,        \* TRUE: a save's kPostSaveGame may never come
     Code,          \* "pre764" (0.27.0) or "post764" (main since 7de19edcb8, 0.28.0)
-    Fixes,         \* suggested fixes (README): a subset of {"pin", "mainrelease", "waitwork"}
+    Fixes,         \* suggested fixes (README): a subset of {"pin", "mainrelease", "loadrelease", "waitwork"}
     MaxSaves,      \* saves per game
     MaxLoads,      \* loads per game
     MaxChanges,    \* session changes in a run (0: no session part)
@@ -86,6 +86,8 @@ VARIABLES
     crashed,  \* the game called into freed memory
     uaf,      \* our code wrote into freed memory (TakeFlagsOff on a dangling entry)
     offMain,  \* a ref of ours was freed (destroyed) by our release on a thread other than the main thread
+    handed,   \* handed[g]: refs of ours whose holds a save's own thread handed to the main thread (fix "mainrelease")
+    stale,    \* a hold of ours handed to the main thread was still held as a load began: it outlives the load
     written,  \* refs of ours the game's last save wrote
     writtenDel, \* ... of them, written as deleted
     \* the session (the host's server)
@@ -100,7 +102,7 @@ VARIABLES
     missed    \* missed[g]: g holds changes the restarted session lost, and was not told (README: SessionMatchesSave)
 
 refVars == <<life, cell, dying, mod, rec, bit, inMap, junk, kept, held, pin, sw, todo>>
-gameVars == <<ph, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel>>
+gameVars == <<ph, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel>>
 sesVars == <<srv, file, req, applied, saveRev, restarts, atRestart, hello, missed>>
 vars == <<refVars, gameVars, sesVars>>
 
@@ -133,6 +135,8 @@ Init ==
     /\ crashed = [g \in Games |-> FALSE]
     /\ uaf = [g \in Games |-> FALSE]
     /\ offMain = [g \in Games |-> FALSE]
+    /\ handed = [g \in Games |-> {}]
+    /\ stale = [g \in Games |-> FALSE]
     /\ written = [g \in Games |-> {}]
     /\ writtenDel = [g \in Games |-> {}]
     /\ srv = 0 /\ file = 0 /\ req = FALSE
@@ -173,11 +177,13 @@ Unheld(r, h, p) == life[r] = "live" /\ ~cell[r] /\ ~dying[r] /\ ~h[r] /\ ~p[r]
 \* SaveGuard's TakeFlagsOff (SaveBegins, AfterSave, TakeLeftFlagsOff), on the main thread or not (a_main). Every ref in
 \* the book that is still the one under its id (TakeBack: the map's entry points at it, a dangling one too before 764)
 \* has the flag taken off; then (post764) every one held is let go of, and one held by nothing else is freed here.
-\* Fix "mainrelease": off the main thread the holds are handed to the main thread (its next frame lets go of them).
+\* Fix "mainrelease": off the main thread the holds are handed to the main thread (handed: its next frame lets go of
+\* them, or with fix "loadrelease" the next load, first). On the main thread every hold goes, those handed over included.
 FlagsOff(g, a_main) ==
     LET K == {r \in Ours(g) : kept[r]}
         H == {r \in Ours(g) : held[r]}
         R == IF Post764 /\ (a_main \/ "mainrelease" \notin Fixes) THEN H ELSE {}
+        HO == IF Post764 /\ ~a_main /\ "mainrelease" \in Fixes THEN H ELSE {}
         h2 == [r \in Refs |-> IF r \in R THEN FALSE ELSE held[r]]
         D == {r \in R : Unheld(r, h2, pin)}
         b2 == [r \in Refs |-> IF r \in K /\ inMap[r] THEN FALSE ELSE bit[r]]
@@ -187,6 +193,8 @@ FlagsOff(g, a_main) ==
        /\ FreeAll(D, b2)
        /\ uaf' = [uaf EXCEPT ![g] = @ \/ \E r \in K : inMap[r] /\ life[r] = "freed"]
        /\ offMain' = [offMain EXCEPT ![g] = @ \/ (D # {} /\ ~a_main)]
+       /\ handed' = [handed EXCEPT ![g] = (@ \ R) \cup HO]
+       /\ UNCHANGED stale
 
 -----------------------------------------------------------------------------
 (* ---- the engine's main thread ---- *)
@@ -223,11 +231,11 @@ Change(r) ==
 LoadingStarts(g) ==
     /\ ph[g] = "play" /\ ~loading[g]
     /\ loading' = [loading EXCEPT ![g] = TRUE]
-    /\ UNCHANGED <<refVars, ph, kind, worker, step, busy, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, worker, step, busy, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 LoadingEnds(g) ==
     /\ ph[g] # "off" /\ loading[g]
     /\ loading' = [loading EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<refVars, ph, kind, worker, step, busy, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, worker, step, busy, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 -----------------------------------------------------------------------------
 (* ---- our frame work (RunFrame) ---- *)
@@ -254,7 +262,8 @@ Frame(g) ==
     /\ mod' = [r \in Refs |-> IF r \in Ours(g) /\ mod[r] = "grave" THEN "del" ELSE mod[r]]
     /\ rec' = [r \in Refs |-> IF r \in Ours(g) /\ mod[r] = "grave" THEN FALSE ELSE rec[r]]  \* SetDelete drops the record
     /\ due' = [due EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<cell, dying, sw, todo, ph, kind, worker, step, busy, loading, saves, loads, crashed, offMain, written, writtenDel, sesVars>>
+    /\ handed' = [handed EXCEPT ![g] = {}]
+    /\ UNCHANGED <<cell, dying, sw, todo, ph, kind, worker, step, busy, loading, saves, loads, crashed, offMain, stale, written, writtenDel, sesVars>>
 
 \* A friend leaves or drops (the message applied by a frame, or by one still working beside the save): their stand-in
 \* is deleted (DeleteActor, then SetDelete: its record dropped). The engine frees it when its cell lets go of it.
@@ -270,7 +279,7 @@ Leave(r) ==
 FrameEnds(g) ==
     /\ busy[g]
     /\ busy' = [busy EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<refVars, ph, kind, worker, step, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, worker, step, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 -----------------------------------------------------------------------------
 (* ---- the save ---- *)
@@ -290,14 +299,14 @@ Begin(g, k) ==
     /\ \E b \in BOOLEAN : busy' = [busy EXCEPT ![g] = b /\ ~OnMain(k)]
     /\ todo' = [r \in Refs |-> IF r \in Ours(g) THEN TRUE ELSE todo[r]]
     /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, junk, kept, held, pin, sw>>
-    /\ UNCHANGED <<due, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<due, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* The main thread takes the work handed over (RunFrame's RunPosted), once the frame working is done.
 Take(g) ==
     /\ ph[g] = "pre" /\ step[g] = "posted" /\ ~busy[g]
     /\ worker' = [worker EXCEPT ![g] = "main"]
     /\ step' = [step EXCEPT ![g] = "begin"]
-    /\ UNCHANGED <<refVars, ph, kind, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* It did not come in MAIN_THREAD_WAIT: the save thread takes the work back (TakeBack) and runs it, after waiting for the
 \* frame working to end at most another 2 s (it may still be working: "beside a frame still working").
@@ -305,7 +314,7 @@ Timeout(g) ==
     /\ ph[g] = "pre" /\ step[g] = "posted" /\ kind[g] \in SelfKinds
     /\ worker' = [worker EXCEPT ![g] = "save"]
     /\ step' = [step EXCEPT ![g] = "begin"]
-    /\ UNCHANGED <<refVars, ph, kind, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* SaveGuard::SaveBegins: what an earlier save left with the flag (its end not taken yet) comes off, on the worker's thread.
 SaveBegins(g) ==
@@ -348,7 +357,7 @@ Keep(r) ==
 KeepDone(g) ==
     /\ InWork(g) /\ step[g] = "keep" /\ \A r \in Ours(g) : ~todo[r]
     /\ step' = [step EXCEPT ![g] = "pick"]
-    /\ UNCHANGED <<refVars, ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* What looks loose in memory (TESObjectREFR::GetParentCell null): a live ref in no cell; a freed one (its fields read as
 \* the destructor left them: no cell). Since 764 a freed one whose first word is no game vtable is passed over (LiveForm).
@@ -365,7 +374,7 @@ Pick(g) ==
     /\ pin' = [r \in Refs |-> IF r \in P /\ "pin" \in Fixes /\ life[r] = "live" THEN TRUE ELSE pin[r]]
     /\ step' = [step EXCEPT ![g] = "look"]
     /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, junk, kept, held, todo>>
-    /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* Second pass, after the lock is let go: GetFormByID(id) again, and since 764 LiveForm on what it gives.
 Look(r) ==
@@ -390,7 +399,7 @@ Use(r) ==
          ELSE /\ rec' = [rec EXCEPT ![r] = FALSE]
               /\ UNCHANGED <<crashed, ph>>
     /\ UNCHANGED <<life, cell, dying, mod, bit, inMap, junk, kept, held, pin, todo>>
-    /\ UNCHANGED <<kind, worker, step, busy, loading, due, saves, loads, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<kind, worker, step, busy, loading, due, saves, loads, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* The sweep is over. Fix "pin": on the main thread its pins are let go of now; on the save thread they go to the
 \* main thread's next frame (Frame).
@@ -406,14 +415,14 @@ SweepDone(g) ==
               /\ FreeAll(D, bit)
          ELSE UNCHANGED <<pin, life, inMap, junk>>
     /\ UNCHANGED <<cell, dying, mod, rec, bit, kept, held, sw, todo>>
-    /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* Session::OnBeforeSaveOrLoad's last step: the host's server is asked to write the session file (RequestSave).
 Request(g) ==
     /\ InWork(g) /\ step[g] = "request"
     /\ step' = [step EXCEPT ![g] = "done"]
     /\ req' = (req \/ g = Host)
-    /\ UNCHANGED <<refVars, ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel>>
+    /\ UNCHANGED <<refVars, ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel>>
     /\ UNCHANGED <<srv, file, applied, saveRev, restarts, atRestart, hello, missed>>
 
 \* The engine writes the save: every ref of ours with a record and no bit 14 goes into it (the write skips a form with
@@ -429,7 +438,7 @@ Write(g) ==
     /\ written' = [written EXCEPT ![g] = {r \in Ours(g) : life[r] = "live" /\ rec[r] /\ ~bit[r]}]
     /\ writtenDel' = [writtenDel EXCEPT ![g] = {r \in Ours(g) : life[r] = "live" /\ rec[r] /\ ~bit[r] /\ mod[r] = "del"}]
     /\ saveRev' = [saveRev EXCEPT ![g] = applied[g]]
-    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain>>
+    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale>>
     /\ UNCHANGED <<srv, file, req, applied, restarts, atRestart, hello, missed>>
 
 \* The write ends: anything given a record meanwhile, with no bit, is in it too. The main thread's work, if Late let the
@@ -439,14 +448,14 @@ WriteEnd(g) ==
     /\ ph' = [ph EXCEPT ![g] = "post"]
     /\ written' = [written EXCEPT ![g] = @ \cup {r \in Ours(g) : life[r] = "live" /\ rec[r] /\ ~bit[r]}]
     /\ writtenDel' = [writtenDel EXCEPT ![g] = @ \cup {r \in Ours(g) : life[r] = "live" /\ rec[r] /\ ~bit[r] /\ mod[r] = "del"}]
-    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, sesVars>>
+    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, sesVars>>
 
 \* The save fails or is given up after kPreSaveGame: nothing is written; kPostSaveGame still comes (F4SE sends it after
 \* the engine's call returns).
 Fail(g) ==
     /\ ph[g] = "pre" /\ step[g] = "done"
     /\ ph' = [ph EXCEPT ![g] = "post"]
-    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<refVars, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* kPostSaveGame: on the main thread, SaveGuard::AfterSave at once; on the save thread, posted to the main thread, whose
 \* next frame takes the flags off (TakeLeftFlagsOff first). With NoPost it never comes (the hold ends at its limit, and
@@ -459,7 +468,7 @@ Post(g) ==
           /\ UNCHANGED due
        \/ /\ ~OnMain(k) \/ NoPost
           /\ due' = [due EXCEPT ![g] = TRUE]
-          /\ UNCHANGED <<bit, kept, held, life, inMap, junk, uaf, offMain>>
+          /\ UNCHANGED <<bit, kept, held, life, inMap, junk, uaf, offMain, handed, stale>>
     /\ ph' = [ph EXCEPT ![g] = IF k = "exit" THEN "off" ELSE "play"]
     /\ kind' = [kind EXCEPT ![g] = "none"]
     /\ worker' = [worker EXCEPT ![g] = "none"]
@@ -471,6 +480,9 @@ Post(g) ==
 
 \* A load (a reload right after a save, a death's load): TakeLeftFlagsOff first, then everything of ours is handed to the
 \* load, which frees it (the load's own thread: not counted as off the main thread). Its world is the save's.
+\* Holds a save's thread handed to the main thread (handed) with no frame since (a loading screen, the save/load hold):
+\* with fix "loadrelease" the load's TakeLeftFlagsOff lets go of them too; without it they wait for the main thread,
+\* past RevertAllChanges, the id reset and DespawnAll, and are let go of in the load's world (stale).
 Load(g) ==
     LET K == {r \in Ours(g) : kept[r]}
         L == {r \in Ours(g) : life[r] = "live"}
@@ -490,6 +502,8 @@ Load(g) ==
     /\ due' = [due EXCEPT ![g] = FALSE]
     /\ loading' = [loading EXCEPT ![g] = FALSE]
     /\ applied' = [applied EXCEPT ![g] = IF MaxChanges > 0 THEN saveRev[g] ELSE @]
+    /\ handed' = [handed EXCEPT ![g] = {}]
+    /\ stale' = [stale EXCEPT ![g] = @ \/ ("loadrelease" \notin Fixes /\ handed[g] # {})]
     /\ UNCHANGED <<mod, rec, sw, todo, ph, kind, worker, step, busy, saves, crashed, offMain, written, writtenDel>>
     /\ UNCHANGED <<srv, file, req, saveRev, restarts, atRestart, hello, missed>>
 
@@ -550,7 +564,8 @@ Restart ==
     /\ pin' = [r \in Refs |-> IF r \in Ours(Host) THEN FALSE ELSE pin[r]]
     /\ sw' = [r \in Refs |-> IF r \in Ours(Host) THEN "none" ELSE sw[r]]
     /\ todo' = [r \in Refs |-> IF r \in Ours(Host) THEN FALSE ELSE todo[r]]
-    /\ UNCHANGED <<mod, rec, junk, saves, loads, uaf, offMain, written, writtenDel, file, saveRev, missed>>
+    /\ handed' = [handed EXCEPT ![Host] = {}]
+    /\ UNCHANGED <<mod, rec, junk, saves, loads, uaf, offMain, stale, written, writtenDel, file, saveRev, missed>>
 
 \* A game says hello to the restarted server with the count its world holds. A count past the session's log is told
 \* ("has container changes up to #n, the session only m; the last ones weren't saved", Server.cpp) and counted again from
@@ -591,6 +606,7 @@ TypeOK ==
           /\ worker[g] \in {"main", "save", "none"}
           /\ step[g] \in {"posted", "begin", "keep", "pick", "look", "request", "done", "none"}
           /\ written[g] \subseteq Ours(g) /\ writtenDel[g] \subseteq written[g]
+          /\ handed[g] \subseteq Ours(g) /\ stale[g] \in BOOLEAN
     /\ srv \in 0..MaxChanges /\ file \in 0..MaxChanges
 
 \* No entry of the forms' map points at freed memory (the next sweep, or anything else walking the map, would call into it).
@@ -612,6 +628,9 @@ FlagCleared ==
         bit[r] /\ life[r] = "live" => kept[r] /\ (ph[g] \in {"pre", "write", "post"} \/ due[g])
 \* A ref of ours is destroyed only on the main thread (or by a load), never by our release on the save thread.
 FreedOnMain == \A g \in Games : ~offMain[g]
+\* No hold of ours handed to the main thread outlives a load: it would be let go of in the load's world, past
+\* RevertAllChanges, the id reset and DespawnAll.
+NoHoldIntoLoad == \A g \in Games : ~stale[g]
 \* After a restart of the host, no game holds changes the session lost without being told so (its count past the log).
 SessionMatchesSave == \A g \in Games : ~missed[g]
 =============================================================================

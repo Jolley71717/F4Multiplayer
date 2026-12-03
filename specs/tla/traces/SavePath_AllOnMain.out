@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 59 and seed -8603006564858404296 with 2 workers on 16 cores with 2731MB heap and 64MB offheap memory [pid: 78940] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-save\specs\tla\SavePath.tla
+Running breadth-first search Model-Checking with fp 83 and seed -5033313167044077229 with 4 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 109420] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-save-drops\specs\tla\SavePath.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
 Parsing file ~\AppData\Local\Temp\TLC.tla
@@ -10,9 +10,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SavePath
-Starting... (2026-12-03 00:59:24)
+Starting... (2026-12-03 14:07:51)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 00:59:25.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 14:07:51.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -20,4 +20,4 @@ Model checking completed. No error has been found.
 37013 states generated, 11944 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 34.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
-Finished in 01s at (2026-12-03 00:59:26)
+Finished in 01s at (2026-12-03 14:07:52)

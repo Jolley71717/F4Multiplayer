@@ -152,16 +152,24 @@ namespace DropBook
 
 	enum class TakeState : std::uint8_t
 	{
-		kTaken,    // our copy left the world and our player's count of its base rose by the drop's count
+		kTaken,    // our copy left the world in our player's own pickup, or left it and their count of its base rose by the drop's count
 		kWaiting,  // not yet (the engine's pickup may take a frame or two): checked again, then tried again
 	};
 
 	// Our player's take of a granted drop of a_count: a_before the count of its base when it began, a_now the count now,
-	// a_copyInWorld whether our copy still lies loose. Both must have happened: the count alone may rise for another reason
-	// (an item of that base looted meanwhile), and our copy may leave the world without coming to us (its cell unloaded).
-	constexpr TakeState JudgeTake(bool a_copyInWorld, std::uint32_t a_before, std::uint32_t a_now, std::int32_t a_count)
+	// a_copyInWorld whether our copy still lies loose, a_pickedUp whether it left the world inside our player's own pickup
+	// of it (Drops' Activate or PickUpObject: the engine's pickup runs there and then, so the copy went into their
+	// inventory). Picked up so, it is taken whatever the count says: items of that base may leave the inventory in the
+	// same frame (a friend's container take numbered first taking ours back out, a gift lost), and a take judged by the
+	// count alone was then given back while the item was in the inventory, in two places. Otherwise both must have
+	// happened: the count alone may rise for another reason (an item of that base looted meanwhile), and our copy may
+	// leave the world without coming to us (its cell unloaded).
+	constexpr TakeState JudgeTake(bool a_copyInWorld, bool a_pickedUp, std::uint32_t a_before, std::uint32_t a_now, std::int32_t a_count)
 	{
-		return !a_copyInWorld && a_count > 0 && std::int64_t{ a_now } - a_before >= a_count ? TakeState::kTaken : TakeState::kWaiting;
+		if (a_copyInWorld || a_count <= 0) {
+			return TakeState::kWaiting;
+		}
+		return a_pickedUp || std::int64_t{ a_now } - a_before >= a_count ? TakeState::kTaken : TakeState::kWaiting;
 	}
 
 	// ---- a press on a friend's stand-in ------------------------------------------------------------------------

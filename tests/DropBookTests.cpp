@@ -348,16 +348,16 @@ TEST("drop book: our drops the server never said lie there are given back as we 
 	CHECK(unconfirmed.Size() == 0);
 }
 
-TEST("drop book: a take is done only once our copy left the world and our player's count rose by the drop's count")
+TEST("drop book: a take our player's pickup didn't finish is done only once our copy left the world and their count rose by the drop's count")
 {
 	using DropBook::TakeState;
-	CHECK(DropBook::JudgeTake(false, 10, 13, 3) == TakeState::kTaken);
-	CHECK(DropBook::JudgeTake(false, 10, 14, 3) == TakeState::kTaken);    // something else of that base came in too
-	CHECK(DropBook::JudgeTake(true, 10, 13, 3) == TakeState::kWaiting);   // the count rose, but our copy still lies there
-	CHECK(DropBook::JudgeTake(false, 10, 11, 3) == TakeState::kWaiting);  // gone from the world, but not (all) to us
-	CHECK(DropBook::JudgeTake(false, 10, 10, 1) == TakeState::kWaiting);  // its cell unloaded under it
-	CHECK(DropBook::JudgeTake(false, 10, 9, 1) == TakeState::kWaiting);
-	CHECK(DropBook::JudgeTake(false, 0, 1, 1) == TakeState::kTaken);
+	CHECK(DropBook::JudgeTake(false, false, 10, 13, 3) == TakeState::kTaken);
+	CHECK(DropBook::JudgeTake(false, false, 10, 14, 3) == TakeState::kTaken);    // something else of that base came in too
+	CHECK(DropBook::JudgeTake(true, false, 10, 13, 3) == TakeState::kWaiting);   // the count rose, but our copy still lies there
+	CHECK(DropBook::JudgeTake(false, false, 10, 11, 3) == TakeState::kWaiting);  // gone from the world, but not (all) to us
+	CHECK(DropBook::JudgeTake(false, false, 10, 10, 1) == TakeState::kWaiting);  // its cell unloaded under it
+	CHECK(DropBook::JudgeTake(false, false, 10, 9, 1) == TakeState::kWaiting);
+	CHECK(DropBook::JudgeTake(false, false, 0, 1, 1) == TakeState::kTaken);
 }
 
 TEST("drop book: an item with no reference named is looked for only when it can only have been dropped")
@@ -623,4 +623,21 @@ TEST("drop book: an item stored whole comes out of the workbench as its own stac
 	CHECK((PickStack({ ours }, plainRifle, 1) == DropBook::StackPick{}));
 	CHECK((PickStack({}, rifle, 1) == DropBook::StackPick{}));
 	CHECK((PickStack({ theirs }, rifle, 0) == DropBook::StackPick{}));
+}
+
+TEST("drop book: a take whose copy left the world in our player's own pickup is taken, whatever their count of its base says")
+{
+	using DropBook::TakeState;
+	// 10 carried, the 50 taken, and 3 of that base out of our player's inventory again in the same frame (a friend's take
+	// from a container numbered before ours, a gift lost): 57. Judged by the count, the take was given back after its tries
+	// while the 50 were in the inventory.
+	CHECK(DropBook::JudgeTake(false, true, 10, 57, 50) == TakeState::kTaken);
+	CHECK(DropBook::JudgeTake(false, true, 1, 0, 1) == TakeState::kTaken);    // a stimpak taken and one used at once
+	CHECK(DropBook::JudgeTake(false, true, 10, 60, 50) == TakeState::kTaken);
+	// Not in our pickup: the count must say so, as before (a copy whose cell unloaded under it never came to us).
+	CHECK(DropBook::JudgeTake(false, false, 10, 57, 50) == TakeState::kWaiting);
+	CHECK(DropBook::JudgeTake(false, false, 10, 10, 1) == TakeState::kWaiting);
+	// Still lying, or nothing to take: never taken.
+	CHECK(DropBook::JudgeTake(true, true, 10, 60, 50) == TakeState::kWaiting);
+	CHECK(DropBook::JudgeTake(false, true, 10, 10, 0) == TakeState::kWaiting);
 }

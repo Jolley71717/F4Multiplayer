@@ -3,6 +3,7 @@
 #include "game/ThroughSave.h"
 
 #include <cstdint>
+#include <memory>
 #include <initializer_list>
 #include <unordered_map>
 #include <vector>
@@ -265,4 +266,72 @@ TEST("through save: the history finds the newest reference kept with an id or at
 	CHECK(!history.Find(0xFF000010, &first).has_value());
 	const auto newest = history.Find(0xFF100000 + ThroughSave::History::SIZE - 1, nullptr);
 	CHECK(newest.has_value() && newest->save == 3);
+}
+
+namespace
+{
+	// A reference held through a save: says when its last holder lets go of it.
+	struct Probe
+	{
+		explicit Probe(int* a_freed) :
+			freed(a_freed) {}
+		Probe(const Probe&) = delete;
+		Probe& operator=(const Probe&) = delete;
+		~Probe() { ++*freed; }
+
+		int* freed;
+	};
+}
+
+TEST("through save: holds handed over by a save's thread are let go of once, by the load or the frame that comes first")
+{
+	int        freed = 0;
+	const auto held = [&] {
+		std::vector<std::shared_ptr<Probe>> list;
+		list.push_back(std::make_shared<Probe>(&freed));
+		list.push_back(std::make_shared<Probe>(&freed));
+		return list;
+	};
+
+	ThroughSave::Handover<std::shared_ptr<Probe>> handed;
+	CHECK(handed.Empty());
+
+	// A save's own thread hands two holds over, then a second save in the same loading screen two more: none freed.
+	handed.Add(held());
+	handed.Add(held());
+	CHECK(freed == 0);
+	CHECK(!handed.Empty());
+
+	// A load begins before any frame: its work takes them all and lets go of them before the load, on its thread.
+	{
+		const auto atLoad = handed.TakeAll();
+		CHECK(atLoad.size() == 4);
+		CHECK(freed == 0);
+	}
+	CHECK(freed == 4);
+	CHECK(handed.Empty());
+
+	// The main thread's next frame drains the same list: nothing is left, nothing let go of twice.
+	{
+		const auto atFrame = handed.TakeAll();
+		CHECK(atFrame.empty());
+	}
+	CHECK(freed == 4);
+}
+
+TEST("through save: holds still handed over when the list goes (a quit, no frame ever) are never let go of by its destructor")
+{
+	int  freed = 0;
+	auto kept = std::make_shared<Probe>(&freed);
+	{
+		ThroughSave::Handover<std::shared_ptr<Probe>> handed;
+		std::vector<std::shared_ptr<Probe>>           list;
+		list.push_back(kept);
+		list.push_back(std::make_shared<Probe>(&freed));
+		handed.Add(std::move(list));
+		CHECK(list.empty());
+	}
+	// Leaked on purpose: the one only the list held is never freed, and the other is still held there as well.
+	CHECK(freed == 0);
+	CHECK(kept.use_count() == 2);
 }

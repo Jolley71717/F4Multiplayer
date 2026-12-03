@@ -178,6 +178,7 @@ namespace Drops
 			int                 tries = 0;
 			Clock::time_point   placedAt{};
 			Clock::time_point   triedAt{};
+			bool                pickedUp = false;  // our copy left the world inside our player's own pickup of it (PickUp): in their inventory
 		};
 		std::optional<Take> taking;
 		// Grants to our player that came while `taking` held another drop's take: each started once the take before it is over
@@ -205,6 +206,7 @@ namespace Drops
 		std::uint32_t dropped = 0, notGiven = 0, reported = 0, refused = 0, swapped = 0, received = 0, placed = 0, placeFailed = 0, removed = 0;
 		std::uint32_t claimed = 0, taken = 0, takeFailed = 0, givenBack = 0, lost = 0, reclaimed = 0, unblocked = 0, dupRisk = 0, takenFirst = 0, foundByScan = 0;
 		std::uint32_t notScanned = 0, blockLate = 0, takenBack = 0, restored = 0, restoreFailed = 0;
+		std::uint32_t takenShort = 0;    // takes judged done by our player's pickup though their count of the base rose by less (TakeDone)
 		std::uint32_t grantsWaited = 0;  // grants that waited for the take at hand to finish (GrantsWaiting)
 		std::uint32_t scrapped = 0, scrapLost = 0;  // copies scrapped in workshop mode: granted to us / someone else had it first
 		std::uint32_t scrapTakenBack = 0, scrapShort = 0;  // lost scraps whose yield was taken out of the workbench / with none seen
@@ -890,6 +892,22 @@ namespace Drops
 			a_ref->ActivateRef(Player(), nullptr, a_count, true, false, false);
 		}
 
+		// Our player's own pickup of the take's copy, a_ref held by the caller (a_engine: the engine's PickUpObject, else as a
+		// press), and whether the copy left the world inside it: the engine's pickup runs there and then (the rig's ~3500 takes
+		// were all done within the frame that started them), so a copy gone after it is in our player's inventory, whatever
+		// their count of its base says (DropBook::JudgeTake).
+		void PickUp(Take& a_take, RE::TESObjectREFR* a_ref, bool a_engine)
+		{
+			if (a_engine) {
+				Player()->PickUpObject(a_ref, a_take.count, true);
+			} else {
+				Activate(a_ref, a_take.count);
+			}
+			if (!Loose(a_ref)) {
+				a_take.pickedUp = true;
+			}
+		}
+
 		void SettleTakeNow();
 
 		void StartTake(std::uint32_t a_dropId, const Protocol::DroppedItem* a_drop)
@@ -914,14 +932,23 @@ namespace Drops
 			REX::INFO("[tla] g take drop={} result=started replaced={}", a_dropId, taking ? taking->dropId : 0);
 			taking = Take{ a_dropId, it->second.ref, it->second.refId, a_drop->base, a_drop->count, Carried(a_drop->base), 0, it->second.placedAt, Clock::now() };
 			copies.erase(it);
-			Activate(ref.get(), a_drop->count);
+			PickUp(*taking, ref.get(), false);
 		}
 
-		// Whether the take at hand is done: our copy left the world and came to our player (DropBook::JudgeTake).
+		// Whether the take at hand is done: our copy left the world and came to our player (DropBook::JudgeTake). Every
+		// judgement of a take goes through here (FinishTake, SettleTake, SettleTakeNow, and DiscardCopies before a save and at
+		// a reset), so none gives back an item our player's pickup put in their inventory.
 		bool TakeDone(const Take& a_take)
 		{
 			const auto ref = a_take.ref.get();
-			return DropBook::JudgeTake(ref && Loose(ref.get()), a_take.before, Carried(a_take.base), a_take.count) == DropBook::TakeState::kTaken;
+			const auto carried = Carried(a_take.base);
+			const bool done = DropBook::JudgeTake(ref && Loose(ref.get()), a_take.pickedUp, a_take.before, carried, a_take.count) == DropBook::TakeState::kTaken;
+			if (done && std::int64_t{ carried } - a_take.before < a_take.count) {
+				++takenShort;
+				REX::INFO("Drops: drop {} ({:08X} x{}) left the world in our player's pickup: taken, though their count of it went from {} to {} (some went out meanwhile)",
+					a_take.dropId, a_take.base, a_take.count, a_take.before, carried);
+			}
+			return done;
 		}
 
 		void RecordTake(const Take& a_take)
@@ -1047,9 +1074,9 @@ namespace Drops
 					return;  // gone from the world, but not (yet) to us: looked at again
 				}
 				if (take.tries == TAKE_TRIES - 1) {
-					Player()->PickUpObject(ref.get(), take.count, true);  // the engine's pickup itself, once
+					PickUp(take, ref.get(), true);  // the engine's pickup itself, once
 				} else {
-					Activate(ref.get(), take.count);
+					PickUp(take, ref.get(), false);
 				}
 				return;
 			}
@@ -1908,9 +1935,9 @@ namespace Drops
 	{
 		return std::format("drops: lying={} copies={} dropped={} notGiven={} reported={} refused={} swapped={} received={} placed={} placeFailed={} removed={} claimed={} taken={} "
 		                   "takeFailed={} givenBack={} takenFirst={} reclaimed={} unblocked={} takenBack={} dupRisk={} lost={} byScan={} notScanned={} blockLate={} unconfirmed={} restored={} restoreFailed={} "
-		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={} grantsWaited={}",
+		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={} grantsWaited={} takenShort={}",
 			lying.size(), copies.size(), dropped, notGiven, reported, refused, swapped, received, placed, placeFailed, removed, claimed, taken, takeFailed, givenBack, takenFirst,
 			reclaimed, unblocked, takenBack, dupRisk, lost, foundByScan, notScanned, blockLate, unconfirmed.Size(), restored, restoreFailed, scrapped, scrapLost, scraps.Size(), scrapTakenBack, scrapShort, scrapRefused,
-			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn, grantsWaited);
+			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn, grantsWaited, takenShort);
 	}
 }
