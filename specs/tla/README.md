@@ -1232,9 +1232,9 @@ the put-away of a friend's own pieces at the host's settlements (`PutAway.h`, se
 are since PR 789), leaving the session for good, and a game started anew (the host's memory of what it made,
 `SharedWorkshop::Served`, compares the whole request, and a friend's game numbers its requests from a random start each
 time it starts, so a restarted numbering is not taken for the old one; a host's game started again or reloaded answers a
-build from its own piece standing at the asked spot instead), and the late answer's age limit and the player's changes
-to a kept piece (a late answer adopts a kept piece only within 3 minutes, and only while it is unmoved and unwired:
-otherwise both pieces stand, which the model does not take).
+build from its own piece standing at the asked spot instead), and the player's changes to a kept piece (a late answer
+for a piece moved, turned, wired or built on since asks the host's piece to go rather than adopting ours: one piece
+either way, the friend's instead of the host's; only a refusal of that leaves both, said).
 
 ## Workshop: findings
 
@@ -1261,11 +1261,11 @@ spot (seen after `net drop` on the VM and its rejoin: both placed in the VM's wo
 own); NO when the VM adopts (`is the host's piece now`).
 
 In the code since PR 789: `Requests::Expire` remembers a build it takes as refused (up to `MAX_LATE`, 64), and
-`OnAnswer` matches a later answer against it (`TakeLate`): a `kApplied` for a piece still kept as ours (`StillKept`) is
-adopted, and `Adopt` withdraws our own report of it first (a `kScrapped` of ours, `Pending::reported`). A piece moved,
-turned or wired since it was kept, or kept more than `LATE_KEEP` (3 minutes) ago, is not taken over: it stays the
-friend's and the host's piece stands too (a WARN, `lateLeft`; outside the model, see Left out). A late refusal changes
-nothing. `Slow` still models the
+`OnAnswer` matches a later answer against it (`TakeLate`, however late): a `kApplied` for a piece still kept as ours
+(`KeptStateOf`) is adopted, and `Adopt` withdraws our own report of it first (a `kScrapped` of ours,
+`Pending::reported`). A piece moved, turned, wired or built on since it was kept is not taken over: it stays the
+friend's, and the host's piece is asked to go, a scrap of it (`WithdrawHosts`; refused, both stand, a WARN; outside the
+model, see Left out). A late refusal changes nothing. `Slow` still models the
 code before it (`Fixes = {}`) and must still violate; `FixLate` and `Fixed` model the code now. Proven by code trace
 before the fix (the expired request erased in `Expire`, the answer dropped at `OnAnswer`'s `answersUnknown`), and the
 game-free half pinned in `tests/SharedWorkshopTests.cpp`.
@@ -1324,7 +1324,7 @@ settlement. The VM's request expires at 15 s (the WARN), its game times out at 2
 when, after the rejoin, the piece stands in the VM's world and not in the host's (and no `built for player N` on the
 host); NO when the host has it.
 
-In the code since PR 789: at a link failure a build taken as refused whose piece still stands as kept (`StillKept`) is
+In the code since PR 789: at a link failure a build taken as refused whose piece still stands as ours (`KeptStateOf`) is
 reopened under its number as reported (`Requests::LinkLost`) and asked again after the welcome. Its own report is
 withdrawn when the answer makes it the host's (`Adopt`) or says the host's piece is gone (`Outcome::kDrop`), not by the
 audit as suggested: the audit sees the piece standing (`kStands`) and leaves it. Refused again, it stays ours and is

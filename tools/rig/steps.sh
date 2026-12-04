@@ -4154,7 +4154,9 @@ _sws_cleanup() {
 #   kept:  kept as ours, then the link dropped: after the rejoin the kept piece still stands in the VM's world (not put away) and
 #          is asked again; served, adopted, and the host's copy of the VM's own goes;
 #   lost:  the host makes the build and its answer is lost (dev wsmode lose), the VM's link dropped before its wait runs out:
-#          after the rejoin the VM asks again, the host answers with the piece it made, the VM adopts it, built once.
+#          after the rejoin the VM asks again, the host answers with the piece it made, the VM adopts it, built once;
+#   changed: kept as ours, then moved 60 units (dev setpos, console placement), then served: the VM keeps its piece and asks
+#          the host's to go (a scrap of it); the host's goes, the VM's stands, shown on the host as its copy, no copy beside.
 # Then the games' link counters (wsmode, from the step's start): asked again, matched late, answered again, none left twice.
 # Set-up by console as sharedws-power's: both coc to SanctuaryExt, Sanctuary made the host's (SetOwnedByPlayer), both walk to
 # the workbench (real movement), the host opens its workshop once. The pieces go through the dev request path (wsreport place,
@@ -4163,6 +4165,9 @@ _swl_built_n() { grep -cE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for playe
 _swl_has() { grep -qE "$2" "$(win_read swl "$1")"; }
 _swl_host_piece() { grep -oE "WorkshopSync: [0-9A-F]{8} \(base $1\) built for player" "$A_OUT/windelta-swl-host.txt" | head -1 | cut -d' ' -f2; }
 _swl_count() { local v; v=$(field "$(dc "$1" wsmode)" "$2"); echo "${v:-0}"; }   # _swl_count <host|vm> <counter>: wsmode's link: counter (0 if none)
+_swl_host_gone() { local i; i=$(host "refinfo $1"); [ -z "$(field "$i" x)" ] || [ "$(field "$i" deleted)" = true ] || [ "$(field "$i" disabled)" = true ]; }   # _swl_host_gone <the host's ref>
+_swl_vm_copyless() { [ -z "$(_sws_copy_of vm "$1")" ]; }
+SWL_MOVED=${SWL_MOVED:-000DF45C}   # a chair: the changed case's piece (a base of its own, as each case's)
 _swl_host_copyless() { [ -z "$(_sws_copy_of host "$1")" ]; }
 _swl_stands() { local i; i=$(vm "refinfo $1"); [ -n "$(field "$i" x)" ] && [ "$(field "$i" deleted)" = false ] && [ "$(field "$i" disabled)" = false ] && [ "$(field "$(vm "wsputaway $1")" away)" = false ]; }   # _swl_stands <the VM's ref>: it stands in the VM's world, not deleted, disabled or put away
 _swl_hold() {  # _swl_hold <label>: the host's answers held
@@ -4208,7 +4213,7 @@ step_sharedws_link() {
 	# (SWL_CONTROL=1: the control run on a build from before the fix, which has no such counters: its cases are expected to fail)
 	[ -n "$SWL_CONTROL" ] || case "$(vm wsmode)" in *"link: resent="*) ;; *) fail "sharedws-link: precondition: the VM's build counts requests asked again (wsmode's link: part)" "$(vm wsmode | cut -c1-200)"; return;; esac
 	local k; declare -gA SWL_AT=()
-	for k in vm.resent vm.reasked vm.lateAdopted vm.lateLeft host.answeredAgain host.answeredAtSpot; do SWL_AT[$k]=$(_swl_count "${k%%.*}" "${k#*.}"); done
+	for k in vm.resent vm.reasked vm.lateAdopted vm.lateLeft vm.withdrawsAsked vm.withdrawn host.answeredAgain host.answeredAtSpot; do SWL_AT[$k]=$(_swl_count "${k%%.*}" "${k#*.}"); done
 	enter_both SanctuaryExt 14
 	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
 	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "sharedws-link: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
@@ -4289,11 +4294,41 @@ step_sharedws_link() {
 	fi
 	host "wsmode serve" >/dev/null
 
-	# What the games counted over the four cases (wsmode's link: part, from the step's start)
+	# changed: kept as ours, then moved (dev setpos, console placement), then the host's late answer: ours stays ours and the
+	# host's piece is asked to go (a scrap of it), so the piece stands once, the VM's
+	label="sharedws-link (kept as ours and moved, then a late answer)"
+	win_mark swl host; win_mark swl vm
+	if _swl_hold "$label" && r=$(_sws_build_vm "$SWL_MOVED" "$label") && [ -n "$r" ]; then
+		if _swl_wait_kept "$label" "$r"; then
+			local i to
+			i=$(vm "refinfo $r"); to="$(awk -v x="$(field "$i" x)" 'BEGIN{printf "%.1f", x + 60}') $(field "$i" y) $(field "$i" z)"
+			case "$(vm "setpos $r $to")" in error*|"") setup_fault "$label: set-up: the VM's kept $r is moved 60 units (dev setpos)" "$(vm "refinfo $r" | cut -c1-120)";;
+			*)
+				sleep 2
+				host "wsmode serve" >/dev/null
+				if wait_for 20 _swl_has host "WorkshopSync: [0-9A-F]{8} \(base $SWL_MOVED\) built for player"; then
+					hp=$(_swl_host_piece "$SWL_MOVED"); _sws_placed host "$hp"; pass "$label: served, the host built the VM's piece" "host $hp"
+					if wait_for 15 _swl_has vm "WorkshopSync: the host built our $r as its $hp after we kept it as ours \(answered late\), and ours was moved, wired or built on since: ours stays ours, the host.s piece asked to go"; then pass "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -oE "WorkshopSync: the host built our $r [^;]*asked to go[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-220)"
+					else fail "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -E "WorkshopSync: (request|the host built our)" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 15 _swl_has vm "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone"; then pass "$label: the host's piece is taken out at the VM's asking" "$(grep -oE "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1)"
+					else fail "$label: the host's piece is taken out at the VM's asking" "$(grep -E "WorkshopSync: request" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 10 _swl_host_gone "$hp"; then pass "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-120)"; else fail "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-160)"; fi
+					if _swl_stands "$r"; then pass "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-120)"; else fail "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-160)"; fi
+					if wait_for 10 _sws_has_copy host "$r"; then pass "$label: the host shows the VM's piece (its copy), the one piece" "copy $(_sws_copy_of host "$r")"; else fail "$label: the host shows the VM's piece (its copy), the one piece" "no host copy of the VM's $r"; fi
+					if wait_for 10 _swl_vm_copyless "$hp"; then pass "$label: the VM keeps no copy of the host's piece beside its own" "VM copies of $hp: none"; else fail "$label: the VM keeps no copy of the host's piece beside its own" "VM copy '$(_sws_copy_of vm "$hp")' of the host's $hp"; fi
+				else fail "$label: served, the host built the VM's piece" "$(grep -E 'WorkshopSync: (player|request)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi;;
+			esac
+		fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# What the games counted over the five cases (wsmode's link: part, from the step's start)
 	if [ -z "$SWL_CONTROL" ]; then
 		expect_ge "sharedws-link: the VM asked its open builds again after a rejoin (resent)" "$(( $(_swl_count vm resent) - ${SWL_AT[vm.resent]} ))" 3
 		expect_ge "sharedws-link: the VM asked a build it had kept as its own again (reasked)" "$(( $(_swl_count vm reasked) - ${SWL_AT[vm.reasked]} ))" 1
 		expect_ge "sharedws-link: the VM matched a late answer (lateAdopted)" "$(( $(_swl_count vm lateAdopted) - ${SWL_AT[vm.lateAdopted]} ))" 1
+		expect_ge "sharedws-link: the VM asked the host's piece to go for a piece it had changed (withdrawsAsked)" "$(( $(_swl_count vm withdrawsAsked) - ${SWL_AT[vm.withdrawsAsked]} ))" 1
+		expect_ge "sharedws-link: ...and it went (withdrawn)" "$(( $(_swl_count vm withdrawn) - ${SWL_AT[vm.withdrawn]} ))" 1
 		expect_eq "sharedws-link: the VM left no late answer's piece standing twice (lateLeft)" "$(( $(_swl_count vm lateLeft) - ${SWL_AT[vm.lateLeft]} ))" 0
 		expect_ge "sharedws-link: the host answered a build asked again with the piece it made (answeredAgain)" "$(( $(_swl_count host answeredAgain) - ${SWL_AT[host.answeredAgain]} ))" 1
 		expect_eq "sharedws-link: the host answered no build by a piece found at its spot (answeredAtSpot: it remembered all)" "$(( $(_swl_count host answeredAtSpot) - ${SWL_AT[host.answeredAtSpot]} ))" 0

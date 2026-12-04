@@ -125,9 +125,6 @@ namespace SharedWorkshop
 	inline constexpr auto        ANSWER_WAIT = 15s;   // no answer in this long: taken as refused (the host's game is gone or stuck)
 	inline constexpr std::size_t MAX_PENDING = 256;   // requests waiting for an answer at once
 	inline constexpr std::size_t MAX_LATE = 64;       // builds taken as refused whose late answer is still matched (the oldest forgotten first)
-	// ...and for how long after they were taken as refused: a piece kept as ours for longer is ours (the player builds on it,
-	// moves it, wires it); a host's answer later than this leaves both pieces standing, as before.
-	inline constexpr auto LATE_KEEP = 3min;
 
 	struct Pending
 	{
@@ -140,7 +137,7 @@ namespace SharedWorkshop
 		                                     // withdrawn when the host's answer makes the piece its copy after all
 		bool              resend = false;    // kept open through a link failure: asked again after the next welcome
 		std::optional<Protocol::WorkshopRequest> asked;  // a build or a wire: the request as it was sent (asked again as it was)
-		Clock::time_point keptAt{};  // a build taken as refused (Expire): when, first (LATE_KEEP counts from here, across asks again)
+		std::uint32_t     withdrawFor = 0;  // a scrap of the host's piece, asked so that our kept piece (this one) stands alone (OpenWithdraw)
 	};
 
 	// A piece kept as ours (no answer in time), as it stood then: what the host's late answer may still take over.
@@ -149,14 +146,53 @@ namespace SharedWorkshop
 		WorkshopMove::Transform at{};
 		bool                    tied = false;   // on a power grid already (snapped to a powered piece as it was placed)
 		bool                    links = false;  // with wires already
+		bool                    stacked = false;  // with pieces snapped onto it already
 	};
 
-	// Whether a piece kept as ours has been made more of ours since: moved, or wired (a wire, or a grid that names it, that it
-	// didn't have when it was kept). Such a piece is not taken over by the host's late answer: our wires to it would be left
-	// hanging from a copy, and the player's move undone. Both pieces then stand, as with any answer later than LATE_KEEP.
-	[[nodiscard]] inline bool ChangedSinceKept(const KeptAs& a_kept, const WorkshopMove::Transform& a_now, bool a_tiedNow, bool a_linksNow)
+	// Whether a piece kept as ours has been made more of ours since: moved or turned, wired (a wire, or a grid that names it,
+	// that it didn't have when it was kept), or built on (pieces snapped onto it). Such a piece is not taken over by the host's
+	// late answer: our wires to it would be left hanging from a copy, what stands on it on a piece that is not ours, and the
+	// player's move undone. The host's piece is asked to go instead (OnHostsMade).
+	[[nodiscard]] inline bool ChangedSinceKept(const KeptAs& a_kept, const WorkshopMove::Transform& a_now, bool a_tiedNow, bool a_linksNow, bool a_stackedNow)
 	{
-		return !WorkshopMove::Same(a_kept.at, a_now) || (a_tiedNow && !a_kept.tied) || (a_linksNow && !a_kept.links);
+		return !WorkshopMove::Same(a_kept.at, a_now) || (a_tiedNow && !a_kept.tied) || (a_linksNow && !a_kept.links) || (a_stackedNow && !a_kept.stacked);
+	}
+
+	// How a piece kept as ours stands when the host's game turns out to have made it after all (a late answer, or one to a
+	// build asked again after a link failure).
+	enum class KeptNow : std::uint8_t
+	{
+		kGone,     // scrapped, stored or taken over since (ours reported so): the host's piece is the only one
+		kAsKept,   // as it was kept
+		kChanged,  // moved, turned, wired or built on since (ChangedSinceKept)
+	};
+
+	enum class HostsMade : std::uint8_t
+	{
+		kAdopt,     // ours becomes the copy of the host's piece, our report withdrawn (the server keeps the piece once, the host's)
+		kWithdraw,  // the host's piece is asked to go (a scrap of it, OpenWithdraw), ours stays ours: the server keeps ours once
+		kNothing,   // ours is gone: the host's piece is the only one
+	};
+
+	// What the host's piece made for a build we kept as ours comes to, whatever its age: never both standing.
+	[[nodiscard]] constexpr HostsMade OnHostsMade(KeptNow a_ours)
+	{
+		switch (a_ours) {
+		case KeptNow::kAsKept:
+			return HostsMade::kAdopt;
+		case KeptNow::kChanged:
+			return HostsMade::kWithdraw;
+		case KeptNow::kGone:
+			break;
+		}
+		return HostsMade::kNothing;
+	}
+
+	// The answer to a withdraw (OpenWithdraw): whether the host's piece is gone. Scrapped, or gone already: ours stands alone.
+	// Refused (the host's game lets no friend scrap there, the piece busy) or never answered: both stand, said.
+	[[nodiscard]] constexpr bool Withdrawn(Protocol::WorkshopAnswer::Why a_why)
+	{
+		return a_why == Protocol::WorkshopAnswer::Why::kApplied || a_why == Protocol::WorkshopAnswer::Why::kNoSuchPiece;
 	}
 
 	// A link failure (Requests::LinkLost): what of the open requests is kept, to be asked again after the welcome, and what goes.
@@ -206,6 +242,21 @@ namespace SharedWorkshop
 			return true;
 		}
 
+		// A scrap of the host's piece a_hostsPiece (made for a build we kept as ours, a_ours, and changed since: OnHostsMade),
+		// asked so that ours stands alone. Its number, or none when too many wait. It names no piece of ours as waiting (ours
+		// stays free to move or scrap), and is kept through a link failure like a build (asked again: the host's game answers
+		// "no such piece" if it scrapped it already, which is as good).
+		std::optional<std::uint32_t> OpenWithdraw(std::uint32_t a_ours, std::uint32_t a_hostsPiece, std::uint32_t a_bench, Clock::time_point a_now)
+		{
+			const auto seq = Open(Protocol::WorkshopRequestOp::kScrap, 0, a_bench, a_now);
+			if (seq) {
+				auto& request = pending.at(*seq);
+				request.withdrawFor = a_ours;
+				request.asked = Protocol::WorkshopRequest{ .seq = *seq, .op = Protocol::WorkshopRequestOp::kScrap, .workshop = a_bench, .target = a_hostsPiece };
+			}
+			return seq;
+		}
+
 		// The request as it went to the host (a build or a wire): what a link failure asks again, unchanged, under its number.
 		void Asked(std::uint32_t a_seq, const Protocol::WorkshopRequest& a_request)
 		{
@@ -240,9 +291,6 @@ namespace SharedWorkshop
 			std::vector<std::pair<std::uint32_t, Pending>> expired;
 			for (auto it = pending.begin(); it != pending.end();) {
 				if (a_now - it->second.sentAt >= ANSWER_WAIT) {
-					if (it->second.keptAt == Clock::time_point{}) {
-						it->second.keptAt = a_now;
-					}
 					expired.emplace_back(it->first, it->second);
 					if (IsBuild(it->second) && it->second.asked) {
 						late.insert_or_assign(it->first, it->second);
@@ -255,12 +303,12 @@ namespace SharedWorkshop
 					++it;
 				}
 			}
-			std::erase_if(late, [&](const auto& a_entry) { return TooOld(a_entry.second, a_now); });
 			return expired;
 		}
 
-		// An answer to no open request: the build it answers, if it was taken as refused (Expire) within LATE_KEEP, once.
-		std::optional<Pending> TakeLate(std::uint32_t a_seq, Clock::time_point a_now)
+		// An answer to no open request: the build it answers, if it was taken as refused (Expire), once. However late: the
+		// host's piece stands either way, and only matching it keeps the piece from standing twice (OnHostsMade).
+		std::optional<Pending> TakeLate(std::uint32_t a_seq)
 		{
 			const auto it = late.find(a_seq);
 			if (it == late.end()) {
@@ -268,25 +316,23 @@ namespace SharedWorkshop
 			}
 			auto taken = it->second;
 			late.erase(it);
-			if (TooOld(taken, a_now)) {
-				return std::nullopt;
-			}
 			return taken;
 		}
 
 		// The link failed (we stay in the session: the game joins again). What was asked may have been lost on the way, or its
 		// answer: a build or a wire that was sent stays open and is asked again after the welcome (Resend), and the host's game
 		// answers a request it made already without making it twice. A build taken as refused whose piece a_stillOurs says
-		// stands as we kept it is asked again too, as reported: the host may have built it after all, its answer lost, or our
+		// still stands as ours (as kept or changed since) is asked again too, as reported: the host may have built it after all, its answer lost, or our
 		// report of it may have been. What else waits (a scrap, a store, a move, a repair, a settler's job) loses nothing of
 		// ours and goes, as before; a build never sent (kept back for its components) goes with its piece.
 		template <class StillOurs>
-		LinkLoss LinkLost(StillOurs&& a_stillOurs, Clock::time_point a_now)
+		LinkLoss LinkLost(StillOurs&& a_stillOurs)
 		{
 			LinkLoss loss;
 			for (auto it = pending.begin(); it != pending.end();) {
 				auto& request = it->second;
-				const bool keeps = request.asked && (request.op == Protocol::WorkshopRequestOp::kBuild || request.op == Protocol::WorkshopRequestOp::kWire);
+				const bool keeps = request.asked && (request.op == Protocol::WorkshopRequestOp::kBuild || request.op == Protocol::WorkshopRequestOp::kWire ||
+				                                     request.withdrawFor != 0);
 				if (keeps) {
 					request.resend = true;
 					++loss.kept;
@@ -301,7 +347,7 @@ namespace SharedWorkshop
 				it = pending.erase(it);
 			}
 			for (auto& [seq, request] : late) {
-				if (pending.size() < MAX_PENDING && !TooOld(request, a_now) && a_stillOurs(request.piece)) {
+				if (pending.size() < MAX_PENDING && a_stillOurs(request.piece)) {
 					request.reported = true;
 					request.resend = true;
 					pending.insert_or_assign(seq, request);
@@ -422,12 +468,6 @@ namespace SharedWorkshop
 		}
 
 	private:
-		// Kept as ours longer than LATE_KEEP: ours for good.
-		[[nodiscard]] static bool TooOld(const Pending& a_request, Clock::time_point a_now)
-		{
-			return a_request.keptAt != Clock::time_point{} && a_now - a_request.keptAt > LATE_KEEP;
-		}
-
 		// A build whose piece stands (not dropped at a save).
 		[[nodiscard]] static bool IsBuild(const Pending& a_request)
 		{

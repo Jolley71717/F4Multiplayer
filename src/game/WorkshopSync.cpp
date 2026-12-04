@@ -222,7 +222,8 @@ namespace WorkshopSync
 		void AuditStrays(std::string_view a_when);
 		void SharedBeforeSave();
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when);  // a piece of ours waiting for an answer goes
-		bool StillKept(std::uint32_t a_piece);  // a piece kept as ours stands as it was kept (defined after KeepOwn)
+		SharedWorkshop::KeptNow KeptStateOf(std::uint32_t a_piece);  // how a piece kept as ours stands now (defined after KeepOwn)
+		void WithdrawHosts(const SharedWorkshop::Pending& a_pending, const Key& a_hosts, const char* a_when);  // (defined after KeptStateOf)
 		// The last reference a destroyed event named, on the main thread: what the host's store for a friend reads after its one
 		// engine call (the engine's store deletes a created piece deferred, so the reference may be neither disabled nor deleted yet).
 		std::uint32_t destroyedHere = 0;
@@ -1115,7 +1116,7 @@ namespace WorkshopSync
 		// A friend's own pieces at the host's settlements, put away for the session (PutAway.h), and the ones of ours that were
 		// kept as our own in this session (the host was away): they stand.
 		PutAway::Away             putAway;
-		std::map<std::uint32_t, SharedWorkshop::KeptAs> keptOwnPieces;  // ...with how each stood when it was kept (StillKept)
+		std::map<std::uint32_t, SharedWorkshop::KeptAs> keptOwnPieces;  // ...with how each stood when it was kept (KeptStateOf)
 		bool                      putAwayNoted = false;  // the HUD note on the first put-away of the session was shown
 		Clock::time_point         nextPutAway{};
 		std::uint64_t             putAwayShown = 0;  // pieces shown again (leaving, a workbench the host lost)
@@ -4037,7 +4038,9 @@ namespace WorkshopSync
 		std::uint32_t            requestsReasked = 0;  // ...of them builds taken as refused whose pieces were still ours
 		std::uint32_t            answersLateAdopted = 0;  // applied answers that came after ANSWER_WAIT: adopted all the same
 		std::uint32_t            buildsGoneSince = 0;     // asked again, made by the host and gone since: ours went too
-		std::uint32_t            lateLeft = 0;            // the host made a piece kept as ours too late (LATE_KEEP) or after ours changed: both stand
+		std::uint32_t            lateLeft = 0;            // the host made a piece kept as ours and ours changed since, its piece not withdrawn: both stand
+		std::uint32_t            withdrawsAsked = 0;      // ...the host's piece asked to go instead (OpenWithdraw)
+		std::uint32_t            withdrawn = 0;           // ...and gone: ours stands alone
 		std::uint32_t            answeredAtSpot = 0;      // (the host) a build asked with no memory of it, whose piece of ours stood at its spot: answered with it
 		bool                     answersLost = false;     // wsmode lose (dev): builds and wires made, their answers not sent (a lost answer)
 		// The host's side.
@@ -5422,14 +5425,19 @@ namespace WorkshopSync
 				return false;
 			}
 			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
-			if (a_pending.reported && !StillKept(a_piece)) {
-				// Kept as ours and made more of ours since (moved or wired: ChangedSinceKept): it stays ours, and the host's piece
-				// stands too, as with an answer later than LATE_KEEP. Taken over, our move would be undone and our wires to it left
-				// hanging from a copy.
-				++lateLeft;
-				REX::WARN("WorkshopSync: the host built our {:08X} as its {:08X} after we kept it as ours, and ours was moved or wired since: both stand", a_piece,
-					a_key.second);
-				return true;
+			if (a_pending.reported) {
+				// Kept as ours once (no answer in time), and asked again after a link failure: the host's game made it after all.
+				switch (SharedWorkshop::OnHostsMade(KeptStateOf(a_piece))) {
+				case SharedWorkshop::HostsMade::kWithdraw:
+					WithdrawHosts(a_pending, a_key, "asked again after a link failure");
+					return true;
+				case SharedWorkshop::HostsMade::kNothing:
+					REX::INFO("WorkshopSync: the host built our {:08X} as its {:08X} after we kept it as ours, and ours is gone since (scrapped or stored): the host's stands alone",
+						a_piece, a_key.second);
+					return true;
+				case SharedWorkshop::HostsMade::kAdopt:
+					break;
+				}
 			}
 			if (a_pending.reported) {
 				// Kept as ours once (no answer in time) and reported so: the host's game made it after all. Our report is withdrawn
@@ -5474,26 +5482,66 @@ namespace WorkshopSync
 			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece);
 			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
 			// stays standing for the session (PutAway.h): it is not a piece from before it. How it stands now: a late answer takes
-			// it over only as it is (StillKept).
+			// it over only as it is (KeptStateOf).
 			keptOwnPieces.insert_or_assign(a_pending.piece,
-				ref ? SharedWorkshop::KeptAs{ TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref) } : SharedWorkshop::KeptAs{});
+				ref ? SharedWorkshop::KeptAs{ TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref), HasStackChildren(*ref) } : SharedWorkshop::KeptAs{});
 			if (ref && bench && !ref->IsDeleted() && !ref->IsDisabled() && ReportRef(ref, bench, Protocol::WorkshopOp::kPlaced)) {
 				SettleLater(ref, bench);
 			}
 		}
 
-		// A piece kept as ours (KeepOwn) that still stands as it was kept: not scrapped, stored or taken over since, and not
-		// moved or wired since either (SharedWorkshop::ChangedSinceKept: the player has made it more of theirs; the host's late
-		// answer leaves it be). The age limit is the requests' own (LATE_KEEP).
-		bool StillKept(std::uint32_t a_piece)
+		// How a piece kept as ours (KeepOwn) stands now: gone (scrapped, stored or taken over since), as it was kept, or made
+		// more of ours since (moved, turned, wired or built on: SharedWorkshop::ChangedSinceKept).
+		SharedWorkshop::KeptNow KeptStateOf(std::uint32_t a_piece)
 		{
 			const auto kept = keptOwnPieces.find(a_piece);
 			if (kept == keptOwnPieces.end()) {
-				return false;
+				return SharedWorkshop::KeptNow::kGone;
 			}
 			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece);
-			return ref && !ref->IsDeleted() && !ref->IsDisabled() && !IsCopy(ref) && BenchOf(*ref) != nullptr &&
-			       !SharedWorkshop::ChangedSinceKept(kept->second, TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref));
+			if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref) || BenchOf(*ref) == nullptr) {
+				return SharedWorkshop::KeptNow::kGone;
+			}
+			return SharedWorkshop::ChangedSinceKept(kept->second, TransformOf(*ref), TiedToPower(*ref), HasPowerLinks(*ref), HasStackChildren(*ref)) ?
+			           SharedWorkshop::KeptNow::kChanged :
+			           SharedWorkshop::KeptNow::kAsKept;
+		}
+
+		// The host's game made a piece for a build we kept as ours, and ours was moved, turned, wired or built on since: taken
+		// over, our move would be undone, our wires left on a copy and what stands on it on a piece not ours. Ours stays ours
+		// (reported again as it stands: its first report may have gone into a failed link), and the host's piece is asked to
+		// go, a scrap of it as a friend asks one of a copy (no protocol change): the server keeps the piece once, ours. Refused
+		// or unanswered, both stand, said (WithdrawAnswered).
+		void WithdrawHosts(const SharedWorkshop::Pending& a_pending, const Key& a_hosts, const char* a_when)
+		{
+			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece);
+			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
+			if (ref && bench) {
+				ReportRef(ref, bench, Protocol::WorkshopOp::kPlaced);
+			}
+			const auto seq = requests.OpenWithdraw(a_pending.piece, a_hosts.second, a_pending.bench, Clock::now());
+			if (!seq) {
+				++lateLeft;
+				REX::WARN("WorkshopSync: the host built our {:08X} as its {:08X} after we kept it as ours ({}), and ours was moved, wired or built on since; too many requests wait to ask its piece to go: both stand",
+					a_pending.piece, a_hosts.second, a_when);
+				return;
+			}
+			PushShared(*requests.Find(*seq)->asked);
+			++withdrawsAsked;
+			REX::INFO("WorkshopSync: the host built our {:08X} as its {:08X} after we kept it as ours ({}), and ours was moved, wired or built on since: ours stays ours, the host's piece asked to go (request {})",
+				a_pending.piece, a_hosts.second, a_when, *seq);
+		}
+
+		// The answer to WithdrawHosts's scrap.
+		void WithdrawAnswered(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		{
+			if (SharedWorkshop::Withdrawn(a_why)) {
+				++withdrawn;
+				REX::INFO("WorkshopSync: request {}: the host's piece made for our {:08X} is gone ({}): ours stands alone", a_seq, a_pending.withdrawFor, Protocol::Name(a_why));
+				return;
+			}
+			++lateLeft;
+			REX::WARN("WorkshopSync: request {}: the host's piece made for our {:08X} was not taken out ({}): both stand", a_seq, a_pending.withdrawFor, Protocol::Name(a_why));
 		}
 
 		// ---- A move (SharedMove) ---------------------------------------------------------------------------
@@ -5568,6 +5616,10 @@ namespace WorkshopSync
 
 		void Answered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, const Key& a_made)
 		{
+			if (a_pending.withdrawFor != 0) {
+				WithdrawAnswered(a_seq, a_why, a_pending);  // no copy of ours waits on it, and no notice: the player asked nothing
+				return;
+			}
 			if (a_op == Protocol::WorkshopRequestOp::kRepair) {
 				RepairAnswered(a_seq, a_why, a_pending);
 				return;
@@ -7677,7 +7729,7 @@ namespace WorkshopSync
 			// (ResendAfterFailure); the host's game answers again what it made already. A build taken as refused whose piece is
 			// still ours as we kept it is asked again too: the host may have made it after all, or our report of it been lost.
 			// The pieces kept as ours stay ours (keptOwnPieces: not put away after the welcome).
-			const auto loss = requests.LinkLost([](std::uint32_t a_piece) { return StillKept(a_piece); }, Clock::now());
+			const auto loss = requests.LinkLost([](std::uint32_t a_piece) { return KeptStateOf(a_piece) != SharedWorkshop::KeptNow::kGone; });
 			for (const auto& build : loss.dropBuilds) {
 				DropPending(build, "leaving");  // never sent (kept back for its components): it goes, as before
 			}
@@ -8324,18 +8376,25 @@ namespace WorkshopSync
 		if (!pending) {
 			// A build taken as refused (no answer in ANSWER_WAIT) and kept as ours: the host's game was slow, not gone. Made, it
 			// is the host's piece after all, and ours its copy, our report of it withdrawn (Adopt); refused, it stays ours.
-			if (auto late = requests.TakeLate(a_answer.seq, Clock::now()); late && a_answer.why == Protocol::WorkshopAnswer::Why::kApplied) {
-				if (StillKept(late->piece)) {
+			if (auto late = requests.TakeLate(a_answer.seq); late && a_answer.why == Protocol::WorkshopAnswer::Why::kApplied) {
+				const Key hosts{ a_answer.playerId, a_answer.refId };
+				switch (SharedWorkshop::OnHostsMade(KeptStateOf(late->piece))) {
+				case SharedWorkshop::HostsMade::kAdopt:
 					late->reported = true;
 					++answersLateAdopted;
 					REX::INFO("WorkshopSync: request {} at workbench {:08X}, taken as refused, answered late: made as the host's {:08X}", a_answer.seq, late->bench, a_answer.refId);
-					Answered(a_answer.seq, late->op, a_answer.why, *late, Key{ a_answer.playerId, a_answer.refId });
+					Answered(a_answer.seq, late->op, a_answer.why, *late, hosts);
+					return;
+				case SharedWorkshop::HostsMade::kWithdraw:
+					REX::INFO("WorkshopSync: request {} at workbench {:08X}, taken as refused, answered late: made as the host's {:08X}, ours changed since", a_answer.seq,
+						late->bench, a_answer.refId);
+					WithdrawHosts(*late, hosts, "answered late");
+					return;
+				case SharedWorkshop::HostsMade::kNothing:
+					REX::INFO("WorkshopSync: request {} at workbench {:08X}, taken as refused, answered late: made as the host's {:08X}; our {:08X} is gone since (scrapped or stored): the host's stands alone",
+						a_answer.seq, late->bench, a_answer.refId, late->piece);
 					return;
 				}
-				// Ours was scrapped, stored, moved or wired since it was kept: it stays as it is, and the host's piece stands too.
-				++lateLeft;
-				REX::WARN("WorkshopSync: request {} at workbench {:08X}, taken as refused, answered late: made as the host's {:08X}, but our {:08X} was moved, wired, scrapped or stored since: ours stays as it is, the host's piece stands too",
-					a_answer.seq, late->bench, a_answer.refId, late->piece);
 				return;
 			}
 			++answersUnknown;
@@ -10189,8 +10248,8 @@ namespace WorkshopSync
 			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
 			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
-		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
-				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost);
+		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
+				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost);
 	}
 
 	void InstallLights()

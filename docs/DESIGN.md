@@ -6017,12 +6017,15 @@ same, at that bench (`OurPieceAtSpot`), and answers with it rather than making a
 decides; `answeredAtSpot` counts it). A friend's game numbers its requests from a random start each time it starts
 (`Requests::FirstNumber`), so the host's memory of its last game's numbers is not met. A refusal is not kept: asked
 again, it is judged again. A build taken as refused after 15 s is remembered (`Requests::TakeLate`, the last
-64, for `LATE_KEEP`, 3 minutes, from the first time it was kept): an "applied" that comes later still adopts the piece
-kept as ours, and `Adopt` withdraws our own report of it first (a scrap of ours), but only while the piece stands as it
-was kept (`StillKept`: not moved, turned, put on a grid or wired since, `SharedWorkshop::ChangedSinceKept`); a piece the
-player changed stays theirs and the host's piece stands beside it (a WARN, `lateLeft`), rather than undoing the player's
-move or leaving their wires on a withdrawn piece. At a link failure such a piece, still standing as kept and within
-`LATE_KEEP`, is asked again too, as reported (its report may have gone into the dead link, or the host's answer).
+64, however late): an "applied" that comes later never leaves the piece standing twice (`SharedWorkshop::OnHostsMade`,
+by `KeptStateOf`). Ours as it was kept is adopted, and `Adopt` withdraws our own report of it first (a scrap of ours).
+Ours moved, turned, wired or built on since (`SharedWorkshop::ChangedSinceKept`) stays ours, reported again as it
+stands, and the host's piece is asked to go instead: a scrap of it, the request a friend's scrap of a copy is
+(`Requests::OpenWithdraw`, `WithdrawHosts`; no protocol change), so the player's move is not undone and their wires and
+what stands on it stay on a piece of theirs. Refused (the host's game lets no friend scrap there) or unanswered, both
+stand, said (a WARN, `lateLeft`). Ours scrapped or stored since leaves the host's alone. At a link failure such a piece,
+still standing as ours (as kept or changed), is asked again too, as reported (its report may have gone into the dead
+link, or the host's answer), and its answer is taken the same way.
 Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
 them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
 still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, or lost by dev `wsmode lose`, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
