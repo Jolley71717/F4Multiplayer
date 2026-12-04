@@ -42,8 +42,8 @@ jobs:
   models:
     name: TLC models (specs/tla/models.txt)
     runs-on: ubuntu-24.04
-    # the models' limits in models.txt add up to less than this (check-files checks it)
-    timeout-minutes: 350
+    # the models' limits in models.txt add up to less than this (check-files checks it); 360 is a hosted runner's most
+    timeout-minutes: 360
     permissions:
       contents: read
     steps:
