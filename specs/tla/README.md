@@ -16,6 +16,7 @@ for the rig.
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 | `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
+| `NpcDown.tla` | Who runs an NPC while it is down (a protected or essential NPC knocked down, a companion downed): the runner's states saying down, the server's owner table and its takeovers, offers and releases, the copies lying down with the runner's and getting up with it, the engine's own get-up, a copy down of its own (`common/Server.cpp`, `src/game/NpcSync.cpp`, `src/game/CopyDown.h`, `src/game/WorldSync.cpp`, `src/game/Puppets.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
@@ -2484,6 +2485,76 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 116 | 15 | 0 s |
 | `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 81,531 | 33 | 7 s |
 | `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
+
+## NpcDown: what is modelled
+
+Line numbers in the NpcDown sections are those of the fix branch (`fix/down-npc-handoff`, off `main` at cb0dfccf14).
+
+One plugin NPC that gets up again when it goes down, run by one game at a time (`actorOwners`), with a copy in every other
+game. Its runner sends its states on and on, saying down while it lies there (`NpcSync::SendOwnedStates`,
+`CopyDown::SaysDown`); the server keeps only the runner's and relays them (`handleActorStates`, `Server.cpp:4575-4602`). A
+mirrored copy lies down with its runner's, held there by us with no recovery of its own (`Puppets::SetNpcDown`), and gets
+up with it (`MirrorDown`, `CopyDown::Decide`). A copy down of its own (a blow of our NPC's on a copy essential here, or the
+old runner's own NPC once the run moved) is no mirror (`CopyDown::KeepsMirror`). The engine stands a down NPC up only in
+the game that runs it, or with nobody's game running it (our hold ended): a copy's health gains are taken back (CopyWatch).
+
+The run changes hands by a takeover claim (a hit or a talk, a companion claim: both are `"hit"` here), granted by the
+server past its cooldown (taken as passed), and by the runner letting it go (unloaded there, a load, the session left;
+the server's `releaseAll` for a leave) and the next offer. NpcSync never hands one down to anybody (`Scan`: the nearer,
+friendly and pause hand-offs skip it) nor offers to run one down in its own world.
+
+### Variables
+
+`present`, `view` (NpcSync `owners`), `life` (the NPC in each world), `held` (`Puppets::IsNpcDown`), `heard` (the latest
+state of the runner now: `NpcSync::HeardDead`), `sent`, `offered` (`NpcClaims`); the server's `sOwner` and `sDown`
+(`Ownership::down`); history flags `cutShort` (a copy lying down for its runner's stood up as the runner changed) and
+`takenDown` (a grant while the runner's state said down).
+
+### Actions
+
+`GoDown` (the runner's NPC knocked down), `Knocked` (a blow of a hitter's NPC knocks its standing copy down; main claims it,
+as for a kill: `CopyHealth::After` with the engine's `IsDead`, `WorldSync.cpp:3778`), `EngineUp`, `SendState`, `Hit`,
+`LetGo`, `Offer`, `StandOwn` (fix `"standup"`), `SrvClaim` (`handleClaims`, `Server.cpp:3409-3562`), `SrvState`,
+`SrvRelease`, `RcvOwners` (`ApplyOwners` and `StopMirroring`, `NpcSync.cpp:541-591, 2676-2760`), `RcvRelay`.
+
+The fixes: `"keep"`, no takeover while the runner's state says down (`Server.cpp:3529-3540`); `"nokill"`, a blow of our NPC
+claims a copy only for a death, not a knock-down (`WorldSync.cpp:3774-3778`); `"staydown"`, a copy lying down for its
+runner's stays down when the runner changes (`CopyDown::AtLetGo`, `NpcSync.cpp:565-579`); `"standup"`, a copy down of its
+own while its runner's state says up is stood up (`CopyDown::DownOfItsOwn`, `WorldSync.cpp:995-1019`, `Puppets::StandUpOwnDown`).
+
+"At rest": nothing on the wire, every runner's life sent, and no stand-up owed. `AgreeAtRest`: while a game runs it, it
+is down or up alike in every game. `KeptWhileDown`: no grant while the server has the runner's state saying down.
+`NoStandOnRunnerChange`: a copy lying down never gets up because its runner changed.
+
+### Left out
+
+The takeover cooldown (taken as passed: the bug's hit came 14 s after the last change), damage and health (`NpcBlow`),
+deaths (a protected NPC the player kills while down: `NpcBlow`), the wait before a stand-up (`CopyRevive::DEAD_FOR`), a
+loading screen that keeps a game (rather than letting the NPC go), spawns (never handed over).
+
+## NpcDown: findings
+
+Main (`NpcDown_Haylen.cfg`, `AgreeAtRest`, 9 steps): the NPC goes down in a's game; b's player hits b's copy (or b's ghoul
+knocks it down) and the claim takes the run over; b's copy stands up and b runs it standing, while a's own, a copy now and
+down of its own, lies on for good. The rig's run (2026-12-04, Scribe Haylen at Cambridge PD): the joiner's ghoul's blow
+that took the joiner's copy down claimed her 14 s after the host's game logged "handed to nobody till it is up", and the
+host's copy lay at life state 7 for 3+ minutes while she fought in the joiner's. `NpcDown_TakenDown.cfg` (`KeptWhileDown`,
+6 steps): the same with the down state at the server first.
+
+`"keep"` with `"nokill"` alone is not enough (`NpcDown_FixKeep.cfg`, `AgreeAtRest`, 2 steps): a copy knocked down of its own
+lies on while its runner has it up, and a claim that reaches the server before the runner's first down state still moves
+the run. `"staydown"` is needed for the handoffs that can't be avoided (`NpcDown_LetGo.cfg`, `NoStandOnRunnerChange`, 8
+steps): the runner lets it go while it is down, and the copy that lay down for it was stood up. With every fix
+(`NpcDown_Fixed3.cfg`: three games, two hitters, a let-go, two knock-downs) every invariant holds.
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcDown_Calm` | main, 2 games, down and up, no takeover | pass | pass | 55 | 14 | 0 s |
+| `NpcDown_Haylen` | main, 2 games, b hits or knocks its copy down | violates `AgreeAtRest` | violates `AgreeAtRest` | 163 | 9 steps | 0 s |
+| `NpcDown_TakenDown` | as `Haylen` | violates `KeptWhileDown` | violates `KeptWhileDown` | 46 | 6 steps | 0 s |
+| `NpcDown_FixKeep` | as `Haylen`, fixes `keep`, `nokill` | violates `AgreeAtRest` | violates `AgreeAtRest` | 3 | 2 steps | 0 s |
+| `NpcDown_LetGo` | 2 games, a lets go, fixes `keep`, `nokill`, `standup` | violates `NoStandOnRunnerChange` | violates `NoStandOnRunnerChange` | 58 | 8 steps | 0 s |
+| `NpcDown_Fixed3` | 3 games, 2 hitters, a let-go, 2 knock-downs, every fix | pass | pass | 1,118,704 | 47 | 28 s |
 
 ## FrameLoan: what is modelled
 

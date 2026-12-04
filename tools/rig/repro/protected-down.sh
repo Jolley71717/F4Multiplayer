@@ -23,7 +23,9 @@
 # The games are throwaway worlds (a coc from the main menu); nothing of a player's save is used. backup.sh save before, restore after.
 # COPY=1: the question is her copy in the game that does not run her instead (whichever runs her: refinfo owner), read every
 # second after the shots: YES when she is down where she is run (7 or 8) and the copy stands (0) for 8 s, or she is up there and
-# the copy stays down for 15 s; NO when the copy lies down with her and gets up with her; VOID when she is never down.
+# the copy stays down for 15 s, or she changes hands (refinfo owner) while the last read had her down where she was run (the
+# server keeps her with her runner till she is up; nobody leaves in this run); NO when the copy lies down with her and gets
+# up with her, three times, and she never changed hands while down; VOID when she is never down.
 # FRESH=0: no Fire Support check (a second run in the same games). DOWN_WAIT=240 HOLD=40 LOW=12 WAVE=5 WAVES=12 bash tools/rig/repro/protected-down.sh
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -77,11 +79,20 @@ say "the host's shots ($i looks): Haylen's health look by look:$shots; now host 
 if [ "$COPY" = 1 ]; then
 	# Her copy in the game that does not run her, read every second while the ferals' waves come: whichever game runs her
 	# (refinfo owner), its copy should lie down while she is down there (life state 7 or 8) and get up with her.
-	stood=""; downs=0; upwait=""; t0=$SECONDS
+	stood=""; downs=0; upwait=""; t0=$SECONDS; was_r=""; was_rl=""
 	while [ $((SECONDS - t0)) -lt "$DOWN_WAIT" ]; do
 		wave
 		o=$(owner host); [ -n "$VM_ID" ] && [ "$o" = "$VM_ID" ] && { r=vm; c=host; } || { r=host; c=vm; }
 		rl=$(life $r); cl=$(life $c); now=$((SECONDS - t0))
+		# Handed over while down: the last read had her down in the game that ran her, and another game runs her now.
+		if [ -n "$was_r" ] && [ "$r" != "$was_r" ]; then
+			case $was_rl in 7|8)
+				for g in host vm; do rsince $g a | grep -E "$HAYLEN" | grep -E "is down here|changed hands|takeover of|stays down as it is|lay down of its own" | tail -3 | while read -r l; do say "$g: ${l:0:260}"; done; done
+				verdict YES "t=$now she changed hands from the $was_r's game to the $r's while down there (life state $was_rl a second ago): host $(look host); vm $(look vm)";;
+			esac
+			say "t=$now she changed hands from the $was_r's game to the $r's, standing there (life state ${was_rl:-unknown}): host $(look host); vm $(look vm)"
+		fi
+		was_r=$r; was_rl=$rl
 		case $rl in
 		1|2) say "t=$now she is dead in the $r's game (life state $rl): host $(look host); vm $(look vm)"; break;;
 		7|8) upwait=""
@@ -106,6 +117,8 @@ if [ "$COPY" = 1 ]; then
 	done
 	rsince host a > "$REPRO_OUT/host.log"; rsince vm a > "$REPRO_OUT/vm.log"
 	for g in host vm; do grep -E "$HAYLEN" "$REPRO_OUT/$g.log" | grep -E "is down in player|gets up|knocks it down" | head -4 | while read -r l; do say "$g: ${l:0:260}"; done; done
+	# The server's refusals of a takeover while she was down (the host's log has the server's lines).
+	grep -E "takeover of $HAYLEN refused" "$REPRO_OUT/host.log" | head -2 | while read -r l; do say "server: ${l:0:260}"; done
 	[ $downs -gt 0 ] && verdict NO "each time she was down in the game that ran her, her copy in the other lay down with her ($downs reads), and stood up with her"
 	verdict VOID "she was never down in the game that ran her in $DOWN_WAIT s: host $(look host); vm $(look vm)"
 fi

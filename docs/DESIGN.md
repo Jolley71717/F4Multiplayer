@@ -593,6 +593,16 @@
 
 - Every loaded, living NPC from a plugin file has one owner, whose game runs its AI. The server decides:
   - nobody owns it: the first player to claim it (they have it loaded);
+  - one down in its runner's game (its states say so: `ActorState::life`) stays with that game until it is up: no hit,
+    talk or companion claim takes it over meanwhile (`Ownership::down`), its runner hands it to nobody, and no game
+    offers to run one down in its own world. It changes hands while down only when that can't be helped (its runner
+    lets it go: unloaded there, a load, the session left); the copy that lay down for it then stays down as it is in
+    the game that runs it now, our hold ended, and gets up when the engine stands it up there (`CopyDown::AtLetGo`). A
+    copy down of its own while its runner's states say up (the old runner's NPC, or one a blow of ours took down) is
+    stood up after 3 s (`CopyDown::DownOfItsOwn`, WorldSync's `RaiseCopies`), and a blow of our NPC's that only knocks a
+    copy down claims nothing (no kill). Before, Scribe Haylen, down in the host's game, was taken over by the joiner's
+    ghoul's blow that took the joiner's copy down too, stood up there, and lay down in the host's game for minutes
+    (`specs/tla`, `NpcDown`);
   - a player's current companion goes to that player, unless it is also another player's companion
     (then the first keeps it, so two players with Dogmeat don't trade him forever; the other's game asks
     again every 15 s rather than every 3 s, and at once when he is released: `NpcClaims`, `refusals=`);

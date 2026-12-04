@@ -1,6 +1,7 @@
 #include "game/WorldSync.h"
 
 #include "MainThread.h"
+#include "game/CopyDown.h"
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
@@ -938,6 +939,8 @@ namespace WorldSync
 		}
 
 		CopyRevive::Book  raises;
+		// Copies down of their own while their runner's game has them up (CopyDown::DownOfItsOwn): stood up on the same clock.
+		CopyRevive::Book  standUps;
 		Clock::time_point nextRaiseLook{};
 		std::uint32_t     raisesLeft = 0;  // copies of story characters left as they lie (CopyRevive::Facts::story), each logged once
 		std::unordered_set<std::uint32_t> raisesLeftLogged;
@@ -989,6 +992,31 @@ namespace WorldSync
 				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
 					continue;
 				}
+				// Down of its own here (not lying down for its runner's: CopyDown) while its runner's game has it up (a state
+				// saying so: NpcSync::HeardDead keeps none that says down): stood up once that lasts, as a dead one is raised
+				// below. A story character too: down is no death of its story. Not one the session has dead.
+				const bool downOwn = CopyDown::DownOfItsOwn(actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState)), Puppets::IsNpcDown(actor), false);
+				const auto standUp = standUps.Judge(id,
+					{ .deadHere = downOwn, .deadForUs = dead.Contains(id), .runsElsewhere = runsElsewhere(id), .heardAlive = true, .heardNow = a_now - heardAt <= CopyRevive::HEARD_NOW },
+					a_now);
+				if (standUp == CopyRevive::Verdict::kRaise) {
+					const bool stood = Puppets::StandUpOwnDown(actor);
+					if (stood) {
+						if (const auto health = HealthInfo()) {
+							CopyWatch::HealthSet(id, static_cast<RE::ActorValueOwner&>(*actor).GetActorValue(*health));  // its runner's next report sets it
+						}
+						NpcSync::CountCommands(1);
+					}
+					REX::INFO("WorldSync: our copy of {:08X} lay down of its own while player {}'s game has it up; {}", id, NpcSync::Owner(id),
+						stood ? "stood up, so it is mirrored again" : "not down any more");
+					continue;
+				}
+				if (standUp == CopyRevive::Verdict::kGiveUp) {
+					REX::WARN("WorldSync: our copy of {:08X} stays down after {} tries to stand it up, while player {}'s game has it up", id, CopyRevive::TRIES, NpcSync::Owner(id));
+				}
+				if (downOwn) {
+					continue;
+				}
 				// Dead and done falling: a robot's fall can last 10 s, and nothing is raised mid-fall.
 				const bool lies = DeadHere(actor) && static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState) != SessionDeaths::LIFE_DYING;
 				// A quest's alias marks a character of a story only when the quest is no random encounter's (InStoryAlias): a
@@ -1030,6 +1058,7 @@ namespace WorldSync
 				}
 			}
 			raises.Prune(a_now - CopyRevive::FORGET_AFTER);
+			standUps.Prune(a_now - CopyRevive::FORGET_AFTER);
 		}
 
 		const RE::ActorValueInfo* HealthInfo()
@@ -3742,7 +3771,11 @@ namespace WorldSync
 			                    copy                                 ? CopyHealth::Judge(CopyWatch::CauseOf(hit.cause), local) :
 			                                                           CopyHealth::Hitter::kNotOurs;
 			const auto target = hitter != CopyHealth::Hitter::kNotOurs ? RE::TESForm::GetFormByID<RE::Actor>(hit.target) : nullptr;
-			const bool killed = dead.Contains(hit.target) || (target && target->IsDead(false));
+			// Killed: dead here, not just down (DeadHere). A blow of our NPC's that only knocked a copy down (a protected NPC,
+			// one essential here) is no kill to make the server believe, and its claim took the NPC over: Scribe Haylen, down
+			// in the host's game, was taken over by the joiner's ghoul's blow that took the joiner's copy down too (rig,
+			// 2026-12-04). The server keeps one down with its runner anyway (Server.cpp, handleClaims).
+			const bool killed = dead.Contains(hit.target) || (target && DeadHere(target));
 			const auto after = CopyHealth::After(hitter, owner, local, killed, copy && hitter != CopyHealth::Hitter::kNotOurs && CopyWatch::OwnersToDeal(hit.blow, hit.target, owner, hit.sourceRef));
 			// On a copy what the hit took goes as damage (CopyWatch books it: TakeDamage below), not as the copy's health.
 			if (after.report && !copy) {
@@ -3976,6 +4009,7 @@ namespace WorldSync
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		dead.Reset(Clock::now());
 		raises.Clear();
+		standUps.Clear();
 		raisesHeldLogged.clear();
 		nextRaiseLook = {};
 		reports.Clear();

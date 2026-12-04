@@ -60,4 +60,42 @@ namespace CopyDown
 	{
 		return a_deadHere && !a_runnerDown;
 	}
+
+	// An NPC down in its runner's game stays with that game until it is up: the server takes it from it for nobody's hit or
+	// companion claim meanwhile (Server.cpp, handleClaims), and its runner hands it to nobody (NpcSync's Scan). It changes
+	// hands while down only when it can't be helped: its runner lets it go (unloaded there, a load, the session left) or
+	// leaves. Then the new runner takes it down as it is, and the others' copies follow that game's states as ever.
+
+	enum class LetGo : std::uint8_t
+	{
+		kNone,       // not lying down for its runner's: nothing to do
+		kStandUp,    // let go for any other reason (unloaded here, a talk of ours, a save, the session's end): up first,
+		             // as our hold of it is never left in a save and its own AI won't keep it down for us
+		kStaysDown,  // its runner changed (ours to run now, or nobody's: its runner let it go or left): it stays down as
+		             // it is, our hold of it ended (its own essential override back, its own recovery), and gets up when
+		             // the engine stands it up, as in the game that ran it
+	};
+
+	// What becomes of our copy as we stop mirroring it (NpcSync::StopMirroring). a_heldDown: it lies down for its runner's
+	// (Puppets::IsNpcDown). a_runnerChanged: we stop because our game runs it now, or nobody's does. Up to 0.29.0 it was
+	// stood up either way: taken over while down, it stood in its new runner's game while it lay in the old runner's.
+	[[nodiscard]] constexpr LetGo AtLetGo(bool a_heldDown, bool a_runnerChanged)
+	{
+		if (!a_heldDown) {
+			return LetGo::kNone;
+		}
+		return a_runnerChanged ? LetGo::kStaysDown : LetGo::kStandUp;
+	}
+
+	// Whether our copy is down of its own (a_downHere: the engine's IsDead with a down life state, SessionDeaths::GetsUp)
+	// while its runner's game has it up (a_runnerDown false): not lying down for its runner's (a_heldDown: Puppets::IsNpcDown),
+	// so nothing of ours stands it up, and it is no copy mirrored (KeepsMirror). A blow of ours on a copy essential here took
+	// it down, or it was the down NPC of a game that ran it till its runner changed (an old runner's, taken over by a build
+	// before the server kept down NPCs with their runner: Haylen lay down in the host's game for minutes while she stood in
+	// the joiner's, rig 2026-12-04). Stood up (WorldSync's RaiseCopies) once that has lasted CopyRevive::DEAD_FOR with a state
+	// within CopyRevive::HEARD_NOW saying up, as a copy lying dead while its NPC lives is raised; then mirrored again.
+	[[nodiscard]] constexpr bool DownOfItsOwn(bool a_downHere, bool a_heldDown, bool a_runnerDown)
+	{
+		return a_downHere && !a_heldDown && !a_runnerDown;
+	}
 }

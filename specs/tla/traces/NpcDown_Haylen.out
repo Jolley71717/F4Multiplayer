@@ -1,0 +1,89 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 51 and seed 6877141496875506067 with 1 worker on 16 cores with 1024MB heap and 64MB offheap memory [pid: 122860] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-fix-downhandoff\specs\tla\NpcDown.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module NpcDown
+Starting... (2026-12-04 09:28:08)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-04 09:28:08.
+Error: Invariant AgreeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ takenDown = FALSE
+/\ sDown = FALSE
+/\ hitsLeft = (a :> 0 @@ b :> 1)
+/\ present = (a :> TRUE @@ b :> TRUE)
+/\ heard = (a :> "none" @@ b :> "up")
+/\ sOwner = a
+/\ view = (a :> a @@ b :> a)
+/\ life = (a :> "up" @@ b :> "up")
+/\ offered = (a :> FALSE @@ b :> FALSE)
+/\ sent = (a :> "up" @@ b :> "none")
+/\ c2s = (a :> <<>> @@ b :> <<>>)
+/\ s2c = (a :> <<>> @@ b :> <<>>)
+/\ held = (a :> FALSE @@ b :> FALSE)
+/\ cutShort = FALSE
+/\ downs = 0
+/\ letGos = 0
+
+State 2: <GoDown line 104, col 5 to line 107, col 116 of module NpcDown>
+/\ life = (a :> "down" @@ b :> "up")
+/\ downs = 1
+
+State 3: <Hit line 141, col 5 to line 144, col 71 of module NpcDown>
+/\ hitsLeft = (a :> 0 @@ b :> 0)
+/\ c2s = (a :> <<>> @@ b :> <<[t |-> "claim", w |-> "hit"]>>)
+
+State 4: <SrvClaim line 178, col 5 to line 192, col 60 of module NpcDown>
+/\ sOwner = b
+/\ c2s = (a :> <<>> @@ b :> <<>>)
+/\ s2c = (a :> <<[t |-> "owners", w |-> b]>> @@ b :> <<[t |-> "owners", w |-> b]>>)
+
+State 5: <RcvOwners line 224, col 5 to line 242, col 29 of module NpcDown>
+/\ view = (a :> b @@ b :> a)
+/\ s2c = (a :> <<>> @@ b :> <<[t |-> "owners", w |-> b]>>)
+
+State 6: <RcvOwners line 224, col 5 to line 242, col 29 of module NpcDown>
+/\ heard = (a :> "none" @@ b :> "none")
+/\ view = (a :> b @@ b :> b)
+/\ s2c = (a :> <<>> @@ b :> <<>>)
+
+State 7: <SendState line 133, col 5 to line 136, col 78 of module NpcDown>
+/\ sent = (a :> "up" @@ b :> "up")
+/\ c2s = (a :> <<>> @@ b :> <<[t |-> "state", w |-> "up"]>>)
+
+State 8: <SrvState line 196, col 5 to line 203, col 31 of module NpcDown>
+/\ c2s = (a :> <<>> @@ b :> <<>>)
+/\ s2c = (a :> <<[t |-> "relay", w |-> "up"]>> @@ b :> <<>>)
+
+State 9: <RcvRelay line 247, col 5 to line 261, col 29 of module NpcDown>
+/\ takenDown = FALSE
+/\ sDown = FALSE
+/\ hitsLeft = (a :> 0 @@ b :> 0)
+/\ present = (a :> TRUE @@ b :> TRUE)
+/\ heard = (a :> "up" @@ b :> "none")
+/\ sOwner = b
+/\ view = (a :> b @@ b :> b)
+/\ life = (a :> "down" @@ b :> "up")
+/\ offered = (a :> FALSE @@ b :> FALSE)
+/\ sent = (a :> "up" @@ b :> "up")
+/\ c2s = (a :> <<>> @@ b :> <<>>)
+/\ s2c = (a :> <<>> @@ b :> <<>>)
+/\ held = (a :> FALSE @@ b :> FALSE)
+/\ cutShort = FALSE
+/\ downs = 1
+/\ letGos = 0
+
+302 states generated, 163 distinct states found, 38 states left on queue.
+The depth of the complete state graph search is 9.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-04 09:28:08)

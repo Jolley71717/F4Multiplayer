@@ -2246,6 +2246,27 @@ namespace Puppets
 		return DownRules::IsDownState(static_cast<std::int32_t>(static_cast<const RE::ActorState&>(*a_actor).lifeState));
 	}
 
+	bool StandUpOwnDown(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsDeleted() || !DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState))) {
+			return false;
+		}
+		bool registered = false;
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			registered = entry && entry->kind == Kind::kNpc;
+		}
+		if (registered) {
+			return SetNpcDown(a_actor, false);  // told again whether it moves, its sneak and its draw, as any get-up of a mirror's
+		}
+		// As SetNpcDown's get-up: its health back first (stood up at none, the engine would put it down again at once).
+		KeepHealthy(a_actor);
+		a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+		a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
+		return true;
+	}
+
 	void EndNpcHold(RE::Actor* a_actor)
 	{
 		if (!a_actor) {
