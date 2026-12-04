@@ -398,6 +398,9 @@ namespace
 		std::uint32_t         playerId = 0;
 		Protocol::ClaimReason reason = Protocol::ClaimReason::kUnowned;
 		Clock::time_point     since{};
+		// Its runner's latest state says it is down there (Protocol::ActorLife::kDown: a protected or essential NPC knocked
+		// down, a companion downed): nobody takes it over until a state says it is up (handleClaims). A new runner starts up.
+		bool                  down = false;
 	};
 
 	std::uint64_t NewSessionId()
@@ -2335,6 +2338,8 @@ void Server::Run()
 	std::size_t       deadHealthDropped = 0;  // health and damage reports for an NPC the session has dead, since the last line
 	Clock::time_point deadHitLogged{};
 	std::size_t       deadHitsDropped = 0;  // hits on stand-ins by an NPC the session has dead, since the last line
+	Clock::time_point downTakeoverLogged{};
+	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
 	std::size_t       hitBudgetDropped = 0;  // hits on stand-ins past the reporter's damage a second, since the last line
 	std::size_t       deadReminders = 0;     // deaths told again to a game that had the NPC alive (remindDead)
@@ -3385,7 +3390,13 @@ void Server::Run()
 	//   its runner claimed it again (with a hit of theirs, or while they talk to it) within Options::takeoverCooldown:
 	//   two players fighting it would otherwise trade it every cooldown, and its AI started over in the taker's game
 	//   each time. It stays with whoever hit it first until they stop hitting it; the other's hits reach it as damage
-	//   (handleHealth's kReportDamage), as any non-runner's do.
+	//   (handleHealth's kReportDamage), as any non-runner's do;
+	// - nobody takes over one down in its runner's game (its states say so: Ownership::down), with a companion claim
+	//   neither: the taker's copy stood (or lay down for it), the runner's own lay there, and once it changed hands nothing
+	//   stood that one up again. Scribe Haylen, knocked down in the host's game, was taken over by the joiner's ghoul's blow
+	//   that took its copy down there too (a claim for a kill: CopyHealth::After), and lay down in the host's game for
+	//   minutes while she stood and fought in the joiner's (rig, 2026-12-04). Its runner keeps it till it is up (NpcSync
+	//   hands it to nobody either); the hitter's claim still notes them fighting it, and their hits reach it as damage.
 	const auto ownedBy = [&](std::uint32_t a_playerId) {
 		return static_cast<std::size_t>(std::ranges::count_if(actorOwners, [&](const auto& a_entry) { return a_entry.second.playerId == a_playerId; }));
 	};
@@ -3515,6 +3526,17 @@ void Server::Run()
 					it->second.since = now;
 				}
 				continue;
+			} else if (it->second.down) {
+				// Down in its runner's game: kept there until it is up (see above), and the claimant told who runs it. (A plain
+				// offer to run one somebody runs is never granted anyway.)
+				if (reason != Reason::kUnowned) {
+					++downTakeoversRefused;
+					if (now - downTakeoverLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+						downTakeoverLogged = now;
+						log(std::format("server: player {}'s takeover of {:08X} refused: it is down in player {}'s game, which keeps it till it is up ({} refused since the last such line)",
+							a_player.id, claim.refId, it->second.playerId, std::exchange(downTakeoversRefused, 0)));
+					}
+				}
 			} else if (reason == Reason::kCompanion) {
 				grant = it->second.reason != Reason::kCompanion || owns;
 			} else if (reason == Reason::kInteract) {
@@ -4563,10 +4585,15 @@ void Server::Run()
 		if (!states) {
 			return;
 		}
-		// Only the owner's view of an NPC counts.
+		// Only the owner's view of an NPC counts. Whether it says the NPC is down there is kept (Ownership::down): nobody
+		// takes it over till a state says it is up (handleClaims).
 		std::erase_if(*states, [&](const Protocol::ActorState& a_state) {
 			const auto it = actorOwners.find(a_state.refId);
-			return it == actorOwners.end() || it->second.playerId != a_player.id;
+			if (it == actorOwners.end() || it->second.playerId != a_player.id) {
+				return true;
+			}
+			it->second.down = a_state.life == Protocol::ActorLife::kDown;
+			return false;
 		});
 		if (!states->empty()) {
 			broadcast(Protocol::Encode(*states, Protocol::MessageType::kActorStatesRelay), false, a_player.key);

@@ -140,6 +140,16 @@ namespace
 		return Protocol::Encode(states, MT::kActorStates);
 	}
 
+	// The sender's state of an NPC it runs, saying whether it is down there (Protocol::ActorLife).
+	auto LifeState(std::uint32_t a_ref, bool a_down)
+	{
+		Protocol::ActorState state;
+		state.refId = a_ref;
+		state.x = 1.0f;
+		state.life = a_down ? Protocol::ActorLife::kDown : Protocol::ActorLife::kUp;
+		return Protocol::Encode(std::vector<Protocol::ActorState>{ state }, MT::kActorStates);
+	}
+
 	auto Hit(std::uint32_t a_victim, float a_damage, bool a_byPlayer, std::uint32_t a_attacker)
 	{
 		return Protocol::Encode(Protocol::PlayerHit{ a_victim, a_damage, a_byPlayer, a_attacker }, MT::kPlayerHit);
@@ -1283,6 +1293,81 @@ TEST("server world: fighting another player's NPC takes it over after the cooldo
 	f.fake->Deliver(1, Claim(NPC, Reason::kInteract));
 	CHECK(Owners(Received(f, 2)).empty());
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+}
+
+TEST("server world: an NPC down in its runner's game is taken over by nobody, a hit's claim or a companion claim, till its runner's states say it is up")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs Scribe Haylen
+	Clear(f, { 1, 2 });
+
+	// Knocked down in Alice's game: her states say so. Past the cooldown, Bob's ghoul's blow takes his copy down too and
+	// claims her (a kill as his game saw it), and his own shot does: both refused, and he is told she is Alice's.
+	f.fake->Deliver(1, LifeState(NPC, true));
+	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	f.fake->Deliver(2, Claim(NPC, Reason::kUnowned));
+	const auto toBob = Owners(Received(f, 2));
+	CHECK(!toBob.empty());
+	CHECK(std::ranges::all_of(toBob, [&](const auto& a_owner) { return a_owner.refId == NPC && a_owner.playerId == alice; }));
+	CHECK(Owners(Received(f, 1)).empty());
+
+	// Only her runner's word counts: Bob's game saying she is up changes nothing.
+	f.fake->Deliver(2, LifeState(NPC, false));
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+	CHECK(Owners(Received(f, 1)).empty());
+
+	// Up again in Alice's game: Bob's next shot takes her over, as before.
+	f.fake->Deliver(1, LifeState(NPC, false));
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+
+	// Down in Bob's game now, and his game says so: Alice's shot can't take her back till it says she is up. (Alice's
+	// own state saying down is no runner's word: Bob's up state after it is what counts.)
+	f.fake->Deliver(2, LifeState(NPC, true));
+	f.Advance(5100ms);
+	f.fake->Deliver(1, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(Owners(Received(f, 2)).empty());
+	f.fake->Deliver(2, LifeState(NPC, false));
+	f.fake->Deliver(1, LifeState(NPC, true));
+	f.fake->Deliver(1, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+}
+
+TEST("server world: an NPC down in its runner's game goes to whoever claims it once its runner lets it go or leaves, and the new runner's states keep it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Claim(NPC));
+	f.fake->Deliver(1, LifeState(NPC, true));
+	Clear(f, { 1, 2, 3 });
+
+	// Alice's game lets her go down (unloaded there): nobody runs her, and the first offer takes her as she is.
+	f.fake->Deliver(1, Release(NPC));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, 0));
+	f.fake->Deliver(2, Claim(NPC));
+	CHECK(HasOwner(Owners(Received(f, 3)), NPC, bob));
+	// Bob's game keeps her down (CopyDown: the new runner takes her down as she is) and says so: Carol can't take her.
+	f.fake->Deliver(2, LifeState(NPC, true));
+	f.Advance(5100ms);
+	f.fake->Deliver(3, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 3)), NPC, bob));
+	Clear(f, { 1, 2 });
+
+	// Bob leaves while she is down: nobody runs her, and Alice's offer takes her.
+	f.fake->Drop(2);
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, 0));
+	Clear(f, { 3 });
+	f.fake->Deliver(1, Claim(NPC));
+	CHECK(HasOwner(Owners(Received(f, 3)), NPC, alice));
 }
 
 TEST("server world: two players shooting one raider leave it with whoever hit it first while they keep hitting it; it changes hands once the first stops")

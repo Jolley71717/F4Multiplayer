@@ -308,6 +308,9 @@ namespace Puppets
 	// Whether a mirrored NPC lies down for its runner's (SetNpcDown) and still is down (its life state essential-down or
 	// bleeding out: not one killed since). Main thread.
 	[[nodiscard]] bool IsNpcDown(const RE::Actor* a_actor);
+	// A copy down of its own (CopyDown::DownOfItsOwn: not laid down by us, no mirror, so registered or not) stands up as
+	// SetNpcDown's get-up stands one: its health back, its recovery its own, alive. False if it is not down. Main thread.
+	bool StandUpOwnDown(RE::Actor* a_actor);
 	// Our hold of a mirrored NPC laid down (SetNpcDown) ends where it lies: its own essential override back, so the
 	// session's kill of it (its runner's game reports it dead: WorldSync::KillNamingNoKiller) is the engine's as for any
 	// copy. Main thread.

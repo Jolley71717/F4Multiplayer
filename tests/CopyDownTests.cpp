@@ -5,8 +5,11 @@
 
 #include "Protocol.h"
 #include "game/CopyDown.h"
+#include "game/CopyRevive.h"
 #include "game/SessionDeaths.h"
 
+#include <chrono>
+#include <cstdint>
 #include <vector>
 
 namespace
@@ -96,4 +99,67 @@ TEST("copy down: an NPC state says down on the wire, and a value no sender makes
 	auto old = packet;
 	old.pop_back();
 	CHECK(!Protocol::DecodeActorStates(old));
+}
+
+// An NPC down in its runner's game changes hands only when it can't be helped (its runner lets it go or leaves; the server
+// refuses every takeover meanwhile: ServerWorldTests). Then the copy that lay down for it stays down as it is, in the game
+// that runs it now, and so in every other: Haylen was taken over while down in the host's game and stood up at once in
+// the joiner's, which ran her now, while the host's own lay on (rig, 2026-12-04).
+TEST("copy down: a copy lying down for its runner's stays down when its runner changes, and gets up when it is let go for any other reason")
+{
+	using CopyDown::LetGo;
+	// Ours to run now, or nobody's: down as it is, our hold ended, the engine's own get-up.
+	CHECK(CopyDown::AtLetGo(true, true) == LetGo::kStaysDown);
+	// Unloaded here, a talk of ours, a save, the session's end: up first, as before (no hold of ours in a save).
+	CHECK(CopyDown::AtLetGo(true, false) == LetGo::kStandUp);
+	// Standing, or down of its own (not ours to stand up): nothing.
+	CHECK(CopyDown::AtLetGo(false, true) == LetGo::kNone);
+	CHECK(CopyDown::AtLetGo(false, false) == LetGo::kNone);
+}
+
+TEST("copy down: a copy down of its own while its runner's game has it up is stood up; one lying down for its runner's, or with its runner down, is not")
+{
+	// The old runner's own NPC, down there when the run changed hands (or one a blow of ours took down, essential here), now
+	// a copy no mirror keeps (KeepsMirror: dead to the engine, not held by us): stood up, then mirrored again.
+	CHECK(CopyDown::DownOfItsOwn(true, false, false));
+	CHECK(!CopyDown::KeepsMirror(true, false));
+	// Lying down for its runner's: MirrorDown stands it up with its runner's (CopyDown::Decide), not this.
+	CHECK(!CopyDown::DownOfItsOwn(true, true, false));
+	// Its runner's game has it down too: it lies down there as well, nothing to do.
+	CHECK(!CopyDown::DownOfItsOwn(true, false, true));
+	// Up here: nothing.
+	CHECK(!CopyDown::DownOfItsOwn(false, false, false));
+	// And what the copy's runner states put on the wire for it: only one heard as up while ours lies there is looked at
+	// (HeardDeadHere: none while its runner's says down).
+	CHECK(CopyDown::HeardDeadHere(true, false));
+	CHECK(!CopyDown::HeardDeadHere(true, true));
+}
+
+TEST("copy down: a copy down of its own is stood up on the raise's clock: after it has lain so a while, with its runner heard up just now, a few tries at most")
+{
+	using CopyRevive::Book;
+	using CopyRevive::Verdict;
+	using Clock = CopyRevive::Clock;
+	Book       standUps;
+	const auto t0 = Clock::time_point{} + std::chrono::hours(1);
+	constexpr std::uint32_t HAYLEN = 0x0005DE4B;
+	// Down of its own, its runner's state just now saying up (WorldSync's RaiseCopies' facts for a stand-up).
+	const CopyRevive::Facts down{ .deadHere = CopyDown::DownOfItsOwn(true, false, false), .runsElsewhere = true, .heardAlive = true, .heardNow = true };
+	CHECK(standUps.Judge(HAYLEN, down, t0) == Verdict::kWait);  // not at once: its runner's get-up may still be on its way
+	CHECK(standUps.Judge(HAYLEN, down, t0 + CopyRevive::DEAD_FOR - std::chrono::milliseconds(1)) == Verdict::kWait);
+	// No state saying up within HEARD_NOW (its runner's game has it down again, or is silent): held.
+	auto unheard = down;
+	unheard.heardNow = false;
+	CHECK(standUps.Judge(HAYLEN, unheard, t0 + CopyRevive::DEAD_FOR) == Verdict::kWait);
+	CHECK(standUps.Judge(HAYLEN, down, t0 + CopyRevive::DEAD_FOR) == Verdict::kRaise);
+	// A story character too (Haylen is one): down is no death of its story.
+	CHECK(!down.story);
+	// The session has it dead: never stood up (its death is the session's).
+	auto dead = down;
+	dead.deadForUs = true;
+	CHECK(standUps.Judge(0x0005DE4C, dead, t0) == Verdict::kNo);
+	// Ours to run, or nobody's: not ours to stand up as a copy.
+	auto ours = down;
+	ours.runsElsewhere = false;
+	CHECK(standUps.Judge(0x0005DE4D, ours, t0) == Verdict::kNo);
 }

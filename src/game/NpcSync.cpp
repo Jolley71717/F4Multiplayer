@@ -536,7 +536,10 @@ namespace NpcSync
 			}
 		}
 
-		void StopMirroring(std::uint32_t a_id, Mirror& a_mirror, std::string_view a_why = "mirroring stops")
+		std::uint32_t copiesKeptDown = 0;  // copies lying down for their runner's that stayed down as their runner changed
+
+		// a_runnerChanged: we stop because our game runs it now, or nobody's does (CopyDown::AtLetGo).
+		void StopMirroring(std::uint32_t a_id, Mirror& a_mirror, std::string_view a_why = "mirroring stops", bool a_runnerChanged = false)
 		{
 			WeaponFire::EndShield(a_id);  // a ghost made against a friend's explosion, if it is one now
 			a_mirror.heldAt.reset();      // a hold ends with the mirror (UpdateMirrors counts the ones it ends itself)
@@ -555,9 +558,22 @@ namespace NpcSync
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
 			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				// Lying down for its runner's (CopyDown): up first, as its own AI won't be kept down by us (before a save too: no
-				// save holds our hold of it). The next state that says down lays it down again.
-				if (Puppets::IsNpcDown(a_mirror.registered)) {
+				// save holds our hold of it). The next state that says down lays it down again. Not when its runner changed (ours
+				// to run now, or nobody's): it stays down as it is, and ReleaseNpc ends our hold of it (its own essential override
+				// back, its own recovery), so it gets up when the engine stands it up here, as it would have there; till then our
+				// states say down and the others' copies lie down with it.
+				switch (CopyDown::AtLetGo(Puppets::IsNpcDown(a_mirror.registered), a_runnerChanged)) {
+				case CopyDown::LetGo::kStandUp:
 					StandUp(a_mirror.registeredId, a_mirror.registered, a_why);
+					break;
+				case CopyDown::LetGo::kStaysDown:
+					if (++copiesKeptDown <= 20) {
+						REX::INFO("NpcSync: our copy {:08X} of {:08X} lay down for its runner's and stays down as it is: {} (life state {})", a_mirror.registeredId, a_id, a_why,
+							static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_mirror.registered).lifeState));
+					}
+					break;
+				case CopyDown::LetGo::kNone:
+					break;
 				}
 				Puppets::ReleaseNpc(a_mirror.registered);
 				meter.Released();  // and its evp
@@ -568,10 +584,10 @@ namespace NpcSync
 			a_mirror.registeredId = 0;
 		}
 
-		void StopMirroring(std::uint32_t a_id)
+		void StopMirroring(std::uint32_t a_id, bool a_runnerChanged = false)
 		{
 			if (const auto it = mirrors.find(a_id); it != mirrors.end()) {
-				StopMirroring(a_id, it->second);
+				StopMirroring(a_id, it->second, a_runnerChanged ? "its runner changed" : "mirroring stops", a_runnerChanged);
 				mirrors.erase(it);
 			}
 		}
@@ -2500,11 +2516,15 @@ namespace NpcSync
 				}
 				// One lying down for its runner's (CopyDown) is dead to the engine and mirrored all the same.
 				if (owner == 0 || owner == localId || !actor || !CopyDown::KeepsMirror(actor->IsDead(false), Puppets::IsNpcDown(actor))) {
+					// Its runner changed (ours now, or nobody's): one lying down for its runner's stays down (CopyDown::AtLetGo).
+					const bool runnerChanged = owner == 0 || owner == localId;
 					StopMirroring(id, mirror,
-						!actor                ? "unloaded here"
-						: actor->IsDead(false) ? "dead here"
-						: owner == 0           ? "its owner is gone"
-											   : "ours to run now");
+						!actor                                                   ? "unloaded here"
+						: actor->IsDead(false) && !Puppets::IsNpcDown(actor)     ? "dead here"
+						: owner == 0                                             ? "its owner is gone"
+						: owner == localId                                       ? "ours to run now"
+																				 : "dead here",
+						runnerChanged);
 					it = mirrors.erase(it);
 					continue;
 				}
@@ -2690,7 +2710,7 @@ namespace NpcSync
 					MirrorFrames::InCopy(it->second.registered)) {
 					continue;
 				}
-				StopMirroring(entry.refId);
+				StopMirroring(entry.refId, true);  // its runner let it go: one lying down for it stays down (CopyDown::AtLetGo)
 				continue;
 			}
 			owners[entry.refId] = entry.playerId;
@@ -2723,7 +2743,7 @@ namespace NpcSync
 					}
 				}
 				rolls.Forget(entry.refId);  // ours runs now: what it is here is what we report (the session's, if it took)
-				StopMirroring(entry.refId);
+				StopMirroring(entry.refId, true);  // ours to run: one lying down for its old runner's stays down (CopyDown::AtLetGo)
 			} else {
 				handOffBook.Theirs(entry.refId, entry.playerId);  // the friend's game runs it: the hand-off took, and their game can run it
 				owned.erase(entry.refId);
