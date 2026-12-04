@@ -1,7 +1,7 @@
 {
- "release": "0.28.1",
+ "release": "0.29.0",
  "known_issues": [],
- "updated": "2026-12-04T16:33:31+00:00",
+ "updated": "2026-12-04T19:34:04+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -79,8 +79,8 @@
    "title": "A kill by a friend's NPC (their ghoul, settler, companion) is reported as the friend's player's kill",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested; ships in 0.29.0",
+   "stage": 7,
+   "note": "Shipped in 0.29.0",
    "pr": 806
   },
   {
@@ -104,8 +104,8 @@
    "title": "Borrowed power armor stays on after the loan ends while the owner is still in (link drop, owner's drop or load): the frame and its pieces show twice",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested both ways",
+   "stage": 7,
+   "note": "Shipped in 0.29.0",
    "pr": 804
   },
   {
@@ -1451,8 +1451,9 @@
    "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in a draft PR, CI running"
+   "stage": 3,
+   "note": "Reviewed; rig test next",
+   "pr": 808
   },
   {
    "id": "8mp",
@@ -1718,8 +1719,8 @@
    "title": "A friend's copy of a knocked-down NPC stands and fights while it is down in its runner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested; ships in 0.29.0",
+   "stage": 7,
+   "note": "Shipped in 0.29.0",
    "pr": 806
   },
   {
@@ -4162,8 +4163,8 @@
    "title": "Encounters: a run rolled just before a link failure is settled after the rejoin and never gives way, so both runs stay",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested",
+   "stage": 7,
+   "note": "Shipped in 0.29.0",
    "pr": 801
   },
   {
