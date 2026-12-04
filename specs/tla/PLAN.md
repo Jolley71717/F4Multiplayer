@@ -1,8 +1,8 @@
 # Plan: which sync protocols to model next
 
 An inventory of the mod's sync protocols against the specs in this folder (origin/main, 2026-12-03), ranked by what a
-model could find, and the first five specs it proposes. `EncounterRuns.tla`, `NpcBlow.tla` and `FrameLoan.tla` are
-the first three of them (README.md).
+model could find, and the first five specs it proposes. `EncounterRuns.tla`, `NpcBlow.tla`, `FrameLoan.tla` and
+`WorkshopMoves.tla` are the first four of them (README.md).
 
 Read: specs/tla/README.md, specs/tla/models.txt, docs/DESIGN.md (all section openings, the NPC, spawn, encounter,
 explosion, frame-loan, companion, terminal, reward, conversation, storage parts), common/Protocol.h's message list,
@@ -211,6 +211,7 @@ Score = bug history (fix merges and reported bugs) x player impact (soft-lock/du
 - Scope: friends' moves and scraps of the host's pieces as requests, the host's answers, the server's book of pieces and moves, the late answer after a keep-own and a scrap, a host restart without saving, a joiner's catch-up of moved pre-placed pieces.
 - Bounds: host + 2 friends (one joins late), 1 pre-placed piece + 1 built piece, 3 moves, 1 scrap, 1 late answer, 1 host restart.
 - Invariants: OnePieceAtRest (no piece twice in any game), SameSpotAtRest (every game's piece at the session's last move), ScrappedStaysAtRest, JoinerGetsLatest, BookMatchesHost.
+- Done (README.md: WorkshopMoves): a separate spec, 2 and 3 games and a 4-game simulation; one piece of the world and one the host built, moves, scraps and the rule's requests, a joiner, link failures, loads and loading screens (a host restart, wires and the late answer after a keep-own left out: the last is `Workshop.tla`'s); the invariants as SameAtRest, LatestAtRest, JoinerGetsLatestAtRest, NoTwiceAtRest, OneMoveKept, ScrapStays, NoSettleLoop.
 
 ### 5. SharedStorage.tla: the host's true copy and friends' views
 - Scope: the keeper's listings (asOf), numbered friend moves checked against the book, viewers open/close, stale on the keeper's load/hello/leave with refusals, shortfall give-back, a friend's load settled in the true copy, late moves after a lost link; the session file's owners.
