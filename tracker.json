@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T03:43:54+00:00",
+ "updated": "2026-12-04T03:53:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -545,8 +545,9 @@
    "title": "A grenade or explosion kill of Wolfgang at Drumlin Diner isn't shared: he stays alive in the other players' games",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Reproduced on the rig; fix in review",
+   "pr": 795
   },
   {
    "id": "367w",
@@ -3146,8 +3147,9 @@
    "title": "TLA CI time limits near the job cap (334 of 350 min)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 794
   },
   {
    "id": "jbqf",
@@ -3642,6 +3644,14 @@
    "title": "TLA WeaponFire: a taken attack can send no WeaponFire",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "m9vat",
+   "title": "Dev channel returns only the first line of a multi-line answer (e.g. destruct near)",
+   "kind": "bug",
+   "priority": 4,
    "stage": 0,
    "note": ""
   },
