@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T15:45:54+00:00",
+ "updated": "2026-12-04T15:53:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -79,8 +79,9 @@
    "title": "A kill by a friend's NPC (their ghoul, settler, companion) is reported as the friend's player's kill",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found while fixing the Haylen bug"
+   "stage": 2,
+   "note": "Found while fixing the Haylen bug",
+   "pr": 806
   },
   {
    "id": "0b12j",
@@ -1446,6 +1447,14 @@
    "pr": 485
   },
   {
+   "id": "8lj9f",
+   "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8mp",
    "title": "Give a friend weapons and armor through a chest",
    "kind": "feature",
@@ -1709,8 +1718,9 @@
    "title": "A friend's copy of a knocked-down NPC stands and fights while it is down in its runner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found while fixing the Haylen bug"
+   "stage": 2,
+   "note": "Found while fixing the Haylen bug",
+   "pr": 806
   },
   {
    "id": "a9l7",
