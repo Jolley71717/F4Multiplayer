@@ -1528,7 +1528,9 @@ TEST("workshop session: a friend's move of a piece of the world that waits for i
 	Fixture                 f;
 	JoinAs(f, 1, "Alice");
 	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
 	Received(f, 1);
+	Received(f, 3);
 	auto bob = GameAt(4000.0f);  // only cell 0 attached
 	bob.Own(STATION, 4000.0f);
 	bob.Own(BED, 3000.0f);
@@ -1547,7 +1549,7 @@ TEST("workshop session: a friend's move of a piece of the world that waits for i
 	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, 0xFF000001, std::optional<Key>{}) == 0);
 
 	// Still in line when Bob's player moves it: in line it came before, so it goes too.
-	f.fake->Deliver(1, Report(Wall(BED, 4500.0f)));
+	f.fake->Deliver(3, Report(Wall(BED, 4500.0f)));  // Carol's, while Alice's still waits
 	bob.Receive(Received(f, 2));
 	CHECK(bob.inbox.Queued() == 1);
 	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}) == 2);  // the one waiting and the one in line

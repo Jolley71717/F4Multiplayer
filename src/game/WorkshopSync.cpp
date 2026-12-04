@@ -783,6 +783,18 @@ namespace WorkshopSync
 			});
 		}
 
+		// Our player moved or scrapped a piece of the world itself (reported): a friend's move or scrap of it that waits here
+		// for its cell, or is still in line, is older, and goes (WorkshopApply::ForgetOlderOf). On the main thread (the
+		// workshop's events are handled there), as the line is.
+		void OursNewer(std::uint32_t a_ref, std::string_view a_what)
+		{
+			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}); gone > 0) {
+				counts.olderForgotten += static_cast<std::uint32_t>(gone);
+				REX::INFO("WorkshopSync: our player {} {:08X}: {} older move{} or scrap{} of it by friends, waiting here, dropped", a_what, a_ref, gone, gone == 1 ? "" : "s",
+					gone == 1 ? "" : "s");
+			}
+		}
+
 		void OnPlaced(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench)
 		{
 			LogEvent("placed", a_item, a_bench);
@@ -806,18 +818,6 @@ namespace WorkshopSync
 				OursNewer(a_item->GetFormID(), "moved");
 			}
 			CheckWiresLater(a_item, a_bench);
-		}
-
-		// Our player moved or scrapped a piece of the world itself (reported): a friend's move or scrap of it that waits here
-		// for its cell, or is still in line, is older, and goes (WorkshopApply::ForgetOlderOf). On the main thread (the
-		// workshop's events are handled there), as the line is.
-		void OursNewer(std::uint32_t a_ref, std::string_view a_what)
-		{
-			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}); gone > 0) {
-				counts.olderForgotten += static_cast<std::uint32_t>(gone);
-				REX::INFO("WorkshopSync: our player {} {:08X}: {} older move{} or scrap{} of it by friends, waiting here, dropped", a_what, a_ref, gone, gone == 1 ? "" : "s",
-					gone == 1 ? "" : "s");
-			}
 		}
 
 		void OnDestroyed(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_bench)
