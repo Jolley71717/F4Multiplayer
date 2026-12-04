@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T11:41:09+00:00",
+ "updated": "2026-12-04T13:01:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -103,8 +103,9 @@
    "title": "Borrowed power armor stays on after the loan ends while the owner is still in (link drop, owner's drop or load): the frame and its pieces show twice",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 4,
+   "note": "Fix in PR 804 passed the rig both ways; review next",
+   "pr": 804
   },
   {
    "id": "0df",
