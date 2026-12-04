@@ -45,8 +45,12 @@ if ! _ws_in "$MOVER"; then
 	ws_enter_real "$MOVER" $BENCH || verdict VOID "the $MOVER's real E at its workbench opened no workshop mode ($ENTER_SAID; rollover '$ROLLOVER')"
 	say "the $MOVER is in workshop mode by its real E ($ENTER_SAID)"
 fi
-# beside the piece, on the side away from the edge, facing it
+# beside the piece, on the side away from the edge, facing it: by way of the open ground north of the bench (VIA, spots split by
+# commas; the bench itself stands in the straight line east from where its E is pressed)
+IFS=, read -ra _via <<<"${VIA--79200 89850,-78900 89900}"
+for wp in "${_via[@]}"; do rwalk "$MOVER" $wp 80; done
 rwalk "$MOVER" $((px - DIR * 260)) "$py" 60
+say "walked to beside $PIECE: $(pos_of "$MOVER") ($WALKED)"
 grabbed=""
 for try in 1 2 3; do
 	dc "$MOVER" "turnto $PIECE 300 aim" >/dev/null; sleep 1
