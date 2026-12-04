@@ -1,7 +1,7 @@
 {
  "release": "0.29.0",
  "known_issues": [],
- "updated": "2026-12-04T22:17:25+00:00",
+ "updated": "2026-12-04T22:37:41+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1740,6 +1740,14 @@
    "stage": 7,
    "note": "Shipped in 0.20.4",
    "pr": 285
+  },
+  {
+   "id": "aaq8v",
+   "title": "Crash when clicking Host the session; can't join a friend's session either (Nexus, vanilla + dependencies)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus report; needs the player's logs"
   },
   {
    "id": "ac59",
@@ -4681,6 +4689,14 @@
    "desc": "Players asked for the other factions' repeatable jobs to be shared. 0.9.0 shares most Minutemen settlement requests, several Brotherhood, Institute and Railroad jobs, and Diamond City wanted posters, so each player gets the same quest and is paid once. The setting bSharedRadiants turns it off. Quests whose enemies or helpers are made on the spot, such as settlement attacks, the Castle's defense, rescues and escorts, still stay each player's own."
   },
   {
+   "id": "s09xu",
+   "title": "Outfit/transmog mods (Wasteland Wardrobe): friends see the chosen look",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": "Nexus request; queued"
+  },
+  {
    "id": "s2tp",
    "title": "A friend's Raider chest piece shows with the wrong mods",
    "kind": "bug",
@@ -5245,6 +5261,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "v1vfd",
+   "title": "Joiner can't see the host's dropped items (the host sees the joiner's)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "GitHub report; queued"
   },
   {
    "id": "v4bw",
