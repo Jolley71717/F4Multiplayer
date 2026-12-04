@@ -2511,6 +2511,11 @@ namespace RemotePlayers
 		return !players.empty();
 	}
 
+	bool Has(std::uint32_t a_id)
+	{
+		return a_id != 0 && players.contains(a_id);
+	}
+
 	std::string NameOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);

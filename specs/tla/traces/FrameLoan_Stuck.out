@@ -1,8 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
-(Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 109 and seed 7897608703839104572 with 1 worker on 16 cores with 2048MB heap and 64MB offheap memory [pid: 23636] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\F4MP-wt-frameloan\specs\tla\FrameLoan.tla
+Running breadth-first search Model-Checking with fp 61 and seed 8258266664251477728 with 1 worker on 16 cores with 1820MB heap and 64MB offheap memory [pid: 23716] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-fix-frameloan\specs\tla\FrameLoan.tla
 Parsing file ~\AppData\Local\Temp\Integers.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -14,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module FrameLoan
-Starting... (2026-12-03 23:57:49)
+Starting... (2026-12-04 05:32:36)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 23:57:49.
+Finished computing initial states: 1 distinct state generated at 2026-12-04 05:32:36.
 Error: Invariant LoanHeldAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -199,16 +197,20 @@ State 20: <GetIn line 247, col 5 to line 254, col 75 of module FrameLoan>
 /\ kit = (O :> "none" @@ B1 :> "player")
 /\ held = (O :> FALSE @@ B1 :> TRUE)
 
-State 21: <RecvReturned line 458, col 5 to line 478, col 30 of module FrameLoan>
+State 21: <GetOut line 258, col 5 to line 262, col 84 of module FrameLoan>
+/\ stage = (O :> "none" @@ B1 :> "out")
+/\ kit = (O :> "none" @@ B1 :> "copy")
+
+State 22: <RecvReturned line 458, col 5 to line 478, col 30 of module FrameLoan>
 /\ ownerless = (O :> FALSE @@ B1 :> TRUE)
 /\ s2c = (O :> <<>> @@ B1 :> <<[b |-> B1, s |-> 1, t |-> "lent", ok |-> TRUE]>>)
 /\ lentTo = (O :> [b |-> B1, s |-> 1] @@ B1 :> [b |-> 0, s |-> 0])
 
-State 22: <RecvLent line 441, col 5 to line 451, col 68 of module FrameLoan>
+State 23: <RecvLent line 441, col 5 to line 451, col 68 of module FrameLoan>
 /\ s2c = (O :> <<>> @@ B1 :> <<>>)
 /\ lentTo = (O :> [b |-> B1, s |-> 1] @@ B1 :> [b |-> B1, s |-> 1])
 
-State 23: <Status line 490, col 5 to line 496, col 30 of module FrameLoan>
+State 24: <Return line 267, col 5 to line 271, col 46 of module FrameLoan>
 /\ nDrops = 0
 /\ know = (O :> 0 @@ B1 :> 1)
 /\ oShare = 1
@@ -216,9 +218,9 @@ State 23: <Status line 490, col 5 to line 496, col 30 of module FrameLoan>
 /\ loading = (O :> FALSE @@ B1 :> FALSE)
 /\ loan = [st |-> "granted", b |-> B1, s |-> 1]
 /\ stash = (O :> 0 @@ B1 :> 0)
-/\ stage = (O :> "none" @@ B1 :> "worn")
-/\ kit = (O :> "none" @@ B1 :> "player")
-/\ ownerless = (O :> FALSE @@ B1 :> TRUE)
+/\ stage = (O :> "none" @@ B1 :> "none")
+/\ kit = (O :> "none" @@ B1 :> "none")
+/\ ownerless = (O :> FALSE @@ B1 :> FALSE)
 /\ nAsks = 2
 /\ oLent = [st |-> "granted", b |-> B1, s |-> 1]
 /\ spawn = 1
@@ -228,11 +230,11 @@ State 23: <Status line 490, col 5 to line 496, col 30 of module FrameLoan>
 /\ oIn = FALSE
 /\ sIn = (O :> TRUE @@ B1 :> TRUE)
 /\ c2s = (O :> <<>> @@ B1 :> <<>>)
-/\ bSid = (O :> 0 @@ B1 :> 1)
+/\ bSid = (O :> 0 @@ B1 :> 0)
 /\ cState = (O :> "in" @@ B1 :> "in")
 /\ nLoads = 0
 /\ s2c = (O :> <<>> @@ B1 :> <<>>)
-/\ held = (O :> FALSE @@ B1 :> TRUE)
+/\ held = (O :> FALSE @@ B1 :> FALSE)
 /\ nLoadings = 0
 /\ saved = ( O :>
       [ kit |-> "none",
@@ -248,9 +250,9 @@ State 23: <Status line 490, col 5 to line 496, col 30 of module FrameLoan>
         worn |-> FALSE ] )
 /\ forfeit = (O :> 0 @@ B1 :> 0)
 /\ lentTo = (O :> [b |-> B1, s |-> 1] @@ B1 :> [b |-> B1, s |-> 1])
-/\ seen = (O :> (O :> 0 @@ B1 :> -1) @@ B1 :> (O :> 0 @@ B1 :> 0))
+/\ seen = (O :> (O :> 0 @@ B1 :> 0) @@ B1 :> (O :> 0 @@ B1 :> 0))
 
-16742 states generated, 5072 distinct states found, 521 states left on queue.
-The depth of the complete state graph search is 23.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 4).
-Finished in 02s at (2026-12-03 23:57:51)
+18724 states generated, 5547 distinct states found, 483 states left on queue.
+The depth of the complete state graph search is 24.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
+Finished in 03s at (2026-12-04 05:32:38)

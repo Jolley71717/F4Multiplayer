@@ -1715,14 +1715,15 @@ namespace Spawns
 			} else {
 				oursThere.erase(a_id);
 			}
-			// Our player being sent out of the frame a loaded save had them in, near where their game has this one (the loan of
-			// it over with the load, it stands again where our player got in): no copy of it there until they are out, as the
+			// Our player being sent out of a borrowed frame near where their game has this one (the frame a loaded save had them
+			// in, the loan of it over with the load; or one whose loan ended with its owner still here: it stands again where our
+			// player got in): no copy of it there until they are out, as the
 			// engine gets nobody out of power armor with a frame where they step back to (FrameLoans::KeepsClear).
 			facts.keptClear = !facts.lent && FrameLoans::KeepsClear(copy->at);
 			if (facts.keptClear) {
 				if (keptClear.insert(a_id).second) {
 					++frameCopiesKeptClear;
-					REX::INFO("Spawns: player {}'s frame {:08X} stands near our player, who is being sent out of the frame a loaded save had them in; no copy of it there until they are out",
+					REX::INFO("Spawns: player {}'s frame {:08X} stands near our player, who is being sent out of a borrowed frame; no copy of it there until they are out",
 						copy->spawn.playerId, a_id);
 				}
 			} else if (keptClear.erase(a_id) > 0) {
