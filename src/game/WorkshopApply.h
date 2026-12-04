@@ -23,6 +23,8 @@
 //   bool InReach(item)                                   it stands within its workbench's reach
 //   std::optional<Standing> StandingOf(const Copy&)      none if the copy is gone
 //   void MoveTo(const Copy&, item)                       moves it within its cell
+//   void MoveAcross(const Copy&, item)                   moves a piece of the world itself into the cell its new spot is in, as the
+//                                                        mover's own drop did (Loaded(item) has said that cell is attached here)
 //   void Keep(const Copy&, item)                         ours from now on, as the copy of that report (its workbench)
 //   void Discard(const Copy&)                            deleted, in time
 //   Placeable CanPlace(item)
@@ -52,7 +54,9 @@ namespace WorkshopApply
 		std::uint32_t recreated = 0;     // copies made again where their piece was moved (to another cell)
 		std::uint32_t baseMismatch = 0;  // copies replaced by another object under the same ID (their builder loaded a save)
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
+		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
+		std::uint32_t olderForgotten = 0;  // waiting moves or scraps of a piece of the world made old by a newer one (ForgetOlderOf)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
 		std::uint32_t leftovers = 0;     // copies a save held twice at one spot, or over a piece of ours: gone
 		std::uint32_t framesCleared = 0;  // copies of a power armor frame an older version made, found at the spot and removed
@@ -287,7 +291,13 @@ namespace WorkshopApply
 				++a_counts.movedOwn;
 				break;
 			case WorkshopMove::How::kRecreate:
-				++a_counts.ownRefused;  // the engine moves a reference only within its cell, and ours can't be made again
+				// Into the next cell (a cell's edge runs through many a settlement: Sanctuary's chemistry station stands a few
+				// steps from one). The mover's own drop took their reference into the cell its new spot is in
+				// (Workshop::MakeReferenceStatic), and that is the cell their save keeps it in from then on: ours goes the same
+				// way, so both games and both saves agree. Loaded(a_item), above, said that cell is attached here.
+				a_world.MoveAcross(*own, a_item);
+				++a_counts.movedOwn;
+				++a_counts.movedOwnAcross;
 				break;
 			}
 			return true;
@@ -394,6 +404,29 @@ namespace WorkshopApply
 		}
 	}
 
+	// A piece of the world itself (the same reference in every game) is one piece, whoever moves it: a move or scrap of it
+	// newer than one waiting here for its cell, under another player's key, makes that one old. Left waiting, it would
+	// undo the newer one when its cell attaches (the station back where the first mover put it, and our save keeping it
+	// there). The server keeps only the last move of such a piece for the same reason (WorkshopStore). Dropped: what waits
+	// for the reference under any key but a_keep (none: our own player's move or scrap, which is newer than all of them),
+	// and, for our own player's, what is still in line too (it came before our player's move). A newer move (a_newerOp
+	// kPlaced) drops only older moves, never a scrap: a scrap the server took first stands (the piece is gone for everyone,
+	// its materials given once), and a move that crossed it in flight doesn't bring the piece back here. A newer scrap
+	// drops anything. The number dropped.
+	template <class Key>
+	std::size_t ForgetOlderOf(WorkshopInbox::Inbox<Key, Protocol::WorkshopItem>& a_inbox, std::uint32_t a_ref, const std::optional<Key>& a_keep, std::uint8_t a_newerOp)
+	{
+		if (!Protocol::IsShareableRef(a_ref)) {
+			return 0;
+		}
+		const bool onlyMoves = a_newerOp != Protocol::WorkshopOp::kScrapped;
+		return a_inbox.ForgetMatching(
+			[&](const Key& a_key, const Protocol::WorkshopItem& a_item) {
+				return a_item.refId == a_ref && (!a_keep || a_key != *a_keep) && (!onlyMoves || a_item.op == Protocol::WorkshopOp::kPlaced);
+			},
+			!a_keep.has_value());
+	}
+
 	// Another player's report, its turn come: placed, moved, or scrapped here, or filed until its cell
 	// loads. Whatever waited under its key is older (a report waits only after its turn came, and one
 	// arriving later is behind it in line): left waiting, it would undo this one when its cell attaches
@@ -403,6 +436,7 @@ namespace WorkshopApply
 		const Key& a_key, const Protocol::WorkshopItem& a_item)
 	{
 		a_inbox.Forget(a_key);
+		a_counts.olderForgotten += static_cast<std::uint32_t>(ForgetOlderOf(a_inbox, a_item.refId, std::optional<Key>{ a_key }, a_item.op));
 		a_twins.erase(a_key);  // this report is newer than the one twinned
 		if (a_item.op == Protocol::WorkshopOp::kScrapped) {
 			if (const auto it = a_copies.find(a_key); it != a_copies.end()) {

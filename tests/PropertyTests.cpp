@@ -266,7 +266,9 @@ TEST("property: whatever is built, moved, scrapped, lost and found at settlement
 				}
 			} else if (kind < 8) {
 				item.op = WorkshopOp::kScrapped;
-				const bool wasBuilt = store.Built().contains(key);
+				// A piece of the world: a move of it by anyone (only the last mover's is kept), which the scrap replaces.
+				const bool wasBuilt = worldPiece ? std::ranges::any_of(store.Built(), [&](const auto& a_entry) { return a_entry.first.second == item.refId; }) :
+				                                   store.Built().contains(key);
 				const bool wasScrapped = store.Scraps().contains(key);
 				const auto outcome = store.Report(item);
 				standing.erase(key);
@@ -300,6 +302,14 @@ TEST("property: whatever is built, moved, scrapped, lost and found at settlement
 			CHECK(store.Scraps().size() <= MAX_SCRAPS);
 			CHECK(store.LostCount() <= MAX_LOST);
 			CHECK(store.Size() == store.Built().size() + store.Scraps().size());
+			// Each piece of the world is kept moved once at most, where its last mover put it: a joiner gets one spot.
+			std::set<std::uint32_t> movedWorld;
+			for (const auto& [kept, piece] : store.Built()) {
+				CHECK(!IsShareableRef(kept.second) || movedWorld.insert(kept.second).second);
+			}
+			if (worldPiece && kind < 5 && store.Built().contains(key)) {
+				CHECK(store.Built().at(key).position[0] == item.position[0]);
+			}
 		}
 		// What each builder is asked to look for: their own standing pieces (not the world's they moved) and what they
 		// lost, no one else's, and nothing for a character not known.

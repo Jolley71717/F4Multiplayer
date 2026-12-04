@@ -787,6 +787,19 @@ namespace WorkshopSync
 			});
 		}
 
+		// Our player moved or scrapped a piece of the world itself (reported): a friend's move of it that waits here for its
+		// cell, or is still in line, is older, and goes; after our player's scrap, a friend's scrap of it goes too, but our
+		// player's move leaves a friend's scrap where it is (a scrapped piece is gone for everyone: WorkshopApply::ForgetOlderOf). On the main
+		// thread (the workshop's events are handled there), as the line is.
+		void OursNewer(std::uint32_t a_ref, std::uint8_t a_op, std::string_view a_what)
+		{
+			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}, a_op); gone > 0) {
+				counts.olderForgotten += static_cast<std::uint32_t>(gone);
+				REX::INFO("WorkshopSync: our player {} {:08X}: {} older move{} or scrap{} of it by friends, waiting here, dropped", a_what, a_ref, gone, gone == 1 ? "" : "s",
+					gone == 1 ? "" : "s");
+			}
+		}
+
 		void OnPlaced(RE::TESObjectREFR* a_item, RE::TESObjectREFR* a_bench)
 		{
 			LogEvent("placed", a_item, a_bench);
@@ -807,6 +820,7 @@ namespace WorkshopSync
 			}
 			if (ReportRef(a_item, a_bench, Protocol::WorkshopOp::kPlaced)) {
 				SettleLater(a_item, a_bench);
+				OursNewer(a_item->GetFormID(), Protocol::WorkshopOp::kPlaced, "moved");
 			}
 			CheckWiresLater(a_item, a_bench);
 		}
@@ -833,8 +847,12 @@ namespace WorkshopSync
 			if (world && !sentScraps.Note(id)) {
 				return;  // reported already
 			}
-			if (!ReportRef(a_ref, a_bench, Protocol::WorkshopOp::kScrapped) && world) {
-				sentScraps.Forget(id);
+			if (!ReportRef(a_ref, a_bench, Protocol::WorkshopOp::kScrapped)) {
+				if (world) {
+					sentScraps.Forget(id);
+				}
+			} else if (world) {
+				OursNewer(id, Protocol::WorkshopOp::kScrapped, "scrapped");
 			}
 		}
 
@@ -1044,6 +1062,43 @@ namespace WorkshopSync
 				ref->SetAngleOnReference({ a_item.rotation[0], a_item.rotation[1], a_item.rotation[2] });
 				ref->Update3DPosition(true);
 			}
+		}
+
+		// TESWorldSpace::GetCellAt(const NiPoint3&): the worldspace's exterior cell at a spot (its grid from x and y), none if the
+		// worldspace has not made that cell (1.11.240, read statically: the lookup Workshop::MakeReferenceStatic makes).
+		constexpr REL::ID WORLD_CELL_AT{ 2202888 };
+
+		// Moves a piece of the world itself to where the report puts it, and into the cell that spot is in, as the mover's
+		// own drop did with theirs: Workshop::MakeReferenceStatic (2195055, the last of workshop mode's drop of a moved piece)
+		// looks up the worldspace's cell at the piece's new spot and, when it is not the cell the reference is in, hands the
+		// reference over with TESObjectREFR::MoveRefToNewSpace(nullptr, worldspace) (+83: the same call Papyrus's SetPosition
+		// ends in, through the engine's move of a reference to a spot). That cell is then the one the reference is drawn,
+		// unloaded and saved with. An actor is left to its own movement, as that drop leaves it (it skips them).
+		void MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
+		{
+			MoveTo(a_copy, a_item);
+			const auto ref = Live(a_copy);
+			if (!ref || ref->As<RE::Actor>()) {
+				return;
+			}
+			const auto from = ref->GetParentCell();
+			const auto world = from && !from->IsInterior() ? from->worldSpace : nullptr;
+			if (!world) {
+				return;
+			}
+			using cell_at_t = RE::TESObjectCELL* (*)(RE::TESWorldSpace*, const RE::NiPoint3*);
+			static REL::Relocation<cell_at_t> cellAt{ WORLD_CELL_AT };
+			const RE::NiPoint3 at{ a_item.position[0], a_item.position[1], a_item.position[2] };
+			const auto         to = cellAt(world, &at);
+			if (!to || to == from) {
+				REX::INFO("WorkshopSync: {:08X} moved to {:.0f} {:.0f} {:.0f}, kept in cell {:08X} (the worldspace has {} cell there)", ref->GetFormID(), at.x, at.y, at.z,
+					from->GetFormID(), to ? "that" : "no");
+				return;
+			}
+			ref->MoveRefToNewSpace(nullptr, world);
+			const auto now = ref->GetParentCell();
+			REX::INFO("WorkshopSync: {:08X} moved into the next cell, as its mover's game did: cell {:08X} -> {:08X} (now {:08X}) at {:.0f} {:.0f} {:.0f}", ref->GetFormID(),
+				from->GetFormID(), to->GetFormID(), now ? now->GetFormID() : 0, at.x, at.y, at.z);
 		}
 
 		bool InGraveyard(const RE::TESObjectREFR* a_ref)
@@ -2017,6 +2072,7 @@ namespace WorkshopSync
 			}
 			auto                     StandingOf(const Copy& a_copy) { return WorkshopSync::StandingOf(a_copy); }
 			void                     MoveTo(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveTo(a_copy, a_item); }
+			void                     MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveAcross(a_copy, a_item); }
 			// A copy made, or found standing from an earlier session: ours to remove, and out of workshop mode's reach. Noted with
 			// the workbench its report names, which a crafting station's copy reads as its settlement (CraftingWorkshop.h).
 			void Keep(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
@@ -11377,7 +11433,7 @@ namespace WorkshopSync
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, graveyard.size()) +
-		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} ownRefused={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.ownRefused, settledAgain, putBack) +
+		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
 			       std::scoped_lock a{ auditLock };
 			       TakeReported();  // what it says it looks for leaves out what we have reported

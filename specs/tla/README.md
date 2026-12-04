@@ -36,13 +36,15 @@ Each `.cfg` is one model (bounds, switches, invariants). `models.txt` lists ever
 (TLC explores every state and finds no error) or `violates <Invariant>` (a finding below, which must still be found) and
 a time limit. `.github/workflows/tla.yml` runs them all on every pull request and push to main that touches this folder,
 weekly, and by hand (`gh workflow run tla.yml -f models="ItemPickup_Late"` once it is on main); it downloads the jar
-above and checks its sha256 before using it. A finding that stops violating fails the run: the code or the spec changed,
+above and checks its sha256 before using it. Each spec runs in a job of its own, side by side (`tools/tla/matrix.py`
+gives the jobs from `models.txt`: a job's time limit is its spec's limits added up), so the run takes as long as the
+slowest spec, and a new spec adds a job, not time. A finding that stops violating fails the run: the code or the spec changed,
 and this README needs updating. `tools/check-files.sh` checks that every `.cfg` is in `models.txt` and the reverse, that
-each expectation names an invariant the model checks, that the time limits add up to less than the job's, and that the
+each expectation names an invariant the model checks, that each spec's time limits fit in a job (350 minutes), and that the
 workflow pins the jar's hash given above.
 
 The `traces/*.out` files are TLC's output for each model (each step shows only the variables it changed), so a trace
-can be read without running anything; CI keeps its own as the artifact `tla-traces`.
+can be read without running anything; CI keeps its own as the artifacts `tla-traces-<Spec>`.
 
 Results (GitHub's ubuntu-24.04 runner, 4 cores; "depth" is the longest shortest path TLC explored, "steps" the
 length of the trace it found):
