@@ -4,8 +4,8 @@ F4Multiplayer-report.ps1: the bug report file, for a game that won't start (or n
 The mod writes the bug report itself: the multiplayer menu (F1) > About > Write a bug report, and on its own at the
 next start after a crash, or right after a hang. This script writes the same file from what is on disk when the game
 can't: F4Multiplayer-report-<date>_<time>.txt, next to F4Multiplayer.log in Documents\My Games\Fallout4\F4SE. It holds
-the mod's log and the one before it, the mod's newest crash and hang reports and a crash logger's newest crash log,
-with Steam IDs, IP addresses, e-mail addresses, your Windows user name and your user folder taken out. Never a .dmp.
+the mod's log and the one before it, the mod's newest crash and hang reports, a crash logger's newest crash log and
+F4SE's own log (f4se.log, which says whether F4SE could load the mod), with Steam IDs, IP addresses, e-mail addresses, your Windows user name and your user folder taken out. Never a .dmp.
 
 It can't know the Steam names of the players and friends your game saw (the mod knows them, the files on disk don't),
 so it only takes out the names older versions of the mod wrote in their own lines. Read the file before you post it.
@@ -17,6 +17,8 @@ writing that one file (and removing its own older ones past the newest three).
   -Folder <path>  the folder with F4Multiplayer.log, if not Documents\My Games\Fallout4\F4SE
   -NoPause        don't show the file in Explorer or wait for Enter at the end
   -SelfTest <file> run the scrub's test cases (tests/ReportScrubCases.txt) and say how many failed
+  -F4seLog <file> only say what this f4se.log tells about the mod's load (tools/check-files.sh tests it on
+                  tests/f4se-logs), and nothing when F4SE loaded it
 
 The scrub is the plugin's (common/ReportScrub.cpp), step for step: the two are checked on the same cases.
 #>
@@ -24,7 +26,8 @@ The scrub is the plugin's (common/ReportScrub.cpp), step for step: the two are c
 param(
 	[string]$Folder,
 	[switch]$NoPause,
-	[string]$SelfTest
+	[string]$SelfTest,
+	[string]$F4seLog
 )
 
 Set-StrictMode -Version 2.0
@@ -339,6 +342,7 @@ $script:Kinds = [ordered]@{
 	CrashReport = "the mod's newest crash report"
 	HangReport  = "the mod's newest hang report"
 	CrashLogger = "a crash logger's newest crash log"
+	F4seLog     = "F4SE's log of the game's last start"
 }
 
 function Test-StampedName([string]$Name, [string]$Prefix) {
@@ -363,6 +367,8 @@ function Get-ReportPart([string]$Dir) {
 	}
 	$logger = @($logs | Where-Object { $_.File.Name.Length -gt 10 -and $_.File.Name -match '^crash-.*\.log$' } | Sort-Object -Property { $_.File.LastWriteTimeUtc } -Descending) | Select-Object -First 1
 	if ($logger) { $parts += , [pscustomobject]@{ Kind = 'CrashLogger'; Path = $logger.File.FullName; Shown = $logger.Shown } }
+	$f4se = Join-Path $Dir 'f4se.log'
+	if (Test-Path -LiteralPath $f4se -PathType Leaf) { $parts += , [pscustomobject]@{ Kind = 'F4seLog'; Path = $f4se; Shown = 'f4se.log' } }
 	return $parts
 }
 
@@ -483,6 +489,10 @@ function Write-Report([string]$Dir) {
 			}
 		}
 	}
+	$problem = ''
+	$f4seLog = @($gathered | Where-Object { $_.Part.Kind -eq 'F4seLog' -and $null -ne $_.Text }) | Select-Object -First 1
+	if ($f4seLog) { $problem = Get-PluginLoadProblem $f4seLog.Text }
+	if ($problem) { [void]$out.Append("`nFound in f4se.log:`n$(ConvertTo-ScrubbedText $problem $known)`n") }
 	foreach ($one in $gathered) {
 		if ($null -eq $one.Text) { continue }
 		$shown = ConvertTo-ScrubbedText $one.Part.Shown $known
@@ -501,7 +511,7 @@ function Write-Report([string]$Dir) {
 	$reports = @(Get-ChildItem -LiteralPath $Dir -File -Force | Where-Object { Test-StampedName $_.Name $script:ReportPrefix } | Sort-Object -Property Name -Descending)
 	foreach ($old in ($reports | Select-Object -Skip 3)) { Remove-Item -LiteralPath $old.FullName -Force -ErrorAction SilentlyContinue }
 	foreach ($tmp in @(Get-ChildItem -LiteralPath $Dir -File -Force -Filter "$($script:ReportPrefix)*.txt.tmp")) { Remove-Item -LiteralPath $tmp.FullName -Force -ErrorAction SilentlyContinue }
-	return [pscustomobject]@{ Path = $path; Parts = $parts.Count }
+	return [pscustomobject]@{ Path = $path; Parts = $parts.Count; Problem = $problem }
 }
 
 function Wait-Enter {
@@ -509,10 +519,52 @@ function Wait-Enter {
 	try { [void](Read-Host 'Press Enter to close') } catch { }
 }
 
+# --- F4SE's log: did it load the mod? -----------------------------------------------------------------------------
+
+# What f4se.log (F4SE writes it at every start of the game, next to the mod's log) says when F4SE couldn't load the mod,
+# in plain words; '' when it loaded it, or the log says nothing either way. F4SE logs each plugin's result on one line:
+#   plugin F4Multiplayer.dll (00000001 F4Multiplayer 001C0000) loaded correctly (handle 2)
+#   plugin F4Multiplayer.dll (00000000  00000000) couldn't load plugin 126 (handle 0)
+# the number after "couldn't load plugin" being Windows' error. A player sees that as F4SE's "couldn't load plugin"
+# message at the game's start, and the mod, never having run, writes no log of its own.
+function Get-PluginLoadProblem([string]$Text) {
+	$lines = @($Text -split "`r?`n")
+	$failed = @($lines | Where-Object { $_ -match 'F4Multiplayer\.dll' -and $_ -match "could(?:n't| ?not) load" }) | Select-Object -First 1
+	if ($failed) {
+		$code = ''
+		if ($failed -match "could(?:n't| ?not) load(?: plugin)?\D{0,20}?(?<code>[0-9]+)") { $code = $Matches['code'] }
+		$meaning = switch ($code) {
+			'126' { ' (error 126: a file the mod needs is missing, or the mod''s own file is)' }
+			'127' { ' (error 127: a file the mod needs is older than the one it was built with)' }
+			'5' { ' (error 5: access denied, most often by an antivirus)' }
+			'225' { ' (error 225: an antivirus says the file holds a virus)' }
+			'193' { ' (error 193: the file is damaged)' }
+			default { if ($code) { " (error $code)" } else { '' } }
+		}
+		return @(
+			"F4SE couldn't load F4Multiplayer.dll the last time the game started$meaning. Windows refused the file, so the mod never ran and wrote no log of its own. The usual causes:"
+			"  - An antivirus blocked or quarantined the file. Look in its quarantine or history, restore the file and allow it, then reinstall the mod."
+			"  - A mod manager left a broken or missing file. Reinstall the mod. With Vortex, keep its staging folder on the same drive as the game."
+			"  - With older versions of the mod (0.28 and before): no Microsoft Visual C++ runtime on the PC. Update the mod (newer versions need none), or install Microsoft's latest Visual C++ Redistributable for Visual Studio 2015-2022 (x64)."
+			"F4SE's line: $($failed.Trim())"
+		) -join "`n"
+	}
+	# F4SE looked for plugins and found no F4Multiplayer.dll among them.
+	if (@($lines | Where-Object { $_ -match '^scanning plugin directory' }).Count -gt 0 -and @($lines | Where-Object { $_ -match 'F4Multiplayer' }).Count -eq 0) {
+		return "F4SE didn't find F4Multiplayer.dll the last time the game started: it isn't in the game's Data\F4SE\Plugins folder. Install the mod again (INSTALL.md); with Mod Organizer 2, start the game from Mod Organizer 2."
+	}
+	return ''
+}
+
 # --- Run ---------------------------------------------------------------------------------------------------------
 
 if ($SelfTest) {
 	Invoke-SelfTest $SelfTest
+	return
+}
+if ($F4seLog) {
+	$problem = Get-PluginLoadProblem ([System.IO.File]::ReadAllText($F4seLog, $script:Utf8))
+	if ($problem) { Write-Output $problem }
 	return
 }
 
@@ -535,6 +587,10 @@ Write-Host "Bug report written: $($written.Path)"
 Write-Host "Attach that one file to your bug report: https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml"
 Write-Host "This script can't know the Steam names of the players and friends your game saw: open the file in Notepad and take out any you find before you post it."
 if ($written.Parts -eq 0) { Write-Host "(No log or crash report was in that folder, so the file holds only its header.)" }
+if ($written.Problem) {
+	Write-Host ''
+	Write-Host $written.Problem
+}
 if (-not $NoPause) {
 	try { Start-Process -FilePath 'explorer.exe' -ArgumentList "/select,`"$($written.Path)`"" } catch { }
 }

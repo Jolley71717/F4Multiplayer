@@ -1,3 +1,10 @@
+-- the C/C++ runtime is linked statically (/MT, /MTd in debug) into every target and every package (enet, spdlog,
+-- CommonLibF4): a player's PC then needs no Visual C++ Redistributable. The game itself only needs the 2015 one, and
+-- with the runtime linked dynamically our DLL needed a newer one (VCRUNTIME140_1, MSVCP140_2), so F4SE could not load
+-- it on PCs without it. Set before the includes so CommonLibF4's targets get it too; xmake passes the same default to
+-- the packages. tools/package.ps1 refuses a binary that imports the runtime DLLs.
+set_policy("build.c++.msvc.runtime", "MT")
+
 -- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
 -- the game-free targets below are built with gcc and the plugin is skipped.
 if is_plat("windows") then

@@ -725,7 +725,7 @@ without it they last until it stops.
 
 - Bug reports: attach one file, `F4Multiplayer-report-<date>_<time>.txt`, from
   `Documents\My Games\Fallout4\F4SE`. It holds this launch's log and the one before, the mod's newest
-  crash and hang reports and a crash logger's newest crash log, with Steam names, Steam IDs, IP
+  crash and hang reports, a crash logger's newest crash log and F4SE's log, with Steam names, Steam IDs, IP
   addresses and your Windows user name and folder taken out (never a `.dmp`). The F1 menu's *About*
   page has *Write a bug report*; after a crash the mod writes one at the next start by itself, and
   after a hang right away (a note on screen names the file). For a game that won't start, or never
@@ -733,14 +733,26 @@ without it they last until it stops.
   *Run with PowerShell*. If Windows says the file is blocked, right-click it > *Properties* > tick
   *Unblock* > *OK*, and run it again. The script can't know the Steam names of the players and friends
   your game saw: look for them in the file before you post it. It is plain text: read it in Notepad
-  first.
+  first. When F4SE couldn't load the mod, the script also says so and why.
+- F4SE says "F4Multiplayer.dll couldn't load plugin" when the game starts (or `f4se.log` in
+  `Documents\My Games\Fallout4\F4SE` has that line): Windows refused to load the mod's file, so the mod
+  never ran and wrote no log of its own. The usual causes, most likely first:
+  - An antivirus blocked or quarantined the file. Look in its quarantine or protection history, restore
+    `F4Multiplayer.dll` and allow it, then reinstall the mod.
+  - A mod manager left a broken or missing file. Reinstall the mod. With Vortex, keep its staging folder
+    on the same drive as the game (Vortex > Settings > Mods).
+  - With older versions of the mod (0.28 and before): the PC has no recent Microsoft Visual C++ runtime.
+    Update the mod (newer versions need none), or install Microsoft's latest "Visual C++ Redistributable
+    for Visual Studio 2015-2022" (x64).
+
+  The bug report script (above) reads `f4se.log` and says which of these it looks like.
 - Logs: `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, and the last three launches' as
   `F4Multiplayer.1.log` (the one before) to `.3.log`. They name other players as `player N`, Steam
   accounts by a short alias such as `~3fa2c1`, and mask IP addresses. Crash logs, hang `.dmp` files,
   screenshots and logs from older versions can still hold names: the bug report file (above) takes
   them out of the logs and crash logs. `sLogLevel = debug` adds more detail when you are asked for it.
 - "Your mods differ from the host's (N): see F1" (joined and told so): the multiplayer menu's *Compare mods* page lists every plugin you are missing and every one only you have (the log has them too); you can play, but what comes from those is left out in the other game. Plugins in another place in your load order are listed as nothing to change. Plugins the host lets differ (`sIgnoredPlugins`) are listed only where they move another plugin. To share a mod's content, install or disable yours to match, then restart the game: it loads mods only when it starts. "You just asked the host; try again in a few seconds": *Ask the host again* works once in five seconds.
-- "The host has F4Multiplayer 0.22 and you have 0.23.1" (or "a newer / an older F4Multiplayer than your ..."): everyone needs the same version of this mod. The message says who is behind: that player updates to the latest from the Nexus Files tab and removes or disables the old copy (in the mod manager, or in `DataF4SEPlugins`).
+- "The host has F4Multiplayer 0.22 and you have 0.23.1" (or "a newer / an older F4Multiplayer than your ..."): everyone needs the same version of this mod. The message says who is behind: that player updates to the latest from the Nexus Files tab and removes or disables the old copy (in the mod manager, or in `Data\F4SE\Plugins`).
 - No "Invite to Game" or "Join Game" in Steam: the host must have started the game with F4SE and
   `bHost = true`; check the host's log for a "Steam: hosting lobby" line.
 - An invite arrives but accepting it (or Join Game) does nothing, and F1 and the hotkeys do nothing
