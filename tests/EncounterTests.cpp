@@ -657,6 +657,323 @@ TEST("encounters: no stop while our player talks, nor before the world's runs ar
 	CHECK(fresh.RivalOf(LC01, theirs, now + 2s, Holds{}));
 }
 
+TEST("encounters: a link failure keeps our runs; one rolled just before it, or while out, gives way on the rejoin to a friend's run that was first")
+{
+	const auto now = Encounters::Clock::now();
+	// In a session: one run met under way as its world came up (settled), ours of RESceneLC01 rolled now and granted
+	// first, then the friend's of RETravelKMK01 beside it: ours was first, so theirs gives way in their game, and ours stays.
+	Book book;
+	book.Settle(std::array{ KMK01 }, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	book.OursGranted(LC01, book.Next());  // 1
+	const std::array before{ Friends(SPAWN, KMK01, At(1300.0f), book.Next()) };  // 2
+	CHECK(!book.RivalOf(LC01, before, now + 1s));
+	CHECK(!book.Away());
+
+	// A second on, our link fails (noticed at once: the rig's `net drop`), before the friend's game heard our spawn: the
+	// server lets it go, and theirs stands alone there. Our world goes on: the book keeps its runs as they were, but not
+	// their grants.
+	book.LeftSession(now + 1s, now + 1s);
+	CHECK(book.Away());
+	CHECK(book.LeftAt() == now + 1s);
+	CHECK(book.Knows(LC01) && book.Knows(KMK01));
+	CHECK(book.Settled(KMK01) && !book.Settled(LC01));
+	book.LeftSession(now + 2s, now + 2s);  // a reconnect that fails before the world came up again changes nothing
+	CHECK(book.LeftAt() == now + 1s);
+
+	// Back two seconds later. What runs as the world comes up: the two runs the book knows, and DN083, rolled while we
+	// were out (its actors first seen after the rejoin). None is settled for it: the known keep what they were, their
+	// windows counting only the time in contact (LC01 had a second of its window at the last packet, and has the rest
+	// past the hold), and the new one is fresh, its window begun as the hold ends.
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	const auto     back = now + 3s;
+	const auto     met = book.Settle(std::array{ KMK01, LC01, DN083 }, back);
+	CHECK(met.rejoin);
+	CHECK(!book.Away());
+	CHECK(met.settled.empty());
+	CHECK(met.fresh == std::vector<std::uint32_t>{ DN083 });
+	CHECK(book.Settled(KMK01));
+	CHECK(!book.Settled(LC01));
+	CHECK(!book.Settled(DN083));
+	CHECK(book.StartedAt(LC01) == back + hold - 1s);
+	CHECK(book.StartedAt(DN083) == back + hold);
+	book.OursSeen(DN083, OURS2, At(1100.0f), back + 1s);
+	CHECK(book.StartedAt(DN083) == back + hold);
+
+	// The welcome lists the friend's spawn (numbered as it comes), then our actors are offered afresh and granted after
+	// it. Theirs was first now: once the hold is over, both our runs at the spot give way, inside their windows. (Before,
+	// both were settled on the rejoin and stayed beside theirs: each player saw their own.) During the hold none does:
+	// a friend's run that gave way to ours before the failure may still be in the welcome, its release on its way. The
+	// hold also waits for a packet past its end: none heard, the link may have failed again.
+	const std::array welcome{ Friends(SPAWN, KMK01, At(1300.0f), book.Next()) };
+	book.Heard(back + 1s);
+	CHECK(book.Held(back + hold - 1s));
+	CHECK(!book.MayStop(LC01, back + hold - 1s));
+	CHECK(!book.RivalOf(LC01, welcome, back + hold - 1s));
+	CHECK(book.Held(back + hold));  // the time is up, but nothing has been heard since
+	CHECK(!book.RivalOf(LC01, welcome, back + hold));
+	book.Heard(back + hold);
+	CHECK(!book.Held(back + hold));
+	CHECK(book.RivalOf(LC01, welcome, back + hold));
+	book.OursGranted(LC01, book.Next());
+	book.OursGranted(DN083, book.Next());
+	const auto rival = book.RivalOf(LC01, welcome, back + hold + 1s);
+	REQUIRE(rival);
+	CHECK(rival->spawnId == SPAWN);
+	CHECK(book.RivalOf(DN083, welcome, back + hold + 1s));
+	CHECK(!book.RivalOf(KMK01, welcome, back + hold + 1s));  // the settled run stays settled
+	book.Heard(back + hold + Encounters::STOP_WINDOW);  // packets go on coming
+	CHECK(book.RivalOf(LC01, welcome, back + hold - 1s + Encounters::STOP_WINDOW - 1s));
+	CHECK(!book.RivalOf(LC01, welcome, back + hold - 1s + Encounters::STOP_WINDOW));
+	CHECK(!book.RivalOf(DN083, welcome, back + hold + Encounters::STOP_WINDOW));
+	CHECK(book.Stands(DN083, back + hold + Encounters::STOP_WINDOW));
+}
+
+TEST("encounters: a window counts only the time in contact: a run rolled just before a silent link failure, noticed STEAM_TIMEOUT later, gives way on the rejoin")
+{
+	const auto     now = Encounters::Clock::now();
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	constexpr auto window = Encounters::STOP_WINDOW;
+	constexpr auto grace = Encounters::CONTACT_GRACE;
+	constexpr std::uint32_t FIGHT_RUN = 0x0002DFEE;
+	// Packets come every second until the last one, at now + 10 s; then silence. Steam calls the link lost only after
+	// STEAM_TIMEOUT of it, as long as the longest window: here a second more.
+	//   LC01: rolled at now + 8 s, 2 s before the silence: 2 s of its window counted, and the grace past the last packet.
+	//   FIGHT_RUN: a fight rolled at now + 9 s: 1 s and the grace of its 10.
+	//   KMK01: first seen in the silence (now + 15 s): its whole window is left, as a fresh run's.
+	//   DN083: seen at now - 12 s, its window out in contact at now + 8 s: it stood (and may have been shared as
+	//          standing), and stands still.
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(DN083, 0xFF010003, At(1200.0f), now - 12s);
+	book.OursSeen(LC01, OURS, At(1000.0f), now + 8s);
+	book.OursSeen(FIGHT_RUN, 0xFF010004, At(1250.0f), now + 9s, true);
+	for (auto t = now - 12s; t <= now + 10s; t += 1s) {
+		book.Heard(t);
+	}
+	book.OursSeen(KMK01, OURS2, At(1100.0f), now + 15s);
+	CHECK(book.Stands(DN083, now + 10s));
+	static_assert(STEAM_TIMEOUT >= Encounters::STOP_WINDOW);
+	const auto noticed = now + 10s + STEAM_TIMEOUT + 1s;
+	// By the wall clock LC01's and FIGHT_RUN's windows ran out in the silence; by the time in contact they didn't: no
+	// run is shared as standing on that time, and each may still give way.
+	CHECK(!book.Stands(LC01, noticed));
+	CHECK(!book.Stands(FIGHT_RUN, noticed));
+	CHECK(!book.Stands(KMK01, noticed));
+	CHECK(book.MayGiveWay(LC01, noticed));
+	CHECK(book.MayGiveWay(FIGHT_RUN, noticed));
+	book.LeftSession(noticed, now + 10s);
+	CHECK(book.LeftAt() == now + 10s + grace);
+	const auto back = noticed + 10s;
+	const auto met = book.Settle(std::array{ LC01, FIGHT_RUN, KMK01, DN083 }, back);
+	CHECK(met.rejoin);
+	CHECK(met.fresh.empty());
+	CHECK(book.StartedAt(LC01) == back + hold - (2s + grace));
+	CHECK(book.StartedAt(FIGHT_RUN) == back + hold - (1s + grace));
+	CHECK(book.StartedAt(KMK01) == back + hold);
+	CHECK(book.StartedAt(DN083) == now - 12s);
+
+	// The welcome lists the friend's run, first in the server's order (it kept it while it let ours go). Once the hold
+	// is over, ours give way to it within what is left of their windows. Before this, the windows ran on through the
+	// silence: LC01 and FIGHT_RUN stood on the rejoin, and both runs stayed.
+	const std::array welcome{ Friends(SPAWN, LC01, At(1300.0f), book.Next()) };
+	const auto       resume = back + hold;
+	book.Heard(resume);
+	CHECK(book.RivalOf(LC01, welcome, resume));
+	CHECK(book.RivalOf(FIGHT_RUN, welcome, resume));
+	CHECK(book.RivalOf(KMK01, welcome, resume));
+	CHECK(!book.RivalOf(DN083, welcome, resume));
+	CHECK(book.Stands(DN083, resume));
+	book.Heard(resume + window);  // packets go on coming
+	CHECK(book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace) - 1s));
+	CHECK(!book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace)));
+	CHECK(book.RivalOf(LC01, welcome, resume + window - (2s + grace) - 1s));
+	CHECK(!book.RivalOf(LC01, welcome, resume + window - (2s + grace)));
+	CHECK(book.RivalOf(KMK01, welcome, resume + window - 1s));
+	CHECK(!book.RivalOf(KMK01, welcome, resume + window));
+	CHECK(book.Stands(KMK01, resume + window));
+}
+
+TEST("encounters: a run that hurt our player, and a fight's window, are kept through a link failure")
+{
+	const auto     now = Encounters::Clock::now();
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	const std::array welcome{ Friends(SPAWN, LC01, At(1300.0f), 1) };
+	Book hurt;
+	hurt.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	hurt.OursSeen(LC01, OURS, At(1000.0f), now, true);
+	CHECK(hurt.OursHurt(LC01));
+	hurt.OursSeen(KMK01, OURS2, At(1100.0f), now, true);
+	hurt.LeftSession(now + 1s, now + 1s);
+	hurt.Settle(std::array{ LC01, KMK01 }, now + 2s);
+	hurt.Heard(now + 2s + hold);
+	CHECK(hurt.Hurt(LC01) && hurt.Fight(LC01));
+	CHECK(!hurt.RivalOf(LC01, welcome, now + 2s + hold));
+	CHECK(hurt.Fight(KMK01) && !hurt.Hurt(KMK01));
+	// 1 s of its window used as the link failed (noticed at once): 9 s left past the hold (at now + 2 s + hold).
+	hurt.Heard(now + 2s + hold + Encounters::FIGHT_STOP_WINDOW);
+	CHECK(hurt.RivalOf(KMK01, welcome, now + 2s + hold + Encounters::FIGHT_STOP_WINDOW - 2s));
+	CHECK(!hurt.RivalOf(KMK01, welcome, now + 2s + hold + Encounters::FIGHT_STOP_WINDOW - 1s));
+}
+
+TEST("encounters: away past the limit, after a server change, or never in a session, what runs is settled")
+{
+	const auto now = Encounters::Clock::now();
+	const std::array welcome{ Friends(SPAWN, KMK01, At(1300.0f), 1) };
+	// Back past AWAY_LIMIT: a session was left and another joined. The book can't tell when what runs now began: it
+	// is settled, as at a session's start, the runs it knew too.
+	Book away;
+	away.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	away.OursSeen(LC01, OURS, At(1000.0f), now);
+	away.LeftSession(now + 1s, now + 1s);
+	const auto later = now + 1s + Encounters::AWAY_LIMIT + 1s;
+	const auto met = away.Settle(std::array{ LC01, KMK01 }, later);
+	CHECK(!met.rejoin);
+	CHECK(met.fresh.empty());
+	CHECK(met.settled.size() == 2);
+	CHECK(away.Settled(LC01) && away.Settled(KMK01));
+	CHECK(!away.Held(later));
+	CHECK(!away.RivalOf(KMK01, welcome, later + 1s));
+
+	// Another server (or none: the player left the session), however soon: no rejoin.
+	Book other;
+	other.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	other.OursSeen(LC01, OURS, At(1000.0f), now);
+	other.LeftSession(now + 1s, now + 1s);
+	other.ServerChanged();
+	CHECK(!other.Away());
+	const auto joined = other.Settle(std::array{ LC01, DN083 }, now + 3s);
+	CHECK(!joined.rejoin);
+	CHECK(joined.settled.size() == 2);
+	CHECK(other.Settled(LC01) && other.Settled(DN083));
+	CHECK(!other.Held(now + 3s));
+
+	// A connection that failed before any session's world came up (a first try that found no host) left nothing: the
+	// session's start settles what runs.
+	Book first;
+	first.LeftSession(now, now);
+	CHECK(!first.Away());
+	CHECK(first.Settle(std::array{ LC01 }, now + 5s).settled == std::vector<std::uint32_t>{ LC01 });
+	CHECK(first.Settled(LC01));
+
+	// A load is not a link failure: what the book knew goes, and what runs as the world comes up is settled.
+	Book loaded;
+	loaded.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	loaded.OursSeen(LC01, OURS, At(1000.0f), now);
+	loaded.LeftSession(now + 1s, now + 1s);
+	loaded.Clear();
+	CHECK(!loaded.Away());
+	const auto settled = loaded.Settle(std::array{ LC01 }, now + 2s);
+	CHECK(settled.settled == std::vector<std::uint32_t>{ LC01 });
+	CHECK(settled.fresh.empty());
+	CHECK(loaded.Settled(LC01));
+}
+
+TEST("encounters: our link failing again inside the hold keeps it held until something is heard past it")
+{
+	// The model's two-failure case: back, the welcome lists a friend's spawn whose run gave way to ours before the first
+	// failure (its release still on its way), and our link fails again inside the hold. The timer runs out with nothing
+	// heard: no stop on that stale record. Noticed, we are out again and the next rejoin holds afresh.
+	const auto     now = Encounters::Clock::now();
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	Book           book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	book.LeftSession(now + 1s, now + 1s);
+	book.Settle(std::array{ LC01 }, now + 2s);
+	const std::array stale{ Friends(SPAWN, KMK01, At(1300.0f), book.Next()) };
+	book.Heard(now + 3s);  // the welcome and a little after; then silence
+	CHECK(book.Held(now + 2s + hold + 10s));
+	CHECK(!book.RivalOf(LC01, stale, now + 2s + hold + 10s));
+	// Nor does its window run on in that silence: held past the hold's end, it waits as it did in the hold.
+	CHECK(book.MayGiveWay(LC01, now + 2s + hold + 10s));
+	CHECK(!book.Stands(LC01, now + 2s + hold + 10s + Encounters::STOP_WINDOW));
+	book.LeftSession(now + 2s + hold + 15s, now + 3s);
+	CHECK(book.Away());
+	const auto again = now + 2s + hold + 16s;
+	CHECK(book.Settle(std::array{ LC01 }, again).rejoin);
+	CHECK(book.Held(again));
+	book.Heard(again + hold);
+	CHECK(!book.Held(again + hold));
+	// LC01's window had not gone on again by the time contact was lost the second time (inside the hold): it is met
+	// past the new hold with all of it, a second more than it had (the book keeps only where a window stands, not how
+	// it got there).
+	CHECK(book.StartedAt(LC01) == again + hold);
+	// A link silent again just after the hold (a packet heard past it, then none): the window counts only the grace.
+	CHECK(book.MayGiveWay(LC01, again + hold + 1min));
+	CHECK(!book.Stands(LC01, again + hold + 1min));
+	book.Heard(again + hold + Encounters::STOP_WINDOW);
+	CHECK(book.Stands(LC01, again + hold + Encounters::STOP_WINDOW));
+}
+
+TEST("encounters: our stops are kept through a link failure, but a stop not carried out yet is undone and its run met afresh")
+{
+	using Doomed = Book::Doomed;
+	const auto now = Encounters::Clock::now();
+	Book       book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	book.OursSeen(KMK01, OURS2, At(1300.0f), now);
+	book.Stopped(LC01, now + 1s);
+	const std::vector<Doomed> lc01{ { OURS, LC01 } };
+	CHECK(book.TakeDoomed() == lc01);  // carried out: the quest stopped, its actor removed
+	book.Stopped(KMK01, now + 1s);     // booked, not carried out yet (its start not done) when the link fails
+	book.LeftSession(now + 2s, now + 2s, std::array{ KMK01 });
+	CHECK(book.IsStopped(LC01, now + 3s));    // the stop done stays: its actors seen again are not a new run
+	CHECK(!book.IsStopped(KMK01, now + 3s));  // the stop dropped: the quest runs on
+	CHECK(book.TakeDoomed().empty());          // and none of its actors is removed
+	// As we come back the run that still runs is met afresh: judged again against the session's spawns, not settled.
+	// The stopped one's quest, running still a moment, makes no run.
+	const auto met = book.Settle(std::array{ LC01, KMK01 }, now + 3s);
+	CHECK(met.fresh == std::vector<std::uint32_t>{ KMK01 });
+	CHECK(!book.Knows(LC01));
+	CHECK(!book.Settled(KMK01));
+	CHECK(book.OursSeen(KMK01, OURS2, At(1300.0f), now + 3s));
+	book.Heard(now + 3s + Encounters::REJOIN_HOLD);
+	const std::array theirs{ Friends(SPAWN, LC01, At(1200.0f), book.Next()) };
+	CHECK(book.RivalOf(KMK01, theirs, now + 3s + Encounters::REJOIN_HOLD));
+	CHECK(!book.OursSeen(LC01, OURS, At(1000.0f), now + 4s));
+}
+
+TEST("encounters: a game whose link fails as it rolls, fed the real server's messages, gives way on the rejoin to the run shared first")
+{
+	// The rig's repro (2026-12-04): the host's run is shared first; a second on, the friend's link fails and its run of
+	// the same encounter starts while it is out; it comes back on a new connection. The welcome lists the host's spawn,
+	// the friend's actor is granted after it, and the friend's run gives way; the host's has no rival.
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Player One");
+	JoinAs(f, 2, "Player Two");
+	Clear(f, { 1, 2 });
+	const auto now = Encounters::Clock::now();
+	Game a{ .id = host };
+	a.book.Settle(std::array{ DN083 }, now - 1min);
+	a.book.OursSeen(LC01, OURS, At(1000.0f), now);
+	f.fake->Deliver(1, Report(Actor(SPAWN, LC01, 3, SpawnKind::kEncounter, ACTOR_BASE, 1000.0f)));
+	a.Take(Received(f, 1), { { SPAWN, LC01 } });
+
+	// The friend's game: settled at the session's start, its link fails, and its run starts while it is out.
+	Game b;
+	b.book.Settle(std::array{ DN083 }, now - 1min);
+	f.fake->Drop(2);
+	b.book.LeftSession(now + 1s, now + 1s);
+	b.id = JoinAs(f, 3, "Player Two");
+	const auto met = b.book.Settle(std::array{ DN083, LC01 }, now + 2s);  // its first in-world frame back
+	CHECK(met.fresh == std::vector<std::uint32_t>{ LC01 });
+	b.Take(Received(f, 3), {});  // the welcome's spawns: the host's
+	REQUIRE(b.theirs.size() == 1);
+	CHECK(b.theirs[0].spawnId == SPAWN);
+	b.book.OursSeen(LC01, OURS2, At(1050.0f), now + 2s);
+	f.fake->Deliver(3, Report(Actor(SPAWN2, LC01, 3, SpawnKind::kEncounter, ACTOR_BASE, 1050.0f)));
+	b.Take(Received(f, 3), { { SPAWN2, LC01 } });
+	b.book.Heard(now + 2s + Encounters::REJOIN_HOLD);
+	const auto rival = b.book.RivalOf(LC01, b.theirs, now + 2s + Encounters::REJOIN_HOLD);
+	REQUIRE(rival);
+	CHECK(rival->spawnId == SPAWN && rival->player == host);
+	a.Take(Received(f, 1), { { SPAWN, LC01 } });
+	REQUIRE(a.theirs.size() == 1);
+	CHECK(!a.book.RivalOf(LC01, a.theirs, now + 3s));
+}
+
 TEST("encounters: a stopped run's actors are the game's to remove, the ones seen before the stop and the ones seen after")
 {
 	using Encounters::Book;
@@ -1756,4 +2073,41 @@ TEST("encounters: an actor of our run is offered only once it has stood alive a 
 	CHECK(settle.Size() == 1);
 	settle.Clear();
 	CHECK(settle.Size() == 0);
+}
+
+TEST("encounters: a friend's shared run of an encounter ours runs waits while ours is held after a rejoin, then the stop comes")
+{
+	// The friend re-sends its shared run as we come back (OnPlayerJoined, ResendOurs). Ours of the same encounter, met
+	// as fresh, is held (REJOIN_HOLD): it may yet give way, so theirs is not dropped as one our game runs as its own;
+	// once the hold is over ours gives way to theirs, which then starts here (objective and stages with it).
+	using Encounters::RunBook;
+	using Encounters::Verdict;
+	const auto now = Encounters::Clock::now();
+	Book       ours;
+	ours.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	ours.LeftSession(now, now);
+	ours.Settle(std::array{ CHECKPOINT }, now + 1s);
+	ours.OursSeen(CHECKPOINT, OURS, At(1000.0f), now + 1s);
+	const auto during = now + 2s;
+	CHECK(ours.Held(during));
+	CHECK(!ours.MayStop(CHECKPOINT, during));
+	CHECK(ours.MayGiveWay(CHECKPOINT, during));  // what Spawns::EncounterGivingWay asks
+
+	RunBook book{ 1000 };
+	book.SetSelf(FRIEND);
+	REQUIRE(book.Hear(HostRun(77), now + 1s));
+	auto* run = book.Find({ HOST, 77 });
+	REQUIRE(run);
+	Encounters::HeardFacts facts;
+	facts.runningHere = true;
+	facts.near = true;
+	facts.oursGivingWay = ours.MayGiveWay(CHECKPOINT, during);
+	CHECK(book.Judge(*run, facts, during).verdict == Verdict::kWait);  // not dropped for good
+	// Once ours stands (no rival came), theirs is dropped as before.
+	ours.Heard(now + 1s + Encounters::REJOIN_HOLD);
+	const auto past = now + 1s + Encounters::REJOIN_HOLD + Encounters::STOP_WINDOW;
+	ours.Heard(past);
+	CHECK(!ours.MayGiveWay(CHECKPOINT, past));
+	facts.oursGivingWay = ours.MayGiveWay(CHECKPOINT, past);
+	CHECK(book.Judge(*run, facts, past).verdict == Verdict::kDrop);
 }

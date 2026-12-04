@@ -1228,6 +1228,10 @@ namespace Session
 			return npc && npc->IsFemale() ? FEMALE_SETTLER : MALE_SETTLER;
 		}
 
+		// When a packet of the session last came (none since the last disconnect: empty). A link that fails is noticed
+		// only after a silence (SteamTransport's TIMEOUT): our encounter runs' windows don't count it (Spawns::Reset).
+		std::optional<std::chrono::steady_clock::time_point> lastHeard;
+
 		// Echo test mode (see SetEcho).
 		constexpr std::uint32_t ECHO_ID = 0xFFFFFFFF;
 		bool                    echo = false;
@@ -1259,7 +1263,7 @@ namespace Session
 			CopyWatch::DropPlayerHits(false);  // the rig's `hitevents off` ends with the session: the next one hears our hits
 			SessionSteps::OnDisconnected(WorldSync::Loot());
 			FrameLoans::Reset();  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
-			Spawns::Reset();  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
+			Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now()));  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
 			NpcSync::Reset();
 			WeaponFire::EndAllShields();
 			InertShots::ForgetExpected();  // no stand-in of this session fires again
@@ -1309,6 +1313,7 @@ namespace Session
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
+			Spawns::OnServerChanged();     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
 			QuestRewards::OnServerChanged();
@@ -1749,6 +1754,8 @@ namespace Session
 				}
 				break;
 			case ClientConnection::Event::Type::kPacket:
+				lastHeard = std::chrono::steady_clock::now();
+				Spawns::Heard(*lastHeard);
 				Receive(event.data);
 				break;
 			}
@@ -1941,6 +1948,8 @@ namespace Session
 			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
 			Companions::Frame();  // what our Followers aliases hold, and a refused recruit's dismissal
+		} else {
+			Spawns::IdleFrame();  // the hits on our player by our encounter actors, taken as they come
 		}
 		VatsTargets::Frame(welcomed);  // the friends' companions VATS leaves out (bVatsSkipsFriendsCompanions); none out of a session
 		// In a session: the host's attacks reported, a friend's mirrored, a friend's own roll at the host's settlement stopped.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -8,6 +9,10 @@
 // How the server talks to players. Each transport (ENet over UDP, Steam networking) hands out
 // its own peer IDs; the server tells them apart by transport.
 using PeerId = std::uint32_t;
+
+// How long a Steam link stays silent before either side calls it lost (SteamClient, SteamServerTransport; keepalives
+// go every second). A link failure is noticed no sooner than this after the last packet (Encounters::CONTACT_GRACE).
+inline constexpr auto STEAM_TIMEOUT = std::chrono::seconds(20);
 
 struct TransportEvent
 {

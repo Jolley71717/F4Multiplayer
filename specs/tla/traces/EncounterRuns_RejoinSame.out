@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 87 and seed -1975361876955496852 with 1 worker on 16 cores with 1820MB heap and 64MB offheap memory [pid: 125292] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\F4MP-tla-encounters\specs\tla\EncounterRuns.tla
+Running breadth-first search Model-Checking with fp 108 and seed -2387952366767507113 with 1 worker on 16 cores with 1820MB heap and 64MB offheap memory [pid: 129896] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\F4MP-wt-encounter-rejoin\specs\tla\EncounterRuns.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -10,9 +10,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module EncounterRuns
-Starting... (2026-12-03 21:02:35)
+Starting... (2026-12-04 03:42:28)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 21:02:35.
+Finished computing initial states: 1 distinct state generated at 2026-12-04 03:42:28.
 Error: Invariant SameRunsEverywhereAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -33,54 +33,55 @@ State 1: <Initial predicate>
 /\ num = (g1 :> (g1 :> 0 @@ g2 :> 0) @@ g2 :> (g1 :> 0 @@ g2 :> 0))
 /\ cState = (g1 :> "in" @@ g2 :> "in")
 /\ s2c = (g1 :> <<>> @@ g2 :> <<>>)
+/\ held = (g1 :> FALSE @@ g2 :> FALSE)
 
-State 2: <Roll line 142, col 5 to line 145, col 120 of module EncounterRuns>
+State 2: <Roll line 153, col 5 to line 157, col 126 of module EncounterRuns>
 /\ win = (g1 :> TRUE @@ g2 :> FALSE)
 /\ own = (g1 :> "seen" @@ g2 :> "none")
 
-State 3: <Offer line 159, col 5 to line 163, col 120 of module EncounterRuns>
+State 3: <Offer line 171, col 5 to line 175, col 126 of module EncounterRuns>
 /\ own = (g1 :> "offered" @@ g2 :> "none")
 /\ c2s = (g1 :> <<[g |-> g1, t |-> "report"]>> @@ g2 :> <<>>)
 
-State 4: <SrvReport line 261, col 5 to line 265, col 112 of module EncounterRuns>
+State 4: <SrvReport line 297, col 5 to line 301, col 118 of module EncounterRuns>
 /\ spawns = {g1}
 /\ c2s = (g1 :> <<>> @@ g2 :> <<>>)
 /\ s2c = ( g1 :> <<[g |-> g1, t |-> "owner", o |-> g1]>> @@
   g2 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> )
 
-State 5: <RecvOwner line 220, col 5 to line 236, col 98 of module EncounterRuns>
+State 5: <RecvOwner line 240, col 5 to line 256, col 104 of module EncounterRuns>
 /\ ctr = (g1 :> 1 @@ g2 :> 0)
 /\ own = (g1 :> "granted" @@ g2 :> "none")
 /\ num = (g1 :> (g1 :> 1 @@ g2 :> 0) @@ g2 :> (g1 :> 0 @@ g2 :> 0))
 /\ s2c = ( g1 :> <<>> @@
   g2 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> )
 
-State 6: <Roll line 142, col 5 to line 145, col 120 of module EncounterRuns>
+State 6: <Roll line 153, col 5 to line 157, col 126 of module EncounterRuns>
 /\ win = (g1 :> TRUE @@ g2 :> TRUE)
 /\ own = (g1 :> "granted" @@ g2 :> "seen")
 
-State 7: <ServerDrop line 291, col 5 to line 302, col 99 of module EncounterRuns>
+State 7: <ServerDrop line 327, col 5 to line 338, col 105 of module EncounterRuns>
 /\ nDrops = 1
 /\ sIn = (g1 :> TRUE @@ g2 :> FALSE)
 
-State 8: <WindowClose line 171, col 5 to line 175, col 125 of module EncounterRuns>
+State 8: <WindowClose line 190, col 5 to line 195, col 131 of module EncounterRuns>
 /\ win = (g1 :> FALSE @@ g2 :> TRUE)
 
-State 9: <ClientDrop line 308, col 5 to line 322, col 56 of module EncounterRuns>
+State 9: <ClientDrop line 345, col 5 to line 360, col 56 of module EncounterRuns>
 /\ unsettled = (g1 :> FALSE @@ g2 :> TRUE)
 /\ cState = (g1 :> "in" @@ g2 :> "out")
 /\ s2c = (g1 :> <<>> @@ g2 :> <<>>)
 
-State 10: <Rejoin line 325, col 5 to line 328, col 117 of module EncounterRuns>
+State 10: <Rejoin line 363, col 5 to line 366, col 123 of module EncounterRuns>
 /\ c2s = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "hello"]>>)
 /\ cState = (g1 :> "in" @@ g2 :> "joining")
 
-State 11: <SrvHello line 279, col 5 to line 284, col 115 of module EncounterRuns>
+State 11: <SrvHello line 315, col 5 to line 320, col 121 of module EncounterRuns>
 /\ sIn = (g1 :> TRUE @@ g2 :> TRUE)
 /\ c2s = (g1 :> <<>> @@ g2 :> <<>>)
 /\ s2c = (g1 :> <<>> @@ g2 :> <<[t |-> "welcome", s |-> <<g1>>]>>)
 
-State 12: <RecvWelcome line 242, col 5 to line 253, col 81 of module EncounterRuns>
+State 12: <RecvWelcome line 264, col 5 to line 276, col 81 of module EncounterRuns>
 /\ ctr = (g1 :> 1 @@ g2 :> 1)
 /\ unsettled = (g1 :> FALSE @@ g2 :> FALSE)
 /\ settled = (g1 :> FALSE @@ g2 :> TRUE)
@@ -89,27 +90,27 @@ State 12: <RecvWelcome line 242, col 5 to line 253, col 81 of module EncounterRu
 /\ cState = (g1 :> "in" @@ g2 :> "in")
 /\ s2c = (g1 :> <<>> @@ g2 :> <<>>)
 
-State 13: <Offer line 159, col 5 to line 163, col 120 of module EncounterRuns>
+State 13: <Offer line 171, col 5 to line 175, col 126 of module EncounterRuns>
 /\ own = (g1 :> "granted" @@ g2 :> "offered")
 /\ c2s = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "report"]>>)
 
-State 14: <SrvReport line 261, col 5 to line 265, col 112 of module EncounterRuns>
+State 14: <SrvReport line 297, col 5 to line 301, col 118 of module EncounterRuns>
 /\ spawns = {g1, g2}
 /\ c2s = (g1 :> <<>> @@ g2 :> <<>>)
 /\ s2c = ( g1 :> <<[g |-> g2, t |-> "spawned"], [g |-> g2, t |-> "owner", o |-> g2]>> @@
   g2 :> <<[g |-> g2, t |-> "owner", o |-> g2]>> )
 
-State 15: <RecvSpawned line 208, col 5 to line 215, col 103 of module EncounterRuns>
+State 15: <RecvSpawned line 228, col 5 to line 235, col 109 of module EncounterRuns>
 /\ ctr = (g1 :> 2 @@ g2 :> 1)
 /\ book = (g1 :> (g1 :> "none" @@ g2 :> "live") @@ g2 :> (g1 :> "live" @@ g2 :> "none"))
 /\ num = (g1 :> (g1 :> 1 @@ g2 :> 2) @@ g2 :> (g1 :> 1 @@ g2 :> 0))
 /\ s2c = ( g1 :> <<[g |-> g2, t |-> "owner", o |-> g2]>> @@
   g2 :> <<[g |-> g2, t |-> "owner", o |-> g2]>> )
 
-State 16: <RecvOwner line 220, col 5 to line 236, col 98 of module EncounterRuns>
+State 16: <RecvOwner line 240, col 5 to line 256, col 104 of module EncounterRuns>
 /\ s2c = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "owner", o |-> g2]>>)
 
-State 17: <RecvOwner line 220, col 5 to line 236, col 98 of module EncounterRuns>
+State 17: <RecvOwner line 240, col 5 to line 256, col 104 of module EncounterRuns>
 /\ nDrops = 1
 /\ ctr = (g1 :> 2 @@ g2 :> 2)
 /\ nTalks = 0
@@ -127,8 +128,9 @@ State 17: <RecvOwner line 220, col 5 to line 236, col 98 of module EncounterRuns
 /\ num = (g1 :> (g1 :> 1 @@ g2 :> 2) @@ g2 :> (g1 :> 1 @@ g2 :> 2))
 /\ cState = (g1 :> "in" @@ g2 :> "in")
 /\ s2c = (g1 :> <<>> @@ g2 :> <<>>)
+/\ held = (g1 :> FALSE @@ g2 :> FALSE)
 
-17533 states generated, 7259 distinct states found, 1238 states left on queue.
+17332 states generated, 7150 distinct states found, 1185 states left on queue.
 The depth of the complete state graph search is 17.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 01s at (2026-12-03 21:02:36)
+Finished in 01s at (2026-12-04 03:42:29)
