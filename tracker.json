@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T07:31:57+00:00",
+ "updated": "2026-12-04T08:41:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -553,8 +553,8 @@
    "title": "A grenade or explosion kill of Wolfgang at Drumlin Diner isn't shared: he stays alive in the other players' games",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Reproduced on the rig; fix in review",
+   "stage": 5,
+   "note": "Merged; the rig showed it fixed 3 of 3 times",
    "pr": 795
   },
   {
@@ -3579,8 +3579,8 @@
    "title": "Plugin fails to load (F4SE 'couldn't load plugin') on PCs without a recent VC++ 2015-2022 runtime",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Cause found: the plugin needs a newer Visual C++ runtime than the game; being fixed so it needs none",
+   "stage": 5,
+   "note": "Merged; loads on both rig machines without the runtime",
    "pr": 793
   },
   {
@@ -4055,8 +4055,8 @@
    "title": "Encounters: a run rolled just before a link failure is settled after the rejoin and never gives way, so both runs stay",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Reproduced on the rig"
   },
   {
    "id": "oadc",
