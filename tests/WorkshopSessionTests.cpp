@@ -1378,6 +1378,10 @@ TEST("workshop session: a piece of the world a friend moves moves in your world,
 	CHECK(carol.world.empty());
 }
 
+// The exterior cells either side of the edge at x = 4096 (grid x, y), for the carries below.
+constexpr std::pair<std::int32_t, std::int32_t> CELL_0{ 0, 0 };
+constexpr std::pair<std::int32_t, std::int32_t> CELL_1{ 1, 0 };
+
 TEST("workshop session: a piece of the world a friend carries into the next cell goes there in your world too, and stays there after a load and for a later joiner")
 {
 	constexpr std::uint32_t STATION = 0x001AB6B9;  // a crafting station the settlement came with, a few steps from a cell's edge
@@ -1403,7 +1407,7 @@ TEST("workshop session: a piece of the world a friend carries into the next cell
 	CHECK(bob.counts.ownRefused == 0);
 	CHECK(bob.counts.placed == 0);
 	const auto station = bob.own.at(STATION);
-	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+	CHECK(bob.world.at(station).cell == CELL_1);
 
 	// Moved again within its new cell: in place there. And back over the edge: into cell 0 again.
 	f.fake->Deliver(1, Report(Wall(STATION, 4500.0f)));
@@ -1418,7 +1422,7 @@ TEST("workshop session: a piece of the world a friend carries into the next cell
 	CHECK(bob.At(3900.0f) == 1);
 	CHECK(bob.world.size() == 1);
 	CHECK(bob.counts.movedOwnAcross == 2);
-	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 0, 0 });
+	CHECK(bob.world.at(station).cell == CELL_0);
 
 	// Over the edge once more, then Bob loads the save he made: his station stands where it was saved, in the cell it was
 	// saved in, and the report the server sends again after the load moves nothing.
@@ -1431,7 +1435,7 @@ TEST("workshop session: a piece of the world a friend carries into the next cell
 	bob.RunUntilIdle();
 	CHECK(bob.At(4300.0f) == 1);
 	CHECK(bob.world.size() == 1);
-	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+	CHECK(bob.world.at(station).cell == CELL_1);
 	CHECK(bob.counts.movedOwnAcross == 3);  // its three crossings: the load's report moved nothing
 
 	// Carol joins later with the station where her save has it: the server's book moves hers over the edge too.
@@ -1445,7 +1449,7 @@ TEST("workshop session: a piece of the world a friend carries into the next cell
 	CHECK(carol.At(4300.0f) == 1);
 	CHECK(carol.world.size() == 1);
 	CHECK(carol.counts.movedOwnAcross == 1);
-	CHECK(carol.world.at(carol.own.at(STATION)).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+	CHECK(carol.world.at(carol.own.at(STATION)).cell == CELL_1);
 }
 
 TEST("workshop session: a piece of the world carried into a cell yours can't see yet waits for that cell, then goes into it")
@@ -1471,7 +1475,7 @@ TEST("workshop session: a piece of the world carried into a cell yours can't see
 	CHECK(bob.At(4000.0f) == 0);
 	CHECK(bob.At(4300.0f) == 1);
 	CHECK(bob.counts.movedOwnAcross == 1);
-	CHECK(bob.world.at(bob.own.at(STATION)).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+	CHECK(bob.world.at(bob.own.at(STATION)).cell == CELL_1);
 }
 
 TEST("workshop session: a piece of the world moved where yours isn't loaded yet waits, and one you may not move stays put")
