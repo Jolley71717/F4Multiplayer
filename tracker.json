@@ -1,7 +1,7 @@
 {
  "release": "0.29.0",
  "known_issues": [],
- "updated": "2026-12-04T22:16:14+00:00",
+ "updated": "2026-12-04T22:17:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1451,8 +1451,8 @@
    "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Rig-tested: stays with its runner while down, gets up when the fight ends",
+   "stage": 5,
+   "note": "Merged; rig-tested",
    "pr": 808
   },
   {
