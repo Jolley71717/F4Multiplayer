@@ -1,7 +1,7 @@
 {
- "release": "0.28.0",
+ "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T08:54:10+00:00",
+ "updated": "2026-12-04T10:08:04+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -287,8 +287,8 @@
    "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 788
   },
   {
@@ -314,8 +314,8 @@
    "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Proven by code trace; fixed: builds and wires stay open through a failed link and are asked again after the rejoin. In review.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 789
   },
   {
@@ -561,8 +561,8 @@
    "title": "A grenade or explosion kill of Wolfgang at Drumlin Diner isn't shared: he stays alive in the other players' games",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged; the rig showed it fixed 3 of 3 times",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 795
   },
   {
@@ -650,6 +650,14 @@
    "stage": 1,
    "note": "Parked 2026-11-21 for the player's sync bugs; notes kept",
    "desc": "On the joiner's screen the host's Dogmeat squatted along instead of running. His copy was given a walk while the real dog moved at a run's pace. 0.9.0 makes the copy follow the real dog's speed. Walking looked right in testing; we still need to watch him follow a sprinting host."
+  },
+  {
+   "id": "3sqbe",
+   "title": "Encounters: a run past its window when its game's link fails, and a friend's roll at the same spot while it is out, both stay",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3sue",
@@ -1389,8 +1397,8 @@
    "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 788
   },
   {
@@ -1587,8 +1595,8 @@
    "title": "Shared workshop: a joiner gets another player's older move of a pre-placed piece (the server kept every mover's move)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Server kept each player's move of a pre-placed piece; now the latest wins. In review.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 790
   },
   {
@@ -1683,8 +1691,8 @@
    "title": "Hide comments that link outside downloads (Discord/file lockers)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "GitHub #741; waiting for vet (needs-vetting)",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 742
   },
   {
@@ -1734,8 +1742,8 @@
    "title": "Shared workshop: a workbench moved by one player (Chemistry Bench at Sanctuary) doesn't move in the other's game, while the other's moves and scraps do show (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed: a move across a cell edge now follows in the other game, both ways; survives save/load and reaches a later joiner. In review.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 790
   },
   {
@@ -2959,8 +2967,8 @@
    "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 788
   },
   {
@@ -3105,8 +3113,8 @@
    "title": "Neutral stand-in trails can hit actors for 0 damage (no inert copy room)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: proven on the rig, stand-in shots with no room for a harmless copy now pass through people.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 784
   },
   {
@@ -3219,8 +3227,8 @@
    "title": "TLA CI time limits near the job cap (334 of 350 min)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 794
   },
   {
@@ -3376,8 +3384,8 @@
    "title": "Save: 764's held refs let go off the main thread at a second save in one loading screen",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: holds a save's thread hands over are let go of by the next frame or before the next load, never at exit.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 787
   },
   {
@@ -3595,8 +3603,8 @@
    "title": "Plugin fails to load (F4SE 'couldn't load plugin') on PCs without a recent VC++ 2015-2022 runtime",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged; loads on both rig machines without the runtime",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 793
   },
   {
@@ -3904,8 +3912,8 @@
    "title": "Stand-in glides ~2 s in its sneak idle after a friend holsters mid sneak-walk; HolsterWatch takes the idle's fidget for a stride",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: a crouched stand-in with its weapon away gets its owner's speed; no restart at a holster or draw.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 786
   },
   {
@@ -4115,8 +4123,8 @@
    "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 788
   },
   {
@@ -4541,8 +4549,8 @@
    "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Merged: kept while the link is down, sent at the next welcome into the same session.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 788
   },
   {
@@ -4881,8 +4889,8 @@
    "title": "Host crash (engine only) re-entering Corvega after the rig's resurrect + resetinterior: MovementPlannerAgentNavmeshBounds::GetAgentType",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "The rig no longer raises dead raiders; two runs in a row passed.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 782
   },
   {
@@ -5101,8 +5109,8 @@
    "title": "Shared workshop: an answer later than 15 s leaves the piece twice in the server's book (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Reproduced on the rig; fixed: a late answer is still matched and adopted. In review.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 789
   },
   {
@@ -5187,8 +5195,8 @@
    "title": "Drops: a take judged not done is given back while the item is in the inventory (TLA+ finding)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged: a drop whose copy our own pickup took counts as taken.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 787
   },
   {
@@ -5878,8 +5886,8 @@
    "title": "Shared workshop: a build asked into a failing link vanishes (TLA+ finding)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Proven by code trace; fixed: builds and wires stay open through a failed link and are asked again after the rejoin. In review.",
+   "stage": 7,
+   "note": "Shipped in 0.28.1",
    "pr": 789
   },
   {
