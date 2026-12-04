@@ -44,6 +44,9 @@ on_end dc "$MOVER" "pad unplug"
 if ! _ws_in "$MOVER"; then
 	ws_enter_real "$MOVER" $BENCH || verdict VOID "the $MOVER's real E at its workbench opened no workshop mode ($ENTER_SAID; rollover '$ROLLOVER')"
 	say "the $MOVER is in workshop mode by its real E ($ENTER_SAID)"
+	# the first visit's tutorial box can open a moment after ws_enter_real looked (the VM's, every fresh game): it holds the
+	# player still, so it is closed (Enter) when it is up
+	sleep 2; menu_open "$MOVER" MessageBoxMenu && { rkey "$MOVER" "$VK_ENTER"; sleep 1; say "closed the message box over workshop mode (Enter)"; }
 fi
 # beside the piece, on the side away from the edge, facing it: by way of the open ground north of the bench (VIA, spots split by
 # commas; the bench itself stands in the straight line east from where its E is pressed)
