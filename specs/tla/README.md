@@ -2006,7 +2006,7 @@ link's latency), or at any time with `Stall`.
 | `book[g][h]` | our record of h's encounter spawn: `none`, `live`, `over` | `SpawnBook::Theirs`, `Encounters::TheirsOf` |
 | `num[g][h]`, `ctr[g]` | its number in our order; `num[g][g]` our run's first grant | `theirSeq`, `Run::grant`, `Book::seq` |
 | `copy[g][h]` | our copy of h's actor stands | `SpawnBook::Theirs` `local` |
-| `spawns` | the spawns the server holds | `spawns`, `actorOwners` (`Server.cpp:613`) |
+| `spawns` | the spawns the server holds | `spawns`, `actorOwners` (`Server.cpp:616`) |
 | `sIn`, `cState`, `c2s`, `s2c`, `nDrops` | each game's link, as in Workshop | - |
 
 Constants: `Games`, `Rollers` (who crosses a trigger), `Droppers` (whose link may fail), `RunAt`, `Near`, `Borderline`,
@@ -2027,11 +2027,11 @@ character), `Fight` (an actor can hurt its player before the run hears of an ear
 | `Place` | `Frame`'s copy walk (`Spawns.cpp:2690-2770`): `OwnMadeNpcAt` (1616-1645, asked at 2734) and `BaseOk` (2720) withhold; one placed stays |
 | `RecvSpawned` | `Session.cpp:873` -> `Spawns::Add` (`Spawns.cpp:2329-2391`), numbered at 2377 |
 | `RecvOwner` | `Session.cpp:831` -> `OnOwners` (`Spawns.cpp:2393-2440`): our grant numbered and taken (2422-2425), a friend's spawn nobody runs gone (2437) |
-| `RecvWelcome` | the welcome's spawns (`Server.cpp:2140-2145`, an `unordered_map`'s order), numbered as they come; then `Frame` (2640-2641) -> `SettleRunning` (1213-1245) -> `Book::Settle` (`Encounters.h:321-326`) |
-| `SrvReport` | `handleSpawn` (`Server.cpp:4318-4387`): kept, `kSpawned` to the others, `kActorOwners` to all (4384-4386) |
-| `SrvRelease` | `handleRelease` (`Server.cpp:4106-4130`) |
-| `SrvHello` | the welcome (`Server.cpp:2140-2145`); read once the old connection is gone |
-| `ServerDrop` | leave -> `releaseAll` (`Server.cpp:1553-1567`): the spawn erased, nobody runs it |
+| `RecvWelcome` | the welcome's spawns (`Server.cpp:2142-2147`, an `unordered_map`'s order), numbered as they come; then `Frame` (2640-2641) -> `SettleRunning` (1213-1245) -> `Book::Settle` (`Encounters.h:321-326`) |
+| `SrvReport` | `handleSpawn` (`Server.cpp:4344-4413`): kept, `kSpawned` to the others, `kActorOwners` to all (4410-4412) |
+| `SrvRelease` | `handleRelease` (`Server.cpp:4132-4157`) |
+| `SrvHello` | the welcome (`Server.cpp:2142-2147`); read once the old connection is gone |
+| `ServerDrop` | leave -> `releaseAll` (`Server.cpp:1556-1585`): the spawn erased, nobody runs it |
 | `ClientDrop`, `Rejoin` | `Session.cpp:1262` -> `Spawns::Reset` (`Spawns.cpp:2973-3023`): copies and records gone, `Book::Clear`, `ours.Clear`, `settleRuns = true` |
 
 Invariants, at rest (`Quiescent`: every game in, nothing in flight, every run shared and decided for good, nobody
@@ -2179,7 +2179,7 @@ sees only their own; the third-player half needs three games.
 ### 8. A rejoined game numbers the welcome's spawns in the map's order (3 games; harmless today)
 
 `EncounterRuns_Order.cfg`, `OrderAgreeAtRest`. The welcome lists the spawns the server holds from an `unordered_map`
-(`Server.cpp:2140-2145`), not in the order the server granted them, and the joiner numbers them in that order. Two
+(`Server.cpp:2142-2147`), not in the order the server granted them, and the joiner numbers them in that order. Two
 games then disagree on which of two friends' spawns came first. No decision turns on it today: the joiner's own grant
 always comes after the welcome, so every spawn in it is earlier than its runs whatever their order, and its runs met
 under way are settled. It would matter if the order were ever used between two friends' spawns (finding 1's suggested

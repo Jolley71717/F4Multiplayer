@@ -235,7 +235,7 @@ RecvOwner(g) ==
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<win, settled, hurt, unsettled, talk, spawns, sIn, cState, c2s, nDrops, nTalks>>
 
-\* kWelcome and the spawns the server holds, in its map's order (Server.cpp:2140-2145), each booked and numbered as it
+\* kWelcome and the spawns the server holds, in its map's order (Server.cpp:2142-2147), each booked and numbered as it
 \* comes, then the owners (all granted: nothing for the book). The first in-world frame after it settles what runs
 \* (Frame 2640-2641 -> SettleRunning 1213-1245 -> Book::Settle 321-326): a run of ours never stops from then on.
 RecvWelcome(g) ==
@@ -255,8 +255,8 @@ RecvWelcome(g) ==
 -----------------------------------------------------------------------------
 (* ---- the server ---- *)
 
-\* kReportSpawn (handleSpawn, Server.cpp:4318-4387): kept, kSpawned to the others, then kActorOwners to everyone, in
-\* one step (4384-4386). Limits are not reached here (32 a player, 128 a session).
+\* kReportSpawn (handleSpawn, Server.cpp:4344-4413): kept, kSpawned to the others, then kActorOwners to everyone, in
+\* one step (4410-4412). Limits are not reached here (32 a player, 128 a session).
 SrvReport(g) ==
     /\ c2s[g] # << >> /\ sIn[g] /\ Head(c2s[g]).t = "report"
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
@@ -264,7 +264,7 @@ SrvReport(g) ==
     /\ s2c' = SendAll([k \in Games |-> IF k = g THEN <<MOwner(g, g)>> ELSE <<MSpawned(g), MOwner(g, g)>>])
     /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks>>
 
-\* kReleaseActors (handleRelease 4106-4130): the spawn erased, kActorOwners nobody to everyone.
+\* kReleaseActors (handleRelease 4132-4157): the spawn erased, kActorOwners nobody to everyone.
 SrvRelease(g) ==
     /\ c2s[g] # << >> /\ sIn[g] /\ Head(c2s[g]).t = "release"
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
@@ -272,7 +272,7 @@ SrvRelease(g) ==
     /\ s2c' = IF g \in spawns THEN SendAll([k \in Games |-> <<MOwner(g, Nobody)>>]) ELSE s2c
     /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks>>
 
-\* kHello: the welcome with the spawns held now, in the map's order (an unordered_map, Server.cpp:613): any order. Read
+\* kHello: the welcome with the spawns held now, in the map's order (an unordered_map, Server.cpp:616): any order. Read
 \* once the server has let the old connection go (the game closes it as it notices the failure), so a rejoined game's
 \* spawn is a new one and never answered with its old self as owner.
 SrvHello(g) ==
@@ -286,7 +286,7 @@ SrvHello(g) ==
 -----------------------------------------------------------------------------
 (* ---- links ---- *)
 
-\* The server stops hearing g (leave -> releaseAll, Server.cpp:1553-1567): its spawn erased, nobody runs it.
+\* The server stops hearing g (leave -> releaseAll, Server.cpp:1556-1585): its spawn erased, nobody runs it.
 ServerDrop(g) ==
     /\ g \in Droppers /\ sIn[g]
     \* the same failure as the game's own when it noticed first (its hello not read yet); else a new one
