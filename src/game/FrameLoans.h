@@ -58,9 +58,10 @@ namespace FrameLoans
 	// (FrameLoan::MAX_FORFEITS; taken from our player when they have it again).
 	[[nodiscard]] bool IsLentItem(std::uint32_t a_base, std::string_view a_name);
 
-	// A copy of a friend's frame placed at a_at would stand in our player's way out of the frame a loaded save had them in,
-	// while the clean-up after that load sends them out of it (FrameLoan::KeepsClear): none is placed there, and one placed
-	// there goes (Spawns), until they are out.
+	// A copy of a friend's frame placed at a_at would stand in our player's way out of a borrowed frame they are being sent
+	// out of (FrameLoan::KeepsClear): the one a loaded save had them in, as the clean-up after that load sends them out, or
+	// one whose loan ended while its owner is still in the session (FrameLoan::SendsOut). None is placed there, and one
+	// placed there goes (Spawns), until they are out.
 	[[nodiscard]] bool KeepsClear(const RemoteEdits::Spot& a_at);
 
 	// A save or a load is coming (Spawns::DiscardCopies): the copy our player wears on loan is kept as it is.

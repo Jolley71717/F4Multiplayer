@@ -73,6 +73,8 @@ namespace RemotePlayers
 	[[nodiscard]] std::vector<Info> List();
 	// Whether anyone else is in the session (List copies them all; this is for every frame).
 	[[nodiscard]] bool Any();
+	// Whether player a_id is in the session (the server told us they joined, and not yet that they left).
+	[[nodiscard]] bool Has(std::uint32_t a_id);
 
 	// Where a player last said they were, if they are in our cell or worldspace; nothing otherwise.
 	[[nodiscard]] std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id);

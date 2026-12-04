@@ -1,8 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
-(Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 23 and seed 8288126935640944404 with 1 worker on 16 cores with 2048MB heap and 64MB offheap memory [pid: 126008] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\F4MP-wt-frameloan\specs\tla\FrameLoan.tla
+Running breadth-first search Model-Checking with fp 28 and seed -3469944345581700946 with 1 worker on 16 cores with 1820MB heap and 64MB offheap memory [pid: 12996] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-fix-frameloan\specs\tla\FrameLoan.tla
 Parsing file ~\AppData\Local\Temp\Integers.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -14,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module FrameLoan
-Starting... (2026-12-03 23:56:15)
+Starting... (2026-12-04 05:32:25)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 23:56:16.
+Finished computing initial states: 1 distinct state generated at 2026-12-04 05:32:26.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -24,4 +22,4 @@ Model checking completed. No error has been found.
 23094 states generated, 7040 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 32.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 02s at (2026-12-03 23:56:18)
+Finished in 03s at (2026-12-04 05:32:28)

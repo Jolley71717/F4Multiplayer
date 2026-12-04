@@ -40,6 +40,7 @@ namespace FrameLoans
 			Stage                       stage = Stage::kNone;
 			std::uint32_t               spawnId = 0;
 			std::uint32_t               owner = 0;
+			std::string                 ownerName;  // as the lend came
 			std::uint32_t               copy = 0;  // our copy of it, pressed on
 			std::uint32_t               base = 0;
 			RE::ObjectRefHandle         handle;
@@ -47,6 +48,12 @@ namespace FrameLoans
 			std::vector<FrameLoan::Tag> tags;       // the lent items as our copies of them are named
 			bool                        released = false;   // let go of by the save guard while worn: saved with our player
 			bool                        ownerless = false;  // its owner left (or the session ended) while we wore it: it goes at exit
+			// Ownerless with its owner still in the session (FrameLoan::SendsOut): our player last sent out of it then, and the
+			// first time, and how many times.
+			std::optional<Clock::time_point> sentOutAt;
+			std::optional<Clock::time_point> firstSentOutAt;
+			std::uint32_t                    sendOuts = 0;
+			bool                             stuckSaid = false;  // still in it SEND_OUT_LIMIT after the first: logged once
 			// Our player's own fusion cores (none of the lent ones) as they got in, by base: the engine moves one into the frame
 			// as the lent one runs down, and at most what they lost so is given back from it (GiveRest).
 			std::unordered_map<std::uint32_t, std::int32_t> ownCores;
@@ -192,7 +199,7 @@ namespace FrameLoans
 		Clock::time_point lastSaidAt{};
 		constexpr auto    SAY_AGAIN = std::chrono::seconds(3);
 
-		std::uint32_t asked = 0, refusedHere = 0, lentHere = 0, worn = 0, returned = 0, ownerlessEnds = 0, lentOut = 0, givenBack = 0, piecesWorn = 0, piecesKept = 0, piecesGiven = 0, movedBack = 0, cleanedUp = 0,
+		std::uint32_t asked = 0, refusedHere = 0, lentHere = 0, worn = 0, returned = 0, ownerlessEnds = 0, sentOutOwnerless = 0, lentOut = 0, givenBack = 0, piecesWorn = 0, piecesKept = 0, piecesGiven = 0, movedBack = 0, cleanedUp = 0,
 		              unnamedTaken = 0,  // lent items gathered by their base, their names lost (GatherUnnamed)
 		              forfeitsTaken = 0,
 		              stuckIn = 0;  // clean-ups after a load whose send-out never got our player out (FrameLoan::TakesWornBack)
@@ -546,7 +553,8 @@ namespace FrameLoans
 			}
 		}
 
-		void GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
+		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
+		std::string DescribeAround(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy);
 
 		// The lent items no name found (Gather from the copy and from our player first), taken from our copy all the same by
 		// their base (FrameLoan::TakeUnnamed): one stack of it, one item, each, and only a stack with the mods its copy was made
@@ -805,6 +813,43 @@ namespace FrameLoans
 				++returned;
 			}
 			borrowed = {};
+		}
+
+		// The owner of the frame our player wears on, its loan over, is in the session: it is theirs again, standing in their
+		// game and copied in ours, so our player is sent out of our copy (FrameLoan::SendsOut), and it goes, with the copies of
+		// the kit, as they get out (Frame: kOut, then Finish with no return). Copies of friends' frames near them are kept
+		// clear of them meanwhile (KeepsClear): the engine gets nobody out with a frame where they step back to.
+		void SendOutOfOwnerless(Clock::time_point a_now)
+		{
+			const FrameLoan::OwnerlessFacts facts{ .stage = borrowed.stage,
+				.ownerless = borrowed.ownerless,
+				.ownerHere = borrowed.owner != 0 && RemotePlayers::Has(borrowed.owner),
+				.in = PlayerIn(borrowed.copy) };
+			const auto sinceSent = borrowed.sentOutAt ? std::optional<Clock::duration>{ a_now - *borrowed.sentOutAt } : std::nullopt;
+			if (!FrameLoan::SendsOut(facts, sinceSent)) {
+				return;
+			}
+			const auto player = Player();
+			if (!player) {
+				return;
+			}
+			const bool first = !borrowed.firstSentOutAt;
+			if (first) {
+				borrowed.firstSentOutAt = a_now;
+			}
+			borrowed.sentOutAt = a_now;
+			++borrowed.sendOuts;
+			const bool sent = SendOut(player);
+			if (first) {
+				++sentOutOwnerless;
+				REX::INFO("FrameLoans: player {} is in the session and their frame {:08X} (our copy {:08X}), which our player wears, is lent to us no more; our player is sent out of it{} ({})",
+					borrowed.owner, borrowed.spawnId, borrowed.copy, sent ? "" : " (the call could not be made)", DescribeAround(player, CopyRef().get()));
+				Say(Text::Get("party.frame_loan_over"));
+			} else if (!borrowed.stuckSaid && a_now - *borrowed.firstSentOutAt >= FrameLoan::SEND_OUT_LIMIT) {
+				borrowed.stuckSaid = true;
+				REX::WARN("FrameLoans: our player is still in {:08X}, player {}'s frame lent to us no more, {} s after the first of {} send-outs ({})", borrowed.copy, borrowed.owner,
+					std::chrono::duration_cast<std::chrono::seconds>(a_now - *borrowed.firstSentOutAt).count(), borrowed.sendOuts, DescribeAround(player, CopyRef().get()));
+			}
 		}
 
 		// ---- the owner's side ----
@@ -1264,7 +1309,9 @@ namespace FrameLoans
 
 	bool KeepsClear(const RemoteEdits::Spot& a_at)
 	{
-		if (!cleanup || !cleanup->waitingOut) {
+		// The clean-up after a load sends them out, or a loan ended with its owner here does (SendOutOfOwnerless).
+		const bool sendingOut = borrowed.firstSentOutAt && borrowed.stage == Stage::kWorn && borrowed.ownerless;
+		if ((!cleanup || !cleanup->waitingOut) && !sendingOut) {
 			return false;
 		}
 		const auto at = SpotOf(Player());
@@ -1565,6 +1612,7 @@ namespace FrameLoans
 			return FrameLoan::KeepsAfterLend(borrowed.tags, a_object->GetFormID(), NameOf(a_extra), allNamed);
 		});
 		borrowed.owner = a_lending.ownerId;
+		borrowed.ownerName = owner;  // told as the loan ends, when they may be gone from the list already
 		borrowed.stage = Stage::kLent;
 		borrowed.since = Clock::now();
 		borrowed.lentAt = borrowed.since;
@@ -1602,7 +1650,10 @@ namespace FrameLoans
 		if (a_return.borrowerId != us || borrowed.spawnId != a_return.spawnId || !a_return.ended) {
 			return;  // our own return, heard back; or someone else's
 		}
-		// Ended by the server: its owner left, or their game let the frame go (a load).
+		// Ended by the server: its owner left, or their game let the frame go (a load, or their player got into it). The server
+		// tells everyone a player left before it ends their loans: an owner still here did not leave, and our player is sent
+		// out of it (Frame: SendOutOfOwnerless).
+		const bool ownerHere = RemotePlayers::Has(borrowed.owner);
 		switch (borrowed.stage) {
 		case Stage::kAsked:
 			borrowed = {};
@@ -1614,8 +1665,11 @@ namespace FrameLoans
 		case Stage::kOut:
 			if (!borrowed.ownerless) {
 				borrowed.ownerless = true;
-				REX::INFO("FrameLoans: player {}'s frame {:08X}, which our player wears, is theirs no more; it goes as they get out", borrowed.owner, borrowed.spawnId);
-				Say(Text::Format("party.frame_owner_left", { { "player", RemotePlayers::NameOf(borrowed.owner) } }));
+				REX::INFO("FrameLoans: player {}'s frame {:08X}, which our player wears, is theirs no more; it goes as they get out{}", borrowed.owner, borrowed.spawnId,
+					ownerHere ? " (they are still here: our player is sent out of it if still in it)" : " (they left)");
+				if (FrameLoan::SaysOwnerLeft(ownerHere)) {
+					Say(Text::Format("party.frame_owner_left", { { "player", borrowed.ownerName } }));  // gone from the list by now
+				}
 			}
 			break;
 		case Stage::kNone:
@@ -1673,6 +1727,8 @@ namespace FrameLoans
 			case FrameLoan::Step::kNone:
 				break;
 			}
+			// Worn on, its loan over, with its owner here: our player is sent out of it.
+			SendOutOfOwnerless(now);
 			// Finish (kReturn, kGiveUp) may have ended the loan: nothing of it is looked at then.
 			if (borrowed.stage == Stage::kWorn || borrowed.stage == Stage::kOut) {
 				ConfirmHeld(live, now, false);
@@ -1871,14 +1927,16 @@ namespace FrameLoans
 		case Stage::kOut:
 			if (!borrowed.ownerless) {
 				borrowed.ownerless = true;
-				REX::INFO("FrameLoans: the session ended while our player wears player {}'s frame {:08X}; it goes as they get out", borrowed.owner, borrowed.spawnId);
-				Say(Text::Format("party.frame_owner_left", { { "player", RemotePlayers::NameOf(borrowed.owner) } }));
+				// Its owner is most likely still in the session (a short link failure, and the rejoin that follows): not told they
+				// left (FrameLoan::SaysOwnerLeft). Back in with them there, our player is sent out of it (SendOutOfOwnerless).
+				REX::INFO("FrameLoans: the session ended while our player wears player {}'s frame {:08X}; it goes as they get out, or once we are back in with them", borrowed.owner,
+					borrowed.spawnId);
 			}
 			// The ids of the next session are not this one's: a new spawn under the id we hold would be taken for the frame lent
 			// to us (LentToUs), its copy never placed or moved while we wear on, and every press on a frame copy called busy.
-			// The copy and the tags are all Finish still needs.
+			// The copy and the tags are all Finish still needs, and its owner's player id: the server gives a player who comes
+			// back the same id (Hello::identity), so back in the same session it names them still (SendOutOfOwnerless).
 			borrowed.spawnId = 0;
-			borrowed.owner = 0;
 			break;
 		case Stage::kLent:
 			Finish(false, true, "the session ended");  // before Spawns lets the copy go
@@ -1893,8 +1951,8 @@ namespace FrameLoans
 
 	std::string Describe()
 	{
-		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{}",
-			static_cast<int>(borrowed.stage), borrowed.spawnId, borrowed.copy, borrowed.tags.size(), borrowed.held.size(), borrowed.ownerless, lent.size(), lentTo.size(), moves.size(), backs.size(), asked, refusedHere, lentHere, worn, returned, ownerlessEnds,
+		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{}",
+			static_cast<int>(borrowed.stage), borrowed.spawnId, borrowed.copy, borrowed.tags.size(), borrowed.held.size(), borrowed.ownerless, lent.size(), lentTo.size(), moves.size(), backs.size(), asked, refusedHere, lentHere, worn, returned, ownerlessEnds, sentOutOwnerless,
 			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "");
 	}
 }

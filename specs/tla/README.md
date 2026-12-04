@@ -2516,11 +2516,11 @@ gets in only from outside a loan; the borrower's whole kit is gathered or forfei
 
 `FrameLoan_Calm.cfg` (two games: the borrower asks twice, O's player uses the frame once, a loading screen in either game),
 `FrameLoan_Calm3.cfg` (three games, two borrowers) and `FrameLoan_Save.cfg` (the borrower puts the piece away, saves and
-loads, in the frame or out of it) pass every invariant on main: with a quick link and no link failure, the loan, the hide
-and the kit hold. `FrameLoan_Fixed.cfg` (two games, everything at once), `FrameLoan_Fixed3.cfg` (three games) and
+loads, in the frame or out of it) pass every invariant on main (fix `"sendout"`, which the code has now): with a quick
+link and no link failure, the loan, the hide and the kit hold. `FrameLoan_Fixed.cfg` (two games, everything at once), `FrameLoan_Fixed3.cfg` (three games) and
 `FrameLoan_Sim4.cfg` (four games, simulated) pass with both suggested fixes. Both findings need only two games.
 
-### 1. A suit worn on "ownerless" while its owner is in the session shows the frame twice (hypothesis)
+### 1. A suit worn on "ownerless" while its owner is in the session shows the frame twice (reproduced on the rig; fixed)
 
 `FrameLoan_Drop.cfg` (21 steps), `FrameLoan_OwnerDrop.cfg` (24 steps), `FrameLoan_OwnerLoad.cfg` (22 steps), all
 `FrameOnceAtRest`; `FrameLoan_Late.cfg` (`Slow`, 21 steps), `OneWearerAtRest`. Ownerless wear is meant for an owner who is
@@ -2553,6 +2553,20 @@ owner did not leave) sends its player out of it as the clean-up after a load doe
 and the suit and the kit copies go as they get out. The message to the player would then say the loan ended rather than
 that the owner left.
 
+Reproduced on the rig both ways (the borrower's `net drop`, and the owner's with the roles swapped): after the rejoin the
+borrower's game placed the frame's copy again beside its player still in the suit, and the owner's player got into their
+frame while the borrower wore its copy. Fixed in the code as `"sendout"`: `FrameLoans::Frame` sends our player out of an
+ownerless suit while its owner is in the session (`SendOutOfOwnerless`, `FrameLoan::SendsOut`: worn, ownerless, the owner
+known to `RemotePlayers`, our player in it; again every `SEND_OUT_EVERY`, 3 s), copies of friends' frames are kept clear
+of them meanwhile as after a load (`KeepsClear`), and the suit and the kit copies go as they get out (`Finish`, no return).
+`Reset` keeps the owner's player id (the server gives a player who comes back the same id), so the send-out follows our own
+rejoin; the owner's rejoin, their load and the late grant are sent out as the end or their welcome comes. The player is told
+the loan is over (`party.frame_loan_over`) as they are sent out, and that the owner left (`FrameLoan::SaysOwnerLeft`) only
+when the owner is gone as the server's end comes (the server sends kPlayerLeft before it ends their loans); our own
+session's end tells nothing. The models that run the code as it is now have `Fixes = {"sendout"}` (`Calm`, `Calm3`,
+`Save`, `Stuck`, and `FixToldAgain` with `toldagain`); `Drop`, `OwnerDrop`, `OwnerLoad` and `Late` keep `Fixes = {}`, the
+code as it was, and must still find the finding.
+
 Rig recipe (the borrower's link): the host's player parks a power armor frame of their own with a kit on it, the VM's player
 borrows it (E on its copy) and gets in. `net drop` on the VM (the session ends there and rejoins in about 5 s). YES when,
 after the rejoin, the VM's log has `the session ended while our player wears player <n>'s frame` and the frame's copy is
@@ -2565,14 +2579,15 @@ the VM's player still wears the suit and the VM's game shows a second frame wher
 
 ### 2. A loan granted after the borrower gave up its ask, and asked again, stays open with nobody in it (hypothesis)
 
-`FrameLoan_Stuck.cfg`, `LoanHeldAtRest`, 23 steps (`Slow`; finding 1's invariants are left out of this config, as the
-borrower is left in an ownerless suit). B asks for O's frame and gets no answer in 10 s (a stalled link or server), so B's
+`FrameLoan_Stuck.cfg`, `LoanHeldAtRest`, 24 steps with `"sendout"` (23 before it; `Slow`; finding 1's invariants are
+left out of this config, as they were when the borrower was left in an ownerless suit). B asks for O's frame and gets no answer in 10 s (a stalled link or server), so B's
 game gives the ask up (kReturnFrame, ended), and B's player presses E again: a second ask. The server reads the first ask,
 O lends, and the server grants it (kFrameLent to everyone) before B's give-up reaches it; the give-up then ends that loan
 (kFrameReturned, ended, to everyone), and the second ask is passed to O, lent and granted again. B's game takes the first
 kFrameLent (it asks for that frame) and its player gets in before the first kFrameReturned arrives; that end makes the
 suit ownerless, its spawn id kept. The second kFrameLent names the same spawn while B's stage is worn: "told again" and
-ignored (`FrameLoans.cpp:1495-1497`). B's player wears on ownerless and, as they get out, the suit goes with no return
+ignored (`FrameLoans.cpp:1495-1497`). B's player wears on ownerless (with `"sendout"`, O being here, B's game sends them
+out of it) and, as they get out, the suit goes with no return
 (an ownerless loan sends none: `Finish` 749). The server and O's game hold the second loan to B: O's player is kept out of
 their own frame ("lent to B") and nobody else can borrow it, until B presses E on it again and gives it back, B or O
 leaves, or O's game loads.
@@ -2599,7 +2614,7 @@ frame (`party.frame_is_lent`); NO otherwise in 10 tries.
   waits in `backs` (the frame's inventory not loaded) and a new kLoanAsked comes in the same frame the inventory loads
   (`Poll` runs before `FrameLoans::Frame`), the second return could raise the owner's piece's condition. Narrow and minor;
   conditions are not modelled.
-- The borrower's message on an ownerless end (`party.frame_owner_left`) names the owner as gone in every case, as in
+- (Fixed with finding 1.) The borrower's message on an ownerless end (`party.frame_owner_left`) named the owner as gone in every case, as in
   finding 1.
 
 ### Log events needed (FrameLoan)
@@ -2625,17 +2640,17 @@ drew):
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| `FrameLoan_Calm` | main, 2 games, 2 asks, the owner uses the frame once, 1 loading screen | pass | pass | 13,522 | 41 | 2 s |
-| `FrameLoan_Calm3` | main, 3 games, 2 borrowers asking once each, the owner uses it once, 1 loading screen | pass | pass | 228,353 | 52 | 21 s |
-| `FrameLoan_Save` | main, 2 games, the borrower puts the piece away, saves and loads | pass | pass | 7,040 | 32 | 2 s |
-| `FrameLoan_Drop` | main, 2 games, the borrower's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 503 | 21 steps | 1 s |
-| `FrameLoan_OwnerDrop` | main, 2 games, the owner's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 932 | 24 steps | 1 s |
-| `FrameLoan_OwnerLoad` | main, 2 games, the owner's game saves and loads once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 1,632 | 22 steps | 2 s |
-| `FrameLoan_Late` | main, 2 games, `Slow`, the owner uses the frame once | violates `OneWearerAtRest` | violates `OneWearerAtRest` | 3,226 | 21 steps | 2 s |
+| `FrameLoan_Calm` | main (`sendout`), 2 games, 2 asks, the owner uses the frame once, 1 loading screen | pass | pass | 13,522 | 41 | 5 s |
+| `FrameLoan_Calm3` | main (`sendout`), 3 games, 2 borrowers asking once each, the owner uses it once, 1 loading screen | pass | pass | 228,353 | 52 | 36 s |
+| `FrameLoan_Save` | main (`sendout`), 2 games, the borrower puts the piece away, saves and loads | pass | pass | 7,040 | 32 | 3 s |
+| `FrameLoan_Drop` | the code before `sendout`, 2 games, the borrower's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 503 | 21 steps | 1 s |
+| `FrameLoan_OwnerDrop` | the code before `sendout`, 2 games, the owner's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 932 | 24 steps | 1 s |
+| `FrameLoan_OwnerLoad` | the code before `sendout`, 2 games, the owner's game saves and loads once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 1,632 | 22 steps | 2 s |
+| `FrameLoan_Late` | the code before `sendout`, 2 games, `Slow`, the owner uses the frame once | violates `OneWearerAtRest` | violates `OneWearerAtRest` | 3,226 | 21 steps | 2 s |
 | `FrameLoan_FixSendOut` | 2 games, either link fails once, the owner loads once and uses the frame once, fix `sendout` | pass | pass | 219,195 | 47 | 16 s |
 | `FrameLoan_FixLate` | as `Late`, fix `sendout` | pass | pass | 5,163 | 29 | 2 s |
-| `FrameLoan_Stuck` | main, 2 games, `Slow`, 2 asks, 1 loading screen; finding 1's invariants left out | violates `LoanHeldAtRest` | violates `LoanHeldAtRest` | 5,072 | 23 steps | 2 s |
-| `FrameLoan_FixToldAgain` | as `Stuck`, fix `toldagain` | pass | pass | 7,304 | 31 | 2 s |
+| `FrameLoan_Stuck` | main (`sendout`), 2 games, `Slow`, 2 asks, 1 loading screen; finding 1's invariants left out | violates `LoanHeldAtRest` | violates `LoanHeldAtRest` | 5,547 | 24 steps | 3 s |
+| `FrameLoan_FixToldAgain` | as `Stuck`, fixes `sendout` and `toldagain` | pass | pass | 7,304 | 31 | 4 s |
 | `FrameLoan_Fixed` | 2 games, `Slow`, 2 asks, the owner uses the frame once, either link fails once, a load on each side, 1 loading screen, both fixes (CI) | pass | pass | 67,461,260 | 60 | 28 min 41 s |
 | `FrameLoan_Fixed3` | 3 games, 2 borrowers asking once each, `Slow`, the owner uses the frame once, the first borrower's link fails once, 1 loading screen, both fixes (CI) | pass | pass | 134,899,992 | 60 | 73 min 37 s |
 | `FrameLoan_Sim4` | 4 games, 3 borrowers, `Slow`, 3 asks, 2 link failures, 2 loads, 2 loading screens, both fixes; simulated, 20,000 runs of depth 100 | pass | pass | 1,154,368 checked | 100 | 35 s |

@@ -1159,7 +1159,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   answered ends the same way, so the owner's game forgets it): the frame stays where it stood, and a borrower still in
   it keeps it until they get out: the copy is theirs while they wear it (all the way in, only the engine's worn frame
   names it, `FriendFrame::Ours`), never buried from under them as its owner's game shares it again or the session ends,
-  and it goes with the copies once they are out. A save made in a borrowed frame keeps it and notes it in the co-save's `LOAN` record;
+  and it goes with the copies once they are out. That wear is for an owner who is gone: while the owner is in the
+  session (their game loaded or let the frame go, or a link failed and the borrower or the owner is back), their frame
+  stands again and they may use it, so the borrower's game sends its player out (again every 3 s until they are, no copy
+  of a friend's frame kept near them meanwhile) and tells them the loan is over; only a borrower whose owner is gone as
+  the end comes is told the owner left (`FrameLoan::SendsOut`, `SaysOwnerLeft`; the TLA+ model's fix `sendout`). A save made in a borrowed frame keeps it and notes it in the co-save's `LOAN` record;
   loaded again, the player is sent out (again until they are), the copies go, and their own pieces and cores in the
   frame go back to them. Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
   chest, a workbench, a vendor, the floor), on neither them nor the frame as the loan ended (by name, or from the frame
