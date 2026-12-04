@@ -1,6 +1,6 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 25 and seed 5826113039166175552 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 71636] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-world\specs\tla\Workshop.tla
+Running breadth-first search Model-Checking with fp 40 and seed 7224650917887560128 with 2 workers on 16 cores with 981MB heap and 64MB offheap memory [pid: 97160] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-workshop\specs\tla\Workshop.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -10,13 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module Workshop
-Starting... (2026-12-01 23:28:07)
+Starting... (2026-12-03 14:58:42)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-01 23:28:07.
+Finished computing initial states: 1 distinct state generated at 2026-12-03 14:58:42.
 Error: Invariant OnceAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
 /\ hCopyF = FALSE
+/\ fRep = FALSE
 /\ fReq = "none"
 /\ fPiece = "none"
 /\ h2s = <<>>
@@ -32,51 +33,53 @@ State 1: <Initial predicate>
 /\ s2c = <<>>
 /\ s2h = <<>>
 
-State 2: <FBuild line 85, col 5 to line 89, col 86 of module Workshop>
+State 2: <FBuild line 87, col 5 to line 91, col 92 of module Workshop>
 /\ fReq = "open"
 /\ fPiece = "pending"
 /\ asked = TRUE
 /\ c2s = <<[t |-> "req", p |-> F]>>
 
-State 3: <FExpire line 95, col 5 to line 100, col 93 of module Workshop>
+State 3: <FExpire line 97, col 5 to line 103, col 93 of module Workshop>
+/\ fRep = TRUE
 /\ fReq = "expired"
 /\ fPiece = "kept"
 /\ c2s = <<[t |-> "req", p |-> F], [t |-> "item", p |-> F]>>
 
-State 4: <SrvFromF line 225, col 5 to line 231, col 82 of module Workshop>
+State 4: <SrvFromF line 234, col 5 to line 240, col 82 of module Workshop>
 /\ c2s = <<[t |-> "item", p |-> F]>>
 /\ s2h = <<[t |-> "req", p |-> F]>>
 
-State 5: <SrvFromF line 225, col 5 to line 231, col 82 of module Workshop>
-/\ book = {F}
-/\ c2s = <<>>
-/\ s2h = <<[t |-> "req", p |-> F], [t |-> "item", p |-> F]>>
-
-State 6: <HRecvReq line 171, col 5 to line 176, col 88 of module Workshop>
+State 5: <HRecvReq line 179, col 5 to line 185, col 88 of module Workshop>
 /\ hPiece = "making"
-/\ s2h = <<[t |-> "item", p |-> F]>>
-
-State 7: <HFinish line 181, col 5 to line 185, col 93 of module Workshop>
-/\ h2s = <<[t |-> "ans", p |-> H], [t |-> "item", p |-> H]>>
-/\ hPiece = "built"
-
-State 8: <HRecvItem line 189, col 5 to line 192, col 93 of module Workshop>
 /\ s2h = <<>>
 
-State 9: <SrvFromH line 214, col 5 to line 220, col 82 of module Workshop>
-/\ h2s = <<[t |-> "item", p |-> H]>>
-/\ s2c = <<[t |-> "ans", p |-> H]>>
+State 6: <HFinish line 190, col 5 to line 194, col 93 of module Workshop>
+/\ h2s = <<[t |-> "item", p |-> H], [t |-> "ans", p |-> "made"]>>
+/\ hPiece = "built"
 
-State 10: <FRecvAns line 109, col 5 to line 121, col 80 of module Workshop>
-/\ s2c = <<>>
-
-State 11: <SrvFromH line 214, col 5 to line 220, col 82 of module Workshop>
-/\ h2s = <<>>
-/\ book = {H, F}
+State 7: <SrvFromH line 223, col 5 to line 229, col 82 of module Workshop>
+/\ h2s = <<[t |-> "ans", p |-> "made"]>>
+/\ book = {H}
 /\ s2c = <<[t |-> "item", p |-> H]>>
 
-State 12: <FRecvItem line 127, col 5 to line 130, col 99 of module Workshop>
+State 8: <FRecvItem line 135, col 5 to line 138, col 105 of module Workshop>
+/\ s2c = <<>>
+
+State 9: <SrvFromH line 223, col 5 to line 229, col 82 of module Workshop>
+/\ h2s = <<>>
+/\ s2c = <<[t |-> "ans", p |-> "made"]>>
+
+State 10: <SrvFromF line 234, col 5 to line 240, col 82 of module Workshop>
+/\ book = {H, F}
+/\ c2s = <<>>
+/\ s2h = <<[t |-> "item", p |-> F]>>
+
+State 11: <HRecvItem line 198, col 5 to line 201, col 93 of module Workshop>
+/\ s2h = <<>>
+
+State 12: <FRecvAns line 113, col 5 to line 129, col 80 of module Workshop>
 /\ hCopyF = FALSE
+/\ fRep = TRUE
 /\ fReq = "expired"
 /\ fPiece = "kept"
 /\ h2s = <<>>
@@ -92,7 +95,7 @@ State 12: <FRecvItem line 127, col 5 to line 130, col 99 of module Workshop>
 /\ s2c = <<>>
 /\ s2h = <<>>
 
-317 states generated, 150 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 15.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
-Finished in 00s at (2026-12-01 23:28:07)
+278 states generated, 135 distinct states found, 16 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-03 14:58:42)

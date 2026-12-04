@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <set>
 #include <span>
 #include <string>
@@ -66,9 +67,9 @@ TEST("shared workshop: a friend's game hands over under the host's rule in a ses
 	CHECK(!Serves(true, false, true));
 }
 
-TEST("shared workshop: requests are numbered from 1, answered once by number, expire unanswered, and know their pending pieces")
+TEST("shared workshop: requests are numbered on from where they start, answered once by number, expire unanswered, and know their pending pieces")
 {
-	Requests   requests;
+	Requests   requests{ 0 };  // (a known start: a game's own starts anywhere, Requests::FirstNumber)
 	const auto t0 = Clock::time_point{} + 1h;
 	const auto a = requests.Open(Op::kBuild, PIECE, BENCH, t0);
 	const auto b = requests.Open(Op::kWire, 0, BENCH, t0 + 1s);
@@ -296,7 +297,7 @@ TEST("shared workshop: a settler's job, supply line or move waiting is no piece 
 
 TEST("shared workshop: no more than MAX_PENDING requests wait at once")
 {
-	Requests requests;
+	Requests requests{ 0 };  // numbered from 1
 	for (std::size_t i = 0; i < MAX_PENDING; ++i) {
 		CHECK(requests.Open(Op::kBuild, 0xFF002000 + static_cast<std::uint32_t>(i), BENCH, {}));
 	}
@@ -1127,4 +1128,510 @@ TEST("shared workshop: a friend's E at a workbench of the host's settlement that
 	CHECK(!with([](BenchUse& a) { a.taughtNotOwned = true; }));       // the host's game refused a build there as not its settlement
 	CHECK(!with([](BenchUse& a) { a.hostSaysOwned = false; }));       // neither player owns it: vanilla's refusal
 	CHECK(!with([](BenchUse& a) { a.inWorkshopMode = true; }));       // already open
+}
+
+// ---- A failing link, a late answer and a request asked again (specs/tla/README.md, Workshop findings 1 to 3) -------------
+
+namespace
+{
+	Protocol::WorkshopRequest AskedBuild(std::uint32_t a_seq, std::uint32_t a_base = 0x0001F0A0)
+	{
+		Protocol::WorkshopRequest request;
+		request.seq = a_seq;
+		request.op = Op::kBuild;
+		request.workshop = BENCH;
+		request.base = a_base;
+		request.position = { 100.0f, 200.0f, 300.0f };
+		request.rotation = { 0.0f, 0.0f, 1.5f };
+		return request;
+	}
+
+	// The host's game as WorkshopSync's OnRequest answers a build or a wire: the facts it gathers from its world (its pieces by
+	// runtime id), the decision SharedWorkshop::AskedAgain makes of them, and its Served. Its game can reload (Served is
+	// empty then, its pieces kept), its player can scrap or move a piece, and a deleted piece's runtime id can go to another.
+	struct FakeHost
+	{
+		struct Piece
+		{
+			std::uint32_t        base = 0;
+			std::uint32_t        bench = BENCH;
+			std::array<float, 3> at{};
+			std::array<float, 3> rotation{};
+			bool                 copy = false;
+		};
+
+		struct Reply
+		{
+			Why           why = Why::kFailed;
+			std::uint32_t piece = 0;
+		};
+
+		Served                          served;
+		std::map<std::uint32_t, Piece>  world;  // what stands
+		std::uint32_t                   nextPiece = 0x00101000;
+		int                             builds = 0;
+		Again                           last = Again::kNew;
+
+		static bool Near(const std::array<float, 3>& a_a, const std::array<float, 3>& a_b)
+		{
+			const float dx = a_a[0] - a_b[0], dy = a_a[1] - a_b[1], dz = a_a[2] - a_b[2];
+			return dx * dx + dy * dy + dz * dz <= 4.0f * 4.0f;  // (WorkshopSync's ADOPT_RADIUS)
+		}
+
+		Reply Ask(Protocol::WorkshopRequest a_request, std::uint32_t a_player)
+		{
+			a_request.playerId = a_player;  // (the server sets it)
+			AgainFacts facts;
+			facts.served = served.MadeFor(a_request);
+			if (facts.served) {
+				const auto it = world.find(*facts.served);
+				facts.servedStands = it != world.end();
+				facts.servedFits = facts.servedStands && (a_request.op == Op::kWire || (it->second.base == a_request.base && !it->second.copy &&
+				                                                                         it->second.bench == a_request.workshop && Near(it->second.at, a_request.position)));
+			} else if (a_request.op == Op::kBuild) {
+				for (const auto& [id, piece] : world) {
+					if (piece.base == a_request.base && !piece.copy && piece.bench == a_request.workshop && Near(piece.at, a_request.position) &&
+						piece.rotation == a_request.rotation) {
+						facts.atSpot = id;
+						break;
+					}
+				}
+			}
+			const auto verdict = AskedAgain(a_request.op, facts);
+			last = verdict.what;
+			switch (verdict.what) {
+			case Again::kMadeThen:
+				served.Made(a_request, verdict.piece);
+				return { Why::kApplied, verdict.piece };
+			case Again::kGone:
+				return { Why::kNoSuchPiece, 0 };
+			case Again::kWait:
+				return { Why::kFailed, 0 };  // (not met here: nothing is held being made)
+			case Again::kNew:
+				break;
+			}
+			++builds;
+			world[++nextPiece] = Piece{ a_request.base, a_request.workshop, a_request.position, a_request.rotation };
+			served.Made(a_request, nextPiece);
+			return { Why::kApplied, nextPiece };
+		}
+
+		std::uint32_t Answer(const Protocol::WorkshopRequest& a_request, std::uint32_t a_player)
+		{
+			const auto reply = Ask(a_request, a_player);
+			return reply.why == Why::kApplied ? reply.piece : 0;
+		}
+
+		// A scrap of one of its pieces asked by a friend (a copy's scrap, or a withdraw): gone, or none such.
+		Why Scrap(const Protocol::WorkshopRequest& a_request) { return world.erase(a_request.target) > 0 ? Why::kApplied : Why::kNoSuchPiece; }
+
+		void Reload() { served.Clear(); }  // a load, or the game started again: what it made stands, its memory of it is gone
+	};
+}
+
+TEST("shared workshop: a build taken as refused after 15 s is still matched, once, when the host's late answer comes")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto build = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	const auto wire = requests.Open(Op::kWire, 0, BENCH, t0);
+	REQUIRE(build && wire);
+	requests.Asked(*build, AskedBuild(*build));
+	requests.Asked(*wire, Protocol::WorkshopRequest{ .seq = *wire, .op = Op::kWire, .workshop = BENCH });
+	CHECK(requests.Expire(t0 + ANSWER_WAIT).size() == 2);  // both taken as refused: the build is kept as ours (KeepOwn)
+	CHECK(!requests.Take(*build));                         // no longer open: before, the late answer was dropped here
+	CHECK(requests.Late() == 1);                           // the build is remembered; a wire's late answer needs nothing
+	const auto late = requests.TakeLate(*build);
+	REQUIRE(late);
+	CHECK(late->piece == PIECE);
+	CHECK(late->bench == BENCH);
+	CHECK(!requests.TakeLate(*build));  // once
+	CHECK(!requests.TakeLate(*wire));
+	// One never sent (kept back for its components: no request as asked) or dropped at a save is not remembered.
+	const auto held = requests.Open(Op::kBuild, OTHER, BENCH, t0);
+	REQUIRE(held);
+	CHECK(requests.Expire(t0 + ANSWER_WAIT).size() == 1);
+	CHECK(!requests.TakeLate(*held));
+	// At most MAX_LATE, the oldest forgotten first.
+	std::vector<std::uint32_t> seqs;
+	for (std::size_t i = 0; i < MAX_LATE + 2; ++i) {
+		const auto seq = requests.Open(Op::kBuild, PIECE + 16 + static_cast<std::uint32_t>(i), BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, AskedBuild(*seq));
+		seqs.push_back(*seq);
+	}
+	requests.Expire(t0 + ANSWER_WAIT);
+	CHECK(requests.Late() == MAX_LATE);
+	CHECK(!requests.TakeLate(seqs[0]));
+	CHECK(!requests.TakeLate(seqs[1]));
+	CHECK(requests.TakeLate(seqs.back()));
+	requests.Clear();
+	CHECK(requests.Late() == 0);
+}
+
+TEST("shared workshop: a link failure keeps a sent build and wire open, asked again as they were after the welcome; what loses nothing goes")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto build = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	const auto wire = requests.Open(Op::kWire, 0, BENCH, t0);
+	const auto scrap = requests.Open(Op::kScrap, OTHER, BENCH, t0);
+	const auto held = requests.Open(Op::kBuild, WIRE, BENCH, t0);  // kept back for its components: never sent
+	REQUIRE(build && wire && scrap && held);
+	const auto asked = AskedBuild(*build);
+	requests.Asked(*build, asked);
+	requests.Asked(*wire, Protocol::WorkshopRequest{ .seq = *wire, .op = Op::kWire, .workshop = BENCH, .wireFrom = 1, .wireTo = 2 });
+
+	const auto loss = requests.LinkLost([](std::uint32_t) { return true; });
+	CHECK(loss.kept == 2);
+	CHECK(loss.forgotten == 1);
+	REQUIRE(loss.dropBuilds.size() == 1);  // its piece goes, as before
+	CHECK(loss.dropBuilds[0].piece == WIRE);
+	CHECK(requests.IsPending(PIECE));  // the piece stays, still waiting: never dropped as the link went (before, it was)
+	CHECK(!requests.IsPending(OTHER));
+	CHECK(requests.Pieces() == std::vector<std::uint32_t>{ PIECE });  // leaving for good still takes it
+
+	// While the game is out nothing expires (no frames in a session); after the welcome both go again, unchanged, once.
+	const auto again = requests.Resend(t0 + 40s);
+	REQUIRE(again.size() == 2);
+	CHECK(again[0].first == *build);
+	CHECK(again[0].second == asked);
+	CHECK(again[1].first == *wire);
+	CHECK(again[1].second.wireTo == 2);
+	CHECK(requests.Resend(t0 + 41s).empty());
+	CHECK(requests.Expire(t0 + 40s + ANSWER_WAIT - 1ms).empty());  // the wait starts again at the resend
+	CHECK(requests.Take(*build));
+}
+
+TEST("shared workshop: a link failure asks again a build taken as refused whose piece is still ours, as reported; it stays ours at a save and as we leave")
+{
+	Requests   requests;
+	const auto t0 = Clock::time_point{} + 1h;
+	const auto kept = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	const auto changed = requests.Open(Op::kBuild, OTHER, BENCH, t0);
+	REQUIRE(kept && changed);
+	requests.Asked(*kept, AskedBuild(*kept));
+	requests.Asked(*changed, AskedBuild(*changed));
+	CHECK(requests.Expire(t0 + ANSWER_WAIT).size() == 2);  // both kept as ours and reported (into a link that had failed unnoticed)
+
+	// The failure noticed: the one still standing as kept is asked again; the one the player scrapped since stays as it is.
+	const auto loss = requests.LinkLost([](std::uint32_t a_piece) { return a_piece == PIECE; });
+	CHECK(loss.reasked == 1);
+	CHECK(requests.Late() == 0);
+	CHECK(requests.IsPending(PIECE));
+	CHECK(requests.IsReported(PIECE));  // in the book as ours: a scrap of it meanwhile is reported
+	CHECK(!requests.IsPending(OTHER));
+	CHECK(requests.Pieces().empty());      // ours: leaving never deletes it ...
+	CHECK(requests.DropBuilds().empty());  // ... nor does a save
+	const auto again = requests.Resend(t0 + 30s);
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].first == *kept);
+	const auto answered = requests.Take(*kept);
+	REQUIRE(answered);
+	CHECK(answered->reported);  // adopted, our own report of it is withdrawn
+	// Unanswered again, it is remembered again for a late answer.
+	const auto twice = requests.Open(Op::kBuild, WIRE, BENCH, t0);
+	REQUIRE(twice);
+	requests.Asked(*twice, AskedBuild(*twice));
+	requests.Expire(t0 + ANSWER_WAIT);
+	requests.LinkLost([](std::uint32_t) { return true; });
+	requests.Resend(t0 + 30s);
+	CHECK(requests.Expire(t0 + 30s + ANSWER_WAIT).size() == 1);
+	const auto lateAgain = requests.TakeLate(*twice);
+	REQUIRE(lateAgain);
+	CHECK(lateAgain->reported);
+}
+
+TEST("shared workshop: the host's game answers a request it made again with the same piece, never making it twice")
+{
+	Served served;
+	auto   request = AskedBuild(7);
+	request.playerId = 2;
+	CHECK(!served.MadeFor(request));
+	served.Made(request, 0x00101001);
+	CHECK(served.MadeFor(request) == 0x00101001u);
+	auto otherPlayer = request;
+	otherPlayer.playerId = 3;
+	CHECK(!served.MadeFor(otherPlayer));
+	auto restarted = request;  // the friend's game started anew: its number 7 is another request
+	restarted.position[0] += 64.0f;
+	CHECK(!served.MadeFor(restarted));
+	served.Made(request, 0);  // nothing made: nothing kept (a refusal is judged again)
+	CHECK(served.MadeFor(request) == 0x00101001u);
+	for (std::uint32_t seq = 100; seq < 100 + Served::MAX_SERVED; ++seq) {
+		auto more = AskedBuild(seq);
+		more.playerId = 2;
+		served.Made(more, seq);
+	}
+	CHECK(served.Size() == Served::MAX_SERVED);
+	CHECK(!served.MadeFor(request));  // the oldest went
+	served.Clear();
+	CHECK(served.Size() == 0);
+}
+
+TEST("shared workshop: a build asked again that the host made and has scrapped since: ours goes")
+{
+	const auto gone = Judge(Op::kBuild, Why::kNoSuchPiece);
+	CHECK(gone.outcome == Outcome::kDrop);
+	CHECK(!gone.benchNotOwned);
+	CHECK(Judge(Op::kWire, Why::kNoSuchPiece).outcome == Outcome::kNothing);  // a wire's own refusal, as before
+}
+
+TEST("shared workshop: neither a lost request, a lost answer nor a late one leaves a piece missing or made twice")
+{
+	const auto t0 = Clock::time_point{} + 1h;
+	constexpr std::uint32_t FRIEND = 2;
+	// The request lost with the link (finding 2): asked again after the welcome, built once.
+	{
+		Requests requests;
+		FakeHost host;
+		const auto seq = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, AskedBuild(*seq));
+		requests.LinkLost([](std::uint32_t) { return false; });
+		for (const auto& [number, request] : requests.Resend(t0 + 25s)) {
+			CHECK(host.Answer(request, FRIEND) != 0);
+			CHECK(requests.Take(number));
+		}
+		CHECK(host.builds == 1);
+		CHECK(requests.Size() == 0);
+	}
+	// The host built it and its answer was lost with the link: asked again, answered again with the same piece.
+	{
+		Requests requests;
+		FakeHost host;
+		const auto seq = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, AskedBuild(*seq));
+		const auto first = host.Answer(AskedBuild(*seq), FRIEND);  // its answer never arrives
+		requests.LinkLost([](std::uint32_t) { return false; });
+		const auto again = requests.Resend(t0 + 25s);
+		REQUIRE(again.size() == 1);
+		CHECK(host.Answer(again[0].second, FRIEND) == first);
+		CHECK(host.builds == 1);
+	}
+	// The host slower than 15 s (finding 1): its answer matched late; the same with the link failing too (finding 3).
+	for (const bool failsToo : { false, true }) {
+		Requests requests;
+		FakeHost host;
+		const auto seq = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, AskedBuild(*seq));
+		CHECK(requests.Expire(t0 + ANSWER_WAIT).size() == 1);  // kept as ours, reported
+		const auto made = host.Answer(AskedBuild(*seq), FRIEND);
+		if (!failsToo) {
+			const auto late = requests.TakeLate(*seq);
+			REQUIRE(late);  // adopted as the copy of `made`, our report withdrawn
+			CHECK(made != 0);
+		} else {
+			requests.LinkLost([](std::uint32_t a_piece) { return a_piece == PIECE; });
+			const auto again = requests.Resend(t0 + 40s);
+			REQUIRE(again.size() == 1);
+			CHECK(host.Answer(again[0].second, FRIEND) == made);
+			const auto answered = requests.Take(again[0].first);
+			REQUIRE(answered);
+			CHECK(answered->reported);
+		}
+		CHECK(host.builds == 1);
+	}
+}
+
+TEST("shared workshop: what the host's game answers a build or wire asked of it (AskedAgain)")
+{
+	CHECK(AskedAgain(Op::kBuild, { .beingMade = true, .served = 5u, .servedStands = true, .servedFits = true }).what == Again::kWait);
+	const auto then = AskedAgain(Op::kBuild, { .served = 5u, .servedStands = true, .servedFits = true });
+	CHECK(then.what == Again::kMadeThen);
+	CHECK(then.piece == 5u);
+	CHECK(AskedAgain(Op::kBuild, { .served = 5u, .servedStands = true, .servedFits = false }).what == Again::kGone);  // its id another piece's now
+	CHECK(AskedAgain(Op::kBuild, { .served = 5u }).what == Again::kGone);                                           // scrapped or stored
+	CHECK(AskedAgain(Op::kWire, { .served = 6u }).what == Again::kGone);
+	const auto spot = AskedAgain(Op::kBuild, { .atSpot = 9u });
+	CHECK(spot.what == Again::kMadeThen);
+	CHECK(spot.piece == 9u);
+	CHECK(AskedAgain(Op::kWire, { .atSpot = 9u }).what == Again::kNew);  // (a wire has no spot of its own)
+	CHECK(AskedAgain(Op::kBuild, {}).what == Again::kNew);
+}
+
+TEST("shared workshop: a build asked again after the host's game reloaded or started again is answered with the piece made then, never made twice")
+{
+	FakeHost   host;
+	const auto request = AskedBuild(41);
+	const auto first = host.Answer(request, 2);  // its answer lost
+	REQUIRE(first != 0);
+	host.Reload();
+	const auto again = host.Ask(request, 2);
+	CHECK(again.why == Why::kApplied);
+	CHECK(again.piece == first);
+	CHECK(host.last == Again::kMadeThen);
+	CHECK(host.builds == 1);
+	// Another object at that spot, the same one turned, or a copy of a friend's there is no answer: made.
+	CHECK(host.Answer(AskedBuild(42, 0x0001F0A1), 2) != first);
+	auto turned = AskedBuild(43);
+	turned.rotation[2] = 0.5f;
+	CHECK(host.Answer(turned, 2) != first);
+	CHECK(host.builds == 3);
+	FakeHost copies;
+	copies.world[0x00102000] = FakeHost::Piece{ .base = 0x0001F0A0, .at = { 100.0f, 200.0f, 300.0f }, .rotation = { 0.0f, 0.0f, 1.5f }, .copy = true };
+	CHECK(copies.Answer(AskedBuild(44), 2) != 0x00102000u);
+	CHECK(copies.builds == 1);
+}
+
+TEST("shared workshop: a build asked again whose piece's runtime id went to another piece, or whose piece was moved, is answered as gone, never as that piece")
+{
+	const auto request = AskedBuild(7);
+	{
+		FakeHost   host;
+		const auto made = host.Answer(request, 2);
+		REQUIRE(made != 0);
+		host.world.erase(made);                                                                   // scrapped by the host's player
+		host.world[made] = FakeHost::Piece{ .base = 0x0002ABCD, .at = { 900.0f, 900.0f, 0.0f } };  // its id another piece's now
+		const auto reply = host.Ask(request, 2);
+		CHECK(reply.why == Why::kNoSuchPiece);
+		CHECK(reply.piece == 0);
+		CHECK(host.last == Again::kGone);
+		CHECK(host.builds == 1);
+		CHECK(Judge(Op::kBuild, reply.why).outcome == Outcome::kDrop);  // the friend's piece goes, as the host's did
+	}
+	{
+		FakeHost   host;  // the same object under the id, elsewhere: moved by the host's player, or another piece of it
+		const auto made = host.Answer(request, 2);
+		host.world[made].at[0] += 300.0f;
+		CHECK(host.Ask(request, 2).why == Why::kNoSuchPiece);
+		CHECK(host.builds == 1);
+	}
+	{
+		FakeHost   host;  // scrapped, nothing under the id
+		const auto made = host.Answer(request, 2);
+		host.world.erase(made);
+		CHECK(host.Ask(request, 2).why == Why::kNoSuchPiece);
+		CHECK(host.builds == 1);
+	}
+}
+
+TEST("shared workshop: a friend's game numbers its requests from anywhere each time it starts, so the host's memory of its last game's numbers is not met")
+{
+	for (int i = 0; i < 16; ++i) {
+		CHECK(Requests::FirstNumber() < (1u << 30));
+	}
+	const auto t0 = Clock::time_point{} + 1h;
+	FakeHost   host;
+	Requests   before{ 0 };  // the friend's first game (numbered from 1 here, to show the worst case)
+	const auto first = before.Open(Op::kBuild, PIECE, BENCH, t0);
+	REQUIRE(first);
+	const auto made = host.Answer(AskedBuild(*first), 2);
+	Requests   after;  // the friend's game started again, the same player: a build of another object at the same spot
+	const auto next = after.Open(Op::kBuild, OTHER, BENCH, t0);
+	REQUIRE(next);
+	CHECK(*next != *first);  // (one start in 2^30 meets it)
+	CHECK(host.Answer(AskedBuild(*next, 0x0001F0A1), 2) != made);
+	CHECK(host.builds == 2);
+}
+
+TEST("shared workshop: a build kept as ours is matched by the host's late answer however late, and asked again after a link failure however long ago it was kept")
+{
+	const auto t0 = Clock::time_point{} + 1h;
+	Requests   requests;
+	const auto seq = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+	REQUIRE(seq);
+	requests.Asked(*seq, AskedBuild(*seq));
+	requests.Expire(t0 + ANSWER_WAIT);
+	requests.Expire(t0 + 10h);  // (no age forgets it: only MAX_LATE does)
+	CHECK(requests.Late() == 1);
+	CHECK(requests.LinkLost([](std::uint32_t) { return true; }).reasked == 1);
+	REQUIRE(requests.Resend(t0 + 10h).size() == 1);
+	CHECK(requests.Expire(t0 + 10h + ANSWER_WAIT).size() == 1);
+	CHECK(requests.TakeLate(*seq));
+}
+
+TEST("shared workshop: a piece kept as ours counts as changed once it was moved, turned, wired or built on since")
+{
+	const WorkshopMove::Transform at{ { 100.0f, 200.0f, 300.0f }, { 0.0f, 0.0f, 1.5f }, 1.0f };
+	const KeptAs                  kept{ at, false, false, false };
+	CHECK(!ChangedSinceKept(kept, at, false, false, false));
+	auto moved = at;
+	moved.position[0] += 10.0f;
+	CHECK(ChangedSinceKept(kept, moved, false, false, false));
+	auto turned = at;
+	turned.rotation[2] += 0.5f;
+	CHECK(ChangedSinceKept(kept, turned, false, false, false));
+	CHECK(ChangedSinceKept(kept, at, true, false, false));  // on a grid now
+	CHECK(ChangedSinceKept(kept, at, false, true, false));  // wired now
+	CHECK(ChangedSinceKept(kept, at, false, false, true));  // a piece snapped onto it now
+	const KeptAs asPlaced{ at, true, false, true };         // snapped to a powered piece, and onto, as it was placed: as kept
+	CHECK(!ChangedSinceKept(asPlaced, at, true, false, true));
+	CHECK(ChangedSinceKept(asPlaced, at, true, true, true));
+}
+
+TEST("shared workshop: the host's piece made for a build kept as ours: ours adopted as it was, the host's asked to go if ours changed, nothing if ours is gone")
+{
+	CHECK(OnHostsMade(KeptNow::kAsKept) == HostsMade::kAdopt);
+	CHECK(OnHostsMade(KeptNow::kChanged) == HostsMade::kWithdraw);
+	CHECK(OnHostsMade(KeptNow::kGone) == HostsMade::kNothing);
+	CHECK(Withdrawn(Why::kApplied));
+	CHECK(Withdrawn(Why::kNoSuchPiece));  // gone already: as good
+	for (const auto why : { Why::kNotAllowed, Why::kPieceBusy, Why::kNoAnswer, Why::kHostAway, Why::kFailed }) {
+		CHECK(!Withdrawn(why));  // both stand, said
+	}
+}
+
+TEST("shared workshop: the host's piece is asked to go as a scrap of it, naming no piece of ours as waiting, kept through a link failure")
+{
+	const auto t0 = Clock::time_point{} + 1h;
+	Requests   requests;
+	const auto seq = requests.OpenWithdraw(PIECE, 0x00101234, BENCH, t0);
+	REQUIRE(seq);
+	const auto open = requests.Find(*seq);
+	REQUIRE(open);
+	CHECK(open->op == Op::kScrap);
+	CHECK(open->withdrawFor == PIECE);
+	REQUIRE(open->asked);
+	CHECK(open->asked->op == Op::kScrap);
+	CHECK(open->asked->seq == *seq);
+	CHECK(open->asked->workshop == BENCH);
+	CHECK(open->asked->target == 0x00101234u);
+	CHECK(!requests.IsPending(PIECE));  // ours stays free to move, wire or scrap
+	CHECK(requests.Pieces().empty());   // and nothing of ours goes at a save or as we leave
+	CHECK(requests.LinkLost([](std::uint32_t) { return true; }).kept == 1);
+	const auto again = requests.Resend(t0 + 30s);
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].first == *seq);
+	CHECK(again[0].second.target == 0x00101234u);
+	const auto expired = requests.Expire(t0 + 30s + ANSWER_WAIT);
+	REQUIRE(expired.size() == 1);
+	CHECK(expired[0].second.withdrawFor == PIECE);  // unanswered: told apart from a player's own scrap (no notice), both stand
+	CHECK(requests.Late() == 0);
+}
+
+TEST("shared workshop: a build kept as ours and changed since, which the host's game made after all, stands once: the host's piece goes")
+{
+	const auto t0 = Clock::time_point{} + 1h;
+	for (const bool linkFails : { false, true }) {
+		Requests requests;
+		FakeHost host;
+		const auto seq = requests.Open(Op::kBuild, PIECE, BENCH, t0);
+		REQUIRE(seq);
+		requests.Asked(*seq, AskedBuild(*seq));
+		requests.Expire(t0 + ANSWER_WAIT);  // kept as ours, reported; then the player moves it
+		const auto made = host.Answer(AskedBuild(*seq), 2);
+		REQUIRE(made != 0);
+		std::optional<Pending> ours;
+		if (!linkFails) {
+			ours = requests.TakeLate(*seq);  // the late answer
+		} else {
+			REQUIRE(requests.LinkLost([](std::uint32_t) { return true; }).reasked == 1);  // changed, still ours: asked again
+			const auto again = requests.Resend(t0 + 40s);
+			REQUIRE(again.size() == 1);
+			CHECK(host.Answer(again[0].second, 2) == made);
+			ours = requests.Take(again[0].first);
+		}
+		REQUIRE(ours);
+		REQUIRE(OnHostsMade(KeptNow::kChanged) == HostsMade::kWithdraw);
+		const auto withdraw = requests.OpenWithdraw(ours->piece, made, ours->bench, t0 + 41s);
+		REQUIRE(withdraw);
+		const auto reply = host.Scrap(*requests.Find(*withdraw)->asked);
+		CHECK(Withdrawn(reply));
+		CHECK(requests.Take(*withdraw));
+		CHECK(host.world.empty());  // the server keeps ours alone
+		CHECK(Withdrawn(host.Scrap(Protocol::WorkshopRequest{ .op = Op::kScrap, .workshop = BENCH, .target = made })));  // asked again: gone already
+	}
 }

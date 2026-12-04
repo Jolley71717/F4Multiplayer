@@ -6001,7 +6001,34 @@ finishes the pieces it has made whose 3D is there (unless it holds a piece of it
 and refuses the rest, and a friend's pending pieces go, with the destroyed event, as on leaving. Their requests stay open,
 marked dropped (`Requests::DropBuilds`; `wsmode` counts them as `dropped=`, not `pending=`), so the host's late answer is still
 matched: an "applied" finds ours dropped and lets the host's copy come on its own, and a dropped piece is never adopted or
-reported (its runtime id may name another reference by then). The budget is taken out only for what the engine counted in: an adopted
+reported (its runtime id may name another reference by then).
+
+A failing link, a late answer and a request asked again (since 0.29.0; specs/tla/README.md, Workshop findings 1 to 3). A
+link failure is not leaving: a build or a wire that was sent stays open through it, its piece standing, and the first
+frame after the welcome asks it again, unchanged and under its number (`Requests::LinkLost`, `Resend`;
+`ResendAfterFailure`). Either the request or its answer may be what was lost, so the host's game remembers what it made
+for each request (`SharedWorkshop::Served`: who asked, the number and the whole request, the last 1024) and answers one
+asked again with the same piece, never making it twice; one still being made is answered once it is, and one made and
+scrapped or stored since is answered `kNoSuchPiece`, on which the friend's piece goes (`Outcome::kDrop`). The piece it
+remembers counts only while it still stands as the same object, at that bench, near the asked spot (a deleted piece's
+runtime id can go to another); otherwise it is gone. With no memory of a build (`Served` is cleared at every load and
+empty in a game started again) the host's game looks for its own piece of the same object at the asked spot, turned the
+same, at that bench (`OurPieceAtSpot`), and answers with it rather than making a second (`SharedWorkshop::AskedAgain`
+decides; `answeredAtSpot` counts it). A friend's game numbers its requests from a random start each time it starts
+(`Requests::FirstNumber`), so the host's memory of its last game's numbers is not met. A refusal is not kept: asked
+again, it is judged again. A build taken as refused after 15 s is remembered (`Requests::TakeLate`, the last
+64, however late): an "applied" that comes later never leaves the piece standing twice (`SharedWorkshop::OnHostsMade`,
+by `KeptStateOf`). Ours as it was kept is adopted, and `Adopt` withdraws our own report of it first (a scrap of ours).
+Ours moved, turned, wired or built on since (`SharedWorkshop::ChangedSinceKept`) stays ours, reported again as it
+stands, and the host's piece is asked to go instead: a scrap of it, the request a friend's scrap of a copy is
+(`Requests::OpenWithdraw`, `WithdrawHosts`; no protocol change), so the player's move is not undone and their wires and
+what stands on it stay on a piece of theirs. Refused (the host's game lets no friend scrap there) or unanswered, both
+stand, said (a WARN, `lateLeft`). Ours scrapped or stored since leaves the host's alone. At a link failure such a piece,
+still standing as ours (as kept or changed), is asked again too, as reported (its report may have gone into the dead
+link, or the host's answer), and its answer is taken the same way.
+Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
+them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
+still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, or lost by dev `wsmode lose`, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
 build and a detached wire (`Budget::RemoveObject` 2195108), never a copy a wire's end was linked to (the engine's wire
 placement counts the wire alone and only links the ends). And the budget's totals are workshop mode's globals, loaded from a
 workbench only when workshop mode is entered there (`Workshop::Budget::Initialize` 2195106 reads the bench's maximum and
@@ -6174,7 +6201,7 @@ and move requests:
 
 **Dev and rig.** `wsmode [on|off|host]` forces the rule in one game (and shows the counters); `wsmode hold|serve` on the host's
 game takes friends' requests without making or answering them until served, or until the session ends (the rig's save in the
-pending window); `workshop` shows what workshop mode holds (`held=`, `heldBase=`: a new piece's ghost or a grabbed piece, 0
+pending window); `wsmode lose` makes builds and wires and never sends their answers (a lost answer; `serve` ends it); `workshop` shows what workshop mode holds (`held=`, `heldBase=`: a new piece's ghost or a grabbed piece, 0
 otherwise; `newItem=`, `editing=`), what it highlights (`selected=`) and whether the ghost may be put down (`canPlace=`);
 `turnto <ref> <ms> aim [dz]` points the camera at the middle of a reference's 3D, as the pick casts its ray, and
 `turnto <ref> <ms> aim node <i> [dz]` at the middle of one node of it; `nodes <ref>` lists that 3D's nodes (each one's bound

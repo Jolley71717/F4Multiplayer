@@ -4140,6 +4140,202 @@ _sws_cleanup() {
 	bash "$RIG/cleanup.sh" run "$A_OUT/ws-placed-host.txt" >> "$A_OUT/cleanup.log" 2>&1
 }
 
+# ---- the shared workshop over a failing link: a late answer, a link dropped while a build is asked, and a piece kept as ours
+# through a reconnect (opt-in: smoke.sh --only sharedws-link) ---------------------------------------------------------------------
+# A friend's build is a request the host's game makes; with no answer in SharedWorkshop::ANSWER_WAIT (15 s) it is taken as refused
+# and kept as the friend's own (reported, so the host's game shows a copy of it). The host's answers are held for each case (dev
+# wsmode hold: the request is taken, not made or answered until wsmode serve) and the VM's link dropped by dev `net drop` (it
+# rejoins by itself in ~5 s, the same player). Asserted, a case each, with a piece of its own base (the host's own piece of one
+# base at a spot would stand for a friend's report of the same there, WorkshopSync's OursAt):
+#   late:  the hold outlasts the wait: the VM keeps the light as its own (a copy on the host); served, the late answer is matched,
+#          the light adopted as the host's piece, and the host's copy of the VM's own goes (the server keeps the piece once);
+#   drop:  the VM's link dropped while its build is asked: after the rejoin the VM asks again, the host knows it as the one it is
+#          making; served, the VM adopts the host's piece, built once;
+#   kept:  kept as ours, then the link dropped: after the rejoin the kept piece still stands in the VM's world (not put away) and
+#          is asked again; served, adopted, and the host's copy of the VM's own goes;
+#   lost:  the host makes the build and its answer is lost (dev wsmode lose), the VM's link dropped before its wait runs out:
+#          after the rejoin the VM asks again, the host answers with the piece it made, the VM adopts it, built once;
+#   changed: kept as ours, then moved 60 units (dev setpos, console placement), then served: the VM keeps its piece and asks
+#          the host's to go (a scrap of it); the host's goes, the VM's stands, shown on the host as its copy, no copy beside.
+# Then the games' link counters (wsmode, from the step's start): asked again, matched late, answered again, none left twice.
+# Set-up by console as sharedws-power's: both coc to SanctuaryExt, Sanctuary made the host's (SetOwnedByPlayer), both walk to
+# the workbench (real movement), the host opens its workshop once. The pieces go through the dev request path (wsreport place,
+# wsfinish). No saves.
+_swl_built_n() { grep -cE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for player [0-9]+ at workbench" "$(win_read swl "$1")"; }
+_swl_has() { grep -qE "$2" "$(win_read swl "$1")"; }
+_swl_host_piece() { grep -oE "WorkshopSync: [0-9A-F]{8} \(base $1\) built for player" "$A_OUT/windelta-swl-host.txt" | head -1 | cut -d' ' -f2; }
+_swl_count() { local v; v=$(field "$(dc "$1" wsmode)" "$2"); echo "${v:-0}"; }   # _swl_count <host|vm> <counter>: wsmode's link: counter (0 if none)
+_swl_host_gone() { local i; i=$(host "refinfo $1"); [ -z "$(field "$i" x)" ] || [ "$(field "$i" deleted)" = true ] || [ "$(field "$i" disabled)" = true ]; }   # _swl_host_gone <the host's ref>
+_swl_vm_copyless() { [ -z "$(_sws_copy_of vm "$1")" ]; }
+SWL_MOVED=${SWL_MOVED:-000DF45C}   # a chair: the changed case's piece (a base of its own, as each case's)
+_swl_host_copyless() { [ -z "$(_sws_copy_of host "$1")" ]; }
+_swl_stands() { local i; i=$(vm "refinfo $1"); [ -n "$(field "$i" x)" ] && [ "$(field "$i" deleted)" = false ] && [ "$(field "$i" disabled)" = false ] && [ "$(field "$(vm "wsputaway $1")" away)" = false ]; }   # _swl_stands <the VM's ref>: it stands in the VM's world, not deleted, disabled or put away
+_swl_hold() {  # _swl_hold <label>: the host's answers held
+	host "wsmode hold" >/dev/null
+	[ "$(field "$(host wsmode)" held)" = true ] && return 0
+	setup_fault "$1: set-up: the host's answers are held (dev wsmode hold)" "$(host wsmode | grep -oE 'host: .*' | cut -c1-160)"; host "wsmode serve" >/dev/null; return 1
+}
+_swl_drop() {  # _swl_drop <label>: the VM's link dropped, and back (the same session)
+	local r; r=$(dc vm "net drop")
+	case "$r" in dropped) ;; *) setup_fault "$1: set-up: the VM's game dropped its connection (dev net drop)" "net drop said '$r'"; return 1;; esac
+	sleep 2
+	if wait_for 40 _a_joined; then pass "$1: precondition: the VM's game rejoined by itself after net drop" "$(dc vm 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')"; return 0; fi
+	fail "$1: precondition: the VM's game rejoined by itself after net drop" "$(dc vm 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')"; return 1
+}
+# _swl_served <label> <the VM's ref> <base> <kept: yes|no>: the hold ended; the VM's piece adopted as the host's, built once, and
+# (kept) the host's copy of the VM's own report gone
+_swl_served() {
+	local label=$1 r=$2 base=$3 kept=$4 hp n
+	host "wsmode serve" >/dev/null
+	if wait_for 20 _swl_has host "WorkshopSync: [0-9A-F]{8} \(base $base\) built for player"; then hp=$(_swl_host_piece "$base"); _sws_placed host "$hp"; pass "$label: served, the host built the VM's piece" "$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $base\) built for player [0-9]+[^;]*" "$A_OUT/windelta-swl-host.txt" | head -1 | cut -c1-160)"
+	else fail "$label: served, the host built the VM's piece" "$(grep -E 'WorkshopSync: (player|request)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; return 1; fi
+	if wait_for 15 _swl_has vm "WorkshopSync: our $r .* is the host.s piece now"; then pass "$label: the VM's $r is adopted as the host's piece" "$(grep -oE "WorkshopSync: our $r [^;]*is the host.s piece now[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+	else fail "$label: the VM's $r is adopted as the host's piece" "$(grep -E "WorkshopSync: (request|our $r)" "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+	sleep 3; n=$(_swl_built_n host "$base")
+	expect_eq "$label: the host built the piece once" "$n" 1
+	if [ "$kept" = yes ]; then
+		if wait_for 15 _swl_host_copyless "$r"; then pass "$label: the host's copy of the VM's piece kept as its own is gone (the server keeps the piece once, the host's)" "host copies of $r: none"
+		else fail "$label: the host's copy of the VM's piece kept as its own is gone (the server keeps the piece once, the host's)" "host copy '$(_sws_copy_of host "$r")' of the VM's $r, and the host's own $hp"; fi
+	fi
+	expect_eq "$label: the host keeps no copy of the VM's piece beside its own" "$(_sws_copy_of host "$r")" ""
+}
+_swl_wait_kept() {  # _swl_wait_kept <label> <ref>: no answer in 15 s, the piece kept as the VM's own and shown on the host as its copy
+	if wait_for 25 _swl_has vm "WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8} got no answer in"; then pass "$1: with the answers held past the wait the VM takes its request as refused" "$(grep -oE 'WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8} got no answer in [0-9]+ s' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+	else fail "$1: with the answers held past the wait the VM takes its request as refused" "$(vm wsmode | cut -c1-200)"; host "wsmode serve" >/dev/null; return 1; fi
+	if wait_for 15 _sws_has_copy host "$2"; then pass "$1: the VM's piece, kept as its own, shows on the host as a copy" "copy $(_sws_copy_of host "$2")"
+	else fail "$1: the VM's piece, kept as its own, shows on the host as a copy" "no host copy of the VM's $2"; fi
+}
+step_sharedws_link() {
+	section "shared workshop over a failing link (a late answer, a drop while a build is asked, a kept piece through a reconnect; console placement, SetOwnedByPlayer, dev hold and net drop)"
+	local label r hp
+	r=$(dc host rules)
+	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "sharedws-link: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
+	# (SWL_CONTROL=1: the control run on a build from before the fix, which has no such counters: its cases are expected to fail)
+	[ -n "$SWL_CONTROL" ] || case "$(vm wsmode)" in *"link: resent="*) ;; *) fail "sharedws-link: precondition: the VM's build counts requests asked again (wsmode's link: part)" "$(vm wsmode | cut -c1-200)"; return;; esac
+	local k; declare -gA SWL_AT=()
+	for k in vm.resent vm.reasked vm.lateAdopted vm.lateLeft vm.withdrawsAsked vm.withdrawn host.answeredAgain host.answeredAtSpot; do SWL_AT[$k]=$(_swl_count "${k%%.*}" "${k#*.}"); done
+	enter_both SanctuaryExt 14
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "sharedws-link: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
+	vm "wsmode host" >/dev/null
+	walk host "sharedws-link: set-up: the host walks to Sanctuary's workbench" 0.8 200 $SANCT_BENCH || { pads_off; return; }
+	walk vm "sharedws-link: set-up: the VM walks to Sanctuary's workbench" 0.8 300 $SANCT_BENCH || { pads_off; return; }
+	pads_off
+	if _ws_enter host; then sleep 3; _ws_exit host; else setup_fault "sharedws-link: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
+
+	# late: the answer comes after the VM gave up waiting
+	label="sharedws-link (late answer)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_LIGHT" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	if _swl_wait_kept "$label" "$r"; then
+		_swl_served "$label" "$r" "$SWS_LIGHT" yes
+		if _swl_has vm "WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8}, taken as refused, answered late: made as the host's"; then pass "$label: the VM matched the late answer to its request" "$(grep -oE 'WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8}, taken as refused, answered late[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+		else fail "$label: the VM matched the late answer to its request" "$(grep -E 'WorkshopSync: (request|an answer)' "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# drop: the VM's link fails while its build is asked
+	label="sharedws-link (link dropped while a build is asked)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_WIRED_LIGHT" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	sleep 1
+	if _swl_drop "$label"; then
+		if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed"; then pass "$label: after the rejoin the VM asks its build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+		else fail "$label: after the rejoin the VM asks its build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+		if _swl_stands "$r"; then pass "$label: the VM's piece still stands while it is asked again" "$(vm "refinfo $r" | cut -c1-120)"; else fail "$label: the VM's piece still stands while it is asked again" "$(vm "refinfo $r" | cut -c1-160)"; fi
+		if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again while it is being made"; then pass "$label: the host knows the request asked again as the one it is making" "$(grep -oE 'WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again while it is being made' "$A_OUT/windelta-swl-host.txt" | head -1)"
+		else fail "$label: the host knows the request asked again as the one it is making" "$(grep -E 'WorkshopSync: player' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+		_swl_served "$label" "$r" "$SWS_WIRED_LIGHT" no
+	fi
+	host "wsmode serve" >/dev/null
+
+	# kept: kept as ours, then the link drops; after the rejoin the piece still stands and is asked again
+	label="sharedws-link (kept as ours, then a reconnect)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_GENERATOR" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	if _swl_wait_kept "$label" "$r" && _swl_drop "$label"; then
+		sleep 3
+		if _swl_stands "$r"; then pass "$label: after the rejoin the VM's kept piece still stands in its world (not put away)" "$(vm "wsputaway $r" | cut -c1-120)"
+		else fail "$label: after the rejoin the VM's kept piece still stands in its world (not put away)" "$(vm "refinfo $r" | cut -c1-160) | $(vm wsputaway | cut -c1-120)"; fi
+		if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed \(taken as refused before"; then pass "$label: after the rejoin the VM asks its kept build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+		else fail "$label: after the rejoin the VM asks its kept build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+		if wait_for 15 _sws_has_copy host "$r"; then pass "$label: after the rejoin the host still shows the VM's kept piece" "copy $(_sws_copy_of host "$r")"; else fail "$label: after the rejoin the host still shows the VM's kept piece" "no host copy of the VM's $r"; fi
+		_swl_served "$label" "$r" "$SWS_GENERATOR" yes
+	fi
+	host "wsmode serve" >/dev/null
+
+	# lost: the host made the build and its answer was lost with the link (dev wsmode lose: made, the answer never sent); the
+	# link dropped before the VM's wait ran out. Asked again after the rejoin, the host answers with the piece it made.
+	label="sharedws-link (made already, its answer lost)"
+	win_mark swl host; win_mark swl vm
+	host "wsmode lose" >/dev/null
+	if [ "$(field "$(host wsmode)" lose)" != true ]; then
+		setup_fault "$label: set-up: the host's answers are lost (dev wsmode lose)" "$(host wsmode | grep -oE 'link: [^|]*' | cut -c1-200)"
+	elif r=$(_sws_build_vm "$SWS_BED" "$label") && [ -n "$r" ]; then
+		if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ answered, the answer not sent \(wsmode lose"; then
+			hp=$(_swl_host_piece "$SWS_BED"); _sws_placed host "$hp"
+			pass "$label: the host built the VM's piece and its answer was not sent" "$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_BED\) built for player [0-9]+" "$A_OUT/windelta-swl-host.txt" | head -1)"
+			host "wsmode serve" >/dev/null
+			if _swl_drop "$label"; then
+				if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed"; then pass "$label: after the rejoin the VM asks its build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+				else fail "$label: after the rejoin the VM asks its build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+				if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again: made already as $hp, answered again"; then pass "$label: the host answers the build asked again with the piece it made" "$(grep -oE "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again: made already as $hp, answered again" "$A_OUT/windelta-swl-host.txt" | head -1)"
+				else fail "$label: the host answers the build asked again with the piece it made" "host piece $hp; $(grep -E 'WorkshopSync: player' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+				if wait_for 15 _swl_has vm "WorkshopSync: our $r .* is the host.s piece now"; then pass "$label: the VM's $r is adopted as the host's piece" "$(grep -oE "WorkshopSync: our $r [^;]*is the host.s piece now[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+				else fail "$label: the VM's $r is adopted as the host's piece" "$(grep -E "WorkshopSync: (request|our $r)" "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+				sleep 3
+				expect_eq "$label: the host built the piece once" "$(_swl_built_n host "$SWS_BED")" 1
+				expect_eq "$label: the host keeps no copy of the VM's piece beside its own" "$(_sws_copy_of host "$r")" ""
+			fi
+		else fail "$label: the host built the VM's piece and its answer was not sent" "$(grep -E 'WorkshopSync: (player|[0-9A-F]{8} \(base)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# changed: kept as ours, then moved (dev setpos, console placement), then the host's late answer: ours stays ours and the
+	# host's piece is asked to go (a scrap of it), so the piece stands once, the VM's
+	label="sharedws-link (kept as ours and moved, then a late answer)"
+	win_mark swl host; win_mark swl vm
+	if _swl_hold "$label" && r=$(_sws_build_vm "$SWL_MOVED" "$label") && [ -n "$r" ]; then
+		if _swl_wait_kept "$label" "$r"; then
+			local i to
+			i=$(vm "refinfo $r"); to="$(awk -v x="$(field "$i" x)" 'BEGIN{printf "%.1f", x + 60}') $(field "$i" y) $(field "$i" z)"
+			case "$(vm "setpos $r $to")" in error*|"") setup_fault "$label: set-up: the VM's kept $r is moved 60 units (dev setpos)" "$(vm "refinfo $r" | cut -c1-120)";;
+			*)
+				sleep 2
+				host "wsmode serve" >/dev/null
+				if wait_for 20 _swl_has host "WorkshopSync: [0-9A-F]{8} \(base $SWL_MOVED\) built for player"; then
+					hp=$(_swl_host_piece "$SWL_MOVED"); _sws_placed host "$hp"; pass "$label: served, the host built the VM's piece" "host $hp"
+					if wait_for 15 _swl_has vm "WorkshopSync: the host built our $r as its $hp after we kept it as ours \(answered late\), and ours was moved, wired or built on since: ours stays ours, the host.s piece asked to go"; then pass "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -oE "WorkshopSync: the host built our $r [^;]*asked to go[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-220)"
+					else fail "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -E "WorkshopSync: (request|the host built our)" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 15 _swl_has vm "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone"; then pass "$label: the host's piece is taken out at the VM's asking" "$(grep -oE "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1)"
+					else fail "$label: the host's piece is taken out at the VM's asking" "$(grep -E "WorkshopSync: request" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 10 _swl_host_gone "$hp"; then pass "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-120)"; else fail "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-160)"; fi
+					if _swl_stands "$r"; then pass "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-120)"; else fail "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-160)"; fi
+					if wait_for 10 _sws_has_copy host "$r"; then pass "$label: the host shows the VM's piece (its copy), the one piece" "copy $(_sws_copy_of host "$r")"; else fail "$label: the host shows the VM's piece (its copy), the one piece" "no host copy of the VM's $r"; fi
+					if wait_for 10 _swl_vm_copyless "$hp"; then pass "$label: the VM keeps no copy of the host's piece beside its own" "VM copies of $hp: none"; else fail "$label: the VM keeps no copy of the host's piece beside its own" "VM copy '$(_sws_copy_of vm "$hp")' of the host's $hp"; fi
+				else fail "$label: served, the host built the VM's piece" "$(grep -E 'WorkshopSync: (player|request)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi;;
+			esac
+		fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# What the games counted over the five cases (wsmode's link: part, from the step's start)
+	if [ -z "$SWL_CONTROL" ]; then
+		expect_ge "sharedws-link: the VM asked its open builds again after a rejoin (resent)" "$(( $(_swl_count vm resent) - ${SWL_AT[vm.resent]} ))" 3
+		expect_ge "sharedws-link: the VM asked a build it had kept as its own again (reasked)" "$(( $(_swl_count vm reasked) - ${SWL_AT[vm.reasked]} ))" 1
+		expect_ge "sharedws-link: the VM matched a late answer (lateAdopted)" "$(( $(_swl_count vm lateAdopted) - ${SWL_AT[vm.lateAdopted]} ))" 1
+		expect_ge "sharedws-link: the VM asked the host's piece to go for a piece it had changed (withdrawsAsked)" "$(( $(_swl_count vm withdrawsAsked) - ${SWL_AT[vm.withdrawsAsked]} ))" 1
+		expect_ge "sharedws-link: ...and it went (withdrawn)" "$(( $(_swl_count vm withdrawn) - ${SWL_AT[vm.withdrawn]} ))" 1
+		expect_eq "sharedws-link: the VM left no late answer's piece standing twice (lateLeft)" "$(( $(_swl_count vm lateLeft) - ${SWL_AT[vm.lateLeft]} ))" 0
+		expect_ge "sharedws-link: the host answered a build asked again with the piece it made (answeredAgain)" "$(( $(_swl_count host answeredAgain) - ${SWL_AT[host.answeredAgain]} ))" 1
+		expect_eq "sharedws-link: the host answered no build by a piece found at its spot (answeredAtSpot: it remembered all)" "$(( $(_swl_count host answeredAtSpot) - ${SWL_AT[host.answeredAtSpot]} ))" 0
+	fi
+	_sws_cleanup
+}
+
 # ---- the shared workshop's phase-2 prerequisites (opt-in: smoke.sh --only sharedws-prereq) -------------------------------------
 # A deleted copy stays deleted across its cell's unload and load, an in-session save and a solo load (WorkshopSync's Bury: the
 # record of changes dropped with the delete; a friend's generator copy once came back alive after a trip away), and a

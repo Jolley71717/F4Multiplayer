@@ -141,6 +141,7 @@ namespace WorkshopSync
 	void                      SetSharedModeForDev(std::optional<bool> a_on);
 	// Dev, the host's game: friends' requests taken but not made or answered while held (wsmode hold), then served (wsmode serve).
 	void                      HoldAnswersForDev(bool a_hold);
+	void                      LoseAnswersForDev(bool a_lose);  // wsmode lose (dev): builds and wires made, their answers not sent
 	// Dev: what workshop mode holds and highlights, for the workshop dev command: "held=<ref> heldBase=<base> newItem=<bool>
 	// selected=<ref> editing=<bool> canPlace=<bool> placeStatus=<n> [wireStatus=<name> wireFrom=<ref> wireTarget=<ref>]
 	// scrapGate=<n>". held is a new piece's ghost or a grabbed piece (00000000: nothing held); selected is the placement item
@@ -217,6 +218,10 @@ namespace WorkshopSync
 
 	// Removes every copy (leaving the session). One whose cell isn't loaded then is deleted when it is (Sweep).
 	void Reset();
+
+	// The session is left for good (after Reset: a switch of server, or leaving), not a link failure the game rejoins after:
+	// nothing asked of the host is asked again, and our pieces still waiting for its answer go.
+	void OnSessionLeft();
 
 	// Out of a session, every frame: the copies left to delete (their cell wasn't loaded, or their 3D was still loading) go
 	// once they may.

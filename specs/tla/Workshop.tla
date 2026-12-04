@@ -34,6 +34,7 @@ VARIABLES
               \* copy of the host's piece)
     fCopyH,   \* the friend's world has a copy of the host's piece
     fReq,     \* the request: "none", "open" (SharedWorkshop::Requests pending), "expired" (taken as refused)
+    fRep,     \* the friend reported its piece as its own (KeepOwn) and has not withdrawn that report
     \* ---- the host's game
     hPiece,   \* the host's piece: "none", "making" (created, its 3D awaited: `making`), "built"
     hCopyF,   \* the host's world has a copy of the friend's own piece
@@ -48,14 +49,15 @@ VARIABLES
     scrapped, \* the host scrapped its piece
     nDisc
 
-fstate == <<fPiece, fCopyH, fReq>>
+fstate == <<fPiece, fCopyH, fReq, fRep>>
 hstate == <<hPiece, hCopyF>>
 net    == <<c2s, s2c, h2s, s2h>>
 vars   == <<fstate, hstate, book, sIn, cState, net, asked, scrapped, nDisc>>
 
 Msg(t, p) == [t |-> t, p |-> p]
 MReq      == Msg("req", F)        \* kReportWorkshopRequest / kWorkshopRequest (kBuild)
-MAns      == Msg("ans", H)        \* kReportWorkshopAnswer / kWorkshopAnswer (kApplied)
+MAns      == Msg("ans", "made")   \* kReportWorkshopAnswer / kWorkshopAnswer (kApplied)
+MAnsGone  == Msg("ans", "gone")   \* ... kNoSuchPiece to a build asked again that the host made and scrapped since
 MItem(b)  == Msg("item", b)       \* kReportWorkshopItem / kWorkshopItem kPlaced, builder b
 MGone(b)  == Msg("gone", b)       \* kReportWorkshopItem kScrapped (or kReportWorkshopGone), builder b
 MHello    == Msg("hello", F)
@@ -69,7 +71,7 @@ ToF(ms) == IF ReachesF THEN s2c \o ms ELSE s2c
 
 -----------------------------------------------------------------------------
 Init ==
-    /\ fPiece = "none" /\ fCopyH = FALSE /\ fReq = "none"
+    /\ fPiece = "none" /\ fCopyH = FALSE /\ fReq = "none" /\ fRep = FALSE
     /\ hPiece = "none" /\ hCopyF = FALSE
     /\ book = {}
     /\ sIn = TRUE /\ cState = "in"
@@ -86,7 +88,7 @@ FBuild ==
     /\ asked' = TRUE
     /\ fPiece' = "pending" /\ fReq' = "open"
     /\ c2s' = SendF(<<MReq>>)
-    /\ UNCHANGED <<fCopyH, hstate, book, sIn, cState, s2c, h2s, s2h, scrapped, nDisc>>
+    /\ UNCHANGED <<fCopyH, fRep, hstate, book, sIn, cState, s2c, h2s, s2h, scrapped, nDisc>>
 
 \* No answer in ANSWER_WAIT (Requests::Expire, SharedWorkshop.h:174; WARN at WorkshopSync.cpp:7456): taken as refused, so
 \* the piece is the friend's own and reported as theirs (KeepOwn 5441-5452). Late when the host is slow (Slow) or the link
@@ -96,6 +98,7 @@ FExpire ==
     /\ Slow \/ (Silent /\ ~sIn)
     /\ fReq' = "expired"
     /\ fPiece' = IF fPiece = "pending" THEN "kept" ELSE fPiece
+    /\ fRep' = IF fPiece = "pending" THEN TRUE ELSE fRep
     /\ c2s' = IF fPiece = "pending" THEN SendF(<<MItem(F)>>) ELSE c2s
     /\ UNCHANGED <<fCopyH, hstate, book, sIn, cState, s2c, h2s, s2h, asked, scrapped, nDisc>>
 
@@ -103,20 +106,25 @@ FHears == cState # "out" /\ s2c # << >>
 FPop == s2c' = Tail(s2c)
 
 \* kWorkshopAnswer (OnAnswer 8123-8129: an answer to no open request is counted and dropped; Answered 5524-5569 -> Adopt
-\* 5397-5438). Fix "late": a kApplied to a request taken as refused adopts all the same, and the friend's own report of
-\* the piece is withdrawn.
+\* 5397-5438). Fix "late": a kApplied to a request taken as refused adopts all the same (Requests::TakeLate). With fixes
+\* "late" or "reask", a piece that stops being the friend's own (adopted, or gone with the host's: Outcome::kDrop) has the
+\* friend's own report of it withdrawn (a scrap of theirs, sent while the piece is still theirs to report).
 FRecvAns ==
     /\ FHears /\ Head(s2c).t = "ans"
     /\ FPop
-    /\ CASE fReq = "open" ->
-              /\ fReq' = "none"
-              /\ fPiece' = IF fPiece = "pending" THEN "adopted" ELSE fPiece
-              /\ UNCHANGED c2s
-         [] fReq = "expired" /\ "late" \in Fixes /\ fPiece = "kept" ->
-              /\ fReq' = "none"
-              /\ fPiece' = "adopted"
-              /\ c2s' = SendF(<<MGone(F)>>)
-         [] OTHER -> UNCHANGED <<fReq, fPiece, c2s>>
+    /\ LET made     == Head(s2c).p = "made"
+           withdraw == fRep /\ {"late", "reask"} \cap Fixes # {}
+       IN CASE fReq = "open" ->
+                 /\ fReq' = "none"
+                 /\ fPiece' = IF fPiece = "pending" THEN (IF made THEN "adopted" ELSE "none") ELSE fPiece
+                 /\ fRep' = IF withdraw THEN FALSE ELSE fRep
+                 /\ c2s' = IF withdraw THEN SendF(<<MGone(F)>>) ELSE c2s
+            [] fReq = "expired" /\ "late" \in Fixes /\ fPiece = "kept" /\ made ->
+                 /\ fReq' = "none"
+                 /\ fPiece' = "adopted"
+                 /\ fRep' = FALSE
+                 /\ c2s' = SendF(<<MGone(F)>>)
+            [] OTHER -> UNCHANGED <<fReq, fPiece, fRep, c2s>>
     /\ fCopyH' = IF fPiece' = "adopted" THEN FALSE ELSE fCopyH   \* (one copy of the host's piece: the adopted one)
     /\ UNCHANGED <<hstate, book, sIn, cState, h2s, s2h, asked, scrapped, nDisc>>
 
@@ -127,7 +135,7 @@ FRecvItem ==
     /\ FHears /\ Head(s2c).t = "item"
     /\ FPop
     /\ fCopyH' = IF fPiece = "none" THEN TRUE ELSE fCopyH
-    /\ UNCHANGED <<fPiece, fReq, hstate, book, sIn, cState, c2s, h2s, s2h, asked, scrapped, nDisc>>
+    /\ UNCHANGED <<fPiece, fReq, fRep, hstate, book, sIn, cState, c2s, h2s, s2h, asked, scrapped, nDisc>>
 
 \* The host's piece scrapped: the copy goes (WorkshopApply::Apply kScrapped -> Discard, WorkshopApply.h:407-419); an
 \* adopted piece is that copy.
@@ -136,26 +144,26 @@ FRecvGone ==
     /\ FPop
     /\ fCopyH' = FALSE
     /\ fPiece' = IF fPiece = "adopted" THEN "none" ELSE fPiece
-    /\ UNCHANGED <<fReq, hstate, book, sIn, cState, c2s, h2s, s2h, asked, scrapped, nDisc>>
+    /\ UNCHANGED <<fReq, fRep, hstate, book, sIn, cState, c2s, h2s, s2h, asked, scrapped, nDisc>>
 
 \* kWelcome and the pieces of the others (Server.cpp sendWorkshop 1429-1450, at 2216), placed as any (OursAt). Fix
-\* "resend": a build still open is asked again.
+\* "resend": a build still open is asked again (ResendAfterFailure, Requests::Resend), as it was and under its number.
 FRecvWelcome ==
     /\ FHears /\ Head(s2c).t = "welcome"
     /\ FPop
     /\ cState' = "in"
     /\ fCopyH' = IF H \in Head(s2c).p /\ fPiece = "none" THEN TRUE ELSE fCopyH
     /\ c2s' = IF "resend" \in Fixes /\ fReq = "open" THEN SendF(<<MReq>>) ELSE c2s
-    /\ UNCHANGED <<fPiece, fReq, hstate, book, sIn, h2s, s2h, asked, scrapped, nDisc>>
+    /\ UNCHANGED <<fPiece, fReq, fRep, hstate, book, sIn, h2s, s2h, asked, scrapped, nDisc>>
 
 \* kOwnWorkshopItems (sendOwnWorkshop 1451, owed after the drop record, 3727-3779): those our world no longer has are
 \* reported gone (kReportWorkshopGone -> WorkshopStore::Gone, Server.cpp:3592-3620; WorkshopAudit.h:16-24, AuditOwn via
-\* Session.cpp:988-992). A piece our world has that the list lacks is not looked for. (Fix "reask": a piece waiting
-\* again is not ours, so its report, if the list has it, is withdrawn.)
+\* Session.cpp:988-992): a piece of ours that stands (kept, or waiting: WorkshopAudit's kStands) is not. A piece our world
+\* has that the list lacks is not looked for.
 FRecvOwn ==
     /\ FHears /\ Head(s2c).t = "own"
     /\ FPop
-    /\ c2s' = IF F \in Head(s2c).p /\ fPiece # "kept" THEN SendF(<<MGone(F)>>) ELSE c2s
+    /\ c2s' = IF F \in Head(s2c).p /\ fPiece \in {"none", "adopted"} THEN SendF(<<MGone(F)>>) ELSE c2s
     /\ UNCHANGED <<fstate, hstate, book, sIn, cState, h2s, s2h, asked, scrapped, nDisc>>
 
 -----------------------------------------------------------------------------
@@ -165,13 +173,14 @@ HHears == s2h # << >>
 HPop == s2h' = Tail(s2h)
 
 \* kWorkshopRequest (OnRequest 8061-8121): judged (SharedWorkshop::Refusal, all passed here) and created; MakeRequests
-\* (7281-7347) finishes it once its 3D is there. A request for a piece already made or being made (fix "resend": asked
-\* again) is answered again once made.
+\* (7281-7347) finishes it once its 3D is there. A request asked again (fix "resend") that is being made is answered once
+\* made; one made already is answered again with its piece (SharedWorkshop::Served), or, scrapped since, as gone.
 HRecvReq ==
     /\ HHears /\ Head(s2h).t = "req"
     /\ HPop
     /\ CASE hPiece = "none" /\ ~scrapped -> /\ hPiece' = "making" /\ UNCHANGED h2s
          [] hPiece = "built" -> /\ h2s' = h2s \o <<MAns>> /\ UNCHANGED hPiece
+         [] hPiece = "none" /\ scrapped /\ "resend" \in Fixes -> /\ h2s' = h2s \o <<MAnsGone>> /\ UNCHANGED hPiece
          [] OTHER -> UNCHANGED <<hPiece, h2s>>
     /\ UNCHANGED <<fstate, hCopyF, book, sIn, cState, c2s, s2c, asked, scrapped, nDisc>>
 
@@ -249,9 +258,10 @@ SrvHello ==
 
 \* The friend's game notices the link gone (Session.cpp OnDisconnected -> WorkshopSync::Reset 10394-10402: every copy
 \* removed, WorkshopApply::RemoveAll 446; ResetShared 7546-7575: a build still waiting goes, DropPending 7488-7503, the
-\* requests are forgotten; a kept piece stays standing). Fix "resend": a waiting build stays, its request open, asked again
-\* after the welcome. Fix "reask" (with "resend"): a piece kept because its request expired waits again too, as a build
-\* asked anew, since its own report or the host's answer may have been lost with the link.
+\* requests are forgotten; a kept piece stays standing). Fix "resend" (Requests::LinkLost): a waiting build stays, its
+\* request open, asked again after the welcome. Fix "reask" (with "resend"): a piece kept because its request expired, and
+\* still standing as kept (StillKept), waits again too, asked anew under its number and still reported as the friend's own
+\* until the answer comes, since its own report or the host's answer may have been lost with the link.
 ClientDrop ==
     /\ cState \in {"in", "joining"}
     /\ LET another == sIn \/ cState = "joining"
@@ -270,7 +280,7 @@ ClientDrop ==
     /\ s2c' = << >>
     \* a hello not yet read goes with its connection: no welcome to it reaches the next one
     /\ c2s' =SelectSeq(c2s, LAMBDA m : m.t # "hello")
-    /\ UNCHANGED <<hstate, book, sIn, h2s, s2h, asked, scrapped>>
+    /\ UNCHANGED <<fRep, hstate, book, sIn, h2s, s2h, asked, scrapped>>
 
 ServerDrop ==
     /\ sIn
@@ -301,6 +311,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
     /\ fPiece \in {"none", "pending", "kept", "adopted"}
     /\ fReq \in {"none", "open", "expired"}
+    /\ fRep \in BOOLEAN
     /\ hPiece \in {"none", "making", "built"}
     /\ book \subseteq Players
     /\ cState \in {"in", "joining", "out"}

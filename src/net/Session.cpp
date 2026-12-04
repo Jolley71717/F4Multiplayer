@@ -1307,6 +1307,7 @@ namespace Session
 			client->Poll();
 			OnDisconnected();
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
+			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();

@@ -3722,7 +3722,8 @@ namespace DevCommands
 		// (SharedWorkshop.h: requests, answers, pending pieces, the workbenches the answers taught). wsmode hold|serve, on the
 		// host's game: its friends' requests are taken but not made or answered until serve (the rig's save in the pending
 		// window: the friend's piece pending for as long as the check needs; a friend's request unanswered for
-		// SharedWorkshop::ANSWER_WAIT is taken as refused there). Leaving the session serves again. wsmode pick [<refHex>|off]:
+		// SharedWorkshop::ANSWER_WAIT is taken as refused there). wsmode lose: builds and wires made, their answers never sent
+		// (a lost answer) until serve. Leaving the session serves again. wsmode pick [<refHex>|off]:
 		// workshop mode's general pick, its last run (the ray, each hit and what the pick made of it) and where the watched piece
 		// stands from it; with a reference, that piece watched (each change of what the pick hits logged), off to stop.
 		std::string WsMode(std::string_view a_args)
@@ -3747,10 +3748,13 @@ namespace DevCommands
 				WorkshopSync::SetSharedModeForDev(args[0] == "host" ? std::nullopt : std::optional{ args[0] == "on" });
 			} else if (args.size() == 1 && (args[0] == "hold" || args[0] == "serve")) {
 				WorkshopSync::HoldAnswersForDev(args[0] == "hold");
+				WorkshopSync::LoseAnswersForDev(false);  // (serve ends a lose too)
+			} else if (args.size() == 1 && args[0] == "lose") {
+				WorkshopSync::LoseAnswersForDev(true);  // builds and wires made, their answers never sent: a lost answer (until serve)
 			} else if (args.size() == 2 && args[0] == "grab" && (args[1] == "on" || args[1] == "off")) {
 				WorkshopSync::SetGrabForDev(args[1] == "on");  // workshop mode picks the host's copies up here (a move asked of the host)
 			} else if (!args.empty()) {
-				return "error: usage: wsmode [on|off|host|hold|serve|grab on|off|pick [<refHex>|off]|scraptest <refHex>]";
+				return "error: usage: wsmode [on|off|host|hold|lose|serve|grab on|off|pick [<refHex>|off]|scraptest <refHex>]";
 			}
 			return WorkshopSync::DescribeShared() + " | " + WorkshopSync::DescribeSettlers() + " | " + WorkshopSync::DescribeBenchUse();
 		}

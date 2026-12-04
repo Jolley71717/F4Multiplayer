@@ -80,13 +80,13 @@ length of the trace it found):
 | `KillLoot_FixXpOnce` | as `XpTwice`, fix `xponce` | pass | pass | 762 | 16 | 1 s |
 | `KillLoot_Fixed` | both fight and loot, 1 failure, every fix | pass | pass | 95,270 | 25 | 2 s |
 | `Workshop_Calm` | no failure, the host answers in time | pass | pass | 32 | 12 | 1 s |
-| `Workshop_Slow` | no failure, `Slow` | violates `OnceAtRest` | violates `OnceAtRest` | 150 | 12 steps | 1 s |
-| `Workshop_Drop` | 1 failure, noticed in time | violates `NoLossAtRest` | violates `NoLossAtRest` | 280 | 8 steps | 2 s |
-| `Workshop_Unnoticed` | 1 failure, `Silent`, fix `resend` | violates `AgreeAtRest` | violates `AgreeAtRest` | 638 | 9 steps | 1 s |
-| `Workshop_FixLate` | as `Slow`, fix `late` | pass | pass | 177 | 16 | 1 s |
-| `Workshop_FixResend` | as `Drop`, fix `resend` | pass | pass | 482 | 18 | 1 s |
-| `Workshop_FixReask` | as `Unnoticed`, fixes `resend` and `reask` | pass | pass | 517 | 18 | 1 s |
-| `Workshop_Fixed` | 2 failures, `Slow`, `Silent`, every fix | pass | pass | 31,776 | 34 | 2 s |
+| `Workshop_Slow` | no failure, `Slow` | violates `OnceAtRest` | violates `OnceAtRest` | 135 | 12 steps | 2 s |
+| `Workshop_Drop` | 1 failure, noticed in time | violates `NoLossAtRest` | violates `NoLossAtRest` | 236 | 8 steps | 1 s |
+| `Workshop_Unnoticed` | 1 failure, `Silent`, fix `resend` | violates `AgreeAtRest` | violates `AgreeAtRest` | 291 | 9 steps | 1 s |
+| `Workshop_FixLate` | as `Slow`, fix `late` | pass | pass | 177 | 16 | 2 s |
+| `Workshop_FixResend` | as `Drop`, fix `resend` | pass | pass | 525 | 19 | 2 s |
+| `Workshop_FixReask` | as `Unnoticed`, fixes `resend` and `reask` | pass | pass | 927 | 21 | 2 s |
+| `Workshop_Fixed` | 2 failures, `Slow`, `Silent`, every fix (the code since PR 789) | pass | pass | 24,566 | 32 | 2 s |
 | `WeaponFire_Calm` | a stand-in and a copy, every gun, gun changes, the hook in or not, every fire in time | pass | pass | 3,015,180 | 17 | 40 s |
 | `WeaponFire_Toggle` | as `Calm`, `Toggle` | pass | pass | 3,678,200 | 18 | 49 s |
 | `WeaponFire_NoRoom` | a stand-in's plain gun, no inert copy to be had | violates `NoStandInHit` | violates `NoStandInHit` | 19 | 3 steps | 2 s |
@@ -1187,6 +1187,7 @@ the host's (loopback, never fails) and the friend's.
 | `fPiece` | the friend's piece: `none`, `pending` (asked of the host), `kept` (their own, `KeepOwn`), `adopted` (their copy of the host's) | `SharedWorkshop::Pending`, `Adopt` |
 | `fCopyH` | the friend's world has a copy of the host's piece | `WorkshopApply` copies |
 | `fReq` | the request: `none`, `open`, `expired` (taken as refused) | `SharedWorkshop::Requests` |
+| `fRep` | the friend reported its piece as its own (`KeepOwn`) and has not withdrawn that report | `Pending::reported`, `keptOwnPieces` |
 | `hPiece` | the host's piece: `none`, `making` (its 3D awaited), `built` | `MakeRequests` (`WorkshopSync.cpp:7281-7347`) |
 | `hCopyF` | the host's world has a copy of the friend's own piece | `WorkshopApply` copies |
 | `book` | the pieces the server keeps at the spot, by builder | `WorkshopStore` `built` |
@@ -1204,17 +1205,17 @@ up: a busy host) and `Silent` (the link can fail unnoticed past `ANSWER_WAIT`: t
 | --- | --- |
 | `FBuild` | `OnPlaced` (`WorkshopSync.cpp:786-796`) -> `HandOver` 5573-5665, `Requests::Open` (`SharedWorkshop.h:139`) |
 | `FExpire` | `Requests::Expire` (`SharedWorkshop.h:174`), the WARN at `WorkshopSync.cpp:7456`, `KeepOwn` 5441-5452 |
-| `FRecvAns` | `OnAnswer` (`WorkshopSync.cpp:8123-8129`: an answer to no open request is dropped), `Answered` 5524-5569 -> `Adopt` 5397-5438 |
+| `FRecvAns` | `OnAnswer` (`WorkshopSync.cpp:8123-8129`: an answer to no open request is dropped; since PR 789 a late `kApplied` is matched, `Requests::TakeLate`), `Answered` 5524-5569 -> `Adopt` 5397-5438 (since PR 789 it withdraws a reported piece's report); a "gone" answer (`kNoSuchPiece`, `Outcome::kDrop`) takes the piece away |
 | `FRecvItem`, `FRecvGone` | `Session.cpp:976-985` -> `Apply` 10320 -> `WorkshopApply::Place` (`WorkshopApply.h:261-330`, `OursAt` 321-328), `Discard` 407-419 |
 | `FRecvWelcome` | `kWelcome` and the others' pieces (`Server.cpp` `sendWorkshop` 1429-1450) |
 | `FRecvOwn` | `kOwnWorkshopItems` (`sendOwnWorkshop` 1451; `Session.cpp:988-992` -> `AuditOwn`, `WorkshopAudit.h:16-24`): pieces our world lacks are reported gone (`Server.cpp:3592-3620`); a piece our world has that the list lacks is not looked for |
-| `HRecvReq` | `OnRequest` (`WorkshopSync.cpp:8061-8121`) |
+| `HRecvReq` | `OnRequest` (`WorkshopSync.cpp:8061-8121`); since PR 789 a request asked again is answered from `SharedWorkshop::Served` (made already: its piece, or "gone" if scrapped since) or left to the making one |
 | `HFinish` | `FinishPiece`, the answer `kApplied` (6186-6189) and the piece's report (`ReportRef` 552), in either order |
 | `HRecvItem`, `HRecvGone`, `HScrap` | as `FRecvItem`; `OnDestroyed` 810-827 |
 | `SrvFromH` | `handleWorkshopAnswer` (`Server.cpp:3905-3920`: dropped if the friend is gone), `handleWorkshopItem` 3536-3587, `WorkshopStore::Report` (`WorkshopStore.h:78-122`) |
 | `SrvFromF` | `handleWorkshopRequest` (`Server.cpp:3874-3901`), `handleWorkshopItem` |
 | `SrvHello` | `welcome` 5206-5225, `sendWorkshop` at 2216, `sendOwnWorkshop` after the record 3727-3779 |
-| `ClientDrop` | `OnDisconnected` -> `WorkshopSync::Reset` (`WorkshopSync.cpp:10394-10402`: every copy removed), `ResetShared` 7546-7575: a build still waiting goes (`DropPending` 7488-7503), the requests are forgotten, a kept piece stays |
+| `ClientDrop` | `OnDisconnected` -> `WorkshopSync::Reset` (`WorkshopSync.cpp:10394-10402`: every copy removed), `ResetShared` 7546-7575: a build still waiting goes (`DropPending` 7488-7503), the requests are forgotten, a kept piece stays; since PR 789 `Requests::LinkLost` keeps sent builds open and reopens kept ones, asked again at the next frame after the welcome (`ResendAfterFailure`) |
 | `ServerDrop`, `Rejoin` | as in ItemPickup; a hello not yet read when the game drops goes with its connection |
 
 Invariants, at rest (`Quiescent`: both ends in, nothing in flight, no piece being made, no request open): `OnceAtRest`
@@ -1226,14 +1227,21 @@ book says what they show), `NoLossAtRest` (a piece built and not scrapped stands
 Refusals (`SharedWorkshop::Refusal`: every request passes here), moves, wires and power, damage, storage (the shared
 pile and its last item: `StorageBook`, checked by the server and tested in `tests/StorageBookTests.cpp` and
 `tests/StorageGameTests.cpp`), the audit's look timings (`WorkshopAudit::CONFIRM`), loading a save, the friend's save
-(a friend's save keeps none of the host's pieces), settlers, more than one piece or spot, a third game.
+(a friend's save keeps none of the host's pieces), settlers, more than one piece or spot, a third game. Also left out:
+the put-away of a friend's own pieces at the host's settlements (`PutAway.h`, see finding 3), wires (asked again as builds
+are since PR 789), leaving the session for good, and a game started anew (the host's memory of what it made,
+`SharedWorkshop::Served`, compares the whole request, and a friend's game numbers its requests from a random start each
+time it starts, so a restarted numbering is not taken for the old one; a host's game started again or reloaded answers a
+build from its own piece standing at the asked spot instead), and the player's changes to a kept piece (a late answer
+for a piece moved, turned, wired or built on since asks the host's piece to go rather than adopting ours: one piece
+either way, the friend's instead of the host's; only a refusal of that leaves both, said).
 
 ## Workshop: findings
 
 `Workshop_Calm.cfg` passes. Each finding has its fix model; `Workshop_Fixed.cfg` runs every setting at once (`Slow`,
 `Silent`, two link failures) with every fix.
 
-### 1. An answer later than 15 s leaves the piece twice in the server's book
+### 1. An answer later than 15 s leaves the piece twice in the server's book (fix `late` in the code since PR 789)
 
 `Workshop_Slow.cfg`, `OnceAtRest`. The friend builds; the host's game is slow to answer, the request expires
 (`WorkshopSync.cpp:7456`), and the friend keeps the piece and reports it (`KeepOwn`). Then the host's game makes the
@@ -1252,7 +1260,17 @@ in play, the host takes a long loading screen (fast travel) while the VM builds.
 spot (seen after `net drop` on the VM and its rejoin: both placed in the VM's world, or the host's has a copy over its
 own); NO when the VM adopts (`is the host's piece now`).
 
-### 2. A build asked into a failing link vanishes
+In the code since PR 789: `Requests::Expire` remembers a build it takes as refused (up to `MAX_LATE`, 64), and
+`OnAnswer` matches a later answer against it (`TakeLate`, however late): a `kApplied` for a piece still kept as ours
+(`KeptStateOf`) is adopted, and `Adopt` withdraws our own report of it first (a `kScrapped` of ours,
+`Pending::reported`). A piece moved, turned, wired or built on since it was kept is not taken over: it stays the
+friend's, and the host's piece is asked to go, a scrap of it (`WithdrawHosts`; refused, both stand, a WARN; outside the
+model, see Left out). A late refusal changes nothing. `Slow` still models the
+code before it (`Fixes = {}`) and must still violate; `FixLate` and `Fixed` model the code now. Proven by code trace
+before the fix (the expired request erased in `Expire`, the answer dropped at `OnAnswer`'s `answersUnknown`), and the
+game-free half pinned in `tests/SharedWorkshopTests.cpp`.
+
+### 2. A build asked into a failing link vanishes (fix `resend` in the code since PR 789)
 
 `Workshop_Drop.cfg`, `NoLossAtRest`. The friend builds; the request is lost with the link (the server stops hearing
 the friend before it reads it); the friend's game notices the failure before 15 s and drops the waiting piece
@@ -1269,7 +1287,20 @@ Rig repro: suspend the host's game process; within 10 s the VM places a piece at
 the host's answer, goes`, the host's log has no request line from that player, and after the rejoin neither world has
 the piece; NO when the host builds it (the request got through).
 
-### 3. A piece kept while the link fails unnoticed stands only in the friend's world
+In the code since PR 789, for builds and wires both (a wire is taken off as it is asked, so a lost wire request lost
+the wire and its copper): `ResetShared` no longer drops a sent build (`Requests::LinkLost`): it stays standing, its
+request open, and the first frame after the welcome asks it again, unchanged and under its number
+(`ResendAfterFailure`, `Requests::Resend`; a build whose piece the player scrapped while the game was out is not asked).
+The host's game remembers what it made for each request (`SharedWorkshop::Served`: who asked, the number and the request
+itself, so a friend's game started anew is never answered for an old number) and answers a repeated request again with
+the same piece while it still stands as the same object at that bench and spot (a deleted piece's runtime id can go to
+another); one being made is left to that; one made and scrapped, stored or moved since is answered `kNoSuchPiece`, and
+the friend's piece goes (`Outcome::kDrop`, modelled as the "gone" answer). With no memory of it (a reload, or the host's
+game started again) a build is answered with the host's own piece of that object at the asked spot, if one stands
+(`SharedWorkshop::AskedAgain`). Only leaving the session for good (a server
+switch: `WorkshopSync::OnSessionLeft`) drops what waits, as before. `Drop` still models the code before it.
+
+### 3. A piece kept while the link fails unnoticed stands only in the friend's world (fix `reask` in the code since PR 789)
 
 `Workshop_Unnoticed.cfg`, `AgreeAtRest` (with finding 2's fix on, so finding 2 doesn't show first). The server stops
 hearing the friend; the friend builds, the request expires before the friend's game notices (15 s against the
@@ -1293,6 +1324,18 @@ settlement. The VM's request expires at 15 s (the WARN), its game times out at 2
 when, after the rejoin, the piece stands in the VM's world and not in the host's (and no `built for player N` on the
 host); NO when the host has it.
 
+In the code since PR 789: at a link failure a build taken as refused whose piece still stands as ours (`KeptStateOf`) is
+reopened under its number as reported (`Requests::LinkLost`) and asked again after the welcome. Its own report is
+withdrawn when the answer makes it the host's (`Adopt`) or says the host's piece is gone (`Outcome::kDrop`), not by the
+audit as suggested: the audit sees the piece standing (`kStands`) and leaves it. Refused again, it stays ours and is
+reported again. A reasked piece is ours: a save or leaving never deletes it, and a scrap of it meanwhile is reported
+(`Requests::IsReported`). The model's `FRecvOwn` now says what the audit does (gone only for a piece our world doesn't
+have as ours: `none` or `adopted`), and the withdrawal is `FRecvAns`'s. `ResetShared` also cleared `keptOwnPieces`, which
+the put-away of our own pieces at the host's settlements (`PutAway.h`) reads; that put-away hides only a piece a copy of
+the host's covers at its spot (`PutAwayCovered`), so a kept piece with no host piece over it stays shown either way (the
+rig's control run on the code before, `sharedws-link`, 2026-12-03). `keptOwnPieces` now lasts until the session is left
+for good or a load. `Unnoticed` still models the code before it.
+
 ### Log events needed (Workshop)
 
 | Action | Line needed (player N, piece and workbench form ids, request number) | Logged today |
@@ -1304,6 +1347,7 @@ host); NO when the host has it.
 | `SrvFromF`, `SrvFromH` | `server: player N's request <seq> to the host` / `answer <seq> dropped (player gone)` / piece kept or erased | no (only the audit's removals, `Server.cpp:3615`) |
 | `FRecvOwn` | `own pieces: <n> listed, <m> reported gone` | in part: `Server.cpp:3615` |
 | `ClientDrop` | `still waiting for the host's answer, goes`; `leaving: <n> copies removed` | yes, `7502`, `10402` |
+| `FRecvWelcome` (resend), `HRecvReq` again | `request <seq> (...) asked again after the link failed`; `player N's request <seq> (...) asked again: made already as <id>` | yes, since PR 789 (`ResendAfterFailure`, `OnRequest`); `wsmode`'s `link:` part counts them |
 | `FRecvItem`, `HRecvItem` | `placed a copy of player N's <piece>` / `not placed: ours stands there` | no |
 
 ### Replay-testable code (Workshop)
