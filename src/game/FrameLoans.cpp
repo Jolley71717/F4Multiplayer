@@ -779,7 +779,7 @@ namespace FrameLoans
 			}
 			const auto foundCount = std::ranges::count_if(items, &Protocol::ReturnedItem::found);
 			REX::INFO("FrameLoans: player {}'s frame {:08X} (our copy {:08X}) given back ({}): {} of {} lent items found{}", borrowed.owner, borrowed.spawnId, borrowed.copy, a_why, foundCount, borrowed.tags.size(),
-				borrowed.ownerless ? "; its owner is gone, so it goes" : "");
+				borrowed.ownerless ? "; its loan was over, so it goes" : "");
 			if (borrowed.released) {
 				// Ours again: kept out of saves as every copy is. One not found now (freed with its cell, its record kept: the lent
 				// items are in it still) is put back on the books by its id, and forgotten as any copy lost is, its record
@@ -842,7 +842,7 @@ namespace FrameLoans
 			const bool sent = SendOut(player);
 			if (first) {
 				++sentOutOwnerless;
-				REX::INFO("FrameLoans: player {} is in the session and their frame {:08X} (our copy {:08X}), which our player wears, is lent to us no more; our player is sent out of it{} ({})",
+				REX::INFO("FrameLoans: player {} is in the session and their frame (spawn {:08X}, none after our own link failed; our copy {:08X}), which our player wears, is lent to us no more; our player is sent out of it{} ({})",
 					borrowed.owner, borrowed.spawnId, borrowed.copy, sent ? "" : " (the call could not be made)", DescribeAround(player, CopyRef().get()));
 				Say(Text::Get("party.frame_loan_over"));
 			} else if (!borrowed.stuckSaid && a_now - *borrowed.firstSentOutAt >= FrameLoan::SEND_OUT_LIMIT) {
