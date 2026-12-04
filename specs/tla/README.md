@@ -2616,8 +2616,9 @@ the model checks is how those decisions meet across games and the server; the "t
 order) is in `FrameLoans.cpp`, which the tests don't reach: moving that choice into `FrameLoan.h` (a `ChooseLent` from the
 stage, the spawn ids, `askedFor` and `ownerless`) would let a test pin fix `toldagain`.
 
-Results (a local run with one TLC worker, `TLC_WORKERS=1 JAVA_OPTS=-Xmx2g`, while the PC was in use; its traces are the
-ones in `traces/`; a simulation's count is of the states it drew):
+Results (a local run with one TLC worker, `TLC_WORKERS=1 JAVA_OPTS=-Xmx2g`, while the PC was in use, but for the two
+marked CI: GitHub's runner, 4 workers; the traces in `traces/` are those runs'; a simulation's count is of the states it
+drew):
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2632,3 +2633,6 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `FrameLoan_FixLate` | as `Late`, fix `sendout` | pass | pass | 5,163 | 29 | 2 s |
 | `FrameLoan_Stuck` | main, 2 games, `Slow`, 2 asks, 1 loading screen; finding 1's invariants left out | violates `LoanHeldAtRest` | violates `LoanHeldAtRest` | 5,072 | 23 steps | 2 s |
 | `FrameLoan_FixToldAgain` | as `Stuck`, fix `toldagain` | pass | pass | 7,304 | 31 | 2 s |
+| `FrameLoan_Fixed` | 2 games, `Slow`, 2 asks, the owner uses the frame once, either link fails once, a load on each side, 1 loading screen, both fixes (CI) | pass | pass | 67,461,260 | 60 | 28 min 41 s |
+| `FrameLoan_Fixed3` | 3 games, 2 borrowers asking once each, `Slow`, the owner uses the frame once, the first borrower's link fails once, 1 loading screen, both fixes (CI) | pass | pass | 134,899,992 | 60 | 73 min 37 s |
+| `FrameLoan_Sim4` | 4 games, 3 borrowers, `Slow`, 3 asks, 2 link failures, 2 loads, 2 loading screens, both fixes; simulated, 20,000 runs of depth 100 | pass | pass | 1,154,368 checked | 100 | 35 s |
