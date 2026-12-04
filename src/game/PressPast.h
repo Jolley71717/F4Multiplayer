@@ -12,9 +12,10 @@
 // refused, and its rollover names the friend with no prompt). Two players going through a door together stand close and
 // each sees the other's stand-in between them and the door, or overlapping their own body (a stand-in put closer than
 // two bodies is walked through, RemotePlayers' let-through): the first E then did nothing. In the 0.25.0 door test 16 of
-// 40 transits took 2 to 4 presses, and with the rig's look and both players at the door, the HUD named the friend at the
-// presses that did nothing (2026-12-04). So a press on a friend's stand-in goes on to the door along the same look, if
-// one is within the engine's reach: every door (a load door, a plain one), whoever stands in front, any order.
+// 40 transits took 2 to 4 presses; on the rig (2026-12-04) 7 of the 19 presses that did nothing had activated the
+// friend's stand-in (the rest a raider at the door, or nothing at all). So a press on a friend's stand-in goes on to the
+// door along the same look, if one is within the engine's reach: every door (a load door, a plain one), whoever stands in
+// front, any order. With it, all 9 such presses in the same test took their player through.
 // Game-free, so the choice is tested (tests/PressPastTests.cpp).
 namespace PressPast
 {
