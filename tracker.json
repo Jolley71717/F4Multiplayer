@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T13:01:13+00:00",
+ "updated": "2026-12-04T13:47:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2071,6 +2071,14 @@
    "note": "Merged: stand-ins say no settler lines"
   },
   {
+   "id": "ckmkn",
+   "title": "Shared storage: the server's book keeps a phantom item after a host take and put-back",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "clgv",
    "title": "A copy's death caused by its owner's own kill is reported anyway and dropped by the server",
    "kind": "bug",
@@ -3511,6 +3519,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "kxpzg",
+   "title": "Shared storage: a save/load between a shortfall and its refusal keeps the item (dupe)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "kyxg",
    "title": "Quest NPC re-runs the host's just-finished conversation with the friend (no forced start); left waiting, it blocks the quest for both",
    "kind": "bug",
@@ -3656,6 +3672,14 @@
    "priority": 2,
    "stage": 7,
    "note": "shipped in 0.21.2"
+  },
+  {
+   "id": "ltref",
+   "title": "Shared storage: a take refused after the friend put the item back leaves two (dupe)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "lv2z",
@@ -4049,6 +4073,14 @@
    "pr": 494
   },
   {
+   "id": "nuyli",
+   "title": "Shared storage: a shortfall's take-back lost with the link is never re-sent (dupe)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "nx4h",
    "title": "Friend bot doesn't fight a raider the host fights in the Institute (its copy in the friend's game has no 3D, the bot sees no threat)",
    "kind": "bug",
@@ -4112,8 +4144,9 @@
    "title": "Encounters: a run rolled just before a link failure is settled after the rejoin and never gives way, so both runs stay",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Reproduced on the rig"
+   "stage": 5,
+   "note": "Merged; rig-tested",
+   "pr": 801
   },
   {
    "id": "oadc",
@@ -4141,6 +4174,14 @@
    "stage": 7,
    "note": "By design the host's game keeps its spawned enemies; hits always land. The log now says so; reviewed.",
    "pr": 211
+  },
+  {
+   "id": "ojpgd",
+   "title": "Shared storage: a friend's menu shows an item the container doesn't hold",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "okmj",
@@ -4274,6 +4315,14 @@
    "note": "Shipped in 0.21.0",
    "pr": 122,
    "desc": "Players asked to see a friend on the Pip-Boy map. Today only shared discoveries and compass ping rings exist. We have built a way to draw each friend's position on the world and local map pages in their player color, without changing your load order. It hasn't been tried in a real game yet."
+  },
+  {
+   "id": "ppskq",
+   "title": "Shared storage: the host loading twice before its server answers loses a friend's item",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "pryo",
