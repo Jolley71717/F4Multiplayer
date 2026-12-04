@@ -1,7 +1,7 @@
 {
  "release": "0.29.0",
  "known_issues": [],
- "updated": "2026-12-04T22:37:41+00:00",
+ "updated": "2026-12-04T23:28:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1237,6 +1237,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Asked for by the maintainer; for later"
+  },
+  {
+   "id": "6zyrk",
+   "title": "Two players standing still at a door get shoved 100-230 u away from it (rig, Corvega)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Two players at a door get pushed away from it; cause not pinned yet"
   },
   {
    "id": "700o",
@@ -2540,8 +2548,9 @@
    "title": "Load doors: a player's first E press often doesn't take them through (40% of transits needed 2-4 presses)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Cause found: a press landed on the friend standing in front of the door; fix in review",
+   "pr": 809
   },
   {
    "id": "f9bz",
