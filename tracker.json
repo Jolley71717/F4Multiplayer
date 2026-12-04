@@ -1,7 +1,7 @@
 {
  "release": "0.29.0",
  "known_issues": [],
- "updated": "2026-12-04T23:28:19+00:00",
+ "updated": "2026-12-04T23:58:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2548,8 +2548,8 @@
    "title": "Load doors: a player's first E press often doesn't take them through (40% of transits needed 2-4 presses)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Cause found: a press landed on the friend standing in front of the door; fix in review",
+   "stage": 4,
+   "note": "Cause found: a first press landed on the friend standing in front of the door; fixed and rig-tested, in review",
    "pr": 809
   },
   {
