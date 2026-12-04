@@ -12,7 +12,8 @@
 #include <vector>
 
 // What the server keeps of settlement building for whoever joins later: what each player built
-// (placed or moved: the last report of each), and the pieces of the world itself (the junk a
+// (placed or moved: the last report of each), the pieces of the world itself someone moved (the last
+// move of each, whoever made it), and the pieces of the world itself (the junk a
 // settlement starts with) someone scrapped. Each kind has its own cap, so the junk a host's save had
 // scrapped, reported each time it hosts, can't take the room for what players build. And what each
 // builder's world said it lacks (lost: WorkshopAudit), out of everyone's world but kept in case that world has it again.
@@ -95,6 +96,10 @@ public:
 			}
 			built[key] = a_item;
 			lost.erase(key);
+			// A piece of the world is one piece in every game: where its last mover put it is where it stands. An earlier
+			// move of it by someone else, kept under their key, would send a joiner to the old spot (the friend joining
+			// a session whose host had moved it before the friend did gets the host's move, the host the friend's).
+			ForgetOthers(key);
 			return { .relay = true, .builder = key.first };
 		}
 		if (a_item.op != Protocol::WorkshopOp::kScrapped) {
@@ -112,8 +117,10 @@ public:
 		}
 		// A piece of the world itself: it's in every game, so it goes from everyone's world, theirs who
 		// join later too. One its player had moved first was kept as built (the others moved theirs
-		// there): the scrap replaces it, or a joiner would get the move and not the scrap.
-		const bool wasMoved = built.erase(key) > 0;
+		// there): the scrap replaces it, or a joiner would get the move and not the scrap. Whoever moved it.
+		const bool movedByThem = built.erase(key) > 0;
+		const bool movedByOthers = ForgetOthers(key);
+		const bool wasMoved = movedByThem || movedByOthers;
 		if (scraps.size() >= maxScraps) {
 			return { .relay = wasMoved, .full = true, .builder = key.first };  // not kept, but the copy of a moved one still goes
 		}
@@ -311,6 +318,15 @@ private:
 		}
 		const auto it = lost.find(a_key);
 		return it != lost.end() && other(it->second.item);
+	}
+
+	// A piece of the world (a_key's reference) kept as moved under anyone else's key is forgotten: true if one was.
+	bool ForgetOthers(const Key& a_key)
+	{
+		if (!Protocol::IsShareableRef(a_key.second)) {
+			return false;
+		}
+		return std::erase_if(built, [&](const auto& a_entry) { return a_entry.first.second == a_key.second && a_entry.first != a_key; }) > 0;
 	}
 
 	[[nodiscard]] bool CanMakeBuilderId(std::uint32_t a_player, std::uint64_t a_character) const
