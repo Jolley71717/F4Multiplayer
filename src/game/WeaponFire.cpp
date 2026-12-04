@@ -2300,6 +2300,11 @@ namespace WeaponFire
 		}
 	}
 
+	bool GhostOfOurs(RE::Actor* a_actor)
+	{
+		return a_actor && OurGhost(a_actor);
+	}
+
 	void EndAllShields()
 	{
 		for (const auto id : shields.EndAll()) {
