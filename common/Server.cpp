@@ -3576,7 +3576,19 @@ void Server::Run()
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
-		added = workshop.Size() >= before ? added + (workshop.Size() - before) : added - (std::min)(added, before - workshop.Size());
+		// A move or scrap of a piece of the world took the place of other players' kept moves of it: theirs no longer count
+		// against their share, and this one counts against the reporter's (what the store keeps grew by none for it).
+		const auto after = workshop.Size() + outcome.replaced.size();
+		added = after >= before ? added + (after - before) : added - (std::min)(added, before - after);
+		for (const auto owner : outcome.replaced) {
+			for (auto& [key, other] : players) {
+				if (other.id == owner && key != a_player.key) {
+					auto& theirs = budgetOf(other).added[kWorkshop];
+					theirs -= (std::min)(theirs, std::size_t{ 1 });
+					break;
+				}
+			}
+		}
 		// Logged once a run: past the cap, every report would be.
 		if (const bool scrap = item->op == Protocol::WorkshopOp::kScrapped; outcome.full && !std::exchange(scrap ? scrapsFullLogged : builtFullLogged, true)) {
 			log(std::format("server: the session keeps at most {} {}; not keeping {:08X} from player {}, nor any more", scrap ? MAX_WORLD_SCRAPS : MAX_WORKSHOP_ITEMS,

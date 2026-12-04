@@ -803,8 +803,21 @@ namespace WorkshopSync
 			}
 			if (ReportRef(a_item, a_bench, Protocol::WorkshopOp::kPlaced)) {
 				SettleLater(a_item, a_bench);
+				OursNewer(a_item->GetFormID(), "moved");
 			}
 			CheckWiresLater(a_item, a_bench);
+		}
+
+		// Our player moved or scrapped a piece of the world itself (reported): a friend's move or scrap of it that waits here
+		// for its cell, or is still in line, is older, and goes (WorkshopApply::ForgetOlderOf). On the main thread (the
+		// workshop's events are handled there), as the line is.
+		void OursNewer(std::uint32_t a_ref, std::string_view a_what)
+		{
+			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}); gone > 0) {
+				counts.olderForgotten += static_cast<std::uint32_t>(gone);
+				REX::INFO("WorkshopSync: our player {} {:08X}: {} older move{} or scrap{} of it by friends, waiting here, dropped", a_what, a_ref, gone, gone == 1 ? "" : "s",
+					gone == 1 ? "" : "s");
+			}
 		}
 
 		void OnDestroyed(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_bench)
@@ -829,8 +842,12 @@ namespace WorkshopSync
 			if (world && !sentScraps.Note(id)) {
 				return;  // reported already
 			}
-			if (!ReportRef(a_ref, a_bench, Protocol::WorkshopOp::kScrapped) && world) {
-				sentScraps.Forget(id);
+			if (!ReportRef(a_ref, a_bench, Protocol::WorkshopOp::kScrapped)) {
+				if (world) {
+					sentScraps.Forget(id);
+				}
+			} else if (world) {
+				OursNewer(id, "scrapped");
 			}
 		}
 
@@ -11130,7 +11147,7 @@ namespace WorkshopSync
 		       std::format(" savedScraps={} (walked={} disabled={} deleted={} benches={} waiting={} queued={})", walk.Reported(), walk.SeenCounts().refs, walk.SeenCounts().disabled,
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, graveyard.size()) +
-		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, settledAgain, putBack) +
+		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) + [] {
 			       std::scoped_lock a{ auditLock };
 			       TakeReported();  // what it says it looks for leaves out what we have reported

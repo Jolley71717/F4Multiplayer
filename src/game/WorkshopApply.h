@@ -56,6 +56,7 @@ namespace WorkshopApply
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
 		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
+		std::uint32_t olderForgotten = 0;  // waiting moves or scraps of a piece of the world made old by a newer one (ForgetOlderOf)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
 		std::uint32_t leftovers = 0;     // copies a save held twice at one spot, or over a piece of ours: gone
 		std::uint32_t framesCleared = 0;  // copies of a power armor frame an older version made, found at the spot and removed
@@ -403,6 +404,22 @@ namespace WorkshopApply
 		}
 	}
 
+	// A piece of the world itself (the same reference in every game) is one piece, whoever moves it: a move or scrap of it
+	// newer than one waiting here for its cell, under another player's key, makes that one old. Left waiting, it would
+	// undo the newer one when its cell attaches (the station back where the first mover put it, and our save keeping it
+	// there). The server keeps only the last move of such a piece for the same reason (WorkshopStore). Dropped: what waits
+	// for the reference under any key but a_keep (none: our own player's move or scrap, which is newer than all of them),
+	// and, for our own player's, what is still in line too (it came before our player's move). The number dropped.
+	template <class Key>
+	std::size_t ForgetOlderOf(WorkshopInbox::Inbox<Key, Protocol::WorkshopItem>& a_inbox, std::uint32_t a_ref, const std::optional<Key>& a_keep)
+	{
+		if (!Protocol::IsShareableRef(a_ref)) {
+			return 0;
+		}
+		return a_inbox.ForgetMatching([&](const Key& a_key, const Protocol::WorkshopItem& a_item) { return a_item.refId == a_ref && (!a_keep || a_key != *a_keep); },
+			!a_keep.has_value());
+	}
+
 	// Another player's report, its turn come: placed, moved, or scrapped here, or filed until its cell
 	// loads. Whatever waited under its key is older (a report waits only after its turn came, and one
 	// arriving later is behind it in line): left waiting, it would undo this one when its cell attaches
@@ -412,6 +429,7 @@ namespace WorkshopApply
 		const Key& a_key, const Protocol::WorkshopItem& a_item)
 	{
 		a_inbox.Forget(a_key);
+		a_counts.olderForgotten += static_cast<std::uint32_t>(ForgetOlderOf(a_inbox, a_item.refId, std::optional<Key>{ a_key }));
 		a_twins.erase(a_key);  // this report is newer than the one twinned
 		if (a_item.op == Protocol::WorkshopOp::kScrapped) {
 			if (const auto it = a_copies.find(a_key); it != a_copies.end()) {

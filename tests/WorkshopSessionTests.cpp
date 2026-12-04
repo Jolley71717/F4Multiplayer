@@ -1478,6 +1478,89 @@ TEST("workshop session: a piece of the world carried into a cell yours can't see
 	CHECK(bob.world.at(bob.own.at(STATION)).cell == CELL_1);
 }
 
+TEST("workshop session: a piece of the world one friend carries into a cell yours can't see yet, then another friend moves again, stays where the last put it when that cell comes")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Received(f, 1);
+	Received(f, 3);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));  // Alice: into cell 1, which Bob can't see yet
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);
+	CHECK(bob.inbox.Pending().Size() == 1);
+
+	f.fake->Deliver(3, Report(Wall(STATION, 3900.0f)));  // then Carol: back into cell 0, which he can
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);
+	CHECK(bob.inbox.Pending().Size() == 0);  // Alice's move is older: it waits no more
+	CHECK(bob.counts.olderForgotten == 1);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);  // not back to Alice's spot
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.world.at(bob.own.at(STATION)).cell == CELL_0);
+	CHECK(bob.counts.movedOwn == 1);
+
+	// A later joiner is told Carol's spot alone (the server keeps the last move of it).
+	JoinAs(f, 4, "Dave");
+	auto dave = GameAt(3900.0f);
+	dave.Own(STATION, 4000.0f);
+	dave.Receive(Received(f, 4));
+	dave.RunUntilIdle();
+	CHECK(dave.At(3900.0f) == 1);
+	CHECK(dave.inbox.Pending().Size() == 0);
+}
+
+TEST("workshop session: a friend's move of a piece of the world that waits for its cell goes when your own player moves or scraps that piece")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	constexpr std::uint32_t BED = 0x0001ABCD;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Own(BED, 3000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	f.fake->Deliver(1, Report(Wall(BED, 4400.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.inbox.Pending().Size() == 2);
+
+	// Bob's own player moves the station (his report is newer than Alice's): hers waits no more; the bed's still does.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}) == 1);
+	CHECK(bob.inbox.Pending().Size() == 1);
+	// A piece one built is no piece of the world: nothing of it is dropped this way.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, 0xFF000001, std::optional<Key>{}) == 0);
+
+	// Still in line when Bob's player moves it: in line it came before, so it goes too.
+	f.fake->Deliver(1, Report(Wall(BED, 4500.0f)));
+	bob.Receive(Received(f, 2));
+	CHECK(bob.inbox.Queued() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}) == 2);  // the one waiting and the one in line
+	CHECK(bob.inbox.Queued() == 0);
+	CHECK(bob.inbox.Pending().Size() == 0);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);  // where Bob's own game has it
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.At(3000.0f) == 1);
+}
+
 TEST("workshop session: a piece of the world moved where yours isn't loaded yet waits, and one you may not move stays put")
 {
 	constexpr std::uint32_t BED = 0x0001ABCD;
