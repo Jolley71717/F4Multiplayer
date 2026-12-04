@@ -819,6 +819,36 @@ TEST("shares: a move of a piece of the world another friend moved takes their mo
 	CHECK(std::ranges::any_of(kept, [&](const auto& a_item) { return a_item.refId == BENCH && a_item.position[0] == 30.0f; }));
 }
 
+// The same while the earlier mover is away: her budget, kept for her return, has the move back when she comes.
+TEST("shares: a move of a piece of the world takes the place of an absent friend's move in her share too")
+{
+	constexpr std::uint32_t BENCH = 0x001A0CAD;
+	constexpr std::uint64_t ALICE_STEAM = 0x5EA0A11;
+	Server::Options         options;
+	options.maxWorkshopItemsPerPlayer = 2;
+	Fixture f{ options };
+	f.fake->SetIdentity(1, ALICE_STEAM);
+	JoinAs(f, 1, "Alice", 0xA11);
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Build(BENCH, Protocol::WorkshopOp::kPlaced, 20.0f));
+	f.fake->Deliver(1, Build(0xFF000011));  // Alice at her share
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 2);
+
+	f.fake->Drop(1);
+	f.fake->Deliver(2, Build(BENCH, Protocol::WorkshopOp::kPlaced, 30.0f));  // Bob moves it while she is away
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 1);
+
+	f.fake->SetIdentity(4, ALICE_STEAM);
+	JoinAs(f, 4, "Alice", 0xA11);
+	Clear(f, { 2, 3, 4 });
+	f.fake->Deliver(4, Build(0xFF000012));  // room for one more of hers
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 1);
+	f.fake->Deliver(4, Build(0xFF000013));  // and no more
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 0);
+}
+
 // A friend's share of loot is part of the session (by their player ID), so it holds after the host
 // quits and hosts again from the session file; the host's own game is still not limited.
 TEST("shares: a friend's loot share holds after the host restarts from the session file")

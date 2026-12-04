@@ -125,10 +125,16 @@ namespace
 		// Pieces of the world itself (the settlement's own beds and crops), by their reference ID in every game.
 		std::map<std::uint32_t, int> own;
 		std::set<std::uint32_t>      unmovable;  // ones no friend may move here (not that workbench's, say)
+		// WorkshopSync's scrap waits while the piece's cell isn't attached (scrapDeferred); off, the stand-in scraps at once.
+		bool scrapNeedsCell = false;
 
 		bool ScrapWorldRef(const Protocol::WorkshopItem& a_item)
 		{
 			if (const auto it = own.find(a_item.refId); it != own.end()) {
+				const auto& at = world.at(it->second).at.position;
+				if (scrapNeedsCell && !loaded.contains(WorkshopCells::Exterior(COMMONWEALTH, at[0], at[1]))) {
+					return false;
+				}
 				world.erase(it->second);
 				own.erase(it);
 			}
@@ -1543,16 +1549,16 @@ TEST("workshop session: a friend's move of a piece of the world that waits for i
 	CHECK(bob.inbox.Pending().Size() == 2);
 
 	// Bob's own player moves the station (his report is newer than Alice's): hers waits no more; the bed's still does.
-	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}) == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 1);
 	CHECK(bob.inbox.Pending().Size() == 1);
 	// A piece one built is no piece of the world: nothing of it is dropped this way.
-	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, 0xFF000001, std::optional<Key>{}) == 0);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, 0xFF000001, std::optional<Key>{}, Protocol::WorkshopOp::kScrapped) == 0);
 
 	// Still in line when Bob's player moves it: in line it came before, so it goes too.
 	f.fake->Deliver(3, Report(Wall(BED, 4500.0f)));  // Carol's, while Alice's still waits
 	bob.Receive(Received(f, 2));
 	CHECK(bob.inbox.Queued() == 1);
-	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}) == 2);  // the one waiting and the one in line
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 2);  // the one waiting and the one in line
 	CHECK(bob.inbox.Queued() == 0);
 	CHECK(bob.inbox.Pending().Size() == 0);
 
@@ -1561,6 +1567,82 @@ TEST("workshop session: a friend's move of a piece of the world that waits for i
 	CHECK(bob.At(4000.0f) == 1);  // where Bob's own game has it
 	CHECK(bob.At(4300.0f) == 0);
 	CHECK(bob.At(3000.0f) == 1);
+}
+
+// Alice scraps the station; Carol, whose game hasn't heard yet, moves it. The server has the scrap first, then the move.
+// In Bob's game, where the station's cell isn't attached, the scrap waits for it: Carol's move, though later, must not
+// drop it, or the station would stand again in Bob's game and save (and a scrap there later would give materials twice).
+TEST("workshop session: a scrap of a piece of the world waiting for its cell stays when a move of it that crossed the scrap comes after")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Received(f, 1);
+	Received(f, 3);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4300.0f);   // in cell 1
+	bob.scrapNeedsCell = true;
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Scrapped(Wall(STATION, 4300.0f))));  // Alice's scrap
+	f.fake->Deliver(3, Report(Wall(STATION, 4400.0f)));             // Carol's move, sent before she heard of it
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.counts.olderForgotten == 0);  // the scrap still waits
+	CHECK(bob.inbox.Pending().Size() == 2);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(!bob.own.contains(STATION));  // scrapped here too
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.At(4400.0f) == 0);
+
+	// A later joiner's station goes too.
+	JoinAs(f, 4, "Dave");
+	auto dave = GameAt(4000.0f);
+	dave.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	dave.Own(STATION, 4300.0f);
+	dave.Receive(Received(f, 4));
+	dave.RunUntilIdle();
+	CHECK(!dave.own.contains(STATION));
+	CHECK(dave.At(4400.0f) == 0);
+}
+
+TEST("workshop session: your own player's move of a piece of the world leaves a friend's scrap of it in line, and your own scrap drops a friend's")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	constexpr std::uint32_t BED = 0x0001ABCD;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 3900.0f);
+	bob.Own(BED, 4300.0f);  // in cell 1
+	bob.scrapNeedsCell = true;
+	bob.Receive(Received(f, 2));
+
+	// Alice scraps the station; still in line when Bob's player moves it.
+	f.fake->Deliver(1, Report(Scrapped(Wall(STATION, 3900.0f))));
+	bob.Receive(Received(f, 2));
+	CHECK(bob.inbox.Queued() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 0);
+	CHECK(bob.inbox.Queued() == 1);
+	bob.RunUntilIdle();
+	CHECK(!bob.own.contains(STATION));  // gone, as for everyone
+
+	// Alice scraps the bed, which waits for its cell; Bob's player moves it: the scrap still waits.
+	f.fake->Deliver(1, Report(Scrapped(Wall(BED, 4300.0f))));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.inbox.Pending().Size() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 0);
+	CHECK(bob.inbox.Pending().Size() == 1);
+	// Bob's player scraps it himself: hers, older, goes.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kScrapped) == 1);
+	CHECK(bob.inbox.Pending().Size() == 0);
 }
 
 TEST("workshop session: a piece of the world moved where yours isn't loaded yet waits, and one you may not move stays put")

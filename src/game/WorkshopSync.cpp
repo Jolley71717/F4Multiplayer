@@ -783,12 +783,13 @@ namespace WorkshopSync
 			});
 		}
 
-		// Our player moved or scrapped a piece of the world itself (reported): a friend's move or scrap of it that waits here
-		// for its cell, or is still in line, is older, and goes (WorkshopApply::ForgetOlderOf). On the main thread (the
-		// workshop's events are handled there), as the line is.
-		void OursNewer(std::uint32_t a_ref, std::string_view a_what)
+		// Our player moved or scrapped a piece of the world itself (reported): a friend's move of it that waits here for its
+		// cell, or is still in line, is older, and goes; after our player's scrap, a friend's scrap of it goes too, but our
+		// player's move leaves a friend's scrap where it is (a scrapped piece is gone for everyone: WorkshopApply::ForgetOlderOf). On the main
+		// thread (the workshop's events are handled there), as the line is.
+		void OursNewer(std::uint32_t a_ref, std::uint8_t a_op, std::string_view a_what)
 		{
-			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}); gone > 0) {
+			if (const auto gone = WorkshopApply::ForgetOlderOf(inbox, a_ref, std::optional<Key>{}, a_op); gone > 0) {
 				counts.olderForgotten += static_cast<std::uint32_t>(gone);
 				REX::INFO("WorkshopSync: our player {} {:08X}: {} older move{} or scrap{} of it by friends, waiting here, dropped", a_what, a_ref, gone, gone == 1 ? "" : "s",
 					gone == 1 ? "" : "s");
@@ -815,7 +816,7 @@ namespace WorkshopSync
 			}
 			if (ReportRef(a_item, a_bench, Protocol::WorkshopOp::kPlaced)) {
 				SettleLater(a_item, a_bench);
-				OursNewer(a_item->GetFormID(), "moved");
+				OursNewer(a_item->GetFormID(), Protocol::WorkshopOp::kPlaced, "moved");
 			}
 			CheckWiresLater(a_item, a_bench);
 		}
@@ -847,7 +848,7 @@ namespace WorkshopSync
 					sentScraps.Forget(id);
 				}
 			} else if (world) {
-				OursNewer(id, "scrapped");
+				OursNewer(id, Protocol::WorkshopOp::kScrapped, "scrapped");
 			}
 		}
 

@@ -409,14 +409,21 @@ namespace WorkshopApply
 	// undo the newer one when its cell attaches (the station back where the first mover put it, and our save keeping it
 	// there). The server keeps only the last move of such a piece for the same reason (WorkshopStore). Dropped: what waits
 	// for the reference under any key but a_keep (none: our own player's move or scrap, which is newer than all of them),
-	// and, for our own player's, what is still in line too (it came before our player's move). The number dropped.
+	// and, for our own player's, what is still in line too (it came before our player's move). A newer move (a_newerOp
+	// kPlaced) drops only older moves, never a scrap: a scrap the server took first stands (the piece is gone for everyone,
+	// its materials given once), and a move that crossed it in flight doesn't bring the piece back here. A newer scrap
+	// drops anything. The number dropped.
 	template <class Key>
-	std::size_t ForgetOlderOf(WorkshopInbox::Inbox<Key, Protocol::WorkshopItem>& a_inbox, std::uint32_t a_ref, const std::optional<Key>& a_keep)
+	std::size_t ForgetOlderOf(WorkshopInbox::Inbox<Key, Protocol::WorkshopItem>& a_inbox, std::uint32_t a_ref, const std::optional<Key>& a_keep, std::uint8_t a_newerOp)
 	{
 		if (!Protocol::IsShareableRef(a_ref)) {
 			return 0;
 		}
-		return a_inbox.ForgetMatching([&](const Key& a_key, const Protocol::WorkshopItem& a_item) { return a_item.refId == a_ref && (!a_keep || a_key != *a_keep); },
+		const bool onlyMoves = a_newerOp != Protocol::WorkshopOp::kScrapped;
+		return a_inbox.ForgetMatching(
+			[&](const Key& a_key, const Protocol::WorkshopItem& a_item) {
+				return a_item.refId == a_ref && (!a_keep || a_key != *a_keep) && (!onlyMoves || a_item.op == Protocol::WorkshopOp::kPlaced);
+			},
 			!a_keep.has_value());
 	}
 
@@ -429,7 +436,7 @@ namespace WorkshopApply
 		const Key& a_key, const Protocol::WorkshopItem& a_item)
 	{
 		a_inbox.Forget(a_key);
-		a_counts.olderForgotten += static_cast<std::uint32_t>(ForgetOlderOf(a_inbox, a_item.refId, std::optional<Key>{ a_key }));
+		a_counts.olderForgotten += static_cast<std::uint32_t>(ForgetOlderOf(a_inbox, a_item.refId, std::optional<Key>{ a_key }, a_item.op));
 		a_twins.erase(a_key);  // this report is newer than the one twinned
 		if (a_item.op == Protocol::WorkshopOp::kScrapped) {
 			if (const auto it = a_copies.find(a_key); it != a_copies.end()) {
