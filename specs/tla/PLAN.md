@@ -217,5 +217,6 @@ Score = bug history (fix merges and reported bugs) x player impact (soft-lock/du
 - Scope: the keeper's listings (asOf), numbered friend moves checked against the book, viewers open/close, stale on the keeper's load/hello/leave with refusals, shortfall give-back, a friend's load settled in the true copy, late moves after a lost link; the session file's owners.
 - Bounds: host + 2 friends, 1 container, 1 item kind count 2, 3 moves, 1 keeper load, 1 friend load, 1 link failure.
 - Invariants: NoDupeAtRest, NoLossAtRest (count conserved over the true copy and inventories), ViewsAgreeAtRest, RefusedUndone. StorageBook.h is game-free, so a Gen spec and replay vectors (as ItemPickup has) come almost free.
+- Done (README.md: SharedStorage): 2 and 3 games and a 4-game simulation; one container and one item kind, moves of one item, C claimed from the start (claims, budgets, builds and a server restart left out); the invariants as NoDupeAtRest, NoUncountedDupeAtRest (beyond what the code counts in usedUp and its log), NoLossAtRest, ViewsAgreeAtRest, RefusedUndone. No Gen spec: the model's server is mostly Server.cpp's glue around the book, so vectors replayed through StorageBook alone would add little.
 
 Next after these: radiant runs (reuse spec 1's order), TalkOwner (a day's work), session tables after a restart (extend JoinSync).

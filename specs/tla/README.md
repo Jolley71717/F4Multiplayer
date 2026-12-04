@@ -18,6 +18,7 @@ for the rig.
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
+| `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -2971,3 +2972,242 @@ simulation's count is of the states it drew):
 | `WorkshopMoves_Sim4` | 4 games, a joiner, the rule, `Layout = "far"`, `Slow`, 3 moves of P, a scrap asked, the host moves Q and a friend asks to, 2 link failures, a load, 2 loading screens, every fix; simulated, 20,000 runs of depth 100 | pass | pass | 2,759,899 drawn | 100 | 36 s |
 
 The whole spec takes about 6 minutes this way.
+
+## SharedStorage: what is modelled
+
+`SharedStorage.tla` models shared storage (the "shared storage" rule), 2 to 4 games, on `main` at 5d01b8fdc9 (the line
+numbers in this section are that commit's). One container C at the host's home, claimed by the host's game (the session
+file's owner table), holds N of one item the session shares; every move is one item.
+
+- The host's world holds the true copy. Its game lists what C holds when its scan finds C unlisted (kReportStorage,
+  `Storage.cpp:870-914`; `asOf` is the first numbered change its world lacks, `LootSync::Listing`), and applies friends'
+  numbered moves in order (`LootSync::TryApply`, `LootSync.h:975-1073`). A take that finds C holding less is a shortfall:
+  what C had goes, the rest is reported (`LootSync.h:1055-1059` -> `Storage::Short`, `Storage.cpp:1451-1460`:
+  kReportStorageShort, and C unlisted, so the scan lists it again). The host's player's own moves at C are in its world at
+  once and reported like any container change; the server numbers them without a check.
+- The server keeps a book of C (`StorageBook`): what the listing said, with the friends' changes numbered since `asOf` on
+  top (`List`, `StorageBook.h:107-150`), moved by every numbered change (`Numbered` 323-330 -> `Move` 612-631, which never
+  takes below 0), and C's viewers. A friend's move is checked (`Check` 276-318): refused `closed` while the book is stale or
+  the friend's moves wait for a settle, `notviewing` without a view of C, `notheld` when a take is more than the book
+  holds; otherwise numbered and sent to every game (`takeContainerChange`, `Server.cpp:2824-2985`). Past the refusals'
+  budget a refusal is not sent at all (2851-2858). A shortfall corrects the take's log entry to what C had and sends the
+  taker a kShort refusal, or logs "they keep it" when the taker is away (`handleStorageShort` 3183-3210). The host's load
+  (kRequestWorldState) makes the book stale and closes every view (`handleWorldRequest` 5225-5250); its next listing makes
+  it fresh again.
+- A friend's game shows the book in its copy of C while its menu is open: its own things set aside, the view asked
+  (`Client::Open`, `StorageView.h:1020-1040`; `OpenView` 1630-1649), the contents shown with its moves on their way on top
+  (`Side::Contents` 475-493), friends' and the host's numbered changes applied to the copy from the contents' number on
+  (`LootSync::SkipStorage`, `LootSync.h:926-940`; `a_world.Apply` 1071-1073, the engine's removeitem: never below 0). Its
+  player's takes and puts there are reported and kept as flights until they come back numbered (`Side::Own` 517-560) or
+  refused (`Side::Refused` 564-601: `Back` 740-744 undoes the move in the player and the copy and asks for the view
+  again). A kShort refusal takes back what C never had, if `Side::numbered` has the take (576-588); what the player no
+  longer has is counted (`Client::Apply`, 1601-1611: `usedUp`).
+- A friend's save keeps its flights and the numbered moves its world lacks (the co-save record, `Storage.cpp:1130-1151`);
+  a load restores them (`Side::OnLoad` 262-283), asks for the world state, and settles: the session's numbered moves of
+  theirs the loaded world lacks are undone in the true copy, those it has again are done again (`StorageBook::Settle`
+  352-392: a take done again takes no more than the book holds), and the flights go through late at the container they
+  viewed last, whatever the book holds (`handleStorageSettle`, `Server.cpp:3220-3320`; `Check` with `a_late`). A link
+  failure ends the views; the rejoin's world state brings the numbered changes missed, then the same settle (`handleHello`
+  1837-2101; `Side::OnWelcome` 223-243, `CaughtUp` 301-322).
+
+Links are reliable and in order, one each way per game; the host's link never fails (it is the hosted server's own). A
+link failure loses what is on it both ways.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `hc`, `hinv` | what C holds in the host's world (the true copy); the host's player's inventory | the engine |
+| `hNext`, `hListed`, `hAsking`, `hSave` | the host's ledger's next number; C listed since its world loaded; the world state asked after a load; its save | `ContainerLedger`, `Side::listed`, `Receiver` |
+| `fr[g].inv`, `.own`, `.copy` | a friend's player's inventory; their own stash in their copy of C (set aside while it shows the true copy); what the copy shows | the engine, `asides` |
+| `fr[g].vopen`, `.vfrom`, `.tc` | the view: open, the first numbered change its contents lack; (fix `recount`) the true copy's count from the contents on | `Side::View` |
+| `fr[g].flights`, `.reports` | moves on their way (their world, and whether they were restored from a save or wait for the settle); the ledger's reports | `Side::flights`, `Receiver::reports` |
+| `fr[g].numbered`, `.lacks`, `.lacksFrom` | their numbered takes (for a kShort); their numbered moves their world lacks | `Side::numbered`, `lacks`, `lacksFrom` |
+| `fr[g].settling`, `.asked`, `.next`, `.conn`, `.wld`, `.save` | the settle owed; requests made on this connection; the ledger's next number; in, joining or out; the world (a load makes another); the save with its co-save record | `Side`, `LootSync::Asked`, `ContainerLedger` |
+| `fr[g].lost`, `fr[g].used` | (ghosts) a refusal of a move made in this world never undone; what a take back found the player no longer had | `Client::Apply`'s `usedUp` |
+| `log`, `fresh`, `held`, `viewers`, `lastViewed` | the session's numbered changes at C; the book's listing fresh; what the book holds; C's viewers; friends whose last view was C (their late moves go through there) | `containerChanges`, `StorageBook::Entry` |
+| `rev`, `shorts`, `settled`, `wAsked`, `sIn` | numbered moves a settle undid; shortfalls answered; settled since the last load or rejoin; world states asked; welcomed | `StorageBook` reversals, `storageSettled`, `worldAsked` |
+| `logged` | (ghost) items the server logs it could not take back: a shortfall of an away taker, what a settle found C lacked | the server's log lines |
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `HostMove` | the host's player takes from or puts into C: in its world at once, reported (kKeeper: always numbered) |
+| `HostList` | `Storage.cpp:870-914`, `LootSync::Listing` (none while the ledger asks for a world state) |
+| `HostRecv` | `LootSync::TryApply` (`LootSync.h:975-1073`), the shortfall (1055-1059 -> `Storage::Short`, `Storage.cpp:1451-1460`) |
+| `HostSave`, `HostLoad` | the host's save and load: C and the player as saved, the world state asked, C listed again after it (`Side::UnlistAll`) |
+| `FOpen`, `FClose` | `Client::Open` (`StorageView.h:1020-1040`), `OpenView` (1630-1649), `EndView` (1662-1684) |
+| `FMove` | `LootSync.h:330-345`, `Client::Reporting` -> `Side::Reported`, `Receiver::Reported` |
+| `FRecv` | `Client::OnWelcome`, `Side::OnWelcome` (223-243); a numbered change (`OwnStorage`, `LootSync.h:645-654`; `Side::Own` 517-560; `SkipStorage` 926-940); `Side::Contents` (475-493); a closed view; `Client::OnRefused` (1114-1156) with `Side::Refused` (564-601), `Back` (740-744), `Unflown` (606-613), `Client::Apply` (1579-1627); `Side::CaughtUp` (301-322) |
+| `FSave`, `FLoad` | `Client::BeforeSaveOrLoad`, the co-save record (`Storage.cpp:1130-1151`), `Side::OnLoad` (262-283) |
+| `FDisconnect`, `FRejoin` | `Client::OnDisconnected` (903-911), `Side::OnDisconnected` (247-257); the server's `onLeave` (`StorageBook::Left`); `kHello` |
+| `SrvRecv` | `takeContainerChange` (`Server.cpp:2824-2985`) with `StorageBook::Check` (276-318) and `Numbered` (323-330); `handleReportStorage` (3015-3080) with `List` (107-150); `handleViewStorage` (3144-3180) with `Open` (467-490); `handleStorageShort` (3183-3210) with `Short` (445-462); `handleStorageSettle` (3220-3320) with `Settle` (352-392); `handleWorldRequest` (5225-5250); `handleHello` (1837-2101) |
+
+The invariants: `NoDupeAtRest` and `NoLossAtRest` (at rest, the item's count over the true copy, the players'
+inventories and the friends' own stashes is N); `NoUncountedDupeAtRest` (more than N only by what the code counts: a take
+back that found the player without the item, `usedUp`, and what the server logs it couldn't take back); `ViewsAgreeAtRest`
+(the book is fresh and holds what the true copy does, and every open view is the book's and shows it); `RefusedUndone` (a
+refused move made in the world a game has now is undone there). At rest: nothing on any link, every game welcomed, caught
+up and settled, every move answered, C listed.
+
+### Left out
+
+One container and one item kind; each move is one item (two moves of one sign look alike to the code that matches
+answers to moves, as here). C is claimed from the start (no claim, give-back or `BeforeClaim`); no budgets or shares
+other than the refusal not sent past its budget; no workbench, builds or supply lines (their stash payments and asides);
+no other container's moves (`Unflown` is in, for a refused move the view had ended for). The host's game never leaves and
+the server never restarts (`JoinSync.tla` has the restart). A container is always reachable and stocked. A friend's save
+can come at any moment it is not joining; a link failure is noticed by both ends at once. The model has no view ids: the
+code has none either (see "Seen in reading").
+
+## SharedStorage: findings
+
+`SharedStorage_Calm.cfg` (two games, the host's player and a friend take and put, C holds two), `SharedStorage_Calm3.cfg`
+(three games: two friends and the host's player), `SharedStorage_Load.cfg` (a friend saves twice and loads) and
+`SharedStorage_Rejoin.cfg` (a friend saves, loads and loses their link) pass on main: the book's checks, the views, the
+flights, the settle of a load and the late moves after it hold. Nothing is ever lost (`NoLossAtRest` and `RefusedUndone`
+hold in every model). The findings all need C down to its last item. Finding 1 needs two games (the host's player and a
+friend) or three; the others two. `SharedStorage_FixClamps.cfg`, `SharedStorage_FixedKeeper.cfg` (the host's load),
+`SharedStorage_Fixed3.cfg` (two friends, one loads), `SharedStorage_FixedDrop3.cfg` (two friends, one's link fails, a
+refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated) pass with fixes `recount` and `signed`; findings 1,
+4 and 5 have no fix in the model.
+
+### 1. A take refused after its player put the item back keeps a copy (hypothesis)
+
+`SharedStorage_Race.cfg`, `NoDupeAtRest`, 22 steps (three games); `SharedStorage_RaceHost.cfg`, 17 steps (two games).
+C holds the last one. A friend takes it from their copy, and another friend (or the host's player) takes it in the same
+moment; the other's take is numbered first. Before the refusal of their take comes (`notheld`), the friend puts the
+item back into C: the put is numbered (the book holds 0, a put needs nothing). The refusal then takes back the item from
+the friend's player, who no longer has it: `Client::Apply` takes what there is and counts the rest in `usedUp`
+(`StorageView.h:1601-1611`). The friend has nothing, the other player has the item, and C has the friend's put: two of
+it. `SharedStorage_RaceCounted.cfg` (`NoUncountedDupeAtRest`, three games with the host's player, passes) shows that the
+code counts every such dupe in `usedUp`, and nothing else gets past.
+
+The window is one round trip (the friend's take and put both sent before the refusal comes back); a player who moves
+things in and out quickly can do it, and two players at one chest is the case shared storage is for. One item each time.
+
+Suggested fix (not modelled): a take back that finds the player short of an item they put into C since the take was
+reported takes it out of C instead, as a take of ours (what `LootSync::TryApply` already does for a reordered take,
+`LootSync.h:1043-1050`); or the friend's game holds a put of an item while a take of it at that container is unanswered.
+
+Rig recipe (two games): C a chest at the host's home with one item of a kind nobody holds; both players at it, the VM's
+menu open on it. In the same moment (a scripted key on each machine), the host's player takes the item and the VM's
+player takes and puts it back at once (within 100 ms). YES when afterwards C holds one, the host's player has one, and the
+VM's log shows `usedUp` 1; NO when only one exists.
+
+### 2. A friend's copy that its own unanswered take emptied doesn't take another's change (hypothesis)
+
+`SharedStorage_CopyClamp.cfg`, `ViewsAgreeAtRest`, 16 steps (two games, fix `signed` on so finding 3 doesn't come first).
+C holds the last one. The host's player takes it and puts it back; meanwhile a friend takes it from their copy (their
+copy shows 0). The host's take reaches the friend's copy: the engine takes nothing (there is nothing; `LootSync.h:1071`),
+then the host's put adds one. The friend's take is numbered (the book had one) and the host's world gives it the item:
+C holds 0, the friend's copy shows 1. A take of that one is refused (`notheld`) and undone; the menu shows it until it is
+opened again.
+
+Cosmetic, two games. Suggested fix (`"recount"`, `SharedStorage_FixClamps.cfg`): the view keeps the true copy's count
+from its contents on (`Side::Contents` already has it) and moves it with every numbered change; after each change and
+answer the copy is set to that count with the moves on their way on top, as `Side::Contents` does.
+
+Rig recipe: as finding 1, the host's player takes the item and puts it back at once while the VM's player takes it.
+YES when the VM's menu shows one in C while the host's world has none (`refinfo`/`getitemcount` on the host's chest).
+
+### 3. The keeper's own take numbered after a friend's leaves the book holding what C doesn't (hypothesis)
+
+`SharedStorage_BookClamp.cfg`, `ViewsAgreeAtRest`, 16 steps (two games, fix `recount` on). C holds the last one. The
+host's player takes it and puts it back; a friend takes it, and their take is numbered first. The book takes the
+friend's take (0), then the host's take, which finds nothing (`StorageBook::Move`, `StorageBook.h:626`: never below 0;
+`Server.cpp:2965` logs it), then the host's put (1). In the host's world the take and the put came before the friend's
+take: C holds 0. The book holds 1, and every view shows 1, until C is listed again, which only a shortfall or a load makes
+happen (`Side::Unlist` is called only by `Storage::Short`, `Storage.cpp:1456`; the comment at `StorageView.h:692`
+mentions "our own menu closed", which nothing does). A friend's take of the phantom item is numbered and then taken back
+by the shortfall it makes.
+
+Low (an item shown and taken back), two games. Suggested fix (`"signed"`, `SharedStorage_FixClamps.cfg`): the book's
+count may go below 0 (a take counted whole), a shortfall gives the missing count back to the book (`StorageBook::Short`),
+and a view's contents carry the count as it is. A smaller fix: unlist C when the keeper's own menu on it closes, as the
+comment says, so the scan lists it again.
+
+### 4. A shortfall's refusal lost with the link is never sent again (hypothesis)
+
+`SharedStorage_DropShort.cfg`, `NoUncountedDupeAtRest`, 21 steps (two games, fixes on). C holds the last one; the host's
+player takes it, and a friend takes it in the same moment: the friend's take is numbered first (the host's take is on
+its way), and the host's world finds C empty: a shortfall. The server corrects the take's log entry to 0 and sends the
+friend's game a kShort refusal (`handleStorageShort`, `Server.cpp:3197-3209`), which is lost as the friend's link
+fails. The rejoin's catch-up starts after the take (the friend's game had it), and the entry says 0 now anyway: nothing
+sends the refusal again. The friend keeps the item and the host's player has it too; the server's log says "their game
+is asked to give it back".
+
+Low: a shortfall and a link failure within one round trip. Suggested fix (not modelled): the server keeps a kShort
+refusal until the taker's game answers it, and sends it again after their rejoin's welcome.
+
+Rig recipe: as finding 1 without the put back, `net drop` on the VM just as both take. YES when after the rejoin both
+players have the item and the server's log has "asked to give it back" for change N with no `shortTakes` on the VM.
+
+### 5. A load between a shortfall and its refusal keeps the item (hypothesis)
+
+`SharedStorage_LoadShort.cfg`, `NoUncountedDupeAtRest`, 23 steps (two games, fixes on). As finding 4, but the friend's
+game saves just after their take is numbered and loads that save before the kShort refusal comes. `Side::OnLoad` clears
+`numbered` (`StorageView.h:268`), so the refusal finds no take to match and is dropped (`Side::Refused` 576-580:
+`unmatched`). The loaded world has the item (the take came before the save), and the settle has nothing to undo. The same
+when the refusal comes between the save and the load: the load gives back the item the refusal took.
+
+Low: a save and a load within a round trip of a shortfall (a quicksave and quickload, or a death). Suggested fix (not
+modelled): the co-save record keeps the shortfalls given back, and the settle after a load asks the server for the
+player's shortfalls below the save's number that the loaded world has not given back.
+
+Rig recipe: as finding 4, the VM quicksaves (F5) and quickloads (F9) at once instead of the link drop.
+
+### Seen in reading, left as they are
+
+- A view's answer (contents or a close) has no view id: an answer to a menu opened earlier closes, or is taken for, a
+  later view. The menu closes unexpectedly; the server may keep a viewer that has no menu (nothing comes of it: no move
+  is sent without a view). `ViewsAgreeAtRest` leaves the server's viewers out for this.
+- A friend's load that restores a take refused after the save sends it again late, and a late move goes through whatever
+  the book holds; the shortfall it makes takes it back (finding 5 aside).
+- A take done again by a settle takes no more than the book holds; the rest is logged (`logged` in the model, counted in
+  `NoUncountedDupeAtRest`).
+
+### Log events needed (SharedStorage)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `FRecv` of a kShort | `Storage: change <n>'s shortfall of <k> taken back (<m> no longer had)` / `unmatched` | counts only (`shortTakes`, `unmatched`, `usedUp`) |
+| `FRecv` of a refusal | `Storage: <take/put> of <k> refused (<reason>), undone (<m> no longer had)` | counts only |
+| `SrvRecv` `notheld` | `server: player <n>'s take of <k> from storage <c> refused: the book holds <h>` | no |
+| `SrvRecv` short | `server: player <n> took ... that held less (change #<i>)` | yes (`Server.cpp:3203-3208`) |
+| `SrvRecv` the keeper's take short in the book | `server: storage <c> held less of <item> than player <n> took` | yes (2968) |
+| `FLoad` | `Storage: load: <n> moves on their way, <m> numbered dropped` | no |
+
+### Replay-testable code (SharedStorage)
+
+`StorageBook.h` is game-free and unit tested (`tests/StorageBookTests.cpp`), and `StorageView.h`'s `Side` and `Client`
+run with a stand-in engine in tests. No generator spec and no replay vectors this time: the model's server is mostly
+`Server.cpp`'s glue around the book (the log entry's correction, who is sent what, the refusals' budget), so vectors
+replayed through `StorageBook` alone would test little the existing unit tests don't. Findings 1, 4 and 5 are game-side
+rules a `StorageView` test can pin: a take refused after a put of the same item (`Client::Apply` must not leave two),
+a kShort after `OnLoad`; findings 2 and 3 are `Side`/`StorageBook` count rules (`Move` below 0, `Short` giving back).
+
+Results (a local run, `runall.sh` with 2 workers and `-Xmx2g`; the traces in `traces/` are those runs'; a simulation's
+count is of the states it drew):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `SharedStorage_Calm` | main, 2 games, C holds 2, 3 moves (the host's player's too) | pass | pass | 28,322 | 27 | 3 s |
+| `SharedStorage_Calm3` | main, 3 games (two friends and the host's player), C holds 2, 2 moves | pass | pass | 57,788 | 21 | 4 s |
+| `SharedStorage_Load` | main, 2 games, C holds 2, 3 moves, the friend saves twice and loads once | pass | pass | 87,820 | 34 | 6 s |
+| `SharedStorage_Rejoin` | main, 2 games, 2 moves, the friend saves and loads once and its link fails once | pass | pass | 31,273 | 31 | 3 s |
+| `SharedStorage_Race` | main, 3 games, two friends, C holds 1, 3 moves | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 32,094 | 22 steps | 3 s |
+| `SharedStorage_RaceHost` | 2 games with the host's player, C holds 1, 3 moves, fixes `recount`, `signed` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 10,976 | 17 steps | 2 s |
+| `SharedStorage_RaceCounted` | 3 games, two friends and the host's player, C holds 1, 3 moves, `NoUncountedDupeAtRest`, both fixes | pass | pass | 950,622 | 31 | 30 s |
+| `SharedStorage_CopyClamp` | 2 games with the host's player, C holds 1, 3 moves, fix `signed` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 7,729 | 16 steps | 2 s |
+| `SharedStorage_BookClamp` | as `CopyClamp`, fix `recount` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 7,691 | 16 steps | 4 s |
+| `SharedStorage_FixClamps` | as `CopyClamp`, both fixes | pass | pass | 30,528 | 27 | 4 s |
+| `SharedStorage_DropShort` | 2 games with the host's player, C holds 1, 3 moves, a link failure, a refusal not sent, both fixes | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 63,154 | 21 steps | 6 s |
+| `SharedStorage_LoadShort` | 2 games with the host's player, C holds 1, 3 moves, the friend saves and loads once, both fixes | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 371,059 | 23 steps | 14 s |
+| `SharedStorage_FixedKeeper` | 2 games with the host's player, 2 moves, the host's game saves and loads once, both fixes | pass | pass | 279,674 | 31 | 8 s |
+| `SharedStorage_Fixed3` | 3 games, two friends, 3 moves, one saves and loads once, both fixes | pass | pass | 773,031 | 40 | 29 s |
+| `SharedStorage_FixedDrop3` | 3 games, two friends, 3 moves, one's link fails, a refusal not sent, both fixes | pass | pass | 182,157 | 35 | 10 s |
+| `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's save and load, a link failure, a refusal not sent, the host's save and load, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,389,360 drawn | 80 | 16 s |
+
+The whole spec takes under 3 minutes this way.
