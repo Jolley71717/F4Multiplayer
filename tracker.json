@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T04:05:55+00:00",
+ "updated": "2026-12-04T06:31:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1039,6 +1039,14 @@
    "pr": 499
   },
   {
+   "id": "65xx1",
+   "title": "NPC takeover undoes the old runner's unshared blows (grenade then shot, or runner through a door)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "66v4",
    "title": "Things other than NPCs placed with the console (placeatme of an item, a container, furniture) stand in that game only",
    "kind": "bug",
@@ -1775,6 +1783,14 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 181,
    "desc": "While testing shared storage we saw two log messages that read as if items went missing when they did not. Item counts stayed correct throughout. We plan to reword or remove those messages so they don't worry anyone reading the log."
+  },
+  {
+   "id": "b4t64",
+   "title": "Hit on an unrun NPC is undone when another game's offer to run it wins",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "b5ii",
