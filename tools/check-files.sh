@@ -323,23 +323,18 @@ fi
 
 # The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
 # "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
-# among the model's INVARIANTS and defined in the spec), the time limits adding up to less than the job's, and the
-# workflow checking tla2tools.jar against the sha256 the README gives before it uses it.
+# among the model's INVARIANTS and defined in the spec), each spec's time limits fitting in one job (tla.yml runs one per
+# spec: tools/tla/matrix.py), and the workflow checking tla2tools.jar against the sha256 the README gives before it uses it.
 tla=specs/tla
 if [ -f "$tla/models.txt" ]; then
 	listed=()
-	total=0
 	while read -r cfg spec minutes expect inv rest; do
 		case "$cfg" in '' | '#'*) continue ;; esac
 		where="$tla/models.txt"
 		listed+=("$cfg")
 		[ -f "$tla/$cfg" ] && [[ "$cfg" == *.cfg ]] || { fail "$where" "$cfg: no such model in $tla"; continue; }
 		[ -f "$tla/$spec.tla" ] || fail "$where" "$cfg: no spec $spec.tla"
-		if [[ "$minutes" =~ ^[1-9][0-9]{0,3}$ ]]; then
-			total=$((total + minutes))
-		else
-			fail "$where" "$cfg: the time limit '$minutes' is not a number of minutes"
-		fi
+		[[ "$minutes" =~ ^[1-9][0-9]{0,3}$ ]] || fail "$where" "$cfg: the time limit '$minutes' is not a number of minutes"
 		[ -z "$rest" ] || fail "$where" "$cfg: more than an expectation: $rest"
 		case "$expect" in
 			pass) [ -z "$inv" ] || fail "$where" "$cfg: pass takes no invariant ($inv)" ;;
@@ -417,10 +412,18 @@ if [ -f "$tla/models.txt" ]; then
 		grep -qE 'TLA2TOOLS_URL: https://github\.com/tlaplus/tlaplus/releases/download/v1\.7\.4/tla2tools\.jar$' <<<"$flowtext" ||
 			fail "$flow" "does not download tla2tools.jar v1.7.4 from the TLA+ project's release"
 		grep -qF 'sha256sum -c' <<<"$flowtext" || fail "$flow" "does not check tla2tools.jar's sha256 before using it"
-		# every model may take its whole limit, one after another, inside the job's
-		jobmin=$(sed -nE 's/^    timeout-minutes: ([0-9]+)$/\1/p' <<<"$flowtext" | head -n 1)
-		[ -n "$jobmin" ] && [ "$total" -lt "$jobmin" ] ||
-			fail "$tla/models.txt" "the models' time limits add up to $total minutes, not less than the job's (${jobmin:-none} in $flow)"
+		# one job per spec, its models one after another, each taking its whole limit at most: a spec's limits added up
+		# must fit in a job's (the plan job's MAX_MINUTES), which tools/tla/matrix.py checks as the workflow does
+		grep -qF 'timeout-minutes: ${{ matrix.minutes }}' <<<"$flowtext" && grep -qF 'tools/tla/matrix.py --max "$MAX_MINUTES"' <<<"$flowtext" ||
+			fail "$flow" "does not run one job per spec with the time limit tools/tla/matrix.py gives"
+		jobmin=$(sed -nE 's/^          MAX_MINUTES: ([0-9]+)$/\1/p' <<<"$flowtext" | head -n 1)
+		if [ -z "$jobmin" ]; then
+			fail "$flow" "says no MAX_MINUTES for a spec's job"
+		elif [ -n "$py" ]; then
+			"$py" tools/tla/matrix.py --max "$jobmin" > /dev/null || fail "$tla/models.txt" "a spec's models do not fit in a job of $jobmin minutes (tools/tla/matrix.py)"
+		else
+			missing_tool tools/tla/matrix.py "python 3.11+"
+		fi
 	fi
 fi
 
