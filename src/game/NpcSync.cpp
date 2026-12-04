@@ -3,6 +3,8 @@
 #include "game/ActorMods.h"
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
+#include "game/CopyDown.h"
+#include "game/CopyWatch.h"
 #include "game/CreatureGait.h"
 #include "game/Companions.h"
 #include "game/Dialogue.h"
@@ -497,6 +499,43 @@ namespace NpcSync
 			return { 0, cell->worldSpace ? cell->worldSpace->GetFormID() : 0 };
 		}
 
+		std::uint32_t copiesDowned = 0;  // copies laid down with their runner's NPC (CopyDown), and stood up again
+		std::uint32_t copiesUp = 0;
+
+		// Our copy a_actor (our form id a_local) stands up from lying down for its runner's (CopyDown::Act::kStandUp): alive,
+		// its health back, which CopyWatch takes as where it stands (its runner's next report sets the health it got up with).
+		void StandUp(std::uint32_t a_local, RE::Actor* a_actor, std::string_view a_why)
+		{
+			if (!Puppets::SetNpcDown(a_actor, false)) {
+				return;
+			}
+			if (const auto values = RE::ActorValue::GetSingleton(); values && values->health) {
+				CopyWatch::HealthSet(a_local, static_cast<RE::ActorValueOwner&>(*a_actor).GetActorValue(*values->health));
+			}
+			if (++copiesUp <= 20) {
+				REX::INFO("NpcSync: our copy {:08X} gets up: {}", a_local, a_why);
+			}
+		}
+
+		// Our copy a_actor lies down with its runner's NPC, or gets up with it (CopyDown::Decide), by its runner's latest state.
+		void MirrorDown(std::uint32_t a_id, RE::Actor* a_actor, std::uint32_t a_owner, const Snapshot* a_latest)
+		{
+			const bool runnerDown = a_latest && a_latest->state.life == Protocol::ActorLife::kDown;
+			switch (CopyDown::Decide(runnerDown, a_actor->IsDead(false), Puppets::IsNpcDown(a_actor))) {
+			case CopyDown::Act::kPutDown:
+				if (Puppets::SetNpcDown(a_actor, true) && ++copiesDowned <= 20) {
+					REX::INFO("NpcSync: {:08X} is down in player {}'s game: our copy {:08X} lies down with it (life state {} now)", a_id, a_owner, a_actor->GetFormID(),
+						static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState));
+				}
+				break;
+			case CopyDown::Act::kStandUp:
+				StandUp(a_actor->GetFormID(), a_actor, std::format("{:08X} is up again in player {}'s game", a_id, a_owner));
+				break;
+			case CopyDown::Act::kNone:
+				break;
+			}
+		}
+
 		void StopMirroring(std::uint32_t a_id, Mirror& a_mirror, std::string_view a_why = "mirroring stops")
 		{
 			WeaponFire::EndShield(a_id);  // a ghost made against a friend's explosion, if it is one now
@@ -515,6 +554,11 @@ namespace NpcSync
 			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
 			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
+				// Lying down for its runner's (CopyDown): up first, as its own AI won't be kept down by us (before a save too: no
+				// save holds our hold of it). The next state that says down lays it down again.
+				if (Puppets::IsNpcDown(a_mirror.registered)) {
+					StandUp(a_mirror.registeredId, a_mirror.registered, a_why);
+				}
 				Puppets::ReleaseNpc(a_mirror.registered);
 				meter.Released();  // and its evp
 			} else {
@@ -1023,7 +1067,11 @@ namespace NpcSync
 					}
 					continue;
 				}
-				if (actor->IsDead(false)) {
+				// Down and getting up again (essential-down, bleeding out: the engine's IsDead answers true) is sent, saying so:
+				// the friends' copies lie down with it (CopyDown). Up to 0.28 none was, and they stood on, fighting.
+				const auto lifeState = static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState);
+				const bool isDead = actor->IsDead(false);
+				if (!CopyDown::Sends(isDead, lifeState)) {
 					continue;
 				}
 				const auto& pos = actor->data.location;
@@ -1086,6 +1134,7 @@ namespace NpcSync
 				if (actor->IsSneaking()) {
 					state.flags |= Protocol::kSneaking;
 				}
+				state.life = CopyDown::SaysDown(isDead, lifeState) ? Protocol::ActorLife::kDown : Protocol::ActorLife::kUp;
 				// One whose position, heading or speed the engine hands us as no finite number (or far outside any world) is
 				// left out of this send: friends' games refuse a whole list for one such state, every NPC's in it with it.
 				if (state.IsFinite()) {
@@ -2449,7 +2498,8 @@ namespace NpcSync
 					++it;
 					continue;
 				}
-				if (owner == 0 || owner == localId || !actor || actor->IsDead(false)) {
+				// One lying down for its runner's (CopyDown) is dead to the engine and mirrored all the same.
+				if (owner == 0 || owner == localId || !actor || !CopyDown::KeepsMirror(actor->IsDead(false), Puppets::IsNpcDown(actor))) {
 					StopMirroring(id, mirror,
 						!actor                ? "unloaded here"
 						: actor->IsDead(false) ? "dead here"
@@ -2581,6 +2631,8 @@ namespace NpcSync
 					rolls.Check(id);  // is it their roll? (CheckRolls, within the second)
 				}
 				AdjustDelay(mirror);
+				// Down in its runner's game: ours lies down with it, and gets up with it.
+				MirrorDown(id, actor, owner, latest);
 				// The pace its owner's game runs it at (their Jet, their console's multiplier): its legs are stepped by it.
 				if (auto motion = Sample(mirror, a_now)) {
 					motion->rate = RealTime::WorldRate(owner);
@@ -2723,7 +2775,9 @@ namespace NpcSync
 				continue;
 			}
 			// Our copy lies dead while its runner's game has the NPC alive: WorldSync raises it (CopyRevive.h).
-			if (!spawn && !absent && actor->IsDead(false) && (heardDead.size() < MAX_HEARD_DEAD || heardDead.contains(state.refId))) {
+			// Not while its runner's says down: down is alive there, and ours lies down with it (CopyDown).
+			if (!spawn && !absent && CopyDown::HeardDeadHere(actor->IsDead(false), state.life == Protocol::ActorLife::kDown) &&
+				(heardDead.size() < MAX_HEARD_DEAD || heardDead.contains(state.refId))) {
 				heardDead[state.refId] = now;
 			}
 			auto& mirror = mirrors[state.refId];

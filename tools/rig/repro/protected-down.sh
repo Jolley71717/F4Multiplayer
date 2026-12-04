@@ -21,12 +21,15 @@
 # and stays with the host's game till she gets up, or she gets up. VOID when the scene is not fresh, she never goes down in
 # DOWN_WAIT s, or the host's own shot kills her (a player's kill, which the game allows: the kick-out runs).
 # The games are throwaway worlds (a coc from the main menu); nothing of a player's save is used. backup.sh save before, restore after.
+# COPY=1: the question is her copy in the game that does not run her instead (whichever runs her: refinfo owner), read every
+# second after the shots: YES when she is down where she is run (7 or 8) and the copy stands (0) for 8 s, or she is up there and
+# the copy stays down for 15 s; NO when the copy lies down with her and gets up with her; VOID when she is never down.
 # FRESH=0: no Fire Support check (a second run in the same games). DOWN_WAIT=240 HOLD=40 LOW=12 WAVE=5 WAVES=12 bash tools/rig/repro/protected-down.sh
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 HAYLEN=0005DE4B; KO=0016FF04; FS=0005DDAB
 PISTOL=00004822; AMMO=0001F276
-DOWN_WAIT=${DOWN_WAIT:-240}; HOLD=${HOLD:-40}; LOW=${LOW:-12}; GHOUL=${GHOUL:-001D4756}; WAVE=${WAVE:-5}; WAVES=${WAVES:-12}; FRESH=${FRESH:-1}
+DOWN_WAIT=${DOWN_WAIT:-240}; HOLD=${HOLD:-40}; LOW=${LOW:-12}; GHOUL=${GHOUL:-001D4756}; WAVE=${WAVE:-5}; WAVES=${WAVES:-12}; FRESH=${FRESH:-1}; COPY=${COPY:-0}
 run_cap 1500
 need_session
 . "$RIG/assert.sh" >/dev/null 2>&1   # rig_input_ready, click_spot
@@ -71,6 +74,41 @@ for i in $(seq 1 30); do
 	sleep 0.3; dc host "click 120" >/dev/null; sleep 0.9
 done
 say "the host's shots ($i looks): Haylen's health look by look:$shots; now host $(look host); vm $(look vm)"
+if [ "$COPY" = 1 ]; then
+	# Her copy in the game that does not run her, read every second while the ferals' waves come: whichever game runs her
+	# (refinfo owner), its copy should lie down while she is down there (life state 7 or 8) and get up with her.
+	stood=""; downs=0; upwait=""; t0=$SECONDS
+	while [ $((SECONDS - t0)) -lt "$DOWN_WAIT" ]; do
+		wave
+		o=$(owner host); [ -n "$VM_ID" ] && [ "$o" = "$VM_ID" ] && { r=vm; c=host; } || { r=host; c=vm; }
+		rl=$(life $r); cl=$(life $c); now=$((SECONDS - t0))
+		case $rl in
+		1|2) say "t=$now she is dead in the $r's game (life state $rl): host $(look host); vm $(look vm)"; break;;
+		7|8) upwait=""
+			if [ "$cl" = 0 ]; then
+				[ -n "$stood" ] || { stood=$SECONDS; say "t=$now down in the $r's game, which runs her; its copy in the $c's stands: host $(look host); vm $(look vm)"; }
+				[ $((SECONDS - stood)) -ge 8 ] && { rsince $r a | grep -E "$HAYLEN" | grep -E "knocks it down|is down" | head -3 | while read -r l; do say "$r: ${l:0:260}"; done
+					verdict YES "down in the $r's game (life state $rl), which runs her, Haylen's copy in the $c's game stood on for $((SECONDS - stood)) s: host $(look host); vm $(look vm)"; }
+			else
+				stood=""; downs=$((downs + 1))
+				[ $downs = 1 ] && say "t=$now down in the $r's game, which runs her, and its copy in the $c's lies down with her: host $(look host); vm $(look vm)"
+			fi;;
+		0) stood=""
+			case $cl in 7|8)
+				[ -n "$upwait" ] || upwait=$SECONDS
+				[ $((SECONDS - upwait)) -ge 15 ] && verdict YES "up in the $r's game, which runs her, Haylen's copy in the $c's game stayed down for 15 s: host $(look host); vm $(look vm)";;
+			*) [ -n "$upwait" ] && say "t=$now up in the $r's game, and its copy got up with her $((SECONDS - upwait)) s later: host $(look host); vm $(look vm)"; upwait=""
+				[ $downs -ge 3 ] && break;;
+			esac;;
+		esac
+		[ $((now % 10)) = 0 ] && say "t=$now runner $r: host $(look host); vm $(look vm) (waves $waves)"
+		sleep 1
+	done
+	rsince host a > "$REPRO_OUT/host.log"; rsince vm a > "$REPRO_OUT/vm.log"
+	for g in host vm; do grep -E "$HAYLEN" "$REPRO_OUT/$g.log" | grep -E "is down in player|gets up|knocks it down" | head -4 | while read -r l; do say "$g: ${l:0:260}"; done; done
+	[ $downs -gt 0 ] && verdict NO "each time she was down in the game that ran her, her copy in the other lay down with her ($downs reads), and stood up with her"
+	verdict VOID "she was never down in the game that ran her in $DOWN_WAIT s: host $(look host); vm $(look vm)"
+fi
 if [ "$(life host)" = 1 ] || [ "$(life host)" = 2 ]; then
 	sleep 5; ko_done && verdict VOID "the host's own shot killed her (a player's kill: the kick-out ran, as the game does)"
 	verdict YES "Haylen died in the host's game with no player's kill (life state $(life host), BoSKickOut not run)"

@@ -494,6 +494,12 @@ namespace WorldSync
 				dead.SawDead(a_refId);
 				return true;
 			}
+			// Our copy lies down with its runner's (Puppets::SetNpcDown), essential through an override of ours while it does: the
+			// death that came is the runner's, so the copy's own override is back before it is judged and killed (an essential
+			// one would only kneel).
+			if (actor) {
+				Puppets::EndNpcHold(actor);
+			}
 			// Off here, while the reporter's game switched it on and it died there before any state of it reached us (a
 			// script enabled it: the mole rats that burrow up at Red Rocket): switched on once its cell is drawn, as NpcSync
 			// does for one whose owner's copy runs, so the kill finds it and leaves a corpse here too. Off, it has no 3D and
@@ -1854,7 +1860,7 @@ namespace WorldSync
 					}
 					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
 					const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};  // a script can kill one with no 3D
-					const auto credit = NpcHold::CreditOf(KilledByUs(a_killers, id), friendsBlows.On(id, Clock::now()));
+					const auto credit = NpcHold::CreditOf(KilledByUs(a_killers, id), friendsBlows.On(id, Clock::now()), friendsBlows.FelledByTheirNpc(id, Clock::now()));
 					ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 					ShowFriendsKill(id, id, credit.killerId);
 					if (a_atFall && corpse && corpse->Get3D()) {
@@ -1885,7 +1891,7 @@ namespace WorldSync
 			const auto local = NpcSync::LocalPlayer();
 			std::vector<std::uint32_t> fell;  // not `falling`, the book above
 			for (const auto id : a_dying) {
-				const bool friendsBlow = friendsBlows.On(id, Clock::now()) != 0;  // kept: ReportDeaths names them, now or at the death event
+				const bool friendsBlow = friendsBlows.Felled(id, Clock::now());  // kept: ReportDeaths credits it, now or at the death event
 				const auto actor = local != 0 && !dead.Contains(id) ? LoadedActor(id) : nullptr;
 				if (actor && actor->IsDead(false) && NpcHold::ReportAtFall(NpcSync::Owner(id) == local, a_killers.contains(id), friendsBlow, GetsUp(actor))) {
 					fell.push_back(id);
@@ -1904,14 +1910,15 @@ namespace WorldSync
 			const auto now = Clock::now();
 			for (const auto& [local, byPlayer, killerNamed] : a_dying) {
 				const auto friendsBlow = friendsBlows.On(local, now);  // kept for the death event if the fall is not reported now
+				const bool friendsNpc = friendsBlows.FelledByTheirNpc(local, now);
 				const auto id = localPlayer != 0 ? Spawns::OwnIdOf(local) : 0;
 				const auto actor = id != 0 ? LoadedActor(local) : nullptr;
 				if (!actor || !actor->IsDead(false) || spawnFalls.Contains(local, now) ||
-					!NpcHold::ReportSpawnAtFall(NpcSync::Owner(id) == localPlayer, Spawns::KilledHere(local), killerNamed, friendsBlow != 0, GetsUp(actor))) {
+					!NpcHold::ReportSpawnAtFall(NpcSync::Owner(id) == localPlayer, Spawns::KilledHere(local), killerNamed, friendsBlow != 0 || friendsNpc, GetsUp(actor))) {
 					continue;
 				}
 				const auto& at = actor->data.location;
-				const auto  credit = NpcHold::CreditOf(byPlayer, friendsBlow);
+				const auto  credit = NpcHold::CreditOf(byPlayer, friendsBlow, friendsNpc);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 				ShowFriendsKill(local, id, credit.killerId);
 				friendsBlows.Forget(local);
@@ -1928,6 +1935,7 @@ namespace WorldSync
 			const auto now = Clock::now();
 			for (const auto& [local, byUs, killerNamed] : a_deaths) {
 				const auto friendsBlow = friendsBlows.On(local, now);
+				const bool friendsNpc = friendsBlows.FelledByTheirNpc(local, now);
 				friendsBlows.Forget(local);
 				const auto word = ownersLastWord.find(local);
 				const bool byOwnersWord = word != ownersLastWord.end() && now - word->second <= FRIENDS_BLOW_KEEP;
@@ -1948,7 +1956,7 @@ namespace WorldSync
 				}
 				const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(local);
 				const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};
-				const auto credit = NpcHold::CreditOf(byUs, friendsBlow);
+				const auto credit = NpcHold::CreditOf(byUs, friendsBlow, friendsNpc);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
 				ShowFriendsKill(local, id, credit.killerId);
 			}
@@ -2820,7 +2828,32 @@ namespace WorldSync
 			return a_actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected);
 		}
 
-		DamageHold::Decision TakeDamage(std::uint32_t a_refId, float a_damage, Clock::time_point a_now, bool a_retry, std::uint32_t a_seq, std::uint32_t a_from, const DamageFacts& a_of)
+		std::uint32_t friendsNpcKills = 0;  // NPCs we run whose last health a friend's NPC's blow took here (KillForFriendsNpc)
+
+		// A friend's NPC's blow (a_by: its session id, 0 none named) took the last of a_actor's health here: the engine's kill
+		// is run now, naming our copy of that NPC its killer, as a blow of it here would (Actor::KillImpl; a protected or
+		// essential NPC is only knocked down, CanKillMe). With no copy of it loaded here (none named, a plugin we lack, one far
+		// off), the kill names nobody: never our player, whom the engine names when they hit the NPC before.
+		void KillForFriendsNpc(RE::Actor* a_actor, std::uint32_t a_refId, std::uint32_t a_from, Protocol::BlowBy a_byKind, std::uint32_t a_by, float a_damage)
+		{
+			if (!a_actor || a_actor->IsDead(false)) {
+				return;
+			}
+			const auto local = Protocol::IsSpawnRef(a_by) ? Spawns::LocalOf(a_by) : IsShareableRef(a_by) ? a_by : 0;
+			auto       killer = local != 0 ? LoadedActor(local) : nullptr;
+			if (killer && (killer == a_actor || killer->IsDead(false) || killer->IsDeleted())) {
+				killer = nullptr;
+			}
+			a_actor->KillImpl(killer, (std::max)(a_damage, 0.0f), true, false);
+			if (++friendsNpcKills <= 20) {
+				REX::INFO("WorldSync: player {}'s {} {:08X} took the last of {:08X}'s health here: killed naming {} (life state {} now)", a_from, Protocol::Name(a_byKind), a_by,
+					a_refId, killer ? std::format("our copy {:08X}", killer->GetFormID()) : std::string{ "nobody (no copy of it here)" },
+					static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState));
+			}
+		}
+
+		DamageHold::Decision TakeDamage(std::uint32_t a_refId, float a_damage, Clock::time_point a_now, bool a_retry, std::uint32_t a_seq, std::uint32_t a_from, const DamageFacts& a_of,
+			Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0)
 		{
 			const auto& [facts, local, actor, info] = a_of;
 			const auto  decision = DamageHold::Decide(facts);
@@ -2829,7 +2862,7 @@ namespace WorldSync
 				if (a_retry) {
 					break;  // held already, and stays
 				}
-				if (heldDamage.Hold({ a_refId, a_damage, decision.why, a_now, a_seq, a_from })) {
+				if (heldDamage.Hold({ a_refId, a_damage, decision.why, a_now, a_seq, a_from, a_byKind, a_by })) {
 					if (heldDamageLog.Due(a_now)) {
 						REX::INFO("WorldSync: player {}'s damage on {:08X} ({:.0f}% of its health) held: {} ({} held since the last line, {} waiting)", a_from, a_refId,
 							a_damage * 100.0f, DamageHold::Name(decision.why), heldDamageLog.Since(), heldDamage.Size());
@@ -2877,14 +2910,26 @@ namespace WorldSync
 				// SessionDeaths::RunnerKeeps), so it is not kept as the kill (NpcHold::FriendsBlowKills): the death that may
 				// follow is whoever's the engine names. Said for each one, now and then: a death of one here without a player's
 				// kill would be a bug (DeathWatcher says those, with their killer).
+				//
+				// Whose blow it was (since 0.29.0, Protocol::ActorHealth::byKind): their player's, or an NPC's their game runs
+				// (their companion, a settler, a turret, their ghoul). An NPC's felling blow is that NPC's kill, as the game would
+				// have it: our copy of it is named the killer (Actor::KillImpl, the engine's own kill with its killer, which also
+				// knocks a protected or essential one down for an NPC's blow), so no script reads our player as akKiller and no
+				// kill of a friend's is reported for it, but their companion's, which their own game counts as their kill
+				// (CopyHealth::Credited). Up to 0.28 every relayed blow was their player's: an NPC our game ran that the joiner's
+				// ghouls killed was reported as the joiner's kill (rig, 2026-12-02).
 				if (const float after = values.GetActorValue(*info); NpcHold::FellBy(before, after)) {
 					const bool essential = IsEssential(actor);
 					const bool isProtected = !essential && ProtectedForKill(actor);
+					const bool byNpc = a_byKind != Protocol::BlowBy::kPlayer;
+					if (byNpc) {
+						KillForFriendsNpc(actor, a_refId, a_from, a_byKind, a_by, before - after);
+					}
 					if (NpcHold::FriendsBlowKills(isProtected, essential)) {
-						friendsBlows.Took(local, a_from, before, after, a_now);
+						friendsBlows.Took(local, a_from, before, after, a_now, a_byKind != Protocol::BlowBy::kNpc);
 					} else if (++friendsDowns <= 20) {
-						REX::INFO("WorldSync: player {}'s blow took the last of {:08X}'s health here; {}: the game knocks it down, and the blow is no kill", a_from,
-							a_refId, essential ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
+						REX::INFO("WorldSync: player {}'s {} blow took the last of {:08X}'s health here; {}: the game knocks it down, and the blow is no kill", a_from,
+							Protocol::Name(a_byKind), a_refId, essential ? "essential (nothing kills it)" : "protected (only our player's own blow kills it)");
 					}
 				}
 				break;
@@ -2913,7 +2958,7 @@ namespace WorldSync
 				if (of == facts.end()) {
 					of = facts.emplace(a_held.id, FactsOf(a_held.id)).first;
 				}
-				const auto decision = TakeDamage(a_held.id, a_held.fraction, a_now, true, a_held.seq, a_held.from, of->second);
+				const auto decision = TakeDamage(a_held.id, a_held.fraction, a_now, true, a_held.seq, a_held.from, of->second, a_held.byKind, a_held.by);
 				a_held.why = decision.why;
 				// One of the hits took the last of its health: the rest held for it find it dead (the facts are read once a
 				// pass), and are refused as such rather than taken off a corpse and answered applied.
@@ -3430,12 +3475,12 @@ namespace WorldSync
 		}
 	}
 
-	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq, std::uint32_t a_from)
+	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq, std::uint32_t a_from, Protocol::BlowBy a_byKind, std::uint32_t a_by)
 	{
 		if (!(a_damage > 0.0f && a_damage <= 1.0f)) {
 			return;
 		}
-		TakeDamage(a_refId, a_damage, Clock::now(), false, a_seq, a_from, FactsOf(a_refId));
+		TakeDamage(a_refId, a_damage, Clock::now(), false, a_seq, a_from, FactsOf(a_refId), a_byKind, a_by);
 	}
 
 	void OnDamageAnswer(const Protocol::DamageAnswer& a_answer)
@@ -3674,7 +3719,10 @@ namespace WorldSync
 		}
 		// What our hits took off copies of NPCs other games run: theirs to take off (their health comes back shared).
 		for (const auto& damage : CopyWatch::TakeDamage()) {
-			Queue(Protocol::Encode(Protocol::ActorHealth{ damage.id, damage.fraction, damage.seq }, Protocol::MessageType::kReportDamage));
+			// Whose blow it was: the game that runs the NPC credits a felling blow to them (ActorHealth::byKind).
+			const auto byKind = damage.by.player ? Protocol::BlowBy::kPlayer : damage.by.companion ? Protocol::BlowBy::kCompanion : Protocol::BlowBy::kNpc;
+			Queue(Protocol::Encode(Protocol::ActorHealth{ .refId = damage.id, .health = damage.fraction, .seq = damage.seq, .byKind = byKind, .by = !damage.by.player && Protocol::IsActorRef(damage.by.npc) ? damage.by.npc : 0u },
+				Protocol::MessageType::kReportDamage));
 			++damageReported;
 		}
 		// Our hits (CopyHealth::Judge): our player's, and on a copy of an NPC another game runs, those of the actors our

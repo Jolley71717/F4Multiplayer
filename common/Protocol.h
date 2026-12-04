@@ -990,6 +990,24 @@ namespace Protocol
 	// a mod's script that changed the NPC's health in one game only): the same fraction is then a different amount of
 	// health in each game, and a hit on the copy takes more or less off the NPC than it took off the copy
 	// (CopyHealth::Maxima). A damage carries none.
+	//
+	// A damage says whose blow it was in the sender's game (since 0.29.0): their player's own, or an NPC their game runs
+	// (their companion, a settler, a turret, an enemy of ours their game runs), and which (by: a plugin's reference or a
+	// spawn id, IsActorRef; 0 for one the sender can't name on the wire, a robot companion only its game has, or one of a
+	// plugin the receiver lacks: FormTranslate). Up to 0.28 every relayed blow was booked as the player's: an NPC our game
+	// runs that a friend's ghoul killed was reported as that friend's kill (NpcHold::FriendsBlows), where the game names the
+	// ghoul (no player's kill, no quest's akKiller == player). The game that runs the NPC names its copy of that NPC as the
+	// killer of a blow that takes the last of its health (WorldSync's TakeDamage), and credits the sender's player with
+	// the kill only for their own blow or their companion's, as the sender's own game credits its kills
+	// (CopyHealth::Credited).
+	enum class BlowBy : std::uint8_t
+	{
+		kPlayer = 0,     // the sender's player (by is 0)
+		kCompanion = 1,  // an NPC that follows the sender's player: their kill, as their own game counts it
+		kNpc = 2,        // any other NPC the sender's game runs: nobody's kill
+	};
+	inline constexpr BlowBy LAST_BLOW_BY = BlowBy::kNpc;
+
 	struct ActorHealth
 	{
 		std::uint32_t refId = 0;
@@ -997,7 +1015,31 @@ namespace Protocol
 		std::uint32_t seq = 0;        // damage: the sender's number for this hit (0: none)
 		std::uint32_t playerId = 0;   // kActorDamaged: whose hit it is (the server sets it; 0 otherwise)
 		float         maximum = 0.0f;  // a health report: the sender's health maximum for the NPC, in points (0: not said)
+		BlowBy        byKind = BlowBy::kPlayer;  // damage: whose blow it was (a health report carries none)
+		std::uint32_t by = 0;                    // damage: the NPC whose blow it was (0: the player's, or one not named)
 	};
+
+	// A damage's striker as it can be: the player's names no NPC; an NPC's names one an actor reference may be (or none).
+	[[nodiscard]] constexpr bool ValidBlowBy(BlowBy a_kind, std::uint32_t a_by)
+	{
+		if (std::to_underlying(a_kind) > std::to_underlying(LAST_BLOW_BY)) {
+			return false;
+		}
+		return a_kind == BlowBy::kPlayer ? a_by == 0 : a_by == 0 || IsActorRef(a_by);
+	}
+
+	constexpr const char* Name(BlowBy a_kind)
+	{
+		switch (a_kind) {
+		case BlowBy::kPlayer:
+			return "player";
+		case BlowBy::kCompanion:
+			return "companion";
+		case BlowBy::kNpc:
+			return "NPC";
+		}
+		return "?";
+	}
 
 	// The answer to a numbered damage report (ActorHealth::seq): the game that runs the NPC took it off (kApplied),
 	// or it was refused, by that game or by the server, and why. The player whose hit it was gives their copy the health
@@ -2313,12 +2355,26 @@ namespace Protocol
 		// When the owner's game sampled it, on the owner's clock (SentMs; 0: not said), as PlayerState::sentMs: the copies
 		// draw the states as far apart as they were sampled, however they arrive (MirrorClock.h).
 		std::uint32_t sentMs = 0;
+		// ActorLife: down in its owner's game (since 0.29.0), and the copies go down with it (NpcSync, CopyDown.h).
+		std::uint8_t life = 0;
 
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) && std::isfinite(heading) && std::isfinite(speed);
 		}
 	};
+
+	// ActorState::life. An NPC down and getting up again in the game that runs it (essential-down: a protected or essential
+	// NPC at the end of its health, a companion downed; bleeding out) was sent no states up to 0.28 (the engine's IsDead
+	// answers true for it), and the friends' copies stood on, fighting, while it lay there: Scribe Haylen, knocked down in
+	// the host's game by the joiner's ghouls, stood and fought in the joiner's (rig, 2026-12-02). Its runner sends its
+	// states while it is down, saying so, and the copies lie down with it and get up with it. A value no sender makes is
+	// read as kUp.
+	namespace ActorLife
+	{
+		inline constexpr std::uint8_t kUp = 0;
+		inline constexpr std::uint8_t kDown = 1;
+	}
 
 	// ActorState::aimPitch from the pitch an NPC aims at in degrees (held to a quarter turn either way), or from none.
 	inline std::int8_t PackAimPitch(std::optional<float> a_degrees)
@@ -4050,6 +4106,8 @@ namespace Protocol
 		if (DamageNumbered(a_type)) {
 			w.U32(a_msg.seq);
 			w.U32(a_msg.playerId);
+			w.U8(std::to_underlying(a_msg.byKind));
+			w.U32(a_msg.by);
 		} else {
 			w.F32(a_msg.maximum);
 		}
@@ -4066,10 +4124,12 @@ namespace Protocol
 		if (DamageNumbered(type)) {
 			msg.seq = r.U32();
 			msg.playerId = r.U32();
+			msg.byKind = static_cast<BlowBy>(r.U8());
+			msg.by = r.U32();
 		} else {
 			msg.maximum = r.F32();
 		}
-		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.health)) {
+		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.health) || !ValidBlowBy(msg.byKind, msg.by)) {
 			return std::nullopt;
 		}
 		// A maximum that is no number, or less than nothing, is one not said (0). The report is still the fraction's:
@@ -6524,6 +6584,7 @@ namespace Protocol
 			w.U8(a.gaitRate);
 			w.U8(static_cast<std::uint8_t>(a.aimPitch));
 			w.U32(a.sentMs);
+			w.U8(a.life);
 		});
 	}
 
@@ -6546,6 +6607,7 @@ namespace Protocol
 			a.gaitRate = r.U8();
 			a.aimPitch = static_cast<std::int8_t>(r.U8());
 			a.sentMs = r.U32();
+			a.life = r.U8() == ActorLife::kDown ? ActorLife::kDown : ActorLife::kUp;
 			return a;
 		});
 		if (states && !std::ranges::all_of(*states, [](const ActorState& a) { return a.IsFinite(); })) {

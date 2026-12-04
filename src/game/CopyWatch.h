@@ -89,9 +89,10 @@ namespace CopyWatch
 	// (CopyHealth::Book::TakeOurs), which the game that runs the NPC answers.
 	struct Damage
 	{
-		std::uint32_t id = 0;
-		float         fraction = 0.0f;
-		std::uint32_t seq = 0;
+		std::uint32_t        id = 0;
+		float                fraction = 0.0f;
+		std::uint32_t        seq = 0;
+		CopyHealth::Striker  by;  // who of ours struck the last hit it holds (Protocol::ActorHealth::byKind and by)
 	};
 
 	// What our hits took off our copies since the last call: WorldSync sends each to the game that runs the NPC

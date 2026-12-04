@@ -96,6 +96,7 @@ namespace ProtocolSamples
 		a.gaitRate = static_cast<std::uint8_t>(200 - a_seed);
 		a.aimPitch = static_cast<std::int8_t>(-41 + static_cast<int>(a_seed));
 		a.sentMs = 0x7A3B0000u + a_seed * 50;
+		a.life = a_seed % 2 == 1 ? ActorLife::kDown : ActorLife::kUp;
 		return a;
 	}
 
@@ -188,6 +189,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportDamage, MT::kActorDamaged }) {
 			s.push_back({ "ActorHealth damage", Encode(ActorHealth{ REF_A, 0.25f, 7, 3 }, type), D(DecodeActorHealth) });
+			s.push_back({ "ActorHealth damage by an NPC", Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .playerId = 3, .byKind = BlowBy::kNpc, .by = REF_B }, type), D(DecodeActorHealth) });
 		}
 		for (const auto type : { MT::kReportDamageAnswer, MT::kDamageAnswer }) {
 			s.push_back({ "DamageAnswer", Encode(DamageAnswer{ REF_A, 7, 3, DamageAnswer::Why::kHeldTooLong, 0.25f }, type), D(DecodeDamageAnswer) });

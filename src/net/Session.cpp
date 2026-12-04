@@ -787,7 +787,7 @@ namespace Session
 				break;
 			case MessageType::kActorDamaged:
 				if (const auto msg = Protocol::DecodeActorHealth(a_data)) {
-					WorldSync::ApplyRemoteDamage(msg->refId, msg->health, msg->seq, msg->playerId);
+					WorldSync::ApplyRemoteDamage(msg->refId, msg->health, msg->seq, msg->playerId, msg->byKind, msg->by);
 				}
 				break;
 			case MessageType::kDamageAnswer:
