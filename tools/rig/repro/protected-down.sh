@@ -21,12 +21,14 @@
 # and stays with the host's game till she gets up, or she gets up. VOID when the scene is not fresh, she never goes down in
 # DOWN_WAIT s, or the host's own shot kills her (a player's kill, which the game allows: the kick-out runs).
 # The games are throwaway worlds (a coc from the main menu); nothing of a player's save is used. backup.sh save before, restore after.
+# COPY=1: the question is the VM's copy of her instead: YES when, down in the host's game, her copy in the VM's stands on for 15 s
+# (life state 0 there), or stays down after she gets up; NO when it lies down with her (7 or 8 there) and gets up with her.
 # FRESH=0: no Fire Support check (a second run in the same games). DOWN_WAIT=240 HOLD=40 LOW=12 WAVE=5 WAVES=12 bash tools/rig/repro/protected-down.sh
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 HAYLEN=0005DE4B; KO=0016FF04; FS=0005DDAB
 PISTOL=00004822; AMMO=0001F276
-DOWN_WAIT=${DOWN_WAIT:-240}; HOLD=${HOLD:-40}; LOW=${LOW:-12}; GHOUL=${GHOUL:-001D4756}; WAVE=${WAVE:-5}; WAVES=${WAVES:-12}; FRESH=${FRESH:-1}
+DOWN_WAIT=${DOWN_WAIT:-240}; HOLD=${HOLD:-40}; LOW=${LOW:-12}; GHOUL=${GHOUL:-001D4756}; WAVE=${WAVE:-5}; WAVES=${WAVES:-12}; FRESH=${FRESH:-1}; COPY=${COPY:-0}
 run_cap 1500
 need_session
 . "$RIG/assert.sh" >/dev/null 2>&1   # rig_input_ready, click_spot
@@ -87,6 +89,30 @@ while [ $t -lt "$DOWN_WAIT" ]; do
 done
 [ -n "$down" ] || verdict VOID "Haylen never went down in the host's game in $DOWN_WAIT s ($(look host))"
 say "Haylen is down in the host's game (life state $down) after $t s: host $(look host); vm $(look vm)"
+if [ "$COPY" = 1 ]; then
+	# the VM's copy of her while she is down in the host's game: does it lie down with her (life state 7 or 8 there too)?
+	cl=""; t=0
+	while [ $t -lt 15 ]; do
+		[ "$(life host)" = 0 ] && break
+		cl=$(life vm); case $cl in 7|8) break;; esac
+		sleep 1; t=$((t + 1))
+	done
+	say "copy: $t s after she went down in the host's game: host $(look host); vm $(look vm)"
+	rsince vm a | grep -E "$HAYLEN" | grep -E "is down in player|gets up|lies down" | head -4 | while read -r l; do say "vm: ${l:0:260}"; done
+	case $cl in
+	7|8) up=""; t=0
+		while [ $t -lt "$HOLD" ]; do [ "$(life host)" = 0 ] && { up=$t; break; }; sleep 2; t=$((t + 2)); done
+		if [ -n "$up" ]; then
+			t=0; while [ $t -lt 15 ] && [ "$(life vm)" != 0 ]; do sleep 1; t=$((t + 1)); done
+			say "she got up in the host's game; the VM's copy $t s later: host $(look host); vm $(look vm)"
+			rsince vm a | grep -E "$HAYLEN" | grep -E "gets up" | head -2 | while read -r l; do say "vm: ${l:0:260}"; done
+			[ "$(life vm)" = 0 ] || verdict YES "the VM's copy lay down with her but stayed down after she got up in the host's game ($(look vm))"
+		fi
+		verdict NO "down in the host's game, Haylen's copy in the VM's game lay down with her (life state $cl there)";;
+	*) [ "$(life host)" = 0 ] && verdict VOID "she got up in the host's game before her copy could be read"
+		verdict YES "down in the host's game (life state $(life host)), Haylen's copy in the VM's game stood on for 15 s ($(look vm))";;
+	esac
+fi
 handed=""; [ -n "$VM_ID" ] && [ "$(owner host)" = "$VM_ID" ] && handed="as she went down: host $(look host); vm $(look vm)"
 rsince host a | grep -E "0005DE4B|$HAYLEN" | grep -E "knocks it down|dying here|is down here|refused|changed hands|released|claims" | head -8 | while read -r l; do say "host: ${l:0:260}"; done
 
