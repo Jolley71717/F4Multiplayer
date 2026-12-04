@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T14:29:59+00:00",
+ "updated": "2026-12-04T15:45:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1737,6 +1737,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ace5d",
+   "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus request; queued"
   },
   {
    "id": "ad883",
@@ -5201,6 +5209,14 @@
    "stage": 7,
    "note": "",
    "pr": 294
+  },
+  {
+   "id": "uvvg2",
+   "title": "Text chat in the session",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "Nexus request; queued"
   },
   {
    "id": "uvy1m",
