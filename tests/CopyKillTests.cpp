@@ -159,3 +159,47 @@ TEST("copy kill: the book keeps whose death waits, and forgets one that is not t
 	CHECK(book.Judge(COURSER_COPY, STANDING, t0 + 5s) == Verdict::kNone);
 	CHECK(book.Size() == 1);
 }
+
+TEST("copy kill: a plugin NPC's reported death waits while our copy is a ghost of ours, CopyKill::GHOST_WAIT at most")
+{
+	// Drumlin Diner (rig, 2026-12-03): the owner's grenade killed Wolfgang (00106A07, protected by the scene's alias) in their
+	// game, which reported him dead as he began to fall, 84 ms later. Our copy was still the ghost the grenade's replay made it
+	// (BlastShield), the kill only knocked it down, and it got up alive while the session had him dead.
+	CHECK(CopyKill::WaitsForGhost(true, 84ms));
+	CHECK(CopyKill::WaitsForGhost(true, CopyKill::GHOST_WAIT - 1ms));
+	// A ghost the console never takes off holds no death for good: past the wait the kill goes, and is tried again.
+	CHECK(!CopyKill::WaitsForGhost(true, CopyKill::GHOST_WAIT));
+	CHECK(!CopyKill::WaitsForGhost(false, 0ms));  // no ghost of ours (a story's own ghost is not ours to wait for)
+}
+
+TEST("copy kill: a plugin NPC's kill that only knocked our copy down is made again once it stands, until it lies dead")
+{
+	// WorldSync::LandKill: Wolfgang's copy, knocked down by the first kill (it read dead to the engine's IsDead, down), got up
+	// 1.5 s later. Down is not dead (LiesDead), so the book holds the death; once RETRY_AFTER has passed it is killed again.
+	constexpr std::uint32_t WOLFGANG = 0x00106A07;
+	constexpr Facts         KNOCKED_DOWN{ .there = true, .deadHere = CopyKill::LiesDead(true, true, false), .inWorld = true, .loaded = true };
+	CopyKill::Book          book;
+	const auto              t0 = Clock::now();
+	book.Add(WOLFGANG);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0) == Verdict::kKill);  // TryKill's own try
+	CHECK(book.Judge(WOLFGANG, KNOCKED_DOWN, t0 + 100ms) == Verdict::kWait);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 1500ms) == Verdict::kWait);  // up again, within RETRY_AFTER
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + CopyKill::RETRY_AFTER) == Verdict::kKill);
+	CHECK(book.Tries(WOLFGANG) == 2);
+	CHECK(book.Judge(WOLFGANG, DEAD, t0 + CopyKill::RETRY_AFTER + 50ms) == Verdict::kDone);
+	CHECK(book.Size() == 0);
+}
+
+TEST("copy kill: a retry waits while our copy is a ghost (counted as out of the world), and spends no try")
+{
+	// LandKill reads a ghost of ours as not in the world: a try made on it would not land.
+	constexpr std::uint32_t WOLFGANG = 0x00106A07;
+	constexpr Facts         GHOSTED{ .there = true, .deadHere = false, .inWorld = false, .loaded = true };
+	CopyKill::Book          book;
+	const auto              t0 = Clock::now();
+	book.Add(WOLFGANG);
+	CHECK(book.Judge(WOLFGANG, GHOSTED, t0) == Verdict::kWait);
+	CHECK(book.Tries(WOLFGANG) == 0);
+	CHECK(book.Judge(WOLFGANG, STANDING, t0 + 300ms) == Verdict::kKill);
+	CHECK(book.Tries(WOLFGANG) == 1);
+}

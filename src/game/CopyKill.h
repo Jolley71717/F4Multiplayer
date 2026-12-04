@@ -7,7 +7,8 @@
 #include <vector>
 
 // A death another player's game reports, applied to our reference of that NPC (Spawns::ApplyDeath: our copy of a friend's
-// runtime NPC, or our own one a friend killed first). Kept free of the game so it can be tested.
+// runtime NPC, or our own one a friend killed first; WorldSync::TryKill: a plugin's NPC). Kept free of the game so it can be
+// tested.
 //
 // Protected: only the player may kill it. The engine's kill (Actor::KillImpl, 1.11.240 +CA00C0) asks whether the killer
 // may kill this actor (CanKillMe +C5B410): an essential or a child never, a protected one only by the player (Actor::boolFlags
@@ -29,6 +30,20 @@ namespace CopyKill
 	constexpr auto          RETRY_AFTER = std::chrono::seconds(2);
 	constexpr std::uint32_t TRIES = 4;
 	constexpr std::size_t   MAX = 256;
+
+	// A ghost of ours (BlastShield: a friend's explosion went off beside our copy a moment ago) is no actor a kill lands on.
+	// The owner's own grenade killed Wolfgang at Drumlin Diner in their game and reported him dead as he began to fall, 80 ms
+	// later; the other game's copy was still the ghost the grenade's replay had made it, and the console's kill (protection
+	// lifted) only knocked it down: it got up alive and stayed so, while the session had him dead (rig, 2026-12-03; a Nexus
+	// report of 4 players on 0.28.0, alive on every screen but the thrower's). The ghost comes off a frame after the setghost 0
+	// that the death sends (WeaponFire::EndShield), so the kill waits for that, GHOST_WAIT at most (a ghost the console never
+	// takes off is the ledger's to send again: past this the kill goes, and the Book below tries it again).
+	constexpr auto GHOST_WAIT = std::chrono::seconds(5);
+
+	constexpr bool WaitsForGhost(bool a_ourGhost, Clock::duration a_sinceHeard)
+	{
+		return a_ourGhost && a_sinceHeard < GHOST_WAIT;
+	}
 
 	// Whether its protection is lifted for the kill: protected, but not essential (an essential one is only knocked down
 	// whoever kills it: WorldSync holds those deaths).

@@ -410,6 +410,16 @@ namespace WorldSync
 		std::uint32_t protectionsLifted = 0;  // protected NPCs whose protection was lifted for a reported death's kill
 		std::uint32_t protectionsKept = 0;    // protected NPCs left standing: the reported death was nobody's kill we know of
 		std::unordered_set<std::uint32_t> protectedKept;  // those, logged once each
+		// A reported death's kill made here is watched until our copy lies dead (CopyKill::Book): a kill the engine took as a
+		// blow that only knocks down (a ghost of ours, a protected NPC whose override the kill came too late for) left the
+		// copy to get up alive while the session had it dead, and nothing tried again (the session reminds a game of a death
+		// only when it offers to run or hits the NPC). Tried again every CopyKill::RETRY_AFTER while it stands, as Spawns does
+		// for runtime NPCs. With the report each was killed for (its killer lifts a protection again).
+		CopyKill::Book                                           killsLanding;
+		std::unordered_map<std::uint32_t, DeathReports::Report> killsLandingFor;
+		std::uint32_t                                            killsAgain = 0;      // kills made again: the last left it standing
+		std::uint32_t                                            killsGivenUp = 0;    // ... and given up after CopyKill::TRIES
+		std::uint32_t                                            killGhostWaits = 0;  // kills that waited for a ghost of ours to come off
 		std::unordered_set<std::uint32_t> essentialHeld;       // those, logged once each
 
 		// Down, and gets up again (SessionDeaths::GetsUp: Dogmeat at the end of his health): alive for the session.
@@ -459,6 +469,9 @@ namespace WorldSync
 		// Kills an actor that died in another player's world. Returns true once it is dead here
 		// (or can never be, or is not to be), false to try again later.
 		// a_inWorld (each Try* takes it): CanApply(), worked out once by the caller for all it tries.
+		bool                      CanApply();
+		const RE::ActorValueInfo* HealthInfo();
+		void                      LandKill(std::uint32_t a_refId, Clock::time_point a_now);
 		bool TryKill(std::uint32_t a_refId, const DeathReports::Report& a_death, bool a_inWorld)
 		{
 			const RE::NiPoint3 at{ a_death.x, a_death.y, a_death.z };
@@ -544,6 +557,16 @@ namespace WorldSync
 				}
 				return false;
 			}
+			// A ghost of ours (a friend's explosion went off beside it a moment ago): the kill would not land. Its ghost is
+			// taken off now (the death ends the NPC's run, which does so too), and the death waits for it to read off.
+			if (CopyKill::WaitsForGhost(WeaponFire::GhostOfOurs(actor), Clock::now() - a_death.heard)) {
+				WeaponFire::EndShield(a_refId);
+				if (++killGhostWaits <= 20) {
+					REX::INFO("WorldSync: {:08X} died in player {}'s game and is a ghost of ours here (a friend's explosion went off by it): the kill waits for the ghost to come off",
+						a_refId, a_death.reporter);
+				}
+				return false;
+			}
 
 			// The console kill goes through the engine's normal death path (death animation,
 			// ragdoll, quest/script death events), exactly as if it happened here.
@@ -551,19 +574,10 @@ namespace WorldSync
 			// the report came; a far-off corpse is confusing and its loot is in the wrong place), unless that is
 			// far from ours: a report doesn't pull an NPC across the map.
 			PlaceCorpse(actor, at);
-			// Protected (only the player may kill it): the console's kill names no killer, and the engine would only knock it
-			// down. Lifted for the kill alone when a player killed it (the reporter's own, or the friend whose blow its game
-			// names); else it stands here, as the game keeps it (CopyKill::ForReportedDeath).
-			const auto protection = CopyKill::ForReportedDeath(actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), false, a_death.killer != 0);
-			if (protection == CopyKill::Protection::kKept && protectedKept.insert(a_refId).second) {
-				++protectionsKept;
-				REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it) and player {}'s game reports no kill of theirs: it stands here", a_refId,
-					a_death.reporter);
-			}
-			if (KillNamingNoKiller(actor, protection == CopyKill::Protection::kLift)) {
-				++protectionsLifted;
-				REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it): lifted for player {}'s kill", a_refId, a_death.killer);
-			}
+			killsLanding.Forget(a_refId);  // a death told again starts its tries over
+			killsLanding.Add(a_refId);
+			killsLandingFor.insert_or_assign(a_refId, a_death);
+			LandKill(a_refId, Clock::now());
 			++applied;
 			// Killed by a friend: their stand-in gives the corpse the push it got in the friend's game, so it
 			// ragdolls away instead of dropping flat.
@@ -575,6 +589,88 @@ namespace WorldSync
 			}
 			REX::INFO("WorldSync: killed {:08X} (died in another player's world)", a_refId);
 			return true;
+		}
+
+		// A reported death's kill (TryKill), made and watched until our copy lies dead (killsLanding): the first try from
+		// TryKill, the next ones from LandKills every CopyKill::RETRY_AFTER while it stands loaded in the world. Knocked
+		// down is not dead (CopyKill::LiesDead): a protected copy the kill only knocked down gets up again.
+		void LandKill(std::uint32_t a_refId, Clock::time_point a_now)
+		{
+			const auto report = killsLandingFor.find(a_refId);
+			if (report == killsLandingFor.end()) {
+				killsLanding.Forget(a_refId);
+				return;
+			}
+			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+			const bool there = actor && !actor->IsDeleted();
+			const bool essential = there && IsEssential(actor);
+			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
+			// A ghost of ours is no copy to kill yet (CopyKill::WaitsForGhost): a try made on it would only be spent.
+			const bool ghost = there && WeaponFire::GhostOfOurs(actor) && CopyKill::WaitsForGhost(true, a_now - report->second.heard);
+			// The first try goes whether its 3D is loaded or not, as the kill always did (a persistent NPC dies unloaded); one
+			// tried again waits for its 3D.
+			const auto            tries = killsLanding.Tries(a_refId);
+			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = CanApply() && !ghost,
+				.loaded = there && (tries == 0 || actor->Get3D() != nullptr) };
+			switch (killsLanding.Judge(a_refId, facts, a_now)) {
+			case CopyKill::Verdict::kKill:
+				{
+					const auto& death = report->second;
+					// Protected (only the player may kill it): the console's kill names no killer, and the engine would only knock
+					// it down. Lifted for the kill alone when a player killed it (the reporter's own, or the friend whose blow its
+					// game names); else it stands here, as the game keeps it (CopyKill::ForReportedDeath), and is not tried again.
+					const auto protection = CopyKill::ForReportedDeath(actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), false, death.killer != 0);
+					if (protection == CopyKill::Protection::kKept) {
+						if (protectedKept.insert(a_refId).second) {
+							++protectionsKept;
+							REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it) and player {}'s game reports no kill of theirs: it stands here", a_refId,
+								death.reporter);
+						}
+						if (tries == 0) {
+							KillNamingNoKiller(actor, false);  // as the game takes it: down, not dead
+						}
+						killsLanding.Forget(a_refId);
+						killsLandingFor.erase(report);
+						return;
+					}
+					if (KillNamingNoKiller(actor, protection == CopyKill::Protection::kLift) && tries == 0) {
+						++protectionsLifted;
+						REX::INFO("WorldSync: {:08X} is protected here (only a player may kill it): lifted for player {}'s kill", a_refId, death.killer);
+					}
+					if (tries > 0) {
+						++killsAgain;
+						REX::INFO("WorldSync: {:08X} still stood here {} s after its kill for player {}'s report (life state {}, health {:.0f}, ghost {}): killed again (try {})", a_refId,
+							std::chrono::duration_cast<std::chrono::seconds>(CopyKill::RETRY_AFTER).count() * tries, death.reporter,
+							static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), HealthInfo() ? static_cast<RE::ActorValueOwner&>(*actor).GetActorValue(*HealthInfo()) : -1.0f,
+							WeaponFire::GhostOfOurs(actor), tries + 1);
+					}
+					break;
+				}
+			case CopyKill::Verdict::kGiveUp:
+				++killsGivenUp;
+				REX::WARN("WorldSync: {:08X} still stands after {} kills for its death in player {}'s game; left as it is (protected {}, essential {}, life state {})", a_refId,
+					CopyKill::TRIES, report->second.reporter, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential,
+					static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState));
+				killsLandingFor.erase(report);
+				break;
+			case CopyKill::Verdict::kDone:
+			case CopyKill::Verdict::kNone:
+				killsLandingFor.erase(report);
+				break;
+			case CopyKill::Verdict::kWait:
+				break;
+			}
+		}
+
+		// Every reported death's kill still watched (LandKill), each frame: cheap, as there are none once each lies dead.
+		void LandKills(Clock::time_point a_now)
+		{
+			if (killsLandingFor.empty()) {
+				return;
+			}
+			for (const auto id : killsLanding.Ids()) {
+				LandKill(id, a_now);
+			}
 		}
 
 		void TakeDeath(std::uint32_t a_refId, const DeathReports::Report& a_death, bool a_inWorld)
@@ -877,6 +973,8 @@ namespace WorldSync
 			};
 			for (const auto id : dead.StillRun(a_now, runsElsewhere)) {
 				reports.Forget(id);
+				killsLanding.Forget(id);  // no longer dead for us: not killed again (LandKill)
+				killsLandingFor.erase(id);
 				essentialHeld.erase(id);
 				REX::INFO("WorldSync: {:08X} lives after all: our report of its death was not taken (player {} still runs it); its death is forgotten here", id, NpcSync::Owner(id));
 			}
@@ -914,6 +1012,8 @@ namespace WorldSync
 					// (CopyWatch::Raised), so it is a copy first seen there: kept, the book would hold the dead figure its fall
 					// booked, read the full health as a gain no report gave it, and take it back down to 1 a tenth of a second
 					// on; no report would set it right until the runner's game damaged the NPC, and the next scratch killed it.
+					killsLanding.Forget(id);  // alive for the session: not killed again (LandKill)
+					killsLandingFor.erase(id);
 					actor->Resurrect(false, true);
 					CopyWatch::Raised(id);
 					NpcSync::CountCommands(1);
@@ -3428,6 +3528,8 @@ namespace WorldSync
 			if (owner.playerId != 0 && IsShareableRef(owner.refId) && dead.OnOwned(owner.refId, Clock::now())) {
 				const bool held = reports.Holds(owner.refId);
 				reports.Forget(owner.refId);
+				killsLanding.Forget(owner.refId);  // no longer dead here: not killed again (LandKill)
+				killsLandingFor.erase(owner.refId);
 				essentialHeld.erase(owner.refId);
 				const auto actor = LoadedActor(owner.refId);
 				REX::INFO("WorldSync: {:08X} lives after all (player {} runs it); its death is forgotten here{}", owner.refId, owner.playerId,
@@ -3564,6 +3666,8 @@ namespace WorldSync
 		// Friends' damage held for NPCs we run (DamageHold): taken off now if it can be, before their health is shared,
 		// so what we share has it.
 		RetryHeldDamage(Clock::now());
+		// Reported deaths' kills that left our copy standing: killed again (LandKill).
+		LandKills(Clock::now());
 		// The NPCs we run: what they lost (or got back) since, by anything but our hits.
 		if (const auto info = HealthInfo()) {
 			ShareHealth(*info, Clock::now());
@@ -3827,6 +3931,8 @@ namespace WorldSync
 		raisesHeldLogged.clear();
 		nextRaiseLook = {};
 		reports.Clear();
+		killsLanding.Clear();
+		killsLandingFor.clear();
 		storyKillsLogged.clear();
 		protectedKept.clear();
 		essentialHeld.clear();
@@ -3943,8 +4049,8 @@ namespace WorldSync
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
 			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, loadApplied, retryUs, retryUsMax,
-			   dead.Revived(), dead.Corrected(), killsRetried, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
+		       std::format(" storyKillKept={} switchedOnToKill={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, loadApplied, retryUs, retryUsMax,
+			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +

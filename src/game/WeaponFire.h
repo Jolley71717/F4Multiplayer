@@ -126,6 +126,10 @@ namespace WeaponFire
 	// The same for every copy, before a save or a load and when the session ends (a ghost is never saved).
 	void EndAllShields();
 
+	// Whether this actor is a ghost we set (BlastShield) still to come off, as the ledger has it: the console's setghost 0
+	// lands a frame after it is sent, and a kill made on the ghost meanwhile does not land (CopyKill::WaitsForGhost).
+	[[nodiscard]] bool GhostOfOurs(RE::Actor* a_actor);
+
 	// Before a save, after EndAllShields: the console's setghost 0 lands a frame after it is sent, so the ghosts it is
 	// still to take off have their flag turned off for the save itself (a ghost saved stayed one for good in the game
 	// that loaded it). AfterSave, once the save is written, turns it back on and sends setghost 0 again, which the
