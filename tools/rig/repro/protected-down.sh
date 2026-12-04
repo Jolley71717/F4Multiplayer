@@ -21,8 +21,9 @@
 # and stays with the host's game till she gets up, or she gets up. VOID when the scene is not fresh, she never goes down in
 # DOWN_WAIT s, or the host's own shot kills her (a player's kill, which the game allows: the kick-out runs).
 # The games are throwaway worlds (a coc from the main menu); nothing of a player's save is used. backup.sh save before, restore after.
-# COPY=1: the question is the VM's copy of her instead: YES when, down in the host's game, her copy in the VM's stands on for 15 s
-# (life state 0 there), or stays down after she gets up; NO when it lies down with her (7 or 8 there) and gets up with her.
+# COPY=1: the question is her copy in the game that does not run her instead (whichever runs her: refinfo owner), read every
+# second after the shots: YES when she is down where she is run (7 or 8) and the copy stands (0) for 8 s, or she is up there and
+# the copy stays down for 15 s; NO when the copy lies down with her and gets up with her; VOID when she is never down.
 # FRESH=0: no Fire Support check (a second run in the same games). DOWN_WAIT=240 HOLD=40 LOW=12 WAVE=5 WAVES=12 bash tools/rig/repro/protected-down.sh
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -73,6 +74,41 @@ for i in $(seq 1 30); do
 	sleep 0.3; dc host "click 120" >/dev/null; sleep 0.9
 done
 say "the host's shots ($i looks): Haylen's health look by look:$shots; now host $(look host); vm $(look vm)"
+if [ "$COPY" = 1 ]; then
+	# Her copy in the game that does not run her, read every second while the ferals' waves come: whichever game runs her
+	# (refinfo owner), its copy should lie down while she is down there (life state 7 or 8) and get up with her.
+	stood=""; downs=0; upwait=""; t0=$SECONDS
+	while [ $((SECONDS - t0)) -lt "$DOWN_WAIT" ]; do
+		wave
+		o=$(owner host); [ -n "$VM_ID" ] && [ "$o" = "$VM_ID" ] && { r=vm; c=host; } || { r=host; c=vm; }
+		rl=$(life $r); cl=$(life $c); now=$((SECONDS - t0))
+		case $rl in
+		1|2) say "t=$now she is dead in the $r's game (life state $rl): host $(look host); vm $(look vm)"; break;;
+		7|8) upwait=""
+			if [ "$cl" = 0 ]; then
+				[ -n "$stood" ] || { stood=$SECONDS; say "t=$now down in the $r's game, which runs her; its copy in the $c's stands: host $(look host); vm $(look vm)"; }
+				[ $((SECONDS - stood)) -ge 8 ] && { rsince $r a | grep -E "$HAYLEN" | grep -E "knocks it down|is down" | head -3 | while read -r l; do say "$r: ${l:0:260}"; done
+					verdict YES "down in the $r's game (life state $rl), which runs her, Haylen's copy in the $c's game stood on for $((SECONDS - stood)) s: host $(look host); vm $(look vm)"; }
+			else
+				stood=""; downs=$((downs + 1))
+				[ $downs = 1 ] && say "t=$now down in the $r's game, which runs her, and its copy in the $c's lies down with her: host $(look host); vm $(look vm)"
+			fi;;
+		0) stood=""
+			case $cl in 7|8)
+				[ -n "$upwait" ] || upwait=$SECONDS
+				[ $((SECONDS - upwait)) -ge 15 ] && verdict YES "up in the $r's game, which runs her, Haylen's copy in the $c's game stayed down for 15 s: host $(look host); vm $(look vm)";;
+			*) [ -n "$upwait" ] && say "t=$now up in the $r's game, and its copy got up with her $((SECONDS - upwait)) s later: host $(look host); vm $(look vm)"; upwait=""
+				[ $downs -ge 3 ] && break;;
+			esac;;
+		esac
+		[ $((now % 10)) = 0 ] && say "t=$now runner $r: host $(look host); vm $(look vm) (waves $waves)"
+		sleep 1
+	done
+	rsince host a > "$REPRO_OUT/host.log"; rsince vm a > "$REPRO_OUT/vm.log"
+	for g in host vm; do grep -E "$HAYLEN" "$REPRO_OUT/$g.log" | grep -E "is down in player|gets up|knocks it down" | head -4 | while read -r l; do say "$g: ${l:0:260}"; done; done
+	[ $downs -gt 0 ] && verdict NO "each time she was down in the game that ran her, her copy in the other lay down with her ($downs reads), and stood up with her"
+	verdict VOID "she was never down in the game that ran her in $DOWN_WAIT s: host $(look host); vm $(look vm)"
+fi
 if [ "$(life host)" = 1 ] || [ "$(life host)" = 2 ]; then
 	sleep 5; ko_done && verdict VOID "the host's own shot killed her (a player's kill: the kick-out ran, as the game does)"
 	verdict YES "Haylen died in the host's game with no player's kill (life state $(life host), BoSKickOut not run)"
@@ -89,30 +125,6 @@ while [ $t -lt "$DOWN_WAIT" ]; do
 done
 [ -n "$down" ] || verdict VOID "Haylen never went down in the host's game in $DOWN_WAIT s ($(look host))"
 say "Haylen is down in the host's game (life state $down) after $t s: host $(look host); vm $(look vm)"
-if [ "$COPY" = 1 ]; then
-	# the VM's copy of her while she is down in the host's game: does it lie down with her (life state 7 or 8 there too)?
-	cl=""; t=0
-	while [ $t -lt 15 ]; do
-		[ "$(life host)" = 0 ] && break
-		cl=$(life vm); case $cl in 7|8) break;; esac
-		sleep 1; t=$((t + 1))
-	done
-	say "copy: $t s after she went down in the host's game: host $(look host); vm $(look vm)"
-	rsince vm a | grep -E "$HAYLEN" | grep -E "is down in player|gets up|lies down" | head -4 | while read -r l; do say "vm: ${l:0:260}"; done
-	case $cl in
-	7|8) up=""; t=0
-		while [ $t -lt "$HOLD" ]; do [ "$(life host)" = 0 ] && { up=$t; break; }; sleep 2; t=$((t + 2)); done
-		if [ -n "$up" ]; then
-			t=0; while [ $t -lt 15 ] && [ "$(life vm)" != 0 ]; do sleep 1; t=$((t + 1)); done
-			say "she got up in the host's game; the VM's copy $t s later: host $(look host); vm $(look vm)"
-			rsince vm a | grep -E "$HAYLEN" | grep -E "gets up" | head -2 | while read -r l; do say "vm: ${l:0:260}"; done
-			[ "$(life vm)" = 0 ] || verdict YES "the VM's copy lay down with her but stayed down after she got up in the host's game ($(look vm))"
-		fi
-		verdict NO "down in the host's game, Haylen's copy in the VM's game lay down with her (life state $cl there)";;
-	*) [ "$(life host)" = 0 ] && verdict VOID "she got up in the host's game before her copy could be read"
-		verdict YES "down in the host's game (life state $(life host)), Haylen's copy in the VM's game stood on for 15 s ($(look vm))";;
-	esac
-fi
 handed=""; [ -n "$VM_ID" ] && [ "$(owner host)" = "$VM_ID" ] && handed="as she went down: host $(look host); vm $(look vm)"
 rsince host a | grep -E "0005DE4B|$HAYLEN" | grep -E "knocks it down|dying here|is down here|refused|changed hands|released|claims" | head -8 | while read -r l; do say "host: ${l:0:260}"; done
 
