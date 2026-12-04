@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T06:31:50+00:00",
+ "updated": "2026-12-04T07:31:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -754,6 +754,14 @@
    "pr": 153,
    "partial": "0.9.0",
    "desc": "Some players got 'You cannot use this at this time' when trying to enter a power armor frame. We could not reproduce the exact case, but found two things that cause the message: a frame left leaning, and a seat the game still thought was yours. 0.9.0 handles both, and the next release also stands a leaning frame back up so it can be entered again. It has not been tried in a real game with a leaning frame."
+  },
+  {
+   "id": "4dttu",
+   "title": "Quest mod AR2: the Government Vault door isn't synced between players",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "From a Nexus report; needs logs or a rig test"
   },
   {
    "id": "4fss",
@@ -1875,6 +1883,14 @@
    "priority": 2,
    "stage": 1,
    "note": "A model of the encounter rules finds several ways players end up with different NPCs; repro next"
+  },
+  {
+   "id": "blbnw",
+   "title": "Option to skip a scripted ride to its destination",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": "From a Nexus report; needs logs or a rig test"
   },
   {
    "id": "blj1",
@@ -5661,6 +5677,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "yl7lw",
+   "title": "Quest mod AR2: talking to its NPCs advances only the talker's game; each player must do every conversation",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "From a Nexus report; needs logs or a rig test"
   },
   {
    "id": "ymq3",
