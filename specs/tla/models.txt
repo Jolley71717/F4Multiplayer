@@ -122,3 +122,18 @@ NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
 NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
 NpcBlow_Fixed3.cfg                NpcBlow      3   pass
 NpcBlow_Sim4.cfg                  NpcBlow      10  pass
+# Power armor frames lent between games, 2 to 4 games (README.md: FrameLoan)
+FrameLoan_Calm.cfg                FrameLoan    1   pass
+FrameLoan_Calm3.cfg               FrameLoan    2   pass
+FrameLoan_Save.cfg                FrameLoan    1   pass
+FrameLoan_Drop.cfg                FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_OwnerDrop.cfg           FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_OwnerLoad.cfg           FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_Late.cfg                FrameLoan    1   violates OneWearerAtRest
+FrameLoan_FixSendOut.cfg          FrameLoan    2   pass
+FrameLoan_FixLate.cfg             FrameLoan    1   pass
+FrameLoan_Stuck.cfg               FrameLoan    1   violates LoanHeldAtRest
+FrameLoan_FixToldAgain.cfg        FrameLoan    1   pass
+FrameLoan_Fixed.cfg               FrameLoan    60  pass
+FrameLoan_Fixed3.cfg              FrameLoan    120 pass
+FrameLoan_Sim4.cfg                FrameLoan    30  pass

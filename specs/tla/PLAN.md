@@ -1,7 +1,8 @@
 # Plan: which sync protocols to model next
 
 An inventory of the mod's sync protocols against the specs in this folder (origin/main, 2026-12-03), ranked by what a
-model could find, and the first five specs it proposes. `EncounterRuns.tla` is the first of them (README.md).
+model could find, and the first five specs it proposes. `EncounterRuns.tla`, `NpcBlow.tla` and `FrameLoan.tla` are
+the first three of them (README.md).
 
 Read: specs/tla/README.md, specs/tla/models.txt, docs/DESIGN.md (all section openings, the NPC, spawn, encounter,
 explosion, frame-loan, companion, terminal, reward, conversation, storage parts), common/Protocol.h's message list,
@@ -204,6 +205,7 @@ Score = bug history (fix merges and reported bugs) x player impact (soft-lock/du
 - Scope: borrow ask, owner's lend with kit, server confirm with the 15 s owner fallback and the late confirm, get in within 60 s or a save, wear, get out and return with conditions, frame move to the return spot; ends on either leaving, the spawn ending, the borrower loading a save; frame hidden while worn.
 - Bounds: owner + 2 borrowers + server, 1 frame, kit of 2 pieces + 1 core, 1 link failure, 1 load, 1 save.
 - Invariants: KitConservedAtRest (each piece and the core in exactly one place), OneWearer, OneLoanPerFrame, FrameOnePlaceAtRest, OwnersCoreKept, LoanEndsAtRest (no loan open with nobody in it after the ends above).
+- Done (README.md: FrameLoan): 2 and 3 games, a 4-game simulation; the kit as one piece (conditions, the core apart and the moves to the return spot left out); the invariants as OneWearerAtRest, FrameOnceAtRest, LoanHeldAtRest, HolderAgreeAtRest, ShownAgainAtRest, KitAtRest.
 
 ### 4. WorkshopMoves.tla (or Workshop.tla extended): moves, scraps and restarts at the host's settlement
 - Scope: friends' moves and scraps of the host's pieces as requests, the host's answers, the server's book of pieces and moves, the late answer after a keep-own and a scrap, a host restart without saving, a joiner's catch-up of moved pre-placed pieces.

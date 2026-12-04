@@ -16,6 +16,7 @@ for the rig.
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 | `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin's settle (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
+| `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -2409,3 +2410,225 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 116 | 15 | 0 s |
 | `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 81,531 | 33 | 7 s |
 | `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
+
+## FrameLoan: what is modelled
+
+Line numbers in the FrameLoan sections are those of `main` at 3a742d5415.
+
+One power armor frame, made in the owner's game O and shared there as a spawn (`FrameShare::SharesMade`,
+`FrameShare.h:199-208`: not while O's player is in it); every other game places a copy of it. A friend presses E on their
+copy: their game asks the server (`FrameLoans::Press`, `FrameLoans.cpp:1278-1331`), which passes the ask to O's game alone
+when nobody else holds or asks for that frame and the asker has no other (`handleBorrow`, `Server.cpp:4418-4454`). O's game
+lends it, "offered", its own player kept out of it (`OnLoanAsked` 1412-1436, `FrameLoan::ChooseLend`, `FrameLoan.h:396-408`;
+`RemotePlayers::KeepOutOfFrame`, `RemotePlayers.cpp:3204-3221`); the server grants it to everyone (`handleLend` 4461-4494,
+kFrameLent). The borrower's game fills its copy with copies of the kit and lets its player in (`OnFrameLent` 1438-1585);
+while they wear it their status names the frame by its spawn id (`FrameLoans::WornSpawnOf` 1204-1209, `Party.cpp:640-690`)
+and every other game hides its own of it: O's real frame, the others' copies (`RemotePlayers::UpdateOriginal`,
+`RemotePlayers.cpp:965-1075`). Out of it for `EXIT_SETTLE`, the kit copies are gathered and the frame given back
+(`Finish` 686-808, `handleReturn` 4500-4546, kFrameReturned to everyone).
+
+A loan also ends with no return (`endLoans`, `Server.cpp:1672-1690`): the borrower or O leaves (`leave` 1761-1807), O's game
+lets the frame's spawn go (O's player got in, a load: `handleRelease` 4132-4157, `endLoansOfGoneSpawns` 1692-1694), the
+borrower loads a save (5250-5252). A borrower still in the frame then wears on "ownerless" (`OnFrameReturned` 1587-1624;
+`Reset` 1861-1892 on its own link failure, with its spawn id let go): the suit and the kit copies go as they get out, and
+no return is sent. The time-outs: an ask never answered is given up after `ASK_TIMEOUT` (10 s, `FrameLoan.h:78`), a lend
+never got into after `ENTER_TIMEOUT` (60 s), and O's offer never confirmed is forgotten after `LEND_WAIT` (15 s,
+`FrameLoans.cpp:118`, 1698-1705), a confirm that comes later still taken while the frame is shared under that spawn
+(1450-1471). Saves give back an unworn loan first and keep the copy worn with its LOAN record (`src/main.cpp:660-675`,
+`BeforeSave` 1363-1392); a load forgets the loan, and a save made in the frame is cleaned up (`OnGameLoaded` 1821-1859,
+`RunCleanup` 1066-1143).
+
+Time is abstract. A player's step (getting in) and a time-out take seconds: with a quick link every word sent before it has
+been read by then (`Settled`: the server has read all a welcomed game sent, and each game not on a loading screen has read
+all the server sent it; `Session.cpp`'s Poll, 1708, runs before `FrameLoans::Frame`, 2072). With `Slow`, a link or the
+server may stall past them. Links are reliable and in order, one each way per game; a game drops and rejoins as in
+`EncounterRuns.tla`.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `sIn`, `cState`, `c2s`, `s2c` | the server has the game welcomed; the game's link; each link's words both ways | `Server.cpp` players; `Session` |
+| `spawn`, `nextSid` | the frame's spawn id the server holds (0: none); the next id it grants | `spawns` (`handleSpawn`, `Server.cpp:4344`) |
+| `loan` | the server's loan of the frame: none, asked or granted, to whom, under which spawn id | `loans` (`handleBorrow`, `handleLend`) |
+| `oShare` | the spawn id O's frame is shared under (-1: reported, no grant yet) | `Spawns` ours; `FrameShare::SharesMade` |
+| `oIn` | O's player is in their frame | the engine |
+| `oLent` | O's game's loan of it: none, offered (kept out, `LEND_WAIT`), granted | `FrameLoans` `lent` (107-115) |
+| `stage`, `bSid`, `ownerless` | a borrower's loan: none, asked, lent (kit in its copy), worn, out (`EXIT_SETTLE`); its spawn id; ended under its player | `FrameLoans` `borrowed` (38-67), `FrameLoan.h:88-94` |
+| `kit`, `held` | the lent piece's copy in the borrower's world: none, in its copy, on its player, put somewhere; seen while worn | `borrowed.tags`, `FrameLoan::Hold` |
+| `stash`, `forfeit` | copies put somewhere and still there; forfeited tags | `FrameLoan::Forfeit` (`FrameLoan.h:260-270`) |
+| `cleanup` | a save made in the frame was loaded: the player is in that copy until sent out | `cleanup` (`RunCleanup` 1066-1143) |
+| `know` | the spawn id of the copy a game placed (0: none) | `Spawns::Add` (`Spawns.cpp:2329`), `OnOwners` (2393) |
+| `lentTo` | who a game heard the frame is lent to | `FrameLoans` `lentTo` (148) |
+| `seen` | a friend's status as a game has it: not in this frame, in a suit of it not named by spawn id, or wearing spawn `s` | `Party.cpp:640-690`, `WornSpawnOf` |
+| `loading`, `saved` | on a loading screen; a game's save | the engine; the LOAN record |
+| `nAsks`, `nUses`, `nDrops`, `nLoads`, `nSaves`, `nLoadings` | bounds | - |
+
+Constants: `Others` (the other games), `Borrowers` (those whose player presses E), `Stashers` (those whose player may put a
+lent piece away), `Droppers`, `Loaders`, `Slow`, `Fixes`, and the bounds `MaxAsks`, `MaxUses` (O's player getting into
+their frame), `MaxDrops`, `MaxLoads`, `MaxLoadings`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Press` | `KeepOut` -> `Press` (`FrameLoans.cpp:1278-1331`, `FrameLoan::ChoosePress`): kBorrowFrame |
+| `AskGiveUp` | `Frame` 1638-1648, `FrameLoan::NextStep` kGiveUp (`ASK_TIMEOUT`): kReturnFrame, ended |
+| `GetIn`, `GetOut`, `Return`, `EnterTimeout` | `NextStep` kWorn, kOut, kReturn (`FrameLoan.h:115-139`; `Frame` 1649-1672); `Finish` 686-808 |
+| `Stash` | the player puts the lent piece in a chest, a station or a vendor, or uses a core up |
+| `Cleanup` | `RunCleanup` 1066-1143 (`SendOut` 1089): a forfeit for a piece not found (1132-1135) |
+| `SendOut` | fix `sendout` only |
+| `OwnerShare`, `OwnerUnshare` | NpcSync's frame walk, `SharesMade` (`FrameShare.h:199-208`, `wornHere` 204): kReportSpawn, kReleaseActors |
+| `OwnerGetIn`, `OwnerGetOut` | the engine, kept out while lent or offered (`KeepOutOfFrame`, `LentOutTo` at `RemotePlayers.cpp:3215`) or hidden |
+| `LendExpire` | `Frame` 1698-1705 (`LEND_WAIT`) |
+| `RecvSpawned`, `RecvGone`, `RecvGrant` | `Spawns::Add`, `Spawns::OnOwners` (the copy worn on loan held: `LentToUs`, `Spawns.cpp:1688`) |
+| `RecvAsked` | `OnLoanAsked` 1412-1436 |
+| `RecvLent` (`OwnerLent`, `BorrowerLent`) | `OnFrameLent` 1438-1585: the late confirm 1450-1471, "told again" 1495-1497, given back 1498-1510 |
+| `RecvReturned` | `OnFrameReturned` 1587-1624, `OnReturnedToUs` 962-999 |
+| `RecvLeft`, `Status` | `Session.cpp:694` (`RemotePlayers::Remove`); a status several times a second, the latest kept |
+| `Save`, `Load` | `src/main.cpp:660-675` (`EndUnwornBeforeSave` 1394-1400, `BeforeSave` 1363-1392); `Session::OnGameLoaded` (`Session.cpp:2213-2230`), `Spawns::OnGameLoaded` (`Spawns.cpp:2918-2971`), `FrameLoans::OnGameLoaded` 1821-1859 |
+| `LoadingStart`, `LoadingEnd` | a door: nothing read, no frame run |
+| `SrvBorrow`, `SrvLend`, `SrvReturn` | `handleBorrow` (`Server.cpp:4418-4454`), `handleLend` (4461-4494), `handleReturn` (4500-4546, `tellAskOver` 1664-1668) |
+| `SrvReport`, `SrvRelease`, `SrvWorld` | `handleSpawn` (4344); `handleRelease` (4132-4157); the world asked for after a load (5250-5252) |
+| `SrvHello` | the welcome's spawns (2142-2147) and granted loans (2148-2153) |
+| `ServerDrop`, `ClientDrop`, `Rejoin` | `leave` (`Server.cpp:1761-1807`: kPlayerLeft, `releaseAll`, `endLoans`); `Session.cpp:1261-1262` (`FrameLoans::Reset`, then `Spawns::Reset`, `Spawns.cpp:2973-3023`) |
+
+Invariants, at rest (every game in the session, nothing in flight, no loading screen, every status heard, every loan
+decided for good: no ask, no offer, nobody lent and not in, nobody just out of it, no clean-up waiting; O's frame shared
+when it is not worn): `OneWearerAtRest` (at most one player in a suit of the frame), `FrameOnceAtRest` (every game shows
+the frame once: standing, or worn by one player), `LoanHeldAtRest` (a loan the server holds is worn by its borrower, not
+ownerless), `HolderAgreeAtRest` (every game agrees who holds it, O's game too), `ShownAgainAtRest` (a frame or copy is
+hidden only while its holder wears it) and `KitAtRest` (a kit copy only while worn, and every copy left in a borrower's
+world is a forfeit: `FrameLoan.h:260-270`).
+
+### Left out
+
+Two frames, two kit pieces and the core apart (the kit is one piece; conditions and `PutBack`'s repair are not modelled),
+the frame's moves to where it was given back (`moves`, `Spawns::GivenBack`), the engine's seating thread (`KeptOutHere`), a
+server restart, a third game's own frame at the same spot (`FrameShare::SAME_SPOT`), and the owner leaving for good (the
+documented end: their spawn goes with them, and the borrower wears on with nothing to show twice). The owner's player
+gets in only from outside a loan; the borrower's whole kit is gathered or forfeit as one.
+
+## FrameLoan: findings
+
+`FrameLoan_Calm.cfg` (two games: the borrower asks twice, O's player uses the frame once, a loading screen in either game),
+`FrameLoan_Calm3.cfg` (three games, two borrowers) and `FrameLoan_Save.cfg` (the borrower puts the piece away, saves and
+loads, in the frame or out of it) pass every invariant on main: with a quick link and no link failure, the loan, the hide
+and the kit hold. `FrameLoan_Fixed.cfg` (two games, everything at once), `FrameLoan_Fixed3.cfg` (three games) and
+`FrameLoan_Sim4.cfg` (four games, simulated) pass with both suggested fixes. Both findings need only two games.
+
+### 1. A suit worn on "ownerless" while its owner is in the session shows the frame twice (hypothesis)
+
+`FrameLoan_Drop.cfg` (21 steps), `FrameLoan_OwnerDrop.cfg` (24 steps), `FrameLoan_OwnerLoad.cfg` (22 steps), all
+`FrameOnceAtRest`; `FrameLoan_Late.cfg` (`Slow`, 21 steps), `OneWearerAtRest`. Ownerless wear is meant for an owner who is
+gone: their spawn went with them, so nothing else of the frame is left to show. Four ways reach it with the owner still in
+the session:
+
+- The borrower's link fails (`Drop`). O lends its frame to B, whose player gets in. B's link fails: the server notices
+  first, tells O that B left and ends the loan (O's frame is no longer hidden, and O's player may get into it again); B's
+  game notices, and `Reset` leaves B wearing on, ownerless, with the spawn id let go (`FrameLoans.cpp:1866-1881`). B
+  rejoins: the welcome's kSpawned places a fresh copy of the frame in B's world (`LentToUs` no longer holds it: its spawn id
+  was let go). B's status names no spawn id now, so O's
+  game shows its own frame standing and B's stand-in in a suit beside it; B's game shows its new copy and its player in a
+  suit. The frame is shown twice in both games, and O's player can get into theirs (or lend it to a third player) while B
+  wears a copy with copies of its kit, until B gets out.
+- The owner's link fails (`OwnerDrop`): the server ends the loan as O leaves; O rejoins and shares the frame again under a
+  new spawn id, which B's game places beside the suit its player still wears.
+- The owner's game loads a save (`OwnerLoad`, the documented end: its spawns are let go): O's frame is shared again after
+  the load under a new id, and B's game places that copy beside the suit.
+- A slow server (`Late`): O's offer is never confirmed within `LEND_WAIT`, O's player gets into their frame, and the late
+  grant goes out before O's release reaches the server; B's game fills its copy and B's player gets in before the loan's
+  end arrives. Two players wear one frame.
+
+The kit is not duplicated for good (B's copies go as they get out, and one put away is forfeit), and B's player is told the
+owner "left" (`party.frame_owner_left`), which is wrong for all but the last. A link failure while wearing a borrowed frame
+is the likely trigger in play: a short Steam outage and an automatic rejoin are enough.
+
+Suggested fix (`"sendout"`, `FrameLoan_FixSendOut.cfg` and `FrameLoan_FixLate.cfg`, both pass): a game whose player wears
+an ownerless suit while the owner's player is in the session (after the rejoin's welcome, or at the loan's end when the
+owner did not leave) sends its player out of it as the clean-up after a load does (`SendOut`, `FrameLoans.cpp:672`, 1089),
+and the suit and the kit copies go as they get out. The message to the player would then say the loan ended rather than
+that the owner left.
+
+Rig recipe (the borrower's link): the host's player parks a power armor frame of their own with a kit on it, the VM's player
+borrows it (E on its copy) and gets in. `net drop` on the VM (the session ends there and rejoins in about 5 s). YES when,
+after the rejoin, the VM's log has `the session ended while our player wears player <n>'s frame` and the frame's copy is
+placed again (`Spawns:` placing the frame's spawn) while the VM's player is still in the suit, and the host's game shows
+its frame standing beside the VM's stand-in in power armor (the host's player can get in: no `party.frame_is_lent`);
+NO when the VM's game places no copy until its player is out, or the host's frame stays hidden. The owner's side: the
+same with `net drop` on the host's game while the VM's player wears the frame (the hosted server is in that process, so
+run the session on the dedicated server for this one), or the host loading a save made with the frame parked; YES when
+the VM's player still wears the suit and the VM's game shows a second frame where the host's stands.
+
+### 2. A loan granted after the borrower gave up its ask, and asked again, stays open with nobody in it (hypothesis)
+
+`FrameLoan_Stuck.cfg`, `LoanHeldAtRest`, 23 steps (`Slow`; finding 1's invariants are left out of this config, as the
+borrower is left in an ownerless suit). B asks for O's frame and gets no answer in 10 s (a stalled link or server), so B's
+game gives the ask up (kReturnFrame, ended), and B's player presses E again: a second ask. The server reads the first ask,
+O lends, and the server grants it (kFrameLent to everyone) before B's give-up reaches it; the give-up then ends that loan
+(kFrameReturned, ended, to everyone), and the second ask is passed to O, lent and granted again. B's game takes the first
+kFrameLent (it asks for that frame) and its player gets in before the first kFrameReturned arrives; that end makes the
+suit ownerless, its spawn id kept. The second kFrameLent names the same spawn while B's stage is worn: "told again" and
+ignored (`FrameLoans.cpp:1495-1497`). B's player wears on ownerless and, as they get out, the suit goes with no return
+(an ownerless loan sends none: `Finish` 749). The server and O's game hold the second loan to B: O's player is kept out of
+their own frame ("lent to B") and nobody else can borrow it, until B presses E on it again and gives it back, B or O
+leaves, or O's game loads.
+
+It needs B's own link (or the server) stalled for seconds twice, around a second press: `FrameLoan_Calm.cfg`, with the
+same two asks and O on a loading screen but a quick link, passes. Unlikely in play, but O's frame is kept from O.
+
+Suggested fix (`"toldagain"`, `FrameLoan_FixToldAgain.cfg`, passes): the "told again" branch is for a loan still held;
+an ownerless suit holds none, so a kFrameLent for its spawn is given back (kReturnFrame, ended) as one not asked for is
+(`borrowed.spawnId == a_lending.spawnId && borrowed.stage != Stage::kNone && !askedFor && !borrowed.ownerless`).
+
+Rig recipe: not practical today. It needs the VM's words to the server held for a few seconds while the server's to
+the VM keep coming (suspending a process or cutting the VM's network holds both ways, and the two ends of the first loan
+then arrive together). A dev setting that holds the VM's outgoing kReturnFrame for 5 s would do: the host's player goes
+through a door (a loading screen of several seconds) as the VM's player presses E on the host's parked frame; the VM's ask
+is given up after 10 s and its player presses E again at once; the host's game lends as its loading screen ends; the
+VM's player gets in. YES when the server log has `player <VM> returned frame <id> to player <host> (unworn)` after the
+first grant and then a second grant, and once the VM's player is out of the suit the host's player is kept out of their
+frame (`party.frame_is_lent`); NO otherwise in 10 tries.
+
+### Seen in reading, left as they are
+
+- `PutBack` compares a return's condition with the one the piece had as it was lent, not its condition now. If a return
+  waits in `backs` (the frame's inventory not loaded) and a new kLoanAsked comes in the same frame the inventory loads
+  (`Poll` runs before `FrameLoans::Frame`), the second return could raise the owner's piece's condition. Narrow and minor;
+  conditions are not modelled.
+- The borrower's message on an ownerless end (`party.frame_owner_left`) names the owner as gone in every case, as in
+  finding 1.
+
+### Log events needed (FrameLoan)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `ClientDrop` while worn | `FrameLoans: the session ended while our player wears player <n>'s frame <id>` | yes (`FrameLoans.cpp:1874`) |
+| `RecvSpawned` of a frame while an ownerless suit is worn | `Spawns: frame <id> of player <n> placed while our player wears an ownerless suit of it` | no |
+| `BorrowerLent` told again | `FrameLoans: frame <id> lent to us again; told again` | no (returns without a line: 1495-1497) |
+| `SrvReturn` on a granted loan by an ended word | `server: player <n> returned frame <id> to player <m> (unworn)` | yes (`Server.cpp:4542`) |
+| `LendExpire` | `FrameLoans: our frame <id> offered to player <n> was never confirmed; ours again` | yes (1703) |
+
+### Replay-testable code (FrameLoan)
+
+`FrameLoan.h` is game-free and unit tested (`ChoosePress`, `ChooseLend`, `NextStep`, `Forfeits`, `ComposeReturn`). What
+the model checks is how those decisions meet across games and the server; the "told again" test (`OnFrameLent`'s branch
+order) is in `FrameLoans.cpp`, which the tests don't reach: moving that choice into `FrameLoan.h` (a `ChooseLent` from the
+stage, the spawn ids, `askedFor` and `ownerless`) would let a test pin fix `toldagain`.
+
+Results (a local run with one TLC worker, `TLC_WORKERS=1 JAVA_OPTS=-Xmx2g`, while the PC was in use; its traces are the
+ones in `traces/`; a simulation's count is of the states it drew):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `FrameLoan_Calm` | main, 2 games, 2 asks, the owner uses the frame once, 1 loading screen | pass | pass | 13,522 | 41 | 2 s |
+| `FrameLoan_Calm3` | main, 3 games, 2 borrowers asking once each, the owner uses it once, 1 loading screen | pass | pass | 228,353 | 52 | 21 s |
+| `FrameLoan_Save` | main, 2 games, the borrower puts the piece away, saves and loads | pass | pass | 7,040 | 32 | 2 s |
+| `FrameLoan_Drop` | main, 2 games, the borrower's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 503 | 21 steps | 1 s |
+| `FrameLoan_OwnerDrop` | main, 2 games, the owner's link fails once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 932 | 24 steps | 1 s |
+| `FrameLoan_OwnerLoad` | main, 2 games, the owner's game saves and loads once | violates `FrameOnceAtRest` | violates `FrameOnceAtRest` | 1,632 | 22 steps | 2 s |
+| `FrameLoan_Late` | main, 2 games, `Slow`, the owner uses the frame once | violates `OneWearerAtRest` | violates `OneWearerAtRest` | 3,226 | 21 steps | 2 s |
+| `FrameLoan_FixSendOut` | 2 games, either link fails once, the owner loads once and uses the frame once, fix `sendout` | pass | pass | 219,195 | 47 | 16 s |
+| `FrameLoan_FixLate` | as `Late`, fix `sendout` | pass | pass | 5,163 | 29 | 2 s |
+| `FrameLoan_Stuck` | main, 2 games, `Slow`, 2 asks, 1 loading screen; finding 1's invariants left out | violates `LoanHeldAtRest` | violates `LoanHeldAtRest` | 5,072 | 23 steps | 2 s |
+| `FrameLoan_FixToldAgain` | as `Stuck`, fix `toldagain` | pass | pass | 7,304 | 31 | 2 s |
