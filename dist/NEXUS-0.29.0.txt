@@ -1,0 +1,5 @@
+Changed: everyone in a session needs 0.29.0, it cannot join 0.28.x games
+Fixed: kills by a friend's companion, settler or other NPC no longer count as that friend's own kill, and quests that check who made the kill see the right killer
+Fixed: a protected or essential NPC knocked down in one game now lies down in the other games too, instead of standing up and fighting there, and gets up with it
+Fixed: after a short connection drop, two players who rolled the same random encounter no longer both keep their own copy of it
+Fixed: borrowed power armor no longer stays on after the loan ends while its owner is still in the game
