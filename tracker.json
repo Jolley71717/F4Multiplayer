@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T03:02:45+00:00",
+ "updated": "2026-12-04T03:04:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -541,6 +541,14 @@
    "pr": 270
   },
   {
+   "id": "35lwz",
+   "title": "A grenade or explosion kill of Wolfgang at Drumlin Diner isn't shared: he stays alive in the other players' games",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "367w",
    "title": "Stand-in step-aside (PR 489) edge cases: no ledge/ground check on the side lane, a teleporting friend's stand-in appears offset and slides back, a power armor frame copy lands at the drawn-aside spot; log line not rate-limited; push direction from facing in third person",
    "kind": "bug",
@@ -1029,6 +1037,14 @@
    "stage": 7,
    "note": "Merged; its own scene still needs a look in a running game",
    "pr": 482
+  },
+  {
+   "id": "69t9l",
+   "title": "Gear differs between games for an Atom Cat in power armor: a rifle in one player's game, a double-barrel shotgun in another's",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "6b8p",
@@ -1810,6 +1826,14 @@
    "stage": 7,
    "note": "",
    "pr": 221
+  },
+  {
+   "id": "bg0r6",
+   "title": "Random encounters still show different NPCs in each player's game in a 4-player session",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "blj1",
