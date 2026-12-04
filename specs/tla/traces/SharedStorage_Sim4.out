@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 1 with 2 workers on 16 cores with 1820MB heap and 64MB offheap memory [pid: 120264] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64).
+Parsing file ~\git\wt-tla-storage\specs\tla\SharedStorage.tla
+Parsing file ~\AppData\Local\Temp\Integers.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-04 05:31:24)
+Computed 1 initial states...
+Progress: 2338778 states checked.
+Finished in 21s at (2026-12-04 05:31:45)

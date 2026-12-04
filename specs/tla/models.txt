@@ -161,3 +161,21 @@ WorkshopMoves_FixSeen.cfg         WorkshopMoves  2   pass
 WorkshopMoves_Fixed.cfg           WorkshopMoves  5   pass
 WorkshopMoves_Fixed3.cfg          WorkshopMoves  15  pass
 WorkshopMoves_Sim4.cfg            WorkshopMoves  5   pass
+# Shared storage: the host's true copy and friends' views, 2 to 4 games (README.md: SharedStorage)
+SharedStorage_Calm.cfg            SharedStorage  2   pass
+SharedStorage_Calm3.cfg           SharedStorage  2   pass
+SharedStorage_Load.cfg            SharedStorage  2   pass
+SharedStorage_Rejoin.cfg          SharedStorage  2   pass
+SharedStorage_Race.cfg            SharedStorage  2   violates NoDupeAtRest
+SharedStorage_RaceHost.cfg        SharedStorage  2   violates NoDupeAtRest
+SharedStorage_RaceCounted.cfg     SharedStorage  10  pass
+SharedStorage_CopyClamp.cfg       SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_BookClamp.cfg       SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_FixClamps.cfg       SharedStorage  2   pass
+SharedStorage_DropShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_LoadShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_FixedKeeper.cfg     SharedStorage  10  pass
+SharedStorage_KeeperTwice.cfg     SharedStorage  5   violates NoLossAtRest
+SharedStorage_Fixed3.cfg          SharedStorage  10  pass
+SharedStorage_FixedDrop3.cfg      SharedStorage  5   pass
+SharedStorage_Sim4.cfg            SharedStorage  10  pass
