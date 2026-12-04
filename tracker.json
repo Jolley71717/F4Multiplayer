@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-03T23:42:32+00:00",
+ "updated": "2026-12-04T00:17:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -527,9 +527,9 @@
    "id": "34t0z",
    "title": "Shared workshop: taking items out of a settlement workbench leaves two sets, resources duplicated between players (Nexus)",
    "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": "Nexus report 2026-12-03; repro on the rig first."
+   "priority": 3,
+   "stage": 7,
+   "note": "Not a dupe: each game keeps its own workbench pile by design; one shared pile is a planned feature."
   },
   {
    "id": "358u",
@@ -1235,7 +1235,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 0,
-   "note": "Nexus report 2026-12-03; repro on the rig first."
+   "note": "Not reproduced on the rig (both directions); needs the player's crash log."
   },
   {
    "id": "7gi3",
@@ -1652,8 +1652,8 @@
    "title": "Shared workshop: a workbench moved by one player (Chemistry Bench at Sanctuary) doesn't move in the other's game, while the other's moves and scraps do show (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Nexus report 2026-12-03; repro on the rig first."
+   "stage": 1,
+   "note": "Reproduced: a pre-placed piece moved across a cell edge is refused in the other game. Fix being made."
   },
   {
    "id": "adya",
