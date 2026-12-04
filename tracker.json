@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T03:53:34+00:00",
+ "updated": "2026-12-04T04:05:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -107,6 +107,14 @@
    "note": "Fixed for the next release, but not yet tried with a real alternate-start mod; waiting for the long test.",
    "pr": 176,
    "desc": "New characters normally play Vault 111 alone and then join, and alternate-start mods were untested with that. A character from an alternate start has the wrong identity until it is named, so it could not reliably host or join. The next release treats such a character like a Vault 111 one: it can host or join once it has a name. We have not been able to try it with a real alternate-start mod yet, so reports are welcome."
+  },
+  {
+   "id": "0klnz",
+   "title": "Encounters: a named character rolled in two games 3000-6000 u apart: neither gives way and each game hides the other's copy everywhere",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0my0",
@@ -600,6 +608,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 452
+  },
+  {
+   "id": "3gtep",
+   "title": "Encounters: the give-way window runs in real time through a stall or loading screen, so both runs stay",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3i76r",
@@ -1640,6 +1656,14 @@
    "pr": 742
   },
   {
+   "id": "9zpdb",
+   "title": "Encounters: in the same fight at one trigger, each run's raider hits its own player first, so neither run gives way and each player fights their own raiders",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "a7rwi",
    "title": "A friend's copy of a knocked-down NPC stands and fights while it is down in its runner's game",
    "kind": "bug",
@@ -1833,8 +1857,8 @@
    "title": "Random encounters still show different NPCs in each player's game in a 4-player session",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "A model of the encounter rules finds several ways players end up with different NPCs; repro next"
   },
   {
    "id": "blj1",
@@ -3995,6 +4019,14 @@
    "note": "Idea: save and load together"
   },
   {
+   "id": "o9w2t",
+   "title": "Encounters: a run rolled just before a link failure is settled after the rejoin and never gives way, so both runs stay",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "oadc",
    "title": "PR 410 review follow-ups: Combat Zone 250 lists one of two hostile factions; CZ 200 sets 250 when the receiver is outside the arena (needs a rig case); skipped-payment log line also matches kOwn",
    "kind": "bug",
@@ -4244,6 +4276,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Found on the rig while testing quest pairing"
+  },
+  {
+   "id": "qhtfo",
+   "title": "Encounters: a conversation or scene through the give-way window leaves two runs (or private NPCs for the same encounter)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "qk3t",
@@ -5223,6 +5263,14 @@
    "stage": 7,
    "note": "Already fixed in the code that shipped in 0.9.2.",
    "desc": "We found that the game stops reading an object's scripts after the first one in one kind of check, so a gate with several scripts could be judged wrongly and traps were missed at random. The mod now handles this when checking gates, workshop objects and traps. Two-game tests of doors and traps passed."
+  },
+  {
+   "id": "w8d75",
+   "title": "Encounters: in a chain of three triggers, the third run gives way to the middle one that itself just gave way, leaving the third spot empty",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "w972",
