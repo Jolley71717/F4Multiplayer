@@ -297,7 +297,7 @@ TEST("shared workshop: a settler's job, supply line or move waiting is no piece 
 
 TEST("shared workshop: no more than MAX_PENDING requests wait at once")
 {
-	Requests requests;
+	Requests requests{ 0 };  // numbered from 1
 	for (std::size_t i = 0; i < MAX_PENDING; ++i) {
 		CHECK(requests.Open(Op::kBuild, 0xFF002000 + static_cast<std::uint32_t>(i), BENCH, {}));
 	}
