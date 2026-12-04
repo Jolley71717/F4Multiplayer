@@ -5,7 +5,9 @@
 # into main and pushes to main that change specs/tla, tools/tla, the test vectors or this workflow, by hand
 # (workflow_dispatch), and weekly. Untrusted (it runs the pull request's specs): contents: read, no secrets, no credentials
 # kept, no cache. One job per spec, side by side (tools/tla/matrix.py reads models.txt: each job's time limit is its
-# models' limits added up), and one for the test vectors and the log checker.
+# models' limits added up), and one for the test vectors and the log checker. A pull request runs only the specs it
+# touches (matrix.py --since: a spec's own files, or its lines of models.txt; anything else the models read runs them
+# all); pushes to main, the weekly run and a run by hand run every spec.
 # TLC is tla2tools.jar v1.7.4 from the TLA+ project's GitHub release, checked against its sha256 before it is used; a
 # mismatch fails the run. Each spec's job summary has a table of its models (expected, got, states, time) and its
 # artifact "tla-traces-<Spec>" holds TLC's output for each (each trace step shows only the variables it changed). Every action is pinned
@@ -49,21 +51,25 @@ jobs:
     outputs:
       specs: ${{ steps.plan.outputs.specs }}
     steps:
+      # Two commits deep: a pull request's checkout is its merge commit, whose first parent is the base it is compared to.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: 1
+          fetch-depth: 2
           persist-credentials: false
 
       - name: One job per spec
         id: plan
         env:
           MODELS: ${{ inputs.models }}
+          EVENT: ${{ github.event_name }}
           # the most a spec's job may take (GitHub's hosted runners stop a job at 360)
           MAX_MINUTES: 350
         run: |
           case "$MODELS" in *[!A-Za-z0-9_.\ ]*) echo "::error::models: config names only"; exit 1 ;; esac
+          since=""
+          if [ "$EVENT" = pull_request ]; then since="--since HEAD^1"; fi
           # shellcheck disable=SC2086 # the names are words
-          specs=$(python3 tools/tla/matrix.py --max "$MAX_MINUTES" $MODELS)
+          specs=$(python3 tools/tla/matrix.py --max "$MAX_MINUTES" $since $MODELS)
           echo "$specs"
           echo "specs=$specs" >> "$GITHUB_OUTPUT"
 
@@ -116,6 +122,8 @@ jobs:
   models:
     name: TLC ${{ matrix.spec }}
     needs: plan
+    # none when a pull request touches no spec (only the README or traces)
+    if: needs.plan.outputs.specs != '[]'
     runs-on: ubuntu-24.04
     # the spec's models' limits added up, and some set-up (tools/tla/matrix.py)
     timeout-minutes: ${{ matrix.minutes }}
