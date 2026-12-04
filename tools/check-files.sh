@@ -438,6 +438,15 @@ if [ -f "$tla/models.txt" ]; then
 			fail "$flow" "says no MAX_MINUTES for a spec's job"
 		elif [ -n "$py" ]; then
 			"$py" tools/tla/matrix.py --max "$jobmin" > /dev/null || fail "$tla/models.txt" "a spec's models do not fit in a job of $jobmin minutes (tools/tla/matrix.py)"
+			# a pull request runs the specs it touches: its own files only, none for the README, all for the tools
+			grep -qF 'since="--since HEAD^1"' <<<"$flowtext" || fail "$flow" "does not run only the specs a pull request touches (matrix.py --since)"
+			pick() { "$py" tools/tla/matrix.py --files "$@" | "$py" -c 'import json,sys; print(" ".join(e["spec"] for e in json.load(sys.stdin)))'; }
+			[ "$(pick specs/tla/README.md specs/tla/traces/x.out)" = "" ] || fail tools/tla/matrix.py "--files: the README and traces touch a spec"
+			[ "$(pick specs/tla/ItemPickupGen.tla specs/tla/ItemPickup_Calm.cfg)" = "ItemPickup" ] || fail tools/tla/matrix.py "--files: a spec's own files don't pick that spec alone"
+			every=$("$py" tools/tla/matrix.py | "$py" -c 'import json,sys; print(" ".join(e["spec"] for e in json.load(sys.stdin)))')
+			for f in tools/tla/vectors.py specs/tla/runall.sh specs/tla/run.sh specs/tla/models.txt; do
+				[ "$(pick "$f")" = "$every" ] || fail tools/tla/matrix.py "--files: a change to $f doesn't run every spec"
+			done
 		else
 			missing_tool tools/tla/matrix.py "python 3.11+"
 		fi

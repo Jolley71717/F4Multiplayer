@@ -40,7 +40,9 @@ a time limit. `.github/workflows/tla.yml` runs them all on every pull request an
 weekly, and by hand (`gh workflow run tla.yml -f models="ItemPickup_Late"` once it is on main); it downloads the jar
 above and checks its sha256 before using it. Each spec runs in a job of its own, side by side (`tools/tla/matrix.py`
 gives the jobs from `models.txt`: a job's time limit is its spec's limits added up), so the run takes as long as the
-slowest spec, and a new spec adds a job, not time. A finding that stops violating fails the run: the code or the spec changed,
+slowest spec, and a new spec adds a job, not time. A pull request runs only the specs it touches (`matrix.py --since`:
+a spec's own `.tla` and `.cfg` files, or its lines of `models.txt`; the README and traces touch none, and anything else
+the models read runs them all); pushes to main, the weekly run and a run by hand run every spec. A finding that stops violating fails the run: the code or the spec changed,
 and this README needs updating. `tools/check-files.sh` checks that every `.cfg` is in `models.txt` and the reverse, that
 each expectation names an invariant the model checks, that each spec's time limits fit in a job (350 minutes), and that the
 workflow pins the jar's hash given above.
