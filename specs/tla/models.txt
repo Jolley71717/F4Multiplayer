@@ -112,3 +112,13 @@ EncounterRuns_Border.cfg          EncounterRuns  1   violates OneRunPerSpotAtRes
 EncounterRuns_Unique.cfg          EncounterRuns  1   violates SameRunsEverywhereAtRest
 EncounterRuns_Order.cfg           EncounterRuns  1   violates OrderAgreeAtRest
 EncounterRuns_RejoinWatch.cfg     EncounterRuns  1   pass
+# Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
+NpcBlow_Calm.cfg                  NpcBlow      1   pass
+NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest
+NpcBlow_FixGhostKill.cfg          NpcBlow      1   pass
+NpcBlow_Takeover.cfg              NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_Release.cfg               NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
+NpcBlow_Fixed3.cfg                NpcBlow      3   pass
+NpcBlow_Sim4.cfg                  NpcBlow      10  pass

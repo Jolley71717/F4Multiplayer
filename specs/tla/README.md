@@ -15,6 +15,7 @@ for the rig.
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 | `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin's settle (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
+| `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -2203,3 +2204,208 @@ link failing: they hold.
 the game and tested in `tests/EncounterTests.cpp`; a `EncounterRunsGen.tla` with a formatter could drive one `Book` per
 game through the model's behaviours, with `Spawns::Add`/`OnOwners`'s numbering as a small harness around it. The server's
 part runs in `tests/ServerFixture.h`. The copy walk, the stops and the settle are in `Spawns.cpp`, in the game.
+
+## NpcBlow: what is modelled
+
+Line numbers in the NpcBlow sections are those of `main` at fbd51452d4.
+
+One plugin NPC, run by one game at a time (the server's owner table, `actorOwners`); every other game has a copy. A
+player's hit on the NPC their own game runs, or on one nobody runs as their game knows, is real there, and the hit's
+claim keeps it or asks for it (`NpcSync::OnLocalInteraction`, `NpcSync.cpp:2811-2845`). A hit on a copy is kept on the
+copy and sent as numbered damage (`CopyHealth.h:33-40`), which the server routes to the runner (`handleHealth`,
+`Server.cpp:2650-2727`), whose game takes it off, holds it, or refuses it (`DamageHold::Decide`, `DamageHold.h:82-112`)
+and answers once; a refusal gives the drop back to the hitter's copy (`CopyWatch::Answered`, `CopyWatch.cpp:500-536`). A
+grenade goes off in the thrower's game and is reported (`handleExplosion`, `Server.cpp:4822-4865`), then goes off once in
+every other game; each deals its blow only on the NPC it runs or nobody runs. A copy the blast could kill is made a ghost
+of ours for a moment (`BlastShield`, `WeaponFire::ShieldNear`, `WeaponFire.cpp:1971-2040`); one with health to spare is
+given the blow back (`CopyHealth::OwnersToDeal`, `CopyHealth.h:341-351`). The runner shares its health when it changes
+(`ShareHealth`, `WorldSync.cpp:983-1022`, at most every 250 ms: `HealthShare.h:44`); the server passes on only the runner's
+(`Server.cpp:2729-2745`). A death is reported by the game it happened in; the server keeps the first it believes (the
+runner's, or a game noted fighting it), ends the ownership, and tells the others (`handleDeath`, `Server.cpp:2497-2629`),
+whose games kill their copies with the console (`TryKill`, `WorldSync.cpp:462-578`).
+
+The owner changes by a hit's takeover claim (`handleClaims`, `Server.cpp:3391-3533`: past the 5 s cooldown, 3514), or by
+a release (the runner's player went through a loading screen and the NPC is no longer loaded there:
+`NpcSync.cpp:873-896`, `handleRelease` 4132-4156) and the next offer. Health is counted in blows: a hit takes 1, the
+grenade `GrenadeDmg`; with `MaxHp` 2 and `GrenadeDmg` 1 every copy is one the blast could kill (`BlastShield::Lethal`, the
+margin 2: `BlastShield.h:53-67`), as the model has it (`RecvBlast`). Links are reliable and in order, one each way per game.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `inWorld[g]`, `near[g]` | out of a loading screen; the NPC loaded in `g`'s world | `WorldSync::CanApply` (2643); the engine |
+| `view[g]` | who `g`'s table says runs it | `NpcSync` owners (`ApplyOwners`, `NpcSync.cpp:2604-2688`) |
+| `letGo[g]` | `g` released it | `NpcSync` `letGoAt` |
+| `hp[g]`, `dead[g]` | its health and death in `g`'s world (a copy: the last report less our hits in flight) | the engine; `CopyWatch::HealthToSet` (`CopyWatch.cpp:401-428`) |
+| `ghost[g]` | `"on"`: a ghost of ours; `"ending"`: `setghost 0` sent, off a frame later | `BlastShield.h:22-23, 44, 57-60`; `WeaponFire::Unshield`, `EndShield` (`WeaponFire.cpp:2274-2296`) |
+| `known[g]`, `mine[g]`, `held[g]` | `g`'s ledger has it dead; from `g`'s own report; a death waiting to be applied | `SessionDeaths::Ledger`; `WorldSync` `reports` |
+| `shared[g]` | the health `g` last shared while running it | `HealthShare::Book` |
+| `flight[g]`, `booked[g]` | `g`'s hit's damage in flight; a hit on a nobody's NPC kept for its next runner (fix `handoffhit` only) | `CopyHealth::Book` `inFlight` |
+| `dHeld[g]`, `offered[g]` | `g` holds a friend's damage; `g`'s offer to run it unanswered | `DamageHold::Book`; `NpcClaims` |
+| `sOwner`, `sDead`, `sFight` | the server's owner, dead list, players noted fighting it | `actorOwners`, `deadActors`, `noteFighting`/`noteRan` (`Server.cpp:2288, 2304`) |
+| `routed`, `hops` | where the hit's damage was sent, and how often sent on | `routedDamage` (`handleDamageAnswer`, `Server.cpp:2756-2817`) |
+| `cool` | the takeover cooldown runs: from a grant, or the runner's own hit's claim | `since`, `takeoverCooldown` 5 s (`Server.cpp:3508, 3514, 3521`) |
+| `hitBy`, `thrown`, `struck`, `refused`, `excused`, `leftTo`, `answers`, `dmgSent` | bookkeeping for the invariants | - |
+
+Constants: `Games`, `Runner` (`NoP`: nobody runs it at the start), `Host`, `Throwers`, `Hitters`, `Claimers`, `Loaders`,
+`MaxHp`, `GrenadeDmg`, `Takeover` (the takeover cooldown has passed at the start), `Fixes`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Hit` | `HitWatcher` -> `CopyWatch` (`CopyWatch.cpp:550-580`: our player's hit booked on anything), `NpcSync::OnLocalInteraction` (`NpcSync.cpp:2811-2845`); on a copy, the damage after the claim (`CopyHealth.h:33-40`), a lethal blow not given back (`CopyHealth.h:25`) |
+| `Throw` | `WeaponFire`'s throw watch, the report; on a copy left to its runner (`CopyHealth::OwnersToDeal`) |
+| `Load`, `EndLoad` | a loading screen (`CanApply` false), out of it away from the NPC |
+| `Release` | `NpcSync.cpp:873-896` (owned NPCs not loaded) |
+| `Offer` | `NpcClaims::Book::Offer`, not while the ledger has it dead (`SessionDeaths::MayClaim`, `SessionDeaths.h:225-228`) |
+| `ShareHealth` | `WorldSync.cpp:983-1022` |
+| `GhostEnds`, `GhostLands` | `BlastShield::HOLD` over, `Unshield`; `setghost 0` reads off a frame later |
+| `TryKill` (in `RecvDied`, `RetryDeath`) | `WorldSync.cpp:462-578`: not loaded, held; a ghost of ours, on main, "killed" (knocked down only: PR 795) |
+| `TakeDamage` (in `RecvDamaged`, `RetryDamage`), `ExpireDamage` | `ApplyRemoteDamage` (`WorldSync.cpp:3333`), `TakeDamage` (2723), `RetryHeldDamage` (2798), `DamageHold::Decide` |
+| `StillRun` | `SessionDeaths` `StillRun` (`NOT_TAKEN_AFTER` 5 s), `RaiseCopies` (`WorldSync.cpp:860-885`) |
+| `Raise` | `RaiseCopies`: a copy dead here while its runner has it alive |
+| `SrvClaim`, `SrvRelease` | `handleClaims` (`Server.cpp:3391-3533`), `handleRelease` (4132-4156) |
+| `SrvDamage`, `SrvAnswer` | `handleHealth`'s damage (`Server.cpp:2650-2727`), `handleDamageAnswer` (2756-2817) |
+| `SrvHealth`, `SrvDeath`, `SrvBlast` | `Server.cpp:2729-2745` (a non-runner's dropped as stale), `handleDeath` (2497-2629), `handleExplosion` (4822-4865) |
+| `RecvOwners` | `NpcSync::ApplyOwners`, `WorldSync::OnActorOwners` (3413-3437): a ghost of ours on an NPC no longer another game's comes off (`StopMirroring`, `NpcSync.cpp:500-502`) |
+| `RecvAnswer`, `RecvHealth` | `CopyWatch::Answered`; `HealthToSet` (our hits in flight stay off: `CopyHealth.h:36-38`) |
+| `RecvDied`, `RecvBlast` | `Session.cpp:772-781` -> `ApplyRemoteDeath` (`WorldSync.cpp:3162`), `TakeDeath` (580-610); `Session.cpp:716-719` -> `ApplyExplosion` (`WeaponFire.cpp:2493-2556`) |
+
+Invariants, at rest (every message handled, no loading screen, no ghost, nothing held that could go on):
+`OneRunnerAtRest` and `OwnersAgreeAtRest` (every table names the server's runner), `AliveAgreeAtRest` (dead in every
+game or in none, as the session has it; a game where it isn't loaded by its ledger), `BlowOnceAtRest` (every blow struck
+is dealt exactly once, or refused and given back: the runner's health is its health less the blows the session took,
+and it is dead for the session exactly when they took it all), and `DamageAnsweredOnce` (always). A grenade whose report
+reached its runner away through a loading screen (or out of one elsewhere, released or not) is DESIGN.md's known limit
+("an NPC whose game is in a loading screen when the report comes takes no blow from it"): it may be lost.
+
+### Left out
+
+More than one NPC, hit or grenade in a run; fire, bleeds and other damage over time; a blow that is not lethal to a copy
+(the numbers make every copy one the blast could kill); companions, spawns (`Spawns`), the host's alive-again path and
+the death budget; the server's `deathGrace` (a game noted fighting stays so for the whole run); a game leaving the
+session. Time is not modelled: two assumptions stand for it. The 5 s `StillRun` waits until a game's own death report
+has reached the server and what the server sent back has been heard; and a hit's takeover is a switch (`Takeover`), the
+cooldown having passed at the start or not, and once a grant or the runner's own hit starts it again it outlasts the run.
+
+## NpcBlow: findings
+
+`NpcBlow_Calm.cfg` (main: the watcher's hit on the runner's NPC, a loading screen in either game, a release) passes
+every invariant. `NpcBlow_Fixed3.cfg` (three games: a thrower, the runner, a watcher with a loading screen, a hit, offers
+from all) and `NpcBlow_Sim4.cfg` (four games, simulated) pass with both modelled fixes; finding 2 has no fix in the
+model, so neither has a takeover or a runner's loading screen. Every finding below needs only two games.
+
+### 1. A death that comes while the watcher's copy is a ghost only knocks it down (PR 795)
+
+`NpcBlow_GhostKill.cfg`, `AliveAgreeAtRest`, 10 steps. The runner r throws a grenade beside its NPC; the report goes
+out. In r's world the blast kills it: r reports the death. In the watcher w's world the blast's report comes first, and
+w's copy, one the blast could kill, is made a ghost. The server takes r's death, sends w the owners (nobody: the ghost
+starts to come off) and the death; w's console kill lands on the ghost, which the engine only knocks down, and is
+counted as made (`TryKill`). The ghost comes off a frame later and the copy gets up: alive in w's world, dead for the
+session, and nothing tries again. This is what the rig showed at Drumlin Diner and PR 795 fixes.
+
+PR 795's fix (`"ghostwait"`, `NpcBlow_FixGhostKill.cfg`): a death that comes for a ghost of ours waits, held
+(`CopyKill::WaitsForGhost`), the ghost is taken off (`EndShield`), and the kill is made once it reads off. It passes,
+and so does every other config with it.
+
+### 2. A hand-off loses the blows its old runner dealt and had not shared yet (hypothesis)
+
+`NpcBlow_Takeover.cfg` (13 steps) and `NpcBlow_Release.cfg` (17 steps), `BlowOnceAtRest`. Only the runner's game deals a
+blow that is not a player's hit on a copy (a friend's grenade, and in the game also its fire, a companion's or another
+NPC's hits): the other games' copies are given it back, or are ghosts for it, and follow the runner's health reports. If
+the NPC changes hands before the runner's next report reaches the server, what it dealt since its last is lost:
+
+- Takeover: the thrower t's grenade goes off at the NPC the runner r runs. t's copy is given its blow back (r's to
+  deal), and t's player shoots the NPC right after. t's report and then its hit's claim reach the server in that order:
+  the report goes on to r, and the claim takes the NPC over (the cooldown has passed: r's player hasn't hit it in 5 s,
+  `Server.cpp:3514`). In r's world the blast comes first and r deals it, then the owners naming t: r runs it no longer,
+  and its share, if it went, is dropped by the server as stale (`Server.cpp:2731-2738`, on purpose: passed on, it undid
+  the new runner's hit). t runs the NPC with its own hit off only: a hit and a grenade that should have killed it leave
+  it at 1.
+- Release: w's grenade goes off at r's NPC (w's copy is given its blow back); r deals it, and r's player goes through a
+  door before r shared it. Out of the loading screen, r releases the NPC; w offers, runs it, and has it at full health.
+
+The takeover needs only a throw and then a shot at the same NPC by a friend whose game doesn't run it, within about a
+round trip of the blast (r's share leaves r a one-way trip after the blast reached it, and up to `HealthShare`'s 250 ms
+later): an ordinary moment of a fight. The release needs a loading screen within 250 ms of the blow. The blow's health
+comes back; a blow that kills is not lost (its death report is taken: the old runner is noted fighting it, `noteRan`).
+If r's own player throws, its blast's hit claims the NPC again (`CopyHealth::After`) and restarts the cooldown, so no
+takeover follows: the model has that (`Throw`).
+
+Suggested fix (not modelled: it needs a second numbered damage at once): the game that stops running an NPC (owners
+naming another game, or its own release) sends what its NPC lost since its last share as numbered damage to the next
+runner (a delta, never a health: the server drops health from a non-runner for the reason above), and a blow that comes
+after it stopped running it (here the blast, dealt as the owners message waits behind it) the same way. On a release with
+nobody next, the server keeps it for the next grant. `HealthShare::Book` has the last shared figure.
+
+Rig recipe (the takeover): the host's game runs a raider near both players (the dev command `refinfo <id>` names the
+host's player as `owner=` in both games), the host's player keeps out of the fight. The VM's player throws a frag grenade
+at it that leaves it standing (a raider of level 10 or more) and fires a burst at it as the grenade goes off (scripted:
+hold fire from 0.3 s before the fuse ends). YES when the server log has `health of <id> from player <host> not passed on:
+player <VM> runs it` within a second of the explosion, or the raider's `hp=` in the VM's game a second after the hand-off
+is above the host's `hp=` after the blast less the burst; NO in 20 tries without either. The release: the VM's player
+throws at the host's raider and the host's player walks through a door as it goes off; YES when the raider stands at its
+health before the blast in the next runner's game.
+
+### 3. A hit on an NPC nobody runs, as another game's offer wins, is lost (hypothesis)
+
+`NpcBlow_HandOffHit.cfg`, `BlowOnceAtRest`, 11 steps. Nobody runs the NPC (it has just loaded in both games, or its
+runner left). w offers to run it; t's player hits it at that moment, so t's hit is real in t's world and its claim goes
+out behind w's offer. The server grants w, and refuses t's claim (w's grant is under the 5 s cooldown) and tells t
+who runs it (`Server.cpp:3527-3532`). No damage was sent for a hit on an NPC nobody runs, and `CopyWatch` keeps no
+health for one (its book is pruned to copies, `CopyWatch.cpp:832-836`, so `Heard` sees no drop: `CopyHealth.h:755-801`):
+w's health report puts t's copy back up. The hit is lost. A lethal hit is not (its death report is taken: t was noted
+fighting it).
+
+Suggested fix (`"handoffhit"`, `NpcBlow_FixHandOffHit.cfg`, passes): a hit on an NPC nobody runs as our game knows is
+booked with its health before the hit (`CopyHealth::Book` keeps the entry while nobody runs it), and when the owners
+message names another game, sent as numbered damage to it; named ours, it is forgotten (it was real here).
+
+Rig recipe: both players stand by a raider neither game runs yet (`refinfo <id>` shows `owner=0`: walk into its cell
+together, or have its runner's player go through a door and the other wait for the release). The VM's player fires a
+single shot as the raider loads in both games. YES when the host's game was granted it (`refinfo` in the VM's game names
+the host's player as `owner=` a second after the shot) and the raider's `hp=` in the VM's game goes back up to the host's
+with no damage sent for that shot (`copyDamage=` unchanged in the VM's `net status`); NO when the VM's game is granted it
+or the shot's damage reaches the host's game.
+
+### The known limit, and the loading screen
+
+DESIGN.md says an NPC whose game is in a loading screen when the report comes takes no blow from it. The model finds
+the same blow lost when the runner came out of the loading screen elsewhere before the report, released or not; that is
+the same limit, and its wording could say so ("whose runner's game is in a loading screen, or has left the NPC's area,
+when the report comes"). A watcher's loading screen loses nothing (`NpcBlow_Fixed3`: its death is held until it loads,
+its damage held or refused).
+
+### Log events needed (NpcBlow)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `SrvClaim` granted by a takeover | `server: <id> taken over by player <n> from player <m>` | no (each game's `owned=` in `net status` counts the NPCs it runs) |
+| `SrvHealth` stale | `server: health of <id> from player <n> not passed on: player <m> runs it` | yes, one line per `DROPPED_DEATH_LOG_INTERVAL` with a count of the rest (`Server.cpp:2733-2736`) |
+| `RecvOwners` with a drop not shared | `NpcSync: <id> handed to player <n> with <x> health dealt here since the last share` | no |
+| `Hit` on a nobody's NPC | `CopyWatch: our hit on <id>, which nobody runs` | no |
+| `TryKill` on a ghost | `WorldSync: the death of <id> waits for our ghost to come off` | with PR 795 |
+
+### Replay-testable code (NpcBlow)
+
+`DamageHold::Decide`, `CopyHealth::Book` (`Heard`, `TakeOurs`, `Answered`), `BlastShield::Lethal` and `Shields`,
+`SessionDeaths::Ledger` and `HealthShare::Book` are game-free and unit tested. What the model checks is the order they
+meet in across the games and the server: a `NpcBlowGen.tla` could give a test the owners, damage, answer and health
+messages one game sees, and check `CopyHealth::Book` and `HealthShare::Book` against `hp`, `shared` and `flight`.
+
+Results (a local run with one TLC worker, `TLC_WORKERS=1 JAVA_OPTS=-Xmx2g`, while the PC was in use; its traces are the
+ones in `traces/`; a simulation's count is of the states it drew):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcBlow_Calm` | main, 2 games, the watcher's hit, 1 loading screen in either game | pass | pass | 445 | 21 | 1 s |
+| `NpcBlow_GhostKill` | main, 2 games, the runner's lethal grenade | violates `AliveAgreeAtRest` | violates `AliveAgreeAtRest` | 36 | 10 steps | 0 s |
+| `NpcBlow_FixGhostKill` | as `GhostKill`, fix `ghostwait` (PR 795) | pass | pass | 54 | 13 | 0 s |
+| `NpcBlow_Takeover` | 2 games, a friend's grenade and then their hit, `Takeover`, both fixes | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 264 | 13 steps | 1 s |
+| `NpcBlow_Release` | 2 games, a friend's grenade, the runner's loading screen, both fixes | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 249 | 17 steps | 1 s |
+| `NpcBlow_HandOffHit` | 2 games, nobody runs it, a hit and an offer, fix `ghostwait` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 95 | 11 steps | 0 s |
+| `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 116 | 15 | 0 s |
+| `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 81,531 | 33 | 7 s |
+| `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
