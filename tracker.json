@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T16:14:10+00:00",
+ "updated": "2026-12-04T16:33:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1451,8 +1451,8 @@
    "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found on the rig; queued"
+   "stage": 2,
+   "note": "Fix in a draft PR, CI running"
   },
   {
    "id": "8mp",
