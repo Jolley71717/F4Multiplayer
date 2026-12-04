@@ -1230,7 +1230,11 @@ pile and its last item: `StorageBook`, checked by the server and tested in `test
 (a friend's save keeps none of the host's pieces), settlers, more than one piece or spot, a third game. Also left out:
 the put-away of a friend's own pieces at the host's settlements (`PutAway.h`, see finding 3), wires (asked again as builds
 are since PR 789), leaving the session for good, and a game started anew (the host's memory of what it made,
-`SharedWorkshop::Served`, compares the whole request, so a friend's restarted numbering is never taken for the old one).
+`SharedWorkshop::Served`, compares the whole request, and a friend's game numbers its requests from a random start each
+time it starts, so a restarted numbering is not taken for the old one; a host's game started again or reloaded answers a
+build from its own piece standing at the asked spot instead), and the late answer's age limit and the player's changes
+to a kept piece (a late answer adopts a kept piece only within 3 minutes, and only while it is unmoved and unwired:
+otherwise both pieces stand, which the model does not take).
 
 ## Workshop: findings
 
@@ -1258,8 +1262,10 @@ own); NO when the VM adopts (`is the host's piece now`).
 
 In the code since PR 789: `Requests::Expire` remembers a build it takes as refused (up to `MAX_LATE`, 64), and
 `OnAnswer` matches a later answer against it (`TakeLate`): a `kApplied` for a piece still kept as ours (`StillKept`) is
-adopted, and `Adopt` withdraws our own report of it first (a `kScrapped` of ours, `Pending::reported`); a piece moved
-since is put back where it was asked, where the host's piece is. A late refusal changes nothing. `Slow` still models the
+adopted, and `Adopt` withdraws our own report of it first (a `kScrapped` of ours, `Pending::reported`). A piece moved,
+turned or wired since it was kept, or kept more than `LATE_KEEP` (3 minutes) ago, is not taken over: it stays the
+friend's and the host's piece stands too (a WARN, `lateLeft`; outside the model, see Left out). A late refusal changes
+nothing. `Slow` still models the
 code before it (`Fixes = {}`) and must still violate; `FixLate` and `Fixed` model the code now. Proven by code trace
 before the fix (the expired request erased in `Expire`, the answer dropped at `OnAnswer`'s `answersUnknown`), and the
 game-free half pinned in `tests/SharedWorkshopTests.cpp`.
@@ -1287,8 +1293,11 @@ request open, and the first frame after the welcome asks it again, unchanged and
 (`ResendAfterFailure`, `Requests::Resend`; a build whose piece the player scrapped while the game was out is not asked).
 The host's game remembers what it made for each request (`SharedWorkshop::Served`: who asked, the number and the request
 itself, so a friend's game started anew is never answered for an old number) and answers a repeated request again with
-the same piece; one being made is left to that; one made and scrapped or stored since is answered `kNoSuchPiece`, and the
-friend's piece goes (`Outcome::kDrop`, modelled as the "gone" answer). Only leaving the session for good (a server
+the same piece while it still stands as the same object at that bench and spot (a deleted piece's runtime id can go to
+another); one being made is left to that; one made and scrapped, stored or moved since is answered `kNoSuchPiece`, and
+the friend's piece goes (`Outcome::kDrop`, modelled as the "gone" answer). With no memory of it (a reload, or the host's
+game started again) a build is answered with the host's own piece of that object at the asked spot, if one stands
+(`SharedWorkshop::AskedAgain`). Only leaving the session for good (a server
 switch: `WorkshopSync::OnSessionLeft`) drops what waits, as before. `Drop` still models the code before it.
 
 ### 3. A piece kept while the link fails unnoticed stands only in the friend's world (fix `reask` in the code since PR 789)

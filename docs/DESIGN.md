@@ -6009,14 +6009,23 @@ frame after the welcome asks it again, unchanged and under its number (`Requests
 `ResendAfterFailure`). Either the request or its answer may be what was lost, so the host's game remembers what it made
 for each request (`SharedWorkshop::Served`: who asked, the number and the whole request, the last 1024) and answers one
 asked again with the same piece, never making it twice; one still being made is answered once it is, and one made and
-scrapped or stored since is answered `kNoSuchPiece`, on which the friend's piece goes (`Outcome::kDrop`). A refusal is not
-kept: asked again, it is judged again. A build taken as refused after 15 s is remembered (`Requests::TakeLate`, the last
-64): an "applied" that comes later still adopts the piece kept as ours, and `Adopt` withdraws our own report of it first (a
-scrap of ours) and puts it back where it was asked if the player moved it since. At a link failure such a piece, still
-standing as kept, is asked again too, as reported (its report may have gone into the dead link, or the host's answer).
+scrapped or stored since is answered `kNoSuchPiece`, on which the friend's piece goes (`Outcome::kDrop`). The piece it
+remembers counts only while it still stands as the same object, at that bench, near the asked spot (a deleted piece's
+runtime id can go to another); otherwise it is gone. With no memory of a build (`Served` is cleared at every load and
+empty in a game started again) the host's game looks for its own piece of the same object at the asked spot, turned the
+same, at that bench (`OurPieceAtSpot`), and answers with it rather than making a second (`SharedWorkshop::AskedAgain`
+decides; `answeredAtSpot` counts it). A friend's game numbers its requests from a random start each time it starts
+(`Requests::FirstNumber`), so the host's memory of its last game's numbers is not met. A refusal is not kept: asked
+again, it is judged again. A build taken as refused after 15 s is remembered (`Requests::TakeLate`, the last
+64, for `LATE_KEEP`, 3 minutes, from the first time it was kept): an "applied" that comes later still adopts the piece
+kept as ours, and `Adopt` withdraws our own report of it first (a scrap of ours), but only while the piece stands as it
+was kept (`StillKept`: not moved, turned, put on a grid or wired since, `SharedWorkshop::ChangedSinceKept`); a piece the
+player changed stays theirs and the host's piece stands beside it (a WARN, `lateLeft`), rather than undoing the player's
+move or leaving their wires on a withdrawn piece. At a link failure such a piece, still standing as kept and within
+`LATE_KEEP`, is asked again too, as reported (its report may have gone into the dead link, or the host's answer).
 Pieces kept as ours stay ours through a reconnect (`keptOwnPieces` is no longer cleared then, so the put-away never takes
 them for pieces from before the session after the welcome). Only leaving the session for good (`WorkshopSync::OnSessionLeft`, at a server switch) drops what
-still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
+still waits, as before. `wsmode`'s `link:` part counts what was asked again, adopted late and answered again. Rig: `sharedws-link` (the host's answers held, or lost by dev `wsmode lose`, the link dropped by dev `net drop`). The budget is taken out only for what the engine counted in: an adopted
 build and a detached wire (`Budget::RemoveObject` 2195108), never a copy a wire's end was linked to (the engine's wire
 placement counts the wire alone and only links the ends). And the budget's totals are workshop mode's globals, loaded from a
 workbench only when workshop mode is entered there (`Workshop::Budget::Initialize` 2195106 reads the bench's maximum and
