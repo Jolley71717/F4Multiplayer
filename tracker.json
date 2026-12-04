@@ -1,7 +1,7 @@
 {
  "release": "0.28.1",
  "known_issues": [],
- "updated": "2026-12-04T10:08:04+00:00",
+ "updated": "2026-12-04T11:41:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2702,6 +2702,14 @@
    "pr": 653
   },
   {
+   "id": "goewi",
+   "title": "Workshop: a piece carried two cells away doesn't move for a player who loads the destination before its own cell",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "grij",
    "title": "Friend markers and ping rings are missing on the power armor compass",
    "kind": "bug",
@@ -3608,6 +3616,14 @@
    "pr": 793
   },
   {
+   "id": "lj8xc",
+   "title": "Shared workshop: a friend's move answered after 15 s puts the friend's copy back after the host moved it",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "lnjo",
    "title": "Disintegrated NPC's dropped weapon can lie in one game only (ash pile)",
    "kind": "bug",
@@ -3674,6 +3690,14 @@
    "stage": 7,
    "note": "Merged",
    "pr": 495
+  },
+  {
+   "id": "lz8p0",
+   "title": "Workshop: a move report waiting for its cell is retried behind a newer report of the same piece and wins",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "lzyx",
@@ -4067,6 +4091,14 @@
    "pr": 580
   },
   {
+   "id": "o8ci4",
+   "title": "Workshop: reloading an older save undoes your own moves and scraps of a settlement's pieces in your world (others see them moved)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
    "id": "o9bp",
    "title": "Idea: coordinated co-op checkpoints (host asks, everyone saves together, rollback loads all) to keep saves consistent",
    "kind": "feature",
@@ -4170,6 +4202,14 @@
    "stage": 3,
    "note": "reviewed; rig session running",
    "pr": 667
+  },
+  {
+   "id": "p6z4r",
+   "title": "Workshop: two players moving the same piece at once can leave the games apart, settle reports bouncing",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "p7ie",
@@ -4391,6 +4431,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Part 1 shipped in 0.22.0 (your pieces hidden at host-owned settlements); part 2 (settlements the host doesn't own) queued"
+  },
+  {
+   "id": "qx6dg",
+   "title": "Workshop: a move or scrap of a settlement piece made during a link drop is never sent",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "qx9n",
@@ -5480,6 +5528,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "xoc0n",
+   "title": "Shared workshop: a settlement piece the host moved in its own save before the session isn't shared (the host's walk reports only scraps)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "xpmu",
