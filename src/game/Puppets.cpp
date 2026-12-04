@@ -5,6 +5,7 @@
 #include "game/CreatureGait.h"
 #include "game/DrawMatch.h"
 #include "game/Equipment.h"
+#include "game/DownRules.h"
 #include "game/FrameClock.h"
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 namespace Puppets
@@ -206,6 +208,9 @@ namespace Puppets
 			std::uint32_t                         seatExits = 0;     // stood up out of furniture (see ReleaseIdle)
 			bool                                  held = false;      // held for furniture: neither placed nor driven (see Hold)
 			bool                                  down = false;      // lying down for its downed friend: placed, not driven (see SetDown)
+			// A mirrored NPC laid down with its runner's (SetNpcDown): its reference's essential override as it was before ours
+			// (CopyDown::Override: 0 none, 1 essential, 2 not), put back when it gets up or is let go; none while we hold none.
+			std::optional<std::uint8_t>           npcOverride;
 			std::chrono::steady_clock::time_point sneakRetell{};     // up from that: its sneak is told again then, whatever was sent (SetDown)
 			bool                                  forceSetUp = false;  // its graph set up on its next update whatever the engine says (ForceGraphSetUp)
 			std::uint32_t                         setUps = 0;        // its graph set up by us (SetUpRebuiltGraph): dev
@@ -1967,13 +1972,40 @@ namespace Puppets
 		return OwnerAim{ .heading = target.heading, .pitch = it->second.kind == Kind::kPlayer ? target.pitch : target.ownerAim.value_or(0.0f) };
 	}
 
+	namespace
+	{
+		// The reference's essential override byte as it stands (0 none: no ExtraEssentialProtected, or one with none set).
+		std::uint8_t EssentialOverrideOf(RE::Actor* a_actor)
+		{
+			const auto extra = a_actor->extraList.get();
+			const auto data = extra ? extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected) : nullptr;
+			return data ? reinterpret_cast<const std::uint8_t*>(data)[ESSENTIAL_OVERRIDE] : 0;
+		}
+
+		// Puts the essential override back as it was (a_before: the byte EssentialOverrideOf read), and has the engine work
+		// the flags out again from it (Actor::CalculateEssentialProtected, as WorldSync::KillNamingNoKiller does after its lift).
+		void PutEssentialBack(RE::Actor* a_actor, std::uint8_t a_before)
+		{
+			static REL::Relocation<void (*)(RE::Actor*)> calculate{ REL::ID(2229621) };  // Actor::CalculateEssentialProtected +C5B2B0
+			const auto                                   extra = a_actor->extraList.get();
+			if (const auto data = extra ? extra->GetByType(RE::EXTRA_DATA_TYPE::kEssentialProtected) : nullptr) {
+				reinterpret_cast<std::uint8_t*>(data)[ESSENTIAL_OVERRIDE] = a_before;
+			}
+			if (a_before != 1) {
+				a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kEssential);
+			}
+			calculate(a_actor);
+		}
+	}
+
 	void ReleaseNpc(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsDeleted()) {
 			return;
 		}
-		std::uint32_t originalFlags = 0;
-		bool          wasBackward = false;
+		std::uint32_t               originalFlags = 0;
+		bool                        wasBackward = false;
+		std::optional<std::uint8_t> npcOverride;
 		{
 			std::scoped_lock l{ lock };
 			const auto entry = Find(a_actor);
@@ -1982,6 +2014,13 @@ namespace Puppets
 			}
 			originalFlags = entry->originalFlags;
 			wasBackward = entry->wayBackward;
+			npcOverride = std::exchange(entry->npcOverride, std::nullopt);
+		}
+		// Laid down with its runner's (SetNpcDown) and let go before it got up (NpcSync stands it up first where it can): its
+		// essential override is put back, never left in a save.
+		if (npcOverride) {
+			a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+			PutEssentialBack(a_actor, *npcOverride);
 		}
 		// Unregistered first: Tick gives only registered puppets the do-nothing package again.
 		Unregister(a_actor, a_actor->GetFormID());
@@ -2129,6 +2168,101 @@ namespace Puppets
 			KeepHealthy(a_actor);
 			a_actor->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
 			a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
+		}
+	}
+
+	bool SetNpcDown(RE::Actor* a_actor, bool a_down)
+	{
+		if (!a_actor || a_actor->IsDeleted()) {
+			return false;
+		}
+		std::optional<std::uint8_t> putBack;
+		bool                        hold = false;  // an override of ours to put on (or on again)
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			if (!entry || entry->kind != Kind::kNpc) {
+				return false;
+			}
+			if (a_down) {
+				// Kept from the first lay-down: one already ours (laid down again after a save let it up) keeps the first.
+				if (!entry->npcOverride) {
+					entry->npcOverride = EssentialOverrideOf(a_actor);
+				}
+				hold = true;
+				entry->sneakRetell = {};
+			} else {
+				putBack = std::exchange(entry->npcOverride, std::nullopt);
+				// Up from the downed pose into its base state, told again whether it moves, its sneak and its draw (as SetDown).
+				entry->moving = false;
+				entry->appliedFlags = 0;
+				entry->nextResync = {};
+				entry->setOffCheck = {};
+				entry->idleRelease = {};
+				entry->redraw = true;
+				entry->nextDrawAttempt = std::chrono::steady_clock::now() + 1s;
+				entry->sneakRetell = std::chrono::steady_clock::now() + 2s;
+			}
+			entry->down = a_down;
+		}
+		using BoolFlag = RE::Actor::BOOL_FLAGS;
+		if (hold) {
+			// Down as the engine downs an essential character (SetDown): essential through the reference's override while it
+			// lies there, or the engine's per-frame update stands an actor in essential-down that is neither essential nor
+			// protected back up at once (a friend's copy of a protected NPC is protected here too; of their companion, often
+			// neither), and no recovery of its own: its runner's game says when it gets up.
+			MakeEssential(a_actor);
+			a_actor->boolFlags.set(BoolFlag::kNoBleedoutRecovery);
+			if (!DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState))) {
+				a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kEssentialDown);
+			}
+			return true;
+		}
+		// Its health back first: stood up at none, the engine would put it down again at once. Its runner's next report sets
+		// it to the health it got up with there (NpcSync tells CopyWatch it stands at this).
+		KeepHealthy(a_actor);
+		a_actor->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
+		if (putBack) {
+			PutEssentialBack(a_actor, *putBack);
+		}
+		if (DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState))) {
+			a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
+		}
+		return true;
+	}
+
+	bool IsNpcDown(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			if (!entry || entry->kind != Kind::kNpc || !entry->down) {
+				return false;
+			}
+		}
+		return DownRules::IsDownState(static_cast<std::int32_t>(static_cast<const RE::ActorState&>(*a_actor).lifeState));
+	}
+
+	void EndNpcHold(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+		std::optional<std::uint8_t> putBack;
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			if (!entry || entry->kind != Kind::kNpc) {
+				return;
+			}
+			putBack = std::exchange(entry->npcOverride, std::nullopt);
+		}
+		if (putBack) {
+			a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+			PutEssentialBack(a_actor, *putBack);
 		}
 	}
 

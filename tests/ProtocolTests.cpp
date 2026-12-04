@@ -370,7 +370,7 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		const bool numbered = DamageNumbered(type);
 		const auto packet = Encode(ActorHealth{ REF_A, 0.625f, 41, 2, 185.5f }, type);
 		CHECK(PeekType(packet) == type);
-		CHECK(packet.size() == (numbered ? 17u : 13u));
+		CHECK(packet.size() == (numbered ? 22u : 13u));
 		const auto out = DecodeActorHealth(packet);
 		REQUIRE(out);
 		CHECK(out->refId == REF_A);
@@ -378,6 +378,33 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		CHECK(out->seq == (numbered ? 41u : 0u));
 		CHECK(out->playerId == (numbered ? 2u : 0u));
 		CHECK(out->maximum == (numbered ? 0.0f : 185.5f));
+		CHECK(out->byKind == BlowBy::kPlayer);
+		CHECK(out->by == 0u);
+	}
+	// A damage says whose blow it was (0.29.0): the sender's player's, their companion's or another NPC's of theirs, and
+	// which NPC (a plugin's reference or a spawn id; none when it can't be named). A health report carries none of it.
+	for (const auto type : { MT::kReportDamage, MT::kActorDamaged }) {
+		for (const auto& [kind, by] : { std::pair{ BlowBy::kCompanion, REF_B }, std::pair{ BlowBy::kNpc, RUNTIME_REF }, std::pair{ BlowBy::kNpc, 0u } }) {
+			const auto out = DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .playerId = 3, .byKind = kind, .by = by }, type));
+			REQUIRE(out);
+			CHECK(out->byKind == kind);
+			CHECK(out->by == by);
+			CHECK(out->seq == 7u);
+		}
+		// The player's blow names no NPC; a striker no sender makes, or one that is no actor reference, is no damage.
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = BlowBy::kPlayer, .by = REF_B }, type)));
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = static_cast<BlowBy>(3), .by = 0 }, type)));
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = BlowBy::kNpc, .by = 0xFF000000u }, type)));
+		// A 0.28 damage (no striker: 17 bytes) is none.
+		auto old = Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7 }, type);
+		old.resize(17);
+		CHECK(!DecodeActorHealth(old));
+	}
+	for (const auto type : { MT::kReportHealth, MT::kActorHealth }) {
+		const auto out = DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.5f, .byKind = BlowBy::kNpc, .by = REF_B }, type));
+		REQUIRE(out);
+		CHECK(out->byKind == BlowBy::kPlayer);
+		CHECK(out->by == 0u);
 	}
 	// A health report that says no maximum (0) is one. So is one whose maximum is under nothing or no number: the
 	// maximum is read as not said, and the health it carries is kept. A fraction that is no number is no report. One
@@ -936,11 +963,11 @@ TEST("protocol: an NPC state carries its owner's graph's gait and clip rate, a p
 		REQUIRE(out->size() == 1);
 		CHECK(SameActorState(out->front(), in));
 	}
-	// The layout is unchanged by what the gait means: one state is 43 bytes after the type and count (39 before the
-	// owner's clock, sentMs, came).
+	// The layout is unchanged by what the gait means: one state is 44 bytes after the type and count (39 before the
+	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29).
 	const auto one = Encode(std::vector<ActorState>{ MakeActorState(0) }, MT::kActorStates);
 	const auto two = Encode(std::vector<ActorState>{ MakeActorState(0), MakeActorState(1) }, MT::kActorStates);
-	CHECK(two.size() - one.size() == 43);
+	CHECK(two.size() - one.size() == 44);
 }
 
 TEST("protocol: ActorStates round trip with both message types")

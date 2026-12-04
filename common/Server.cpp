@@ -1714,13 +1714,17 @@ void Server::Run()
 		std::uint32_t     refId = 0;
 		Clock::time_point at{};
 		std::uint8_t      hops = 0;  // times sent on after a refusal (MAX_HOPS: an NPC trading hands fast can't keep a hit bouncing)
+		// Whose blow it was (Protocol::ActorHealth::byKind and by): a hit sent on keeps it.
+		Protocol::BlowBy  byKind = Protocol::BlowBy::kPlayer;
+		std::uint32_t     by = 0;
 	};
 	constexpr std::size_t                        MAX_ROUTED_DAMAGE = 8192;
 	constexpr std::uint8_t                       MAX_HOPS = 2;
 	constexpr auto                               ROUTE_KEEP = std::chrono::minutes{ 3 };
 	std::unordered_map<std::uint64_t, Routed>    routedDamage;
 	const auto                                   routeKey = [](std::uint32_t a_hitter, std::uint32_t a_seq) { return (std::uint64_t{ a_hitter } << 32) | a_seq; };
-	const auto                                   noteRouted = [&](std::uint32_t a_hitter, std::uint32_t a_seq, std::uint32_t a_refId, std::uint32_t a_to, Clock::time_point a_now) {
+	const auto                                   noteRouted = [&](std::uint32_t a_hitter, std::uint32_t a_seq, std::uint32_t a_refId, std::uint32_t a_to, Clock::time_point a_now,
+	                                                 Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0) {
 		if (a_seq == 0) {
 			return;
 		}
@@ -1735,7 +1739,7 @@ void Server::Run()
 				routedDamage.erase(oldest);
 			}
 		}
-		routedDamage[routeKey(a_hitter, a_seq)] = { a_to, a_refId, a_now };
+		routedDamage[routeKey(a_hitter, a_seq)] = { .to = a_to, .refId = a_refId, .at = a_now, .byKind = a_byKind, .by = a_by };
 	};
 	// A player is gone (left, or dropped): the hits sent to their game are answered for it, "nobody runs it", so the
 	// hitters' copies get them back now rather than after their lost timer; the hits of their own go with them.
@@ -2720,7 +2724,7 @@ void Server::Run()
 			}
 			auto out = *health;
 			out.playerId = a_player.id;
-			noteRouted(a_player.id, health->seq, health->refId, owner->second.playerId, Clock::now());
+			noteRouted(a_player.id, health->seq, health->refId, owner->second.playerId, Clock::now(), health->byKind, health->by);
 			send(key, Protocol::Encode(out, Protocol::MessageType::kActorDamaged), true);
 			return;
 		}
@@ -2801,7 +2805,10 @@ void Server::Run()
 					}
 					routed->second.to = owner->second.playerId;
 					routed->second.at = now;
-					send(key, Protocol::Encode(Protocol::ActorHealth{ answer->refId, answer->health, answer->seq, answer->playerId }, Protocol::MessageType::kActorDamaged), true);
+					send(key,
+						Protocol::Encode(Protocol::ActorHealth{ .refId = answer->refId, .health = answer->health, .seq = answer->seq, .playerId = answer->playerId, .byKind = routed->second.byKind, .by = routed->second.by },
+							Protocol::MessageType::kActorDamaged),
+						true);
 					return;
 				}
 				out.why = Protocol::DamageAnswer::Why::kNobodyRuns;  // the runner on record is gone; its NPCs are released in a moment

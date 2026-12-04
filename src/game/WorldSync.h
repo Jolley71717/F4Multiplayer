@@ -73,7 +73,8 @@ namespace WorldSync
 	// Player a_from took a_damage (a fraction of the maximum) off their copy of an NPC, their hit numbered a_seq: taken off
 	// here if our game runs it (its health then goes to everyone, HealthShare), held until it can be, or refused; each
 	// numbered one is answered (Protocol::DamageAnswer, DamageHold).
-	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq = 0, std::uint32_t a_from = 0);
+	// a_byKind and a_by: whose blow it was in the sender's game (Protocol::ActorHealth::byKind): their player's, or an NPC's their game runs.
+	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq = 0, std::uint32_t a_from = 0, Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0);
 	// The answer to a damage of ours on a copy (CopyWatch): applied, or refused and given back.
 	void OnDamageAnswer(const Protocol::DamageAnswer& a_answer);
 	// Who runs these NPCs (as NpcSync is told). When we host, one another player's game runs that is dead

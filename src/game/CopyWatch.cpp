@@ -558,9 +558,10 @@ namespace CopyWatch
 			}
 			const auto owner = OtherOwner(wire);
 			// Our player's hit on anything, as it may become a copy of ours; another actor's matters only on a copy.
-			auto hitter = hit.byPlayer ? CopyHealth::Hitter::kOurPlayer :
-			              owner != 0   ? CopyHealth::Judge(CauseOf(hit.cause), local) :
-			                             CopyHealth::Hitter::kNotOurs;
+			const auto cause = !hit.byPlayer && owner != 0 ? CauseOf(hit.cause) : CopyHealth::Cause{};
+			auto       hitter = hit.byPlayer ? CopyHealth::Hitter::kOurPlayer :
+			                    owner != 0   ? CopyHealth::Judge(cause, local) :
+			                                   CopyHealth::Hitter::kNotOurs;
 			// A throw's blow on a copy: the NPC's own game deals it (the explosion goes off there too), so what it took
 			// here is given back, and that game's health follows (HealthShare).
 			const bool left = owner != 0 && hitter != CopyHealth::Hitter::kNotOurs && OwnersToDeal(hit.blow, hit.target, owner, hit.sourceRef);
@@ -573,7 +574,9 @@ namespace CopyWatch
 				// Our player's figure times the multiplier in effect (the difficulty's, divided by group difficulty): what
 				// the hit took off, so a drop beside the owner's blast puts no more than that down to us.
 				const auto figure = hit.usesHitData && hit.damage > 0.0f ? std::optional{ hit.damage } : std::nullopt;
-				book.OurHit(wire, hit.at, CopyHealth::FigureDealt(figure, hit.byPlayer, hit.byPlayer ? GroupHits::PlayerHitMult() : 1.0f));
+				// Who struck it: the game that runs the NPC credits a felling blow to them (CopyHealth::Striker).
+				const auto by = CopyHealth::StrikerOf(hitter, cause, hitter == CopyHealth::Hitter::kOurs ? WireOf(hit.cause) : 0);
+				book.OurHit(wire, hit.at, CopyHealth::FigureDealt(figure, hit.byPlayer, hit.byPlayer ? GroupHits::PlayerHitMult() : 1.0f), by);
 				// An enchantment's or a spell's hit of ours puts an effect on the copy whose ticks follow with no event:
 				// ours for a while (CopyHealth::EFFECT_WINDOW), not something else's to give back.
 				if (hit.blow.enchantment || hit.blow.spellAlone) {
@@ -678,7 +681,7 @@ namespace CopyWatch
 					// Damage that is no number is not sent (its game would refuse it); it stays in flight unanswered, given up
 					// on as any lost one is.
 					if (const auto share = Protocol::HealthFraction(sent->amount, maximum)) {
-						damageOut.push_back({ id, *share, sent->seq });
+						damageOut.push_back({ id, *share, sent->seq, sent->by });
 					}
 					++damageSent;
 					damageTotal += sent->amount;
@@ -788,7 +791,7 @@ namespace CopyWatch
 						if (const auto sent = book.TakeOurs(id, game)) {
 							lastDamageSent[id] = now;
 							if (const auto share = Protocol::HealthFraction(sent->amount, maximum)) {  // none: no number, not sent
-								damageOut.push_back({ id, *share, sent->seq });
+								damageOut.push_back({ id, *share, sent->seq, sent->by });
 							}
 							++damageSent;
 							damageTotal += sent->amount;

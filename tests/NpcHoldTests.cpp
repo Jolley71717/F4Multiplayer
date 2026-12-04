@@ -871,3 +871,39 @@ TEST("npc hold: our spawn reported dead as it begins to fall reaches the friend 
 	CHECK(bob.Pump(t0 + 4s).empty());
 	CHECK(!f.Logged("dropped"));
 }
+
+TEST("npc hold: a friend's NPC's blow that fells an NPC our game runs is nobody's kill; their companion's is theirs, as their own game counts it")
+{
+	// A friend's NPC (their ghoul, settler, a turret their game runs) took its last health: nobody's kill, and never our
+	// player's, whom the engine names when they hit it before.
+	CHECK((NpcHold::CreditOf(false, 0, true) == NpcHold::Credit{ false, 0 }));
+	CHECK((NpcHold::CreditOf(true, 0, true) == NpcHold::Credit{ false, 0 }));
+	// No friend's blow: our player's kill when the engine names them, as before.
+	CHECK((NpcHold::CreditOf(true, 0, false) == NpcHold::Credit{ true, 0 }));
+
+	NpcHold::FriendsBlows blows;
+	const auto            t0 = Clock::now();
+	// Player 2's ghoul (an NPC their game runs): kept as the felling blow, but no kill of theirs.
+	CHECK(blows.Took(GUARD, 2, 20.0f, -5.0f, t0, false));
+	CHECK(blows.On(GUARD, t0) == 0);
+	CHECK(blows.Felled(GUARD, t0));
+	CHECK(blows.FelledByTheirNpc(GUARD, t0));
+	CHECK((NpcHold::CreditOf(true, blows.On(GUARD, t0), blows.FelledByTheirNpc(GUARD, t0)) == NpcHold::Credit{ false, 0 }));
+	// Its fall is reported as it begins all the same (the blow is known): with nobody's kill.
+	CHECK(NpcHold::ReportAtFall(true, false, blows.Felled(GUARD, t0), false));
+	// A player's overkill after it doesn't take the kill: the first felling blow stands.
+	CHECK(!blows.Took(GUARD, 3, -5.0f, -30.0f, t0 + 1s));
+	CHECK(!blows.Took(GUARD, 3, 10.0f, -30.0f, t0 + 1s));
+	CHECK(blows.On(GUARD, t0 + 1s) == 0);
+
+	// Player 3's companion (their game credits its kills to them, CopyHealth::Credited) or player 3 themselves: theirs.
+	CHECK(blows.Took(RAIDER, 3, 15.0f, 0.0f, t0, true));
+	CHECK(blows.On(RAIDER, t0) == 3);
+	CHECK(!blows.FelledByTheirNpc(RAIDER, t0));
+	CHECK((NpcHold::CreditOf(true, blows.On(RAIDER, t0), blows.FelledByTheirNpc(RAIDER, t0)) == NpcHold::Credit{ false, 3 }));
+
+	// Both count for KEEP alone.
+	CHECK(!blows.Felled(GUARD, t0 + NpcHold::FriendsBlows::KEEP + 1ms));
+	CHECK(!blows.FelledByTheirNpc(GUARD, t0 + NpcHold::FriendsBlows::KEEP + 1ms));
+	CHECK(blows.On(RAIDER, t0 + NpcHold::FriendsBlows::KEEP + 1ms) == 0);
+}

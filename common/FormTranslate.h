@@ -442,9 +442,13 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportHealth:
 		case MessageType::kActorHealth:
+			Apply<ActorHealth>(a_packet, ctx, DecodeActorHealth, [&](ActorHealth& m) { return ctx.Key(m.refId); }, typed);
+			break;
 		case MessageType::kReportDamage:
 		case MessageType::kActorDamaged:
-			Apply<ActorHealth>(a_packet, ctx, DecodeActorHealth, [&](ActorHealth& m) { return ctx.Key(m.refId); }, typed);
+			// The NPC whose blow it was is a detail: one of a plugin the other side lacks is none (an NPC's blow all the same,
+			// whose killer that game can't name), and the damage still goes.
+			Apply<ActorHealth>(a_packet, ctx, DecodeActorHealth, [&](ActorHealth& m) { ctx.Detail(m.by); return ctx.Key(m.refId); }, typed);
 			break;
 		case MessageType::kReportDamageAnswer:
 		case MessageType::kDamageAnswer:

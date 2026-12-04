@@ -298,6 +298,20 @@ namespace Puppets
 	// recovery of its own; it is still put at its target each update, but told no locomotion, aim or draw. Up again, it is
 	// alive again (the engine's get-up) and driven as before. Main thread.
 	void SetDown(RE::Actor* a_actor, bool a_down);
+	// A mirrored NPC (Kind::kNpc) whose runner's game has it down (Protocol::ActorLife::kDown: a protected or essential NPC
+	// knocked down, a companion downed, one bleeding out) lies down with it, as a stand-in does for its friend (SetDown): its
+	// life state to essential-down, no recovery of its own, held there through its reference's essential override, and put,
+	// not driven, where its runner's lies. The override it had is kept and put back when it gets up (a_down false: its health
+	// back, alive again), when it is let go (ReleaseNpc), and before a kill of it (EndNpcHold), never left in a save. False
+	// for no mirrored NPC. Main thread.
+	bool SetNpcDown(RE::Actor* a_actor, bool a_down);
+	// Whether a mirrored NPC lies down for its runner's (SetNpcDown) and still is down (its life state essential-down or
+	// bleeding out: not one killed since). Main thread.
+	[[nodiscard]] bool IsNpcDown(const RE::Actor* a_actor);
+	// Our hold of a mirrored NPC laid down (SetNpcDown) ends where it lies: its own essential override back, so the
+	// session's kill of it (its runner's game reports it dead: WorldSync::KillNamingNoKiller) is the engine's as for any
+	// copy. Main thread.
+	void EndNpcHold(RE::Actor* a_actor);
 	// A stand-in is essential through its reference's own override from its placing on (Register), so nothing here kills it
 	// while its friend lives. Made so again if something took that away (a script's SetEssential(false)): true then. Main
 	// thread.
