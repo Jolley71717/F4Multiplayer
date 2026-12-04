@@ -96,3 +96,13 @@ SavePath_Session.cfg              SavePath     5   pass
 SavePath_SessionLate.cfg          SavePath     1   violates SessionMatchesSave
 SavePath_Fixed3.cfg               SavePath     8   pass
 SavePath_Sim4.cfg                 SavePath     8   pass
+# Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
+NpcBlow_Calm.cfg                  NpcBlow      1   pass
+NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest
+NpcBlow_FixGhostKill.cfg          NpcBlow      1   pass
+NpcBlow_Takeover.cfg              NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_Release.cfg               NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
+NpcBlow_Fixed3.cfg                NpcBlow      3   pass
+NpcBlow_Sim4.cfg                  NpcBlow      10  pass
