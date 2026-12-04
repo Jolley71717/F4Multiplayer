@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T02:17:16+00:00",
+ "updated": "2026-12-04T03:02:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3483,6 +3483,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "lj5yc",
+   "title": "Plugin fails to load (F4SE 'couldn't load plugin') on PCs without a recent VC++ 2015-2022 runtime",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 1,
+   "note": "Cause found: the plugin needs a newer Visual C++ runtime than the game; being fixed so it needs none"
   },
   {
    "id": "lnjo",
