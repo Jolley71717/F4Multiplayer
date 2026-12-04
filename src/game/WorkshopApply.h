@@ -23,6 +23,8 @@
 //   bool InReach(item)                                   it stands within its workbench's reach
 //   std::optional<Standing> StandingOf(const Copy&)      none if the copy is gone
 //   void MoveTo(const Copy&, item)                       moves it within its cell
+//   void MoveAcross(const Copy&, item)                   moves a piece of the world itself into the cell its new spot is in, as the
+//                                                        mover's own drop did (Loaded(item) has said that cell is attached here)
 //   void Keep(const Copy&, item)                         ours from now on, as the copy of that report (its workbench)
 //   void Discard(const Copy&)                            deleted, in time
 //   Placeable CanPlace(item)
@@ -52,6 +54,7 @@ namespace WorkshopApply
 		std::uint32_t recreated = 0;     // copies made again where their piece was moved (to another cell)
 		std::uint32_t baseMismatch = 0;  // copies replaced by another object under the same ID (their builder loaded a save)
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
+		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
 		std::uint32_t leftovers = 0;     // copies a save held twice at one spot, or over a piece of ours: gone
@@ -287,7 +290,13 @@ namespace WorkshopApply
 				++a_counts.movedOwn;
 				break;
 			case WorkshopMove::How::kRecreate:
-				++a_counts.ownRefused;  // the engine moves a reference only within its cell, and ours can't be made again
+				// Into the next cell (a cell's edge runs through many a settlement: Sanctuary's chemistry station stands a few
+				// steps from one). The mover's own drop took their reference into the cell its new spot is in
+				// (Workshop::MakeReferenceStatic), and that is the cell their save keeps it in from then on: ours goes the same
+				// way, so both games and both saves agree. Loaded(a_item), above, said that cell is attached here.
+				a_world.MoveAcross(*own, a_item);
+				++a_counts.movedOwn;
+				++a_counts.movedOwnAcross;
 				break;
 			}
 			return true;

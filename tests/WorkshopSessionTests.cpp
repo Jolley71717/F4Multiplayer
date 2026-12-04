@@ -166,6 +166,13 @@ namespace
 
 		void MoveTo(Copy a_copy, const Protocol::WorkshopItem& a_item) { world[a_copy].at = WorkshopMove::Of(a_item); }
 
+		// WorkshopSync::MoveAcross: moved, and handed over to the cell its new spot is in (the engine's MoveRefToNewSpace).
+		void MoveAcross(Copy a_copy, const Protocol::WorkshopItem& a_item)
+		{
+			MoveTo(a_copy, a_item);
+			world[a_copy].cell = { WorkshopCells::Grid(a_item.position[0]), WorkshopCells::Grid(a_item.position[1]) };
+		}
+
 		// WorkshopSync::Delete: what the player kept in it comes to them first, if WorkshopApply says so.
 		void Discard(Copy a_copy)
 		{
@@ -1369,6 +1376,102 @@ TEST("workshop session: a piece of the world a friend moves moves in your world,
 	carol.Receive(Received(f, 3));
 	carol.RunUntilIdle();
 	CHECK(carol.world.empty());
+}
+
+TEST("workshop session: a piece of the world a friend carries into the next cell goes there in your world too, and stays there after a load and for a later joiner")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;  // a crafting station the settlement came with, a few steps from a cell's edge
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // cell 0
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4200.0f, 1000.0f));  // and the next one, cell 1
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	// Alice carries it over the edge (x = 4096) and puts it down: Bob's goes with it, into cell 1, with no copy beside it.
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 0);
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.copies.empty());
+	CHECK(bob.counts.movedOwn == 1);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	CHECK(bob.counts.ownRefused == 0);
+	CHECK(bob.counts.placed == 0);
+	const auto station = bob.own.at(STATION);
+	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+
+	// Moved again within its new cell: in place there. And back over the edge: into cell 0 again.
+	f.fake->Deliver(1, Report(Wall(STATION, 4500.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4500.0f) == 1);
+	CHECK(bob.counts.movedOwn == 2);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	f.fake->Deliver(1, Report(Wall(STATION, 3900.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.counts.movedOwnAcross == 2);
+	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 0, 0 });
+
+	// Over the edge once more, then Bob loads the save he made: his station stands where it was saved, in the cell it was
+	// saved in, and the report the server sends again after the load moves nothing.
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	const auto save = bob.world;
+	bob.Load(save);
+	bob.inbox.Arrive({ 1, STATION }, Wall(STATION, 4300.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(station).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+	CHECK(bob.counts.movedOwnAcross == 3);  // its three crossings: the load's report moved nothing
+
+	// Carol joins later with the station where her save has it: the server's book moves hers over the edge too.
+	JoinAs(f, 3, "Carol");
+	auto carol = GameAt(4000.0f);
+	carol.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	carol.Own(STATION, 4000.0f);
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(4000.0f) == 0);
+	CHECK(carol.At(4300.0f) == 1);
+	CHECK(carol.world.size() == 1);
+	CHECK(carol.counts.movedOwnAcross == 1);
+	CHECK(carol.world.at(carol.own.at(STATION)).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
+}
+
+TEST("workshop session: a piece of the world carried into a cell yours can't see yet waits for that cell, then goes into it")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);  // nothing done while the spot can't be seen
+	CHECK(bob.counts.movedOwn == 0);
+	CHECK(bob.counts.ownRefused == 0);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 0);
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	CHECK(bob.world.at(bob.own.at(STATION)).cell == std::pair<std::int32_t, std::int32_t>{ 1, 0 });
 }
 
 TEST("workshop session: a piece of the world moved where yours isn't loaded yet waits, and one you may not move stays put")
