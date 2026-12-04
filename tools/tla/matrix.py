@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The TLC jobs of .github/workflows/tla.yml: one per spec, run side by side.
 
-    python3 tools/tla/matrix.py [--max MINUTES] [--since REF | --files PATH ...] [MODEL ...]
+    python3 tools/tla/matrix.py [--max MINUTES] [--since REF] [MODEL ...] [--files PATH ...]
 
 Reads specs/tla/models.txt and prints a JSON list for the workflow's matrix, one entry per spec:
 {"spec": "ItemPickup", "models": "ItemPickup ItemPickup_Calm ...", "minutes": 160}. "minutes" is the job's time limit:
@@ -14,7 +14,9 @@ With --since REF (a pull request's base), only the specs the change since REF to
 (specs/tla/<Spec>*.tla, <Spec>_*.cfg), and the specs named on the lines of models.txt it changed. Its traces, the
 README and PLAN.md touch none (an empty list: the workflow runs no TLC job). Anything else it reads (tools/tla, the
 workflow, runall.sh, the test vectors, a file of specs/tla no spec owns) touches every spec. --files PATH ... does the
-same for a list of changed paths (models.txt among them touches every spec, as there are no lines to read).
+same for a list of changed paths (models.txt among them touches every spec, as there are no lines to read); it takes
+every argument after it, so it comes last. A spec whose module EXTENDS or INSTANCEs a touched spec's module is touched
+too. A renamed file counts as both its old and its new path.
 """
 import json
 import re
@@ -55,10 +57,34 @@ def touched(paths, spec_names):
     return out
 
 
+USES = re.compile(r"\b(?:EXTENDS\s+([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*)|INSTANCE\s+([A-Za-z0-9_]+))")
+
+
+def with_users(keep, spec_names, folder):
+    """keep and every spec whose module (or a module it uses) EXTENDS or INSTANCEs one of keep's modules."""
+    def uses(module, seen):
+        path = folder / f"{module}.tla"
+        if module in seen or not path.exists():
+            return set()
+        seen.add(module)
+        out = set()
+        for m in USES.finditer(path.read_text(encoding="utf-8")):
+            for name in re.split(r"[,\s]+", (m.group(1) or m.group(2)).strip()):
+                out.add(name)
+                out |= uses(name, seen)
+        return out
+    def owner(module):
+        for name in sorted(spec_names, key=len, reverse=True):
+            if module == name or module.startswith(name):
+                return name
+        return None
+    return keep | {spec for spec in spec_names if any(owner(m) in keep for m in uses(spec, set()))}
+
+
 def changed_since(ref):
     """The paths changed since ref, with models.txt replaced by the specs its changed lines name."""
     git = ["git", "-c", "core.quotepath=off"]
-    paths = subprocess.run(git + ["diff", "--name-only", ref, "HEAD", "--"], check=True, capture_output=True,
+    paths = subprocess.run(git + ["diff", "--name-only", "--no-renames", ref, "HEAD", "--"], check=True, capture_output=True,
                            text=True).stdout.splitlines()
     out = [p for p in paths if p != "specs/tla/models.txt"]
     if len(out) != len(paths):
@@ -122,6 +148,7 @@ def main(argv):
     if changed is not None:
         keep = touched(changed, set(specs))
         if keep is not None:
+            keep = with_users(keep, set(specs), manifest.parent)
             unknown = sorted(keep - set(specs))
             if unknown:
                 print(f"matrix.py: models.txt names no spec {', '.join(unknown)} any longer: every spec runs", file=sys.stderr)

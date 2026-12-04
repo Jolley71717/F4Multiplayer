@@ -443,8 +443,10 @@ if [ -f "$tla/models.txt" ]; then
 			pick() { "$py" tools/tla/matrix.py --files "$@" | "$py" -c 'import json,sys; print(" ".join(e["spec"] for e in json.load(sys.stdin)))'; }
 			[ "$(pick specs/tla/README.md specs/tla/traces/x.out)" = "" ] || fail tools/tla/matrix.py "--files: the README and traces touch a spec"
 			[ "$(pick specs/tla/ItemPickupGen.tla specs/tla/ItemPickup_Calm.cfg)" = "ItemPickup" ] || fail tools/tla/matrix.py "--files: a spec's own files don't pick that spec alone"
-			[ "$(pick tools/tla/runall.sh | wc -w)" = "$("$py" tools/tla/matrix.py | "$py" -c 'import json,sys; print(len(json.load(sys.stdin)))')" ] ||
-				fail tools/tla/matrix.py "--files: a change to the tools doesn't run every spec"
+			every=$("$py" tools/tla/matrix.py | "$py" -c 'import json,sys; print(" ".join(e["spec"] for e in json.load(sys.stdin)))')
+			for f in tools/tla/vectors.py specs/tla/runall.sh specs/tla/run.sh specs/tla/models.txt; do
+				[ "$(pick "$f")" = "$every" ] || fail tools/tla/matrix.py "--files: a change to $f doesn't run every spec"
+			done
 		else
 			missing_tool tools/tla/matrix.py "python 3.11+"
 		fi
