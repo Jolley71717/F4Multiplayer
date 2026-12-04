@@ -1,7 +1,7 @@
 {
  "release": "0.28.0",
  "known_issues": [],
- "updated": "2026-12-04T08:41:46+00:00",
+ "updated": "2026-12-04T08:54:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -97,6 +97,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Request: a one-click updater"
+  },
+  {
+   "id": "0cmrr",
+   "title": "Borrowed power armor stays on after the loan ends while the owner is still in (link drop, owner's drop or load): the frame and its pieces show twice",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "0df",
@@ -1521,6 +1529,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 449
+  },
+  {
+   "id": "8zfby",
+   "title": "Power armor return: a piece could come back in better condition when a return waits and a new loan request comes the frame the inventory loads",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "9099",
@@ -5661,6 +5677,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Logging merged; the fix itself is a separate item"
+  },
+  {
+   "id": "yih9n",
+   "title": "A power armor loan nobody wears keeps the owner out of their frame (slow link, second request)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
    "id": "yju0",
