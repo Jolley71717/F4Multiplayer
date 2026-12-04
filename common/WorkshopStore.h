@@ -12,7 +12,8 @@
 #include <vector>
 
 // What the server keeps of settlement building for whoever joins later: what each player built
-// (placed or moved: the last report of each), and the pieces of the world itself (the junk a
+// (placed or moved: the last report of each), the pieces of the world itself someone moved (the last
+// move of each, whoever made it), and the pieces of the world itself (the junk a
 // settlement starts with) someone scrapped. Each kind has its own cap, so the junk a host's save had
 // scrapped, reported each time it hosts, can't take the room for what players build. And what each
 // builder's world said it lacks (lost: WorkshopAudit), out of everyone's world but kept in case that world has it again.
@@ -30,6 +31,9 @@ public:
 		// Who the others hear it built by, and the key it is kept under: the player, or the builder id of their second
 		// character's pieces (BuilderOf).
 		std::uint32_t builder = 0;
+		// A piece of the world: whose kept moves of it this report took the place of (forgotten), their key's builders. Each
+		// of them keeps one less in the store, the reporter one more than Size says.
+		std::vector<std::uint32_t> replaced;
 	};
 
 	// How many lost pieces are kept (Gone), by default.
@@ -90,12 +94,16 @@ public:
 		}
 		a_item.playerId = key.first;
 		if (a_item.op == Protocol::WorkshopOp::kPlaced) {
-			if (!built.contains(key) && built.size() >= maxBuilt) {
+			// (A move of a piece of the world someone else moved takes the place of theirs: never past the cap.)
+			if (!built.contains(key) && OthersMoved(key).empty() && built.size() >= maxBuilt) {
 				return { .full = true, .builder = key.first };
 			}
 			built[key] = a_item;
 			lost.erase(key);
-			return { .relay = true, .builder = key.first };
+			// A piece of the world is one piece in every game: where its last mover put it is where it stands. An earlier
+			// move of it by someone else, kept under their key, would send a joiner to the old spot (the friend joining
+			// a session whose host had moved it before the friend did gets the host's move, the host the friend's).
+			return { .relay = true, .builder = key.first, .replaced = ForgetOthers(key) };
 		}
 		if (a_item.op != Protocol::WorkshopOp::kScrapped) {
 			return { .builder = key.first };  // kLost is the server's own
@@ -112,13 +120,15 @@ public:
 		}
 		// A piece of the world itself: it's in every game, so it goes from everyone's world, theirs who
 		// join later too. One its player had moved first was kept as built (the others moved theirs
-		// there): the scrap replaces it, or a joiner would get the move and not the scrap.
-		const bool wasMoved = built.erase(key) > 0;
+		// there): the scrap replaces it, or a joiner would get the move and not the scrap. Whoever moved it.
+		const bool movedByThem = built.erase(key) > 0;
+		auto       movedByOthers = ForgetOthers(key);
+		const bool wasMoved = movedByThem || !movedByOthers.empty();
 		if (scraps.size() >= maxScraps) {
-			return { .relay = wasMoved, .full = true, .builder = key.first };  // not kept, but the copy of a moved one still goes
+			return { .relay = wasMoved, .full = true, .builder = key.first, .replaced = std::move(movedByOthers) };  // not kept, but the copy of a moved one still goes
 		}
 		scraps[key] = a_item;
-		return { .relay = true, .builder = key.first };
+		return { .relay = true, .builder = key.first, .replaced = std::move(movedByOthers) };
 	}
 
 	// Whether the report would keep one more thing, rather than replace, drop or skip what is kept (a
@@ -126,6 +136,10 @@ public:
 	[[nodiscard]] bool Adds(const Protocol::WorkshopItem& a_item) const
 	{
 		const Key key{ BuilderOf(a_item.playerId, a_item.character, a_item.refId), a_item.refId };
+		// A move or scrap of a piece of the world someone else moved takes the place of their move: the store keeps no more.
+		if (!OthersMoved(key).empty()) {
+			return false;
+		}
 		if (a_item.op == Protocol::WorkshopOp::kPlaced) {
 			return !built.contains(key) || (OfAnotherCharacter(key, a_item.character) && CanMakeBuilderId(a_item.playerId, a_item.character));
 		}
@@ -311,6 +325,30 @@ private:
 		}
 		const auto it = lost.find(a_key);
 		return it != lost.end() && other(it->second.item);
+	}
+
+	// Who else's move of a piece of the world (a_key's reference) is kept: their keys' builders. None for anything else.
+	[[nodiscard]] std::vector<std::uint32_t> OthersMoved(const Key& a_key) const
+	{
+		std::vector<std::uint32_t> who;
+		if (Protocol::IsShareableRef(a_key.second)) {
+			for (const auto& [kept, item] : built) {
+				if (kept.second == a_key.second && kept != a_key) {
+					who.push_back(kept.first);
+				}
+			}
+		}
+		return who;
+	}
+
+	// ... and those moves forgotten: whose they were.
+	std::vector<std::uint32_t> ForgetOthers(const Key& a_key)
+	{
+		auto who = OthersMoved(a_key);
+		for (const auto builder : who) {
+			built.erase({ builder, a_key.second });
+		}
+		return who;
 	}
 
 	[[nodiscard]] bool CanMakeBuilderId(std::uint32_t a_player, std::uint64_t a_character) const

@@ -67,6 +67,21 @@ namespace WorkshopInbox
 		// Drops what waits under the key: a report for it, its turn come, is newer (see WorkshopApply::Apply).
 		void Forget(const Key& a_key) { waiting.Erase(a_key); }
 
+		// Drops what waits for its cell, and with a_queued what is still in line too, that a_match(key, item) picks: older
+		// than something newer under another key (see WorkshopApply::ForgetOlderOf). The number dropped.
+		template <class Match>
+		std::size_t ForgetMatching(Match&& a_match, bool a_queued)
+		{
+			std::size_t gone = 0;
+			for (const auto& key : waiting.Matching(a_match)) {
+				gone += waiting.Erase(key) ? 1 : 0;
+			}
+			if (a_queued) {
+				gone += std::erase_if(queue, [&](const auto& a_entry) { return a_match(a_entry.first, a_entry.second); });
+			}
+			return gone;
+		}
+
 		// Files a report until its cell loads (see WorkshopCells::Waiting::Put).
 		void Wait(const WorkshopCells::Where& a_where, const Key& a_key, const Item& a_item, std::uint32_t a_ref = 0) { waiting.Put(a_where, a_key, a_item, a_ref); }
 

@@ -124,6 +124,19 @@ namespace WorkshopCells
 			return ref != byRef.end() ? std::vector<Key>(ref->second.begin(), ref->second.end()) : std::vector<Key>{};
 		}
 
+		// The keys whose item a_match(key, item) picks, in whatever cell they wait.
+		template <class Match>
+		[[nodiscard]] std::vector<Key> Matching(Match&& a_match) const
+		{
+			std::vector<Key> keys;
+			for (const auto& [key, entry] : items) {
+				if (a_match(key, entry.item)) {
+					keys.push_back(key);
+				}
+			}
+			return keys;
+		}
+
 		// Whether anything waits for a reference (a cell's references are worth looking through).
 		[[nodiscard]] bool WaitsForRefs() const { return !byRef.empty(); }
 

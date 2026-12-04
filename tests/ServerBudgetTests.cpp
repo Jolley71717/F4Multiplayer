@@ -5,6 +5,7 @@
 
 #include "FriendGame.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -779,6 +780,73 @@ TEST("shares: past their share of building, nothing new of theirs is kept, but w
 		kept += batch.size();
 	}
 	CHECK(kept == 3);
+}
+
+// A piece of the world (the settlement's own workbench) is one piece, kept moved once: a friend at their share may still
+// move one another friend moved (the store keeps no more), and the move counts as theirs from then on, not the other's.
+TEST("shares: a move of a piece of the world another friend moved takes their move's place in the shares too")
+{
+	constexpr std::uint32_t BENCH = 0x001A0CAD;
+	Server::Options         options;
+	options.maxWorkshopItemsPerPlayer = 2;
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Build(BENCH, Protocol::WorkshopOp::kPlaced, 20.0f));  // Alice's: 1 of her 2
+	f.fake->Deliver(2, Build(0xFF000001));
+	f.fake->Deliver(2, Build(0xFF000002));  // Bob at his share
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 3);
+
+	f.fake->Deliver(2, Build(BENCH, Protocol::WorkshopOp::kPlaced, 30.0f));  // Bob moves the bench Alice moved: kept
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 1);
+	f.fake->Deliver(2, Build(0xFF000003));  // past his share now (three kept as his)
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 0);
+
+	// Alice's share has her move back: two new pieces of hers are kept.
+	f.fake->Deliver(1, Build(0xFF000011));
+	f.fake->Deliver(1, Build(0xFF000012));
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 2);
+
+	// A later joiner is sent the bench once, where Bob put it.
+	JoinAs(f, 4, "Dave");
+	std::vector<Protocol::WorkshopItem> kept;
+	for (const auto& batch : Decoded(Received(f, 4), MT::kWorkshopItems, Protocol::DecodeWorkshopItems)) {
+		kept.insert(kept.end(), batch.begin(), batch.end());
+	}
+	CHECK(std::ranges::count_if(kept, [&](const auto& a_item) { return a_item.refId == BENCH; }) == 1);
+	CHECK(std::ranges::any_of(kept, [&](const auto& a_item) { return a_item.refId == BENCH && a_item.position[0] == 30.0f; }));
+}
+
+// The same while the earlier mover is away: her budget, kept for her return, has the move back when she comes.
+TEST("shares: a move of a piece of the world takes the place of an absent friend's move in her share too")
+{
+	constexpr std::uint32_t BENCH = 0x001A0CAD;
+	constexpr std::uint64_t ALICE_STEAM = 0x5EA0A11;
+	Server::Options         options;
+	options.maxWorkshopItemsPerPlayer = 2;
+	Fixture f{ options };
+	f.fake->SetIdentity(1, ALICE_STEAM);
+	JoinAs(f, 1, "Alice", 0xA11);
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(1, Build(BENCH, Protocol::WorkshopOp::kPlaced, 20.0f));
+	f.fake->Deliver(1, Build(0xFF000011));  // Alice at her share
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 2);
+
+	f.fake->Drop(1);
+	f.fake->Deliver(2, Build(BENCH, Protocol::WorkshopOp::kPlaced, 30.0f));  // Bob moves it while she is away
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 1);
+
+	f.fake->SetIdentity(4, ALICE_STEAM);
+	JoinAs(f, 4, "Alice", 0xA11);
+	Clear(f, { 2, 3, 4 });
+	f.fake->Deliver(4, Build(0xFF000012));  // room for one more of hers
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 1);
+	f.fake->Deliver(4, Build(0xFF000013));  // and no more
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 0);
 }
 
 // A friend's share of loot is part of the session (by their player ID), so it holds after the host

@@ -513,6 +513,9 @@ void Server::Run()
 	std::uint32_t                             nextId = 1;
 	std::unordered_map<std::uint64_t, std::uint32_t> identities;  // Hello::identity -> player ID, for this server run
 	std::map<BudgetKey, Budget>               budgets;                // for this server run (see Budget)
+	// The budget each player's kept workshop moves counted against when they reported them, by player ID (kept after they
+	// leave): a newer move by someone else that takes the place of theirs gives the count back there, connected or not.
+	std::map<std::uint32_t, BudgetKey>        workshopBudgets;
 	std::uint32_t                             tick = 0;
 	std::uint32_t                             sessionContentHash = 0;  // set by the first player
 	std::vector<std::string>                  sessionPlugins;          // their load order, to name the difference
@@ -3576,7 +3579,30 @@ void Server::Run()
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
-		added = workshop.Size() >= before ? added + (workshop.Size() - before) : added - (std::min)(added, before - workshop.Size());
+		// A move or scrap of a piece of the world took the place of other players' kept moves of it: theirs no longer count
+		// against their share, and this one counts against the reporter's (what the store keeps grew by none for it).
+		const auto after = workshop.Size() + outcome.replaced.size();
+		added = after >= before ? added + (after - before) : added - (std::min)(added, before - after);
+		// Theirs is found by the budget they reported with, so one who has left (whose budget is kept for their return) has it
+		// back too. The store names a character's builder id; the player is the one it is made from.
+		for (const auto owner : outcome.replaced) {
+			if (const auto known = workshopBudgets.find(WorkshopStore::PlayerOf(owner)); known != workshopBudgets.end()) {
+				if (const auto budget = budgets.find(known->second); budget != budgets.end()) {
+					auto& theirs = budget->second.added[kWorkshop];
+					theirs -= (std::min)(theirs, std::size_t{ 1 });
+				}
+			}
+		}
+		if (outcome.relay && a_player.budgetKey != BudgetKey{}) {
+			// At the cap, IDs whose budget is gone make room; then the lowest (the longest-ago joined) goes.
+			if (!workshopBudgets.contains(a_player.id) && workshopBudgets.size() >= MAX_BUDGET_KEYS) {
+				std::erase_if(workshopBudgets, [&](const auto& a_entry) { return !budgets.contains(a_entry.second); });
+				if (workshopBudgets.size() >= MAX_BUDGET_KEYS) {
+					workshopBudgets.erase(workshopBudgets.begin());
+				}
+			}
+			workshopBudgets[a_player.id] = a_player.budgetKey;
+		}
 		// Logged once a run: past the cap, every report would be.
 		if (const bool scrap = item->op == Protocol::WorkshopOp::kScrapped; outcome.full && !std::exchange(scrap ? scrapsFullLogged : builtFullLogged, true)) {
 			log(std::format("server: the session keeps at most {} {}; not keeping {:08X} from player {}, nor any more", scrap ? MAX_WORLD_SCRAPS : MAX_WORKSHOP_ITEMS,
