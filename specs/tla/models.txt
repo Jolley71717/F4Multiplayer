@@ -96,3 +96,19 @@ SavePath_Session.cfg              SavePath     5   pass
 SavePath_SessionLate.cfg          SavePath     1   violates SessionMatchesSave
 SavePath_Fixed3.cfg               SavePath     8   pass
 SavePath_Sim4.cfg                 SavePath     8   pass
+# Random encounters: which game's run holds a spot, 2 to 4 games (README.md: EncounterRuns)
+EncounterRuns_Calm.cfg            EncounterRuns  2   pass
+EncounterRuns_CalmSame.cfg        EncounterRuns  1   pass
+EncounterRuns_Calm4.cfg           EncounterRuns  2   pass
+EncounterRuns_Chain.cfg           EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_Talk.cfg            EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_TalkSame.cfg        EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_TalkDouble.cfg      EncounterRuns  1   violates NoDoubleAtSpotAtRest
+EncounterRuns_Rejoin.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_RejoinSame.cfg      EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Fight.cfg           EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Stall.cfg           EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Border.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Unique.cfg          EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Order.cfg           EncounterRuns  1   violates OrderAgreeAtRest
+EncounterRuns_RejoinWatch.cfg     EncounterRuns  1   pass

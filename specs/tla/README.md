@@ -14,6 +14,7 @@ for the rig.
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
+| `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin's settle (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -98,8 +99,23 @@ length of the trace it found):
 | `WeaponFire_FixSticky` | as `Calm` with `Late`, fix `sticky` | pass | pass | 3,795,380 | 17 | 48 s |
 | `WeaponFire_Soak1202` | the 2026-12-02 soak's trails-off burst: 8 replays, 2 fires a take, `Late` | pass | pass | 38,302 | 17 | 2 s |
 | `WeaponFire_Fixed` | everything at once (`Toggle`, `Late`, the copy room and the hook either way), both fixes | pass | pass | 13,863,120 | 19 | 3 min 22 s |
+| `EncounterRuns_Calm` | 3 games, one trigger, different encounters | pass | pass | 786,981 | 38 | 41 s |
+| `EncounterRuns_CalmSame` | 3 games, one trigger, the same encounter | pass | pass | 318,243 | 38 | 18 s |
+| `EncounterRuns_Calm4` | 4 games, one trigger; simulated, 20,000 behaviours | pass | pass | 939,964 drawn | - | 17 s |
+| `EncounterRuns_Chain` | 3 games, three triggers in a chain | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 253,966 | 27 steps | 14 s |
+| `EncounterRuns_Talk` | 2 games, one trigger, a conversation | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,157 | 19 steps | 2 s |
+| `EncounterRuns_TalkSame` | as `Talk`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,356 | 17 steps | 2 s |
+| `EncounterRuns_TalkDouble` | as `TalkSame`, `NoDoubleAtSpotAtRest` alone | violates `NoDoubleAtSpotAtRest` | violates `NoDoubleAtSpotAtRest` | 1,485 | 18 steps | 2 s |
+| `EncounterRuns_Rejoin` | 2 games, one trigger, 1 failure | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 12,859 | 19 steps | 3 s |
+| `EncounterRuns_RejoinSame` | as `Rejoin`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 7,259 | 17 steps | 3 s |
+| `EncounterRuns_Fight` | 2 games, one trigger, the same fight, `Fight` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 608 | 15 steps | 2 s |
+| `EncounterRuns_Stall` | 2 games, one trigger, `Stall` | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,052 | 17 steps | 2 s |
+| `EncounterRuns_Border` | 2 games, two near triggers, borderline | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 611 | 17 steps | 1 s |
+| `EncounterRuns_Unique` | 3 games, the chain's ends roll one named character's encounter, `Unique` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,322 | 21 steps | 2 s |
+| `EncounterRuns_Order` | 2 games roll at one trigger, a third drops and rejoins | violates `OrderAgreeAtRest` | violates `OrderAgreeAtRest` | 46,180 | 26 steps | 4 s |
+| `EncounterRuns_RejoinWatch` | as `Order`, the other invariants | pass | pass | 47,365 | 29 | 4 s |
 
-The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
+The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 1 worker (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
 run (8 workers on 16 cores); the counts of a model that passes are the same anywhere, the times are not.
 
@@ -1950,3 +1966,240 @@ and so is `SaveLoadHold` (`tests/SaveLoadHoldTests.cpp`). What the model checks 
 the work, the engine's unloads and frees, the sweep's reads; a replay test cannot reach it without the game. The thread
 hand-over (`RunBeforeSaveOrLoad`'s post, wait, take back) could move into `SaveLoadHold` and be replay-tested against
 `Begin`/`Take`/`Timeout`/`Write` with a fake clock; that is where fix `waitwork` would go.
+
+## EncounterRuns: what is modelled
+
+Line numbers in the EncounterRuns sections are those of `main` at b1b00ba278.
+
+Random encounters, and which game's run holds a spot (`src/game/Encounters.h` `Book`, `src/game/Spawns.cpp`,
+`common/Server.cpp`; DESIGN.md, "Spawns"). Each game rolls encounters for its own player, so two players crossing one
+trigger usually roll two encounters at the same markers. A run's actor is shared as a spawn once it has stood
+`SHARE_SETTLE` (3 s); the server grants it and sends the others `kSpawned` and everyone `kActorOwners`, in the order it
+took the reports. Every game numbers each spawn message as it arrives (`Book::Next`: a friend's `kSpawned`, our own
+grant), and a run of ours gives way (`Book::RivalOf`) to a friend's live encounter spawn within `COLLIDE_RANGE`
+(3000 units) whose number is below our run's first grant, or we have none yet, while our run may still stop
+(`Book::MayStop`: inside `STOP_WINDOW`, 20 s, a fight's 10 s; not settled; none of its actors has hurt our player; our
+player not in a conversation or a scene; the world's runs settled). A run that gives way is stopped, its actor removed
+and its spawn released; the others' copies go. Copies of friends' spawns are placed, except where an actor of our own
+of the same encounter stands at the spot (`OwnMadeNpcAt`, `SpawnBook::NPC_SAME_SPOT`, 128 units), or, for a named
+character, while our own game runs that encounter at all (`BaseOk`). DESIGN.md says of the rule: "both games decide
+alike, so exactly one stops". The decision is made between pairs of games; the model asks what that gives with three or
+four, with a conversation, a fight, a link failure or a stall in the window.
+
+Bounds: 2 to 4 games, each rolling at most one run at its spot (`RunAt`), one actor a run (its spawn id names the
+game), spots one, two near each other, or three in a chain (S1 near S2, S2 near S3, S1 not near S3: two triggers of one
+kind 3000 to 6000 units apart), at most one link failure and one conversation. Positions are "near or not" per pair of
+spots (`Near`), and a borderline pair (`Borderline`) may be judged either way by the later game at each look: where its
+actor first stood, where the friend's was reported and where it walks to are not the same in every game. The window is a
+flag that closes once the run has heard what was granted before it (`Calm`: 20 s against `SHARE_SETTLE`'s 3 s and a
+link's latency), or at any time with `Stall`.
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `own[g]` | our run: `none`, `seen` (its actor stands, not offered), `offered`, `granted`, `stopped` | `Book::ours`, `ours.Offer`, `StopEncounter` |
+| `win[g]` | inside the window | `Run::firstSeen`, `WindowOf` (`Encounters.h:564-567`) |
+| `settled[g]`, `hurt[g]` | never stopped: met under way, or an actor of it hurt our player | `Run::settled`, `Run::hurt` |
+| `unsettled[g]` | the runs are to be settled at the first frame in a session | `settleRuns` (`Spawns.cpp:149`) |
+| `talk[g]` | our player is in a conversation or a scene | `PlayerInTalk` (`Spawns.cpp:1058-1062`) |
+| `book[g][h]` | our record of h's encounter spawn: `none`, `live`, `over` | `SpawnBook::Theirs`, `Encounters::TheirsOf` |
+| `num[g][h]`, `ctr[g]` | its number in our order; `num[g][g]` our run's first grant | `theirSeq`, `Run::grant`, `Book::seq` |
+| `copy[g][h]` | our copy of h's actor stands | `SpawnBook::Theirs` `local` |
+| `spawns` | the spawns the server holds | `spawns`, `actorOwners` (`Server.cpp:616`) |
+| `sIn`, `cState`, `c2s`, `s2c`, `nDrops` | each game's link, as in Workshop | - |
+
+Constants: `Games`, `Rollers` (who crosses a trigger), `Droppers` (whose link may fail), `RunAt`, `Near`, `Borderline`,
+`SameQuest` (pairs of games that rolled the same encounter quest), the switches `Unique` (the encounter's actor is a named
+character), `Fight` (an actor can hurt its player before the run hears of an earlier one) and `Stall`, `MaxDrops`,
+`MaxTalks`. The layouts are operators in the spec (`OneSpot`, `TwoSpots`, `ChainSpots`), set with `<-` in each `.cfg`.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Roll` | the trigger's story event starts the quest; the scan sees its actor: `Book::OursSeen` (`Encounters.h:336-350`, from `Spawns.cpp:2029`) |
+| `Stop` | `MayStop` and `RivalOf` (`Encounters.h:431-482`, `Spawns.cpp:2035-2040`), `StopEncounter` 1067-1075, `StopPending` 1145-1208, `RemoveActor` 1084-1103 (a shared actor is released as it goes) |
+| `Offer` | the scan judged first (above), `ShareSettle::Ready` (`Spawns.cpp:2161-2165`), `ours.Offer` 2167, `kReportSpawn` |
+| `WindowClose` | `STOP_WINDOW` / `FIGHT_STOP_WINDOW` (`Encounters.h:71-74`) passing |
+| `Hurt` | WorldSync's hit watch -> `TakeHits` -> `Book::OursHurt` (`Spawns.cpp:1815`, `Encounters.h:364-373`) |
+| `TalkStart`, `TalkEnd` | `Holds::talking` (`Spawns.cpp:2036`) |
+| `Place` | `Frame`'s copy walk (`Spawns.cpp:2690-2770`): `OwnMadeNpcAt` (1616-1645, asked at 2734) and `BaseOk` (2720) withhold; one placed stays |
+| `RecvSpawned` | `Session.cpp:873` -> `Spawns::Add` (`Spawns.cpp:2329-2391`), numbered at 2377 |
+| `RecvOwner` | `Session.cpp:831` -> `OnOwners` (`Spawns.cpp:2393-2440`): our grant numbered and taken (2422-2425), a friend's spawn nobody runs gone (2437) |
+| `RecvWelcome` | the welcome's spawns (`Server.cpp:2142-2147`, an `unordered_map`'s order), numbered as they come; then `Frame` (2640-2641) -> `SettleRunning` (1213-1245) -> `Book::Settle` (`Encounters.h:321-326`) |
+| `SrvReport` | `handleSpawn` (`Server.cpp:4344-4413`): kept, `kSpawned` to the others, `kActorOwners` to all (4410-4412) |
+| `SrvRelease` | `handleRelease` (`Server.cpp:4132-4157`) |
+| `SrvHello` | the welcome (`Server.cpp:2142-2147`); read once the old connection is gone |
+| `ServerDrop` | leave -> `releaseAll` (`Server.cpp:1556-1585`): the spawn erased, nobody runs it |
+| `ClientDrop`, `Rejoin` | `Session.cpp:1262` -> `Spawns::Reset` (`Spawns.cpp:2973-3023`): copies and records gone, `Book::Clear`, `ours.Clear`, `settleRuns = true` |
+
+Invariants, at rest (`Quiescent`: every game in, nothing in flight, every run shared and decided for good, nobody
+talking, every copy that is to be placed placed):
+
+- `OneRunPerSpotAtRest`: no two live runs within `COLLIDE_RANGE` of each other.
+- `SameRunsEverywhereAtRest`: every game shows every live run, its own or a copy.
+- `NoDoubleAtSpotAtRest`: no game shows an actor of its own beside a copy of a friend's of the same encounter at one spot.
+- `NoEmptySpotAtRest`: a spot where a run started has a live run there or near it.
+- `OrderAgreeAtRest`: two games that numbered the same two spawns agree which came first.
+
+### Left out
+
+Several actors a run (the run's grant is its first actor's; a first actor that dies early leaves the later ones
+numbered after a friend's run: a variant of finding 3's kind), runs that end on their own (`OursOver`, the actors shared
+on plain), deaths, encounter kinds (`MayCollide`: the model's runs are all of one kind), `STOPPED_FOR` and a fresh roll
+of a stopped quest, `StopDue`'s wait for the quest's start, the spawn limits (32 a player, 16 calm, 128 a session: every
+report is granted here), `PLACE_RANGE`/`KEEP_RANGE` (every game is near every spot), a game's load (the same reset and
+settle as a link failure, with its own record of friends' spawns kept), runs shared by run (`EncounterRuns.cpp`,
+`EncounterRunBook.h`: checkpoints, treasure hunts), leaving for good, and the server's restart.
+
+## EncounterRuns: findings
+
+`EncounterRuns_Calm.cfg` (three games, one trigger, different encounters), `EncounterRuns_CalmSame.cfg` (the same
+encounter) and `EncounterRuns_Calm4.cfg` (four games, simulated) pass: at one trigger, with nothing in the way, exactly
+one run stays and every game shows it. Each finding below is a hypothesis until reproduced in games. Findings 2 to 6
+need two games, which the rig has; finding 1 needs three games that roll encounters, which it hasn't (F4MPBot can't
+spawn NPCs). Several of them say how two players can each see their own run's NPCs where they stand, as the Nexus
+report of 2026-12-03 (four players on 0.28.0) describes: findings 2, 3 and 4 with the same encounter, and 7.
+
+### 1. Three triggers in a chain: the middle run's spawn stops the third, then goes itself (3 games)
+
+`EncounterRuns_Chain.cfg`, `NoEmptySpotAtRest`. Players 1, 2 and 3 cross triggers S1, S2 and S3 at about the same
+time (S1 near S2, S2 near S3, S1 not near S3). Player 1's actor is granted first; player 2's game offers its actor
+before it has heard of player 1's (both stood out their 3 s together), and is granted second. Player 2's game hears
+player 1's spawn, finds it earlier and near, and stops its run; its spawn is released. Player 3's game, judging its
+own run at its next scan, still has player 2's spawn live (the release is behind the grant in the server's order, so it
+always arrives later), finds it earlier and near, and stops too. At rest only player 1's run stands, at S1, and nothing
+stands at S3, which is not near S1: player 3 crossed a trigger and their encounter vanished. With a fourth player, or
+with player 3 judging after the release came, the outcome changes: each game decides with what it has heard at that
+moment.
+
+Suggested fix: give way only to a run that stands for good, or check again before the stop is carried out (at
+`StopPending`) that the rival is still live; and a run stopped for a rival that then went is started again, or never
+stopped before the rival's run has been granted and stood out its own window (`Book::Stands`).
+
+Rig: needs three games that roll encounters; the rig's two games plus F4MPBot can't. Model only for now; a log check of
+a three-player session would look for `is stopped: player N's encounter ... already runs` naming a spawn that the same
+game's log then shows released (`shares ... ` then gone) within a second.
+
+### 2. A conversation through the window keeps both runs (2 games)
+
+`EncounterRuns_Talk.cfg` (`OneRunPerSpotAtRest`), `EncounterRuns_TalkSame.cfg` (`SameRunsEverywhereAtRest`),
+`EncounterRuns_TalkDouble.cfg` (`NoDoubleAtSpotAtRest`). Two players cross one trigger; the later run's player is in a
+conversation or a scene while its window passes. The stop is held (`Holds::talking`) and, past the window, never comes:
+both runs stay. With different encounters both games show both (two encounters at one spot). With the same encounter
+each game withholds the other's copy (`OwnMadeNpcAt`: an actor of its own of that encounter stands there), so each
+player sees only their own run's NPCs, and what one kills or loots the other never sees: this is the Nexus report's
+picture. And a copy placed before our own roll (we heard of the friend's run first, then our trigger rolled the same
+encounter while we talked) stays beside our own actor: one game shows the encounter twice, the other once.
+DESIGN.md says the first half on purpose ("past the window ours stays (its player is in it), OwnMadeNpcAt keeps
+covering the same-encounter case"); the model shows what that costs the players. A scene counts: encounters whose
+actors walk up and speak (a trader, the accusation of RESceneLC01) put the player in one within seconds of the roll.
+
+Suggested fix: past the window, a held run of the same encounter at the same spot as a friend's earlier run adopts the
+friend's (follows it, as EncounterRuns does for runs shared by run) instead of standing alone; or a held stop is carried
+out once the conversation ends if it ends within a longer limit, and a copy placed before our own roll is withdrawn when
+ours stays.
+
+Rig repro (two games): host and VM walk into one scene trigger together (a road trigger where traders or RESceneLC01
+roll); the host crosses first. On the VM, open a dialogue at once (with the encounter's actor when it greets, or any NPC)
+and hold it for 25 s. YES: the VM's log has no `is stopped` line for its run, `encounters:` in `net status` on both shows
+two runs near each other, both games show both encounters; with the same encounter, `ours stands for it, no copy is
+placed` on both, and the two players see different NPCs at the spot. NO: the VM's run stops when the dialogue ends.
+
+### 3. A run rolled just before a link failure is settled on the rejoin and never gives way (2 games)
+
+`EncounterRuns_Rejoin.cfg` (`OneRunPerSpotAtRest`), `EncounterRuns_RejoinSame.cfg` (`SameRunsEverywhereAtRest`). A link
+failure clears the book and sets `settleRuns` (`Spawns::Reset`); the first frame after the welcome settles every
+encounter quest running then (`SettleRunning`), meant for runs met under way after a load. A run rolled seconds before
+the failure, or while out, is settled too: it never gives way. And the friend's run lost its rival when the server let
+the failed game's spawn go (`releaseAll`: nobody runs it, the copies go), so it doesn't give way either; the rejoined
+game's spawn comes back with a later number. Both runs stay; with the same encounter each player sees only their own.
+
+Suggested fix: settle only runs whose quest was running before the session's first world (a load or the session's
+start), and keep `Book::ours` (the runs and their first-seen times) through a link failure; the rejoined game judges its
+fresh runs against the welcome's spawns, with its run's grant taken as after them.
+
+Rig repro (two games): host and VM cross one trigger together; within 3 s `net drop` on the VM, then rejoin. YES: after
+the rejoin the VM's log has `already running as the session's world came up, settled` naming its encounter, and both
+runs stand (both games show both, or each its own with the same encounter). NO: one run stops.
+
+### 4. Two fights at one trigger, each hurting its player first, both stay (2 games)
+
+`EncounterRuns_Fight.cfg`, `SameRunsEverywhereAtRest`. Two players roll the same fight at one trigger; a raider of each
+run hits its own player before that game has heard of the other run (a fighting actor is offered at once, so the race
+is the link's latency against the first shot). A run whose actor hurt its player is never stopped (`OursHurt`), so both
+stay, and with the same encounter at the same markers each game withholds the other's copies: each player fights their
+own raiders, and the other player's shots and kills land on raiders the shooter sees but the other doesn't. DESIGN.md
+accepts two fights side by side for different encounters; the same encounter at one spot is the case the withholding was
+meant to avoid.
+
+Suggested fix: for the same encounter at the same spot, give `OursHurt` no veto over a friend's earlier run when the
+copy would be withheld; or, when both stay, place the copies anyway (two raider groups is better than two private
+fights).
+
+Rig repro (two games): host and VM cross a chokepoint or assault trigger together (`dcfast.sh both` for the presses that
+move them over it), both runs the same encounter (repeat until the logs show the same quest on both). YES: no `is stopped`
+line on either, `ours stands for it` on both, and a kill in one game is not seen in the other.
+
+### 5. A game stalled past the window keeps both runs (2 games)
+
+`EncounterRuns_Stall.cfg`, `OneRunPerSpotAtRest`. The later run's game stalls (a loading screen, a hitch, a suspended
+process) after its roll and before it hears of the earlier run, for longer than the window: the window passes in real
+time, and when the game reads the earlier spawn its run may no longer stop. Both stay.
+
+Suggested fix: measure the window from the first spawn message after the roll, or count it only while the game runs
+frames (a stalled game's runs are judged when it comes back).
+
+Rig repro (two games): host and VM cross one trigger together; suspend the VM's game for 25 s within 2 s of the roll,
+resume. YES: both runs stand, no `is stopped` line on the VM.
+
+### 6. A borderline distance is judged by the later game alone (2 games)
+
+`EncounterRuns_Border.cfg`, `OneRunPerSpotAtRest`. Two runs at triggers about `COLLIDE_RANGE` apart: the later game
+measures from where its own actor first stood to where the friend's was reported and to where it stands now, and finds
+it just out of range. Both stay. The rule's own guarantee ("only the later run ever gives way, whatever each game sees")
+holds; this is the cost of the range, not a race, and both games show both runs. Listed for completeness.
+
+### 7. A named character's encounter rolled twice, a few thousand units apart: each player sees only their own (2 games; a third sees two)
+
+`EncounterRuns_Unique.cfg`, `SameRunsEverywhereAtRest`. Players 1 and 3 roll the same encounter whose actor is a named
+character (a trader, an impersonator) at two triggers more than `COLLIDE_RANGE` apart: neither gives way. A copy of a
+friend's named character is not placed while our own game runs that encounter (`BaseOk` at `Spawns.cpp:2720`), anywhere,
+so player 1 never sees player 3's, and player 3 never sees player 1's, though each is within `PLACE_RANGE` (6000) of
+the other's. Player 2, between them, sees both: the same named character twice.
+
+Suggested fix: withhold a named character's copy only within `COLLIDE_RANGE` of our own run's spot (where they would
+stand together), and place it beyond.
+
+Rig repro (two games): host and VM cross two triggers of one kind 3000 to 6000 units apart that rolled the same
+named-character encounter (seen in the logs). YES: each game logs no copy placed for the other's actor and each player
+sees only their own; the third-player half needs three games.
+
+### 8. A rejoined game numbers the welcome's spawns in the map's order (3 games; harmless today)
+
+`EncounterRuns_Order.cfg`, `OrderAgreeAtRest`. The welcome lists the spawns the server holds from an `unordered_map`
+(`Server.cpp:2142-2147`), not in the order the server granted them, and the joiner numbers them in that order. Two
+games then disagree on which of two friends' spawns came first. No decision turns on it today: the joiner's own grant
+always comes after the welcome, so every spawn in it is earlier than its runs whatever their order, and its runs met
+under way are settled. It would matter if the order were ever used between two friends' spawns (finding 1's suggested
+fix should not use it). `EncounterRuns_RejoinWatch.cfg` checks the other invariants with only a watching third game's
+link failing: they hold.
+
+### Log events needed (EncounterRuns)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `Roll`, `OursSeen` | our run of `<quest>` first seen, at `<spot>` | no (the stop line names the quest; the first sighting is not logged) |
+| `RecvSpawned`, `RecvOwner` | each spawn message's number in our order (`theirSeq`, our grant's) | no: `shares ...` and `sharing ...` lines without the number |
+| `Stop` | the rival, its number and ours | in part: `is stopped: player N's encounter ... already runs <d> units from it, and was first` (no numbers) |
+| `Stop` held | `held: talking` / `unsettled` / `hurt` / window over, once per run | no |
+| `Place` withheld | `ours stands for it, no copy is placed` | yes (`Spawns.cpp:2737`); `BaseOk`'s refusal of a named character: no |
+| `RecvWelcome` settle | `already running as the session's world came up, settled` | yes (`SettleRunning`) |
+
+### Replay-testable code (EncounterRuns)
+
+`Encounters::Book` (`OursSeen`, `OursGranted`, `OursHurt`, `Stopped`, `MayStop`, `RivalOf`, `Settle`, `Clear`) is free of
+the game and tested in `tests/EncounterTests.cpp`; a `EncounterRunsGen.tla` with a formatter could drive one `Book` per
+game through the model's behaviours, with `Spawns::Add`/`OnOwners`'s numbering as a small harness around it. The server's
+part runs in `tests/ServerFixture.h`. The copy walk, the stops and the settle are in `Spawns.cpp`, in the game.
