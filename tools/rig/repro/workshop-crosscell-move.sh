@@ -19,6 +19,8 @@ MOVER=${MOVER:-host}
 PIECE=${PIECE:-001A0CAD}
 EDGE_X=${EDGE_X:--77824}  # a cell's west edge (a multiple of 4096) between the piece and where it is carried
 PAST=${PAST:-180}         # how far past the edge (units) the piece is put down
+AWAY=${AWAY:-}            # "x y z": the other player waits there during the carry, where the piece's cell is gone from their
+                          # game and the cell it goes into is not (console placement); then comes back to look
 OTHER=$(other_game "$MOVER")
 run_cap 1200
 need_session
@@ -38,6 +40,18 @@ say "before: $MOVER $B_M | $OTHER $B_O"
 px=$(_x "$MOVER" "$PIECE"); px=${px%.*}; is_int "$px" || verdict VOID "the $MOVER's game has no $PIECE loaded ($(dc "$MOVER" "refinfo $PIECE"))"
 py=$(field "$(dc "$MOVER" "refinfo $PIECE")" y); py=${py%.*}
 if [ "$px" -lt "$EDGE_X" ]; then DIR=1; else DIR=-1; fi   # +1: carried east over the edge, -1: west
+if [ -n "$AWAY" ]; then
+	# The other player stands where the piece's own cell has gone from their game but the cell it is carried into is still
+	# there (console placement, said so): the piece is in memory there with no 3D when the move comes
+	read -r awx awy awz <<<"$AWAY"
+	say "set-up: the $OTHER's player placed at $awx $awy $awz by console (player.setpos), away from the piece's cell"
+	dc "$OTHER" focus >/dev/null
+	for ax in "x $awx" "y $awy" "z $awz"; do dc "$OTHER" "console player.setpos $ax" >/dev/null; sleep 1; done
+	sleep 12
+	AW=$(dc "$OTHER" "refinfo $PIECE")
+	say "the $OTHER at $(pos_of "$OTHER") ($(cell_of "$OTHER")); its $PIECE: $(cut -c1-140 <<<"$AW")"
+	[ "$(field "$AW" 3d)" = false ] || say "note: the $OTHER's $PIECE still has its 3D there: this run is not the detached case"
+fi
 C0=$(dc "$OTHER" 'net status' | grep -oE 'movedOwn=[0-9]+ movedOwnAcross=[0-9]+ ownRefused=[0-9]+|movedOwn=[0-9]+ ownRefused=[0-9]+')
 rmark host; rmark vm
 on_end dc "$MOVER" "pad unplug"
@@ -96,6 +110,15 @@ say "$OTHER's workshop counters: before '$C0' after '$C1'"
 rkeep host after; rkeep vm after
 grep -hE "WorkshopSync: $PIECE moved" "$REPRO_OUT/after-$OTHER.log" | tail -2 | while read -r l; do say "$OTHER log: $l"; done
 ws_leave "$MOVER"
+if [ -n "$AWAY" ]; then
+	# back to the settlement (console placement): the piece is drawn at its new spot, in its new cell
+	say "the $OTHER's $PIECE while away, after the move: $(dc "$OTHER" "refinfo $PIECE" | cut -c1-140)"
+	dc "$OTHER" focus >/dev/null
+	for ax in "x $((px - 900))" "y $py" "z 8200"; do dc "$OTHER" "console player.setpos $ax" >/dev/null; sleep 1; done
+	sleep 12
+	A_O=$(_place "$OTHER" "$PIECE")
+	say "the $OTHER back at $(pos_of "$OTHER"): its $PIECE $(dc "$OTHER" "refinfo $PIECE" | cut -c1-140); $OTHER game $(dc "$OTHER" status | grep -oE 'ingame=[a-z]+')"
+fi
 read -r mx my _ mc <<<"$A_M"; read -r ox oy _ oc <<<"$A_O"
 d=$(dist_xy "${mx%.*} ${my%.*}" "${ox%.*} ${oy%.*}")
 if is_int "$d" && [ "$d" -le 5 ] && [ "$mc" = "$oc" ]; then verdict NO "the $OTHER's $PIECE followed over the edge: $OTHER $A_O, $MOVER $A_M"; fi
