@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -152,6 +153,18 @@ namespace Spawns
 	// Places and deletes copies. Every frame while in a session.
 	void Frame();
 
+	// Every frame out of a session: the hits on our player by our encounter actors are taken as they come (Frame does it
+	// in a session), so a run that hurt our player while the link was down stands as we come back.
+	void IdleFrame();
+
+	// A packet of the session came (Session, as it reads one): the hold after a rejoin ends only past one
+	// (Encounters::Book::Held).
+	void Heard(std::chrono::steady_clock::time_point a_at);
+
+	// We left for another server, or for none (Session::SwitchServer, after the session's end): no rejoin follows, and our
+	// encounter runs met as the next session's world comes up are settled, as at a session's start.
+	void OnServerChanged();
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	// Before a save or a load (a_load): our copies are deleted (no living copy is saved), and placed again afterwards while
@@ -176,8 +189,9 @@ namespace Spawns
 	// A save was loaded: our NPCs' ids name the loaded game's now, and our copies went before it.
 	void OnGameLoaded();
 
-	// The session ended: copies deleted, both books cleared.
-	void Reset();
+	// The session ended (its link failed, or we left it), having last heard the server at a_lastHeard: copies deleted,
+	// both books cleared; our encounter runs are kept (Encounters::Book::LeftSession).
+	void Reset(std::chrono::steady_clock::time_point a_lastHeard);
 
 	std::string Describe();
 }

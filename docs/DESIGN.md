@@ -1333,7 +1333,17 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   keeps covering the same-encounter case, and the encounter quests already running on the session's first in-world
   frame, or the first after a load, are settled, never stopped (`Spawns::SettleRunning` lists them from the data
   handler, `Book::Settle`; every run seen after is fresh): they began before the book could know when, and a
-  long-running encounter is not stopped partway for a friend's that came to stand beside it. A run is kept until its
+  long-running encounter is not stopped partway for a friend's that came to stand beside it. A link failure is no
+  load: the book keeps its runs through it (`Book::LeftSession`: their starts, settled and hurt as they were; their
+  grants go, as the server lets our spawns go), and back within `AWAY_LIMIT` (2 minutes) nothing is settled: a run met
+  then is fresh, and every run's window counts only the time in contact (`Book::Contact`: up to 2 s past the last
+  packet heard, one a second in a session; a dead link is noticed only after 20 s, as long as the longest window). What a
+  run had left as contact was lost goes on once `REJOIN_HOLD` is over: 5 s, in which no run gives way while a friend's
+  release of a run that gave way to ours lands, and which ends only once a packet is heard past it. A window that ran
+  out in contact stays out (the run stood, and may have been shared as standing). A held run still counts as one that may give way, so a friend's shared run of it waits meanwhile. The
+  hits on our player by our encounter actors are taken as they come, out of a session too. Another server, or leaving
+  the session (`Session::SwitchServer`), is no rejoin: the next session's world is met as at a session's start. A run rolled just before the failure, or while out, used to be settled on the rejoin and stay beside the
+  friend's run that had lost ours as its rival (the rig, 2026-12-04; specs/tla EncounterRuns finding 3). A run is kept until its
   quest stops running here (checked once a second, `OursOver`), not for a time, and its actors still standing and
   shared are then shared on plain: reported again under their ids with no quest, which the server takes and sends
   again to the others (`kSpawned`), whose copies stay as they are (`Theirs::Rekind`); so no game counts an encounter

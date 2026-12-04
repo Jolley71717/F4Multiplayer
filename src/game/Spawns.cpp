@@ -1209,7 +1209,9 @@ namespace Spawns
 		}
 
 		// The encounter quests running here as the session's first in-world frame comes, or the first after a load: settled
-		// in the book, never stopped for a friend's (Encounters::Book::Settle). Every run seen after this is fresh.
+		// in the book, never stopped for a friend's (Encounters::Book::Settle). Every run seen after this is fresh. Back
+		// within Encounters::AWAY_LIMIT of a link failure, the book's runs are as they were, and what it has not met began
+		// while we were out: fresh, not settled.
 		void SettleRunning(Clock::time_point a_now)
 		{
 			settleRuns = false;
@@ -1234,14 +1236,28 @@ namespace Spawns
 						quest->eventID, storyQuests.contains(quest->GetFormID()) ? "lists" : "does not list");
 				}
 			}
-			encounters.Settle(running, a_now);
+			const auto left = encounters.LeftAt();
+			const auto met = encounters.Settle(running, a_now);
 			REX::INFO("Encounters: the story manager's quest nodes list {} quests{}", storyQuests.size(), storyQuests.empty() ? " (none read: the quest's event alone tells an encounter)" : "");
-			if (!running.empty()) {
+			const auto namesOf = [](const std::vector<std::uint32_t>& a_quests) {
 				std::string names;
-				for (const auto quest : running) {
+				for (const auto quest : a_quests) {
 					names += std::format("{}{:08X} '{}'", names.empty() ? "" : ", ", quest, QuestName(quest));
 				}
-				REX::INFO("Encounters: {} already running as the session's world came up, settled (never stopped for a friend's): {}", running.size(), names);
+				return names;
+			};
+			if (!met.settled.empty()) {
+				REX::INFO("Encounters: {} already running as the session's world came up, settled (never stopped for a friend's): {}", met.settled.size(), namesOf(met.settled));
+			}
+			if (left) {
+				const auto away = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *left).count();
+				if (met.rejoin) {
+					REX::INFO("Encounters: back in a session {} ms after we last heard one: {} run{} of ours kept as they were (windows counting only the time in a session){}{}", away,
+						encounters.Size() - met.fresh.size(), encounters.Size() - met.fresh.size() == 1 ? "" : "s",
+						met.fresh.empty() ? "" : std::format("; {} begun while we were out, fresh (judged against the session's spawns, not settled): ", met.fresh.size()), namesOf(met.fresh));
+				} else {
+					REX::INFO("Encounters: in a session {} ms after we last heard one, past the limit for a rejoin: what runs is settled, as at a session's start", away);
+				}
 			}
 		}
 
@@ -1812,7 +1828,15 @@ namespace Spawns
 				}
 				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
 				const auto key = actor && !actor->IsDeleted() ? EncounterOf(actor) : AliasKey{};
-				if (key.quest == 0 || !QuestRunningHere(key.quest) || !encounters.OursHurt(key.quest)) {
+				if (key.quest == 0 || !QuestRunningHere(key.quest)) {
+					continue;
+				}
+				// Out of the session after a link failure the scan doesn't run: a run rolled meanwhile is met by its actor's
+				// hit (it stands as we come back, its player in it), not left to be judged as fresh.
+				if (!encounters.Knows(key.quest) && encounters.Away() && !actor->IsDisabled()) {
+					encounters.OursSeen(key.quest, local, SpotOf(actor), Clock::now(), true, EncounterKind(key.quest));
+				}
+				if (!encounters.OursHurt(key.quest)) {
 					continue;
 				}
 				++runsHurt;
@@ -1912,7 +1936,9 @@ namespace Spawns
 	bool EncounterGivingWay(std::uint32_t a_quest)
 	{
 		const auto now = Clock::now();
-		return encounters.IsStopped(a_quest, now) || encounters.MayStop(a_quest, now) || std::ranges::contains(pendingStops, a_quest, &PendingStop::quest);
+		// MayGiveWay, not MayStop: a run held after a rejoin (Encounters::REJOIN_HOLD) may yet give way, and a friend's shared
+		// run of it waits meanwhile instead of being dropped as one our game runs as its own (RunBook::Judge).
+		return encounters.IsStopped(a_quest, now) || encounters.MayGiveWay(a_quest, now) || std::ranges::contains(pendingStops, a_quest, &PendingStop::quest);
 	}
 
 	bool TheirEncounterLive(std::uint32_t a_player, std::uint32_t a_quest)
@@ -2970,8 +2996,17 @@ namespace Spawns
 		}
 	}
 
-	void Reset()
+	void Reset(Clock::time_point a_lastHeard)
 	{
+		// The hits on our player not taken yet are taken first, while their ids still name the actors that hit and our
+		// copies of friends' NPCs are still known as theirs (a run of ours whose actor hurt our player stands); out of the
+		// session they are taken each frame (IdleFrame). Out of the world (a loading screen, a quit to the menu) they go.
+		if (WorldSync::InWorld()) {
+			TakeHits();
+		} else {
+			std::scoped_lock l{ hitsLock };
+			hitsOnUs.clear();
+		}
 		// Every copy goes, as at a save, but none is kept: one someone is being sent out of waits for them in RemotePlayers
 		// (or, with the session over, is left to them). A corpse is handed to our game, as at a save (LeaveCorpse): what
 		// lies on a friend's dead enemy is still there for our player after the session.
@@ -3000,7 +3035,19 @@ namespace Spawns
 		keptClear.clear();
 		killedHere.clear();
 		pendingKills.Clear();
-		encounters.Clear();
+		// Our world goes on without the session, and so do our encounter runs: the book keeps them (when each began,
+		// settled, hurt) and the stops it made, so a run rolled a moment before the link failed, or while out, is judged
+		// as one against the welcome's spawns as we come back, not settled, its window counting only the time in contact
+		// (Encounters::Book::LeftSession, Settle). The stops booked and not carried out are dropped below: their runs are
+		// met afresh. Our encounter actors' handles stay (encounterActors).
+		{
+			std::vector<std::uint32_t> unstopped;
+			unstopped.reserve(pendingStops.size());
+			for (const auto& stop : pendingStops) {
+				unstopped.push_back(stop.quest);
+			}
+			encounters.LeftSession(Clock::now(), a_lastHeard, unstopped);
+		}
 		theirSeq.clear();
 		offeredEncounter.clear();
 		calmOffered.clear();
@@ -3014,13 +3061,25 @@ namespace Spawns
 		followRemovals.clear();
 		followDisabled.clear();
 		followSettle.Clear();
-		{
-			std::scoped_lock l{ hitsLock };  // hits by NPCs of the world left behind
-			hitsOnUs.clear();
-		}
-		encounterActors.clear();
-		settleRuns = true;  // the next session's world is settled as it comes up
+		settleRuns = true;  // the next session's world is met as it comes up: what runs then, the book judges (Settle)
 		outgoing.clear();
+	}
+
+	void OnServerChanged()
+	{
+		encounters.ServerChanged();
+	}
+
+	void Heard(Clock::time_point a_at)
+	{
+		encounters.Heard(a_at);
+	}
+
+	void IdleFrame()
+	{
+		if (WorldSync::InWorld()) {
+			TakeHits();
+		}
 	}
 
 	std::string Describe()

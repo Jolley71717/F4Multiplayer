@@ -12,7 +12,7 @@ namespace SteamTransport
 		constexpr std::uint8_t CONTROL_BYE = 2;
 
 		constexpr auto KEEPALIVE_INTERVAL = 1s;
-		constexpr auto TIMEOUT = 20s;
+		constexpr auto TIMEOUT = STEAM_TIMEOUT;
 		constexpr auto CONNECT_TIMEOUT = 30s;    // includes waiting for the host to accept
 		constexpr auto CLOSE_DELAY = 2s;         // lets queued messages (a rejection) arrive before closing
 		constexpr std::size_t MAX_MESSAGE_SIZE = 512 * 1024;  // Steam's limit for one message
