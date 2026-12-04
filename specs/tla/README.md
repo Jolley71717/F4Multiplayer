@@ -3066,12 +3066,13 @@ code has none either (see "Seen in reading").
 `SharedStorage_Calm.cfg` (two games, the host's player and a friend take and put, C holds two), `SharedStorage_Calm3.cfg`
 (three games: two friends and the host's player), `SharedStorage_Load.cfg` (a friend saves twice and loads) and
 `SharedStorage_Rejoin.cfg` (a friend saves, loads and loses their link) pass on main: the book's checks, the views, the
-flights, the settle of a load and the late moves after it hold. Nothing is ever lost (`NoLossAtRest` and `RefusedUndone`
-hold in every model). The findings all need C down to its last item. Finding 1 needs two games (the host's player and a
+flights, the settle of a load and the late moves after it hold. Nothing is lost (`NoLossAtRest`, `RefusedUndone`) but in
+finding 6, which needs the host's game to load twice faster than its own server answers. The findings all need C down to
+its last item. Finding 1 needs two games (the host's player and a
 friend) or three; the others two. `SharedStorage_FixClamps.cfg`, `SharedStorage_FixedKeeper.cfg` (the host's load),
 `SharedStorage_Fixed3.cfg` (two friends, one loads), `SharedStorage_FixedDrop3.cfg` (two friends, one's link fails, a
-refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated) pass with fixes `recount` and `signed`; findings 1,
-4 and 5 have no fix in the model.
+refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated, without the host's loads) pass with fixes `recount`
+and `signed`; findings 1, 4, 5 and 6 have no fix in the model.
 
 ### 1. A take refused after its player put the item back keeps a copy (hypothesis)
 
@@ -3158,6 +3159,22 @@ player's shortfalls below the save's number that the loaded world has not given 
 
 Rig recipe: as finding 4, the VM quicksaves (F5) and quickloads (F9) at once instead of the link drop.
 
+### 6. The host's game loading twice in quick succession loses the item a friend took (hypothesis, hardly reachable)
+
+`SharedStorage_KeeperTwice.cfg`, `NoLossAtRest`, 25 steps (two games, fixes on; first found by `SharedStorage_Sim4` with
+the host's loads in). The host's game loads a save (C holds the last one) and asks for what its world lacks; its player
+takes the item; a friend's take of it is numbered, and the host's world finds C empty: a shortfall. The host's game loads
+the save again before the server has answered the first load. The first load's world state then reaches the second
+world, which holds the item: the friend's take goes in whole (C empty). The server takes the shortfall (sent from the
+world before) as it is, corrects the take to 0 and takes the item back from the friend (`handleStorageShort`), and the
+second load's world state skips the take, which the ledger has had already. The friend gave back an item the true copy
+never got: one is gone.
+
+The host's server is on the host's own machine and answers within milliseconds, while a load takes seconds, so this is
+hardly reachable. Suggested fix (not modelled): the keeper's ledger takes no world state that answers an earlier request
+than its last (the server already counts them for kStorageCaughtUp), or a shortfall carries the keeper's load count and
+the server drops one sent before the keeper's last load. No rig recipe: the window is the host's server's reply time.
+
 ### Seen in reading, left as they are
 
 - A view's answer (contents or a close) has no view id: an answer to a menu opened earlier closes, or is taken for, a
@@ -3206,8 +3223,9 @@ count is of the states it drew):
 | `SharedStorage_DropShort` | 2 games with the host's player, C holds 1, 3 moves, a link failure, a refusal not sent, both fixes | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 63,154 | 21 steps | 6 s |
 | `SharedStorage_LoadShort` | 2 games with the host's player, C holds 1, 3 moves, the friend saves and loads once, both fixes | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 371,059 | 23 steps | 14 s |
 | `SharedStorage_FixedKeeper` | 2 games with the host's player, 2 moves, the host's game saves and loads once, both fixes | pass | pass | 279,674 | 31 | 8 s |
+| `SharedStorage_KeeperTwice` | 2 games with the host's player, C holds 1, 2 moves, the host's game loads twice, both fixes | violates `NoLossAtRest` | violates `NoLossAtRest` | 321,517 | 25 steps | 9 s |
 | `SharedStorage_Fixed3` | 3 games, two friends, 3 moves, one saves and loads once, both fixes | pass | pass | 773,031 | 40 | 29 s |
 | `SharedStorage_FixedDrop3` | 3 games, two friends, 3 moves, one's link fails, a refusal not sent, both fixes | pass | pass | 182,157 | 35 | 10 s |
-| `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's save and load, a link failure, a refusal not sent, the host's save and load, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,389,360 drawn | 80 | 16 s |
+| `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
 
 The whole spec takes under 3 minutes this way.

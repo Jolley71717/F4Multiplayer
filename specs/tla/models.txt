@@ -175,6 +175,7 @@ SharedStorage_FixClamps.cfg       SharedStorage  2   pass
 SharedStorage_DropShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
 SharedStorage_LoadShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
 SharedStorage_FixedKeeper.cfg     SharedStorage  10  pass
+SharedStorage_KeeperTwice.cfg     SharedStorage  5   violates NoLossAtRest
 SharedStorage_Fixed3.cfg          SharedStorage  10  pass
 SharedStorage_FixedDrop3.cfg      SharedStorage  5   pass
 SharedStorage_Sim4.cfg            SharedStorage  10  pass
