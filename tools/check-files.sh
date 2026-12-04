@@ -103,6 +103,23 @@ if [ ${#scripts[@]} -gt 0 ]; then
 		if ! grep -qE '^self-test: [0-9]+ cases, 0 failed$' <<<"$out"; then
 			fail "$report" "the scrub's self-test failed: ${out//$'\n'/ | }"
 		fi
+
+		# What the script says about F4SE's log (tests/f4se-logs): a plugin F4SE couldn't load, explained with the error;
+		# not installed at all; nothing for one that loaded correctly.
+		f4se_says() {
+			CHECK_SCRIPT="$root/$report" CHECK_LOG="$root/tests/f4se-logs/$1" "$ps" -NoProfile -NonInteractive -Command '
+				& ([scriptblock]::Create([System.IO.File]::ReadAllText($env:CHECK_SCRIPT))) -F4seLog $env:CHECK_LOG' 2>&1 | tr -d '\r'
+		}
+		out=$(f4se_says couldnt-load.log)
+		if ! grep -q "^F4SE couldn't load F4Multiplayer.dll the last time the game started (error 126" <<<"$out" ||
+			! grep -q 'antivirus' <<<"$out" || ! grep -q 'Vortex' <<<"$out" || ! grep -q 'Visual C++' <<<"$out" ||
+			! grep -q "^F4SE's line: plugin F4Multiplayer.dll .*couldn't load plugin 126" <<<"$out"; then
+			fail "$report" "f4se.log with a plugin F4SE couldn't load: ${out//$'\n'/ | }"
+		fi
+		out=$(f4se_says not-installed.log)
+		grep -q "^F4SE didn't find F4Multiplayer.dll" <<<"$out" || fail "$report" "f4se.log without the plugin: ${out//$'\n'/ | }"
+		out=$(f4se_says loaded.log)
+		[ -z "$out" ] || fail "$report" "f4se.log with the plugin loaded should say nothing: ${out//$'\n'/ | }"
 	fi
 fi
 

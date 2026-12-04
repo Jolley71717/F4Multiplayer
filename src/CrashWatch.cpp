@@ -71,6 +71,13 @@ namespace CrashWatch
 		_purecall_handler      previousPurecall = nullptr;
 		std::terminate_handler previousTerminate = nullptr;  // the main thread's, found at install (the runtime's abort when none)
 		std::atomic<bool>      terminating{ false };         // OnTerminate entered: a second time goes straight to abort
+		// The same three of the shared runtime (ucrtbase.dll and vcruntime140.dll), which the game and every plugin built with
+		// /MD use. The plugin links its own runtime in (xmake.lua), so std::signal and the rest reach only the plugin's own
+		// aborts; the game's (a pure virtual call in the game, DESIGN.md) go through the shared runtime's.
+		SignalHandler          sharedPreviousAbort = SIG_DFL;
+		_purecall_handler      sharedPreviousPurecall = nullptr;
+		std::terminate_handler sharedPreviousTerminate = nullptr;
+		bool                   sharedHooked = false;  // any of the three put into the shared runtime
 
 		// The loaded image a_address is in (its base), and whether that is executable code. System calls only.
 		struct Image
@@ -284,16 +291,21 @@ namespace CrashWatch
 			return verdict;
 		}
 
-		// abort(), from the runtime's raise(SIGABRT) on the thread that called it, before the fast fail that ends the process:
+		bool IsHandler(SignalHandler a_handler)
+		{
+			return a_handler != SIG_DFL && a_handler != SIG_IGN && a_handler != SIG_ERR && a_handler != nullptr;
+		}
+
+		// abort(), from a runtime's raise(SIGABRT) on the thread that called it, before the fast fail that ends the process:
 		// the report, as for an exception, from here (its callers are on the stack above this frame), then the handler
-		// that was there before, if any. The runtime set SIGABRT back to its default before calling this.
-		void __cdecl OnAbort(int a_signal)
+		// that was there before in that runtime, if any. The runtime set SIGABRT back to its default before calling this.
+		void Aborted(int a_signal, void* a_raisedFrom, SignalHandler a_previous)
 		{
 			CONTEXT context{};
 			RtlCaptureContext(&context);
 			EXCEPTION_RECORD record{};
 			record.ExceptionCode = 0xC0000409;  // what the fast fail after it is logged as
-			record.ExceptionAddress = _ReturnAddress();
+			record.ExceptionAddress = a_raisedFrom;
 			EXCEPTION_POINTERS info{ &record, &context };
 			if (abortWhy.View().empty()) {
 				abortWhy.Append("abort() itself: std::terminate off the main thread, a runtime check, or a direct call");
@@ -309,10 +321,14 @@ namespace CrashWatch
 					Sleep(50);
 				}
 			}
-			if (previousAbort != SIG_DFL && previousAbort != SIG_IGN && previousAbort != SIG_ERR && previousAbort != nullptr) {
-				previousAbort(a_signal);
+			if (IsHandler(a_previous)) {
+				a_previous(a_signal);
 			}
 		}
+
+		// The plugin's own runtime's abort, and the shared runtime's (the game's and /MD plugins').
+		void __cdecl OnAbort(int a_signal) { Aborted(a_signal, _ReturnAddress(), previousAbort); }
+		void __cdecl OnSharedAbort(int a_signal) { Aborted(a_signal, _ReturnAddress(), sharedPreviousAbort); }
 
 		// std::terminate on the main thread (each thread has its own handler; the plugin installs on the main thread): what
 		// was being thrown, for the report, then the terminate handler that was there before (the runtime's abort when none;
@@ -341,15 +357,61 @@ namespace CrashWatch
 			std::abort();
 		}
 
-		// A pure virtual call (a C++ object of a /MD module used while or after it was destroyed); the runtime calls abort
-		// after this returns.
-		void __cdecl OnPurecall()
+		// std::terminate on the main thread in the game or a /MD plugin (the shared runtime's handler): its exception is in
+		// the shared runtime's state, out of the plugin's reach, so only that is said. Then that runtime's previous handler
+		// and the plugin's own abort, whose OnAbort writes the report.
+		[[noreturn]] void __cdecl OnSharedTerminate()
+		{
+			if (terminating.exchange(true)) {
+				std::abort();
+			}
+			abortWhy.Clear();
+			abortWhy.Append("std::terminate on the main thread, in the game or a plugin built with the shared C++ runtime");
+			if (sharedPreviousTerminate && sharedPreviousTerminate != &OnSharedTerminate) {
+				sharedPreviousTerminate();
+			}
+			std::abort();
+		}
+
+		// A pure virtual call (a C++ object used while or after it was destroyed); the runtime calls abort after this
+		// returns.
+		void PureCalled(_purecall_handler a_previous)
 		{
 			abortWhy.Clear();
 			abortWhy.Append("a pure virtual call: a C++ object used while or after it was destroyed");
-			if (previousPurecall) {
-				previousPurecall();
+			if (a_previous) {
+				a_previous();
 			}
+		}
+
+		void __cdecl OnPurecall() { PureCalled(previousPurecall); }
+		void __cdecl OnSharedPurecall() { PureCalled(sharedPreviousPurecall); }
+
+		// The three handlers put into the shared runtime too, found by name in ucrtbase.dll (loaded with the game, which
+		// imports it). Only in a plugin with its own runtime: in a /MD build the calls in Install already reach it.
+		void HookSharedRuntime()
+		{
+#ifndef _DLL
+			const auto ucrt = GetModuleHandleW(L"ucrtbase.dll");
+			if (!ucrt) {
+				return;
+			}
+			using SignalFn = SignalHandler(__cdecl*)(int, SignalHandler);
+			using PurecallFn = _purecall_handler(__cdecl*)(_purecall_handler);
+			using TerminateFn = std::terminate_handler(__cdecl*)(std::terminate_handler);
+			if (const auto sharedSignal = reinterpret_cast<SignalFn>(GetProcAddress(ucrt, "signal"))) {
+				sharedPreviousAbort = sharedSignal(SIGABRT, &OnSharedAbort);
+				sharedHooked = true;
+			}
+			if (const auto sharedPurecall = reinterpret_cast<PurecallFn>(GetProcAddress(ucrt, "_set_purecall_handler"))) {
+				sharedPreviousPurecall = sharedPurecall(&OnSharedPurecall);
+				sharedHooked = true;
+			}
+			if (const auto sharedTerminate = reinterpret_cast<TerminateFn>(GetProcAddress(ucrt, "set_terminate"))) {
+				sharedPreviousTerminate = sharedTerminate(&OnSharedTerminate);
+				sharedHooked = true;
+			}
+#endif
 		}
 
 		// The filter the exception goes to first (HandOn: the displaced one, else the install-time one) named, into
@@ -438,14 +500,17 @@ namespace CrashWatch
 		NotePrevious();
 		REX::INFO("Crash report: a crash to desktop is written to F4Multiplayer-crash-<date>_<time>.txt next to this log (the newest {} are kept) and to this log{}, then {}",
 			CrashReport::KEEP_FILES, folder[0] == L'\0' ? " (no folder: to the log alone)" : "", PreviousText());
-		// abort() too (the shared runtime's: every /MD module's, ours among them): no filter sees its fast fail.
+		// abort() too, the plugin's own runtime's and the shared one's (the game's and every /MD plugin's): no filter sees
+		// its fast fail.
 		previousAbort = std::signal(SIGABRT, &OnAbort);
 		previousPurecall = _set_purecall_handler(&OnPurecall);
 		previousTerminate = std::set_terminate(&OnTerminate);
-		REX::INFO("Crash report: abort() (std::terminate, a pure virtual call) is reported the same way before its fast fail{}{}{}",
-			previousAbort != SIG_DFL && previousAbort != SIG_IGN && previousAbort != SIG_ERR && previousAbort != nullptr ? "; a SIGABRT handler found there is called after" : "",
-			previousPurecall ? "; so is a pure-call handler found there" : "",
-			previousTerminate && previousTerminate != &std::abort ? "; so is the main thread's terminate handler found there" : "");
+		HookSharedRuntime();
+		REX::INFO("Crash report: abort() (std::terminate, a pure virtual call) is reported the same way before its fast fail, the mod's own{}{}{}{}",
+			sharedHooked ? " and the game's (the shared runtime's)" : " (the shared runtime's not found: the game's aborts aren't)",
+			IsHandler(previousAbort) || IsHandler(sharedPreviousAbort) ? "; a SIGABRT handler found there is called after" : "",
+			previousPurecall || sharedPreviousPurecall ? "; so is a pure-call handler found there" : "",
+			(previousTerminate && previousTerminate != &std::abort) || sharedPreviousTerminate ? "; so is the main thread's terminate handler found there" : "");
 	}
 
 	void OnDataReady()

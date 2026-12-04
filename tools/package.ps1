@@ -147,6 +147,12 @@ Copy-Item (Join-Path $build 'F4Multiplayer.dll') (Join-Path $stage 'F4SE\Plugins
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('TRACY_')) {
 	throw 'F4Multiplayer.dll was built with Tracy (xmake f --tracy=...): a profiling build is never packaged'
 }
+# The C++ runtime is linked in (xmake.lua): a binary that imports the Visual C++ runtime DLLs doesn't load on a PC
+# without a recent Visual C++ Redistributable (F4SE's "couldn't load plugin").
+foreach ($binary in 'F4Multiplayer.dll', 'F4MPServer.exe') {
+	$runtime = @(Get-RuntimeImports (Join-Path $build $binary))
+	if ($runtime) { throw "$binary imports the Visual C++ runtime ($($runtime -join ', ')): it must link it in (xmake.lua, build.c++.msvc.runtime)" }
+}
 # No F4Multiplayer.ini: the plugin writes it from the defaults compiled in (dist\F4Multiplayer.ini, xmake.lua) when
 # there is none and adds the keys an older file lacks (src\Config.cpp). Shipped, a mod manager or an extract over Data
 # replaced a player's settings with it on every update.
