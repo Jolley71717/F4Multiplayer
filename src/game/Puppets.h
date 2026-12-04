@@ -114,6 +114,10 @@ namespace Puppets
 	// True for remote players' stand-ins (not mirrored NPCs).
 	[[nodiscard]] bool IsPuppet(const RE::Actor* a_actor);
 
+	// Our E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h): "on" (the default) or "off"
+	// (as before: the press does nothing), "" to only read; the mode and the counts (the dev channel's presspast).
+	[[nodiscard]] std::string SetPressPast(std::string_view a_mode);
+
 	// True for any puppet: a remote player's stand-in or a mirrored NPC.
 	[[nodiscard]] bool IsRegistered(const RE::Actor* a_actor);
 
