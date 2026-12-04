@@ -17,6 +17,7 @@ for the rig.
 | `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin's settle (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
+| `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -2638,3 +2639,335 @@ drew):
 | `FrameLoan_Fixed` | 2 games, `Slow`, 2 asks, the owner uses the frame once, either link fails once, a load on each side, 1 loading screen, both fixes (CI) | pass | pass | 67,461,260 | 60 | 28 min 41 s |
 | `FrameLoan_Fixed3` | 3 games, 2 borrowers asking once each, `Slow`, the owner uses the frame once, the first borrower's link fails once, 1 loading screen, both fixes (CI) | pass | pass | 134,899,992 | 60 | 73 min 37 s |
 | `FrameLoan_Sim4` | 4 games, 3 borrowers, `Slow`, 3 asks, 2 link failures, 2 loads, 2 loading screens, both fixes; simulated, 20,000 runs of depth 100 | pass | pass | 1,154,368 checked | 100 | 35 s |
+
+## WorkshopMoves: what is modelled
+
+`WorkshopMoves.tla` models moving, scrapping and storing pieces at a settlement, 2 to 4 games, on `main` after PR 790
+(line numbers in this section are those of `main` at 945f21079b). It complements `Workshop.tla`, which models a friend's
+build asked of the host. Two pieces:
+
+- P, a piece the settlement came with: a reference a plugin placed (`Protocol::IsShareableRef`), the same in every game.
+  Whoever moves it in workshop mode moves their own reference and reports it (kReportWorkshopItem, placed, under their
+  player id: `OnMoved`, `WorkshopSync.cpp:815-826` -> `ReportRef` 556). Every other game moves its own P there when the
+  report's turn comes, into the next cell too since PR 790 (`MoveAcross` 1077-1100), or files it until the spot's cell, and
+  P's own, is attached there (`EngineWorld::Loaded` 2057, `OwnLoaded` 2104). A scrap or a store is reported the same way and
+  takes P out of every world (`TryScrapWorldRef` 1950-2040, filed by cell and by reference until P is in memory). Under the
+  shared-workshop rule a friend's scrap of P is asked of the host's game (`AskWorld` 5962-5988, `WorldAccept` 5990), which
+  scraps its own and reports that.
+- Q, a piece the host built before the session: the host's game moves and scraps it, and the other games show a copy that
+  follows its reports (`Follow` in its cell; made again in the next cell, the old copy deleted once its cell is attached:
+  the graveyard, 1463, 1494-1510). Under the rule a friend asks the host's game to move Q (`GrabKeyOnCopy` 4936, `AskMove`
+  6101-6122, `ServeMove` 7234-7260, one cell only) or to scrap it (`ServeScrap` 6888-6906); the copy stands where the friend
+  put it down meanwhile and goes back if the host refuses, or no answer comes in `ANSWER_WAIT` (`AnsweredMove` 5625-5652,
+  `SharedMove::StillWhereDropped`).
+
+The server keeps the last move under each key and every scrap of P (`WorkshopStore::Report`, `WorkshopStore.h:81-133`;
+since PR 790 one move of P whoever made it, `ForgetOthers` 345), relays each report to everyone but its sender
+(`handleWorkshopItem`, `Server.cpp:3561-3640`), and sends a joiner, and a game that loaded a save, everything it keeps but
+what is kept under that player's own id (`sendWorkshop` 1453-1468, at the welcome 2241 and after a load 6097). A game's
+own move of P is looked at 0.5, 2, 5 and 15 s after its report and reported again if P stands elsewhere
+(`WorkshopSettle::Watch::Check`, `WorkshopSettle.h:59-80`; `CheckSettled` 661), whoever put it there.
+
+A game's line of reports (`WorkshopInbox`): a report arrives at the end of the line (`Arrive`, `WorkshopInbox.h:30-34`,
+dropping one waiting under its key), its turn comes (`Drain`, 32 a frame or 2 ms; `ApplyNow` 3598 ->
+`WorkshopApply::Apply`, `WorkshopApply.h:434-459`), and one that can't be placed waits for its cell; when a cell attaches
+(looked at once a second, `Frame` 10530-10566) what waits in it and the cells around it goes to the end of the line again
+(`TryPendingNear` 2157, `Waiting::Near`, `WorkshopCells.h:95-109`), then the scraps waiting for one of its references
+(`TryPendingScrapsIn` 2166-2186). A report's turn drops what waits under its key, and for a piece of the world what waits
+under other keys and is older (`ForgetOlderOf` 416-428: a newer move drops moves, a newer scrap anything); our own move or
+scrap drops friends' reports of the piece in line and waiting (`OursNewer` 794-801).
+
+Spots are abstract, each in an exterior cell: o and x in cell 1, y in cell 2 (next to 1), z in cell 3 (next to 2, two
+cells from 1; `Layout = "far"`). P stands at o in every save, Q at x in the host's. A game's attached cells change as its
+player walks in (`Attach`) or goes through a door (a loading screen: nothing read, every cell detached). Time is abstract:
+the settle watch's last look comes once everything sent has been read (15 s with a quick link), or at any moment with
+`Slow`, which also lets a move's answer come after `ANSWER_WAIT`. Links are reliable and in order, one each way per game; a
+link fails and the game rejoins as in `FrameLoan.tla`. The model applies one report a step: two reports in line one after
+the other may be applied in different frames, with a cell look between, only when the line is long (a joiner's or a load's
+batch of a big settlement, more than 32 ahead of them).
+
+### Variables
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `pos` | where each piece stands in each game's world (`gone`: scrapped, or no copy of Q) | the engine; `copies` |
+| `grave` | spots of old copies of Q deleted while their cell was not attached | `graveyard` (1463, 1494-1510) |
+| `att`, `loading` | the cells attached in each game; on a loading screen | the engine; `NewlyAttachedCells` |
+| `queue`, `waiting` | the line of reports; what waits for a cell (its cell, and whether it waits for P's reference too) | `WorkshopInbox::Inbox` (`queue`, `Waiting` with `byCell`, `byRef`) |
+| `watch` | the settle watch of P: off, or the spot last reported | `settle` (605), `WorkshopSettle::Watch` |
+| `cause`, `loop` | (ghosts) the last friend's report that moved P here was a settle watch's report again; a watch's report again answered one | - |
+| `freq` | a friend's move of its copy of Q asked of the host: from, to, whether a report of Q moved the copy since, and whether the host's report of this move came | `movesWaiting` (`AskMove` 6101), `requests` |
+| `lostRep` | (fix `resend`) our last report of P that never reached the server | - |
+| `goneSince` | (ghost) P was scrapped in this world since its last load | - |
+| `sIn`, `cState`, `c2s`, `s2c` | the server has the game welcomed; the game's link; each link's words both ways | `Server.cpp` players; `Session` |
+| `bMoves`, `bScraps` | the server's book: the last move under each key, the scraps of P | `WorkshopStore` `built`, `scraps` |
+| `srvWord` | (ghost) the server's last word on each piece: a spot, or gone | - |
+| `nMoves`, `nScraps`, `nQMoves`, `nAsks`, `nDisc`, `nLoads`, `nLoadings`, `nSettle` | bounds | - |
+
+Constants: `Games`, `H` (the host's game: its link is the hosted server's loopback and never fails), `Joiners` (games that
+join later, with a fresh world), `Away` (games whose player starts away from the settlement), `Movers`, `Scrappers`,
+`FriendMovers` (one friend at most, who moves its copy of Q under the rule), `Droppers`, `Loaders`, `WithQ`, `HostMovesQ`,
+`Shared`, `Layout`, `Slow`, `Fixes`, and the bounds `MaxMoves`, `MaxScraps`, `MaxQMoves`, `MaxAsks`, `MaxDisconnects`,
+`MaxLoads`, `MaxLoadings`, `MaxSettles` (the settle watch's reports again, in all).
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `PlayerMove` | `OnMoved` (`WorkshopSync.cpp:815-826`): `ReportRef` 556 -> `Push` 434, `SettleLater` 615, `OursNewer` 794-801 |
+| `PlayerScrap`, `PlayerScrapQ` | `OnDestroyed` 828-857 (`ReportRef`, `OursNewer`); under the rule `AskWorld` 5962-5988 (P) and the scrap key's ask (Q) |
+| `HostMoveQ` | `OnMoved` on the host's built piece, across a cell's edge too |
+| `FriendAsk`, `FriendExpire`, `RecvAns` | `GrabKeyOnCopy` 4936, `GrabLetGo` 6163-6215, `AskMove` 6101-6122; `requests.Expire` 7687-7692; `AnsweredMove` 5625-5652 |
+| `HostRecvSReq`, `HostRecvMReq` | `ServeScrap` 6888-6906; `ServeMove` 7234-7260 (`SharedMove::Refusal`: one cell, the piece loaded) |
+| `RecvItem`, `RecvWelcome`, `RecvBatch` | kWorkshopItem (`Session.cpp:990-1004` -> `WorkshopSync::Apply` 10655 -> `Inbox::Arrive`); the welcome's and a load's `sendWorkshop` batches |
+| `ApplyHead` | `Drain` 10566 -> `ApplyNow` 3598-3611 -> `WorkshopApply::Apply` (`WorkshopApply.h:434-459`), `Place` 263-378, `ForgetOlderOf` 416-428; `EngineWorld` (2052-2152), `MoveAcross` 1077-1100, `TryScrapWorldRef` 1950-2040 |
+| `Attach` | `Frame` 10530-10566: `TryPendingNear` 2157, `TryPendingScrapsIn` 2166-2186, the graveyard sweep |
+| `WatchLook`, `WatchEnd` | `CheckSettled` 661 -> `WorkshopSettle::Watch::Check` (`WorkshopSettle.h:59-80`), `SettleEngine::Report` 650-659 |
+| `LoadingStart`, `LoadingEnd` | a door: nothing read, no frame run |
+| `Load` | `OnGameLoaded` 10831-10897 (copies and the graveyard forgotten, `ClearWalk`; the line and the settle watch kept); kRequestWorldState |
+| `SrvFrom` (`SrvReport`) | `handleWorkshopItem` (`Server.cpp:3561-3640`, `WorkshopStore::Report`); `handleWorkshopRequest` 3960; `handleWorkshopAnswer` 3991; `handleWorldRequest` 5225-5290 (`sendWorkshop` 6097) |
+| `SrvHello`, `SrvIgnore` | the welcome (5292, `sendWorkshop` at 2241); what a game not welcomed sends |
+| `ClientDrop`, `ServerDrop`, `Rejoin` | `Session.cpp:1255-1290` -> `WorkshopSync::Reset` 10730-10790 (copies removed, the line cleared, the watch cleared 10752); `leave` (`Server.cpp:1761`); reports made while not welcomed dropped (`TakeOutgoing(false)` 10592, `Session.cpp:2024`) |
+
+Invariants, at rest (every game in the session with a quiet link, nothing in line, no loading screen, every cell of the
+settlement attached, no settle watch running, no move of Q waiting for its answer): `SameAtRest` (every game shows each
+piece at the same place, or scrapped in all), `LatestAtRest` (and that place is the server's last word on it),
+`JoinerGetsLatestAtRest` (the server's book says the same as its last word: what a joiner gets), `NoTwiceAtRest` (no old
+copy of Q left once its cell is attached), and always `OneMoveKept` (the book keeps one move of P: `WorkshopStore.h:92-106`),
+`ScrapStays` (a scrapped P is not brought back by a move that crossed the scrap: `WorkshopApply.h:407-415`) and
+`NoSettleLoop` (no settle watch's report again answers a friend's report again: the watch reports where the game itself
+put our piece, `WorkshopSettle.h:12-16`).
+
+### Left out
+
+Wires, power and resources moved with a piece, damage, settlers, a piece held in a friend's hands (`HoldBack`), blueprints
+and many pieces at once (`MAX_WATCHED`), the twins of copies a save held, the own-pieces audit (`Workshop.tla`), a friend's
+built pieces (they follow the same line and book as Q's copies), interiors, the walk that reports the host's scraps of the
+settlement's own pieces before the session, rotation (a spot is a place and an angle), a server restart, and the host
+leaving. Positions are discrete: two moves to one spot stand for two moves to places that differ, except where a model
+says otherwise (the host's move made for a friend's request puts the copy exactly where the friend put it down).
+
+## WorkshopMoves: findings
+
+`WorkshopMoves_Calm.cfg` (two games: a friend's player moves P once, the host's player scraps it, a loading screen),
+`WorkshopMoves_FarCalm.cfg` (a game away from the settlement walks in while P is moved into the next cell twice) and
+`WorkshopMoves_Calm3.cfg` (three games under the rule, one a joiner: the host and a friend move Q, a friend's scrap of P
+asked of the host, a loading screen; with fix `inline`) pass on main: PR 790's moves across a cell's edge, the book's one
+move of P, the copies of Q made again in the next cell with the graveyard, a scrap that crossed a move, and the friend's
+move and scrap requests all hold. Every finding needs only two games, but for finding 3's second form (three).
+`WorkshopMoves_Fixed.cfg`, `WorkshopMoves_Fixed3.cfg` and `WorkshopMoves_Sim4.cfg` pass with every suggested fix.
+
+### 1. A load keeps the player's own moves and scraps of the settlement's pieces undone in their world (hypothesis)
+
+`WorkshopMoves_Load.cfg`, `SameAtRest`, 12 steps. A friend's player moves a piece the settlement came with (P, from o to
+x); the server keeps the move under the friend's id and the host's game moves its P. The friend's player dies and their
+game loads a save from before the move: P is back at o in their world. The load asks the server for the session's
+building, which comes without anything kept under the friend's own id (`sendWorkshop`, `Server.cpp:1456`: "not what the
+player built themselves"), and the own-pieces audit that sends those back (`sendOwnWorkshop` 1475, `WorkshopStore::BuiltBy`)
+leaves out pieces of the world (`!Protocol::IsShareableRef`). The friend's world shows P at o, everyone else's at x, until
+someone moves it again. A scrap is the same: the friend's world has the scrapped piece standing again. The host's own
+moves are kept under the host's id too: a host that loads a save from before its move sees the same.
+
+It needs two games and nothing else: a load after a death is common, and the settlement's own pieces (workbenches, beds,
+the car, the chemistry station) are the ones players move first.
+
+Suggested fix (`"ownworld"`, `WorkshopMoves_FixOwnWorld.cfg`, passes with fix `settle` too): `sendWorkshop` sends a piece of
+the world kept under the player's own id as well (`PlayerOf(key) == player && !IsShareableRef(ref)` skips; a piece of the
+world is one piece, whoever moved it last). With fix `ownworld` alone, `WorkshopMoves_LoadWatch.cfg` (`SameAtRest`, 18
+steps) shows the settle watch still running at the load (`OnGameLoaded` doesn't clear it; `Reset` does, 10752): it finds
+the loaded P at the save's spot, "elsewhere", and reports that as our move, which then crosses the batch's move. On main
+without the fix, that report undoes the player's move for everyone instead (every game agrees, so no invariant here
+catches it): a load within 15 s of a move puts the piece back where the save has it, in every world. Fix `settle` (finding
+4) clears the watch at a load.
+
+Rig recipe: both games at Sanctuary (`rig.sh join`), the VM's game saves by console (`save wsm-before`), then
+`MOVER=vm tools/rig/repro/workshop-crosscell-move.sh` (or any carry of a pre-placed piece within its cell); after it, the
+VM loads that save by console (`load wsm-before`, said so in the report). YES when, 10 s after the load, `refinfo <piece>` on the VM
+gives the save's place and on the host the carried one (more than 5 units apart); NO when both give the carried place.
+The scrap: the same with the VM's player scrapping a pre-placed piece (shared workshop off: the engine's own scrap).
+
+### 2. A move or scrap made while the link is down is never reported (hypothesis)
+
+`WorkshopMoves_Drop.cfg`, `SameAtRest`, 7 steps. A friend's player moves P and the report goes into the link just as it
+fails (or the player moves P while their game is out of the session and rejoining: `TakeOutgoing(false)` drops reports
+made while not welcomed, `WorkshopSync.cpp:10597`). The game rejoins and gets the welcome's building, which has nothing of
+P (or an older move), and nothing sends the move again: P stands where its player put it in their world and elsewhere in
+every other, for good (a later load of the friend's own save, with the move in it, keeps it so). A scrap the same way: the
+piece is gone in one world, and its materials were given once.
+
+Two games and a link failure (a short Steam outage with an automatic rejoin is enough). `Workshop.tla`'s finding 2 is the
+same for a build asked of the host, fixed by PR 789's resend; a move or scrap of the settlement's own pieces is not covered.
+
+Suggested fix (`"resend"`, `WorkshopMoves_FixResend.cfg`, passes): keep the last report of each piece of the world that
+did not reach the server (made while not welcomed, or sent into a link that failed: the same `LinkOutbox` the requests
+use) and send it after the next welcome, as newer than what the welcome brought (`OursNewer` over the welcome's items).
+
+Rig recipe: the VM's player in workshop mode at Sanctuary, a pre-placed piece in their hands; `net drop` on the VM, and
+the player puts the piece down at once (within the 5 s before the rejoin). YES when, after the rejoin's welcome, the host's
+`refinfo <piece>` still gives the old place and the VM's the new one; NO when they match.
+
+### 3. An older report retried behind a newer one undoes it (hypothesis)
+
+`WorkshopMoves_Retry.cfg`, `SameAtRest`, 15 steps (two games): a friend's player moves P to x and then back to o. The
+host's game is coming back through a door: both reports are in its line, behind a long batch. The first's turn comes while
+P's cell is not attached yet, so it waits for that cell; the cell attaches before the second's turn (a cell look between
+two frames of the line), and the first goes to the end of the line, behind the second. The second moves P to o and drops
+what waits under its key, which is nothing now; then the first moves P to x. The host's game shows P at x, the friend's at
+o, and nothing reports it again. `Inbox::Arrive` drops a waiting report under the same key, and `Apply`'s comment rests on
+"a report waits only after its turn came, and one arriving later is behind it in line", which a retry breaks.
+
+`WorkshopMoves_Reorder.cfg`, `SameAtRest`, 23 steps (three games: two friends each move P once) is the same across keys:
+the first friend's move waits for its cell in the host's game, the second friend's newer move arrives behind it in line,
+the cell attaches, and the older move is retried behind the newer one. `ForgetOlderOf` drops older reports of the piece
+only when the newer one's turn comes, and the older one is in line by then.
+
+It needs the two reports applied in different frames with a cell look between, which takes a long line ahead of them (a
+joiner's batch, or a load's: more than 32 reports a frame), and a cell attaching in that second. A big settlement's batch
+after a load is the likely case: the host goes through a door, or loads, as a friend moves a piece twice. The same holds for
+a built piece's copies (two moves of Q).
+
+Suggested fixes: `"inline"` (`WorkshopMoves_FixRetry.cfg`, passes): a report whose turn comes is not filed to wait while a
+newer one that would drop it is still in line behind it (same key, or for a piece of the world one `ForgetOlderOf` would
+take as newer); and `"arrive"` (`WorkshopMoves_FixArrive.cfg`, passes): `Inbox::Arrive` drops what waits of the same piece
+of the world under another key and is older, as `ForgetOlderOf` does at the turn. Both are pure `WorkshopInbox` /
+`WorkshopApply` changes a unit test can pin (below).
+
+Rig recipe: hard to time by hand. A dev switch that holds the host's `Drain` for 3 s after a load would make it: the host
+loads a save at Sanctuary standing just outside P's cell, the VM's player moves a pre-placed piece twice within those
+3 s, and the host's player steps into the piece's cell. YES when the host's `refinfo <piece>` ends at the first spot;
+NO at the second.
+
+### 4. Two players moving the same piece at once: the settle watches answer each other, and the games can stay apart (hypothesis)
+
+`WorkshopMoves_Cross.cfg`, `NoSettleLoop`, 15 steps; `WorkshopMoves_CrossWait.cfg`, `SameAtRest`, 16 steps;
+`WorkshopMoves_CrossStall.cfg` (`Slow`), `SameAtRest`, 11 steps; all two games, with fix `inline` so that TLC finds these.
+The host's player moves P to x and the friend's to y within a link's latency of each other. The server keeps y, the last
+it read, and relays each to the other game only (no echo). Each game applies the other's move after its own: the host's P
+goes to y, the friend's to x, and the games have swapped places. Each game's settle watch then finds its P "elsewhere" (a
+friend's move counts) and reports it again as its own move: the host reports y, the friend x, and those cross the same way
+and swap the two games again. With a quick link the watches go on answering each other, each report again restarting its
+watch, until one watch's look misses the other's report (`Cross`). When the watch is not running as the other's move is
+applied, the games stay apart for good: the friend's move had to wait for its cell (the host's player went through a door,
+`CrossWait`), or the link stalled past the watch's 15 s (`CrossStall`). The host shows y and the friend x, and the server
+says y.
+
+Two games; both players need to move the same pre-placed piece within about the link's latency, which co-op builders at
+one settlement do (one carries a workbench as the other nudges it). The watch's loop costs reports and swaps the piece
+back and forth on screen.
+
+Suggested fix (`"echo"` and `"settle"`, `WorkshopMoves_FixCross.cfg`, passes with `inline` and `arrive`, `Slow`): the
+server relays a report of a piece of the world to its sender too (`broadcast` but not the sender, `Server.cpp:3561-3640`),
+so every game applies every move in the server's order and ends where the server's last word is; and the settle watch
+takes a friend's applied move of a piece as where it stands now (it watches what the engine does to our player's move, not
+what friends do), and is cleared at a load (finding 1). The echo's own move comes back as a report under our key: it waits
+and is retried as any other, which is why `arrive` is needed with it.
+
+Rig recipe: both players in workshop mode at Sanctuary looking at the same pre-placed piece (each a few steps from it),
+both grab it and put it down at once (`dcfast.sh both` with E pressed in the same frame on each, the drops a few metres
+apart). YES when, 20 s later, `refinfo <piece>` gives two places more than 5 units apart, or either log has more than two
+`stands somewhere else since it was reported` lines for it (`WorkshopSync.cpp:654`, debug level); NO when both give the
+same place and the logs at most one each.
+
+### 5. A piece moved two cells away is never moved in a game that attaches the far cell first (hypothesis)
+
+`WorkshopMoves_Far.cfg`, `SameAtRest`, 9 steps (two games, `Layout = "far"`). The host's player carries P from o (cell 1)
+over two cells' edges to z (cell 3) and puts it down. The friend's game is away from the settlement; the report comes in,
+the spot's cell 3 is attached but P's own cell 1 isn't, so P can't be moved yet (`OwnLoaded`) and the report waits, filed
+under cell 3 only (`WhereOf`: the spot's cell; no reference, unlike a scrap). The friend's player walks in from the far
+side: cell 3 is already attached, and when cell 1 attaches, `TryPendingNear` looks at cells 0 to 2 around it, not at 3.
+Nothing tries the move again until a cell next to 3 attaches anew: the friend's P stands at o.
+
+Two games; it needs a move over two cells' edges (a big settlement whose build area spans three cells in a row) and the
+other player arriving from that far side. Narrow, but it stays until they
+leave and come back.
+
+Suggested fix (`"byref"`, `WorkshopMoves_FixByRef.cfg`, passes): a move of a piece of the world that waits because our
+reference is not in memory is filed by reference too, as a scrap is (`Wait(..., a_item.refId)`), so `TryPendingScrapsIn`
+(which looks at the references of any cell that attaches) tries it again when P's own cell attaches.
+
+Rig recipe: `workshop-crosscell-move.sh` with `PIECE` a pre-placed piece and an `EDGE_X` two cells away (the carry passes
+two edges), `AWAY` set to a spot past the far edge for the VM's player, who then walks back to the piece's old cell. YES
+when the VM's `refinfo <piece>` still gives the old place 10 s after they reach it; NO when it gives the new one.
+
+### 6. A move of the host's piece whose answer comes after 15 s puts the copy back after the host moved it (hypothesis)
+
+`WorkshopMoves_AskLate.cfg`, `SameAtRest`, 10 steps (two games under the rule, `Slow`). A friend's player moves their copy
+of the host's built piece Q (x to o); the request goes to the host's game, which moves Q to o, reports it and answers
+"applied". The report reaches the friend's game and puts the copy exactly where the friend put it down; the answer comes
+after `ANSWER_WAIT` (15 s), so the request was taken as refused just before: `AnsweredMove` puts the copy back at x, as it
+"still stands where our player put it" (`StillWhereDropped`, `WorkshopSync.cpp:5646`), which is also where the host's
+applied move put it. The late "applied" finds no request waiting and is dropped. The friend's copy stands at x, the host's
+Q at o, until the host moves it again.
+
+Two games and a link slow enough that the host's report arrives just within 15 s and its answer just after (the two are
+sent together), so narrow; the friend sees their move undone, and the host's piece is elsewhere.
+
+Suggested fix (`"seen"`, `WorkshopMoves_FixSeen.cfg`, passes with `inline`): a move request remembers that the host's
+report of a move made for it (or any report of the piece) came while it waited, and a refusal by time-out leaves such a
+copy where it stands. Or a late "applied" answer to a move taken as refused re-applies the host's last report of the piece.
+
+Rig recipe: not practical without a dev switch that delays the VM's reading of kWorkshopAnswer by 16 s while kWorkshopItem
+comes through. With it: the VM's player moves a host-built piece in shared workshop mode; YES when the VM's log has
+`request <n> ... got no answer in 15 s` and then `put back at`, and the host's `refinfo` gives the new place; NO otherwise.
+
+### Seen in reading, left as they are
+
+- A piece of the world the host moved in its own save before the session is not shared: the host's walk reports only the
+  settlement's pieces it scrapped (`QueueWalks` 2691), so a friend's game shows such a piece where its own save has it.
+  Not modelled (P starts at o everywhere).
+- The settle watch is not cleared at a load (finding 1): on main, a load within 15 s of a move of ours reports the save's
+  spot as a new move, for everyone.
+- The settle watch compares exact transforms: a friend's move applied to our piece during the watch is taken as ours
+  (finding 4).
+
+### Log events needed (WorkshopMoves)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `PlayerMove` | `WorkshopSync: moved <ref> ...` (`LogEvent`, with the place) | yes (`LogEvent("moved")`, 817) |
+| `ApplyHead` of a friend's move of a piece of the world | `WorkshopSync: player <n>'s move of <ref> applied at <x y z>` / `filed for cell <c>` | only across cells (1094-1100) |
+| `Attach` retry | `WorkshopSync: cell <c> attached: <n> reports in line again` | no |
+| `WatchLook` report again | `stands somewhere else since it was reported` | yes, debug level (654); needs `INFO` for a rig run |
+| `RecvWelcome`, `RecvBatch` | `WorkshopSync: <n> reports of the session's building in line` | no |
+| `FriendExpire` | `request <n> ... got no answer in 15 s: taken as refused` | yes (7688) |
+| `RecvAns` late | `WorkshopSync: answer to request <n> (move) came late: <why>` | no |
+
+### Replay-testable code (WorkshopMoves)
+
+`WorkshopInbox.h`, `WorkshopApply.h` (with a stand-in `World`), `WorkshopSettle.h` and `WorkshopStore.h` are game-free and
+unit tested. Findings 3's fixes are pure inbox rules a test can pin: a line `[move A1, move A2]` under one key, A1 filed,
+`Retry` of A1's cell, then the drain must leave A2 (`inline`); and `Arrive` of a newer move under another key must drop a
+waiting older one (`arrive`). Finding 4's watch rule is `Watch::Check` given a friend's applied move (a `Moved` call that
+updates `at`), and finding 1's server rule is `sendWorkshop`'s filter (a `WorkshopStore` test over `ForEach` with a piece of
+the world under the joiner's key).
+
+Results (a local run, `runall.sh` with 2 workers and `-Xmx4g` on 16 cores; the traces in `traces/` are those runs'; a
+simulation's count is of the states it drew):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `WorkshopMoves_Calm` | main, 2 games, a friend moves P once, the host scraps it, 1 loading screen | pass | pass | 1,265 | 14 | 2 s |
+| `WorkshopMoves_FarCalm` | 2 games, the friend's game away, the host moves P twice (into the next cell), 1 loading screen, fix `inline` | pass | pass | 2,209 | 15 | 3 s |
+| `WorkshopMoves_Calm3` | 3 games under the rule, a joiner, the host and a friend move Q, a friend's scrap of P asked, 1 loading screen, fix `inline` | pass | pass | 368,264 | 32 | 18 s |
+| `WorkshopMoves_Load` | main, 2 games, a friend moves P once and loads | violates `SameAtRest` | violates `SameAtRest` | 298 | 12 steps | 2 s |
+| `WorkshopMoves_LoadWatch` | as `Load`, fixes `ownworld` and `inline` | violates `SameAtRest` | violates `SameAtRest` | 456 | 18 steps | 2 s |
+| `WorkshopMoves_FixOwnWorld` | 2 games, either loads, a friend moves and scraps P, fixes `ownworld`, `settle`, `inline` | pass | pass | 1,533 | 16 | 2 s |
+| `WorkshopMoves_Drop` | main, 2 games, a friend moves P once, its link fails once | violates `SameAtRest` | violates `SameAtRest` | 88 | 7 steps | 2 s |
+| `WorkshopMoves_FixResend` | as `Drop` with a scrap too, fix `resend` | pass | pass | 320 | 12 | 2 s |
+| `WorkshopMoves_Retry` | main, 2 games, a friend moves P twice, 1 loading screen | violates `SameAtRest` | violates `SameAtRest` | 986 | 15 steps | 2 s |
+| `WorkshopMoves_FixRetry` | as `Retry`, fix `inline` | pass | pass | 894 | 14 | 2 s |
+| `WorkshopMoves_Reorder` | 3 games, two friends move P once each, 1 loading screen, fixes `inline`, `echo`, `settle` | violates `SameAtRest` | violates `SameAtRest` | 160,019 | 23 steps | 10 s |
+| `WorkshopMoves_FixArrive` | as `Reorder`, fix `arrive` too | pass | pass | 138,618 | 22 | 9 s |
+| `WorkshopMoves_Cross` | 2 games, both move P, 1 loading screen, fix `inline` | violates `NoSettleLoop` | violates `NoSettleLoop` | 6,417 | 15 steps | 3 s |
+| `WorkshopMoves_CrossWait` | as `Cross`, without `NoSettleLoop` | violates `SameAtRest` | violates `SameAtRest` | 7,378 | 16 steps | 3 s |
+| `WorkshopMoves_CrossStall` | 2 games, both move P, `Slow`, fix `inline` | violates `SameAtRest` | violates `SameAtRest` | 769 | 11 steps | 3 s |
+| `WorkshopMoves_FixCross` | as `Cross` with `Slow`, fixes `echo`, `settle`, `inline`, `arrive` | pass | pass | 33,454 | 18 | 4 s |
+| `WorkshopMoves_Far` | main, 2 games, `Layout = "far"`, the friend's game away, the host moves P two cells | violates `SameAtRest` | violates `SameAtRest` | 151 | 9 steps | 2 s |
+| `WorkshopMoves_FixByRef` | as `Far` with two moves and 1 loading screen, fixes `byref`, `inline` | pass | pass | 14,717 | 17 | 4 s |
+| `WorkshopMoves_AskLate` | main, 2 games under the rule, a friend's move of Q asked, `Slow` | violates `SameAtRest` | violates `SameAtRest` | 25 | 10 steps | 2 s |
+| `WorkshopMoves_FixSeen` | as `AskLate` with the host moving Q and a friend's scrap of Q asked, 1 loading screen, fixes `seen`, `inline` | pass | pass | 30,932 | 23 | 3 s |
+| `WorkshopMoves_Fixed` | 2 games, both move P (2 moves), the friend's link fails once and its game loads once, `Slow`, 1 loading screen, every fix | pass | pass | 1,130,982 | 27 | 47 s |
+| `WorkshopMoves_Fixed3` | 3 games, a joiner, two friends move P (2 moves), the host scraps it, 1 loading screen, every fix | pass | pass | 4,323,964 | 33 | 3 min 14 s |
+| `WorkshopMoves_Sim4` | 4 games, a joiner, the rule, `Layout = "far"`, `Slow`, 3 moves of P, a scrap asked, the host moves Q and a friend asks to, 2 link failures, a load, 2 loading screens, every fix; simulated, 20,000 runs of depth 100 | pass | pass | 2,759,899 drawn | 100 | 36 s |
+
+The whole spec takes about 6 minutes this way.

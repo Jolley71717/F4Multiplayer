@@ -137,3 +137,27 @@ FrameLoan_FixToldAgain.cfg        FrameLoan    1   pass
 FrameLoan_Fixed.cfg               FrameLoan    60  pass
 FrameLoan_Fixed3.cfg              FrameLoan    150 pass
 FrameLoan_Sim4.cfg                FrameLoan    5   pass
+# Moving, scrapping and storing settlement pieces, 2 to 4 games (README.md: WorkshopMoves)
+WorkshopMoves_Calm.cfg            WorkshopMoves  2   pass
+WorkshopMoves_FarCalm.cfg         WorkshopMoves  2   pass
+WorkshopMoves_Calm3.cfg           WorkshopMoves  5   pass
+WorkshopMoves_Load.cfg            WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_LoadWatch.cfg       WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixOwnWorld.cfg     WorkshopMoves  2   pass
+WorkshopMoves_Drop.cfg            WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixResend.cfg       WorkshopMoves  2   pass
+WorkshopMoves_Retry.cfg           WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixRetry.cfg        WorkshopMoves  2   pass
+WorkshopMoves_Reorder.cfg         WorkshopMoves  3   violates SameAtRest
+WorkshopMoves_FixArrive.cfg       WorkshopMoves  3   pass
+WorkshopMoves_Cross.cfg           WorkshopMoves  2   violates NoSettleLoop
+WorkshopMoves_CrossWait.cfg       WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_CrossStall.cfg      WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixCross.cfg        WorkshopMoves  2   pass
+WorkshopMoves_Far.cfg             WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixByRef.cfg        WorkshopMoves  2   pass
+WorkshopMoves_AskLate.cfg         WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixSeen.cfg         WorkshopMoves  2   pass
+WorkshopMoves_Fixed.cfg           WorkshopMoves  5   pass
+WorkshopMoves_Fixed3.cfg          WorkshopMoves  15  pass
+WorkshopMoves_Sim4.cfg            WorkshopMoves  5   pass
