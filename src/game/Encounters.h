@@ -607,6 +607,18 @@ namespace Encounters
 			return out;
 		}
 
+		// Whether a stop of our run of a_quest leaves its actor a_local standing (a_doomed: TakeDoomed's, the run's actors the
+		// scan met, every one of them met alive): a corpse of one of them died in the run, our player's kill or a friend's.
+		// Removed, it took its loot with it, and a death of a shared one not reported yet went as a release (the friends'
+		// copies vanished instead of dying, the kill counted in one game only). A run that hurt our player, or is past its
+		// window, gives way to an earlier run of the same encounter at its spot (RivalOf), so a stop can come after a fight
+		// began. A corpse never met alive (one an encounter places dead) is removed as before, and so is every living actor:
+		// a corpse withholds no copy of a friend's (Spawns' OwnMadeNpcAt looks for the living), and is no run.
+		[[nodiscard]] static bool KeepsCorpse(std::span<const Doomed> a_doomed, std::uint32_t a_quest, std::uint32_t a_local, bool a_dead)
+		{
+			return a_dead && std::ranges::any_of(a_doomed, [&](const Doomed& a_one) { return a_one.local == a_local && a_one.quest == a_quest; });
+		}
+
 		[[nodiscard]] bool IsStopped(std::uint32_t a_quest, Clock::time_point a_now) const
 		{
 			const auto it = stopped.find(a_quest);

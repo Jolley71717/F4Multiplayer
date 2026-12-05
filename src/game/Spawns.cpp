@@ -190,6 +190,7 @@ namespace Spawns
 		// removal is asked (their alias forced onto our copy), with no wait to stand loaded, which would never come.
 		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> followDisabled;
 		constexpr std::size_t                                  MAX_FOLLOW_DISABLED = 64;
+		std::uint32_t              corpsesKept = 0;  // corpses of stopped runs' actors that died in the run, left standing (StopPending)
 		std::uint32_t              runsHurt = 0, followRemoved = 0, followKept = 0, followWaited = 0, followDisabledCount = 0;
 
 		// When each friend's spawn was first seen here: its copy waits a moment for their roll of it (NpcRoll::IDENTITY_WAIT).
@@ -1196,15 +1197,28 @@ namespace Spawns
 			for (const auto quest : due) {
 				GatherRunActors(quest, removals);
 			}
-			for (const auto& doomed : encounters.TakeDoomed(held)) {
-				if (const auto it = encounterActors.find(doomed.local); it != encounterActors.end()) {
-					removals.push_back({ it->second, doomed.quest });
+			const auto doomed = encounters.TakeDoomed(held);
+			for (const auto& one : doomed) {
+				if (const auto it = encounterActors.find(one.local); it != encounterActors.end()) {
+					removals.push_back({ it->second, one.quest });
 				}
 			}
 			for (const auto& removal : removals) {
-				if (const auto ref = removal.handle.get(); ref && ref->As<RE::Actor>()) {
-					RemoveActor(ref->As<RE::Actor>(), removal.quest);
+				const auto ref = removal.handle.get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (!actor) {
+					continue;
 				}
+				// One that died in the run (met alive, a corpse now) stays, with its loot and its death: a run hurt or past its
+				// window may give way to an earlier run of the same encounter after its fight began (Book::KeepsCorpse).
+				if (Encounters::Book::KeepsCorpse(doomed, removal.quest, actor->GetFormID(), actor->IsDead(false))) {
+					if (++corpsesKept <= LOGGED) {
+						REX::INFO("Encounters: {:08X}, a corpse of our stopped {:08X} '{}', stays: it died in the run (its loot and its death are a fight's that happened)", actor->GetFormID(),
+							removal.quest, QuestName(removal.quest));
+					}
+					continue;
+				}
+				RemoveActor(actor, removal.quest);
 			}
 			for (const auto quest : due) {
 				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());

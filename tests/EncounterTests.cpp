@@ -2423,3 +2423,33 @@ TEST("encounters: a friend's shared run of an encounter ours runs waits while ou
 	facts.oursGivingWay = ours.MayGiveWay(CHECKPOINT, past);
 	CHECK(book.Judge(*run, facts, past).verdict == Verdict::kDrop);
 }
+
+TEST("encounters: a run stopped after its fight began leaves the corpses of its actors that died in it, and removes the rest")
+{
+	// A hurt run, or one past its window, gives way to an earlier run of the same encounter at its spot, so a stop can
+	// come after our player (or a friend, on a shared copy) killed some of its actors. Their corpses stay with their loot,
+	// and a shared one's death is reported as a death: removed, its loot went with it and the friends' copies vanished
+	// instead of dying. Its living actors go, and so does a corpse the scan never met alive (one the encounter placed
+	// dead), as before.
+	constexpr std::uint32_t PLACED_DEAD = 0xFF010003;
+	const auto              now = Encounters::Clock::now();
+	Book                    book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now, true);
+	book.OursSeen(LC01, OURS2, At(1040.0f), now, true);
+	book.OursSeen(KMK01, SPAWN3, At(9000.0f), now);
+	CHECK(book.OursHurt(LC01));
+	const std::array sameSpot{ Friends(SPAWN, LC01, At(1100.0f), 1) };
+	const auto       late = now + Encounters::STOP_WINDOW + 1min;
+	const auto       rival = book.RivalOf(LC01, sameSpot, late);
+	REQUIRE(rival);
+	CHECK(rival->same);
+	book.Stopped(LC01, late);
+	const auto doomed = book.TakeDoomed();
+	CHECK(doomed.size() == 2);
+	CHECK(Book::KeepsCorpse(doomed, LC01, OURS, true));          // killed in the fight: its corpse stays
+	CHECK(!Book::KeepsCorpse(doomed, LC01, OURS2, false));       // alive: removed, the friend's actor placed for it
+	CHECK(!Book::KeepsCorpse(doomed, LC01, PLACED_DEAD, true));  // never met alive: removed
+	CHECK(!Book::KeepsCorpse(doomed, KMK01, OURS, true));        // another run's removal: not this one's corpse
+	CHECK(!Book::KeepsCorpse(doomed, KMK01, SPAWN3, true));      // a run not stopped has none doomed
+}
