@@ -209,6 +209,72 @@ TEST("crash report: a displaced filter that chains back to ours ends at the inst
 	CHECK(calls.size() == expected.size());
 }
 
+TEST("crash report: registers give pointers and small numbers, and only say what any other value is not")
+{
+	using CrashReport::Held;
+	const auto one = [](CrashReport::Register a_register) {
+		CrashReport::Text<128> text;
+		CrashReport::AppendRegister(text, a_register);
+		return std::string{ text.View() };
+	};
+	// A pointer into a module is named, as a return address is.
+	CHECK(one({ "rip", 0x7FFA1F5271F0, Held::kImage, { "F4Multiplayer.dll", 0x5271F0, 0x7FFA1F5271F0 } }) == "rip=F4Multiplayer.dll+0x5271F0");
+	// Heap and stack pointers are given: they say nothing of the player.
+	CHECK(one({ "rbx", 0x1F2A3B4C5D0, Held::kMemory }) == "rbx=0x1F2A3B4C5D0");
+	// A count, a flag or a port.
+	CHECK(one({ "rax", 0x40, Held::kUnmapped }) == "rax=0x40");
+	CHECK(one({ "rax", 0, Held::kUnmapped }) == "rax=0x0");
+	// The ENet crash's channel pointer: no address at all (its top bits not all equal). Eight characters of a name would be
+	// one too, so the value is never given.
+	CHECK(one({ "rdi", 0x0065006C006F0042, Held::kUnmapped }) == "rdi=(not an address)");
+	CHECK(one({ "rdi", 0xFFFFF80012345678, Held::kUnmapped }) == "rdi=(not an address)");
+	// Five characters ("Alice") fit under the user-mode limit: unmapped, it is not given either.
+	CHECK(one({ "rdx", 0x0000006563696C41, Held::kUnmapped }) == "rdx=(unmapped)");
+	// An IPv4 address is as small as memory below 4 GB: neither is given.
+	CHECK(one({ "rcx", 0xC0A80001, Held::kUnmapped }) == "rcx=(unmapped)");
+	CHECK(one({ "rcx", 0xC0A80001, Held::kMemory }) == "rcx=(memory below 4 GB)");
+	// In an image but not named (no module name could be had): a pointer still, given as memory.
+	CHECK(one({ "r8", 0x7FFA1F5271F0, Held::kImage }) == "r8=0x7FFA1F5271F0");
+
+	std::array<CrashReport::Register, 6> registers{ {
+		{ "rax", 1, Held::kUnmapped },
+		{ "rbx", 0x1F2A3B4C5D0, Held::kMemory },
+		{ "rcx", 0x1F2A3B4C5D0, Held::kMemory },
+		{ "rdx", 2, Held::kUnmapped },
+		{ "rsi", 0x0065006C006F0042, Held::kUnmapped },
+		{ "rdi", 3, Held::kUnmapped },
+	} };
+	CrashReport::Text<512> lines;
+	CrashReport::AppendRegisters(lines, registers);
+	CHECK(lines.View() == "Registers (a value that is no pointer and no small number is only said to be one of those):\n"
+	                      "  rax=0x1 rbx=0x1F2A3B4C5D0 rcx=0x1F2A3B4C5D0 rdx=0x2\n"
+	                      "  rsi=(not an address) rdi=0x3\n");
+	CrashReport::Text<64> none;
+	CrashReport::AppendRegisters(none, {});
+	CHECK(none.View().empty());
+
+	// In the report, after the return addresses and before the line that says it is safe to post.
+	CrashReport::ReportText text;
+	CrashReport::WriteReport(text, "0.29.1", "2026-12-05 07:04:37", AccessViolation(), { "Fallout4.exe", 0x3486C7, 0x7FF6801A86C7 }, {}, registers);
+	const auto report = text.View();
+	CHECK(report.find("No return address was found") < report.find("Registers ("));
+	CHECK(report.find("Registers (") < report.find("Modules are named"));
+	CHECK(Report(AccessViolation()).find("Registers") == std::string::npos);  // none given (an abort's report): no line
+}
+
+TEST("crash report: the heap's check says whole, damaged, or not checked")
+{
+	const auto line = [](CrashReport::HeapCheck a_check) {
+		CrashReport::Text<256> text;
+		CrashReport::AppendHeapCheck(text, a_check);
+		return std::string{ text.View() };
+	};
+	CHECK(line(CrashReport::HeapCheck::kWhole) == "The process heap checks whole (HeapValidate).\n");
+	CHECK(line(CrashReport::HeapCheck::kDamaged).starts_with("The process heap is damaged (HeapValidate): "));
+	CHECK(line(CrashReport::HeapCheck::kSkipped).starts_with("The process heap was not checked ("));
+	CHECK(line(CrashReport::HeapCheck::kDamaged).ends_with(".\n"));
+}
+
 TEST("crash report: an address in no module is given as it is")
 {
 	CrashReport::Text<64> text;

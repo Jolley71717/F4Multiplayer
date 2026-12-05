@@ -87,8 +87,15 @@
   a handle of its own; its sink shares the file and flushes every line). The report says the exception and where
   (module+offset), what an access violation read or wrote, the thread (the main one or not), the phase (the hang
   watch's: play, a loading screen, a save, a load), the session (hosting or joined, how many players), how long
-  the plugin had been loaded, and the return addresses the hang watch's scan finds on the copied stack. It goes to
-  `F4Multiplayer-crash-<time>.txt` next to the log (the newest 3 kept) and to the log's end; never a path. A stack
+  the plugin had been loaded, the return addresses the hang watch's scan finds on the copied stack, and the sixteen
+  general registers: a pointer into a module as module+offset, one into other committed memory above 4 GB and a value
+  under 0x10000 as they are, anything else only as "not an address", "unmapped" or "memory below 4 GB" (it could be
+  a few characters of a name, or an IPv4 address). It goes to `F4Multiplayer-crash-<time>.txt` next to the log (the
+  newest 3 kept) and to the log's end; never a path. After both are written, `HeapValidate` checks the process heap
+  and one more line says whether it is whole or damaged (a damaged heap points at a stray write elsewhere, as when
+  ENet's `enet_host_create` found garbage in memory it had just zeroed, for a player in 0.29.0); not
+  with a crash logger loaded (Windows may end a process whose heap it finds damaged, before the logger sees the
+  exception) nor under a debugger. A stack
   overflow gets the report without the stack scan (the thread has next to no stack left to run on). A fault inside
   the report itself is caught (`__try`) and the exception goes on as it would have; one report per game. The
   filters are named by module+offset only (at plugin load the one there is `Fallout4.exe+0x22BFFB4`; once the
