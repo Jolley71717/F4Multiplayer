@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T03:47:18+00:00",
+ "updated": "2026-12-05T03:52:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1787,7 +1787,7 @@
    "kind": "bug",
    "priority": 0,
    "stage": 1,
-   "note": "Not reproduced; crash report gets registers + heap check (PR 819)",
+   "note": "Not reproduced; fuller crash report merged for 0.29.2; asked the player for logs",
    "pr": 819
   },
   {
