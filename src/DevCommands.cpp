@@ -3113,6 +3113,14 @@ namespace DevCommands
 			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// presspast [on|off]: our player's E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h; on
+		// by default), or does nothing (off: as before, for a test); with no argument, the mode and the counts.
+		std::string PressPastTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
 		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
 		// and height, and its body's collision layer and group; +bit or -bit sets or clears that flag bit first (0-31). For
 		// reading what lets characters through one another (the engine's down start sets bit 27).
@@ -5878,6 +5886,7 @@ namespace DevCommands
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
+			Entry{ "presspast", PressPastTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },

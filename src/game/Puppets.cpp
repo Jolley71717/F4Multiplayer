@@ -13,6 +13,7 @@
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
+#include "game/PressPast.h"
 #include "game/PuppetCombat.h"
 #include "game/Papyrus.h"
 #include "game/RealTime.h"
@@ -21,6 +22,7 @@
 #include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
 
+#include "MainThread.h"
 #include "Protocol.h"
 
 #include <atomic>
@@ -1859,9 +1861,76 @@ namespace Puppets
 			return actor && IsPuppet(actor);
 		}
 
+		// Our E on a friend's stand-in goes on to the door the look meant behind it (PressPast.h). On by default; the dev
+		// channel's `presspast off` switches it off for a test of the old way.
+		std::atomic<bool>          pressPast{ true };
+		std::atomic<std::uint32_t> pressesOnStandIns{ 0 };  // our player's E on a friend's stand-in
+		std::uint32_t              pressedPast = 0;          // ...that went on to a door behind it (main thread)
+		std::uint32_t              noDoorBehind = 0;         // ...with no door meant behind it (main thread)
+
+		// The main thread, the frame after our E on stand-in a_standIn: the door along our look within reach, activated by our
+		// player as their E would (ActivateRef: the door's scripts, its lock and its teleport are the engine's own).
+		void PressPastStandIn(std::uint32_t a_standIn)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto tes = RE::TES::GetSingleton();
+			if (!player || !tes || player->IsDead(false) || !player->GetParentCell()) {
+				return;
+			}
+			RE::NiPoint3 eye{}, looking{};
+			player->GetEyeVector(eye, looking, false);
+			if (eye.x == 0.0f && eye.y == 0.0f && eye.z == 0.0f) {
+				eye = { player->data.location.x, player->data.location.y, player->data.location.z + 120.0f };
+			}
+			PingRules::Vec from{ eye.x, eye.y, eye.z };
+			if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
+				const auto& at = camera->cameraRoot->world.translate;
+				if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
+					from = { at.x, at.y, at.z };  // the crosshair's ray starts at the camera (behind the eye in third person)
+				}
+			}
+			const auto                    look = PingRules::LookRay(from, player->data.angle.z, player->data.angle.x);
+			std::vector<PressPast::Door>  doors;
+			std::vector<RE::TESObjectREFR*> refs;
+			tes->ForEachReferenceInRange(eye, PressPast::SEARCH_RADIUS, [&](RE::TESObjectREFR* a_ref) {
+				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
+				const auto root = base && base->Is(RE::ENUM_FORM_ID::kDOOR) && !a_ref->IsDisabled() && !a_ref->IsDeleted() ? a_ref->Get3D() : nullptr;
+				if (root && doors.size() < 256) {
+					const auto& c = root->worldBound.center;
+					doors.push_back({ { c.x, c.y, c.z }, root->worldBound.fRadius });
+					refs.push_back(a_ref);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			const auto pick = PressPast::DoorAlong(look, { eye.x, eye.y, eye.z }, doors);
+			if (!pick) {
+				if (++noDoorBehind <= 5) {
+					REX::INFO("Puppets: our E on friend's stand-in {:08X}: no door along our look behind it ({} doors near); nothing done, as before", a_standIn,
+						doors.size());
+				}
+				return;
+			}
+			const auto door = refs[*pick];
+			const bool done = door->ActivateRef(player, nullptr, 1, false, false, false);
+			++pressedPast;
+			if (pressedPast <= 20 || pressedPast % 50 == 0) {
+				REX::INFO("Puppets: our E on friend's stand-in {:08X} went on to door {:08X} behind it (activated={}; {} so far)", a_standIn, door->GetFormID(), done,
+					pressedPast);
+			}
+		}
+
 		bool ActivateHook(RE::TESForm* a_this, RE::TESObjectREFR* a_itemActivated, RE::TESObjectREFR* a_actionRef, RE::TESBoundObject* a_objectToGet, std::int32_t a_count)
 		{
 			if (IsPuppetRef(a_itemActivated)) {
+				// A friend has nothing to open. Our player's E at them was meant for what is behind them: a door is taken on
+				// the next frame (never here, inside ActivateRef with its lock held).
+				if (a_actionRef && a_actionRef->IsPlayerRef()) {
+					++pressesOnStandIns;
+					if (pressPast.load()) {
+						const auto id = a_itemActivated->GetFormID();
+						MainThread::Post([id] { PressPastStandIn(id); });
+					}
+				}
 				return false;
 			}
 			return originalActivate(a_this, a_itemActivated, a_actionRef, a_objectToGet, a_count);
@@ -1902,6 +1971,17 @@ namespace Puppets
 			hookedBaseVtable = vtable;
 			REX::INFO("Puppets: hooked NPC activation (vtable {:X})", vtable);
 		}
+	}
+
+	std::string SetPressPast(std::string_view a_mode)
+	{
+		if (a_mode == "on" || a_mode == "off") {
+			pressPast = a_mode == "on";
+		} else if (!a_mode.empty()) {
+			return "error: usage: presspast [on|off]";
+		}
+		return std::format("presspast={} pressesOnStandIns={} wentToDoor={} noDoorBehind={}", pressPast.load() ? "on" : "off", pressesOnStandIns.load(), pressedPast,
+			noDoorBehind);
 	}
 
 	void Register(RE::Actor* a_actor, Kind a_kind)

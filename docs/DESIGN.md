@@ -2815,7 +2815,15 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   a time, seconds apart, five players half a minute at a door. Now any number go through at once, each in their own
   game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
   applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
-  the poll below when it has a lock (`DoorShare::Polled`);
+  the poll below when it has a lock (`DoorShare::Polled`). Players at a door together stand in each other's way: the
+  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation
+  (`Puppets`: no prompt, nothing done), so a first E often landed on the friend in front of the door, or overlapping
+  our own body (a stand-in that close is walked through), and did nothing. Our E on a friend's stand-in now goes on,
+  the next frame, to the door our look meant behind it: the first door whose world bound the look's ray (from the
+  camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
+  their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
+  plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
+  and those that went on to a door;
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;

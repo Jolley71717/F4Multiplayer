@@ -1,5 +1,6 @@
 #include "game/WorldSync.h"
 
+#include "Config.h"
 #include "MainThread.h"
 #include "game/CopyDown.h"
 #include "game/CopyKill.h"
@@ -1397,6 +1398,14 @@ namespace WorldSync
 				const auto& by = a_event.actionRef;
 				if (by && by->IsPlayerRef()) {
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
+					// With the dev channel on, every activation of our player's is said: what a rig's E landed on (a door, a friend's
+					// stand-in in front of it, an NPC) tells a press the game took from one at something else. A press at nothing
+					// raises no event.
+					if (target && Config::Get().devChannel) {
+						const auto base = target->GetObjectReference();
+						REX::INFO("WorldSync: our player activated {:08X} (base {:08X}, form type {})", target->GetFormID(), base ? base->GetFormID() : 0,
+							base ? static_cast<int>(base->GetFormType()) : -1);
+					}
 				}
 				if (target && by && by->IsPlayerRef() && target->IsCreated()) {
 					Drops::OnActivated(target->GetFormID());  // perhaps a copy of an item a friend dropped: Take asks the server
