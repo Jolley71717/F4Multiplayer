@@ -163,7 +163,7 @@ namespace MirrorFrames
 		void TakeBackWaiting()
 		{
 			for (auto it = giveBacks.begin(); it != giveBacks.end();) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(it->first);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(it->first);
 				if (!actor || actor->IsDeleted()) {
 					it = giveBacks.erase(it);
 				} else if (Equipment::ReadyForItems(actor, "power armor give-back")) {
@@ -181,7 +181,7 @@ namespace MirrorFrames
 		// it is left as it is, tried again next frame.
 		void GetOut(std::uint32_t a_id, Entry& a_entry, std::string_view a_why, std::chrono::milliseconds a_wait, bool a_leaving)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
 			const auto copy = CopyOf(a_entry, actor);
 			const bool inCopy = actor && copy && Equipment::InPowerArmor(actor) && Equipment::PowerArmorFrameOf(actor).get() == copy.get();
 			const bool down = inCopy && IsDown(actor);
@@ -397,7 +397,7 @@ namespace MirrorFrames
 		for (auto it = entries.begin(); it != entries.end();) {
 			const auto id = it->first;
 			auto&      entry = it->second;
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(id);
 			if (!actor || !Puppets::IsRegistered(actor) || Puppets::IsPuppet(actor)) {
 				// StopMirroring leaves it first, while it is a mirror; this is a net for one it missed (no longer a mirror: one still
 				// in its copy is left in it, the copy the game's, never orphaned).

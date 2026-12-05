@@ -17,6 +17,7 @@
 #include "game/PuppetCombat.h"
 #include "game/Papyrus.h"
 #include "game/RealTime.h"
+#include "game/SaveGuard.h"
 #include "game/StandInTime.h"
 #include "game/StandInMove.h"
 #include "game/StandInSpells.h"
@@ -2836,7 +2837,7 @@ namespace Puppets
 		// The owners (RemotePlayers, NpcSync) unregister actors the game deleted, but only on their
 		// next update; never touch an actor that may already be gone.
 		for (const auto& [actor, formId] : due) {
-			const auto live = RE::TESForm::GetFormByID<RE::Actor>(formId);
+			const auto live = SaveGuard::LookUp<RE::Actor>(formId);
 			// Still ours: one released since the list was made (ReleaseNpc) never gets it back, or it would stand still in
 			// the game that now runs it.
 			if (live == actor && !live->IsDead(false) && IsRegistered(live)) {

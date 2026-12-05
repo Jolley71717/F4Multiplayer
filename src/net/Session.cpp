@@ -335,7 +335,7 @@ namespace Session
 			// A friend's spawn (made in their game at runtime) is here as our copy of it, if we placed one; so is a plugin's
 			// NPC our game has no reference of (Spawns::Absent: a random encounter's Mr Gutsy out of its holding cell).
 			const auto local = NpcSync::LocalRef(a_attacker);
-			const auto actor = local ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto actor = local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			if (!actor || !actor->Get3D()) {
 				return PlayerHits::Attacker::kNotHere;
 			}
@@ -1926,7 +1926,7 @@ namespace Session
 			for (const auto id : npcShots) {
 				const auto wire = Protocol::IsSpawnRef(id) ? Spawns::OwnIdOf(id) : id;
 				if (wire && NpcSync::RunsLocally(wire)) {
-					const auto npcSound = WeaponFire::ShotSound(RE::TESForm::GetFormByID<RE::Actor>(id));
+					const auto npcSound = WeaponFire::ShotSound(SaveGuard::LookUp<RE::Actor>(id));
 					SendOut(Protocol::Encode(Protocol::Shot{ 0, wire, Protocol::ShotAction::kShot, npcSound }, Protocol::MessageType::kReportShot), false);
 				}
 			}

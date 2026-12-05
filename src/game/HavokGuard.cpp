@@ -279,7 +279,7 @@ namespace HavokGuard
 			if (hex.empty() || std::from_chars(hex.data(), hex.data() + hex.size(), id, 16).ec != std::errc{}) {
 				return "error: usage: havoknan poison <refHex> [dynamic]";
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 			const auto root = ref ? ref->Get3D() : nullptr;
 			if (!root) {
 				return std::format("error: no loaded reference {:08X} with 3D", id);

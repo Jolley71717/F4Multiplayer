@@ -148,7 +148,7 @@ namespace MovedObjects
 
 		RE::NiPointer<RE::TESObjectREFR> Lookup(std::uint32_t a_id)
 		{
-			return RE::NiPointer<RE::TESObjectREFR>{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+			return RE::NiPointer<RE::TESObjectREFR>{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 		}
 
 		std::pair<std::uint32_t, std::uint32_t> SpaceOf(const RE::TESObjectREFR* a_ref)
@@ -378,7 +378,7 @@ namespace MovedObjects
 				if (!entry || !ref || !Movable(ref.get()) || released.contains(id)) {
 					continue;  // not loaded here (it may be soon), or not a loose object of ours
 				}
-				const auto standIn = RE::TESForm::GetFormByID<RE::Actor>(RemotePlayers::ActorIdOf(entry->holder));
+				const auto standIn = SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(entry->holder));
 				if (!standIn || !standIn->Get3D()) {
 					continue;
 				}

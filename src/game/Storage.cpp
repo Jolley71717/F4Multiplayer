@@ -7,6 +7,7 @@
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
+#include "game/SaveGuard.h"
 #include "game/SupplyLines.h"
 #include "game/TextureFlush.h"
 #include "game/WorkshopSync.h"
@@ -177,7 +178,7 @@ namespace Storage
 
 		void NoteBench(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (ref && WorkshopSync::IsWorkbenchAnchor(ref)) {
 				std::scoped_lock l{ benchesLock };
 				benches.insert(a_id);
@@ -203,7 +204,7 @@ namespace Storage
 
 		RE::TESObjectREFR* Ref(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 
