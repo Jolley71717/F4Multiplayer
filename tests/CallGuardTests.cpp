@@ -112,6 +112,7 @@ TEST("call guard: the crash report's lines fit any buffer, cut at its end")
 #ifdef F4MP_CALL_GUARD
 extern "C" std::uint64_t F4MP_TestClobber(std::uint64_t a_which);
 extern "C" std::uint64_t F4MP_TestCallChecked(void* a_function, std::uint64_t a_argument);
+extern "C" double        F4MP_TestClobberDouble(double a_value);
 
 namespace
 {
@@ -226,6 +227,28 @@ TEST("call guard: arguments on the stack and in xmm registers, and the results, 
 	const auto mix = reinterpret_cast<decltype(&Mix)>(CallGuard::Wrap(reinterpret_cast<void*>(&Mix), "tests!Mix"));
 	REQUIRE(mix != &Mix);
 	CHECK(mix(1.5, 2, 0.25f, 3.0, 4.0, 5) == Mix(1.5, 2, 0.25f, 3.0, 4.0, 5));
+}
+
+TEST("call guard: a float result passes through a call that is reported (the report's own code uses xmm0)")
+{
+	REQUIRE(CallGuard::Ready());
+	// A log sink that does floating-point work of its own, as a formatter may.
+	static double sinkWork = 0;
+	CallGuard::SetLog([](bool, std::string_view a_line) {
+		const auto text = std::format("{:.3f}", static_cast<double>(a_line.size()) / 7.0);
+		sinkWork = std::stod(text) * 3.25;
+	});
+	const auto stub = reinterpret_cast<double (*)(double)>(CallGuard::Wrap(reinterpret_cast<void*>(&F4MP_TestClobberDouble), "tests!ClobberDouble"));
+	REQUIRE(stub != &F4MP_TestClobberDouble);
+	CHECK(stub(1.25) == 2.5);  // the first time: logged
+	CHECK(sinkWork != 0);
+	CHECK(stub(-3.5) == -7.0);
+	CallGuard::SetLog(nullptr);
+	const auto found = Find("tests!ClobberDouble");
+	REQUIRE(found);
+	CHECK(found->mask == (1u << 5));
+	while (CallGuard::TakeUnshown()) {
+	}
 }
 
 TEST("call guard: an exception thrown by the target goes through the thunk to the caller")

@@ -142,7 +142,11 @@ F4MP_CallGuardCommon PROC FRAME
 	mov edx, r11d
 	lea r8, [rsp + BEFORE_AT]
 	lea r9, [rsp + AFTER_AT]
+	; The report is C++ and may use xmm0, which holds a float result: kept in the copied arguments' room (free now, and
+	; 16-aligned) across it.
+	movaps xmmword ptr [rsp + ARGS_AT], xmm0
 	call F4MP_CallGuardReport
+	movaps xmm0, xmmword ptr [rsp + ARGS_AT]
 
 restore:
 	movaps xmm6, xmmword ptr [rsp + XMM_AT + 000h]

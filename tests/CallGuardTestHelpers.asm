@@ -35,6 +35,14 @@ done:
 	ret
 F4MP_TestClobber ENDP
 
+; double F4MP_TestClobberDouble(double a_value): zeroes r13 (not put back) and returns a_value * 2, in xmm0. Leaf code
+; that never moves rsp.
+F4MP_TestClobberDouble PROC
+	xor r13d, r13d
+	addsd xmm0, xmm0
+	ret
+F4MP_TestClobberDouble ENDP
+
 ; uint64_t F4MP_TestCallChecked(void* a_function, uint64_t a_argument): calls a_function(a_argument) with known values in
 ; every nonvolatile register; returns the mask of those that came back changed (0: none). Its own caller's registers
 ; are put back as they were.

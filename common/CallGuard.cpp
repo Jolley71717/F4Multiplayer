@@ -561,15 +561,20 @@ extern "C"
 		const auto sink = logSink.load();
 		if (sink && !reporting && (count == 1 || count == 10 || count == 100 || count == 1000 || count == 10000)) {
 			reporting = true;
-			std::string what;
-			for (std::uint32_t bit = 0; bit < GENERAL.size(); ++bit) {
-				if (mask & (1u << bit)) {
-					what += std::format("{}{} was {}, came back {}", what.empty() ? "" : "; ", GENERAL[bit], Kind(a_before[bit]), Kind(a_after[bit]));
+			// Nothing may be thrown out of here: the thunk's caller is C (ENet) or a Windows or Steam call site that expects
+			// no exception, and the registers are put back only after this returns.
+			try {
+				std::string what;
+				for (std::uint32_t bit = 0; bit < GENERAL.size(); ++bit) {
+					if (mask & (1u << bit)) {
+						what += std::format("{}{} was {}, came back {}", what.empty() ? "" : "; ", GENERAL[bit], Kind(a_before[bit]), Kind(a_after[bit]));
+					}
 				}
+				sink(true, std::format("Call guard: {} came back with {} changed ({}; {} time{}), which Windows' calling convention never allows: put back as they were. "
+									   "Something loaded in the game changes what that function leaves in the registers.",
+							   NameOf(a_slot), RegisterNames(mask), what.empty() ? "only xmm registers" : what, count, count == 1 ? "" : "s"));
+			} catch (...) {
 			}
-			sink(true, std::format("Call guard: {} came back with {} changed ({}; {} time{}), which Windows' calling convention never allows: put back as they were. "
-								   "Something loaded in the game changes what that function leaves in the registers.",
-						   NameOf(a_slot), RegisterNames(mask), what.empty() ? "only xmm registers" : what, count, count == 1 ? "" : "s"));
 			reporting = false;
 		}
 		SetLastError(lastError);
