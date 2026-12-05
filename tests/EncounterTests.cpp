@@ -657,6 +657,65 @@ TEST("encounters: no stop while our player talks, nor before the world's runs ar
 	CHECK(fresh.RivalOf(LC01, theirs, now + 2s, Holds{}));
 }
 
+TEST("encounters: a loading screen or a stall is not counted by the windows: our run still gives way to the friend's spawn read as it ends")
+{
+	const auto     now = Encounters::Clock::now();
+	constexpr auto window = Encounters::STOP_WINDOW;
+	// Our world's frames run every 16 ms, a packet heard in each; our run is rolled at now + 1 s, and DN083 stood its
+	// window out before. A loading screen of 25 s comes up at now + 2 s: no frame work, no packets read. The friend's
+	// spawn of an earlier run, sent meanwhile, is read with the first packets as the frames come back (TLA+ EncounterRuns
+	// finding 5), before the frame's scan judges our run.
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now);
+	book.OursSeen(DN083, 0xFF010003, At(-90000.0f), now - 30s);
+	book.OursSeen(LC01, OURS, At(1000.0f), now + 1s);
+	for (auto t = now; t <= now + 2s; t += 16ms) {
+		book.Ran(t);
+		book.Heard(t);
+	}
+	const auto back = now + 27s;  // past the window by the wall clock
+	const std::array theirs{ Friends(SPAWN, KMK01, At(1200.0f), 1) };
+	book.Heard(back);
+	CHECK(!book.RivalOf(LC01, theirs, back));  // the gap not taken out: by the wall clock our run stands, and both would stay
+	book.Ran(back);
+	CHECK(!book.Stands(LC01, back));
+	CHECK(book.RivalOf(LC01, theirs, back));
+	// The window it had left as the screen came up (19 s) is what it has left.
+	book.Heard(back + 1min);
+	CHECK(book.MayStop(LC01, back + window - 2s));
+	CHECK(!book.MayStop(LC01, back + window));
+	// A window that had run out before the gap stays out.
+	CHECK(book.Stands(DN083, back));
+	// Gaps up to FRAME_GAP count: half-second hitches are time like any other.
+	Book hitch;
+	hitch.Settle(std::array<std::uint32_t, 0>{}, now);
+	hitch.OursSeen(LC01, OURS, At(1000.0f), now);
+	for (auto t = now; t <= now + window + 1s; t += 500ms) {
+		hitch.Ran(t);
+		hitch.Heard(t);
+	}
+	CHECK(!hitch.MayStop(LC01, now + window + 1s));
+	// Out of a session the book counts no frames: the time away is Settle's (a link failure's own rule), never taken out
+	// twice. A run rolled 1 s before a failure, back 10 s later, has 19 s of its window left past the hold.
+	Book away;
+	away.Settle(std::array<std::uint32_t, 0>{}, now);
+	away.OursSeen(LC01, OURS, At(1000.0f), now);
+	away.Ran(now);
+	away.Heard(now + 1s);
+	away.Ran(now + 1s);
+	away.LeftSession(now + 1s, now + 1s);
+	const auto rejoin = now + 11s;
+	away.Settle(std::array<std::uint32_t, 0>{}, rejoin);
+	for (auto t = rejoin; t <= rejoin + Encounters::REJOIN_HOLD; t += 16ms) {
+		away.Ran(t);
+		away.Heard(t);
+	}
+	away.Heard(rejoin + 1min);
+	const auto resume = rejoin + Encounters::REJOIN_HOLD;
+	CHECK(away.MayGiveWay(LC01, resume + window - 2s));
+	CHECK(!away.MayGiveWay(LC01, resume + window));
+}
+
 TEST("encounters: a link failure keeps our runs; one rolled just before it, or while out, gives way on the rejoin to a friend's run that was first")
 {
 	const auto now = Encounters::Clock::now();

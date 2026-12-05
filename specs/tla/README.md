@@ -69,6 +69,8 @@ length of the trace it found):
 | `ItemPickup_FixTakeQueue` | as `TakeOverwriteDupe`, fix `takequeue` | pass | pass | 542,574 | 41 | 16 s |
 | `ItemPickup_FixUnblocked` | as `Unblocked`, fix `unblocked` | pass | pass | 43,312 | 36 | 3 s |
 | `ItemPickup_FixLate` | as `Late`, fix `late` | pass | pass | 4,974 | 31 | 1 s |
+| `ItemPickup_Cap` | 2 drops by one player, its cap 1, 2 claims, fix `takequeue` (in the code) | violates `GivenAtRest` | violates `GivenAtRest` | 573 | 12 steps | 1 s |
+| `ItemPickup_FixCap` | as `Cap`, fix `evict` | pass | pass | 26,531 | 35 | 2 s |
 | `ItemPickup_Fixed` | 2 drops, 3 claims, 1 failure, both switches, every fix | pass | pass | 8,449,755 | 45 | 2 min 3 s |
 | `LoosePickup_Calm` | 1 picker, no failure, every report kept | pass | pass | 18 | 7 | 1 s |
 | `LoosePickup_Race` | 2 pickers, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 77 | 6 steps | 1 s |
@@ -129,6 +131,10 @@ length of the trace it found):
 | `EncounterRuns_RejoinApartSame` | as `FixRejoinSame` without `Together` (finding 9) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 12,687 | 25 steps | 3 s |
 | `EncounterRuns_RejoinBothOut` | as `FixRejoin2`, both links failing (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 200,764 | 30 steps | 8 s |
 | `EncounterRuns_RejoinNoContact` | as `FixRejoin` without `contact`: windows run on through the silence before a failure is noticed | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 13,538 | 21 steps | 4 s |
+| `EncounterRuns_Load` | 2 games, one trigger, the same encounter, a loading screen, fixes `rejoin` and `contact`, `Together` (finding 5) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,716 | 17 steps | 3 s |
+| `EncounterRuns_FixLoad` | as `Load`, fix `frames` (in the code) | pass | pass | 1,300 | 21 | 2 s |
+| `EncounterRuns_FixLoad3` | 3 games, one trigger, the same encounter, a link failure (the third game's) and a loading screen, every fix; simulated, 20,000 behaviours (exhaustive locally: 56,270,150 states, depth 55, 18 min, no error) | pass | pass | 2,607,583 drawn | - | 19 s |
+| `EncounterRuns_FixLoad4` | 4 games, one trigger, the same encounter, a link failure and a loading screen, every fix; simulated, 20,000 behaviours | pass | pass | 3,981,803 drawn | - | 29 s |
 
 The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 1 worker (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
@@ -445,6 +451,27 @@ the pistol (the fire button held, real input), so its 10mm count falls while the
 VM's log says `the take of drop N ... didn't finish (copy gone, carried X of Y before); it lies there again`, the host's
 `drops` lists N lying again, and the VM's inventory holds the 50 rounds (less what it fired). NO when the take is
 recorded (`took drop N`). The same with a stimpak used from the favourites within a second of pressing E on a dropped one.
+
+### 5. One player's drops fill the server's cap: their next drops lie in their world alone (GitHub #805)
+
+`ItemPickup_Cap.cfg`, `GivenAtRest` (switch `PerOwner`: the server's cap on one player's drops lying or offered,
+`DropStore::Limits::perOwner`, 256 in the code, 1 in the model; a game never has more drops awaiting an answer than
+that, `MAX_PENDING` 32). Player 1 drops an item, it is swapped for a copy and lies there for everyone; they drop
+another, and the server refuses it (`kOwnerFull`: `kDropPlaced` with no drop id). Their game leaves the item on its
+ground, theirs alone (`Drops::OnPlaced`), and says so once a session (`drops.not_given`). Player 2 never sees it. A
+drop stays until someone takes it, with the session, so a player who sheds junk on the road and never picks it up
+fills the cap in a long playthrough; from then on nothing they drop is seen by anyone else, while their friends' drops
+still are. This is the report's picture, and the host's log attached to it shows it: the saved session holds 447
+drops, 256 of them player 1's (the host), and each of the host's drops that day is `result=refused`
+(`[tla] s report player=1 ... result=refused`, `server: 447 items dropped for others lie in the session (256 of player
+1); not keeping more`), while the joiner's are placed. No race: the other traces the model has for a drop not seen
+(a link failure, a claim) are not in the log.
+
+Fixed in the code (fix `evict`, `DropStore::Add`): at a cap the oldest loose drop lying there makes way, gone for
+everyone (`kDropGone`, taker 0: every game's copy goes): the owner's own at their cap, anyone's at the session's
+(1024). An offer never makes way (its item is still in its dropper's world), nor a gift (in a container), so with only
+those at the cap a drop is still refused. The item that made way is gone, as a dropped item left in a cell the game
+resets is; it is the oldest nobody took. `ItemPickup_FixCap.cfg` passes (`NoLossAtRest` counts it as gone by design).
 
 ### Seen, and left as they are
 
@@ -2063,7 +2090,8 @@ Constants: `Games`, `Rollers` (who crosses a trigger), `Droppers` (whose link ma
 `SameQuest` (pairs of games that rolled the same encounter quest), the switches `Unique` (the encounter's actor is a named
 character), `Fight` (an actor can hurt its player before the run hears of an earlier one), `Stall` and `Together` (the
 players cross the trigger together: no roll once a run's window has closed), `MaxDrops`, `MaxTalks`, and `Fixes`, a
-subset of {`rejoin`, `contact`} (finding 3's fix, both in the code). The layouts are operators in the spec (`OneSpot`, `TwoSpots`,
+subset of {`rejoin`, `contact`, `frames`} (finding 3's fix and finding 5's, all in the code), and `MaxLoads`
+(loading screens or stalls in all). The layouts are operators in the spec (`OneSpot`, `TwoSpots`,
 `ChainSpots`), set with `<-` in each `.cfg`.
 
 ### Actions
@@ -2102,8 +2130,9 @@ Several actors a run (the run's grant is its first actor's; a first actor that d
 numbered after a friend's run: a variant of finding 3's kind), runs that end on their own (`OursOver`, the actors shared
 on plain), deaths, encounter kinds (`MayCollide`: the model's runs are all of one kind), `STOPPED_FOR` and a fresh roll
 of a stopped quest, `StopDue`'s wait for the quest's start, the spawn limits (32 a player, 16 calm, 128 a session: every
-report is granted here), `PLACE_RANGE`/`KEEP_RANGE` (every game is near every spot), a game's load (the same reset and
-settle as a link failure, with its own record of friends' spawns kept), runs shared by run (`EncounterRuns.cpp`,
+report is granted here), `PLACE_RANGE`/`KEEP_RANGE` (every game is near every spot), a save's load (the same reset and
+settle as a link failure, with its own record of friends' spawns kept; a loading screen without a load is modelled,
+`LoadStart`/`LoadEnd`), runs shared by run (`EncounterRuns.cpp`,
 `EncounterRunBook.h`: checkpoints, treasure hunts), leaving for good, and the server's restart.
 
 ## EncounterRuns: findings
@@ -2228,8 +2257,22 @@ line on either, `ours stands for it` on both, and a kill in one game is not seen
 process) after its roll and before it hears of the earlier run, for longer than the window: the window passes in real
 time, and when the game reads the earlier spawn its run may no longer stop. Both stay.
 
-Suggested fix: measure the window from the first spawn message after the roll, or count it only while the game runs
-frames (a stalled game's runs are judged when it comes back).
+`EncounterRuns_Load.cfg` (`OneRunPerSpotAtRest`; fixes `rejoin` and `contact` in, `Together`, the same encounter) is
+the same with the loading screen as the code has it (`loading[g]`, `LoadStart`, `LoadEnd`): while one is up the game
+runs none of our frame work (`RunFrame` returns at once, `main.cpp`), the session's poll included, so it reads nothing
+and scans nothing, and time passes. Fix `contact` doesn't cover it: the poll that reads the friend's spawn as the frames
+come back hears a packet first (`Session.cpp`, `Spawns::Heard`), so the window has counted the whole screen by the time
+the scan judges. The trace: both players cross the trigger, player 1's game goes into a loading screen (a door beside
+the trigger, fast travel, a slow load under Proton) before its actor is shared, the window passes, player 2's run is
+granted first; player 1's game reads it as the screen goes, and its run, past its window, stays: with the same
+encounter each player sees only their own NPCs.
+
+Fixed in the code (fix `frames`, `Encounters::Book::Ran`): a gap of more than `FRAME_GAP` (1 s) between two of our
+world's frames in a session is taken out of every window still open, before the frame's scan judges (`Spawns::Share`)
+and in `Spawns::Frame`; a window that had run out before the gap stays out, and the time out of a session stays
+`Settle`'s (no frames are counted there). `EncounterRuns_FixLoad.cfg` passes, and with every fix in, three games
+(`EncounterRuns_FixLoad3.cfg`, one link failure and one loading screen) and four (`EncounterRuns_FixLoad4.cfg`,
+simulated) end with one run at the spot and every game showing it.
 
 Rig repro (two games): host and VM cross one trigger together; suspend the VM's game for 25 s within 2 s of the roll,
 resume. YES: both runs stand, no `is stopped` line on the VM.

@@ -42,7 +42,9 @@ CONSTANTS
     MaxDrops,    \* link failures in all
     MaxTalks,    \* conversations held through a run's window (Holds::talking)
     Together,    \* TRUE: the players cross the trigger together: no roll once a run's window has closed
-    Fixes        \* fixes (README): a subset of {"rejoin", "contact"}; both are in the code (finding 3)
+    MaxLoads,    \* loading screens (or stalls) in all: a game that runs no frames for a while (finding 5)
+    Fixes        \* fixes (README): a subset of {"rejoin", "contact", "frames"}; "rejoin" and "contact" are in the code
+                 \* (finding 3), "frames" is finding 5's
 
 VARIABLES
     \* ---- each game g
@@ -66,9 +68,11 @@ VARIABLES
     c2s, s2c,  \* each game's link, both ways
     \* ---- bounds
     nDrops, nTalks,
+    loading,   \* loading[g]: g runs no frames (a loading screen, a stall): reads nothing, scans nothing; time passes
+    nLoads,
     held       \* held[g]: RejoinFix: back from a link failure, no run of ours gives way yet (Book::Held, REJOIN_HOLD)
 
-vars == <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+vars == <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* ---- messages
 MReport(g)    == [t |-> "report", g |-> g]          \* kReportSpawn (one actor: its spawn id names the game)
@@ -86,6 +90,13 @@ Nobody == 0
 \* left and another joined) the code settles what runs, as at a session's start: not modelled, as no time is.
 RejoinFix == "rejoin" \in Fixes
 ContactFix == "contact" \in Fixes
+\* Finding 5's fix (Encounters::Book::Ran): a run's window counts only the time the game runs frames in its world. A
+\* loading screen or a stall stops our frames (RunFrame returns at once while one is up), and with them the session's
+\* poll, so what a friend's game sent meanwhile is read only as the frames come back; the window must not have passed
+\* on its own by then.
+FramesFix == "frames" \in Fixes
+\* g runs frames: its scan, its copies, its link's poll.
+Runs(g) == ~loading[g]
 Running(g) == own[g] \in {"seen", "offered", "granted"}   \* our quest runs here, its actor stands
 
 \* ---- geometry
@@ -122,6 +133,8 @@ Init ==
     /\ s2c = [g \in Games |-> << >>]
     /\ nDrops = 0 /\ nTalks = 0
     /\ held = [g \in Games |-> FALSE]
+    /\ loading = [g \in Games |-> FALSE]
+    /\ nLoads = 0
 
 -----------------------------------------------------------------------------
 (* ---- the book's judgment (Encounters.h) ---- *)
@@ -150,29 +163,29 @@ Withheld(g, h) == {g, h} \in SameQuest /\ Running(g) /\ (RunAt[g] = RunAt[h] \/ 
 \* The player crosses the trigger: the story manager starts the encounter here, its actor stands, and the scan sees it
 \* (Book::OursSeen, Encounters.h:336-350, from Spawns.cpp:2029): our run, first seen now, its window open.
 Roll(g) ==
-    /\ g \in Rollers /\ own[g] = "none"
+    /\ g \in Rollers /\ own[g] = "none" /\ Runs(g)
     /\ Together => \A k \in Games : own[k] = "none" \/ win[k]
     /\ own' = [own EXCEPT ![g] = "seen"]
     /\ win' = [win EXCEPT ![g] = TRUE]
-    /\ UNCHANGED <<settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* The scan finds a friend's earlier run near ours (RivalOf, Spawns.cpp:2035-2040): ours is booked for a stop
 \* (StopEncounter 1067-1075, Book::Stopped 383-392) and stopped from Frame (StopPending 1145-1208: its actors removed,
 \* stopquest). One shared already is released as it goes (RemoveActor 1084-1103: kReleaseActors).
 Stop(g) ==
-    /\ MayStop(g) /\ MaybeRivals(g) # {}
+    /\ MayStop(g) /\ MaybeRivals(g) # {} /\ Runs(g)
     /\ own' = [own EXCEPT ![g] = "stopped"]
     /\ c2s' = IF own[g] \in {"offered", "granted"} THEN [c2s EXCEPT ![g] = Send(g, <<MRelease(g)>>)] ELSE c2s
-    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* The actor has stood SHARE_SETTLE (Spawns.cpp:2161-2165) and the scan, having judged first and found no rival
 \* (a borderline one may be judged far), offers it (ours.Offer 2167, kReportSpawn 2180).
 Offer(g) ==
-    /\ own[g] = "seen" /\ cState[g] = "in" /\ ~unsettled[g]
+    /\ own[g] = "seen" /\ cState[g] = "in" /\ ~unsettled[g] /\ Runs(g)
     /\ MayStop(g) => SureRivals(g) = {}
     /\ own' = [own EXCEPT ![g] = "offered"]
     /\ c2s' = [c2s EXCEPT ![g] = Send(g, <<MReport(g)>>)]
-    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* The window passes (STOP_WINDOW 20 s, FIGHT_STOP_WINDOW 10 s, Encounters.h:71-74). Not while the scan would still stop
 \* our run for a rival it is sure of (the scan looks four times a second). Without Stall, only once every game in the
@@ -190,38 +203,40 @@ WindowClose(g) ==
     /\ win[g] /\ Running(g)
     /\ RejoinFix => (cState[g] = "in" /\ ~held[g] /\ (ContactFix => sIn[g]))
     /\ ~(MayStop(g) /\ SureRivals(g) # {})
-    /\ Stall \/ Calm
+    \* a loading screen: time passes and the window with it (the code today), or not (fix "frames")
+    /\ FramesFix => Runs(g)
+    /\ Stall \/ Calm \/ ~Runs(g)
     /\ win' = [win EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<own, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* An actor of our run hits our player before we heard of an earlier run (WorldSync's hit watch -> Spawns::TakeHits ->
 \* Book::OursHurt, Spawns.cpp:1815, Encounters.h:364-373): never stopped from now on.
 Hurt(g) ==
-    /\ Fight /\ Running(g) /\ ~hurt[g] /\ cState[g] = "in"
+    /\ Fight /\ Running(g) /\ ~hurt[g] /\ cState[g] = "in" /\ Runs(g)
     /\ ~(MayStop(g) /\ SureRivals(g) # {})
     /\ hurt' = [hurt EXCEPT ![g] = TRUE]
-    /\ UNCHANGED <<own, win, settled, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* Our player in a conversation or a scene (PlayerInTalk, Spawns.cpp:1058-1062: Holds::talking), and out of it.
 TalkStart(g) ==
-    /\ nTalks < MaxTalks /\ ~talk[g]
+    /\ nTalks < MaxTalks /\ ~talk[g] /\ Runs(g)
     /\ talk' = [talk EXCEPT ![g] = TRUE]
     /\ nTalks' = nTalks + 1
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, held, loading, nLoads>>
 TalkEnd(g) ==
     /\ talk[g]
     /\ talk' = [talk EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
 \* A copy of a friend's live spawn is placed (Spawns.cpp Frame, SpawnBook::Theirs::Decide kPlace 2742-2770), unless
 \* withheld. Looked for only as the copy is about to be placed: one placed stays (2725-2729).
 Place(g, h) ==
-    /\ h # g /\ cState[g] = "in"
+    /\ h # g /\ cState[g] = "in" /\ Runs(g)
     /\ book[g][h] = "live" /\ ~copy[g][h] /\ ~Withheld(g, h)
     /\ copy' = [copy EXCEPT ![g][h] = TRUE]
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, loading, nLoads>>
 
-Hears(g) == cState[g] # "out" /\ s2c[g] # << >>
+Hears(g) == cState[g] # "out" /\ s2c[g] # << >> /\ Runs(g)
 
 \* kSpawned (Session.cpp:873 -> Spawns::Add 2329-2391): booked live and numbered (theirSeq, 2377).
 RecvSpawned(g) ==
@@ -232,7 +247,7 @@ RecvSpawned(g) ==
        /\ num' = [num EXCEPT ![g][h] = ctr[g] + 1]
        /\ copy' = [copy EXCEPT ![g][h] = FALSE]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, spawns, sIn, cState, c2s, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, spawns, sIn, cState, c2s, nDrops, nTalks, held, loading, nLoads>>
 
 \* kActorOwners (Session.cpp:831 -> Spawns::OnOwners 2393-2440): our grant is numbered and taken by our run
 \* (Book::OursGranted, 2422-2425); a friend's spawn nobody runs is gone (theirs.Gone 2437), its copy with it.
@@ -245,15 +260,15 @@ RecvOwner(g) ==
                THEN /\ own' = [own EXCEPT ![g] = "granted"]
                     /\ ctr' = [ctr EXCEPT ![g] = @ + 1]
                     /\ num' = [num EXCEPT ![g][g] = ctr[g] + 1]
-                    /\ UNCHANGED <<book, copy, held>>
-               ELSE UNCHANGED <<own, ctr, num, book, copy, held>>
+                    /\ UNCHANGED <<book, copy, held, loading, nLoads>>
+               ELSE UNCHANGED <<own, ctr, num, book, copy, held, loading, nLoads>>
           ELSE IF o = Nobody /\ book[g][h] = "live"
                THEN /\ book' = [book EXCEPT ![g][h] = "over"]
                     /\ copy' = [copy EXCEPT ![g][h] = FALSE]
-                    /\ UNCHANGED <<own, ctr, num, held>>
-               ELSE UNCHANGED <<own, ctr, num, book, copy, held>>
+                    /\ UNCHANGED <<own, ctr, num, held, loading, nLoads>>
+               ELSE UNCHANGED <<own, ctr, num, book, copy, held, loading, nLoads>>
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
-    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, spawns, sIn, cState, c2s, nDrops, nTalks, held>>
+    /\ UNCHANGED <<win, settled, hurt, unsettled, talk, spawns, sIn, cState, c2s, nDrops, nTalks, held, loading, nLoads>>
 
 \* kWelcome and the spawns the server holds, in its map's order (Server.cpp:2142-2147), each booked and numbered as it
 \* comes, then the owners (all granted: nothing for the book). The first in-world frame after it settles what runs
@@ -273,7 +288,7 @@ RecvWelcome(g) ==
     /\ unsettled' = [unsettled EXCEPT ![g] = FALSE]
     /\ held' = [held EXCEPT ![g] = RejoinFix /\ unsettled[g]]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
-    /\ UNCHANGED <<own, win, hurt, talk, copy, spawns, sIn, c2s, nDrops, nTalks>>
+    /\ UNCHANGED <<own, win, hurt, talk, copy, spawns, sIn, c2s, nDrops, nTalks, loading, nLoads>>
 
 \* RejoinFix: the hold after a rejoin ends (REJOIN_HOLD, 5 s): long enough for what was in flight as we came back to
 \* land, a friend's release of a run that gave way to ours before the failure above all (its stop, its actors gone,
@@ -281,12 +296,12 @@ RecvWelcome(g) ==
 \* nobody runs any more. It ends only in contact (the code: a packet heard past its end, Book::Held): our link failing
 \* again inside the hold, what the welcome gave may be stale, a friend's release among what never came.
 HoldEnd(g) ==
-    /\ held[g]
+    /\ held[g] /\ Runs(g)
     /\ sIn[g] /\ cState[g] = "in"
     /\ \A k \in Games : ~\E i \in 1..Len(c2s[k]) : c2s[k][i].t = "release"
     /\ \A k \in Games : ~\E i \in 1..Len(s2c[k]) : s2c[k][i].t = "owner" /\ s2c[k][i].o = Nobody
     /\ held' = [held EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, loading, nLoads>>
 
 -----------------------------------------------------------------------------
 (* ---- the server ---- *)
@@ -298,7 +313,7 @@ SrvReport(g) ==
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ spawns' = spawns \cup {g}
     /\ s2c' = SendAll([k \in Games |-> IF k = g THEN <<MOwner(g, g)>> ELSE <<MSpawned(g), MOwner(g, g)>>])
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks, held, loading, nLoads>>
 
 \* kReleaseActors (handleRelease 4132-4157): the spawn erased, kActorOwners nobody to everyone.
 SrvRelease(g) ==
@@ -306,7 +321,7 @@ SrvRelease(g) ==
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ spawns' = spawns \ {g}
     /\ s2c' = IF g \in spawns THEN SendAll([k \in Games |-> <<MOwner(g, Nobody)>>]) ELSE s2c
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, sIn, cState, nDrops, nTalks, held, loading, nLoads>>
 
 \* kHello: the welcome with the spawns held now, in the map's order (an unordered_map, Server.cpp:616): any order. Read
 \* once the server has let the old connection go (the game closes it as it notices the failure), so a rejoined game's
@@ -317,7 +332,7 @@ SrvHello(g) ==
     /\ sIn' = [sIn EXCEPT ![g] = TRUE]
     /\ \E seq \in Perms(spawns \ {g}) :
           s2c' = IF cState[g] # "out" THEN [s2c EXCEPT ![g] = @ \o <<MWelcome(seq)>>] ELSE s2c
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, cState, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, cState, nDrops, nTalks, held, loading, nLoads>>
 
 -----------------------------------------------------------------------------
 (* ---- links ---- *)
@@ -335,14 +350,14 @@ ServerDrop(g) ==
     /\ s2c' = IF g \in spawns
               THEN [k \in Games |-> IF k # g /\ Reaches(k) THEN s2c[k] \o <<MOwner(g, Nobody)>> ELSE s2c[k]]
               ELSE s2c
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, cState, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, cState, nTalks, held, loading, nLoads>>
 
 \* g notices its link gone (Session.cpp:1262 -> Spawns::Reset 2973-3023): every copy and record of friends' spawns goes,
 \* the book is cleared (Book::Clear 534-539: runs, grants, settled, hurt), our spawns are forgotten (ours.Clear: the actor
 \* is offered afresh after the welcome), and settleRuns is set. A stopped run stays stopped. With RejoinFix the book keeps
 \* its runs, settled and hurt as they were, and drops only their grants (Book::LeftSession).
 ClientDrop(g) ==
-    /\ g \in Droppers /\ cState[g] \in {"in", "joining"}
+    /\ g \in Droppers /\ cState[g] \in {"in", "joining"} /\ Runs(g)
     /\ LET another == sIn[g] \/ cState[g] = "joining"
        IN /\ another => nDrops < MaxDrops
           /\ nDrops' = IF another THEN nDrops + 1 ELSE nDrops
@@ -357,13 +372,25 @@ ClientDrop(g) ==
     /\ s2c' = [s2c EXCEPT ![g] = << >>]
     /\ c2s' = [c2s EXCEPT ![g] = SelectSeq(@, LAMBDA m : m.t # "hello")]
     /\ held' = [held EXCEPT ![g] = FALSE]
-    /\ UNCHANGED <<win, talk, ctr, spawns, sIn, nTalks>>
+    /\ UNCHANGED <<win, talk, ctr, spawns, sIn, nTalks, loading, nLoads>>
 
 Rejoin(g) ==
-    /\ cState[g] = "out"
+    /\ cState[g] = "out" /\ Runs(g)
     /\ cState' = [cState EXCEPT ![g] = "joining"]
     /\ c2s' = [c2s EXCEPT ![g] = @ \o <<MHello(g)>>]
-    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, s2c, nDrops, nTalks, held>>
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, s2c, nDrops, nTalks, held, loading, nLoads>>
+
+\* A loading screen (a door, fast travel) or a stall comes up in g, and goes. A save's load is not this: it clears the
+\* book and settles what runs (Spawns::OnGameLoaded), left out.
+LoadStart(g) ==
+    /\ Runs(g) /\ nLoads < MaxLoads
+    /\ loading' = [loading EXCEPT ![g] = TRUE]
+    /\ nLoads' = nLoads + 1
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held>>
+LoadEnd(g) ==
+    /\ loading[g]
+    /\ loading' = [loading EXCEPT ![g] = FALSE]
+    /\ UNCHANGED <<own, win, settled, hurt, unsettled, talk, book, num, ctr, copy, spawns, sIn, cState, c2s, s2c, nDrops, nTalks, held, nLoads>>
 
 -----------------------------------------------------------------------------
 Next ==
@@ -373,6 +400,7 @@ Next ==
         \/ RecvSpawned(g) \/ RecvOwner(g) \/ RecvWelcome(g) \/ HoldEnd(g)
         \/ SrvReport(g) \/ SrvRelease(g) \/ SrvHello(g)
         \/ ServerDrop(g) \/ ClientDrop(g) \/ Rejoin(g)
+        \/ LoadStart(g) \/ LoadEnd(g)
 
 Spec == Init /\ [][Next]_vars
 
@@ -409,7 +437,7 @@ Quiescent ==
     /\ \A g \in Games :
           /\ cState[g] = "in" /\ sIn[g] /\ c2s[g] = << >> /\ s2c[g] = << >>
           /\ own[g] \notin {"seen", "offered"}
-          /\ ~talk[g] /\ ~held[g]
+          /\ ~talk[g] /\ ~held[g] /\ Runs(g)
           /\ Live(g) => (~win[g] \/ settled[g] \/ hurt[g])
     /\ ~\E g, h \in Games : ENABLED Place(g, h)
 

@@ -56,15 +56,16 @@ public:
 	{
 		kAdded,
 		kRepeat,     // the same drop reported again (its nonce): the one kept is the answer
-		kFull,       // the session has Limits::lying
-		kOwnerFull,  // this player has Limits::perOwner lying
+		kFull,       // the session has Limits::lying, none of it a loose drop lying there that could make way
+		kOwnerFull,  // this player has Limits::perOwner lying, none of it a loose drop lying there that could make way
 		kInvalid,    // no nonce
 	};
 
 	struct Added
 	{
 		Outcome                               outcome = Outcome::kInvalid;
-		std::optional<Protocol::DroppedItem> drop;  // as kept: kAdded and kRepeat
+		std::optional<Protocol::DroppedItem> drop;     // as kept: kAdded and kRepeat
+		std::vector<Protocol::DropGone>      evicted;  // kAdded at a cap: the oldest drops that made way (gone for everyone)
 	};
 
 	// What a game's record changed (Reconcile).
@@ -117,11 +118,24 @@ public:
 				return { Outcome::kRepeat, std::nullopt };  // taken already: nothing to answer
 			}
 		}
-		if (lying.size() + offers.size() >= limits.lying) {
-			return { Outcome::kFull, std::nullopt };
-		}
-		if (LyingOf(a_owner) >= limits.perOwner) {
-			return { Outcome::kOwnerFull, std::nullopt };
+		// At a cap, the oldest loose drop lying there makes way, gone for everyone: the owner's own at their cap, anyone's
+		// at the session's. A player who drops a lot (junk to shed weight) and never picks it up fills their cap in a long
+		// playthrough, the drops kept with the session; refusing every drop after that would leave each lying in its
+		// dropper's world alone, unseen by the others (GitHub #805). Never an offer (its item is still in its dropper's
+		// world, and a game has fewer waiting than the cap: Drops' MAX_PENDING) nor a gift (in a container, Gifts').
+		std::vector<Protocol::DropGone> evicted;
+		for (;;) {
+			const bool ownerFull = LyingOf(a_owner) >= limits.perOwner;
+			const bool full = lying.size() + offers.size() >= limits.lying;
+			if (!ownerFull && !full) {
+				break;
+			}
+			const auto oldest = std::ranges::find_if(lying, [&](const auto& a_entry) { return a_entry.second.holder == 0 && (!ownerFull || a_entry.second.ownerId == a_owner); });
+			if (oldest == lying.end()) {
+				return { full ? Outcome::kFull : Outcome::kOwnerFull, std::nullopt, std::move(evicted) };
+			}
+			evicted.push_back({ oldest->first, 0 });
+			lying.erase(oldest);
 		}
 		a_item.dropId = nextId++;
 		a_item.ownerId = a_owner;
@@ -129,7 +143,7 @@ public:
 		a_item.ownerCharacter = CharacterOf(a_owner);
 		a_item.takerCharacter = 0;
 		offers.emplace(a_item.dropId, a_item);
-		return { Outcome::kAdded, a_item };
+		return { Outcome::kAdded, a_item, std::move(evicted) };
 	}
 
 	// a_owner's game swapped the item it dropped for a copy: the offer lies there for anyone now (to be told to the others).

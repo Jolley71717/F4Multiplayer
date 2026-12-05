@@ -18,6 +18,8 @@ LoosePickup_Calm.cfg              LoosePickup  5   pass
 LoosePickup_Race.cfg              LoosePickup  5   violates NoDupeAtRest
 LoosePickup_Offline.cfg           LoosePickup  5   violates NoDupeAtRest
 LoosePickup_Budget.cfg            LoosePickup  5   violates NoDupeAtRest
+ItemPickup_Cap.cfg                ItemPickup   5   violates GivenAtRest
+ItemPickup_FixCap.cfg             ItemPickup   5   pass
 ItemPickup_Fixed.cfg              ItemPickup   30  pass
 # JoinSync and ContainerDoor (README.md, their sections)
 JoinSync_Calm.cfg                  JoinSync       2   pass
@@ -121,6 +123,10 @@ EncounterRuns_RejoinApart.cfg     EncounterRuns  1   violates OneRunPerSpotAtRes
 EncounterRuns_RejoinApartSame.cfg EncounterRuns  1   violates SameRunsEverywhereAtRest
 EncounterRuns_RejoinBothOut.cfg   EncounterRuns  2   violates OneRunPerSpotAtRest
 EncounterRuns_RejoinNoContact.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Load.cfg            EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixLoad.cfg         EncounterRuns  1   pass
+EncounterRuns_FixLoad3.cfg        EncounterRuns  2   pass
+EncounterRuns_FixLoad4.cfg        EncounterRuns  2   pass
 # Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
 NpcBlow_Calm.cfg                  NpcBlow      1   pass
 NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest

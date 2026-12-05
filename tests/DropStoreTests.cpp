@@ -195,6 +195,56 @@ TEST("drop store: one player can't fill the session, nor everyone together beyon
 	CHECK(store.Add(ALICE, Gun(3)).outcome == DropStore::Outcome::kAdded);
 }
 
+TEST("drop store: at a player's cap their oldest drop lying there makes way, gone for everyone (GitHub #805)")
+{
+	DropStore store{ DropStore::Limits{ .lying = 10, .taken = 10, .perOwner = 2 } };
+	const auto first = Laid(store, ALICE, Gun(1));
+	const auto second = Laid(store, ALICE, Gun(2));
+	const auto bobs = Laid(store, BOB, Gun(1));
+	const auto added = store.Add(ALICE, Gun(3));
+	REQUIRE(added.outcome == DropStore::Outcome::kAdded);
+	REQUIRE(added.drop);
+	REQUIRE(added.evicted.size() == 1);
+	CHECK(added.evicted[0].dropId == first);
+	CHECK(added.evicted[0].takerId == 0);
+	CHECK(store.Find(first) == nullptr);
+	CHECK(store.Find(second) != nullptr);
+	CHECK(store.Find(bobs) != nullptr);  // another player's drop never makes way at Alice's cap
+	CHECK(store.LyingOf(ALICE) == 2);
+	// The same drop reported again is the one kept, and nothing more goes.
+	const auto again = store.Add(ALICE, Gun(3));
+	CHECK(again.outcome == DropStore::Outcome::kRepeat);
+	CHECK(again.evicted.empty());
+	// A drop that made way can't be taken.
+	CHECK(!store.Take(BOB, first));
+}
+
+TEST("drop store: an offer or a gift never makes way: with only those at the cap, the drop is refused")
+{
+	DropStore store{ DropStore::Limits{ .lying = 10, .taken = 10, .perOwner = 2 } };
+	CHECK(store.Add(ALICE, Gun(1)).outcome == DropStore::Outcome::kAdded);  // offers: their items still in Alice's world
+	auto gift = Gun(2);
+	gift.holder = 0x0001F00D;
+	Laid(store, ALICE, gift);
+	const auto refused = store.Add(ALICE, Gun(3));
+	CHECK(refused.outcome == DropStore::Outcome::kOwnerFull);
+	CHECK(refused.evicted.empty());
+	CHECK(store.LyingOf(ALICE) == 2);
+}
+
+TEST("drop store: at the session's cap the oldest loose drop of anyone's makes way")
+{
+	DropStore store{ DropStore::Limits{ .lying = 2, .taken = 10, .perOwner = 10 } };
+	const auto bobs = Laid(store, BOB, Gun(1));
+	const auto alices = Laid(store, ALICE, Gun(1));
+	const auto added = store.Add(CAROL, Gun(1));
+	REQUIRE(added.outcome == DropStore::Outcome::kAdded);
+	REQUIRE(added.evicted.size() == 1);
+	CHECK(added.evicted[0].dropId == bobs);
+	CHECK(store.Find(alices) != nullptr);
+	CHECK(store.LyingCount() == 1);
+}
+
 TEST("drop store: takes are remembered up to the cap, the oldest forgotten first")
 {
 	DropStore store{ DropStore::Limits{ .lying = 10, .taken = 2, .perOwner = 10 } };
