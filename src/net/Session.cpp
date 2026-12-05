@@ -86,6 +86,8 @@
 #include "game/VatsTargets.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
+#include "Log.h"
+#include "net/HostStart.h"
 #include "net/Identity.h"
 #include "net/ModDiff.h"
 #include "net/NameChoice.h"
@@ -157,6 +159,14 @@ namespace Session
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
+		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
+		HostStart::Tracker hostStart;
+
+		std::optional<std::filesystem::path> HostMarker()
+		{
+			const auto folder = Identity::DataFolder();
+			return folder ? std::optional{ HostStart::MarkerPath(*folder, Config::Get().devChannel) } : std::nullopt;
+		}
 
 		// The character whose session we host, and the one our game joined with (see CharacterBinding).
 		constexpr auto                    CHARACTER_CHECK_INTERVAL = 1s;
@@ -193,6 +203,55 @@ namespace Session
 		void Notify(std::string_view a_key, std::initializer_list<Text::Arg> a_args = {})
 		{
 			Say(Text::Format(a_key, a_args), Text::FormatEnglish(a_key, a_args));
+		}
+
+		void DoHostSteps(const HostStart::Steps& a_steps)
+		{
+			if (a_steps.writeMarker) {
+				if (const auto marker = HostMarker(); !marker || !HostStart::WriteMarker(*marker)) {
+					REX::WARN("Session: the hosting marker could not be written; a crash while hosting starts would leave bHost as it is");
+				}
+			}
+			if (a_steps.removeMarker) {
+				if (const auto marker = HostMarker(); marker && !HostStart::RemoveMarker(*marker)) {
+					REX::WARN("Session: the hosting marker could not be removed; the next launch will turn bHost off");
+				}
+			}
+			if (a_steps.rememberHost) {
+				// Hosting works: the next launch hosts again (Host a session's wish, kept until now).
+				Config::Mutable().host = true;
+				Config::Write("bHost", "true");
+				REX::INFO("Session: hosting works; bHost = true written, so the next launch hosts again");
+			}
+		}
+
+		// At launch, before anything hosts: bHost from a start that never got going goes off (HostStart::Decide).
+		void CheckLastHostStart()
+		{
+			const auto marker = HostMarker();
+			const bool markerThere = marker && HostStart::MarkerThere(*marker);
+			std::optional<std::string> lastCrash;
+			if (const auto& log = Log::Path(); !log.empty()) {
+				try {
+					lastCrash = HostStart::LastLaunchCrash(log.parent_path(), ReportBundle::Utf8(log.filename()));
+				} catch (const std::exception& e) {
+					REX::WARN("Session: couldn't look for the last launch's crash report ({})", e.what());
+				}
+			}
+			const auto decided = HostStart::Decide(Config::Get().host, markerThere, lastCrash);
+			if (markerThere) {
+				REX::INFO("Session: the last launch's hosting never got going (its marker is there){}", Config::Get().host ? "" : "; bHost was off");
+				HostStart::RemoveMarker(*marker);
+			}
+			if (decided == HostStart::AtLaunch::kAsSet) {
+				return;
+			}
+			Config::Mutable().host = false;
+			Config::Write("bHost", "false");
+			const bool unfinished = decided == HostStart::AtLaunch::kUnfinished;
+			REX::WARN("Session: bHost turned off: {}. Host a session in the menu hosts again, and is remembered once it works",
+				unfinished ? "the last launch closed while hosting started" : "the last launch, of an older version, crashed with bHost on and no friend in the session");
+			Notify(unfinished ? "session.host_off_unfinished" : "session.host_off_after_crash", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 		}
 
 		// FNV-1a over the load order, so players with different mods are told up front. The free high-resolution
@@ -532,6 +591,9 @@ namespace Session
 					}
 					welcomed = true;
 					welcomedTo = msg->sessionId;
+					if (hostedServer) {
+						DoHostSteps(hostStart.Welcomed());  // our own server let our game in: hosting works, and is remembered
+					}
 					const auto empty = keptFor.Welcome(msg->sessionId);  // what was kept is another session's: none of it goes here
 					if (empty.world) {
 						worldOut.NewSession();
@@ -1333,19 +1395,19 @@ namespace Session
 		{
 			// A friend's invite accepted (or Join Game) while we host: Steam turned it down, and only the log said so.
 			if (Steam::TakeRefusedJoin()) {
-				Notify("session.hosting_cant_join");
+				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			}
 			const auto target = Steam::TakeJoinTarget();
 			if (!target) {
 				return;
 			}
 			if (hostedServer) {
-				Notify("session.hosting_cant_join");
+				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 				return;
 			}
 			// bHost waiting for our world: the hosting would take us back from the friend's game.
 			if (Config::Get().host) {
-				Notify("session.host_waits_for_world");
+				Notify("session.host_waits_for_world", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 				return;
 			}
 			const auto address = SteamTransport::FormatAddress(*target);
@@ -1441,12 +1503,14 @@ namespace Session
 				settings.transport == "auto" ? " (only direct UDP, sTransport = enet, can work)" : "");
 		}
 
+		// Before anything reads bHost: a last launch that closed while hosting started turns it off (HostStart.h).
+		CheckLastHostStart();
 		// With bHost, hosting starts once our own world is there (see Frame), and StartHosting points us at it.
 		serverAddress = settings.host ? std::string{} : settings.serverAddress;
 		client = &ConnectionFor(serverAddress);
 	}
 
-	std::string StartHosting()
+	std::string StartHosting(bool a_remember)
 	{
 		if (hostedServer) {
 			return {};
@@ -1465,6 +1529,8 @@ namespace Session
 			return Text::Get(key);
 		}
 		const auto& settings = Config::Get();
+		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
+		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
 			REX::INFO("{}", a_line);
 		});
@@ -1508,6 +1574,7 @@ namespace Session
 		}
 		if (!hostedServer->Start(options, std::move(extra))) {
 			hostedServer.reset();
+			DoHostSteps(hostStart.Ended(a_remember));  // no crash: the next launch needn't hear of it
 			REX::INFO("Session: can't host: {}", Text::FormatEnglish("host.err_port", { { "port", settings.port } }));
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
@@ -1532,8 +1599,10 @@ namespace Session
 		return {};
 	}
 
-	void StopHosting()
+	void StopHosting(bool a_byPlayer)
 	{
+		// The start is over without a crash; by the player, a menu Host not yet remembered is not remembered now.
+		DoHostSteps(hostStart.Ended(a_byPlayer));
 		if (!hostedServer) {
 			return;
 		}
@@ -1793,7 +1862,7 @@ namespace Session
 			}
 			switch (step) {
 			case CharacterBinding::Step::kStopHosting:
-				StopHosting();
+				StopHosting(false);
 				Notify("session.character_changed_host");
 				break;
 			case CharacterBinding::Step::kStartHosting:
@@ -2213,6 +2282,7 @@ namespace Session
 			hostedServer->Stop();  // its thread writes the session file before it ends
 			hostedServer.reset();
 		}
+		DoHostSteps(hostStart.Ended(false));  // quitting while hosting started is no crash: the next launch hosts as set
 		if (steamMode) {
 			Steam::StopHosting();
 		}
@@ -2263,7 +2333,7 @@ namespace Session
 			[a_newGame](CharacterBinding::Step a_step) {
 				WorkshopSync::OnWorldGone();
 				if (a_step == CharacterBinding::Step::kStopHosting) {
-					StopHosting();
+					StopHosting(false);
 					Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
 				} else {
 					Leave();
@@ -2376,12 +2446,12 @@ namespace Session
 	{
 		// Our own game would be pointed away from its own server.
 		if (hostedServer) {
-			Notify("session.hosting_cant_join");
+			Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			return;
 		}
 		// (As for a Steam join: with bHost, our hosting starts once we're in the world, and would take us back.)
 		if (Config::Get().host) {
-			Notify("session.host_waits_for_world");
+			Notify("session.host_waits_for_world", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			return;
 		}
 		SwitchServer(std::move(a_address));

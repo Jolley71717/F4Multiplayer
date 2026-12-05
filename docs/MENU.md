@@ -37,9 +37,17 @@ depend on the state:
 | Hosting | Invite friends (Steam lobby open), Host controls, Stop hosting, Settings, Close (with More) |
 
 - *Host a session* starts the session server in your game, as `bHost = true` does at startup, with
-  the transport and settings from the ini, and connects your game to it. It also writes
-  `bHost = true` to the ini, so the next time the game starts it hosts again; *Stop hosting* writes
-  `bHost = false`. If the port can't be bound, the main page says so.
+  the transport and settings from the ini, and connects your game to it. Once your own game is
+  welcomed by that server it writes `bHost = true` to the ini, so the next time the game starts it
+  hosts again; never before, so a start that crashes doesn't host again at every launch
+  (`net/HostStart.h`). *Stop hosting* writes `bHost = false`. If the port can't be bound, the main
+  page says so.
+- A start (the menu's or `bHost`'s at world load) leaves `F4Multiplayer_hosting.txt` beside the
+  sessions until our game is welcomed or the start ends without a crash. A launch that finds it turns
+  `bHost` off and says so ("hosting didn't finish starting last time"); so does one after an older
+  version's crash with `bHost` on and nobody else in the session (its crash report says). A friend's
+  invite or Join Game refused while `bHost` is on names the way out: *Stop hosting* in the menu, or
+  `bHost = false`.
 - *Invite friends* opens the Steam overlay's invite dialog for your lobby (what the overlay's
   "Invite to Game" does).
 - *Stop hosting* disconnects everyone and closes the lobby.

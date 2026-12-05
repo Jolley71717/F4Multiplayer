@@ -211,7 +211,7 @@ namespace Steam
 				return;
 			}
 			if (hosting) {
-				Note("can't join another game while hosting (set bHost = false to join friends)");
+				Note("can't join another game while hosting (Stop hosting first)");
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}

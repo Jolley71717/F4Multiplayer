@@ -16,8 +16,10 @@ session.file_other_save = Multijogador: a sessão co-op salva é de outro save, 
 session.file_rename_failed = Multijogador: não foi possível renomear o arquivo da sessão co-op salva (o log diz o motivo)
 session.banned = Multijogador: o anfitrião baniu você da sessão
 session.disconnected = Multijogador: desconectado
-session.hosting_cant_join = Multijogador: hospedando. Defina bHost = false para entrar no jogo de amigos.
-session.host_waits_for_world = Multijogador: este jogo hospeda assim que você entrar no mundo (bHost). Pare de hospedar no menu para entrar no jogo de amigos.
+session.hosting_cant_join = Multijogador: você está hospedando, então não pode entrar no jogo de amigos. Escolha primeiro Parar de hospedar no menu {key}.
+session.host_waits_for_world = Multijogador: este jogo está configurado para hospedar (bHost = true em F4Multiplayer.ini), então não pode entrar no jogo de amigos. Escolha Parar de hospedar no menu {key} ou defina bHost = false.
+session.host_off_unfinished = Multijogador: da última vez a hospedagem não terminou de iniciar (o jogo fechou antes), então este jogo não vai hospedar sozinho. Escolha Hospedar sessão no menu {key} para hospedar.
+session.host_off_after_crash = Multijogador: da última vez o jogo travou enquanto você hospedava sem mais ninguém, então este jogo não vai hospedar sozinho. Escolha Hospedar sessão no menu {key} para hospedar.
 session.no_answer = Multijogador: nenhuma resposta desse endereço. Confira o endereço, se o anfitrião está hospedando e se o firewall e o roteador dele liberam a porta UDP {port}. Continuando a tentar.
 session.bad_name = Multijogador: o nome não foi encontrado. Confira a grafia.
 session.joining_friend = Multijogador: entrando no jogo do seu amigo

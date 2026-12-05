@@ -149,7 +149,8 @@ you pick another.
   (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
   `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
-- *Host a session* and *Stop hosting* set `bHost`; *Host controls* sets `bDirectJoin`.
+- *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
+  clears it; *Host controls* sets `bDirectJoin`.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
@@ -762,7 +763,8 @@ without it they last until it stops.
   "address library needs to be updated"). If F1
   works but accepting the invite still does nothing, close any other Bethesda game that is running
   (Fallout 76, even minimized, can take the join), then restart Steam and try again.
-- "you're hosting": only the host sets `bHost = true`.
+- "you're hosting, so you can't join friends": pick *Stop hosting* in the F1 menu first; only the host
+  sets `bHost = true`.
 - "The host isn't in the game yet": the host's game is at the main menu, loading, or in Vault 111's
   opening. Your game keeps trying and joins once the host is in.
 - "you loaded another character": the session belongs to the character you played it with. Load
@@ -770,8 +772,12 @@ without it they last until it stops.
 - "the host is in another session now": your game lost its connection and, trying again, found the
   host playing another character (or a fresh session). It leaves rather than mix that session into
   your save; join again from the menu if you want to play in it.
-- "this game hosts once you're in the world": `bHost` is on, so this game can't join friends. Pick
-  Stop hosting in the menu (or set `bHost = false`) first.
+- "this game is set to host ... so it can't join friends": `bHost` is on, so this game can't join
+  friends. Pick *Stop hosting* in the F1 menu (or set `bHost = false` in `F4Multiplayer.ini`) first.
+- "hosting didn't finish starting last time" or "the game crashed last time while hosting": the
+  game closed while hosting was starting (or crashed while you hosted alone, with an older version),
+  so the mod turned `bHost` off rather than host again at every start. Pick *Host a session* in the
+  F1 menu to host; it is remembered for the next start once your own game is in the session.
 
 ---
 

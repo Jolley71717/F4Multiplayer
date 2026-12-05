@@ -21,8 +21,10 @@ session.file_other_save = マルチプレイ：保存されたCo-opセッショ�
 session.file_rename_failed = マルチプレイ：保存されたCo-opセッションのファイル名を変更できませんでした（理由はログを参照）
 session.banned = マルチプレイ：ホストによりセッションから追放されました
 session.disconnected = マルチプレイ：切断されました
-session.hosting_cant_join = マルチプレイ：ホスト中です。参加するにはbHost = falseにしてください
-session.host_waits_for_world = マルチプレイ：ワールドに入るとホストを開始します（bHost）。参加するにはメニューでホストを停止してください
+session.hosting_cant_join = マルチプレイ：ホスト中のため、フレンドに参加できません。先に{key}メニューで「ホストを停止」を選んでください
+session.host_waits_for_world = マルチプレイ：このゲームはホストする設定です（F4Multiplayer.iniのbHost = true）。フレンドに参加するには{key}メニューで「ホストを停止」を選ぶか、bHost = falseにしてください
+session.host_off_unfinished = マルチプレイ：前回はホストの開始が終わる前にゲームが終了したため、今回は自動でホストしません。ホストするには{key}メニューで「セッションをホスト」を選んでください
+session.host_off_after_crash = マルチプレイ：前回は誰も参加していないホスト中にゲームがクラッシュしたため、今回は自動でホストしません。ホストするには{key}メニューで「セッションをホスト」を選んでください
 session.no_answer = マルチプレイ: そのアドレスから応答がありません。アドレスが正しいか、ホストがホスト中か、ファイアウォールとルーターがUDPポート{port}を通しているかを確認してください。再試行を続けます。
 session.bad_name = マルチプレイ: その名前が見つかりません。つづりを確認してください。
 session.joining_friend = マルチプレイ：フレンドのゲームに参加中

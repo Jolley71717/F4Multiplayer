@@ -20,8 +20,10 @@ session.file_other_save = Multijoueur : la session coop sauvegardée appartient 
 session.file_rename_failed = Multijoueur : le fichier de la session coop sauvegardée n'a pas pu être renommé (le journal dit pourquoi)
 session.banned = Multijoueur : l'hôte vous a banni de la session
 session.disconnected = Multijoueur : déconnecté
-session.hosting_cant_join = Multijoueur : vous hébergez. Réglez bHost sur false pour rejoindre des amis.
-session.host_waits_for_world = Multijoueur : cette partie hébergera une fois en jeu (bHost). Arrêtez l'hébergement dans le menu pour rejoindre des amis.
+session.hosting_cant_join = Multijoueur : vous hébergez, vous ne pouvez donc pas rejoindre des amis. Choisissez d'abord Ne plus héberger dans le menu {key}.
+session.host_waits_for_world = Multijoueur : cette partie est réglée pour héberger (bHost = true dans F4Multiplayer.ini), elle ne peut donc pas rejoindre des amis. Choisissez Ne plus héberger dans le menu {key}, ou réglez bHost sur false.
+session.host_off_unfinished = Multijoueur : la dernière fois, l'hébergement n'a pas fini de démarrer (le jeu s'est fermé avant), cette partie n'hébergera donc pas d'elle-même. Choisissez Héberger une session dans le menu {key} pour héberger.
+session.host_off_after_crash = Multijoueur : la dernière fois, le jeu a planté pendant que vous hébergiez sans personne d'autre, cette partie n'hébergera donc pas d'elle-même. Choisissez Héberger une session dans le menu {key} pour héberger.
 session.no_answer = Multijoueur : aucune réponse de cette adresse. Vérifie l'adresse, que l'hôte héberge bien, et que son pare-feu et son routeur laissent passer le port UDP {port}. Nouvel essai en cours.
 session.bad_name = Multijoueur : le nom est introuvable. Vérifie l'orthographe.
 session.joining_friend = Multijoueur : vous rejoignez votre ami

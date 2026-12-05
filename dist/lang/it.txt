@@ -17,8 +17,10 @@ session.file_other_save = Multiplayer: la sessione co-op salvata è di un altro 
 session.file_rename_failed = Multiplayer: non è stato possibile rinominare il file della sessione co-op salvata (il log spiega perché)
 session.banned = Multiplayer: l'host ti ha bandito dalla sessione
 session.disconnected = Multiplayer: disconnesso
-session.hosting_cant_join = Multiplayer: stai ospitando. Imposta bHost = false per unirti agli amici.
-session.host_waits_for_world = Multiplayer: questa partita ospiterà appena sarai nel mondo (bHost). Smetti di ospitare dal menu per unirti agli amici.
+session.hosting_cant_join = Multiplayer: stai ospitando, quindi non puoi unirti agli amici. Scegli prima Smetti di ospitare nel menu {key}.
+session.host_waits_for_world = Multiplayer: questa partita è impostata per ospitare (bHost = true in F4Multiplayer.ini), quindi non può unirsi agli amici. Scegli Smetti di ospitare nel menu {key}, oppure imposta bHost = false.
+session.host_off_unfinished = Multiplayer: l'ultima volta l'hosting non ha finito di avviarsi (il gioco si è chiuso prima), quindi questa partita non ospiterà da sola. Scegli Ospita una sessione nel menu {key} per ospitare.
+session.host_off_after_crash = Multiplayer: l'ultima volta il gioco è andato in crash mentre ospitavi senza nessun altro, quindi questa partita non ospiterà da sola. Scegli Ospita una sessione nel menu {key} per ospitare.
 session.no_answer = Multigiocatore: nessuna risposta da quell'indirizzo. Controlla l'indirizzo, che l'host stia ospitando e che il suo firewall e il suo router lascino passare la porta UDP {port}. Si continua a provare.
 session.bad_name = Multigiocatore: il nome non è stato trovato. Controlla come è scritto.
 session.joining_friend = Multiplayer: entri nella partita del tuo amico

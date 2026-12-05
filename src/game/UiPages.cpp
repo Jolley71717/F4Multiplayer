@@ -414,15 +414,15 @@ namespace UiPages
 		void Host()
 		{
 			std::string failed;
-			if (const auto error = Session::StartHosting(); !error.empty()) {
+			// Remembered (bHost = true in the ini, so the next launch hosts again) only once our own game is in the session:
+			// a start that crashes must not host again at every launch (Session::StartHosting).
+			if (const auto error = Session::StartHosting(true); !error.empty()) {
 				failed = Text::Format("menu.host_failed", { { "error", error } });
 				if (!inPanel) {
 					notice = failed;
 				}
 			} else {
-				// As bHost would at startup, and remembered: next time the game starts, it hosts again.
-				Config::Mutable().host = true;
-				Config::Write("bHost", "true");
+				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
 			}
 			nextPage.keepRow = inPanel;
 			ShowMain();
@@ -1012,10 +1012,10 @@ namespace UiPages
 		{
 			switch (Session::JoinAddress(a_address)) {
 			case Session::JoinError::kHosting:
-				Popup(Text::Get("session.hosting_cant_join"));
+				Popup(Text::Format("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }));
 				return;
 			case Session::JoinError::kHostWaits:
-				Popup(Text::Get("session.host_waits_for_world"));
+				Popup(Text::Format("session.host_waits_for_world", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }));
 				return;
 			case Session::JoinError::kNone:
 				break;

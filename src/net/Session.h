@@ -33,10 +33,14 @@ namespace Session
 
 	// The in-game menu: hosting and leaving while playing, and what to show.
 	// Starts the session server in this game (as bHost does once in the world) and connects to it. Returns
-	// what went wrong, or "" when it's up. Not in the opening.
-	[[nodiscard]] std::string StartHosting();
-	// Stops the hosted server; everyone in it is disconnected.
-	void StopHosting();
+	// what went wrong, or "" when it's up. Not in the opening. a_remember (the menu's Host a session): bHost = true is
+	// written to the ini once our own game is welcomed by the server, so the next launch hosts again; never before, so a
+	// start that crashes leaves bHost as it was (net/HostStart.h).
+	[[nodiscard]] std::string StartHosting(bool a_remember = false);
+	// Stops the hosted server; everyone in it is disconnected. a_byPlayer: the player's Stop hosting (a menu Host whose
+	// start hasn't worked yet is then never remembered); false: the game's own stop (another character), whose next start
+	// still remembers it.
+	void StopHosting(bool a_byPlayer = true);
 
 	// Turns "join by address" on or off for a host who uses Steam: while hosting, the UDP port is opened (or closed) on this
 	// PC's addresses beside the running session, so nobody in it is dropped but those who came in by address. Written to the
