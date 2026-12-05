@@ -1,7 +1,7 @@
 {
- "release": "0.29.2",
+ "release": "0.29.3",
  "known_issues": [],
- "updated": "2026-12-05T07:53:56+00:00",
+ "updated": "2026-12-05T17:21:09+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -632,8 +632,8 @@
    "title": "Encounters: the give-way window runs in real time through a stall or loading screen, so both runs stay",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Model confirms the window runs through a loading screen; fix pauses it while no frames run",
+   "stage": 7,
+   "note": "Shipped in 0.29.3 (2026-12-05)",
    "pr": 828
   },
   {
@@ -1087,8 +1087,8 @@
    "title": "NPC takeover undoes the old runner's unshared blows (grenade then shot, or runner through a door)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 1,
+   "note": "Model corrected to the code: not a bug as modelled; narrow case left"
   },
   {
    "id": "66v4",
@@ -1112,8 +1112,9 @@
    "title": "Gear differs between games for an Atom Cat in power armor: a rifle in one player's game, a double-barrel shotgun in another's",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Reviewed; rig run next",
+   "pr": 831
   },
   {
    "id": "6b8p",
@@ -1808,7 +1809,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 2,
-   "note": "Draft PR 827: gifts in built containers (piece key holder, loose on scrap/store/lost, view closed before a copy goes); protocol change -> 0.30.0, session layout 48; unit tests + TLA+ BuiltGift; CI pending, not tested in a game",
+   "note": "Draft PR 827, CI green (Windows build, Linux unit tests, TLA+ BuiltGift). Protocol change -> 0.30.0, session layout 48. Rig test plan in the PR; not tested in a game.",
    "pr": 827
   },
   {
@@ -1912,8 +1913,9 @@
    "title": "Hit on an unrun NPC is undone when another game's offer to run it wins",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 3,
+   "note": "Reviewed; rig run next",
+   "pr": 834
   },
   {
    "id": "b5ii",
@@ -1996,9 +1998,9 @@
    "title": "Random encounters still show different NPCs in each player's game in a 4-player session",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Model with 3-4 games: one cause fixed (loading screens); talk, fights, named characters and rejoins remain as repro candidates",
-   "pr": 828
+   "stage": 2,
+   "note": "Loading-screen cause shipped in 0.29.3; the other 4-player paths are in PR 835 (reviewing)",
+   "pr": 835
   },
   {
    "id": "blbnw",
@@ -2461,6 +2463,14 @@
    "pr": 347
   },
   {
+   "id": "eclef",
+   "title": "TLA CI: SharedStorage_Race can report a different invariant first with several TLC workers (flaky)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ee4t",
    "title": "A spawn copy from a friend's encounter that dies only in our game is never raised",
    "kind": "bug",
@@ -2727,8 +2737,9 @@
    "title": "Combat feels off: choppy moments in fights, enemies don't take consistent damage from either player, and players take more damage than they should (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Reviewed; rig run next",
+   "pr": 834
   },
   {
    "id": "g6s5",
@@ -3467,8 +3478,8 @@
    "title": "A crash while hosting starts leaves bHost on: every launch hosts again and Steam joins are refused",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; in the next release",
+   "stage": 7,
+   "note": "Shipped in 0.29.3 (2026-12-05)",
    "pr": 823
   },
   {
@@ -5382,8 +5393,8 @@
    "title": "Joiner can't see the host's dropped items (the host sees the joiner's)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Found: the host's drops hit the server's 256-a-player cap and were refused; fix makes the oldest drop give way",
+   "stage": 7,
+   "note": "Shipped in 0.29.3 (2026-12-05)",
    "pr": 826
   },
   {
