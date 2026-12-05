@@ -255,6 +255,7 @@ workshop.shared.transfer_no_leader = L'hôte n'a pas l'aptitude Leader local : l
 workshop.shared.transfer_not_hosts = Ce colon n'appartient pas à l'hôte : il ne peut pas être envoyé dans les colonies de l'hôte
 workshop.shared.transfer_off = L'hôte ne laisse pas ses amis envoyer ses colons
 workshop.shared.transfer_host_away = L'hôte n'est pas dans cette colonie : ses colons ne peuvent pas être envoyés pour l'instant
+workshop.shared.send_theirs = Ce PNJ est à un autre joueur : seul son jeu peut l'envoyer dans une colonie
 drops.container_hint = Les armes et armures que vous mettez dans un conteneur restent dans votre partie uniquement. Pour en donner une à un ami, lâchez-la près de lui
 drops.not_given = Vos amis ne peuvent pas ramasser cet objet : il reste au sol dans votre partie uniquement
 drops.taken_first = Un ami l'a ramassé avant vous

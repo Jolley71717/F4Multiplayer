@@ -197,6 +197,30 @@ TEST("settler roster: the book keeps the latest list per settlement, says when i
 	CHECK(book.Benches() == SettlerRoster::MAX_BENCHES);
 }
 
+TEST("settler roster: the book says whether the host's game named a settler at any settlement, and lists each once")
+{
+	SettlerRoster::Book book;
+	CHECK(!book.Names(CODSWORTH));
+	CHECK(book.Named().empty());
+	CHECK((book.Take(BenchSettlers{ BENCH, { STURGES, CODSWORTH } })));
+	CHECK((book.Take(BenchSettlers{ OTHER, { RECRUIT, CODSWORTH } })));
+	CHECK(book.Names(CODSWORTH));
+	CHECK(book.Names(STURGES));
+	CHECK(book.Names(RECRUIT));
+	CHECK(!book.Names(0x0001A4D7));
+	CHECK(!book.Names(0));
+	CHECK((book.Named() == std::vector<std::uint32_t>{ CODSWORTH, STURGES, RECRUIT }));
+	// One gone from every list is no longer the host's word.
+	CHECK((book.Take(BenchSettlers{ BENCH, { STURGES } })));
+	CHECK(book.Names(CODSWORTH));
+	CHECK((book.Take(BenchSettlers{ OTHER, {} })));
+	CHECK(!book.Names(CODSWORTH));
+	CHECK((book.Named() == std::vector<std::uint32_t>{ STURGES }));
+	CHECK(book.Clear());
+	CHECK(!book.Names(STURGES));
+	CHECK(book.Named().empty());
+}
+
 TEST("settler roster: a friend's workshop mode offers Command on the host's settlers only at a settlement the host's game runs, and only for the command keyword")
 {
 	using SettlerRoster::Answer;

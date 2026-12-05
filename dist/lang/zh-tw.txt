@@ -251,6 +251,7 @@ workshop.shared.transfer_no_leader = 主機沒有「地方領袖」技能：建�
 workshop.shared.transfer_not_hosts = 這位定居者不屬於主機：不能送往主機的聚居地
 workshop.shared.transfer_off = 主機不允許好友派送其定居者
 workshop.shared.transfer_host_away = 主機不在這個聚居地：現在無法派送這裡的定居者
+workshop.shared.send_theirs = 這個NPC屬於另一位玩家：只有對方的遊戲能把它送往聚居地
 drops.container_hint = 放進容器的武器和護甲只留在你的遊戲裡。要送給好友，請在他們附近丟棄
 drops.not_given = 好友無法撿起這件物品：它只留在你遊戲裡的地上
 drops.taken_first = 好友先撿走了
