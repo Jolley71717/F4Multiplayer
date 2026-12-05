@@ -847,7 +847,10 @@ TEST("encounters: a window counts only the time in contact: a run rolled just be
 	CHECK(book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace) - 1s));
 	CHECK(!book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace)));
 	CHECK(book.RivalOf(LC01, welcome, resume + window - (2s + grace) - 1s));
-	CHECK(!book.RivalOf(LC01, welcome, resume + window - (2s + grace)));
+	// LC01's window is out here, but the friend's run is of the same encounter at its spot: ours gives way to it still.
+	const auto pastWindow = book.RivalOf(LC01, welcome, resume + window - (2s + grace));
+	REQUIRE(pastWindow);
+	CHECK(pastWindow->same);
 	CHECK(book.RivalOf(KMK01, welcome, resume + window - 1s));
 	CHECK(!book.RivalOf(KMK01, welcome, resume + window));
 	CHECK(book.Stands(KMK01, resume + window));
