@@ -3484,7 +3484,9 @@ namespace NpcSync
 		if (const auto it = mirrors.find(a_sessionId); it != mirrors.end() && it->second.registered == actor && it->second.registeredAt) {
 			sincePuppet = Clock::now() - *it->second.registeredAt;
 		}
-		return PlayerHits::ActsHere(Puppets::IsPuppet(actor), sincePuppet);
+		// IsRegistered, not IsPuppet: IsPuppet is true only for players' stand-ins, so every mirrored NPC read as acting here
+		// and its runner's blows on our stand-in were all ignored (the rig, 2026-12-05: taken=0 ignored=27 from a host's raider)
+		return PlayerHits::ActsHere(Puppets::IsRegistered(actor), sincePuppet);
 	}
 
 	std::string Describe()
