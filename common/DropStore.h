@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -36,7 +37,9 @@
 // An offer is never taken or listed, and goes when its dropper picked the item up again (Keep), or leaves (DropOffers): a
 // loose drop's then, as its dropper's game gives the item back to its world as it leaves. A gift's (a drop put in a
 // container, holder set: src/game/GiftBook.h) waits for its giver's next record instead, and is saved with the session:
-// their game gives nothing back on a link that went, so only its record says whether the item left its world.
+// their game gives nothing back on a link that went, so only its record says whether the item left its world. A gift
+// whose container goes for everyone (a built piece scrapped) falls loose where it stood (Loosen): the same drop, lying
+// loose from then on.
 //
 // Kept free of the server's loop so it can be tested; saved with the session (SessionFile).
 class DropStore
@@ -248,6 +251,49 @@ public:
 			++it;
 		}
 		out.changed = !out.withdrawn.empty() || !out.returned.empty() || !out.confirmed.empty();
+		return out;
+	}
+
+	// How far above its container's place a gift that falls loose lies (Loosen): the container's place is its foot, on the
+	// floor, and a loose copy is placed where its drop says.
+	static constexpr float LOOSE_LIFT = 10.0f;
+
+	// The container a_holder (with a_builder: a built holder's key as the book keeps it, Protocol::DroppedItem::holderBuilder;
+	// 0 for a plugin's reference) is gone for everyone: a piece players built, scrapped or lost from its builder's world, or a
+	// piece of the world scrapped. Its gifts fall loose where it stood (a_at: its last place, if known; else the place each
+	// gift was given at), a little above its foot, so no item goes with it: those lying there (returned: each is told to
+	// every game as a loose drop now, the same drop) and those taken (a give-back lays them loose). Never an offer: its
+	// giver's game still waits for it as a gift's, and it is loosened as it is laid (the server's check of each gift laid).
+	std::vector<Protocol::DroppedItem> Loosen(std::uint32_t a_holder, std::uint32_t a_builder, const std::optional<std::array<float, 3>>& a_at)
+	{
+		std::vector<Protocol::DroppedItem> out;
+		if (a_holder == 0) {
+			return out;
+		}
+		const auto loosen = [&](Protocol::DroppedItem& a_drop) {
+			if (a_drop.holder != a_holder || a_drop.holderBuilder != a_builder) {
+				return false;
+			}
+			if (a_at && Protocol::InWorld((*a_at)[0]) && Protocol::InWorld((*a_at)[1]) && Protocol::InWorld((*a_at)[2])) {
+				a_drop.x = (*a_at)[0];
+				a_drop.y = (*a_at)[1];
+				a_drop.z = (*a_at)[2];
+			}
+			if (Protocol::InWorld(a_drop.z + LOOSE_LIFT)) {
+				a_drop.z += LOOSE_LIFT;
+			}
+			a_drop.holder = 0;
+			a_drop.holderBuilder = 0;
+			return true;
+		};
+		for (auto& [id, drop] : lying) {
+			if (loosen(drop)) {
+				out.push_back(drop);
+			}
+		}
+		for (auto& [id, drop] : taken) {
+			loosen(drop);
+		}
 		return out;
 	}
 
