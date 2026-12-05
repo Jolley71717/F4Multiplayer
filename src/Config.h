@@ -269,6 +269,11 @@ namespace Config
 		// module+offset only, to F4Multiplayer-crash-<date>_<time>.txt next to the log and to the log (bCrashReport).
 		bool crashReport = true;
 
+		// The mod's calls into Windows' network and timer functions, and Steam's, go through the call guard
+		// (common/CallGuard.h): a register one of them changes and does not put back, which crashed a player's network
+		// thread, is put back and logged (bCallGuard). Off only to rule the guard out.
+		bool callGuard = true;
+
 		// What the log holds (sLogLevel): "info" (the default) or "debug", which adds the friend scans (by
 		// alias) and the lines characters say. HUD messages name players and are never logged. Applied by
 		// Load.
