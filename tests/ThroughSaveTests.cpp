@@ -231,6 +231,46 @@ TEST("through save: after the save only what is still the same reference under i
 	CHECK(book.TakeBack([](std::uint32_t) -> const void* { return nullptr; }).empty());
 }
 
+TEST("through save: a reference given back whose id is no longer the one it was kept under was let go of by the engine while kept")
+{
+	// The engine's let-go writes 0 into the id of a form with the flag and leaves its map entry (GitHub #810).
+	static_assert(ThroughSave::LetGoWhileKept(0xFF0021C7, 0));
+	static_assert(ThroughSave::LetGoWhileKept(0xFF0021C7, 0xFF0021C8));
+	// Still under its id: only the flag comes off.
+	static_assert(!ThroughSave::LetGoWhileKept(0xFF0021C7, 0xFF0021C7));
+	// Nothing is ever kept under no id (Book::Keep), so nothing is taken for one let go of.
+	static_assert(!ThroughSave::LetGoWhileKept(0, 0));
+	static_assert(!ThroughSave::LetGoWhileKept(0, 0xFF000001));
+}
+
+TEST("through save: of what the book gives back, only the one the engine let go of meanwhile is taken out of the map again")
+{
+	// What TakeFlagsOff sees: the map still has each kept reference under its id (TakeBack), and each one's id now, read
+	// through our hold. The copy's cell unloaded during the fast travel's loading screen: its id is 0.
+	struct Form
+	{
+		std::uint32_t id;
+	};
+	ThroughSave::Book book;
+	Form              copy{ 0xFF0021C7 }, standIn{ 0xFF001256 };
+	CHECK(book.Keep(copy.id, &copy, 0).has_value());
+	CHECK(book.Keep(standIn.id, &standIn, 0).has_value());
+	copy.id = 0;  // the engine's SetFormID(0, true) under the flag
+	std::unordered_map<std::uint32_t, const void*> map{ { 0xFF0021C7, &copy }, { 0xFF001256, &standIn } };
+	const auto back = book.TakeBack([&](std::uint32_t a_id) -> const void* {
+		const auto it = map.find(a_id);
+		return it != map.end() ? it->second : nullptr;
+	});
+	CHECK(back.size() == 2);
+	std::vector<std::uint32_t> taken;
+	for (const auto& entry : back) {
+		if (ThroughSave::LetGoWhileKept(entry.id, static_cast<const Form*>(entry.ref)->id)) {
+			taken.push_back(entry.id);
+		}
+	}
+	CHECK(taken.size() == 1 && taken[0] == 0xFF0021C7);
+}
+
 TEST("through save: a form's vtable is the game's only inside the game's image and aligned; a freed form's (null, the heap) is not")
 {
 	constexpr std::uintptr_t BEGIN = 0x7FF6'0000'0000, END = BEGIN + 0x0700'0000;

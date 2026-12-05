@@ -30,10 +30,20 @@
 //    with the bit (a temporary one is out of it already). So a reference freed while it has the bit stays in the map, a
 //    dangling pointer: the next look through the map (SaveGuard's sweep at the next save) calls into freed memory, and
 //    the save crashes (Fallout4.exe+5172F3 reading 5F0, a null vtable: GitHub #756).
+//  - The engine's letting go of a created reference (2228656, +C243E0: its cell unloading, ReleaseForm, a delete) calls
+//    RemoveFromDataStructures and then SetFormID(0, true) (vtable +208; TESForm::SetFormID, 2193151, +3135D0) at once,
+//    whoever still holds the reference. With the bit, the first leaves the map alone and the second only writes 0 into
+//    formID: the entry under the old id stays, and the id is never given back. Once the bit is off, nothing takes that
+//    entry out: ~TESForm's RemoveFromDataStructures looks for id 0. Freed later, it is a dangling entry all the same
+//    (GitHub #810: Puppets::Tick found its copy under its id and called IsDead into freed memory; a load's walk of the
+//    forms crashed in ObsoleteSaveCallback).
 // Hence each reference kept is also held (a strong reference, SaveGuard) until its bit is off: one deleted meanwhile, or
-// let go of by its cell or its holder, is freed only after that, and the engine takes it out of the map as usual. The bit
-// comes off when the save ends (kPostSaveGame), or at the next frame, save or load if no end was told; game threads may
-// run in between, so no one is to count on the window being short.
+// let go of by its cell or its holder, is freed only after that. One the engine let go of meanwhile (its formID no longer
+// the id it was kept under: LetGoWhileKept) has the engine's two steps done again once the bit is off, under its old id
+// (SaveGuard's TakeFlagsOff), so the map loses the entry and the id is given back, as without the bit. The bit comes off
+// when the save ends (kPostSaveGame), or at the next frame, save or load if no end was told; game threads may run in
+// between (a fast travel's autosave: the old cells unload during its loading screen), so no one is to count on the
+// window being short.
 namespace ThroughSave
 {
 	// TESForm::formFlags bit 14 (see above).
@@ -116,6 +126,14 @@ namespace ThroughSave
 	[[nodiscard]] constexpr bool MayKeep(bool a_created, bool a_placed, bool a_deleted, bool a_anchored)
 	{
 		return a_created && a_placed && !a_deleted && a_anchored;
+	}
+
+	// Whether the engine let go of a reference while it was kept (see above): its formID now (a_idNow, read through our hold)
+	// is no longer the id it was kept under (a_keptId), though the forms' map still has it there. The engine writes 0; any
+	// other change of id is taken the same way, as the map entry under the old id is left behind either way.
+	[[nodiscard]] constexpr bool LetGoWhileKept(std::uint32_t a_keptId, std::uint32_t a_idNow)
+	{
+		return a_keptId != 0 && a_idNow != a_keptId;
 	}
 
 	// The flags without the temporary bit, as they go back after the save.
