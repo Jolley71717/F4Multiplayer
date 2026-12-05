@@ -8,6 +8,7 @@
 #include "game/RadiantRules.h"
 #include "game/RadiantSync.h"
 #include "game/RemoteEdits.h"
+#include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/StageRules.h"
 #include "game/Story.h"
@@ -506,7 +507,7 @@ namespace EncounterRuns
 					}
 					continue;
 				}
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(fill.form)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(fill.form)) {
 					out.named.emplace_back(fill.alias, fill.form);
 					out.near = out.near || Near(ref);
 				}

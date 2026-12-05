@@ -1,6 +1,7 @@
 #include "game/GraphProbe.h"
 
 #include "game/GraphProbeRules.h"
+#include "game/SaveGuard.h"
 
 #include <array>
 #include <atomic>
@@ -261,7 +262,7 @@ namespace GraphProbe
 
 		RE::Actor* ActorOf(const Watch& a_watch)
 		{
-			const auto actor = a_watch.formId != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_watch.formId) : nullptr;
+			const auto actor = a_watch.formId != 0 ? SaveGuard::LookUp<RE::Actor>(a_watch.formId) : nullptr;
 			return actor && actor->Get3D() ? actor : nullptr;
 		}
 

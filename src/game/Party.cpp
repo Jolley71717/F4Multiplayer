@@ -1,6 +1,7 @@
 #include "game/Party.h"
 #include "game/ArmorFrames.h"
 
+#include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
 #include "CatchUpXp.h"
@@ -239,7 +240,7 @@ namespace Party
 			} else if (a_ping.kind == Protocol::PingKind::kItem && Protocol::IsShareableRef(a_ping.target)) {
 				id = a_ping.target;
 			}
-			const auto ref = id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) : nullptr;
+			const auto ref = id ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
 			return ref && ref->GetParentCell() && !ref->IsDeleted() && !ref->IsDisabled() ? ref : nullptr;
 		}
 
@@ -1278,7 +1279,7 @@ namespace Party
 		if (by == 0) {
 			return;
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_death.refId);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_death.refId);
 		const auto base = ref ? ref->GetObjectReference() : nullptr;
 		const auto victim = base ? std::string{ RE::TESFullName::GetFullName(*base) } : std::string{};
 		const auto killer = RemotePlayers::NameOf(by);  // none for our own player: no line for our own kills

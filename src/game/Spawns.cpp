@@ -491,7 +491,7 @@ namespace Spawns
 		// The deaths that wait (CopyKill::Book): each killed once it stands loaded in the world, tried again while it stands.
 		void TryKill(std::uint32_t a_local, Clock::time_point a_now)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && WorldSync::IsEssential(actor);
 			// Knocked down is not dead (CopyKill::LiesDead): it is killed all the same.
@@ -560,7 +560,7 @@ namespace Spawns
 			for (const auto id : theirs.Ids()) {
 				const auto heard = theirs.HeardAliveAfterDeath(id);
 				const auto local = theirs.LocalOf(id);
-				const auto actor = heard && !paired.contains(id) ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+				const auto actor = heard && !paired.contains(id) ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
 					continue;
 				}
@@ -1323,7 +1323,7 @@ namespace Spawns
 				}
 				// Loaded (its 3D in), so the scan still sees it: one unloaded is being let go of (NpcSync's release), and a
 				// report of it now would race the release and leave the server a spawn nobody runs. It is let go of here too.
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 				if (actor && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled() && actor->GetParentCell() && actor->Get3D()) {
 					const auto base = BaseToPlace(actor);
 					const auto at = SpotOf(actor);
@@ -1854,7 +1854,7 @@ namespace Spawns
 				if (theirs.IdOf(local) != 0) {
 					continue;
 				}
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 				const auto key = actor && !actor->IsDeleted() ? EncounterOf(actor) : AliasKey{};
 				if (key.quest == 0 || !QuestRunningHere(key.quest)) {
 					continue;
@@ -2338,7 +2338,7 @@ namespace Spawns
 
 	void RemoveFollowedActor(std::uint32_t a_local, std::uint32_t a_quest)
 	{
-		const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 		if (!actor || actor->IsDeleted() || !Protocol::IsSpawnRef(a_local) || theirs.IdOf(a_local) != 0 || NpcSync::IsOurCompanion(actor) || Leaving(a_local)) {
 			return;
 		}
@@ -2364,7 +2364,7 @@ namespace Spawns
 
 	bool DisableFollowed(std::uint32_t a_local, std::uint32_t a_quest)
 	{
-		const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 		if (!actor || actor->IsDeleted() || actor->IsDisabled() || actor->Get3D() || !Protocol::IsSpawnRef(a_local) || theirs.IdOf(a_local) != 0 ||
 			NpcSync::IsOurCompanion(actor) || Leaving(a_local) || !CreatedBy(actor, a_quest)) {
 			return false;
@@ -2405,7 +2405,7 @@ namespace Spawns
 		// as one only when what it names is a settlement's workbench in our game's files: otherwise it is a plain spawn
 		// here, placed as any.
 		if (SettlerSpawns::IsSettler(a_spawn.kind)) {
-			const bool workbench = WorkshopSync::IsWorkbenchAnchor(RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_spawn.quest));
+			const bool workbench = WorkshopSync::IsWorkbenchAnchor(SaveGuard::LookUp<RE::TESObjectREFR>(a_spawn.quest));
 			if (!workbench) {
 				++settlersVetoed;
 				if (settlersVetoed <= LOGGED) {
@@ -2618,7 +2618,7 @@ namespace Spawns
 			// A friend's copy of ours fell, while ours has a health with no end here (an infinite maximum: a script or the
 			// console made it immortal). Nothing fells it in our game, and a friend's damage on it is refused (DamageHold):
 			// it stands, as an essential one does.
-			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local); actor && !actor->IsDead(false) && WorldSync::HealthWithoutEnd(actor)) {
+			if (const auto actor = SaveGuard::LookUp<RE::Actor>(local); actor && !actor->IsDead(false) && WorldSync::HealthWithoutEnd(actor)) {
 				if (++endlessKept <= LOGGED) {
 					REX::INFO("Spawns: player {}'s copy of our {:08X} (spawn {:08X}) fell, but its health has no end here: it stands", a_death.playerId, local, a_death.refId);
 				}

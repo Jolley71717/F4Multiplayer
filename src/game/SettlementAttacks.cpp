@@ -9,6 +9,7 @@
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/RadiantSync.h"
+#include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/Story.h"
 #include "game/WorkshopSync.h"
@@ -258,7 +259,7 @@ namespace SettlementAttacks
 
 		RE::TESObjectREFR* Workbench(std::uint32_t a_id)
 		{
-			return a_id != 0 ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) : nullptr;
+			return a_id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(a_id) : nullptr;
 		}
 
 		// The workbench's settlement is 3D-loaded here: our player is there (CheckResolveAttack's own test).

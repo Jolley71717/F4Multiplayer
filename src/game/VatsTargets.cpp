@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/Companions.h"
 #include "game/Puppets.h"
+#include "game/SaveGuard.h"
 #include "game/VatsTargetRules.h"
 
 #include <array>
@@ -249,7 +250,7 @@ namespace VatsTargets
 			for (const auto id : Companions::FriendsCompanions()) {
 				// The engine is asked only of one that is here (deleted, disabled or with no 3D, VATS can't list it anyway): a
 				// friend's companion held while they are away can be in any cell, unloaded.
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
 				const bool here = actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D();
 				found.push_back({ id, here && player && actor->GetHostileToActor(player) });
 			}
@@ -304,7 +305,7 @@ namespace VatsTargets
 			if (IsVtable(object, RE::VTABLE::VATSMenuPrivate__VatsMenuObj[0]) && SnapshotMenu(object, &snapshot)) {
 				menuCount = snapshot.size;
 				for (std::uint32_t i = 0; i < snapshot.read; ++i) {
-					const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(snapshot.ids[i]);
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(snapshot.ids[i]);
 					auto       row = rowOf(ref, snapshot.ids[i], ref && player ? ref->data.location.GetDistance(player->data.location) : 0.0f);
 					row.current = i == snapshot.current;
 					menuRows.push_back(row);

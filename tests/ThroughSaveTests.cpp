@@ -1,9 +1,15 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ThroughSave.h"
 
+#include <atomic>
 #include <cstdint>
+#include <format>
 #include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
 #include <initializer_list>
 #include <unordered_map>
 #include <vector>
@@ -391,4 +397,160 @@ TEST("through save: holds still handed over when the list goes (a quit, no frame
 	// Leaked on purpose: the one only the list held is never freed, and the other is still held there as well.
 	CHECK(freed == 0);
 	CHECK(kept.use_count() == 2);
+}
+
+TEST("through save: a pin is taken only from a count above 0, and never touches the engine's bits above the count")
+{
+	static_assert(!ThroughSave::OneMore(0).has_value());                                // being destroyed: never raised again
+	static_assert(ThroughSave::OneMore(1) == 2u);
+	static_assert(ThroughSave::OneMore(0x400 | 3) == (0x400u | 4));                      // the handle's bit kept as it is
+	static_assert(!ThroughSave::OneMore(0x400).has_value());                             // the bit set, the count 0
+	static_assert(!ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK).has_value());       // full: one more would spill
+	static_assert(!ThroughSave::OneMore(0x400 | ThroughSave::REF_COUNT_MASK).has_value());
+
+	std::uint32_t word = 0x400 | 1;
+	CHECK(ThroughSave::TryPin(word));
+	CHECK(word == (0x400u | 2));
+	std::uint32_t dying = 0x400;
+	CHECK(!ThroughSave::TryPin(dying));
+	CHECK(dying == 0x400u);
+	std::uint32_t full = ThroughSave::REF_COUNT_MASK;
+	CHECK(!ThroughSave::TryPin(full));
+	CHECK(full == ThroughSave::REF_COUNT_MASK);
+}
+
+TEST("through save: a pin near the top of the count leaves room for its pointer's reference, the engine's bits never touched")
+{
+	// SaveGuard's PinLocked takes the pin (TryPin), then the strong pointer that keeps it (IncRefCount, unchecked), then
+	// lets the pin's own go: for a moment the count is two above where it was. One below the most the 10 bits hold, that
+	// second one would carry into the handle's bit.
+	static_assert(!ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK - 1).has_value());
+	static_assert(!ThroughSave::OneMore(0x400 | (ThroughSave::REF_COUNT_MASK - 1)).has_value());
+	static_assert(ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK - 2) == ThroughSave::REF_COUNT_MASK - 1);
+
+	for (std::uint32_t count = 1; count <= ThroughSave::REF_COUNT_MASK; ++count) {
+		std::uint32_t word = 0x400 | 0x800 | count;  // the engine's bits above the count, set
+		std::atomic_ref<std::uint32_t> counter{ word };
+		if (!ThroughSave::TryPin(word)) {
+			CHECK(count + ThroughSave::PIN_ROOM > ThroughSave::REF_COUNT_MASK);
+			CHECK(word == (0xC00u | count));
+			continue;
+		}
+		counter.fetch_add(1);  // the pointer's own (NiPointer's IncRefCount)
+		CHECK((word & ~ThroughSave::REF_COUNT_MASK) == 0xC00u);
+		CHECK((word & ThroughSave::REF_COUNT_MASK) == count + 2);
+		counter.fetch_sub(1);  // the pin's, let go of
+		CHECK(word == (0xC00u | (count + 1)));
+	}
+}
+
+TEST("through save: pins raced by the last let-go either hold the reference or find it gone, never bring it back")
+{
+	// One holder lets go (1 -> 0: the destructor's turn) while another thread pins: the pin wins (2, then 1 after the
+	// let-go) or finds 0 and takes nothing. Never a pin on a count that reached 0.
+	for (int round = 0; round < 500; ++round) {
+		std::uint32_t word = 1;
+		bool          pinned = false;
+		std::thread   pinner([&] { pinned = ThroughSave::TryPin(word); });
+		std::thread   holder([&] { std::atomic_ref<std::uint32_t>{ word }.fetch_sub(1); });
+		pinner.join();
+		holder.join();
+		if (pinned) {
+			CHECK(word == 1u);  // the pin's reference is all that is left: the reference was never at 0 under it
+		} else {
+			CHECK(word == 0u);
+		}
+	}
+}
+
+namespace
+{
+	using TestPins = ThroughSave::Pins<std::shared_ptr<Probe>>;
+}
+
+TEST("through save: a save's work holds what it reads until it ends, each reference once, on its own thread only")
+{
+	int  freed = 0;
+	auto a = std::make_shared<Probe>(&freed);
+	auto b = std::make_shared<Probe>(&freed);
+	CHECK(TestPins::Current() == nullptr);
+	std::vector<std::shared_ptr<Probe>> read;
+	{
+		TestPins work;
+		CHECK(work.Active());
+		CHECK(TestPins::Current() == &work);
+		work.Add(a.get(), std::shared_ptr<Probe>(a));
+		work.Add(a.get(), std::shared_ptr<Probe>(a));  // read again: held once
+		work.Add(b.get(), std::shared_ptr<Probe>(b));
+		CHECK(work.Size() == 2);
+		CHECK(work.Holds(a.get()));
+		CHECK(!work.Holds(nullptr));
+		CHECK(a.use_count() == 2);
+
+		// Another thread (the main thread, beside a save's own) has no list open: its reads hold nothing.
+		const TestPins* seen = &work;
+		std::thread     other([&] { seen = TestPins::Current(); });
+		other.join();
+		CHECK(seen == nullptr);
+
+		// A scope opened inside the work's is inert: the work's list keeps everything.
+		{
+			TestPins inner;
+			CHECK(!inner.Active());
+			CHECK(TestPins::Current() == &work);
+			CHECK(inner.Close().empty());
+		}
+		CHECK(TestPins::Current() == &work);
+
+		// The end of the work: the list closed first (nothing read from here on is held by it), then its holds go to the owner.
+		read = work.Close();
+		CHECK(TestPins::Current() == nullptr);
+		CHECK(!work.Active());
+		CHECK(!work.Holds(a.get()));
+		CHECK(work.Close().empty());
+	}
+	CHECK(read.size() == 2);
+	a.reset();
+	b.reset();
+	CHECK(freed == 0);  // held by what the work handed on
+	read.clear();
+	CHECK(freed == 2);
+}
+
+TEST("through save: a work's list that is never closed lets go of its holds as it goes, and opens no list after it")
+{
+	int freed = 0;
+	{
+		TestPins work;
+		work.Add(&work, std::make_shared<Probe>(&freed));
+	}
+	CHECK(freed == 1);
+	CHECK(TestPins::Current() == nullptr);
+	TestPins next;
+	CHECK(next.Active());
+}
+
+// A save's work may run on the save's own thread beside a main thread that unloads cells, and every look-up by id on its
+// path must hold what it finds (SaveGuard::LookUp) or the reference can be freed between the look and the read. The save
+// path runs through most of the plugin (the session's steps reach drops, spawns, frame loans, moved objects, the
+// workshop's pending pieces...), so no reference is looked up by id any other way: outside a save's work LookUp is the
+// same look-up, so nothing else changes. The one plain look is LookUp's own. The guard is on the source, as the game can't
+// run in a test.
+TEST("through save: the plugin looks references up by id only through SaveGuard::LookUp")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
+		int plain = 0;
+		for (const std::string_view type : { "RE::TESObjectREFR>", "RE::Actor>" }) {
+			const auto name = std::string("GetFormByID<") + std::string(type);
+			for (auto at = code.find(name); at != std::string::npos; at = code.find(name, at + 1)) {
+				++plain;
+			}
+		}
+		const int expected = file == "src/game/SaveGuard.cpp" ? 1 : 0;
+		if (plain != expected) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} looks a reference up by id {} time(s) without SaveGuard::LookUp, not {}: a save's work off the main thread would read it unheld", file, plain, expected));
+		}
+	}
 }
