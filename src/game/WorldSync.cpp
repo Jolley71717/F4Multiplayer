@@ -1241,11 +1241,14 @@ namespace WorldSync
 					} else if (by) {
 						// A real blow on our player by an NPC acting here (ours, nobody's, or let go): counted with its damage, and
 						// each logged at debug level, so the rig can set our own copies' blows beside the friends' reports of
-						// theirs (Session's hits: dealt=; specs/tla/NpcAttack.tla).
-						const float dealt = a_event.usesHitData && std::isfinite(a_event.hitData.totalDamage) ? (std::max)(a_event.hitData.totalDamage, 0.0f) : 0.0f;
-						const auto  n = ++npcBlowsOnUs;
-						npcBlowDamageOnUs.fetch_add(static_cast<std::uint32_t>(dealt * 10.0f));
-						REX::DEBUG("WorldSync: our player was hit by {:08X} acting here (damage {:.1f}); {} such so far", attacker, dealt, n);
+						// theirs (Session's hits: dealt=; specs/tla/NpcAttack.tla). A mirrored NPC's (IsRegistered) is its runner's
+						// blow replayed, which deals nothing here: not counted.
+						if (!Puppets::IsRegistered(by)) {
+							const float dealt = a_event.usesHitData && std::isfinite(a_event.hitData.totalDamage) ? (std::max)(a_event.hitData.totalDamage, 0.0f) : 0.0f;
+							const auto  n = ++npcBlowsOnUs;
+							npcBlowDamageOnUs.fetch_add(static_cast<std::uint32_t>(dealt * 10.0f));
+							REX::DEBUG("WorldSync: our player was hit by {:08X} acting here (damage {:.1f}); {} such so far", attacker, dealt, n);
+						}
 						if (Protocol::IsSpawnRef(attacker)) {
 							Spawns::OnPlayerHitBy(attacker);  // an encounter's actor that hurt our player: its run stands (Spawns' next frame)
 						}

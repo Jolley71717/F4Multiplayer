@@ -10,16 +10,16 @@
 # both games (setrestrained: a restrained actor never attacks); the raider RAIDER is moved to the VM's stand-in in the host's
 # game (moveto) and told to fight it (startcombat). The VM's player has god mode off and 3000 more health (modav), restored
 # by console between phases (restoreav) so it never goes down.
-# Phases, each PHASE s, read 4 times a second in the VM's game: its player's health (dev av), net status' hits (taken=,
+# Phases, each PHASE s, read as fast as the dev channel answers in the VM's game (about every 3 s on the rig): its player's health (dev av), net status' hits (taken=,
 # ignored=, and on builds that have them dealt= and npcBlowsOnUs=), its copy of the raider (dev mirror: puppet or acting).
 #   plain       the host's game runs the raider: each blow comes once, as the host's report (taken=)
 #   stall-host  the host's main thread held STALL s (dev stall): the VM's copy goes silent and acts after 3 s; when the host's
 #               game runs again its raider's blows come again while the VM's copy may still act
 #   stall-vm    the VM's main thread held STALL s: the host's raider keeps hitting the stand-in, its reports come in a burst
 #   takeover    the VM's player shoots the raider (dev click; the VM's game takes it over): the VM's copy acts from then on
-# A drop of health with no report taken in that quarter second is the VM's own copy's blow; one with a report taken is the
+# A drop of health with no report taken between two reads is the VM's own copy's blow; one with a report taken is the
 # host's. Each phase's line: health lost, reports taken/ignored (and the health they cost, dealt=), the VM's own copies' blows
-# (npcBlowsOnUs=, or the drops with no report on a build without it), and the quarter seconds in which BOTH kinds landed while
+# (npcBlowsOnUs=, or the drops with no report on a build without it), and the reads between which BOTH kinds landed while
 # the VM's copy acted (a blow taken twice: the bug's moments).
 # REPRO: YES when a report of the raider's blow was taken while the VM's own copy of it acted and hurt its player (the same
 # NPC's blows from both games). NO when no report was taken while the VM's copy acted, and the plain phase's reports were taken
