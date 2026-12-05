@@ -41,6 +41,7 @@
 #include "game/RackDisplays.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
@@ -371,7 +372,7 @@ namespace WorldSync
 		// A loaded, real (not a stand-in) actor, or nullptr.
 		RE::Actor* LoadedActor(std::uint32_t a_refId)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_refId);
 			if (!actor || actor->IsDeleted() || actor->IsPlayerRef() || Puppets::IsPuppet(actor) || !actor->Get3D() || !actor->GetParentCell()) {
 				return nullptr;
 			}
@@ -609,7 +610,7 @@ namespace WorldSync
 				killsLanding.Forget(a_refId);
 				return;
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_refId);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && IsEssential(actor);
 			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
@@ -828,7 +829,7 @@ namespace WorldSync
 				toCheck.insert(id);
 				// Killed here a while ago and loaded alive: its cell reset (days away, or a long sleep). It is no longer
 				// dead for us, so our game offers to run it again; the host's game doing so brings it back for everyone.
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
 				const bool alive = actor && !actor->IsDeleted() && actor->Get3D() && !DeadHere(actor);
 				if (dead.OnLoaded(id, alive, reports.Holds(id) || pendingHealth.contains(id), now)) {
 					REX::INFO("WorldSync: {:08X} is alive again here (its cell reset); no longer dead for us", id);
@@ -836,7 +837,7 @@ namespace WorldSync
 					dead.SawDead(id);  // its corpse
 				}
 				FoundDead::TrackLoad(loadedActors, id, [](std::uint32_t a_id) {
-					const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+					const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
 					return actor && actor->Get3D();
 				});
 			}
@@ -894,7 +895,7 @@ namespace WorldSync
 			const auto                 now = Clock::now();
 			std::vector<std::uint32_t> later;
 			for (const auto id : toCheck) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
 				if (!actor || actor->IsDeleted() || !actor->IsDead(false) || actor->IsPlayerRef() || Puppets::IsPuppet(actor) || dead.Contains(id)) {
 					continue;
 				}
@@ -1574,7 +1575,7 @@ namespace WorldSync
 				// A container a player built, ours or our copy of a friend's (BuiltHolders): a container that keeps what is put
 				// in it (storage: never a roll of loot), shared as a plugin's chest is.
 				if (Protocol::IsBuiltHolderRef(a_id)) {
-					if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id); ref && WorkshopSync::BuiltContainerKey(*ref)) {
+					if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id); ref && WorkshopSync::BuiltContainerKey(*ref)) {
 						facts.kind = Holder::kContainer;
 						facts.storage = true;
 						return facts;
@@ -1583,7 +1584,7 @@ namespace WorldSync
 				facts.kind = a_id == Protocol::PLAYER_REF_ID ? Holder::kPlayer : Holder::kRuntime;
 				return facts;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref || ref->IsDeleted()) {
 				return facts;
 			}
@@ -1632,7 +1633,7 @@ namespace WorldSync
 				}
 				// No reference by that ID: a reference the engine put below 4 GB would look like this, and
 				// its chest would be missing from the set (its trades are still kept by the barter menu).
-				if (raw <= 0xFFFFFFFFull && !RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)) {
+				if (raw <= 0xFFFFFFFFull && !SaveGuard::LookUp<RE::TESObjectREFR>(id)) {
 					++unknown;
 				}
 				vendorChests.insert(id);
@@ -1676,7 +1677,7 @@ namespace WorldSync
 				}
 				// In a cell, loaded or not (a reference of a cell the game let go of keeps its cell): one in none is
 				// between places, or on its way out, and waits.
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				return ref && !ref->IsDeleted() && ref->GetParentCell();
 			}
 
@@ -1687,7 +1688,7 @@ namespace WorldSync
 			// was caught up. A container is never an actor: always ready.
 			bool ReadyForItems(std::uint32_t a_holder) override
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr;
 				if (!actor || actor->IsPlayerRef() || Puppets::IsPuppet(actor)) {
 					return true;
@@ -1697,7 +1698,7 @@ namespace WorldSync
 
 			void ItemWorked(std::uint32_t a_holder) override
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				if (const auto actor = ref && !ref->IsDeleted() ? ref->As<RE::Actor>() : nullptr) {
 					Equipment::ItemWorkDone(actor);
 				}
@@ -1714,7 +1715,7 @@ namespace WorldSync
 				if (!(inWorld ? *inWorld : InWorld() && !Story::InOpening())) {
 					return false;
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				return ref && !ref->IsDeleted() && Storage::WatchesBench(a_holder) && WorkshopSync::IsWorkbenchAnchor(ref);
 			}
 
@@ -1723,7 +1724,7 @@ namespace WorldSync
 			// Containers players built (BuiltHolders): the piece one of ours is, and our copy of a friend's piece.
 			std::optional<BuiltHolders::Key> BuiltKeyOf(std::uint32_t a_holder) override
 			{
-				const auto ref = Protocol::IsBuiltHolderRef(a_holder) ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder) : nullptr;
+				const auto ref = Protocol::IsBuiltHolderRef(a_holder) ? SaveGuard::LookUp<RE::TESObjectREFR>(a_holder) : nullptr;
 				const auto key = ref ? WorkshopSync::BuiltContainerKey(*ref) : std::nullopt;
 				return key ? std::optional{ BuiltHolders::Key{ key->first, key->second } } : std::nullopt;
 			}
@@ -1746,7 +1747,7 @@ namespace WorldSync
 			std::vector<LootSync::Stack> Stacks(std::uint32_t a_holder) override
 			{
 				std::vector<LootSync::Stack> stacks;
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				const auto list = ref && !ref->IsDeleted() ? ref->inventoryList : nullptr;
 				if (!list) {
 					return stacks;
@@ -1768,7 +1769,7 @@ namespace WorldSync
 
 			bool Stocked(std::uint32_t a_holder) override
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				return ref && !ref->IsDeleted() && ref->inventoryList != nullptr;
 			}
 
@@ -1776,7 +1777,7 @@ namespace WorldSync
 
 			bool QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) override
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				const auto item = RE::TESForm::GetFormByID(a_item);
 				return ref && item && HoldsAsQuestItem(ref, item);
 			}
@@ -1784,7 +1785,7 @@ namespace WorldSync
 			void Apply(const Protocol::ContainerChange& a_change) override
 			{
 				// LootScope keeps the player and stand-ins out already (Holder::kPlayer); judged once more where it is done.
-				if (!Equipment::MayChange(RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_change.container), OwnGear::Change::kContainer)) {
+				if (!Equipment::MayChange(SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container), OwnGear::Change::kContainer)) {
 					return;
 				}
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
@@ -1882,7 +1883,7 @@ namespace WorldSync
 			for (const auto id : a_deaths) {
 				// Gone down, not dead: it gets up again (Dogmeat at the end of his health). Never reported, nor known dead
 				// here: the session would have it dead for good.
-				if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id); actor && GetsUp(actor)) {
+				if (const auto actor = SaveGuard::LookUp<RE::Actor>(id); actor && GetsUp(actor)) {
 					if (++downNotDead <= 20) {
 						REX::INFO("WorldSync: {:08X} went down but gets up again; not reported dead", id);
 					}
@@ -1896,7 +1897,7 @@ namespace WorldSync
 					if (KilledByUs(a_killers, id)) {
 						NpcSync::OnLocalInteraction(id);
 					}
-					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
+					const auto corpse = SaveGuard::LookUp<RE::Actor>(id);
 					const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};  // a script can kill one with no 3D
 					const auto credit = NpcHold::CreditOf(KilledByUs(a_killers, id), friendsBlows.On(id, Clock::now()), friendsBlows.FelledByTheirNpc(id, Clock::now()));
 					ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
@@ -1906,7 +1907,7 @@ namespace WorldSync
 					}
 				} else if (const auto fell = dead.TakeFell(id)) {
 					// Its death event, the fall over: the same death once more, not a kill, if the corpse lies elsewhere now.
-					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
+					const auto corpse = SaveGuard::LookUp<RE::Actor>(id);
 					if (corpse && corpse->Get3D() && corpse->data.location.GetDistance(RE::NiPoint3{ (*fell)[0], (*fell)[1], (*fell)[2] }) > CORPSE_SLACK) {
 						const auto& at = corpse->data.location;
 						ReportDead({ .refId = id, .x = at.x, .y = at.y, .z = at.z });
@@ -1992,7 +1993,7 @@ namespace WorldSync
 					}
 					continue;
 				}
-				const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto corpse = SaveGuard::LookUp<RE::Actor>(local);
 				const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};
 				const auto credit = NpcHold::CreditOf(byUs, friendsBlow, friendsNpc);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
@@ -2324,7 +2325,7 @@ namespace WorldSync
 			if (!a_inWorld) {
 				return false;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_state.refId);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId);
 			if (ref && ref->As<RE::Actor>()) {
 				return true;
 			}
@@ -2412,8 +2413,8 @@ namespace WorldSync
 				return;
 			}
 			for (const auto& open : a_opens) {
-				const auto door = RE::TESForm::GetFormByID<RE::TESObjectREFR>(open.ref);
-				const auto npc = RE::TESForm::GetFormByID<RE::Actor>(open.base);
+				const auto door = SaveGuard::LookUp<RE::TESObjectREFR>(open.ref);
+				const auto npc = SaveGuard::LookUp<RE::Actor>(open.base);
 				if (!door || !npc || npc->IsPlayerRef() || door->IsDeleted() || !door->Get3D() || !door->GetParentCell()) {
 					continue;
 				}
@@ -2436,7 +2437,7 @@ namespace WorldSync
 		// read taken as where it stands. False when it isn't to be watched any more (gone, or nothing of it is shared).
 		bool LookAt(std::uint32_t a_id, Watched& a_entry, Clock::time_point a_now, RE::PlayerCharacter* a_player)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			const auto state = ReadRefState(ref, !a_entry.quiet);
 			if (!state || !DoorShare::Says(*state)) {
 				return false;
@@ -2511,7 +2512,7 @@ namespace WorldSync
 			if (loaded == loadedDoors.end() || !DoorShare::Settled(loaded->second, applyingSince, a_now)) {
 				return;  // dropped since the sweep began, or only just loaded, or our player only just out of the loading screen
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			const auto forget = [&] {
 				loadedDoors.erase(a_id);
 				if (const auto it = watched.find(a_id); it != watched.end() && it->second.quiet && !DoorShare::KeptWhenGone(it->second.held)) {
@@ -2636,7 +2637,7 @@ namespace WorldSync
 				// activating the door, and the friend would otherwise stay locked out. A terminal opens a chain of
 				// gates, each linking the next: the gates linked from a gate are followed too (SharedGates::CHAIN_DEPTH).
 				std::vector<RE::TESObjectREFR*> chain;
-				ForEachLinked(RE::TESForm::GetFormByID<RE::TESObjectREFR>(activation.ref), [&](RE::TESObjectREFR* a_target) {
+				ForEachLinked(SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref), [&](RE::TESObjectREFR* a_target) {
 					if (Protocol::IsShareableRef(a_target->GetFormID())) {
 						auto& linked = watched[a_target->GetFormID()];
 						linked.until = a_now + WATCH_TIME;
@@ -2726,7 +2727,7 @@ namespace WorldSync
 			if (!a_inWorld) {
 				return false;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_refId);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_refId);
 			if (!ref) {
 				return false;
 			}
@@ -3056,14 +3057,14 @@ namespace WorldSync
 					continue;
 				}
 				const auto& door = ScriptDoors::DOORS[i];
-				const auto  ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(scriptDoorRefs[i]);
+				const auto  ref = SaveGuard::LookUp<RE::TESObjectREFR>(scriptDoorRefs[i]);
 				ScriptDoors::Look look;
 				look.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0;
 				look.done = QuestStageLayout::IsStageDone(quest, door.stage);
 				look.doorLoaded = ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->Get3D() && ref->GetParentCell();
 				look.canApply = canApply;
 				// Our own game on its way to the stage (the flyover effect enabled: its script plays the flight once its 3D loads, indoors too, and sets the stage itself).
-				const auto effect = scriptDoorEffects[i] != 0 ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(scriptDoorEffects[i]) : nullptr;
+				const auto effect = scriptDoorEffects[i] != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(scriptDoorEffects[i]) : nullptr;
 				look.busy = effect && !effect->IsDeleted() && !effect->IsDisabled();
 				switch (scriptDoors.See(i, look, a_now)) {
 				case ScriptDoors::Act::kReport:
@@ -3296,7 +3297,7 @@ namespace WorldSync
 			// A world state names nobody and is taken as it is. A refused report is kept and offered again for a
 			// while (DoorShare::Refused): the server kept it, so nothing else would bring it here before a world state.
 			if (a_state.playerId != 0) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_state.refId);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId);
 				if (ref && ref->Get3D()) {
 					// Near the thing means in its own cell (a multi-room interior's doors are in the cell the thing is in, which
 					// is not always the one our player stands in): their position is read against the thing's cell, ours only
@@ -3330,7 +3331,7 @@ namespace WorldSync
 			}
 			// So our own watcher doesn't report this change back, nor what the state leaves out (DoorShare::Heard).
 			if (const auto it = watched.find(a_state.refId); it != watched.end()) {
-				const auto                ours = ReadRefState(RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
+				const auto                ours = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
 				const Protocol::RefState had = it->second.lastSent.refId != 0 ? it->second.lastSent : ours.value_or(Protocol::RefState{});
 				it->second.lastSent = DoorShare::Heard(a_state, had, !ours || ours->open != Protocol::RefState::kUnknown);
 			}
@@ -3381,7 +3382,7 @@ namespace WorldSync
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
 			return;
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_refId);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_refId);
 		if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell()) {
 			return;  // not where we are: whatever it drives reaches us as a door state, or not at all
 		}
@@ -3412,7 +3413,7 @@ namespace WorldSync
 		// (a sink's drink gave our player rads, a teleport marker moved them). Without a stand-in here (not
 		// spawned yet, or gone) it isn't pressed: the door or lock it drives is on the friend's watch and
 		// arrives as its state.
-		const auto standIn = RE::TESForm::GetFormByID<RE::Actor>(RemotePlayers::ActorIdOf(a_playerId));
+		const auto standIn = SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(a_playerId));
 		if (!standIn || standIn->IsDeleted() || !standIn->Get3D() || !standIn->GetParentCell()) {
 			++activationsRefused;
 			return;
@@ -3779,7 +3780,7 @@ namespace WorldSync
 			const auto hitter = hit.cause == Protocol::PLAYER_REF_ID ? CopyHealth::Hitter::kOurPlayer :
 			                    copy                                 ? CopyHealth::Judge(CopyWatch::CauseOf(hit.cause), local) :
 			                                                           CopyHealth::Hitter::kNotOurs;
-			const auto target = hitter != CopyHealth::Hitter::kNotOurs ? RE::TESForm::GetFormByID<RE::Actor>(hit.target) : nullptr;
+			const auto target = hitter != CopyHealth::Hitter::kNotOurs ? SaveGuard::LookUp<RE::Actor>(hit.target) : nullptr;
 			// Killed: dead here, not just down (DeadHere). A blow of our NPC's that only knocked a copy down (a protected NPC,
 			// one essential here) is no kill to make the server believe, and its claim took the NPC over: Scribe Haylen, down
 			// in the host's game, was taken over by the joiner's ghoul's blow that took the joiner's copy down too (rig,
@@ -3802,7 +3803,7 @@ namespace WorldSync
 			// A button, switch or lever: the others press it too, so what it drives happens in their games. Not a trap: its
 			// state is shared (Traps), and a press replayed by our stand-in would disarm theirs and give their player the XP.
 			const auto base = RE::TESForm::GetFormByID(activation.base);
-			if (base && base->Is(RE::ENUM_FORM_ID::kACTI) && !Traps::IsTrap(RE::TESForm::GetFormByID<RE::TESObjectREFR>(activation.ref))) {
+			if (base && base->Is(RE::ENUM_FORM_ID::kACTI) && !Traps::IsTrap(SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref))) {
 				Queue(Protocol::Encode(Protocol::Activation{ 0, activation.ref }, Protocol::MessageType::kReportActivation));
 				++activationsSent;
 			}
@@ -3818,7 +3819,7 @@ namespace WorldSync
 			// (CopyHealth::PassedToStandIn).
 			auto blow = hit.blow;
 			if (blow.explosion) {
-				const auto standIn = RE::TESForm::GetFormByID<RE::TESObjectREFR>(hit.actor);
+				const auto standIn = SaveGuard::LookUp<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
 				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
 			}
@@ -3885,7 +3886,7 @@ namespace WorldSync
 		wasApplying = inWorld;
 		std::erase_if(gateLoads, [&](const auto& a_entry) { return now - a_entry.second > SharedGates::LOAD_SETTLE; });
 		for (const auto id : newRefLoads) {
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (base && base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				gateLoads[id] = now;

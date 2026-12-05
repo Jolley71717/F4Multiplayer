@@ -22,6 +22,7 @@
 #include "game/OwnAction.h"
 #include "game/Dialogue.h"
 #include "game/PlacedScenes.h"
+#include "game/SaveGuard.h"
 #include "game/StageNeedsRef.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
@@ -605,7 +606,7 @@ namespace QuestSync
 		{
 			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
 			if (!faction && a_faction != 0) {
-				const auto  actor = RE::TESForm::GetFormByID<RE::Actor>(a_faction);
+				const auto  actor = SaveGuard::LookUp<RE::Actor>(a_faction);
 				const char* shown = actor ? actor->GetDisplayFullName() : nullptr;
 				return shown ? std::string{ shown } : std::string{};
 			}
@@ -1581,7 +1582,7 @@ namespace QuestSync
 		// The companion of a companion's quest (StageRules::DRIVERS) in this game, if it is here.
 		RE::Actor* CompanionOf(const RE::TESQuest* a_quest, const StageRules::Driver& a_driver)
 		{
-			return RE::TESForm::GetFormByID<RE::Actor>((a_quest->GetFormID() & 0xFF000000) | a_driver.companion);
+			return SaveGuard::LookUp<RE::Actor>((a_quest->GetFormID() & 0xFF000000) | a_driver.companion);
 		}
 
 		bool InFaction(const RE::Actor* a_actor, std::uint32_t a_faction)
@@ -1745,7 +1746,7 @@ namespace QuestSync
 			if (!newBody || newBody->change.phase != BodySave::Phase::kRemoval) {
 				return;
 			}
-			const auto                   stacks = StacksOf(RE::TESForm::GetFormByID<RE::TESObjectREFR>(newBody->change.ref));
+			const auto                   stacks = StacksOf(SaveGuard::LookUp<RE::TESObjectREFR>(newBody->change.ref));
 			const StageRules::ResetFacts facts{ .stacks = stacks, .atRemoval = newBody->stacksAtRemoval, .last = newBody->lastStacks, .played = newBody->played };
 			newBody->lastStacks = stacks;
 			if (!a_force && !StageRules::ResetDue(facts)) {
@@ -1800,8 +1801,8 @@ namespace QuestSync
 			}
 			const auto saved = std::move(*resumeBody);
 			resumeBody.reset();
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(saved.ref);
-			const auto items = saved.items ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(saved.items) : nullptr;
+			const auto actor = SaveGuard::LookUp<RE::Actor>(saved.ref);
+			const auto items = saved.items ? SaveGuard::LookUp<RE::TESObjectREFR>(saved.items) : nullptr;
 			const auto removal = saved.phase == BodySave::Phase::kRemoval ? StageRules::NewBodyRemove(saved.ref, items ? items->GetFormID() : 0u) : std::string{};
 			if (newBody || !actor || actor->IsDeleted() || (saved.phase == BodySave::Phase::kRemoval && removal.empty())) {
 				REX::WARN("QuestSync: the loaded save notes a new body under way for {:08X}, not carried on here ({})", saved.ref,
@@ -2052,7 +2053,7 @@ namespace QuestSync
 				// The reference an act is on: its alias's here, or a form that is a reference (kEnable's).
 				RE::NiPointer<RE::TESObjectREFR> ref = aliased(each.alias);
 				if (!ref && each.alias < 0 && each.form && each.act == Act::kEnable) {
-					ref.reset(RE::TESForm::GetFormByID<RE::TESObjectREFR>(plugin | each.form));
+					ref.reset(SaveGuard::LookUp<RE::TESObjectREFR>(plugin | each.form));
 				}
 				if (each.act == Act::kNewBody) {
 					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
@@ -3244,7 +3245,7 @@ namespace QuestSync
 			if (QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_ENABLES_VIRGIL) || (!running && !completed && !QuestStageLayout::IsStageDone(mq204, StageRules::MQ204_END))) {
 				return;
 			}
-			const auto virgil = RE::TESForm::GetFormByID<RE::TESObjectREFR>(VIRGIL_REF);
+			const auto virgil = SaveGuard::LookUp<RE::TESObjectREFR>(VIRGIL_REF);
 			const auto actor = virgil ? virgil->As<RE::Actor>() : nullptr;
 			const auto dn053 = RE::TESForm::GetFormByID<RE::TESQuest>(DN053);
 			StageRules::VirgilState state;

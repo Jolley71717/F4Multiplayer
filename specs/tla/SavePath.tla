@@ -45,7 +45,7 @@ CONSTANTS
     Late,          \* TRUE: the save thread may stop waiting on a main thread still in our pre-save work (4 s) and save
     NoPost,        \* TRUE: a save's kPostSaveGame may never come
     Code,          \* "pre764" (0.27.0) or "post764" (main since 7de19edcb8, 0.28.0)
-    Fixes,         \* suggested fixes (README): a subset of {"pin", "mainrelease", "loadrelease", "waitwork", "replay"}
+    Fixes,         \* fixes (README): a subset of {"pin", "workpins", "mainrelease", "loadrelease", "waitwork", "replay"}
     MaxSaves,      \* saves per game
     MaxLoads,      \* loads per game
     MaxChanges,    \* session changes in a run (0: no session part)
@@ -75,9 +75,10 @@ VARIABLES
     junk,     \* freed, and its first word no longer reads as a game vtable (ThroughSave::GameVtable false)
     kept,     \* in SaveGuard's book of the save under way (throughSave)
     held,     \* SaveGuard::Held(): our strong reference until its flag is off (post764)
-    pin,      \* fix "pin": the sweep's strong reference
+    pin,      \* fix "pin": the sweep's strong reference (fix "workpins": also one DespawnAll read; the save's work's, SaveWork)
     sw,       \* the sweep's progress on it: "none", "picked" (found loose under the forms' lock), "ptr" (looked up again)
     todo,     \* not yet judged by this save's DespawnAll (KeepThroughSave or taken out)
+    got,      \* DespawnAll resolved it (its handle, RemotePlayers' GetActor) and is about to read it through a raw pointer
     \* each game
     ph,       \* "play", "pre" (kPreSaveGame's work), "write" (the engine writes), "post" (kPostSaveGame), "off" (crashed or quit)
     kind,     \* the save under way, or "none"
@@ -105,7 +106,7 @@ VARIABLES
     hello,    \* hello[g]: g has yet to say hello to the restarted server
     missed    \* missed[g]: g holds changes the restarted session lost, and was not told (README: SessionMatchesSave)
 
-refVars == <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw, todo>>
+refVars == <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw, todo, got>>
 gameVars == <<ph, kind, worker, step, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel>>
 sesVars == <<srv, file, req, applied, saveRev, restarts, atRestart, hello, missed>>
 vars == <<refVars, gameVars, sesVars>>
@@ -128,6 +129,7 @@ Init ==
     /\ pin = [r \in Refs |-> FALSE]
     /\ sw = [r \in Refs |-> "none"]
     /\ todo = [r \in Refs |-> FALSE]
+    /\ got = [r \in Refs |-> FALSE]
     /\ ph = [g \in Games |-> "play"]
     /\ kind = [g \in Games |-> "none"]
     /\ worker = [g \in Games |-> "none"]
@@ -191,14 +193,17 @@ Unheld(r, h, p) == life[r] = "live" /\ ~cell[r] /\ ~dying[r] /\ ~h[r] /\ ~p[r]
 \* the book that is still the one under its id (TakeBack: the map's entry points at it, a dangling one too before 764)
 \* has the flag taken off; then (post764) every one held is let go of, and one held by nothing else is freed here.
 \* Fix "mainrelease": off the main thread the holds are handed to the main thread (handed: its next frame lets go of
-\* them, or with fix "loadrelease" the next load, first). On the main thread every hold goes, those handed over included.
+\* them, or with fix "loadrelease" the next load, first). On the main thread every hold goes, those handed over included,
+\* and so do the pins a save's work run off the main thread handed over (fix "workpins": the same list, HandedOver).
 FlagsOff(g, a_main) ==
     LET K == {r \in Ours(g) : kept[r]}
         H == {r \in Ours(g) : held[r]}
         R == IF Post764 /\ (a_main \/ "mainrelease" \notin Fixes) THEN H ELSE {}
         HO == IF Post764 /\ ~a_main /\ "mainrelease" \in Fixes THEN H ELSE {}
+        PH == IF a_main THEN {r \in handed[g] : pin[r]} ELSE {}
         h2 == [r \in Refs |-> IF r \in R THEN FALSE ELSE held[r]]
-        D == {r \in R : Unheld(r, h2, pin)}
+        p2 == [r \in Refs |-> IF r \in PH THEN FALSE ELSE pin[r]]
+        D == {r \in R \cup PH : Unheld(r, h2, p2)}
         b2 == [r \in Refs |-> IF r \in K /\ inMap[r] THEN FALSE ELSE bit[r]]
         O == Replayed(K)
         m2 == [r \in Refs |-> IF r \in O THEN FALSE ELSE inMap[r]]
@@ -206,11 +211,12 @@ FlagsOff(g, a_main) ==
     IN /\ bit' = b2
        /\ kept' = [r \in Refs |-> IF r \in K THEN FALSE ELSE kept[r]]
        /\ held' = h2
+       /\ pin' = p2
        /\ orphan' = o2
        /\ FreeIn(D, b2, m2, o2)
        /\ uaf' = [uaf EXCEPT ![g] = @ \/ \E r \in K : inMap[r] /\ life[r] = "freed"]
        /\ offMain' = [offMain EXCEPT ![g] = @ \/ (D # {} /\ ~a_main)]
-       /\ handed' = [handed EXCEPT ![g] = (@ \ R) \cup HO]
+       /\ handed' = [handed EXCEPT ![g] = (@ \ (R \cup PH)) \cup HO]
        /\ UNCHANGED stale
 
 -----------------------------------------------------------------------------
@@ -222,7 +228,7 @@ CellDrop(r) ==
     /\ Churn /\ g \in Savers /\ MainRuns(g) /\ life[r] = "live" /\ cell[r]
     /\ cell'= [cell EXCEPT ![r] = FALSE]
     /\ dying' = [dying EXCEPT ![r] = TRUE]
-    /\ UNCHANGED <<life, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw, todo>>
+    /\ UNCHANGED <<life, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw, todo, got>>
     /\ UNCHANGED <<gameVars, sesVars>>
 
 \* The unload lets go of r (+C243E0): freed unless we hold it. Held, with bit 14, its id is set to 0 and its entry left
@@ -235,7 +241,7 @@ Release(r) ==
          THEN FreeAll({r}, bit) /\ UNCHANGED orphan
          ELSE /\ orphan' = [orphan EXCEPT ![r] = @ \/ (bit[r] /\ inMap[r])]
               /\ UNCHANGED <<life, inMap, junk>>
-    /\ UNCHANGED <<cell, mod, rec, bit, kept, held, pin, sw, todo>>
+    /\ UNCHANGED <<cell, mod, rec, bit, kept, held, pin, sw, todo, got>>
     /\ UNCHANGED <<gameVars, sesVars>>
 
 \* The engine records a change of a ref of ours in use (it moved): AddChange gives it a record again. Refused with bit 14;
@@ -245,7 +251,7 @@ Change(r) ==
     LET g == r[1] IN
     /\ Churn /\ g \in Savers /\ MainRuns(g) /\ life[r] = "live" /\ cell[r] /\ mod[r] = "in" /\ ~bit[r] /\ ~rec[r]
     /\ rec' = [rec EXCEPT ![r] = TRUE]
-    /\ UNCHANGED <<life, cell, dying, mod, bit, inMap, orphan, junk, kept, held, pin, sw, todo>>
+    /\ UNCHANGED <<life, cell, dying, mod, bit, inMap, orphan, junk, kept, held, pin, sw, todo, got>>
     /\ UNCHANGED <<gameVars, sesVars>>
 
 \* A door or fast travel without an autosave (or after one): a loading screen comes and goes.
@@ -288,7 +294,7 @@ Frame(g) ==
     /\ rec' = [r \in Refs |-> IF r \in Ours(g) /\ mod[r] = "grave" THEN FALSE ELSE rec[r]]  \* SetDelete drops the record
     /\ due' = [due EXCEPT ![g] = FALSE]
     /\ handed' = [handed EXCEPT ![g] = {}]
-    /\ UNCHANGED <<cell, dying, sw, todo, ph, kind, worker, step, busy, loading, saves, loads, crashed, offMain, stale, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<cell, dying, sw, todo, got, ph, kind, worker, step, busy, loading, saves, loads, crashed, offMain, stale, written, writtenDel, sesVars>>
 
 \* A friend leaves or drops (the message applied by a frame, or by one still working beside the save): their stand-in
 \* is deleted (DeleteActor, then SetDelete: its record dropped). The engine frees it when its cell lets go of it.
@@ -298,7 +304,7 @@ Leave(r) ==
     /\ life[r] = "live" /\ mod[r] = "in"
     /\ mod' = [mod EXCEPT ![r] = "del"]
     /\ rec' = [rec EXCEPT ![r] = FALSE]
-    /\ UNCHANGED <<life, cell, dying, bit, inMap, orphan, junk, kept, held, pin, sw, todo, gameVars, sesVars>>
+    /\ UNCHANGED <<life, cell, dying, bit, inMap, orphan, junk, kept, held, pin, sw, todo, got, gameVars, sesVars>>
 
 \* The frame that was working as the save began ends (SaveLoadHold's working count).
 FrameEnds(g) ==
@@ -323,7 +329,7 @@ Begin(g, k) ==
     /\ step' = [step EXCEPT ![g] = IF OnMain(k) THEN "begin" ELSE "posted"]
     /\ \E b \in BOOLEAN : busy' = [busy EXCEPT ![g] = b /\ ~OnMain(k)]
     /\ todo' = [r \in Refs |-> IF r \in Ours(g) THEN TRUE ELSE todo[r]]
-    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw>>
+    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, sw, got>>
     /\ UNCHANGED <<due, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* The main thread takes the work handed over (RunFrame's RunPosted), once the frame working is done.
@@ -347,37 +353,58 @@ SaveBegins(g) ==
     /\ FlagsOff(g, worker[g] = "main")
     /\ due' = [due EXCEPT ![g] = FALSE]
     /\ step' = [step EXCEPT ![g] = "keep"]
-    /\ UNCHANGED <<cell, dying, mod, rec, pin, sw, todo, ph, kind, worker, busy, loading, saves, loads, crashed, written, writtenDel, sesVars>>
+    /\ UNCHANGED <<cell, dying, mod, rec, sw, todo, got, ph, kind, worker, busy, loading, saves, loads, crashed, written, writtenDel, sesVars>>
 
 \* DespawnAll (and Spawns, Drops, RackDisplays): each ref of ours is kept through the save, or taken out. Kept
 \* (KeepThroughSave): there, in a cell, not deleted, ours, and staying (not seated, not talking, its frames free: left
 \* open here). Before 764 the flag alone; since, held first, then the flag. Its record goes (Exclude). Taken out
 \* (DeleteActor and the graveyard's flush): disabled, its record dropped, deleted after the save. One of ours in no cell
 \* cannot be kept: it is taken out, or passed over (its handle no longer resolving); the sweep below finds it either way.
+\* Two steps for one whose handle resolves (a live ref of ours, not deleted): Resolve gets the raw pointer (GetActor: the
+\* handle's strong reference goes as it returns), then Keep reads it through (KeepThroughSave's IsCreated, Placed, cell and
+\* Anchored, DeleteActor's furniture, frame and AI). Freed in between (only a main thread running beside the save's own
+\* thread can free it): the game calls into freed memory. Fix "workpins" (SaveGuard::HoldForWork, LookUp): Resolve holds
+\* it until the work ends.
+Resolve(r) ==
+    LET g == r[1] IN
+    /\ InWork(g) /\ step[g] = "keep" /\ todo[r] /\ ~got[r]
+    /\ life[r] = "live" /\ mod[r] = "in"
+    /\ got' = [got EXCEPT ![r] = TRUE]
+    /\ pin' = [pin EXCEPT ![r] = @ \/ "workpins" \in Fixes]
+    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, sw, todo, gameVars, sesVars>>
+
 Keep(r) ==
     LET g == r[1]
         ok == life[r] = "live" /\ cell[r] /\ mod[r] = "in"
     IN
     /\ InWork(g) /\ step[g] = "keep" /\ todo[r]
+    /\ got[r] \/ ~(life[r] = "live" /\ mod[r] = "in")
     /\ todo' = [todo EXCEPT ![r] = FALSE]
-    /\ \/ /\ ok
-          /\ kept' = [kept EXCEPT ![r] = TRUE]
-          /\ bit' = [bit EXCEPT ![r] = TRUE]
-          /\ held' = [held EXCEPT ![r] = Post764]
-          /\ rec' = [rec EXCEPT ![r] = FALSE]
-          /\ UNCHANGED mod
-       \/ /\ ok
-          /\ mod' = [mod EXCEPT ![r] = "grave"]
-          /\ rec' = [rec EXCEPT ![r] = FALSE]
-          /\ UNCHANGED <<kept, bit, held>>
-       \/ /\ ~ok
-          /\ \/ /\ life[r] = "live" /\ mod[r] = "in"
-                /\ mod' = [mod EXCEPT ![r] = "grave"]
-                /\ rec' = [rec EXCEPT ![r] = FALSE]
-             \/ /\ rec' = [rec EXCEPT ![r] = IF life[r] = "live" /\ mod[r] # "in" THEN FALSE ELSE @]  \* the graveyard's Exclude
-                /\ UNCHANGED mod
-          /\ UNCHANGED <<kept, bit, held>>
-    /\ UNCHANGED <<life, cell, dying, inMap, orphan, junk, pin, sw, gameVars, sesVars>>
+    /\ got' = [got EXCEPT ![r] = FALSE]
+    /\ IF got[r] /\ life[r] = "freed"
+         THEN /\ crashed' = [crashed EXCEPT ![g] = TRUE]
+              /\ ph' = [ph EXCEPT ![g] = "off"]
+              /\ UNCHANGED <<mod, rec, kept, bit, held>>
+         ELSE /\ \/ /\ ok
+                    /\ kept' = [kept EXCEPT ![r] = TRUE]
+                    /\ bit' = [bit EXCEPT ![r] = TRUE]
+                    /\ held' = [held EXCEPT ![r] = Post764]
+                    /\ rec' = [rec EXCEPT ![r] = FALSE]
+                    /\ UNCHANGED mod
+                 \/ /\ ok
+                    /\ mod' = [mod EXCEPT ![r] = "grave"]
+                    /\ rec' = [rec EXCEPT ![r] = FALSE]
+                    /\ UNCHANGED <<kept, bit, held>>
+                 \/ /\ ~ok
+                    /\ \/ /\ life[r] = "live" /\ mod[r] = "in"
+                          /\ mod' = [mod EXCEPT ![r] = "grave"]
+                          /\ rec' = [rec EXCEPT ![r] = FALSE]
+                       \/ /\ rec' = [rec EXCEPT ![r] = IF life[r] = "live" /\ mod[r] # "in" THEN FALSE ELSE @]  \* the graveyard's Exclude
+                          /\ UNCHANGED mod
+                    /\ UNCHANGED <<kept, bit, held>>
+              /\ UNCHANGED <<crashed, ph>>
+    /\ UNCHANGED <<life, cell, dying, inMap, orphan, junk, pin, sw, sesVars>>
+    /\ UNCHANGED <<kind, worker, step, busy, loading, due, saves, loads, uaf, offMain, handed, stale, written, writtenDel>>
 
 KeepDone(g) ==
     /\ InWork(g) /\ step[g] = "keep" /\ \A r \in Ours(g) : ~todo[r]
@@ -398,7 +425,7 @@ Pick(g) ==
     /\ sw' = [r \in Refs |-> IF r \in P THEN "picked" ELSE IF r \in Ours(g) THEN "none" ELSE sw[r]]
     /\ pin' = [r \in Refs |-> IF r \in P /\ "pin" \in Fixes /\ life[r] = "live" THEN TRUE ELSE pin[r]]
     /\ step' = [step EXCEPT ![g] = "look"]
-    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, todo>>
+    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, todo, got>>
     /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* Second pass, after the lock is let go: GetFormByID(id) again, and since 764 LiveForm on what it gives.
@@ -408,7 +435,7 @@ Look(r) ==
     IN
     /\ InWork(g) /\ step[g] = "look" /\ sw[r] = "picked"
     /\ sw' = [sw EXCEPT ![r] = IF ok THEN "ptr" ELSE "none"]
-    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, todo, gameVars, sesVars>>
+    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, pin, todo, got, gameVars, sesVars>>
 
 \* Then each is read through: its base, IsDeleted, and Anchored (the engine's save anchor, which calls
 \* TESObjectREFR::GetWorldSpace through its vtable). Freed by now: the game crashes (GitHub #756). A live one in no cell
@@ -423,11 +450,11 @@ Use(r) ==
               /\ UNCHANGED rec
          ELSE /\ rec' = [rec EXCEPT ![r] = FALSE]
               /\ UNCHANGED <<crashed, ph>>
-    /\ UNCHANGED <<life, cell, dying, mod, bit, inMap, orphan, junk, kept, held, pin, todo>>
+    /\ UNCHANGED <<life, cell, dying, mod, bit, inMap, orphan, junk, kept, held, pin, todo, got>>
     /\ UNCHANGED <<kind, worker, step, busy, loading, due, saves, loads, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
-\* The sweep is over. Fix "pin": on the main thread its pins are let go of now; on the save thread they go to the
-\* main thread's next frame (Frame).
+\* The sweep is over. Fix "pin" alone: on the main thread its pins are let go of now; on the save thread they go to the
+\* main thread's next frame (Frame). With fix "workpins" they are the work's (SaveWork), let go of as it ends (Request).
 SweepDone(g) ==
     LET P == {r \in Ours(g) : pin[r]}
         p2 == [r \in Refs |-> IF r \in P THEN FALSE ELSE pin[r]]
@@ -435,19 +462,34 @@ SweepDone(g) ==
     IN
     /\ InWork(g) /\ step[g] = "look" /\ \A r \in Ours(g) : sw[r] = "none"
     /\ step' = [step EXCEPT ![g] = "request"]
-    /\ IF worker[g] = "main"
+    /\ IF worker[g] = "main" /\ "workpins" \notin Fixes
          THEN /\ pin' = p2
               /\ FreeAll(D, bit)
          ELSE UNCHANGED <<pin, life, inMap, junk>>
-    /\ UNCHANGED <<cell, dying, mod, rec, bit, orphan, kept, held, sw, todo>>
+    /\ UNCHANGED <<cell, dying, mod, rec, bit, orphan, kept, held, sw, todo, got>>
     /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
-\* Session::OnBeforeSaveOrLoad's last step: the host's server is asked to write the session file (RequestSave).
+\* Session::OnBeforeSaveOrLoad's last step: the host's server is asked to write the session file (RequestSave). Then the
+\* work ends (SaveWork's end). Fix "workpins": what it held as it read is let go of on the main thread now, and handed to
+\* the main thread from any other (HandedOver: its next frame, a save on the main thread, or with "loadrelease" the next
+\* load first).
 Request(g) ==
+    LET W == "workpins" \in Fixes
+        P == IF W THEN {r \in Ours(g) : pin[r]} ELSE {}
+        p2 == [r \in Refs |-> IF r \in P THEN FALSE ELSE pin[r]]
+        D == {r \in P : Unheld(r, held, p2)}
+    IN
     /\ InWork(g) /\ step[g] = "request"
     /\ step' = [step EXCEPT ![g] = "done"]
     /\ req' = (req \/ g = Host)
-    /\ UNCHANGED <<refVars, ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel>>
+    /\ IF worker[g] = "main"
+         THEN /\ pin' = p2
+              /\ FreeAll(D, bit)
+              /\ UNCHANGED handed
+         ELSE /\ handed' = [handed EXCEPT ![g] = @ \cup P]
+              /\ UNCHANGED <<pin, life, inMap, junk>>
+    /\ UNCHANGED <<cell, dying, mod, rec, bit, orphan, kept, held, sw, todo, got>>
+    /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, stale, written, writtenDel>>
     /\ UNCHANGED <<srv, file, applied, saveRev, restarts, atRestart, hello, missed>>
 
 \* The engine writes the save: every ref of ours with a record and no bit 14 goes into it (the write skips a form with
@@ -493,14 +535,14 @@ Post(g) ==
           /\ UNCHANGED due
        \/ /\ ~OnMain(k) \/ NoPost
           /\ due' = [due EXCEPT ![g] = TRUE]
-          /\ UNCHANGED <<bit, kept, held, life, inMap, orphan, junk, uaf, offMain, handed, stale>>
+          /\ UNCHANGED <<bit, kept, held, pin, life, inMap, orphan, junk, uaf, offMain, handed, stale>>
     /\ ph' = [ph EXCEPT ![g] = IF k = "exit" THEN "off" ELSE "play"]
     /\ kind' = [kind EXCEPT ![g] = "none"]
     /\ worker' = [worker EXCEPT ![g] = "none"]
     /\ step' = [step EXCEPT ![g] = "none"]
     /\ busy' = [busy EXCEPT ![g] = FALSE]
     /\ file' = IF k = "exit" /\ g = Host /\ MaxChanges > 0 THEN srv ELSE file   \* the server's last write as it stops
-    /\ UNCHANGED <<cell, dying, mod, rec, pin, sw, todo, loading, saves, loads, crashed, written, writtenDel>>
+    /\ UNCHANGED <<cell, dying, mod, rec, sw, todo, got, loading, saves, loads, crashed, written, writtenDel>>
     /\ UNCHANGED <<srv, req, applied, saveRev, restarts, atRestart, hello, missed>>
 
 \* A load (a reload right after a save, a death's load): TakeLeftFlagsOff first, then everything of ours is handed to the
@@ -533,7 +575,7 @@ Load(g) ==
     /\ applied' = [applied EXCEPT ![g] = IF MaxChanges > 0 THEN saveRev[g] ELSE @]
     /\ handed' = [handed EXCEPT ![g] = {}]
     /\ stale' = [stale EXCEPT ![g] = @ \/ ("loadrelease" \notin Fixes /\ handed[g] # {})]
-    /\ UNCHANGED <<mod, rec, sw, todo, ph, kind, worker, step, busy, saves, crashed, offMain, written, writtenDel>>
+    /\ UNCHANGED <<mod, rec, sw, todo, got, ph, kind, worker, step, busy, saves, crashed, offMain, written, writtenDel>>
     /\ UNCHANGED <<srv, file, req, saveRev, restarts, atRestart, hello, missed>>
 
 -----------------------------------------------------------------------------
@@ -594,6 +636,7 @@ Restart ==
     /\ pin' = [r \in Refs |-> IF r \in Ours(Host) THEN FALSE ELSE pin[r]]
     /\ sw' = [r \in Refs |-> IF r \in Ours(Host) THEN "none" ELSE sw[r]]
     /\ todo' = [r \in Refs |-> IF r \in Ours(Host) THEN FALSE ELSE todo[r]]
+    /\ got' = [r \in Refs |-> IF r \in Ours(Host) THEN FALSE ELSE got[r]]
     /\ handed' = [handed EXCEPT ![Host] = {}]
     /\ UNCHANGED <<mod, rec, junk, saves, loads, uaf, offMain, stale, written, writtenDel, file, saveRev, missed>>
 
@@ -609,7 +652,7 @@ Hello(g) ==
 
 -----------------------------------------------------------------------------
 Next ==
-    \/ \E r \in Refs : CellDrop(r) \/ Release(r) \/ Change(r) \/ Leave(r) \/ Keep(r) \/ Look(r) \/ Use(r)
+    \/ \E r \in Refs : CellDrop(r) \/ Release(r) \/ Change(r) \/ Leave(r) \/ Resolve(r) \/ Keep(r) \/ Look(r) \/ Use(r)
     \/ \E g \in Games :
           \/ LoadingStarts(g) \/ LoadingEnds(g) \/ Frame(g) \/ FrameEnds(g)
           \/ \E k \in Kinds : Begin(g, k)
@@ -629,7 +672,7 @@ TypeOK ==
     /\ \A r \in Refs :
           /\ life[r] \in {"live", "freed", "gone"} /\ mod[r] \in {"in", "grave", "del"}
           /\ sw[r] \in {"none", "picked", "ptr"}
-          /\ {cell[r], dying[r], rec[r], bit[r], inMap[r], orphan[r], junk[r], kept[r], held[r], pin[r], todo[r]} \subseteq BOOLEAN
+          /\ {cell[r], dying[r], rec[r], bit[r], inMap[r], orphan[r], junk[r], kept[r], held[r], pin[r], todo[r], got[r]} \subseteq BOOLEAN
           /\ held[r] => life[r] = "live"
     /\ \A g \in Games :
           /\ ph[g] \in {"play", "pre", "write", "post", "off"} /\ kind[g] \in AllKinds \cup {"none"}
