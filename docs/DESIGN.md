@@ -691,8 +691,8 @@
   would take off something it wears that the owner's copy does not, and nothing is ever added or
   unequipped (the NPC is a real one of that game and goes into its saves: a settler the host dressed keeps
   the host's armor, and a corpse holds only its own roll, the weapon it dropped as it died put back: below, "What a dying
-  NPC drops"). An NPC in a power armor frame is left alone, and
-  power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
+  NPC drops"). An NPC in a power armor frame is given only what goes in its hands (its weapon, a grenade:
+  `GearPlan::InHands`), and power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
   one thing it is given is a grenade or mine to hold for a replayed throw, which the throw spends.
 - Rolled gear (0.25.0, `RolledGear.h`, game-free and tested; `Equipment::WearRolled`): the NPC's template is the
   session's (Roll, below), but its outfit's leveled lists, its inventory's lists (its weapon) and each weapon's object
@@ -735,7 +735,11 @@
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
   linked). The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
-  and when a new report comes; one the engine undoes 6 times in a row is given up on until its owner's gear changes, and
+  and when a new report comes. In a power armor frame too, in its hands only (`GearPlan::InHands`: its armor is the
+  frame's, left as it is, and dressed once it is out, as the 2 s look sees it differ): a copy in a frame was left alone
+  once, and kept its own roll's gun for good when it was in its frame before its dressing (an Atom Cat our game
+  placed in power armor, or one whose dressing waited for the engine while MirrorFrames put it in the owner's frame), or
+  when the owner's NPC drew another gun in its frame (a rifle in one game, a shotgun in another: specs/tla NpcGear). One the engine undoes 6 times in a row is given up on until its owner's gear changes, and
   then loses what the engine rolled on top of it last, all but its last marked item (`RolledGear::Leftovers`), so its
   corpse holds no more than the owner's. A corpse keeps what it was dressed in, so the shared loot is the owner's.
   The outfit's mark: the engine marks each item an outfit gave (`ExtraOutfitItem`, the outfit's ID on the stack) and

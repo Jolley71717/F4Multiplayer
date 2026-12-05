@@ -20,6 +20,7 @@ for the rig.
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
+| `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -2627,6 +2628,90 @@ steps): the runner lets it go while it is down, and the copy that lay down for i
 | `NpcDown_FixKeep` | as `Haylen`, fixes `keep`, `nokill` | violates `AgreeAtRest` | violates `AgreeAtRest` | 3 | 2 steps | 0 s |
 | `NpcDown_LetGo` | 2 games, a lets go, fixes `keep`, `nokill`, `standup` | violates `NoStandOnRunnerChange` | violates `NoStandOnRunnerChange` | 58 | 8 steps | 0 s |
 | `NpcDown_Fixed3` | 3 games, 2 hitters, a let-go, 2 knock-downs, every fix | pass | pass | 1,118,704 | 47 | 28 s |
+
+## NpcGear: what is modelled
+
+Line numbers in the NpcGear sections are those of `main` at 2d35fe27a4.
+
+One NPC run by the owner's game, with a copy in each other game. Its gear is two parts: the weapon in its hands (`w`)
+and the armor it carries (`a`); a frame's own pieces are left out (never dressed: `RolledGear::Make`'s `a_wearable`). Each
+copy rolls its own gear as it loads (its own game's leveled lists; a save from before the session, a cell's reset), and
+an NPC placed in power armor is in a frame of its own game's as it loads (`frame = "own"`), before the mirror registers it.
+The owner's game reports what its NPC holds and the frame it is in whenever that changes (`SendOwnedGear`,
+`NpcSync.cpp:1165-1222`); each game keeps the last report (`knownRolled`) and dresses a loaded copy to it
+(`ApplyEquipment` 3106-3153, the registration 2645-2649: `WearOrLater` 1357-1369, `DressRolled` 1316-1355,
+`Equipment::WearRolled`), then puts it in a frame copy when the owner's is in one, or out of our copy when it is out
+(`MirrorFrames::Want`, after the dressing). A dressing waits for the engine when the copy's 3D is new (`ReadyForItems`:
+`wearLater`, done by `RetryWears` 1371-1402, after the frame); one done marks the copy watched (`rolledWatch`), and the
+2 s look dresses a watched copy again when it no longer matches (`CheckRolled` 1408-1470, `Equipment::RolledCheck`).
+
+### Variables
+
+`ownW`, `ownA`, `ownIn` (the owner's NPC), `moves` (its swaps and frame moves, bounded), `sent` (`sentGear`), `net` (the
+server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` and `a` (the copy's), `frame` (`"none"`,
+`"own"`, `"copy"`), `pending` (`wearLater`), `watched` (`rolledWatch`).
+
+### Actions
+
+`OwnerSwap` (the owner's NPC draws another gun), `OwnerFrameMove` (it gets in or out of a frame), `OwnerSend`, `Recv`
+(the report: kept, a loaded copy dressed now or later, then `MirrorFrames::Want`), `Load` (its own roll and frame, the
+registration's dressing now or later), `Unload`, `CopyLeavesFrame` (out of its own game's frame), `Retry` (`RetryWears`),
+`Check` (`CheckRolled`). `MayDress` is `Equipment::MayDressRolled` (`Equipment.cpp:1298-1301`): before the fix it says no in
+a frame, and the fallback (`GearPlan::Equip`, nothing in a frame, only what the copy carries out of one) changes nothing,
+as the copy carries only its own roll. Fix `FixFrame`: in a frame the copy is dressed in its hands (its weapon; its armor
+left as it is), and watched, so the look dresses its armor once it is out.
+
+"At rest": every report sent and taken, every copy loaded, no dressing waiting, and no watched copy a look would dress
+again. `SameAtRest`: at rest every copy holds the owner's weapon, and one out of a frame carries the owner's armor.
+
+### Left out
+
+Which items a copy's lists can roll (taken as all: `RolledGear::Walk`'s reach), mods, the outfit's mark and the engine
+rolling an outfit again (the look's give-up after 6), throwables' counts, death and the corpse's loot (KillLoot), a
+change of runner (the new runner's NPC was a dressed copy, so its report is the old one's), companions and settlers
+(never dressed to a roll), more than one weapon.
+
+## NpcGear: findings
+
+### 1. A copy in a power armor frame is never dressed: it keeps its own roll's gun (Nexus, 0.28.0)
+
+A report from a 4-player game: an Atom Cat in power armor had a rifle in one player's game and a double-barrel shotgun in
+another's. `Equipment::MayDressRolled` says no for an actor in a frame (`!InPowerArmor`, `Equipment.cpp:1300`), and
+`GearPlan::Equip` returns nothing in a frame (`GearPlan.h:37-39`), so a copy in a frame at its dressing keeps whatever its
+own game rolled. It is never watched (`DressRolled` returns before the watch), and `RolledCheck` says "matches" for a
+copy in a frame, so neither the 2 s look nor the rig's `gear` (`match=yes`) ever sees the difference. Three ways in, each
+a trace:
+
+- `NpcGear_OwnFrame.cfg` (`SameAtRest`, 4 steps): the copy's own game has it in its own frame as it loads (an Atom Cat at
+  the garage), its own roll a shotgun; the owner's report (a rifle) comes and the copy is not dressed.
+- `NpcGear_OwnerFrame.cfg` (`SameAtRest`, 5 steps): the owner's NPC is in a frame; our copy loads with its 3D new, so
+  the registration's dressing waits (`wearLater`; the 2026-12-04 log in GitHub #805 shows 144,349 item-work waits in one
+  evening), `MirrorFrames::Want` puts it in the frame copy meanwhile, and `RetryWears` finds it in a frame. The same
+  model finds the owner's NPC drawing another gun in its frame: the copy, already in its frame copy, keeps the first.
+
+Rolls differ between games whenever the copy's game rolled the NPC on its own: a save that visited the place before the
+session (or before the session's dice), a cell's reset at another time. The rig's run of 2026-12-04 at the Atom Cats'
+garage had fresh rolls in both games, which matched without a dressing, so it showed no difference.
+
+Fixed (no protocol change): a copy in a frame is dressed in what goes in its hands (`GearPlan::InHands`: a weapon's or a
+grenade's slot alone; `Equipment::PlanRolled`'s `wearable` and `GearPlan::Equip` in a frame). Its armor is the frame's
+and left as it is; it is watched, so once it is out of the frame the 2 s look dresses its armor too.
+`NpcGear_FixOwnFrame.cfg`, `NpcGear_FixOwnerFrame.cfg` and `NpcGear_Fixed.cfg` (2 copies, both frames, 2 owner moves, 2
+loads each) pass. Rig recipe: at the Atom Cats' garage, the host's game running them, read `gear` on Johnny D.
+(001164F8, in a T-60 frame) in both games; on the host, `001164F8.removeitem <its gun> 1` and `additem` and `equipitem` a
+gun its lists can roll (the Atom Cats' leveled weapon list); YES when the VM's copy keeps the old gun 10 s later (before
+the fix its `gear` line still says `match=yes`); NO when it holds the new one and `match=yes`.
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcGear_Calm` | 2 copies, no frame, 1 owner swap, 2 loads each | pass | pass | 3,767 | 15 | 1 s |
+| `NpcGear_OwnFrame` | 1 copy in its own game's frame, 1 load | violates `SameAtRest` | violates `SameAtRest` | 41 | 4 steps | 2 s |
+| `NpcGear_OwnerFrame` | 1 copy, the owner's NPC in a frame, 1 owner move | violates `SameAtRest` | violates `SameAtRest` | 190 | 5 steps | 1 s |
+| `NpcGear_FixOwnFrame` | as `OwnFrame`, fix `FixFrame` | pass | pass | 44 | 6 | 0 s |
+| `NpcGear_FixOwnerFrame` | as `OwnerFrame`, fix `FixFrame` | pass | pass | 277 | 8 | 0 s |
+| `NpcGear_Fixed` | 2 copies, both frames, 2 owner moves, 2 loads each, fix `FixFrame` | pass | pass | 226,068 | 20 | 8 s |
+
+(Times on a local run, 2 workers.)
 
 ## FrameLoan: what is modelled
 

@@ -1266,10 +1266,12 @@ namespace Equipment
 		};
 
 		// The dressing that makes a_actor match a_report (RolledGear::Make), from what it carries now. a_outfit: the outfit
-		// whose mark its items carry (OutfitOf).
+		// whose mark its items carry (OutfitOf). In a power armor frame only what goes in its hands is dressed
+		// (GearPlan::InHands): its armor is left as it is, and dressed once it is out (CheckRolled looks again).
 		Planned PlanRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given, const RolledGear::Reach& a_reach,
 			std::uint32_t a_outfit)
 		{
+			const bool inFrame = InPowerArmor(a_actor);
 			const auto owner = OwnerOf(a_report);
 			Planned    out{ HeldBy(a_actor, a_outfit), {} };
 			for (auto& item : out.held) {
@@ -1279,9 +1281,10 @@ namespace Equipment
 			}
 			// What a dressing put on a moment ago reads as on (a queued equip lands later): not put on twice.
 			landing.Apply(a_actor->GetFormID(), out.held, RolledGear::Landing::Clock::now());
-			const auto wearable = [](std::uint32_t a_item) {
+			const auto wearable = [inFrame](std::uint32_t a_item) {
 				const auto form = RE::TESForm::GetFormByID(a_item);
-				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
+				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form) &&
+				       (!inFrame || GearPlan::InHands(SlotsOf(a_item)));
 			};
 			// What an earlier dressing gave it, or found it holding of the owner's, is its own from then on (a_given,
 			// RolledGear::Rollable, RolledGear::Matched): left as it is, never given again.
@@ -1295,9 +1298,11 @@ namespace Equipment
 			return out;
 		}
 
+		// In a power armor frame too, in its hands (PlanRolled): a copy left alone there kept its own roll's gun for good, as
+		// its owner's NPC got in a frame before our copy's dressing, or our game placed it in one (specs/tla NpcGear).
 		bool MayDressRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
 		{
-			return a_actor && a_report.rolledRead && !a_actor->IsDead(false) && !InPowerArmor(a_actor);
+			return a_actor && a_report.rolledRead && !a_actor->IsDead(false);
 		}
 
 		// Out there and then, every stack of a_item but a quest's (and a_spare, the stack this dressing just gave of it), with
@@ -1386,7 +1391,9 @@ namespace Equipment
 				break;
 			}
 		}
-		HoldThrowable(a_actor, a_report.items);
+		if (!InPowerArmor(a_actor)) {
+			HoldThrowable(a_actor, a_report.items);  // as Wear: not in a frame
+		}
 		// What it holds of the owner's now is its own from here on (RolledGear::Matched): a pickpocket's take of it is never given back.
 		for (const auto item : RolledGear::Matched(OwnerOf(a_report), held, plan)) {
 			if (!std::ranges::contains(a_given, item)) {

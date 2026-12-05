@@ -1,4 +1,5 @@
 #include "Test.h"
+#include "game/GearPlan.h"
 #include "game/RolledGear.h"
 
 #include <algorithm>
@@ -325,6 +326,30 @@ TEST("rolled gear: power armor pieces are never given, put on or taken; a quest'
 	const Owner             bare{ .worn = { LEATHERS } };
 	const std::vector<Held> ours{ { LEATHERS, true }, { T45_HELMET, false } };
 	CHECK(Dress(bare, ours).Empty());
+}
+
+TEST("rolled gear: a copy in a power armor frame gets its owner's gun; its armor waits until it is out of the frame")
+{
+	// Equipment::PlanRolled's rule in a frame: only what goes in its hands (GearPlan::InHands). An Atom Cat in power armor
+	// had a rifle in one game and its own roll's shotgun in another: a copy in a frame used to be left alone.
+	const auto reach = RaiderReach();
+	const auto inFrame = [](std::uint32_t a_item) { return Wearable(a_item) && GearPlan::InHands(SlotsOf(a_item)); };
+	const Owner owner{ .worn = { T45_HELMET, KNIFE }, .carried = { LEATHERS } };
+	const std::vector<Held> copy{ { T45_HELMET, true }, { POOL_CUE, true }, { HARNESS, false } };
+	const auto plan = RolledGear::Make(owner, copy, [&](std::uint32_t a_item) { return reach.Has(a_item); }, inFrame, SlotsOf, InHand, Here, NoOutfit);
+	CHECK((plan.take == List{ POOL_CUE }));
+	CHECK((plan.give == List{ KNIFE }));
+	CHECK((plan.equip == List{ KNIFE }));
+	CHECK(plan.unequip.empty());
+
+	// Out of its frame, the 2 s look (RolledCheck) plans its armor too: its harness for the owner's leathers.
+	const std::vector<Held> out{ { KNIFE, true, false, std::vector<Protocol::ItemMod>{} }, { HARNESS, false } };
+	const auto later = Dress(owner, out);
+	CHECK((later.take == List{ HARNESS }));
+	CHECK((later.give == List{ LEATHERS }));
+	CHECK(later.equip.empty());
+	// And in the frame the same copy matches: nothing to do.
+	CHECK(RolledGear::Make(owner, out, [&](std::uint32_t a_item) { return reach.Has(a_item); }, inFrame, SlotsOf, InHand, Here, NoOutfit).Empty());
 }
 
 TEST("rolled gear: a worn piece of theirs whose slot a kept piece of ours fills is not given to lie in the inventory")
