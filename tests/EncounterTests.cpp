@@ -1485,7 +1485,7 @@ TEST("encounters: three triggers in a chain: a friend's run that is to give way 
 	book.OursSeen(DN083, OURS, At(6000.0f), now);
 	const Theirs one = Run(SPAWN, LC01, 1000.0f, 1, 1);     // S1
 	const Theirs two = Run(SPAWN2, KMK01, 3500.0f, 2, 2);   // S2: 2500 from S1, 2500 from ours
-	CHECK(Book::Kept(std::array{ one, two }) == std::vector<bool>{ true, false });
+	CHECK((Book::Kept(std::array{ one, two }) == std::vector<bool>{ true, false }));
 	CHECK(!book.RivalOf(DN083, std::array{ one, two }, now + 1s));
 	CHECK(!book.RivalOf(DN083, std::array{ one, two }, now + 1s + Encounters::CHAIN_WAIT - 1ms));
 	// Player 2's run went (its release came): nothing to give way to.
@@ -1501,23 +1501,23 @@ TEST("encounters: three triggers in a chain: a friend's run that is to give way 
 	// chain of four: S1 kept, S2 not, S3 kept (its only earlier neighbour, S2, is not), S4 not.
 	const Theirs three = Run(SPAWN3, DN083, 6000.0f, 3, 3);
 	const Theirs four = Run(0xFF00AAAA, LC01, 8500.0f, 4, 4);
-	CHECK(Book::Kept(std::array{ four, three, two, one }) == std::vector<bool>{ false, true, false, true });
+	CHECK((Book::Kept(std::array{ four, three, two, one }) == std::vector<bool>{ false, true, false, true }));
 	// One player's two runs near each other are both kept (their own game runs both), and over spawns hold nothing.
 	const Theirs sameOwner = Run(SPAWN2, KMK01, 3500.0f, 2, 1);
-	CHECK(Book::Kept(std::array{ one, sameOwner }) == std::vector<bool>{ true, true });
+	CHECK((Book::Kept(std::array{ one, sameOwner }) == std::vector<bool>{ true, true }));
 	Theirs oneOver = one;
 	oneOver.over = true;
-	CHECK(Book::Kept(std::array{ oneOver, two }) == std::vector<bool>{ true, true });
+	CHECK((Book::Kept(std::array{ oneOver, two }) == std::vector<bool>{ true, true }));
 	// A run of another kind (another trigger's) never collides; a named character's same quest does anywhere.
 	Theirs camp = one;
 	camp.kind = Encounters::Kind::kCamp;
 	Theirs travel = two;
 	travel.kind = Encounters::Kind::kTravel;
-	CHECK(Book::Kept(std::array{ camp, travel }) == std::vector<bool>{ true, true });
+	CHECK((Book::Kept(std::array{ camp, travel }) == std::vector<bool>{ true, true }));
 	Theirs namedFar = Run(SPAWN2, LC01, 60000.0f, 2, 2);
-	CHECK(Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, true });
+	CHECK((Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, true }));
 	namedFar.unique = true;
-	CHECK(Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, false });
+	CHECK((Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, false }));
 }
 
 TEST("encounters: a joiner hears the spawns held in the order they were granted")
