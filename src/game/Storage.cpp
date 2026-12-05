@@ -178,7 +178,7 @@ namespace Storage
 
 		void NoteBench(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (ref && WorkshopSync::IsWorkbenchAnchor(ref)) {
 				std::scoped_lock l{ benchesLock };
 				benches.insert(a_id);

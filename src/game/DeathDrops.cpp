@@ -2,6 +2,7 @@
 
 #include "game/DeathDropRules.h"
 #include "game/Equipment.h"
+#include "game/SaveGuard.h"
 #include "game/WorldSync.h"
 #include "MainThread.h"
 
@@ -222,7 +223,7 @@ namespace DeathDrops
 		void Sweep(std::uint32_t a_id, Clock::time_point a_now)
 		{
 			using DeathDropRules::Step;
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
 			if (!actor || actor->IsDeleted()) {
 				return;
 			}
@@ -355,7 +356,7 @@ namespace DeathDrops
 
 	std::string DescribeBody(std::uint32_t a_refId)
 	{
-		const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_refId);
 		if (!actor) {
 			return "error: not an actor";
 		}

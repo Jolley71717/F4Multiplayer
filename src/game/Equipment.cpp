@@ -13,6 +13,7 @@
 #include "game/OpenMenus.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
+#include "game/SaveGuard.h"
 #include "game/StandInGear.h"
 #include "game/Gifts.h"
 #include "game/Storage.h"
@@ -2349,7 +2350,7 @@ namespace Equipment
 		// A frame the use hook handed to the main thread by its form ID: null once it is gone.
 		RE::TESObjectREFR* FrameById(std::uint32_t a_local)
 		{
-			const auto ref = a_local ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local) : nullptr;
+			const auto ref = a_local ? SaveGuard::LookUp<RE::TESObjectREFR>(a_local) : nullptr;
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 	}

@@ -128,7 +128,9 @@ namespace SaveGuard
 	// The reference under the id: inside a SaveWork on this thread, held until the work ends, and taken only under the forms'
 	// map's lock from a count above 0 (ThroughSave::TryPin), so it is never one being destroyed; null then for one on its way
 	// out (off the main thread) or a map entry that is freed memory. Outside a SaveWork, the plain look-up
-	// (TESForm::GetFormByID): the main thread's own frames free nothing under themselves.
+	// (TESForm::GetFormByID): the main thread's own frames free nothing under themselves. The plugin looks every reference
+	// up by id through this (tests/ThroughSaveTests.cpp holds it to that): the save's steps reach most of the plugin, and a
+	// look-up missed on their path would be read unheld.
 	RE::TESObjectREFR* LookUp(std::uint32_t a_id);
 
 	template <class T>

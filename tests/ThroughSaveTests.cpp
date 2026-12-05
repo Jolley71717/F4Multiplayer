@@ -1,10 +1,14 @@
 #include "Test.h"
 
+#include "SourceTree.h"
 #include "game/ThroughSave.h"
 
 #include <atomic>
 #include <cstdint>
+#include <format>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <initializer_list>
 #include <unordered_map>
@@ -415,6 +419,31 @@ TEST("through save: a pin is taken only from a count above 0, and never touches 
 	CHECK(full == ThroughSave::REF_COUNT_MASK);
 }
 
+TEST("through save: a pin near the top of the count leaves room for its pointer's reference, the engine's bits never touched")
+{
+	// SaveGuard's PinLocked takes the pin (TryPin), then the strong pointer that keeps it (IncRefCount, unchecked), then
+	// lets the pin's own go: for a moment the count is two above where it was. One below the most the 10 bits hold, that
+	// second one would carry into the handle's bit.
+	static_assert(!ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK - 1).has_value());
+	static_assert(!ThroughSave::OneMore(0x400 | (ThroughSave::REF_COUNT_MASK - 1)).has_value());
+	static_assert(ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK - 2) == ThroughSave::REF_COUNT_MASK - 1);
+
+	for (std::uint32_t count = 1; count <= ThroughSave::REF_COUNT_MASK; ++count) {
+		std::uint32_t word = 0x400 | 0x800 | count;  // the engine's bits above the count, set
+		std::atomic_ref<std::uint32_t> counter{ word };
+		if (!ThroughSave::TryPin(word)) {
+			CHECK(count + ThroughSave::PIN_ROOM > ThroughSave::REF_COUNT_MASK);
+			CHECK(word == (0xC00u | count));
+			continue;
+		}
+		counter.fetch_add(1);  // the pointer's own (NiPointer's IncRefCount)
+		CHECK((word & ~ThroughSave::REF_COUNT_MASK) == 0xC00u);
+		CHECK((word & ThroughSave::REF_COUNT_MASK) == count + 2);
+		counter.fetch_sub(1);  // the pin's, let go of
+		CHECK(word == (0xC00u | (count + 1)));
+	}
+}
+
 TEST("through save: pins raced by the last let-go either hold the reference or find it gone, never bring it back")
 {
 	// One holder lets go (1 -> 0: the destructor's turn) while another thread pins: the pin wins (2, then 1 after the
@@ -499,4 +528,29 @@ TEST("through save: a work's list that is never closed lets go of its holds as i
 	CHECK(TestPins::Current() == nullptr);
 	TestPins next;
 	CHECK(next.Active());
+}
+
+// A save's work may run on the save's own thread beside a main thread that unloads cells, and every look-up by id on its
+// path must hold what it finds (SaveGuard::LookUp) or the reference can be freed between the look and the read. The save
+// path runs through most of the plugin (the session's steps reach drops, spawns, frame loans, moved objects, the
+// workshop's pending pieces...), so no reference is looked up by id any other way: outside a save's work LookUp is the
+// same look-up, so nothing else changes. The one plain look is LookUp's own. The guard is on the source, as the game can't
+// run in a test.
+TEST("through save: the plugin looks references up by id only through SaveGuard::LookUp")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
+		int plain = 0;
+		for (const std::string_view type : { "RE::TESObjectREFR>", "RE::Actor>" }) {
+			const auto name = std::string("GetFormByID<") + std::string(type);
+			for (auto at = code.find(name); at != std::string::npos; at = code.find(name, at + 1)) {
+				++plain;
+			}
+		}
+		const int expected = file == "src/game/SaveGuard.cpp" ? 1 : 0;
+		if (plain != expected) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} looks a reference up by id {} time(s) without SaveGuard::LookUp, not {}: a save's work off the main thread would read it unheld", file, plain, expected));
+		}
+	}
 }

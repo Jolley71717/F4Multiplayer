@@ -259,7 +259,7 @@ namespace FrameLoans
 			if (borrowed.copy == 0) {
 				return {};
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(borrowed.copy);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(borrowed.copy);
 			if (!ref || ref->IsDeleted()) {
 				return {};
 			}
@@ -1012,7 +1012,7 @@ namespace FrameLoans
 			}
 			const auto loan = std::move(it->second);
 			lent.erase(it);
-			const auto frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(loan.local);
+			const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(loan.local);
 			const auto name = RemotePlayers::NameOf(a_return.borrowerId);
 			if (a_return.ended) {
 				// Shown again where it stood as the borrower's status stops naming it (RemotePlayers' frame hide).
@@ -1115,7 +1115,7 @@ namespace FrameLoans
 			if (!player || a_now - job.since < CLEANUP_AFTER) {
 				return;
 			}
-			const auto copy = job.what == FrameLoan::AfterLoad::kAll ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(job.record.copy) : nullptr;
+			const auto copy = job.what == FrameLoan::AfterLoad::kAll ? SaveGuard::LookUp<RE::TESObjectREFR>(job.record.copy) : nullptr;
 			if (copy && PlayerIn(copy)) {
 				job.outSince.reset();  // back in before the settle was over
 				job.waitingOut = true;
@@ -1325,7 +1325,7 @@ namespace FrameLoans
 		void Press(std::uint32_t a_local, std::uint32_t a_spawnId, std::uint32_t a_owner)
 		{
 			const Publisher publish;
-			const auto      frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local);
+			const auto      frame = SaveGuard::LookUp<RE::TESObjectREFR>(a_local);
 			if (!frame || frame->IsDeleted() || Spawns::CopyIdOf(a_local) != a_spawnId || Spawns::FrameCopyOwnerOf(a_local) != a_owner) {
 				return;
 			}
@@ -1459,7 +1459,7 @@ namespace FrameLoans
 	void OnLoanAsked(const Protocol::FrameBorrow& a_ask)
 	{
 		const auto local = Spawns::LocalOf(a_ask.spawnId);
-		const auto frame = local != 0 && Spawns::OwnIdOf(local) == a_ask.spawnId ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(local) : nullptr;
+		const auto frame = local != 0 && Spawns::OwnIdOf(local) == a_ask.spawnId ? SaveGuard::LookUp<RE::TESObjectREFR>(local) : nullptr;
 		const bool here = frame && !frame->IsDeleted() && !frame->IsDisabled() && Equipment::IsPowerArmorFrame(frame->GetObjectReference());
 		FrameLoan::LendFacts facts{ .lends = Config::Get().lendPowerArmor, .here = here, .inUse = here && InUse(frame), .lentOut = lent.contains(a_ask.spawnId) };
 		Protocol::FrameLending answer;
@@ -1763,7 +1763,7 @@ namespace FrameLoans
 		// however long that takes (a piece that did not come back is in the borrower's world now: left in our frame as well,
 		// it would be two). Until a load (the loaded world's frame is as it was saved).
 		std::erase_if(backs, [&](PendingBack& a_back) {
-			if (PutBack(RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_back.local), a_back.kit, a_back.items)) {
+			if (PutBack(SaveGuard::LookUp<RE::TESObjectREFR>(a_back.local), a_back.kit, a_back.items)) {
 				return true;
 			}
 			if (!a_back.warned && now - a_back.since >= MOVE_LIMIT) {
@@ -1776,7 +1776,7 @@ namespace FrameLoans
 		std::erase_if(moves, [&](Move& a_move) {
 			if (a_move.issuedAt) {
 				// Brought: waits on until the console's moves land, so that it is told where it goes until it stands there.
-				const auto frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_move.local);
+				const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(a_move.local);
 				const auto at = frame ? SpotOf(frame) : std::nullopt;
 				const float distance = at ? RemoteEdits::Distance(*at, a_move.at) : std::numeric_limits<float>::quiet_NaN();
 				const auto landing = FrameLoan::Landed(distance, now - *a_move.issuedAt);
@@ -1801,7 +1801,7 @@ namespace FrameLoans
 				REX::INFO("FrameLoans: our frame {:08X} stays where it stood; where it was given back never came in sight", a_move.local);
 				return true;
 			}
-			const auto frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_move.local);
+			const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(a_move.local);
 			if (!frame) {
 				return false;  // unloaded with its cell: tried again once it is back (until MOVE_LIMIT)
 			}
@@ -1904,7 +1904,7 @@ namespace FrameLoans
 		if (!record || record->copy == 0) {
 			return;
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(record->copy);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(record->copy);
 		const auto base = ref ? ref->GetObjectReference() : nullptr;
 		const auto what = FrameLoan::ChooseAfterLoad(*record, ref && !ref->IsDeleted(), base ? base->GetFormID() : 0, ref && ref->IsCreated());
 		REX::INFO("FrameLoans: this save was made in {:08X}, a frame borrowed from player {}: {}", record->copy, record->owner,

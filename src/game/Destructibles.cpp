@@ -1,6 +1,7 @@
 #include "game/Destructibles.h"
 
 #include "game/DestructionRules.h"
+#include "game/SaveGuard.h"
 #include "game/Story.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
@@ -161,7 +162,7 @@ namespace Destructibles
 
 		RE::TESObjectREFR* Lookup(std::uint32_t a_id)
 		{
-			return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			return SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 		}
 
 		// The farthest an explosion of the object's stages reaches (or what one places: a car's nuke places the shove that

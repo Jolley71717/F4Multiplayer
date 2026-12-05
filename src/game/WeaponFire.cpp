@@ -897,7 +897,7 @@ namespace WeaponFire
 		std::vector<std::uint32_t> out;
 		out.reserve(attacks.size());
 		for (const auto& attack : attacks) {
-			const auto actor = attack.event == AttackKind::Event::kSwing ? RE::TESForm::GetFormByID<RE::Actor>(attack.id) : nullptr;
+			const auto actor = attack.event == AttackKind::Event::kSwing ? SaveGuard::LookUp<RE::Actor>(attack.id) : nullptr;
 			if (AttackKind::ReportsAsShot(attack.event, actor && HoldsGun(actor))) {
 				out.push_back(attack.id);
 			} else {
@@ -1226,7 +1226,7 @@ namespace WeaponFire
 			}
 			for (const auto id : shooters) {
 				++shotsChecked;
-				const auto actor = id == Protocol::PLAYER_REF_ID ? RE::PlayerCharacter::GetSingleton() : RE::TESForm::GetFormByID<RE::Actor>(id);
+				const auto actor = id == Protocol::PLAYER_REF_ID ? RE::PlayerCharacter::GetSingleton() : SaveGuard::LookUp<RE::Actor>(id);
 				if (actor && ShotGoesOff(actor)) {
 					++shotsWatched;
 					ArmShotWatch();
@@ -1383,7 +1383,7 @@ namespace WeaponFire
 			return;
 		}
 		for (auto& [actorId, watch] : ghostWatch) {
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(actorId);
 			if (!actor || !actor->Get3D()) {
 				continue;
 			}
@@ -1505,7 +1505,7 @@ namespace WeaponFire
 				std::scoped_lock l{ replayLock };
 				seen.replayed = throwReplays.Unreleased(a_actorId);
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_actorId);
 			const auto root = actor && !actor->IsDead(false) ? actor->Get3D() : nullptr;
 			seen.loaded = root != nullptr;
 			const auto hand = Equipment::ChildNode(root, HandThrowable::HAND);
@@ -1758,7 +1758,7 @@ namespace WeaponFire
 				continue;
 			}
 			auto& held = it->second;
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(actorId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(actorId);
 			HandThrowable::WhileHeld seen;
 			seen.enabled = HandThrowables();
 			seen.loaded = actor && !actor->IsDead(false) && actor->Get3D() == held.root.get();
@@ -1831,7 +1831,7 @@ namespace WeaponFire
 		// The actor under its own form id (nullptr: none, or gone).
 		RE::Actor* ActorOf(std::uint32_t a_formId)
 		{
-			const auto actor = a_formId != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_formId) : nullptr;
+			const auto actor = a_formId != 0 ? SaveGuard::LookUp<RE::Actor>(a_formId) : nullptr;
 			return actor && !actor->IsDeleted() ? actor : nullptr;
 		}
 

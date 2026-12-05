@@ -445,7 +445,7 @@ namespace SaveGuard
 			}
 			const auto now = Clock::now();
 			for (const auto id : off) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				if (base && Equipment::IsPowerArmorFrame(base)) {
 					leftovers.Add(id, base->GetFormID(), ref, now);
@@ -465,7 +465,7 @@ namespace SaveGuard
 			}
 			for (const auto& found : leftovers.TakeDue(a_now, Hud::LoadingScreenUp())) {
 				++leftoversFound;
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(found.id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(found.id);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				if (!FrameLeftovers::Same(found, ref, base ? base->GetFormID() : 0)) {
 					++leftoversKept;
@@ -507,7 +507,7 @@ namespace SaveGuard
 				return false;
 			}
 			if (linger == SaveStrays::Linger::kTurnOff) {
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					EffectTasks::Retire(ref);
 					ref->Disable();
 				}
@@ -1208,7 +1208,7 @@ namespace SaveGuard
 			return HeldCopy::Lost::kNone;
 		}
 		HeldCopy::Facts facts;
-		const auto      ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ids.id);
+		const auto      ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ids.id);
 		if (ref) {
 			const auto base = ref->GetObjectReference();
 			facts.baseNow = base ? base->GetFormID() : 0;
@@ -1287,7 +1287,7 @@ namespace SaveGuard
 		noted.clear();
 		std::vector<std::pair<RE::TESObjectREFR*, bool>> wayOut;  // and whether it lingers from the last load
 		book.ForEachHeld([&](std::uint32_t a_id, std::uint32_t a_base) {
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			// Only one on its way out can outlive the load as a leak: a copy handed to someone here is released (Release), and one
 			// still held keeps its record, so the load frees it (but see below). One lingering from the last load is on its way out
@@ -1316,7 +1316,7 @@ namespace SaveGuard
 		}
 		// A stray of ours the last load brought back, still the same form: its base is the save's, freed by this load.
 		for (const auto& stray : std::exchange(broughtBack, {})) {
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(stray.id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(stray.id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (ref == stray.ref && base && base->GetFormID() == stray.base) {
 				++broughtBackHanded;
@@ -1395,7 +1395,7 @@ namespace SaveGuard
 				REX::WARN("SaveGuard: the save brought back {}, a stand-in or one of its things; its record is dropped, and the next load frees it", Describe(c, hasChanges));
 				// An earlier version's stand-in comes back promoted when the save kept it so: its holder letting go would unload it
 				// in no cell (see SaveStrays::Unpromoted), so it is told no from now on and stays as it is, kept out of every save.
-				if (const auto actor = c.actor ? RE::TESForm::GetFormByID<RE::Actor>(c.id) : nullptr) {
+				if (const auto actor = c.actor ? SaveGuard::LookUp<RE::Actor>(c.id) : nullptr) {
 					KeepUnpromoted(actor);
 				}
 				// With no record, the next load would keep it in memory as it is (left so, the next load of the same save crashed
@@ -1403,7 +1403,7 @@ namespace SaveGuard
 				// That load lets go of it, and the save brings it back again. A save that holds one is still not safe to load
 				// again and again in one run (the third load crashed, on a settler's Actor::Revert): a save made after the first
 				// load holds none, and one loaded after a restart of the game is.
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(c.id); ref && broughtBack.size() < BROUGHT_BACK_MAX) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(c.id); ref && broughtBack.size() < BROUGHT_BACK_MAX) {
 					broughtBack.push_back({ c.id, c.base, ref });
 				}
 			} else if (doomed) {

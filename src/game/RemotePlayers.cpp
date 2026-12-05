@@ -1006,7 +1006,7 @@ namespace RemotePlayers
 			// no longer the suit they wear where they got into it.
 			if (a_now >= a_player.originalCheckAt) {
 				a_player.originalCheckAt = a_now + ORIGINAL_CHECK_INTERVAL;
-				const auto ref = original ? original.get() : RE::TESForm::GetFormByID<RE::TESObjectREFR>(namedHere);
+				const auto ref = original ? original.get() : SaveGuard::LookUp<RE::TESObjectREFR>(namedHere);
 				const auto facts = lent ? LentFactsOf(ref) : OriginalFactsOf(a_player, ref, !worn);
 				const auto choice = lent ? ArmorFrames::ChooseLentOriginal(a_player.powerArmorFrame, facts) :
 				                   worn ? ArmorFrames::ChooseOriginal(named, a_player.powerArmorFrame, facts) :
@@ -1635,7 +1635,7 @@ namespace RemotePlayers
 				candidates.push_back({ .id = a_ref->GetFormID(), .base = base ? base->GetFormID() : 0, .x = at.x, .y = at.y, .z = at.z, .usable = UsableSeat(a_ref, a_actor) });
 			};
 			if (seat.ref != 0) {
-				if (const auto named = RE::TESForm::GetFormByID<RE::TESObjectREFR>(seat.ref)) {
+				if (const auto named = SaveGuard::LookUp<RE::TESObjectREFR>(seat.ref)) {
 					add(named);
 				}
 			}
@@ -1649,7 +1649,7 @@ namespace RemotePlayers
 				});
 			}
 			const auto picked = StandInSeat::Pick(seat, candidates);
-			const auto ref = picked ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*picked) : nullptr;
+			const auto ref = picked ? SaveGuard::LookUp<RE::TESObjectREFR>(*picked) : nullptr;
 			if (!ref) {
 				++a_player.seatLooks;
 				return {};
@@ -1998,7 +1998,7 @@ namespace RemotePlayers
 			if (a_parked.ref == 0) {
 				return Spawns::FrameCopyAt(a_owner, a_parked, ArmorFrames::ORIGINAL_RADIUS);
 			}
-			const auto ourFrame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_parked.ref);
+			const auto ourFrame = SaveGuard::LookUp<RE::TESObjectREFR>(a_parked.ref);
 			if (!ourFrame || ourFrame->IsDeleted() || ourFrame->IsDisabled() || ourFrame->IsCreated()) {
 				return false;
 			}
@@ -3018,7 +3018,7 @@ namespace RemotePlayers
 			});
 			// Left as it is until its 3D is back (FriendFrame::Settling).
 			std::erase_if(settling, [&](const auto& a_entry) {
-				const auto frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_entry.first);
+				const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(a_entry.first);
 				const bool back = !frame || frame->IsDeleted() || frame->Get3D() != nullptr;
 				return !FriendFrame::Settling(back, a_now - a_entry.second);
 			});
@@ -3372,7 +3372,7 @@ namespace RemotePlayers
 		// unless it is waited on again (our player kept out of it, the companion sent out, the copy buried once they are out).
 		// Only what that save's co-save says, and only when the id still names that frame.
 		for (const auto& kept : std::exchange(keptLoaded, {})) {
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(kept.id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(kept.id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (!ref || !players.contains(kept.owner) || !FriendFrame::SameCopy(kept.base, base ? base->GetFormID() : 0, ref->IsCreated(), ref->IsDeleted()) ||
 				!Equipment::IsPowerArmorFrame(base)) {

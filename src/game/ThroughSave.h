@@ -210,13 +210,17 @@ namespace ThroughSave
 	// engine's own (the handle's), never touched here.
 	inline constexpr std::uint32_t REF_COUNT_MASK = 0x3FF;
 
+	// How many the count rises by, for a moment, as a pin is taken: the pin's own, then the strong pointer's that keeps it
+	// (SaveGuard's PinLocked: TryPin, the NiPointer's IncRefCount, then the pin's let go of), so two must fit in the 10 bits.
+	inline constexpr std::uint32_t PIN_ROOM = 2;
+
 	// The count word with one more strong reference, or nothing when none may be taken: at 0 the reference is being
-	// destroyed (or not handed out yet), and one more would bring it back from the dead; at the most the 10 bits hold, one
-	// more would spill into the engine's bits.
+	// destroyed (or not handed out yet), and one more would bring it back from the dead; within PIN_ROOM of the most the 10
+	// bits hold, the pin and its pointer's reference would spill into the engine's bits.
 	[[nodiscard]] constexpr std::optional<std::uint32_t> OneMore(std::uint32_t a_word)
 	{
 		const auto count = a_word & REF_COUNT_MASK;
-		if (count == 0 || count == REF_COUNT_MASK) {
+		if (count == 0 || count > REF_COUNT_MASK - PIN_ROOM) {
 			return std::nullopt;
 		}
 		return a_word + 1;

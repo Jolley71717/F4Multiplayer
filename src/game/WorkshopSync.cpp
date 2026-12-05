@@ -241,7 +241,7 @@ namespace WorkshopSync
 			if (a_copy.id == 0 || now - a_copy.missedAt < LOOK_AGAIN_AFTER) {
 				return {};  // (the Mirror asks four times a second for each copy)
 			}
-			RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_copy.id) };
+			RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_copy.id) };
 			if (!ref || !WorkshopApply::SameCopy(a_copy.id, BaseIdOf(*ref), a_copy.base, ref->IsDeleted()) || IsWorkshopObject(ref.get())) {
 				a_copy.missedAt = now;
 				return {};
@@ -522,7 +522,7 @@ namespace WorkshopSync
 				return wires;
 			}
 			for (const auto& link : links->powerLinks) {
-				RE::NiPointer<RE::TESObjectREFR> other{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(link.formID) };
+				RE::NiPointer<RE::TESObjectREFR> other{ SaveGuard::LookUp<RE::TESObjectREFR>(link.formID) };
 				if (other && IsWire(other->GetObjectReference())) {
 					wires.push_back(other);
 				}
@@ -626,7 +626,7 @@ namespace WorkshopSync
 		{
 			std::optional<WorkshopMove::Transform> TransformOf(std::uint32_t a_ref)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 				if (!ref || ref->IsDisabled() || ref->IsDeleted()) {
 					return std::nullopt;
 				}
@@ -646,8 +646,8 @@ namespace WorkshopSync
 
 			bool Report(std::uint32_t a_ref, std::uint32_t a_workshop)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
-				const auto workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_workshop);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				const auto workshop = SaveGuard::LookUp<RE::TESObjectREFR>(a_workshop);
 				if (!ref || !ReportRef(ref, workshop, Protocol::WorkshopOp::kPlaced)) {
 					return false;
 				}
@@ -708,8 +708,8 @@ namespace WorkshopSync
 				});
 			}
 			for (const auto& check : due) {
-				const RE::NiPointer<RE::TESObjectREFR> piece{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(check.piece) };
-				const auto                             workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(check.workshop);
+				const RE::NiPointer<RE::TESObjectREFR> piece{ SaveGuard::LookUp<RE::TESObjectREFR>(check.piece) };
+				const auto                             workshop = SaveGuard::LookUp<RE::TESObjectREFR>(check.workshop);
 				if (!piece || !workshop || piece->IsDisabled() || piece->IsDeleted()) {
 					continue;
 				}
@@ -899,7 +899,7 @@ namespace WorkshopSync
 		// The cell the copy belongs in, if it's loaded: the settlement's workbench tells us where.
 		RE::TESObjectCELL* CellFor(const Protocol::WorkshopItem& a_item)
 		{
-			const auto workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop);
+			const auto workshop = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto here = player ? player->GetParentCell() : nullptr;
 			if (!here) {
@@ -945,7 +945,7 @@ namespace WorkshopSync
 		// waits there is tried again when that cell attaches. Nowhere if its workbench isn't in this game.
 		WorkshopCells::Where WhereOf(const Protocol::WorkshopItem& a_item)
 		{
-			const auto workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop);
+			const auto workshop = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
 			const auto cell = workshop ? workshop->GetParentCell() : nullptr;
 			if (!cell) {
 				return {};
@@ -963,7 +963,7 @@ namespace WorkshopSync
 		// reference too, and is tried again when a cell holding it attaches (TryPendingScrapsIn).
 		WorkshopCells::Where WhereScrapped(const Protocol::WorkshopItem& a_item)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.refId);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
 			const auto cell = ref ? ref->GetParentCell() : nullptr;
 			if (!cell) {
 				return WhereOf(a_item);
@@ -1305,7 +1305,7 @@ namespace WorkshopSync
 			// so the friend's copy of the wire goes too), any power link left (a piece snapped on), and its workbench.
 			void Detach(std::uint32_t a_id)
 			{
-				const RE::NiPointer<RE::TESObjectREFR> copy{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+				const RE::NiPointer<RE::TESObjectREFR> copy{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 				if (!copy) {
 					return;
 				}
@@ -1347,7 +1347,7 @@ namespace WorkshopSync
 
 			void Delete(std::uint32_t a_id)
 			{
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					Bury(*ref);
 				}
 			}
@@ -1356,7 +1356,7 @@ namespace WorkshopSync
 			// its ID next.
 			void Retire(std::uint32_t a_id)
 			{
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					ref->Disable();
 				}
 				retired.insert(a_id);
@@ -1569,13 +1569,13 @@ namespace WorkshopSync
 
 			bool Ready(const SavedCopies::Entry& a_entry, Clock::duration a_seen)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_entry.id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_entry.id);
 				return ref && DeferredDelete::Safe(ref->Get3D() != nullptr, a_seen);
 			}
 
 			void Remove(const SavedCopies::Entry& a_entry)
 			{
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_entry.id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_entry.id) };
 				if (!ref) {
 					return;
 				}
@@ -1654,7 +1654,7 @@ namespace WorkshopSync
 				if (verdict != BuriedPieces::Verdict::kBuryAgain) {
 					continue;  // its 3D still loading: buried once that is safe
 				}
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(entry.id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(entry.id) };
 				const auto                             base = ref ? ref->GetObjectReference() : nullptr;
 				if (!ref || !base || base->GetFormID() != entry.base || ref->IsDeleted()) {
 					continue;
@@ -1822,7 +1822,7 @@ namespace WorkshopSync
 		// Whether the piece stands within its workbench's reach (the bench is known to be loaded here).
 		bool InReach(const Protocol::WorkshopItem& a_item)
 		{
-			const auto workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop);
+			const auto workshop = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
 			if (!workshop) {
 				return false;
 			}
@@ -1952,14 +1952,14 @@ namespace WorkshopSync
 			if (!CellFor(a_item)) {
 				return false;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.refId);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
 			if (!ref) {
 				return false;  // its cell isn't loaded yet
 			}
 			if (ref->IsDisabled() || ref->IsDeleted()) {
 				return true;
 			}
-			const auto workshop = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop);
+			const auto workshop = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
 			if (!IsWorkbenchAnchor(workshop)) {
 				RefuseAnchor(a_item, workshop);
 				return true;
@@ -2064,7 +2064,7 @@ namespace WorkshopSync
 			// Named with a real workbench (else dropped, said once in the log), and within its reach.
 			bool InReach(const Protocol::WorkshopItem& a_item)
 			{
-				if (const auto anchor = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop); !IsWorkbenchAnchor(anchor)) {
+				if (const auto anchor = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop); !IsWorkbenchAnchor(anchor)) {
 					RefuseAnchor(a_item, anchor);
 					return false;
 				}
@@ -2101,14 +2101,14 @@ namespace WorkshopSync
 				Remove(copy);
 			}
 
-			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.refId) != nullptr; }
+			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
 
 			// Ours of a piece of the world a friend moved, if a friend may move it: one of that workbench's own
 			// workshop items here too (what workshop mode lets a player move: no quest's prop, door or loose
 			// item is linked to a workbench), the same object, standing.
 			std::optional<Copy> OwnPiece(const Protocol::WorkshopItem& a_item)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.refId);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				const auto bench = ref ? BenchOf(*ref) : nullptr;
 				if (!base || BaseIdOf(*ref) != a_item.base || !Buildable(base) || ref->IsDisabled() || ref->IsDeleted() || !bench || bench->GetFormID() != a_item.workshop ||
@@ -2423,7 +2423,7 @@ namespace WorkshopSync
 			// persistent references (a_benchesOnly): no more is asked of one switched off there.
 			std::optional<SavedScraps::Seen> Examine(std::uint32_t a_id, bool a_benchesOnly)
 			{
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 				if (!ref) {
 					return std::nullopt;
 				}
@@ -2436,14 +2436,14 @@ namespace WorkshopSync
 				return WhyNotScrapped(ref.get()) ? SavedScraps::Seen::kDeleted : SavedScraps::Seen::kScrapped;
 			}
 
-			bool Loaded(std::uint32_t a_id) { return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) != nullptr; }
+			bool Loaded(std::uint32_t a_id) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_id) != nullptr; }
 
 			// Whether the piece stands in the workbench's build area: within its reach (the largest in the
 			// game, before the game's own test), and inside it (see WorkshopSync::InBuildArea).
 			bool InBuildArea(std::uint32_t a_bench, std::uint32_t a_ref)
 			{
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 				return bench && ref && bench->data.location.GetDistance(ref->data.location) <= BUILD_REACH && WorkshopSync::InBuildArea(*bench, ref->data.location);
 			}
 
@@ -2451,8 +2451,8 @@ namespace WorkshopSync
 			// is gone, or the report isn't taken.
 			bool Report(std::uint32_t a_ref, std::uint32_t a_bench)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 				return ref && bench && ReportRef(ref, bench, Protocol::WorkshopOp::kScrapped);
 			}
 		};
@@ -2485,7 +2485,7 @@ namespace WorkshopSync
 
 		void OfferBuilt(std::uint32_t a_id)
 		{
-			if (const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) }) {
+			if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) }) {
 				const auto piece = PieceOf(*ref);
 				if (PutsAwayAt(piece.bench)) {
 					return;  // a guest's own piece at the host's settlement stays out of the session (bShareGuestBuilds or not): put away
@@ -2497,7 +2497,7 @@ namespace WorkshopSync
 		// The workshop items the workbench lists.
 		void OfferBenchItems(std::uint32_t a_bench)
 		{
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 			const auto children = bench && bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
 			if (!children) {
 				return;
@@ -2556,8 +2556,8 @@ namespace WorkshopSync
 						return false;
 					}
 				}
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece.ref) };
-				const auto                             bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece.bench);
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.ref) };
+				const auto                             bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.bench);
 				if (ref && bench && !ref->IsDisabled() && !ref->IsDeleted()) {
 					ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced);
 				}
@@ -2598,7 +2598,7 @@ namespace WorkshopSync
 			WorkshopAudit::Seen Look(const Protocol::WorkshopItem& a_item)
 			{
 				using WorkshopAudit::Seen;
-				if (const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.refId) }) {
+				if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) }) {
 					if (ref->IsDeleted() || BaseIdOf(*ref) != a_item.base || IsCopy(ref.get()) || Drops::IsCopyRef(ref->GetFormID())) {
 						return Seen::kGone;  // the ID is something else here now
 					}
@@ -2609,7 +2609,7 @@ namespace WorkshopSync
 				// made its references, while we stand in its settlement's build area (the cells around us are loaded).
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const auto here = player ? player->GetParentCell() : nullptr;
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_item.workshop);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop);
 				const auto benchCell = bench ? bench->GetParentCell() : nullptr;
 				if (!here || !benchCell) {
 					return Seen::kUnseen;  // its workbench isn't loaded here (or a plugin's we lack)
@@ -2655,8 +2655,8 @@ namespace WorkshopSync
 				round = audit.Look(engine, auditClock);
 			}
 			for (const auto& item : round.found) {
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(item.refId) };
-				const auto                             bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(item.workshop);
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(item.refId) };
+				const auto                             bench = SaveGuard::LookUp<RE::TESObjectREFR>(item.workshop);
 				if (ref && bench && ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced)) {
 					REX::INFO("WorkshopSync: our world has {:08X} (base {:08X}) again, which it had lacked: reported placed, back for everyone", item.refId, item.base);
 				}
@@ -2797,7 +2797,7 @@ namespace WorkshopSync
 					}
 				}
 				for (const auto id : ids) {
-					if (const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) }; ref && OwnPowerPiece(*ref)) {
+					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) }; ref && OwnPowerPiece(*ref)) {
 						reporter.Track(id);
 					}
 				}
@@ -2810,7 +2810,7 @@ namespace WorkshopSync
 			{
 				using powered_t = bool (*)(RE::TESObjectREFR&);
 				static REL::Relocation<powered_t>      isPowered{ IS_POWERED };
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 				if (!ref || !OwnPowerPiece(*ref)) {
 					return std::nullopt;
 				}
@@ -3125,13 +3125,13 @@ namespace WorkshopSync
 
 			std::uintptr_t Drawn(std::uint32_t a_id)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 				return ref ? DrawingOf(*ref) : 0;
 			}
 
 			bool Show(std::uint32_t a_id)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 				if (!ref) {
 					return false;
 				}
@@ -3232,7 +3232,7 @@ namespace WorkshopSync
 					}
 				}
 				for (const auto id : ids) {
-					const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) };
+					const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
 					if (!ref || !OwnPiece(*ref)) {
 						continue;
 					}
@@ -3251,7 +3251,7 @@ namespace WorkshopSync
 			// no stages is told whole again once repaired.
 			std::optional<WorkshopDamage::State> Read(std::uint32_t a_id)
 			{
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 				if (!ref || !OwnPiece(*ref)) {
 					return std::nullopt;
 				}
@@ -3411,7 +3411,7 @@ namespace WorkshopSync
 		void TrackOwnResources()
 		{
 			for (const auto benchId : powerBenches) {
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(benchId);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(benchId);
 				const auto children = bench && bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
 				if (!children) {
 					continue;
@@ -3425,7 +3425,7 @@ namespace WorkshopSync
 					}
 				}
 				for (const auto id : ids) {
-					if (const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) };
+					if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
 						ref && OwnResourcePiece(*ref) && WorkshopResources::CountsForAnything(*ref)) {
 						resources.Track(id);
 					}
@@ -3437,7 +3437,7 @@ namespace WorkshopSync
 		{
 			ResourceMirror::Look Look(std::uint32_t a_id)
 			{
-				const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 				if (!ref) {
 					return { ResourceMirror::Look::State::kAway, {} };  // its cell unloaded with it: it counts as it did
 				}
@@ -3668,7 +3668,7 @@ namespace WorkshopSync
 			if (named == 0) {
 				return nullptr;  // a station of the world's or ours with no settlement: vanilla reads the player's things alone
 			}
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(named);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(named);
 			if (CraftingWorkshop::Pick(0, named, IsWorkbenchAnchor(bench)) == 0) {
 				if (craftingUnbenched.fetch_add(1) < MAX_CRAFTING_LOGGED) {
 					MainThread::Post([station, named] {
@@ -4357,7 +4357,7 @@ namespace WorkshopSync
 				return false;
 			}
 			for (const auto& link : links->powerLinks) {
-				const auto other = RE::TESForm::GetFormByID<RE::TESObjectREFR>(link.formID);
+				const auto other = SaveGuard::LookUp<RE::TESObjectREFR>(link.formID);
 				if (!other || !IsWire(other->GetObjectReference())) {
 					return true;
 				}
@@ -5202,7 +5202,7 @@ namespace WorkshopSync
 				return ends;
 			}
 			for (const auto& link : links->powerLinks) {
-				RE::NiPointer<RE::TESObjectREFR> end{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(link.formID) };
+				RE::NiPointer<RE::TESObjectREFR> end{ SaveGuard::LookUp<RE::TESObjectREFR>(link.formID) };
 				if (end && !IsWire(end->GetObjectReference())) {
 					ends.push_back(end);
 				}
@@ -5469,7 +5469,7 @@ namespace WorkshopSync
 		bool Adopt(const SharedWorkshop::Pending& a_pending, const Key& a_key)
 		{
 			const auto                             a_piece = a_pending.piece;
-			const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece) };
+			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece) };
 			// (A dropped build's piece is gone, and its runtime id may name another reference by now: never adopted.)
 			if (a_pending.dropped || !ref || ref->IsDeleted() || IsCopy(ref.get())) {
 				++adoptMissing;
@@ -5535,8 +5535,8 @@ namespace WorkshopSync
 			if (a_pending.dropped) {
 				return;  // gone before the save (and its runtime id may name another reference by now)
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
 			// stays standing for the session (PutAway.h): it is not a piece from before it. How it stands now: a late answer takes
 			// it over only as it is (KeptStateOf).
 			keptOwnPieces.insert_or_assign(a_pending.piece,
@@ -5639,7 +5639,7 @@ namespace WorkshopSync
 			if (!verdict.putBack || asked.empty()) {
 				return;
 			}
-			const RE::NiPointer<RE::TESObjectREFR> copy{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece) };
+			const RE::NiPointer<RE::TESObjectREFR> copy{ SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece) };
 			if (!copy || copy->IsDeleted() || copy->IsDisabled() || !IsCopy(copy.get())) {
 				return;  // gone meanwhile (the host's piece was scrapped, or its builder left)
 			}
@@ -5722,8 +5722,8 @@ namespace WorkshopSync
 				++buildsGoneSince;
 				keptOwnPieces.erase(a_pending.piece);
 				if (a_pending.reported) {
-					if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece); ref && !ref->IsDeleted() && !IsCopy(ref)) {
-						ReportRef(ref, RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench), Protocol::WorkshopOp::kScrapped);
+					if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece); ref && !ref->IsDeleted() && !IsCopy(ref)) {
+						ReportRef(ref, SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench), Protocol::WorkshopOp::kScrapped);
 					}
 				}
 				if (!a_pending.dropped) {
@@ -5837,7 +5837,7 @@ namespace WorkshopSync
 		// piece stands now. Gone meanwhile (the player scrapped or stored it while it waited): nothing is asked.
 		void SendHeld(HeldBuild& a_held, const char* a_why)
 		{
-			const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_held.piece) };
+			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_held.piece) };
 			auto&                                  request = a_held.request;
 			if (!ref || ref->IsDeleted() || IsCopy(ref.get()) || !requests.Sent(request.seq, Clock::now())) {
 				requests.Take(request.seq);
@@ -6131,7 +6131,7 @@ namespace WorkshopSync
 		{
 			static REL::Relocation<RE::BGSKeyword**> stack{ STACK_KEYWORD };
 			const auto                               linked = BenchOf(a_copy);
-			const auto                               bench = linked ? linked : RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+			const auto                               bench = linked ? linked : SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 			Unbuild(a_copy, bench, false);
 			if (*stack && a_copy.GetLinkedRef(*stack)) {
 				a_copy.SetLinkedRef(nullptr, *stack);  // it stands on nothing of ours
@@ -6163,7 +6163,7 @@ namespace WorkshopSync
 		void GrabLetGo(const SharedMove::Grab::Result& a_grab, bool a_placed)
 		{
 			const bool                             placed = a_placed;
-			const RE::NiPointer<RE::TESObjectREFR> copy{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_grab.copy) };
+			const RE::NiPointer<RE::TESObjectREFR> copy{ SaveGuard::LookUp<RE::TESObjectREFR>(a_grab.copy) };
 			const auto                             key = KeyOfCopy(a_grab.copy);
 			if (!copy || copy->IsDeleted() || !key) {
 				REX::WARN("WorkshopSync: our copy {:08X} went while our player held it: nothing asked", a_grab.copy);
@@ -6172,7 +6172,7 @@ namespace WorkshopSync
 			}
 			UnplaceCopy(*copy, a_grab.bench, placed);
 			const auto to = TransformOf(*copy);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_grab.bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_grab.bench);
 			const auto cell = bench ? bench->GetParentCell() : nullptr;
 			const bool sameCell = SharedMove::SameCell(a_grab.from, to, cell && cell->IsInterior());
 			const bool overtaken = !heldBack.empty();
@@ -6207,7 +6207,7 @@ namespace WorkshopSync
 			if (id == 0) {
 				return;
 			}
-			const RE::NiPointer<RE::TESObjectREFR> copy{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) };
+			const RE::NiPointer<RE::TESObjectREFR> copy{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
 			const bool                             held = copy && !copy->IsDeleted() && Held(*copy);
 			SharedMove::Grab::Result               result;
 			bool                                   placed = false;
@@ -6667,7 +6667,7 @@ namespace WorkshopSync
 		SharedWorkshop::Facts FactsOf(const Protocol::WorkshopRequest& a_request)
 		{
 			SharedWorkshop::Facts facts;
-			const auto            bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto            bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			facts.benchKnown = IsWorkbenchAnchor(bench);
 			facts.hostOwned = facts.benchKnown && OwnBench(bench);
 			facts.benchOpened = facts.benchKnown && WorkshopDataOf(bench) != nullptr;  // made by the engine when the workshop is first opened; saved with the bench
@@ -6675,8 +6675,8 @@ namespace WorkshopSync
 			Protocol::WorkshopItem spot;
 			spot.workshop = a_request.workshop;
 			if (a_request.op == Protocol::WorkshopRequestOp::kWire) {
-				const auto from = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.wireFrom);
-				const auto to = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.wireTo);
+				const auto from = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.wireFrom);
+				const auto to = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.wireTo);
 				facts.endsKnown = from && to && !from->IsDeleted() && !to->IsDeleted() && !from->IsDisabled() && !to->IsDisabled();
 				facts.endsAtBench = facts.endsKnown && bench && BenchOf(*from) == bench && BenchOf(*to) == bench && !IsWire(from->GetObjectReference()) &&
 				                    !IsWire(to->GetObjectReference()) && !IsCopy(from) && !IsCopy(to) && from != to;
@@ -6690,7 +6690,7 @@ namespace WorkshopSync
 					spot.position[2] = from->data.location.z;
 				}
 			} else if (a_request.op == Protocol::WorkshopRequestOp::kScrap) {
-				const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 				facts.editAllowed = EditAllowed();
 				// Workshop mode open here at another workbench: the engine's scrap would fill its build list from this one (Refusal).
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
@@ -6711,7 +6711,7 @@ namespace WorkshopSync
 					spot.position[2] = target->data.location.z;
 				}
 			} else if (a_request.op == Protocol::WorkshopRequestOp::kStore) {
-				const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 				facts.editAllowed = EditAllowed();
 				// As for a scrap: workshop mode open here at another workbench, the engine's store would fill its build list from this one.
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
@@ -6732,7 +6732,7 @@ namespace WorkshopSync
 			} else if (a_request.op == Protocol::WorkshopRequestOp::kMove) {
 				// (SharedMove) The target as a store's is: one of this workbench's own pieces, no copy, no wire, not the workbench.
 				// What a move asks besides is MoveFactsOf's.
-				const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 				facts.editAllowed = EditAllowed();
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
@@ -6892,8 +6892,8 @@ namespace WorkshopSync
 				Answer(a_request, *why, 0);
 				return;
 			}
-			const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			if (!target || !bench) {
 				Answer(a_request, Protocol::WorkshopAnswer::Why::kNoSuchPiece, 0);
 				return;
@@ -6968,8 +6968,8 @@ namespace WorkshopSync
 				Answer(a_request, *why, 0);
 				return;
 			}
-			const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			if (!target || !bench) {
 				Answer(a_request, Protocol::WorkshopAnswer::Why::kNoSuchPiece, 0);
 				return;
@@ -7048,8 +7048,8 @@ namespace WorkshopSync
 		SharedMove::MoveFacts MoveFactsOf(const Protocol::WorkshopRequest& a_request, bool a_atBench)
 		{
 			SharedMove::MoveFacts facts;
-			const auto            bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
-			const auto            target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+			const auto            bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
+			const auto            target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			const auto            placement = PlacementNow();
 			facts.hostHolds = placement.Holds();
 			const RE::NiPoint3 at{ a_request.position[0], a_request.position[1], a_request.position[2] };
@@ -7240,8 +7240,8 @@ namespace WorkshopSync
 				Answer(a_request, *why, 0);
 				return;
 			}
-			const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			if (!target || !bench) {
 				Answer(a_request, Protocol::WorkshopAnswer::Why::kNoSuchPiece, 0);
 				return;
@@ -7280,8 +7280,8 @@ namespace WorkshopSync
 		WorkshopDamage::Facts RepairFactsOf(const Protocol::WorkshopRequest& a_request)
 		{
 			WorkshopDamage::Facts facts;
-			const auto            bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
-			const auto            target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+			const auto            bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
+			const auto            target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			facts.benchKnown = IsWorkbenchAnchor(bench);
 			facts.hostOwned = facts.benchKnown && OwnBench(bench);
 			facts.benchOpened = facts.benchKnown && WorkshopDataOf(bench) != nullptr;
@@ -7440,8 +7440,8 @@ namespace WorkshopSync
 				AnswerRepair(a_request, *why);
 				return;
 			}
-			const RE::NiPointer<RE::TESObjectREFR> target{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target) };
-			const RE::NiPointer<RE::TESObjectREFR> bench{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop) };
+			const RE::NiPointer<RE::TESObjectREFR> target{ SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target) };
+			const RE::NiPointer<RE::TESObjectREFR> bench{ SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop) };
 			if (!target || !bench) {
 				AnswerRepair(a_request, Protocol::WorkshopAnswer::Why::kNoSuchPiece);
 				return;
@@ -7524,7 +7524,7 @@ namespace WorkshopSync
 				case SharedWorkshop::Readiness::kReady:
 					break;
 				}
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(request.workshop);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(request.workshop);
 				if (!bench) {
 					if (ref) {
 						Bury(*ref);
@@ -7538,7 +7538,7 @@ namespace WorkshopSync
 						Answer(request, *why, 0);
 						return true;
 					}
-					const auto made = MakeWire(*RE::TESForm::GetFormByID<RE::TESObjectREFR>(request.wireFrom), *RE::TESForm::GetFormByID<RE::TESObjectREFR>(request.wireTo), *bench);
+					const auto made = MakeWire(*SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom), *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo), *bench);
 					Answer(request, made ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, made ? made->GetFormID() : 0);
 					return true;
 				}
@@ -7599,7 +7599,7 @@ namespace WorkshopSync
 					return false;
 				}
 				const auto wire = a_wire.wire.get();
-				const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_wire.bench);
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_wire.bench);
 				if (!wire || wire->IsDeleted() || !bench) {
 					return true;
 				}
@@ -7646,7 +7646,7 @@ namespace WorkshopSync
 			for (const auto& [seq, request] : requests.Resend(a_now)) {
 				const auto pending = requests.Find(seq);
 				if (pending && pending->op == Protocol::WorkshopRequestOp::kBuild && !pending->dropped) {
-					const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(pending->piece);
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(pending->piece);
 					if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref)) {
 						requests.Take(seq);
 						REX::INFO("WorkshopSync: request {} for our {:08X} is not asked again: the piece went while the link was down", seq, pending->piece);
@@ -7722,7 +7722,7 @@ namespace WorkshopSync
 		// scrap (its settler freed), off our workshop and budget, and deleted.
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when)
 		{
-			const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece) };
+			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece) };
 			if (!ref || ref->IsDeleted() || IsCopy(ref.get())) {
 				return;
 			}
@@ -7745,7 +7745,7 @@ namespace WorkshopSync
 			if (it == heldBuilds.end()) {
 				return BuildTakeBack::kKept;  // asked of the host already (or never kept back): it stands
 			}
-			const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece) };
+			const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece) };
 			if (!ref || ref->IsDeleted() || IsCopy(ref.get())) {
 				return BuildTakeBack::kKept;  // gone already: SettleHeld closes its request
 			}
@@ -7766,7 +7766,7 @@ namespace WorkshopSync
 			// once, and a piece still waiting is never reported scrapped (IsPendingPiece), as the server never knew it.
 			DropPending(pending, "short of components");
 			requests.Take(seq);
-			if (const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(benchId)) {
+			if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(benchId)) {
 				RecountBench(*bench);
 			}
 			++buildsTakenBack;
@@ -8336,7 +8336,7 @@ namespace WorkshopSync
 			again.beingMade = std::ranges::any_of(making, [&](const Making& a_making) { return a_making.request == a_request; });
 			again.served = again.beingMade ? std::nullopt : served.MadeFor(a_request);
 			if (again.served) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(*again.served);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(*again.served);
 				again.servedStands = ref && !ref->IsDeleted() && !ref->IsDisabled();
 				// A runtime id goes to another reference once ours is deleted: ours is the request's base, at its workbench, at its
 				// spot. One that isn't (another piece under the id now, or ours moved since by our player) is answered as gone: the
@@ -8900,7 +8900,7 @@ namespace WorkshopSync
 		void PutAwayShowThese(const std::vector<PutAway::Release>& a_these, const char* a_why)
 		{
 			for (const auto& one : a_these) {
-				if (const RE::NiPointer<RE::TESObjectREFR> ref{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(one.ref) }; ref && !ref->IsDeleted()) {
+				if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(one.ref) }; ref && !ref->IsDeleted()) {
 					PutAwayShow(*ref, one.root);
 				}
 			}
@@ -8987,7 +8987,7 @@ namespace WorkshopSync
 			bool                       whole = true;
 			putAway.Begin();
 			for (const auto id : hosted) {
-				const RE::NiPointer<RE::TESObjectREFR> bench{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) };
+				const RE::NiPointer<RE::TESObjectREFR> bench{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
 				if (!bench) {
 					continue;
 				}
@@ -9021,7 +9021,7 @@ namespace WorkshopSync
 						if (std::ranges::any_of(items, [&](const auto& a_item) { return a_item->GetFormID() == made_id; })) {
 							continue;
 						}
-						if (auto ref = RE::NiPointer<RE::TESObjectREFR>{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(made_id) }) {
+						if (auto ref = RE::NiPointer<RE::TESObjectREFR>{ SaveGuard::LookUp<RE::TESObjectREFR>(made_id) }) {
 							items.push_back(std::move(ref));
 						}
 					}
@@ -9642,9 +9642,9 @@ namespace WorkshopSync
 		void ServeTransfer(const Protocol::WorkshopRequest& a_request)
 		{
 			const auto action = SettlerTransfers::ActionOf(a_request.op);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			const auto localId = NpcSync::LocalRef(a_request.settler);
-			const auto settlerRef = localId != 0 ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(localId) : nullptr;
+			const auto settlerRef = localId != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(localId) : nullptr;
 			const auto actor = settlerRef ? settlerRef->As<RE::Actor>() : nullptr;
 			const auto location = RE::TESForm::GetFormByID<RE::BGSLocation>(a_request.target);
 			SettlerTransfers::Facts facts;
@@ -9731,11 +9731,11 @@ namespace WorkshopSync
 				ServeTransfer(a_request);
 				return;
 			}
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.workshop);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
 			const auto localId = NpcSync::LocalRef(a_request.settler);
-			const auto settlerRef = localId != 0 ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(localId) : nullptr;
+			const auto settlerRef = localId != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(localId) : nullptr;
 			const auto actor = settlerRef ? settlerRef->As<RE::Actor>() : nullptr;
-			const auto piece = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_request.target);
+			const auto piece = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
 			SettlerRequests::Facts facts;
 			facts.benchKnown = IsWorkbenchAnchor(bench);
 			facts.hostOwned = facts.benchKnown && OwnBench(bench);
@@ -10275,7 +10275,7 @@ namespace WorkshopSync
 				wire.dir.x, wire.dir.y, wire.dir.z, DescribeHits(wire), wire.picked, DescribeCast(wire));
 		}
 		// Where the watched piece stands from each ray: how far along it, how far off it (its bound's center), against its radius.
-		const auto ref = watched ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(watched) : nullptr;
+		const auto ref = watched ? SaveGuard::LookUp<RE::TESObjectREFR>(watched) : nullptr;
 		const auto root = ref ? ref->Get3D() : nullptr;
 		if (!root) {
 			return watched ? out + std::format(" | {:08X}: no 3D", watched) : out;
@@ -10403,7 +10403,7 @@ namespace WorkshopSync
 		void OpenHostBench(std::uint32_t a_bench)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
 			if (!player || !bench || bench->IsDeleted() || player->IsDead(false) || !SharedWorkshop::OpensHostBench(BenchUseOf(bench, player))) {
 				++benchOpensLate;
 				REX::INFO("WorkshopSync: our E at the host's workbench {:08X} is no longer one to open (the session, the host's settlement or workshop mode changed); nothing opened",
@@ -11246,7 +11246,7 @@ namespace WorkshopSync
 			ids.assign(copyIds.begin(), copyIds.end());
 		}
 		for (const auto id : ids) {
-			if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id)) {
+			if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id)) {
 				if (a_block) {
 					BlockInteraction(*ref);
 				} else if (Blocked(*ref)) {
@@ -11403,7 +11403,7 @@ namespace WorkshopSync
 					}
 				}
 				for (const auto id : named) {
-					const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 					if (engine.IsCopy(id) || (ref && Blocked(*ref))) {
 						out += std::format(" COPY {:08X}", id);
 						++copiesNamed;
@@ -11557,7 +11557,7 @@ namespace WorkshopSync
 			refs.push_back(a_ref);
 		} else {
 			for (const auto& bench : walk.Benches()) {
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(bench.id)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(bench.id)) {
 					refs.push_back(ref);
 				}
 			}
