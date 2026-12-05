@@ -674,6 +674,8 @@ void Server::Run()
 	// session: a drop lies in nobody's save but the session file.
 	DropStore                                             drops;
 	bool                                                  dropsFullLogged = false;
+	bool                                                  dropsEvictLogged = false;  // the first drop that made way for a new one (a cap) is logged
+	std::size_t                                           dropsEvicted = 0;          // drops that made way for new ones (the caps), this run
 	// Shared storage (Options::rules.sharedStorage): who keeps each home's or settlement's container, and what it holds
 	// (common/StorageBook.h). The owners are saved with the session; what they hold is listed again by the host's game.
 	StorageBook::Book                                     storage;
@@ -3755,6 +3757,18 @@ void Server::Run()
 			return;
 		}
 		const auto added = drops.Add(a_player.id, *item);
+		if (!added.evicted.empty()) {
+			// The oldest drops lying there made way for this one (a cap reached): gone for everyone, their copies with them.
+			for (const auto& gone : added.evicted) {
+				broadcast(Protocol::Encode(gone), true, 0);
+			}
+			dropsChanged();
+			dropsEvicted += added.evicted.size();
+			if (!std::exchange(dropsEvictLogged, true)) {
+				log(std::format("server: {} items dropped for others lie in the session ({} of player {}); the oldest make way for new ones ({} so far)", drops.LyingCount(),
+					drops.LyingOf(a_player.id), a_player.id, dropsEvicted));
+			}
+		}
 		tlaReport(added.drop ? added.drop->dropId : 0,
 			added.outcome == DropStore::Outcome::kAdded ? "added" : added.outcome == DropStore::Outcome::kRepeat ? (added.drop ? "repeat" : "taken") : added.outcome == DropStore::Outcome::kInvalid ? "invalid" : "refused");
 		switch (added.outcome) {

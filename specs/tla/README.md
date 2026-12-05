@@ -68,6 +68,8 @@ length of the trace it found):
 | `ItemPickup_FixTakeQueue` | as `TakeOverwriteDupe`, fix `takequeue` | pass | pass | 542,574 | 41 | 16 s |
 | `ItemPickup_FixUnblocked` | as `Unblocked`, fix `unblocked` | pass | pass | 43,312 | 36 | 3 s |
 | `ItemPickup_FixLate` | as `Late`, fix `late` | pass | pass | 4,974 | 31 | 1 s |
+| `ItemPickup_Cap` | 2 drops by one player, its cap 1, 2 claims, fix `takequeue` (in the code) | violates `GivenAtRest` | violates `GivenAtRest` | 573 | 12 steps | 1 s |
+| `ItemPickup_FixCap` | as `Cap`, fix `evict` | pass | pass | 26,531 | 35 | 2 s |
 | `ItemPickup_Fixed` | 2 drops, 3 claims, 1 failure, both switches, every fix | pass | pass | 8,449,755 | 45 | 2 min 3 s |
 | `LoosePickup_Calm` | 1 picker, no failure, every report kept | pass | pass | 18 | 7 | 1 s |
 | `LoosePickup_Race` | 2 pickers, no failure | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 77 | 6 steps | 1 s |
@@ -444,6 +446,27 @@ the pistol (the fire button held, real input), so its 10mm count falls while the
 VM's log says `the take of drop N ... didn't finish (copy gone, carried X of Y before); it lies there again`, the host's
 `drops` lists N lying again, and the VM's inventory holds the 50 rounds (less what it fired). NO when the take is
 recorded (`took drop N`). The same with a stimpak used from the favourites within a second of pressing E on a dropped one.
+
+### 5. One player's drops fill the server's cap: their next drops lie in their world alone (GitHub #805)
+
+`ItemPickup_Cap.cfg`, `GivenAtRest` (switch `PerOwner`: the server's cap on one player's drops lying or offered,
+`DropStore::Limits::perOwner`, 256 in the code, 1 in the model; a game never has more drops awaiting an answer than
+that, `MAX_PENDING` 32). Player 1 drops an item, it is swapped for a copy and lies there for everyone; they drop
+another, and the server refuses it (`kOwnerFull`: `kDropPlaced` with no drop id). Their game leaves the item on its
+ground, theirs alone (`Drops::OnPlaced`), and says so once a session (`drops.not_given`). Player 2 never sees it. A
+drop stays until someone takes it, with the session, so a player who sheds junk on the road and never picks it up
+fills the cap in a long playthrough; from then on nothing they drop is seen by anyone else, while their friends' drops
+still are. This is the report's picture, and the host's log attached to it shows it: the saved session holds 447
+drops, 256 of them player 1's (the host), and each of the host's drops that day is `result=refused`
+(`[tla] s report player=1 ... result=refused`, `server: 447 items dropped for others lie in the session (256 of player
+1); not keeping more`), while the joiner's are placed. No race: the other traces the model has for a drop not seen
+(a link failure, a claim) are not in the log.
+
+Fixed in the code (fix `evict`, `DropStore::Add`): at a cap the oldest loose drop lying there makes way, gone for
+everyone (`kDropGone`, taker 0: every game's copy goes): the owner's own at their cap, anyone's at the session's
+(1024). An offer never makes way (its item is still in its dropper's world), nor a gift (in a container), so with only
+those at the cap a drop is still refused. The item that made way is gone, as a dropped item left in a cell the game
+resets is; it is the oldest nobody took. `ItemPickup_FixCap.cfg` passes (`NoLossAtRest` counts it as gone by design).
 
 ### Seen, and left as they are
 
