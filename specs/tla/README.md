@@ -108,34 +108,57 @@ length of the trace it found):
 | `WeaponFire_FixSticky` | as `Calm` with `Late`, fix `sticky` | pass | pass | 3,795,380 | 17 | 48 s |
 | `WeaponFire_Soak1202` | the 2026-12-02 soak's trails-off burst: 8 replays, 2 fires a take, `Late` | pass | pass | 38,302 | 17 | 2 s |
 | `WeaponFire_Fixed` | everything at once (`Toggle`, `Late`, the copy room and the hook either way), both fixes | pass | pass | 13,863,120 | 19 | 3 min 22 s |
-| `EncounterRuns_Calm` | 3 games, one trigger, different encounters | pass | pass | 768,861 | 38 | 40 s |
-| `EncounterRuns_CalmSame` | 3 games, one trigger, the same encounter | pass | pass | 312,045 | 38 | 17 s |
-| `EncounterRuns_Calm4` | 4 games, one trigger; simulated, 20,000 behaviours | pass | pass | 946,098 drawn | - | 17 s |
-| `EncounterRuns_Chain` | 3 games, three triggers in a chain | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 252,688 | 27 steps | 13 s |
-| `EncounterRuns_Talk` | 2 games, one trigger, a conversation | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,065 | 19 steps | 2 s |
-| `EncounterRuns_TalkSame` | as `Talk`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,338 | 17 steps | 1 s |
-| `EncounterRuns_TalkDouble` | as `TalkSame`, `NoDoubleAtSpotAtRest` alone | violates `NoDoubleAtSpotAtRest` | violates `NoDoubleAtSpotAtRest` | 1,449 | 18 steps | 2 s |
-| `EncounterRuns_Rejoin` | 2 games, one trigger, 1 failure (the code before the fix, `Fixes = {}`) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 12,536 | 19 steps | 3 s |
-| `EncounterRuns_RejoinSame` | as `Rejoin`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 7,150 | 17 steps | 2 s |
-| `EncounterRuns_Fight` | 2 games, one trigger, the same fight, `Fight` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 606 | 15 steps | 2 s |
-| `EncounterRuns_Stall` | 2 games, one trigger, `Stall` | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,052 | 17 steps | 2 s |
-| `EncounterRuns_Border` | 2 games, two near triggers, borderline | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 611 | 17 steps | 2 s |
-| `EncounterRuns_Unique` | 3 games, the chain's ends roll one named character's encounter, `Unique` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,322 | 21 steps | 2 s |
-| `EncounterRuns_Order` | 2 games roll at one trigger, a third drops and rejoins | violates `OrderAgreeAtRest` | violates `OrderAgreeAtRest` | 42,882 | 26 steps | 4 s |
-| `EncounterRuns_RejoinWatch` | as `Order`, the other invariants | pass | pass | 43,673 | 29 | 3 s |
+| `EncounterRuns_Calm` | 3 games, one trigger, different encounters | pass | pass | 768,861 | 38 | 29 s |
+| `EncounterRuns_CalmSame` | 3 games, one trigger, the same encounter | pass | pass | 312,045 | 38 | 13 s |
+| `EncounterRuns_Calm4` | 4 games, one trigger; simulated, 20,000 behaviours | pass | pass | 1,893,380 drawn | - | 23 s |
+| `EncounterRuns_Chain` | 3 games, three triggers in a chain | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 252,824 | 27 steps | 10 s |
+| `EncounterRuns_Talk` | 2 games, one trigger, a conversation | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,053 | 19 steps | 1 s |
+| `EncounterRuns_TalkSame` | as `Talk`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,326 | 17 steps | 1 s |
+| `EncounterRuns_TalkDouble` | as `TalkSame`, `NoDoubleAtSpotAtRest` alone | violates `NoDoubleAtSpotAtRest` | violates `NoDoubleAtSpotAtRest` | 1,501 | 18 steps | 1 s |
+| `EncounterRuns_Rejoin` | 2 games, one trigger, 1 failure (the code before the fix, `Fixes = {}`) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 12,595 | 19 steps | 3 s |
+| `EncounterRuns_RejoinSame` | as `Rejoin`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 7,144 | 17 steps | 2 s |
+| `EncounterRuns_Fight` | 2 games, one trigger, the same fight, `Fight` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 624 | 15 steps | 2 s |
+| `EncounterRuns_Stall` | 2 games, one trigger, `Stall` | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,071 | 17 steps | 2 s |
+| `EncounterRuns_Border` | 2 games, two near triggers, borderline | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 644 | 17 steps | 2 s |
+| `EncounterRuns_Unique` | 3 games, the chain's ends roll one named character's encounter, `Unique` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,314 | 21 steps | 1 s |
+| `EncounterRuns_Order` | 2 games roll at one trigger, a third drops and rejoins | violates `OrderAgreeAtRest` | violates `OrderAgreeAtRest` | 43,007 | 26 steps | 3 s |
+| `EncounterRuns_RejoinWatch` | as `Order`, the other invariants | pass | pass | 43,673 | 29 | 4 s |
 | `EncounterRuns_FixRejoin` | as `Rejoin`, fixes `rejoin` and `contact` (in the code), `Together` | pass | pass | 19,562 | 31 | 3 s |
 | `EncounterRuns_FixRejoinSame` | as `RejoinSame`, fixes `rejoin` and `contact`, `Together` | pass | pass | 13,486 | 31 | 2 s |
-| `EncounterRuns_FixRejoin2` | as `FixRejoin`, player 1's link failing twice (once maybe inside the hold) | pass | pass | 59,298 | 42 | 4 s |
-| `EncounterRuns_RejoinApart` | as `FixRejoin` without `Together` (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,745 | 27 steps | 2 s |
-| `EncounterRuns_RejoinApartSame` | as `FixRejoinSame` without `Together` (finding 9) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 12,687 | 25 steps | 3 s |
-| `EncounterRuns_RejoinBothOut` | as `FixRejoin2`, both links failing (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 200,764 | 30 steps | 8 s |
-| `EncounterRuns_RejoinNoContact` | as `FixRejoin` without `contact`: windows run on through the silence before a failure is noticed | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 13,538 | 21 steps | 4 s |
-| `EncounterRuns_Load` | 2 games, one trigger, the same encounter, a loading screen, fixes `rejoin` and `contact`, `Together` (finding 5) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,716 | 17 steps | 3 s |
-| `EncounterRuns_FixLoad` | as `Load`, fix `frames` (in the code) | pass | pass | 1,300 | 21 | 2 s |
-| `EncounterRuns_FixLoad3` | 3 games, one trigger, the same encounter, a link failure (the third game's) and a loading screen, every fix; simulated, 20,000 behaviours (exhaustive locally: 56,270,150 states, depth 55, 18 min, no error) | pass | pass | 2,607,583 drawn | - | 19 s |
-| `EncounterRuns_FixLoad4` | 4 games, one trigger, the same encounter, a link failure and a loading screen, every fix; simulated, 20,000 behaviours | pass | pass | 3,981,803 drawn | - | 29 s |
+| `EncounterRuns_FixRejoin2` | as `FixRejoin`, player 1's link failing twice (once maybe inside the hold) | pass | pass | 59,298 | 42 | 3 s |
+| `EncounterRuns_RejoinApart` | as `FixRejoin` without `Together` (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,866 | 27 steps | 3 s |
+| `EncounterRuns_RejoinApartSame` | as `FixRejoinSame` without `Together` (finding 9) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 12,835 | 25 steps | 2 s |
+| `EncounterRuns_RejoinBothOut` | as `FixRejoin2`, both links failing (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 200,587 | 30 steps | 6 s |
+| `EncounterRuns_RejoinNoContact` | as `FixRejoin` without `contact`: windows run on through the silence before a failure is noticed | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 13,812 | 21 steps | 3 s |
+| `EncounterRuns_Load` | 2 games, one trigger, the same encounter, a loading screen, fixes `rejoin` and `contact`, `Together` (finding 5) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,732 | 17 steps | 2 s |
+| `EncounterRuns_FixLoad` | as `Load`, fix `frames` (in the code) | pass | pass | 1,300 | 21 | 1 s |
+| `EncounterRuns_FixLoad3` | 3 games, one trigger, the same encounter, a link failure (the third game's) and a loading screen, every fix; simulated, 20,000 behaviours (exhaustive locally: 56,270,150 states, depth 55, 18 min, no error) | pass | pass | 1,305,770 drawn | - | 14 s |
+| `EncounterRuns_FixLoad4` | 4 games, one trigger, the same encounter, a link failure and a loading screen, every fix; simulated, 20,000 behaviours | pass | pass | 2,010,627 drawn | - | 24 s |
+| `EncounterRuns_NoTalk` | as `FixTalk`, every fix but `talk` (finding 2) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,053 | 19 steps | 2 s |
+| `EncounterRuns_FixTalk` | 2 games, one trigger, different encounters, a conversation through a window; every fix | pass | pass | 2,140 | 21 | 2 s |
+| `EncounterRuns_FixTalkSame` | as `FixTalk`, the same encounter | pass | pass | 1,548 | 21 | 2 s |
+| `EncounterRuns_NoSame` | as `FixFight`, every fix but `same` (finding 4) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 624 | 15 steps | 2 s |
+| `EncounterRuns_FixFight` | 2 games roll the same fight at one trigger, each actor may hurt its player first; every fix | pass | pass | 1,233 | 21 | 2 s |
+| `EncounterRuns_NoUnique` | as `FixUnique`, every fix but `unique` (finding 7) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,318 | 21 steps | 1 s |
+| `EncounterRuns_FixUnique` | 3 games, the chain's ends roll the same named character's encounter; every fix | pass | pass | 3,517 | 25 | 2 s |
+| `EncounterRuns_NoChain` | as `FixChain`, every fix but `chain` (finding 1) | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 256,244 | 27 steps | 11 s |
+| `EncounterRuns_FixChain` | 3 games, three triggers in a chain; every fix | pass | pass | 359,389 | 38 | 16 s |
+| `EncounterRuns_FixChain4` | 4 games in a chain (the fourth at the middle trigger), the same encounter, a conversation; every fix; simulated, 20,000 behaviours | pass | pass | 2,037,727 drawn | - | 28 s |
+| `EncounterRuns_FixChainApart4` | as `FixChain4`, different encounters; simulated, 20,000 behaviours | pass | pass | 2,053,239 drawn | - | 27 s |
+| `EncounterRuns_FixRejoinApartSame` | finding 9, the same encounter; every fix | pass | pass | 15,002 | 31 | 2 s |
+| `EncounterRuns_FixRejoinApart` | finding 9, different encounters, every fix: every game shows both runs (`OneRunPerSpotAtRest` not checked) | pass | pass | 20,838 | 31 | 2 s |
+| `EncounterRuns_RejoinApartFixes` | as `FixRejoinApart`, `OneRunPerSpotAtRest` only: two encounters side by side stay (a protocol change, 1.0) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,983 | 27 steps | 2 s |
+| `EncounterRuns_Save` | 2 games, one trigger, the same encounter, a save loaded; every fix but `same` (finding 10) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 4,861 | 16 steps | 2 s |
+| `EncounterRuns_NoSettle` | as `FixSave`, every fix but `settle` (finding 10) | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 16,670 | 22 steps | 3 s |
+| `EncounterRuns_FixSave` | as `Save`, every fix | pass | pass | 14,588 | 29 | 2 s |
+| `EncounterRuns_SaveApart` | as `Save`, different encounters, every fix: every game shows both runs (`OneRunPerSpotAtRest` not checked) | pass | pass | 17,630 | 28 | 3 s |
+| `EncounterRuns_FixRefuse` | 2 games, one trigger, the same encounter, two reports refused; every fix | pass | pass | 1,098 | 25 | 2 s |
+| `EncounterRuns_FixApart` | 2 games, one trigger, the same encounter, crossing at different times, a conversation and a loading screen; every fix | pass | pass | 6,192 | 23 | 3 s |
+| `EncounterRuns_Fixed3` | 3 games, one trigger, the same encounter, crossing at different times: a fight, a conversation, a link failure, a loading screen, a save and a refusal; every fix; simulated, 20,000 behaviours | pass | pass | 1,565,127 drawn | - | 17 s |
+| `EncounterRuns_Fixed3Apart` | as `Fixed3`, different encounters (`OneRunPerSpotAtRest` not checked); simulated | pass | pass | 1,667,713 drawn | - | 19 s |
+| `EncounterRuns_Fixed4` | as `Fixed3`, 4 games; simulated, 20,000 behaviours | pass | pass | 2,189,658 drawn | - | 27 s |
 
-The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 1 worker (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
+The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 2 workers (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
 run (8 workers on 16 cores); the counts of a model that passes are the same anywhere, the times are not.
 
