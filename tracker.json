@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T03:29:10+00:00",
+ "updated": "2026-12-05T03:47:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1419,6 +1419,14 @@
    "pr": 485
   },
   {
+   "id": "85ayv",
+   "title": "Host leaving a named building (load door to the exterior) takes over a minute to load (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "85dj5",
    "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
@@ -2690,6 +2698,14 @@
    "stage": 7,
    "note": "Shipped in 0.16.0",
    "pr": 337
+  },
+  {
+   "id": "g1gdr",
+   "title": "Combat feels off: choppy moments in fights, enemies don't take consistent damage from either player, and players take more damage than they should (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "g6s5",
