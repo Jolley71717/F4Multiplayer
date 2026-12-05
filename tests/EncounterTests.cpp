@@ -847,7 +847,10 @@ TEST("encounters: a window counts only the time in contact: a run rolled just be
 	CHECK(book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace) - 1s));
 	CHECK(!book.RivalOf(FIGHT_RUN, welcome, resume + Encounters::FIGHT_STOP_WINDOW - (1s + grace)));
 	CHECK(book.RivalOf(LC01, welcome, resume + window - (2s + grace) - 1s));
-	CHECK(!book.RivalOf(LC01, welcome, resume + window - (2s + grace)));
+	// LC01's window is out here, but the friend's run is of the same encounter at its spot: ours gives way to it still.
+	const auto pastWindow = book.RivalOf(LC01, welcome, resume + window - (2s + grace));
+	REQUIRE(pastWindow);
+	CHECK(pastWindow->same);
 	CHECK(book.RivalOf(KMK01, welcome, resume + window - 1s));
 	CHECK(!book.RivalOf(KMK01, welcome, resume + window));
 	CHECK(book.Stands(KMK01, resume + window));
@@ -858,6 +861,7 @@ TEST("encounters: a run that hurt our player, and a fight's window, are kept thr
 	const auto     now = Encounters::Clock::now();
 	constexpr auto hold = Encounters::REJOIN_HOLD;
 	const std::array welcome{ Friends(SPAWN, LC01, At(1300.0f), 1) };
+	const std::array another{ Friends(SPAWN, DN083, At(1300.0f), 1) };  // another encounter at the spot
 	Book hurt;
 	hurt.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
 	hurt.OursSeen(LC01, OURS, At(1000.0f), now, true);
@@ -867,7 +871,11 @@ TEST("encounters: a run that hurt our player, and a fight's window, are kept thr
 	hurt.Settle(std::array{ LC01, KMK01 }, now + 2s);
 	hurt.Heard(now + 2s + hold);
 	CHECK(hurt.Hurt(LC01) && hurt.Fight(LC01));
-	CHECK(!hurt.RivalOf(LC01, welcome, now + 2s + hold));
+	CHECK(!hurt.RivalOf(LC01, another, now + 2s + hold));
+	// The same encounter at our spot, first: ours gives way, hurt or not (each game would withhold the other's copies).
+	const auto same = hurt.RivalOf(LC01, welcome, now + 2s + hold);
+	REQUIRE(same);
+	CHECK(same->same);
 	CHECK(hurt.Fight(KMK01) && !hurt.Hurt(KMK01));
 	// 1 s of its window used as the link failed (noticed at once): 9 s left past the hold (at now + 2 s + hold).
 	hurt.Heard(now + 2s + hold + Encounters::FIGHT_STOP_WINDOW);
@@ -1293,6 +1301,251 @@ TEST("encounters: a fight gives way only in its shorter window, and a run that h
 	CHECK(!Encounters::RunStands(false, 1h));
 	CHECK(!Encounters::RunStands(std::nullopt, 19s));
 	CHECK(Encounters::RunStands(std::nullopt, 20s));
+}
+
+TEST("encounters: an earlier run of the same encounter at our spot is given way to whatever our window, settled or hurt; a named character's anywhere")
+{
+	// The TLA+ model's findings 4 and 9 (specs/tla/README.md, EncounterRuns): two runs of one encounter rolled at one
+	// trigger each withhold the other's copies (OwnMadeNpcAt), so each player sees only their own NPCs. The order alone
+	// decides between them, as every game numbers them alike: the later gives way, past its window too.
+	const auto now = Encounters::Clock::now();
+	constexpr auto late = Encounters::STOP_WINDOW + 1min;
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	const std::array sameSpot{ Friends(SPAWN, LC01, At(1000.0f + Encounters::SAME_SPOT - 100.0f), 1) };
+	const std::array sameNear{ Friends(SPAWN, LC01, At(1000.0f + Encounters::SAME_SPOT + 100.0f), 1) };  // another trigger near ours
+	const std::array other{ Friends(SPAWN, KMK01, At(1300.0f), 1) };
+	CHECK(!book.MayStop(LC01, now + late));
+	CHECK(book.Stands(LC01, now + late));
+	const auto rival = book.RivalOf(LC01, sameSpot, now + late);
+	REQUIRE(rival);
+	CHECK(rival->same && rival->spawnId == SPAWN);
+	CHECK(!book.RivalOf(LC01, sameNear, now + late));  // as any encounter beside ours: the window only
+	CHECK(book.RivalOf(LC01, sameNear, now + 1s));
+	CHECK(!book.RivalOf(LC01, other, now + late));
+	// Later than our grant: theirs gives way in their game, ours stays.
+	book.OursGranted(LC01, 2);
+	const std::array laterSame{ Friends(SPAWN, LC01, At(1100.0f), 3) };
+	CHECK(!book.RivalOf(LC01, laterSame, now + late));
+	CHECK(book.RivalOf(LC01, sameSpot, now + late));
+	// The holds put it off: our player talking, the world's runs not settled yet, the hold after a rejoin.
+	CHECK(!book.RivalOf(LC01, sameSpot, now + late, { .talking = true }));
+	CHECK(!book.RivalOf(LC01, sameSpot, now + late, { .unsettled = true }));
+	// Hurt, or settled (met under way after a load: re-shared after every spawn held now), the same.
+	CHECK(book.OursHurt(LC01));
+	CHECK(book.RivalOf(LC01, sameSpot, now + 1s));
+	CHECK(!book.RivalOf(LC01, other, now + 1s));
+	Book loaded;
+	loaded.Settle(std::array{ LC01 }, now);
+	loaded.OursSeen(LC01, OURS, At(1000.0f), now + 1s);
+	CHECK(loaded.Settled(LC01));
+	CHECK(loaded.RivalOf(LC01, sameSpot, now + 2s));
+	CHECK(!loaded.RivalOf(LC01, other, now + 2s));
+	// A stopped run is left alone.
+	book.Stopped(LC01, now + late);
+	CHECK(!book.RivalOf(LC01, sameSpot, now + late + 1s));
+
+	// A named character's encounter: the same quest anywhere in the place (BaseOk places no copy of theirs while ours runs,
+	// so a third player between the two would see the character twice), never in another place.
+	Book trader;
+	trader.OursSeen(LC01, OURS, At(1000.0f), now);
+	Theirs far = Friends(SPAWN, LC01, At(1000.0f + 5000.0f), 1);
+	CHECK(!trader.RivalOf(LC01, std::array{ far }, now + late));
+	CHECK(!trader.RivalOf(LC01, std::array{ far }, now + 1s));  // past COLLIDE_RANGE: no rival in the window either
+	far.unique = true;
+	const auto named = trader.RivalOf(LC01, std::array{ far }, now + late);
+	REQUIRE(named);
+	CHECK(named->same && named->distance > 4999.0f && named->distance < 5001.0f);
+	Theirs elsewhere = Friends(SPAWN, LC01, At(1000.0f, 2000.0f, 0x0000DDDD), 1);
+	elsewhere.unique = true;
+	CHECK(!trader.RivalOf(LC01, std::array{ elsewhere }, now + late));
+	Theirs otherQuest = Friends(SPAWN, KMK01, At(1000.0f + 5000.0f), 1);
+	otherQuest.unique = true;
+	CHECK(!trader.RivalOf(LC01, std::array{ otherQuest }, now + 1s));
+}
+
+TEST("encounters: two games that each hurt their player first in one fight end with one, the first, fed the real server's messages")
+{
+	// The model's finding 4: both players roll the same fight at one trigger; a raider of each run hits its own player
+	// before that game hears of the other run. Both runs are hurt, and the server's order still decides: the first
+	// stays in both games, the second gives way.
+	Fixture    f;
+	const auto first = JoinAs(f, 1, "Player One");
+	const auto second = JoinAs(f, 2, "Player Two");
+	Clear(f, { 1, 2 });
+	const auto now = Encounters::Clock::now();
+	Game a{ .id = first };
+	Game b{ .id = second };
+	for (auto* game : { &a, &b }) {
+		game->book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	}
+	a.book.OursSeen(KMK01, OURS, At(1000.0f), now, true);
+	b.book.OursSeen(KMK01, OURS2, At(1040.0f), now, true);
+	CHECK(a.book.OursHurt(KMK01));
+	CHECK(b.book.OursHurt(KMK01));
+	f.fake->Deliver(1, Report(Actor(SPAWN, KMK01, 5, SpawnKind::kEncounter, RAIDER, 1000.0f)));
+	f.fake->Deliver(2, Report(Actor(SPAWN2, KMK01, 5, SpawnKind::kEncounter, RAIDER, 1040.0f)));
+	a.Take(Received(f, 1), { { SPAWN, KMK01 } });
+	b.Take(Received(f, 2), { { SPAWN2, KMK01 } });
+	REQUIRE(a.theirs.size() == 1);
+	REQUIRE(b.theirs.size() == 1);
+	CHECK(!a.book.RivalOf(KMK01, a.theirs, now + 1min));  // the first stays
+	const auto rival = b.book.RivalOf(KMK01, b.theirs, now + 1min);
+	REQUIRE(rival);                                        // the second gives way, hurt and past its window
+	CHECK(rival->same && rival->spawnId == SPAWN && rival->player == first);
+}
+
+TEST("encounters: our player's talk is not counted by the windows: a stop held by it is carried out as the talk ends")
+{
+	using Encounters::Holds;
+	const auto now = Encounters::Clock::now();
+	constexpr auto window = Encounters::STOP_WINDOW;
+	// The model's finding 2: our run is rolled at now, our player talks from now + 2 s for 30 s (with the run's own
+	// speaker, say), the friend's earlier run at the spot is heard meanwhile. Before, the window ran out in the talk and
+	// both runs stayed; now the talk is not counted, and ours gives way as it ends, with the 18 s it had left.
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	book.OursSeen(DN083, OURS2, At(-90000.0f), now - 1min);  // stood its window out before: stays out
+	const std::array theirs{ Friends(SPAWN, KMK01, At(1200.0f), 1) };
+	const auto talkEnds = now + 32s;
+	for (auto t = now; t <= talkEnds; t += 16ms) {
+		book.Talking(t >= now + 2s && t < talkEnds, t);
+		book.Heard(t);
+		if (t >= now + 2s && t < talkEnds) {
+			CHECK(!book.RivalOf(LC01, theirs, t, Holds{ .talking = true }));
+		}
+	}
+	CHECK(book.MayStop(LC01, talkEnds));
+	const auto rival = book.RivalOf(LC01, theirs, talkEnds);
+	REQUIRE(rival);
+	CHECK(!rival->same);
+	book.Heard(talkEnds + 1min);  // packets go on coming
+	CHECK(book.MayStop(LC01, talkEnds + window - 3s));
+	CHECK(!book.MayStop(LC01, talkEnds + window - 1s));
+	CHECK(book.Stands(DN083, talkEnds));
+
+	// Up to TALK_LIMIT: a talk longer than that leaves the window running again.
+	Book longTalk;
+	longTalk.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	longTalk.OursSeen(LC01, OURS, At(1000.0f), now);
+	const auto limit = now + Encounters::TALK_LIMIT + window + 5s;
+	for (auto t = now; t <= limit; t += 100ms) {
+		longTalk.Talking(true, t);
+		longTalk.Heard(t);
+	}
+	CHECK(!longTalk.MayGiveWay(LC01, limit));
+	// A gap past FRAME_GAP between two frames (a loading screen) is Ran's to take out, not the talk's.
+	Book gap;
+	gap.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	gap.OursSeen(LC01, OURS, At(1000.0f), now);
+	gap.Talking(true, now);
+	gap.Talking(true, now + window + 1s);
+	CHECK(!gap.MayGiveWay(LC01, now + window + 1s));
+	// A hurt run is not held open by a talk (its player is in the fight): only the same encounter at its spot moves it.
+	Book fight;
+	fight.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	fight.OursSeen(LC01, OURS, At(1000.0f), now, true);
+	fight.OursHurt(LC01);
+	for (auto t = now; t <= now + 30s; t += 100ms) {
+		fight.Talking(true, t);
+	}
+	CHECK(fight.StartedAt(LC01) == now);
+}
+
+TEST("encounters: a friend's spawn heard just now is no rival yet: a release on its way lands first")
+{
+	// The model's finding 10: the friend's game loaded a save from before its run's stop, or stopped it, and its release
+	// is on its way behind its spawn.
+	const auto now = Encounters::Clock::now();
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now);
+	Theirs fresh = Friends(SPAWN, KMK01, At(1200.0f), 1);
+	fresh.heard = now + 2s;
+	CHECK(!book.RivalOf(LC01, std::array{ fresh }, now + 2s));
+	CHECK(!book.RivalOf(LC01, std::array{ fresh }, now + 2s + Encounters::RIVAL_SETTLE - 1ms));
+	CHECK(book.RivalOf(LC01, std::array{ fresh }, now + 2s + Encounters::RIVAL_SETTLE));
+	fresh.over = true;  // released meanwhile
+	CHECK(!book.RivalOf(LC01, std::array{ fresh }, now + 3s + Encounters::RIVAL_SETTLE));
+}
+
+TEST("encounters: three triggers in a chain: a friend's run that is to give way to another's is no rival of ours while it may still go")
+{
+	// The model's finding 1: players 1, 2 and 3 cross triggers S1, S2 and S3 together (S1 near S2, S2 near S3, S1 not near
+	// S3). Player 1's run is first, player 2's second; ours, at S3, third. Player 2's run gives way to player 1's in its
+	// game. Before, ours gave way to player 2's too, which then went: nothing was left at S3. Now ours waits CHAIN_WAIT
+	// for it to go, and gives way to it only if it stays.
+	const auto now = Encounters::Clock::now();
+	const auto Run = [](std::uint32_t a_spawn, std::uint32_t a_quest, float a_x, std::uint64_t a_seq, std::uint32_t a_player) {
+		Theirs theirs = Friends(a_spawn, a_quest, At(a_x), a_seq);
+		theirs.player = a_player;
+		return theirs;
+	};
+	Book book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(DN083, OURS, At(6000.0f), now);
+	const Theirs one = Run(SPAWN, LC01, 1000.0f, 1, 1);     // S1
+	const Theirs two = Run(SPAWN2, KMK01, 3500.0f, 2, 2);   // S2: 2500 from S1, 2500 from ours
+	CHECK((Book::Kept(std::array{ one, two }) == std::vector<bool>{ true, false }));
+	CHECK(!book.RivalOf(DN083, std::array{ one, two }, now + 1s));
+	CHECK(!book.RivalOf(DN083, std::array{ one, two }, now + 1s + Encounters::CHAIN_WAIT - 1ms));
+	// Player 2's run went (its release came): nothing to give way to.
+	Theirs gone = two;
+	gone.over = true;
+	CHECK(!book.RivalOf(DN083, std::array{ one, gone }, now + 2s));
+	// It stayed (its game could not give way: its window over, say): ours gives way to it after the wait, within its own.
+	const auto stayed = book.RivalOf(DN083, std::array{ one, two }, now + 1s + Encounters::CHAIN_WAIT);
+	REQUIRE(stayed);
+	CHECK(stayed->spawnId == SPAWN2);
+
+	// Kept: the runs in the server's order, each kept unless an earlier kept run of another player's collides with it. A
+	// chain of four: S1 kept, S2 not, S3 kept (its only earlier neighbour, S2, is not), S4 not.
+	const Theirs three = Run(SPAWN3, DN083, 6000.0f, 3, 3);
+	const Theirs four = Run(0xFF00AAAA, LC01, 8500.0f, 4, 4);
+	CHECK((Book::Kept(std::array{ four, three, two, one }) == std::vector<bool>{ false, true, false, true }));
+	// One player's two runs near each other are both kept (their own game runs both), and over spawns hold nothing.
+	const Theirs sameOwner = Run(SPAWN2, KMK01, 3500.0f, 2, 1);
+	CHECK((Book::Kept(std::array{ one, sameOwner }) == std::vector<bool>{ true, true }));
+	Theirs oneOver = one;
+	oneOver.over = true;
+	CHECK((Book::Kept(std::array{ oneOver, two }) == std::vector<bool>{ true, true }));
+	// A run of another kind (another trigger's) never collides; a named character's same quest does anywhere.
+	Theirs camp = one;
+	camp.kind = Encounters::Kind::kCamp;
+	Theirs travel = two;
+	travel.kind = Encounters::Kind::kTravel;
+	CHECK((Book::Kept(std::array{ camp, travel }) == std::vector<bool>{ true, true }));
+	Theirs namedFar = Run(SPAWN2, LC01, 60000.0f, 2, 2);
+	CHECK((Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, true }));
+	namedFar.unique = true;
+	CHECK((Book::Kept(std::array{ one, namedFar }) == std::vector<bool>{ true, false }));
+}
+
+TEST("encounters: a joiner hears the spawns held in the order they were granted")
+{
+	// Every game numbers spawn messages as they come (Encounters::Book::Next); a joiner (or a game back from a link
+	// failure) hears the spawns held from the welcome. The server listed them in its map's order (the model's finding 8),
+	// and a joiner could take a friend's later run for the earlier: a third run between them (Book::Kept) would judge
+	// them otherwise than the other games.
+	Fixture    f;
+	JoinAs(f, 1, "Player One");
+	JoinAs(f, 2, "Player Two");
+	Clear(f, { 1, 2 });
+	std::vector<std::uint32_t> granted;
+	for (std::uint32_t i = 0; i < 12; ++i) {
+		const std::uint32_t id = 0xFF100000 + ((i * 0x9E3779B1u) & 0x000FFFF0u) + i;  // ids in no particular order
+		f.fake->Deliver(1 + (i % 2), Report(Actor(id, LC01, static_cast<std::uint16_t>(i), SpawnKind::kEncounter, ACTOR_BASE, 1000.0f + 10.0f * static_cast<float>(i))));
+		Sync(f, 1 + (i % 2));
+		granted.push_back(id);
+	}
+	JoinAs(f, 3, "Player Three");
+	const auto toThird = Spawned(Received(f, 3));
+	REQUIRE(toThird.size() == granted.size());
+	for (std::size_t i = 0; i < granted.size(); ++i) {
+		CHECK(toThird[i].refId == granted[i]);
+	}
 }
 
 namespace
@@ -2169,4 +2422,34 @@ TEST("encounters: a friend's shared run of an encounter ours runs waits while ou
 	CHECK(!ours.MayGiveWay(CHECKPOINT, past));
 	facts.oursGivingWay = ours.MayGiveWay(CHECKPOINT, past);
 	CHECK(book.Judge(*run, facts, past).verdict == Verdict::kDrop);
+}
+
+TEST("encounters: a run stopped after its fight began leaves the corpses of its actors that died in it, and removes the rest")
+{
+	// A hurt run, or one past its window, gives way to an earlier run of the same encounter at its spot, so a stop can
+	// come after our player (or a friend, on a shared copy) killed some of its actors. Their corpses stay with their loot,
+	// and a shared one's death is reported as a death: removed, its loot went with it and the friends' copies vanished
+	// instead of dying. Its living actors go, and so does a corpse the scan never met alive (one the encounter placed
+	// dead), as before.
+	constexpr std::uint32_t PLACED_DEAD = 0xFF010003;
+	const auto              now = Encounters::Clock::now();
+	Book                    book;
+	book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	book.OursSeen(LC01, OURS, At(1000.0f), now, true);
+	book.OursSeen(LC01, OURS2, At(1040.0f), now, true);
+	book.OursSeen(KMK01, SPAWN3, At(9000.0f), now);
+	CHECK(book.OursHurt(LC01));
+	const std::array sameSpot{ Friends(SPAWN, LC01, At(1100.0f), 1) };
+	const auto       late = now + Encounters::STOP_WINDOW + 1min;
+	const auto       rival = book.RivalOf(LC01, sameSpot, late);
+	REQUIRE(rival);
+	CHECK(rival->same);
+	book.Stopped(LC01, late);
+	const auto doomed = book.TakeDoomed();
+	CHECK(doomed.size() == 2);
+	CHECK(Book::KeepsCorpse(doomed, LC01, OURS, true));          // killed in the fight: its corpse stays
+	CHECK(!Book::KeepsCorpse(doomed, LC01, OURS2, false));       // alive: removed, the friend's actor placed for it
+	CHECK(!Book::KeepsCorpse(doomed, LC01, PLACED_DEAD, true));  // never met alive: removed
+	CHECK(!Book::KeepsCorpse(doomed, KMK01, OURS, true));        // another run's removal: not this one's corpse
+	CHECK(!Book::KeepsCorpse(doomed, KMK01, SPAWN3, true));      // a run not stopped has none doomed
 }
