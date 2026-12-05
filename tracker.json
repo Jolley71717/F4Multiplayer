@@ -1,7 +1,7 @@
 {
  "release": "0.29.3",
  "known_issues": [],
- "updated": "2026-12-05T17:21:09+00:00",
+ "updated": "2026-12-05T23:45:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -870,6 +870,15 @@
    "note": ""
   },
   {
+   "id": "4u9x2",
+   "title": "Encounters: a save loaded with the run under way still stands beside a friend's run of the same encounter (PR 835's rule measures actor to actor, 1000 u)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 4,
+   "note": "rig: shown on 0.29.3, gone on the PR's build twice (the later run gives way at once after the quick load); PR needs a fresh review",
+   "pr": 835
+  },
+  {
    "id": "4vhn",
    "title": "Nuka-World Grandchester Mystery Mansion: an open door blocks the host with an invisible wall, lets the client through; host can close but not reopen it",
    "kind": "bug",
@@ -992,8 +1001,8 @@
    "title": "Save: sweep can call into a ref the main thread frees, when the save thread runs our pre-save work",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Draft PR 825: the save's work holds every ref it reads (sweep pinned under the forms' lock, DespawnAll's stand-ins, other save-path id look-ups); handed to the main thread off it. CI only.",
+   "stage": 5,
+   "note": "Merged; ships in the next patch",
    "pr": 825
   },
   {
@@ -1112,8 +1121,8 @@
    "title": "Gear differs between games for an Atom Cat in power armor: a rifle in one player's game, a double-barrel shotgun in another's",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; rig run next",
+   "stage": 5,
+   "note": "Merged; ships in the next patch",
    "pr": 831
   },
   {
@@ -1791,9 +1800,9 @@
    "title": "Crash when clicking Host the session; can't join a friend's session either (Nexus, vanilla + dependencies)",
    "kind": "bug",
    "priority": 0,
-   "stage": 1,
-   "note": "Not reproduced; fuller crash report shipped in 0.29.2",
-   "pr": 819
+   "stage": 2,
+   "note": "Looked into: r13 (this) came back 0 from a call out of the mod; draft PR 839 adds a call guard that restores and names it",
+   "pr": 839
   },
   {
    "id": "ac59",
@@ -1914,7 +1923,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 3,
-   "note": "Reviewed; rig run next",
+   "note": "rig: the unrun-NPC hit case was not exercised; unit tests only",
    "pr": 834
   },
   {
@@ -1999,7 +2008,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 2,
-   "note": "Loading-screen cause shipped in 0.29.3; the other 4-player paths are in PR 835 (reviewing)",
+   "note": "rig: talk and rejoin fixed (earlier build), save fixed now (shown on 0.29.3, gone on the PR twice); talk/rejoin not re-run on the newest build; fight not reproducible on the LAN rig",
    "pr": 835
   },
   {
@@ -2737,8 +2746,8 @@
    "title": "Combat feels off: choppy moments in fights, enemies don't take consistent damage from either player, and players take more damage than they should (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; rig run next",
+   "stage": 4,
+   "note": "rig: hits land and none are lost on the fixed PR build; the double damage did not show on 0.29.3 (model and code stay the evidence)",
    "pr": 834
   },
   {
@@ -3586,6 +3595,14 @@
    "pr": 274
   },
   {
+   "id": "kite2",
+   "title": "Concord (When Freedom Calls): the Deathclaw's manhole doesn't open in the joiner's game",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "km9t",
    "title": "Check: a friend's own story manager starting an ambient scene on an NPC the host runs may hold the NPC so the friend can't talk to it",
    "kind": "bug",
@@ -4259,6 +4276,14 @@
    "note": "Queued for a minor release (needs a protocol change)"
   },
   {
+   "id": "o0gvg",
+   "title": "Gear dressing: a copy in power armor plays the equip sound once per gun swap; gearcmp.sh counts it as a DIFF",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "o0vv",
    "title": "Robot workbench changes to Ada (Automatron) don't show for the other player (Nexus, 0.16.0)",
    "kind": "bug",
@@ -4476,6 +4501,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Found by the TLA+ model; needs a rig repro"
+  },
+  {
+   "id": "prymq",
+   "title": "Encounters follow-ups from PR 835's review: trim the server's grant-order list; model the 2-min talk cap, the 5 s chain wait and grant order",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "pryo",
@@ -5179,6 +5212,15 @@
    "pr": 233
   },
   {
+   "id": "tkca3",
+   "title": "PR 834: every blow of an NPC the friend's game runs was ignored (ActsHere asked IsPuppet, true only for stand-ins)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 4,
+   "note": "fixed in the PR and rig-tested: reports taken, none ignored",
+   "pr": 834
+  },
+  {
    "id": "tn6b",
    "title": "Shared workshop: a friend can't move a piece that something stands on (a floor under walls or furniture), their own build included",
    "kind": "bug",
@@ -5723,6 +5765,14 @@
    "stage": 7,
    "note": "",
    "pr": 243
+  },
+  {
+   "id": "xevyg",
+   "title": "Crash report says no crash logger is loaded while AddictolCrashLogger.dll is",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "xg1k",
