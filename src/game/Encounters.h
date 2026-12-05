@@ -104,7 +104,38 @@ namespace Encounters
 	// (specs/tla/README.md, EncounterRuns), a fight whose actors hurt each player first, and a run that stood before a
 	// link failure while a friend rolled at its spot, and a save loaded with the run under way. An encounter's markers lie
 	// within about a thousand units of its trigger.
+	// "At the same spot" is told by our run's own references once the game gave them (Book::OursMarked): its trigger
+	// (the story event's reference) and the markers its aliases hold near it, which are the same references in every
+	// game's run at that trigger, and the friend's actors were made at them. Where our actors stand is no measure: two
+	// groups of an assault come from opposite sides, our actors first seen after a load stand where they had walked to,
+	// and the friend's actor nearest ours may have died (the rig, 2026-12-05: REAssaultSC02 at Corvega, the host's live
+	// actors 1300 to 1600 units from the VM's, both runs stayed). Only a run whose references the game could not read is
+	// judged by where its actors first stood, as before.
 	inline constexpr float SAME_SPOT = 1000.0f;
+	// A run's references kept (Book::OursMarked): its trigger and the markers near it (an assault has 21).
+	inline constexpr std::size_t MAX_MARKS = 32;
+
+	// Our run's references as the book keeps them (Book::OursMarked): a_trigger first (none: none kept, the run is judged
+	// by its actors), then each of a_markers in the trigger's place within COLLIDE_RANGE of it (an encounter's markers lie
+	// within about a thousand units of it; an alias that holds something far off, the player's home or a container in
+	// another cell, says nothing of the spot), up to MAX_MARKS in all.
+	inline std::vector<RemoteEdits::Spot> MarksOf(const std::optional<RemoteEdits::Spot>& a_trigger, std::span<const RemoteEdits::Spot> a_markers)
+	{
+		std::vector<RemoteEdits::Spot> out;
+		if (!a_trigger) {
+			return out;
+		}
+		out.push_back(*a_trigger);
+		for (const auto& marker : a_markers) {
+			if (out.size() >= MAX_MARKS) {
+				break;
+			}
+			if (RemoteEdits::Within(RemoteEdits::Distance(*a_trigger, marker), COLLIDE_RANGE)) {
+				out.push_back(marker);
+			}
+		}
+		return out;
+	}
 	// Our player's time in a conversation or a scene is not counted by a window (Book::Talking), up to this long a run:
 	// a stop held by the talk is carried out as it ends. Without it a talk that lasted the window out kept both runs (the
 	// model's finding 2): with the same encounter each player saw only their own.
@@ -307,6 +338,7 @@ namespace Encounters
 		Kind          kind = Kind::kUnknown;  // its quest's kind in our game's files (KindOf)
 		bool          unique = false;          // its actor is a named character (TESNPC::IsUnique): one of it in the world
 		Clock::time_point heard{};             // when its spawn came (none: long ago): a rival only RIVAL_SETTLE after
+		bool          dead = false;  // over because it died (not let go of): its run still ran where it was shared
 	};
 
 	// Friends' encounter spawns as the book judges them, from our records of friends' spawns (Spawns' SpawnBook::Theirs)
@@ -326,7 +358,7 @@ namespace Encounters
 			const auto& spawn = copy->spawn;
 			const auto  seq = a_seq.find(id);
 			out.push_back({ id, spawn.quest, spawn.playerId, Spot{ spawn.cell, spawn.worldspace, spawn.x, spawn.y, spawn.z }, seq != a_seq.end() ? seq->second : 0, copy->dead || copy->gone, copy->at,
-				a_kindOf(spawn.quest) });
+				a_kindOf(spawn.quest), false, {}, copy->dead && !copy->gone });
 		}
 		return out;
 	}
@@ -538,6 +570,29 @@ namespace Encounters
 			return true;
 		}
 
+		// Where our run of a_quest is, by the references its start filled its aliases with (MarksOf: its trigger, then its
+		// markers near it), the same in every game's run at that trigger: what tells a friend's run of the same encounter
+		// at our trigger (RivalOf). Taken once a run (the first look that reads them), and kept through a link failure; a
+		// run with none kept is judged by where its actors first stood. False when the book doesn't know the run or has its
+		// references already.
+		bool OursMarked(std::uint32_t a_quest, std::span<const Spot> a_marks)
+		{
+			const auto it = ours.find(a_quest);
+			if (it == ours.end() || it->second.marked) {
+				return false;
+			}
+			it->second.marked = true;
+			it->second.marks.assign(a_marks.begin(), a_marks.begin() + static_cast<std::ptrdiff_t>((std::min)(a_marks.size(), MAX_MARKS)));
+			return true;
+		}
+
+		// Whether the game has looked for our run of a_quest's references (OursMarked), found or not.
+		[[nodiscard]] bool Marked(std::uint32_t a_quest) const
+		{
+			const auto it = ours.find(a_quest);
+			return it != ours.end() && it->second.marked;
+		}
+
 		// The server granted one of our encounter actors of a_quest its spawn id, the a_seq-th spawn message to arrive. The
 		// first grant is the run's place in the order.
 		void OursGranted(std::uint32_t a_quest, std::uint64_t a_seq)
@@ -661,10 +716,12 @@ namespace Encounters
 		// stands now counts too: a travelling merchant two cells on holds his trigger and the road he is on, so a second
 		// merchant is not rolled beside him (the rig, PR 337). Only the later run ever gives way, whatever each game sees of
 		// the other's positions, so the two games never both stop.
-		// Whatever our run's window, settled or hurt: an earlier run of the same encounter quest whose spot is within
-		// SAME_SPOT of ours (the same trigger: each game would withhold the other's copies), or anywhere in the same place
-		// when its actor is a named character (BaseOk places no copy of one while our game runs that encounter). Only the
-		// holds (a_holds, the hold after a rejoin) put it off.
+		// Whatever our run's window, settled or hurt: an earlier run of the same encounter quest at our trigger (each game
+		// would withhold the other's copies): a spawn of that run, live or dead, shared within SAME_SPOT of our run's
+		// trigger or one of its markers (OursMarked), or, for a run whose references the game could not read, within
+		// SAME_SPOT of where one of our actors first stood; or anywhere in the same place when its actor is a named
+		// character (BaseOk places no copy of one while our game runs that encounter). Only the holds (a_holds, the hold
+		// after a rejoin) put it off.
 		// A friend's spawn counts only RIVAL_SETTLE after it came (a release on its way lands first), and a friend's run
 		// that is itself later than another friend's near it (Kept) only once it has stood CHAIN_WAIT more: it is to give
 		// way to that one, and ours to stay.
@@ -701,8 +758,20 @@ namespace Encounters
 							consider(actor.at, *theirs.now, COLLIDE_RANGE, same && theirs.unique);
 						}
 					}
-					if (same) {
+					if (same && (theirs.unique || run.marks.empty())) {
 						consider(actor.at, theirs.at, theirs.unique ? (std::numeric_limits<float>::max)() : SAME_SPOT, true);
+					}
+				}
+				if (same && !theirs.unique && !run.marks.empty()) {
+					// The same trigger, by our run's references (SAME_SPOT): any spawn of their run of it, the dead among them, was
+					// made at its markers, which are ours too when the trigger is.
+					for (const auto& one : a_theirs) {
+						if (one.player != theirs.player || one.quest != theirs.quest || (one.over && !one.dead)) {
+							continue;
+						}
+						for (const auto& mark : run.marks) {
+							consider(mark, one.at, SAME_SPOT, true);
+						}
 					}
 				}
 				if (!found || (best && found->distance >= best->distance)) {
@@ -878,6 +947,8 @@ namespace Encounters
 			std::optional<std::uint64_t> grant;            // the number of the first grant of one of its actors
 			Kind                         kind = Kind::kUnknown;  // its quest's kind (KindOf)
 			std::vector<Actor>           actors;
+			std::vector<Spot>            marks;            // its trigger and markers (OursMarked): its spot
+			bool                         marked = false;   // the game looked for them (OursMarked)
 			Clock::duration              talked{};  // the time our player talked that the window didn't count (Talking), up to TALK_LIMIT
 		};
 		static Clock::duration WindowOf(const Run& a_run)

@@ -21,6 +21,7 @@
 #include "game/Puppets.h"
 #include "game/QuestActors.h"
 #include "game/QuestFilter.h"
+#include "game/QuestStartRules.h"
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RefTag.h"
@@ -190,6 +191,7 @@ namespace Spawns
 		// removal is asked (their alias forced onto our copy), with no wait to stand loaded, which would never come.
 		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> followDisabled;
 		constexpr std::size_t                                  MAX_FOLLOW_DISABLED = 64;
+		std::uint32_t              runsMarked = 0;   // our runs whose trigger and markers were read (EncounterMarks)
 		std::uint32_t              corpsesKept = 0;  // corpses of stopped runs' actors that died in the run, left standing (StopPending)
 		std::uint32_t              runsHurt = 0, followRemoved = 0, followKept = 0, followWaited = 0, followDisabledCount = 0;
 
@@ -948,6 +950,40 @@ namespace Spawns
 				}
 			}
 			return {};
+		}
+
+		// Where our run of the encounter a_quest is, by its references (Encounters::MarksOf, for Book::OursMarked): the
+		// reference its alias filled from the story event holds (RETriggerScript sends the trigger itself: REAssaultSC02's
+		// TRIGGER), then what its other aliases hold that is no actor and no reference its own start made (the markers
+		// found near the trigger: CenterMarker, Attacker01Marker, Defender01Marker...). None without a trigger.
+		std::vector<RemoteEdits::Spot> EncounterMarks(std::uint32_t a_quest)
+		{
+			const auto quest = a_quest != 0 ? RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) : nullptr;
+			if (!quest) {
+				return {};
+			}
+			std::optional<RemoteEdits::Spot> trigger;
+			std::vector<RemoteEdits::Spot>   markers;
+			for (const auto alias : quest->aliases) {
+				if (!alias || alias->fillType == QuestActors::FILL_CREATED) {
+					continue;
+				}
+				const char* type = alias->QType().c_str();
+				if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+					continue;
+				}
+				const auto ref = quest->GetAliasedRef(alias->aliasID).get();
+				if (!ref || ref->IsDeleted() || ref->As<RE::Actor>() || !ref->GetParentCell()) {
+					continue;
+				}
+				const auto at = SpotOf(ref.get());
+				if (!trigger && static_cast<std::uint16_t>(alias->fillType) == QuestStartRules::FILL_FROM_EVENT) {
+					trigger = at;
+				} else {
+					markers.push_back(at);
+				}
+			}
+			return Encounters::MarksOf(trigger, markers);
 		}
 
 		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it), to a_fn(quest
@@ -2088,6 +2124,21 @@ namespace Spawns
 					encounterActors.clear();
 				}
 				encounterActors.try_emplace(local, a_actor->GetHandle());
+			}
+			// Our run's spot by its trigger and markers, read once a run: what tells a friend's run of the same encounter at
+			// our trigger, wherever the actors of either stand (Encounters::SAME_SPOT).
+			if (!encounters.Marked(encounter.quest) && encounters.Knows(encounter.quest)) {
+				const auto marks = EncounterMarks(encounter.quest);
+				encounters.OursMarked(encounter.quest, marks);
+				if (++runsMarked <= LOGGED) {
+					if (marks.empty()) {
+						REX::INFO("Encounters: our {:08X} '{}' has no trigger in its aliases: a friend's run of it is at our spot by where our actors first stood", encounter.quest,
+							QuestName(encounter.quest));
+					} else {
+						REX::INFO("Encounters: our {:08X} '{}' stands at its trigger ({:.0f},{:.0f},{:.0f}) with {} marker(s) near it: a friend's run of it shared within {:.0f} units of one is at our spot",
+							encounter.quest, QuestName(encounter.quest), marks.front().x, marks.front().y, marks.front().z, marks.size() - 1, Encounters::SAME_SPOT);
+					}
+				}
 			}
 			// Judged at every look while the run is known and not stopped: inside its window it gives way to any earlier
 			// encounter near it, and past it (or settled, or hurt) still to an earlier run of the same encounter at its spot, or

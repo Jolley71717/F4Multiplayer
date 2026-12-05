@@ -1365,6 +1365,93 @@ TEST("encounters: an earlier run of the same encounter at our spot is given way 
 	CHECK(!trader.RivalOf(LC01, std::array{ otherQuest }, now + 1s));
 }
 
+TEST("encounters: the same encounter at our trigger is told by our run's trigger and markers, not by where the actors stand")
+{
+	// The rig, 2026-12-05 (REAssaultSC02 at Corvega, trigger 00187334 at (-25272,26152), its CenterMarker 1114 units off):
+	// the VM quick loaded a save with its run under way beside the host's earlier run of the same encounter. Settled, the
+	// VM's run could give way only to the same encounter at its spot, judged from where its actors first stood: seen first
+	// after the load, they stood where they had walked to, 1300 to 1600 units from where the host's live actors were
+	// shared (the nearest had died), and both runs stayed. The two runs' actors were made at the same markers.
+	const auto now = Encounters::Clock::now();
+	constexpr auto late = Encounters::STOP_WINDOW + 1min;
+	const Spot trigger{ 0, WORLD, -25272.0f, 26152.0f, 2812.0f };
+	const std::array markers{ Spot{ 0, WORLD, -25087.0f, 25057.0f, 2900.0f }, Spot{ 0, WORLD, -25450.0f, 24800.0f, 2880.0f },
+		Spot{ 0, WORLD, -26000.0f, 25750.0f, 2700.0f } };
+	const Spot walked{ 0, WORLD, -23700.0f, 25400.0f, 2700.0f };  // where our actor stood as the scan met it after the load
+	const Theirs live = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25419.0f, 24849.0f, 2900.0f }, 1);  // the host's, shared 3 s in
+	Theirs dead = Friends(SPAWN2, LC01, Spot{ 0, WORLD, -25955.0f, 25713.0f, 2660.0f }, 2, true);
+	dead.dead = true;
+	REQUIRE(RemoteEdits::Distance(walked, live.at) > Encounters::SAME_SPOT);
+
+	Book loaded;
+	loaded.Settle(std::array{ LC01 }, now);
+	loaded.OursSeen(LC01, OURS, walked, now + 1s);
+	CHECK(!loaded.RivalOf(LC01, std::array{ live }, now + 2s));  // before: the rig's miss
+	CHECK(!loaded.Marked(LC01));
+	CHECK(loaded.OursMarked(LC01, Encounters::MarksOf(trigger, markers)));
+	CHECK(loaded.Marked(LC01));
+	CHECK(!loaded.OursMarked(LC01, Encounters::MarksOf(walked, markers)));  // once a run
+	const auto rival = loaded.RivalOf(LC01, std::array{ live }, now + 2s);
+	REQUIRE(rival);
+	CHECK(rival->same && rival->spawnId == SPAWN && rival->distance < 100.0f);
+	CHECK(loaded.RivalOf(LC01, std::array{ live, dead }, now + 2s + late));  // settled: whatever its window
+
+	// A dead spawn of their run still says where it ran: their live one walked off (it is not where it was shared, but a
+	// spawn's spot is where it was shared), the corpse lies at a marker of ours.
+	const Theirs gone = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25419.0f + 4000.0f, 24849.0f, 2900.0f }, 1);
+	const auto byCorpse = loaded.RivalOf(LC01, std::array{ gone, dead }, now + 2s);
+	REQUIRE(byCorpse);
+	CHECK(byCorpse->spawnId == SPAWN);  // the live one is the rival, the run it is of was at our trigger
+	// A dead spawn alone is no run; one let go of (its run over there) says nothing; another player's corpse neither.
+	CHECK(!loaded.RivalOf(LC01, std::array{ dead }, now + 2s));
+	Theirs released = dead;
+	released.dead = false;
+	CHECK(!loaded.RivalOf(LC01, std::array{ gone, released }, now + 2s));
+	Theirs strangers = dead;
+	strangers.player = 9;
+	CHECK(!loaded.RivalOf(LC01, std::array{ gone, strangers }, now + 2s));
+
+	// The same encounter at another trigger of its kind (3000 units on, markers of its own), or another encounter at our
+	// markers: no give-way past the window.
+	const Theirs another = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25272.0f - 3500.0f, 26152.0f - 1200.0f, 2800.0f }, 1);
+	CHECK(!loaded.RivalOf(LC01, std::array{ another }, now + 2s));
+	const Theirs otherQuest = Friends(SPAWN, KMK01, live.at, 1);
+	CHECK(!loaded.RivalOf(LC01, std::array{ otherQuest }, now + 2s));
+	// Our markers stand for the same trigger, not our actors: one of ours standing beside theirs at another trigger is no rival.
+	Book wandered;
+	wandered.Settle(std::array{ LC01 }, now);
+	wandered.OursSeen(LC01, OURS, another.at, now + 1s);
+	wandered.OursMarked(LC01, Encounters::MarksOf(trigger, markers));
+	CHECK(!wandered.RivalOf(LC01, std::array{ another }, now + 2s));
+	// Later than our grant: theirs gives way in their game, ours stays.
+	loaded.OursGranted(LC01, 1);
+	CHECK(!loaded.RivalOf(LC01, std::array{ Friends(SPAWN, LC01, live.at, 3) }, now + 2s));
+
+	// A run whose trigger the game could not read is judged by its actors, as before (fallback).
+	Book blind;
+	blind.Settle(std::array{ LC01 }, now);
+	blind.OursSeen(LC01, OURS, walked, now + 1s);
+	CHECK(blind.OursMarked(LC01, Encounters::MarksOf(std::nullopt, markers)));
+	CHECK(!blind.RivalOf(LC01, std::array{ live }, now + 2s));
+	CHECK(blind.RivalOf(LC01, std::array{ Friends(SPAWN, LC01, Spot{ 0, WORLD, walked.x - 500.0f, walked.y, walked.z }, 1) }, now + 2s));
+	// The book doesn't take references for a run it doesn't know.
+	CHECK(!blind.OursMarked(KMK01, Encounters::MarksOf(trigger, markers)));
+}
+
+TEST("encounters: a run's references are its trigger, then the markers near it, in its place, at most MAX_MARKS")
+{
+	const Spot trigger = At(1000.0f);
+	CHECK(Encounters::MarksOf(std::nullopt, std::array{ At(1100.0f) }).empty());
+	const auto marks = Encounters::MarksOf(trigger, std::array{ At(1500.0f), At(1000.0f + Encounters::COLLIDE_RANGE + 1.0f), At(1200.0f, 2000.0f, 0x0000DDDD), Spot{ CELL, 0, 1000.0f, 2000.0f, 100.0f },
+		At(900.0f) });
+	REQUIRE(marks.size() == 3);
+	CHECK(marks[0].x == trigger.x);
+	CHECK(marks[1].x == 1500.0f);
+	CHECK(marks[2].x == 900.0f);
+	std::vector<Spot> many(Encounters::MAX_MARKS * 2, At(1010.0f));
+	CHECK(Encounters::MarksOf(trigger, many).size() == Encounters::MAX_MARKS);
+}
+
 TEST("encounters: two games that each hurt their player first in one fight end with one, the first, fed the real server's messages")
 {
 	// The model's finding 4: both players roll the same fight at one trigger; a raider of each run hits its own player

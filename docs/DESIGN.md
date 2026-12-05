@@ -1365,10 +1365,13 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   a stop removes every actor of the run, the speaker among them, whichever the scan is looking at; ours is judged
   again once they are done, and the time talking is not counted by the window, up to `TALK_LIMIT`, 2 minutes a run:
   `Book::Talking`). Past the window ours stays (its player is in it), except beside an earlier run of the same
-  encounter: a friend's run of the same encounter quest within `SAME_SPOT` (1000 units) of ours, the same trigger, or
+  encounter: a friend's run of the same encounter quest at our trigger (one of its spawns, live or dead, shared within
+  `SAME_SPOT`, 1000 units, of our run's trigger or a marker its aliases hold: `Book::OursMarked`, the same references in
+  every game's run there; where the actors stand says nothing, two groups come from opposite sides; a run whose trigger
+  can't be read is judged by where its actors first stood), or
   of a named character's anywhere in the place, is given way to whatever our window, settled or hurt, since each game
   would otherwise withhold the other's copies (`OwnMadeNpcAt`, and `BaseOk` for a named character) and each player see
-  only their own NPCs (specs/tla EncounterRuns findings 2, 4, 7, 9 and 10). The encounter quests already running on the session's first in-world
+  only their own NPCs (specs/tla EncounterRuns findings 2, 4, 7, 9, 10 and 11). The encounter quests already running on the session's first in-world
   frame, or the first after a load, are settled, never stopped (`Spawns::SettleRunning` lists them from the data
   handler, `Book::Settle`; every run seen after is fresh): they began before the book could know when, and a
   long-running encounter is not stopped partway for a friend's that came to stand beside it. A link failure is no

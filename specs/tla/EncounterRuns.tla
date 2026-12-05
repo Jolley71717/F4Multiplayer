@@ -36,6 +36,9 @@ CONSTANTS
     Borderline,  \* pairs of Near the later game may judge either way, at each look
     SameQuest,   \* pairs of games ({g, h}) whose runs are the same encounter quest (both rolled the same at one trigger)
     Unique,      \* TRUE: the encounter's actor is a named character: no copy while our game runs that quest (BaseOk)
+    Spread,      \* TRUE: two runs of the same encounter at one trigger have actors farther than SAME_SPOT apart where
+                 \* the book compares them (an assault's two groups from opposite sides; our actors first seen after a
+                 \* load, where they had walked to; the friend's nearest one dead): finding 11
     Fight,       \* TRUE: a run's actor can hurt its player before the run hears of an earlier one (OursHurt)
     Stall,       \* TRUE: a window can close before the run has heard what was granted before it
     Droppers,    \* the games whose link may fail (and rejoin)
@@ -45,9 +48,10 @@ CONSTANTS
     MaxLoads,    \* loading screens (or stalls) in all: a game that runs no frames for a while (finding 5)
     MaxSaves,    \* saves loaded in a session in all (Spawns::OnGameLoaded): the loaded world's runs, settled
     MaxRefusals, \* reports the server refuses in all (its limits: 32 spawns a player, 16 calm, 128 a session)
-    Fixes        \* fixes (README): a subset of {"rejoin", "contact", "frames", "talk", "same", "unique", "chain"}; all
-                 \* are in the code: "rejoin" and "contact" finding 3's, "frames" finding 5's, "talk" finding 2's,
-                 \* "same" findings 4 and 9's (and a load's), "unique" finding 7's, "chain" finding 1's
+    Fixes        \* fixes (README): a subset of {"rejoin", "contact", "frames", "talk", "same", "unique", "chain",
+                 \* "settle", "marks"}; all are in the code: "rejoin" and "contact" finding 3's, "frames" finding 5's,
+                 \* "talk" finding 2's, "same" findings 4 and 9's (and a load's), "unique" finding 7's, "chain"
+                 \* finding 1's, "settle" finding 10's, "marks" finding 11's
 
 VARIABLES
     \* ---- each game g
@@ -118,6 +122,11 @@ ChainFix == "chain" \in Fixes
 \* Finding 10's fix (Theirs::heard, RIVAL_SETTLE): a friend's spawn is a rival only once heard a moment ago (1 s), so a
 \* release already on its way (their game loaded a save from before its roll, or stopped its run) lands first.
 SettleFix == "settle" \in Fixes
+\* Finding 11's fix (Book::OursMarked, RivalOf): "at the same trigger" is told by our run's own references, its trigger
+\* and markers (the same in every game's run there, and the friend's actors were made at them), not by where the actors
+\* of either run stand. Without it the same rule measures from where our actors first stood (SAME_SPOT, 1000 units),
+\* and with Spread it finds the friend's run at our trigger elsewhere.
+MarksFix == "marks" \in Fixes
 \* g runs frames: its scan, its copies, its link's poll.
 Runs(g) == ~loading[g]
 Running(g) == own[g] \in {"seen", "offered", "granted"}   \* our quest runs here, its actor stands
@@ -175,7 +184,10 @@ MayStop(g) ==
     /\ Running(g) /\ cState[g] = "in"
     /\ ~unsettled[g] /\ ~talk[g] /\ ~held[g]
 Open(g) == win[g] /\ ~settled[g] /\ ~hurt[g]
-SameSpotRun(g, h) == {g, h} \in SameQuest /\ (RunAt[g] = RunAt[h] \/ Anywhere(g, h))
+\* The same trigger as the code tells it: by our run's references with fix "marks"; by where the actors stand otherwise,
+\* which Spread puts apart.
+SameTrigger(g, h) == RunAt[g] = RunAt[h] /\ (MarksFix \/ ~Spread)
+SameSpotRun(g, h) == {g, h} \in SameQuest /\ (SameTrigger(g, h) \/ Anywhere(g, h))
 Eligible(g, h) == Open(g) \/ (SameFix /\ SameSpotRun(g, h))
 
 \* Book::RivalOf (Encounters.h:457-482): a live encounter spawn of a friend's whose number is below our run's first
@@ -209,8 +221,9 @@ MaybeRivals(g) == {h \in Games : Earlier(g, h) /\ CollidesFor(g, h) /\ Counted(g
 
 \* A copy is withheld: an actor of our own of the same encounter stands where theirs is (OwnMadeNpcAt, Spawns.cpp:1616-1645,
 \* asked at 2734 before a copy is placed; SpawnBook::NPC_SAME_SPOT, 128 units: the same trigger's markers), or the
-\* actor is a named character and our game runs that quest (BaseOk at Spawns.cpp:2720).
-Withheld(g, h) == {g, h} \in SameQuest /\ Running(g) /\ (RunAt[g] = RunAt[h] \/ Unique)
+\* actor is a named character and our game runs that quest (BaseOk at Spawns.cpp:2720). With Spread no actor of ours
+\* stands there: the copy is placed beside our run (the rig: "copies withheld 0").
+Withheld(g, h) == {g, h} \in SameQuest /\ Running(g) /\ ((RunAt[g] = RunAt[h] /\ ~Spread) \/ Unique)
 
 -----------------------------------------------------------------------------
 (* ---- each game ---- *)

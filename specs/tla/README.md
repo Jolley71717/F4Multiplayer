@@ -158,6 +158,10 @@ length of the trace it found):
 | `EncounterRuns_Fixed3` | 3 games, one trigger, the same encounter, crossing at different times: a fight, a conversation, a link failure, a loading screen, a save and a refusal; every fix; simulated, 20,000 behaviours | pass | pass | 1,565,127 drawn | - | 17 s |
 | `EncounterRuns_Fixed3Apart` | as `Fixed3`, different encounters (`OneRunPerSpotAtRest` not checked); simulated | pass | pass | 1,667,713 drawn | - | 19 s |
 | `EncounterRuns_Fixed4` | as `Fixed3`, 4 games; simulated, 20,000 behaviours | pass | pass | 2,189,658 drawn | - | 27 s |
+| `EncounterRuns_SaveSpread` | as `FixSave`, the actors standing apart (`Spread`); every fix but `marks` (finding 11) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 10,006 | 18 steps | 3 s |
+| `EncounterRuns_FixSaveSpread` | as `SaveSpread`, every fix | pass | pass | 20,974 | 29 | 4 s |
+| `EncounterRuns_FixFightSpread` | as `FixFight`, `Spread`; every fix | pass | pass | 1,809 | 21 | 2 s |
+| `EncounterRuns_Fixed3Spread` | as `Fixed3`, `Spread`; every fix; simulated, 20,000 behaviours | pass | pass | 1,594,682 drawn | - | 17 s |
 
 The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 2 workers (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
@@ -2131,6 +2135,10 @@ The fixes this branch adds to the code, each behind a flag in `Fixes`:
   taken in the server's order) is no rival until it has stood `CHAIN_WAIT` (5 s) more: it is to give way, ours to stay.
 - `settle` (finding 10): a friend's spawn is a rival only `RIVAL_SETTLE` (1 s) after it came, so a release already on
   its way (their save loaded, or they stopped that run) lands first.
+- `marks` (finding 11): "at the same trigger" is told by our run's own references, its trigger and the markers its
+  aliases hold near it (`Book::OursMarked`, `Encounters::MarksOf`), against every spawn of the friend's run of it, the
+  dead among them; not by where the actors of either run stand. With `Spread` (the two runs' actors farther than
+  `SAME_SPOT` apart where the book compared them) the rule without it never saw the friend's run at our trigger.
 
 ### Variables
 
@@ -2151,9 +2159,9 @@ The fixes this branch adds to the code, each behind a flag in `Fixes`:
 
 Constants: `Games`, `Rollers` (who crosses a trigger), `Droppers` (whose link may fail), `RunAt`, `Near`, `Borderline`,
 `SameQuest` (pairs of games that rolled the same encounter quest), the switches `Unique` (the encounter's actor is a named
-character), `Fight` (an actor can hurt its player before the run hears of an earlier one), `Stall` and `Together` (the
+character), `Spread` (two runs of the same encounter at one trigger have actors farther than `SAME_SPOT` apart where the book compares them: finding 11), `Fight` (an actor can hurt its player before the run hears of an earlier one), `Stall` and `Together` (the
 players cross the trigger together: no roll once a run's window has closed), `MaxDrops`, `MaxTalks`, and `Fixes`, a
-subset of {`rejoin`, `contact`, `frames`, `talk`, `same`, `unique`, `chain`, `settle`} (all in the code), `MaxLoads`
+subset of {`rejoin`, `contact`, `frames`, `talk`, `same`, `unique`, `chain`, `settle`, `marks`} (all in the code), `MaxLoads`
 (loading screens or stalls in all), `MaxSaves` and `MaxRefusals`. The layouts are operators in the spec (`OneSpot`, `TwoSpots`,
 `ChainSpots`), set with `<-` in each `.cfg`.
 
@@ -2476,6 +2484,33 @@ so); the VM's run stops. Save on the host as the encounter's actor stands, wait 
 host's log has `already running as the session's world came up, settled` naming the encounter and no `is stopped` line;
 each game shows only its own NPCs. With the fix: one of the two runs stops within a second or two of the load, and both
 games show the same NPCs.
+
+### 11. The same encounter at one trigger, its actors standing apart: neither run gives way (2 games)
+
+`EncounterRuns_SaveSpread.cfg` (`OneRunPerSpotAtRest`; every fix but `marks`, `Spread`). The model's spot was the
+trigger (`RunAt`), and its `same` rule compared triggers; the code's compared where single actors stood, our run's where
+the scan first met each, the friend's where each was shared, against `SAME_SPOT` (1000 units). Found on the rig
+(2026-12-05, `tools/rig/repro/encounter-same-spot.sh save`, PR 835's first fix): REAssaultSC02 at the Corvega trigger
+00187334, whose CenterMarker is 1114 units from the trigger and whose ghouls and super mutants are made at markers on
+opposite sides. The VM quick loaded a save with its run under way beside the host's earlier run: settled, it could give
+way only by the `same` rule, its actors were met where they had walked to before the save, the host's live actors had
+been shared 1300 to 1600 units from them, and the nearest had died (a dead spawn counted for nothing). Both runs stood,
+and with no actor of ours within 128 units of theirs no copy was withheld: each game showed both. The trace: g1's run
+is granted, g2 rolls the same encounter at the trigger, g2 loads a save with its run under way, settles it, and both
+are shared and stand. Any run past its window that relies on `same` is open to it: hurt in the same fight (finding 4),
+standing through a link failure (finding 9), a save (finding 10).
+
+Fixed in the code: our run's spot for the `same` rule is its own references, read once a run from the quest's aliases
+(the alias filled from the story event: RETriggerScript sends the trigger itself; then every non-actor reference the
+other aliases hold within `COLLIDE_RANGE` of it, the markers), the same references in every game's run at that trigger;
+the friend's run is at our trigger when any of its spawns, live or dead (not one let go of), was shared within
+`SAME_SPOT` of one of them. A run with no trigger in its aliases is judged by its actors, as before.
+`EncounterRuns_FixSaveSpread.cfg`, `EncounterRuns_FixFightSpread.cfg` and `EncounterRuns_Fixed3Spread.cfg` (3 games,
+simulated) pass.
+
+Rig repro: `tools/rig/repro/encounter-same-spot.sh save` (as finding 10's). YES: both games' runs stand 20 s after the
+VM's quick load. With the fix: the VM's log says `stands at its trigger (...) with N marker(s) near it`, then `is
+stopped: ... (the same encounter there ...)`, and the host's game shows one run.
 
 ### Log events needed (EncounterRuns)
 
