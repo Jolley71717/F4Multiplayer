@@ -112,8 +112,8 @@ namespace Equipment
 	// Dresses a mirrored NPC in the gear its owner's game rolled (a_report with rolledRead; RolledGear.h): its own rolled
 	// items the owner's copy has none of are taken out, the owner's items it lacks given (built with the owner's mods),
 	// when its own leveled lists can give them, a worn item with other mods swapped, and the rest put on as Wear does.
-	// Nothing its lists can't give is ever given or taken. Not on our player, a stand-in, a dead actor or one in a power
-	// armor frame (Wear's rules then). Main thread.
+	// Nothing its lists can't give is ever given or taken. Not on our player, a stand-in or a dead actor (Wear's rules then).
+	// In a power armor frame only what goes in its hands (GearPlan::InHands): its armor is the frame's. Main thread.
 	// a_given: the items an earlier dressing gave this copy (this reference). They are its own from then on: never given
 	// again, taken or swapped, so a friend who pickpockets the knife it was given (a living NPC's pockets are no one's but
 	// theirs) can't have another put in it by the next dressing, and an item the console's additem gives, which lands a
@@ -125,8 +125,8 @@ namespace Equipment
 	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
 	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
 
-	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, in a
-	// frame, no 3D), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
+	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
+	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
 	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back
 	// on; a copy is looked at again every few seconds (NpcSync) and dressed again when this says so.
 	[[nodiscard]] std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
