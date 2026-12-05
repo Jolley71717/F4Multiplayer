@@ -121,6 +121,10 @@ EncounterRuns_RejoinApart.cfg     EncounterRuns  1   violates OneRunPerSpotAtRes
 EncounterRuns_RejoinApartSame.cfg EncounterRuns  1   violates SameRunsEverywhereAtRest
 EncounterRuns_RejoinBothOut.cfg   EncounterRuns  2   violates OneRunPerSpotAtRest
 EncounterRuns_RejoinNoContact.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Load.cfg            EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixLoad.cfg         EncounterRuns  1   pass
+EncounterRuns_FixLoad3.cfg        EncounterRuns  2   pass
+EncounterRuns_FixLoad4.cfg        EncounterRuns  2   pass
 # Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
 NpcBlow_Calm.cfg                  NpcBlow      1   pass
 NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest

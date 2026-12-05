@@ -2008,6 +2008,9 @@ namespace Spawns
 			}
 		}
 		const auto now = Clock::now();
+		if (!settleRuns) {
+			encounters.Ran(now);  // the scan comes before Frame: a loading screen or a stall just over is taken out of the windows first
+		}
 		const auto at = SpotOf(a_actor);
 		NoteFirstSeen(a_actor, at);  // where a script placed it, for a friend's spawn of the same placing (QuestActors::SpotTwin)
 		// A random encounter's actor (Encounters.h) is ours to share calm or fighting, from the moment it stands: unless a
@@ -2667,6 +2670,7 @@ namespace Spawns
 			if (settleRuns) {
 				SettleRunning(Clock::now());
 			}
+			encounters.Ran(Clock::now());  // a loading screen or a stall since the last frame is not counted by the windows
 			StopPending();
 			CheckRuns(Clock::now());
 			TakeHits();
