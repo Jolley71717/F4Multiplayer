@@ -92,6 +92,10 @@ namespace Encounters
 	// then the release), and ours, granted afresh after it, would give way to it in turn: both stopped, nothing at the
 	// spot (the TLA+ model found it, specs/tla/README.md, EncounterRuns finding 3). The windows don't count it.
 	inline constexpr auto REJOIN_HOLD = std::chrono::seconds(5);
+	// A gap this long between two of our world's frames (a loading screen, a stall) is not counted by the windows
+	// (Book::Ran). While one is up the game does none of our frame work, the session's poll included, so a friend's spawn
+	// sent meanwhile is read only as the frames come back, and our run must still be able to give way to it then.
+	inline constexpr auto FRAME_GAP = std::chrono::seconds(1);
 	// A quest we stopped is left alone this long: the engine winds it down meanwhile, and its actors still seen are
 	// removed, not offered.
 	inline constexpr auto STOPPED_FOR = std::chrono::seconds(60);
@@ -382,6 +386,7 @@ namespace Encounters
 			}
 			left.reset();
 			watching = true;
+			ran = a_now;
 			return met;
 		}
 
@@ -409,6 +414,7 @@ namespace Encounters
 			}
 			holdUntil.reset();
 			heard.reset();
+			ran.reset();
 		}
 
 		// We left for another server (or for none: the player left the session): no rejoin follows, and the next session's
@@ -419,6 +425,25 @@ namespace Encounters
 			watching = false;
 			holdUntil.reset();
 			heard.reset();
+			ran.reset();
+		}
+
+		// A frame of our world in a session ran at a_now. A gap since the last one past FRAME_GAP (a loading screen, a stall:
+		// no frame work and no packets read meanwhile) is taken out of every window still open: each run has as much of it
+		// left as when the gap began. Without it a window ran out through a loading screen of 20 s, and the friend's earlier
+		// spawn read as it ended found our run past giving way: both stayed (the TLA+ model's EncounterRuns finding 5). A
+		// window that had run out before the gap stays out. Settle starts the count afresh (the time away is its own).
+		void Ran(Clock::time_point a_now)
+		{
+			if (ran && a_now - *ran > FRAME_GAP) {
+				const auto gap = a_now - *ran;
+				for (auto& [quest, run] : ours) {
+					if (!run.settled && !run.hurt) {
+						run.firstSeen += gap;
+					}
+				}
+			}
+			ran = a_now;
 		}
 
 		// A packet of the session came at a_at: the windows run on (Contact), and the hold after a rejoin ends only once
@@ -662,6 +687,7 @@ namespace Encounters
 			watching = false;
 			holdUntil.reset();
 			heard.reset();
+			ran.reset();
 		}
 
 	private:
@@ -699,5 +725,6 @@ namespace Encounters
 		std::optional<Clock::time_point>                     heard;      // the last packet of a session (Heard)
 		bool                                                 watching = false;  // a session's world came up since the last load or leaving (Settle)
 		std::optional<Clock::time_point>                     holdUntil;         // back from a link failure: no run gives way before (REJOIN_HOLD)
+		std::optional<Clock::time_point>                     ran;               // our world's last frame in a session (Ran)
 	};
 }
