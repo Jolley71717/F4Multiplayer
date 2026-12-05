@@ -56,6 +56,9 @@ namespace SaveGuard
 		// neither. It takes no lock. The save (SaveInitialData) and the engine unloading a created reference's record read
 		// what it returns without a check (see SaveStrays::Doomed).
 		constexpr REL::ID SAVE_ANCHOR{ 2228018 };
+		// TESForm::RemoveFromDataStructures (+312680): out of the forms' map when the map has this form under its id, then
+		// its record dropped and its id given back. Returns at once for a form with the temporary flag (see ThroughSave.h).
+		constexpr REL::ID REMOVE_FROM_DATA_STRUCTURES{ 2193111 };
 
 		std::uint32_t excluded = 0;          // records removed (by anyone)
 		std::uint32_t straysSaved = 0;       // strays whose record was kept out of a save
@@ -83,6 +86,8 @@ namespace SaveGuard
 		std::uint32_t     keptAliveTold = 0;
 		std::uint32_t     holdsPosted = 0;       // times the flags came off on a save's own thread, the holds handed to the main thread (HandedOver)
 		std::uint32_t     brokenForms = 0;       // entries of the forms' map a sweep found with no game vtable (freed memory), passed over
+		std::uint32_t     letGoWhileKept = 0;    // kept, and let go of by the engine while kept: taken out of the forms' map after (TakeOutLetGo)
+		std::uint32_t     letGoWhileKeptTold = 0;
 		ThroughSave::History keptHistory;        // what the last saves kept, for the log of a broken entry
 
 		// Each reference kept through the save, held (a strong reference) until its flag is off (ThroughSave.h): freed with
@@ -882,6 +887,27 @@ namespace SaveGuard
 			return *handed;
 		}
 
+		// A reference kept through the save that the engine let go of while it had the flag (its cell unloaded, or it was
+		// deleted: ThroughSave::LetGoWhileKept), its flag off now: the engine's two steps that the flag made it skip, done
+		// again under the id it was kept under. Put back under that id, RemoveFromDataStructures takes it out of the forms'
+		// map (the map has it there: TakeFlagsOff looked again just before, ThroughSave::RedoLetGo), drops its record and
+		// gives the id back; then SetFormID gives it the id the engine gave it (0), as the engine's let-go does. Left so, the
+		// entry outlived it (GitHub #810). Held by us (Held), so its memory is still its own.
+		void TakeOutLetGo(RE::TESForm* a_form, std::uint32_t a_id, std::uint32_t a_idNow)
+		{
+			static REL::Relocation<void (*)(RE::TESForm*)> removeFromDataStructures{ REMOVE_FROM_DATA_STRUCTURES };
+			++letGoWhileKept;
+			const auto ref = a_form->As<RE::TESObjectREFR>();
+			const auto base = ref ? ref->GetObjectReference() : nullptr;
+			if (letGoWhileKeptTold++ < 32) {
+				REX::WARN("SaveGuard: {:08X} (base {:08X}), kept through the save, was let go of by the engine meanwhile (its id now {:08X}); taken out of the forms' map now its flag is off ({} so far)", a_id,
+					base ? base->GetFormID() : 0, a_idNow, letGoWhileKept);
+			}
+			std::atomic_ref<std::uint32_t>{ a_form->formID }.store(a_id);
+			removeFromDataStructures(a_form);
+			a_form->SetFormID(a_idNow, true);
+		}
+
 		// The temporary flag off everything kept through the last save that is still the same reference under its id.
 		// a_late: from a safety (no kPostSaveGame came first), worth a warning. a_save: a save's (SaveBegins, AfterSave),
 		// which may run on the save's own thread; otherwise a frame's or a load's (TakeLeftFlagsOff, BeforeLoad), which lets
@@ -906,10 +932,17 @@ namespace SaveGuard
 			const auto back = throughSave.TakeBack([](std::uint32_t a_id) -> const void* { return RE::TESForm::GetFormByID(a_id); });
 			// Each still the same reference under its id (TakeBack compared it; held, so not freed) gets the flag off, in one
 			// atomic write, as game threads may set other flags meanwhile. One the engine took out of the map itself is left
-			// as it is: the bit is then the engine's, and a form out of the map is never left in it.
+			// as it is: the bit is then the engine's, and a form out of the map is never left in it. Its id is read after the
+			// flag is off: a let-go from then on is the engine's usual one, and one before shows in the id (TakeOutLetGo).
 			for (const auto& entry : back) {
 				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.ref));
 				std::atomic_ref<std::uint32_t>{ form->formFlags }.fetch_and(~ThroughSave::TEMPORARY);
+				const auto idNow = std::atomic_ref<std::uint32_t>{ form->formID }.load();
+				// The map looked at again, now: a let-go since TakeBack's look, after the flag came off, was the engine's usual
+				// one (entry gone, id given back) and must not be done twice (ThroughSave::RedoLetGo).
+				if (ThroughSave::RedoLetGo(entry.id, idNow, RE::TESForm::GetFormByID(entry.id) == form)) {
+					TakeOutLetGo(form, entry.id, idNow);
+				}
 			}
 			// Then each is let go of. One held by nothing else was deleted or let go of by its cell while kept: freed with the
 			// flag, it would have stayed in the forms' map, freed memory a later save would call into (GitHub #756). Freed once
@@ -1325,8 +1358,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={} letGoWhileKept={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted, letGoWhileKept);
 	}
 }

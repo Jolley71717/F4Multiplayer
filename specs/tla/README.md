@@ -1647,6 +1647,12 @@ dangling entry, and whatever walks the map next (the next save's sweep) calls in
 `EXCEPTION_ACCESS_VIOLATION` at `call [rax+0x5F0]` (`GetWorldSpace`), `rax` a garbage vtable, from the save anchor
 (`BGSSaveLoadInitialData::SaveInitialData`), from our sweep.
 
+A second engine fact, missed until GitHub #810 (finding 6, `orphan` in the model): the engine's let-go of a created ref
+(+C243E0: its cell unloading, `ReleaseForm`, a delete) runs `RemoveFromDataStructures` and then `SetFormID(0, true)`
+(+3135D0) at once, whoever still holds the ref. With bit 14 the first returns at once and the second only writes 0 into
+`formID`, so the entry under the old id stays, and `~TESForm`, which looks for id 0 by then, never takes it out. Our hold
+only delays the free: a ref let go of while it has the flag and is held dangles once freed, flag off or not.
+
 Threads. Which thread a save's F4SE messages come on decides almost everything here, and it is not settled:
 
 - The code expects them on the main thread ("A save's message comes on the main thread", `main.cpp:192` and `:691`;
@@ -1705,7 +1711,9 @@ A config's `\* TLC options:` line gives `run.sh` its simulation options, and `ru
 without an error as a pass.
 
 Results (a local run with two TLC workers, `TLC_WORKERS=2`, while the host's PC ran a release soak; its traces are the
-ones in `traces/`; CI's counts, times and traces can differ a little). N = 2 unless said; "queued" is
+ones in `traces/`; CI's counts, times and traces can differ a little; the counts are from before finding 6, which added
+fix `"replay"` to every model that passes and to `OffMain` and `MainReleaseLoad`, re-run with one worker for the
+verdicts). N = 2 unless said; "queued" is
 `ThreadKinds` = every autosave and the quicksave, "self" `SelfKinds`; a simulation's count is of the states it drew, not
 distinct ones:
 
@@ -1733,6 +1741,8 @@ distinct ones:
 | `SavePath_Session` | both games save (quick, manual), 2 changes, 1 host restart, 1 load, frozen worlds, 764 | pass | pass | 2,309,872 | 39 | 1 min 7 s |
 | `SavePath_SessionLate` | as `Session`, `HelloLate` | violates `SessionMatchesSave` | violates `SessionMatchesSave` | 3,671 | 7 steps | 1 s |
 | `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,294,948 | 38 | 1 min 49 s |
+| `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | - | 15 steps | 1 s |
+| `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | - | 31 | 1 s |
 | `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 3,714,775 drawn | - | 1 min 53 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
@@ -1855,7 +1865,8 @@ the hold ends at its limit, the flags are left to the next frame, and the transi
 from coming while the old cell unloads and frees the stand-in with the flag. The next save's sweep finds its entry.
 
 PR 764 holds each kept ref (`Held()`) until its flag is off, so no ref is freed with the flag, and the sweep passes over
-an entry with no game vtable: `SavePath_Fix764` passes.
+an entry with no game vtable: `SavePath_Fix764` passed. It did only while the model let a held ref's let-go wait for
+its free; finding 6 shows the hold is not enough on its own, and `Fix764` now runs with fix `"replay"` too.
 
 ### 2. An autosave whose work falls to the save thread: the sweep calls into a ref the main thread frees meanwhile (new, not covered by 764; needs the save thread)
 
@@ -1936,6 +1947,24 @@ be found on the next hello: a count past the log is told (`Server.cpp:1336`). `S
 made after the restart before every game has said hello (`HelloLate`, `SavePath_SessionLate`), it fails: a game's count
 within the new log, counting changes the file lost, is taken as it is. That is JoinSync's finding 1 seen from the save
 side; nothing new, and its fix there covers it.
+
+### 6. A kept ref the engine lets go of while it has the flag dangles once freed, held or not (GitHub #810)
+
+`SavePath_Travel`, `NoDanglingForm`, 15 steps, with every fix 0.29.0 has: a fast travel's autosave keeps the stand-in
+(held, bit 14); its end never comes (`NoPost`: #810's host logged "kept through a save still had the temporary flag,
+with no end of the save told"); the old cell lets go of the stand-in during the loading screen (`Release`, held: an
+orphan, its id 0 and its entry left); the next frame takes the flag off and lets go of the hold, and the ref is freed
+with its entry still in the map. In #810 `Puppets::Tick` found the copy under its id (`GetFormByID(id) == actor`) and
+called `IsDead` into freed memory (`F4Multiplayer.dll+02375AA` in 0.29.0, `+022CFFA` in 0.27.0); the entries left over
+from earlier saves were what the exit save's sweep reported ("the forms' map holds ... freed memory") and what the load
+after it crashed on (`ObsoleteSaveCallback`, `AsReference` through a freed vtable). Before this, `Release` of a held ref
+left the map alone and its later free took the entry out, so every model with the hold passed.
+
+Fix (`"replay"`, `SavePath_FixReplay` passes with two saves and a load; `SaveGuard::TakeOutLetGo`): as the flags come
+off, each kept ref whose id is no longer the one it was kept under (`ThroughSave::LetGoWhileKept`) is put back under
+that id and given the engine's two steps again, `RemoveFromDataStructures` and `SetFormID`: out of the map, its record
+dropped, its id given back. Every model that passed, and `OffMain` and `MainReleaseLoad` (whose findings it would hide
+otherwise), runs with it.
 
 ### The autosave-only interleaving most likely behind #756, and a rig repro
 

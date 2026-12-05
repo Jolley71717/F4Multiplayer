@@ -1,6 +1,8 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 0 and seed -6907969204328646115 with 4 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 113832] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\wt-tla-save-drops\specs\tla\SavePath.tla
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 123 and seed -2666507761835150375 with 1 worker on 16 cores with 1024MB heap and 64MB offheap memory [pid: 116944] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-fix-savefree\specs\tla\SavePath.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
 Parsing file ~\AppData\Local\Temp\TLC.tla
@@ -10,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SavePath
-Starting... (2026-12-03 14:07:43)
+Starting... (2026-12-04 17:34:37)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 14:07:43.
+Finished computing initial states: 1 distinct state generated at 2026-12-04 17:34:37.
 Error: Invariant NoDanglingForm is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -24,6 +26,7 @@ State 1: <Initial predicate>
 /\ saveRev = (h :> 0 @@ j1 :> 0)
 /\ written = (h :> {} @@ j1 :> {})
 /\ ph = (h :> "play" @@ j1 :> "play")
+/\ orphan = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
 /\ file = 0
 /\ applied = (h :> 0 @@ j1 :> 0)
 /\ kind = (h :> "none" @@ j1 :> "none")
@@ -55,44 +58,44 @@ State 1: <Initial predicate>
 /\ saves = (h :> 0 @@ j1 :> 0)
 /\ cell = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
 
-State 2: <Begin line 291, col 5 to line 302, col 99 of module SavePath>
+State 2: <Begin line 316, col 5 to line 327, col 99 of module SavePath>
 /\ ph = (h :> "pre" @@ j1 :> "play")
 /\ kind = (h :> "quick" @@ j1 :> "none")
 /\ step = (h :> "posted" @@ j1 :> "none")
 /\ todo = (<<h, j1>> :> TRUE @@ <<j1, h>> :> FALSE)
 /\ saves = (h :> 1 @@ j1 :> 0)
 
-State 3: <Take line 306, col 5 to line 309, col 140 of module SavePath>
+State 3: <Take line 331, col 5 to line 334, col 140 of module SavePath>
 /\ step = (h :> "begin" @@ j1 :> "none")
 /\ worker = (h :> "main" @@ j1 :> "none")
 
-State 4: <SaveBegins line 321, col 5 to line 325, col 143 of module SavePath>
+State 4: <SaveBegins line 346, col 5 to line 350, col 143 of module SavePath>
 /\ step = (h :> "keep" @@ j1 :> "none")
 
-State 5: <Keep line 336, col 5 to line 355, col 79 of module SavePath>
+State 5: <Keep line 361, col 5 to line 380, col 87 of module SavePath>
 /\ rec = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
 /\ kept = (<<h, j1>> :> TRUE @@ <<j1, h>> :> FALSE)
 /\ bit = (<<h, j1>> :> TRUE @@ <<j1, h>> :> FALSE)
 /\ todo = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
 
-State 6: <KeepDone line 358, col 5 to line 360, col 148 of module SavePath>
+State 6: <KeepDone line 383, col 5 to line 385, col 148 of module SavePath>
 /\ step = (h :> "pick" @@ j1 :> "none")
 
-State 7: <Pick line 372, col 5 to line 377, col 139 of module SavePath>
+State 7: <Pick line 397, col 5 to line 402, col 139 of module SavePath>
 /\ step = (h :> "look" @@ j1 :> "none")
 
-State 8: <SweepDone line 411, col 5 to line 418, col 139 of module SavePath>
+State 8: <SweepDone line 436, col 5 to line 443, col 139 of module SavePath>
 /\ step = (h :> "request" @@ j1 :> "none")
 
-State 9: <Request line 422, col 5 to line 426, col 84 of module SavePath>
+State 9: <Request line 447, col 5 to line 451, col 84 of module SavePath>
 /\ req = TRUE
 /\ step = (h :> "done" @@ j1 :> "none")
 
-State 10: <CellDrop line 205, col 5 to line 209, col 38 of module SavePath>
+State 10: <CellDrop line 222, col 5 to line 226, col 38 of module SavePath>
 /\ dying = (<<h, j1>> :> TRUE @@ <<j1, h>> :> FALSE)
 /\ cell = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
 
-State 11: <Release line 214, col 5 to line 218, col 38 of module SavePath>
+State 11: <Release line 232, col 5 to line 239, col 38 of module SavePath>
 /\ handed = (h :> {} @@ j1 :> {})
 /\ srv = 0
 /\ inMap = (<<h, j1>> :> TRUE @@ <<j1, h>> :> TRUE)
@@ -101,6 +104,7 @@ State 11: <Release line 214, col 5 to line 218, col 38 of module SavePath>
 /\ saveRev = (h :> 0 @@ j1 :> 0)
 /\ written = (h :> {} @@ j1 :> {})
 /\ ph = (h :> "pre" @@ j1 :> "play")
+/\ orphan = (<<h, j1>> :> FALSE @@ <<j1, h>> :> FALSE)
 /\ file = 0
 /\ applied = (h :> 0 @@ j1 :> 0)
 /\ kind = (h :> "quick" @@ j1 :> "none")
@@ -132,7 +136,7 @@ State 11: <Release line 214, col 5 to line 218, col 38 of module SavePath>
 /\ saves = (h :> 1 @@ j1 :> 0)
 /\ cell = (<<h, j1>> :> FALSE @@ <<j1, h>> :> TRUE)
 
-647 states generated, 291 distinct states found, 38 states left on queue.
-The depth of the complete state graph search is 15.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 00s at (2026-12-03 14:07:43)
+444 states generated, 199 distinct states found, 25 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 4).
+Finished in 00s at (2026-12-04 17:34:38)
