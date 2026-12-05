@@ -108,16 +108,16 @@ TEST("host start: the marker file is written, seen and removed")
 
 TEST("host start: versions and crash reports' heads are read")
 {
-	CHECK(HostStart::ParseVersion("0.21.1.0") == HostStart::Version{ 0, 21, 1, 0 });
-	CHECK(HostStart::ParseVersion("0.29.2") == HostStart::Version{ 0, 29, 2, 0 });
-	CHECK(HostStart::ParseVersion("1") == HostStart::Version{ 1, 0, 0, 0 });
+	CHECK((HostStart::ParseVersion("0.21.1.0") == HostStart::Version{ 0, 21, 1, 0 }));
+	CHECK((HostStart::ParseVersion("0.29.2") == HostStart::Version{ 0, 29, 2, 0 }));
+	CHECK((HostStart::ParseVersion("1") == HostStart::Version{ 1, 0, 0, 0 }));
 	for (const std::string_view bad : { "", "0.29.", ".29", "0.x.1", "1.2.3.4.5", "0..1" }) {
 		CHECK(!HostStart::ParseVersion(bad));
 	}
 
 	const auto hosting = HostStart::ReadHead(Report("0.29.0.0", "hosting, 1 player"));
 	REQUIRE(hosting);
-	CHECK(hosting->version == HostStart::Version{ 0, 29, 0, 0 });
+	CHECK((hosting->version == HostStart::Version{ 0, 29, 0, 0 }));
 	CHECK(hosting->hosting);
 	CHECK(!hosting->joined);
 	CHECK(hosting->players == 1u);
