@@ -9,63 +9,66 @@
 # "Game.FastTravel") makes no autosave; one asked for by console (Game.RequestAutoSave) or a quicksave is written whole, its end
 # told, before anything unloads; a load door's autosave comes after the old cell has detached, so the copies are taken out for it
 # (SaveFlush), not kept.
-# Each round: both players stand in the Corvega plant's yard (console moveto, said so: set-up); the VM's game places RAIDERS
-# raiders round its player (dev spawnenemies, set-up, their health raised by console modav so the plant's own raiders don't kill
-# them: made at runtime as an encounter's are, so the host's game places its copies); once the host has copies, the host opens the
-# Pip-Boy (Tab, a real key), moves its cursor away with the pad's left stick (PAN: x y ms) and picks the marker there (the
-# pad's A), then answers the game's "Fast travel to ...?" with A: its autosave, then the loading screen. After WAIT s (Puppets' idle
-# refresh: 0.29.0 crashed 5 s after the save) a console save sweeps the forms' map (SaveGuard's "the forms' map holds ... freed
-# memory" names an entry left dangling). The raiders are removed.
+# The map travel's autosave runs on the engine's save and load thread, not the main one (#810's logs and the rig): its end is told
+# there and the flag's removal is posted to the main thread, whose next frame comes only after the loading screen.
+# Each round: both players stand at Sanctuary (console coc SanctuaryExt, said so: set-up) and the VM's player is put OFFSET away
+# (console setpos, set-up: hostile copies near the traveller stop the travel, "enemies nearby"); the VM's game places RAIDERS raiders
+# round its player (dev spawnenemies, set-up, their health raised by console modav); once the host has copies, the host travels by
+# the Pip-Boy's map (map_travel, below: the pad only, learned once from the VM's screen) to Red Rocket Truck Stop: its autosave,
+# then the loading screen. After WAIT s (Puppets' idle refresh: 0.29.0 crashed 5 s after the save) a console save sweeps the forms'
+# map (SaveGuard's "the forms' map holds ... freed memory" names an entry left dangling). The raiders are removed.
 # REPRO: YES when the host's game dies, or its log says the forms' map holds freed memory, after a round whose travel kept a copy
 # through its save; NO when every such round left nothing dangling (on a build with the fix its log says "was let go of by the
 # engine meanwhile" for each copy so let go of); VOID when no round's travel kept a copy through its save.
 # Saves made: kc810_<round> in the host's own saves (console save), the travel's autosave.
-# Not yet driven on the rig (2026-12-04): F4 opens no Pip-Boy there (Tab does), and which tab and map the pad's LB/RB and stick
-# reach is unknown without a look at the screen; also "Game.FastTravel" then "Game.RequestAutoSave" by console saves after the old
-# cell detached (nothing kept). Until the map is driven, a player's own map travel with friends' spawns near is the repro.
+# Known limit (2026-12-04, 0.29.1 and the fix): Red Rocket is close to Sanctuary; on the rig its travel kept 6 copies through the
+# save with the flag on for the whole loading screen (7-12 s, as in #810), but their cell stayed loaded, so nothing was freed. A farther marker
+# must be one the save has discovered (console tmm 1 shows markers but they could not be travelled to here).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 ROUNDS=${1:-3}; RAIDERS=${RAIDERS:-5}; RAIDER=${RAIDER:-001AE38D}; RADIUS=${RADIUS:-600}; WAIT=${WAIT:-15}
-YARD=${YARD:-000250FE}                       # the Corvega plant's yard
-PANS=${PANS:-"0 1 1500;1 0 1500;0 -1 1500;-1 0 1500"}   # left-stick pushes tried in turn to move the map's cursor off the yard
+
+OFFSET=${OFFSET:-"-83900 91500 8600"}   # where the VM's player is put (x y z), ~4000 units north-west of SanctuaryExt
+PAN=${PAN:-"0.6 -0.2 400"}   # the left stick push that puts the map's cursor on Red Rocket from SanctuaryExt
 run_cap 2400
 need_session
-say "kept-copy-travel: $ROUNDS round(s): the VM's game places $RAIDERS raiders in the Corvega yard (dev spawnenemies $RAIDER, console modav health: set-up); the host fast travels away by the Pip-Boy's map (real keys and pad)"
+say "kept-copy-travel: $ROUNDS round(s): the VM's game places $RAIDERS raiders at Sanctuary (dev spawnenemies $RAIDER, console modav health: set-up); the host fast travels away to Red Rocket by the Pip-Boy's map (the pad)"
 host_alive() { tasklist //FI "IMAGENAME eq Fallout4.exe" 2>/dev/null | grep -qi fallout4; }
 counter() { field "$(dc host 'net status')" "$1"; }
-copies_here() { dc host enemies | tr ';' '\n' | grep -c 'made=true'; }
-# map_travel: the host's map opened, its cursor pushed off by one PANS entry after another until the game asks to travel, then
-# answered; 0 once the loading screen came
+copies_here() { dc host enemies 8000 | tr ';' '\n' | grep -c 'made=true'; }
+# map_travel: the host's Pip-Boy opened with the pad's B, its MAP tab reached with the triggers (LT to the first tab, RT three
+# times: STAT INV DATA MAP), the map's cursor (the middle of the map, which opens on the player) pushed onto Red Rocket Truck Stop
+# with the left stick (PAN), A (FAST TRAVEL), then A again on the question's Yes (the question is part of the Pip-Boy, not a
+# MessageBoxMenu). Learned once from the VM's screen (2026-12-04), from the spot console coc SanctuaryExt puts a player.
+# 0 once the loading screen came or the host is in another cell.
 map_travel() {
-	local pan x y ms
-	IFS=';' read -ra pans <<<"$PANS"
-	for pan in "${pans[@]}"; do
-		read -r x y ms <<<"$pan"
-		rkey host 0x09 80
-		wait_for 6 menu_open host PipboyMenu || { say "  map: no PipboyMenu after Tab ($(menus host))"; dc host "pad unplug" >/dev/null; return 1; }
-		sleep 2.5
-		dc host "pad stick l $x $y $ms" >/dev/null; sleep "$(awk -v m="$ms" 'BEGIN{print m/1000 + 0.6}')"
-		dc host "pad button a" >/dev/null
-		if wait_for 4 menu_open host MessageBoxMenu; then
-			say "  map: the game asks to travel (cursor pushed $x,$y for $ms ms)"
-			dc host "pad button a" >/dev/null
-			wait_for 10 menu_open host LoadingMenu && { dc host "pad unplug" >/dev/null; return 0; }
-			say "  map: no loading screen after the answer ($(menus host))"
-		else
-			say "  map: no question after the cursor was pushed $x,$y ($(menus host))"
-		fi
-		menu_open host MessageBoxMenu && { dc host "pad button b" >/dev/null; sleep 1; }
-		menu_open host PipboyMenu && { rkey host 0x09 60; sleep 2.5; }
-	done
+	local i cell0
+	cell0=$(field "$(dc host status)" cell)
+	dc host focus >/dev/null
+	dc host "pad button b 120" >/dev/null
+	wait_for 6 menu_open host PipboyMenu || { say "  map: no PipboyMenu after the pad's B ($(menus host))"; dc host "pad unplug" >/dev/null; return 1; }
+	sleep 2
+	for i in 1 2 3 4; do dc host "pad trigger l 1 150" >/dev/null; sleep 1; done
+	for i in 1 2 3; do dc host "pad trigger r 1 150" >/dev/null; sleep 1.2; done
+	sleep 1.5
+	dc host "pad stick l $PAN" >/dev/null; sleep 1.5
+	dc host "pad button a 120" >/dev/null; sleep 1.5
+	dc host "pad button a 120" >/dev/null
+	# the loading screen can come and go between two looks: a new cell counts as well
+	_travelled() { menu_open host LoadingMenu || [ "$(field "$(dc host status)" cell)" != "$cell0" ]; }
+	if wait_for 15 _travelled; then dc host "pad unplug" >/dev/null; return 0; fi
+	say "  map: no loading screen after A, A ($(menus host))"
+	for i in 1 2 3; do menu_open host PipboyMenu || break; dc host "pad button b 120" >/dev/null; sleep 1.5; done
 	dc host "pad unplug" >/dev/null
 	return 1
 }
 KEPT=0; BROKEN=0; LETGO=0; TRAVELS=0
 say "host before: brokenForms=$(counter brokenForms) letGoWhileKept=$(counter letGoWhileKept)"
 for round in $(seq 1 "$ROUNDS"); do
-	say "round $round: both players to the Corvega yard $YARD (console moveto, set-up)"
-	for w in host vm; do dc "$w" "console player.moveto $YARD" >/dev/null; done
-	sleep 10
+	say "round $round: both players to Sanctuary (console coc SanctuaryExt, set-up)"
+	for w in host vm; do dc "$w" focus >/dev/null; dc "$w" "console coc SanctuaryExt" >/dev/null; done
+	wait_ingame host 90; wait_ingame vm 90; sleep 4
+	read -r ox oy oz <<<"$OFFSET"; for c in "x $ox" "y $oy" "z $oz"; do dc vm "console player.setpos $c" >/dev/null; done; sleep 6
 	ids=$(dc vm "spawnenemies $RAIDER $RAIDERS $RADIUS" | grep -oE 'ids=[^ ]*' | cut -d= -f2 | tr ',' ' ')
 	[ -n "$ids" ] || { say "round $round: the VM's game placed no raider"; continue; }
 	for r in $ids; do dc vm "console $r.modav health 50000" >/dev/null; done
