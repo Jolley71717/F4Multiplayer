@@ -158,7 +158,7 @@ length of the trace it found):
 | `EncounterRuns_Fixed3` | 3 games, one trigger, the same encounter, crossing at different times: a fight, a conversation, a link failure, a loading screen, a save and a refusal; every fix; simulated, 20,000 behaviours | pass | pass | 1,565,127 drawn | - | 17 s |
 | `EncounterRuns_Fixed3Apart` | as `Fixed3`, different encounters (`OneRunPerSpotAtRest` not checked); simulated | pass | pass | 1,667,713 drawn | - | 19 s |
 | `EncounterRuns_Fixed4` | as `Fixed3`, 4 games; simulated, 20,000 behaviours | pass | pass | 2,189,658 drawn | - | 27 s |
-| `EncounterRuns_SaveSpread` | as `FixSave`, the actors standing apart (`Spread`); every fix but `marks` (finding 11) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 10,006 | 18 steps | 3 s |
+| `EncounterRuns_SaveSpread` | as `FixSave`, the actors standing apart (`Spread`); every fix but `marks` (finding 11) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 9,650 | 18 steps | 2 s |
 | `EncounterRuns_FixSaveSpread` | as `SaveSpread`, every fix | pass | pass | 20,974 | 29 | 4 s |
 | `EncounterRuns_FixFightSpread` | as `FixFight`, `Spread`; every fix | pass | pass | 1,809 | 21 | 2 s |
 | `EncounterRuns_Fixed3Spread` | as `Fixed3`, `Spread`; every fix; simulated, 20,000 behaviours | pass | pass | 1,594,682 drawn | - | 17 s |
