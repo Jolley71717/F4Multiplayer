@@ -1,7 +1,7 @@
 {
- "release": "0.29.1",
+ "release": "0.29.2",
  "known_issues": [],
- "updated": "2026-12-05T06:23:59+00:00",
+ "updated": "2026-12-05T06:35:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1325,8 +1325,8 @@
    "title": "Crash after fast travel, then levelling up with a perk, then closing the Pip-Boy (Nexus)",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "Likely fixed by the save crash fix (0.29.2)",
+   "stage": 7,
+   "note": "Fix shipped in 0.29.2; waiting on players",
    "pr": 812
   },
   {
@@ -1788,7 +1788,7 @@
    "kind": "bug",
    "priority": 0,
    "stage": 1,
-   "note": "Not reproduced; fuller crash report merged for 0.29.2; asked the player for logs",
+   "note": "Not reproduced; fuller crash report shipped in 0.29.2",
    "pr": 819
   },
   {
@@ -1881,8 +1881,8 @@
    "title": "Crashes during loading screens and fast travel since 0.28.0, 'constantly' (Nexus, two players)",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "Likely fixed by the save crash fix (0.29.2)",
+   "stage": 7,
+   "note": "Fix shipped in 0.29.2; waiting on players",
    "pr": 812
   },
   {
@@ -2409,8 +2409,8 @@
    "title": "Host crash after a save in a session (fast-travel autosave, exit save then load): spawn copies kept through the save freed with their cell, then used",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "Merged; shipping in 0.29.2",
+   "stage": 7,
+   "note": "Shipped in 0.29.2",
    "pr": 812
   },
   {
