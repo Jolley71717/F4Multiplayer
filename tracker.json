@@ -1,7 +1,7 @@
 {
- "release": "0.29.0",
+ "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T00:20:22+00:00",
+ "updated": "2026-12-05T02:09:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1459,8 +1459,8 @@
    "title": "A protected NPC down in the game that runs it can pass to a friend's game while still down; the old runner's copy then stays down while it stands in the new runner's",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested",
+   "stage": 7,
+   "note": "Shipped in 0.29.1",
    "pr": 808
   },
   {
@@ -2346,6 +2346,15 @@
    "desc": "Sometimes a friend put their weapon away but it stayed in their hand on your screen. The game's 'putting away' state was being read as 'already away', so when the friend's figure missed the holster (mid-throw or mid-reload) it was never asked again. Now it waits for the holster to finish and asks again if it stalls."
   },
   {
+   "id": "e5a6f",
+   "title": "Host crash after a save in a session (fast-travel autosave, exit save then load): spawn copies kept through the save freed with their cell, then used",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 2,
+   "note": "Fix in draft PR; rig repro next",
+   "pr": 812
+  },
+  {
    "id": "e5c7",
    "title": "[rig] Host player's input sometimes dead after a fresh load (2 of 8 runs): keys-move-player preflight fails; a restart clears it",
    "kind": "bug",
@@ -2548,8 +2557,8 @@
    "title": "Load doors: a player's first E press often doesn't take them through (40% of transits needed 2-4 presses)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; rig-tested",
+   "stage": 7,
+   "note": "Shipped in 0.29.1",
    "pr": 809
   },
   {
