@@ -890,9 +890,9 @@ namespace SaveGuard
 		// A reference kept through the save that the engine let go of while it had the flag (its cell unloaded, or it was
 		// deleted: ThroughSave::LetGoWhileKept), its flag off now: the engine's two steps that the flag made it skip, done
 		// again under the id it was kept under. Put back under that id, RemoveFromDataStructures takes it out of the forms'
-		// map (the map has it there: TakeBack compared), drops its record and gives the id back; then SetFormID gives it
-		// the id the engine gave it (0), as the engine's let-go does. Left so, the entry outlived it (GitHub #810). Held by
-		// us (Held), so its memory is still its own.
+		// map (the map has it there: TakeFlagsOff looked again just before, ThroughSave::RedoLetGo), drops its record and
+		// gives the id back; then SetFormID gives it the id the engine gave it (0), as the engine's let-go does. Left so, the
+		// entry outlived it (GitHub #810). Held by us (Held), so its memory is still its own.
 		void TakeOutLetGo(RE::TESForm* a_form, std::uint32_t a_id, std::uint32_t a_idNow)
 		{
 			static REL::Relocation<void (*)(RE::TESForm*)> removeFromDataStructures{ REMOVE_FROM_DATA_STRUCTURES };
@@ -938,7 +938,9 @@ namespace SaveGuard
 				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.ref));
 				std::atomic_ref<std::uint32_t>{ form->formFlags }.fetch_and(~ThroughSave::TEMPORARY);
 				const auto idNow = std::atomic_ref<std::uint32_t>{ form->formID }.load();
-				if (ThroughSave::LetGoWhileKept(entry.id, idNow)) {
+				// The map looked at again, now: a let-go since TakeBack's look, after the flag came off, was the engine's usual
+				// one (entry gone, id given back) and must not be done twice (ThroughSave::RedoLetGo).
+				if (ThroughSave::RedoLetGo(entry.id, idNow, RE::TESForm::GetFormByID(entry.id) == form)) {
 					TakeOutLetGo(form, entry.id, idNow);
 				}
 			}

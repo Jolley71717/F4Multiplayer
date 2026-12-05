@@ -136,6 +136,17 @@ namespace ThroughSave
 		return a_keptId != 0 && a_idNow != a_keptId;
 	}
 
+	// Whether SaveGuard redoes the engine's let-go for one given back (TakeOutLetGo): let go of while kept, and the forms'
+	// map still holds this very form under the kept id (a_mapHoldsIt), looked up after its flag came off and its id was read.
+	// The look is needed: a let-go between the flag coming off and the id's read was the engine's usual one (out of the map,
+	// its id given back), and shows id 0 the same way. RemoveFromDataStructures (+312680) skips its steps only when the map
+	// holds another form under the id; with no entry there it still drops the record and gives the id back, so done again
+	// it would give the id back twice (to whoever had it next), and its SetFormID would race the engine's own.
+	[[nodiscard]] constexpr bool RedoLetGo(std::uint32_t a_keptId, std::uint32_t a_idNow, bool a_mapHoldsIt)
+	{
+		return LetGoWhileKept(a_keptId, a_idNow) && a_mapHoldsIt;
+	}
+
 	// The flags without the temporary bit, as they go back after the save.
 	[[nodiscard]] constexpr std::uint32_t Without(std::uint32_t a_flags)
 	{

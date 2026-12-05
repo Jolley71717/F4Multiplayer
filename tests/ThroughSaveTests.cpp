@@ -243,6 +243,18 @@ TEST("through save: a reference given back whose id is no longer the one it was 
 	static_assert(!ThroughSave::LetGoWhileKept(0, 0xFF000001));
 }
 
+TEST("through save: a let-go is done again only while the forms' map still holds the form under the id it was kept under")
+{
+	// Let go of while kept: the map still holds it under the kept id, so the engine's skipped steps are done again.
+	static_assert(ThroughSave::RedoLetGo(0xFF0021C7, 0, true));
+	// Let go of between the flag coming off and the id's read: the engine's usual let-go already took it out of the map and
+	// gave the id back; done again, the id would be given back twice.
+	static_assert(!ThroughSave::RedoLetGo(0xFF0021C7, 0, false));
+	// Still under its id: nothing to do, whatever the map says.
+	static_assert(!ThroughSave::RedoLetGo(0xFF0021C7, 0xFF0021C7, true));
+	static_assert(!ThroughSave::RedoLetGo(0, 0, true));
+}
+
 TEST("through save: of what the book gives back, only the one the engine let go of meanwhile is taken out of the map again")
 {
 	// What TakeFlagsOff sees: the map still has each kept reference under its id (TakeBack), and each one's id now, read
@@ -252,19 +264,24 @@ TEST("through save: of what the book gives back, only the one the engine let go 
 		std::uint32_t id;
 	};
 	ThroughSave::Book book;
-	Form              copy{ 0xFF0021C7 }, standIn{ 0xFF001256 };
+	Form              copy{ 0xFF0021C7 }, standIn{ 0xFF001256 }, late{ 0xFF0021C9 };
 	CHECK(book.Keep(copy.id, &copy, 0).has_value());
 	CHECK(book.Keep(standIn.id, &standIn, 0).has_value());
+	CHECK(book.Keep(late.id, &late, 0).has_value());
 	copy.id = 0;  // the engine's SetFormID(0, true) under the flag
-	std::unordered_map<std::uint32_t, const void*> map{ { 0xFF0021C7, &copy }, { 0xFF001256, &standIn } };
-	const auto back = book.TakeBack([&](std::uint32_t a_id) -> const void* {
+	std::unordered_map<std::uint32_t, const void*> map{ { 0xFF0021C7, &copy }, { 0xFF001256, &standIn }, { 0xFF0021C9, &late } };
+	const auto lookUp = [&](std::uint32_t a_id) -> const void* {
 		const auto it = map.find(a_id);
 		return it != map.end() ? it->second : nullptr;
-	});
-	CHECK(back.size() == 2);
+	};
+	const auto back = book.TakeBack(lookUp);
+	CHECK(back.size() == 3);
+	// Let go of by the engine after its flag came off, before its id was read: the usual let-go, out of the map already.
+	map.erase(0xFF0021C9);
+	late.id = 0;
 	std::vector<std::uint32_t> taken;
 	for (const auto& entry : back) {
-		if (ThroughSave::LetGoWhileKept(entry.id, static_cast<const Form*>(entry.ref)->id)) {
+		if (ThroughSave::RedoLetGo(entry.id, static_cast<const Form*>(entry.ref)->id, lookUp(entry.id) == entry.ref)) {
 			taken.push_back(entry.id);
 		}
 	}
