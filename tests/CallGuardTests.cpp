@@ -189,11 +189,14 @@ TEST("call guard: through the guard every register comes back as it was, and the
 	const auto found = Find("tests!Clobber");
 	REQUIRE(found);
 	CHECK(found->mask == ((1u << 5) | (1u << 0) | (1u << 9) | (1u << 4) | (1u << 7)));
-	CHECK(found->count == 8);
+	// 4 from the checked calls; the C++ calls add one each only where the register the clobber zeroes did not hold 0
+	// already (the compiler's choice), so 4 to 8 in all.
+	CHECK(found->count >= 4);
+	CHECK(found->count <= 8);
 
 	std::array<char, 4096> text{};
 	const std::string_view summary{ text.data(), CallGuard::SummaryInto(text) };
-	CHECK(summary.find("Call guard: tests!Clobber came back with rbx, r12, r13, r15, xmm7 changed (8 times; put back each time).") != std::string_view::npos);
+	CHECK(summary.find(std::format("Call guard: tests!Clobber came back with rbx, r12, r13, r15, xmm7 changed ({} times; put back each time).", found->count)) != std::string_view::npos);
 
 	bool shown = false;
 	while (const auto note = CallGuard::TakeUnshown()) {
