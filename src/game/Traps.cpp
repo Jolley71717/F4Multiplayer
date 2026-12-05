@@ -2,6 +2,7 @@
 
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
+#include "game/SaveGuard.h"
 #include "game/TrapRules.h"
 #include "game/WeaponFire.h"
 #include "MainThread.h"
@@ -159,7 +160,7 @@ namespace Traps
 
 		Phase Read(std::uint32_t a_id, const Watch& a_watch)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref || ref->IsDeleted() || ref->IsDisabled()) {
 				return Phase::kGone;
 			}
@@ -207,7 +208,7 @@ namespace Traps
 		// Does to our trap what was done to the friend's. True once it is done (or there is nothing to do).
 		bool Act(std::uint32_t a_id, const Watch& a_watch, Action a_action, std::uint32_t a_from)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref) {
 				return true;
 			}
@@ -450,7 +451,7 @@ namespace Traps
 				if (watch.kind != Kind::kMine) {
 					continue;
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Is(RE::ENUM_FORM_ID::kPGRE)) {
 					continue;
 				}
@@ -484,7 +485,7 @@ namespace Traps
 				if (watch.kind != Kind::kMine) {
 					continue;
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				Probed     now;
 				float      timer = 0.0f, blink = 0.0f, age = 0.0f;
 				if (!ref || ref->IsDeleted() || ref->IsDisabled() || !ref->Is(RE::ENUM_FORM_ID::kPGRE)) {
@@ -661,7 +662,7 @@ namespace Traps
 
 	std::string Why(std::uint32_t a_ref)
 	{
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_ref);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 		if (!ref) {
 			return std::format("{:08X}: no such reference", a_ref);
 		}

@@ -447,7 +447,7 @@ namespace Drops
 				return nullptr;
 			}
 			if (a_left.ref != 0) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_left.ref);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_left.ref);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				return ref && base && base->GetFormID() == a_left.base && DropBook::MayBeOurs(ref->IsCreated(), placedPickups.Has(a_left.ref)) && Loose(ref) && !Known(a_left.ref) &&
 				               !OtherSystems(ref) ?
@@ -1124,7 +1124,7 @@ namespace Drops
 		std::uint32_t CopyUnderStandIn(std::uint32_t a_refId, std::uint32_t a_playerId)
 		{
 			const auto player = Player();
-			const auto standIn = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_refId);
+			const auto standIn = SaveGuard::LookUp<RE::TESObjectREFR>(a_refId);
 			const auto cell = standIn ? standIn->GetParentCell() : nullptr;
 			if (!player || !standIn || standIn->IsDeleted() || !cell) {
 				return 0;
@@ -1238,7 +1238,7 @@ namespace Drops
 			if (lostIt != lostItems.end()) {
 				lostItems.erase(lostIt);
 			}
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_yield.bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_yield.bench);
 			if (!bench || a_yield.items.empty()) {
 				++scrapShort;
 				REX::WARN("Drops: drop {} went to someone else as our player scrapped our copy of it, and nothing it put in workbench {:08X} was seen; "

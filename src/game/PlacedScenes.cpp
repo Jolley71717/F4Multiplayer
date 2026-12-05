@@ -6,6 +6,7 @@
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/StageRules.h"
 
 #include <array>
@@ -159,7 +160,7 @@ namespace PlacedScenes
 		{
 			std::uint32_t count = 0;
 			for (const auto id : a_run.actors) {
-				const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(id) : nullptr;
+				const auto actor = id ? SaveGuard::LookUp<RE::Actor>(id) : nullptr;
 				if (actor && !actor->IsDisabled() && !actor->IsDeleted()) {
 					EffectTasks::Retire(actor);  // its effects go with its AI process (EffectTask.h)
 					actor->Disable();
