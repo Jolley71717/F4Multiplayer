@@ -1,6 +1,8 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running Random Simulation with seed 1 with 4 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 115260] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64).
-Parsing file ~\git\wt-tla-save-drops\specs\tla\SavePath.tla
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running Random Simulation with seed 1 with 4 workers on 16 cores with 3072MB heap and 64MB offheap memory [pid: 125780] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64).
+Parsing file ~\git\wt-fix-savefree\specs\tla\SavePath.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
 Parsing file ~\AppData\Local\Temp\TLC.tla
@@ -10,8 +12,8 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SavePath
-Starting... (2026-12-03 14:10:46)
+Starting... (2026-12-04 17:38:00)
 Computed 1 initial states...
-Progress: 4096399 states checked.
-Progress: 7427403 states checked.
-Finished in 01min 48s at (2026-12-03 14:12:35)
+Progress: 3789944 states checked.
+Progress: 7429576 states checked.
+Finished in 01min 57s at (2026-12-04 17:39:57)
