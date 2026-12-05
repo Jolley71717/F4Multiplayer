@@ -35,10 +35,10 @@ done:
 	ret
 F4MP_TestClobber ENDP
 
-; double F4MP_TestClobberDouble(double a_value): zeroes r13 (not put back) and returns a_value * 2, in xmm0. Leaf code
-; that never moves rsp.
+; double F4MP_TestClobberDouble(double a_value): puts a fixed junk value in r13 (not put back: whatever the caller kept
+; there, this changes it) and returns a_value * 2, in xmm0. Leaf code that never moves rsp.
 F4MP_TestClobberDouble PROC
-	xor r13d, r13d
+	mov r13, 0BADC0DE5A5A5A5A5h
 	addsd xmm0, xmm0
 	ret
 F4MP_TestClobberDouble ENDP
