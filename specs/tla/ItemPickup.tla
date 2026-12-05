@@ -26,8 +26,9 @@ CONSTANTS
     LateEngine,      \* TRUE: the engine's pickup can leave a copy "gone from the world, not yet in the inventory"
     NoP,             \* no player (a model value)
     NoItem,          \* no item (a model value)
+    PerOwner,        \* the server's cap on one player's drops lying or offered (DropStore::Limits::perOwner, 256)
     Fixes            \* suggested fixes to model (README): a subset of
-                     \* {"offers", "takequeue", "unblocked", "late"}; {} is the code as it is
+                     \* {"offers", "takequeue", "unblocked", "late", "evict"}; {} is the code as it is
 
 DropIds == 1..MaxDrops
 
@@ -82,6 +83,7 @@ MWelcome     == Msg("welcome", 0, NoP, {}, {})     \* kWelcome
 MDropPlaced(n) == Msg("dplaced", n, NoP, {}, {})   \* kDropPlaced (an offer, or a drop lying there)
 MGone(n, p)  == Msg("gone", n, p, {}, {})          \* kDropGone (taker p; NoP: back with its owner)
 MList(s)     == Msg("list", 0, NoP, s, {})         \* kDropList
+MRefused(n)  == Msg("refused", n, NoP, {}, {})     \* kDropPlaced with no drop id: not kept (a cap reached)
 
 \* A sorted sequence of a finite set of numbers (so several messages go out in a fixed order).
 RECURSIVE SeqOf(_)
@@ -162,6 +164,9 @@ ReportDrop(g, n) ==
     /\ cState[g] = "in"
     /\ n \in pend[g] \ pendRep[g]
     /\ gnd[g][dItem[n]] >= 1
+    \* never more drops awaiting the server's answer than its cap on one player's (MAX_PENDING, 32, against 256): its
+    \* offers alone never fill the cap
+    /\ Cardinality(pendRep[g]) < PerOwner
     /\ pendRep' = [pendRep EXCEPT ![g] = @ \cup {n}]
     /\ c2s' = SendC(g, <<MReport(n)>>)
     /\ UNCHANGED <<world, cState, pend, lyingV, copies, claims, unconf, picked, taking, takeSt, made, took, drops, server, s2c, counts>>
@@ -311,6 +316,18 @@ RecvPlaced(g) ==
                      /\ UNCHANGED <<gnd, made, pend, pendRep, c2s>>
     /\ UNCHANGED <<inv, limbo, cState, copies, claims, picked, taking, takeSt, took, drops, server, counts>>
 
+\* kDropPlaced with no drop id (Drops::OnPlaced): not kept by the server; the item stays on our ground, ours alone.
+RecvRefused(g) ==
+    /\ Hears(g)
+    /\ Head(s2c[g]).t = "refused"
+    /\ LET n == Head(s2c[g]).n IN
+          /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
+          /\ IF dOwner[n] = g /\ cState[g] = "in" /\ n \in pend[g]
+                THEN /\ pend' = [pend EXCEPT ![g] = @ \ {n}]
+                     /\ pendRep' = [pendRep EXCEPT ![g] = @ \ {n}]
+                ELSE UNCHANGED <<pend, pendRep>>
+    /\ UNCHANGED <<world, cState, lyingV, copies, claims, unconf, picked, taking, takeSt, made, took, drops, server, c2s, counts>>
+
 \* kDropGone (Drops::OnGone, Drops.cpp:1396-1480).
 RecvGone(g) ==
     /\ Hears(g)
@@ -418,10 +435,26 @@ SrvReport(g) ==
     /\ sIn[g]
     /\ SrvHead(g).t = "report"
     /\ SrvTake(g)
-    /\ LET n == SrvHead(g).n IN
-          CASE sBook[n] = "none" ->
+    /\ LET n == SrvHead(g).n
+           \* what g has lying there or offered (DropStore::LyingOf), against the cap (kOwnerFull)
+           mine == {m \in DropIds : dOwner[m] = g /\ sBook[m] \in {"offer", "lying"}}
+           old  == {m \in mine : sBook[m] = "lying"}
+           oldest == CHOOSE m \in old : \A x \in old : m <= x
+       IN
+          CASE sBook[n] = "none" /\ Cardinality(mine) < PerOwner ->
                   /\ sBook' = [sBook EXCEPT ![n] = "offer"]
                   /\ s2c' = ToOne(s2c, g, <<MDropPlaced(n)>>)
+            \* Fix "evict": at the cap, the owner's oldest drop lying there makes way (gone for everyone, its copies
+            \* with it), and the new one is kept.
+            [] sBook[n] = "none" /\ "evict" \in Fixes /\ old # {} ->
+                  /\ sBook' = [sBook EXCEPT ![n] = "offer", ![oldest] = "evicted"]
+                  /\ s2c' = [q \in Players |-> IF Reaches(q)
+                                                THEN s2c[q] \o <<MGone(oldest, NoP)>> \o (IF q = g THEN <<MDropPlaced(n)>> ELSE << >>)
+                                                ELSE s2c[q]]
+            \* The code: refused (Server.cpp handleReportDrop, kOwnerFull): kDropPlaced with no drop id, to its owner.
+            [] sBook[n] = "none" ->
+                  /\ sBook' = [sBook EXCEPT ![n] = "refused"]
+                  /\ s2c' = ToOne(s2c, g, <<MRefused(n)>>)
             [] sBook[n] \in {"offer", "lying"} ->     \* kRepeat: the one kept is the answer
                   /\ s2c' = ToOne(s2c, g, <<MDropPlaced(n)>>)
                   /\ UNCHANGED sBook
@@ -584,7 +617,7 @@ Next ==
           ReportDrop(g, n) \/ PlaceCopy(g, n) \/ Claim(g, n) \/ ClaimAgain(g, n) \/ UnblockedPickup(g, n)
     \/ \E g \in Players :
           \/ EngineTake(g) \/ EngineLate(g) \/ EngineLateArrive(g) \/ FinishTake(g) \/ FailTake(g)
-          \/ RecvWelcome(g) \/ RecvPlaced(g) \/ RecvGone(g) \/ RecvList(g)
+          \/ RecvWelcome(g) \/ RecvPlaced(g) \/ RecvRefused(g) \/ RecvGone(g) \/ RecvList(g)
           \/ SrvIgnore(g) \/ SrvHello(g) \/ SrvReport(g) \/ SrvPlaced(g) \/ SrvKept(g) \/ SrvClaim(g)
           \/ SrvGiveBack(g) \/ SrvRecord(g)
           \/ ClientDrop(g) \/ ServerDrop(g) \/ Rejoin(g)
@@ -599,7 +632,7 @@ TypeOK ==
     /\ cState \in [Players -> {"in", "joining", "out"}]
     /\ takeSt \in [Players -> {"none", "activated", "arrived", "late"}]
     /\ \A g \in Players : taking[g] \in {0} \cup DropIds
-    /\ sBook \in [DropIds -> {"none", "offer", "lying", "taken"}]
+    /\ sBook \in [DropIds -> {"none", "offer", "lying", "taken", "refused", "evicted"}]
     /\ nextD \in 1..(MaxDrops + 1)
 
 \* What a player could keep of item i in their own game: in the inventory, lying loose and unblocked in their world,
@@ -622,7 +655,13 @@ Quiescent ==
 \* The main properties, judged at rest: every item is in exactly one place a player could keep it, or lies in the
 \* session for anyone to take.
 NoDupeAtRest == Quiescent => \A i \in Items : Held(i) + Lying(i) <= 1
-NoLossAtRest == Quiescent => \A i \in Items : Held(i) + Lying(i) >= 1
+\* (a drop the cap made way for, fix "evict", is gone by design: the oldest of a player's drops nobody took)
+Evicted(i) == Cardinality({n \in DropIds : dItem[n] = i /\ sBook[n] = "evicted"})
+NoLossAtRest == Quiescent => \A i \in Items : Held(i) + Lying(i) + Evicted(i) >= 1
+
+\* A drop is the session's: at rest nothing its player dropped lies on their ground alone, unseen by the others (an item
+\* on the ground that was never given is a refused drop: the server's cap, PerOwner).
+GivenAtRest == Quiescent => \A g \in Players, i \in Items : gnd[g][i] = 0
 
 \* Views converge: at rest every game's idea of what lies there is the server's.
 ViewsAgreeAtRest == Quiescent => \A g \in Players : lyingV[g] = {n \in DropIds : sBook[n] = "lying"}
