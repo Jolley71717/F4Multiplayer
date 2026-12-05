@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T04:43:06+00:00",
+ "updated": "2026-12-05T06:23:59+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1424,8 +1424,8 @@
    "title": "Host leaving a named building (load door to the exterior) takes over a minute to load (Nexus)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Nothing of ours found waiting in a load; rig timing plan written"
   },
   {
    "id": "85dj5",
@@ -1884,6 +1884,14 @@
    "stage": 5,
    "note": "Likely fixed by the save crash fix (0.29.2)",
    "pr": 812
+  },
+  {
+   "id": "b0zob",
+   "title": "Prepare a pitch to Bethesda for official console co-op (built on what this mod proves)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "b3l8",
@@ -2377,6 +2385,14 @@
    "note": "A fix for the next release; not yet tried in a powered camp, so it still needs confirming.",
    "pr": 156,
    "desc": "In a four-player camp on 0.9.1, lights one player built did not light up for the others, who needed their own generator and circuit. We suspect the game's own setup of a new object leaves a piece dark after we show it. The next release shows a friend's powered copy once more after its new object has settled for two seconds. We had no powered camp to test with, so it is unconfirmed."
+  },
+  {
+   "id": "e3ges",
+   "title": "TLA+ spec: own story (sStory = own), where each game keeps its own story and only the actors in both are shared; check that what crosses games never contradicts either story",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "e4m9",
@@ -3446,8 +3462,9 @@
    "title": "A crash while hosting starts leaves bHost on: every launch hosts again and Steam joins are refused",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found looking into the host crash: bHost is remembered before hosting works"
+   "stage": 5,
+   "note": "Merged; in the next release",
+   "pr": 823
   },
   {
    "id": "jw6eo",
@@ -5645,6 +5662,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "wyzqe",
+   "title": "Check: two players make opposite story choices at the same moment (e.g. each turns on a different faction); one outcome must win in both games",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "wz59",
