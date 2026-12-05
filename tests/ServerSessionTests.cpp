@@ -438,8 +438,16 @@ TEST("server session: the welcome carries the host's session rules, the defaults
 		CHECK(!welcome->rules.downedCrawl);
 		CHECK(!welcome->rules.shareGuestBuilds);
 		CHECK(!welcome->rules.sharedStorage);
-		CHECK(!welcome->rules.containerGifts);
+		CHECK(welcome->rules.containerGifts);  // on by default since 0.30.0
 		CHECK(!welcome->rules.saveOnDown);
+	}
+	{
+		Server::Options options;
+		options.rules.containerGifts = false;  // --no-container-gifts
+		Fixture    f{ options };
+		const auto welcome = f.Join(1, Fixture::MakeHello("Alice"));
+		REQUIRE(welcome);
+		CHECK(!welcome->rules.containerGifts);
 	}
 	{
 		Server::Options options;

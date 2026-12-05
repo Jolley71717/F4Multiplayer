@@ -46,6 +46,12 @@
 //   before the put has it in the container, so the gift is withdrawn. The one case left is a giver's save from before the
 //   put loaded after a friend took it: both have it (counted on the server, dupRisk), as for a dropped item.
 //
+// A container is named as the session names it (Holder): a plugin's reference by its ID, which every game has, and a
+// container a player built by its piece's key (its builder and the builder's own reference ID: BuiltHolders, as the built
+// containers' loot names it), which each game maps to its own piece or its copy of a friend's. So a gift lies in the
+// builder's chest and in every friend's copy of it, wherever the piece is moved; when the piece goes for everyone (scrapped,
+// or lost from its builder's world) the server lays its gifts loose where it stood, and the same drop is Drops' from then on.
+//
 // Only weapons and armor: shared storage and the container loot never share them (LootScope's kWeaponArmor), so a gift
 // never meets their copies. Items of one class (base, mods, name, condition to the percent) are the same thing: a copy
 // and our player's own of that class are told apart by count alone. Kept free of the game so it can be tested; Gifts.cpp
@@ -63,7 +69,7 @@ namespace GiftBook
 	inline constexpr auto          SIGNAL_KEEP = std::chrono::seconds(1);  // a move's event waits this long for its change
 
 	// A container a gift may be put in: not a workbench (each player's own), a vendor's or a companion's, nor an actor, a
-	// power armor frame or anything made at runtime (no other game has it).
+	// power armor frame or anything else made at runtime than a container a player built (Holder: no other game has it).
 	constexpr bool GiftPlace(const LootScope::HolderFacts& a_holder)
 	{
 		return a_holder.kind == LootScope::Holder::kContainer && !a_holder.workshop && !a_holder.vendorChest && !a_holder.companion;
@@ -167,6 +173,44 @@ namespace GiftBook
 		return GiftKind(a_stack.kind) && a_stack.mods.size() <= Protocol::MAX_ITEM_MODS && DropBook::Judge(facts) == DropBook::Givable::kGive;
 	}
 
+	// A container as the session names it (Protocol::DroppedItem's holder and holderBuilder): a plugin's reference (builder
+	// 0), or a container a player built, by its piece's key (the builder, as the server tells it to us, and the builder's own
+	// reference ID): our own piece under our player id.
+	struct Holder
+	{
+		std::uint32_t ref = 0;
+		std::uint32_t builder = 0;
+
+		auto operator<=>(const Holder&) const = default;
+		bool operator==(const Holder&) const = default;
+	};
+
+	// Whether a gift lies in a_holder.
+	inline bool In(const Protocol::DroppedItem& a_drop, const Holder& a_holder)
+	{
+		return a_drop.holder == a_holder.ref && a_drop.holderBuilder == a_holder.builder;
+	}
+
+	// The session's name for a container of our game's (a_ref): a plugin's reference by itself; a container a player built by
+	// its piece's key (a_built: BuiltHolders' key of our piece, builder 0, or of our copy of a friend's), ours under a_ownId;
+	// nothing for anything else made at runtime, or while we have no player id to name our own pieces by.
+	constexpr std::optional<Holder> HolderOf(std::uint32_t a_ref, const std::optional<std::pair<std::uint32_t, std::uint32_t>>& a_built, std::uint32_t a_ownId)
+	{
+		if (Protocol::IsShareableRef(a_ref)) {
+			return Holder{ a_ref, 0 };
+		}
+		if (!Protocol::IsBuiltHolderRef(a_ref) || !a_built || a_built->second == 0 || a_ownId == 0) {
+			return std::nullopt;
+		}
+		if (a_built->first == 0) {
+			return a_built->second == a_ref ? std::optional{ Holder{ a_ref, a_ownId } } : std::nullopt;  // our own piece
+		}
+		if (a_built->first == Protocol::BUILT_ELSEWHERE || !Protocol::IsBuiltHolderRef(a_built->second)) {
+			return std::nullopt;
+		}
+		return Holder{ a_built->second, a_built->first };  // our copy of a friend's piece, by its key
+	}
+
 	// Where a container is, for the gift's place.
 	struct Place
 	{
@@ -176,7 +220,7 @@ namespace GiftBook
 	};
 
 	// One item of a_stack, put in a_holder at a_place: the gift as reported (the server numbers it).
-	inline Protocol::DroppedItem ItemOf(const Stack& a_stack, std::uint32_t a_holder, const Place& a_place, std::uint64_t a_nonce)
+	inline Protocol::DroppedItem ItemOf(const Stack& a_stack, const Holder& a_holder, const Place& a_place, std::uint64_t a_nonce)
 	{
 		Protocol::DroppedItem item;
 		item.nonce = a_nonce;
@@ -191,7 +235,8 @@ namespace GiftBook
 		item.x = a_place.x;
 		item.y = a_place.y;
 		item.z = a_place.z;
-		item.holder = a_holder;
+		item.holder = a_holder.ref;
+		item.holderBuilder = a_holder.builder;
 		return item;
 	}
 
@@ -218,6 +263,9 @@ namespace GiftBook
 		// One a_item into a_ref (a container: a copy of a gift; PLAYER: our player's take, granted): whether it went in.
 		virtual bool Add(std::uint32_t a_ref, const Protocol::DroppedItem& a_item) = 0;
 		virtual LootScope::HolderFacts Holder(std::uint32_t a_ref) = 0;
+		// What a_ref is if it is a container a player built (BuiltHolders): our own piece (builder 0, its own ID) or our copy
+		// of a friend's (the piece's key: its builder and their ID for it). Nothing for anything else.
+		virtual std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltKey(std::uint32_t) { return std::nullopt; }
 		virtual std::optional<Place>   PlaceOf(std::uint32_t a_ref) = 0;
 		// Our game has the item's base and every mod on it.
 		virtual bool Placeable(const Protocol::DroppedItem& a_item) = 0;
@@ -260,6 +308,7 @@ namespace GiftBook
 		std::uint32_t givenBack = 0;    // granted to a take our world no longer makes (after a load): lies there again
 		std::uint32_t takenBack = 0;    // a take lost that we couldn't hold back: taken out of our player's inventory after all
 		std::uint32_t dupRisk = 0;      // ... and not there to take: both have it
+		std::uint32_t loosened = 0;     // gifts we knew whose container went for everyone: lying loose now (Drops')
 	};
 
 	// A gift as it reached us may be shown: one weapon or armor of our game's, whose mods are plugins' (a modified game
@@ -342,6 +391,18 @@ namespace GiftBook
 
 		[[nodiscard]] bool Rule() const { return rule && localId != 0; }
 
+		// The session's name for a_ref (HolderOf).
+		[[nodiscard]] std::optional<Holder> SessionHolder(std::uint32_t a_ref) const
+		{
+			if (Protocol::IsShareableRef(a_ref)) {
+				return Holder{ a_ref, 0 };
+			}
+			return HolderOf(a_ref, Protocol::IsBuiltHolderRef(a_ref) ? engine.BuiltKey(a_ref) : std::nullopt, localId);
+		}
+
+		// A weapon or armor our player puts in a_ref is given (the host's rule on, and a gift's place the session can name).
+		[[nodiscard]] bool Gives(std::uint32_t a_ref) const { return Rule() && SessionHolder(a_ref) && GiftPlace(engine.Holder(a_ref)); }
+
 		// ---- the engine's events --------------------------------------------------------------------------------
 
 		// Our player moved a_count of a_base between their inventory and a_holder (+: put in, -: taken out).
@@ -362,11 +423,12 @@ namespace GiftBook
 				return;
 			}
 			Close();
-			if (localId == 0 || !Protocol::IsShareableRef(a_holder)) {
+			const auto at = localId != 0 ? SessionHolder(a_holder) : std::nullopt;
+			if (!at) {
 				return;
 			}
 			// The host's rule off, a container no gift lies in isn't watched: nothing put in it is given (it costs nothing).
-			if (!Rule() && std::ranges::none_of(lying, [&](const auto& a_entry) { return a_entry.second.holder == a_holder; })) {
+			if (!Rule() && std::ranges::none_of(lying, [&](const auto& a_entry) { return In(a_entry.second, *at); })) {
 				return;
 			}
 			if (!GiftPlace(engine.Holder(a_holder))) {
@@ -376,7 +438,7 @@ namespace GiftBook
 			if (!stacks) {
 				return;
 			}
-			view = View{ .holder = a_holder, .real = Count(*stacks) };
+			view = View{ .holder = a_holder, .at = *at, .real = Count(*stacks) };
 			++stats.views;
 			ShowCopies();
 			NoteCarried();
@@ -417,11 +479,18 @@ namespace GiftBook
 
 		// ---- the server's messages ----------------------------------------------------------------------------
 
-		// A gift lies in the session (or, to us alone, the offer of one of ours). One with no holder is a loose drop's (Drops').
-		void Placed(const Protocol::DroppedItem& a_drop)
+		// A gift lies in the session (or, to us alone, the offer of one of ours). One with no holder is a loose drop's (Drops'),
+		// or a gift we knew whose container went for everyone, lying loose now: it leaves our view, and is Drops' from then on
+		// but while our take of it waits for its answer (that claim settles it). False: the drop is Drops' to handle.
+		bool Placed(const Protocol::DroppedItem& a_drop)
 		{
 			if (a_drop.holder == 0) {
-				return;
+				if (a_drop.dropId != 0 && lying.contains(a_drop.dropId)) {
+					RemoveCopy(a_drop.dropId);  // our player's take of it just now, if any, is claimed first
+					lying.erase(a_drop.dropId);
+					++stats.loosened;
+				}
+				return a_drop.dropId != 0 && claims.contains(a_drop.dropId);
 			}
 			const bool mine = localId != 0 && a_drop.ownerId == localId;
 			if (mine && view) {
@@ -440,7 +509,7 @@ namespace GiftBook
 						Say(Notice::kNotGiven);
 					}
 				}
-				return;
+				return true;
 			}
 			if (put != puts.end() && put->cancelled) {
 				// Our player took one of its class back out before the offer came: it never lay anywhere, and what the
@@ -448,7 +517,7 @@ namespace GiftBook
 				puts.erase(put);
 				Claim(a_drop.dropId, Protocol::DropClaim::kKept);
 				++stats.kept;
-				return;
+				return true;
 			}
 			if (put == puts.end()) {
 				if (mine && !lying.contains(a_drop.dropId) && !engine.HasMade(a_drop.nonce)) {
@@ -456,14 +525,15 @@ namespace GiftBook
 					// world, so it never lay anywhere. (The server ignores this for a gift that lies there.)
 					Claim(a_drop.dropId, Protocol::DropClaim::kKept);
 					++stats.lateOffers;
-					return;
+					return true;
 				}
 				lying[a_drop.dropId] = a_drop;
-				return;
+				return true;
 			}
 			const auto entry = *put;
 			puts.erase(put);
 			Swap(entry, a_drop);
+			return true;
 		}
 
 		// A drop no longer lies anywhere. False: not a gift we know of (Drops' to handle).
@@ -567,7 +637,8 @@ namespace GiftBook
 
 		struct View
 		{
-			std::uint32_t                   holder = 0;
+			std::uint32_t                   holder = 0;  // our game's reference
+			Holder                          at;          // the session's name for it (the gifts lying in it are In it)
 			Counts                          real;    // what the container holds that isn't our copy of a gift
 			std::map<std::uint32_t, Class>  copies;  // drop ID -> the class of our copy of it in the container
 			std::map<std::uint32_t, Signal> signals;  // by base: our player's moves not yet seen in the container
@@ -800,7 +871,7 @@ namespace GiftBook
 				++stats.overflow;
 				return;
 			}
-			auto item = ItemOf(a_stack, view->holder, *place, engine.NewNonce());
+			auto item = ItemOf(a_stack, view->at, *place, engine.NewNonce());
 			engine.Send(Protocol::Encode(item, Protocol::MessageType::kReportDrop));
 			puts.push_back({ std::move(item), a_class, view->holder, a_now });
 			++stats.reported;
@@ -883,7 +954,7 @@ namespace GiftBook
 		{
 			const auto holder = view->holder;
 			for (const auto& [id, drop] : lying) {
-				if (drop.holder != holder || view->copies.contains(id) || claims.contains(id) || unplaceable.contains(id) || vanished.contains(id)) {
+				if (!In(drop, view->at) || view->copies.contains(id) || claims.contains(id) || unplaceable.contains(id) || vanished.contains(id)) {
 					continue;
 				}
 				if (view->copies.size() >= MAX_COPIES || view->copies.size() + claims.size() >= MAX_CLAIMS) {
