@@ -16,8 +16,10 @@ session.file_other_save = 多人連線：已儲存的連線進度屬於另一個
 session.file_rename_failed = 多人連線：無法重新命名已儲存連線進度的檔案（原因見記錄檔）
 session.banned = 多人連線：主機已將你封鎖，移出了房間
 session.disconnected = 多人連線：已斷線
-session.hosting_cant_join = 多人連線：你正在擔任主機。將 bHost 設為 false 才能加入好友。
-session.host_waits_for_world = 多人連線：進入世界後本遊戲會擔任主機（bHost）。要加入好友，請在選單中停止擔任主機。
+session.hosting_cant_join = 多人連線：你正在擔任主機，所以無法加入好友。請先在 {key} 選單中選擇「停止擔任主機」。
+session.host_waits_for_world = 多人連線：本遊戲設為擔任主機（F4Multiplayer.ini 中的 bHost = true），所以無法加入好友。請在 {key} 選單中選擇「停止擔任主機」，或將 bHost 設為 false。
+session.host_off_unfinished = 多人連線：上次主機還沒啟動完遊戲就關閉了，所以這次不會自動擔任主機。要擔任主機，請在 {key} 選單中選擇「建立房間」。
+session.host_off_after_crash = 多人連線：上次在沒有其他人加入的主機過程中遊戲當機了，所以這次不會自動擔任主機。要擔任主機，請在 {key} 選單中選擇「建立房間」。
 session.no_answer = 多人遊戲:該位址沒有回應。請檢查位址、主機是否正在開房,以及對方的防火牆和路由器是否放行UDP連接埠{port}。會繼續嘗試。
 session.bad_name = 多人遊戲:找不到該名稱。請檢查拼寫。
 session.joining_friend = 多人連線：正在加入好友的遊戲

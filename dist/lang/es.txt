@@ -16,8 +16,10 @@ session.file_other_save = Multijugador: la sesión cooperativa guardada es de ot
 session.file_rename_failed = Multijugador: no se ha podido renombrar el archivo de la sesión cooperativa guardada (el registro dice por qué)
 session.banned = Multijugador: el anfitrión te ha vetado en la sesión
 session.disconnected = Multijugador: desconectado
-session.hosting_cant_join = Multijugador: estás alojando. Pon bHost = false para unirte a tus amigos.
-session.host_waits_for_world = Multijugador: esta partida se alojará en cuanto estés en el mundo (bHost). Deja de alojar en el menú para unirte a tus amigos.
+session.hosting_cant_join = Multijugador: estás alojando, así que no puedes unirte a tus amigos. Elige primero Dejar de alojar en el menú de {key}.
+session.host_waits_for_world = Multijugador: esta partida está configurada para alojar (bHost = true en F4Multiplayer.ini), así que no puede unirse a tus amigos. Elige Dejar de alojar en el menú de {key} o pon bHost = false.
+session.host_off_unfinished = Multijugador: la última vez el alojamiento no terminó de iniciarse (el juego se cerró antes), así que esta partida no alojará por sí sola. Elige Alojar una sesión en el menú de {key} para alojar.
+session.host_off_after_crash = Multijugador: la última vez el juego se colgó mientras alojabas sin nadie más dentro, así que esta partida no alojará por sí sola. Elige Alojar una sesión en el menú de {key} para alojar.
 session.no_answer = Multijugador: no hay respuesta de esa dirección. Comprueba la dirección, que el anfitrión esté alojando y que su cortafuegos y su router dejen pasar el puerto UDP {port}. Se sigue intentando.
 session.bad_name = Multijugador: no se encontró el nombre. Comprueba que esté bien escrito.
 session.joining_friend = Multijugador: entrando en la partida de tu amigo

@@ -35,8 +35,12 @@ namespace Text
 		{ "session.file_rename_failed", "Multiplayer: the saved co-op session's file could not be renamed (the log says why)" },
 		{ "session.banned", "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", "Multiplayer: disconnected" },
-		{ "session.hosting_cant_join", "Multiplayer: you're hosting. Set bHost = false to join friends." },
-		{ "session.host_waits_for_world", "Multiplayer: this game hosts once you're in the world (bHost). Stop hosting in the menu to join friends." },
+		{ "session.hosting_cant_join", "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first." },
+		{ "session.host_waits_for_world", "Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the {key} menu, or set bHost = false." },
+		// At launch, when bHost went off because the last launch closed while hosting started (net/HostStart.h): the start is
+		// remembered once it works, so a crash in it no longer hosts again at every launch.
+		{ "session.host_off_unfinished", "Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the {key} menu to host." },
+		{ "session.host_off_after_crash", "Multiplayer: the game crashed last time while hosting with nobody else in, so this game won't host on its own. Pick Host a session in the {key} menu to host." },
 		{ "session.no_answer", "Multiplayer: no answer from that address. Check the address, that the host is hosting, and that their firewall and router let UDP port {port} in. Trying again." },
 		{ "session.bad_name", "Multiplayer: the name could not be found. Check the spelling." },
 		{ "session.joining_friend", "Multiplayer: joining your friend's game" },

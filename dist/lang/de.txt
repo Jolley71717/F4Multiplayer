@@ -16,8 +16,10 @@ session.file_other_save = Multiplayer: Die gespeicherte Koop-Sitzung gehört zu 
 session.file_rename_failed = Multiplayer: Die Datei der gespeicherten Koop-Sitzung konnte nicht umbenannt werden (im Log steht, warum)
 session.banned = Multiplayer: Der Host hat dich aus der Sitzung verbannt
 session.disconnected = Multiplayer: Verbindung getrennt
-session.hosting_cant_join = Multiplayer: Du hostest. Setze bHost = false, um Freunden beizutreten.
-session.host_waits_for_world = Multiplayer: Dieses Spiel hostet, sobald du in der Welt bist (bHost). Beende das Hosten im Menü, um Freunden beizutreten.
+session.hosting_cant_join = Multiplayer: Du hostest, daher kannst du Freunden nicht beitreten. Wähle zuerst „Hosten beenden“ im {key}-Menü.
+session.host_waits_for_world = Multiplayer: Dieses Spiel ist zum Hosten eingestellt (bHost = true in F4Multiplayer.ini), daher kann es Freunden nicht beitreten. Wähle „Hosten beenden“ im {key}-Menü oder setze bHost = false.
+session.host_off_unfinished = Multiplayer: Das Hosten wurde letztes Mal nicht fertig gestartet (das Spiel wurde vorher beendet), daher hostet dieses Spiel nicht von selbst. Wähle „Sitzung hosten“ im {key}-Menü, um zu hosten.
+session.host_off_after_crash = Multiplayer: Das Spiel ist letztes Mal beim Hosten abgestürzt, als niemand sonst dabei war, daher hostet dieses Spiel nicht von selbst. Wähle „Sitzung hosten“ im {key}-Menü, um zu hosten.
 session.no_answer = Multiplayer: keine Antwort von dieser Adresse. Prüfe die Adresse, ob der Host spielt, und ob seine Firewall und sein Router den UDP-Port {port} durchlassen. Es wird weiter versucht.
 session.bad_name = Multiplayer: der Name wurde nicht gefunden. Prüfe die Schreibweise.
 session.joining_friend = Multiplayer: Beitritt zum Spiel deines Freundes
