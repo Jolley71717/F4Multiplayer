@@ -1367,7 +1367,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   `Book::Talking`). Past the window ours stays (its player is in it), except beside an earlier run of the same
   encounter: a friend's run of the same encounter quest at our trigger (one of its spawns, live or dead, shared within
   `SAME_SPOT`, 1000 units, of our run's trigger or a marker its aliases hold: `Book::OursMarked`, the same references in
-  every game's run there; where the actors stand says nothing, two groups come from opposite sides; a run whose trigger
+  every game's run there; a dead one only within `COLLIDE_RANGE` of a live one, as an ended run's dead stay on the
+  book; where the actors stand says nothing, two groups come from opposite sides; a run whose trigger
   can't be read is judged by where its actors first stood), or
   of a named character's anywhere in the place, is given way to whatever our window, settled or hurt, since each game
   would otherwise withhold the other's copies (`OwnMadeNpcAt`, and `BaseOk` for a named character) and each player see

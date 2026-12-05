@@ -1398,10 +1398,18 @@ TEST("encounters: the same encounter at our trigger is told by our run's trigger
 
 	// A dead spawn of their run still says where it ran: their live one walked off (it is not where it was shared, but a
 	// spawn's spot is where it was shared), the corpse lies at a marker of ours.
-	const Theirs gone = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25419.0f + 4000.0f, 24849.0f, 2900.0f }, 1);
+	const Theirs gone = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25419.0f + 2000.0f, 24849.0f, 2900.0f }, 1);
+	for (const auto& mark : Encounters::MarksOf(trigger, markers)) {
+		REQUIRE(RemoteEdits::Distance(mark, gone.at) > Encounters::SAME_SPOT);
+	}
 	const auto byCorpse = loaded.RivalOf(LC01, std::array{ gone, dead }, now + 2s);
 	REQUIRE(byCorpse);
 	CHECK(byCorpse->spawnId == SPAWN);  // the live one is the rival, the run it is of was at our trigger
+	// An earlier run of theirs at our trigger that ended leaves its dead on the book (only those standing are shared on
+	// plain): their run of the same quest now, at another trigger 6000 units on, is no rival for its old corpses.
+	const Theirs elsewhere = Friends(SPAWN, LC01, Spot{ 0, WORLD, -25272.0f - 6000.0f, 26152.0f, 2800.0f }, 1);
+	CHECK(!loaded.RivalOf(LC01, std::array{ elsewhere, dead }, now + 2s));
+	CHECK(!loaded.RivalOf(LC01, std::array{ elsewhere, dead }, now + 2s + late));
 	// A dead spawn alone is no run; one let go of (its run over there) says nothing; another player's corpse neither.
 	CHECK(!loaded.RivalOf(LC01, std::array{ dead }, now + 2s));
 	Theirs released = dead;

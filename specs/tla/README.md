@@ -2211,6 +2211,12 @@ way does so within 5 s), a save that reorders a chain (a run that gave way comin
 that gave way to it), runs shared by run (`EncounterRuns.cpp`,
 `EncounterRunBook.h`: checkpoints, treasure hunts), leaving for good, and the server's restart.
 
+The `marks` fix is modelled as exact: with it, "at the same trigger" is `RunAt` equality. The code measures it
+(`SAME_SPOT` from our run's trigger and markers), so the model leaves out a run whose aliases hold no trigger (judged by
+its actors, as without the fix, so `Spread` still applies to it), two triggers of the same quest whose markers lie within
+`SAME_SPOT` of each other (counted as one), and a friend's earlier run of the quest that ended at our trigger with its
+dead still on the book while its new run stands elsewhere (its dead count only within `COLLIDE_RANGE` of a live one).
+
 ## EncounterRuns: findings
 
 `EncounterRuns_Calm.cfg` (three games, one trigger, different encounters), `EncounterRuns_CalmSame.cfg` (the same
@@ -2503,8 +2509,8 @@ standing through a link failure (finding 9), a save (finding 10).
 Fixed in the code: our run's spot for the `same` rule is its own references, read once a run from the quest's aliases
 (the alias filled from the story event: RETriggerScript sends the trigger itself; then every non-actor reference the
 other aliases hold within `COLLIDE_RANGE` of it, the markers), the same references in every game's run at that trigger;
-the friend's run is at our trigger when any of its spawns, live or dead (not one let go of), was shared within
-`SAME_SPOT` of one of them. A run with no trigger in its aliases is judged by its actors, as before.
+the friend's run is at our trigger when any of its spawns, live or dead (not one let go of; a dead one only shared within
+`COLLIDE_RANGE` of a live one, since an ended run's dead stay on the book), was shared within `SAME_SPOT` of one of them. A run with no trigger in its aliases is judged by its actors, as before.
 `EncounterRuns_FixSaveSpread.cfg`, `EncounterRuns_FixFightSpread.cfg` and `EncounterRuns_Fixed3Spread.cfg` (3 games,
 simulated) pass.
 

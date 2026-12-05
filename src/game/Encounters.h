@@ -764,9 +764,15 @@ namespace Encounters
 				}
 				if (same && !theirs.unique && !run.marks.empty()) {
 					// The same trigger, by our run's references (SAME_SPOT): any spawn of their run of it, the dead among them, was
-					// made at its markers, which are ours too when the trigger is.
+					// made at its markers, which are ours too when the trigger is. A dead one counts only shared within
+					// COLLIDE_RANGE of theirs (a run's actors are made at markers about a thousand units from its trigger): an
+					// earlier run of the same quest that ended leaves its dead on the book (only those standing are shared on
+					// plain), and its corpses at our trigger say nothing of their run now at another.
 					for (const auto& one : a_theirs) {
 						if (one.player != theirs.player || one.quest != theirs.quest || (one.over && !one.dead)) {
+							continue;
+						}
+						if (one.dead && !RemoteEdits::Within(RemoteEdits::Distance(one.at, theirs.at), COLLIDE_RANGE)) {
 							continue;
 						}
 						for (const auto& mark : run.marks) {
