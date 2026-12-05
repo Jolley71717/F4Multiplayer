@@ -61,6 +61,10 @@ namespace CrashWatch
 		std::array<std::array<char, MODULE_NAME>, MAX_CALLERS + 1> names{};  // what the Wheres' module views point into
 		std::array<wchar_t, PATH>                                filePath{};
 		std::array<wchar_t, 4096>                                mappedPath{};  // a module's mapped path (Name); one report at a time
+		constexpr std::size_t                                    REGISTERS = 16;
+		std::array<CrashReport::Register, REGISTERS>             registers{};
+		std::array<std::array<char, MODULE_NAME>, REGISTERS>     registerNames{};
+		CrashReport::Text<256>                                   heapLine;
 
 		// An abort's report (OnAbort): what called abort, set by the terminate and pure-call handlers before it; empty for an
 		// exception's report. The handlers found at install, chained to.
@@ -145,6 +149,69 @@ namespace CrashWatch
 			return found;
 		}
 
+		// A register's value as the report gives it (CrashReport::AppendRegister): what is at it, by system calls only.
+		CrashReport::Register Look(std::string_view a_name, std::uint64_t a_value, std::span<char> a_module)
+		{
+			CrashReport::Register look{ .name = a_name, .value = a_value };
+			if (a_value < 0x10000 || a_value > CrashReport::USER_MAX) {
+				return look;
+			}
+			MEMORY_BASIC_INFORMATION info{};
+			if (VirtualQuery(reinterpret_cast<void*>(a_value), &info, sizeof(info)) != sizeof(info) || info.State != MEM_COMMIT) {
+				return look;
+			}
+			look.held = CrashReport::Held::kMemory;
+			if (info.Type == MEM_IMAGE) {
+				look.where = Name(a_value, a_module);
+				if (!look.where.module.empty()) {
+					look.held = CrashReport::Held::kImage;
+				}
+			}
+			return look;
+		}
+
+		// The crashing thread's sixteen general registers, looked at into `registers`. How many.
+		std::size_t LookAtRegisters(const CONTEXT& a_context)
+		{
+			const std::array<std::pair<std::string_view, std::uint64_t>, REGISTERS> values{ {
+				{ "rax", a_context.Rax },
+				{ "rbx", a_context.Rbx },
+				{ "rcx", a_context.Rcx },
+				{ "rdx", a_context.Rdx },
+				{ "rsi", a_context.Rsi },
+				{ "rdi", a_context.Rdi },
+				{ "rbp", a_context.Rbp },
+				{ "rsp", a_context.Rsp },
+				{ "r8", a_context.R8 },
+				{ "r9", a_context.R9 },
+				{ "r10", a_context.R10 },
+				{ "r11", a_context.R11 },
+				{ "r12", a_context.R12 },
+				{ "r13", a_context.R13 },
+				{ "r14", a_context.R14 },
+				{ "r15", a_context.R15 },
+			} };
+			for (std::size_t i = 0; i < REGISTERS; ++i) {
+				registers[i] = Look(values[i].first, values[i].second, registerNames[i]);
+			}
+			return REGISTERS;
+		}
+
+		// The process heap's own check, for the end of the report. Not under a debugger (HeapValidate stops in one when it
+		// finds damage), and not with a crash logger loaded: it says more, and if a damaged heap ended the game here
+		// (Windows may end a process whose heap it finds damaged) the logger would never see the exception.
+		CrashReport::HeapCheck CheckHeap(bool a_loggerLoaded)
+		{
+			if (a_loggerLoaded || IsDebuggerPresent()) {
+				return CrashReport::HeapCheck::kSkipped;
+			}
+			__try {
+				return HeapValidate(GetProcessHeap(), 0, nullptr) ? CrashReport::HeapCheck::kWhole : CrashReport::HeapCheck::kDamaged;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return CrashReport::HeapCheck::kSkipped;
+			}
+		}
+
 		// The whole of a_text to the file at a_path. The Windows error, 0 when written. CreateFileW itself takes from the
 		// process heap (for the name it hands the kernel): with the heap the broken thing it faults or waits, and the
 		// fault ends under ReportGuarded's handler; this is why the files come last, after the text is built.
@@ -225,7 +292,10 @@ namespace CrashWatch
 			when.AppendDec(time.wSecond, 2);
 
 			text.Clear();
-			CrashReport::WriteReport(text, std::string_view{ version.data() }, when.View(), facts, where, std::span<const CrashReport::Where>{ callers.data(), found });
+			// An abort's registers are those of the handler that caught it: nothing to look at.
+			const std::size_t looked = facts.abort.empty() ? LookAtRegisters(context) : 0;
+			CrashReport::WriteReport(text, std::string_view{ version.data() }, when.View(), facts, where, std::span<const CrashReport::Where>{ callers.data(), found },
+				std::span<const CrashReport::Register>{ registers.data(), looked });
 
 			if (folder[0] != L'\0') {
 				CrashReport::Text<64> name;
@@ -247,6 +317,17 @@ namespace CrashWatch
 				// Appended through a handle of its own (the log's own writer may be the thread that crashed, with its lock
 				// held). The log's sink shares the file, and flushes every line, so the lines before the crash are there.
 				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, text.View());
+			}
+
+			// Last, the heap's check, after the report is out: it walks the whole heap (a second or so at worst), and a heap
+			// too far gone can fault in it, which ReportGuarded's handler ends.
+			heapLine.Clear();
+			CrashReport::AppendHeapCheck(heapLine, CheckHeap(!facts.logger.empty()));
+			if (folder[0] != L'\0') {
+				WriteWhole(filePath.data(), FILE_APPEND_DATA, OPEN_EXISTING, heapLine.View());
+			}
+			if (logPath[0] != L'\0') {
+				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, heapLine.View());
 			}
 		}
 
