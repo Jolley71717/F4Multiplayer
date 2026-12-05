@@ -7,6 +7,7 @@
 #include "game/GhostLedger.h"
 #include "game/Destructibles.h"
 #include "game/EngineRefs.h"
+#include "game/FireHold.h"
 #include "game/FriendBlasts.h"
 #include "game/Equipment.h"
 #include "game/HandThrowable.h"
@@ -139,13 +140,16 @@ namespace WeaponFire
 			return true;
 		}
 
-		// A friend's shot replayed on their stand-in: the stand-in's own bullet is kept from the engine
-		// (AttackKind::HoldsOwnFire). Armed on the main thread (PlayShot); the shot comes on the animation threads.
+		// A friend's shot replayed on their stand-in: the stand-in's own bullet is kept from the engine, until its next
+		// replay decides otherwise or it stops being a puppet (FireHold.h). Armed on the main thread (PlayShot); the shot
+		// comes on the animation threads.
 		std::mutex                                                               fireLock;
-		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> fireReplays;  // under fireLock
-		constexpr std::size_t                                                    MAX_FIRE_REPLAYS = 64;
+		FireHold::Book                                                           fireHolds;  // under fireLock
 		std::atomic<std::uint32_t>                                               firesHeld{ 0 };
+		std::atomic<std::uint32_t>                                               firesHeldLate{ 0 };  // ... of those, FireHold::LATE or more after their replay: the window of before let them go
 		std::atomic<std::uint32_t>                                               firesLogged{ 0 };
+		std::atomic<std::uint32_t>                                               lateLogged{ 0 };
+		std::uint32_t                                                            holdsEvicted = 0;  // holds let go of for want of room (FireHold::MAX_ARMED); under fireLock
 		std::uint32_t                                                            firesLetGo = 0;  // stand-ins' shots fired as before: a flame, a harpoon
 		std::uint32_t                                                            firesInert = 0;  // stand-ins' and copies' shots launched inert: a missile, a shell, an explosive round
 		std::atomic<bool>                                                        shotTrailsOn{ true };  // bFriendShotTrails, dev `trails`: a stand-in's plain bullet or beam flies inert (AttackKind::ShotReplay)
@@ -239,44 +243,65 @@ namespace WeaponFire
 		void ForgetReplayedFire(std::uint32_t a_actorId)
 		{
 			std::scoped_lock l{ fireLock };
-			fireReplays.erase(a_actorId);
+			fireHolds.Forget(a_actorId);
 		}
 
 		void ArmReplayedFire(std::uint32_t a_actorId)
 		{
-			const auto       now = std::chrono::steady_clock::now();
+			const auto       now = FireHold::Clock::now();
 			std::scoped_lock l{ fireLock };
-			if (fireReplays.size() >= MAX_FIRE_REPLAYS) {
-				std::erase_if(fireReplays, [&](const auto& a_entry) { return now - a_entry.second > AttackKind::HOLD_FIRE_FOR; });
-			}
-			if (fireReplays.size() < MAX_FIRE_REPLAYS || fireReplays.contains(a_actorId)) {
-				fireReplays[a_actorId] = now;
-			}
+			holdsEvicted += fireHolds.Arm(a_actorId, now);
 		}
 
-		// Whether this "WeaponFire" is a stand-in's own, after a replayed shot, kept from the engine.
+		// For the status: puppets whose fire is held now, and holds let go of for want of room.
+		std::size_t ArmedHolds()
+		{
+			std::scoped_lock l{ fireLock };
+			return fireHolds.Size();
+		}
+
+		std::uint32_t EvictedHolds()
+		{
+			std::scoped_lock l{ fireLock };
+			return holdsEvicted;
+		}
+
+		bool RunsHere(std::uint32_t a_actorId);  // below, with the NPCs we run
+
+		// Whether this "WeaponFire" is a puppet's own, after a replayed shot, kept from the engine (FireHold::Book::Holds).
 		bool HoldsReplayedFire(std::uint32_t a_actorId, std::string_view a_tag, std::string_view a_payload)
 		{
 			const auto attack = AttackOf(a_tag);
 			if (attack != AttackKind::Event::kFire) {
 				return false;
 			}
-			std::chrono::steady_clock::duration since;
 			{
 				std::scoped_lock l{ fireLock };
-				const auto it = fireReplays.find(a_actorId);
-				if (it == fireReplays.end()) {
+				if (!fireHolds.Armed(a_actorId)) {
 					return false;
 				}
-				since = std::chrono::steady_clock::now() - it->second;
 			}
-			if (!AttackKind::HoldsOwnFire(*attack, IsThrowEvent(a_tag, a_payload), since)) {
+			// Our game runs it now (its mirror not let go of yet): its own shots are its own. Asked outside fireLock: the hooks
+			// nest no locks.
+			const bool runsHere = RunsHere(a_actorId);
+			std::optional<FireHold::Clock::duration> since;
+			{
+				std::scoped_lock l{ fireLock };
+				since = fireHolds.Holds(a_actorId, *attack, IsThrowEvent(a_tag, a_payload), runsHere, FireHold::Clock::now());
+			}
+			if (!since) {
+				if (runsHere) {
+					REX::INFO("WeaponFire: {:08X} fired while our game runs it; its hold of a replayed shot's fire let go", a_actorId);
+				}
 				return false;
 			}
 			++firesHeld;
-			if (firesLogged.fetch_add(1) < 20) {
-				REX::INFO("WeaponFire: {:08X} fired {} ms after a replayed shot; kept from the engine, so no bullet of its own leaves the gun", a_actorId,
-					std::chrono::duration_cast<std::chrono::milliseconds>(since).count());
+			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(*since);
+			const bool late = ms >= FireHold::LATE;
+			firesHeldLate += late;
+			if ((late ? lateLogged : firesLogged).fetch_add(1) < 20) {
+				REX::INFO("WeaponFire: {:08X} fired {} ms after a replayed shot; kept from the engine, so no bullet of its own leaves the gun{}", a_actorId, ms.count(),
+					late ? std::format(" (late: {} ms or more, which the window of before let go)", FireHold::LATE.count()) : "");
 			}
 			return true;
 		}
@@ -301,6 +326,13 @@ namespace WeaponFire
 		// Our companions no other game runs (NpcSync's scan), one made here at runtime among them: in no list of the
 		// session's, but their throws and shots are ours to report (OursSetItOff).
 		std::unordered_set<std::uint32_t> ourCompanions;
+
+		// Whether our game runs this actor's AI: an NPC of ours, or our companion no other game runs.
+		bool RunsHere(std::uint32_t a_actorId)
+		{
+			std::scoped_lock l{ actionLock };
+			return ownedNpcs.contains(a_actorId) || ourCompanions.contains(a_actorId);
+		}
 		// Who of ours fired a gun lately (our player: PLAYER_REF_ID), for the main thread to arm the shot watch if the gun's
 		// shot goes off (CheckShots): the walk the watch makes is no cost of every gun's every shot.
 		std::vector<std::uint32_t> shotsToCheck;
@@ -910,7 +942,7 @@ namespace WeaponFire
 	std::string Describe()
 	{
 		const auto [ledgerCounts, ledgerOpen] = LedgerCounts();
-		return std::format("shots={} bashes={} replayed={}/{} swung={} sounded={} unseen={} theirs={} kssm={:08X}{} loops={}/{} long={} actions={} explosions={}/{} ghosts={} attaches={} loads={} explosionRefusedRadius={} shielded={}/{}/{}/{} ghostsStuck={}/{} ghostsHidden={} ghostsRepaired={} ghostsSpared={} ghostLedger={}/{}/{}/{}/{}/{} held={} firesHeld={} firesLetGo={} firesInert={} trailsHeld={} trailsHeldGun={} ammoGiven={} animDrivenCleared={} inhand={}",total.load(), bashesKept, played, replayed, swung, sounded, unseen, theirs, lastSound, lastLooped ? "(loop)" : "", loopingShots.Active(), loopsEnded, longCut, actionsPlayed, explosionsReported, explosionsSetOff, GhostsRemoved(), throwAttaches.load(), Equipment::AttachesAsked(), explosionRefusedRadius, copiesShielded, shieldsEnded, shieldsHurt, shieldedDied, ghostsStuck, ghostsRetried, ghostsHiddenFromSaves, ghostsRepaired, copiesSpared, ledgerCounts.set, ledgerCounts.cleared, ledgerCounts.stuck, ledgerCounts.unstuck, ledgerCounts.fromSaves, ledgerOpen, releasesHeld.load(), firesHeld.load(), firesLetGo, firesInert, trailsHeld, trailsHeldGun, ammoGiven, animationDrivenCleared, DescribeHandThrowables()) + " " + DescribeBlasts() + " " + MuzzleFlash::Describe() + " " + InertShots::Describe();
+		return std::format("shots={} bashes={} replayed={}/{} swung={} sounded={} unseen={} theirs={} kssm={:08X}{} loops={}/{} long={} actions={} explosions={}/{} ghosts={} attaches={} loads={} explosionRefusedRadius={} shielded={}/{}/{}/{} ghostsStuck={}/{} ghostsHidden={} ghostsRepaired={} ghostsSpared={} ghostLedger={}/{}/{}/{}/{}/{} held={} firesHeld={} firesHeldLate={} fireHolds={} fireHoldsEvicted={} firesLetGo={} firesInert={} trailsHeld={} trailsHeldGun={} ammoGiven={} animDrivenCleared={} inhand={}",total.load(), bashesKept, played, replayed, swung, sounded, unseen, theirs, lastSound, lastLooped ? "(loop)" : "", loopingShots.Active(), loopsEnded, longCut, actionsPlayed, explosionsReported, explosionsSetOff, GhostsRemoved(), throwAttaches.load(), Equipment::AttachesAsked(), explosionRefusedRadius, copiesShielded, shieldsEnded, shieldsHurt, shieldedDied, ghostsStuck, ghostsRetried, ghostsHiddenFromSaves, ghostsRepaired, copiesSpared, ledgerCounts.set, ledgerCounts.cleared, ledgerCounts.stuck, ledgerCounts.unstuck, ledgerCounts.fromSaves, ledgerOpen, releasesHeld.load(), firesHeld.load(), firesHeldLate.load(), ArmedHolds(), EvictedHolds(), firesLetGo, firesInert, trailsHeld, trailsHeldGun, ammoGiven, animationDrivenCleared, DescribeHandThrowables()) + " " + DescribeBlasts() + " " + MuzzleFlash::Describe() + " " + InertShots::Describe();
 	}
 
 	std::string LogAnimationEvents(bool a_start)
@@ -1008,6 +1040,18 @@ namespace WeaponFire
 		// The references around a throwing stand-in are walked this often, not every frame: a grenade lives far longer.
 		constexpr auto                                 GHOST_CHECK_INTERVAL = 50ms;
 		Clock::time_point                              nextGhostCheck{};
+	}
+
+	void EndAllReplays()
+	{
+		std::scoped_lock l{ fireLock };
+		fireHolds.Clear();
+	}
+
+	void EndReplays(std::uint32_t a_actorFormId)
+	{
+		std::scoped_lock l{ fireLock };
+		fireHolds.Forget(a_actorFormId);
 	}
 
 	void ReleaseSoundsOf(std::uint32_t a_actorFormId)
@@ -2362,6 +2406,10 @@ namespace WeaponFire
 		// No setghost 0 goes out: it would land after the load, on a form id that may name another actor by then.
 		ForgetGhosts();
 		FriendBlasts::Clear();  // the friends' blasts and fires written down are the world's that goes
+		{
+			std::scoped_lock l{ fireLock };
+			fireHolds.Clear();  // the actors the holds name are the world's that goes: a form id may name another after the load
+		}
 	}
 
 	void OnGameLoaded()

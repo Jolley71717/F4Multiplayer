@@ -1806,6 +1806,7 @@ namespace RemotePlayers
 			if (actor) {
 				WeaponFire::ReleaseSoundsOf(actor->GetFormID());  // a replayed burst may still follow its 3D
 				WeaponFire::DropHandThrowable(actor->GetFormID());
+				WeaponFire::EndReplays(actor->GetFormID());  // the next reference given its form ID fires as its own
 				MenuBadges::Drop(actor->GetFormID());
 				LooksMenu::Remove(actor);  // or the next reference given its form ID would have their body and tattoos
 				// It stays a puppet until it is disabled (see Grave::puppet), standing still where it is: no friend
@@ -1815,6 +1816,7 @@ namespace RemotePlayers
 				Bury({ .actor = a_player.actor, .spawnedAt = a_player.range.spawnedAt, .puppet = a_player.registered, .puppetId = a_player.registeredId, .player = a_player.id });
 			} else if (a_player.registered) {
 				Puppets::Unregister(a_player.registered, a_player.registeredId);  // gone already
+				WeaponFire::EndReplays(a_player.registeredId);
 			}
 			a_player.registered = nullptr;
 			a_player.registeredId = 0;
