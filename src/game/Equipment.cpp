@@ -1264,15 +1264,18 @@ namespace Equipment
 		{
 			std::vector<RolledGear::Held> held;
 			RolledGear::Plan              plan;
+			RolledGear::Unexplained       odd;  // what still differs with no rule to say why (RolledGear::Unexplain), for `gear`
 		};
 
 		// The dressing that makes a_actor match a_report (RolledGear::Make), from what it carries now. a_outfit: the outfit
-		// whose mark its items carry (OutfitOf).
+		// whose mark its items carry (OutfitOf). In a power armor frame only what goes in its hands is dressed
+		// (GearPlan::InHands): its armor is left as it is, and dressed once it is out (CheckRolled looks again).
 		Planned PlanRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given, const RolledGear::Reach& a_reach,
 			std::uint32_t a_outfit)
 		{
+			const bool inFrame = InPowerArmor(a_actor);
 			const auto owner = OwnerOf(a_report);
-			Planned    out{ HeldBy(a_actor, a_outfit), {} };
+			Planned    out{ HeldBy(a_actor, a_outfit), {}, {} };
 			for (auto& item : out.held) {
 				item.given = std::ranges::contains(a_given, item.item);
 				// A grenade, mine or molotov of its own lists: the gear an NPC spends (RolledGear::Held::spent).
@@ -1280,9 +1283,10 @@ namespace Equipment
 			}
 			// What a dressing put on a moment ago reads as on (a queued equip lands later): not put on twice.
 			landing.Apply(a_actor->GetFormID(), out.held, RolledGear::Landing::Clock::now());
-			const auto wearable = [](std::uint32_t a_item) {
+			const auto wearable = [inFrame](std::uint32_t a_item) {
 				const auto form = RE::TESForm::GetFormByID(a_item);
-				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form);
+				return form && form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) && !GearReport::MadeAtRuntime(a_item) && !IsPowerArmorPiece(form) && !IsFrameItem(form) &&
+				       (!inFrame || GearPlan::InHands(SlotsOf(a_item)));
 			};
 			// What an earlier dressing gave it, or found it holding of the owner's, is its own from then on (a_given,
 			// RolledGear::Rollable, RolledGear::Matched): left as it is, never given again.
@@ -1293,12 +1297,15 @@ namespace Equipment
 				return form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO;
 			};
 			out.plan = RolledGear::Make(owner, out.held, rolled, wearable, SlotsOf, InHand, ModHere, outfitPiece);
+			out.odd = RolledGear::Unexplain(owner, out.held, rolled, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, wearable, SlotsOf);
 			return out;
 		}
 
+		// In a power armor frame too, in its hands (PlanRolled): a copy left alone there kept its own roll's gun for good, as
+		// its owner's NPC got in a frame before our copy's dressing, or our game placed it in one (specs/tla NpcGear).
 		bool MayDressRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
 		{
-			return a_actor && a_report.rolledRead && !a_actor->IsDead(false) && !InPowerArmor(a_actor);
+			return a_actor && a_report.rolledRead && !a_actor->IsDead(false);
 		}
 
 		// Out there and then, every stack of a_item but a quest's (and a_spare, the stack this dressing just gave of it), with
@@ -1325,7 +1332,9 @@ namespace Equipment
 		const auto     outfit = OutfitOf(a_actor);
 		const auto     reach = ReachOf(a_actor);
 		out.cut = reach.cut;
-		const auto [held, plan] = PlanRolled(a_actor, a_report, a_given, reach, outfit);
+		const auto planned = PlanRolled(a_actor, a_report, a_given, reach, outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
 		out.changed = plan.Changes();
 		out.later = plan.later;
 
@@ -1387,7 +1396,9 @@ namespace Equipment
 				break;
 			}
 		}
-		HoldThrowable(a_actor, a_report.items);
+		if (!InPowerArmor(a_actor)) {
+			HoldThrowable(a_actor, a_report.items);  // as Wear: not in a frame
+		}
 		// What it holds of the owner's now is its own from here on (RolledGear::Matched): a pickpocket's take of it is never given back.
 		for (const auto item : RolledGear::Matched(OwnerOf(a_report), held, plan)) {
 			if (!std::ranges::contains(a_given, item)) {
@@ -1412,7 +1423,9 @@ namespace Equipment
 		MainThread::Assert("Equipment::TakeRolledLeftovers");
 		const WorkMark done{ a_actor };
 		const auto     outfit = OutfitOf(a_actor);
-		const auto [held, plan] = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), outfit);
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
 		const auto    left = RolledGear::Leftovers(plan, OwnerOf(a_report), held);
 		std::uint32_t taken = 0;
 		for (const auto item : left.take) {
@@ -1437,6 +1450,22 @@ namespace Equipment
 			return std::nullopt;
 		}
 		return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+	}
+
+	std::optional<std::string> RolledMatch(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !a_actor->Get3D()) {
+			return std::nullopt;
+		}
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), OutfitOf(a_actor));
+		const auto& plan = planned.plan;
+		if (!plan.Empty()) {
+			return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+		}
+		if (!planned.odd.Empty()) {
+			return std::format("it lacks {} and wears {} of its own, and a dressing would change nothing", ListOf(planned.odd.lacks), ListOf(planned.odd.extra));
+		}
+		return std::nullopt;
 	}
 
 	std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)
