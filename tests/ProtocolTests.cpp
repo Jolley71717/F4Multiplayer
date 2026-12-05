@@ -2851,10 +2851,12 @@ TEST("protocol: a drop record carries its world's character")
 	CHECK(!Protocol::DecodeDropRecord(longer));
 }
 
-// The host's bContainerGifts is welcome flag bit 64, alone: no other rule moves with it, and a welcome without it is off.
+// The host's bContainerGifts is welcome flag bit 64, alone: no other rule moves with it, and a welcome without it (a host
+// that turned it off, or one from before the rule) is off, though the rule is on by default.
 TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
 	welcome.rules.containerGifts = true;
 	const auto bytes = Protocol::Encode(welcome);
@@ -2879,6 +2881,7 @@ TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 TEST("protocol: the save on down rule is the welcome's flag bit 128, apart from container gifts")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	welcome.rules.containerGifts = false;  // on by default: off here, so it can be seen not to move with bit 128
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.saveOnDown);
 	auto on = welcome;
 	on.rules.saveOnDown = true;

@@ -699,9 +699,10 @@ namespace Protocol
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
-		// takes it first (bContainerGifts; experimental, off by default). Welcome flag bit 64, as sharedStorage: off, the
-		// server refuses a gift's report, and the item stays in its player's own copy of the container, as in 0.9.2.
-		bool containerGifts = false;
+		// takes it first (bContainerGifts; on by default after 0.27.0, off until then). Welcome flag bit 64, as sharedStorage: off
+		// (or a host from before the rule, which never sets the bit), the server refuses a gift's report, and the item stays
+		// in its player's own copy of the container, as in 0.9.2.
+		bool containerGifts = true;
 
 		// Saves (src/game/AutoSaveRules.h): a player's game makes an autosave as they go down, so a bleed-out loads the
 		// moment they went down instead of whatever save was newest (bSaveOnDown; off by default). Welcome flag bit 128, as
