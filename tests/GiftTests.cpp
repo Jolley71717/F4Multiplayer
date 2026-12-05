@@ -729,7 +729,7 @@ TEST("gifts: without the host's rule a gift is refused, and a game with it off r
 	CHECK(alice.In(CHEST, gun) == 1);  // in her own copy of the chest, as in 0.9.x
 
 	// A modified game's report anyway is refused (no drop ID), and nobody else hears of it.
-	auto item = GiftBook::ItemOf(Gun(), CHEST, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 42);
+	auto item = GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 42);
 	Send(f, alice, Protocol::Encode(item, MT::kReportDrop));
 	const auto answer = Decoded(alice.Fetch(f), MT::kDropPlaced, [](auto a_data) { return Protocol::DecodeDroppedItem(a_data); });
 	REQUIRE(answer.size() == 1);
@@ -1295,7 +1295,7 @@ TEST("gifts: a modified game's gift of no weapon or armor never shows: nothing g
 	bob.Join(f, "Bob");
 	bob.notGear.insert(AMMO);
 	const GiftBook::Stack ammo{ .base = AMMO, .kind = LootScope::Item::kAmmo, .count = 1 };
-	const auto            item = GiftBook::ItemOf(ammo, CHEST, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 7);
+	const auto            item = GiftBook::ItemOf(ammo, GiftBook::Holder{ CHEST }, { .worldspace = 0x0000003C, .x = -79000.0f, .y = 89000.0f, .z = 7800.0f }, 7);
 	Send(f, alice, Protocol::Encode(item, MT::kReportDrop));
 	const auto offers = Decoded(alice.Fetch(f), MT::kDropPlaced, [](auto a_data) { return Protocol::DecodeDroppedItem(a_data); });
 	REQUIRE(offers.size() == 1);
@@ -1316,13 +1316,13 @@ TEST("gifts: a modified game's gift of no weapon or armor never shows: nothing g
 
 	// Nor a weapon with a mod made at runtime, nor one that isn't one item.
 	auto odd = Gun("Odd", { { 0xFF000801, 0, 0 } });
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(odd, CHEST, {}, 1), LootScope::Item::kWeapon));
-	auto two = GiftBook::ItemOf(Gun(), CHEST, {}, 1);
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(odd, GiftBook::Holder{ CHEST }, {}, 1), LootScope::Item::kWeapon));
+	auto two = GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1);
 	CHECK(GiftBook::Receivable(two, LootScope::Item::kWeapon));
 	two.count = 2;
 	CHECK(!GiftBook::Receivable(two, LootScope::Item::kWeapon));
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), CHEST, {}, 1), std::nullopt));
-	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), CHEST, {}, 1), LootScope::Item::kAid));
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1), std::nullopt));
+	CHECK(!GiftBook::Receivable(GiftBook::ItemOf(Gun(), GiftBook::Holder{ CHEST }, {}, 1), LootScope::Item::kAid));
 }
 
 TEST("gifts: an add that fails shows no copy and leaves nothing, and a grant that can't go into the taker's inventory lies there again")
@@ -1457,7 +1457,7 @@ namespace
 	constexpr std::uint32_t CAROL_COPY = 0xFF000B07;     // Carol's copy of it
 	constexpr std::uint32_t BOB_PIECE = 0xFF000C10;      // a chest of Bob's own the session never kept
 
-	Protocol::WorkshopItem Chest(std::uint32_t a_ref, Protocol::WorkshopOp a_op = Protocol::WorkshopOp::kPlaced, float a_x = -79000.0f)
+	Protocol::WorkshopItem Chest(std::uint32_t a_ref, std::uint8_t a_op = Protocol::WorkshopOp::kPlaced, float a_x = -79000.0f)
 	{
 		Protocol::WorkshopItem item;
 		item.refId = a_ref;
@@ -1516,10 +1516,10 @@ TEST("gifts: the session's name of a container: a plugin's by its ID, a built on
 	using GiftBook::Holder;
 	using GiftBook::HolderOf;
 	using Key = std::optional<std::pair<std::uint32_t, std::uint32_t>>;
-	CHECK(HolderOf(CHEST, std::nullopt, 7) == Holder{ CHEST, 0 });
-	CHECK(HolderOf(PIECE, Key{ { 0, PIECE } }, 7) == Holder{ PIECE, 7 });                   // our own piece: under our player id
-	CHECK(HolderOf(BOB_COPY, Key{ { 3, PIECE } }, 7) == Holder{ PIECE, 3 });                 // our copy of player 3's piece
-	CHECK(HolderOf(BOB_COPY, Key{ { 0x8001'0003, PIECE } }, 7) == Holder{ PIECE, 0x8001'0003 });  // a builder id's
+	CHECK((HolderOf(CHEST, std::nullopt, 7) == Holder{ CHEST, 0 }));
+	CHECK((HolderOf(PIECE, Key{ { 0, PIECE } }, 7) == Holder{ PIECE, 7 }));                   // our own piece: under our player id
+	CHECK((HolderOf(BOB_COPY, Key{ { 3, PIECE } }, 7) == Holder{ PIECE, 3 }));                 // our copy of player 3's piece
+	CHECK((HolderOf(BOB_COPY, Key{ { 0x8001'0003, PIECE } }, 7) == Holder{ PIECE, 0x8001'0003 }));  // a builder id's
 	CHECK(!HolderOf(PIECE, Key{ { 0, PIECE } }, 0));                                          // no player id yet
 	CHECK(!HolderOf(PIECE, std::nullopt, 7));                                                 // made at runtime, no piece
 	CHECK(!HolderOf(PIECE, Key{ { 0, PIECE + 1 } }, 7));                                      // not this reference's
