@@ -1,7 +1,7 @@
 {
  "release": "0.29.2",
  "known_issues": [],
- "updated": "2026-12-05T06:35:42+00:00",
+ "updated": "2026-12-05T07:53:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -632,8 +632,9 @@
    "title": "Encounters: the give-way window runs in real time through a stall or loading screen, so both runs stay",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Model confirms the window runs through a loading screen; fix pauses it while no frames run",
+   "pr": 828
   },
   {
    "id": "3i76r",
@@ -991,8 +992,9 @@
    "title": "Save: sweep can call into a ref the main thread frees, when the save thread runs our pre-save work",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Draft PR 825: the save's work holds every ref it reads (sweep pinned under the forms' lock, DespawnAll's stand-ins, other save-path id look-ups); handed to the main thread off it. CI only.",
+   "pr": 825
   },
   {
    "id": "5if6",
@@ -1683,8 +1685,9 @@
    "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Decided (decide, don't block): container gifts on by default (ini, rules, server --no-container-gifts), menu row 'Share weapons and armor in containers' in all 14 languages; in PR 827",
+   "pr": 827
   },
   {
    "id": "9op0",
@@ -1804,8 +1807,9 @@
    "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": "Nexus request; queued"
+   "stage": 2,
+   "note": "Draft PR 827: gifts in built containers (piece key holder, loose on scrap/store/lost, view closed before a copy goes); protocol change -> 0.30.0, session layout 48; unit tests + TLA+ BuiltGift; CI pending, not tested in a game",
+   "pr": 827
   },
   {
    "id": "ad883",
@@ -1993,7 +1997,8 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "A model of the encounter rules finds several ways players end up with different NPCs; repro next"
+   "note": "Model with 3-4 games: one cause fixed (loading screens); talk, fights, named characters and rejoins remain as repro candidates",
+   "pr": 828
   },
   {
    "id": "blbnw",
@@ -5377,8 +5382,9 @@
    "title": "Joiner can't see the host's dropped items (the host sees the joiner's)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "GitHub report; queued"
+   "stage": 2,
+   "note": "Found: the host's drops hit the server's 256-a-player cap and were refused; fix makes the oldest drop give way",
+   "pr": 826
   },
   {
    "id": "v4bw",
