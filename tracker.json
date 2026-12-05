@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T03:52:10+00:00",
+ "updated": "2026-12-05T03:56:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1324,9 +1324,9 @@
    "id": "7fp2k",
    "title": "Crash after fast travel, then levelling up with a perk, then closing the Pip-Boy (Nexus)",
    "kind": "bug",
-   "priority": 2,
+   "priority": 0,
    "stage": 0,
-   "note": "Not reproduced on the rig (both directions); needs the player's crash log."
+   "note": "Likely the save crash (PR 812)"
   },
   {
    "id": "7gi3",
