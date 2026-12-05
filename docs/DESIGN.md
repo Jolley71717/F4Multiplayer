@@ -712,10 +712,13 @@
   from then on (`RolledGear::Rollable`, `RolledGear::Given`, kept for that reference until our copy dies; a report that
   leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
   player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
-  for every visit. The cost: a matched or given item stays the copy's own for as long as it lives, whatever the owner's
-  does with theirs. A weapon the owner's NPC is disarmed of stays on our copy; and a matched piece the copy keeps
-  wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the copy keeps its own in
-  that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
+  for every visit. The cost: a matched or given item stays in the copy's pockets for as long as it lives, whatever the
+  owner's does with theirs. It is only taken off: worn where the owner's NPC no longer wears it (it drew another gun, or
+  was disarmed), it goes in its pockets and the owner's goes on (given when its lists can give it), unless it has an
+  outfit's mark (the engine would put it back on). Kept on, it held its slot for good: Johnny D.'s copy at the Atom
+  Cats' garage, whose pipe gun both games had rolled, kept it through every gun the host's Johnny D. drew (rig,
+  2026-12-05; specs/tla NpcGear finding 2). `gear`'s `match=` says no for a copy that wears otherwise than its owner's
+  NPC with no rule to say why (`RolledGear::Unexplain`), not only when a dressing would change something. Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
   give): the report says how many of each the owner's copy holds (`NpcEquipment::counts`, in the 0.25.0 part of the
   wire), and our copy holds no more (`RolledGear::Plan::trim`, some of a stack taken out) and none once the owner's has
   thrown its last, given or matched or not (`Held::spent`). More is never given for a count: a pickpocketed grenade

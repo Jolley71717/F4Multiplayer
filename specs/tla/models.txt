@@ -210,3 +210,5 @@ NpcGear_OwnerFrame.cfg            NpcGear      1   violates SameAtRest
 NpcGear_FixOwnFrame.cfg           NpcGear      1   pass
 NpcGear_FixOwnerFrame.cfg         NpcGear      1   pass
 NpcGear_Fixed.cfg                 NpcGear      2   pass
+NpcGear_Kept.cfg                  NpcGear      1   violates SameAtRest
+NpcGear_FixKept.cfg               NpcGear      1   pass

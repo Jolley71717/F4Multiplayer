@@ -1264,6 +1264,7 @@ namespace Equipment
 		{
 			std::vector<RolledGear::Held> held;
 			RolledGear::Plan              plan;
+			RolledGear::Unexplained       odd;  // what still differs with no rule to say why (RolledGear::Unexplain), for `gear`
 		};
 
 		// The dressing that makes a_actor match a_report (RolledGear::Make), from what it carries now. a_outfit: the outfit
@@ -1274,7 +1275,7 @@ namespace Equipment
 		{
 			const bool inFrame = InPowerArmor(a_actor);
 			const auto owner = OwnerOf(a_report);
-			Planned    out{ HeldBy(a_actor, a_outfit), {} };
+			Planned    out{ HeldBy(a_actor, a_outfit), {}, {} };
 			for (auto& item : out.held) {
 				item.given = std::ranges::contains(a_given, item.item);
 				// A grenade, mine or molotov of its own lists: the gear an NPC spends (RolledGear::Held::spent).
@@ -1296,6 +1297,7 @@ namespace Equipment
 				return form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO;
 			};
 			out.plan = RolledGear::Make(owner, out.held, rolled, wearable, SlotsOf, InHand, ModHere, outfitPiece);
+			out.odd = RolledGear::Unexplain(owner, out.held, rolled, [&](std::uint32_t a_item) { return a_reach.Has(a_item); }, wearable, SlotsOf);
 			return out;
 		}
 
@@ -1444,6 +1446,22 @@ namespace Equipment
 			return std::nullopt;
 		}
 		return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+	}
+
+	std::optional<std::string> RolledMatch(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given)
+	{
+		if (!MayDressRolled(a_actor, a_report) || !a_actor->Get3D()) {
+			return std::nullopt;
+		}
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), OutfitOf(a_actor));
+		const auto& plan = planned.plan;
+		if (!plan.Empty()) {
+			return std::format("it would take {}, give {}, take off {}, put on {}", ListOf(plan.take), ListOf(plan.give), ListOf(plan.unequip), ListOf(plan.equip));
+		}
+		if (!planned.odd.Empty()) {
+			return std::format("it lacks {} and wears {} of its own, and a dressing would change nothing", ListOf(planned.odd.lacks), ListOf(planned.odd.extra));
+		}
+		return std::nullopt;
 	}
 
 	std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report)

@@ -131,6 +131,11 @@ namespace Equipment
 	// on; a copy is looked at again every few seconds (NpcSync) and dressed again when this says so.
 	[[nodiscard]] std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
 
+	// For `gear <ref>`'s match=: RolledCheck's answer, and when a dressing would change nothing, what the copy still wears
+	// otherwise than the owner's NPC with no rule to say why (RolledGear::Unexplain): a copy holding another gun than its
+	// owner's NPC is never read as a match. nullopt: it matches (or can't be dressed now). Read only.
+	[[nodiscard]] std::optional<std::string> RolledMatch(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
 	// The items the actor holds that carry the mark of its own outfit (ExtraOutfitItem), sorted: the engine rolls its outfit
 	// again when there are none. And that outfit's ID (its NPC's default outfit), 0 for none. For `gear <ref>`.
 	[[nodiscard]] std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor);

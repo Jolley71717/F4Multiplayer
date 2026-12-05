@@ -2664,11 +2664,15 @@ The owner's game reports what its NPC holds and the frame it is in whenever that
 (`MirrorFrames::Want`, after the dressing). A dressing waits for the engine when the copy's 3D is new (`ReadyForItems`:
 `wearLater`, done by `RetryWears` 1371-1402, after the frame); one done marks the copy watched (`rolledWatch`), and the
 2 s look dresses a watched copy again when it no longer matches (`CheckRolled` 1408-1470, `Equipment::RolledCheck`).
+The copy carries weapons besides the one drawn, and what a dressing gave it or found it holding of the owner's is its own
+from then on (`givenBook`: `RolledGear::Rollable`'s `a_given`, `Matched`): never given again (a player may have
+pickpocketed it) or taken. A player may pickpocket a weapon the copy carries and hasn't drawn.
 
 ### Variables
 
 `ownW`, `ownA`, `ownIn` (the owner's NPC), `moves` (its swaps and frame moves, bounded), `sent` (`sentGear`), `net` (the
-server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` and `a` (the copy's), `frame` (`"none"`,
+server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` and `a` (the copy's drawn weapon and
+armor), `carry` (the weapons it carries), `given` (`givenBook`), `picks` (pickpockets, bounded), `frame` (`"none"`,
 `"own"`, `"copy"`), `pending` (`wearLater`), `watched` (`rolledWatch`).
 
 ### Actions
@@ -2676,20 +2680,26 @@ server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` a
 `OwnerSwap` (the owner's NPC draws another gun), `OwnerFrameMove` (it gets in or out of a frame), `OwnerSend`, `Recv`
 (the report: kept, a loaded copy dressed now or later, then `MirrorFrames::Want`), `Load` (its own roll and frame, the
 registration's dressing now or later), `Unload`, `CopyLeavesFrame` (out of its own game's frame), `Retry` (`RetryWears`),
-`Check` (`CheckRolled`). `MayDress` is `Equipment::MayDressRolled` (`Equipment.cpp:1298-1301`): before the fix it says no in
+`Check` (`CheckRolled`), `Pickpocket` (a carried weapon, not the drawn one). `DW`, `DC`, `DG` are `RolledGear::Make` for
+the hands (`RolledGear.h`): the owner's weapon is drawn when the copy carries it or may be given it; else it keeps its
+own drawn. Its drawn weapon of its own (`given`) that the owner's no longer wears: before fix `FixKept` kept drawn, and its
+slot with it (Make's `kept`: nothing of the owner's given or put on there); with it, put away in its pockets. One not its
+own that the owner lacks is taken. Each dressing makes what it then holds of the owner's its own (`Matched`). `MayDress` is `Equipment::MayDressRolled` (`Equipment.cpp:1298-1301`): before the fix it says no in
 a frame, and the fallback (`GearPlan::Equip`, nothing in a frame, only what the copy carries out of one) changes nothing,
 as the copy carries only its own roll. Fix `FixFrame`: in a frame the copy is dressed in its hands (its weapon; its armor
 left as it is), and watched, so the look dresses its armor once it is out.
 
 "At rest": every report sent and taken, every copy loaded, no dressing waiting, and no watched copy a look would dress
-again. `SameAtRest`: at rest every copy holds the owner's weapon, and one out of a frame carries the owner's armor.
+again. `SameAtRest`: at rest every copy holds the owner's weapon, but one a player took from it after it was given or
+matched (never given back, by design), and one out of a frame carries the owner's armor.
 
 ### Left out
 
 Which items a copy's lists can roll (taken as all: `RolledGear::Walk`'s reach), mods, the outfit's mark and the engine
 rolling an outfit again (the look's give-up after 6), throwables' counts, death and the corpse's loot (KillLoot), a
 change of runner (the new runner's NPC was a dressed copy, so its report is the old one's), companions and settlers
-(never dressed to a roll), more than one weapon.
+(never dressed to a roll), the owner's NPC carrying more than its drawn weapon, armor of the copy's own (`given` is
+modelled for weapons only).
 
 ## NpcGear: findings
 
@@ -2717,19 +2727,39 @@ Fixed (no protocol change): a copy in a frame is dressed in what goes in its han
 grenade's slot alone; `Equipment::PlanRolled`'s `wearable` and `GearPlan::Equip` in a frame). Its armor is the frame's
 and left as it is; it is watched, so once it is out of the frame the 2 s look dresses its armor too.
 `NpcGear_FixOwnFrame.cfg`, `NpcGear_FixOwnerFrame.cfg` and `NpcGear_Fixed.cfg` (2 copies, both frames, 2 owner moves, 2
-loads each) pass. Rig recipe: at the Atom Cats' garage, the host's game running them, read `gear` on Johnny D.
-(001164F8, in a T-60 frame) in both games; on the host, `001164F8.removeitem <its gun> 1` and `additem` and `equipitem` a
-gun its lists can roll (the Atom Cats' leveled weapon list); YES when the VM's copy keeps the old gun 10 s later (before
-the fix its `gear` line still says `match=yes`); NO when it holds the new one and `match=yes`.
+loads each) pass. Rig recipe: `tools/rig/repro/atomcats-gun-swap.sh` (Johnny D., 001164F8, in a T-60 frame at the
+Atom Cats' garage, the host's game running him: the host's Johnny D. given guns its lists can roll and made to draw
+each; YES when the VM's copy keeps another gun). It found finding 2.
+
+### 2. A gun its first dressing matched keeps the copy's hands for good (rig, 2026-12-05)
+
+The rig ran the recipe above on this fix and the copy never followed: Johnny D.'s copy kept its pipe gun across about 35
+guns the host's Johnny D. was given and drew, and `gear` said `match=yes` each time. Both games had rolled the same pipe
+gun, so the first dressing changed nothing and made it the copy's own (`RolledGear::Matched` into `givenBook`: a
+pickpocketed item is never given back). From then on `Make` read it as the copy's own (`Rollable` says no for what is in
+`a_given`) worn in a slot the owner's no longer wears it in, so the slot was `kept`: the owner's new gun, which its lists
+could give (`unrolled=-`), was never given or put on, and the plan was empty, so the 2 s look and `gear` said it matched.
+The same holds out of a frame, and for an NPC that draws the other gun it carries (out of ammo): the copy held both,
+both its own, and never drew the owner's. `NpcGear_Kept.cfg` (`SameAtRest`, 7 steps): the copy loads with the owner's
+rifle (matched), the owner's NPC draws a shotgun, and the copy keeps its rifle.
+
+Fixed: a drawn item of the copy's own (`Held::given`) that the owner's NPC no longer wears is taken off, kept in its
+pockets (never taken or given), when the owner's wears something there the copy carries or may be given, or nothing
+(`Make`; not one with an outfit's mark, which the engine puts back on). `NpcGear_FixKept.cfg` (pickpockets, 2 swaps, 2
+loads) and every `Fix` model pass with it. `gear`'s `match=` no longer reads an empty plan alone: it also says no for a
+copy that wears otherwise than the owner's NPC with no rule of `Make`'s to explain it (`RolledGear::Unexplain`,
+`Equipment::RolledMatch`), so a copy holding another gun is never read as a match again.
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| `NpcGear_Calm` | 2 copies, no frame, 1 owner swap, 2 loads each | pass | pass | 3,767 | 15 | 1 s |
-| `NpcGear_OwnFrame` | 1 copy in its own game's frame, 1 load | violates `SameAtRest` | violates `SameAtRest` | 41 | 4 steps | 2 s |
-| `NpcGear_OwnerFrame` | 1 copy, the owner's NPC in a frame, 1 owner move | violates `SameAtRest` | violates `SameAtRest` | 190 | 5 steps | 1 s |
-| `NpcGear_FixOwnFrame` | as `OwnFrame`, fix `FixFrame` | pass | pass | 44 | 6 | 0 s |
-| `NpcGear_FixOwnerFrame` | as `OwnerFrame`, fix `FixFrame` | pass | pass | 277 | 8 | 0 s |
-| `NpcGear_Fixed` | 2 copies, both frames, 2 owner moves, 2 loads each, fix `FixFrame` | pass | pass | 226,068 | 20 | 8 s |
+| `NpcGear_Calm` | 2 copies, no frame, 1 owner swap, 2 loads each, fix `FixKept` | pass | pass | 8,265 | 16 | 2 s |
+| `NpcGear_OwnFrame` | 1 copy in its own game's frame, 1 load | violates `SameAtRest` | violates `SameAtRest` | 39 | 4 steps | 1 s |
+| `NpcGear_OwnerFrame` | 1 copy, the owner's NPC in a frame, 1 owner move | violates `SameAtRest` | violates `SameAtRest` | 194 | 5 steps | 1 s |
+| `NpcGear_FixOwnFrame` | as `OwnFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 46 | 6 | 0 s |
+| `NpcGear_FixOwnerFrame` | as `OwnerFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 305 | 9 | 0 s |
+| `NpcGear_Fixed` | 2 copies, both frames, 2 owner moves, 2 loads each, fixes `FixFrame`, `FixKept` | pass | pass | 691,993 | 21 | 31 s |
+| `NpcGear_Kept` | 1 copy, no frame, 1 owner swap, fix `FixFrame` | violates `SameAtRest` | violates `SameAtRest` | 100 | 7 steps | 1 s |
+| `NpcGear_FixKept` | as `Kept`, 2 owner swaps, 2 loads, 1 pickpocket, fixes `FixFrame`, `FixKept` | pass | pass | 631 | 13 | 0 s |
 
 (Times on a local run, 2 workers.)
 

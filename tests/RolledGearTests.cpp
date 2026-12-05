@@ -874,3 +874,126 @@ TEST("rolled gear: what a dressing put on a moment ago is not put on again by th
 	CHECK(landing.Size() <= RolledGear::Landing::MAX_COPIES);
 	CHECK(!landing.Pending(REF, LEATHERS, t0 + std::chrono::seconds{ 10 }));
 }
+
+// --- a gun matched or given is put away when the owner's NPC draws another (rig 2026-12-05, Johnny D. at the Atom Cats') --
+namespace
+{
+	Held Given(std::uint32_t a_item, bool a_worn)
+	{
+		Held held{ a_item, a_worn };
+		held.given = true;
+		return held;
+	}
+
+	// Equipment::PlanRolled's dressing for a copy whose a_given are its own (Rollable), a_inFrame its wearable in a frame.
+	Plan DressGiven(const Owner& a_owner, const std::vector<Held>& a_copy, const List& a_given, bool a_inFrame = false)
+	{
+		const auto reach = RaiderReach();
+		const auto wearable = [&](std::uint32_t a_item) { return Wearable(a_item) && (!a_inFrame || GearPlan::InHands(SlotsOf(a_item))); };
+		return RolledGear::Make(a_owner, a_copy, [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, a_given, a_item); }, wearable, SlotsOf, InHand, Here, NoOutfit);
+	}
+
+	RolledGear::Unexplained Odd(const Owner& a_owner, const std::vector<Held>& a_copy, const List& a_given)
+	{
+		const auto reach = RaiderReach();
+		return RolledGear::Unexplain(a_owner, a_copy, [&](std::uint32_t a_item) { return RolledGear::Rollable(reach, a_given, a_item); },
+			[&](std::uint32_t a_item) { return reach.Has(a_item); }, Wearable, SlotsOf);
+	}
+}
+
+TEST("rolled gear: the owner's NPC swaps its matched gun for another: ours is put away, the new one given and drawn")
+{
+	// Both games rolled the pipe gun: the first dressing changed nothing and made it the copy's own (Matched).
+	const Owner             before{ .worn = { LEATHERS, PIPE_GUN } };
+	const std::vector<Held> copy{ { LEATHERS, true }, { PIPE_GUN, true } };
+	CHECK(DressGiven(before, copy, {}).Empty());
+	const auto matched = RolledGear::Matched(before, copy, {});
+	CHECK((matched == List{ LEATHERS, PIPE_GUN }));
+	// The host's Johnny D. was given a knife and drew it, the pipe gun gone (console removeitem). Our copy's pipe gun is its
+	// own now: kept in its pockets, never taken, but taken off; the knife (its lists give one) is given and put on.
+	const Owner             after{ .worn = { LEATHERS, KNIFE } };
+	const std::vector<Held> ours{ Given(LEATHERS, true), Given(PIPE_GUN, true) };
+	const auto              plan = DressGiven(after, ours, matched);
+	CHECK(plan.take.empty());
+	CHECK((plan.unequip == List{ PIPE_GUN }));
+	CHECK((plan.give == List{ KNIFE }));
+	CHECK((plan.equip == List{ KNIFE }));
+	// The same in a power armor frame (its gun is in its hands there).
+	const auto inFrame = DressGiven(after, ours, matched, true);
+	CHECK((inFrame.unequip == List{ PIPE_GUN }));
+	CHECK((inFrame.give == List{ KNIFE }));
+	CHECK((inFrame.equip == List{ KNIFE }));
+	// Dressed: the knife is its own too, and nothing more is done.
+	const List              both{ KNIFE, LEATHERS, PIPE_GUN };
+	const std::vector<Held> dressed{ Given(LEATHERS, true), Given(PIPE_GUN, false), Given(KNIFE, true) };
+	CHECK(DressGiven(after, dressed, both).Empty());
+	CHECK(Odd(after, dressed, both).Empty());
+	// Back to the pipe gun: the knife off, the pipe gun on, nothing given or taken.
+	const auto back = DressGiven(before, dressed, both);
+	CHECK(back.take.empty());
+	CHECK(back.give.empty());
+	CHECK((back.unequip == List{ KNIFE }));
+	CHECK((back.equip == List{ PIPE_GUN }));
+}
+
+TEST("rolled gear: the owner's NPC draws the other gun it carries: ours draws it too")
+{
+	const Owner             owner{ .worn = { LEATHERS, KNIFE }, .carried = { PIPE_GUN } };
+	const List              given{ KNIFE, LEATHERS, PIPE_GUN };
+	const std::vector<Held> copy{ Given(LEATHERS, true), Given(PIPE_GUN, true), Given(KNIFE, false) };
+	const auto              plan = DressGiven(owner, copy, given);
+	CHECK(plan.take.empty());
+	CHECK(plan.give.empty());
+	CHECK((plan.unequip == List{ PIPE_GUN }));
+	CHECK((plan.equip == List{ KNIFE }));
+}
+
+TEST("rolled gear: a given gun stays drawn where the owner's new one can't be had here, and a marked piece stays on")
+{
+	// A player pickpocketed the knife it was given: never given again, so the copy keeps its pipe gun drawn.
+	const Owner             owner{ .worn = { LEATHERS, KNIFE } };
+	const List              given{ KNIFE, LEATHERS, PIPE_GUN };
+	const std::vector<Held> robbed{ Given(LEATHERS, true), Given(PIPE_GUN, true) };
+	CHECK(DressGiven(owner, robbed, given).Empty());
+	CHECK(Odd(owner, robbed, given).Empty());
+	// A gun no list here gives: the same (Unrolled's).
+	constexpr std::uint32_t LASER = 0x0001100D;
+	CHECK(DressGiven({ .worn = { LEATHERS, LASER } }, robbed, given).Empty());
+	// An armor piece of its outfit's, given or matched: the engine would put it back on, so it stays on.
+	Held marked = Given(HARNESS, true);
+	marked.outfit = true;
+	CHECK(DressGiven({ .worn = { PIPE_GUN } }, { marked, Given(PIPE_GUN, true) }, { HARNESS, PIPE_GUN }).unequip.empty());
+}
+
+TEST("rolled gear: gear's match says no for a copy holding another gun than its owner's when a dressing would change nothing")
+{
+	// Make before the fix: the matched pipe gun kept the hands, the plan was empty, and `gear` said match=yes on the rig
+	// across 35 guns. Unexplain names it whatever Make plans.
+	const Owner             owner{ .worn = { LEATHERS, KNIFE } };
+	const List              matched{ LEATHERS, PIPE_GUN };
+	const std::vector<Held> copy{ Given(LEATHERS, true), Given(PIPE_GUN, true) };
+	const auto              odd = Odd(owner, copy, matched);
+	CHECK((odd.lacks == List{ KNIFE }));
+	CHECK((odd.extra == List{ PIPE_GUN }));
+	// The owner's NPC with no gun at all: the copy's drawn one is extra (and Make puts it away).
+	const Owner unarmed{ .worn = { LEATHERS } };
+	CHECK((Odd(unarmed, copy, matched).extra == List{ PIPE_GUN }));
+	CHECK((DressGiven(unarmed, copy, matched).unequip == List{ PIPE_GUN }));
+	// What a rule explains is not named: a gun no list gives (its own, kept), the owner's gun that can't be had here, a
+	// power armor piece, a quest's item.
+	const Owner             laser{ .worn = { LEATHERS, 0x0001100D }, .carried = { PIPE_GUN } };
+	const std::vector<Held> ownPipe{ { LEATHERS, true }, { PIPE_GUN, true } };
+	CHECK(Odd(laser, ownPipe, {}).Empty());
+	const std::vector<Held> suit{ { COMBAT_SUIT, true }, { KNIFE, true } };
+	CHECK(Odd({ .worn = { LEATHERS, KNIFE } }, suit, {}).Empty());
+	CHECK(Odd({ .worn = { T45_HELMET, KNIFE } }, { { KNIFE, true } }, {}).Empty());
+	Held quest{ GOGGLES, true };
+	quest.quest = true;
+	CHECK(Odd({ .worn = { KNIFE } }, { quest, { KNIFE, true } }, {}).Empty());
+	// A plain match.
+	CHECK(Odd({ .worn = { LEATHERS, KNIFE } }, { { LEATHERS, true }, { KNIFE, true } }, {}).Empty());
+	// Ours not dressed yet (the plan would): named too, so a dressing that never came is not a match either.
+	const auto undressed = Odd({ .worn = { LEATHERS, KNIFE } }, { { HARNESS, true }, { POOL_CUE, true } }, {});
+	CHECK((undressed.lacks == List{ LEATHERS, KNIFE }));
+	CHECK((undressed.extra == List{ HARNESS, POOL_CUE }));
+}
