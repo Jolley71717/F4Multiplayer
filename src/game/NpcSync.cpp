@@ -405,6 +405,7 @@ namespace NpcSync
 			}
 		}
 		std::unordered_map<std::uint32_t, Mirror>            mirrors;
+		PlayerHits::SavedPuppets                             savedPuppets;  // mirrors let go of for a save only (ReleaseMirrors, ActsHere)
 		std::unordered_map<std::uint32_t, Owned>             owned;
 
 		std::vector<Outgoing> outgoing;
@@ -543,6 +544,7 @@ namespace NpcSync
 		// a_runnerChanged: we stop because our game runs it now, or nobody's does (CopyDown::AtLetGo).
 		void StopMirroring(std::uint32_t a_id, Mirror& a_mirror, std::string_view a_why = "mirroring stops", bool a_runnerChanged = false)
 		{
+			savedPuppets.Forget(a_id);    // let go of for a reason of its own: it acts (ReleaseMirrors notes a save's after this)
 			WeaponFire::EndShield(a_id);  // a ghost made against a friend's explosion, if it is one now
 			a_mirror.heldAt.reset();      // a hold ends with the mirror (UpdateMirrors counts the ones it ends itself)
 			a_mirror.stoppedSeenAt.reset();
@@ -588,6 +590,7 @@ namespace NpcSync
 
 		void StopMirroring(std::uint32_t a_id, bool a_runnerChanged = false)
 		{
+			savedPuppets.Forget(a_id);  // one let go of for a save and not mirrored again yet has no mirror here
 			if (const auto it = mirrors.find(a_id); it != mirrors.end()) {
 				StopMirroring(a_id, it->second, a_runnerChanged ? "its runner changed" : "mirroring stops", a_runnerChanged);
 				mirrors.erase(it);
@@ -2631,6 +2634,8 @@ namespace NpcSync
 						++it;
 						continue;
 					}
+					// Let go of for a save only, it never acted: a puppet since before it, so no grace starts (PlayerHits::SavedPuppets).
+					const auto puppetSince = savedPuppets.Again(id, owner, a_now);
 					StopMirroring(id, mirror);
 					if (mirror.fellBackAt) {
 						NoteSnapBack(id, owner, actor, latest->state, a_now - *mirror.fellBackAt);
@@ -2639,7 +2644,7 @@ namespace NpcSync
 					Puppets::Register(actor, Puppets::Kind::kNpc);
 					mirror.registered = actor;
 					mirror.registeredId = actor->GetFormID();
-					mirror.registeredAt = a_now;
+					mirror.registeredAt = puppetSince.value_or(a_now);
 					mirror.lostNoted = false;
 					if (const auto work = modWork.find(id); work != modWork.end()) {
 						work->second.Again();  // its mods are looked at afresh (ApplyActorMods): loaded anew, it may be as a save had it
@@ -3091,14 +3096,24 @@ namespace NpcSync
 		// RemotePlayers::KeepNpcCopyThroughSave: never one in a frame, seated or talking) stays mirrored: it is ours, never
 		// saved, and let go of to its own AI for the save it would act on its own until mirrored again. Our game's own NPCs are
 		// given back to their AI as always, so the save holds each as our game has it.
+		// One let go of for the save alone stays a puppet to PlayerHits (SavedPuppets): the game stands still for the save, so
+		// it never acts, and its runner's blows on our stand-in meanwhile come after it.
+		const auto now = Clock::now();
 		std::erase_if(mirrors, [&](auto& a_entry) {
 			auto& [id, mirror] = a_entry;
 			if (a_save && mirror.registered && SaveGuard::KeptThroughSave(mirror.registered)) {
 				return false;
 			}
+			const auto puppetSince = a_save && mirror.registered ? mirror.registeredAt : std::nullopt;
 			StopMirroring(id, mirror);
+			if (puppetSince) {
+				savedPuppets.Released(id, OwnerOf(id), *puppetSince, now);
+			}
 			return true;
 		});
+		if (!a_save) {
+			savedPuppets.Clear();  // a load, or the session's end: no copy stays a puppet
+		}
 	}
 
 	void OnRemoteDeath(std::uint32_t a_refId)
@@ -3480,13 +3495,19 @@ namespace NpcSync
 		if (!actor) {
 			return false;
 		}
-		std::optional<Clock::duration> sincePuppet;
-		if (const auto it = mirrors.find(a_sessionId); it != mirrors.end() && it->second.registered == actor && it->second.registeredAt) {
-			sincePuppet = Clock::now() - *it->second.registeredAt;
-		}
+		const auto now = Clock::now();
 		// IsRegistered, not IsPuppet: IsPuppet is true only for players' stand-ins, so every mirrored NPC read as acting here
 		// and its runner's blows on our stand-in were all ignored (the rig, 2026-12-05: taken=0 ignored=27 from a host's raider)
-		return PlayerHits::ActsHere(Puppets::IsRegistered(actor), sincePuppet);
+		bool                           puppet = Puppets::IsRegistered(actor);
+		std::optional<Clock::duration> sincePuppet;
+		if (const auto it = mirrors.find(a_sessionId); puppet && it != mirrors.end() && it->second.registered == actor && it->second.registeredAt) {
+			sincePuppet = now - *it->second.registeredAt;
+		} else if (const auto since = !puppet ? savedPuppets.Held(a_sessionId, OwnerOf(a_sessionId), now) : std::nullopt) {
+			// Let go of for a save and not mirrored again yet: it never acted (PlayerHits::SavedPuppets).
+			puppet = true;
+			sincePuppet = now - *since;
+		}
+		return PlayerHits::ActsHere(puppet, sincePuppet);
 	}
 
 	std::string Describe()

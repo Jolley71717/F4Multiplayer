@@ -98,3 +98,59 @@ TEST("player hits: the server passes on an NPC's blow only from its runner's gam
 	CHECK(!PlayerHits::FromRunner(false, 0, 1));  // nobody runs it: every game's own copy hurts its own player
 	CHECK(PlayerHits::FromRunner(true, 0, 1));    // friendly fire
 }
+
+// Our copy of a raider player 2's game runs, a puppet since t0, is let go of for our save (NpcSync::ReleaseMirrors) at t0 + 60 s.
+// Each test names what the players would see if it failed: every save in a fight left the raider unable to hurt us for the
+// save and a second after it (the blows it struck meanwhile read as made while our copy acted).
+TEST("player hits: a copy let go of for a save is still the puppet it was, so its runner's blows land")
+{
+	using namespace std::chrono_literals;
+	using Clock = PlayerHits::SavedPuppets::Clock;
+	const auto               t0 = Clock::time_point{} + 1h;
+	const auto               saved = t0 + 60s;
+	PlayerHits::SavedPuppets book;
+	book.Released(0x0007BCF4, 2, t0, saved);
+	// The save took 2 s; the backlog of blows comes before our copy is mirrored again: a puppet for a minute, no grace.
+	const auto since = book.Held(0x0007BCF4, 2, saved + 2s);
+	CHECK(since.has_value());
+	CHECK(since && *since == t0);
+	CHECK(since && !PlayerHits::ActsHere(true, saved + 2s - *since));
+	// Mirrored again: a puppet since t0, so no grace starts and the next blow is taken.
+	const auto again = book.Again(0x0007BCF4, 2, saved + 2s);
+	CHECK(again && *again == t0);
+	CHECK(!book.Held(0x0007BCF4, 2, saved + 2s).has_value());  // mirrored now: Puppets says so
+	CHECK(book.Size() == 0);
+	// Not one let go of for a save: it acted, and mirrored again its grace starts now.
+	CHECK(!book.Again(0x0007BCF5, 2, saved + 2s).has_value());
+}
+
+TEST("player hits: a copy let go of for a save acts again when it is let go for a reason of its own")
+{
+	using namespace std::chrono_literals;
+	using Clock = PlayerHits::SavedPuppets::Clock;
+	const auto               t0 = Clock::time_point{} + 1h;
+	const auto               saved = t0 + 60s;
+	PlayerHits::SavedPuppets book;
+	book.Released(1, 2, t0, saved);
+	// Its runner changed meanwhile (our game took it, nobody runs it, or player 3's does): it acts here now.
+	CHECK(!book.Held(1, 0, saved + 1s).has_value());
+	CHECK(!book.Held(1, 3, saved + 1s).has_value());
+	CHECK(book.Held(1, 2, saved + 1s).has_value());
+	// No state came after the save for SAVE_HOLD: its own AI runs it.
+	CHECK(!book.Held(1, 2, saved + PlayerHits::SavedPuppets::SAVE_HOLD).has_value());
+	// Let go after the save (its runner silent, far, or it talks to us): NpcSync forgets it, and it acts.
+	book.Released(2, 2, t0, saved);
+	book.Forget(2);
+	CHECK(!book.Held(2, 2, saved + 1s).has_value());
+	// One still in its grace at the save (mirrored again 0.5 s before it after a stall) keeps that grace.
+	book.Released(3, 2, saved - 500ms, saved);
+	const auto since = book.Held(3, 2, saved + 100ms);
+	CHECK(since && PlayerHits::ActsHere(true, saved + 100ms - *since));
+	// A load or the session's end: nothing kept.
+	book.Clear();
+	CHECK(book.Size() == 0);
+	// Old ones go as new saves come.
+	book.Released(4, 2, t0, saved);
+	book.Released(5, 2, t0, saved + PlayerHits::SavedPuppets::SAVE_HOLD);
+	CHECK(book.Size() == 1);
+}

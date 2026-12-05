@@ -17,17 +17,22 @@
 #               game runs again its raider's blows come again while the VM's copy may still act
 #   stall-vm    the VM's main thread held STALL s: the host's raider keeps hitting the stand-in, its reports come in a burst
 #   takeover    the VM's player shoots the raider (dev click; the VM's game takes it over): the VM's copy acts from then on
+#   save-vm     (not in the default PHASES) the VM's game saves (console save SAVE_NAME, one throwaway save overwritten each
+#               run): its copy is let go of for the save and mirrored again after it, never acting. The host's raider's
+#               blows struck meanwhile must be taken (ignored= stays 0), not counted as the bug's moments
 # A drop of health with no report taken between two reads is the VM's own copy's blow; one with a report taken is the
 # host's. Each phase's line: health lost, reports taken/ignored (and the health they cost, dealt=), the VM's own copies' blows
 # (npcBlowsOnUs=, or the drops with no report on a build without it), and the reads between which BOTH kinds landed while
 # the VM's copy acted (a blow taken twice: the bug's moments).
 # REPRO: YES when a report of the raider's blow was taken while the VM's own copy of it acted and hurt its player (the same
 # NPC's blows from both games). NO when no report was taken while the VM's copy acted, and the plain phase's reports were taken
-# (hits still land). VOID when the raider never hit the VM's player in the plain phase.
+# (hits still land). VOID when the raider never hit the VM's player in the plain phase. With save-vm in PHASES, YES as well when
+# a report was ignored in that phase (the save's copy read as acting: the raider's blows landed zero times).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 CELL=${CELL:-CorvegaAssemblyPlant01}; RAIDER=${RAIDER:-0007BCF4}; PHASE=${PHASE:-15}; STALL=${STALL:-8}
 PHASES=${PHASES:-plain stall-host plain stall-vm plain takeover}
+SAVE_NAME=${SAVE_NAME:-f4mp_repro_npc_blow_once}
 RAIDERS=0001CBED   # RaiderFaction
 AV_HEALTH=000002D4
 run_cap 1200
@@ -86,7 +91,7 @@ for try in 1 2; do
 done
 scene_live "a report of the raider's blow on the VM's stand-in is taken in the VM's game" 20 _hit
 
-BUG=0; TAKEN_PLAIN=0
+BUG=0; TAKEN_PLAIN=0; SAVE_IGNORED=0
 # phase <name>: samples for PHASE s (plus the stall), one line of what came of them
 phase() {
 	local name=$1 h0 h1 n0 n1 a end lost=0 own=0 both=0 rep=0
@@ -105,6 +110,7 @@ phase() {
 		say "  the VM's player shot the raider $k time(s) (dev turnto and click: real fire); who runs it now: player $o (2 = the VM's game)"
 		[ "$o" = 2 ] || say "  note: the VM's game did not take the raider over"
 		;;
+	save-vm) say "  the VM's game saves (console save $SAVE_NAME: a throwaway save, overwritten each run)"; (dc vm "console save $SAVE_NAME" >/dev/null &) ;;
 	esac
 	local hp_a=$h0 n_a=$n0
 	while [ $SECONDS -lt "$end" ]; do
@@ -129,6 +135,11 @@ phase() {
 	say "$name: health lost $lost; reports taken $((t1 - t0)) costing ${dealt}, ignored $((i1 - i0)); the VM's own copies' blows ${blows} (drops with no report: $own); puppet replays on it $((p1 - p0)); reports taken while its own copy of the raider acted: $both"
 	[ "$name" = plain ] && TAKEN_PLAIN=$((TAKEN_PLAIN + t1 - t0))
 	local ownb; ownb=${blows%% *}; [ "$ownb" = - ] && ownb=$own
+	# A save's copy reads as acting for the frames it is let go of, never acting: its reports are taken by design, no bug's moment
+	if [ "$name" = save-vm ]; then
+		SAVE_IGNORED=$((SAVE_IGNORED + i1 - i0))
+		return 0
+	fi
 	[ "$both" -gt 0 ] && [ "$ownb" -gt 0 ] && BUG=$((BUG + both))
 	return 0
 }
@@ -145,5 +156,6 @@ rsince vm all > "$REPRO_OUT/run-vm.log"; rsince host all > "$REPRO_OUT/run-host.
 say "VM log: reports taken $(grep -c 'Session: a hit by .* taken (' "$REPRO_OUT/run-vm.log"), ignored $(grep -c 'Session: a hit by .* ignored' "$REPRO_OUT/run-vm.log"), own copies' blows $(grep -c 'our player was hit by .* acting here' "$REPRO_OUT/run-vm.log"), let go to its own AI $(grep -c "$RAIDER runs its own AI here" "$REPRO_OUT/run-vm.log")"
 say "host log: blows on stand-ins left out (not ours) $(grep -oE 'standInHitsNotOurs=[0-9]+' <<<"$(dc host 'net status')"), server relays refused $(grep -c 'not the runner\|from its runner' "$REPRO_OUT/run-host.log")"
 [ "$TAKEN_PLAIN" -gt 0 ] || verdict VOID "no report of the raider's blows was taken in the plain phases: the scene did not happen"
+[ "$SAVE_IGNORED" -gt 0 ] && verdict YES "the VM's game ignored $SAVE_IGNORED report(s) of the raider's blows around its save, while its copy never acted"
 [ "$BUG" -gt 0 ] && verdict YES "the VM's player took $BUG report(s) of the raider's blows from the host's game while its own copy of the raider acted and hurt it in the same phase"
 verdict NO "no report was taken while the VM's own copy acted; the plain phases' reports were taken ($TAKEN_PLAIN)"

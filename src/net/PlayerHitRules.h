@@ -1,8 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 
 // A hit on our stand-in in a friend's game comes as kPlayerDamaged (Session::ApplyDamageToPlayer): an NPC their game
 // runs struck it there, so our player takes the damage here. Our copy of that NPC never hurts us itself: a copy another
@@ -55,6 +57,71 @@ namespace PlayerHits
 	{
 		return !a_puppet || (a_sincePuppet && *a_sincePuppet < ACTED_GRACE);
 	}
+
+	// Our copies of friends' NPCs let go of for a save only (NpcSync::ReleaseMirrors: no save holds one mirrored). The game
+	// stood still for the save, so none of them acted, while the friends' games ran on: the blows their NPCs struck on our
+	// stand-in meanwhile come in a burst after it, before ours are mirrored again, and then ACTED_GRACE would follow. Read
+	// as acting here, every save in a fight dropped those blows, and a second more: the NPC hurt us zero times. So such a
+	// copy is still the puppet it was, for as long as it was one, until it is mirrored again (Again: no grace starts), let
+	// go of for a reason of its own (Forget: its runner changed, it went silent or far, it talks to us), its runner is no
+	// longer the one it had (Held), or SAVE_HOLD passed. Pure, so it can be tested without the game.
+	class SavedPuppets
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		static constexpr Clock::duration SAVE_HOLD = std::chrono::seconds{ 10 };  // longer than a save and the first states after it
+		static constexpr std::size_t     MAX_KEPT = 1024;                         // a guard
+
+		// The copy of a_id (its runner a_owner, a puppet since a_puppetSince) was let go of for a save at a_now.
+		void Released(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_puppetSince, Clock::time_point a_now)
+		{
+			Expire(a_now);
+			if (entries.size() < MAX_KEPT || entries.contains(a_id)) {
+				entries[a_id] = Entry{ .owner = a_owner, .puppetSince = a_puppetSince, .at = a_now };
+			}
+		}
+
+		// Not mirrored now: since when it counts as a puppet still, if it was let go of only for a save (a_owner: its runner
+		// now, as our table has it; 0 or another than before: it acts).
+		[[nodiscard]] std::optional<Clock::time_point> Held(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_now) const
+		{
+			const auto it = entries.find(a_id);
+			if (it == entries.end() || a_owner == 0 || a_owner != it->second.owner || a_now - it->second.at >= SAVE_HOLD) {
+				return std::nullopt;
+			}
+			return it->second.puppetSince;
+		}
+
+		// Mirrored again (by a_owner): since when it is a puppet, if it was let go of only for a save; else none (it acted: now).
+		std::optional<Clock::time_point> Again(std::uint32_t a_id, std::uint32_t a_owner, Clock::time_point a_now)
+		{
+			const auto held = Held(a_id, a_owner, a_now);
+			entries.erase(a_id);
+			return held;
+		}
+
+		void Forget(std::uint32_t a_id) { entries.erase(a_id); }
+
+		void Expire(Clock::time_point a_now)
+		{
+			std::erase_if(entries, [&](const auto& a_entry) { return a_now - a_entry.second.at >= SAVE_HOLD; });
+		}
+
+		void Clear() { entries.clear(); }
+
+		[[nodiscard]] std::size_t Size() const { return entries.size(); }
+
+	private:
+		struct Entry
+		{
+			std::uint32_t     owner = 0;
+			Clock::time_point puppetSince{};
+			Clock::time_point at{};
+		};
+
+		std::unordered_map<std::uint32_t, Entry> entries;
+	};
 
 	// Whether a blow on a friend's stand-in in our world is passed on to them: our own (friendly fire), or one by an NPC our
 	// game runs (a_owner the player whose game runs it as our table has it, a_local ours), or by a spawn of our own (only

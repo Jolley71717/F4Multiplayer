@@ -126,7 +126,7 @@ namespace NpcSync
 
 	// Whether our game's copy of an NPC (by its session id) runs its own AI here, so its own blows hurt our player: we run
 	// it, nobody does, or it is let go while its runner is silent; or it became a puppet less than PlayerHits::ACTED_GRACE
-	// ago. Main thread.
+	// ago. One let go of only for a save (ReleaseMirrors) is still the puppet it was (PlayerHits::SavedPuppets). Main thread.
 	[[nodiscard]] bool ActsHere(std::uint32_t a_sessionId);
 
 	std::string Describe();
