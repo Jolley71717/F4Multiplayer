@@ -115,6 +115,7 @@ namespace Spawns
 		// by spawn id, the encounter quest each of our offered actors is of, so its grant can take its number.
 		Encounters::Book                                 encounters;
 		std::unordered_map<std::uint32_t, std::uint64_t> theirSeq;
+		std::unordered_map<std::uint32_t, Clock::time_point> theirHeard;  // ... and when it came (Encounters::RIVAL_SETTLE)
 		std::unordered_map<std::uint32_t, std::uint32_t> offeredEncounter;
 		// Of those, the ones offered calm (neither fighting nor hostile), by spawn id: at most Encounters::MAX_CALM at once,
 		// so a fight's spawns are never refused for a crowd of bystanders; our calm actors held back for it, each noted once.
@@ -1015,9 +1016,20 @@ namespace Spawns
 			return name ? Encounters::KindOf(name) : Encounters::Kind::kUnknown;
 		}
 
+		// Friends' encounter spawns as the book judges them: each of its quest's kind, whether its actor is a named character
+		// (one of it in the world: our run of its encounter gives way to an earlier one anywhere in the place), and when it came.
 		std::vector<Encounters::Theirs> TheirEncounters()
 		{
-			return Encounters::TheirsOf(theirs, theirSeq, EncounterKind);
+			auto out = Encounters::TheirsOf(theirs, theirSeq, EncounterKind);
+			for (auto& one : out) {
+				const auto copy = theirs.Find(one.spawnId);
+				const auto npc = copy ? RE::TESForm::GetFormByID<RE::TESNPC>(copy->spawn.base) : nullptr;
+				one.unique = npc && npc->IsUnique();
+				if (const auto heard = theirHeard.find(one.spawnId); heard != theirHeard.end()) {
+					one.heard = heard->second;
+				}
+			}
+			return out;
 		}
 
 		// Friends' live spawns our book holds as the host's game's settlers (SettlerSpawns.h), for the dev line.
@@ -1071,8 +1083,9 @@ namespace Spawns
 				pendingStops.push_back({ a_quest, a_now });
 			}
 			++encountersStopped;
-			REX::INFO("Encounters: our {:08X} '{}' is stopped: player {}'s encounter {:08X} '{}' (their {:08X}) already runs {:.0f} units from it, and was first", a_quest, QuestName(a_quest), a_rival.player,
-				a_rival.quest, QuestName(a_rival.quest), a_rival.spawnId, a_rival.distance);
+			REX::INFO("Encounters: our {:08X} '{}' is stopped: player {}'s encounter {:08X} '{}' (their {:08X}) already runs {:.0f} units from it, and was first{}", a_quest, QuestName(a_quest), a_rival.player,
+				a_rival.quest, QuestName(a_rival.quest), a_rival.spawnId, a_rival.distance,
+				a_rival.same ? " (the same encounter there, or its named character anywhere: ours gives way whatever its window)" : "");
 		}
 
 		// An actor of a run of ours we stopped (a_quest, for the log) is removed: disabled now and deleted a moment later
@@ -2062,7 +2075,10 @@ namespace Spawns
 				}
 				encounterActors.try_emplace(local, a_actor->GetHandle());
 			}
-			if (encounters.MayStop(encounter.quest, now, { .unsettled = settleRuns })) {
+			// Judged at every look while the run is known and not stopped: inside its window it gives way to any earlier
+			// encounter near it, and past it (or settled, or hurt) still to an earlier run of the same encounter at its spot, or
+			// of a named character's anywhere (Encounters::Book::RivalOf).
+			if (!settleRuns && encounters.Knows(encounter.quest) && !encounters.IsStopped(encounter.quest, now)) {
 				const Encounters::Holds holds{ .unsettled = settleRuns, .talking = PlayerInTalk() };
 				if (const auto rival = encounters.RivalOf(encounter.quest, TheirEncounters(), now, holds)) {
 					StopEncounter(encounter.quest, *rival, now);
@@ -2405,6 +2421,7 @@ namespace Spawns
 			// Its number in the server's order (Encounters.h): the same in every game, so two games that rolled encounters at
 			// one spot agree on which was first.
 			theirSeq[a_spawn.refId] = encounters.Next();
+			theirHeard[a_spawn.refId] = Clock::now();
 			const bool encounter = a_spawn.kind == Protocol::SpawnKind::kEncounter;
 			const bool settler = SettlerSpawns::IsSettler(a_spawn.kind);
 			encountersReceived += encounter;
@@ -2671,6 +2688,9 @@ namespace Spawns
 				SettleRunning(Clock::now());
 			}
 			encounters.Ran(Clock::now());  // a loading screen or a stall since the last frame is not counted by the windows
+			if (!settleRuns) {
+				encounters.Talking(PlayerInTalk(), Clock::now());  // nor is our player's time in a conversation or a scene
+			}
 			StopPending();
 			CheckRuns(Clock::now());
 			TakeHits();
@@ -2843,6 +2863,7 @@ namespace Spawns
 		std::erase_if(yielding, [&](const auto& a_entry) { return now - a_entry.second.since >= YIELD_WAIT; });
 		std::erase_if(keptClear, [&](std::uint32_t a_id) { return !theirs.Find(a_id); });
 		std::erase_if(theirSeq, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
+		std::erase_if(theirHeard, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(offeredEncounter, [&](const auto& a_entry) { return !ours.Holds(a_entry.first); });
 	}
 
@@ -3054,6 +3075,7 @@ namespace Spawns
 			encounters.LeftSession(Clock::now(), a_lastHeard, unstopped);
 		}
 		theirSeq.clear();
+		theirHeard.clear();
 		offeredEncounter.clear();
 		calmOffered.clear();
 		shareSettle.Clear();
