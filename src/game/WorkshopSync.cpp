@@ -1254,14 +1254,14 @@ namespace WorkshopSync
 				copyList.assign(copyIds.begin(), copyIds.end());
 			}
 			for (const auto id : copyList) {
-				const auto copy = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				if (const auto bench = copy ? BenchOf(*copy) : nullptr) {
 					powerBenches.insert(bench->GetFormID());
 				}
 			}
 			std::vector<RE::TESObjectREFR*> benches;
 			for (const auto id : powerBenches) {
-				if (const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id); WorkshopDataOf(bench)) {
+				if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(id); WorkshopDataOf(bench)) {
 					benches.push_back(bench);
 				}
 			}
@@ -1294,7 +1294,7 @@ namespace WorkshopSync
 		{
 			WorkshopPower::Links LinksOf(std::uint32_t a_id)
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 				if (!ref) {
 					return {};
 				}
@@ -1397,7 +1397,7 @@ namespace WorkshopSync
 						return true;
 					}
 				}
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 				return ref && InGraveyard(ref);
 			}
 		};
@@ -5480,7 +5480,7 @@ namespace WorkshopSync
 			if (Held(*ref)) {
 				return false;
 			}
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
 			if (a_pending.reported) {
 				// Kept as ours once (no answer in time), and asked again after a link failure: the host's game made it after all.
 				switch (SharedWorkshop::OnHostsMade(KeptStateOf(a_piece))) {
@@ -5554,7 +5554,7 @@ namespace WorkshopSync
 			if (kept == keptOwnPieces.end()) {
 				return SharedWorkshop::KeptNow::kGone;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_piece);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece);
 			if (!ref || ref->IsDeleted() || ref->IsDisabled() || IsCopy(ref) || BenchOf(*ref) == nullptr) {
 				return SharedWorkshop::KeptNow::kGone;
 			}
@@ -5570,8 +5570,8 @@ namespace WorkshopSync
 		// or unanswered, both stand, said (WithdrawAnswered).
 		void WithdrawHosts(const SharedWorkshop::Pending& a_pending, const Key& a_hosts, const char* a_when)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.piece);
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.piece);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
 			if (ref && bench) {
 				ReportRef(ref, bench, Protocol::WorkshopOp::kPlaced);
 			}
@@ -7709,7 +7709,7 @@ namespace WorkshopSync
 			const auto  named = SharedWorkshop::Strays(engine.Grids(), madeHere);
 			for (const auto id : named) {
 				++straysFound;
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 				REX::WARN("WorkshopSync: {}: a grid of ours still names {:08X}, our piece the host's game took over (or our wire taken off): taken off again{}", a_when, id,
 					ref ? "" : " (no reference under its ID now)");
 				if (ref) {
@@ -7726,7 +7726,7 @@ namespace WorkshopSync
 			if (!ref || ref->IsDeleted() || IsCopy(ref.get())) {
 				return;
 			}
-			const auto bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_pending.bench);
+			const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_pending.bench);
 			NotifyDestroyed(bench ? bench : BenchOf(*ref), *ref);
 			Unbuild(*ref, bench ? bench : BenchOf(*ref), true);
 			// Buried with its record dropped, its id may name another form once it is gone: the destroyed event above took it
@@ -7905,7 +7905,7 @@ namespace WorkshopSync
 					return true;
 				}
 				const auto  ref = a_making.ref.get();
-				const auto  bench = RE::TESForm::GetFormByID<RE::TESObjectREFR>(request.workshop);
+				const auto  bench = SaveGuard::LookUp<RE::TESObjectREFR>(request.workshop);
 				if (request.op == Protocol::WorkshopRequestOp::kBuild && ref && bench && ref->Get3D()) {
 					const auto steps = FinishPiece(*ref, *bench);
 					REX::INFO("WorkshopSync: save: {:08X} built for player {} finished before it: {}", ref->GetFormID(), request.playerId, steps);

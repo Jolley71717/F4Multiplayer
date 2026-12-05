@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -202,6 +204,106 @@ namespace ThroughSave
 	private:
 		mutable std::mutex lock;
 		std::vector<Ptr>*  waiting = new std::vector<Ptr>();  // never deleted (above)
+	};
+
+	// A reference's count of strong references (BSHandleRefObject::refCount): the low 10 bits; the bits above are the
+	// engine's own (the handle's), never touched here.
+	inline constexpr std::uint32_t REF_COUNT_MASK = 0x3FF;
+
+	// The count word with one more strong reference, or nothing when none may be taken: at 0 the reference is being
+	// destroyed (or not handed out yet), and one more would bring it back from the dead; at the most the 10 bits hold, one
+	// more would spill into the engine's bits.
+	[[nodiscard]] constexpr std::optional<std::uint32_t> OneMore(std::uint32_t a_word)
+	{
+		const auto count = a_word & REF_COUNT_MASK;
+		if (count == 0 || count == REF_COUNT_MASK) {
+			return std::nullopt;
+		}
+		return a_word + 1;
+	}
+
+	// A strong reference taken only from a count above 0 (SaveGuard's pin): a compare-and-swap, so a count that reaches 0
+	// meanwhile (the last holder let go, the destructor on its way) is never raised again. Whoever holds the forms' map's read
+	// lock while calling this knows the reference is not destroyed under it: ~TESForm takes the map's write lock first, and
+	// only after its count reached 0, which this never raises from.
+	[[nodiscard]] inline bool TryPin(std::uint32_t& a_word)
+	{
+		std::atomic_ref<std::uint32_t> word{ a_word };
+		auto                           seen = word.load();
+		while (const auto next = OneMore(seen)) {
+			if (word.compare_exchange_weak(seen, *next)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// The strong references a save's own work takes as it reads references (SaveGuard::SaveWork, LookUp, HoldForWork), one
+	// list per thread: the thread that runs the work, the main thread or the save's own, holds every reference it read
+	// until the work ends, so the main thread, running on beside a save's thread, frees none of them under a reader. Who lets
+	// go of them then is the owner's to say (SaveGuard: at once on the main thread, handed to it otherwise). One list open
+	// on a thread at a time: a second scope opened inside the first is inert, and the first keeps them all. Each reference
+	// is held once however often it is read (Holds, by its address: held, its memory is never another's), so a workbench
+	// read for each of its pieces never runs its count up to the most its 10 bits hold.
+	template <class Ptr>
+	class Pins
+	{
+	public:
+		Pins() :
+			active(Open() == nullptr)
+		{
+			if (active) {
+				Open() = this;
+			}
+		}
+		Pins(const Pins&) = delete;
+		Pins& operator=(const Pins&) = delete;
+		~Pins() { static_cast<void>(Close()); }
+
+		[[nodiscard]] bool Active() const { return active; }
+
+		// Whether the reference at a_key is held here already.
+		[[nodiscard]] bool Holds(const void* a_key) const { return a_key && keys.contains(a_key); }
+
+		// A strong reference to the one at a_key, held until Close. One held already is not held twice (a_ptr goes).
+		void Add(const void* a_key, Ptr&& a_ptr)
+		{
+			if (!a_key || Holds(a_key)) {
+				return;
+			}
+			list.push_back(std::move(a_ptr));
+			keys.insert(a_key);
+		}
+
+		[[nodiscard]] std::size_t Size() const { return list.size(); }
+
+		// The list closed (nothing is added to it from here on, on this thread or any), and what it held, for the owner to
+		// let go of: closed first, so a destructor run by that let-go that reads a reference again takes no pin into a list
+		// being emptied.
+		[[nodiscard]] std::vector<Ptr> Close()
+		{
+			if (!active) {
+				return {};
+			}
+			active = false;
+			Open() = nullptr;
+			keys.clear();
+			return std::exchange(list, {});
+		}
+
+		// The list open on the calling thread, or null.
+		[[nodiscard]] static Pins* Current() { return Open(); }
+
+	private:
+		static Pins*& Open()
+		{
+			thread_local Pins* open = nullptr;
+			return open;
+		}
+
+		std::vector<Ptr>                list;
+		std::unordered_set<const void*> keys;
+		bool                            active;
 	};
 
 	// The references kept through the last saves (the newest SIZE), for the log of a broken form a sweep meets: whether

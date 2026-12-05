@@ -556,7 +556,7 @@ namespace NpcSync
 			// MirrorFrames::LeaveAll took every mirror out of its copy just before. (One silent in its copy is held a while
 			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
-			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
+			if (SaveGuard::LookUp<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				// Lying down for its runner's (CopyDown): up first, as its own AI won't be kept down by us (before a save too: no
 				// save holds our hold of it). The next state that says down lays it down again. Not when its runner changed (ours
 				// to run now, or nobody's): it stays down as it is, and ReleaseNpc ends our hold of it (its own essential override

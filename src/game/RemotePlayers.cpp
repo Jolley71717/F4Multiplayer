@@ -242,7 +242,7 @@ namespace RemotePlayers
 		// is still under its id.
 		void LetGoOfLost(std::uint32_t a_id)
 		{
-			if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id); ref && SaveGuard::Placed(ref) && !lostOnWayOut.Has(a_id, ref)) {
+			if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id); ref && SaveGuard::Placed(ref) && !lostOnWayOut.Has(a_id, ref)) {
 				lostOnWayOut.Add(a_id, ref);
 				++lostKept;
 			}
@@ -515,9 +515,11 @@ namespace RemotePlayers
 			return tag;
 		}
 
+		// The raw pointer outlives the handle's strong reference: in a save's work (SaveGuard::SaveWork, maybe on the save's own
+		// thread) it is held until the work ends, so DespawnAll's reads of it never meet it freed.
 		RE::Actor* GetActor(const RemotePlayer& a_player)
 		{
-			const auto ref = a_player.actor.get();
+			const auto ref = SaveGuard::HoldForWork(a_player.actor.get());
 			if (!ref || ref->IsDeleted()) {
 				return nullptr;
 			}

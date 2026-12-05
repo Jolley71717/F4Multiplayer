@@ -89,6 +89,12 @@ namespace SaveGuard
 		std::uint32_t     letGoWhileKept = 0;    // kept, and let go of by the engine while kept: taken out of the forms' map after (TakeOutLetGo)
 		std::uint32_t     letGoWhileKeptTold = 0;
 		ThroughSave::History keptHistory;        // what the last saves kept, for the log of a broken entry
+		std::uint32_t     pinsRefused = 0;       // a reference a save's work read off the main thread, on its way out (its count 0): passed over
+		std::uint32_t     readHanded = 0;        // times a save's work on its own thread handed the references it read to the main thread
+
+		// A strong reference a save's work took as it read (SaveWork, LookUp, HoldForWork), and the per-thread list of them.
+		using Pinned = RE::NiPointer<RE::TESObjectREFR>;
+		using WorkPins = ThroughSave::Pins<Pinned>;
 
 		// Each reference kept through the save, held (a strong reference) until its flag is off (ThroughSave.h): freed with
 		// the flag, the engine would leave it in the forms' map. Never destroyed: nothing is let go of into the game at exit.
@@ -194,7 +200,7 @@ namespace SaveGuard
 		// The base of the reference under the id now (0 when it has none), or nothing when there is no reference.
 		std::optional<std::uint32_t> BaseNow(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = LookUp(a_id);
 			if (!ref) {
 				return std::nullopt;
 			}
@@ -306,7 +312,7 @@ namespace SaveGuard
 		{
 			SaveStrays::Remains remains;
 			const auto          it = noted.find(a_id);
-			const auto          ref = it != noted.end() ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) : nullptr;
+			const auto          ref = it != noted.end() ? LookUp(a_id) : nullptr;
 			const auto          base = ref ? ref->GetObjectReference() : nullptr;
 			if (!base) {
 				return remains;
@@ -615,7 +621,7 @@ namespace SaveGuard
 		{
 			buried.KeepUnless(
 				[](std::uint32_t a_id) {
-					const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+					const auto ref = LookUp(a_id);
 					if (!ref || !WorkshopSync::PlayersOwnPiece(*ref)) {
 						return false;
 					}
@@ -661,7 +667,7 @@ namespace SaveGuard
 		SaveStrays::Origin OriginOf(std::uint32_t a_id, std::uint32_t a_base)
 		{
 			SaveStrays::Origin origin{ .base = a_base };
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+			const auto actor = LookUp<RE::Actor>(a_id);
 			if (!actor || !actor->extraList) {
 				return origin;
 			}
@@ -738,16 +744,43 @@ namespace SaveGuard
 				a_id, at, a_vtable, static_cast<std::uint32_t>(flagsAndId), (flagsAndId & ThroughSave::TEMPORARY) != 0, static_cast<std::uint32_t>(flagsAndId >> 32), (typeWord >> 16) & 0xFF, cell, history, brokenForms);
 		}
 
+		// Under the forms' map's read lock: a_ref held in a_pins (once: one held there already is not held again), the strong
+		// reference taken only from a count above 0 (ThroughSave::TryPin). The lock keeps it from being destroyed meanwhile
+		// (~TESForm takes it out of the map under the write lock, after its count reached 0, which the pin never raises
+		// from). False for one on its way out.
+		bool PinLocked(RE::TESObjectREFR* a_ref, WorkPins& a_pins)
+		{
+			if (a_pins.Holds(a_ref)) {
+				return true;
+			}
+			auto& count = static_cast<RE::BSHandleRefObject*>(a_ref)->refCount;
+			if (!ThroughSave::TryPin(count)) {
+				return false;
+			}
+			Pinned held{ a_ref };                                  // the pointer's own reference...
+			std::atomic_ref<std::uint32_t>{ count }.fetch_sub(1);  // ...in place of the pin's: one in all, never the last
+			a_pins.Add(a_ref, std::move(held));
+			return true;
+		}
+
+		void LetGoOfRead(std::vector<Pinned>&& a_read);
+
 		// The created references in no cell (only those can be strays: with a cell, that is what the engine saves them
 		// under), of every kind, as the mod places frame copies and lights besides stand-ins, and the engine's save
 		// crashes on any created reference with a record and neither a cell nor a worldspace, whoever placed it. Which
 		// of them are strays, and whose, is SaveStrays::Book's to say.
+		// Picked under the forms' lock, each held there (PinLocked), and looked at after the lock is let go: the anchor reads
+		// extra data, which has a lock of its own. Held, as a save's work may run on the save's own thread, beside a main
+		// thread that frees a reference its cell lets go of: those in no cell, the very ones picked here, are the likeliest.
+		// Checked alive and then called into, unheld, one could be freed in between (the anchor's virtual call into freed
+		// memory, as GitHub #756's crash). Inside a save's work the holds are the work's (SaveWork); otherwise this sweep's
+		// own, let go of as it ends.
 		std::vector<SaveStrays::Found> Sweep()
 		{
 			++searches;
-			// Picked under the forms' lock and looked at after it is let go: the anchor reads extra data, which has a
-			// lock of its own.
-			std::vector<std::uint32_t> loose;
+			std::vector<std::pair<std::uint32_t, RE::TESObjectREFR*>> loose;
+			WorkPins                                                  own;  // inert inside a save's work: what is read goes to the work's
+			auto&                                                     pins = *WorkPins::Current();
 			struct Broken
 			{
 				std::uint32_t  id;
@@ -773,7 +806,13 @@ namespace SaveGuard
 						continue;
 					}
 					if (const auto ref = form->As<RE::TESObjectREFR>(); ref && !ref->GetParentCell()) {
-						loose.push_back(id);
+						// One on its way out (its count 0) is passed over off the main thread: nothing would keep it from being
+						// freed under the reads below. On the main thread nothing frees it meanwhile, and it is read as before.
+						if (PinLocked(ref, pins) || MainThread::IsMain()) {
+							loose.emplace_back(id, ref);
+						} else {
+							++pinsRefused;
+						}
 					}
 				}
 			}
@@ -781,14 +820,18 @@ namespace SaveGuard
 				TellBroken(entry.id, entry.form, entry.vtable);
 			}
 			std::vector<SaveStrays::Found> found;
-			for (const auto id : loose) {
+			for (const auto& [id, ref] : loose) {
+				// Still the map's under its id: one the engine let go of since (out of the map, its id 0) is the cell's no more,
+				// and its id may name another reference by now. Compared, not read through.
 				const auto form = RE::TESForm::GetFormByID(id);
-				if (std::uintptr_t vtable = 0; form && !LiveForm(form, vtable)) {
-					TellBroken(id, form, vtable);  // freed since it was picked
+				if (form != ref) {
 					continue;
 				}
-				const auto ref = form ? form->As<RE::TESObjectREFR>() : nullptr;
-				if (!ref || ref->GetParentCell()) {
+				if (std::uintptr_t vtable = 0; !LiveForm(form, vtable)) {
+					TellBroken(id, form, vtable);  // freed since it was picked (one not held: never, held)
+					continue;
+				}
+				if (ref->GetParentCell()) {
 					continue;
 				}
 				const auto base = ref->GetObjectReference();
@@ -799,6 +842,7 @@ namespace SaveGuard
 					.seen = { .inCell = false, .hasBase = base != nullptr, .deleted = ref->IsDeleted(), .anchored = Anchored(ref) },
 				});
 			}
+			LetGoOfRead(own.Close());  // inside a save's work, nothing: its holds are the work's
 			return found;
 		}
 
@@ -811,7 +855,7 @@ namespace SaveGuard
 		// The form type and flags of the reference under the id, for the log.
 		std::pair<std::uint32_t, std::uint32_t> FormInfo(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = LookUp(a_id);
 			return ref ? std::pair{ static_cast<std::uint32_t>(std::to_underlying(ref->GetFormType())), ref->formFlags } : std::pair{ 0u, 0u };
 		}
 		std::string Describe(const SaveStrays::Found& a_c, bool a_hasChanges)
@@ -887,6 +931,27 @@ namespace SaveGuard
 			return *handed;
 		}
 
+		// What a save's work (or a sweep outside one) held as it read, let go of: on the main thread at once; on any other
+		// handed to the main thread as TakeFlagsOff's holds are (HandedOver), so no destructor of one runs beside the main
+		// thread's own work on its cell. Never throws: a hand-over that cannot be made lets go here, as before the holds.
+		void LetGoOfRead(std::vector<Pinned>&& a_read)
+		{
+			if (a_read.empty() || MainThread::IsMain()) {
+				a_read.clear();
+				return;
+			}
+			const auto count = a_read.size();
+			try {
+				HandedOver().Add(std::move(a_read));
+				++readHanded;
+				REX::INFO("SaveGuard: the save's work ran off the main thread; the {} reference(s) it read, held meanwhile, are handed to the main thread ({} time(s))", count,
+					readHanded);
+			} catch (...) {
+				REX::ERROR("SaveGuard: the {} reference(s) a save's work read could not be handed to the main thread; let go of here", count);
+			}
+			a_read.clear();
+		}
+
 		// A reference kept through the save that the engine let go of while it had the flag (its cell unloaded, or it was
 		// deleted: ThroughSave::LetGoWhileKept), its flag off now: the engine's two steps that the flag made it skip, done
 		// again under the id it was kept under. Put back under that id, RemoveFromDataStructures takes it out of the forms'
@@ -922,7 +987,7 @@ namespace SaveGuard
 				// the id reset and DespawnAll must not meet a reference we still hold. Taken out under the lock, so none is let go
 				// of twice.
 				const auto earlier = HandedOver().TakeAll();
-				REX::INFO("SaveGuard: {} reference(s) held through a save, handed over by its thread, are let go of now{}", earlier.size(),
+				REX::INFO("SaveGuard: {} reference(s) held through a save or read by its work, handed over by its thread, are let go of now{}", earlier.size(),
 					MainThread::IsMain() ? "" : " (before a load, on its thread)");
 			}
 			if (throughSave.Empty() && held.empty()) {
@@ -982,6 +1047,52 @@ namespace SaveGuard
 				REX::WARN("SaveGuard: {} of the {} reference(s) kept through the save are no longer there after it", kept - back.size(), kept);
 			}
 		}
+	}
+
+	SaveWork::SaveWork() = default;
+
+	SaveWork::~SaveWork()
+	{
+		LetGoOfRead(pins.Close());  // closed first: a destructor that reads a reference again takes no hold into it
+	}
+
+	RE::TESObjectREFR* LookUp(std::uint32_t a_id)
+	{
+		const auto pins = WorkPins::Current();
+		if (!pins) {
+			return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+		}
+		const auto& [map, lock] = RE::TESForm::GetAllForms();
+		const RE::BSAutoReadLock l{ lock };
+		if (!map) {
+			return nullptr;
+		}
+		const auto it = map->find(a_id);
+		const auto form = it != map->end() ? it->second : nullptr;
+		// A map entry that is freed memory (GitHub #756, #810) is never read past its first word, nor held.
+		if (std::uintptr_t vtable = 0; !form || !LiveForm(form, vtable)) {
+			return nullptr;
+		}
+		const auto ref = form->As<RE::TESObjectREFR>();
+		if (!ref) {
+			return nullptr;
+		}
+		// On its way out (its count 0): off the main thread nothing would keep it from being freed under the reader, so it is
+		// not there for the work; on the main thread nothing frees it meanwhile, and it is read as before.
+		if (PinLocked(ref, *pins) || MainThread::IsMain()) {
+			return ref;
+		}
+		++pinsRefused;
+		return nullptr;
+	}
+
+	RE::TESObjectREFR* HoldForWork(RE::NiPointer<RE::TESObjectREFR> a_ref)
+	{
+		const auto ref = a_ref.get();
+		if (const auto pins = WorkPins::Current(); ref && pins) {
+			pins->Add(ref, std::move(a_ref));  // one held already is not held twice
+		}
+		return ref;
 	}
 
 	bool KeepThroughSave(RE::TESObjectREFR* a_ref)
@@ -1358,8 +1469,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={} letGoWhileKept={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={} letGoWhileKept={} readHanded={} pinsRefused={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted, letGoWhileKept);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted, letGoWhileKept, readHanded, pinsRefused);
 	}
 }

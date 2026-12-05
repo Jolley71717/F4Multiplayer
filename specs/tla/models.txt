@@ -86,6 +86,8 @@ SavePath_Fix764.cfg               SavePath     5   pass
 SavePath_Door.cfg                 SavePath     1   violates NoCrash
 SavePath_Door3.cfg                SavePath     1   violates NoCrash
 SavePath_Door4.cfg                SavePath     2   violates NoCrash
+SavePath_DespawnRead.cfg          SavePath     1   violates NoCrash
+SavePath_SweepRead.cfg            SavePath     1   violates NoCrash
 SavePath_FixPin.cfg               SavePath     1   pass
 SavePath_OffMain.cfg              SavePath     1   violates FreedOnMain
 SavePath_FixMainRelease.cfg       SavePath     1   pass

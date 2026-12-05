@@ -41,6 +41,7 @@
 #include "game/RackDisplays.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
@@ -1574,7 +1575,7 @@ namespace WorldSync
 				// A container a player built, ours or our copy of a friend's (BuiltHolders): a container that keeps what is put
 				// in it (storage: never a roll of loot), shared as a plugin's chest is.
 				if (Protocol::IsBuiltHolderRef(a_id)) {
-					if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id); ref && WorkshopSync::BuiltContainerKey(*ref)) {
+					if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id); ref && WorkshopSync::BuiltContainerKey(*ref)) {
 						facts.kind = Holder::kContainer;
 						facts.storage = true;
 						return facts;
@@ -1583,7 +1584,7 @@ namespace WorldSync
 				facts.kind = a_id == Protocol::PLAYER_REF_ID ? Holder::kPlayer : Holder::kRuntime;
 				return facts;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (!ref || ref->IsDeleted()) {
 				return facts;
 			}
@@ -1723,7 +1724,7 @@ namespace WorldSync
 			// Containers players built (BuiltHolders): the piece one of ours is, and our copy of a friend's piece.
 			std::optional<BuiltHolders::Key> BuiltKeyOf(std::uint32_t a_holder) override
 			{
-				const auto ref = Protocol::IsBuiltHolderRef(a_holder) ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder) : nullptr;
+				const auto ref = Protocol::IsBuiltHolderRef(a_holder) ? SaveGuard::LookUp<RE::TESObjectREFR>(a_holder) : nullptr;
 				const auto key = ref ? WorkshopSync::BuiltContainerKey(*ref) : std::nullopt;
 				return key ? std::optional{ BuiltHolders::Key{ key->first, key->second } } : std::nullopt;
 			}
@@ -1746,7 +1747,7 @@ namespace WorldSync
 			std::vector<LootSync::Stack> Stacks(std::uint32_t a_holder) override
 			{
 				std::vector<LootSync::Stack> stacks;
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				const auto list = ref && !ref->IsDeleted() ? ref->inventoryList : nullptr;
 				if (!list) {
 					return stacks;
@@ -1776,7 +1777,7 @@ namespace WorldSync
 
 			bool QuestAlias(std::uint32_t a_holder, std::uint32_t a_item) override
 			{
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_holder);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_holder);
 				const auto item = RE::TESForm::GetFormByID(a_item);
 				return ref && item && HoldsAsQuestItem(ref, item);
 			}
@@ -1882,7 +1883,7 @@ namespace WorldSync
 			for (const auto id : a_deaths) {
 				// Gone down, not dead: it gets up again (Dogmeat at the end of his health). Never reported, nor known dead
 				// here: the session would have it dead for good.
-				if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(id); actor && GetsUp(actor)) {
+				if (const auto actor = SaveGuard::LookUp<RE::Actor>(id); actor && GetsUp(actor)) {
 					if (++downNotDead <= 20) {
 						REX::INFO("WorldSync: {:08X} went down but gets up again; not reported dead", id);
 					}
@@ -1896,7 +1897,7 @@ namespace WorldSync
 					if (KilledByUs(a_killers, id)) {
 						NpcSync::OnLocalInteraction(id);
 					}
-					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
+					const auto corpse = SaveGuard::LookUp<RE::Actor>(id);
 					const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};  // a script can kill one with no 3D
 					const auto credit = NpcHold::CreditOf(KilledByUs(a_killers, id), friendsBlows.On(id, Clock::now()), friendsBlows.FelledByTheirNpc(id, Clock::now()));
 					ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });
@@ -1906,7 +1907,7 @@ namespace WorldSync
 					}
 				} else if (const auto fell = dead.TakeFell(id)) {
 					// Its death event, the fall over: the same death once more, not a kill, if the corpse lies elsewhere now.
-					const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(id);
+					const auto corpse = SaveGuard::LookUp<RE::Actor>(id);
 					if (corpse && corpse->Get3D() && corpse->data.location.GetDistance(RE::NiPoint3{ (*fell)[0], (*fell)[1], (*fell)[2] }) > CORPSE_SLACK) {
 						const auto& at = corpse->data.location;
 						ReportDead({ .refId = id, .x = at.x, .y = at.y, .z = at.z });
@@ -1992,7 +1993,7 @@ namespace WorldSync
 					}
 					continue;
 				}
-				const auto corpse = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto corpse = SaveGuard::LookUp<RE::Actor>(local);
 				const auto at = corpse && corpse->Get3D() ? corpse->data.location : RE::NiPoint3{};
 				const auto credit = NpcHold::CreditOf(byUs, friendsBlow, friendsNpc);
 				ReportDead({ .refId = id, .killed = credit.killed, .x = at.x, .y = at.y, .z = at.z, .killerId = credit.killerId });

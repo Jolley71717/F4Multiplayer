@@ -181,7 +181,7 @@ namespace MirrorFrames
 		// it is left as it is, tried again next frame.
 		void GetOut(std::uint32_t a_id, Entry& a_entry, std::string_view a_why, std::chrono::milliseconds a_wait, bool a_leaving)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
 			const auto copy = CopyOf(a_entry, actor);
 			const bool inCopy = actor && copy && Equipment::InPowerArmor(actor) && Equipment::PowerArmorFrameOf(actor).get() == copy.get();
 			const bool down = inCopy && IsDown(actor);

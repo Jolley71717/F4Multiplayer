@@ -18,6 +18,7 @@
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RollingLog.h"
+#include "game/SaveGuard.h"
 #include "game/ThrowReplays.h"
 #include "game/Traps.h"
 
@@ -1823,7 +1824,7 @@ namespace WeaponFire
 		RE::Actor* CopyOf(std::uint32_t a_id)
 		{
 			const auto local = NpcSync::LocalRef(a_id);
-			const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			return actor && !actor->IsDeleted() ? actor : nullptr;
 		}
 

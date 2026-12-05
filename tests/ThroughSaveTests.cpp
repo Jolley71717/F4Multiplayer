@@ -2,8 +2,10 @@
 
 #include "game/ThroughSave.h"
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <initializer_list>
 #include <unordered_map>
 #include <vector>
@@ -391,4 +393,110 @@ TEST("through save: holds still handed over when the list goes (a quit, no frame
 	// Leaked on purpose: the one only the list held is never freed, and the other is still held there as well.
 	CHECK(freed == 0);
 	CHECK(kept.use_count() == 2);
+}
+
+TEST("through save: a pin is taken only from a count above 0, and never touches the engine's bits above the count")
+{
+	static_assert(!ThroughSave::OneMore(0).has_value());                                // being destroyed: never raised again
+	static_assert(ThroughSave::OneMore(1) == 2u);
+	static_assert(ThroughSave::OneMore(0x400 | 3) == (0x400u | 4));                      // the handle's bit kept as it is
+	static_assert(!ThroughSave::OneMore(0x400).has_value());                             // the bit set, the count 0
+	static_assert(!ThroughSave::OneMore(ThroughSave::REF_COUNT_MASK).has_value());       // full: one more would spill
+	static_assert(!ThroughSave::OneMore(0x400 | ThroughSave::REF_COUNT_MASK).has_value());
+
+	std::uint32_t word = 0x400 | 1;
+	CHECK(ThroughSave::TryPin(word));
+	CHECK(word == (0x400u | 2));
+	std::uint32_t dying = 0x400;
+	CHECK(!ThroughSave::TryPin(dying));
+	CHECK(dying == 0x400u);
+	std::uint32_t full = ThroughSave::REF_COUNT_MASK;
+	CHECK(!ThroughSave::TryPin(full));
+	CHECK(full == ThroughSave::REF_COUNT_MASK);
+}
+
+TEST("through save: pins raced by the last let-go either hold the reference or find it gone, never bring it back")
+{
+	// One holder lets go (1 -> 0: the destructor's turn) while another thread pins: the pin wins (2, then 1 after the
+	// let-go) or finds 0 and takes nothing. Never a pin on a count that reached 0.
+	for (int round = 0; round < 500; ++round) {
+		std::uint32_t word = 1;
+		bool          pinned = false;
+		std::thread   pinner([&] { pinned = ThroughSave::TryPin(word); });
+		std::thread   holder([&] { std::atomic_ref<std::uint32_t>{ word }.fetch_sub(1); });
+		pinner.join();
+		holder.join();
+		if (pinned) {
+			CHECK(word == 1u);  // the pin's reference is all that is left: the reference was never at 0 under it
+		} else {
+			CHECK(word == 0u);
+		}
+	}
+}
+
+namespace
+{
+	using TestPins = ThroughSave::Pins<std::shared_ptr<Probe>>;
+}
+
+TEST("through save: a save's work holds what it reads until it ends, each reference once, on its own thread only")
+{
+	int  freed = 0;
+	auto a = std::make_shared<Probe>(&freed);
+	auto b = std::make_shared<Probe>(&freed);
+	CHECK(TestPins::Current() == nullptr);
+	std::vector<std::shared_ptr<Probe>> read;
+	{
+		TestPins work;
+		CHECK(work.Active());
+		CHECK(TestPins::Current() == &work);
+		work.Add(a.get(), std::shared_ptr<Probe>(a));
+		work.Add(a.get(), std::shared_ptr<Probe>(a));  // read again: held once
+		work.Add(b.get(), std::shared_ptr<Probe>(b));
+		CHECK(work.Size() == 2);
+		CHECK(work.Holds(a.get()));
+		CHECK(!work.Holds(nullptr));
+		CHECK(a.use_count() == 2);
+
+		// Another thread (the main thread, beside a save's own) has no list open: its reads hold nothing.
+		const TestPins* seen = &work;
+		std::thread     other([&] { seen = TestPins::Current(); });
+		other.join();
+		CHECK(seen == nullptr);
+
+		// A scope opened inside the work's is inert: the work's list keeps everything.
+		{
+			TestPins inner;
+			CHECK(!inner.Active());
+			CHECK(TestPins::Current() == &work);
+			CHECK(inner.Close().empty());
+		}
+		CHECK(TestPins::Current() == &work);
+
+		// The end of the work: the list closed first (nothing read from here on is held by it), then its holds go to the owner.
+		read = work.Close();
+		CHECK(TestPins::Current() == nullptr);
+		CHECK(!work.Active());
+		CHECK(!work.Holds(a.get()));
+		CHECK(work.Close().empty());
+	}
+	CHECK(read.size() == 2);
+	a.reset();
+	b.reset();
+	CHECK(freed == 0);  // held by what the work handed on
+	read.clear();
+	CHECK(freed == 2);
+}
+
+TEST("through save: a work's list that is never closed lets go of its holds as it goes, and opens no list after it")
+{
+	int freed = 0;
+	{
+		TestPins work;
+		work.Add(&work, std::make_shared<Probe>(&freed));
+	}
+	CHECK(freed == 1);
+	CHECK(TestPins::Current() == nullptr);
+	TestPins next;
+	CHECK(next.Active());
 }
