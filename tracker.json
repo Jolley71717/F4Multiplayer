@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T03:16:47+00:00",
+ "updated": "2026-12-05T03:29:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -117,6 +117,14 @@
    "note": "Fixed for the next release, but not yet tried with a real alternate-start mod; waiting for the long test.",
    "pr": 176,
    "desc": "New characters normally play Vault 111 alone and then join, and alternate-start mods were untested with that. A character from an alternate start has the wrong identity until it is named, so it could not reliably host or join. The next release treats such a character like a Vault 111 one: it can host or join once it has a name. We have not been able to try it with a real alternate-start mod yet, so reports are welcome."
+  },
+  {
+   "id": "0fxux",
+   "title": "Crafting benches are hit or miss: pressing E shows the player in third person briefly, then lets go of the bench (GH #816)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0klnz",
@@ -652,6 +660,14 @@
    "stage": 1,
    "note": "Parked 2026-11-21 for the player's sync bugs; notes kept",
    "desc": "On the joiner's screen the host's Dogmeat squatted along instead of running. His copy was given a walk while the real dog moved at a run's pace. 0.9.0 makes the copy follow the real dog's speed. Walking looked right in testing; we still need to watch him follow a sprinting host."
+  },
+  {
+   "id": "3qdvi",
+   "title": "Keep the message shown after a crash and reload on screen for ~5 s; it's gone in ~1.5 s (GH #817)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3sqbe",
@@ -1646,6 +1662,14 @@
    "pr": 282
   },
   {
+   "id": "9nmud",
+   "title": "A mine's red HUD marker stays on the joiner's HUD after the host or Dogmeat sets it off (GH #814)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "9ogb3",
    "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
    "kind": "feature",
@@ -1755,7 +1779,8 @@
    "kind": "bug",
    "priority": 0,
    "stage": 1,
-   "note": "Crash report symbolized; cause being traced"
+   "note": "Not reproduced; crash report gets registers + heap check (PR 819)",
+   "pr": 819
   },
   {
    "id": "ac59",
@@ -2798,6 +2823,14 @@
    "note": ""
   },
   {
+   "id": "gwgql",
+   "title": "A host settler's pack brahmin on a supply line is invisible in the joiner's game (GH #813)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "h10c",
    "title": "Friend wears a stray chest + right arm armor piece near you (Creation Club NCR Ranger Veteran Armor with torso mods)",
    "kind": "bug",
@@ -3179,6 +3212,14 @@
    "pr": 480
   },
   {
+   "id": "iptxe",
+   "title": "Trade with a friend directly, as with a container, without dropping items or going to a settlement (GH #818)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "iq9ln",
    "title": "Neutral stand-in trails can hit actors for 0 damage (no inert copy room)",
    "kind": "bug",
@@ -3381,6 +3422,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 446
+  },
+  {
+   "id": "jvscd",
+   "title": "A crash while hosting starts leaves bHost on: every launch hosts again and Steam joins are refused",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found looking into the host crash: bHost is remembered before hosting works"
   },
   {
    "id": "jw6eo",
@@ -6012,6 +6061,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 690
+  },
+  {
+   "id": "z05k5",
+   "title": "Settlers sleeping in assigned beds jitter half standing and clip through the bed in the joiner's game (GH #815)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "z1wi",
