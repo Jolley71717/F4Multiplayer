@@ -1332,7 +1332,9 @@ namespace Equipment
 		const auto     outfit = OutfitOf(a_actor);
 		const auto     reach = ReachOf(a_actor);
 		out.cut = reach.cut;
-		const auto [held, plan] = PlanRolled(a_actor, a_report, a_given, reach, outfit);
+		const auto planned = PlanRolled(a_actor, a_report, a_given, reach, outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
 		out.changed = plan.Changes();
 		out.later = plan.later;
 
@@ -1421,7 +1423,9 @@ namespace Equipment
 		MainThread::Assert("Equipment::TakeRolledLeftovers");
 		const WorkMark done{ a_actor };
 		const auto     outfit = OutfitOf(a_actor);
-		const auto [held, plan] = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), outfit);
+		const auto planned = PlanRolled(a_actor, a_report, a_given, ReachOf(a_actor), outfit);
+		const auto& held = planned.held;
+		const auto& plan = planned.plan;
 		const auto    left = RolledGear::Leftovers(plan, OwnerOf(a_report), held);
 		std::uint32_t taken = 0;
 		for (const auto item : left.take) {
