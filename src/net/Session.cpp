@@ -347,7 +347,12 @@ namespace Session
 			if (!here || !there || (here->IsInterior() || there->IsInterior() ? here != there : here->worldSpace != there->worldSpace)) {
 				return PlayerHits::Attacker::kElsewhere;
 			}
-			return actor->data.location.GetDistance(a_player->data.location) < PlayerHits::RANGE ? PlayerHits::Attacker::kHere : PlayerHits::Attacker::kFar;
+			if (actor->data.location.GetDistance(a_player->data.location) >= PlayerHits::RANGE) {
+				return PlayerHits::Attacker::kFar;
+			}
+			// Ours runs its own AI here (we run it, nobody does, or it is let go while its runner is silent): its own blows
+			// reach our player here, and the friend's report of theirs would be the same NPC's blows a second time.
+			return NpcSync::ActsHere(a_attacker) ? PlayerHits::Attacker::kActsHere : PlayerHits::Attacker::kHere;
 		}
 
 		// Menus that stop the game (pause menu, Pip-Boy, ...): no damage lands while it's stopped.

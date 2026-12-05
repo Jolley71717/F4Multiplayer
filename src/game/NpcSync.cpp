@@ -52,6 +52,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
+#include "net/PlayerHitRules.h"
 
 #include <format>
 #include <mutex>
@@ -112,6 +113,7 @@ namespace NpcSync
 			MirrorClock::Stamps  stamps;                // when each state is drawn: the owner's clock, or the arrivals evened out
 			RE::Actor*           registered = nullptr;  // as registered with Puppets
 			std::uint32_t        registeredId = 0;      // its form ID then (a copy of a friend's spawn has its own, not the spawn's)
+			std::optional<Clock::time_point> registeredAt;  // when: its blows hurt nobody from then (PlayerHits::ActsHere)
 			float                delayMs = std::chrono::duration<float, std::milli>(SLOW_DELAY).count();
 			// Let go to its own AI (UpdateMirrors: the owner's copy silent, far or elsewhere) since then: when it is mirrored
 			// again, how far it walked off meanwhile is the jump its owner's next state puts it through (snapBacks).
@@ -2637,6 +2639,7 @@ namespace NpcSync
 					Puppets::Register(actor, Puppets::Kind::kNpc);
 					mirror.registered = actor;
 					mirror.registeredId = actor->GetFormID();
+					mirror.registeredAt = a_now;
 					mirror.lostNoted = false;
 					if (const auto work = modWork.find(id); work != modWork.end()) {
 						work->second.Again();  // its mods are looked at afresh (ApplyActorMods): loaded anew, it may be as a save had it
@@ -3468,6 +3471,20 @@ namespace NpcSync
 	std::uint32_t LocalRef(std::uint32_t a_sessionId)
 	{
 		return LocalId(a_sessionId);
+	}
+
+	bool ActsHere(std::uint32_t a_sessionId)
+	{
+		const auto local = LocalId(a_sessionId);
+		const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		if (!actor) {
+			return false;
+		}
+		std::optional<Clock::duration> sincePuppet;
+		if (const auto it = mirrors.find(a_sessionId); it != mirrors.end() && it->second.registered == actor && it->second.registeredAt) {
+			sincePuppet = Clock::now() - *it->second.registeredAt;
+		}
+		return PlayerHits::ActsHere(Puppets::IsPuppet(actor), sincePuppet);
 	}
 
 	std::string Describe()

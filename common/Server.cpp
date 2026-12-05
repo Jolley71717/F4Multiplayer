@@ -29,6 +29,7 @@
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
+#include "net/PlayerHitRules.h"
 
 #include <array>
 #include <charconv>
@@ -2340,6 +2341,8 @@ void Server::Run()
 	std::size_t       deadHealthDropped = 0;  // health and damage reports for an NPC the session has dead, since the last line
 	Clock::time_point deadHitLogged{};
 	std::size_t       deadHitsDropped = 0;  // hits on stand-ins by an NPC the session has dead, since the last line
+	Clock::time_point notRunnersHitLogged{};
+	std::size_t       notRunnersHitsDropped = 0;  // hits on stand-ins by an NPC the reporter doesn't run, since the last line
 	Clock::time_point downTakeoverLogged{};
 	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
@@ -4642,6 +4645,22 @@ void Server::Run()
 		if (!hit->byPlayer && Protocol::IsSpawnRef(hit->attacker)) {
 			const auto spawn = spawns.find(hit->attacker);
 			if (spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+				return;
+			}
+		}
+		// A plugin's NPC hurts a friend through their stand-in only from the game that runs it: every other game's copy is a
+		// puppet that hurts nobody, or acts on its own (nobody runs it, a takeover's news crossing, its runner's states
+		// silent there), and then the victim's own copy hurts them in their game (PlayerHits; specs/tla/NpcAttack.tla).
+		// Passed on, they took the same NPC's blows twice. Attacker 0 (a plugin the reporter's game can't name) is let by.
+		else if (!hit->byPlayer && hit->attacker != 0) {
+			const auto owner = actorOwners.find(hit->attacker);
+			if (!PlayerHits::FromRunner(false, owner != actorOwners.end() ? owner->second.playerId : 0, a_player.id)) {
+				++notRunnersHitsDropped;
+				if (const auto now = Clock::now(); now - notRunnersHitLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					notRunnersHitLogged = now;
+					log(std::format("server: a hit by {:08X} on a stand-in from player {} not passed on: {} ({} since the last such line)", hit->attacker, a_player.id,
+						owner != actorOwners.end() ? std::format("player {} runs it", owner->second.playerId) : std::string{ "nobody runs it" }, std::exchange(notRunnersHitsDropped, 0)));
+				}
 				return;
 			}
 		}
