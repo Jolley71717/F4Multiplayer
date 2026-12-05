@@ -748,7 +748,8 @@ TEST("drop store: the gifts of a container that went fall loose where it stood, 
 	const auto back = store.GiveBack(CAROL, took);
 	REQUIRE(back);
 	CHECK(back->holder == 0);
-	CHECK(back->z == 50.0f + DropStore::LOOSE_LIFT);  // no place known: where it was given, a little above
+	CHECK(back->x == 300.0f);  // where the container stood, a little above, as the ones lying there
+	CHECK(back->z == 500.0f + DropStore::LOOSE_LIFT);
 	const auto confirmed = store.Confirm(BOB, offer.drop->dropId);
 	REQUIRE(confirmed);
 	CHECK(confirmed->holder == PIECE);
