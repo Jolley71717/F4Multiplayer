@@ -3476,7 +3476,7 @@ namespace NpcSync
 	bool ActsHere(std::uint32_t a_sessionId)
 	{
 		const auto local = LocalId(a_sessionId);
-		const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 		if (!actor) {
 			return false;
 		}
