@@ -1,6 +1,7 @@
 #include "game/MenuClock.h"
 
 #include "game/GameStop.h"
+#include "game/SaveGuard.h"
 
 #include <charconv>
 
@@ -72,7 +73,7 @@ namespace MenuClock
 		// How far the picked NPC moved since the last frame.
 		std::string NpcMoved()
 		{
-			const auto actor = npcId ? RE::TESForm::GetFormByID<RE::Actor>(npcId) : nullptr;
+			const auto actor = npcId ? SaveGuard::LookUp<RE::Actor>(npcId) : nullptr;
 			if (!actor) {
 				return "npc=none";
 			}

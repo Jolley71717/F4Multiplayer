@@ -654,6 +654,10 @@ namespace
 			try {
 				RunBeforeSaveOrLoad(
 					[] {
+						// Every reference the work reads by id or handle (SaveGuard::LookUp, HoldForWork) is held until it ends: run on the
+						// save's own thread (the main thread did not come in 2 s), the main thread unloading cells beside it frees none of them
+						// under a reader. Let go of at the end on the main thread, or handed to it.
+						const SaveGuard::SaveWork work;
 						const auto step = [](std::string_view a_what, auto&& a_work) {
 							try {
 								a_work();

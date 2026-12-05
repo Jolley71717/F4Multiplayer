@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "game/Hud.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "Text.h"
@@ -35,7 +36,7 @@ namespace MapShare
 
 		const MapMarkerLayout::Mirror* MarkerData(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			const auto extra = ref && ref->extraList ? ref->extraList->GetByType<RE::ExtraMapMarker>() : nullptr;
 			return extra ? MapMarkerLayout::Of(extra->mapMarkerData) : nullptr;
 		}

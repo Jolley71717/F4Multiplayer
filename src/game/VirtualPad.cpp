@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/Hotkeys.h"
 #include "game/PadPlan.h"
+#include "game/SaveGuard.h"
 
 #include <atomic>
 #include <cctype>
@@ -274,7 +275,7 @@ namespace VirtualPad
 			if (a_command.kind == PadPlan::WalkCommand::Kind::kPoint) {
 				return RE::NiPoint3{ a_command.x, a_command.y, 0.0f };
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_command.ref);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_command.ref);
 			if (!ref) {
 				return std::nullopt;
 			}

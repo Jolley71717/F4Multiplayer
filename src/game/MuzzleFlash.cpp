@@ -2,6 +2,7 @@
 #include "game/AttackKind.h"
 
 #include "game/MuzzleFlashBook.h"
+#include "game/SaveGuard.h"
 
 #include <unordered_set>
 
@@ -289,7 +290,7 @@ namespace MuzzleFlash
 				return;
 			}
 			--watchFrames;
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(watchActor);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(watchActor);
 			const auto gun = actor ? EquippedGun(actor) : Gun{};
 			watched += EngineFlash(gun.data ? gun.data->muzzleFlash : nullptr) + " ";
 		}

@@ -462,7 +462,7 @@ namespace NpcSync
 			if (local == 0) {
 				return nullptr;
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 			return actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D() && !actor->IsPlayerRef() && !Puppets::IsPuppet(actor) ? actor : nullptr;
 		}
 
@@ -558,7 +558,7 @@ namespace NpcSync
 			// MirrorFrames::LeaveAll took every mirror out of its copy just before. (One silent in its copy is held a while
 			// before it comes here: UpdateMirrors, MirrorFrames::HoldWhileSilent.)
 			MirrorFrames::Leave(a_mirror.registeredId, a_why);
-			if (RE::TESForm::GetFormByID<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
+			if (SaveGuard::LookUp<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				// Lying down for its runner's (CopyDown): up first, as its own AI won't be kept down by us (before a save too: no
 				// save holds our hold of it). The next state that says down lays it down again. Not when its runner changed (ours
 				// to run now, or nobody's): it stays down as it is, and ReleaseNpc ends our hold of it (its own essential override
@@ -1851,7 +1851,7 @@ namespace NpcSync
 			if (!Protocol::IsShareableRef(a_id)) {
 				return nullptr;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			return ref && !ref->IsDeleted() && Equipment::IsPowerArmorFrame(ref->GetObjectReference()) ? ref : nullptr;
 		}
 
@@ -1862,7 +1862,7 @@ namespace NpcSync
 			if (!Protocol::IsSpawnRef(a_local)) {
 				return nullptr;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_local);
 			return ref && !ref->IsDeleted() && Equipment::IsPowerArmorFrame(ref->GetObjectReference()) ? ref : nullptr;
 		}
 
@@ -2308,7 +2308,7 @@ namespace NpcSync
 		// NpcPlace::Decide says when (never out of a cell our player is in with it, nor one busy with us).
 		RetryBudget::Copy CopyFor(const Protocol::ActorState& a_state, std::uint32_t a_owner)
 		{
-			const auto actor = Protocol::IsShareableRef(a_state.refId) ? RE::TESForm::GetFormByID<RE::Actor>(a_state.refId) : nullptr;
+			const auto actor = Protocol::IsShareableRef(a_state.refId) ? SaveGuard::LookUp<RE::Actor>(a_state.refId) : nullptr;
 			if (!actor) {
 				return {};
 			}
@@ -2341,7 +2341,7 @@ namespace NpcSync
 		// Moves our copy to where the owner's stands (RetryBudget::Plan said to).
 		void BringIn(const Protocol::ActorState& a_state, RetryBudget::Verdict a_verdict)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_state.refId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_state.refId);
 			if (!actor) {
 				return;
 			}
@@ -2369,7 +2369,7 @@ namespace NpcSync
 		// RetryBudget::Plan said to (never the player, the dead or a deleted one).
 		void SwitchOn(const Protocol::ActorState& a_state, RetryBudget::Verdict a_verdict)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_state.refId);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_state.refId);
 			if (!actor) {
 				return;
 			}
@@ -3133,7 +3133,7 @@ namespace NpcSync
 			// Its watch stays: CheckRolled sees our copy die (or lets it go with the report gone).
 			knownRolled.erase(a_equipment.refId);
 			const auto local = LocalId(a_equipment.refId);
-			const auto copy = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+			const auto copy = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			givenBook.Report(a_equipment.refId, false, !copy || copy->IsDead(false));
 		}
 		// Its own mods (a robot's parts): ApplyActorMods gives them to our copy while we mirror it. A report that doesn't
@@ -3359,9 +3359,9 @@ namespace NpcSync
 	std::string DescribeGear(std::uint32_t a_refId)
 	{
 		auto local = LocalId(a_refId);
-		auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 		if (!actor) {
-			actor = RE::TESForm::GetFormByID<RE::Actor>(a_refId);
+			actor = SaveGuard::LookUp<RE::Actor>(a_refId);
 		}
 		if (!actor) {
 			return "error: no such actor";
