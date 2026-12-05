@@ -1,7 +1,7 @@
 {
  "release": "0.29.1",
  "known_issues": [],
- "updated": "2026-12-05T02:09:16+00:00",
+ "updated": "2026-12-05T03:16:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1753,9 +1753,9 @@
    "id": "aaq8v",
    "title": "Crash when clicking Host the session; can't join a friend's session either (Nexus, vanilla + dependencies)",
    "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": "Nexus report; needs the player's logs"
+   "priority": 0,
+   "stage": 1,
+   "note": "Crash report symbolized; cause being traced"
   },
   {
    "id": "ac59",
@@ -1841,6 +1841,14 @@
    "stage": 7,
    "note": "Fix in PR: the camera's way back no longer loops after a second down",
    "pr": 322
+  },
+  {
+   "id": "ayr5r",
+   "title": "Crashes during loading screens and fast travel since 0.28.0, 'constantly' (Nexus, two players)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 0,
+   "note": "Likely the save crash fixed in PR 812"
   },
   {
    "id": "b3l8",
@@ -2349,7 +2357,7 @@
    "id": "e5a6f",
    "title": "Host crash after a save in a session (fast-travel autosave, exit save then load): spawn copies kept through the save freed with their cell, then used",
    "kind": "bug",
-   "priority": 1,
+   "priority": 0,
    "stage": 2,
    "note": "Fix in draft PR; rig repro next",
    "pr": 812
