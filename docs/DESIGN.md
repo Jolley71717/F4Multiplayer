@@ -6057,7 +6057,8 @@ modified game skips), and a scrap or a store takes the host's piece for good, so
 what a player at that settlement can ask by hand. The server (`WorkshopPace::Book`, before it sends a request on) keeps a
 pace per friend for each kind (builds and wires 60 at once then 4 a second; scraps and stores, and moves, 30 then 2 a
 second, each through the engine's confirmation or a grab and drop; repairs and settlers' jobs 20 then 1 a second) and
-totals over the server's run (builds and wires 4000 at one settlement and 20000 in all; scraps and stores 2000 and 8000),
+totals (builds and wires 4000 at one settlement and 20000 in all; scraps and stores 2000 and 8000, each coming back in full
+over 8 hours, so a server that runs for days never stops an honest builder for good),
 by the identity the friend's game says hello with. Past either it answers `kOverBudget` itself, the host's game never
 hears it, and the refusal is logged once a connection as "player N": the friend's build stays their own piece, an edit
 leaves the host's piece as it is. The host's game refuses any request whose asker isn't at that settlement

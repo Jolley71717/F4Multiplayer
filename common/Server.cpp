@@ -4102,7 +4102,7 @@ void Server::Run()
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
 			return;
 		}
-		// At a hand's pace, and within a friend's totals at a settlement and over the run (WorkshopPace): the host's game is
+		// At a hand's pace, and within a friend's totals at a settlement and in all (WorkshopPace, each back in full over 8 hours): the host's game is
 		// never asked for free pieces by the hundred, nor to clear a settlement at once. Past either, refused as over budget:
 		// the friend's piece stays their own, the host's as it is.
 		if (const auto over = workshopPace.Take(RewardBook::Who(a_player.helloId, a_player.id), request->op, request->workshop, Clock::now()); over != WorkshopPace::Over::kNone) {

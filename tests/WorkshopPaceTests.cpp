@@ -8,6 +8,7 @@
 using namespace std::chrono_literals;
 using WorkshopPace::Book;
 using WorkshopPace::Over;
+using Clock = WorkshopPace::Clock;
 namespace Op = Protocol::WorkshopRequestOp;
 
 namespace
@@ -52,45 +53,91 @@ TEST("workshop pace: a burst of builds at once, then a hand's pace; each kind of
 	CHECK(refused == 1000 - WorkshopPace::PaceOf(WorkshopPace::Kind::kEdit).burst);
 }
 
-TEST("workshop pace: a friend's builds and edits have a total at each settlement and over the run; moves and settlers' jobs don't")
+TEST("workshop pace: a friend's builds and edits have a total at each settlement and in all; moves and settlers' jobs don't")
 {
 	Book book;
 	auto now = T0;
-	const auto take = [&](std::uint64_t a_who, std::uint8_t a_op, std::uint32_t a_bench) {
-		now += 1s;  // well within the pace
+	const auto take = [&](std::uint64_t a_who, std::uint8_t a_op, std::uint32_t a_bench, Clock::duration a_step) {
+		now += a_step;  // at the kind's own pace
 		return book.Take(a_who, a_op, a_bench, now);
 	};
-	for (std::uint32_t i = 0; i < WorkshopPace::MAX_BUILDS_AT; ++i) {
-		REQUIRE(take(0x11, Op::kBuild, BENCH) == Over::kNone);
+	const auto buildStep = WorkshopPace::PaceOf(WorkshopPace::Kind::kBuild).every;
+	const auto editStep = WorkshopPace::PaceOf(WorkshopPace::Kind::kEdit).every;
+	// Building at a hand's fastest, the settlement's total is reached a little past MAX_BUILDS_AT (it comes back meanwhile).
+	std::uint32_t built = 0;
+	Over          over = Over::kNone;
+	while ((over = take(0x11, Op::kBuild, BENCH, buildStep)) == Over::kNone && built < 2 * WorkshopPace::MAX_BUILDS_AT) {
+		++built;
 	}
-	CHECK(take(0x11, Op::kBuild, BENCH) == Over::kSettlement);
-	CHECK(take(0x11, Op::kWire, BENCH) == Over::kSettlement);  // a wire is a new piece too
-	CHECK(take(0x11, Op::kBuild, OTHER_BENCH) == Over::kNone);  // another settlement has its own
-	CHECK(take(0x11, Op::kScrap, BENCH) == Over::kNone);        // edits are counted apart
-	CHECK(take(0x11, Op::kMove, BENCH) == Over::kNone);
-	CHECK(take(0x22, Op::kBuild, BENCH) == Over::kNone);        // another friend has their own
-
-	for (std::uint32_t i = 1; i < WorkshopPace::MAX_EDITS_AT; ++i) {
-		REQUIRE(take(0x11, i % 2 == 0 ? Op::kScrap : Op::kStore, BENCH) == Over::kNone);
+	CHECK(over == Over::kSettlement);
+	CHECK(built >= WorkshopPace::MAX_BUILDS_AT);
+	CHECK(built < WorkshopPace::MAX_BUILDS_AT + WorkshopPace::MAX_BUILDS_AT / 10);
+	CHECK(take(0x11, Op::kWire, BENCH, buildStep) == Over::kSettlement);  // a wire is a new piece too
+	CHECK(take(0x11, Op::kBuild, OTHER_BENCH, buildStep) == Over::kNone);  // another settlement has its own
+	CHECK(take(0x11, Op::kScrap, BENCH, editStep) == Over::kNone);         // edits are counted apart
+	CHECK(take(0x11, Op::kMove, BENCH, editStep) == Over::kNone);
+	CHECK(take(0x22, Op::kBuild, BENCH, buildStep) == Over::kNone);        // another friend has their own
+	// The total comes back: a while later a few more, after TOTAL_REFILL all of it.
+	CHECK(take(0x11, Op::kBuild, BENCH, WorkshopPace::RefillEach(WorkshopPace::MAX_BUILDS_AT) * 3) == Over::kNone);
+	now += WorkshopPace::TOTAL_REFILL;
+	for (std::uint32_t i = 0; i < WorkshopPace::MAX_BUILDS_AT / 2; ++i) {
+		REQUIRE(take(0x11, Op::kBuild, BENCH, buildStep) == Over::kNone);
 	}
-	CHECK(take(0x11, Op::kStore, BENCH) == Over::kSettlement);
 
-	// The run's total, over settlements.
-	Book run;
+	std::uint32_t edited = 0;
+	while ((over = take(0x11, edited % 2 == 0 ? Op::kScrap : Op::kStore, OTHER_BENCH, editStep)) == Over::kNone && edited < 2 * WorkshopPace::MAX_EDITS_AT) {
+		++edited;
+	}
+	CHECK(over == Over::kSettlement);
+	CHECK(edited >= WorkshopPace::MAX_EDITS_AT);
+	CHECK(edited < WorkshopPace::MAX_EDITS_AT + WorkshopPace::MAX_EDITS_AT / 10);
+
+	// The total over all settlements.
+	Book          run;
 	std::uint32_t bench = 0x00100000;
 	std::uint32_t taken = 0;
-	for (; taken < WorkshopPace::MAX_BUILDS; ++taken) {
+	for (; taken < 2 * WorkshopPace::MAX_BUILDS; ++taken) {
 		if (taken % 1000 == 0) {
 			++bench;
 		}
-		now += 1s;
-		REQUIRE(run.Take(0x11, Op::kBuild, bench, now) == Over::kNone);
+		now += buildStep;
+		if ((over = run.Take(0x11, Op::kBuild, bench, now)) != Over::kNone) {
+			break;
+		}
 	}
-	now += 1s;
-	CHECK(run.Take(0x11, Op::kBuild, bench + 1, now) == Over::kRun);
+	CHECK(over == Over::kRun);
+	CHECK(taken >= WorkshopPace::MAX_BUILDS);
+	CHECK(std::int64_t{ taken } <= std::int64_t{ WorkshopPace::MAX_BUILDS } + (buildStep * taken) / WorkshopPace::RefillEach(WorkshopPace::MAX_BUILDS) + 1);  // and what came back meanwhile
+	now += WorkshopPace::TOTAL_REFILL;
+	CHECK(run.Take(0x11, Op::kBuild, bench + 1, now) == Over::kNone);
 	run.Clear();
 	CHECK(run.Askers() == 0);
 	CHECK(run.Take(0x11, Op::kBuild, bench + 1, now) == Over::kNone);
+}
+
+// A dedicated server runs for days: a friend who builds a lot every evening is never stopped for good, though they build far
+// more than one total over all of it.
+TEST("workshop pace: a server that runs for days never stops an honest builder; the totals come back")
+{
+	Book          book;
+	auto          now = T0;
+	const auto    step = 2s;  // a busy builder
+	std::uint32_t refused = 0, built = 0;
+	for (int day = 0; day < 5; ++day) {
+		for (int evening = 0; evening < 2; ++evening) {
+			for (int i = 0; i < 3000; ++i) {  // a big build at one settlement and a few more elsewhere
+				now += step;
+				refused += book.Take(0x11, i % 4 == 0 ? Op::kWire : Op::kBuild, i < 2500 ? BENCH : OTHER_BENCH + static_cast<std::uint32_t>(day), now) != Over::kNone;
+				if (i % 3 == 0) {
+					refused += book.Take(0x11, Op::kScrap, BENCH, now) != Over::kNone;  // clearing junk as they go
+				}
+				++built;
+			}
+			now += WorkshopPace::TOTAL_REFILL;  // the night between
+		}
+	}
+	CHECK(built > WorkshopPace::MAX_BUILDS);
+	CHECK(refused == 0);
 }
 
 TEST("workshop pace: the friends kept count of are bounded, those quiet longest forgotten first")

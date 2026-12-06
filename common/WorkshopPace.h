@@ -70,15 +70,18 @@ namespace WorkshopPace
 		}
 	}
 
-	// A friend's builds (and wires), and edits (scraps and stores), at one settlement and in all over the server's run. A big
-	// settlement holds a few hundred to a thousand pieces when the engine's budget is full (the host's game refuses a build past
-	// it too), and clearing one of its junk is a few hundred scraps.
+	// A friend's builds (and wires), and edits (scraps and stores), at one settlement and in all. A big settlement holds a few
+	// hundred to a thousand pieces when the engine's budget is full (the host's game refuses a build past it too), and clearing
+	// one of its junk is a few hundred scraps. Each total comes back over TOTAL_REFILL (all of it at once, then a share of it
+	// at a steady pace, as the pace itself does), so a server that runs for days never stops an honest builder for good: a
+	// modified game gets these at once and then at most this many each TOTAL_REFILL.
 	inline constexpr std::uint32_t MAX_BUILDS_AT = 4000;
 	inline constexpr std::uint32_t MAX_BUILDS = 20000;
 	inline constexpr std::uint32_t MAX_EDITS_AT = 2000;
 	inline constexpr std::uint32_t MAX_EDITS = 8000;
+	inline constexpr auto          TOTAL_REFILL = std::chrono::hours{ 8 };
 	// Friends and settlements kept count of: a friend's totals by the identity their game says hello with (a reconnect doesn't
-	// start them again), those quiet longest forgotten first.
+	// start them again), those quiet longest forgotten first; a settlement whose totals have come back in full makes room.
 	inline constexpr std::size_t MAX_ASKERS = 64;
 	inline constexpr std::size_t MAX_BENCHES = 512;  // per friend
 
@@ -87,7 +90,7 @@ namespace WorkshopPace
 		kNone,
 		kPace,        // faster than a hand asks
 		kSettlement,  // past the friend's total at that settlement
-		kRun,         // past the friend's total over the server's run
+		kRun,         // past the friend's total over all settlements
 	};
 
 	[[nodiscard]] constexpr const char* Name(Over a_over)
@@ -104,6 +107,22 @@ namespace WorkshopPace
 		}
 	}
 
+	// A budget of a_burst at once that comes back one each a_every (GCRA: a_at is when it is whole again).
+	[[nodiscard]] constexpr bool Spent(Clock::time_point a_at, Clock::time_point a_now, std::uint32_t a_burst, Clock::duration a_every)
+	{
+		return a_at > a_now && a_at - a_now > a_every * (a_burst - 1);
+	}
+
+	inline void Use(Clock::time_point& a_at, Clock::time_point a_now, Clock::duration a_every)
+	{
+		a_at = (std::max)(a_at, a_now) + a_every;
+	}
+
+	[[nodiscard]] constexpr Clock::duration RefillEach(std::uint32_t a_total)
+	{
+		return std::chrono::duration_cast<Clock::duration>(TOTAL_REFILL) / a_total;
+	}
+
 	class Book
 	{
 	public:
@@ -114,28 +133,33 @@ namespace WorkshopPace
 			const auto kind = KindOf(a_op);
 			const auto pace = PaceOf(kind);
 			auto&      at = asker.paceAt[static_cast<std::size_t>(kind)];
-			if (at > a_now && at - a_now > pace.every * (pace.burst - 1)) {
+			if (Spent(at, a_now, pace.burst, pace.every)) {
 				return Over::kPace;
 			}
 			const bool build = kind == Kind::kBuild, edit = kind == Kind::kEdit;
 			if (build || edit) {
-				const auto total = build ? asker.builds : asker.edits;
-				if (total >= (build ? MAX_BUILDS : MAX_EDITS)) {
+				const auto all = build ? MAX_BUILDS : MAX_EDITS;
+				const auto here = build ? MAX_BUILDS_AT : MAX_EDITS_AT;
+				auto&      total = build ? asker.builds : asker.edits;
+				if (Spent(total, a_now, all, RefillEach(all))) {
 					return Over::kRun;
 				}
 				const auto found = asker.benches.find(a_bench);
-				const auto here = found != asker.benches.end() ? (build ? found->second.first : found->second.second) : 0u;
-				if (here >= (build ? MAX_BUILDS_AT : MAX_EDITS_AT)) {
+				const bool known = found != asker.benches.end();
+				if (known && Spent(build ? found->second.first : found->second.second, a_now, here, RefillEach(here))) {
 					return Over::kSettlement;
 				}
-				if (found == asker.benches.end() && asker.benches.size() >= MAX_BENCHES) {
-					return Over::kRun;  // a settlement past the game's own count of them: no honest game asks there
+				if (!known && asker.benches.size() >= MAX_BENCHES) {
+					std::erase_if(asker.benches, [&](const auto& a_entry) { return a_entry.second.first <= a_now && a_entry.second.second <= a_now; });
+					if (asker.benches.size() >= MAX_BENCHES) {
+						return Over::kRun;  // a settlement past the game's own count of them: no honest game asks there
+					}
 				}
-				auto& counts = asker.benches[a_bench];
-				++(build ? counts.first : counts.second);
-				++(build ? asker.builds : asker.edits);
+				auto& bench = asker.benches[a_bench];
+				Use(build ? bench.first : bench.second, a_now, RefillEach(here));
+				Use(total, a_now, RefillEach(all));
 			}
-			at = (std::max)(at, a_now) + pace.every;
+			Use(at, a_now, pace.every);
 			return Over::kNone;
 		}
 
@@ -146,11 +170,11 @@ namespace WorkshopPace
 	private:
 		struct Asker
 		{
-			Clock::time_point                                                         paceAt[4]{};  // per Kind: when its pace is back to a full burst
-			std::uint32_t                                                             builds = 0;
-			std::uint32_t                                                             edits = 0;
-			std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> benches;  // builds, edits at each workbench
-			Clock::time_point                                                         seen{};
+			Clock::time_point paceAt[4]{};  // per Kind: when its pace is back to a full burst
+			Clock::time_point builds{};     // when their builds' total is whole again
+			Clock::time_point edits{};
+			std::unordered_map<std::uint32_t, std::pair<Clock::time_point, Clock::time_point>> benches;  // the same for builds and edits at each workbench
+			Clock::time_point seen{};
 		};
 
 		Asker& Of(std::uint64_t a_who, Clock::time_point a_now)
