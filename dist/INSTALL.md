@@ -384,7 +384,7 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 **A friend** opens the F1 menu, *Join a friend*, *Join by address*, types or pastes the host's address (`:7779` is only needed if the host changed `iPort`) and chooses *Join*. The password is the one in their multiplayer settings (F1, *Settings*, *Password*); if it is wrong the menu offers *Type the host's password*. The password is never sent as typed. Addresses are hidden on screen except while you type them, and the menu keeps the last few you joined.
 
-**The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. Too many wrong passwords from one address are refused for a few minutes.
+**The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. After a wrong password the same address has to wait before it can try again, a little longer each time, and up to ten minutes after ten wrong ones in a row.
 
 **Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work.
 

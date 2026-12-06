@@ -36,6 +36,13 @@
 - **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
+  Until its welcome a connection is read for its hello only, and a game reads only the answers to its hello (the
+  challenge, the wait for the host, a refusal, the plugin table and the welcome): everything else is dropped unread on both
+  sides (common/WelcomeGate.h), so a stranger who reaches a forwarded port gets to no handler but the hello's. Over UDP from
+  another machine the password is proved, never sent (common/JoinProof.h: an HMAC of a fresh nonce under a PBKDF2 key of
+  the password), compared in constant time, and each wrong one makes that address wait before its password is looked at
+  again: 1 s, doubling, and from the tenth in a row 10 minutes after each, forgotten after an hour without one or a right one
+  (common/JoinGuard.h, in memory only). The log says so when a row starts and when the long waits start, never per guess.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID

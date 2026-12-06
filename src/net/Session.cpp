@@ -16,6 +16,7 @@
 #include "Server.h"
 #include "TimeScaleBook.h"
 #include "Text.h"
+#include "WelcomeGate.h"
 #include "game/Achievements.h"
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
@@ -480,6 +481,9 @@ namespace Session
 		// counted, and the plugin it was of named once in the log.
 		FormIds::Mapper forms;
 		bool            tableThisConnection = false;
+		// Messages the server sent this connection before its welcome that the join doesn't need (WelcomeGate): dropped, and
+		// logged once a connection.
+		bool unwelcomedLogged = false;
 		struct FormSkips
 		{
 			std::uint32_t packets = 0;  // messages dropped
@@ -552,6 +556,16 @@ namespace Session
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
+			// Before our welcome only what the join needs is read (common/WelcomeGate.h): anything else is not the server's
+			// answer to our hello.
+			if (!welcomed) {
+				if (const auto type = Protocol::PeekType(a_data); !type || !WelcomeGate::ClientReads(*type)) {
+					if (!std::exchange(unwelcomedLogged, true)) {
+						REX::WARN("Session: a message came before our welcome and was dropped (type {})", type ? static_cast<int>(*type) : -1);
+					}
+					return;
+				}
+			}
 			if (!forms.Identity()) {
 				auto result = FormTranslate::Translate(a_data, forms, FormTranslate::Way::kToLocal);
 				NoteSkips(result, FormTranslate::Way::kToLocal, a_data);
@@ -1312,6 +1326,7 @@ namespace Session
 			hostInfo.reset();
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
+			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)

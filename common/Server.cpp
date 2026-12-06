@@ -7,6 +7,7 @@
 #include "FormIds.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
+#include "WelcomeGate.h"
 #include "NpcHealths.h"
 #include "Name.h"
 #include "AttackBook.h"
@@ -537,6 +538,9 @@ void Server::Run()
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
+	// Messages other than a hello from connections not in the session yet (WelcomeGate), dropped unread since the last log line.
+	std::size_t                               unwelcomed = 0;
+	Clock::time_point                         unwelcomedLogged{};
 	static_cast<void>(JoinProof::Random(joinSalt));
 	// Host controls: nobody new joins while locked (not saved: a restart opens it again) but those who joined during
 	// this server run and dropped out, and the host's bans.
@@ -1933,12 +1937,18 @@ void Server::Run()
 				a_player.challenged = false;  // one answer for each nonce
 				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
-					joinGuard.OnWrongPassword(a_player.source, now);
-					log(std::format("server: wrong password from {}", describe(a_player.key)));
+					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
+					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
+						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
+					} else if (count == JoinGuard::MAX_WRONG) {
+						log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
+							std::chrono::duration_cast<std::chrono::minutes>(JoinGuard::BLOCK).count()));
+					}
 					reject(a_player, "Wrong password");
 					return;
 				}
 			}
+			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
 		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
@@ -5681,7 +5691,20 @@ void Server::Run()
 		if (a_player.kicked) {
 			return;
 		}
-		switch (Protocol::PeekType(a_data).value_or(MessageType{})) {
+		const auto type = Protocol::PeekType(a_data).value_or(MessageType{});
+		// Not in the session yet: only a hello is read (common/WelcomeGate.h). The rest is dropped unread; a count of what a
+		// game wouldn't send then is logged once a minute at most.
+		if (!a_player.welcomed && !WelcomeGate::ServerReads(type)) {
+			if (!WelcomeGate::ServerExpects(type)) {
+				++unwelcomed;
+				if (const auto now = Clock::now(); now - unwelcomedLogged >= std::chrono::minutes(1)) {
+					log(std::format("server: messages dropped unread from connections not in the session yet: {}", std::exchange(unwelcomed, 0)));
+					unwelcomedLogged = now;
+				}
+			}
+			return;
+		}
+		switch (type) {
 		case MessageType::kHello:
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
