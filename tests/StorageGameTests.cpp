@@ -1200,14 +1200,16 @@ TEST("shared storage: a take from a chest nobody kept yet, then claimed, isn't u
 	s.host.Wait(s.f, LootTest::APPLY_INTERVAL);
 	s.Settle();
 	REQUIRE(s.guest.Keeper(BOX) == Keeper::kFriend);
-	CHECK(s.host.In(BOX, STIMPAK) == 3);
+	// The box keeps things in the host's world (storage), and nobody kept it as the take came: a friend's take there takes only what
+	// the session put in, so the host's copy keeps its own roll (a stash the friend never saw would stay the same way).
+	CHECK(s.host.In(BOX, STIMPAK) == 5);
 	CHECK(s.guest.storage.State().KeptSince(BOX) > 0);
 
 	s.guest.LoadGame(s.f, before);
 	s.Settle();
 	CHECK(s.guest.Carried(STIMPAK) == 0);  // their loaded copy holds the 5 it had
 	CHECK(s.guest.In(BOX, STIMPAK) == 5);
-	CHECK(s.host.In(BOX, STIMPAK) == 3);  // not put back: it was ordinary loot, which both worlds agree on
+	CHECK(s.host.In(BOX, STIMPAK) == 5);  // nothing put back nor taken again after the reload
 	CHECK(s.guest.storage.State().Stats().lacking == 0);
 }
 

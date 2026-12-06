@@ -50,9 +50,16 @@ namespace
 		return { out, last };
 	}
 
+	// a_peer's player stands where a_item lies: a drop is kept only near its dropper.
+	void StandBy(Fixture& a_f, PeerId a_peer, const Protocol::DroppedItem& a_item)
+	{
+		StandAt(a_f, a_peer, a_item.cell, a_item.worldspace, a_item.x, a_item.y + 64.0f, a_item.z);
+	}
+
 	// a_peer's player drops a_item: the offer they get (to them alone).
 	Protocol::DroppedItem Offer(Fixture& a_f, PeerId a_peer, const Protocol::DroppedItem& a_item)
 	{
+		StandBy(a_f, a_peer, a_item);
 		a_f.fake->Deliver(a_peer, Protocol::Encode(a_item, MT::kReportDrop));
 		const auto placed = Placed(Received(a_f, a_peer));
 		REQUIRE(placed.size() == 1);
@@ -277,6 +284,7 @@ TEST("server drops: a drop past the session's share is refused to its dropper on
 	JoinAs(f, 1, "Alice", 0xA);
 	JoinAs(f, 2, "Bob", 0xB);
 	Clear(f, { 1, 2 });
+	StandBy(f, 1, Gun(1));
 	for (std::uint64_t n = 1; n <= 256; ++n) {
 		f.fake->Deliver(1, Protocol::Encode(Gun(n), MT::kReportDrop));
 	}
@@ -466,4 +474,54 @@ TEST("server drops: a joiner's drops wait for their welcome, and a broken one is
 	broken.count = 0;
 	f.fake->Deliver(1, Protocol::Encode(broken, MT::kReportDrop));
 	CHECK(Placed(Received(f, 1)).empty());
+}
+
+// A drop is made where its dropper stands: one reported far from them (at another player's feet across the map, by a
+// modified game) is refused to them alone, and kept by their game as the ordinary item it was. One made just before they
+// went through a door, or fast travelled, is still theirs to give for a while.
+TEST("server drops: a drop or gift far from its dropper is refused; one made just before they changed place is kept")
+{
+	Fixture f;
+	const auto alice = JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	Clear(f, { 1, 2 });
+	// Never said where she is: near nothing.
+	f.fake->Deliver(1, Protocol::Encode(Gun(1), MT::kReportDrop));
+	auto refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	// Across the map from her.
+	StandAt(f, 1, 0, 0x0000003C, 10000.0f, 10000.0f, 0.0f);
+	f.fake->Deliver(1, Protocol::Encode(Gun(2), MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	CHECK(refused[0].nonce == 2);
+	// In an interior, at the same coordinates: another space.
+	auto inside = Gun(3);
+	inside.worldspace = 0;
+	inside.cell = 0x0001F2A5;
+	StandBy(f, 1, Gun(3));
+	f.fake->Deliver(1, Protocol::Encode(inside, MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	CHECK(f.Logged(std::format("refused player {}'s drop far from them", alice)));
+	CHECK(f.LoggedCount("drop far from them") == 1);  // once a connection
+	CHECK(Placed(Received(f, 2)).empty());
+
+	// Honest: she drops it where she stands, then goes through a door before it settles.
+	StandBy(f, 1, Gun(4));
+	StandAt(f, 1, 0x0001F2A5, 0, 0.0f, 0.0f, 0.0f);
+	f.fake->Deliver(1, Protocol::Encode(Gun(4), MT::kReportDrop));
+	const auto kept = Placed(Received(f, 1));
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].dropId != 0);
+	// ...but not once that grace is over.
+	f.HoldClock();
+	f.Advance(std::chrono::seconds(31));
+	f.fake->Deliver(1, Protocol::Encode(Gun(5), MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
 }

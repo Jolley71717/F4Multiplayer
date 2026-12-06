@@ -122,6 +122,14 @@ namespace
 	// A destructible object is reported by a game that has it loaded, as a trap is: within the loaded cells around the
 	// reporter (a car can be shot from the far side of them), never across the map.
 	constexpr float DESTRUCTION_RANGE = 16000.0f;
+	// An item is dropped where its dropper stands (it settles for up to five seconds first, and may fall or roll), and a gift
+	// put in a container they have open: kept only within this of where they are, or were as they last changed place within
+	// LEFT_GRACE (through a door as it settled). Never across the map.
+	constexpr float DROP_REACH = 16384.0f;
+	// A move this far between two of a player's states is a change of place (a fast travel, a load), as a door to another
+	// space is: the place they left is kept, and a report made there is still near them for LEFT_GRACE.
+	constexpr float LEFT_JUMP = 4096.0f;
+	constexpr auto  LEFT_GRACE = std::chrono::seconds(30);
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -392,6 +400,13 @@ namespace
 		bool                       characterKnown = false;
 		std::vector<std::uint32_t> untagged;      // pieces reported (placed) since their welcome or load, before their record
 		bool                       ownListOwed = false;  // their record, once it comes, is answered with kOwnWorkshopItems
+		// Where they were before their last change of place (a door to another space, a load, a fast travel), and when: a report
+		// their game made just before it (a drop still settling as they went through a door) is judged against that place too
+		// (nearLately).
+		Protocol::PlayerState      leftState;
+		Clock::time_point          leftAt{};
+		// What their game reported that no honest game does, refused: each kind logged once a connection (refusedOnce).
+		std::set<std::string, std::less<>> refusalsLogged;
 	};
 
 	struct Ownership
@@ -2303,6 +2318,13 @@ void Server::Run()
 		if (a_player.hasState && state->sequence <= a_player.state.sequence) {
 			return;  // out of order
 		}
+		if (a_player.hasState) {
+			const float dx = state->x - a_player.state.x, dy = state->y - a_player.state.y, dz = state->z - a_player.state.z;
+			if (state->cell != a_player.state.cell || state->worldspace != a_player.state.worldspace || !(dx * dx + dy * dy + dz * dz <= LEFT_JUMP * LEFT_JUMP)) {
+				a_player.leftState = a_player.state;
+				a_player.leftAt = Clock::now();
+			}
+		}
 		a_player.state = *state;
 		a_player.hasState = true;
 		a_player.stateDirty = true;
@@ -3754,6 +3776,31 @@ void Server::Run()
 	const auto tlaNonce = [](std::uint64_t a_nonce) { return std::format("{:016X}", a_nonce); };
 	const auto tlaDrop = [](std::uint32_t a_dropId) { return std::to_string(a_dropId); };
 
+	// Whether a spot is within a_range of where the player is, in the same interior cell or worldspace, or of where they
+	// were before they last changed place, if that was within LEFT_GRACE (a report their game made as they went). A player
+	// who hasn't said where they are yet is near nothing.
+	const auto nearLately = [](const Player& a_player, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_x, float a_y, float a_z, float a_range) {
+		const auto within = [&](const Protocol::PlayerState& a_state) {
+			if (a_state.cell != a_cell || a_state.worldspace != a_worldspace) {
+				return false;
+			}
+			const float dx = a_x - a_state.x, dy = a_y - a_state.y, dz = a_z - a_state.z;
+			return dx * dx + dy * dy + dz * dz <= a_range * a_range;  // NaN fails
+		};
+		if (!a_player.hasState) {
+			return false;
+		}
+		return within(a_player.state) || (a_player.leftAt != Clock::time_point{} && Clock::now() - a_player.leftAt <= LEFT_GRACE && within(a_player.leftState));
+	};
+
+	// A report no honest game makes, refused: logged once a connection for each kind (a_kind), so a modified game's flood
+	// is one line, and a game that sends one by mistake is still seen.
+	const auto refusedOnce = [&](Player& a_player, std::string_view a_kind, std::string_view a_what) {
+		if (a_player.refusalsLogged.size() < 64 && a_player.refusalsLogged.emplace(a_kind).second) {
+			log(std::format("server: refused player {}'s {}: {} (said once a connection)", a_player.id, a_kind, a_what));
+		}
+	};
+
 	const auto handleReportDrop = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
@@ -3777,6 +3824,14 @@ void Server::Run()
 		if (item->holder != 0 && !options.rules.containerGifts) {
 			tlaReport(0, "refused");
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
+			return;
+		}
+		// Kept only near where its dropper is (or just was): a drop or a gift is made where they stand, never at another
+		// player's feet across the map. Their game keeps the item as it is.
+		if (!nearLately(a_player, item->cell, item->worldspace, item->x, item->y, item->z, DROP_REACH)) {
+			tlaReport(0, "refused");
+			refuse();
+			refusedOnce(a_player, item->holder != 0 ? "gift far from them" : "drop far from them", std::format("{:08X} at {:.0f},{:.0f},{:.0f}", item->base, item->x, item->y, item->z));
 			return;
 		}
 		const auto added = drops.Add(a_player.id, *item);
