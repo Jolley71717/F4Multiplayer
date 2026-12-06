@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,6 +28,11 @@ public:
 		std::uint16_t port = 7779;
 		std::size_t   maxPlayers = 4;
 		std::string   password;  // empty = no password
+
+		// The only source addresses that may connect over UDP, as the setting is written (common/AddressAllowList.h: IPv4
+		// addresses and CIDR ranges, split by commas or spaces). Empty = every address. This machine is always let in,
+		// and Steam connections don't come through it. Start refuses a list that names entries but none it can read.
+		std::string allowedAddresses;
 
 		// A joiner who comes by address (over a UDP connection from another machine: ServerTransport::Source) waits
 		// until the host's own game lets them in (HostAction::kAdmit), is turned away (kRefuse) or it takes too long.
@@ -152,14 +158,25 @@ public:
 	void RequestSave() { saveRequested = true; }
 
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
-	// password [<text> | -], lock, unlock): carried out on the server thread's next tick, the answer in the log. The
-	// console is the server's owner, as the host's own game is in a hosted one. Any thread.
+	// password [<text> | -], lock, unlock, allow <address | range | all>, disallow <n | address | range>, allowed): carried out
+	// on the server thread's next tick, the answer in the log. The console is the server's owner, as the host's own game is
+	// in a hosted one. Any thread.
 	void Console(std::string a_line)
 	{
 		std::lock_guard lock{ consoleMutex };
 		if (consoleLines.size() < 64) {
 			consoleLines.push_back(std::move(a_line));
 		}
+	}
+
+	// The host's own game changed the allowed addresses (its menu, Host controls): a_text, as Options::allowedAddresses is
+	// written, holds for every new UDP connection from the server thread's next tick on; players already in stay. A list
+	// that names entries but none that can be read is refused (logged) and the old one kept. In-process only, never from a
+	// packet. Any thread.
+	void SetAllowedAddresses(std::string a_text)
+	{
+		std::lock_guard lock{ consoleMutex };
+		allowChange = std::move(a_text);
 	}
 
 	// The dev channel's `rules set` on the host (the rig: a rule tried both ways in one session): a_rule ("perPlayerLoot" or
@@ -235,6 +252,11 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(devRules, {});
 	}
+	std::optional<std::string> TakeAllowChange()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(allowChange, std::nullopt);
+	}
 
 	LogFn                                         log;
 	Options                                       options;
@@ -247,4 +269,5 @@ private:
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
+	std::optional<std::string>                    allowChange;
 };
