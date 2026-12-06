@@ -1,7 +1,7 @@
 {
  "release": "0.29.4",
  "known_issues": [],
- "updated": "2026-12-06T19:49:00+00:00",
+ "updated": "2026-12-06T22:59:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5540,6 +5540,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "v8ac7",
+   "title": "Kellogg's memories (Memory Den lounger, Dangerous Minds): the other player's game stays blurry for good",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Reported on Nexus; repro on the rig next"
   },
   {
    "id": "vfq2",
