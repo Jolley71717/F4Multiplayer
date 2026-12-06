@@ -1352,13 +1352,27 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   seen in the scan), whose number is below our run's first grant (or our run has none yet), means theirs was first:
   ours is booked for a stop as its actor is seen, before it is offered, and stopped from Spawns' frame, outside the
   actor scan; both games decide alike, so exactly one stops (only the later run ever gives way, whatever each game
-  sees of the other's positions). An encounter's spot is its markers, and a friend's also holds where its actors walk
+  sees of the other's positions). A friend's spawn counts only `RIVAL_SETTLE` (1 s) after it came, so a release already
+  on its way (their save loaded, or they stopped that run) lands first. A friend's run that is itself later than another
+  friend's run near it (three triggers in a chain: `Book::Kept` takes the friends' runs in the server's order, each kept
+  unless an earlier kept run collides with it) is to give way in its own game, so ours waits `CHAIN_WAIT` (5 s) on it
+  before it counts; without the wait the third run gave way to the second, which then gave way to the first, and nothing
+  was left at the third trigger. The welcome lists the spawns the server holds in the order it granted them, so a joiner
+  numbers them as everyone else did. An encounter's spot is its markers, and a friend's also holds where its actors walk
   to: a travelling merchant two cells on still holds the trigger he was rolled at, and the road he is on, so a second
   merchant is not rolled beside him. Never while our player is in a
   conversation or a scene, nor before the world's runs are settled (`Encounters::Holds`, from `Spawns::PlayerInTalk`:
   a stop removes every actor of the run, the speaker among them, whichever the scan is looking at; ours is judged
-  again once they are done, while the window lasts). Past the window ours stays (its player is in it), `OwnMadeNpcAt`
-  keeps covering the same-encounter case, and the encounter quests already running on the session's first in-world
+  again once they are done, and the time talking is not counted by the window, up to `TALK_LIMIT`, 2 minutes a run:
+  `Book::Talking`). Past the window ours stays (its player is in it), except beside an earlier run of the same
+  encounter: a friend's run of the same encounter quest at our trigger (one of its spawns, live or dead, shared within
+  `SAME_SPOT`, 1000 units, of our run's trigger or a marker its aliases hold: `Book::OursMarked`, the same references in
+  every game's run there; a dead one only within `COLLIDE_RANGE` of a live one, as an ended run's dead stay on the
+  book; where the actors stand says nothing, two groups come from opposite sides; a run whose trigger
+  can't be read is judged by where its actors first stood), or
+  of a named character's anywhere in the place, is given way to whatever our window, settled or hurt, since each game
+  would otherwise withhold the other's copies (`OwnMadeNpcAt`, and `BaseOk` for a named character) and each player see
+  only their own NPCs (specs/tla EncounterRuns findings 2, 4, 7, 9, 10 and 11). The encounter quests already running on the session's first in-world
   frame, or the first after a load, are settled, never stopped (`Spawns::SettleRunning` lists them from the data
   handler, `Book::Settle`; every run seen after is fresh): they began before the book could know when, and a
   long-running encounter is not stopped partway for a friend's that came to stand beside it. A link failure is no
@@ -1391,7 +1405,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   once, and raiders vanishing from a player's sights twenty seconds in is worse than two fights side by side. And a run
   one of whose actors has hit its player is never stopped (`Book::OursHurt`, from WorldSync's hit watch through
   `Spawns::OnPlayerHitBy`, drained on Spawns' frame): that player is in the fight, so a friend's encounter beside it
-  runs too. The encounters with an objective (`Encounters::SharesRun`: the 16 checkpoints under attack, RECheckpoint01
+  runs too, unless it is the same encounter at the same spot: then ours gives way and the friend's raiders are placed
+  where ours stood, rather than each player fighting a group the other can't see. The encounters with an objective (`Encounters::SharesRun`: the 16 checkpoints under attack, RECheckpoint01
   to 16, "help the defenders"; the treasure hunts, RETreasureHuntSC01 to 06, a corpse with a note; RESceneKMK01 and 02;
   the add-ons' like them) are also shared by their run, as a radiant is (RadiantSync, the same messages: the server
   relays `kReportRadiantStart` and `kReportRadiantStage` as it does a radiant's, keeping nothing; a game without this

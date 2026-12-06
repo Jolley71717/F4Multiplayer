@@ -129,6 +129,33 @@ EncounterRuns_Load.cfg            EncounterRuns  1   violates OneRunPerSpotAtRes
 EncounterRuns_FixLoad.cfg         EncounterRuns  1   pass
 EncounterRuns_FixLoad3.cfg        EncounterRuns  2   pass
 EncounterRuns_FixLoad4.cfg        EncounterRuns  2   pass
+EncounterRuns_NoTalk.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixTalk.cfg         EncounterRuns  1   pass
+EncounterRuns_FixTalkSame.cfg     EncounterRuns  1   pass
+EncounterRuns_NoSame.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixFight.cfg        EncounterRuns  1   pass
+EncounterRuns_NoUnique.cfg        EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_FixUnique.cfg       EncounterRuns  1   pass
+EncounterRuns_NoChain.cfg         EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixChain.cfg        EncounterRuns  2   pass
+EncounterRuns_FixChain4.cfg       EncounterRuns  2   pass
+EncounterRuns_FixChainApart4.cfg  EncounterRuns  2   pass
+EncounterRuns_FixRejoinApartSame.cfg EncounterRuns  1   pass
+EncounterRuns_FixRejoinApart.cfg  EncounterRuns  1   pass
+EncounterRuns_RejoinApartFixes.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Save.cfg            EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_NoSettle.cfg        EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixSave.cfg         EncounterRuns  1   pass
+EncounterRuns_SaveApart.cfg       EncounterRuns  1   pass
+EncounterRuns_FixRefuse.cfg       EncounterRuns  1   pass
+EncounterRuns_FixApart.cfg        EncounterRuns  1   pass
+EncounterRuns_Fixed3.cfg          EncounterRuns  2   pass
+EncounterRuns_Fixed3Apart.cfg     EncounterRuns  2   pass
+EncounterRuns_Fixed4.cfg          EncounterRuns  2   pass
+EncounterRuns_SaveSpread.cfg      EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixSaveSpread.cfg   EncounterRuns  1   pass
+EncounterRuns_FixFightSpread.cfg  EncounterRuns  1   pass
+EncounterRuns_Fixed3Spread.cfg    EncounterRuns  2   pass
 # Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
 NpcBlow_Calm.cfg                  NpcBlow      1   pass
 NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest
