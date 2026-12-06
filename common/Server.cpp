@@ -627,6 +627,7 @@ void Server::Run()
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
+	RewardBook::Gate                                      rewardGate;    // what each player's game reported of the stages it turned in, and their rewards' pace (by Who)
 	const auto                                            maxObjectPlaces = (std::min)(options.maxObjectPlaces, ObjectMovers::MAX_PLACES);
 	ObjectMovers::Places                                  objectPlaces{ maxObjectPlaces };  // where each came to rest last, for a game that loads it later. Saved.
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
@@ -994,6 +995,7 @@ void Server::Run()
 		benchNumbers.Clear();
 		settlerRoster.Clear();
 		rewardLedger.Clear();
+		rewardGate.Clear();
 		destructions.clear();
 		objectPlaces.Clear();
 		spawns.clear();
@@ -5228,8 +5230,20 @@ void Server::Run()
 		if (!report) {
 			return;
 		}
+		const auto          who = RewardBook::Who(a_player.helloId, a_player.id);
+		const auto          now = Clock::now();
 		RewardBook::Claimed reward{ report->kind, report->quest, report->source, report->xp, report->items };
-		const auto [entry, refusal] = rewardLedger.Add(a_player.id, RewardBook::Who(a_player.helloId, a_player.id), std::move(reward), Clock::now());
+		// What no honest turn-in gives, a stage's reward for a stage their game never said it did, or rewards at a pace no
+		// turn-ins come at (RewardBook::Gate): refused, and nobody is sent it.
+		if (const auto doubt = rewardGate.Check(who, reward, now); doubt != RewardBook::Doubt::kNone) {
+			refusedOnce(a_player, std::format("quest reward ({})", RewardBook::Why(doubt)),
+				std::format("{:08X} {} {}, {} item(s), {} XP", report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage", report->source, report->items.size(), report->xp));
+			return;
+		}
+		const auto [entry, refusal] = rewardLedger.Add(a_player.id, who, reward, now);
+		if (entry) {
+			rewardGate.Took(who, reward, now);
+		}
 		if (!entry) {
 			log(std::format("server: player {}'s reward ({:08X} {} {}) refused: {}", a_player.id, report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage",
 				report->source, refusal == RewardBook::Ledger::Refusal::kRepeat ? "they reported it already" : "another player turned the same in just before"));
@@ -5253,7 +5267,13 @@ void Server::Run()
 			return;
 		}
 		auto stage = Protocol::DecodeQuestStage(a_data);
-		if (!stage || !Protocol::IsShareableRef(stage->quest) || !withinShare(a_player, kQuestStages)) {
+		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
+			return;
+		}
+		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
+		// report of it the session kept.
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, Clock::now());
+		if (!withinShare(a_player, kQuestStages)) {
 			return;
 		}
 		if (questStageKeys.contains(questKey(*stage))) {
