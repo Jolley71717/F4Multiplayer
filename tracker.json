@@ -1,7 +1,7 @@
 {
  "release": "0.29.4",
  "known_issues": [],
- "updated": "2026-12-06T17:42:48+00:00",
+ "updated": "2026-12-06T19:49:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1545,6 +1545,14 @@
    "stage": 7,
    "note": "A game sometimes starts with its player's input dead; a restart mends it, cause being looked into",
    "pr": 254
+  },
+  {
+   "id": "8r2b2",
+   "title": "Players' own hit events stop reaching the mod after a long session (hitEvents=missing), shared-raider takeovers fail",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "8r6",
@@ -5605,6 +5613,14 @@
    "title": "Nick's talk after the memory (000FAC86): the host's start stage 10 never reaches a joiner with sQuests = safe",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "vocgo",
+   "title": "A drop right before a fast travel is never shared (the item is reported only once it comes to rest)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
