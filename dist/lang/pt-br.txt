@@ -252,6 +252,7 @@ workshop.shared.transfer_no_leader = O anfitrião não tem Líder Local: as linh
 workshop.shared.transfer_not_hosts = Esse colono não é do anfitrião: não pode ser enviado para os assentamentos do anfitrião
 workshop.shared.transfer_off = O anfitrião não deixa os amigos enviarem os colonos dele
 workshop.shared.transfer_host_away = O anfitrião não está neste assentamento: os colonos dele não podem ser enviados agora
+workshop.shared.send_theirs = Esse NPC é de outro jogador: só o jogo dele pode enviá-lo para um assentamento
 drops.container_hint = Armas e armaduras que você guarda em um contêiner ficam só no seu jogo. Para dar uma a um amigo, largue-a perto dele
 drops.not_given = Seus amigos não podem pegar este item: ele fica no chão só no seu jogo
 drops.taken_first = Um amigo pegou primeiro

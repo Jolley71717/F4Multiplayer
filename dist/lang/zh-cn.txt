@@ -252,6 +252,7 @@ workshop.shared.transfer_no_leader = 主机没有“地方领袖”技能：建�
 workshop.shared.transfer_not_hosts = 这位定居者不属于主机：不能送往主机的聚居地
 workshop.shared.transfer_off = 主机不允许好友派送其定居者
 workshop.shared.transfer_host_away = 主机不在这个聚居地：现在无法派送这里的定居者
+workshop.shared.send_theirs = 这个NPC属于另一位玩家：只有对方的游戏能把它送往聚居地
 drops.container_hint = 放进容器的武器和护甲只留在你的游戏里。要送给好友，请在他们附近丢弃
 drops.not_given = 好友无法拾取这件物品：它只留在你游戏里的地上
 drops.taken_first = 好友先拾取了
