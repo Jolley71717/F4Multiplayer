@@ -17,7 +17,7 @@ namespace
 	std::vector<std::uint8_t> Bytes(std::string_view a_text) { return { a_text.begin(), a_text.end() }; }
 
 	// Argon2id of "hunter2" under the salt "0123456789abcdef" at JoinProof's cost (32 bytes), as libsodium makes it.
-	constexpr std::string_view ARGON2_VECTOR = "0000000000000000000000000000000000000000000000000000000000000000";
+	constexpr std::string_view ARGON2_VECTOR = "08604975361fa62cd17815b1d518ab89aebc2b1ec8234299c5133dc709a65918";
 
 	std::string Hex(std::span<const std::uint8_t> a_bytes)
 	{
