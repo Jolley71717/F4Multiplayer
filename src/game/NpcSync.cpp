@@ -313,6 +313,7 @@ namespace NpcSync
 		static constexpr auto                                         VENDOR_INTERVAL = std::chrono::seconds(2);
 		std::uint32_t                                                 vendorsSent = 0;  // vendor lists we told
 		std::uint32_t                                                 vendorsSet = 0;   // ...and tries to put ours in the others'
+		std::unordered_set<std::uint32_t>                             vendorRefusedFrom;  // players whose vendor list named a faction no store has (said once each)
 		std::uint32_t                                                 rollsSent = 0, rollsWritten = 0, rollsKept = 0, factionsSet = 0;
 		std::unordered_set<std::uint32_t>                             rollsDiffered;  // NPCs whose runner's report differed from ours (counted once)
 		std::uint32_t                                        lastActivated = 0;
@@ -3190,7 +3191,12 @@ namespace NpcSync
 		// A plugin NPC's vendor factions (protocol 86): what the others' scripts put it in, whoever runs it here: put on ours
 		// (CheckVendors) once it is loaded, never a roll.
 		if (a_identity.mask == 0 && (a_identity.flags & Protocol::NpcIdentity::kVendorFactions) != 0) {
-			vendors.Learn(a_identity, localId);
+			auto vendor = a_identity;
+			if (NpcRoll::KeepVendorFactions(vendor, Rolls::IsVendorFaction) != 0 && vendorRefusedFrom.insert(a_identity.playerId).second) {
+				REX::WARN("NpcSync: player {}'s vendor list for {:08X} names factions that are no store's; those are left out (said once per player)", a_identity.playerId,
+					a_identity.refId);
+			}
+			vendors.Learn(vendor, localId);
 			return;
 		}
 		// The session's roll: any game that builds the NPC from here on builds it so (RollHook), whoever runs it.

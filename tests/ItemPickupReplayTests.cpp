@@ -352,7 +352,9 @@ namespace
 			} else if (s->act == "leave") {
 				r.f.fake->Drop(peer);
 			} else if (s->act == "report") {
-				r.f.fake->Deliver(peer, Protocol::Encode(Item(s->n), MT::kReportDrop));
+				const auto item = Item(s->n);
+				StandAt(r.f, peer, item.cell, item.worldspace, item.x, item.y, item.z);  // a drop is kept only near its dropper
+				r.f.fake->Deliver(peer, Protocol::Encode(item, MT::kReportDrop));
 			} else if (s->act == "placed" || s->act == "kept" || s->act == "take" || s->act == "giveback") {
 				const auto op = s->act == "placed" ? Protocol::DropClaim::kPlaced
 				              : s->act == "kept"   ? Protocol::DropClaim::kKept

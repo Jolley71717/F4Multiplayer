@@ -1635,3 +1635,55 @@ TEST("shared workshop: a build kept as ours and changed since, which the host's 
 		CHECK(Withdrawn(host.Scrap(Protocol::WorkshopRequest{ .op = Op::kScrap, .workshop = BENCH, .target = made })));  // asked again: gone already
 	}
 }
+
+TEST("shared workshop: a request is refused when its asker isn't at that settlement, whatever the op, after the settlement's own refusals")
+{
+	Facts facts;
+	facts.benchKnown = facts.hostOwned = facts.benchLoaded = facts.benchOpened = true;
+	facts.objectKnown = facts.buildable = facts.inReach = true;
+	facts.endsKnown = facts.endsAtBench = facts.endsTakeWire = true;
+	facts.editAllowed = facts.targetKnown = facts.targetAtBench = facts.targetScrappable = facts.targetStorable = facts.targetLoaded = true;
+	for (const auto op : { Op::kBuild, Op::kWire, Op::kScrap, Op::kStore }) {
+		CHECK(!Refusal(op, facts));
+	}
+	facts.askerAway = true;
+	for (const auto op : { Op::kBuild, Op::kWire, Op::kScrap, Op::kStore }) {
+		CHECK(Refusal(op, facts) == Why::kOutOfReach);
+	}
+	// The settlement's own refusals say more and come first (the host not there, the workshop never opened).
+	facts.benchOpened = false;
+	CHECK(Refusal(Op::kBuild, facts) == Why::kBenchUnopened);
+	facts.benchLoaded = false;
+	CHECK(Refusal(Op::kScrap, facts) == Why::kBenchNotLoaded);
+}
+
+TEST("shared workshop: the asker is at the settlement within PRESENCE_REACH of its workbench; unknown, far off or a broken position is away")
+{
+	const std::array<float, 3> bench{ 1000.0f, -2000.0f, 50.0f };
+	CHECK(AskerNear(std::array{ 1000.0f, -2000.0f, 50.0f }, bench));
+	CHECK(AskerNear(std::array{ 1000.0f + 6000.0f, -2000.0f - 5000.0f, 300.0f }, bench));  // across a big settlement's build area
+	CHECK(AskerNear(std::array{ 1000.0f + PRESENCE_REACH, -2000.0f, 50.0f }, bench));
+	CHECK(!AskerNear(std::array{ 1000.0f + PRESENCE_REACH + 1.0f, -2000.0f, 50.0f }, bench));
+	CHECK(!AskerNear(std::array{ 90000.0f, 90000.0f, 0.0f }, bench));  // across the map
+	CHECK(!AskerNear(std::nullopt, bench));                            // another cell or worldspace, or no state yet
+	CHECK(!AskerNear(std::array{ std::nanf(""), -2000.0f, 50.0f }, bench));
+}
+
+TEST("shared workshop: a build at a settlement whose budget is spent is refused as over budget, after the build's own refusals")
+{
+	CHECK(!BudgetFull(100, 10, 1000, 100));
+	CHECK(BudgetFull(1000, 10, 1000, 100));  // triangles at the maximum
+	CHECK(BudgetFull(100, 100, 1000, 100));  // draws at the maximum
+	CHECK(BudgetFull(2000, 10, 1000, 100));  // past it (a piece of the host's own, put down as the bar filled)
+	CHECK(!BudgetFull(5000, 500, 0, 0));     // no maximum read: not judged
+
+	Facts facts;
+	facts.benchKnown = facts.hostOwned = facts.benchLoaded = facts.benchOpened = true;
+	facts.objectKnown = facts.buildable = facts.inReach = true;
+	facts.budgetFull = true;
+	CHECK(Refusal(Protocol::WorkshopRequestOp::kBuild, facts) == Why::kOverBudget);
+	facts.inReach = false;
+	CHECK(Refusal(Protocol::WorkshopRequestOp::kBuild, facts) == Why::kOutOfReach);
+	// A refused build stays the friend's own piece, as any refusal leaves it.
+	CHECK(Judge(Protocol::WorkshopRequestOp::kBuild, Why::kOverBudget).outcome == Outcome::kKeepOwn);
+}
