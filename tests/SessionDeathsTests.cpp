@@ -131,6 +131,7 @@ namespace
 			const auto welcome = f.Join(a_peer, Fixture::MakeHello(std::move(a_name), a_host ? HOST_IDENTITY : 0));
 			REQUIRE(welcome);
 			id = welcome->playerId;
+			f.fake->Deliver(a_peer, StandAt(++stateSequence, 0.0f));  // in the world: the server judges its kills by where it is
 			deaths.Expect(Clock::now());  // WorldSync::OnWelcome
 			Pump();
 		}

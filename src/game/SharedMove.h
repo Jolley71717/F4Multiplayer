@@ -414,6 +414,9 @@ namespace SharedMove
 		if (!a_facts.benchOpened) {
 			return Why::kBenchUnopened;
 		}
+		if (a_facts.askerAway) {
+			return Why::kOutOfReach;  // asked from the settlement itself, as a build is (SharedWorkshop::AskerNear)
+		}
 		if (!a_facts.editAllowed) {
 			return Why::kNotAllowed;
 		}

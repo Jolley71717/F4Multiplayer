@@ -29,7 +29,7 @@ namespace WorldSync
 
 	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
 	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot);
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId);
 	// The host changed the session's per-player loot rule as it runs (kSessionRules): played by from the next move.
 	void OnRules(bool a_perPlayerLoot);
 	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment

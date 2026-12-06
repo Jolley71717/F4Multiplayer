@@ -14,6 +14,7 @@
 #include "game/LinkedTargets.h"
 #include "game/PutAway.h"
 #include "game/RemoteEdits.h"
+#include "game/RemotePlayers.h"
 #include "game/SavedCopies.h"
 #include "game/SavedScraps.h"
 #include "game/SaveStrays.h"
@@ -215,6 +216,7 @@ namespace WorkshopSync
 		// the host's settlers, and the host's game's serving of a friend's.
 		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending);
 		void ServeSettler(const Protocol::WorkshopRequest& a_request);
+		void AnswerSettler(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);  // a friend's job turned down or served
 		// ...and the host's settlers named to friends (SettlerRoster.h): each frame of the shared workshop (the host's game
 		// tells them, a friend's offers Command on them), and what goes when the world does (a_leaving: the session too).
 		void SettlersFrame(Clock::time_point a_now);
@@ -4202,6 +4204,7 @@ namespace WorkshopSync
 		std::uint32_t            wiresUncounted = 0;  // drawn, but the budget's AddObject added nothing for them by WIRE_COUNT_GIVE_UP
 		constexpr auto           WIRE_COUNT_GIVE_UP = std::chrono::seconds(10);
 		std::set<std::uint32_t>  unopenedTold;  // workbenches the host was told to open once (a notice each)
+		std::set<std::uint32_t>  awayTold;      // players whose request came from away from its settlement (said once each, AskerAway)
 
 		bool RuleOn()
 		{
@@ -6707,6 +6710,41 @@ namespace WorkshopSync
 		}
 
 		// What the host's game finds of a request (SharedWorkshop::Refusal looks in this order).
+		// Whether the friend who asks isn't at the workbench's settlement (SharedWorkshop::AskerNear): where their game last said
+		// they are, in the workbench's own cell (an interior) or worldspace. A bench we can't place isn't judged here (the other
+		// refusals have it: unknown, not loaded). Said once per player.
+		bool AskerAway(const Protocol::WorkshopRequest& a_request, const RE::TESObjectREFR* a_bench)
+		{
+			if (a_request.playerId == 0 || !a_bench || !a_bench->parentCell) {  // (0: our own console's, a dev path: our player asks)
+				return false;
+			}
+			std::string why;
+			const auto  at = RemotePlayers::PositionIn(a_request.playerId, a_bench->parentCell, &why);
+			const auto& bench = a_bench->data.location;
+			const auto  asker = at ? std::optional{ std::array{ at->x, at->y, at->z } } : std::nullopt;
+			if (SharedWorkshop::AskerNear(asker, { bench.x, bench.y, bench.z })) {
+				return false;
+			}
+			if (awayTold.size() < 64 && awayTold.insert(a_request.playerId).second) {
+				REX::WARN("WorkshopSync: player {}'s {} at workbench {:08X} refused: they are not at that settlement ({}); their requests from away are refused (said once per player)",
+					a_request.playerId, Protocol::OpName(a_request.op), a_request.workshop,
+					at ? std::format("{:.0f} units from it", std::sqrt((at->x - bench.x) * (at->x - bench.x) + (at->y - bench.y) * (at->y - bench.y) + (at->z - bench.z) * (at->z - bench.z))) : why);
+			}
+			return true;
+		}
+
+		// Whether the workbench's settlement has spent its build budget (SharedWorkshop::BudgetFull), by its own totals: loaded
+		// from the bench for the look, and put back after (BudgetScope).
+		bool BudgetSpent(RE::TESObjectREFR& a_bench)
+		{
+			static REL::Relocation<std::uint32_t*> triangles{ BUDGET_TRIANGLES };
+			static REL::Relocation<std::uint32_t*> draws{ BUDGET_DRAWS };
+			static REL::Relocation<std::uint32_t*> maxTriangles{ BUDGET_MAX_TRIANGLES };
+			static REL::Relocation<std::uint32_t*> maxDraws{ BUDGET_MAX_DRAWS };
+			BudgetScope scope{ a_bench };
+			return SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws);
+		}
+
 		SharedWorkshop::Facts FactsOf(const Protocol::WorkshopRequest& a_request)
 		{
 			SharedWorkshop::Facts facts;
@@ -6797,6 +6835,10 @@ namespace WorkshopSync
 			}
 			EngineWorld world;
 			facts.benchLoaded = facts.benchKnown && world.Loaded(spot);
+			facts.askerAway = facts.hostOwned && facts.benchLoaded && AskerAway(a_request, bench);
+			// A build past the settlement's budget: workshop mode builds nothing more there (the friend's own budget counts no copy of ours).
+			facts.budgetFull = a_request.op == Protocol::WorkshopRequestOp::kBuild && facts.hostOwned && facts.benchLoaded && facts.benchOpened && !facts.askerAway &&
+			                   facts.buildable && facts.inReach && BudgetSpent(*bench);
 			return facts;
 		}
 
@@ -8363,6 +8405,17 @@ namespace WorkshopSync
 		if (!Serves()) {
 			Answer(a_request, hosting ? Protocol::WorkshopAnswer::Why::kOff : Protocol::WorkshopAnswer::Why::kHostAway, 0);
 			return;
+		}
+		if (a_request.op == Protocol::WorkshopRequestOp::kRepair || Protocol::WorkshopRequestOp::IsSettler(a_request.op)) {
+			// Asked from the settlement itself, as a build is (SharedWorkshop::AskerNear; the rest is judged by the op's own facts).
+			if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop); bench && IsWorkbenchAnchor(bench) && OwnBench(bench) && AskerAway(a_request, bench)) {
+				if (a_request.op == Protocol::WorkshopRequestOp::kRepair) {
+					Answer(a_request, Protocol::WorkshopAnswer::Why::kOutOfReach, 0);
+				} else {
+					AnswerSettler(a_request, Protocol::WorkshopAnswer::Why::kOutOfReach);
+				}
+				return;
+			}
 		}
 		if (a_request.op == Protocol::WorkshopRequestOp::kRepair) {
 			TakeRepair(a_request);  // its own facts and refusals (WorkshopDamage.h)

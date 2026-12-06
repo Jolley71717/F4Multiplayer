@@ -124,20 +124,25 @@ namespace RemoteEdits
 		return a_reporter && Witnessed(SameSpace(*a_reporter, a_actor), Distance(*a_reporter, a_actor));
 	}
 
-	// Whether a death another player reported kills our copy. Anyone else dies; a unique or essential
-	// character of our own story only when the reporter was there. Being in a quest's alias is no reason
-	// to keep one alive: radiant quests put generic raiders in aliases.
-	constexpr bool MayKill(bool a_sharedStory, const FoundDead::Npc& a_npc, bool a_witnessed)
+	// Whether a death another player reported kills our copy. Anyone else dies; a unique or essential character (a
+	// vendor, a quest giver, a protected settler) only when the reporter was there. With a shared story a death the
+	// session replays (a join, a load) or the host's game reports kills one too (a_live false): the host's story is
+	// everyone's, and the games there judged it as it came. A live one from a friend's game nowhere near our copy is a
+	// quest of theirs killing it far from them, which the shared stage does here too, or made up (a modified game's way
+	// to kill every vendor in every game). Being in a quest's alias is no reason to keep one alive: radiant quests put
+	// generic raiders in aliases.
+	constexpr bool MayKill(bool a_sharedStory, const FoundDead::Npc& a_npc, bool a_witnessed, bool a_live = false)
 	{
-		return a_sharedStory || !(a_npc.unique || a_npc.essential) || a_witnessed;
+		return !(a_npc.unique || a_npc.essential) || a_witnessed || (a_sharedStory && !a_live);
 	}
 
 	// The same, for our copy standing at a_actor: a_reporterThen is where the reporter was when the report
 	// came, a_reporterNow where they are now (their state can come after the report; either may be unknown).
+	// a_live: a friend's game (not the host's) reported it just now (not a replay from the session).
 	inline bool KillsOurCopy(bool a_sharedStory, const FoundDead::Npc& a_npc, const std::optional<Spot>& a_reporterThen, const std::optional<Spot>& a_reporterNow,
-		const Spot& a_actor)
+		const Spot& a_actor, bool a_live = false)
 	{
-		return MayKill(a_sharedStory, a_npc, Witnessed(a_reporterThen, a_actor) || Witnessed(a_reporterNow, a_actor));
+		return MayKill(a_sharedStory, a_npc, Witnessed(a_reporterThen, a_actor) || Witnessed(a_reporterNow, a_actor), a_live);
 	}
 
 	// The corpse is put where it fell in the reporter's game only from this close; farther, it dies where

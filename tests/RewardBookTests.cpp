@@ -685,3 +685,151 @@ TEST("reward load: what our player was turning in before a load is not reported 
 	CHECK(!KeepsPending(0x1234, 0x1234, true));
 	CHECK(!KeepsPending(std::nullopt, 0x1234, true));
 }
+
+TEST("reward fit: a friend's line reward gives only that line's own items, each up to its count, and no XP")
+{
+	const Want wants[] = { { CAPS, 200 }, { JET, 2 } };  // MS14's line: 200 caps and two Jet (its Buffout left out here)
+	RewardBook::Known known;
+	known.line = true;
+	known.wants = wants;
+
+	// An honest one, as Capture claims it: given whole.
+	auto honest = Protocol::QuestReward{ 1, 2, Kind::kLine, QUEST, INFO, 0, { { CAPS, 200 }, { JET, 2 } }, 9 };
+	const auto fine = RewardBook::Fit(honest, known);
+	CHECK(fine.unfit == RewardBook::Unfit::kNone);
+	CHECK(fine.cut == 0);
+	CHECK(honest.items.size() == 2);
+
+	// A modified game's: a million caps, an item the line never gives, the same item twice, and XP. Cut to the line's own.
+	auto greedy = Protocol::QuestReward{ 2, 2, Kind::kLine, QUEST, INFO, 5000, { { CAPS, 1'000'000 }, { STIMPAK, 50 }, { JET, 2 }, { JET, 2 } }, 9 };
+	const auto cut = RewardBook::Fit(greedy, known);
+	CHECK(cut.unfit == RewardBook::Unfit::kNone);
+	CHECK(cut.cut == 4);  // the caps, the Stimpaks, the second Jet, the XP
+	CHECK(greedy.xp == 0);
+	REQUIRE(greedy.items.size() == 2);
+	CHECK(greedy.items[0].form == CAPS);
+	CHECK(greedy.items[0].count == 200);
+	CHECK(greedy.items[1].form == JET);
+	CHECK(greedy.items[1].count == 2);
+
+	// An open count (a leveled list of caps) takes up to ANY_COUNT; two rows of the same item add up.
+	const Want open[] = { { CAPS, 0 }, { CAPS, 50 } };
+	known.wants = open;
+	auto leveled = Protocol::QuestReward{ 3, 2, Kind::kLine, QUEST, INFO, 0, { { CAPS, 180 } }, 9 };
+	CHECK(RewardBook::Fit(leveled, known).cut == 0);
+	auto past = Protocol::QuestReward{ 4, 2, Kind::kLine, QUEST, INFO, 0, { { CAPS, 100'000 } }, 9 };
+	CHECK(RewardBook::Fit(past, known).cut == 1);
+	CHECK(past.items[0].count == RewardBook::ANY_COUNT + 50);
+
+	// Nothing of the line's in it: nothing given.
+	auto other = Protocol::QuestReward{ 5, 2, Kind::kLine, QUEST, INFO, 0, { { STIMPAK, 5 } }, 9 };
+	CHECK(RewardBook::Fit(other, known).unfit == RewardBook::Unfit::kNothing);
+	// A line no row of RewardLines names for that quest here (QuestRewards.cpp sets line only for one): never given.
+	auto unknown = Protocol::QuestReward{ 6, 2, Kind::kLine, QUEST, OTHER_INFO, 0, { { CAPS, 5 } }, 9 };
+	CHECK(RewardBook::Fit(unknown, RewardBook::Known{}).unfit == RewardBook::Unfit::kNoSuchLine);
+}
+
+TEST("reward fit: a friend's stage reward is given only for a turn-in here, its XP only from one that completes its quest")
+{
+	RewardBook::Known turnIn;
+	turnIn.turnIn = true;
+
+	// A turn-in that doesn't complete its quest: its items, never XP (the stages it sets give theirs in every game).
+	auto plain = Protocol::QuestReward{ 1, 2, Kind::kStage, QUEST, 30, 300, { { CAPS, 250 }, { STIMPAK, 3 } }, 9 };
+	const auto plainFit = RewardBook::Fit(plain, turnIn);
+	CHECK(plainFit.unfit == RewardBook::Unfit::kNone);
+	CHECK(plainFit.cut == 1);
+	CHECK(plain.xp == 0);
+	CHECK(plain.items.size() == 2);
+
+	// One that completes it: its XP too, up to MAX_XP; an item up to MAX_COUNT.
+	auto completes = turnIn;
+	completes.completes = true;
+	auto honest = Protocol::QuestReward{ 2, 2, Kind::kStage, QUEST, 100, 450, { { CAPS, 100 } }, 9 };
+	CHECK(RewardBook::Fit(honest, completes).cut == 0);
+	CHECK(honest.xp == 450);
+	auto greedy = Protocol::QuestReward{ 3, 2, Kind::kStage, QUEST, 100, Protocol::MAX_REWARD_XP, { { CAPS, Protocol::MAX_ITEM_COUNT } }, 9 };
+	CHECK(RewardBook::Fit(greedy, completes).cut == 2);
+	CHECK(greedy.xp == RewardBook::MAX_XP);
+	CHECK(greedy.items[0].count == RewardBook::MAX_COUNT);
+
+	// A stage that is no turn-in here: refused whole, so its stage is never marked done (the stage a modified game names
+	// might be any story stage). A turn-in of a quest that allows repeated stages: no game claims one.
+	auto story = Protocol::QuestReward{ 4, 2, Kind::kStage, QUEST, 10, 0, { { CAPS, 5 } }, 9 };
+	CHECK(RewardBook::Fit(story, RewardBook::Known{}).unfit == RewardBook::Unfit::kNotTurnIn);
+	auto repeats = turnIn;
+	repeats.repeats = true;
+	auto again = Protocol::QuestReward{ 5, 2, Kind::kStage, QUEST, 75, 0, { { CAPS, 5 } }, 9 };
+	CHECK(RewardBook::Fit(again, repeats).unfit == RewardBook::Unfit::kRepeats);
+	// XP alone from a stage that doesn't complete its quest: nothing left.
+	auto xpOnly = Protocol::QuestReward{ 6, 2, Kind::kStage, QUEST, 30, 500, {}, 9 };
+	CHECK(RewardBook::Fit(xpOnly, turnIn).unfit == RewardBook::Unfit::kNothing);
+}
+
+TEST("reward fit: every honest claim fits: RewardLines' rows whole, and a turn-in stage's capture")
+{
+	// Each line of RewardLines with every item at its count (an open one at a leveled list's caps): never cut.
+	for (const auto& row : RewardLines::ROWS) {
+		std::vector<Want> wants;
+		for (const auto& other : RewardLines::ROWS) {
+			if (other.infoFile == row.infoFile && other.info == row.info) {
+				wants.push_back({ other.item, other.count });
+			}
+		}
+		Capture capture;
+		capture.Line(row.quest, row.info, wants, T0);
+		for (const auto& want : wants) {
+			capture.Gain(want.item, want.count != 0 ? want.count : 300, T0 + 200ms);
+		}
+		const auto claimed = PollUntil(capture, T0, T0 + 5s);
+		REQUIRE(claimed.size() == 1);
+		auto reward = Protocol::QuestReward{ 1, 2, claimed[0].kind, claimed[0].quest, claimed[0].source, claimed[0].xp, claimed[0].items, 9 };
+		RewardBook::Known known;
+		known.line = true;
+		known.wants = wants;
+		const auto fitted = RewardBook::Fit(reward, known);
+		CHECK(fitted.unfit == RewardBook::Unfit::kNone);
+		CHECK(fitted.cut == 0);
+	}
+	// A turn-in stage that completes its quest, with its window's gains and XP.
+	Capture capture;
+	capture.Stage(QUEST, 100, true, T0);
+	capture.Gain(CAPS, 500, T0 + 300ms);
+	capture.Gain(STIMPAK, 4, T0 + 400ms);
+	capture.Xp(1200.0f, T0 + 500ms);
+	const auto claimed = PollUntil(capture, T0, T0 + 5s);
+	REQUIRE(claimed.size() == 1);
+	auto reward = Protocol::QuestReward{ 1, 2, claimed[0].kind, claimed[0].quest, claimed[0].source, claimed[0].xp, claimed[0].items, 9 };
+	RewardBook::Known known;
+	known.turnIn = true;
+	known.completes = true;
+	const auto fitted = RewardBook::Fit(reward, known);
+	CHECK(fitted.unfit == RewardBook::Unfit::kNone);
+	CHECK(fitted.cut == 0);
+	CHECK(reward.xp == 1200);
+	// ... and the server takes it from the game that reported the stage.
+	RewardBook::Gate gate;
+	CHECK(gate.Check(0x11, claimed[0], T0) == RewardBook::Doubt::kStageNotTheirs);
+	gate.Stage(0x11, QUEST, 100, T0);
+	CHECK(gate.Check(0x11, claimed[0], T0) == RewardBook::Doubt::kNone);
+	CHECK(gate.Check(0x22, claimed[0], T0) == RewardBook::Doubt::kStageNotTheirs);
+}
+
+TEST("reward gate: what each game reported is kept within bounds: the newest stages, the players heard from latest")
+{
+	RewardBook::Gate gate;
+	const Claimed first{ Kind::kStage, QUEST, 0, 0, { { CAPS, 5 } } };
+	for (std::uint32_t i = 0; i < RewardBook::MAX_STAGES_KEPT + 1; ++i) {
+		gate.Stage(0x11, QUEST, i, T0);
+	}
+	CHECK(gate.Check(0x11, first, T0) == RewardBook::Doubt::kStageNotTheirs);  // the oldest went
+	CHECK(gate.Check(0x11, Claimed{ Kind::kStage, QUEST, RewardBook::MAX_STAGES_KEPT, 0, { { CAPS, 5 } } }, T0) == RewardBook::Doubt::kNone);
+	for (std::uint64_t who = 1; who <= RewardBook::MAX_GIVERS; ++who) {
+		gate.Stage(0x1000 + who, QUEST, 1, T0 + std::chrono::seconds{ static_cast<int>(who) });
+	}
+	CHECK(gate.Givers() == RewardBook::MAX_GIVERS);
+	// 0x11 was heard from first: it went to make room.
+	CHECK(gate.Check(0x11, Claimed{ Kind::kStage, QUEST, RewardBook::MAX_STAGES_KEPT, 0, { { CAPS, 5 } } }, T0) == RewardBook::Doubt::kStageNotTheirs);
+	gate.Clear();
+	CHECK(gate.Givers() == 0);
+}

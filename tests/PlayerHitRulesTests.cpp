@@ -7,6 +7,7 @@
 #include "net/PlayerHitRules.h"
 
 #include <chrono>
+#include <limits>
 #include <optional>
 #include <string_view>
 
@@ -18,10 +19,10 @@ using PlayerHits::Verdict;
 TEST("player hits: a hit by an NPC here to see, or by a friend themselves, is taken")
 {
 	CHECK(Judge({ .byPlayer = false, .attacker = Attacker::kHere }) == Verdict::kTake);
-	CHECK(Judge({ .byPlayer = false, .attacker = Attacker::kHere, .reporterApart = 50000.0f }) == Verdict::kTake);
-	// Friendly fire names no NPC: taken wherever the friend is (they shot us from across the map).
+	CHECK(Judge({ .byPlayer = false, .attacker = Attacker::kHere, .reporterApart = PlayerHits::HIT_REACH }) == Verdict::kTake);
+	// Friendly fire names no NPC: taken wherever their game can reach us from, or wherever we can't tell where they are.
 	CHECK(Judge({ .byPlayer = true, .attacker = Attacker::kUnnamed }) == Verdict::kTake);
-	CHECK(Judge({ .byPlayer = true, .attacker = Attacker::kUnnamed, .reporterApart = 50000.0f }) == Verdict::kTake);
+	CHECK(Judge({ .byPlayer = true, .attacker = Attacker::kUnnamed, .reporterApart = 20000.0f }) == Verdict::kTake);
 }
 
 TEST("player hits: a hit by an NPC not to be seen here is taken when the friend who reported it is near")
@@ -42,8 +43,20 @@ TEST("player hits: a hit by an NPC not to be seen here is ignored when the frien
 	// Their enemy fights a stand-in nowhere near our player: damage from nowhere.
 	CHECK(Judge({ .attacker = Attacker::kDead }) == Verdict::kIgnore);  // not in our cell or worldspace
 	CHECK(Judge({ .attacker = Attacker::kNotHere, .reporterApart = PlayerHits::REPORTER_RANGE }) == Verdict::kIgnore);
-	CHECK(Judge({ .attacker = Attacker::kUnnamed, .reporterApart = 100000.0f }) == Verdict::kIgnore);
+	CHECK(Judge({ .attacker = Attacker::kUnnamed, .reporterApart = 30000.0f }) == Verdict::kIgnore);
 	CHECK(Judge({ .attacker = Attacker::kElsewhere }) == Verdict::kIgnore);
+}
+
+TEST("player hits: no hit is taken from a friend farther than anything their game reaches, whatever it names")
+{
+	// A modified game naming an NPC of ours that stands beside us, or claiming its player shot us, from across the map.
+	CHECK(Judge({ .attacker = Attacker::kHere, .reporterApart = 50000.0f }) == Verdict::kFarOff);
+	CHECK(Judge({ .byPlayer = true, .attacker = Attacker::kUnnamed, .reporterApart = 50000.0f }) == Verdict::kFarOff);
+	CHECK(Judge({ .attacker = Attacker::kUnnamed, .reporterApart = 100000.0f }) == Verdict::kFarOff);
+	CHECK(Judge({ .attacker = Attacker::kHere, .reporterApart = std::numeric_limits<float>::quiet_NaN() }) == Verdict::kFarOff);
+	// Where they are unknown (another cell, a door between us): judged as before.
+	CHECK(Judge({ .attacker = Attacker::kHere }) == Verdict::kTake);
+	CHECK(Judge({ .byPlayer = true, .attacker = Attacker::kUnnamed }) == Verdict::kTake);
 }
 
 TEST("player hits: every state of the attacker has a name for the log")
