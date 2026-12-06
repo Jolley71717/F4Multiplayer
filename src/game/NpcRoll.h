@@ -98,6 +98,21 @@ namespace NpcRoll
 		a_identity.factions = std::move(a_factions);
 	}
 
+	// What a faction is to a friend's vendor list: a store's (a merchant container), and whether it would set whoever is put in
+	// it fighting (an enemy in its reactions, what Faction.SetEnemy writes, or its player-is-enemy flag). A list keeps only a
+	// store's faction that fights nobody (KeepVendorFactions through Rolls::IsVendorFaction): a store faction a script or a
+	// mod made hostile would still turn a companion or a settler on us.
+	struct VendorLook
+	{
+		bool merchant = false;
+		bool fights = false;
+	};
+
+	[[nodiscard]] constexpr bool KeptFromFriend(const VendorLook& a_look)
+	{
+		return a_look.merchant && !a_look.fights;
+	}
+
 	// A vendor list from another game (kVendorFactions) names only vendor factions, the ones with a merchant container
 	// (Rolls::IsVendorFaction), as our own does (Rolls::OwnVendorFactions): anything else it names (a raider faction, which
 	// would turn a companion or a settler on us) comes only from a modified game and is left out. How many were.
