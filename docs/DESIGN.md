@@ -21,7 +21,10 @@
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
   units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
-    the host's own game.
+    the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
+    `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
+    from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now` before it gets a
+    peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
   - Steam (`src/steam/`): `ISteamNetworkingMessages` through Valve's relays, addressed by Steam ID
     ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence

@@ -34,6 +34,7 @@ host.err_main_menu = 载入游戏后才能当主机
 host.err_opening = 离开111号避难所后才能当主机
 host.err_opening_unnamed = 新角色取好名字后才能当主机
 host.err_port = 无法在端口 {port} 上当主机
+host.err_allowed = 允许的地址（F4Multiplayer.ini 中的 sAllowedAddresses）一个也读不出：请改正，或留空以允许任何地址加入
 world.history_full = 多人联机：房间的共享记录已用了 {percent}%；到 100% 后将不再共享战利品和击杀。主机删除房间文件即可开新房间（见文档）
 reject.not_client = 不是 F4Multiplayer 客户端
 reject.version_older = 主机使用 F4Multiplayer {host}，你使用 {you}。双方需要相同版本：主机应从 Nexus 的 Files 标签页更新到最新版，并在 MOD 管理器或 Data\F4SE\Plugins 中移除或禁用旧副本。
@@ -597,6 +598,19 @@ menu.join_let_in = 允许 {name} 加入
 menu.join_refuse = 拒绝 {name}
 menu.join_pick = 有人在等你允许加入。请选择：
 menu.join_nobody = 没有人在等待加入。
+menu.allow_row_all = 允许的地址：全部
+menu.allow_row_n = 允许的地址：{n}
+menu.allow_hint = 哪些地址可以通过地址加入。Steam 好友和这台电脑始终可以加入。
+menu.allow_page_all = 任何地址都可以通过地址加入。添加一个地址后，只有列表中的地址可以加入。
+menu.allow_page_n = 只有此列表中的地址（{n}）可以通过地址加入；这台电脑始终可以。已在游戏中的玩家会留下。家庭网络的地址可能会变：如果好友无法加入，请再问一次他的地址。
+menu.allow_add = 添加地址
+menu.allow_add_hint = IPv4 地址，如 203.0.113.7，或地址段，如 198.51.100.0/24。添加第一个即开启列表：之后只有列表中的地址可以通过地址加入。
+menu.allow_add_button = 添加到列表
+menu.allow_bad = 这不是 IPv4 地址或地址段。请输入类似 203.0.113.7 或 198.51.100.0/24 的内容。
+menu.allow_remove = 移除 {address}
+menu.allow_off = 允许任何地址加入
+menu.allow_off_confirm = 关闭列表？之后任何地址都可以再次通过地址加入。已在游戏中的玩家会留下。
+menu.allow_off_button = 关闭列表
 
 # --- 启动：本 MOD 无法在此游戏中运行时，游戏窗口打开前弹出的窗口 ---
 startup.title = F4Multiplayer 已关闭
