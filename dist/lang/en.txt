@@ -41,6 +41,7 @@ host.err_main_menu = you can host once you've loaded a game
 host.err_opening = you can host once you're out of Vault 111
 host.err_opening_unnamed = you can host once your new character has a name
 host.err_port = could not host on port {port}
+host.err_allowed = none of the allowed addresses (sAllowedAddresses in F4Multiplayer.ini) can be read: correct them, or leave the setting empty to let every address join
 world.history_full = Multiplayer: the session's shared history is {percent}% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)
 
 # --- What the server says when it refuses a player (the server sends English; these are shown in the player's language) ---
@@ -618,6 +619,19 @@ menu.join_let_in = Let {name} in
 menu.join_refuse = Turn {name} away
 menu.join_pick = Someone is waiting for you to let them in. Choose who:
 menu.join_nobody = Nobody is waiting to join.
+menu.allow_row_all = Allowed addresses: every address
+menu.allow_row_n = Allowed addresses: {n}
+menu.allow_hint = Which addresses can join by address. Steam friends and this PC can always join.
+menu.allow_page_all = Every address can join by address. Add one to let only the addresses on the list join.
+menu.allow_page_n = Only the addresses on this list ({n}) can join by address; this PC always can. Players already in stay. A home address can change: if a friend can't join, ask for their address again.
+menu.allow_add = Add an address
+menu.allow_add_hint = An IPv4 address like 203.0.113.7, or a range like 198.51.100.0/24. The first one turns the list on: then only the addresses on it can join by address.
+menu.allow_add_button = Add to the list
+menu.allow_bad = That is not an IPv4 address or range. Type one like 203.0.113.7 or 198.51.100.0/24.
+menu.allow_remove = Remove {address}
+menu.allow_off = Let every address join
+menu.allow_off_confirm = Turn the list off? Then every address can join by address again. Players already in stay.
+menu.allow_off_button = Turn the list off
 
 # --- Start-up: a box before the game's window opens, when the mod can't run in this game. {need} is the game version the mod is built for, {have} the player's, {file} the Address Library's file name ---
 startup.title = F4Multiplayer is off

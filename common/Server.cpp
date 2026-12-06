@@ -1,5 +1,6 @@
 #include "Server.h"
 
+#include "AddressAllowList.h"
 #include "BanList.h"
 #include "DropStore.h"
 #include "ModVersions.h"
@@ -476,6 +477,18 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 
 	options = a_options;
 
+	// The allowed addresses: an entry that can't be read is left out and said, never read as everyone; a list with none
+	// that can be read is refused (it would let in nobody, and a host who wrote one meant to let somebody in).
+	const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+	for (const auto& bad : allow.Errors()) {
+		log(std::format("server: allowed address {} of {} is left out: {}", bad.index, allow.Entries(), bad.reason));
+	}
+	if (!allow.Usable()) {
+		log(std::format("server: none of the {} allowed address(es) can be read, so the server does not start: correct them, or leave "
+						"the list empty to let every address join", allow.Entries()));
+		return false;
+	}
+
 	// Allow a couple of extra connections so full servers can still send a rejection.
 	std::string error;
 	// A port a network can reach gets a few more, so a couple of idle strangers can't hold every one (JoinGuard).
@@ -483,6 +496,10 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	if (!enet) {
 		log("server: " + error);
 		return false;
+	}
+	enet->SetAllowList(allow, log);
+	if (!allow.AllowsAll()) {
+		log(std::format("server: joins over UDP only from the {} allowed address(es) and this machine", allow.Ranges().size()));
 	}
 	transports.clear();
 	transports.push_back(std::move(enet));
@@ -5778,6 +5795,28 @@ void Server::Run()
 		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
 	};
 
+	// The allowed addresses changed (the host's menu, the console): every UDP listener takes them for its next connection.
+	// Players already in stay. A list that would let in nobody but this machine is refused and the old one kept.
+	const auto setAllowed = [&](const std::string& a_text, std::string_view a_who) {
+		const auto allow = AddressAllowList::Parse(a_text);
+		if (!allow.Usable()) {
+			log(std::format("server: {} gave allowed addresses none of which can be read; the list stays as it was", a_who));
+			return false;
+		}
+		options.allowedAddresses = a_text;
+		for (auto& transport : transports) {
+			if (const auto enet = dynamic_cast<EnetServerTransport*>(transport.get())) {
+				enet->SetAllowList(allow, log);
+			}
+		}
+		if (allow.AllowsAll()) {
+			log(std::format("server: {} turned the allowed addresses off: every address can join", a_who));
+		} else {
+			log(std::format("server: {} set the allowed addresses: {} (and this machine)", a_who, allow.Ranges().size()));
+		}
+		return true;
+	};
+
 	const auto console = [&](std::string_view a_line) {
 		std::vector<std::string_view> words;
 		for (std::string_view rest = a_line; !rest.empty();) {
@@ -5814,7 +5853,8 @@ void Server::Run()
 		};
 		std::uint32_t id = 0;
 		if (command == "help") {
-			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock");
+			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
+				"allowed | allow <address | range | all> | disallow <n | address | range>");
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -5866,6 +5906,49 @@ void Server::Run()
 		} else if ((command == "lock" || command == "unlock") && words.size() == 1) {
 			setLocked(command == "lock", "the console");
 			tellHost(Protocol::HostResult::kNone, command == "lock" ? Protocol::HostAction::kLock : Protocol::HostAction::kUnlock);
+		} else if (command == "allowed" && words.size() == 1) {
+			// Masked, as every address in this output is: an entry is named by its number for disallow.
+			const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (allow.AllowsAll()) {
+				log("server: console: every address can join (allow <address or range> starts a list)");
+				return;
+			}
+			log(std::format("server: console: {} allowed, and this machine (disallow <n> takes one off)", allow.Ranges().size()));
+			for (std::size_t i = 0; i < allow.Ranges().size(); ++i) {
+				log(std::format("server: console: allowed {}: {}", i + 1, AddressAllowList::Masked(allow.Ranges()[i])));
+			}
+		} else if ((command == "allow" || command == "disallow") && words.size() == 2) {
+			auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (command == "allow" && words[1] == "all") {
+				setAllowed({}, "the console");
+				return;
+			}
+			std::optional<AddressAllowList::Range> range;
+			std::uint32_t index = 0;
+			const auto [indexEnd, indexError] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), index);
+			if (command == "disallow" && indexError == std::errc{} && indexEnd == words[1].data() + words[1].size()) {
+				if (index >= 1 && index <= allow.Ranges().size()) {
+					range = allow.Ranges()[index - 1];
+				} else {
+					log("server: console: no such entry (allowed lists them)");
+					return;
+				}
+			} else {
+				std::string reason;
+				range = AddressAllowList::ParseOne(words[1], reason);
+				if (!range) {
+					log("server: console: " + reason);
+					return;
+				}
+			}
+			if (command == "allow" ? !allow.Add(*range) : !allow.Remove(*range)) {
+				log(command == "allow" ? "server: console: that is on the list already" : "server: console: that is not on the list (allowed lists it)");
+				return;
+			}
+			if (command == "disallow" && allow.AllowsAll()) {
+				log("server: console: that was the last one, so the list is off: every address can join again");
+			}
+			setAllowed(allow.ToText(), "the console");
 		} else {
 			log("server: console: unknown command (help lists them)");
 		}
@@ -6192,6 +6275,8 @@ void Server::Run()
                     request->error = std::move(error);
                     break;
                 }
+                // The allowed addresses hold here too (Start said what it left out, and refused a list it can't use).
+                transport->SetAllowList(AddressAllowList::Parse(options.allowedAddresses), log);
                 // A slot a closed listener left is used again.
                 std::size_t slot = 0;
                 while (slot < transports.size() && !dynamic_cast<ClosedTransport*>(transports[slot].get())) {
@@ -6311,6 +6396,9 @@ void Server::Run()
 		}
 		for (const auto& [rule, on] : TakeDevRules()) {
 			devRule(rule, on);
+		}
+		if (const auto allowed = TakeAllowChange()) {
+			setAllowed(*allowed, "the host");
 		}
 
 		for (auto& [key, player] : players) {
