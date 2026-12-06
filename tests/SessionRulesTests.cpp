@@ -4,13 +4,18 @@
 #include "Test.h"
 
 #include "Background.h"
+#include "ConfigRead.h"
+#include "IniFile.h"
 #include "RulesSummary.h"
+#include "SourceTree.h"
 #include "Text.h"
 #include "game/DownRules.h"
 #include "game/HostRules.h"
 #include "game/RealTimeVats.h"
 
 #include <algorithm>
+#include <optional>
+#include <string>
 #include <vector>
 
 TEST("session rules: an ini with none of the keys hosts with the defaults, which are the mod's behaviour before rules")
@@ -30,7 +35,7 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 	CHECK(rules.realTimeVats);
 	CHECK(!rules.shareGuestBuilds);  // a guest's earlier building stays in their own game
 	CHECK(!rules.sharedStorage);     // each game keeps its own copy of storage, as in 0.9.2
-	CHECK(!rules.containerGifts);    // a weapon put in a chest stays its player's own, as in 0.9.2
+	CHECK(rules.containerGifts);     // a weapon or armor put in a chest is shared (on by default after 0.27.0), unless the host turns it off
 	CHECK(!rules.saveOnDown);        // no autosave on going down, as in 0.9.2
 	CHECK(rules.sharedWorkshop);     // a friend's build at the host's settlement is the host's piece (0.17.0), unless the host turns it off
 	CHECK(rules.sharedWorkshopEdit); // ...and friends may scrap the host's pieces there, unless the host turns that off
@@ -69,6 +74,37 @@ TEST("session rules: the host's bSharedWorkshop is on by default and off by its 
 		const auto back = Protocol::DecodeWelcome(Protocol::Encode(welcome));
 		REQUIRE(back);
 		CHECK(back->rules.sharedWorkshop == on);
+	}
+}
+
+// A player found weapons and armor put in a filing cabinet missing in their friend's game while ammo, aid and junk were there:
+// sharing them through a container is on by default now, in the plugin's defaults, the shipped ini and the dedicated server's.
+TEST("session rules: the host's bContainerGifts is on by default, in the shipped ini too, off by its key, and the welcome carries it")
+{
+	Config::Settings settings;
+	CHECK(settings.containerGifts);
+	CHECK(Protocol::SessionRules{}.containerGifts);  // the dedicated server's default (F4MPServer --no-container-gifts turns it off)
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto shipped = SourceTree::Read(*root / "dist" / "F4Multiplayer.ini");
+	CHECK(IniFile::GetValue(shipped, "bContainerGifts") == std::optional<std::string>{ "true" });
+	Config::Settings read;
+	read.containerGifts = false;
+	Config::Read(shipped, read, [](bool, const std::string&) {});
+	CHECK(read.containerGifts);
+	// A player's file from before, which says false, keeps it off: an update never changes what a file says.
+	Config::Read("bContainerGifts = false\n", read, [](bool, const std::string&) {});
+	CHECK(!read.containerGifts);
+	settings.containerGifts = false;
+	const auto off = HostRules::FromSettings(settings);
+	CHECK(!off.containerGifts);
+	CHECK(HostRules::Describe(off).find("containerGifts=false") != std::string::npos);
+	for (const bool on : { true, false }) {
+		Protocol::Welcome welcome;
+		welcome.rules.containerGifts = on;
+		const auto back = Protocol::DecodeWelcome(Protocol::Encode(welcome));
+		REQUIRE(back);
+		CHECK(back->rules.containerGifts == on);
 	}
 }
 
@@ -115,7 +151,7 @@ TEST("session rules: the host's keys each set their rule, within the limits")
 	settings.realTimeVats = false;
 	settings.shareGuestBuilds = true;
 	settings.sharedStorage = true;
-	settings.containerGifts = true;
+	settings.containerGifts = false;  // on by default: the key turns it off
 	settings.catchUpXp = 25;
 	settings.groupDifficulty = 50;
 	const auto rules = HostRules::FromSettings(settings);
@@ -137,9 +173,9 @@ TEST("session rules: the host's keys each set their rule, within the limits")
 	CHECK(!rules.realTimeVats);
 	CHECK(rules.shareGuestBuilds);
 	CHECK(rules.sharedStorage);
-	CHECK(rules.containerGifts);
+	CHECK(!rules.containerGifts);
 	CHECK(HostRules::Describe(rules).find("sharedStorage=true") != std::string::npos);
-	CHECK(HostRules::Describe(rules).find("containerGifts=true") != std::string::npos);
+	CHECK(HostRules::Describe(rules).find("containerGifts=false") != std::string::npos);
 
 	settings.bleedOutSeconds = 1;
 	settings.reviveHealth = 400;

@@ -3180,7 +3180,7 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
 
-### Giving through a container (0.10.0, the host's `bContainerGifts`, off by default; welcome flag bit 64)
+### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default after 0.27.0; welcome flag bit 64)
 
 (src/game/GiftBook.h, src/game/Gifts.cpp; the server's side is the drops' own, common/DropStore.h.) With the host's
 `bContainerGifts` on, a weapon or armor a player puts in a container is given, as a dropped item is: it is a drop whose
@@ -3188,6 +3188,16 @@ place is that container (`DroppedItem::holder`, a session reference, count 1), a
 for any drop (offered to the giver alone, laid down on their kPlaced, the first claim granted, the record after each
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
 container's menu open, and only then.
+
+On by default after 0.27.0 (`Config::Settings`, `SessionRules`, dist/F4Multiplayer.ini; F4MPServer's
+`--no-container-gifts` turns it off, and its old `--container-gifts` is still taken): a player found weapons and armor
+put in a filing cabinet missing in their friend's game while the ammo, aid and junk beside them had moved, and the F1
+row's old name ("Gifts in containers") didn't say what it was about; it is *Chests share weapons and armor* now. A
+player's settings file written up to 0.27.0 holds `bContainerGifts = false` (the mod writes every key at its default),
+and an update never changes what a file says (`Config::WHEN_ABSENT`), so those hosts keep it off until they turn it on.
+What it means for a player who keeps gear in a chest: until someone takes it, a gift lies in the host's session, not in
+the giver's save, so played without that session (alone, or with another host) it isn't in the container (it lies
+there again the next time that session runs). The ini, the install guide and the F1 row's description say so.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference): not a
   settlement's workbench (each player's own), a merchant's chest or a companion, an actor or a power armor frame.
