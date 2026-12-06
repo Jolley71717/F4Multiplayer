@@ -102,6 +102,9 @@ SavePath_Fixed3.cfg               SavePath     8   pass
 SavePath_Sim4.cfg                 SavePath     8   pass
 SavePath_Travel.cfg               SavePath     1   violates NoDanglingForm
 SavePath_FixReplay.cfg            SavePath     1   pass
+SavePath_TravelLoad.cfg           SavePath     1   violates NoCrash
+SavePath_FixPrune.cfg             SavePath     1   pass
+SavePath_PruneNoReplay.cfg        SavePath     1   violates NoCrash
 # Random encounters: which game's run holds a spot, 2 to 4 games (README.md: EncounterRuns)
 EncounterRuns_Calm.cfg            EncounterRuns  2   pass
 EncounterRuns_CalmSame.cfg        EncounterRuns  1   pass

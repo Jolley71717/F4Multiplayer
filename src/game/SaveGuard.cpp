@@ -59,6 +59,10 @@ namespace SaveGuard
 		// TESForm::RemoveFromDataStructures (+312680): out of the forms' map when the map has this form under its id, then
 		// its record dropped and its id given back. Returns at once for a form with the temporary flag (see ThroughSave.h).
 		constexpr REL::ID REMOVE_FROM_DATA_STRUCTURES{ 2193111 };
+		// The forms' map's removal of one id (+315A70: the map, the id's address, the form it held out; true when there was
+		// one), as RemoveFromDataStructures calls it, under the map's lock and then the editor ids' map's lock, both for
+		// writing. It reads nothing of the form, so it takes a freed one out (TakeOutBroken).
+		constexpr REL::ID FORMS_MAP_REMOVE{ 2193205 };
 
 		std::uint32_t excluded = 0;          // records removed (by anyone)
 		std::uint32_t straysSaved = 0;       // strays whose record was kept out of a save
@@ -85,7 +89,8 @@ namespace SaveGuard
 		std::uint32_t     keptAlive = 0;         // kept, and let go of by everything else while kept: freed with the flag, it would have stayed in the forms' map
 		std::uint32_t     keptAliveTold = 0;
 		std::uint32_t     holdsPosted = 0;       // times the flags came off on a save's own thread, the holds handed to the main thread (HandedOver)
-		std::uint32_t     brokenForms = 0;       // entries of the forms' map a sweep found with no game vtable (freed memory), passed over
+		std::uint32_t     brokenForms = 0;       // entries of the forms' map a sweep found with no game vtable (freed memory), never called into
+		std::uint32_t     brokenTakenOut = 0;    // of those, taken out of the map (TakeOutBroken): no look-up by id reaches them any more
 		std::uint32_t     letGoWhileKept = 0;    // kept, and let go of by the engine while kept: taken out of the forms' map after (TakeOutLetGo)
 		std::uint32_t     letGoWhileKeptTold = 0;
 		ThroughSave::History keptHistory;        // what the last saves kept, for the log of a broken entry
@@ -740,7 +745,7 @@ namespace SaveGuard
 			const auto kept = keptHistory.Find(a_id, a_form);
 			const auto history = kept ? std::format("kept through save {} of this run as {:08X}{}", kept->save, kept->id, kept->ref == a_form ? " at this very address" : " at another address") :
 			                            std::string{ "not kept through any of the last saves" };
-			REX::WARN("SaveGuard: the forms' map holds {:08X} at {:X}, freed memory (vtable {:X}, not the game's); passed over, never called into (flags {:08X} temporary={}, id there {:08X}, form type {}, cell {:X}; {}; {} so far)",
+			REX::WARN("SaveGuard: the forms' map holds {:08X} at {:X}, freed memory (vtable {:X}, not the game's); never called into (flags {:08X} temporary={}, id there {:08X}, form type {}, cell {:X}; {}; {} so far)",
 				a_id, at, a_vtable, static_cast<std::uint32_t>(flagsAndId), (flagsAndId & ThroughSave::TEMPORARY) != 0, static_cast<std::uint32_t>(flagsAndId >> 32), (typeWord >> 16) & 0xFF, cell, history, brokenForms);
 		}
 
@@ -765,6 +770,87 @@ namespace SaveGuard
 
 		void LetGoOfRead(std::vector<Pinned>&& a_read);
 
+		// An entry of the forms' map whose form is freed memory (LiveForm false), as a walk of the map found it.
+		struct Broken
+		{
+			std::uint32_t  id;
+			const void*    form;
+			std::uintptr_t vtable;
+		};
+
+		// Whether an address is inside a loaded module's image (any module: the game's, a plugin's, the system's).
+		bool InModule(std::uintptr_t a_address)
+		{
+			REX::W32::MEMORY_BASIC_INFORMATION info{};
+			constexpr std::uint32_t            MEM_IMAGE = 0x1000000;
+			return a_address != 0 && REX::W32::VirtualQuery(reinterpret_cast<const void*>(a_address), &info, sizeof(info)) == sizeof(info) &&
+			       info.state == REX::W32::MEM_COMMIT && info.type == MEM_IMAGE;
+		}
+
+		// Each entry found broken taken out of the forms' map (ThroughSave::TakeOutBroken says which: GitHub #829), with the
+		// engine's own removal under the engine's two locks, in its order; then any record left under the id is dropped, as
+		// RemoveFromDataStructures would have (DropOrphan: no form under the id now). Never called with the map's read lock
+		// held. The form is never read past its first word, and that only by a guarded read.
+		void TakeOutBroken(const std::vector<Broken>& a_broken)
+		{
+			if (a_broken.empty()) {
+				return;
+			}
+			static REL::Relocation<bool (*)(RE::BSTHashMap<std::uint32_t, RE::TESForm*>*, const std::uint32_t*, RE::TESForm**)> removeFromMap{ FORMS_MAP_REMOVE };
+			std::vector<std::uint32_t> out;
+			{
+				const auto& [map, lock] = RE::TESForm::GetAllForms();
+				if (!map) {
+					return;
+				}
+				const RE::BSAutoWriteLock l{ lock };
+				const RE::BSAutoWriteLock n{ RE::TESForm::GetAllFormsByEditorID().second };
+				for (const auto& entry : a_broken) {
+					const auto     it = map->find(entry.id);
+					const bool     same = it != map->end() && it->second == entry.form;
+					std::uintptr_t vtable = 0;
+					const bool     live = same && LiveForm(entry.form, vtable);
+					if (!ThroughSave::TakeOutBroken(SaveStrays::IsCreatedId(entry.id), same, live, same && !live && InModule(vtable))) {
+						continue;
+					}
+					RE::TESForm* was = nullptr;
+					const auto   id = entry.id;
+					if (removeFromMap(map, &id, &was)) {
+						out.push_back(id);
+					}
+				}
+			}
+			for (const auto id : out) {
+				++brokenTakenOut;
+				DropOrphan(id);
+				REX::WARN("SaveGuard: {:08X}, freed memory in the forms' map, taken out of it: nothing looks it up by id any more, the engine's load included ({} so far)", id,
+					brokenTakenOut);
+			}
+		}
+
+		// The forms' map walked for broken entries under created ids alone, each told and taken out (TakeOutBroken). Before a
+		// load (BeforeLoad), as the load looks forms up by id (its Papyrus VM, its walk of the forms) on its own thread.
+		void PruneBroken()
+		{
+			std::vector<Broken> broken;
+			{
+				const auto& [map, lock] = RE::TESForm::GetAllForms();
+				const RE::BSAutoReadLock l{ lock };
+				if (!map) {
+					return;
+				}
+				for (const auto& [id, form] : *map) {
+					if (std::uintptr_t vtable = 0; SaveStrays::IsCreatedId(id) && form && !LiveForm(form, vtable)) {
+						broken.push_back({ id, form, vtable });
+					}
+				}
+			}
+			for (const auto& entry : broken) {
+				TellBroken(entry.id, entry.form, entry.vtable);
+			}
+			TakeOutBroken(broken);
+		}
+
 		// The created references in no cell (only those can be strays: with a cell, that is what the engine saves them
 		// under), of every kind, as the mod places frame copies and lights besides stand-ins, and the engine's save
 		// crashes on any created reference with a record and neither a cell nor a worldspace, whoever placed it. Which
@@ -781,13 +867,7 @@ namespace SaveGuard
 			std::vector<std::pair<std::uint32_t, RE::TESObjectREFR*>> loose;
 			WorkPins                                                  own;  // inert inside a save's work: what is read goes to the work's
 			auto&                                                     pins = *WorkPins::Current();
-			struct Broken
-			{
-				std::uint32_t  id;
-				const void*    form;
-				std::uintptr_t vtable;
-			};
-			std::vector<Broken> broken;
+			std::vector<Broken>                                       broken;
 			{
 				const auto& [map, lock] = RE::TESForm::GetAllForms();
 				const RE::BSAutoReadLock l{ lock };
@@ -819,6 +899,7 @@ namespace SaveGuard
 			for (const auto& entry : broken) {
 				TellBroken(entry.id, entry.form, entry.vtable);
 			}
+			TakeOutBroken(broken);  // out of the map now, before the save's write, the next load or a game thread looks one up
 			std::vector<SaveStrays::Found> found;
 			for (const auto& [id, ref] : loose) {
 				// Still the map's under its id: one the engine let go of since (out of the map, its id 0) is the cell's no more,
@@ -1323,6 +1404,9 @@ namespace SaveGuard
 				HandToLoad(ref, "a stray the last load brought back");
 			}
 		}
+		// Last, once all of ours is let go of or handed over: a freed form left in the forms' map is taken out of it before the
+		// load looks forms up by id (GitHub #829: its Papyrus VM called into one on the load's thread).
+		PruneBroken();
 	}
 
 	void HandOver(RE::TESObjectREFR* a_ref, std::string_view a_what)
@@ -1469,8 +1553,8 @@ namespace SaveGuard
 
 	std::string Describe()
 	{
-		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={} letGoWhileKept={} readHanded={} pinsRefused={}",
+		return std::format("save: excluded={} straysSaved={} straysLoaded={} doomedSaved={} doomedLoaded={} foreignDoomed={} excludedAtDelete={} orphansDropped={} lingered={} lingeringDropped={} lingering={} turnedOff={} leftToLoad={} recordsGiven={} releasedAtLoad={} basesKept={} broughtBack={} broughtBackHanded={} oldSaveNotices={} lastStray={:08X} placed={} forgotten={} searches={} unpromoted={} promotionsRefused={} frameLeftovers={}/{} leftoversKept={} leftoversWatched={} buried={} buriedRecordsDropped={} buriedOrphans={} buriedSpared={} keptThroughSaves={} keptLastSave={} flagsTakenOff={} flagsTakenOffLate={} notKeptFull={} notKeptNotOurs={} recordsLeft={} keptAlive={} brokenForms={} holdsPosted={} letGoWhileKept={} readHanded={} pinsRefused={} brokenTakenOut={}",
 			excluded, straysSaved, straysLoaded, doomedSaved, doomedLoaded, foreignDoomed, excludedAtDelete, orphansDropped, lingered, lingeringDropped, book.LingeringCount(), turnedOff, leftToLoad, recordsGiven, releasedAtLoad, basesKept, broughtBack.size(), broughtBackHanded, oldSaveNotices, lastStray, book.PlacedCount(), book.ForgottenCount(), searches, unpromoted.Size(),
-			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted, letGoWhileKept, readHanded, pinsRefused);
+			unpromoted.Refused(), leftoversCleared, leftoversFound, leftoversKept, leftovers.Size(), buried.Size(), buriedRecordsDropped, buriedOrphans, buriedSpared, keptThroughSaves, keptLastSave, flagsTakenOff, flagsTakenOffLate, notKeptFull, notKeptNotOurs, recordsLeft, keptAlive, brokenForms, holdsPosted, letGoWhileKept, readHanded, pinsRefused, brokenTakenOut);
 	}
 }
