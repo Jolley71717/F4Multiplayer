@@ -719,7 +719,8 @@ TEST("loot sync: a friend's stash in the same home container stays when the othe
 	CHECK(alice.loot.Stats().sent == 1);
 	CHECK(alice.loot.Stats().emptiedSent == 0);  // hers is bare, but it keeps things: Bob's may hold his stash
 	bob.Receive(f);
-	CHECK(bob.In(HOME_CHEST, STEEL) == 1);  // the one she took
+	CHECK(bob.In(HOME_CHEST, STEEL) == 2);  // his own stash: she took hers, which his copy never held (no session put)
+	CHECK(bob.loot.Stats().stashKept == 1);
 	CHECK(bob.In(HOME_CHEST, CAPS) == 50);
 	CHECK(bob.In(HOME_CHEST, AMMO_38) == 30);
 
@@ -737,6 +738,49 @@ TEST("loot sync: a friend's stash in the same home container stays when the othe
 	CHECK(bob.In(HOME_CHEST, STEEL) == 1);
 	CHECK(bob.LeftOut() == leftOut + 1);
 	CHECK(bob.loot.Stats().emptiedApplied == 0);
+}
+
+// A friend's take at what is our player's storage takes only what the session put there: whatever else is in our copy is our
+// own stash, which their copy never held. So a modified game's take of a million rounds from anywhere leaves it, and an honest
+// friend still takes back out what the session put in (ours or theirs), in both games.
+TEST("loot sync: a friend's take at our home's container takes only what the session put there; our own stash stays")
+{
+	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	for (auto* game : { &alice, &bob }) {
+		Describe(*game);
+		game->Join(f, "P");
+	}
+	bob.holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };  // his home
+	bob.holders[HOME_CHEST] = { { AMMO_38, 300 }, { STEEL, 40 } };                  // his stash, from his save
+
+	// A modified game takes it all, and more, without ever being there.
+	alice.SendRaw(f, HOME_CHEST, AMMO_38, -1000000);
+	alice.SendRaw(f, HOME_CHEST, STEEL, -40);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 40);
+	CHECK(bob.loot.Stats().stashKept == 1000040);
+
+	// Honest: he puts 20 rounds in, she takes them out of her copy, and they leave his too; his stash stays.
+	bob.carried[AMMO_38] = 20;
+	bob.Put(f, HOME_CHEST, AMMO_38, 20);
+	alice.Receive(f);
+	REQUIRE(alice.In(HOME_CHEST, AMMO_38) == 20);
+	alice.Take(f, HOME_CHEST, AMMO_38, 20);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(alice.Carried(AMMO_38) == 20);
+	CHECK(bob.Carried(AMMO_38) == 0);
+	// ...and the same from her side: what she puts in, she can take out again.
+	alice.Put(f, HOME_CHEST, AMMO_38, 5);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 305);
+	alice.Take(f, HOME_CHEST, AMMO_38, 5);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, AMMO_38) == 300);
+	CHECK(bob.loot.Stats().stashKept == 1000040);
 }
 
 TEST("loot sync: what a friend puts in a chest just as another player takes it bare stays in both games, whichever the server orders first")

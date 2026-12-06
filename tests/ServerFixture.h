@@ -242,6 +242,21 @@ namespace TestServer
 		return false;
 	}
 
+	// a_peer's player says where they stand (a state, as their game sends 30 a second): the server judges where their
+	// reports are made (a drop, a death) by it. Each call a newer sample.
+	inline void StandAt(Fixture& a_f, PeerId a_peer, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_x, float a_y, float a_z)
+	{
+		static std::atomic<std::uint32_t> sequence{ 0 };
+		Protocol::PlayerState             state;
+		state.sequence = ++sequence;
+		state.cell = a_cell;
+		state.worldspace = a_worldspace;
+		state.x = a_x;
+		state.y = a_y;
+		state.z = a_z;
+		a_f.fake->Deliver(a_peer, Protocol::Encode(state));
+	}
+
 	// Everything a_peer is sent for a_wait.
 	inline std::vector<std::vector<std::uint8_t>> During(Fixture& a_f, PeerId a_peer, std::chrono::milliseconds a_wait)
 	{
