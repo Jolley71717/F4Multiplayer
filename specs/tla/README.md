@@ -21,6 +21,7 @@ for the rig.
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 | `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
+| `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -3755,3 +3756,83 @@ count is of the states it drew):
 | `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
 
 The whole spec takes under 3 minutes this way.
+
+## CopyStash: what is modelled
+
+A friend who keeps their things in a box at the host's settlement keeps them in our copy of the host's box (the
+shared-workshop rule: a friend's game shows each piece the host built as a copy of its own, WorkshopSync's `Create`).
+When a copy goes, `Delete` empties it into our player first (`removeallitems 00000014`): right when the piece is gone
+(scrapped, the session ended), and the whole stash in the player's pockets when the piece still stands and a new copy,
+empty, takes the old one's place. A player sees that as "my stashed items came into my inventory", at a moment that
+looks random: the time they come back to the settlement (after sleeping somewhere else, a fast travel, a load).
+
+None of `SharedStorage`, `JoinSync` or `ItemPickup` models this: the stash is never moved by a storage, ledger or
+pickup message, but by the workshop's own copies being judged gone. So it is a spec of its own, small enough for TLC
+to explore whole in a second.
+
+One copy C, holding the player's stash. Its cell is away and a report for the piece waits for that cell
+(`WorkshopInbox`'s `Pending`), in one of two ways (`Triggers`):
+
+- `"saved"`: our world loaded a save that held C (a save made in a session writes every copy), and the session sent
+  its building again after the load. C is the save's (`SavedCopies::Book`), not yet the session's.
+- `"resent"`: C is the session's copy and the server sent the piece's report again (the host's game sends all its
+  pieces after each of its loads; the server sends a game the whole building after each world request it makes).
+
+Then the player comes back: the cell attaches, C's 3D loads, and three looks find it, each on a clock of its own: the
+cell look (`NewlyAttachedCells`, `TryPendingNear`: the waiting report gets in line, `Drain` applies it), the
+saved-copies look (`LookAtSavedCopies`), and `Live`'s look for a copy whose handle went with its cell, which waits a
+second after its last miss (`LOOK_AGAIN_AFTER`). `HostScraps` lets the piece be gone in the host's world since the save
+(no report claims C): that copy must still go. `Fixes` switches the suggested fixes on.
+
+Invariants: `StashStays` (the stash stays in the copy while the piece stands) and `OneCopyAtRest` (once nothing is
+left to do the piece has one copy here, and a scrapped piece none).
+
+## CopyStash: findings
+
+### 1. After a load, the saved-copies look removes the save's copy before the cell look lets its report in (proven by trace and code)
+
+`CopyStash_Saved.cfg`, `StashStays`, 5 steps: the player loads a save (or the session sends the building again after
+one) away from the settlement; more than `CLAIM_QUIET` (10 s) passes. They walk back; the cell attaches, the copy's 3D
+loads, and the saved-copies look runs before the cell look of that second: nothing is in line, the building has been
+quiet, so `SessionMayClaim` is false and the copy is removed. `Delete` empties the stash into the player; then the
+report, let in by the cell look, finds no copy and makes a new one, empty.
+
+Fix `"claim"` (`SavedCopies::Claimable`): in a session, a save's copy whose cell the cell look hasn't seen yet, or near
+which a report still waits, is held (`Found::kClaimable`) like one whose cell isn't loaded. `CopyStash_FixClaim.cfg`
+passes, the host's scrapped piece's copy still going once its cell was looked at.
+
+### 2. A report sent again is applied while the frame's look still puts off looking for the copy (proven by trace and code)
+
+`CopyStash_Resent.cfg`, `StashStays`, 7 steps: the report waits for the cell; the player comes back; `Live` missed the
+copy under its ID less than a second ago (its handle went with the cell). The cell look lets the report in and `Drain`
+applies it within that second: `Place` asks `StandingOf`, which finds nothing, so the copy is taken for gone,
+discarded (buried: no live reference) and made again, empty. A second later the graveyard's sweep finds the old copy
+and deletes it, emptying the stash into the player.
+
+Fix `"refind"` (`World::Refind`): before `Place` takes a known copy for gone it looks for it now, whatever the throttle
+put off. `CopyStash_FixRefind.cfg` passes; `CopyStash_ResentClaim.cfg` shows fix `"claim"` alone doesn't cover it.
+`CopyStash_Fixed.cfg` (both triggers, the host's scraps, both fixes) passes.
+
+### Seen in reading, left as they are
+
+- A link failure ends the session: every copy goes, its contents to the player, and the rejoin makes the copies anew,
+  empty. That is by design (the session's end must not lose the player's things), and the notice says so.
+- A friend's save never keeps the host's settlement (the maintainer's rule), so a stash kept in a copy is safe only
+  while the session lasts; it comes to the player when the session ends.
+
+### Log events needed (CopyStash)
+
+`Delete` says, for each copy emptied into the player, why it went (discarded by a report, a session's end; buried
+earlier; a save's copy no session keeps), its base and cell, and how many stacks and items came to the player. A
+`saved copies` count of copies held for a claim is in `HeldForClaim`.
+
+Results (a local run, one TLC worker; the traces in `traces/` are those runs'):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CopyStash_Saved` | trigger `saved`, no fix | violates `StashStays` | violates `StashStays` | 22 | 5 steps | 0 s |
+| `CopyStash_Resent` | trigger `resent`, no fix | violates `StashStays` | violates `StashStays` | 47 | 7 steps | 0 s |
+| `CopyStash_ResentClaim` | trigger `resent`, fix `claim` | violates `StashStays` | violates `StashStays` | 47 | 7 steps | 0 s |
+| `CopyStash_FixClaim` | trigger `saved`, the host may have scrapped the piece, fix `claim` | pass | pass | 50 | 6 | 0 s |
+| `CopyStash_FixRefind` | trigger `resent`, fix `refind` | pass | pass | 40 | 7 | 0 s |
+| `CopyStash_Fixed` | both triggers, the host may have scrapped the piece, both fixes | pass | pass | 90 | 7 | 0 s |
