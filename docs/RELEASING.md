@@ -208,6 +208,20 @@ verdict=PASS
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
 
+## The 1.0 branch
+
+Until 1.0 ships, two lines of work run side by side.
+
+- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
+  (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
+- `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
+  target `next-1.0` and get the same review and rig test as those for `main`.
+
+`next-1.0` is kept in step with `main`. After every merge to `main`, and at the latest after each patch release,
+`main` is merged into `next-1.0` (`git merge --no-ff origin/main`, then push) and any conflict is fixed there.
+Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `next-1.0` like any minor release
+(rc, gate, soak) and then becomes `main`.
+
 ## Notes for testers (put in every rc's notes)
 
 - Install a crash logger (Buffout 4 or Addictol) before testing, or a crash leaves nothing to read.
