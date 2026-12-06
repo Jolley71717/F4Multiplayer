@@ -1,7 +1,7 @@
 {
  "release": "0.29.3",
  "known_issues": [],
- "updated": "2026-12-06T05:31:42+00:00",
+ "updated": "2026-12-06T06:24:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1930,8 +1930,8 @@
    "title": "Hit on an unrun NPC is undone when another game's offer to run it wins",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "rig: the unrun-NPC hit case was not exercised; unit tests only",
+   "stage": 5,
+   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
    "pr": 834
   },
   {
@@ -2762,8 +2762,8 @@
    "title": "Combat feels off: choppy moments in fights, enemies don't take consistent damage from either player, and players take more damage than they should (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "rig: hits land and none are lost on the fixed PR build; the double damage did not show on 0.29.3 (model and code stay the evidence)",
+   "stage": 5,
+   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
    "pr": 834
   },
   {
@@ -4280,8 +4280,9 @@
    "title": "Join by address: allow list of source addresses",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 4,
+   "note": "reverted from main until a real game's join by address is tested (rig firewall needs the maintainer); reland by reverting d7f5085c40",
+   "pr": 845
   },
   {
    "id": "nx4h",
@@ -5265,8 +5266,8 @@
    "title": "PR 834: every blow of an NPC the friend's game runs was ignored (ActsHere asked IsPuppet, true only for stand-ins)",
    "kind": "bug",
    "priority": 1,
-   "stage": 4,
-   "note": "fixed in the PR and rig-tested: reports taken, none ignored",
+   "stage": 5,
+   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
    "pr": 834
   },
   {
