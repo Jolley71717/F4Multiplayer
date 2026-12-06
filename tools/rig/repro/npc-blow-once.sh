@@ -85,6 +85,7 @@ dc host 'god on' >/dev/null; dc vm 'god off' >/dev/null
 dc vm 'god off' | grep -q 'god=false' || verdict VOID "the VM's god mode would not go off"
 P=$(standin_of host); [ -n "$P" ] || verdict VOID "the host's game has no stand-in for the VM's player"
 O=$(field "$(dc host "ghosts $RAIDER")" owner); say "the host's game: raider $RAIDER owner=$O (1 = the host's game), the VM's stand-in $P"
+[ "$(field "$(dc host "combat $RAIDER")" dead)" = true ] && verdict VOID "raider $RAIDER is dead in the host's game (a run before killed it): start the games again"
 dc vm 'console player.modav health 3000' >/dev/null; dc vm 'console player.restoreav health 10000' >/dev/null
 on_end dc vm 'god on'
 on_end dc vm 'console player.modav health -3000'
@@ -140,10 +141,12 @@ retell() {
 say "set-up: raider $RAIDER's throwables taken in both games (removeitem): $(disarm | sed 's/^$/none held/')"
 for g in host vm; do dc $g "console $RAIDER.setav confidence 4" >/dev/null; dc $g "console $RAIDER.setav aggression 2" >/dev/null; done
 say "set-up: raider $RAIDER made foolhardy and very aggressive in both games (setav confidence 4, aggression 2)"
+on_end dc host "console $RAIDER.setrestrained 0"   # the takeover holds it still for its shots
+on_end dc vm "console $RAIDER.setrestrained 0"
 say "set-up: raider $RAIDER moved to the VM's stand-in in the host's game (moveto) and told to fight it (startcombat)"
 dc host "console $RAIDER.stopcombat" >/dev/null; dc host "console $RAIDER.moveto $P" >/dev/null; sleep 1; dc host "console $RAIDER.startcombat $P" >/dev/null   # stopcombat first: still on the host's player, it kept it (2026-12-05)
-say "set-up: the raider's health raised to 2000 in the host's game (modav), so the VM's shots never kill it; the VM's player armed (10mm pistol: additem, equipitem, dev draw on)"
-dc host "console $RAIDER.modav health 2000" >/dev/null; on_end dc host "console $RAIDER.modav health -2000"
+say "set-up: the raider's health raised by 2000 and filled in the host's game (modav, restoreav: one run after another in the same game wore it down until the takeover's shots killed it), so the VM's shots never kill it; the VM's player armed (10mm pistol: additem, equipitem, dev draw on)"
+dc host "console $RAIDER.modav health 2000" >/dev/null; dc host "console $RAIDER.restoreav health 10000" >/dev/null; on_end dc host "console $RAIDER.modav health -2000"
 dc vm "console player.additem 00004822 1" >/dev/null; dc vm "console player.additem 0001F276 300" >/dev/null; dc vm "console player.equipitem 00004822" >/dev/null; sleep 2; dc vm 'draw on' >/dev/null
 on_end dc vm 'draw off'
 dc vm 'log level debug' >/dev/null; dc host 'log level debug' >/dev/null
@@ -171,11 +174,15 @@ phase() {
 	stall-vm) say "  the VM's main thread held $STALL_VM s (dev stall)"; (dc vm "stall $STALL_VM" >/dev/null &); end=$((end + STALL_VM)) ;;
 	takeover)
 		local k o
-		for k in 1 2 3 4 5 6; do
-			dc vm "turnto $RAIDER 200 aim" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; sleep 1
+		# held still for the shots (console setrestrained in the host's game, set-up): moving about it took none of 6 shots in
+		# three runs (2026-12-05, they hit the scenery), so the VM's game never took it over. Let go in both games after
+		dc host "console $RAIDER.setrestrained 1" >/dev/null; sleep 1.5
+		for k in 1 2 3 4 5 6 7 8; do
+			dc vm "turnto $RAIDER 300 aim" >/dev/null; sleep 0.5; dc vm "click 120" >/dev/null; sleep 1
 			o=$(field "$(dc host "ghosts $RAIDER")" owner); [ "$o" = 2 ] && break
 		done
-		say "  the VM's player shot the raider $k time(s) (dev turnto and click: real fire); who runs it now: player $o (2 = the VM's game)"
+		for g in host vm; do dc $g "console $RAIDER.setrestrained 0" >/dev/null; done
+		say "  the VM's player shot the raider $k time(s) (dev turnto and click: real fire; it was held still for them: setrestrained); who runs it now: player $o (2 = the VM's game)"
 		[ "$o" = 2 ] || say "  note: the VM's game did not take the raider over"
 		;;
 	save-vm) say "  the VM's game saves (console save $SAVE_NAME: a throwaway save, overwritten each run)"; (dc vm "console save $SAVE_NAME" >/dev/null &) ;;
