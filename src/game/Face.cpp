@@ -299,6 +299,14 @@ namespace Face
 			++rejected;
 			return nullptr;
 		}
+		// No outfit of its own: a stand-in wears what its friend wears and nothing else (Equipment::Apply empties it first).
+		// The duplicate came with the settler's default outfit (Wastelander01 on both default settlers), and the engine rolls
+		// an actor's outfit again whenever it holds none of that outfit's items (RolledGear.h): a friend in armor pieces with
+		// nothing on the body was shown in the settler's clothes in every other game, while their own game showed them
+		// without. Only this runtime copy loses it; the settler and every reference placed from it keep theirs.
+		const auto outfit = npc->defOutfit;
+		npc->defOutfit = nullptr;
+		npc->sleepOutfit = nullptr;
 		// Marked before the look goes on: its head is the engine's to build at runtime (FaceHeads.h), from what follows.
 		if (OwnHead(a_parts) && patched && !copies.Add(reinterpret_cast<std::uintptr_t>(npc), npc->GetFormID())) {
 			++full;
@@ -444,10 +452,11 @@ namespace Face
 			npc->actorData.templateUseFlags.reset(RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kTraits);
 		}
 		++made;
-		REX::INFO("Face: made base {:08X} from {:08X} with parts {:02X}: {} head parts, {} sliders, {} morphs, {} bones, {} tints{}{}{}", npc->GetFormID(), a_base->GetFormID(), a_parts,
+		REX::INFO("Face: made base {:08X} from {:08X} with parts {:02X}: {} head parts, {} sliders, {} morphs, {} bones, {} tints{}{}{}{}", npc->GetFormID(), a_base->GetFormID(), a_parts,
 			(a_parts & kHeadParts) ? headParts.size() : 0, sliderCount, (a_parts & kSliders) ? a_face.morphs.size() : 0,
 			(a_parts & kBones) ? a_face.bones.size() : 0, tintCount, skin ? std::format(", skin {:08X}", a_face.skin) : std::string{},
-			OwnHead(a_parts) ? " (its own head)" : " (the settler's head)", strength);
+			OwnHead(a_parts) ? " (its own head)" : " (the settler's head)", strength,
+			outfit ? std::format(", without the settler's outfit {:08X}", outfit->GetFormID()) : std::string{});
 		return npc;
 	}
 
