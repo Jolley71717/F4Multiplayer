@@ -10,6 +10,14 @@
 # both games (setrestrained: a restrained actor never attacks); the raider RAIDER is moved to the VM's stand-in in the host's
 # game (moveto) and told to fight it (startcombat). The VM's player has god mode off and 3000 more health (modav), restored
 # by console between phases (restoreav) so it never goes down.
+# The raider is kept on the fight (2026-12-05: in two runs it dropped it or walked off, and its molotov's fire burned the VM's
+# player for 30 and 98 health with no report): its throwables are taken in both games (removeitem of what it holds at the grenade
+# slot, as hits.sh does; an explosion goes off in every game and each game burns its own player, so its fire is no report and
+# no blow of the copy either, and it hid the count), it is made foolhardy and very aggressive in both games (setav confidence 4,
+# aggression 2: it doesn't run for cover), and before every phase it is told to fight the stand-in again (startcombat), moved
+# back to it first (moveto) when it is off it or more than NEAR u away. A phase in which no blow landed is run again once
+# (PHASE_TRIES), after the raider is told again. Explosions from the host's game that went off in the VM's during a phase are
+# counted from its log (they would hurt its player with no report).
 # Phases, each PHASE s, read as fast as the dev channel answers in the VM's game (about every 3 s on the rig): its player's health (dev av), net status' hits (taken=,
 # ignored=, and on builds that have them dealt= and npcBlowsOnUs=), its copy of the raider (dev mirror: puppet or acting).
 #   plain       the host's game runs the raider: each blow comes once, as the host's report (taken=)
@@ -28,9 +36,13 @@
 # NPC's blows from both games). NO when no report was taken while the VM's copy acted, and the plain phase's reports were taken
 # (hits still land). VOID when the raider never hit the VM's player in the plain phase. With save-vm in PHASES, YES as well when
 # a report was ignored in that phase (the save's copy read as acting: the raider's blows landed zero times).
+# ONCE: a second line for a build with the dev counts (dealt=, npcBlowsOnUs=): every phase had blows, no report was ignored,
+# none was taken while the VM's copy acted, and the health each phase lost is what its reports and its copy's blows cost
+# (within 1). Each phase's own line ends in "once: yes", "once: NO (why)" or "once: -" (a build without the counts).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 CELL=${CELL:-CorvegaAssemblyPlant01}; RAIDER=${RAIDER:-0007BCF4}; PHASE=${PHASE:-15}; STALL=${STALL:-8}
+NEAR=${NEAR:-400}; PHASE_TRIES=${PHASE_TRIES:-2}
 PHASES=${PHASES:-plain stall-host plain stall-vm plain takeover}
 SAVE_NAME=${SAVE_NAME:-f4mp_repro_npc_blow_once}
 RAIDERS=0001CBED   # RaiderFaction
@@ -71,6 +83,37 @@ for r in $QUIET; do for g in host vm; do dc "$g" "console $r.setrestrained 1" >/
 say "set-up: the host's player in the raiders' faction (addtofaction); the other NPCs within 5000 u restrained in both games (setrestrained): $(wc -w <<<"$QUIET") of them"
 free_quiet() { local r g; for r in $QUIET; do for g in host vm; do dc "$g" "console $r.setrestrained 0" >/dev/null; done; done; }
 on_end free_quiet
+# disarm: the raider's throwables taken in both games, the host's first (its gear is the copy's); prints what was taken
+disarm() {
+	local g k f x out=""
+	for g in host vm; do
+		for k in 1 2 3; do
+			f=$(dc $g "equipped $RAIDER" | grep -oE '[0-9A-F]{8}@2([( ]|$)' | cut -c1-8 | sort -u)
+			[ -z "$f" ] && break
+			for x in $f; do dc $g "console $RAIDER.removeitem $x 100" >/dev/null; out="$out $g:$x"; done
+			sleep 0.5
+		done
+		[ -n "$f" ] && out="$out $g:still-held($(tr '\n' ' ' <<<"$f"))"
+	done
+	echo "${out# }"
+}
+xy_of() { local r; r=$(dc "$1" "refinfo $2"); echo "$(field "$r" x) $(field "$r" y)"; }
+# retell [force]: in the host's game, the raider told to fight the stand-in (startcombat); moved back to it first (moveto)
+# when it fights something else, is more than NEAR u from it, or with force. Prints what was done (console set-up).
+retell() {
+	local d t; d=$(dist_xy "$(xy_of host "$RAIDER")" "$(xy_of host "$P")"); t=$(field "$(dc host "combat $RAIDER")" target)
+	if [ -n "$1" ] || [ "$t" != "$P" ] || ! is_int "$d" || [ "$d" -gt "$NEAR" ]; then
+		dc host "console $RAIDER.stopcombat" >/dev/null; dc host "console $RAIDER.moveto $P" >/dev/null; sleep 1
+		dc host "console $RAIDER.startcombat $P" >/dev/null
+		echo "moved back to the stand-in (moveto; it was ${d:-?} u off, fighting ${t:-nothing}) and told to fight it (startcombat)"
+	else
+		dc host "console $RAIDER.startcombat $P" >/dev/null
+		echo "told to fight the stand-in again (startcombat; it was $d u off, on it)"
+	fi
+}
+say "set-up: raider $RAIDER's throwables taken in both games (removeitem): $(disarm | sed 's/^$/none held/')"
+for g in host vm; do dc $g "console $RAIDER.setav confidence 4" >/dev/null; dc $g "console $RAIDER.setav aggression 2" >/dev/null; done
+say "set-up: raider $RAIDER made foolhardy and very aggressive in both games (setav confidence 4, aggression 2)"
 say "set-up: raider $RAIDER moved to the VM's stand-in in the host's game (moveto) and told to fight it (startcombat)"
 dc host "console $RAIDER.stopcombat" >/dev/null; dc host "console $RAIDER.moveto $P" >/dev/null; sleep 1; dc host "console $RAIDER.startcombat $P" >/dev/null   # stopcombat first: still on the host's player, it kept it (2026-12-05)
 say "set-up: the raider's health raised to 2000 in the host's game (modav), so the VM's shots never kill it; the VM's player armed (10mm pistol: additem, equipitem, dev draw on)"
@@ -86,8 +129,7 @@ T0=$(ns | cut -d' ' -f1)
 # told again up to 3 times: it can stay on the host's player, or out of reach (VOID twice, 2026-12-05)
 for try in 1 2; do
 	wait_for 15 _hit && break
-	say "set-up: no blow yet; the raider moved to the stand-in again and told to fight it (stopcombat, moveto, startcombat)"
-	dc host "console $RAIDER.stopcombat" >/dev/null; dc host "console $RAIDER.moveto $P" >/dev/null; sleep 1; dc host "console $RAIDER.startcombat $P" >/dev/null
+	say "set-up: no blow yet; the raider $(retell force)"
 done
 scene_live "a report of the raider's blow on the VM's stand-in is taken in the VM's game" 20 _hit
 
@@ -112,6 +154,7 @@ phase() {
 		;;
 	save-vm) say "  the VM's game saves (console save $SAVE_NAME: a throwaway save, overwritten each run)"; (dc vm "console save $SAVE_NAME" >/dev/null &) ;;
 	esac
+	CALL_PH+=("$PH_N")   # this call's restoreav opens its stretch of the VM's log (the explosions count below)
 	local hp_a=$h0 n_a=$n0
 	while [ $SECONDS -lt "$end" ]; do
 		sleep 0.25
@@ -135,25 +178,62 @@ phase() {
 	say "$name: health lost $lost; reports taken $((t1 - t0)) costing ${dealt}, ignored $((i1 - i0)); the VM's own copies' blows ${blows} (drops with no report: $own); puppet replays on it $((p1 - p0)); reports taken while its own copy of the raider acted: $both"
 	[ "$name" = plain ] && TAKEN_PLAIN=$((TAKEN_PLAIN + t1 - t0))
 	local ownb; ownb=${blows%% *}; [ "$ownb" = - ] && ownb=$own
+	# once (a build with the dev counts): blows landed, each once. A report is ignored by design only while the VM's copy acts or
+	# for 1 s after (stall-host, takeover); in any other phase an ignored one is a blow lost
+	local once="-" why="" owndmg cost
+	if [ "$d0" != - ] && [ "$b0" != - ]; then
+		owndmg=$(awk -v a="$bd0" -v b="$bd1" 'BEGIN { printf "%.1f", b - a }'); cost=$(awk -v d="$dealt" -v o="$owndmg" 'BEGIN { printf "%.0f", d + o }')
+		[ $((t1 - t0 + b1 - b0)) -gt 0 ] || why="no blow landed"
+		case "$name" in stall-host|takeover) ;; *) [ $((i1 - i0)) -eq 0 ] || why="$why${why:+, }$((i1 - i0)) report(s) ignored while its copy was a puppet" ;; esac
+		[ "$both" -eq 0 ] || why="$why${why:+, }$both report(s) taken while its copy acted"
+		awk -v l="$lost" -v c="$cost" 'BEGIN { d = l - c; exit !(d > 1 || d < -1) }' && why="$why${why:+, }health lost $lost but its blows cost $cost"
+		once=yes; [ -n "$why" ] && once="NO ($why)"
+	fi
+	say "  $name: once: $once"
+	PH_NAMES[PH_N]=$name; PH_ONCE[PH_N]=$once
 	# A save's copy reads as acting for the frames it is let go of, never acting: its reports are taken by design, no bug's moment
 	if [ "$name" = save-vm ]; then
 		SAVE_IGNORED=$((SAVE_IGNORED + i1 - i0))
-		return 0
+	else
+		[ "$both" -gt 0 ] && [ "$ownb" -gt 0 ] && BUG=$((BUG + both))
 	fi
-	[ "$both" -gt 0 ] && [ "$ownb" -gt 0 ] && BUG=$((BUG + both))
-	return 0
+	# 1: no blow landed (no report taken, none of its copy's, no health lost): the caller may run the phase again
+	[ $((t1 - t0)) -gt 0 ] || [ "$(num "$ownb")" -gt 0 ] || [ "$own" -gt 0 ] || [ "$lost" -gt 0 ]
 }
+PH_NAMES=(); PH_ONCE=(); PH_N=0; CALL_PH=()
 for p in $PHASES; do
-	# still on the stand-in in the game that runs it: it drops a fight and walks off now and then (1600 u off after the VM's
-	# stall, 2026-12-05): moved back to the stand-in (console moveto, set-up) and told again
-	if [ "$(field "$(dc host "ghosts $RAIDER")" owner)" = 1 ] && ! dc host "combat $RAIDER" | grep -q "target=$P"; then
-		say "set-up: the raider had left the stand-in; moved back to it (moveto) and told to fight it again (startcombat)"
-		dc host "console $RAIDER.stopcombat" >/dev/null; dc host "console $RAIDER.moveto $P" >/dev/null; sleep 1; dc host "console $RAIDER.startcombat $P" >/dev/null; sleep 2
-	fi
-	phase "$p"
+	for try in $(seq 1 "$PHASE_TRIES"); do
+		# kept on the stand-in in the game that runs it: it drops a fight and walks off now and then (1600 u off after the VM's
+		# stall, 2026-12-05). Told again before every phase (console set-up), not while the VM's game runs it (after a takeover)
+		if [ "$(field "$(dc host "ghosts $RAIDER")" owner)" = 1 ]; then
+			if [ "$try" -gt 1 ]; then say "set-up: before $p, the raider $(retell force)"; else say "set-up: before $p, the raider $(retell)"; fi
+			sleep 2
+		fi
+		phase "$p" && break
+		[ "$try" -lt "$PHASE_TRIES" ] && say "  $p: no blow landed; the phase is run again"
+	done
+	PH_N=$((PH_N + 1))   # a phase run again keeps its last try's line
 done
 rsince vm all > "$REPRO_OUT/run-vm.log"; rsince host all > "$REPRO_OUT/run-host.log"
 say "VM log: reports taken $(grep -c 'Session: a hit by .* taken (' "$REPRO_OUT/run-vm.log"), ignored $(grep -c 'Session: a hit by .* ignored' "$REPRO_OUT/run-vm.log"), own copies' blows $(grep -c 'our player was hit by .* acting here' "$REPRO_OUT/run-vm.log"), let go to its own AI $(grep -c "$RAIDER runs its own AI here" "$REPRO_OUT/run-vm.log")"
+# explosions from the host's game set off in the VM's, per phase call: each call opens with its restoreav (the set-up's is
+# before the log's mark; one before the first phase is counted as "before"). An explosion burns the VM's player there with no
+# report, and its fire outlasts the phase it went off in (the 30 health of 2026-12-05 was a molotov's thrown 3 s before the
+# phase), so a run with any is no clean count
+EXPL=($(awk '/DevCommands: console player.restoreav health 10000/ { k++ } /WeaponFire: explosion [0-9A-F]+ radius .* from player [0-9]+: set off/ { n[k + 0]++ }
+	END { for (i = 0; i <= k; i++) printf "%d ", n[i] + 0 }' "$REPRO_OUT/run-vm.log"))
+EXPL_ALL=0; for e in "${EXPL[@]}"; do EXPL_ALL=$((EXPL_ALL + e)); done
+declare -A PH_EXPL
+for c in "${!CALL_PH[@]}"; do PH_EXPL[${CALL_PH[$c]}]=${EXPL[$((c + 1))]:-?}; done
+ALL_ONCE=1; SUMMARY=""
+for i in "${!PH_NAMES[@]}"; do
+	o=${PH_ONCE[$i]}; [ "$o" = yes ] || ALL_ONCE=0
+	SUMMARY="$SUMMARY${SUMMARY:+; }${PH_NAMES[$i]} $o (explosions ${PH_EXPL[$i]:-?})"
+done
+say "phases: $SUMMARY; explosions before the first phase: ${EXPL[0]:-0}"
+if [ "${PH_ONCE[0]:--}" = - ]; then say "ONCE: - (this build has no dev counts of the health its blows cost; explosions in the run: $EXPL_ALL)"
+elif [ "$ALL_ONCE" = 1 ] && [ "$EXPL_ALL" = 0 ]; then say "ONCE: yes - every phase had blows, and each landed once at its own cost, none ignored outside the copy's own fight; no explosion"
+else say "ONCE: NO - see the phases above (explosions in the run: $EXPL_ALL)"; fi
 say "host log: blows on stand-ins left out (not ours) $(grep -oE 'standInHitsNotOurs=[0-9]+' <<<"$(dc host 'net status')"), server relays refused $(grep -c 'not the runner\|from its runner' "$REPRO_OUT/run-host.log")"
 [ "$TAKEN_PLAIN" -gt 0 ] || verdict VOID "no report of the raider's blows was taken in the plain phases: the scene did not happen"
 [ "$SAVE_IGNORED" -gt 0 ] && verdict YES "the VM's game ignored $SAVE_IGNORED report(s) of the raider's blows around its save, while its copy never acted"
