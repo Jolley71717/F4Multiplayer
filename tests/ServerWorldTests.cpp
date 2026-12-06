@@ -1829,6 +1829,7 @@ TEST("server world: an NPC's hit reaches its victim as damage from the reporter"
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
 	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs it
 	Clear(f, { 1, 2, 3 });
 
 	f.fake->Deliver(1, Hit(bob, 12.5f, false, NPC));
@@ -3253,8 +3254,38 @@ TEST("server trust: an NPC the session knows is dead hurts nobody")
 
 	f.fake->Deliver(2, Hit(alice, 10.0f, false, NPC));  // still alive in Bob's game for a moment
 	CHECK(Count(Received(f, 1), MT::kPlayerDamaged) == 0);
+	f.fake->Deliver(2, Claim(NPC2));  // one Bob's game runs
+	Clear(f, { 1, 2 });
 	f.fake->Deliver(2, Hit(alice, 10.0f, false, NPC2));
 	CHECK(Count(Received(f, 1), MT::kPlayerDamaged) == 1);
+}
+
+// specs/tla/NpcAttack.tla: an NPC hurts each player from one game's copy of it. Passed on from another game's copy, the
+// victim took its blows twice: once from their own copy and once more from the reporter's.
+TEST("server trust: an NPC's hit on a stand-in is passed on only from the game that runs it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+
+	// Nobody runs it (it has just loaded in both games): Bob's own copy fights him in his game.
+	f.fake->Deliver(1, Hit(bob, 10.0f, false, NPC));
+	CHECK(Count(Received(f, 2), MT::kPlayerDamaged) == 0);
+	CHECK(f.Logged(std::format("a hit by {:08X} on a stand-in from player {} not passed on: nobody runs it", NPC, alice)));
+
+	// Bob's game runs it (a claim crossed Alice's report): his own NPC hurts him.
+	f.fake->Deliver(2, Claim(NPC));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Hit(bob, 10.0f, false, NPC));
+	CHECK(Count(Received(f, 2), MT::kPlayerDamaged) == 0);
+
+	// Its hits on Alice's stand-in in Bob's game reach her; a spawn's are judged by its owner as before.
+	f.fake->Deliver(2, Hit(alice, 10.0f, false, NPC));
+	CHECK(Count(Received(f, 1), MT::kPlayerDamaged) == 1);
+	// A hit naming no NPC (a plugin the reporter's game lacks) is judged by the victim's game.
+	f.fake->Deliver(1, Hit(bob, 10.0f, false, 0));
+	CHECK(Count(Received(f, 2), MT::kPlayerDamaged) == 1);
 }
 
 TEST("server trust: a hit is capped per hit and per second")
@@ -3262,6 +3293,7 @@ TEST("server trust: a hit is capped per hit and per second")
 	Fixture    f;
 	JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs it
 	Clear(f, { 1, 2 });
 
 	f.fake->Deliver(1, Hit(bob, 5000.0f, false, NPC));

@@ -57,12 +57,6 @@ EnetServerTransport::~EnetServerTransport()
 	Net::Shutdown();
 }
 
-void EnetServerTransport::SetAllowList(AddressAllowList a_allow, std::function<void(std::string_view)> a_log)
-{
-	allow = std::move(a_allow);
-	log = std::move(a_log);
-}
-
 void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 {
 	ENetEvent  event;
@@ -72,17 +66,7 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 		wait = 0;
 		switch (event.type) {
 		case ENET_EVENT_TYPE_CONNECT:
-			if (const auto ip = ENET_NET_TO_HOST_32(event.peer->address.host); !allow.Allows(ip)) {
-				// Not on the allowed addresses: dropped now and told so (a friend whose address changed hears it at once
-				// instead of timing out). It never gets an id, so nothing it sends reaches the server.
-				if (log && refusals.ShouldLog(ip, RefusalLog::Clock::now())) {
-					char text[64]{};
-					enet_address_get_host_ip(&event.peer->address, text, sizeof(text));
-					log(std::format("server: refused udp {}: not on the allowed addresses (said once a minute per address)",
-						Redact::MaskAddress(text, event.peer->address.port)));
-				}
-				enet_peer_disconnect_now(event.peer, 0);
-			} else {
+			{
 				const auto id = nextId++;
 				peers[id] = event.peer;
 				ids[event.peer] = id;

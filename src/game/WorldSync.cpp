@@ -53,7 +53,9 @@
 #include "game/Story.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
+#include "game/UnrunBlows.h"
 #include "game/WorkshopSync.h"
+#include "net/PlayerHitRules.h"
 #include "Text.h"
 
 namespace WorldSync
@@ -140,6 +142,7 @@ namespace WorldSync
 			std::uint32_t cause = 0;
 			CopyHealth::Blow blow;                // what it was (CopyHealth::OwnersToDeal, its explosion judged in Frame)
 			std::uint32_t    sourceRef = 0;       // the reference the hit names as its source (CopyWatch::SourceOf)
+			float            damage = 0.0f;       // its HitData figure (0: none read): what an unrun NPC's hit took (UnrunBlows)
 		};
 		constexpr std::size_t MAX_HIT_INBOX = 512;  // other actors' hits a frame (a big fight); our player's are always kept
 		std::vector<Hit>      hitInbox;
@@ -1115,6 +1118,28 @@ namespace WorldSync
 		// The health of the NPCs our game runs, as the friends last heard it (HealthShare): what changed is reported.
 		HealthShare::Book healthShare;
 
+		// Our player's hits on NPCs nobody ran as we knew, until the server names their runner (UnrunBlows).
+		UnrunBlows::Book unrunBlows;
+		std::uint32_t    unrunBlowsSent = 0;
+
+		// An actor's health, as a fraction of its maximum (none: no sound numbers), and its maximum (0: none).
+		float MaximumOf(RE::Actor* a_actor)
+		{
+			const auto info = HealthInfo();
+			const float maximum = info ? static_cast<RE::ActorValueOwner&>(*a_actor).GetPermanentActorValue(*info) : 0.0f;
+			return std::isfinite(maximum) && maximum > 0.0f ? maximum : 0.0f;
+		}
+
+		std::optional<float> HealthFractionOf(RE::Actor* a_actor)
+		{
+			const auto info = HealthInfo();
+			if (!info) {
+				return std::nullopt;
+			}
+			const auto& values = static_cast<RE::ActorValueOwner&>(*a_actor);
+			return Protocol::HealthFraction(values.GetActorValue(*info), values.GetPermanentActorValue(*info));
+		}
+
 		// Reports the health of every loaded NPC our game runs that changed since the session last heard it, by
 		// anything (a fire, a burn, poison: no hit of ours reports those), a few times a second at most for each.
 		void ShareHealth(const RE::ActorValueInfo& a_info, Clock::time_point a_now)
@@ -1156,8 +1181,11 @@ namespace WorldSync
 		}
 
 		std::atomic<std::uint32_t> hitsOnUsByPuppets{ 0 };  // hits on our player by a friend's stand-in (HitWatcher)
+		std::atomic<std::uint32_t> npcBlowsOnUs{ 0 };       // real blows on our player by NPCs acting here (HitWatcher)
+		std::atomic<std::uint32_t> npcBlowDamageOnUs{ 0 };  // ... and their damage, in tenths
 		std::atomic<std::uint32_t> hitsByPuppets{ 0 };      // hits on any actor (our player, a settler, a companion, an NPC) by a friend's stand-in
 		std::uint32_t              standInBlowsThere = 0;  // explosions' hits on stand-ins not passed on: they go off in that game too
+		std::uint32_t              standInHitsNotOurs = 0;  // hits on stand-ins by NPCs our game doesn't run, not passed on (PlayerHits::Forward)
 
 		class HitWatcher :
 			public RE::BSTEventSink<RE::TESHitEvent>
@@ -1210,8 +1238,20 @@ namespace WorldSync
 								a_event.hitData.weapon.object ? a_event.hitData.weapon.object->GetFormID() : 0, a_event.projectileFormID,
 								a_event.usesHitData ? a_event.hitData.totalDamage : -1.0f, a_event.usesHitData ? a_event.hitData.flags.underlying() : 0u, n);
 						}
-					} else if (by && Protocol::IsSpawnRef(attacker)) {
-						Spawns::OnPlayerHitBy(attacker);  // an encounter's actor that hurt our player: its run stands (Spawns' next frame)
+					} else if (by) {
+						// A real blow on our player by an NPC acting here (ours, nobody's, or let go): counted with its damage, and
+						// each logged at debug level, so the rig can set our own copies' blows beside the friends' reports of
+						// theirs (Session's hits: dealt=; specs/tla/NpcAttack.tla). A mirrored NPC's (IsRegistered) is its runner's
+						// blow replayed, which deals nothing here: not counted.
+						if (!Puppets::IsRegistered(by)) {
+							const float dealt = a_event.usesHitData && std::isfinite(a_event.hitData.totalDamage) ? (std::max)(a_event.hitData.totalDamage, 0.0f) : 0.0f;
+							const auto  n = ++npcBlowsOnUs;
+							npcBlowDamageOnUs.fetch_add(static_cast<std::uint32_t>(dealt * 10.0f));
+							REX::DEBUG("WorldSync: our player was hit by {:08X} acting here (damage {:.1f}); {} such so far", attacker, dealt, n);
+						}
+						if (Protocol::IsSpawnRef(attacker)) {
+							Spawns::OnPlayerHitBy(attacker);  // an encounter's actor that hurt our player: its run stands (Spawns' next frame)
+						}
 					}
 				}
 				// Our player shot a loose object: where it comes to rest is ours to report (MovedObjects). Or a destructible one
@@ -1240,7 +1280,8 @@ namespace WorldSync
 				if (actor && target != cause && (byPlayer || cause->As<RE::Actor>()) && (IsShareableRef(target->GetFormID()) || Protocol::IsSpawnRef(target->GetFormID())) && !Puppets::IsPuppet(actor)) {
 					std::scoped_lock l{ inboxLock };
 					if (byPlayer || hitInbox.size() < MAX_HIT_INBOX) {
-						hitInbox.push_back({ target->GetFormID(), byPlayer ? Protocol::PLAYER_REF_ID : cause->GetFormID(), CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
+						hitInbox.push_back({ target->GetFormID(), byPlayer ? Protocol::PLAYER_REF_ID : cause->GetFormID(), CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event),
+							a_event.usesHitData && std::isfinite(a_event.hitData.healthDamage) ? (std::max)(a_event.hitData.healthDamage, 0.0f) : 0.0f });
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -3598,7 +3639,19 @@ namespace WorldSync
 	{
 		// Another player's game runs these, so they live there. A persistent NPC (or one of a cell we left
 		// lately) is in our memory even where we aren't, and when we host, ours is checked (CheckFoundDead).
+		const auto local = NpcSync::LocalPlayer();
 		for (const auto& owner : a_owners) {
+			// Our player's hits while nobody ran it, real here only: what it lost since goes to the game named now, as damage
+			// (not numbered: no answer). Read before our copy is mirrored (NpcSync registers it in its next frame).
+			if (owner.playerId != 0 && unrunBlows.Size() != 0) {
+				const auto actor = SaveGuard::LookUp<RE::Actor>(NpcSync::LocalRef(owner.refId));
+				const auto health = actor && !actor->IsDead(false) && !dead.Contains(actor->GetFormID()) ? HealthFractionOf(actor) : std::nullopt;
+				if (const auto drop = unrunBlows.Named(owner.refId, owner.playerId, local, health)) {
+					Queue(Protocol::Encode(Protocol::ActorHealth{ .refId = owner.refId, .health = *drop, .seq = 0, .byKind = Protocol::BlowBy::kPlayer }, Protocol::MessageType::kReportDamage));
+					++unrunBlowsSent;
+					REX::INFO("WorldSync: our player's hits on {:08X} while nobody ran it ({:.3f} of its health) go to player {}, whose game runs it now", owner.refId, *drop, owner.playerId);
+				}
+			}
 			if (owner.playerId != 0 && !loot.Ours(owner.playerId) && IsShareableRef(owner.refId)) {
 				toCheck.insert(owner.refId);
 			}
@@ -3794,7 +3847,16 @@ namespace WorldSync
 			if (after.claim) {
 				NpcSync::OnLocalInteraction(wire);
 			}
+			// Our player's hit on one nobody runs as we know, that it lived through: booked, so it reaches whichever game the
+			// server names its runner (its claim may lose to an offer there: UnrunBlows).
+			if (owner == 0 && hitter == CopyHealth::Hitter::kOurPlayer && target && !killed) {
+				if (const auto health = HealthFractionOf(target)) {
+					const float maximum = MaximumOf(target);
+					unrunBlows.OurHit(wire, *health, maximum > 0.0f ? hit.damage / maximum : 0.0f, Clock::now());
+				}
+			}
 		}
+		unrunBlows.Expire(Clock::now());
 		for (const auto& activation : newActivations) {
 			NpcSync::OnLocalInteraction(activation.ref);
 			NpcSync::OnActivated(activation.ref);
@@ -3811,8 +3873,15 @@ namespace WorldSync
 		for (const auto& hit : newStandInHits) {
 			// One made at runtime hits under the spawn id our game shares it as: only our own (a copy of a friend's
 			// hits in its owner's game; one not shared is in no other game).
-			const auto attacker = hit.byPlayer || IsShareableRef(hit.attacker) ? hit.attacker : Spawns::OwnIdOf(hit.attacker);
+			const bool ownSpawn = !hit.byPlayer && !IsShareableRef(hit.attacker);
+			const auto attacker = hit.byPlayer || !ownSpawn ? hit.attacker : Spawns::OwnIdOf(hit.attacker);
 			if (!hit.byPlayer && attacker == 0) {
+				continue;
+			}
+			// Only the blows of an NPC our game runs: one another game runs, or nobody does, hurts them in their own game
+			// with their copy of it (PlayerHits::Forward; specs/tla/NpcAttack.tla). Passed on, they took it twice.
+			if (!PlayerHits::Forward(hit.byPlayer, ownSpawn, NpcSync::Owner(attacker), NpcSync::LocalPlayer())) {
+				++standInHitsNotOurs;
 				continue;
 			}
 			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
@@ -4040,6 +4109,7 @@ namespace WorldSync
 		pickedUpKnown.clear();
 		hitLastFrame.clear();
 		healthShare.Clear();
+		unrunBlows.Clear();
 		recentActivations.clear();
 		watched.clear();
 		pendingRefStates.clear();
@@ -4148,7 +4218,7 @@ namespace WorldSync
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
-		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} rests={}/{} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, restsReported, restsApplied, stats.openApplied,
+		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,

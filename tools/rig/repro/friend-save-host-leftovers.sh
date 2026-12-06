@@ -11,7 +11,7 @@
 #      makes Codsworth Sanctuary's settler and gives him the bed (console AddActorToWorkshopPUBLIC and AssignActorToObjectPUBLIC,
 #      said). The friend's game gets its copies.
 #   3. What the friend's game holds of Sanctuary before (the workbench's owner, Codsworth's workshop) is noted.
-#   4. The friend saves (console save, a throwaway save named below), leaves the session (net leave) and loads that save alone.
+#   4. The friend quick saves (a real F5), leaves the session (net leave) and loads that save alone.
 #   5. 30 s on (the cell loaded, the copies' 3D in), each copy is looked up under its id in the friend's game: still there (not
 #      deleted, the same base, blocked) or gone. Its scripts' workshopID is printed (the copy's scripts ran in the friend's game).
 #      The workbench's owner and Codsworth's workshop are compared with step 3.
@@ -20,11 +20,10 @@
 #      and the floor was built (their own workbench works where they own the settlement).
 # REPRO: YES when any copy of the host's pieces still stands in the friend's game loaded alone; NO when every one is gone and
 # nothing else of the host's (the workbench's owner, Codsworth's workshop) changed in the friend's save.
-# The throwaway save ($LEFTOVER_SAVE) stays on the VM: the rig turn moves it aside after (never deleted).
+# The quick save (a real F5) stays on the VM, as the game keeps its quick saves (never deleted).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 BENCH=000250FE; CODSWORTH=0001CA7D; GENERATOR=00030386; BED=00118F57
-LEFTOVER_SAVE=${LEFTOVER_SAVE:-f4mp_repro_friend_leftovers}
 need_session
 for w in host vm; do
 	loc=$(dc $w status | grep -oE "location=[0-9A-F]+ '[^']*'")
@@ -72,10 +71,10 @@ say "the friend's game before its save: Sanctuary OwnedByPlayer=$V_OWN0, Codswor
 
 # 4. the friend saves in the session, leaves, and loads the save alone
 rmark vm save
-say "the friend saves (console save $LEFTOVER_SAVE), leaves (net leave) and loads that save alone (console load)"
-dc vm "console save $LEFTOVER_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+say "the friend saves (a real F5: a quick save), leaves (net leave) and loads that save alone (a real F9: a quick load)"
+rquicksave vm || verdict VOID "the friend's quick save (a real F5) was not written"; wait_ingame vm 30
 dc vm "net leave" >/dev/null; sleep 4
-dc vm "console load $LEFTOVER_SAVE" >/dev/null; sleep 20; wait_ingame vm 60 || verdict VOID "the friend's game did not come back from the load"
+rquickload vm || verdict VOID "the friend's game did not come back from the load"
 sleep 10
 say "the friend's game loaded alone: $(dc vm 'net status' | grep -oE 'status=[a-z]+' | head -1), at $(dc vm status | grep -oE "location=[0-9A-F]+ '[^']*'")"
 

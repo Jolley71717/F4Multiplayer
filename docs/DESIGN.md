@@ -21,10 +21,7 @@
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
   units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
-    the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
-    `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
-    from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now` before it gets a
-    peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
+    the host's own game.
   - Every ENet connection is encrypted from 0.30.0 on (`common/SecureLink.h`, `common/LinkCrypto.h`, libsodium),
     loopback included; Steam's are Steam's own. When ENet's connection is up the client sends, reliably on
     channel 0, a handshake (type byte 0, which no message has, so an older server passes it by; "F4LK"; the link

@@ -1,8 +1,8 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 70 and seed -3123304655853279638 with 1 worker on 16 cores with 2048MB heap and 64MB offheap memory [pid: 84116] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\F4MP-wt-npcblow\specs\tla\NpcBlow.tla
+Running breadth-first search Model-Checking with fp 19 and seed -4045136202278766165 with 2 workers on 16 cores with 2048MB heap and 64MB offheap memory [pid: 25940] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-damage\specs\tla\NpcBlow.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -12,15 +12,17 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module NpcBlow
-Starting... (2026-12-03 23:23:28)
+Starting... (2026-12-05 08:56:24)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 23:23:29.
+Finished computing initial states: 1 distinct state generated at 2026-12-05 08:56:24.
 Error: Invariant AliveAgreeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
 /\ mine = (r :> FALSE @@ w :> FALSE)
 /\ dHeld = (r :> FALSE @@ w :> FALSE)
 /\ routed = NoP
+/\ sTally = FALSE
+/\ hoHp = 1
 /\ shared = (r :> 1 @@ w :> 2)
 /\ thrown = FALSE
 /\ loads = 0
@@ -37,7 +39,9 @@ State 1: <Initial predicate>
 /\ flight = (r :> FALSE @@ w :> FALSE)
 /\ offered = (r :> FALSE @@ w :> FALSE)
 /\ ghost = (r :> "off" @@ w :> "off")
+/\ hoFrom = NoP
 /\ letGo = (r :> FALSE @@ w :> FALSE)
+/\ sHp = 1
 /\ leftTo = NoP
 /\ hp = (r :> 1 @@ w :> 1)
 /\ near = (r :> TRUE @@ w :> TRUE)
@@ -51,7 +55,7 @@ State 1: <Initial predicate>
 /\ excused = FALSE
 /\ refused = FALSE
 
-State 2: <Throw line 170, col 5 to line 181, col 62 of module NpcBlow>
+State 2: <Throw line 180, col 5 to line 192, col 62 of module NpcBlow>
 /\ mine = (r :> TRUE @@ w :> FALSE)
 /\ thrown = TRUE
 /\ struck = {"grenade"}
@@ -64,18 +68,18 @@ State 2: <Throw line 170, col 5 to line 181, col 62 of module NpcBlow>
 /\ known = (r :> TRUE @@ w :> FALSE)
 /\ dead = (r :> TRUE @@ w :> FALSE)
 
-State 3: <SrvBlast line 450, col 5 to line 454, col 103 of module NpcBlow>
+State 3: <SrvBlast line 498, col 5 to line 502, col 103 of module NpcBlow>
 /\ c2s = ( r :>
       << [w |-> "hit", t |-> "claim", p |-> NoP, h |-> 0],
          [w |-> "", t |-> "death", p |-> NoP, h |-> 0] >> @@
   w :> <<>> )
 /\ s2c = (r :> <<>> @@ w :> <<[w |-> "", t |-> "blast", p |-> NoP, h |-> 0]>>)
 
-State 4: <SrvClaim line 352, col 5 to line 368, col 53 of module NpcBlow>
+State 4: <SrvClaim line 376, col 5 to line 392, col 53 of module NpcBlow>
 /\ sFight = {r}
 /\ c2s = (r :> <<[w |-> "", t |-> "death", p |-> NoP, h |-> 0]>> @@ w :> <<>>)
 
-State 5: <SrvDeath line 434, col 5 to line 443, col 60 of module NpcBlow>
+State 5: <SrvDeath line 482, col 5 to line 491, col 87 of module NpcBlow>
 /\ sDead = TRUE
 /\ sOwner = NoP
 /\ c2s = (r :> <<>> @@ w :> <<>>)
@@ -85,7 +89,7 @@ State 5: <SrvDeath line 434, col 5 to line 443, col 60 of module NpcBlow>
          [w |-> "", t |-> "owners", p |-> NoP, h |-> 0],
          [w |-> "", t |-> "died", p |-> NoP, h |-> 0] >> )
 
-State 6: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
+State 6: <RecvOwners line 516, col 5 to line 536, col 40 of module NpcBlow>
 /\ shared = (r :> 2 @@ w :> 2)
 /\ view = (r :> NoP @@ w :> r)
 /\ s2c = ( r :> <<>> @@
@@ -94,26 +98,28 @@ State 6: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
          [w |-> "", t |-> "owners", p |-> NoP, h |-> 0],
          [w |-> "", t |-> "died", p |-> NoP, h |-> 0] >> )
 
-State 7: <RecvBlast line 541, col 5 to line 556, col 97 of module NpcBlow>
+State 7: <RecvBlast line 602, col 5 to line 617, col 97 of module NpcBlow>
 /\ ghost = (r :> "off" @@ w :> "on")
 /\ s2c = ( r :> <<>> @@
   w :>
       << [w |-> "", t |-> "owners", p |-> NoP, h |-> 0],
          [w |-> "", t |-> "died", p |-> NoP, h |-> 0] >> )
 
-State 8: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
+State 8: <RecvOwners line 516, col 5 to line 536, col 40 of module NpcBlow>
 /\ view = (r :> NoP @@ w :> NoP)
 /\ ghost = (r :> "off" @@ w :> "ending")
 /\ s2c = (r :> <<>> @@ w :> <<[w |-> "", t |-> "died", p |-> NoP, h |-> 0]>>)
 
-State 9: <RecvDied line 527, col 5 to line 534, col 106 of module NpcBlow>
+State 9: <RecvDied line 588, col 5 to line 595, col 106 of module NpcBlow>
 /\ known = (r :> TRUE @@ w :> TRUE)
 /\ s2c = (r :> <<>> @@ w :> <<>>)
 
-State 10: <GhostLands line 245, col 5 to line 247, col 130 of module NpcBlow>
+State 10: <GhostLands line 260, col 5 to line 262, col 130 of module NpcBlow>
 /\ mine = (r :> TRUE @@ w :> FALSE)
 /\ dHeld = (r :> FALSE @@ w :> FALSE)
 /\ routed = NoP
+/\ sTally = FALSE
+/\ hoHp = 1
 /\ shared = (r :> 2 @@ w :> 2)
 /\ thrown = TRUE
 /\ loads = 0
@@ -130,7 +136,9 @@ State 10: <GhostLands line 245, col 5 to line 247, col 130 of module NpcBlow>
 /\ flight = (r :> FALSE @@ w :> FALSE)
 /\ offered = (r :> FALSE @@ w :> FALSE)
 /\ ghost = (r :> "off" @@ w :> "off")
+/\ hoFrom = NoP
 /\ letGo = (r :> FALSE @@ w :> FALSE)
+/\ sHp = 1
 /\ leftTo = NoP
 /\ hp = (r :> 0 @@ w :> 1)
 /\ near = (r :> TRUE @@ w :> TRUE)
@@ -144,7 +152,7 @@ State 10: <GhostLands line 245, col 5 to line 247, col 130 of module NpcBlow>
 /\ excused = FALSE
 /\ refused = FALSE
 
-55 states generated, 36 distinct states found, 9 states left on queue.
-The depth of the complete state graph search is 10.
+95 states generated, 54 distinct states found, 3 states left on queue.
+The depth of the complete state graph search is 13.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
-Finished in 00s at (2026-12-03 23:23:29)
+Finished in 00s at (2026-12-05 08:56:24)

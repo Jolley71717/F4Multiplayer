@@ -15,21 +15,20 @@
 #              friend's stays (its owner's copy elsewhere, perhaps silent over the host's load first).
 #      unload: the friend walks to the door nearest to them (the pad) and opens it (E): Piper's cell unloads in the friend's game
 #              while she is in her copy there (her owner's copy still sending).
-#      save:   the host's game stalls 12 s, and once the hold has begun the friend saves (console save) during it.
+#      save:   the host's game stalls 12 s, and once the hold has begun the friend saves (a real F5) during it.
 #   3. 10 s on: both games answer, no new crash log; the friend's log has her out of the copy ("out of frame copy <copy>") and
 #      never "stays in frame copy <copy>" (left to the game alive), and that copy is gone.
-#   4. The friend saves (console save, a throwaway save named below), leaves the session when still in it (net leave) and loads
-#      the save alone (console load): Piper not in power armor, no frame near the friend's player.
+#   4. The friend quick saves (a real F5), leaves the session when still in it (net leave) and loads
+#      the save alone (a real F9: a quick load): Piper not in power armor, no frame near the friend's player.
 # REPRO: YES when a game crashes or stops answering, the friend's Piper stays in the copy or the copy is left to the game, or
 # the save loaded alone has her in power armor or a frame near. NO when she comes out and nothing is left. VOID when the scene
 # could not be made (or MODE=leave's hold never began, MODE=runout's stall never silenced her).
-# The throwaway save ($PA_SAVE) stays on the VM: the rig turn moves it aside after (never deleted).
+# The quick save (a real F5) stays on the VM, as the game keeps its quick saves (never deleted).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/crashlib.sh"
 PIPER=00002F1F; FRAME_BASE=0004A9C1
 MODE=${MODE:-runout}; STALL=${STALL:-14}
-PA_SAVE=${PA_SAVE:-f4mp_repro_npc_power_armor_hold_$MODE}
 need_session
 CH0=$(crash_list_host); CV0=$(crash_list_vm)
 crashed() {
@@ -110,12 +109,12 @@ unload)
 	say "unload: the friend: $(dc vm status | grep -oE "location=[0-9A-F]+ '[^']*'"); its Piper: $(dc vm "mirror $PIPER" | cut -c1-100)"
 	sleep 4 ;;
 save)
-	say "save: the host's game stalls 12 s (dev stall); the friend saves (console save $PA_SAVE) once the hold has begun"
+	say "save: the host's game stalls 12 s (dev stall); the friend saves (a real F5: a quick save) once the hold has begun"
 	( dc host "stall 12" >/dev/null 2>&1 & )
 	wait_for 8 held_vm || say "save: no hold seen in the friend's log 8 s in"
 	held_vm || { sleep 6; verdict VOID "save: the friend's Piper was never held (the stall did not silence her)"; }
 	say "save: held; the friend saves now, during the hold"
-	dc vm "console save $PA_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+	rquicksave vm || { alive_or_yes "save"; verdict VOID "the friend's quick save (a real F5) was not written"; }; wait_ingame vm 30
 	sleep 4 ;;
 *) verdict VOID "MODE is runout, leave, door, unload or save, not '$MODE'" ;;
 esac
@@ -134,16 +133,16 @@ say "$MODE: the friend's Piper now: $(npcpa vm | cut -c1-160)"
 
 # 4. a save, the leave, the save loaded alone
 if [ "$MODE" = save ]; then
-	say "save: (saved during the hold) the friend leaves (net leave) and loads it alone (console load)"
+	say "save: (saved during the hold) the friend leaves (net leave) and loads it alone (a real F9: a quick load)"
 else
-	say "save: the friend saves (console save $PA_SAVE), leaves (net leave, when still joined) and loads it alone (console load)"
-	dc vm "console save $PA_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+	say "save: the friend saves (a real F5: a quick save), leaves (net leave, when still joined) and loads it alone (a real F9: a quick load)"
+	rquicksave vm || { alive_or_yes "save"; verdict VOID "the friend's quick save (a real F5) was not written"; }; wait_ingame vm 30
 	alive_or_yes "save"
 fi
 joined && { dc vm "net leave" >/dev/null; sleep 6; }
 alive_or_yes "leave"
 rmark vm load
-dc vm "console load $PA_SAVE" >/dev/null; sleep 20; wait_ingame vm 60 || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
+rquickload vm || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
 sleep 10
 alive_or_yes "load"
 P=$(npcpa vm); F=$(dc vm 'paframes 1500')
