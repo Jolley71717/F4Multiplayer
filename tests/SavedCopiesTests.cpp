@@ -204,3 +204,52 @@ TEST("saved copies: in a session, a copy no report claimed goes once the session
 	CHECK(book.Empty());
 	CHECK(book.KeptBySession() == 1);
 }
+
+TEST("saved copies: in a session, the copy of a container a friend keeps their things in is never removed before its cell's waiting report is tried")
+{
+	// specs/tla/CopyStash.tla, finding 1. A friend loads a save in the session (or the session sends its building again after
+	// a load) while away from the host's settlement: the box's report waits for its cell. Long quiet by the time they walk back.
+	// The cell attaches; this look comes before the cell look has let the waiting report in. Removed then, the copy emptied
+	// all they kept in it into their pockets, and the report made a new one, empty.
+	namespace sc = SavedCopies;
+	const std::uint32_t BOX = 0xFF000A05;
+	Book                book;
+	book.Load({ { BOX, BED_BASE } });
+	FakeGame game;
+	game.drawn[BOX] = true;
+	const bool quiet = sc::SessionMayClaim(0, sc::CLAIM_QUIET + std::chrono::seconds(300));
+	CHECK(!quiet);
+	// Its cell just attached: the cell look hasn't seen it yet.
+	game.found[BOX] = sc::Claimable(true, false, true);
+	CHECK(game.found[BOX] == Found::kClaimable);
+	CHECK(book.Look(game, quiet, T0) == 0);
+	CHECK(game.removed.empty());
+	// The cell look has seen it, but the report still waits near it (its workbench not in yet): left.
+	game.found[BOX] = sc::Claimable(true, true, true);
+	CHECK(book.Look(game, quiet, T0 + std::chrono::seconds(1)) == 0);
+	CHECK(book.HeldForClaim() == 2);
+	// The report found it at its spot: the session keeps it, with all in it.
+	game.found[BOX] = Found::kKept;
+	CHECK(book.Look(game, quiet, T0 + std::chrono::seconds(2)) == 0);
+	CHECK(game.removed.empty());
+	CHECK(book.Empty());
+}
+
+TEST("saved copies: in a session, a copy whose cell was looked at and that no report waits for still goes once quiet; out of one, at once")
+{
+	// The fix above must not keep a copy of a piece the host scrapped since the save for ever: nothing waits for it.
+	namespace sc = SavedCopies;
+	CHECK(sc::Claimable(true, true, false) == Found::kOurs);
+	CHECK(sc::Claimable(false, false, true) == Found::kOurs);  // out of a session nothing claims it, whatever waits
+	CHECK(sc::Claimable(true, false, false) == Found::kClaimable);
+	const std::uint32_t LAMP = 0xFF000A04;
+	Book                book;
+	book.Load({ { LAMP, BED_BASE } });
+	FakeGame game;
+	game.drawn[LAMP] = true;
+	game.found[LAMP] = sc::Claimable(true, false, false);
+	CHECK(book.Look(game, false, T0) == 0);  // its cell not looked at yet
+	game.found[LAMP] = sc::Claimable(true, true, false);
+	CHECK(book.Look(game, false, T0 + std::chrono::seconds(1)) == 1);
+	CHECK(game.removed == std::vector<std::uint32_t>{ LAMP });
+}
