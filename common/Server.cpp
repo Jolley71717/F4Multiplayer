@@ -832,6 +832,13 @@ void Server::Run()
 			for (const auto& drop : saved->drops) {
 				drops.Restore(drop);
 			}
+			// A gift whose container the session no longer has (a file an older build wrote after its piece was scrapped) lies
+			// loose where it stood, as it would have the moment the piece went (giftsHolderGone).
+			for (const auto& drop : drops.All()) {
+				if (drop.holder != 0 && !workshop.HolderStands(drop.holder, drop.holderBuilder)) {
+					drops.Loosen(drop.holder, drop.holderBuilder, std::nullopt);
+				}
+			}
 			// Kept whatever the rule: a run with it off leaves the book alone (every game keeps its own copy, and nothing asks
 			// the book) and saves it again, so turning it on later finds each container's keeper and the moves since its claim
 			// as they were. Forgotten, the next listing would be a first claim, and its take-back (StorageBook::BeforeClaim)
@@ -1288,6 +1295,31 @@ void Server::Run()
 			out.change.builder = workshop.BuilderFor({ out.change.builder, out.change.container }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
 		}
 		return out;
+	};
+
+	// A drop as a_to's game is told it: a gift in a container a player built (Protocol::DroppedItem::holderBuilder) names the
+	// piece by its key as it is to them, as a container change at it does (containerChangeFor). Anything else as it is.
+	const auto dropFor = [&](const Protocol::DroppedItem& a_drop, const Player& a_to) {
+		auto out = a_drop;
+		if (out.holderBuilder != 0) {
+			out.holderBuilder = workshop.BuilderFor({ out.holderBuilder, out.holder }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+		}
+		return out;
+	};
+	// kDropPlaced to a_to, and to every welcomed player but a_except: a gift in a built container told each as its key is to them.
+	const auto sendDrop = [&](const Player& a_to, const Protocol::DroppedItem& a_drop) {
+		send(a_to.key, Protocol::Encode(dropFor(a_drop, a_to), Protocol::MessageType::kDropPlaced), true);
+	};
+	const auto broadcastDrop = [&](const Protocol::DroppedItem& a_drop, ConnectionKey a_except) {
+		if (a_drop.holderBuilder == 0) {
+			broadcast(Protocol::Encode(a_drop, Protocol::MessageType::kDropPlaced), true, a_except);
+			return;
+		}
+		for (const auto& [key, other] : players) {
+			if (key != a_except && other.welcomed) {
+				sendDrop(other, a_drop);
+			}
+		}
 	};
 
 	const auto sendWorldState = [&](ConnectionKey a_to, std::uint32_t a_containerFrom) {
@@ -3023,6 +3055,32 @@ void Server::Run()
 		}
 	};
 
+	// A container gifts may lie in is gone for everyone (a piece players built, scrapped or lost from its builder's world; a
+	// piece of the world scrapped): its gifts fall loose where it stood (DropStore::Loosen, a_at its last place if known), the
+	// same drops lying loose now, told to every game as such (each game's Gifts lets go of them, its Drops shows them on the
+	// ground). Nothing is lost with the container, whether or not the session's loot ever named it.
+	const auto giftsHolderGone = [&](std::uint32_t a_holder, std::uint32_t a_builder, const std::optional<std::array<float, 3>>& a_at) {
+		const auto loose = drops.Loosen(a_holder, a_builder, a_at);
+		if (loose.empty()) {
+			return;
+		}
+		touched();
+		saveRequested = true;
+		for (const auto& drop : loose) {
+			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, 0);
+		}
+		log(std::format("server: a container {:08X} that held {} gifts is gone; they lie loose where it stood", a_holder, loose.size()));
+	};
+	// A gift laid in the session (confirmed, given back, a record's) whose container is gone lies loose instead: what to tell
+	// everyone of it (the drops loosened with it, or it as it is).
+	const auto laidDrops = [&](const Protocol::DroppedItem& a_drop) -> std::vector<Protocol::DroppedItem> {
+		if (a_drop.holder == 0 || workshop.HolderStands(a_drop.holder, a_drop.holderBuilder)) {
+			return { a_drop };
+		}
+		auto loose = drops.Loosen(a_drop.holder, a_drop.holderBuilder, std::nullopt);
+		return loose.empty() ? std::vector<Protocol::DroppedItem>{ a_drop } : loose;
+	};
+
 	// Shared storage (common/StorageBook.h). The host's game lists what one of its storage containers holds, and so claims
 	// it; any other game's listing is nobody's truth and is ignored. The friends viewing it see it as it is now.
 	bool storageFullLogged = false;
@@ -3663,6 +3721,10 @@ void Server::Run()
 		if (outcome.relay && item->op == Protocol::WorkshopOp::kScrapped && !Protocol::IsShareableRef(item->refId)) {
 			builtGone({ item->playerId, item->refId });
 		}
+		// The gifts in a container scrapped (one they built, or a piece of the world) fall loose where it stood.
+		if (outcome.relay && item->op == Protocol::WorkshopOp::kScrapped) {
+			giftsHolderGone(item->refId, Protocol::IsShareableRef(item->refId) ? 0 : item->playerId, std::array<float, 3>{ item->position[0], item->position[1], item->position[2] });
+		}
 	};
 
 	// Pieces kept as the player's own building that their world no longer has (the answer to kOwnWorkshopItems): gone
@@ -3697,6 +3759,7 @@ void Server::Run()
 		// their game may give its ID to a new piece (after a crash, an older save loaded).
 		for (const auto& scrap : scraps) {
 			builtGone({ scrap.playerId, scrap.refId });
+			giftsHolderGone(scrap.refId, scrap.playerId, std::array<float, 3>{ scrap.position[0], scrap.position[1], scrap.position[2] });  // its gifts fall loose
 		}
 	};
 
@@ -3756,7 +3819,24 @@ void Server::Run()
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
 			return;
 		}
-		const auto added = drops.Add(a_player.id, *item);
+		auto kept = *item;
+		if (item->holderBuilder != 0) {
+			// A gift in a container a player built: kept under the key the session keeps the piece under (builtHolderKey: their
+			// own piece under its builder's key, a copy's under its piece's), and only at a piece that stands in the session,
+			// which every game has (theirs, or a copy of it). Anything else (another world's piece, one scrapped or lost, one
+			// the session never kept: a guest's piece from before the session) stays in their copy of it.
+			kept.holderBuilder = builtHolderKey(a_player, Protocol::ContainerChange{ item->holder, item->base, 1, item->holderBuilder });
+			if (kept.holderBuilder == 0 || !workshop.HolderStands(kept.holder, kept.holderBuilder)) {
+				tlaReport(0, "refused");
+				refuse();
+				return;
+			}
+		} else if (item->holder != 0 && !workshop.HolderStands(item->holder, 0)) {
+			tlaReport(0, "refused");
+			refuse();  // a piece of the world a player scrapped: no game has it
+			return;
+		}
+		const auto added = drops.Add(a_player.id, kept);
 		if (!added.evicted.empty()) {
 			// The oldest drops lying there made way for this one (a cap reached): gone for everyone, their copies with them.
 			for (const auto& gone : added.evicted) {
@@ -3773,14 +3853,14 @@ void Server::Run()
 			added.outcome == DropStore::Outcome::kAdded ? "added" : added.outcome == DropStore::Outcome::kRepeat ? (added.drop ? "repeat" : "taken") : added.outcome == DropStore::Outcome::kInvalid ? "invalid" : "refused");
 		switch (added.outcome) {
 		case DropStore::Outcome::kAdded:
-			send(a_player.key, Protocol::Encode(*added.drop, Protocol::MessageType::kDropPlaced), true);  // the offer
+			sendDrop(a_player, *added.drop);  // the offer
 			if (added.drop->holder != 0) {
 				dropsChanged();  // a gift's offer is saved (DropStore::DropOffers)
 			}
 			break;
 		case DropStore::Outcome::kRepeat:
 			if (added.drop) {
-				send(a_player.key, Protocol::Encode(*added.drop, Protocol::MessageType::kDropPlaced), true);
+				sendDrop(a_player, *added.drop);
 			}
 			break;
 		case DropStore::Outcome::kFull:
@@ -3814,7 +3894,9 @@ void Server::Run()
 			if (const auto back = drops.GiveBack(a_player.id, claim->dropId)) {
 				tlaClaim("giveback", "laid");
 				dropsChanged();
-				broadcast(Protocol::Encode(*back, Protocol::MessageType::kDropPlaced), true, 0);
+				for (const auto& drop : laidDrops(*back)) {  // loose, if its container is gone
+					broadcastDrop(drop, 0);
+				}
 			} else {
 				tlaClaim("giveback", "none");
 			}
@@ -3825,7 +3907,9 @@ void Server::Run()
 			if (const auto laid = drops.Confirm(a_player.id, claim->dropId)) {
 				tlaClaim("placed", "laid");
 				dropsChanged();
-				broadcast(Protocol::Encode(*laid, Protocol::MessageType::kDropPlaced), true, 0);
+				for (const auto& drop : laidDrops(*laid)) {  // loose, if its container went while it was offered
+					broadcastDrop(drop, 0);
+				}
 			} else {
 				tlaClaim("placed", "none");
 			}
@@ -3860,11 +3944,16 @@ void Server::Run()
 			broadcast(Protocol::Encode(gone), true, 0);
 		}
 		for (const auto& drop : out.returned) {
-			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, 0);
+			for (const auto& laid : laidDrops(drop)) {  // loose, if its container is gone
+				broadcastDrop(laid, 0);
+			}
 		}
-		// Their offers: one their world swapped out lies there for the others now; one it still has never lay anywhere.
+		// Their offers: one their world swapped out lies there for the others now; one it still has never lay anywhere. A gift
+		// whose container went meanwhile lies loose, which their game hears too.
 		for (const auto& drop : out.confirmed) {
-			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, a_player.key);
+			for (const auto& laid : laidDrops(drop)) {
+				broadcastDrop(laid, laid.holder == drop.holder ? a_player.key : 0);
+			}
 		}
 		for (const auto& gone : out.unoffered) {
 			send(a_player.key, Protocol::Encode(gone), true);
@@ -3884,7 +3973,10 @@ void Server::Run()
 			return;
 		}
 		a_player.dropListAt = a_now;
-		const auto  lying = drops.Lying();
+		auto lying = drops.Lying();
+		for (auto& drop : lying) {
+			drop = dropFor(drop, a_player);  // a gift in a built container named as its key is to them
+		}
 		std::size_t i = 0;
 		do {
 			const auto end = (std::min)(lying.size(), i + Protocol::MAX_DROPS_PER_PACKET);

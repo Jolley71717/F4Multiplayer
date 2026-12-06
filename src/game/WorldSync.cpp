@@ -3943,6 +3943,7 @@ namespace WorldSync
 	bool CopyGoing(std::uint32_t a_local)
 	{
 		MainThread::Assert("WorldSync::CopyGoing");
+		Gifts::ContainerGoing(a_local);  // our copies of the gifts in it leave it first: none comes to our player as theirs
 		const auto going = loot.CopyGoing(a_local, engine);
 		if (going.taken != 0) {
 			REX::INFO("WorldSync: copy {:08X} goes: {} stacks of the session's loot in it stay its builder's", a_local, going.taken);

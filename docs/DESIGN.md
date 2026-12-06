@@ -2437,9 +2437,10 @@ it moved (nothing once the piece's emptying came) and the player's inventory by 
 copy is brought to the book again; at its own piece, a take goes back in and a put comes back out (what is still there),
 now or as the piece next loads. `builtRefused=` counts them, `builtRefusedOld=` the answers for a move a load has since
 undone. Past the refusals' own budget a move gets no answer and stays done in that game alone. A refused take of things
-the player has used since is taken back only as far as they still have them. Shared storage keeps plugin references only: a built container is never anybody's true copy, and container
-gifts (`bContainerGifts`) still go through plugin containers only. Weapons, armor and personal items stay per player as
-anywhere else.
+the player has used since is taken back only as far as they still have them. Shared storage keeps plugin references only: a built container is never anybody's true copy. Container
+gifts (`bContainerGifts`) go through built containers too since 0.30.0, the gift's container named by the piece's key as
+here (Giving through a container, "Built containers"). Weapons, armor and personal items stay per player as anywhere
+else.
 
 - *The builder's game* puts a friend's change into the piece itself, as at a plugin's chest: it waits while the piece's
   cell isn't loaded, and is dropped (`builtGone=`) when the id names no piece of its own any more. A built container has no
@@ -3165,7 +3166,7 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
 
-### Giving through a container (0.10.0, the host's `bContainerGifts`, off by default; welcome flag bit 64)
+### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.30.0; welcome flag bit 64)
 
 (src/game/GiftBook.h, src/game/Gifts.cpp; the server's side is the drops' own, common/DropStore.h.) With the host's
 `bContainerGifts` on, a weapon or armor a player puts in a container is given, as a dropped item is: it is a drop whose
@@ -3174,8 +3175,9 @@ for any drop (offered to the giver alone, laid down on their kPlaced, the first 
 welcome and load making the session agree). Each game shows the gifts lying in a container while its player has that
 container's menu open, and only then.
 
-- **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference): not a
-  settlement's workbench (each player's own), a merchant's chest or a companion, an actor or a power armor frame.
+- **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference, or a
+  container a player built: below): not a settlement's workbench (each player's own), a merchant's chest or a
+  companion, an actor or a power armor frame.
   Only weapons and armor, each given on its own, and never a quest item or one with a mod made at runtime
   (`DropBook::Judge`, with the drops' other refusals), nor one with more mods than the wire carries: those stay in
   the giver's copy of the container, said once a session (`gifts.not_given`). Items of one class (base, mods sorted,
@@ -3198,6 +3200,32 @@ container's menu open, and only then.
   loaded, is kKept too: it never lay anywhere. An offer that comes past 60 s (`PUT_FORGET`) or after a load is kKept
   too, unless the record says the item left. A refused one (`bContainerGifts` off on the server, the session's share
   full) stays in the giver's container.
+- **Built containers (0.30.0).** A container built in workshop mode is a reference its builder's game made at runtime,
+  and every other game has a copy of its own under another id (WorkshopSync), so a gift there names it as the built
+  containers' loot does (above, "Containers players built"): by the piece's key, its builder and the builder's own
+  reference id (`DroppedItem::holderBuilder` beside `holder`, on the wire only for a holder in the runtime range, so a
+  gift in a plugin's container is the bytes it always was). The giver's game names its own piece by its own player id
+  and a copy by the copy's key (`GiftBook::HolderOf`, from `WorkshopSync::BuiltContainerKey`; anything else made at
+  runtime is no gift's place). The server keeps the gift under the key the piece is kept under (`builtHolderKey`), only
+  at a piece that stands in the session (`WorkshopStore::HolderStands`: not another world's piece, one scrapped or lost,
+  or one the session never kept, such as a guest's piece from before the session with `bShareGuestBuilds` off: those are
+  refused and stay in the giver's copy), and tells each game the key as it is to them (`WorkshopStore::BuilderFor`, as a
+  container change at the piece: `dropFor`, in every kDropPlaced and kDropList), so the builder's game hears its own
+  piece as its own and a friend's game the key its copy is kept under. Each game matches the gifts to the container its
+  menu shows by that name (`GiftBook::View::at`), so a gift lies in the builder's piece and every copy of it, wherever
+  it is moved or however often the copy is made again (a rejoin, a cell loaded again), and a late joiner sees it as the
+  list after its welcome comes. Every built container is one: what `WorldSync`'s holder facts call a built container
+  (any workshop container base, the workbench aside).
+- **A container that goes.** When the session's piece goes for everyone (its builder's scrap or store, or their world
+  lacking it: `kReportWorkshopGone`) or a piece of the world that holds a gift is scrapped, its gifts fall loose where it
+  stood (`DropStore::Loosen`, at the piece's last place, a little above its foot): the same drops, holder 0, told to
+  every game as loose drops (`giftsHolderGone`). Each game's Gifts lets go of them (`loosened=`) and its Drops shows them
+  on the ground, but for one whose take our game waits on (`Gifts::Claiming`: that claim settles it). Those taken lie
+  loose if given back, and a gift laid while its container is gone (an offer confirmed late, a give-back, a record's)
+  lies loose at once (`laidDrops`); a session file of a build that kept a gift at a piece since scrapped loosens it as
+  it loads. Before a game's container goes or has its things moved out (its copy deleted: `WorldSync::CopyGoing`; its
+  own piece scrapped or stored at a friend's request; a piece of the world a friend scrapped), its view closes first
+  (`Gifts::ContainerGoing`), so no copy of a gift goes to its player's pockets or to a workbench with the rest.
 - **No give-back on a link.** Unlike a loose drop's, a gift's offer survives its giver leaving and is saved in the
   session file (takerId `DROP_OFFERED`): the giver's game gives nothing back when the link goes, so only its next
   record says whether the item left its world (laid down, or the offer gone). Nothing anywhere is given back or taken
@@ -3243,7 +3271,8 @@ container's menu open, and only then.
   it: it lies there again. Only that character's saves: a player who starts over as a new character (or a coc one
   from the main menu) gets back none of the gifts the old one took, and the old one's gifts lie on (Giving items,
   "Whose world").
-- **Saved.** The session file takes layout 40 (39 in 0.10.0's test builds, without the drops' characters) while the server remembers any gift (a holder on a drop): one lying
+- **Saved.** A gift in a built container takes layout 48 (its builder after the holder; a file before 48 never holds
+  one, and older builds can't read it). The session file takes layout 40 (39 in 0.10.0's test builds, without the drops' characters) while the server remembers any gift (a holder on a drop): one lying
   there, offered, or taken, as the server remembers the last 4096 takes (a taken gift keeps its holder: a give-back
   lays it down in its container again), or any drop whose characters it knows (every drop made since keys, loose
   ones too: see "Whose world"). So a session in which one gun was ever given or dropped is written as 40 until that many
