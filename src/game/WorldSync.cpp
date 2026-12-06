@@ -527,8 +527,9 @@ namespace WorldSync
 			if (!LoadedActor(a_refId)) {
 				return false;  // not loaded yet; try again when its cell loads
 			}
-			// With everyone on their own story, a unique or essential character that died in a friend's game nowhere
-			// near the friend (a quest of theirs killed it, or the report is made up) lives on here: ours is then
+			// A unique or essential character that died in a friend's game nowhere near the friend (a quest of theirs
+			// killed it, or the report is made up) lives on here, shared story or not; only a replay from the session
+			// kills one unseen, and only with a shared story (RemoteEdits::KillsOurCopy). Ours is then
 			// ours alone (the session has it dead, so nobody runs it for us and no health comes). It leaves the dead
 			// we know of, so if we kill it ourselves later our report goes out like any other.
 			// A report whose reporter seems nowhere near waits a moment first: their position may be behind it.
@@ -3219,11 +3220,12 @@ namespace WorldSync
 		ResolveGateLists();
 	}
 
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId)
 	{
 		friendlyFire = a_friendlyFire;
 		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
+		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}

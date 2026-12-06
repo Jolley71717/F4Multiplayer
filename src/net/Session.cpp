@@ -325,6 +325,7 @@ namespace Session
 		std::uint32_t hitsIgnored = 0;
 		std::uint32_t hitsUnseen = 0;      // taken though our copy of the NPC wasn't there to see (PlayerHits): the reporter was near
 		LogPace::Pace ignoredHitLog, unseenHitLog;
+		std::unordered_set<std::uint32_t> farHitLogged;  // players a hit from past PlayerHits::HIT_REACH was ignored from (logged once each)
 		float         lastHitMult = 1.0f;  // how much the last hit was scaled (difficulty, VATS)
 
 		// Our copy of the NPC that hit our stand-in, as our world has it (PlayerHits::Attacker): there to see (loaded,
@@ -412,6 +413,13 @@ namespace Session
 			}
 			const auto now = Clock::now();
 			switch (PlayerHits::Judge(facts)) {
+			case PlayerHits::Verdict::kFarOff:
+				++hitsIgnored;
+				if (farHitLogged.insert(a_hit.playerId).second) {
+					REX::WARN("Session: a hit on our stand-in in player {}'s game ignored: they are {:.0f} units from us, past anything their game reaches (said once a player)",
+						a_hit.playerId, *facts.reporterApart);
+				}
+				return;
 			case PlayerHits::Verdict::kIgnore:
 				++hitsIgnored;
 				if (ignoredHitLog.Due(now)) {
@@ -613,7 +621,7 @@ namespace Session
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
-					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot);  // the host's loot rule, not our ini's
+					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
 					Equipment::OnSessionStart();

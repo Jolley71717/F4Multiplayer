@@ -3329,3 +3329,13 @@ TEST("downed: a 'not essential' is left alone while downed mode doesn't want the
 	CHECK(left.Frame(true, EssentialOverride::kNotEssential, now + 7200ms));
 	CHECK(left.cleared == 1);
 }
+
+TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")
+{
+	CHECK(DownRules::HelpFromBeside(250.0f));                        // beside us, as their game helped
+	CHECK(DownRules::HelpFromBeside(DownRules::HELP_UP_REACH));      // their stand-in a moment behind them here
+	CHECK(!DownRules::HelpFromBeside(DownRules::HELP_UP_REACH + 1.0f));
+	CHECK(!DownRules::HelpFromBeside(40000.0f));                     // a modified game using up our revives
+	CHECK(!DownRules::HelpFromBeside(std::nullopt));                 // in another cell or worldspace
+	CHECK(!DownRules::HelpFromBeside(std::numeric_limits<float>::quiet_NaN()));
+}

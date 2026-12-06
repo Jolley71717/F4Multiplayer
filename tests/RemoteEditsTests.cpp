@@ -56,7 +56,11 @@ TEST("remote edits: a friend's kill kills anyone but our own story's unique or e
 	CHECK(!MayKill(false, JARED, false));
 	CHECK(!MayKill(false, PROTECTED, false));
 	CHECK(MayKill(false, JARED, true));   // the reporter stood beside him
-	CHECK(MayKill(true, PRESTON, false)); // a shared story: the host's story is everyone's
+	CHECK(MayKill(true, PRESTON, false)); // a shared story: the host's story is everyone's (a replay, or the host's own report)
+	CHECK(!MayKill(true, PRESTON, false, true));  // a friend's game just now, nowhere near: not even with a shared story
+	CHECK(MayKill(true, PRESTON, true, true));    // unless they were there
+	CHECK(MayKill(true, RAIDER, false, true));     // anyone else dies as ever
+	CHECK(!MayKill(false, JARED, false, true));
 }
 
 TEST("remote edits: a friend's companion is brought to us only beside its owner's stand-in")
@@ -400,7 +404,12 @@ TEST("death reports: a report is held against the player the server named, where
 	CHECK(book.Judge(false, killed, farJared, t0 + 1s) == Verdict::kKill);
 	heard[2] = { 0, 0x3C, 0.0f, 0.0f, 0.0f };
 	CHECK(book.Judge(false, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);
-	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKill);  // a shared story
+	// A friend's game, nowhere near, is refused even with a shared story; the host's game speaks for the story.
+	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);
+	book.Host(2);
+	CHECK(book.Judge(true, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKill);
+	CHECK(book.Judge(false, killed, farJared, t0 + DeathReports::CATCH_UP) == Verdict::kKeepAlive);  // our own story: ours
+	book.Host(0);
 	CHECK(book.Judge(false, killed, { RAIDER, farJared.at }, t0 + DeathReports::CATCH_UP) == Verdict::kKill);
 
 	// Found dead, or died of something else: nobody's kill, and nobody's stand-in pushes it.
@@ -417,6 +426,7 @@ TEST("death reports: a report is held against the player the server named, where
 	const auto replay = DeathReports::Book::Replayed(t0);
 	CHECK(replay.reporter == 0);
 	CHECK(book.Judge(false, replay, jared, t0) == Verdict::kKeepAlive);
+	CHECK(book.Judge(true, replay, farJared, t0) == Verdict::kKill);  // a shared story's replay: the session has it dead
 	CHECK(book.Judge(false, book.Received({ .refId = 0x1F0B5, .playerId = 0, .x = 5.0f }, t0), jared, t0) == Verdict::kKeepAlive);  // a placed replay
 }
 

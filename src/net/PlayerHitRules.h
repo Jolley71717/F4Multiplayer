@@ -17,11 +17,18 @@
 // So a hit whose attacker isn't to be seen here is taken all the same when the friend who reported it is near us: the NPC
 // stands within weapon range of our stand-in in their game, and their game runs only NPCs loaded around their player, so
 // their player is within REPORTER_RANGE of us. A hit from a friend nowhere near is still ignored: their game has an NPC
-// of theirs fighting a stand-in that stands nowhere near our player. Pure, so it can be tested without the game.
+// of theirs fighting a stand-in that stands nowhere near our player.
+//
+// And no hit at all is taken from a friend we can see is farther than HIT_REACH, in our cell or worldspace: not their own
+// shot, nor one by an NPC of ours that stands beside us (a modified game naming whatever NPC is near us). Nothing their
+// game has loaded reaches us from there. One whose place we don't know (another cell, a door between us) is judged as
+// before; the server judges it too (Server.cpp handlePlayerHit). Pure, so it can be tested without the game.
 namespace PlayerHits
 {
 	constexpr float RANGE = 10000.0f;           // about 140 m: a sniper rifle's reach
 	constexpr float REPORTER_RANGE = 20000.0f;  // the NPC within RANGE of our stand-in there, their player within RANGE of the NPC
+	// Past the farthest a game loads around its player (uGridsToLoad raised to 7 included): no hit from a friend farther.
+	constexpr float HIT_REACH = 32768.0f;
 
 	// Our copy of the NPC that hit our stand-in.
 	enum class Attacker : std::uint8_t
@@ -36,7 +43,7 @@ namespace PlayerHits
 
 	struct Facts
 	{
-		bool                 byPlayer = false;  // the friend hit us themselves (friendly fire): always taken
+		bool                 byPlayer = false;  // the friend hit us themselves (friendly fire): taken unless they are farther than HIT_REACH
 		Attacker             attacker = Attacker::kNotHere;
 		std::optional<float> reporterApart;  // how far the reporting friend's stand-in is from our player, if in our cell or worldspace
 	};
@@ -45,11 +52,15 @@ namespace PlayerHits
 	{
 		kTake,
 		kTakeUnseen,  // taken, though the attacker isn't to be seen here: the reporter is near
-		kIgnore,
+		kIgnore,   // the attacker isn't here and the reporter isn't near
+		kFarOff,   // the reporter is farther than HIT_REACH: nothing of theirs reaches us
 	};
 
 	constexpr Verdict Judge(const Facts& a_facts)
 	{
+		if (a_facts.reporterApart && !(*a_facts.reporterApart <= HIT_REACH)) {
+			return Verdict::kFarOff;  // NaN too
+		}
 		if (a_facts.byPlayer || a_facts.attacker == Attacker::kHere) {
 			return Verdict::kTake;
 		}
