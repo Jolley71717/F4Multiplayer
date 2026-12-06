@@ -379,11 +379,6 @@ int main(int argc, char* argv[])
 							std::cout << (joiner.OnServerProof(msg->proof) ? "the server proved the password\n" : "the server's password proof is wrong\n");
 						}
 						break;
-					case Protocol::MessageType::kReject:
-						if (const auto msg = Protocol::DecodeReject(data)) {
-							std::cout << "refused: " << msg->reason << std::endl;
-						}
-						break;
 					case Protocol::MessageType::kWelcome:
 						if (!joiner.MayEnter()) {
 							std::cout << "the server did not prove the password; leaving\n";
