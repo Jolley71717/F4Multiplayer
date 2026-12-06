@@ -14,7 +14,8 @@
 # player for 30 and 98 health with no report): its throwables are taken in both games (removeitem of what it holds at the grenade
 # slot, as hits.sh does; an explosion goes off in every game and each game burns its own player, so its fire is no report and
 # no blow of the copy either, and it hid the count), it is made foolhardy and very aggressive in both games (setav confidence 4,
-# aggression 2: it doesn't run for cover), and before every phase it is told to fight the stand-in again (startcombat), moved
+# aggression 2: it doesn't run for cover), and before every phase it is told to fight the stand-in there is then (the host's
+# game makes a new one after 5 s without the VM's states) again (startcombat), moved
 # back to it first (moveto) when it is off it or more than NEAR u away. A phase in which no blow landed is run again once
 # (PHASE_TRIES), after the raider is told again. Explosions from the host's game that went off in the VM's during a phase are
 # counted from its log (they would hurt its player with no report).
@@ -23,7 +24,9 @@
 #   plain       the host's game runs the raider: each blow comes once, as the host's report (taken=)
 #   stall-host  the host's main thread held STALL s (dev stall): the VM's copy goes silent and acts after 3 s; when the host's
 #               game runs again its raider's blows come again while the VM's copy may still act
-#   stall-vm    the VM's main thread held STALL s: the host's raider keeps hitting the stand-in, its reports come in a burst
+#   stall-vm    the VM's main thread held STALL_VM s: the host's raider keeps hitting the stand-in, its reports come in a burst.
+#               Under 5 s (StateBuffer::STALE_AFTER): past it the host's game deletes the stand-in and makes a new one when the
+#               VM's states come back, and the raider loses its target (2026-12-05, an 8 s stall)
 #   takeover    the VM's player shoots the raider (dev click; the VM's game takes it over): the VM's copy acts from then on
 #   save-vm     (not in the default PHASES) the VM's game saves (console save SAVE_NAME, one throwaway save overwritten each
 #               run): its copy is let go of for the save and mirrored again after it, never acting. The host's raider's
@@ -41,7 +44,7 @@
 # (within 1). Each phase's own line ends in "once: yes", "once: NO (why)" or "once: -" (a build without the counts).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-CELL=${CELL:-CorvegaAssemblyPlant01}; RAIDER=${RAIDER:-0007BCF4}; PHASE=${PHASE:-15}; STALL=${STALL:-8}
+CELL=${CELL:-CorvegaAssemblyPlant01}; RAIDER=${RAIDER:-0007BCF4}; PHASE=${PHASE:-15}; STALL=${STALL:-8}; STALL_VM=${STALL_VM:-4}
 NEAR=${NEAR:-400}; PHASE_TRIES=${PHASE_TRIES:-2}
 PHASES=${PHASES:-plain stall-host plain stall-vm plain takeover}
 SAVE_NAME=${SAVE_NAME:-f4mp_repro_npc_blow_once}
@@ -83,19 +86,33 @@ for r in $QUIET; do for g in host vm; do dc "$g" "console $r.setrestrained 1" >/
 say "set-up: the host's player in the raiders' faction (addtofaction); the other NPCs within 5000 u restrained in both games (setrestrained): $(wc -w <<<"$QUIET") of them"
 free_quiet() { local r g; for r in $QUIET; do for g in host vm; do dc "$g" "console $r.setrestrained 0" >/dev/null; done; done; }
 on_end free_quiet
-# disarm: the raider's throwables taken in both games, the host's first (its gear is the copy's); prints what was taken
+# disarm: the raider's throwables taken in both games, the host's first (its gear is the copy's); prints what was taken. Which:
+# what either game shows at its grenade slot (dev `equipped`: @2) and THROWABLES (the molotov it carries at Corvega). The slot
+# alone missed a stack it carried unequipped (2026-12-05: none held at the host's slot, 1 molotov in its inventory, and its
+# copy held one at the slot), so each is counted (dev `count`) and taken until none is left
+THROWABLES=${THROWABLES:-0010C3C6}
 disarm() {
-	local g k f x out=""
-	for g in host vm; do
-		for k in 1 2 3; do
-			f=$(dc $g "equipped $RAIDER" | grep -oE '[0-9A-F]{8}@2([( ]|$)' | cut -c1-8 | sort -u)
-			[ -z "$f" ] && break
-			for x in $f; do dc $g "console $RAIDER.removeitem $x 100" >/dev/null; out="$out $g:$x"; done
-			sleep 0.5
+	local g k x n ids out=""
+	ids=$( { for g in host vm; do dc $g "equipped $RAIDER" | grep -oE '[0-9A-F]{8}@2([( ]|$)' | cut -c1-8; done; tr ' ' '\n' <<<"$THROWABLES"; } | grep . | sort -u)
+	for x in $ids; do
+		for g in host vm; do
+			for k in 1 2 3; do
+				n=$(dc $g "count $RAIDER $x" | grep -oE -- '-?[0-9]+' | tail -1)
+				{ is_int "$n" && [ "$n" -gt 0 ]; } || break
+				dc $g "console $RAIDER.removeitem $x 100" >/dev/null; out="$out $g:$x($n)"; sleep 0.5
+			done
+			{ is_int "$n" && [ "$n" -gt 0 ]; } && out="$out $g:$x-still-$n"
 		done
-		[ -n "$f" ] && out="$out $g:still-held($(tr '\n' ' ' <<<"$f"))"
 	done
 	echo "${out# }"
+}
+# standin: the VM's player's stand-in in the host's game now (P). The host's game deletes it when the VM's states stop for 5 s
+# and makes a new one, with a new form ID, when they come back (an 8 s stall did, 2026-12-05): the raider was then sent to the
+# old one, 1600 u off, and the phases after it had no blow. Read again before every phase; said when it changed
+standin() {
+	local p; p=$(standin_of host)
+	[ -n "$p" ] && [ "$p" != "$P" ] && { say "  the host's game has a new stand-in for the VM's player: $p (was $P)"; P=$p; }
+	return 0
 }
 xy_of() { local r; r=$(dc "$1" "refinfo $2"); echo "$(field "$r" x) $(field "$r" y)"; }
 # retell [force]: in the host's game, the raider told to fight the stand-in (startcombat); moved back to it first (moveto)
@@ -142,7 +159,7 @@ phase() {
 	h0=$(hp); n0=$(ns); end=$((SECONDS + PHASE))
 	case "$name" in
 	stall-host) say "  the host's main thread held $STALL s (dev stall)"; (dc host "stall $STALL" >/dev/null &); end=$((end + STALL)) ;;
-	stall-vm) say "  the VM's main thread held $STALL s (dev stall)"; (dc vm "stall $STALL" >/dev/null &); end=$((end + STALL)) ;;
+	stall-vm) say "  the VM's main thread held $STALL_VM s (dev stall)"; (dc vm "stall $STALL_VM" >/dev/null &); end=$((end + STALL_VM)) ;;
 	takeover)
 		local k o
 		for k in 1 2 3 4 5 6; do
@@ -203,8 +220,9 @@ phase() {
 PH_NAMES=(); PH_ONCE=(); PH_N=0; CALL_PH=()
 for p in $PHASES; do
 	for try in $(seq 1 "$PHASE_TRIES"); do
-		# kept on the stand-in in the game that runs it: it drops a fight and walks off now and then (1600 u off after the VM's
-		# stall, 2026-12-05). Told again before every phase (console set-up), not while the VM's game runs it (after a takeover)
+		# kept on the stand-in in the game that runs it, the one there is now (standin): it drops a fight and walks off now and
+		# then. Told again before every phase (console set-up), not while the VM's game runs it (after a takeover)
+		standin
 		if [ "$(field "$(dc host "ghosts $RAIDER")" owner)" = 1 ]; then
 			if [ "$try" -gt 1 ]; then say "set-up: before $p, the raider $(retell force)"; else say "set-up: before $p, the raider $(retell)"; fi
 			sleep 2
