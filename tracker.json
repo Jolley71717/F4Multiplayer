@@ -1,7 +1,7 @@
 {
  "release": "0.29.4",
  "known_issues": [],
- "updated": "2026-12-06T16:06:51+00:00",
+ "updated": "2026-12-06T17:42:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1270,9 +1270,9 @@
    "id": "6xkg",
    "title": "Shared workshop: a friend can build at the host's settlement while the host is away from it",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
-   "note": "Asked for by the maintainer; for later"
+   "note": "Players asked for it too; planned after the security patch"
   },
   {
    "id": "6zyrk",
