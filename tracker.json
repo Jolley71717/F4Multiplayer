@@ -1,7 +1,7 @@
 {
  "release": "0.29.3",
  "known_issues": [],
- "updated": "2026-12-06T03:35:17+00:00",
+ "updated": "2026-12-06T04:46:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1895,9 +1895,9 @@
    "title": "Crashes during loading screens and fast travel since 0.28.0, 'constantly' (Nexus, two players)",
    "kind": "bug",
    "priority": 0,
-   "stage": 1,
-   "note": "New crash report (+109A8F4 during a joiner's load) being looked into",
-   "pr": 812
+   "stage": 3,
+   "note": "same cause as #810, fixed in 0.29.2; PR 843 adds a guard so a load never reaches a freed form; reviewed, rig run under way",
+   "pr": 843
   },
   {
    "id": "b0zob",
@@ -2226,6 +2226,14 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 195,
    "desc": "After being revived, a player can end up partly inside the ground on their own screen, while friends see them moving normally."
+  },
+  {
+   "id": "cqba4",
+   "title": "Workshop copies: a copy's rescue moves items into the piece's current copy, not the player's pockets, when the session still has one",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "class follow-up to PR 841"
   },
   {
    "id": "cqna4",
@@ -3379,8 +3387,8 @@
    "title": "Sleeping as a joiner sometimes moves every item from the player's stash containers into their inventory (0.29.3)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Cause found by TLA+ (CopyStash) and code: a copy of the host's container judged gone as its cell attaches again (after a load, or a resent report) is emptied into the joiner and remade empty. Fix + diagnostics in draft PR 841, CI building; rig repro queued behind combat/encounters.",
+   "stage": 5,
+   "note": "merged 2026-12-05 (4c46d0762a); ships in the next 0.29.x patch",
    "pr": 841
   },
   {
@@ -4650,6 +4658,14 @@
    "stage": 7,
    "note": "",
    "pr": 302
+  },
+  {
+   "id": "qm3xu",
+   "title": "Two copies of one base at one spot after a load: the report adopts the empty one and the stash copy is discarded as a leftover (pockets)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "qmst",
