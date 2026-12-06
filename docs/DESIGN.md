@@ -43,6 +43,14 @@
   the password), compared in constant time, and each wrong one makes that address wait before its password is looked at
   again: 1 s, doubling, and from the tenth in a row 10 minutes after each, forgotten after an hour without one or a right one
   (common/JoinGuard.h, in memory only). The log says so when a row starts and when the long waits start, never per guess.
+  A game sends its password as typed only to its own server (over this machine's loopback); everyone else is challenged,
+  Steam friends too, and the answer is made from `sPassword` for our own server and a Steam friend's, and for a server
+  joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this
+  machine that isn't the host's own game (a tunnel that delivers joiners there, a bot, a second game) is a joiner by
+  address with one shared source, so the challenge, the waits, the host's approval and bans hold for it. A ban of a
+  joiner by address also bans their address for the server's run (sources are salted per run), since their game picks
+  its own identity. A joiner other than the host's game adds at most 64 new plugins to a session's plugin table that has
+  some already.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID

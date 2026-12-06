@@ -565,6 +565,68 @@ TEST("join approval: only so many wait at once")
 	CHECK(reject->reason == Protocol::REJECT_JOIN_TIMEOUT);
 }
 
+TEST("join guard: another game on this machine, or a tunnel delivering joiners to it, proves the password and waits for the host")
+{
+	Fixture f{ Options("hunter2", true) };
+	JoinHost(f, "hunter2");
+	// From this machine (a tunnel's own connection, say), not the host's game: its password as typed isn't taken.
+	f.fake->SetLocal(2);
+	f.fake->Connect(2);
+	auto hello = RemoteHello("Bob", 0xB0B);
+	hello.password = "hunter2";
+	f.fake->Deliver(2, Protocol::Encode(hello));
+	const auto challenge = Challenged(f, 2);
+	REQUIRE(challenge);
+	hello.password.clear();
+	hello.proof = ProofFor(*challenge, "hunter2");
+	f.fake->Deliver(2, Protocol::Encode(hello));
+	CHECK(f.fake->WaitFor(2, Type(MT::kJoinWait)));  // and the host is asked, as for anyone by address
+
+	// A wrong one makes every joiner through this machine wait, as one address.
+	f.fake->SetLocal(3);
+	JoinAnswering(f, 3, 0, RemoteHello("Mallory", 0xBAD), "nope");
+	REQUIRE(Refused(f, 3));
+	f.fake->SetLocal(4);
+	f.fake->Connect(4);
+	f.fake->Deliver(4, Protocol::Encode(RemoteHello("Mallory", 0xBAD2)));
+	const auto reject = Refused(f, 4);
+	REQUIRE(reject);
+	CHECK(reject->reason == Protocol::REJECT_TOO_MANY);
+}
+
+TEST("join guard: a joiner by address the host banned can't come back from that address as someone new")
+{
+	Fixture f{ Options("hunter2", true) };
+	JoinHost(f, "hunter2");
+	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	const auto waiting = WaitingInfo(f, 1);
+	REQUIRE(waiting);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kAdmit, waiting->waiting[0].id }));
+	const auto welcome = f.fake->WaitFor(2, Type(MT::kWelcome));
+	REQUIRE(welcome);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kBan, Protocol::DecodeWelcome(*welcome)->playerId }));
+	REQUIRE(f.fake->WaitDisconnected(2));
+	REQUIRE(f.fake->Settle());
+
+	// Back from the same address with a new game identity: refused as banned, the host not asked.
+	f.fake->SetSource(3, REMOTE_A);
+	f.fake->Connect(3);
+	f.fake->Deliver(3, Protocol::Encode(RemoteHello("Robert", 0xB0B2)));
+	const auto reject = Refused(f, 3);
+	REQUIRE(reject);
+	CHECK(reject->reason == Protocol::REJECT_BANNED);
+	CHECK(f.LoggedSoon("banned by address"));
+	// Someone else, from another address, is asked about as usual.
+	JoinAnswering(f, 4, REMOTE_B, RemoteHello("Carol", 0xCA), "hunter2");
+	CHECK(f.fake->WaitFor(4, Type(MT::kJoinWait)));
+
+	// The host lifts every ban: the address may ask again.
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kUnban, 0 }));
+	REQUIRE(f.fake->Settle());
+	JoinAnswering(f, 5, REMOTE_A, RemoteHello("Robert", 0xB0B2), "hunter2");
+	CHECK(f.fake->WaitFor(5, Type(MT::kJoinWait)));
+}
+
 #endif
 
 TEST("join approval: the messages round-trip and a wrong size is no challenge")
@@ -581,4 +643,23 @@ TEST("join approval: the messages round-trip and a wrong size is no challenge")
 	Protocol::HostInfo info;
 	info.waiting = { { 3, "Bob" }, { 4, "Carol" } };
 	CHECK(Protocol::DecodeHostInfo(Protocol::Encode(info)) == info);
+}
+
+TEST("join guard: a joiner adds at most so many new plugins to a session's table that has some")
+{
+	Fixture f;  // a dedicated server: the first arrival's plugins make the table
+	auto    first = Fixture::MakeHello("Alice", 0xA11CE);
+	first.plugins = Protocol::ComparedLoadOrder({ "Fallout4.esm" }, {});
+	REQUIRE(f.Join(1, first));
+	CHECK(f.LoggedSoon("the session's plugin table has 1 plugins (1 new)"));
+
+	std::vector<std::string> full{ "Fallout4.esm" };
+	for (int i = 0; i < 300; ++i) {
+		full.push_back(std::format("MadeUp{}.esp", i));
+	}
+	auto many = Fixture::MakeHello("Mallory", 0xBAD);
+	many.plugins = Protocol::ComparedLoadOrder(full, {});
+	REQUIRE(f.Join(2, many));  // let in all the same: their game translates by plugin name, and skips what has no place
+	CHECK(f.LoggedSoon("the session's plugin table has 65 plugins (64 new)"));
+	CHECK(f.LoggedSoon("brought 64 new plugins, as many as a joiner may add"));
 }
