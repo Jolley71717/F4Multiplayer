@@ -1,7 +1,7 @@
 {
  "release": "0.29.3",
  "known_issues": [],
- "updated": "2026-12-05T23:45:21+00:00",
+ "updated": "2026-12-06T03:35:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -874,8 +874,8 @@
    "title": "Encounters: a save loaded with the run under way still stands beside a friend's run of the same encounter (PR 835's rule measures actor to actor, 1000 u)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "rig: shown on 0.29.3, gone on the PR's build twice (the later run gives way at once after the quick load); PR needs a fresh review",
+   "stage": 5,
+   "note": "merged to main 2026-12-05 (07e2f8ce9b); ships in the next 0.29.x patch",
    "pr": 835
   },
   {
@@ -1800,8 +1800,8 @@
    "title": "Crash when clicking Host the session; can't join a friend's session either (Nexus, vanilla + dependencies)",
    "kind": "bug",
    "priority": 0,
-   "stage": 2,
-   "note": "Looked into: r13 (this) came back 0 from a call out of the mod; draft PR 839 adds a call guard that restores and names it",
+   "stage": 5,
+   "note": "Call guard merged; ships in the next patch; waiting on the player's bisect and a log from the new build",
    "pr": 839
   },
   {
@@ -1895,8 +1895,8 @@
    "title": "Crashes during loading screens and fast travel since 0.28.0, 'constantly' (Nexus, two players)",
    "kind": "bug",
    "priority": 0,
-   "stage": 7,
-   "note": "Fix shipped in 0.29.2; waiting on players",
+   "stage": 1,
+   "note": "New crash report (+109A8F4 during a joiner's load) being looked into",
    "pr": 812
   },
   {
@@ -2007,8 +2007,8 @@
    "title": "Random encounters still show different NPCs in each player's game in a 4-player session",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "rig: talk and rejoin fixed (earlier build), save fixed now (shown on 0.29.3, gone on the PR twice); talk/rejoin not re-run on the newest build; fight not reproducible on the LAN rig",
+   "stage": 5,
+   "note": "merged to main 2026-12-05 (07e2f8ce9b); ships in the next 0.29.x patch",
    "pr": 835
   },
   {
@@ -3375,6 +3375,15 @@
    "pr": 417
   },
   {
+   "id": "j87j4",
+   "title": "Sleeping as a joiner sometimes moves every item from the player's stash containers into their inventory (0.29.3)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 2,
+   "note": "Cause found by TLA+ (CopyStash) and code: a copy of the host's container judged gone as its cell attaches again (after a load, or a resent report) is emptied into the joiner and remade empty. Fix + diagnostics in draft PR 841, CI building; rig repro queued behind combat/encounters.",
+   "pr": 841
+  },
+  {
    "id": "j99m",
    "title": "Load doors: only one player at a time; others wait ~5 s for Enter (5 players: 30 s)",
    "kind": "bug",
@@ -4526,6 +4535,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 449
+  },
+  {
+   "id": "pxbc6",
+   "title": "A friend's stand-in is deleted and re-made after 5 s of silence, and enemies lose it as their target",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "found in PR 834's rig runs"
   },
   {
    "id": "q0ka",
@@ -6344,6 +6361,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 453
+  },
+  {
+   "id": "zvag6",
+   "title": "Encounters: both runs stand when a friend rejoins within seconds of the host starting the same encounter",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "found in PR 835's rig rejoin run"
   },
   {
    "id": "zzf5",
