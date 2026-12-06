@@ -287,6 +287,18 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		// second on between them: every kind's broken copies together are more than one second's, and this test is about
 		// every decoder being reached, not the budget. The clock held, so a slow PC can't merge two chunks into one second.
 		constexpr std::size_t CHUNK = 400;  // under the 500 a second, with room for the heartbeats Sync sends
+		// First a drop, from beside it: a drop is kept only near its dropper (Server.cpp: nearLately), and the samples' states
+		// put her elsewhere. Her state is numbered 0, so each sample's moves her on as before; the drop is passed on to the
+		// others once its offer to her runs out, as the clock moves on below.
+		{
+			const auto            drop = ProtocolSamples::MakeDrop();
+			Protocol::PlayerState here;
+			here.sequence = 0;
+			here.worldspace = drop.worldspace;
+			here.x = drop.x, here.y = drop.y, here.z = drop.z;
+			f.fake->Deliver(3, Protocol::Encode(here));
+			f.fake->Deliver(3, Protocol::Encode(drop, MT::kReportDrop));
+		}
 		const auto            hostile = Hostile();
 		f.HoldClock();
 		for (std::size_t start = 0; start < hostile.size(); start += CHUNK) {

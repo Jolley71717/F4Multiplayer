@@ -245,6 +245,27 @@ namespace Rolls
 		return out;
 	}
 
+	bool IsVendorFaction(std::uint32_t a_faction)
+	{
+		const auto& vendors = VendorFactions();
+		const auto  found = std::ranges::find_if(vendors, [&](const RE::TESFaction* a_vendor) { return a_vendor->GetFormID() == a_faction; });
+		if (found == vendors.end()) {
+			return false;  // no store's (NpcRoll::KeptFromFriend: no merchant container)
+		}
+		// Whether it sets whoever is in it fighting: an enemy in its reactions (what Faction.SetEnemy writes, read now, so one a
+		// script turned since counts), or its player-is-enemy flag. The list is walked through a non-const faction: CommonLibF4's
+		// const begin() of BSSimpleList returns nothing.
+		constexpr std::uint32_t PLAYER_IS_ENEMY = 1u << 3;  // FACTION_DATA's flag (QuestSync's FACTION_PLAYER_IS_ENEMY)
+		auto* const             faction = const_cast<RE::TESFaction*>(*found);
+		NpcRoll::VendorLook     look;
+		look.merchant = true;
+		look.fights = (faction->data.flags & PLAYER_IS_ENEMY) != 0;
+		for (const auto reaction : faction->reactionList) {
+			look.fights = look.fights || (reaction && reaction->fightReaction == RE::FIGHT_REACTION::kEnemy);
+		}
+		return NpcRoll::KeptFromFriend(look);
+	}
+
 	std::vector<NpcRoll::FactionRank> OwnVendorFactions(RE::Actor* a_actor)
 	{
 		auto in = VendorFactionsIn(a_actor);
