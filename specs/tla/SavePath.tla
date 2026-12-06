@@ -45,7 +45,7 @@ CONSTANTS
     Late,          \* TRUE: the save thread may stop waiting on a main thread still in our pre-save work (4 s) and save
     NoPost,        \* TRUE: a save's kPostSaveGame may never come
     Code,          \* "pre764" (0.27.0) or "post764" (main since 7de19edcb8, 0.28.0)
-    Fixes,         \* fixes (README): a subset of {"pin", "workpins", "mainrelease", "loadrelease", "waitwork", "replay"}
+    Fixes,         \* fixes (README): a subset of {"pin", "workpins", "mainrelease", "loadrelease", "waitwork", "replay", "prune"}
     MaxSaves,      \* saves per game
     MaxLoads,      \* loads per game
     MaxChanges,    \* session changes in a run (0: no session part)
@@ -185,6 +185,12 @@ FreeAll(F, b) == FreeIn(F, b, inMap, orphan)
 \* still the map's under its old id, held by us) is put back under that id and given the engine's two steps again: out
 \* of the map. K: the refs whose flags come off.
 Replayed(K) == IF "replay" \in Fixes THEN {r \in K : inMap[r] /\ orphan[r] /\ life[r] = "live"} ELSE {}
+
+\* Fix "prune" (SaveGuard::TakeOutBroken, GitHub #829): the map's entries of game g's refs that are freed memory and read
+\* as such (junk: LiveForm false), taken out of the map with the engine's own removal. A freed ref whose first word still
+\* reads as a game vtable is not seen (NoDanglingForm still counts it). By the save's sweep (Pick) and before a load
+\* (PruneBroken, the end of BeforeLoad).
+Pruned(g) == IF "prune" \in Fixes THEN {r \in Ours(g) : inMap[r] /\ life[r] = "freed" /\ junk[r]} ELSE {}
 
 \* Nothing holds it any more: no cell, no unload in progress, none of our strong references.
 Unheld(r, h, p) == life[r] = "live" /\ ~cell[r] /\ ~dying[r] /\ ~h[r] /\ ~p[r]
@@ -420,12 +426,15 @@ LooksLoose(r) ==
 \* lock (no entry comes or goes meanwhile). Fix "pin": each live one is also given a strong reference there (an
 \* increment only from a count above 0), released after the sweep.
 Pick(g) ==
-    LET P == {r \in Ours(g) : inMap[r] /\ life[r] # "gone" /\ LooksLoose(r)} IN
+    LET P == {r \in Ours(g) : inMap[r] /\ life[r] # "gone" /\ LooksLoose(r)}
+        X == Pruned(g)   \* fix "prune": the entries it found broken, taken out after the walk (TakeOutBroken)
+    IN
     /\ InWork(g) /\ step[g] = "pick"
     /\ sw' = [r \in Refs |-> IF r \in P THEN "picked" ELSE IF r \in Ours(g) THEN "none" ELSE sw[r]]
     /\ pin' = [r \in Refs |-> IF r \in P /\ "pin" \in Fixes /\ life[r] = "live" THEN TRUE ELSE pin[r]]
+    /\ inMap' = [r \in Refs |-> IF r \in X THEN FALSE ELSE inMap[r]]
     /\ step' = [step EXCEPT ![g] = "look"]
-    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, inMap, orphan, junk, kept, held, todo, got>>
+    /\ UNCHANGED <<life, cell, dying, mod, rec, bit, orphan, junk, kept, held, todo, got>>
     /\ UNCHANGED <<ph, kind, worker, busy, loading, due, saves, loads, crashed, uaf, offMain, handed, stale, written, writtenDel, sesVars>>
 
 \* Second pass, after the lock is let go: GetFormByID(id) again, and since 764 LiveForm on what it gives.
@@ -547,6 +556,10 @@ Post(g) ==
 
 \* A load (a reload right after a save, a death's load): TakeLeftFlagsOff first, then everything of ours is handed to the
 \* load, which frees it (the load's own thread: not counted as off the main thread). Its world is the save's.
+\* The load itself looks forms up by id through the map on its own thread (GitHub #829: its Papyrus VM asks where an
+\* item's scripts moved from, HandlePolicy +109A8B0, and calls AsReference, vtable +0x198, on the item's container found
+\* by id; #810: its walk of the forms, ObsoleteSaveCallback, the same call). An entry of ours that is freed memory read as
+\* such (junk) still in the map then: the game calls into it and crashes. With fix "prune" BeforeLoad took it out first.
 \* Holds a save's thread handed to the main thread (handed) with no frame since (a loading screen, the save/load hold):
 \* with fix "loadrelease" the load's TakeLeftFlagsOff lets go of them too; without it they wait for the main thread,
 \* past RevertAllChanges, the id reset and DespawnAll, and are let go of in the load's world (stale).
@@ -555,6 +568,8 @@ Load(g) ==
         L == {r \in Ours(g) : life[r] = "live"}
         O == Replayed(K)
         o2 == [r \in Refs |-> IF r \in O THEN FALSE ELSE orphan[r]]
+        X == Pruned(g)
+        Read == {r \in Ours(g) : inMap[r] /\ r \notin X /\ life[r] = "freed" /\ junk[r]}
     IN
     /\ ph[g] = "play" /\ loads[g] < MaxLoads
     /\ loads' = [loads EXCEPT ![g] = @ + 1]
@@ -565,8 +580,10 @@ Load(g) ==
     /\ uaf' = [uaf EXCEPT ![g] = @ \/ \E r \in K : inMap[r] /\ life[r] = "freed"]
     /\ life' = [r \in Refs |-> IF r \in L THEN "freed" ELSE life[r]]
     \* An orphan's entry is under an id it no longer has: the load's let-go of it leaves the entry (+C243E0, id 0).
-    /\ inMap' = [r \in Refs |-> IF r \in L THEN o2[r] ELSE inMap[r]]
+    /\ inMap' = [r \in Refs |-> IF r \in L THEN o2[r] ELSE inMap[r] /\ r \notin X]
     /\ orphan' = o2
+    /\ crashed' = [crashed EXCEPT ![g] = @ \/ Read # {}]
+    /\ ph' = [ph EXCEPT ![g] = IF Read # {} THEN "off" ELSE @]
     /\ junk' = [r \in Refs |-> IF r \in L THEN TRUE ELSE junk[r]]
     /\ cell' = [r \in Refs |-> IF r \in L THEN FALSE ELSE cell[r]]
     /\ dying' = [r \in Refs |-> IF r \in L THEN FALSE ELSE dying[r]]
@@ -575,7 +592,7 @@ Load(g) ==
     /\ applied' = [applied EXCEPT ![g] = IF MaxChanges > 0 THEN saveRev[g] ELSE @]
     /\ handed' = [handed EXCEPT ![g] = {}]
     /\ stale' = [stale EXCEPT ![g] = @ \/ ("loadrelease" \notin Fixes /\ handed[g] # {})]
-    /\ UNCHANGED <<mod, rec, sw, todo, got, ph, kind, worker, step, busy, saves, crashed, offMain, written, writtenDel>>
+    /\ UNCHANGED <<mod, rec, sw, todo, got, kind, worker, step, busy, saves, offMain, written, writtenDel>>
     /\ UNCHANGED <<srv, file, req, saveRev, restarts, atRestart, hello, missed>>
 
 -----------------------------------------------------------------------------
@@ -684,7 +701,7 @@ TypeOK ==
 
 \* No entry of the forms' map points at freed memory (the next sweep, or anything else walking the map, would call into it).
 NoDanglingForm == \A r \in Refs : inMap[r] => life[r] = "live"
-\* No game calls into freed memory from the save path (GitHub #756).
+\* No game calls into freed memory from the save path (GitHub #756), nor as a load looks forms up by id (#829).
 NoCrash == \A g \in Games : ~crashed[g]
 \* Our code never writes into freed memory (TakeFlagsOff's flag write on a dangling entry before 764: heap damage, a
 \* crash later and elsewhere).
