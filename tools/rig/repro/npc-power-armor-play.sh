@@ -14,7 +14,7 @@
 #      where). The friend's is counted wrong when the host's is in the suit and the friend's not (or the other way) for 2 samples
 #      in a row while both games have her loaded and mirrored, and frozen when the host's moved 150 u or more over 10 s while the
 #      friend's moved less than 30 (mirrored, the host's loaded).
-#   end: the friend saves (a throwaway save, named below), leaves (net leave) and loads it alone: no frame near with a living NPC
+#   end: the friend quick saves (a real F5), leaves (net leave) and loads it alone (a real F9: a quick load): no frame near with a living NPC
 #      in it, Piper (alive) not in power armor.
 # REPRO: YES when a game crashes or stops answering, the friend's Piper was wrong or frozen, or the save loaded alone has a living
 # NPC in a frame or Piper in power armor. NO otherwise. VOID when the scene could not be made. Every sample is in samples.txt.
@@ -23,7 +23,6 @@ cd "$(dirname "$0")" || exit 2
 . "$RIG/crashlib.sh"
 PIPER=00002F1F; FRAME_BASE=0004A9C1; PISTOL=00004822; ROUNDS=0001F276
 FIGHT_S=${FIGHT_S:-150}
-PA_SAVE=${PA_SAVE:-f4mp_repro_npc_power_armor_play}
 SAMPLES=$REPRO_OUT/samples.txt
 need_session
 CH0=$(crash_list_host); CV0=$(crash_list_vm)
@@ -137,13 +136,13 @@ grep -E 'stays in frame copy' <<<"$L" | grep -qv 'dead or dying' && LEFTOVER="$L
 HOSTDEAD=$(field "$(dc host "refinfo $PIPER")" dead)
 
 # the friend's save, loaded alone
-say "save: the friend saves (console save $PA_SAVE), leaves (net leave) and loads it alone (console load)"
-dc vm "console save $PA_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+say "save: the friend saves (a real F5: a quick save), leaves (net leave) and loads it alone (a real F9: a quick load)"
+rquicksave vm || { alive_or_yes "save"; verdict VOID "the friend's quick save (a real F5) was not written"; }; wait_ingame vm 30
 alive_or_yes "save"
 dc vm 'net status' | grep -q 'status=joined' && { dc vm 'net leave' >/dev/null; sleep 6; }
 alive_or_yes "leave"
 rmark vm load
-dc vm "console load $PA_SAVE" >/dev/null; sleep 20; wait_ingame vm 60 || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
+rquickload vm || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
 sleep 10
 alive_or_yes "load"
 P=$(npcpa vm); F=$(dc vm 'paframes 3000'); PD=$(field "$(dc vm "refinfo $PIPER")" dead)

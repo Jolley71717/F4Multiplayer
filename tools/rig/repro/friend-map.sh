@@ -12,7 +12,7 @@
 # and on the world map the viewer sees the friend at that interior's way out (inside=true), our own way out by `friendmap doors`,
 # where the game shows the player. Leaving: with the host's map open the VM leaves the session (`net leave`): the host's mark must go.
 # Saves: each game saves by a real F5 the moment its Pip-Boy shuts on the map with the friend drawn (the game makes no save with the
-# Pip-Boy up); the VM's loaded solo, the host's in its own empty session: `saveguard strays` empty, `friendmap` drawing nothing, and
+# Pip-Boy up); each loaded by a real F9 (a quick load: the newest save); the VM's loaded solo, the host's in its own empty session: `saveguard strays` empty, `friendmap` drawing nothing, and
 # the host's file not holding the friend's name.
 # Keys: MAPKEY (the game's QuickMap key, M: the Pip-Boy opens on its map; a pad's shoulder buttons did not turn its pages on the rig),
 # LOCALKEY (the map page's world/local toggle, R). Run from tools/rig/repro with both games joined (rig.sh join).
@@ -179,7 +179,7 @@ close_map host
 # each save loaded: no strays, nothing of the friend's drawn on either map
 for who in vm host; do
 	[ -n "${SAVED[$who]}" ] || continue
-	dc $who "console load \"${SAVED[$who]%.fos}\"" >/dev/null; sleep 20; wait_ingame $who 90; sleep 8
+	rquickload $who || fail "$who: its quick load (a real F9) did not bring it back"; say "$who quick loaded (a real F9, its F5 save the newest): ${QUICK_LOADED:-no load line}"; sleep 8
 	st=$(dc $who 'net status'); sg=$(dc $who 'saveguard strays')
 	say "$who after loading its save: $(grep -oE 'status=[a-z]+ id=[0-9]+ hosting=[a-z]+' <<<"$st"), players: $(grep -oE 'players: \[[^]]*\]' <<<"$st" | grep -c "'"); saveguard: $sg"
 	[ $who = vm ] && { grep -q 'status=disconnected' <<<"$st" && pass "vm: its save loaded solo (no session)" || fail "vm: not solo after the load: $(cut -c1-80 <<<"$st")"; }

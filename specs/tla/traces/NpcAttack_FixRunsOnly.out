@@ -1,0 +1,85 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 107 and seed 2634153949327290868 with 2 workers on 16 cores with 2048MB heap and 64MB offheap memory [pid: 102892] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-damage\specs\tla\NpcAttack.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module NpcAttack
+Starting... (2026-12-05 08:56:50)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-05 08:56:50.
+Error: Invariant NoDoubleHit is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ stalls = {}
+/\ stalled = (a :> FALSE @@ b :> FALSE)
+/\ made = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+/\ silent = (a :> FALSE @@ b :> FALSE)
+/\ struck = {}
+/\ sOwner = a
+/\ view = (a :> a @@ b :> a)
+/\ released = {}
+/\ tick = 0
+/\ taken = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 0))
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ changed = {}
+/\ claimed = {}
+
+State 2: <Stall line 209, col 5 to line 212, col 108 of module NpcAttack>
+/\ stalls = {b}
+/\ stalled = (a :> FALSE @@ b :> TRUE)
+
+State 3: <GoSilent line 217, col 5 to line 222, col 108 of module NpcAttack>
+/\ silent = (a :> FALSE @@ b :> TRUE)
+/\ changed = {0}
+
+State 4: <NextTick line 120, col 5 to line 123, col 111 of module NpcAttack>
+/\ tick = 1
+
+State 5: <Strike line 106, col 5 to line 117, col 100 of module NpcAttack>
+/\ made = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 1))
+/\ struck = {<<a, b>>}
+/\ up = ( a :> <<[type |-> "hit", victim |-> b, t |-> 1, graced |-> FALSE]>> @@
+  b :> <<>> )
+
+State 6: <Strike line 106, col 5 to line 117, col 100 of module NpcAttack>
+/\ made = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ struck = {<<a, b>>, <<b, b>>}
+/\ taken = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 1))
+
+State 7: <SrvRecv line 151, col 5 to line 172, col 107 of module NpcAttack>
+/\ down = ( a :> <<>> @@
+  b :> <<[type |-> "damaged", t |-> 1, graced |-> FALSE, from |-> a]>> )
+/\ up = (a :> <<>> @@ b :> <<>>)
+
+State 8: <Unstall line 225, col 5 to line 227, col 116 of module NpcAttack>
+/\ stalled = (a :> FALSE @@ b :> FALSE)
+
+State 9: <RecvDamaged line 197, col 5 to line 205, col 112 of module NpcAttack>
+/\ stalls = {b}
+/\ stalled = (a :> FALSE @@ b :> FALSE)
+/\ made = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ silent = (a :> FALSE @@ b :> TRUE)
+/\ struck = {<<a, b>>, <<b, b>>}
+/\ sOwner = a
+/\ view = (a :> a @@ b :> a)
+/\ released = {}
+/\ tick = 1
+/\ taken = (a :> (0 :> 0 @@ 1 :> 0) @@ b :> (0 :> 0 @@ 1 :> 2))
+/\ down = (a :> <<>> @@ b :> <<>>)
+/\ up = (a :> <<>> @@ b :> <<>>)
+/\ changed = {0}
+/\ claimed = {}
+
+3604 states generated, 1557 distinct states found, 531 states left on queue.
+The depth of the complete state graph search is 11.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-05 08:56:50)

@@ -16,6 +16,7 @@ for the rig.
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
 | `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation, and whatever its window to an earlier run of the same encounter at its spot; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin, saves loaded, reports the server refuses (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
+| `NpcAttack.tla` | An NPC's blows on the players, two games: each game's copy acting (its own AI) or a puppet, the blows on a game's own player and on the friend's stand-in passed on as a PlayerHit, the server's relay, who runs it changing by claims, takeovers and releases, a stalled link and the copy let go to its own AI (`src/game/WorldSync.cpp`, `src/game/NpcSync.cpp`, `src/game/NpcPlace.h`, `src/game/Puppets.cpp`, `src/net/Session.cpp`, `src/net/PlayerHitRules.h`, `common/Server.cpp`). |
 | `NpcDown.tla` | Who runs an NPC while it is down (a protected or essential NPC knocked down, a companion downed): the runner's states saying down, the server's owner table and its takeovers, offers and releases, the copies lying down with the runner's and getting up with it, the engine's own get-up, a copy down of its own (`common/Server.cpp`, `src/game/NpcSync.cpp`, `src/game/CopyDown.h`, `src/game/WorldSync.cpp`, `src/game/Puppets.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
@@ -1799,6 +1800,9 @@ distinct ones:
 | `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,625,852 | 41 | 1 min 57 s |
 | `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `workpins`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | 2,148 | 16 steps | 1 s |
 | `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | 18,656 | 32 | 2 s |
+| `SavePath_TravelLoad` | as `Travel`, 1 load, without `NoDanglingForm` | violates `NoCrash` | violates `NoCrash` | 5,290 | 17 steps | 1 s |
+| `SavePath_FixPrune` | as `TravelLoad`, and fix `prune` (not `replay`) | pass | pass | 5,496 | 21 | 1 s |
+| `SavePath_PruneNoReplay` | as `FixPrune`, 2 saves | violates `NoCrash` | violates `NoCrash` | 13,205 | 22 steps | 1 s |
 | `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 7,405,229 drawn | - | 2 min 19 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
@@ -2041,6 +2045,28 @@ off, each kept ref whose id is no longer the one it was kept under (`ThroughSave
 that id and given the engine's two steps again, `RemoveFromDataStructures` and `SetFormID`: out of the map, its record
 dropped, its id given back. Every model that passed, and `OffMain` and `MainReleaseLoad` (whose findings it would hide
 otherwise), runs with it.
+
+Finding 7 (GitHub #829): the load calls into the entry finding 6 leaves. `SavePath_TravelLoad`, `NoCrash`, 17 steps, with
+every fix 0.29.0 has: finding 6's trace (a fast travel's autosave on the save's own thread, the old cell letting go of
+the kept stand-in under the flag, the next frame taking the flag off late and freeing it, its entry left), then a load.
+The load looks forms up by id on its own thread and calls into what the map gives; `Load` now crashes on any entry of
+ours that is freed memory read as such (`junk`). #829's joiner log is that trace step by step: the autosave of a fast
+travel on thread 7968, not the main thread ("the main thread took the stand-ins out for the save"); "2 reference(s) kept
+through a save still had the temporary flag, with no end of the save told; taken off now" 8 s later; the next save's
+sweep found the stand-in's entry freed ("kept through save 3 of this run ... at this very address"; vtable
+`42083400C40C6500`, not canonical); 94 s later the joiner loaded a save and crashed on the load's thread at
+`Fallout4.exe+109A8F4`, reading `0xFFFFFFFFFFFFFFFF`: `GameScript::HandlePolicy` (vtable slot 10,
+`GetHandleScriptsMovedFrom`, +109A8B0, id 2249978) looked an inventory item's container up by id (`GetFormByNumericID`,
++311B80) and called `AsReference` (`call [rdx+0x198]`) through that vtable, for the Papyrus VM (`call [rax+0x50]` on
+the VM's handle policy at +212A9F0, id 2315266). A call through a non-canonical address faults with
+`0xFFFFFFFFFFFFFFFF` as the address read.
+
+`SavePath_FixReplay` (0.29.2) passes with the load reading the map: the entry is never left. Fix `"prune"`
+(`SaveGuard::TakeOutBroken`, `PruneBroken`) covers the load whatever left the entry: an entry under a created id whose
+form has no game vtable (and none of any module's) is taken out of the map with the engine's own removal, by every save's
+sweep and as the last step before a load. `SavePath_FixPrune` (no `"replay"`) passes `NoCrash`; `SavePath_PruneNoReplay`
+(two saves) shows why it is not enough alone: a freed stand-in whose first word still reads as a game vtable passes
+`LiveForm`, stays in the map and is read by the next save's sweep. The models with every fix run with both.
 
 ### The autosave-only interleaving most likely behind #756, and a rig repro
 
@@ -2643,7 +2669,20 @@ PR 795's fix (`"ghostwait"`, `NpcBlow_FixGhostKill.cfg`): a death that comes for
 (`CopyKill::WaitsForGhost`), the ghost is taken off (`EndShield`), and the kill is made once it reads off. It passes,
 and so does every other config with it.
 
-### 2. A hand-off loses the blows its old runner dealt and had not shared yet (hypothesis)
+### 2. A hand-off loses the blows its old runner dealt and had not shared yet (no longer found: the model was wrong)
+
+2026-12-05: not found any more. The model gave a thrower's copy its grenade's blow back at once; the code leaves the
+engine's drop on the copy until the runner's next health report sets it (`CopyWatch`: "ours, but a throw's: its own game
+deals it"; `CopyWatch::HealthToSet`). The rig's 8 takeovers (2026-12-04) showed it: the claim carried the blasted
+figure, and both games agreed. With `Throw` corrected, `NpcBlow_Takeover` and `NpcBlow_Release` pass on main: the new
+runner's copy has the blow off already. The fix suggested below would now deal it twice: `NpcBlow_HandOverDoubles.cfg`
+(fix `"handover"`, MaxHp 3, 16 steps) violates `BlowOnceAtRest`, so it is not taken. What is left is narrower: a report
+of the runner's from before the blast reaching the thrower after it gives the drop back, and the takeover's stale report
+then loses it. It needs the runner's health to change for another reason within about 250 ms before the blast; the
+two-game model with one hit and one grenade can't reach it, and it waits for a repro.
+
+What follows is the finding as it was first written.
+
 
 `NpcBlow_Takeover.cfg` (13 steps) and `NpcBlow_Release.cfg` (17 steps), `BlowOnceAtRest`. Only the runner's game deals a
 blow that is not a player's hit on a copy (a friend's grenade, and in the game also its fire, a companion's or another
@@ -2682,7 +2721,7 @@ is above the host's `hp=` after the blast less the burst; NO in 20 tries without
 throws at the host's raider and the host's player walks through a door as it goes off; YES when the raider stands at its
 health before the blast in the next runner's game.
 
-### 3. A hit on an NPC nobody runs, as another game's offer wins, is lost (hypothesis)
+### 3. A hit on an NPC nobody runs, as another game's offer wins, is lost (fixed in the code: `UnrunBlows`)
 
 `NpcBlow_HandOffHit.cfg`, `BlowOnceAtRest`, 11 steps. Nobody runs the NPC (it has just loaded in both games, or its
 runner left). w offers to run it; t's player hits it at that moment, so t's hit is real in t's world and its claim goes
@@ -2692,9 +2731,12 @@ health for one (its book is pruned to copies, `CopyWatch.cpp:832-836`, so `Heard
 w's health report puts t's copy back up. The hit is lost. A lethal hit is not (its death report is taken: t was noted
 fighting it).
 
-Suggested fix (`"handoffhit"`, `NpcBlow_FixHandOffHit.cfg`, passes): a hit on an NPC nobody runs as our game knows is
-booked with its health before the hit (`CopyHealth::Book` keeps the entry while nobody runs it), and when the owners
-message names another game, sent as numbered damage to it; named ours, it is forgotten (it was real here).
+The fix (`"handoffhit"`, `NpcBlow_FixHandOffHit.cfg`, passes; `src/game/UnrunBlows.h`, `WorldSync::OnActorOwners`): our
+player's hit on an NPC nobody runs as our game knows is booked with its health before the hit, and when the owners message
+names another game, what it lost here since is sent to that game as damage, not numbered (`kReportDamage` with seq 0: taken
+off there, never answered, the server's routing as for any damage); named ours, it is forgotten (it was real here), named
+nobody, it waits. A death here was reported with it, so a dead one sends nothing. (The model's first version sent it
+numbered; the code sends it plain, and so does the model now.)
 
 Rig recipe: both players stand by a raider neither game runs yet (`refinfo <id>` shows `owner=0`: walk into its cell
 together, or have its runner's player go through a door and the other wait for the release). The VM's player fires a
@@ -2736,12 +2778,127 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `NpcBlow_Calm` | main, 2 games, the watcher's hit, 1 loading screen in either game | pass | pass | 445 | 21 | 1 s |
 | `NpcBlow_GhostKill` | main, 2 games, the runner's lethal grenade | violates `AliveAgreeAtRest` | violates `AliveAgreeAtRest` | 36 | 10 steps | 0 s |
 | `NpcBlow_FixGhostKill` | as `GhostKill`, fix `ghostwait` (PR 795) | pass | pass | 54 | 13 | 0 s |
-| `NpcBlow_Takeover` | 2 games, a friend's grenade and then their hit, `Takeover`, both fixes | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 264 | 13 steps | 1 s |
-| `NpcBlow_Release` | 2 games, a friend's grenade, the runner's loading screen, both fixes | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 249 | 17 steps | 1 s |
+| `NpcBlow_Takeover` | 2 games, a friend's grenade and then their hit, `Takeover`, both fixes | pass | pass | 490 | 21 | 1 s |
+| `NpcBlow_Release` | 2 games, a friend's grenade, the runner's loading screen, both fixes | pass | pass | 245 | 19 | 1 s |
+| `NpcBlow_HandOverDoubles` | as `Takeover`, MaxHp 3, the suggested fix `"handover"` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 383 | 16 steps | 1 s |
 | `NpcBlow_HandOffHit` | 2 games, nobody runs it, a hit and an offer, fix `ghostwait` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 95 | 11 steps | 0 s |
-| `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 116 | 15 | 0 s |
-| `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 81,531 | 33 | 7 s |
+| `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 174 | 16 | 0 s |
+| `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 93,251 | 33 | 7 s |
 | `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
+
+## NpcAttack: what is modelled
+
+One plugin NPC fighting both players of a two-game session (`specs/tla/NpcAttack.tla`). Every game has a copy of it. A
+copy acts (its own AI, its blows real) where its game runs it, where nobody runs it as its game knows, and where its
+runner's states have been silent for `LOST_AFTER` (3 s, `NpcPlace::LostWhy` `kSilent`; in a fight `WhileSilent` lets it
+go: `NpcSync::UpdateMirrors`); anywhere else it is a puppet whose outgoing damage is multiplied by zero
+(`Puppets::SetAttackDamage`) and hurts nobody. An acting copy's blow on its own game's player lands at once; on the
+friend's stand-in it is read by `HitWatcher` and passed on as a `kPlayerHit` (`WorldSync.cpp`, Frame's `newStandInHits`),
+which the server relays as `kPlayerDamaged` (`handlePlayerHit`) and the victim's game takes off its player's health
+(`Session::ApplyDamageToPlayer`, `PlayerHits::Judge`). Who runs it changes by a claim (an offer, or a hit's takeover) and
+a release; one game's link from the server may stall, and its copy is let go to its own AI. Links are reliable and in
+order; the NPC's states travel apart from them (`Resume`).
+
+The NPC strikes in rounds: in a round each acting copy may strike each player once. Time is not modelled: the rounds
+stand for it. Nothing on the wire tells a game when a friend's blow was struck, so around a change of who acts the two
+AIs' blows can fall in one round; `NoDoubleHit` leaves those rounds out (`changed`): one extra blow a change, never a
+stream of them.
+
+| Variable | Meaning | Code |
+| --- | --- | --- |
+| `sOwner`, `view[g]` | the server's owner table; `g`'s | `actorOwners`; `NpcSync` owners |
+| `silent[g]`, `stalled[g]` | `g`'s copy let go while its runner is silent; nothing reaches `g` | `NpcSync::UpdateMirrors`, `StopMirroring` |
+| `up[g]`, `down[g]` | the links | - |
+| `tick`, `struck`, `taken`, `made`, `changed` | the round, who struck in it, blows taken off and made per player and round, rounds with a change | - |
+
+| Action | Code |
+| --- | --- |
+| `Strike` | the engine's blow; `HitWatcher` -> `newStandInHits` -> `kPlayerHit` (fix `"runsonly"`: `PlayerHits::Forward`) |
+| `Claim`, `Release`, `SrvRecv` | `NpcSync::OnLocalInteraction`, the scan's offers, releases; `handleClaims`, `handleRelease`, `handlePlayerHit` (fix `"server"`: `PlayerHits::FromRunner`) |
+| `RecvOwners` | `NpcSync::ApplyOwners`, the mirror registered (`UpdateMirrors`) |
+| `RecvDamaged` | `Session::ApplyDamageToPlayer` (fix `"actshere"`: `NpcSync::ActsHere`, `PlayerHits::kActsHere`) |
+| `Stall`, `GoSilent`, `Unstall`, `Resume` | a bad connection; `LostWhy` `kSilent`; the states back, the copy mirrored again |
+
+Invariants: `NoDoubleHit` (no player takes two blows of one round with no change in it) and, for the calm models,
+`NoLossAtRest` (every round the NPC struck at a player cost them a blow).
+
+Left out: more than one NPC and two games, explosions (an NPC's grenade goes off in every game and is not passed on:
+`CopyHealth::PassedToStandIn`), spawns (only their owner's game passes their blows on, as before), the stand-in's own
+range and the `kTakeUnseen` rule (an attacker not to be seen here), menus that stop a game.
+
+## NpcAttack: findings
+
+The Nexus report behind it (two players): enemies made the players take more damage than they should, and fights had
+choppy moments. `NpcAttack_Calm` (one runner, no stall) passes. Every finding needs only two games.
+
+### 1. While nobody runs an NPC, each player takes its blows twice
+
+`NpcAttack_Nobody.cfg`, `NoDoubleHit`, 5 steps. Nobody runs the raider (it has just loaded in both games, or a hand-off
+or a loading screen let it go). Both copies act. Game a's copy strikes a's player (taken there) and b's copy strikes a's
+stand-in in b's world, passed on (`WorldSync.cpp`: any plugin NPC's hit on a stand-in, whoever runs it), relayed by the
+server (no check of who runs it) and taken in a's game (`PlayerHits::Judge`: the NPC is here to see). a took the round's
+blow twice. This lasts as long as nobody runs it: the first moments of every fight both players walk into, and each
+hand-off (`HandOffClaim`: the runner lets go so a nearer friend's game claims it).
+
+### 2. While the runner's states stall, the other player takes its blows twice
+
+`NpcAttack_Stall.cfg`, `NoDoubleHit`, 9 steps. a runs the NPC. b's link stalls for more than `LOST_AFTER` (3 s): b's copy
+is let go to its own AI (`NpcPlace::WhileSilent` gives `kRelease` in a fight) and fights b's player, while a's NPC
+keeps striking b's stand-in; those reports wait in the link and come in a burst when it clears. b took both. That is the
+"choppy moments" (copies let go, then snapped back to the runner's place) and the extra damage at once.
+
+### 3. A takeover's news crossing: the new runner's player takes both games' blows
+
+`NpcAttack_Takeover.cfg`, `NoDoubleHit`, 10 steps. b's hit takes a's NPC over; b hears first and runs it (its own AI),
+a hears later: until then a's copy acts too, and its blows on b's stand-in are passed on. b took both. As long as one
+way's latency, at every takeover (both players hitting one enemy hand it back and forth every 5 s).
+
+### The fix (in the code)
+
+Three parts, modelled as fixes `"runsonly"`, `"server"` and `"actshere"`, all in `src/net/PlayerHitRules.h`:
+
+- A game passes on a blow on a friend's stand-in only from an NPC its game runs (or a spawn of its own, or its player's
+  own, friendly fire): `PlayerHits::Forward`, in `WorldSync.cpp`'s Frame (`standInHitsNotOurs=` counts the others).
+- The server passes on a plugin NPC's blow only from the game that runs it on its record: `PlayerHits::FromRunner`, in
+  `handlePlayerHit` (logged: `a hit by <id> on a stand-in from player <n> not passed on: ...`).
+- A game whose own copy of the attacker acts here ignores a friend's report of it, and for `PlayerHits::ACTED_GRACE` (1 s)
+  after the copy became a puppet again: those blows were struck while ours hurt us itself (`NpcSync::ActsHere`,
+  `PlayerHits::Attacker::kActsHere`). The model's assumption: the grace outlasts the trip of a blow struck before.
+
+`NpcAttack_Fixed.cfg` (every fix; nobody runs it at the start, offers, takeovers and releases from both, stalls in both)
+passes. The sender's and server's parts without the receiver's don't (`NpcAttack_FixRunsOnly.cfg`, the stall: the runner's game rightly passes its blows on, and the stalled game's copy
+fights its player too). `NpcAttack_FixCalm.cfg` checks the fix loses nothing in a calm fight (`NoLossAtRest`). What the
+fix gives up: a friend's blows struck just before our copy became a puppet again (a stalled link's first 3 s, a takeover
+of our NPC by the friend's game) are dropped rather than taken twice. No protocol change.
+
+Results (a local run, `TLC_WORKERS=1` for the small ones, 4 workers for `Fixed`):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcAttack_Calm` | main, a runs it, 2 rounds | pass | pass | 60 | 10 | 0 s |
+| `NpcAttack_Nobody` | main, nobody runs it, offers from both | violates `NoDoubleHit` | violates `NoDoubleHit` | 190 | 5 steps | 0 s |
+| `NpcAttack_Stall` | main, a runs it, b's link stalls | violates `NoDoubleHit` | violates `NoDoubleHit` | 1,220 | 9 steps | 0 s |
+| `NpcAttack_Takeover` | main, a runs it, b's hit takes it over | violates `NoDoubleHit` | violates `NoDoubleHit` | 1,269 | 10 steps | 0 s |
+| `NpcAttack_FixRunsOnly` | as `Stall`, fixes `runsonly` and `server` | violates `NoDoubleHit` | violates `NoDoubleHit` | 1,537 | 9 steps | 0 s |
+| `NpcAttack_FixCalm` | as `Calm`, 3 rounds, every fix | pass | pass | 364 | 15 | 0 s |
+| `NpcAttack_Fixed` | nobody at the start, claims, takeovers, releases and stalls in both games, 2 rounds, every fix | pass | pass | 15,851,648 | 36 | 2 min 1 s |
+
+### Rig recipe (NpcAttack)
+
+YES/NO by the victim's health against the hits its own game logged. Host and VM at a raider camp (Corvega), god mode off,
+both players' health read with the dev command before and after.
+
+1. Nobody runs it: both games coc into the camp's cell together (the raiders load in both), the host's player stands
+   back, the VM's player in the raiders' sight. YES (on main) when the VM player's health drops by more than the hits
+   its own game logged on it in the first seconds (`net status`: `puppetHitsOnUs=` stays 0, the host's game sends
+   PlayerHits for raiders nobody runs: its `standInHitsNotOurs=` with the fix). With the fix, the server logs no hit
+   passed on from a game that doesn't run the raider.
+2. A stall: the host's game runs the raiders, the VM's player fights them; the VM's link is held for 5 s (the rig's
+   NetSim `drop` on the VM, or `netsh` blocking the port). YES (on main) when the VM's copies are let go
+   (`fallbackWhy=silent`) and the VM's health drops by the raider's own blows there plus the burst of `kPlayerDamaged`
+   when the link clears; with the fix the burst is ignored (`Session: a hit by <id> ... ignored: it is here on its own AI`).
+3. A takeover: the host's game runs a raider, the VM's player shoots it (the takeover), while it shoots the VM's player.
+   YES (on main) when the VM's health drops by both games' blows in the second after the takeover.
 
 ## NpcDown: what is modelled
 

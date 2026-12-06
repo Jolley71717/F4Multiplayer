@@ -162,6 +162,20 @@ namespace ThroughSave
 		return a_begin < a_end && a_vtable >= a_begin && a_vtable < a_end && a_vtable % alignof(void*) == 0;
 	}
 
+	// Whether SaveGuard takes an entry of the forms' map out (TakeOutBroken): under a created id (a_createdId), still the very
+	// pointer the walk found there (a_sameEntry, looked up again under the map's write lock), and its first word neither a
+	// vtable in the game's image (a_gameVtable) nor any address inside a loaded module (a_moduleVtable: a form of another
+	// plugin's own class would have its vtable there). Such an entry is freed memory, whatever left it (GitHub #756, #810),
+	// and the engine itself looks forms up by id through the map and calls into what it finds: a load's Papyrus VM, asking
+	// the game where an item's scripts moved from, looked up the item's container and called AsReference on freed memory
+	// (Fallout4.exe+109A8F4, GitHub #829); a load's walk of the forms did the same (#810). Left in the map, every later
+	// look-up of the id reaches it. Taken out with the engine's own removal (the one TESForm::RemoveFromDataStructures
+	// calls, under the same two locks), the id is found by no one; it is not given back (nothing frees that id twice).
+	[[nodiscard]] constexpr bool TakeOutBroken(bool a_createdId, bool a_sameEntry, bool a_gameVtable, bool a_moduleVtable)
+	{
+		return a_createdId && a_sameEntry && !a_gameVtable && !a_moduleVtable;
+	}
+
 	// The holds a save's own thread hands to the main thread (SaveGuard::TakeFlagsOff off the main thread: a second save in
 	// one loading screen whose work its thread took back after 2 s): a reference its cell let go of meanwhile is held by us
 	// alone, and its destructor must not run beside the main thread's own work on that cell. Kept by SaveGuard, never inside

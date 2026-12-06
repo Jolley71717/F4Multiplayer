@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "SourceTree.h"
+#include "game/SaveStrays.h"
 #include "game/ThroughSave.h"
 
 #include <atomic>
@@ -304,6 +305,60 @@ TEST("through save: a form's vtable is the game's only inside the game's image a
 	static_assert(!ThroughSave::GameVtable(0x0000'01F3'4A2C'0040, BEGIN, END));  // a link into the heap
 	static_assert(!ThroughSave::GameVtable(BEGIN + 0x2C8'1E1C, BEGIN, END));    // not aligned
 	static_assert(!ThroughSave::GameVtable(BEGIN + 8, 0, 0));                   // no image known
+}
+
+TEST("through save: an entry of the forms' map is taken out only when it is still the one found, under a created id, and no module's object")
+{
+	// GitHub #829: a stand-in's entry, freed memory with a scrambled link for its first word. Taken out.
+	static_assert(ThroughSave::TakeOutBroken(true, true, false, false));
+	// A live form (its vtable the game's) is never taken out.
+	static_assert(!ThroughSave::TakeOutBroken(true, true, true, false));
+	// A form of the game's files (not a created id) is left to the game.
+	static_assert(!ThroughSave::TakeOutBroken(false, true, false, false));
+	// The entry changed since the walk (taken out, or another form under the id now): left as it is.
+	static_assert(!ThroughSave::TakeOutBroken(true, false, false, false));
+	// Its first word inside a loaded module: a form of another plugin's own class, alive.
+	static_assert(!ThroughSave::TakeOutBroken(true, true, false, true));
+}
+
+TEST("through save: a freed form left in the forms' map is found by a load's look-up by id until it is taken out (GitHub #829)")
+{
+	// The forms' map as the joiner's game had it as the load began: their friend's first stand-in, kept through an autosave
+	// on the save's own thread during a fast travel, let go of by its cell under the flag, then freed with its entry left
+	// (0.29.0, before SaveGuard::TakeOutLetGo); the friend's stand-in now, alive; a form of the game's files.
+	constexpr std::uintptr_t BEGIN = 0x7FF6'1D20'0000, END = BEGIN + 0x0426'0000;
+	struct Form
+	{
+		std::uintptr_t vtable;
+	};
+	Form freedStandIn{ 0x4208'3400'C40C'6500 }, standIn{ BEGIN + 0x241'83B0 }, gameRef{ BEGIN + 0x241'83B0 };
+	std::unordered_map<std::uint32_t, const Form*> map{ { 0xFF001EE0, &freedStandIn }, { 0xFF001A21, &standIn }, { 0x0001A4D7, &gameRef } };
+	// The load's Papyrus VM asks where an item's scripts moved from (HandlePolicy +109A8B0): it looks the item's container up
+	// by id and calls AsReference (vtable +0x198) on whatever the map gives, unless that is null.
+	const auto loadCallsIntoFreed = [&](std::uint32_t a_container) {
+		const auto it = map.find(a_container);
+		return it != map.end() && !ThroughSave::GameVtable(it->second->vtable, BEGIN, END);
+	};
+	CHECK(loadCallsIntoFreed(0xFF001EE0));  // the crash: Fallout4.exe+109A8F4, reading 0xFFFFFFFFFFFFFFFF
+
+	// SaveGuard's walk before the load (PruneBroken): each created id whose form has no game vtable, then TakeOutBroken.
+	std::vector<std::pair<std::uint32_t, const Form*>> broken;
+	for (const auto& [id, form] : map) {
+		if (SaveStrays::IsCreatedId(id) && !ThroughSave::GameVtable(form->vtable, BEGIN, END)) {
+			broken.emplace_back(id, form);
+		}
+	}
+	CHECK(broken.size() == 1);
+	for (const auto& [id, form] : broken) {
+		const auto it = map.find(id);
+		const bool same = it != map.end() && it->second == form;
+		if (ThroughSave::TakeOutBroken(SaveStrays::IsCreatedId(id), same, false, false)) {
+			map.erase(id);
+		}
+	}
+	CHECK(!loadCallsIntoFreed(0xFF001EE0));
+	CHECK(!map.contains(0xFF001EE0));
+	CHECK(map.contains(0xFF001A21) && map.contains(0x0001A4D7));  // the live ones stay
 }
 
 TEST("through save: the history finds the newest reference kept with an id or at an address, and forgets past its size")

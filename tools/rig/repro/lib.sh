@@ -133,6 +133,25 @@ menus() { dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'; }
 # rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first). KEY_SAID: the dev channel's answer
 # ("pressing 45 for 100 ms front=yes"; a key sent with another window in front is dropped: front=no names that window)
 rkey() { dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}"); }
+# rquicksave <who>, rquickload <who>: the game's quick save (a real F5) and quick load (a real F9), as a player saves and loads;
+# 0 when that game's plugin log says the save was written (QUICK_SAVED: its line) or the load began (QUICK_LOADED: its line),
+# within 20 s (a load then waits for the game to be back in play). A quick load loads the newest save: make it right after the
+# quick save it is meant to load. Not the console's `save` or `load` mid-run: those run inside the console's queued command, and
+# a console command the mod queues during them (an evp as a mirrored NPC is let go of for the save) can make the engine move its
+# queue and free the command it is still running. The VM's game crashed so three times on 2026-12-05 (OutputInfoStream::Seek
+# under Console::ExecuteQueuedCommand, right after a console save or load).
+VK_F5=0x74; VK_F9=0x78
+_rlog_line() { rsince "$1" "$2" | grep -E "$3" | tail -1 | cut -c1-200; }
+rquicksave() {
+	local k; QUICK_SAVED=""; rmark "$1" quicksave; rkey "$1" $VK_F5 80
+	for k in $(seq 1 10); do sleep 2; QUICK_SAVED=$(_rlog_line "$1" quicksave 'Save: .* written \(') && [ -n "$QUICK_SAVED" ] && return 0; done
+	return 1
+}
+rquickload() {
+	local k; QUICK_LOADED=""; rmark "$1" quickload; rkey "$1" $VK_F9 80
+	for k in $(seq 1 10); do sleep 2; QUICK_LOADED=$(_rlog_line "$1" quickload 'Save: loading ') && [ -n "$QUICK_LOADED" ] && break; done
+	[ -n "$QUICK_LOADED" ] && sleep 10 && wait_ingame "$1" 60
+}
 # rwalk <who> <ref | x y> [radius] [speed]: that player walks there (the pad's stick); 0 = arrived (or as near as the walk got: WALKED).
 # A ref is 8 hex digits (one of only decimal digits, 00057280, is a ref, never a coordinate). A walk stuck on a wall hundreds of
 # units off also gives 0: before a key at the ref, check the reach (ropen does; rpress_e's PRESS_DIST)
