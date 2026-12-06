@@ -22,6 +22,7 @@
 #include "game/GameStop.h"
 #include "game/HealthShare.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
@@ -1827,6 +1828,11 @@ namespace WorldSync
 			{
 				// LootScope keeps the player and stand-ins out already (Holder::kPlayer); judged once more where it is done.
 				if (!Equipment::MayChange(SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container), OwnGear::Change::kContainer)) {
+					return;
+				}
+				// And only ever an item an inventory holds (LootScope judged it one already): a console additem of anything else (an
+				// NPC, a projectile) a modified game names is never run.
+				if (!ItemCopies::InventoryObject(a_change.item)) {
 					return;
 				}
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
@@ -4220,7 +4226,7 @@ namespace WorldSync
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
-		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
+		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}

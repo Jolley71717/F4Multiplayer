@@ -857,3 +857,34 @@ TEST("npc roll: a runner's roll of an NPC another game told vendor factions of i
 	REQUIRE(rolls.contains(BLOATFLY));
 	CHECK(rolls.at(BLOATFLY).mask != 0);  // the session keeps the roll
 }
+
+// A friend's vendor list (a settler's store) names only the factions with a merchant container, as ours does: a list naming a
+// hostile faction, which would turn a companion or a settler on us, comes only from a modified game, and that faction is left
+// out before the list is kept. A roll's own factions (a spawn's) and the store factions stay as they are.
+TEST("npc roll: a friend's vendor list keeps only store factions, never a hostile one or a companion's mark")
+{
+	constexpr std::uint32_t GENERAL_STORE = 0x00062555;
+	constexpr std::uint32_t ARMOR_STORE = 0x00062556;
+	constexpr std::uint32_t RAIDERS = 0x0001CBED;
+	const auto              vendor = [](std::uint32_t a_faction) { return a_faction == GENERAL_STORE || a_faction == ARMOR_STORE; };
+
+	NpcIdentity list;
+	list.refId = 0x0001A4D7;  // a plugin's settler
+	NpcRoll::SetVendorFactions(list, { { ARMOR_STORE, 0 }, { RAIDERS, 0 }, { GENERAL_STORE, 1 }, { NpcRoll::CURRENT_COMPANION_FACTION, 0 } });
+	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 2);
+	CHECK((list.factions == std::vector<FactionRank>{ { ARMOR_STORE, 0 }, { GENERAL_STORE, 1 } }));
+	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 0);  // an honest list is left whole
+
+	// An empty list (the store unassigned) stays empty, and still says so.
+	NpcIdentity none;
+	NpcRoll::SetVendorFactions(none, {});
+	CHECK(NpcRoll::KeepVendorFactions(none, vendor) == 0);
+	CHECK((none.flags & NpcIdentity::kVendorFactions) != 0);
+
+	// A spawn's whole list (kFactions, from the game that runs it) is not a vendor list: the server takes it from the runner alone.
+	NpcIdentity spawn;
+	spawn.refId = SPAWN;
+	NpcRoll::SetFactions(spawn, { { RAIDERS, 0 } });
+	CHECK(NpcRoll::KeepVendorFactions(spawn, vendor) == 0);
+	CHECK(spawn.factions.size() == 1);
+}
