@@ -3703,6 +3703,22 @@ the line's reward then). Stage fragments are not mirrored at all, so they cannot
 stage our own game is still claiming (our player heard the same line a moment after the friend) waits until our claim
 closes, so our report, if any, comes first and makes it a twin.
 
+*Checked.* A reward is a game's own word about what its player got, so both ends hold it to what an honest turn-in can
+be. The server (`RewardBook::Gate`, before the Ledger) refuses a line's reward with XP (a line's script hands over items
+only), an item past 10000 (`MAX_COUNT`) or XP past 20000 (`MAX_XP`), a stage's reward for a stage that player's game never
+reported done (an honest game reports the stage first, as it sees it, and claims the reward 3 s later; kept by the
+identity their game says hello with, so a reconnect between the two doesn't lose it), the same player's same line or
+stage again between 60 s and 10 minutes after (`REPEAT_GAP`; within 60 s it is the Ledger's repeat, a resend), and
+rewards past a turn-in's pace (8 at once, then one a minute: `PACE_BURST`, `PACE_EVERY`). Each kind of refusal is logged
+once a connection as "player N"; nobody is sent the reward. A friend's game (`RewardBook::Fit`, before the reward waits)
+gives a line's reward only for a RewardLines row of that quest here, only that row's items, each up to its count (2000
+for an open one, `ANY_COUNT`) and no XP, and a stage's only for a turn-in of TURN_INS here (not a kRepeats one), its items
+up to 10000 each and its XP (up to 20000) only when the stage completes its quest, as `Capture` claims them. Anything
+else is cut, and a reward that is no line or turn-in here, or has nothing left, is not given and its stage never marked
+done (logged once per player). Every honest claim fits whole: a test feeds each RewardLines row and a completing turn-in
+through `Capture` and `Fit`. What is left: a modified game can still report the turn-in stages of TURN_INS and their
+rewards within those bounds, at that pace; the stage reports themselves are a game's word as before.
+
 *Closed once given.* A friend's game that gives a turn-in stage's reward closes that turn-in, or its player could hand in
 their own fern flower later and get it all again from their own stage (the maintainer's choice, 2026-11-10: every
 player gets the full reward once). `QuestSync::CloseTurnIn` marks the stage done without setting it: the done bit

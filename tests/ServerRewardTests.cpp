@@ -32,6 +32,12 @@ namespace
 	{
 		return Decoded(Received(a_f, a_peer), MT::kQuestReward, [](auto a_data) { return Protocol::DecodeQuestReward(a_data); });
 	}
+
+	// a_peer's game says it did QUEST's a_stage, as a turn-in's game does before it reports the stage's reward.
+	void Did(Fixture& a_f, PeerId a_peer, std::uint16_t a_stage)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::QuestStage{ QUEST, a_stage }, MT::kReportQuestStage));
+	}
 }
 
 TEST("server rewards: a turn-in's reward is sent to every other game, numbered and named by who turned it in")
@@ -67,9 +73,11 @@ TEST("server rewards: the same turn-in from another player at once is refused, a
 	const auto bob = JoinAs(f, 2, "Bob", 0x22);
 	Clear(f, { 1, 2 });
 
+	Did(f, 1, 30);  // their games said the stage is done, as a turn-in's game does first
 	f.fake->Deliver(1, Report(RewardKind::kStage, 30, 50, 150));
 	CHECK(Rewards(f, 2).size() == 1);
 	f.Advance(10s);
+	Did(f, 2, 30);
 	f.fake->Deliver(2, Report(RewardKind::kStage, 30, 50, 150));  // Bob turned it in too, at the same time: his game gave his own
 	CHECK(Rewards(f, 1).empty());
 	CHECK(f.LoggedSoon(std::format("server: player {}'s reward ({:08X} stage 30) refused: another player turned the same in just before", bob, QUEST)));
@@ -127,6 +135,7 @@ TEST("server rewards: one whose link was found gone just after a reward was sent
 	const auto bob = JoinAs(f, 2, "Bob", 0x22);
 	Clear(f, { 1, 2 });
 
+	Did(f, 1, 30);
 	f.fake->Deliver(1, Report(RewardKind::kStage, 30, 75));
 	CHECK(Rewards(f, 2).size() == 1);  // sent to its link
 	f.Advance(3s);
@@ -162,6 +171,7 @@ TEST("server rewards: each run of the server sends its own run id, so a game tha
 		JoinAs(f, 2, "Bob", 0x22);
 		Clear(f, { 1, 2 });
 		f.fake->Deliver(1, Report(RewardKind::kLine, INFO, 500));
+		Did(f, 1, 30);
 		f.fake->Deliver(1, Report(RewardKind::kStage, 30, 50, 150));
 		const auto got = Rewards(f, 2);
 		REQUIRE(got.size() == 2);
@@ -190,4 +200,102 @@ TEST("server rewards: each run of the server sends its own run id, so a game tha
 	CHECK(receiver.Judge(old, false, false, RewardBook::Clock::now()) == RewardBook::Verdict::kGive);
 	CHECK(receiver.Judge(got[0], false, false, RewardBook::Clock::now()) == RewardBook::Verdict::kGive);
 	CHECK(receiver.Judge(got[0], false, false, RewardBook::Clock::now()) == RewardBook::Verdict::kHad);
+}
+TEST("server rewards: a stage's reward is taken only from a game that said it did the stage; another player's stage is not theirs")
+{
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Host", 0x11);
+	JoinAs(f, 2, "Bob", 0x22);
+	JoinAs(f, 3, "Cait", 0x33);
+	Clear(f, { 1, 2, 3 });
+
+	// A modified game reports a stage's reward with no stage of its own: refused, nobody sent it.
+	f.fake->Deliver(1, Report(RewardKind::kStage, 40, 50, 150));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (a stage's reward for a stage their game never reported)", host)));
+	CHECK(Rewards(f, 2).empty());
+	CHECK(Rewards(f, 3).empty());
+	// Bob did stage 40; the host still didn't, so the host's report of its reward is still refused.
+	Did(f, 2, 40);
+	f.fake->Deliver(1, Report(RewardKind::kStage, 40, 50, 150));
+	CHECK(Rewards(f, 3).empty());
+	// The honest order: the stage, then its reward.
+	Did(f, 1, 40);
+	f.fake->Deliver(1, Report(RewardKind::kStage, 40, 50, 150));
+	CHECK(Rewards(f, 2).size() == 1);
+	CHECK(Rewards(f, 3).size() == 1);
+
+	// The host did stage 50, and its game went and came back before its reward was reported: what it reported before still
+	// counts (players by the identity their game says hello with).
+	Did(f, 1, 50);
+	Clear(f, { 1 });
+	f.fake->Disconnect(1);
+	CHECK(f.LoggedSoon(std::format("server: player {} left", host)));
+	Clear(f, { 2, 3 });
+	JoinAs(f, 4, "Host", 0x11);
+	Clear(f, { 2, 3 });
+	f.fake->Deliver(4, Report(RewardKind::kStage, 50, 20));
+	CHECK(Rewards(f, 2).size() == 1);
+}
+
+TEST("server rewards: more than any turn-in gives is refused, an honest turn-in's is kept")
+{
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Host", 0x11);
+	JoinAs(f, 2, "Bob", 0x22);
+	Clear(f, { 1, 2 });
+	Did(f, 1, 30);
+	Did(f, 1, 31);
+	Did(f, 1, 32);
+
+	// A line's reward with XP (a line's script hands over items only).
+	f.fake->Deliver(1, Report(RewardKind::kLine, INFO, 500, 10));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (a line's reward with XP)", host)));
+	// An item count and XP past any turn-in's.
+	f.fake->Deliver(1, Report(RewardKind::kLine, OTHER_INFO, RewardBook::MAX_COUNT + 1));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (an item count past any turn-in's)", host)));
+	f.fake->Deliver(1, Report(RewardKind::kStage, 30, 0, RewardBook::MAX_XP + 1));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (XP past any turn-in's)", host)));
+	f.fake->Deliver(1, Report(RewardKind::kStage, 31, Protocol::MAX_ITEM_COUNT, 100));
+	CHECK(Rewards(f, 2).empty());
+
+	// The largest honest ones are kept: Inst302's 500 caps, a turn-in's caps and its quest XP.
+	f.fake->Deliver(1, Report(RewardKind::kLine, INFO, 500));
+	f.fake->Deliver(1, Report(RewardKind::kStage, 32, RewardBook::MAX_COUNT, RewardBook::MAX_XP));
+	CHECK(Rewards(f, 2).size() == 2);
+}
+
+TEST("server rewards: a player's rewards go at a turn-in's pace, and the same line again soon is refused")
+{
+	Fixture f;
+	f.HoldClock();
+	const auto host = JoinAs(f, 1, "Host", 0x11);
+	const auto bob = JoinAs(f, 2, "Bob", 0x22);
+	Clear(f, { 1, 2 });
+
+	// A burst of PACE_BURST at once is kept (a conversation of reward lines, its stage); the next is refused.
+	for (std::uint32_t i = 0; i < RewardBook::PACE_BURST; ++i) {
+		f.fake->Deliver(1, Report(RewardKind::kLine, INFO + 0x100 + i, 5));
+	}
+	CHECK(Rewards(f, 2).size() == RewardBook::PACE_BURST);
+	f.fake->Deliver(1, Report(RewardKind::kLine, INFO + 0x200, 5));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (rewards faster than turn-ins come)", host)));
+	CHECK(Rewards(f, 2).empty());
+	// Bob's pace is his own.
+	f.fake->Deliver(2, Report(RewardKind::kLine, INFO + 0x300, 5));
+	CHECK(Rewards(f, 1).size() == 1);
+	// A minute on, one more.
+	f.Advance(RewardBook::PACE_EVERY);
+	f.fake->Deliver(1, Report(RewardKind::kLine, INFO + 0x200, 5));
+	CHECK(Rewards(f, 2).size() == 1);
+	f.fake->Deliver(1, Report(RewardKind::kLine, INFO + 0x201, 5));
+	CHECK(Rewards(f, 2).empty());
+
+	// The same line from Bob again past SAME_TURN_IN but within REPEAT_GAP: refused; past REPEAT_GAP, another turn-in.
+	f.Advance(RewardBook::SAME_TURN_IN);
+	f.fake->Deliver(2, Report(RewardKind::kLine, INFO + 0x300, 5));
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s quest reward (the same line or stage again)", bob)));
+	CHECK(Rewards(f, 1).empty());
+	f.Advance(RewardBook::REPEAT_GAP);
+	f.fake->Deliver(2, Report(RewardKind::kLine, INFO + 0x300, 5));
+	CHECK(Rewards(f, 1).size() == 1);
 }
