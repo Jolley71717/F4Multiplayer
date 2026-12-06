@@ -14,6 +14,7 @@
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
+#include "WorkshopPace.h"
 #include "ObjectMovers.h"
 #include "Protocol.h"
 #include "Redact.h"
@@ -629,6 +630,7 @@ void Server::Run()
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
 	RewardBook::Gate                                      rewardGate;    // what each player's game reported of the stages it turned in, and their rewards' pace (by Who)
+	WorkshopPace::Book                                    workshopPace;  // the pace and totals of each friend's shared workshop requests (by Who)
 	const auto                                            maxObjectPlaces = (std::min)(options.maxObjectPlaces, ObjectMovers::MAX_PLACES);
 	ObjectMovers::Places                                  objectPlaces{ maxObjectPlaces };  // where each came to rest last, for a game that loads it later. Saved.
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
@@ -997,6 +999,7 @@ void Server::Run()
 		settlerRoster.Clear();
 		rewardLedger.Clear();
 		rewardGate.Clear();
+		workshopPace.Clear();
 		destructions.clear();
 		objectPlaces.Clear();
 		spawns.clear();
@@ -4102,6 +4105,14 @@ void Server::Run()
 		const auto host = localHost();
 		if (!host || host->id == a_player.id) {
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
+			return;
+		}
+		// At a hand's pace, and within a friend's totals at a settlement and in all (WorkshopPace, each back in full over 8 hours): the host's game is
+		// never asked for free pieces by the hundred, nor to clear a settlement at once. Past either, refused as over budget:
+		// the friend's piece stays their own, the host's as it is.
+		if (const auto over = workshopPace.Take(RewardBook::Who(a_player.helloId, a_player.id), request->op, request->workshop, Clock::now()); over != WorkshopPace::Over::kNone) {
+			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
+			refusedOnce(a_player, WorkshopPace::Name(over), std::format("{} at workbench {:08X}", Protocol::OpName(request->op), request->workshop));
 			return;
 		}
 		auto out = *request;
