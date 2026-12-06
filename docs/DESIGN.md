@@ -21,7 +21,10 @@
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
   units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
-    the host's own game.
+    the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
+    `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
+    from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now` before it gets a
+    peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
   - Every ENet connection is encrypted from 0.30.0 on (`common/SecureLink.h`, `common/LinkCrypto.h`, libsodium),
     loopback included; Steam's are Steam's own. When ENet's connection is up the client sends, reliably on
     channel 0, a handshake (type byte 0, which no message has, so an older server passes it by; "F4LK"; the link
@@ -4913,6 +4916,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   `keptLastSave=`, `flagsTakenOff=`, `flagsTakenOffLate=` (taken off by a safety: the save's end was never told),
   `notKeptFull=`, `notKeptNotOurs=`, `recordsLeft=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and
   `notKeptForSave=` (stand-ins/NPC copies, each logged with why).
+  A freed form left in the forms' map is taken out of it (`SaveGuard::TakeOutBroken`, `ThroughSave::TakeOutBroken`):
+  every save's sweep, and the last step before every load (`PruneBroken`), finds the entries under created ids whose
+  first word is no vtable of the game's nor an address in any module, tells each, and takes it out with the engine's own
+  removal (+315A70, under the forms' map's lock and the editor ids' map's lock, as `RemoveFromDataStructures` does),
+  then drops any record left under the id. The engine looks forms up by id through that map and calls into what it finds:
+  a load's Papyrus VM did, for an item's container (`HandlePolicy`, +109A8F4, GitHub #829), on an entry a stand-in let go
+  of under the temporary flag had left (fixed at its cause in 0.29.2, `TakeOutLetGo`). `saveguard`: `brokenForms=`,
+  `brokenTakenOut=`.
   A friend's frame is theirs (`FriendFrame.h`, `RemotePlayers::KeepOutOfFrame`, through `Equipment::SetFrameGate`):
   every frame copy the session placed here is kept from our player, whoever used it last (a friend's parked one, the
   one their stand-in wears or got out of, and every copy of a frame their game shares), and they are told whose it is

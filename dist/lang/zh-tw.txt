@@ -34,6 +34,7 @@ host.err_main_menu = 載入遊戲後才能擔任主機
 host.err_opening = 離開111號避難所後才能擔任主機
 host.err_opening_unnamed = 新角色取好名字後才能擔任主機
 host.err_port = 無法在連接埠 {port} 上擔任主機
+host.err_allowed = 允許的位址（F4Multiplayer.ini 中的 sAllowedAddresses）一個也讀不出：請修正，或留空以允許任何位址加入
 world.history_full = 多人連線：房間的共享紀錄已用了 {percent}%；到 100% 後將不再共享戰利品與擊殺。主機刪除房間檔案即可開新房間（見說明文件）
 reject.not_client = 不是 F4Multiplayer 用戶端
 reject.version_older = 主機使用 F4Multiplayer {host}，你使用 {you}。雙方需要相同版本：主機應從 Nexus 的 Files 分頁更新到最新版，並在模組管理員或 Data\F4SE\Plugins 中移除或停用舊副本。
@@ -598,6 +599,19 @@ menu.join_let_in = 允許 {name} 加入
 menu.join_refuse = 拒絕 {name}
 menu.join_pick = 有人在等你允許加入。請選擇：
 menu.join_nobody = 沒有人在等待加入。
+menu.allow_row_all = 允許的位址：全部
+menu.allow_row_n = 允許的位址：{n}
+menu.allow_hint = 哪些位址可以透過位址加入。Steam 好友和這台電腦隨時都能加入。
+menu.allow_page_all = 任何位址都能透過位址加入。新增一個位址後，只有清單中的位址能加入。
+menu.allow_page_n = 只有此清單中的位址（{n}）能透過位址加入；這台電腦隨時都能。已在遊戲中的玩家會留下。家用網路的位址可能會變：如果好友無法加入，請再問一次他的位址。
+menu.allow_add = 新增位址
+menu.allow_add_hint = IPv4 位址，例如 203.0.113.7，或位址範圍，例如 198.51.100.0/24。新增第一個即開啟清單：之後只有清單中的位址能透過位址加入。
+menu.allow_add_button = 加入清單
+menu.allow_bad = 這不是 IPv4 位址或位址範圍。請輸入類似 203.0.113.7 或 198.51.100.0/24 的內容。
+menu.allow_remove = 移除 {address}
+menu.allow_off = 允許任何位址加入
+menu.allow_off_confirm = 關閉清單？之後任何位址都能再次透過位址加入。已在遊戲中的玩家會留下。
+menu.allow_off_button = 關閉清單
 
 # --- 啟動：本模組無法在此遊戲中執行時，遊戲視窗開啟前彈出的視窗 ---
 startup.title = F4Multiplayer 已關閉

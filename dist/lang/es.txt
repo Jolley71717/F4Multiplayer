@@ -34,6 +34,7 @@ host.err_main_menu = podrás alojar en cuanto cargues una partida
 host.err_opening = podrás alojar en cuanto salgas del Refugio 111
 host.err_opening_unnamed = podrás alojar en cuanto tu nuevo personaje tenga nombre
 host.err_port = no se pudo abrir el puerto {port}
+host.err_allowed = ninguna de las direcciones permitidas (sAllowedAddresses en F4Multiplayer.ini) se puede leer: corrígelas o deja el ajuste vacío para que cualquier dirección pueda unirse
 world.history_full = Multijugador: el historial compartido de la sesión está al {percent} %; al 100 % dejan de compartirse el botín y las bajas. El anfitrión puede empezar una sesión nueva borrando el archivo de sesión (ver la documentación)
 reject.not_client = No es un cliente de F4Multiplayer
 reject.version_older = El anfitrión tiene F4Multiplayer {host} y tú tienes {you}. Los dos necesitan la misma versión: el anfitrión debe actualizar a la última desde la pestaña Files de Nexus y quitar o desactivar la copia antigua en el gestor de mods o en Data\F4SE\Plugins.
@@ -598,6 +599,19 @@ menu.join_let_in = Dejar entrar a {name}
 menu.join_refuse = Rechazar a {name}
 menu.join_pick = Alguien espera a que le dejes entrar. Elige a quién:
 menu.join_nobody = Nadie espera para unirse.
+menu.allow_row_all = Direcciones permitidas: todas
+menu.allow_row_n = Direcciones permitidas: {n}
+menu.allow_hint = Qué direcciones pueden unirse por dirección. Los amigos de Steam y este PC siempre pueden unirse.
+menu.allow_page_all = Cualquier dirección puede unirse por dirección. Añade una para que solo puedan unirse las direcciones de la lista.
+menu.allow_page_n = Solo las direcciones de esta lista ({n}) pueden unirse por dirección; este PC siempre puede. Los jugadores que ya están se quedan. Una dirección de casa puede cambiar: si un amigo no puede unirse, pídele su dirección otra vez.
+menu.allow_add = Añadir una dirección
+menu.allow_add_hint = Una dirección IPv4 como 203.0.113.7 o un rango como 198.51.100.0/24. La primera activa la lista: entonces solo las direcciones de ella pueden unirse por dirección.
+menu.allow_add_button = Añadir a la lista
+menu.allow_bad = Eso no es una dirección IPv4 ni un rango. Escribe uno como 203.0.113.7 o 198.51.100.0/24.
+menu.allow_remove = Quitar {address}
+menu.allow_off = Dejar unirse a cualquier dirección
+menu.allow_off_confirm = ¿Desactivar la lista? Entonces cualquier dirección podrá volver a unirse por dirección. Los jugadores que ya están se quedan.
+menu.allow_off_button = Desactivar la lista
 
 # --- Inicio: una ventana antes de que se abra el juego, cuando el mod no puede funcionar en este juego ---
 startup.title = F4Multiplayer está desactivado
