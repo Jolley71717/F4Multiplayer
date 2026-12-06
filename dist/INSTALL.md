@@ -160,8 +160,8 @@ Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by
 ### Host settings
 
 These count only in the host's `F4Multiplayer.ini`. A guest's own value of them is not used: the game takes the
-host's when it joins, so there is nothing for a guest to set. The two exceptions are `sPassword` (a guest sends their
-own as the password to join) and `iPort` (a guest joining without Steam connects on their own `iPort`, unless
+host's when it joins, so there is nothing for a guest to set. The two exceptions are `sPassword` (a guest joining a Steam friend proves
+theirs as the password to join) and `iPort` (a guest joining without Steam connects on their own `iPort`, unless
 `sServerAddress` names a port). The ini is read once, when the game starts: after editing it by hand, restart the
 game before you host. A change in the F1 menu's *Session options* is saved at once but counts from the next time you
 host: choose *Stop hosting*, then *Host a session* again.
@@ -169,9 +169,9 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `iMaxPlayers` (4): how many players can be in the session at once, the host included. More is allowed, but each
   extra player adds traffic and NPC work for the host, and sessions of more than two players have been tested
   less. A guest who comes when it is full is turned away.
-- `sPassword` (empty): if set, a guest must have the same password in their own `sPassword` to join. The F1 menu
-  sets it too: a guest types theirs under Settings > Password, and the host can type, make up or remove it while
-  hosting.
+- `sPassword` (empty): if set, a guest must know it to join. A Steam friend has the same password in their own
+  `sPassword` (the F1 menu's Settings > Password sets it too); a friend joining by address types it when the menu asks.
+  The host can type, make up or remove it while hosting. It is never sent as typed: a guest's game proves it.
 - `iPort` (7779): the UDP port the host's game listens on. Guests only need it when they join without Steam.
 - `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
@@ -382,11 +382,11 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 **A host without Steam** has nothing to turn on: *Host a session* opens the UDP port at once, and the menu says "Hosting on UDP port 7779 (no Steam: friends join by address)". No password is made up for you, so set one (F1, *Settings*, *Password*, or *Host controls*, *Password* while hosting). The menu doesn't show your address here: on Windows, `ipconfig` in a command prompt shows it (the *IPv4 Address* line), and Tailscale shows its own.
 
-**A friend** opens the F1 menu, *Join a friend*, *Join by address*, types or pastes the host's address (`:7779` is only needed if the host changed `iPort`) and chooses *Join*. The password is the one in their multiplayer settings (F1, *Settings*, *Password*); if it is wrong the menu offers *Type the host's password*. The password is never sent as typed. Addresses are hidden on screen except while you type them, and the menu keeps the last few you joined.
+**A friend** opens the F1 menu, *Join a friend*, *Join by address*, types or pastes the host's address (`:7779` is only needed if the host changed `iPort`) and chooses *Join*. The first try is refused for the password, and the menu offers *Type the host's password*: what the friend types there is kept only for that address until the game closes. Their own *Password* setting is theirs for hosting and for Steam friends' sessions, and is never offered to a server joined by address. The password is never sent as typed. Addresses are hidden on screen except while you type them, and the menu keeps the last few you joined.
 
-**The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. Too many wrong passwords from one address are refused for a few minutes.
+**The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. After a wrong password the same address has to wait before it can try again, a little longer each time, and up to ten minutes after ten wrong ones in a row. A friend joining by address whom the host bans is also refused from that address until the server stops (the host quits, or F4MPServer.exe is closed), whatever their game calls itself.
 
-**Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work.
+**Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work. A tunnel service that hands friends to the host's PC from the PC itself (some game tunnels do) makes them all look like one address: they still prove the password and wait for the host, but a ban or too many wrong passwords from one of them holds for all of them.
 
 Everyone in the session needs the same version of the mod.
 

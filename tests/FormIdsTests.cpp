@@ -158,3 +158,13 @@ TEST("form ids: the table stops growing where places or the wire's list run out"
 	CHECK(table.size() < Protocol::MAX_PLUGINS);
 	CHECK(Table::Of(table).Size() + 1 == table.size());
 }
+
+TEST("form ids: a table takes at most so many of a joiner's new plugins, full ones first")
+{
+	auto  table = Order(BASE);
+	Names full{ "A.esp", "B.esp", "C.esp" };
+	CHECK(Extend(table, Order(full, { "L1.esl", "L2.esl" }), 4) == 4);
+	CHECK(table == Order(Names{ "Fallout4.esm", "DLCRobot.esm", "DLCCoast.esm", "A.esp", "B.esp", "C.esp" }, { "L1.esl" }));
+	CHECK(Extend(table, Order(full, { "L1.esl", "L2.esl" }), 0) == 0);  // none at all
+	CHECK(Extend(table, Order(full, { "L1.esl", "L2.esl" })) == 1);     // no cap: what was left out comes in
+}

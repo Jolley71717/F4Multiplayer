@@ -16,6 +16,7 @@
 #include "Server.h"
 #include "TimeScaleBook.h"
 #include "Text.h"
+#include "WelcomeGate.h"
 #include "game/Achievements.h"
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
@@ -158,6 +159,10 @@ namespace Session
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
+		// The password typed for this join by address (the menu's "Type the host's password"): kept in memory only, for the
+		// address it was typed for, never written to the ini or the log, and never our own host password.
+		std::string joinPassword;
+		std::string joinPasswordFor;
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
@@ -490,6 +495,9 @@ namespace Session
 		// counted, and the plugin it was of named once in the log.
 		FormIds::Mapper forms;
 		bool            tableThisConnection = false;
+		// Messages the server sent this connection before its welcome that the join doesn't need (WelcomeGate): dropped, and
+		// logged once a connection.
+		bool unwelcomedLogged = false;
 		struct FormSkips
 		{
 			std::uint32_t packets = 0;  // messages dropped
@@ -557,11 +565,34 @@ namespace Session
 			}
 		}
 
+		// What answers a server's password challenge. Our own server: our host password (sPassword). A Steam friend's
+		// session: sPassword too, as before (friends who share one password over Steam keep doing so). A server joined by
+		// address: only what was typed for that address, so a server run by someone else never gets an answer made from our
+		// own host password; with nothing typed the answer is an empty password's, the server refuses it, and the menu asks
+		// for the host's password.
+		std::string AnswerPassword()
+		{
+			if (hostedServer || client != &udpClient) {
+				return Config::Get().password;
+			}
+			return joinPasswordFor == serverAddress ? joinPassword : std::string{};
+		}
+
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
+			// Before our welcome only what the join needs is read (common/WelcomeGate.h): anything else is not the server's
+			// answer to our hello.
+			if (!welcomed) {
+				if (const auto type = Protocol::PeekType(a_data); !type || !WelcomeGate::ClientReads(*type)) {
+					if (!std::exchange(unwelcomedLogged, true)) {
+						REX::WARN("Session: a message came before our welcome and was dropped (type {})", type ? static_cast<int>(*type) : -1);
+					}
+					return;
+				}
+			}
 			if (!forms.Identity()) {
 				auto result = FormTranslate::Translate(a_data, forms, FormTranslate::Way::kToLocal);
 				NoteSkips(result, FormTranslate::Way::kToLocal, a_data);
@@ -696,7 +727,7 @@ namespace Session
 			case MessageType::kChallenge:
 				// The server wants the password proved: our hello again, with the answer in it (the password never leaves).
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && !welcomed) {
-					const auto key = JoinProof::DeriveKey(Config::Get().password, msg->salt);
+					const auto key = JoinProof::DeriveKey(AnswerPassword(), msg->salt);
 					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
 					if (answer) {
 						auto hello = sentHello;
@@ -1322,6 +1353,7 @@ namespace Session
 			hostInfo.reset();
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
+			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
@@ -1810,9 +1842,9 @@ namespace Session
 					hello.name = PlayerName();
 					sentName = hello.name;
 					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
-					// Over a UDP connection to another machine the password never travels as typed: it answers the server's
-					// challenge (kChallenge). Steam's connection is private, and our own server is on this machine.
-					hello.password = (client == &udpClient && !hostedServer) ? std::string{} : settings.password;
+					// The password never travels as typed, to any server but our own (in this game, over this machine's loopback):
+					// it answers the server's challenge (kChallenge), so a server we join never reads it.
+					hello.password = hostedServer ? settings.password : std::string{};
 					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = Identity::Get();
@@ -2458,6 +2490,16 @@ namespace Session
 	{
 		refusals.Clear();
 		nextConnectAttempt = {};
+	}
+
+	bool SetJoinPassword(std::string a_password)
+	{
+		if (hostedServer || client != &udpClient || serverAddress.empty()) {
+			return false;
+		}
+		joinPassword = std::move(a_password);
+		joinPasswordFor = serverAddress;
+		return true;
 	}
 
 	void ConnectTo(std::string a_address)

@@ -140,6 +140,10 @@ namespace Session
 	JoinError JoinAddress(std::string a_address);
 	// The next connection try comes now (after the password was typed), not when a refusal's wait ends.
 	void RetryNow();
+	// The password typed for the join by address under way ("Type the host's password"): kept in memory for that address only,
+	// never in the ini, and never used for hosting or another server. False (nothing kept) when the join under way isn't by
+	// address (a Steam friend's session answers with sPassword, as before) or we host.
+	bool SetJoinPassword(std::string a_password);
 	// Test: leaves the current session and connects to another address ("ip[:port]" or "steam:<id>").
 	void ConnectTo(std::string a_address);
 	// Test: handles these bytes as if the server had sent them (the dev "fuzz" command), in our own numbering: they are

@@ -614,10 +614,16 @@ namespace UiPages
 			if (Session::GetStatus().hosting) {
 				SetPassword(a_password);
 			} else {
-				Config::Mutable().password = a_password;
-				Config::Write("sPassword", a_password);
+				// A join by address the host refused for the password: the typed one is that join's alone, kept in memory (our own
+				// host password, sPassword, is never answered to a server someone else runs). Otherwise it is sPassword, ours for
+				// hosting and for Steam friends' sessions.
+				const bool joining = Session::GetStatus().link == Session::Status::Link::kConnecting;
+				if (!joining || !Session::SetJoinPassword(a_password)) {
+					Config::Mutable().password = a_password;
+					Config::Write("sPassword", a_password);
+				}
 				// A join the host refused for the password tries again with the new one at once.
-				if (Session::GetStatus().link == Session::Status::Link::kConnecting) {
+				if (joining) {
 					Session::RetryNow();
 				}
 				ShowPasswordPage();
