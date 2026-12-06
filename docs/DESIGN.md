@@ -6052,6 +6052,24 @@ whatever happens in between. Skipped on purpose: the cost and XP (the friend pai
 commit (moves only). Not called: 2195155 itself, which dereferences the menu tree's first node without a null check (a host that
 never opened workshop mode this run has none) and charges whatever recipe the stale tree selects.
 
+**What a friend may ask.** A friend's build costs the host nothing (the friend paid in their own workshop mode, which a
+modified game skips), and a scrap or a store takes the host's piece for good, so every request, whatever its op, is held to
+what a player at that settlement can ask by hand. The server (`WorkshopPace::Book`, before it sends a request on) keeps a
+pace per friend for each kind (builds and wires 60 at once then 4 a second; scraps and stores, and moves, 30 then 2 a
+second, each through the engine's confirmation or a grab and drop; repairs and settlers' jobs 20 then 1 a second) and
+totals over the server's run (builds and wires 4000 at one settlement and 20000 in all; scraps and stores 2000 and 8000),
+by the identity the friend's game says hello with. Past either it answers `kOverBudget` itself, the host's game never
+hears it, and the refusal is logged once a connection as "player N": the friend's build stays their own piece, an edit
+leaves the host's piece as it is. The host's game refuses any request whose asker isn't at that settlement
+(`SharedWorkshop::AskerNear`: where their game last said they are, in the workbench's cell or worldspace and within 16384
+units of it, `PRESENCE_REACH`; `kOutOfReach`, after the settlement's own refusals; logged once per player), builds,
+wires, scraps, stores, moves, repairs and settlers' jobs alike, and a build at a settlement whose budget is spent
+(`SharedWorkshop::BudgetFull`: the engine's triangles or draws at their maximum, read from the bench as `BudgetScope`
+does; `kOverBudget`), as its own workshop mode would refuse the host. Honest change: the friend's game counts no copy of
+the host's in its own budget, so a friend could build past the host's full bar before; that piece now stays the friend's
+own. What is left: the checks go by the position the friend's game reports, and a modified game can still build at a
+player's pace within the budget, for free, and scrap the host's pieces while `bSharedWorkshopEdit` is on.
+
 The answer (`kReportWorkshopAnswer`, `WorkshopAnswer`: the number, applied with the piece's id, or refused and why; relayed
 to the asker as `kWorkshopAnswer`, only from the host's own game) decides the friend's piece (`SharedWorkshop::Judge`).
 Applied: it is *adopted* as the friend's copy of the host's piece, under the host's key (`Adopt`): off the friend's workshop

@@ -953,6 +953,8 @@ namespace SharedWorkshop
 		bool targetLoaded = false;      // ...with its 3D in (FinishDestroyItem takes a piece off the grids only then)
 		bool targetStorable = false;    // a store: no actor, and one the engine's own store test lets a player store (CanStoreRef); scrappable is the scrap's
 		bool targetHeld = false;        // ...and the host holds it in workshop mode (the placement item, grabbed)
+		bool askerAway = false;         // the friend who asks is not at that settlement (AskerNear: where their game says they are)
+		bool budgetFull = false;        // a build: the settlement's build budget is spent here (BudgetFull: the engine's own bar full)
 	};
 
 	// Whether a wire can end on a piece, by the engine's own rule (Workshop's wire filter, 2195584 in 1.11.240: the reference's
@@ -977,6 +979,28 @@ namespace SharedWorkshop
 		return false;
 	}
 
+	// A friend asks from the settlement itself: workshop mode opens only at its workbench, and a settlement's build area reaches
+	// a few thousand units from it at most. A request whose asker is farther than this from the workbench, or somewhere we
+	// can't place (another cell or worldspace, or not yet said), comes only from a modified game: refused (kOutOfReach). Judged
+	// by where the asker's game says its player is, as every position check is.
+	inline constexpr float PRESENCE_REACH = 16384.0f;
+
+	[[nodiscard]] inline bool AskerNear(const std::optional<std::array<float, 3>>& a_asker, const std::array<float, 3>& a_bench)
+	{
+		if (!a_asker) {
+			return false;
+		}
+		const float dx = (*a_asker)[0] - a_bench[0], dy = (*a_asker)[1] - a_bench[1], dz = (*a_asker)[2] - a_bench[2];
+		return dx * dx + dy * dy + dz * dz <= PRESENCE_REACH * PRESENCE_REACH;  // NaN fails
+	}
+
+	// Whether a settlement's build budget is spent: either running total (triangles, draws) at its maximum, as the engine's own
+	// bar shows it full and its workshop mode then builds nothing more. A maximum of 0 is none read: not judged.
+	[[nodiscard]] constexpr bool BudgetFull(std::uint32_t a_triangles, std::uint32_t a_draws, std::uint32_t a_maxTriangles, std::uint32_t a_maxDraws)
+	{
+		return (a_maxTriangles != 0 && a_triangles >= a_maxTriangles) || (a_maxDraws != 0 && a_draws >= a_maxDraws);
+	}
+
 	// Why the request is refused, or none: it can be made.
 	[[nodiscard]] constexpr std::optional<Why> Refusal(std::uint8_t a_op, const Facts& a_facts)
 	{
@@ -988,6 +1012,9 @@ namespace SharedWorkshop
 		}
 		if (!a_facts.benchOpened) {
 			return Why::kBenchUnopened;  // no workshop data to add the piece to: the host opens the workshop once (it is made then)
+		}
+		if (a_facts.askerAway) {
+			return Why::kOutOfReach;  // a friend asks from the settlement itself (workshop mode opens at its workbench): never from afar
 		}
 		if (a_op == Protocol::WorkshopRequestOp::kScrap) {
 			if (!a_facts.editAllowed) {
@@ -1051,6 +1078,9 @@ namespace SharedWorkshop
 		}
 		if (!a_facts.inReach) {
 			return Why::kOutOfReach;
+		}
+		if (a_facts.budgetFull) {
+			return Why::kOverBudget;  // the settlement's build budget is spent: workshop mode builds nothing more there, for the host either
 		}
 		return std::nullopt;
 	}

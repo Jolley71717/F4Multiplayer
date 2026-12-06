@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 #include "SessionFile.h"
+#include "WorkshopPace.h"
 
 #include "game/DeathReports.h"
 #include "game/RemoteEdits.h"
@@ -4604,4 +4605,52 @@ TEST("shared workshop: the welcome names the host's own game: the host gets its 
 		REQUIRE(welcome);
 		CHECK(welcome->hostId == 0);
 	}
+}
+
+TEST("shared workshop: a friend's requests past a hand's pace are refused by the server as over budget, and never reach the host's game")
+{
+	using Why = Protocol::WorkshopAnswer::Why;
+	namespace Op = Protocol::WorkshopRequestOp;
+	constexpr std::uint32_t BENCH = 0x000250FE;
+	constexpr std::uint32_t LAMP = 0x000560DF;
+	constexpr std::uint32_t PIECE = 0xFF000123;
+	const auto              requests = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopRequest, Protocol::DecodeWorkshopRequest); };
+	const auto              answers = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopAnswer, Protocol::DecodeWorkshopAnswer); };
+	Server::Options         options;
+	options.hostIdentity = 0x4242;
+	Fixture f{ options };
+	f.HoldClock();
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", 0x4242);
+	const auto alice = JoinAs(f, 2, "Alice", 0x51);
+	const auto bob = JoinAs(f, 3, "Bob", 0x52);
+	Clear(f, { 1, 2, 3 });
+
+	// A modified game asks for a hundred builds at once: the first burst reaches the host's game, the rest are refused at once.
+	const auto burst = WorkshopPace::PaceOf(WorkshopPace::Kind::kBuild).burst;
+	for (std::uint32_t seq = 1; seq <= 100; ++seq) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::WorkshopRequest{ 0, seq, Op::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest));
+	}
+	CHECK(requests(Received(f, 1)).size() == burst);
+	const auto refused = answers(Received(f, 2));
+	REQUIRE(refused.size() == 100 - burst);
+	CHECK(std::ranges::all_of(refused, [](const Protocol::WorkshopAnswer& a_answer) { return a_answer.why == Why::kOverBudget && a_answer.refId == 0; }));
+	CHECK(refused.front().seq == burst + 1);
+	CHECK(f.LoggedSoon(std::format("server: refused player {}'s workshop requests faster than a player makes them", alice)));
+
+	// Bob, building at his own pace meanwhile, and a scrap of Alice's (paced apart from her builds), still reach the host.
+	f.fake->Deliver(3, Protocol::Encode(Protocol::WorkshopRequest{ 0, 1, Op::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::WorkshopRequest{ 0, 200, Op::kScrap, BENCH, 0, {}, {}, 1.0f, 0, 0, PIECE }, MT::kReportWorkshopRequest));
+	const auto heard = requests(Received(f, 1));
+	REQUIRE(heard.size() == 2);
+	CHECK(heard[0].playerId == bob);
+	CHECK(heard[1].playerId == alice);
+	CHECK(heard[1].op == Op::kScrap);
+
+	// A moment later Alice's builds go again, at the pace.
+	f.Advance(std::chrono::seconds{ 1 });
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, Protocol::Encode(Protocol::WorkshopRequest{ 0, 300, Op::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest));
+	CHECK(requests(Received(f, 1)).size() == 1);
+	CHECK(answers(Received(f, 2)).empty());
 }
