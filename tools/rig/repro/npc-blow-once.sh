@@ -240,6 +240,9 @@ for p in $PHASES; do
 		[ "$try" -lt "$PHASE_TRIES" ] && say "  $p: no blow landed; the phase is run again"
 	done
 	PH_N=$((PH_N + 1))   # a phase run again keeps its last try's line
+	# both games still up: the VM's game crashed in the engine's console right after the save phase's save (2026-12-05 19:14:36),
+	# and the run went on reading nothing for minutes
+	for g in host vm; do wait_for 20 eval "dc $g status | grep -q ingame=" || verdict VOID "$g's game no longer answers after the $p phase (crashed or closed): see its crash log"; done
 done
 rsince vm all > "$REPRO_OUT/run-vm.log"; rsince host all > "$REPRO_OUT/run-host.log"
 say "VM log: reports taken $(grep -c 'Session: a hit by .* taken (' "$REPRO_OUT/run-vm.log"), ignored $(grep -c 'Session: a hit by .* ignored' "$REPRO_OUT/run-vm.log"), own copies' blows $(grep -c 'our player was hit by .* acting here' "$REPRO_OUT/run-vm.log"), let go to its own AI $(grep -c "$RAIDER runs its own AI here" "$REPRO_OUT/run-vm.log")"
