@@ -10,6 +10,7 @@
 #include "game/PackageRelease.h"
 #include "game/PadPlan.h"
 #include "game/RemotePlayers.h"
+#include "game/SaveGuard.h"
 #include "game/TextureFlush.h"
 #include "game/VirtualPad.h"
 
@@ -440,7 +441,7 @@ namespace FriendBot
 		// One frame of a fight: the right stick toward the target's chest, the trigger held once on it.
 		void Aim(RE::PlayerCharacter* a_player)
 		{
-			const auto actor = target ? RE::TESForm::GetFormByID<RE::Actor>(*target) : nullptr;
+			const auto actor = target ? SaveGuard::LookUp<RE::Actor>(*target) : nullptr;
 			if (!actor || !LiveActor(actor)) {
 				VirtualPad::LetGoAim();
 				return;
@@ -636,7 +637,7 @@ namespace FriendBot
 		case Action::kTravelToDoor:
 			pendingDoor.reset();
 			if (const auto& door = bot.DoorTaken()) {
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(door->ref)) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(door->ref)) {
 					Drive(PROCEDURE_TRAVEL, ref, nullptr, "door travel");
 				}
 			}
@@ -644,7 +645,7 @@ namespace FriendBot
 		case Action::kUseDoor:
 			Release("at the door");
 			if (const auto& door = bot.DoorTaken()) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(door->ref);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(door->ref);
 				const bool done = ref && player && ref->ActivateRef(player, nullptr, 1, false, false, false);
 				++doorsUsed;
 				Log(std::format("activated door {:08X}: {}", door->ref, done ? "accepted" : "refused"));

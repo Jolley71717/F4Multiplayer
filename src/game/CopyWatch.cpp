@@ -10,6 +10,7 @@
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RollingLog.h"
+#include "game/SaveGuard.h"
 #include "game/SessionDeaths.h"
 #include "game/Spawns.h"
 #include "game/WeaponFire.h"
@@ -323,7 +324,7 @@ namespace CopyWatch
 	// (a_sourceRef) or else the nearest that reached it (WeaponFire::BlastAt).
 	static bool BlastThere(std::uint32_t a_target, std::uint32_t a_sourceRef)
 	{
-		const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_target);
+		const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_target);
 		const auto seen = WeaponFire::BlastAt(target, a_sourceRef);
 		const bool there = seen && RemoteEdits::DealtThere(*seen);
 		++(there ? blastsThere : blastsOurs);
@@ -517,7 +518,7 @@ namespace CopyWatch
 		++refundsGiven;
 		healthRefunded += give;
 		const auto local = NpcSync::LocalRef(a_wire);  // our copy of a spawn, or of a plugin's NPC our game lacks (Spawns::Absent)
-		const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 		const auto info = HealthInfo();
 		const bool takes = actor && info && actor->Get3D() && !actor->IsDead(false);
 		std::pair<float, float> moved{};
@@ -603,7 +604,7 @@ namespace CopyWatch
 			const auto what = Describe(hit, hitter != CopyHealth::Hitter::kNotOurs) + (left ? "; ours, but a throw's: its own game deals it" : "");
 			lastHits[wire] = { what, now };
 			if (hitLog.Take(now)) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(hit.target);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(hit.target);
 				REX::INFO("CopyWatch: hit on our copy {:08X}{} (player {}'s) {}, source {:08X}; health now {:.1f}, ghost {}", hit.target, SpawnNote(hit.target, wire), owner, what, hit.sourceRef,
 					actor ? HealthOf(actor) : -1.0f, GhostState(actor));
 			}
@@ -847,7 +848,7 @@ namespace CopyWatch
 			if (owner == 0) {
 				continue;
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(death.id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(death.id);
 			const auto killer = RE::TESForm::GetFormByID(death.killer);
 			const auto killedBy = KindOf(death.killer, killer && killer->As<RE::Actor>() && killer->As<RE::Actor>()->IsPlayerRef());
 			if (!copiesSeen.contains(wire)) {

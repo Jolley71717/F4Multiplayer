@@ -1,5 +1,6 @@
 #include "game/Rolls.h"
 #include "game/LeveledEntries.h"
+#include "game/SaveGuard.h"
 
 #include <array>
 #include <format>
@@ -401,7 +402,7 @@ namespace Rolls
 				const auto raw = reinterpret_cast<std::uintptr_t>(faction->vendorData.merchantContainer);
 				const auto chest = raw <= 0xFFFFFFFFull ? static_cast<std::uint32_t>(raw) : faction->vendorData.merchantContainer->GetFormID();
 				std::size_t stacks = 0;
-				if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(chest); ref && ref->inventoryList) {
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(chest); ref && ref->inventoryList) {
 					RE::BSAutoReadLock l{ ref->inventoryList->rwLock };
 					stacks = ref->inventoryList->data.size();
 				}

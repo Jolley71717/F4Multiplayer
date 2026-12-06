@@ -13,6 +13,9 @@ rules that keep the project safe to publish.
 - **An idea:** [open an idea](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=idea.yml).
 - **A question or help getting a session going:** the
   [Nexus page's posts](https://www.nexusmods.com/fallout4/mods/109812?tab=posts).
+- **Writing:** the Nexus page's text is [dist/NEXUS.md](dist/NEXUS.md), and the README, INSTALL.md and docs/SYNCED.md
+  are plain Markdown too. Rewrites that make them shorter or clearer are welcome as a pull request, and so are
+  translations of the mod's text ([dist/lang](dist/lang)).
 - **A change:** a pull request against `main`. Say what it does, how you tested it, and whether it
   touches the protocol (the template asks). Small, focused pull requests get looked at faster.
 
@@ -130,6 +133,9 @@ pre-release tagged `vX.Y.Z-rcN` once the unit tests and a two-game test pass. Th
 the rc's own zip (`tools/promote.ps1`) become `vX.Y.Z`, fast-forwarded to `main`, after the rig gate
 (and, for a release with new features or a new protocol, a 90-minute soak) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
 in [docs/RELEASING.md](docs/RELEASING.md).
+
+Until 1.0, bug fixes go to `main` and 1.0 work that changes the protocol or the session file goes to `next-1.0`,
+which follows `main` (docs/RELEASING.md, "The 1.0 branch").
 
 A pull request is merged only with the `reviewed` label, which says its code was read at its current head; the review
 itself is a comment naming that commit. New commits remove the label (`.github/workflows/review-label.yml`) until they

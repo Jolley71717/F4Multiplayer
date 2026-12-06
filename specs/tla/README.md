@@ -21,6 +21,7 @@ for the rig.
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
 | `BuiltGift.tla` | A gift (a weapon or armor put in a container) in a container a player built, and the piece going while the gift is in it: the put, the offer and the swap, the copies shown while a menu is open, takes of the copy and of the loose drop, the builder's scrap relayed to the friends' copies, the server laying the gift loose where the piece stood (`src/game/GiftBook.h`, `src/game/Gifts.cpp`, `src/net/Session.cpp`, `src/game/WorkshopSync.cpp`, `common/DropStore.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
+| `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -1738,40 +1739,40 @@ within its first 1,500 states.
 A config's `\* TLC options:` line gives `run.sh` its simulation options, and `runall.sh` counts a simulation that ends
 without an error as a pass.
 
-Results (a local run with two TLC workers, `TLC_WORKERS=2`, while the host's PC ran a release soak; its traces are the
-ones in `traces/`; CI's counts, times and traces can differ a little; the counts are from before finding 6, which added
-fix `"replay"` to every model that passes and to `OffMain` and `MainReleaseLoad`, re-run with one worker for the
-verdicts). N = 2 unless said; "queued" is
+Results (CI's run of the models since DespawnAll's read is two steps and fix `"workpins"` was added, its traces the ones
+in `traces/`; a run elsewhere can differ a little in counts and times). N = 2 unless said; "queued" is
 `ThreadKinds` = every autosave and the quicksave, "self" `SelfKinds`; a simulation's count is of the states it drew, not
 distinct ones:
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
 | `SavePath_Solo` | N = 1, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 370 | 19 | 1 s |
-| `SavePath_Calm` | manual and exit saves only, 0.27.0, 3 saves, 1 load | pass | pass | 5,320 | 35 | 1 s |
-| `SavePath_Quick` | 1 quicksave, queued, the main thread stopped while it is written, 0.27.0 | violates `NoDanglingForm` | violates `NoDanglingForm` | 246 | 11 steps | 1 s |
-| `SavePath_QuickCrash` | as `Quick`, 2 quicksaves | violates `NoCrash` | violates `NoCrash` | 858 | 21 steps | 1 s |
-| `SavePath_QuickThenManual` | as `Quick`, a quicksave and a manual save | violates `NoCrash` | violates `NoCrash` | 1,416 | 20 steps | 1 s |
-| `SavePath_FreedWrite` | as `QuickCrash` | violates `NoFreedWrite` | violates `NoFreedWrite` | 377 | 14 steps | 1 s |
-| `SavePath_AllOnMain` | every kind, every save on the main thread, 0.27.0, 3 saves, 1 load | pass | pass | 11,944 | 34 | 1 s |
-| `SavePath_AllOnMainNoPost` | door autosaves on the main thread, `NoPost`, 0.27.0, 2 saves | violates `NoCrash` | violates `NoCrash` | 1,134 | 19 steps | 1 s |
-| `SavePath_AllOnMainNoPost764` | as `AllOnMain` with `NoPost`, 764 | pass | pass | 13,792 | 34 | 2 s |
-| `SavePath_Fix764` | N = 3, every kind, queued, no self, `NoPost`, 764, 3 saves, 1 load | pass | pass | 505,772 | 43 | 42 s |
-| `SavePath_Door` | 1 door autosave, queued, self door, 764 | violates `NoCrash` | violates `NoCrash` | 1,078 | 11 steps | 1 s |
-| `SavePath_Door3` | as `Door`, N = 3 | violates `NoCrash` | violates `NoCrash` | 11,523 | 12 steps | 1 s |
-| `SavePath_Door4` | as `Door`, N = 4 | violates `NoCrash` | violates `NoCrash` | 78,865 | 13 steps | 12 s |
-| `SavePath_FixPin` | as `Door`, 2 saves, fix `pin` | pass | pass | 6,088 | 28 | 1 s |
-| `SavePath_OffMain` | as `FixPin` | violates `FreedOnMain` | violates `FreedOnMain` | 2,696 | 16 steps | 1 s |
-| `SavePath_FixMainRelease` | as `FixPin`, 1 load, fixes `pin`, `mainrelease`, `loadrelease` | pass | pass | 18,064 | 31 | 3 s |
-| `SavePath_MainReleaseLoad` | as `FixMainRelease`, fixes `pin`, `mainrelease` | violates `NoHoldIntoLoad` | violates `NoHoldIntoLoad` | 13,656 | 22 steps | 2 s |
-| `SavePath_Late` | 1 quicksave, queued, `Late`, 764 | violates `NoOursWritten` | violates `NoOursWritten` | 69 | 4 steps | 1 s |
-| `SavePath_FixWait` | quick and door, self door, `Late`, 764, every fix, 2 saves | pass | pass | 7,644 | 28 | 1 s |
-| `SavePath_Session` | both games save (quick, manual), 2 changes, 1 host restart, 1 load, frozen worlds, 764 | pass | pass | 2,309,872 | 39 | 1 min 7 s |
-| `SavePath_SessionLate` | as `Session`, `HelloLate` | violates `SessionMatchesSave` | violates `SessionMatchesSave` | 3,671 | 7 steps | 1 s |
-| `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,294,948 | 38 | 1 min 49 s |
-| `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | - | 15 steps | 1 s |
-| `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | - | 31 | 1 s |
-| `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 3,714,775 drawn | - | 1 min 53 s |
+| `SavePath_Calm` | manual and exit saves only, 0.27.0, 3 saves, 1 load | pass | pass | 5,400 | 36 | 1 s |
+| `SavePath_Quick` | 1 quicksave, queued, the main thread stopped while it is written, 0.27.0 | violates `NoDanglingForm` | violates `NoDanglingForm` | 281 | 12 steps | 1 s |
+| `SavePath_QuickCrash` | as `Quick`, 2 quicksaves | violates `NoCrash` | violates `NoCrash` | 931 | 22 steps | 1 s |
+| `SavePath_QuickThenManual` | as `Quick`, a quicksave and a manual save | violates `NoCrash` | violates `NoCrash` | 1,530 | 21 steps | 1 s |
+| `SavePath_FreedWrite` | as `QuickCrash` | violates `NoFreedWrite` | violates `NoFreedWrite` | 470 | 15 steps | 1 s |
+| `SavePath_AllOnMain` | every kind, every save on the main thread, 0.27.0, 3 saves, 1 load | pass | pass | 12,144 | 36 | 1 s |
+| `SavePath_AllOnMainNoPost` | door autosaves on the main thread, `NoPost`, 0.27.0, 2 saves | violates `NoCrash` | violates `NoCrash` | 1,238 | 20 steps | 1 s |
+| `SavePath_AllOnMainNoPost764` | as `AllOnMain` with `NoPost`, 764 | pass | pass | 13,992 | 37 | 1 s |
+| `SavePath_Fix764` | N = 3, every kind, queued, no self, `NoPost`, 764, 3 saves, 1 load | pass | pass | 530,032 | 48 | 36 s |
+| `SavePath_Door` | 1 door autosave, queued, self door, 764 | violates `NoCrash` | violates `NoCrash` | 445 | 8 steps | 1 s |
+| `SavePath_Door3` | as `Door`, N = 3 | violates `NoCrash` | violates `NoCrash` | 2,133 | 8 steps | 1 s |
+| `SavePath_Door4` | as `Door`, N = 4 | violates `NoCrash` | violates `NoCrash` | 6,904 | 8 steps | 2 s |
+| `SavePath_DespawnRead` | as `Door`, fix `pin` | violates `NoCrash` | violates `NoCrash` | 456 | 8 steps | 1 s |
+| `SavePath_SweepRead` | as `Door`, fix `workpins` | violates `NoCrash` | violates `NoCrash` | 1,128 | 12 steps | 1 s |
+| `SavePath_FixPin` | as `Door`, 2 saves, fixes `pin`, `workpins` | pass | pass | 6,704 | 30 | 1 s |
+| `SavePath_OffMain` | as `FixPin` | violates `FreedOnMain` | violates `FreedOnMain` | 3,158 | 17 steps | 1 s |
+| `SavePath_FixMainRelease` | as `FixPin`, 1 load, fixes `pin`, `workpins`, `mainrelease`, `loadrelease` | pass | pass | 18,656 | 32 | 2 s |
+| `SavePath_MainReleaseLoad` | as `FixMainRelease`, fixes `pin`, `workpins`, `mainrelease` | violates `NoHoldIntoLoad` | violates `NoHoldIntoLoad` | 3,998 | 13 steps | 1 s |
+| `SavePath_Late` | 1 quicksave, queued, `Late`, 764 | violates `NoOursWritten` | violates `NoOursWritten` | 79 | 4 steps | 1 s |
+| `SavePath_FixWait` | quick and door, self door, `Late`, 764, every fix, 2 saves | pass | pass | 8,534 | 30 | 1 s |
+| `SavePath_Session` | both games save (quick, manual), 2 changes, 1 host restart, 1 load, frozen worlds, 764 | pass | pass | 2,355,332 | 40 | 1 min |
+| `SavePath_SessionLate` | as `Session`, `HelloLate` | violates `SessionMatchesSave` | violates `SessionMatchesSave` | 4,030 | 6 steps | 1 s |
+| `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,625,852 | 41 | 1 min 57 s |
+| `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `workpins`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | 2,148 | 16 steps | 1 s |
+| `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | 18,656 | 32 | 2 s |
+| `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 7,405,229 drawn | - | 2 min 19 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
 TLC 2.19's simulation reached states no exhaustive run reaches, with functions applied outside their domain, and reported
@@ -1789,7 +1790,7 @@ a violation that was not there.
 | `inMap` | the forms' map has an entry for it | `TESForm::GetAllForms` |
 | `junk` | freed, and its first word no longer a game vtable | `ThroughSave::GameVtable`, `LiveForm` (`SaveGuard.cpp:701`) |
 | `kept`, `held` | in the book of the save under way; our strong reference (since 764) | `throughSave`, `Held()` (`SaveGuard.cpp:88`) |
-| `pin` | fix `pin`: the sweep's strong reference | (none today) |
+| `pin`, `got` | the save's work's strong reference (fix `pin`: the sweep's, under the forms' lock; fix `workpins`: one `DespawnAll` read too); `DespawnAll` resolved the ref and is about to read it through | `SaveGuard::SaveWork`, `LookUp`, `HoldForWork`, `PinLocked`; `RemotePlayers`' `GetActor` |
 | `sw` | the sweep's progress on the ref: picked under the lock, looked up again | `Sweep`'s `loose`, the second loop |
 | `todo` | not yet judged by this save's `DespawnAll` | `RemotePlayers::DespawnAll` |
 | `ph`, `kind` | the save's phase and kind | F4SE's `kPreSaveGame` / `kPostSaveGame`, `AutoSave::OnPreSave` |
@@ -1818,7 +1819,7 @@ a violation that was not there.
 | `Take` | the main thread runs the work handed over (`RunPosted`) |
 | `Timeout` | the main thread didn't come in 2 s: the save's thread runs it (`main.cpp:222-232`) |
 | `SaveBegins` | `SaveGuard::SaveBegins` (`SaveGuard.cpp:973`): `TakeFlagsOff` on the worker's thread |
-| `Keep`, `KeepDone` | `DespawnAll` / `KeepThroughSave`: kept with the flag (held first since 764), or taken out |
+| `Resolve`, `Keep`, `KeepDone` | `DespawnAll` / `KeepThroughSave`: the stand-in's handle resolved to a raw pointer (`GetActor`; held with fix `workpins`), then read through: kept with the flag (held first since 764), or taken out; freed in between, a crash |
 | `Pick`, `Look`, `Use`, `SweepDone` | `Sweep`'s two passes, then `Anchored` (`SaveGuard.cpp:738-797`, `860-864`) |
 | `Request` | `Session::OnBeforeSaveOrLoad`'s last step: `RequestSave` (`Session.cpp:2122`) |
 | `Write`, `WriteEnd`, `Fail` | the engine's write (a ref with a record and no bit goes in); a failed or cancelled save writes nothing |
@@ -1837,7 +1838,7 @@ for the save getting a record again (disabled and still, it does not move); the 
 owning the flag (`notKeptFull`); `WindowFailed` (multiplayer off: the save's thread always runs the work); a load during
 a save; the order of the forms' map (the sweep sees every ref, in any order). `MainWrites`: whether the engine's main
 thread goes on during a queued save's write. A ref's refcount is abstracted to who holds it: its cell's unload, our
-`Held()` list, the sweep's pin. The session part keeps one count of changes per game (JoinSync models them one by one).
+`Held()` list, the save's work's pins. The session part keeps one count of changes per game (JoinSync models them one by one).
 Thread timing is not modelled as time: "the main thread didn't come in 2 s" is a step that may happen for a `SelfKinds`
 save at any point before the main thread takes the work, and "late" one that may happen while it is in it.
 
@@ -1898,7 +1899,7 @@ its free; finding 6 shows the hold is not enough on its own, and `Fix764` now ru
 
 ### 2. An autosave whose work falls to the save thread: the sweep calls into a ref the main thread frees meanwhile (new, not covered by 764; needs the save thread)
 
-`SavePath_Door`, `NoCrash`, 11 steps, with the code as it is on main:
+`SavePath_SweepRead`, `NoCrash`, 12 steps (the sweep's own race; `SavePath_Door`'s shortest trace is now `DespawnAll`'s read, below), with the code as it was on main before the fix and the friend's leaving first deleting the stand-in, so `DespawnAll` never resolves it:
 
 1. The stand-in's cell lets go of it (the host goes through a door; the friend stays behind): it is in no cell, the
    unload still holding it.
@@ -1924,6 +1925,26 @@ the save's own thread runs the work, the sweep and `DespawnAll` should not run b
 save cannot wait for a main thread that is inside the engine's pump, so the pin is the fix. A cheaper stopgap: skip
 `Anchored` when the sweep runs off the main thread (the anchor is the one virtual call; the rest reads fields, which a
 freed ref answers with junk, not a crash), at the cost of a stray's anchor being guessed.
+
+The sweep is not the only reader. `DespawnAll` reads each stand-in through the raw pointer its handle gave
+(`RemotePlayers`' `GetActor`, whose strong reference goes as it returns): `KeepThroughSave`'s `Anchored`, `DeleteActor`'s
+furniture, frame and AI calls. The model reads it in two steps (`Resolve`, then `Keep`), and the main thread can free it
+in between, the same way. With that, `SavePath_Door`'s shortest trace (no fixes) is `DespawnAll`'s read;
+`SavePath_DespawnRead` (fix `pin` alone) still crashes there, and `SavePath_SweepRead` (fix `workpins` alone, below) still
+crashes in the sweep, on a stand-in its friend's leaving deleted, which `DespawnAll` never resolves. Other steps of the
+save's work look refs up by id the same way (NPC mirrors and their frames, the loot flush's containers and corpses,
+storage views, gifts, workbenches); the model's one stand-in stands for them.
+
+In the code since (fixes `"pin"` and `"workpins"`, `SavePath_FixPin` passes): the save's whole pre-save work is a
+`SaveGuard::SaveWork`. On its thread, `SaveGuard::LookUp(id)` takes a strong reference under the forms' read lock, only
+from a count above 0 (`ThroughSave::TryPin`: a count of 0 is a ref being destroyed, passed over off the main thread and
+counted `pinsRefused=`), and `HoldForWork` keeps a handle's reference (`GetActor`); the sweep pins what it picks the same
+way. Every reader of the save's work that looked refs up by id uses `LookUp`. Each ref is held once per work, and all of
+them until the work ends: let go of at once on the main thread, handed to it from any other, in the list `TakeFlagsOff`'s
+holds go to (`HandedOver`: the main thread's next frame, a save on the main thread, or the next load's work first;
+counted `readHanded=`). Outside a save's work `LookUp` is the plain look-up, so frames are as before. In the model,
+`Request` (the work's end) lets go of the pins or hands them over, and `FlagsOff` on the main thread lets go of handed
+ones.
 
 ### 3. With 764's holds, a save on the save thread can destroy a ref off the main thread (new, hypothesis)
 
@@ -2628,6 +2649,120 @@ steps): the runner lets it go while it is down, and the copy that lay down for i
 | `NpcDown_FixKeep` | as `Haylen`, fixes `keep`, `nokill` | violates `AgreeAtRest` | violates `AgreeAtRest` | 3 | 2 steps | 0 s |
 | `NpcDown_LetGo` | 2 games, a lets go, fixes `keep`, `nokill`, `standup` | violates `NoStandOnRunnerChange` | violates `NoStandOnRunnerChange` | 58 | 8 steps | 0 s |
 | `NpcDown_Fixed3` | 3 games, 2 hitters, a let-go, 2 knock-downs, every fix | pass | pass | 1,118,704 | 47 | 28 s |
+
+## NpcGear: what is modelled
+
+Line numbers in the NpcGear sections are those of `main` at 2d35fe27a4.
+
+One NPC run by the owner's game, with a copy in each other game. Its gear is two parts: the weapon in its hands (`w`)
+and the armor it carries (`a`); a frame's own pieces are left out (never dressed: `RolledGear::Make`'s `a_wearable`). Each
+copy rolls its own gear as it loads (its own game's leveled lists; a save from before the session, a cell's reset), and
+an NPC placed in power armor is in a frame of its own game's as it loads (`frame = "own"`), before the mirror registers it.
+The owner's game reports what its NPC holds and the frame it is in whenever that changes (`SendOwnedGear`,
+`NpcSync.cpp:1165-1222`); each game keeps the last report (`knownRolled`) and dresses a loaded copy to it
+(`ApplyEquipment` 3106-3153, the registration 2645-2649: `WearOrLater` 1357-1369, `DressRolled` 1316-1355,
+`Equipment::WearRolled`), then puts it in a frame copy when the owner's is in one, or out of our copy when it is out
+(`MirrorFrames::Want`, after the dressing). A dressing waits for the engine when the copy's 3D is new (`ReadyForItems`:
+`wearLater`, done by `RetryWears` 1371-1402, after the frame); one done marks the copy watched (`rolledWatch`), and the
+2 s look dresses a watched copy again when it no longer matches (`CheckRolled` 1408-1470, `Equipment::RolledCheck`).
+The copy carries weapons besides the one drawn, and what a dressing gave it or found it holding of the owner's is its own
+from then on (`givenBook`: `RolledGear::Rollable`'s `a_given`, `Matched`): never given again (a player may have
+pickpocketed it) or taken. A player may pickpocket a weapon the copy carries and hasn't drawn.
+
+### Variables
+
+`ownW`, `ownA`, `ownIn` (the owner's NPC), `moves` (its swaps and frame moves, bounded), `sent` (`sentGear`), `net` (the
+server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` and `a` (the copy's drawn weapon and
+armor), `carry` (the weapons it carries), `given` (`givenBook`), `picks` (pickpockets, bounded), `frame` (`"none"`,
+`"own"`, `"copy"`), `pending` (`wearLater`), `watched` (`rolledWatch`).
+
+### Actions
+
+`OwnerSwap` (the owner's NPC draws another gun), `OwnerFrameMove` (it gets in or out of a frame), `OwnerSend`, `Recv`
+(the report: kept, a loaded copy dressed now or later, then `MirrorFrames::Want`), `Load` (its own roll and frame, the
+registration's dressing now or later), `Unload`, `CopyLeavesFrame` (out of its own game's frame), `Retry` (`RetryWears`),
+`Check` (`CheckRolled`), `Pickpocket` (a carried weapon, not the drawn one). `DW`, `DC`, `DG` are `RolledGear::Make` for
+the hands (`RolledGear.h`): the owner's weapon is drawn when the copy carries it or may be given it; else it keeps its
+own drawn. Its drawn weapon of its own (`given`) that the owner's no longer wears: before fix `FixKept` kept drawn, and its
+slot with it (Make's `kept`: nothing of the owner's given or put on there); with it, put away in its pockets. One not its
+own that the owner lacks is taken. Each dressing makes what it then holds of the owner's its own (`Matched`). `MayDress` is `Equipment::MayDressRolled` (`Equipment.cpp:1298-1301`): before the fix it says no in
+a frame, and the fallback (`GearPlan::Equip`, nothing in a frame, only what the copy carries out of one) changes nothing,
+as the copy carries only its own roll. Fix `FixFrame`: in a frame the copy is dressed in its hands (its weapon; its armor
+left as it is), and watched, so the look dresses its armor once it is out.
+
+"At rest": every report sent and taken, every copy loaded, no dressing waiting, and no watched copy a look would dress
+again. `SameAtRest`: at rest every copy holds the owner's weapon, but one a player took from it after it was given or
+matched (never given back, by design), and one out of a frame carries the owner's armor.
+
+### Left out
+
+Which items a copy's lists can roll (taken as all: `RolledGear::Walk`'s reach), mods, the outfit's mark and the engine
+rolling an outfit again (the look's give-up after 6), throwables' counts, death and the corpse's loot (KillLoot), a
+change of runner (the new runner's NPC was a dressed copy, so its report is the old one's), companions and settlers
+(never dressed to a roll), the owner's NPC carrying more than its drawn weapon, armor of the copy's own (`given` is
+modelled for weapons only).
+
+## NpcGear: findings
+
+### 1. A copy in a power armor frame is never dressed: it keeps its own roll's gun (Nexus, 0.28.0)
+
+A report from a 4-player game: an Atom Cat in power armor had a rifle in one player's game and a double-barrel shotgun in
+another's. `Equipment::MayDressRolled` says no for an actor in a frame (`!InPowerArmor`, `Equipment.cpp:1300`), and
+`GearPlan::Equip` returns nothing in a frame (`GearPlan.h:37-39`), so a copy in a frame at its dressing keeps whatever its
+own game rolled. It is never watched (`DressRolled` returns before the watch), and `RolledCheck` says "matches" for a
+copy in a frame, so neither the 2 s look nor the rig's `gear` (`match=yes`) ever sees the difference. Three ways in, each
+a trace:
+
+- `NpcGear_OwnFrame.cfg` (`SameAtRest`, 4 steps): the copy's own game has it in its own frame as it loads (an Atom Cat at
+  the garage), its own roll a shotgun; the owner's report (a rifle) comes and the copy is not dressed.
+- `NpcGear_OwnerFrame.cfg` (`SameAtRest`, 5 steps): the owner's NPC is in a frame; our copy loads with its 3D new, so
+  the registration's dressing waits (`wearLater`; the 2026-12-04 log in GitHub #805 shows 144,349 item-work waits in one
+  evening), `MirrorFrames::Want` puts it in the frame copy meanwhile, and `RetryWears` finds it in a frame. The same
+  model finds the owner's NPC drawing another gun in its frame: the copy, already in its frame copy, keeps the first.
+
+Rolls differ between games whenever the copy's game rolled the NPC on its own: a save that visited the place before the
+session (or before the session's dice), a cell's reset at another time. The rig's run of 2026-12-04 at the Atom Cats'
+garage had fresh rolls in both games, which matched without a dressing, so it showed no difference.
+
+Fixed (no protocol change): a copy in a frame is dressed in what goes in its hands (`GearPlan::InHands`: a weapon's or a
+grenade's slot alone; `Equipment::PlanRolled`'s `wearable` and `GearPlan::Equip` in a frame). Its armor is the frame's
+and left as it is; it is watched, so once it is out of the frame the 2 s look dresses its armor too.
+`NpcGear_FixOwnFrame.cfg`, `NpcGear_FixOwnerFrame.cfg` and `NpcGear_Fixed.cfg` (2 copies, both frames, 2 owner moves, 2
+loads each) pass. Rig recipe: `tools/rig/repro/atomcats-gun-swap.sh` (Johnny D., 001164F8, in a T-60 frame at the
+Atom Cats' garage, the host's game running him: the host's Johnny D. given guns its lists can roll and made to draw
+each; YES when the VM's copy keeps another gun). It found finding 2.
+
+### 2. A gun its first dressing matched keeps the copy's hands for good (rig, 2026-12-05)
+
+The rig ran the recipe above on this fix and the copy never followed: Johnny D.'s copy kept its pipe gun across about 35
+guns the host's Johnny D. was given and drew, and `gear` said `match=yes` each time. Both games had rolled the same pipe
+gun, so the first dressing changed nothing and made it the copy's own (`RolledGear::Matched` into `givenBook`: a
+pickpocketed item is never given back). From then on `Make` read it as the copy's own (`Rollable` says no for what is in
+`a_given`) worn in a slot the owner's no longer wears it in, so the slot was `kept`: the owner's new gun, which its lists
+could give (`unrolled=-`), was never given or put on, and the plan was empty, so the 2 s look and `gear` said it matched.
+The same holds out of a frame, and for an NPC that draws the other gun it carries (out of ammo): the copy held both,
+both its own, and never drew the owner's. `NpcGear_Kept.cfg` (`SameAtRest`, 7 steps): the copy loads with the owner's
+rifle (matched), the owner's NPC draws a shotgun, and the copy keeps its rifle.
+
+Fixed: a drawn item of the copy's own (`Held::given`) that the owner's NPC no longer wears is taken off, kept in its
+pockets (never taken or given), when the owner's wears something there the copy carries or may be given, or nothing
+(`Make`; not one with an outfit's mark, which the engine puts back on). `NpcGear_FixKept.cfg` (pickpockets, 2 swaps, 2
+loads) and every `Fix` model pass with it. `gear`'s `match=` no longer reads an empty plan alone: it also says no for a
+copy that wears otherwise than the owner's NPC with no rule of `Make`'s to explain it (`RolledGear::Unexplain`,
+`Equipment::RolledMatch`), so a copy holding another gun is never read as a match again.
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcGear_Calm` | 2 copies, no frame, 1 owner swap, 2 loads each, fix `FixKept` | pass | pass | 8,265 | 16 | 2 s |
+| `NpcGear_OwnFrame` | 1 copy in its own game's frame, 1 load | violates `SameAtRest` | violates `SameAtRest` | 39 | 4 steps | 1 s |
+| `NpcGear_OwnerFrame` | 1 copy, the owner's NPC in a frame, 1 owner move | violates `SameAtRest` | violates `SameAtRest` | 194 | 5 steps | 1 s |
+| `NpcGear_FixOwnFrame` | as `OwnFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 46 | 6 | 0 s |
+| `NpcGear_FixOwnerFrame` | as `OwnerFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 305 | 9 | 0 s |
+| `NpcGear_Fixed` | 2 copies, both frames, 2 owner moves, 2 loads each, fixes `FixFrame`, `FixKept` | pass | pass | 691,993 | 21 | 31 s |
+| `NpcGear_Kept` | 1 copy, no frame, 1 owner swap, fix `FixFrame` | violates `SameAtRest` | violates `SameAtRest` | 100 | 7 steps | 1 s |
+| `NpcGear_FixKept` | as `Kept`, 2 owner swaps, 2 loads, 1 pickpocket, fixes `FixFrame`, `FixKept` | pass | pass | 631 | 13 | 0 s |
+
+(Times on a local run, 2 workers.)
 
 ## FrameLoan: what is modelled
 

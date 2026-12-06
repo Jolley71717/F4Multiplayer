@@ -329,6 +329,8 @@ namespace Config
 				a_settings.hangDump = detail::ParseBool(value);
 			} else if (key == "bCrashReport") {
 				a_settings.crashReport = detail::ParseBool(value);
+			} else if (key == "bCallGuard") {
+				a_settings.callGuard = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
 				a_settings.logLevel = value;
 			} else if (key == "bDevChannel") {

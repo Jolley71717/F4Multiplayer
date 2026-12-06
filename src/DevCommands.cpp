@@ -1117,7 +1117,7 @@ namespace DevCommands
 				return MirrorFrames::Describe();
 			}
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			return actor ? MirrorFrames::DescribeOf(actor) : "error: no such actor";
 		}
 
@@ -1797,7 +1797,7 @@ namespace DevCommands
 			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
 			if (!a_args.empty()) {
 				const auto id = ParseHex(a_args);
-				actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			}
 			if (!actor) {
 				return "error: no such actor";
@@ -1827,7 +1827,7 @@ namespace DevCommands
 			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
 			if (!a_args.empty()) {
 				const auto id = ParseHex(a_args);
-				actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			}
 			if (!actor) {
 				return "error: no such actor";
@@ -2056,7 +2056,7 @@ namespace DevCommands
 		std::string Combat(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
 				return "error: usage: combat <actorHex>";
 			}
@@ -2308,7 +2308,7 @@ namespace DevCommands
 			// No location named with a reference: the reference's own, as the story manager's event gives a settlement attack
 			// its workbench's (the rig starts an add-on's attack so: `radiantstart <quest> <bench> - 1=<bench>`).
 			if (*loc == 0 && *ref != 0) {
-				const auto at = RE::TESForm::GetFormByID<RE::TESObjectREFR>(*ref);
+				const auto at = SaveGuard::LookUp<RE::TESObjectREFR>(*ref);
 				const auto location = at ? at->GetCurrentLocation() : nullptr;
 				loc = location ? location->GetFormID() : 0;
 			}
@@ -2635,7 +2635,7 @@ namespace DevCommands
 		RE::TESObjectREFR* LookupRef(std::string_view a_hex)
 		{
 			const auto id = ParseHex(a_hex);
-			return id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*id) : nullptr;
+			return id ? SaveGuard::LookUp<RE::TESObjectREFR>(*id) : nullptr;
 		}
 
 		// refinfo <refHex>
@@ -3085,7 +3085,7 @@ namespace DevCommands
 				}
 				if (!everyone && arg != "me" && arg != "standins") {
 					const auto id = ParseHex(arg);
-					const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+					const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 					if (!actor) {
 						return std::format("error: {} is no actor", arg);
 					}
@@ -3343,7 +3343,7 @@ namespace DevCommands
 			if (a_args.empty() || std::from_chars(a_args.data(), end, player).ptr != end) {
 				return "error: usage: looks <playerId>";
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(RemotePlayers::ActorIdOf(player));
+			const auto actor = SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(player));
 			return actor ? LooksMenu::Look(actor) : std::format("error: player {} has no stand-in here now", player);
 		}
 
@@ -4419,7 +4419,7 @@ namespace DevCommands
 		std::string WeapSound(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			const auto process = actor ? actor->currentProcess : nullptr;
 			const auto middle = process ? process->middleHigh : nullptr;
 			if (!middle) {
@@ -4467,7 +4467,7 @@ namespace DevCommands
 			const auto sound = soundId ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(*soundId) : nullptr;
 			const auto flags = args.size() > 1 ? ParseHex(args[1]).value_or(0x10) : 0x10;
 			const auto refId = args.size() > 2 ? ParseHex(args[2]) : std::nullopt;
-			RE::TESObjectREFR* ref = refId ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*refId) : RE::PlayerCharacter::GetSingleton();
+			RE::TESObjectREFR* ref = refId ? SaveGuard::LookUp<RE::TESObjectREFR>(*refId) : RE::PlayerCharacter::GetSingleton();
 			const auto audio = RE::BSAudioManager::GetSingleton();
 			if (!sound || !ref || !audio) {
 				return "error: usage: playsound <soundHex> [flagsHex] [refHex]";
@@ -4868,7 +4868,7 @@ namespace DevCommands
 		std::string NpcVoice(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
 				return "error: usage: npcvoice <actorHex>";
 			}
@@ -4890,7 +4890,7 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			const auto id = args.empty() ? std::nullopt : ParseHex(args[0]);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor || (args.size() != 1 && args.size() < 4)) {
 				return "error: usage: voiceline <actorHex> [infoHex response voiceTypeHex [flagsHex [priority]]]";
 			}

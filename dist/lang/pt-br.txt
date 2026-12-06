@@ -19,6 +19,7 @@ session.disconnected = Multijogador: desconectado
 session.hosting_cant_join = Multijogador: você está hospedando, então não pode entrar no jogo de amigos. Escolha primeiro Parar de hospedar no menu {key}.
 session.host_waits_for_world = Multijogador: este jogo está configurado para hospedar (bHost = true em F4Multiplayer.ini), então não pode entrar no jogo de amigos. Escolha Parar de hospedar no menu {key} ou defina bHost = false.
 session.host_off_unfinished = Multijogador: da última vez a hospedagem não terminou de iniciar (o jogo fechou antes), então este jogo não vai hospedar sozinho. Escolha Hospedar sessão no menu {key} para hospedar.
+session.call_guard = Multijogador: algo carregado no jogo estragou uma chamada ao Windows ou à Steam ({call}); o mod a consertou. Se o jogo travar ao hospedar ou entrar, o log do mod diz o que intercepta essa chamada.
 session.host_off_after_crash = Multijogador: da última vez o jogo travou enquanto você hospedava sem mais ninguém, então este jogo não vai hospedar sozinho. Escolha Hospedar sessão no menu {key} para hospedar.
 session.no_answer = Multijogador: nenhuma resposta desse endereço. Confira o endereço, se o anfitrião está hospedando e se o firewall e o roteador dele liberam a porta UDP {port}. Continuando a tentar.
 session.bad_name = Multijogador: o nome não foi encontrado. Confira a grafia.

@@ -19,6 +19,7 @@ session.disconnected = Multijugador: desconectado
 session.hosting_cant_join = Multijugador: estás alojando, así que no puedes unirte a tus amigos. Elige primero Dejar de alojar en el menú de {key}.
 session.host_waits_for_world = Multijugador: esta partida está configurada para alojar (bHost = true en F4Multiplayer.ini), así que no puede unirse a tus amigos. Elige Dejar de alojar en el menú de {key} o pon bHost = false.
 session.host_off_unfinished = Multijugador: la última vez el alojamiento no terminó de iniciarse (el juego se cerró antes), así que esta partida no alojará por sí sola. Elige Alojar una sesión en el menú de {key} para alojar.
+session.call_guard = Multijugador: algo cargado en el juego ha estropeado una llamada a Windows o Steam ({call}); el mod la ha reparado. Si el juego se cuelga al alojar o unirte, el registro del mod indica qué intercepta esa llamada.
 session.host_off_after_crash = Multijugador: la última vez el juego se colgó mientras alojabas sin nadie más dentro, así que esta partida no alojará por sí sola. Elige Alojar una sesión en el menú de {key} para alojar.
 session.no_answer = Multijugador: no hay respuesta de esa dirección. Comprueba la dirección, que el anfitrión esté alojando y que su cortafuegos y su router dejen pasar el puerto UDP {port}. Se sigue intentando.
 session.bad_name = Multijugador: no se encontró el nombre. Comprueba que esté bien escrito.

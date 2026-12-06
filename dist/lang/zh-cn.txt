@@ -19,6 +19,7 @@ session.disconnected = 多人联机：已断开连接
 session.hosting_cant_join = 多人联机：你正在当主机，所以无法加入好友。请先在 {key} 菜单里选择“停止当主机”。
 session.host_waits_for_world = 多人联机：本游戏设为当主机（F4Multiplayer.ini 里的 bHost = true），所以无法加入好友。请在 {key} 菜单里选择“停止当主机”，或把 bHost 设为 false。
 session.host_off_unfinished = 多人联机：上次主机还没启动完游戏就关闭了，所以这次不会自动当主机。要当主机，请在 {key} 菜单里选择“创建房间”。
+session.call_guard = 多人联机：游戏中加载的某个东西破坏了对 Windows 或 Steam 的调用（{call}）；本模组已修复。如果在当主机或加入时游戏崩溃，本模组的日志会写明是什么拦截了这个调用。
 session.host_off_after_crash = 多人联机：上次在没有其他人加入的主机过程中游戏崩溃了，所以这次不会自动当主机。要当主机，请在 {key} 菜单里选择“创建房间”。
 session.no_answer = 多人游戏:该地址没有回应。请检查地址、主机是否正在开房,以及对方的防火墙和路由器是否放行UDP端口{port}。会继续尝试。
 session.bad_name = 多人游戏:找不到该名称。请检查拼写。

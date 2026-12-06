@@ -88,6 +88,8 @@ SavePath_Fix764.cfg               SavePath     5   pass
 SavePath_Door.cfg                 SavePath     1   violates NoCrash
 SavePath_Door3.cfg                SavePath     1   violates NoCrash
 SavePath_Door4.cfg                SavePath     2   violates NoCrash
+SavePath_DespawnRead.cfg          SavePath     1   violates NoCrash
+SavePath_SweepRead.cfg            SavePath     1   violates NoCrash
 SavePath_FixPin.cfg               SavePath     1   pass
 SavePath_OffMain.cfg              SavePath     1   violates FreedOnMain
 SavePath_FixMainRelease.cfg       SavePath     1   pass
@@ -208,3 +210,12 @@ BuiltGift_Loosen.cfg              BuiltGift    1   violates NoDupeAtRest
 BuiltGift_View.cfg                BuiltGift    1   violates NoDupeAtRest
 BuiltGift_Fixed.cfg               BuiltGift    1   pass
 BuiltGift_Fixed3.cfg              BuiltGift    2   pass
+# An NPC's gear in every game, and power armor frames (README.md: NpcGear)
+NpcGear_Calm.cfg                  NpcGear      1   pass
+NpcGear_OwnFrame.cfg              NpcGear      1   violates SameAtRest
+NpcGear_OwnerFrame.cfg            NpcGear      1   violates SameAtRest
+NpcGear_FixOwnFrame.cfg           NpcGear      1   pass
+NpcGear_FixOwnerFrame.cfg         NpcGear      1   pass
+NpcGear_Fixed.cfg                 NpcGear      2   pass
+NpcGear_Kept.cfg                  NpcGear      1   violates SameAtRest
+NpcGear_FixKept.cfg               NpcGear      1   pass

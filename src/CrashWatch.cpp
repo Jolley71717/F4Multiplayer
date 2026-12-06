@@ -1,5 +1,6 @@
 #include "CrashWatch.h"
 
+#include "CallGuard.h"
 #include "Config.h"
 #include "HangWatch.h"
 #include "Log.h"
@@ -65,6 +66,7 @@ namespace CrashWatch
 		std::array<CrashReport::Register, REGISTERS>             registers{};
 		std::array<std::array<char, MODULE_NAME>, REGISTERS>     registerNames{};
 		CrashReport::Text<256>                                   heapLine;
+		std::array<char, 2048>                                   guardText{};  // the call guard's lines (CallGuard::SummaryInto)
 
 		// An abort's report (OnAbort): what called abort, set by the terminate and pure-call handlers before it; empty for an
 		// exception's report. The handlers found at install, chained to.
@@ -232,6 +234,51 @@ namespace CrashWatch
 			return error;
 		}
 
+		// The crash loggers the report knows, by their DLL's name.
+		constexpr std::array<const wchar_t*, 4> LOGGERS{ L"Buffout4.dll", L"AddictolCrashLogger.dll", L"Trainwreck.dll", L"CrashLogger.dll" };
+
+		bool SameName(const wchar_t* a_name, std::size_t a_length, const wchar_t* a_logger)
+		{
+			std::size_t i = 0;
+			for (; i < a_length && a_logger[i] != L'\0'; ++i) {
+				const auto lower = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? static_cast<wchar_t>(c - L'A' + L'a') : c; };
+				if (lower(a_name[i]) != lower(a_logger[i])) {
+					return false;
+				}
+			}
+			return i == a_length && a_logger[i] == L'\0';
+		}
+
+		// A crash logger loaded after OnDataReady looked (or that it missed), found at the crash in the loader's list of
+		// modules, walked without the loader's lock (the crashing thread may hold it; GetModuleHandle takes it). Each read
+		// is under a handler: a module loading or going on another thread may change the list as it is read. Offsets are
+		// the x64 PEB_LDR_DATA's InLoadOrderModuleList (10h) and LDR_DATA_TABLE_ENTRY's BaseDllName (58h), the same in
+		// every Windows since XP.
+		const wchar_t* LoggerInModuleList()
+		{
+			__try {
+				const auto peb = reinterpret_cast<const std::uint8_t*>(__readgsqword(0x60));
+				const auto ldr = *reinterpret_cast<const std::uint8_t* const*>(peb + 0x18);
+				const auto head = reinterpret_cast<const LIST_ENTRY*>(ldr + 0x10);
+				int        walked = 0;
+				for (auto link = head->Flink; link != head && walked < 4096; link = link->Flink, ++walked) {
+					const auto entry = reinterpret_cast<const std::uint8_t*>(link);
+					const auto length = *reinterpret_cast<const USHORT*>(entry + 0x58) / sizeof(wchar_t);
+					const auto name = *reinterpret_cast<const wchar_t* const*>(entry + 0x60);
+					if (!name) {
+						continue;
+					}
+					for (const auto logger : LOGGERS) {
+						if (SameName(name, length, logger)) {
+							return logger;
+						}
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			return nullptr;
+		}
+
 		void Report(const EXCEPTION_POINTERS* a_info)
 		{
 			const auto& record = *a_info->ExceptionRecord;
@@ -252,7 +299,13 @@ namespace CrashWatch
 			facts.players = players.load(std::memory_order_relaxed);
 			facts.uptimeSeconds = (GetTickCount64() - loadedAt) / 1000;
 			facts.previous = { previousWhere.module, previousWhere.offset, previousWhere.address };  // the one HandOn picks first
+			if (!loggerName[0]) {
+				if (const auto logger = LoggerInModuleList()) {
+					CrashReport::ModuleNameInto(logger, loggerName);
+				}
+			}
 			facts.logger = std::string_view{ loggerName.data() };
+			facts.callGuard = std::string_view{ guardText.data(), CallGuard::SummaryInto(guardText) };
 			// Only OnAbort's report says abort: an exception after the terminate or pure-call handler set abortWhy (one of them
 			// faulting) is reported as that exception, and handed on.
 			facts.abort = abortReport ? abortWhy.View() : std::string_view{};
@@ -601,7 +654,7 @@ namespace CrashWatch
 		}
 		// Which crash logger is in (any of them may load before or after us). The module list is read here, at a quiet
 		// moment, never at the crash: GetModuleHandle takes the loader lock.
-		for (const wchar_t* dll : { L"Buffout4.dll", L"AddictolCrashLogger.dll", L"Trainwreck.dll", L"CrashLogger.dll" }) {
+		for (const wchar_t* dll : LOGGERS) {
 			if (GetModuleHandleW(dll)) {
 				CrashReport::ModuleNameInto(dll, loggerName);
 				break;

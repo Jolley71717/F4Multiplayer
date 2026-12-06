@@ -13,6 +13,7 @@
 #include "game/QuestStart.h"
 #include "game/QuestSync.h"
 #include "game/RadiantRules.h"
+#include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
@@ -184,7 +185,7 @@ namespace RadiantSync
 				const auto ref = handle.get();
 				held += std::format("{}{:08X}{}", held.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
 			}
-			const auto copy = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_copy);
+			const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(a_copy);
 			const auto cell = copy ? copy->GetParentCell() : nullptr;
 			return std::format("alias at {} holds {} handle(s) [{}]; quest flags {:04X}, promotion {}; copy {}", index ? std::to_string(*index) : std::string{ "none" }, handles.size(),
 				held, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
@@ -196,7 +197,7 @@ namespace RadiantSync
 		// the console's ForceRefIntoAlias does (its test first: Encounters::ForceOpen). False when it could not be made.
 		bool ForceAliasRefEngine(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_local);
 			if (!a_quest || !ref || ref->IsDeleted() || !ForceIntoAliasAsRead() || !Encounters::ForceOpen(a_quest->data.flags, a_quest->promoteTask.get() != nullptr)) {
 				return false;
 			}
@@ -500,7 +501,7 @@ namespace RadiantSync
 			if (a_kind == Kind::kLoc) {
 				return std::nullopt;
 			}
-			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local); a_players && actor && Puppets::IsPuppet(actor)) {
+			if (const auto actor = SaveGuard::LookUp<RE::Actor>(a_local); a_players && actor && Puppets::IsPuppet(actor)) {
 				return Protocol::PLAYER_REF_ID;
 			}
 			const auto spawn = Spawns::IdOf(a_local);
@@ -520,7 +521,7 @@ namespace RadiantSync
 				const auto local = Spawns::LocalOf(a_form);
 				return local ? std::optional{ local } : std::nullopt;
 			}
-			return RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_form) ? std::optional{ a_form } : std::nullopt;
+			return SaveGuard::LookUp<RE::TESObjectREFR>(a_form) ? std::optional{ a_form } : std::nullopt;
 		}
 
 		std::vector<Protocol::RadiantFill> FillsOf(RE::TESQuest* a_quest)
@@ -1169,7 +1170,7 @@ namespace RadiantSync
 			if (a_form == 0) {
 				return 0;
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_form);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_form);
 			if (!ref) {
 				return 0;
 			}
@@ -1436,7 +1437,7 @@ namespace RadiantSync
 		// trigger armed again as the 1000 would (RETriggerScript.ReArmTrigger), or the trigger waits for its own timer.
 		void RearmTrigger(const TriggerStop& a_stop)
 		{
-			const auto ref = a_stop.trigger ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_stop.trigger) : nullptr;
+			const auto ref = a_stop.trigger ? SaveGuard::LookUp<RE::TESObjectREFR>(a_stop.trigger) : nullptr;
 			const bool called = ref && Papyrus::CallMethod(ref, "RETriggerScript", "ReArmTrigger", false);
 			if (called) {
 				++triggerRearmedDirect;
@@ -1962,7 +1963,7 @@ namespace RadiantSync
 				return {};
 			}
 			for (const auto victim : RadiantRules::Victims(a_rules, a_plan)) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(victim);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(victim);
 				if (!RadiantRules::KillJoins(actor && actor->IsDead(false), WorldSync::ToldDead(victim))) {
 					return std::format("its victim {:08X} lives in this game (no death of it is known here)", victim);
 				}
@@ -2494,7 +2495,7 @@ namespace RadiantSync
 		// owner's actor is placed there then, and takes the alias). Our player between cells is as good as near.
 		void MoveMadeActors(RE::TESQuest* a_quest, const RadiantRules::Place& a_place, std::string_view a_who)
 		{
-			const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_place.theirs);
+			const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_place.theirs);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (!target || target->IsDeleted() || !player) {
 				return;
@@ -2555,7 +2556,7 @@ namespace RadiantSync
 			// The game has the reference's form (a persistent reference's, or one whose cell is loaded): enough to force an
 			// alias onto it and to move to it. Its cell need not be loaded.
 			const auto inMemory = [](std::uint32_t a_form) {
-				const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_form);
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_form);
 				return ref && !ref->IsDeleted();
 			};
 			// This game's own actors of the run that are loaded now (3D, or their cell attached): our player may have met
@@ -3277,7 +3278,7 @@ namespace RadiantSync
 				break;
 			}
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_local);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_local);
 		if (!alias || !ref || ref->IsDeleted()) {
 			return false;
 		}

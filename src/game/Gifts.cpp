@@ -8,6 +8,7 @@
 #include "game/GiftBook.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
+#include "game/SaveGuard.h"
 #include "game/StandInGear.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
@@ -57,7 +58,7 @@ namespace Gifts
 			if (a_id == PLAYER) {
 				return RE::PlayerCharacter::GetSingleton();
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 

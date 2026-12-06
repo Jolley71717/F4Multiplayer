@@ -21,11 +21,21 @@ namespace GearPlan
 	using Slots = std::uint64_t;
 	constexpr Slots WEAPON_SLOT = Slots{ 1 } << 32;
 	constexpr Slots THROWABLE_SLOT = Slots{ 1 } << 33;
+	constexpr Slots ARMOR_SLOTS = 0xFFFFFFFFull;  // the biped slots: an armor piece's
+
+	// Whether an item with these slots is held in the hands (a weapon, a grenade or mine), not worn on the body: what a
+	// copy in a power armor frame is dressed in. Its body is the frame's: an armor piece put on it would take a piece of
+	// the frame off, so armor is left as it is there, and its weapon is not (a raider in power armor carried a rifle in
+	// its owner's game and its own roll's shotgun in a friend's).
+	[[nodiscard]] constexpr bool InHands(Slots a_slots)
+	{
+		return a_slots != 0 && (a_slots & ARMOR_SLOTS) == 0;
+	}
 
 	// The items to equip on a mirror, in a_wanted's order. a_worn: what it wears now; a_wanted: what the
 	// owner's copy wears. a_has(item): it carries one (an armor or a weapon of this game); a_isPowerArmorPiece
 	// (item): a piece belongs to a frame and is never equipped on a body; a_slots(item): see Slots.
-	// - An actor in a power armor frame is left alone: what it wears is the frame's.
+	// - An actor in a power armor frame is given only what goes in its hands (InHands): what it wears is the frame's.
 	// - Only items it carries and does not wear yet.
 	// - Never one that would take off something it wears that the owner's copy does not (that is its own, or
 	//   given to it in this game): where the two copies differ, the mirror keeps its own.
@@ -34,9 +44,6 @@ namespace GearPlan
 		IsPowerArmorPiece a_isPowerArmorPiece, SlotsOf a_slots)
 	{
 		std::vector<std::uint32_t> equip;
-		if (a_inFrame) {
-			return equip;
-		}
 		Slots kept = 0;  // filled by what it wears that the owner's copy does not
 		for (const auto worn : a_worn) {
 			if (!std::ranges::contains(a_wanted, worn)) {
@@ -44,7 +51,8 @@ namespace GearPlan
 			}
 		}
 		for (const auto item : a_wanted) {
-			if (std::ranges::contains(a_worn, item) || std::ranges::contains(equip, item) || a_isPowerArmorPiece(item) || !a_has(item) || (a_slots(item) & kept) != 0) {
+			if (std::ranges::contains(a_worn, item) || std::ranges::contains(equip, item) || a_isPowerArmorPiece(item) || !a_has(item) || (a_slots(item) & kept) != 0 ||
+				(a_inFrame && !InHands(a_slots(item)))) {
 				continue;
 			}
 			equip.push_back(item);

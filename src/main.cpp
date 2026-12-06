@@ -40,6 +40,7 @@
 #include "game/ItemRollHook.h"
 #include "game/RollHook.h"
 #include "BugReport.h"
+#include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "HangWatch.h"
 #include "Background.h"
@@ -593,6 +594,7 @@ namespace
 				}
 			});
 			CrashWatch::OnDataReady();  // every plugin is in now: which crash logger is loaded, and whether one took the filter
+			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
 			Session::Initialize();
@@ -654,6 +656,10 @@ namespace
 			try {
 				RunBeforeSaveOrLoad(
 					[] {
+						// Every reference the work reads by id or handle (SaveGuard::LookUp, HoldForWork) is held until it ends: run on the
+						// save's own thread (the main thread did not come in 2 s), the main thread unloading cells beside it frees none of them
+						// under a reader. Let go of at the end on the main thread, or handed to it.
+						const SaveGuard::SaveWork work;
 						const auto step = [](std::string_view a_what, auto&& a_work) {
 							try {
 								a_work();
@@ -1287,6 +1293,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 		return false;
 	}
 	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
+	CallGuardSetup::Install();  // the mod's calls into Windows' network and timer functions are checked as they come back (CallGuard.h; bCallGuard)
 	BugReport::Install();   // what of this PC the bug report takes out, read now (BugReport.h)
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 

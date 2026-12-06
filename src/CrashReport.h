@@ -146,6 +146,9 @@ namespace CrashReport
 		// exception: what called it, said in place of the exception's name; "" for an exception. The process then ends
 		// with a fast fail that no exception filter or crash logger sees, so nothing is handed on.
 		std::string_view abort;
+		// The call guard's lines (CallGuard::SummaryInto): the calls out of the mod that came back with a register
+		// changed, and the hooks found on the functions it guards. "" when it has none.
+		std::string_view callGuard;
 	};
 
 	constexpr std::string_view ExceptionName(std::uint32_t a_code)
@@ -387,6 +390,7 @@ namespace CrashReport
 		} else {
 			a_text.Append("No crash logger (Buffout 4, Addictol) is loaded; one would say more.\n");
 		}
+		a_text.Append(a_facts.callGuard);
 	}
 
 	// What std::terminate found being thrown, for an abort's report: the exception's message on one line, cut at

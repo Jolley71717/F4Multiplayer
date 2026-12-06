@@ -2,12 +2,12 @@
 # either "pass" (no error in any state) or "violates <Invariant>" (a known finding of specs/tla/README.md, which must still
 # be found: one that stops violating means the code or the spec changed, and the README needs updating with it). It also
 # checks the test vectors F4MPTests replays are the model's, and the log checker's sample runs. It runs for pull requests
-# into main and pushes to main that change specs/tla, tools/tla, the test vectors or this workflow, by hand
+# into main or next-1.0 and pushes to them that change specs/tla, tools/tla, the test vectors or this workflow, by hand
 # (workflow_dispatch), and weekly. Untrusted (it runs the pull request's specs): contents: read, no secrets, no credentials
 # kept, no cache. One job per spec, side by side (tools/tla/matrix.py reads models.txt: each job's time limit is its
 # models' limits added up), and one for the test vectors and the log checker. A pull request runs only the specs it
 # touches (matrix.py --since: a spec's own files, or its lines of models.txt; anything else the models read runs them
-# all); pushes to main, the weekly run and a run by hand run every spec.
+# all); pushes to main or next-1.0, the weekly run and a run by hand run every spec.
 # TLC is tla2tools.jar v1.7.4 from the TLA+ project's GitHub release, checked against its sha256 before it is used; a
 # mismatch fails the run. Each spec's job summary has a table of its models (expected, got, states, time) and its
 # artifact "tla-traces-<Spec>" holds TLC's output for each (each trace step shows only the variables it changed). Every action is pinned
@@ -17,10 +17,10 @@ run-name: TLA+ models ${{ github.event_name == 'pull_request' && format('PR {0}'
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, next-1.0]
     paths: ["specs/tla/**", "tools/tla/**", "tests/*Vectors.h", ".github/workflows/tla.yml"]
   push:
-    branches: [main]
+    branches: [main, next-1.0]
     paths: ["specs/tla/**", "tools/tla/**", "tests/*Vectors.h", ".github/workflows/tla.yml"]
   workflow_dispatch:
     inputs:
