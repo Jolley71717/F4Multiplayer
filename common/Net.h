@@ -8,6 +8,8 @@
 
 #include <enet/enet.h>
 
+#include "SecureLink.h"
+
 // Small helpers around ENet shared by the server, the game client and tools.
 namespace Net
 {
@@ -16,8 +18,12 @@ namespace Net
 	bool Initialize();
 	void Shutdown();
 
-	// Sends a packet on the reliable channel or the unreliable state channel.
-	void Send(ENetPeer* a_peer, std::span<const std::uint8_t> a_data, bool a_reliable);
+	// Sends a packet as it is on a_channel: only a link's own packets (its handshake, a refusal) go unsealed.
+	void SendRaw(ENetPeer* a_peer, std::uint8_t a_channel, std::span<const std::uint8_t> a_data, bool a_reliable);
+
+	// Sends a packet sealed by a_link (common/SecureLink.h) on the reliable channel or the unreliable state channel.
+	// Nothing is sent while the link isn't open.
+	void Send(ENetPeer* a_peer, SecureLink::Link& a_link, std::span<const std::uint8_t> a_data, bool a_reliable);
 
 	// Splits "host" or "host:port" (exactly one colon means a port; a port of 0 or not a number fails, so does an empty host).
 	// Pure: no lookup.

@@ -204,6 +204,11 @@ namespace Protocol
 	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
 	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
 	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	//
+	// From 0.30.0 on a connection over UDP (a join by address, a dedicated server) is encrypted before any message: a
+	// handshake opens it and every packet after is sealed (common/SecureLink.h). A copy before 0.30 is refused at the
+	// handshake with a version refusal, and a new copy tells an old server its version the same way. The password's answer
+	// is tied to the connection, and the server proves the password back (kPasswordProof).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -220,7 +225,7 @@ namespace Protocol
 	// The plugins a host lets differ (sIgnoredPlugins) that kLoadOrder carries: far more than a host lists.
 	inline constexpr std::size_t   MAX_IGNORED_PLUGINS = 64;
 	inline constexpr std::size_t   MAX_PASSWORD_LENGTH = 64;
-	// The password challenge (common/JoinProof.h): the server's salt and nonce, and the joiner's answer.
+	// The password challenge (common/JoinProof.h): the server's salt and nonce, the joiner's answer and the server's proof.
 	inline constexpr std::size_t   CHALLENGE_SALT_SIZE = 16;
 	inline constexpr std::size_t   CHALLENGE_NONCE_SIZE = 32;
 	inline constexpr std::size_t   PROOF_SIZE = 32;
@@ -423,6 +428,7 @@ namespace Protocol
 		kWelcome = 101,
 		kChallenge = 157,  // the password's challenge: a salt and a nonce to answer in a hello again (Challenge)
 		kJoinWait = 161,   // the host is deciding whether to let you in (the type alone); a reject or the welcome follows
+		kPasswordProof = 203,  // the server knows the password too: its proof for the challenge just answered (PasswordProof), before the welcome or the wait
 		kReject = 102,
 		kPlayerJoined = 103,
 		kPlayerLeft = 104,
@@ -608,9 +614,9 @@ namespace Protocol
 		std::vector<std::uint8_t> proof;
 	};
 
-	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
-	// PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h). The salt is the server's for its run; the nonce is new for
-	// each connection and good for one answer.
+	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce and the
+	// connection's channel binding under Argon2id(password, salt) (common/JoinProof.h). The salt is the server's for its
+	// run; the nonce is new for each connection and good for one answer.
 	struct Challenge
 	{
 		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
@@ -3116,6 +3122,35 @@ namespace Protocol
 		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
 		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kPasswordProof: once a joiner's answer to kChallenge checked out, the server's own answer for the same nonce and
+	// connection under another label (JoinProof::ServerProof). A joiner who answered a challenge takes no welcome (nor a
+	// wait for the host) before it: someone without the password can't play the host to them.
+	struct PasswordProof
+	{
+		std::vector<std::uint8_t> proof;  // PROOF_SIZE bytes
+
+		bool operator==(const PasswordProof&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PasswordProof& a_msg)
+	{
+		Writer w{ MessageType::kPasswordProof };
+		w.Bytes(a_msg.proof);
+		return w.Data();
+	}
+
+	inline std::optional<PasswordProof> DecodePasswordProof(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		PasswordProof msg;
+		r.U8();
+		msg.proof = r.Bytes(PROOF_SIZE);
+		if (!r.Ok() || !r.AtEnd() || msg.proof.size() != PROOF_SIZE) {
 			return std::nullopt;
 		}
 		return msg;

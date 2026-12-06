@@ -664,6 +664,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.connecting_hud", { { "address", "1.2.3.4" } }, "Multiplayer: connecting to 1.2.3.4" },
 		{ "session.no_answer", { { "port", 7779 } }, "Multiplayer: no answer from that address. Check the address, that the host is hosting, and that their firewall and router let UDP port 7779 in. Trying again." },
 		{ "session.bad_name", {}, "Multiplayer: the name could not be found. Check the spelling." },
+		{ "session.server_unproven", {}, "Multiplayer: the server didn't prove it has the host's password, so you didn't join. Check the address with the host." },
 		{ "menu.join_by_address", {}, "Join by address" },
 		{ "menu.addr_page", {}, "Join a host on your network, or one who gave you their address. Friends on Steam are easier: use the list before this. Addresses show with their last part hidden, until you hold the show button." },
 		{ "menu.addr_type", {}, "Type an address" },

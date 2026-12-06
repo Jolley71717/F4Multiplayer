@@ -1,102 +1,111 @@
 #include "JoinProof.h"
 
+#include "LinkCrypto.h"
+
+#include <sodium.h>
+
+#include <algorithm>
 #include <string>
-#include <vector>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
-#include <bcrypt.h>
-#endif
+static_assert(JoinProof::SALT_SIZE == crypto_pwhash_SALTBYTES);
+static_assert(JoinProof::KEY_SIZE >= crypto_pwhash_BYTES_MIN);
+static_assert(JoinProof::OPS_LIMIT >= crypto_pwhash_OPSLIMIT_MIN && JoinProof::MEM_LIMIT >= crypto_pwhash_MEMLIMIT_MIN);
 
 namespace JoinProof
 {
-#ifdef _WIN32
 	namespace
 	{
-		// An open HMAC-SHA256 provider, closed at the end of its scope.
-		class Provider
+		// HMAC-SHA256 of a label and then each part, as one message.
+		std::optional<Proof> Mac(const Key& a_key, std::string_view a_label, std::span<const std::uint8_t> a_nonce, std::span<const std::uint8_t> a_binding)
 		{
-		public:
-			Provider() { ok = BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&handle, BCRYPT_SHA256_ALGORITHM, nullptr, BCRYPT_ALG_HANDLE_HMAC_FLAG)); }
-			~Provider()
-			{
-				if (ok) {
-					BCryptCloseAlgorithmProvider(handle, 0);
-				}
+			if (!LinkCrypto::Ready()) {
+				return std::nullopt;
 			}
-			Provider(const Provider&) = delete;
-			Provider& operator=(const Provider&) = delete;
-
-			[[nodiscard]] bool Ok() const { return ok; }
-			[[nodiscard]] BCRYPT_ALG_HANDLE Get() const { return handle; }
-
-		private:
-			BCRYPT_ALG_HANDLE handle = nullptr;
-			bool              ok = false;
-		};
+			crypto_auth_hmacsha256_state state;
+			Proof                        out{};
+			crypto_auth_hmacsha256_init(&state, a_key.data(), a_key.size());
+			crypto_auth_hmacsha256_update(&state, reinterpret_cast<const unsigned char*>(a_label.data()), a_label.size());
+			crypto_auth_hmacsha256_update(&state, a_nonce.data(), a_nonce.size());
+			crypto_auth_hmacsha256_update(&state, a_binding.data(), a_binding.size());
+			crypto_auth_hmacsha256_final(&state, out.data());
+			sodium_memzero(&state, sizeof(state));
+			return out;
+		}
 	}
 
 	bool Random(std::span<std::uint8_t> a_out)
 	{
-		return BCRYPT_SUCCESS(BCryptGenRandom(nullptr, a_out.data(), static_cast<ULONG>(a_out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+		if (!LinkCrypto::Ready()) {
+			return false;
+		}
+		randombytes_buf(a_out.data(), a_out.size());
+		return true;
 	}
 
 	std::optional<std::array<std::uint8_t, 32>> Hmac(std::span<const std::uint8_t> a_key, std::span<const std::uint8_t> a_message)
 	{
-		Provider provider;
-		if (!provider.Ok()) {
+		if (!LinkCrypto::Ready()) {
 			return std::nullopt;
 		}
+		crypto_auth_hmacsha256_state state;
 		std::array<std::uint8_t, 32> out{};
-		// An empty span has a null data(); CNG takes a pointer and a length.
-		static constexpr std::uint8_t none = 0;
-		const auto                    key = a_key.empty() ? &none : a_key.data();
-		const auto                    message = a_message.empty() ? &none : a_message.data();
-		if (!BCRYPT_SUCCESS(BCryptHash(provider.Get(), const_cast<PUCHAR>(key), static_cast<ULONG>(a_key.size()), const_cast<PUCHAR>(message), static_cast<ULONG>(a_message.size()), out.data(), static_cast<ULONG>(out.size())))) {
-			return std::nullopt;
-		}
+		crypto_auth_hmacsha256_init(&state, a_key.data(), a_key.size());
+		crypto_auth_hmacsha256_update(&state, a_message.data(), a_message.size());
+		crypto_auth_hmacsha256_final(&state, out.data());
+		sodium_memzero(&state, sizeof(state));
 		return out;
 	}
 
-	bool Pbkdf2(std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_iterations, std::span<std::uint8_t> a_out)
-	{
-		Provider provider;
-		if (!provider.Ok()) {
-			return false;
-		}
-		static constexpr std::uint8_t none = 0;
-		const auto                    password = a_password.empty() ? &none : reinterpret_cast<const std::uint8_t*>(a_password.data());
-		const auto                    salt = a_salt.empty() ? &none : a_salt.data();
-		return BCRYPT_SUCCESS(BCryptDeriveKeyPBKDF2(provider.Get(), const_cast<PUCHAR>(password), static_cast<ULONG>(a_password.size()), const_cast<PUCHAR>(salt), static_cast<ULONG>(a_salt.size()), a_iterations, a_out.data(), static_cast<ULONG>(a_out.size()), 0));
-	}
-#else
-	bool Random(std::span<std::uint8_t>) { return false; }
-	std::optional<std::array<std::uint8_t, 32>> Hmac(std::span<const std::uint8_t>, std::span<const std::uint8_t>) { return std::nullopt; }
-	bool Pbkdf2(std::string_view, std::span<const std::uint8_t>, std::uint32_t, std::span<std::uint8_t>) { return false; }
-#endif
-
 	std::optional<Key> DeriveKey(std::string_view a_password, std::span<const std::uint8_t> a_salt)
 	{
-		Key key{};
-		if (!Pbkdf2(a_password, a_salt, ITERATIONS, key)) {
+		if (a_salt.size() != SALT_SIZE || !LinkCrypto::Ready()) {
 			return std::nullopt;
+		}
+		Key key{};
+		if (crypto_pwhash(key.data(), key.size(), a_password.data(), a_password.size(), a_salt.data(), OPS_LIMIT, MEM_LIMIT, crypto_pwhash_ALG_ARGON2ID13) != 0) {
+			return std::nullopt;  // out of memory
 		}
 		return key;
 	}
 
-	std::optional<Proof> Answer(const Key& a_key, std::span<const std::uint8_t> a_nonce)
+	std::optional<Proof> Answer(const Key& a_key, std::span<const std::uint8_t> a_nonce, std::span<const std::uint8_t> a_binding)
 	{
-		static constexpr std::string_view label = "F4MP join v1";
-		std::vector<std::uint8_t>         message(label.begin(), label.end());
-		message.insert(message.end(), a_nonce.begin(), a_nonce.end());
-		return Hmac(a_key, message);
+		return Mac(a_key, "F4MP join v2", a_nonce, a_binding);
+	}
+
+	std::optional<Proof> ServerProof(const Key& a_key, std::span<const std::uint8_t> a_nonce, std::span<const std::uint8_t> a_binding)
+	{
+		return Mac(a_key, "F4MP server v1", a_nonce, a_binding);
+	}
+
+	std::optional<Proof> Joiner::Answer(std::string_view a_password, std::span<const std::uint8_t> a_salt, std::span<const std::uint8_t> a_nonce, std::span<const std::uint8_t> a_binding)
+	{
+		awaited.reset();
+		proved = false;
+		if (a_salt.size() != SALT_SIZE) {
+			return std::nullopt;
+		}
+		if (!key || keyPassword != a_password || !Equal(keySalt, a_salt)) {
+			key = DeriveKey(a_password, a_salt);
+			keyPassword = a_password;
+			std::copy(a_salt.begin(), a_salt.end(), keySalt.begin());
+		}
+		if (!key) {
+			return std::nullopt;
+		}
+		const auto answer = JoinProof::Answer(*key, a_nonce, a_binding);
+		awaited = ServerProof(*key, a_nonce, a_binding);
+		if (!answer || !awaited) {
+			awaited.reset();
+			return std::nullopt;
+		}
+		return answer;
+	}
+
+	bool Joiner::OnServerProof(std::span<const std::uint8_t> a_proof)
+	{
+		proved = awaited && Equal(*awaited, a_proof);
+		return proved;
 	}
 
 	bool Equal(std::span<const std::uint8_t> a_a, std::span<const std::uint8_t> a_b)

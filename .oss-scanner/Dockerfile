@@ -8,9 +8,9 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 # gcc 14 (C++23: <format>, <print>); build-essential's own gcc is 13, so g++/gcc are pointed at 14.
 # git, make and a C compiler are what xmake's installer builds xmake with; unzip is for xmake's
-# package fetches.
+# package fetches. autoconf, automake, libtool and pkg-config are what libsodium is configured with.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential gcc-14 g++-14 git curl ca-certificates unzip \
+        build-essential gcc-14 g++-14 git curl ca-certificates unzip autoconf automake libtool pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100 \
     && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100
@@ -24,7 +24,7 @@ ENV XMAKE_ROOT=y
 WORKDIR /src
 COPY . /src
 
-# The game-free targets; enet (and cmake and ninja to build it) are fetched by xmake during this
+# The game-free targets; enet and libsodium (and cmake and ninja to build enet) are fetched by xmake during this
 # (online) step.
 RUN xmake f -y -m releasedbg -p linux --toolchain=gcc \
     && xmake build -y F4MPCommon F4MPServer F4MPBot F4MPTests
