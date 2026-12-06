@@ -18,6 +18,8 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <format>
+#include <string>
 
 namespace Downed
 {
@@ -33,6 +35,7 @@ namespace Downed
 		DownRules::Self   self;
 		DownRules::Helper helper;
 		std::set<std::uint32_t> farDownTold;  // friends down whose stand-in was logged out of help range, this down (HelpFriends)
+		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
 		bool              giveUpHeld = false;
 		bool              hadFriends = false;       // whether the last frame had friends to help (Frame)
@@ -1115,8 +1118,20 @@ namespace Downed
 	{
 		const auto player = Player();
 		const auto now = Clock::now();
+		if (!player) {
+			return;
+		}
+		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
+		const auto helper = RemotePlayers::PositionOf(a_revive.playerId);
+		if (!DownRules::HelpFromBeside(helper ? std::optional{ helper->GetDistance(player->data.location) } : std::nullopt)) {
+			if (farHelpLogged.insert(a_revive.playerId).second) {
+				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
+					helper ? std::format("{:.0f} units away", helper->GetDistance(player->data.location)) : std::string{ "not in our cell" });
+			}
+			return;
+		}
 		// Stood up by the next Frame (DownRules::Self's standUp), once a knock-down is over.
-		if (!player || !self.Revive(now)) {
+		if (!self.Revive(now)) {
 			return;
 		}
 		const auto name = RemotePlayers::NameOf(a_revive.playerId);
