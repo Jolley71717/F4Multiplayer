@@ -3193,7 +3193,7 @@ namespace NpcSync
 		if (a_identity.mask == 0 && (a_identity.flags & Protocol::NpcIdentity::kVendorFactions) != 0) {
 			auto vendor = a_identity;
 			if (NpcRoll::KeepVendorFactions(vendor, Rolls::IsVendorFaction) != 0 && vendorRefusedFrom.insert(a_identity.playerId).second) {
-				REX::WARN("NpcSync: player {}'s vendor list for {:08X} names factions that are no store's; those are left out (said once per player)", a_identity.playerId,
+				REX::WARN("NpcSync: player {}'s vendor list for {:08X} names factions that are no store's, or a store's that fights; those are left out (said once per player)", a_identity.playerId,
 					a_identity.refId);
 			}
 			vendors.Learn(vendor, localId);

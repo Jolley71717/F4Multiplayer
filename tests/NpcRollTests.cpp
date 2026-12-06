@@ -888,3 +888,23 @@ TEST("npc roll: a friend's vendor list keeps only store factions, never a hostil
 	CHECK(NpcRoll::KeepVendorFactions(spawn, vendor) == 0);
 	CHECK(spawn.factions.size() == 1);
 }
+
+// A store's faction that a script or a mod made hostile (an enemy in its reactions, or its player-is-enemy flag) would turn
+// whoever is put in it on us as a raider faction would: a friend's vendor list never puts anyone in one.
+TEST("npc roll: a friend's vendor list never names a store faction that fights anyone; a plain store's is kept")
+{
+	CHECK(NpcRoll::KeptFromFriend({ .merchant = true, .fights = false }));
+	CHECK(!NpcRoll::KeptFromFriend({ .merchant = true, .fights = true }));    // a store's faction turned hostile
+	CHECK(!NpcRoll::KeptFromFriend({ .merchant = false, .fights = true }));   // a raider faction
+	CHECK(!NpcRoll::KeptFromFriend({ .merchant = false, .fights = false }));  // a plain faction (a town's, the companions')
+
+	constexpr std::uint32_t GENERAL_STORE = 0x00062555;
+	constexpr std::uint32_t TURNED_STORE = 0x00062557;
+	const std::map<std::uint32_t, NpcRoll::VendorLook> looks{ { GENERAL_STORE, { true, false } }, { TURNED_STORE, { true, true } } };
+	const auto vendor = [&](std::uint32_t a_faction) { return looks.contains(a_faction) && NpcRoll::KeptFromFriend(looks.at(a_faction)); };
+	NpcIdentity list;
+	list.refId = 0x0001A4D7;
+	NpcRoll::SetVendorFactions(list, { { GENERAL_STORE, 0 }, { TURNED_STORE, 0 } });
+	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 1);
+	CHECK((list.factions == std::vector<FactionRank>{ { GENERAL_STORE, 0 } }));
+}
