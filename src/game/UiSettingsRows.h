@@ -237,8 +237,7 @@ namespace UiSettingsRows
 	// clang-format on
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
-	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
-	// controls).
+	// Password), hosting (Host a session / Stop hosting) and joins by address while hosting (Host controls).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
@@ -256,7 +255,7 @@ namespace UiSettingsRows
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
 	} };
-	inline constexpr std::array<std::string_view, 4> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses" };
+	inline constexpr std::array<std::string_view, 3> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin" };
 
 	// Settings left to the ini, each for its reason:
 	inline constexpr std::array<std::string_view, 17> INI_ONLY{

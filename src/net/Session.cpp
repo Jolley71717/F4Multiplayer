@@ -12,7 +12,6 @@
 #include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
-#include "AddressAllowList.h"
 #include "LocalAddress.h"
 #include "Server.h"
 #include "TimeScaleBook.h"
@@ -1532,12 +1531,6 @@ namespace Session
 			return Text::Get(key);
 		}
 		const auto& settings = Config::Get();
-		// An allow list with no entry that can be read would let in nobody: said plainly, rather than as a port that failed
-		// (the server would refuse it the same way, and its log line says which entries are wrong).
-		if (!AddressAllowList::Parse(settings.allowedAddresses).Usable()) {
-			REX::INFO("Session: can't host: {}", Text::GetEnglish("host.err_allowed"));
-			return Text::Get("host.err_allowed");
-		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
@@ -1547,7 +1540,6 @@ namespace Session
 		options.port = settings.port;
 		options.maxPlayers = settings.maxPlayers;
 		options.password = settings.password;
-		options.allowedAddresses = settings.allowedAddresses;
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
 		options.udpLoopbackOnly = steamMode;
@@ -1642,16 +1634,6 @@ namespace Session
 		settings.directJoin = a_on;
 		Config::Write("bDirectJoin", a_on ? "true" : "false");
 		return {};
-	}
-
-	void SetAllowedAddresses(std::string a_text)
-	{
-		auto& settings = Config::Mutable();
-		settings.allowedAddresses = a_text;
-		Config::Write("sAllowedAddresses", a_text);  // the log says only whether there is a list (Config::ShownValue)
-		if (hostedServer && hostedServer->Running()) {
-			hostedServer->SetAllowedAddresses(std::move(a_text));
-		}
 	}
 
 	std::string DevSetRule(std::string a_rule, bool a_on)

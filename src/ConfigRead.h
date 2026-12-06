@@ -83,9 +83,6 @@ namespace Config
 		if (a_key == "sPassword") {
 			return a_value.empty() ? "(none)" : "(a password)";
 		}
-		if (a_key == "sAllowedAddresses") {
-			return a_value.empty() ? "(every address)" : "(a list of addresses)";
-		}
 		if (a_key == "sServerAddress") {
 			return a_value.empty() ? "(none)" : "(an address)";
 		}
@@ -133,8 +130,6 @@ namespace Config
 				detail::ParseInt(value, a_settings.maxPlayers);
 			} else if (key == "sPassword") {
 				a_settings.password = value;
-			} else if (key == "sAllowedAddresses") {
-				a_settings.allowedAddresses = value;
 			} else if (key == "bFriendlyFire") {
 				a_settings.friendlyFire = detail::ParseBool(value);
 			} else if (key == "sStory") {

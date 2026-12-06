@@ -39,7 +39,6 @@ host.err_main_menu = ゲームをロードしてからホストできます
 host.err_opening = Vault111を出てからホストできます
 host.err_opening_unnamed = 新しいキャラクターに名前を付けてからホストできます
 host.err_port = ポート{port}でホストできませんでした
-host.err_allowed = 許可アドレス（F4Multiplayer.iniのsAllowedAddresses）を一つも読めません。修正するか、空にしてすべてのアドレスから参加できるようにしてください
 world.history_full = マルチプレイ：セッションの共有履歴が{percent}%に達しました。100%でアイテムとキルの共有が止まります。ホストがセッションファイルを削除すれば新しいセッションを始められます（ドキュメント参照）
 
 # --- What the server says when it refuses a player ---
@@ -617,19 +616,6 @@ menu.join_let_in = {name}さんを入れる
 menu.join_refuse = {name}さんを断る
 menu.join_pick = 参加の許可を待っている人がいます。選んでください：
 menu.join_nobody = 参加待ちの人はいません。
-menu.allow_row_all = 許可アドレス：すべて
-menu.allow_row_n = 許可アドレス：{n}
-menu.allow_hint = アドレスで参加できるアドレス。SteamのフレンドとこのPCはいつでも参加できます。
-menu.allow_page_all = どのアドレスからでもアドレスで参加できます。追加すると、リストにあるアドレスだけが参加できます。
-menu.allow_page_n = このリストのアドレス（{n}）だけがアドレスで参加できます。このPCはいつでも参加できます。すでにいるプレイヤーは残ります。自宅のアドレスは変わることがあります。フレンドが参加できないときは、もう一度アドレスを聞いてください。
-menu.allow_add = アドレスを追加
-menu.allow_add_hint = 203.0.113.7のようなIPv4アドレス、または198.51.100.0/24のような範囲。最初の一つでリストがオンになり、以後はリストにあるアドレスだけがアドレスで参加できます。
-menu.allow_add_button = リストに追加
-menu.allow_bad = IPv4アドレスでも範囲でもありません。203.0.113.7や198.51.100.0/24のように入力してください。
-menu.allow_remove = {address}を削除
-menu.allow_off = すべてのアドレスの参加を許可
-menu.allow_off_confirm = リストをオフにしますか？どのアドレスからでも再びアドレスで参加できるようになります。すでにいるプレイヤーは残ります。
-menu.allow_off_button = リストをオフにする
 
 # --- 起動時: この MOD がこのゲームで動けないとき、ゲームが開く前に出るウィンドウ ---
 startup.title = F4Multiplayer はオフです

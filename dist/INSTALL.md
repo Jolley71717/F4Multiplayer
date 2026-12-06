@@ -150,7 +150,7 @@ you pick another.
   `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
-  clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
+  clears it; *Host controls* sets `bDirectJoin`.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
@@ -173,11 +173,6 @@ host: choose *Stop hosting*, then *Host a session* again.
   sets it too: a guest types theirs under Settings > Password, and the host can type, make up or remove it while
   hosting.
 - `iPort` (7779): the UDP port the host's game listens on. Guests only need it when they join without Steam.
-- `sAllowedAddresses` (empty): the only addresses that can join by address (over UDP: a LAN, a VPN or a forwarded
-  port), IPv4 addresses or ranges split by commas, like `203.0.113.7, 198.51.100.0/24`. Empty, every address can.
-  Steam friends and the host's own PC are never kept out. Home internet addresses can change, so a friend who suddenly
-  can't join may need their new one added. The F1 menu's *Host controls*, *Allowed addresses* edits it while you host,
-  for the next connection at once (players already in stay).
 - `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
   them in their own game. Side quests are shared either way. See [What is shared](#what-is-shared).
@@ -379,8 +374,6 @@ so they survive restarts; the file holds salted hashes, never names or Steam IDs
 banned player by a short alias (`~3fa2c1`). Deleting the file lifts every ban. Only the host can do
 any of this: the server refuses the commands from anyone else.
 
-*Allowed addresses* shows how many addresses may join by address ("every address" when there is no list), and opens a page that lists them masked (*Show the addresses (hold)* shows them whole), adds one (*Add an address*, typed like `203.0.113.7` or a range like `198.51.100.0/24`), takes one off when you choose it, and turns the list off. The first address you add turns the list on: from then on only the addresses on it, this PC and Steam friends can join, and anyone else is dropped as they connect, before the password or your OK. It is saved to `sAllowedAddresses` and holds for the next connection at once; players already in stay.
-
 ### Joining by address (without Steam friends, on a LAN or over a VPN)
 
 Steam is still the easy way. Joining by address is for friends who can't use Steam's friends list, who are on the same network, or who play without Steam (see [Playing without Steam](#playing-without-steam)).
@@ -394,8 +387,6 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 **The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. Too many wrong passwords from one address are refused for a few minutes.
 
 **Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work.
-
-**Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
 
 Everyone in the session needs the same version of the mod.
 
@@ -709,10 +700,7 @@ Its console takes commands while it runs: `players` lists who is in (by number),
 them, `lock` and `unlock` close and open the session to new players, `password <text>` sets the
 password (`password -` removes it, `password` says whether one is set) and `help` lists them;
 Ctrl+C stops the server. `--ban-file PATH` keeps the bans in a file so they outlive the server;
-without it they last until it stops. `--allowed-addresses 203.0.113.7,198.51.100.0/24` lets only those addresses join
-(IPv4 addresses and ranges; this PC always can), and at the console `allowed` lists them masked, `allow <address or range>`
-adds one, `disallow <n>` (or the address) takes one off and `allow all` lets every address join again. Changes at the console
-last until the server stops.
+without it they last until it stops.
 
 ## Known limitations (early version)
 
