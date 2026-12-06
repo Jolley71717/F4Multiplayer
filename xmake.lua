@@ -105,6 +105,9 @@ target("F4MPCommon")
     add_packages("enet", { public = true })
     if is_plat("windows") then
         add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
+        if get_config("toolchain") ~= "xwin" then
+            add_cxflags("/bigobj")  -- Server.cpp with the four hardening PRs merged passes the object file's section limit
+        end
         -- the call guard's thunk (common/CallGuard.h), assembled by MSVC's ml64; a build without it (xwin) has no guard
         if get_config("toolchain") ~= "xwin" then
             add_files("common/CallGuardThunk.asm")

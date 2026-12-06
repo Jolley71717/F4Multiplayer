@@ -1932,6 +1932,7 @@ TEST("server world: a hit on a player is relayed only from a game near them, or 
 	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
 	f.fake->Deliver(2, StateAt(1, 1500.0f, 0.0f));
 	f.fake->Deliver(3, StateAt(1, -90000.0f, 40000.0f));  // across the map
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs it
 	Clear(f, { 1, 2, 3 });
 
 	// From across the map: a modified game naming an NPC, or its own gun, to hurt Bob wherever he is. Logged once.
@@ -3403,6 +3404,7 @@ TEST("server trust: an NPC's hit on a stand-in is passed on only from the game t
 	Fixture    f;
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
+	Together(f, { 1, 2 });
 	Clear(f, { 1, 2 });
 
 	// Nobody runs it (it has just loaded in both games): Bob's own copy fights him in his game.
