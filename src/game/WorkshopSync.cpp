@@ -216,6 +216,7 @@ namespace WorkshopSync
 		// the host's settlers, and the host's game's serving of a friend's.
 		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending);
 		void ServeSettler(const Protocol::WorkshopRequest& a_request);
+		void AnswerSettler(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);  // a friend's job turned down or served
 		// ...and the host's settlers named to friends (SettlerRoster.h): each frame of the shared workshop (the host's game
 		// tells them, a friend's offers Command on them), and what goes when the world does (a_leaving: the session too).
 		void SettlersFrame(Clock::time_point a_now);
