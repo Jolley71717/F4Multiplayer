@@ -1,7 +1,7 @@
 {
- "release": "0.29.3",
+ "release": "0.29.4",
  "known_issues": [],
- "updated": "2026-12-06T06:24:49+00:00",
+ "updated": "2026-12-06T16:06:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -882,8 +882,8 @@
    "title": "Encounters: a save loaded with the run under way still stands beside a friend's run of the same encounter (PR 835's rule measures actor to actor, 1000 u)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "merged to main 2026-12-05 (07e2f8ce9b); ships in the next 0.29.x patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 835
   },
   {
@@ -1009,8 +1009,8 @@
    "title": "Save: sweep can call into a ref the main thread frees, when the save thread runs our pre-save work",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Merged; ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 825
   },
   {
@@ -1129,8 +1129,8 @@
    "title": "Gear differs between games for an Atom Cat in power armor: a rifle in one player's game, a double-barrel shotgun in another's",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged; ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 831
   },
   {
@@ -1808,8 +1808,8 @@
    "title": "Crash when clicking Host the session; can't join a friend's session either (Nexus, vanilla + dependencies)",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "Call guard merged; ships in the next patch; waiting on the player's bisect and a log from the new build",
+   "stage": 7,
+   "note": "The call guard shipped in 0.29.4; waiting on the player's log to name the mod",
    "pr": 839
   },
   {
@@ -1903,8 +1903,8 @@
    "title": "Crashes during loading screens and fast travel since 0.28.0, 'constantly' (Nexus, two players)",
    "kind": "bug",
    "priority": 0,
-   "stage": 5,
-   "note": "merged 2026-12-05 (90c6185934); rig: 20 travel-save-load rounds, no crash; ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 843
   },
   {
@@ -1930,8 +1930,8 @@
    "title": "Hit on an unrun NPC is undone when another game's offer to run it wins",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 834
   },
   {
@@ -2015,8 +2015,8 @@
    "title": "Random encounters still show different NPCs in each player's game in a 4-player session",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "merged to main 2026-12-05 (07e2f8ce9b); ships in the next 0.29.x patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 835
   },
   {
@@ -2346,6 +2346,14 @@
    "stage": 4,
    "note": "Fixed and rig-tested; waits for the next minor release (protocol change)",
    "pr": 540
+  },
+  {
+   "id": "dfk2s",
+   "title": "Frame watch still warns during a host loading screen (coc during the soak's reconnect step)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "dm7e",
@@ -2762,8 +2770,8 @@
    "title": "Combat feels off: choppy moments in fights, enemies don't take consistent damage from either player, and players take more damage than they should (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 834
   },
   {
@@ -3395,8 +3403,8 @@
    "title": "Sleeping as a joiner sometimes moves every item from the player's stash containers into their inventory (0.29.3)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "merged 2026-12-05 (4c46d0762a); ships in the next 0.29.x patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 841
   },
   {
@@ -5266,8 +5274,8 @@
    "title": "PR 834: every blow of an NPC the friend's game runs was ignored (ActsHere asked IsPuppet, true only for stand-ins)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "merged 2026-12-05 (882d4896fd); ships in the next patch",
+   "stage": 7,
+   "note": "Shipped in 0.29.4",
    "pr": 834
   },
   {
