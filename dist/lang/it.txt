@@ -591,6 +591,7 @@ reject.join_refused = L'host non ti ha fatto entrare
 reject.join_timeout = L'host non ha risposto in tempo. Riprova più tardi.
 reject.too_many = Troppe password errate dal tuo indirizzo. Riprova tra qualche minuto.
 session.join_waiting = Multigiocatore: in attesa che l'host ti faccia entrare
+session.server_unproven = Multigiocatore: il server non ha dimostrato di conoscere la password dell'host, quindi non sei entrato. Verifica l'indirizzo con l'host.
 session.join_asks = Multigiocatore: {name} vuole entrare tramite indirizzo. Apri i controlli dell'host per farlo entrare o rifiutarlo.
 menu.join_asks = In attesa di entrare: {n}
 menu.join_ask = {name} vuole entrare tramite indirizzo.

@@ -592,6 +592,7 @@ reject.join_refused = Gospodarz cię nie wpuścił
 reject.join_timeout = Gospodarz nie odpowiedział na czas. Spróbuj później.
 reject.too_many = Zbyt wiele błędnych haseł z twojego adresu. Spróbuj ponownie za kilka minut.
 session.join_waiting = Multiplayer: czekanie, aż gospodarz cię wpuści
+session.server_unproven = Multiplayer: serwer nie udowodnił, że zna hasło gospodarza, więc nie dołączono. Sprawdź adres z gospodarzem.
 session.join_asks = Multiplayer: {name} chce dołączyć przez adres. Otwórz sterowanie gospodarza, aby go wpuścić lub odrzucić.
 menu.join_asks = Czekają na dołączenie: {n}
 menu.join_ask = {name} chce dołączyć przez adres.

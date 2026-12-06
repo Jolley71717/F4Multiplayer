@@ -53,6 +53,7 @@ public:
 		}
 		stopRequested = false;
 		status = Status::kConnecting;
+		SetChannelBinding({});
 		thread = std::thread([this, a_address, a_defaultPort] { Run(a_address, a_defaultPort); });
 		// Not the address: it is a Steam account or someone's IP, and this repeats every few seconds while
 		// the host is gone. The transport's own lines say who it reached (by alias).
@@ -88,6 +89,14 @@ public:
 
 	[[nodiscard]] Status GetStatus() const { return status; }
 
+	// What names this connection to both ends (the encrypted link's channel binding over UDP, common/SecureLink.h), or
+	// empty (Steam, or not up yet). The password's answer is tied to it (common/JoinProof.h).
+	[[nodiscard]] std::vector<std::uint8_t> ChannelBinding() const
+	{
+		std::scoped_lock l{ bindingLock };
+		return binding;
+	}
+
 protected:
 	struct Outgoing
 	{
@@ -111,6 +120,13 @@ protected:
 		inbox.push_back(std::move(a_event));
 	}
 
+	// Set by the background thread before it says kConnected.
+	void SetChannelBinding(std::vector<std::uint8_t> a_binding)
+	{
+		std::scoped_lock l{ bindingLock };
+		binding = std::move(a_binding);
+	}
+
 	void Finish(Failure a_failure = Failure::kNone)
 	{
 		status = Status::kDisconnected;
@@ -125,4 +141,6 @@ private:
 	std::mutex            queueLock;
 	std::vector<Outgoing> outbox;
 	std::vector<Event>    inbox;
+	mutable std::mutex        bindingLock;
+	std::vector<std::uint8_t> binding;
 };

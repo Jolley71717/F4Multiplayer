@@ -611,6 +611,7 @@ reject.join_refused = The host didn't let you in
 reject.join_timeout = The host didn't answer in time. Try again later.
 reject.too_many = Too many wrong passwords from your address. Try again in a few minutes.
 session.join_waiting = Multiplayer: waiting for the host to let you in
+session.server_unproven = Multiplayer: the server didn't prove it has the host's password, so you didn't join. Check the address with the host.
 session.join_asks = Multiplayer: {name} wants to join by address. Open Host controls to let them in or turn them away.
 menu.join_asks = Waiting to join: {n}
 menu.join_ask = {name} wants to join by address.

@@ -1,14 +1,17 @@
 #pragma once
 
+#include "SecureLink.h"
 #include "Transport.h"
 
+#include <chrono>
 #include <memory>
 #include <unordered_map>
 
 struct _ENetHost;
 struct _ENetPeer;
 
-// The server side of ENet: players connect to a UDP port.
+// The server side of ENet: players connect to a UDP port. Every connection is encrypted (common/SecureLink.h): the
+// server sees a player's packets only once their link is open, and a connection that doesn't open it in time is dropped.
 class EnetServerTransport final : public ServerTransport
 {
 public:
@@ -25,12 +28,22 @@ public:
 	[[nodiscard]] std::string Describe(PeerId a_peer) const override;
 	[[nodiscard]] bool        IsLocal(PeerId a_peer) const override;
 	[[nodiscard]] std::uint64_t Source(PeerId a_peer) const override;
+	[[nodiscard]] std::vector<std::uint8_t> ChannelBinding(PeerId a_peer) const override;
+	[[nodiscard]] std::uint64_t TakeForged() override;
 
 private:
 	explicit EnetServerTransport(_ENetHost* a_host);
+
+	struct Link
+	{
+		SecureLink::ServerLink                link;
+		std::chrono::steady_clock::time_point connectedAt;
+	};
 
 	_ENetHost*                                   host;
 	PeerId                                       nextId = 1;
 	std::unordered_map<PeerId, _ENetPeer*>       peers;
 	std::unordered_map<_ENetPeer*, PeerId>       ids;
+	std::unordered_map<PeerId, Link>             links;
+	std::uint64_t                                forged = 0;  // of connections gone, not yet taken
 };

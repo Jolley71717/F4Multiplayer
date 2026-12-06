@@ -2,7 +2,7 @@
 
 #include "ServerFixture.h"
 
-#include "Net.h"
+#include "UdpClient.h"
 
 #include <chrono>
 #include <thread>
@@ -12,67 +12,8 @@ using namespace std::chrono_literals;
 
 namespace
 {
-	// A game connecting over UDP to a_ip, as a friend joining by address does.
-	class UdpGame
-	{
-	public:
-		UdpGame(const char* a_ip, std::uint16_t a_port)
-		{
-			initialized = Net::Initialize();
-			host = initialized ? enet_host_create(nullptr, 1, Protocol::CHANNEL_COUNT, 0, 0) : nullptr;
-			if (host) {
-				ENetAddress address{};
-				enet_address_set_host_ip(&address, a_ip);
-				address.port = a_port;
-				peer = enet_host_connect(host, &address, Protocol::CHANNEL_COUNT, 0);
-			}
-		}
-
-		~UdpGame()
-		{
-			if (peer) {
-				enet_peer_reset(peer);
-			}
-			if (host) {
-				enet_host_destroy(host);
-			}
-			if (initialized) {
-				Net::Shutdown();
-			}
-		}
-
-		UdpGame(const UdpGame&) = delete;
-		UdpGame& operator=(const UdpGame&) = delete;
-
-		// Services the connection for up to a_wait; true once it is connected, or (a_wantConnected false) dropped.
-		bool Wait(bool a_wantConnected, std::chrono::milliseconds a_wait = 10s)
-		{
-			const auto until = std::chrono::steady_clock::now() + a_wait;
-			while (host && std::chrono::steady_clock::now() < until) {
-				ENetEvent event;
-				while (enet_host_service(host, &event, 10) > 0) {
-					if (event.type == ENET_EVENT_TYPE_CONNECT) {
-						connected = true;
-					} else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
-						connected = false;
-						peer = nullptr;
-					} else if (event.type == ENET_EVENT_TYPE_RECEIVE) {
-						enet_packet_destroy(event.packet);
-					}
-				}
-				if (connected == a_wantConnected) {
-					return true;
-				}
-			}
-			return connected == a_wantConnected;
-		}
-
-	private:
-		bool      initialized = false;
-		ENetHost* host = nullptr;
-		ENetPeer* peer = nullptr;
-		bool      connected = false;
-	};
+	// A game connecting over UDP to a_ip, as a friend joining by address does (its connection encrypted).
+	using UdpGame = UdpClient;
 }
 
 TEST("direct join: the port opens beside a running session and closes again, and only those who came by address are dropped")

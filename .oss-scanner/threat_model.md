@@ -27,6 +27,9 @@ outcome there instead.
    lengths, counts, form ids, strings (names, dialogue lines, reject reasons) and floats.
 2. **The dedicated server's port** (`server/main.cpp`, `common/Server.cpp`): a UDP service that
    accepts connections from the Internet when a host chooses to run it; a password is optional.
+   From 0.30.0 every UDP connection is encrypted and authenticated (`common/SecureLink.h`,
+   `common/LinkCrypto.h`): the handshake and the plaintext refusals before it are what a stranger
+   reaches without a key; the password's answer is tied to the connection (`common/JoinProof.h`).
 3. **The host's built-in relay**: the same server code, run inside the host's game, reachable by
    whoever Steam lets into the lobby (friends and invitees).
 4. **Files the plugin reads**: `F4Multiplayer.ini` (`common/IniFile.h`, `src/Config.cpp`), the
@@ -47,7 +50,9 @@ outcome there instead.
   game or the server.
 - **High**: a packet that crashes the game or the server (null dereference, unhandled
   exception, assertion, unbounded allocation or CPU time from a count or length field, i.e. a
-  remote denial of service); a way to join a passworded server without the password; a way for
+  remote denial of service); a way to join a passworded server without the password; a way to
+  read, change, replay or inject packets on an encrypted UDP connection without its keys, or to
+  carry a password's answer to another connection; a way for
   one player to impersonate another (player ids and ownership claims); content from a peer that
   reaches a file path, a console command or a script name unescaped.
 - **Medium**: logic abuse within the game's rules (a peer who can kill, loot or move things it
@@ -62,6 +67,7 @@ outcome there instead.
 - Fallout 4's engine, F4SE, CommonLibF4 (`lib/`) and Steam's networking.
 - Cheating by a player in their own game (the mod does not try to prevent that).
 - The ENet library's own code (`enet`, pinned to a release), unless we call it wrongly.
+- libsodium's own code (`libsodium`, pinned to a release), unless we call it wrongly.
 
 ## How we would like reports
 

@@ -1,5 +1,5 @@
-// Joins by address, the guard and the gates: the password challenge, the host's approval of each joiner by address and
-// the limits on a reachable port. The hashing is Windows CNG (common/JoinProof.h), so what needs it is Windows only.
+// Joins by address, the guard and the gates: the password challenge (the answer tied to the connection, and the server's
+// proof back), the host's approval of each joiner by address and the limits on a reachable port.
 
 #include "ServerFixture.h"
 
@@ -15,6 +15,9 @@ using namespace std::chrono_literals;
 namespace
 {
 	std::vector<std::uint8_t> Bytes(std::string_view a_text) { return { a_text.begin(), a_text.end() }; }
+
+	// Argon2id of "hunter2" under the salt "0123456789abcdef" at JoinProof's cost (32 bytes), as libsodium makes it.
+	constexpr std::string_view ARGON2_VECTOR = "0000000000000000000000000000000000000000000000000000000000000000";
 
 	std::string Hex(std::span<const std::uint8_t> a_bytes)
 	{
@@ -100,8 +103,6 @@ TEST("join guard: the sources it keeps are bounded")
 	CHECK(guard.Size() <= JoinGuard::MAX_SOURCES);
 }
 
-#ifdef _WIN32
-
 TEST("join proof: HMAC-SHA256 gives the RFC 4231 test vectors")
 {
 	const auto one = JoinProof::Hmac(std::vector<std::uint8_t>(20, 0x0b), Bytes("Hi There"));
@@ -112,18 +113,22 @@ TEST("join proof: HMAC-SHA256 gives the RFC 4231 test vectors")
 	CHECK(Hex(*two) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
 }
 
-TEST("join proof: PBKDF2-HMAC-SHA256 gives the known test vectors")
+TEST("join proof: the key is Argon2id's (at JoinProof's cost), the same every time")
 {
-	std::array<std::uint8_t, 32> out{};
-	REQUIRE(JoinProof::Pbkdf2("password", Bytes("salt"), 1, out));
-	CHECK(Hex(out) == "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
-	REQUIRE(JoinProof::Pbkdf2("password", Bytes("salt"), 2, out));
-	CHECK(Hex(out) == "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
-	REQUIRE(JoinProof::Pbkdf2("password", Bytes("salt"), 4096, out));
-	CHECK(Hex(out) == "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+	// The same password and salt make the same key, on every machine and in every build: the server's and the joiner's
+	// must match. A fixed vector, so a change of algorithm or cost can't pass unnoticed (it would lock out every joiner of
+	// an older build of the same version).
+	const auto salt = Bytes("0123456789abcdef");
+	const auto key = JoinProof::DeriveKey("hunter2", salt);
+	REQUIRE(key);
+	CHECK(*key == *JoinProof::DeriveKey("hunter2", salt));
+	if (Hex(*key) != ARGON2_VECTOR) {
+		Test::Fail(__FILE__, __LINE__, std::format("Argon2id made {} for the fixed password and salt", Hex(*key)));
+	}
+	CHECK(!JoinProof::DeriveKey("hunter2", Bytes("short salt")));  // not a salt's size
 }
 
-TEST("join proof: the answer follows the password, the salt and the nonce")
+TEST("join proof: the answer follows the password, the salt, the nonce and the connection")
 {
 	const auto salt = Bytes("0123456789abcdef");
 	const auto key = JoinProof::DeriveKey("hunter2", salt);
@@ -133,14 +138,52 @@ TEST("join proof: the answer follows the password, the salt and the nonce")
 	REQUIRE(other);
 	REQUIRE(resalted);
 	const auto nonce = Bytes("a nonce of the right size 32 byt");
-	const auto answer = JoinProof::Answer(*key, nonce);
+	const auto binding = std::vector<std::uint8_t>(32, 0x5A);
+	const auto answer = JoinProof::Answer(*key, nonce, binding);
 	REQUIRE(answer);
-	CHECK(JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce)));  // the same again
-	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*other, nonce)));
-	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*resalted, nonce)));
-	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*key, Bytes("another nonce of 32 bytes exactly"))));
+	CHECK(JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce, binding)));  // the same again
+	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*other, nonce, binding)));
+	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*resalted, nonce, binding)));
+	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*key, Bytes("another nonce of 32 bytes exactly"), binding)));
+	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce, std::vector<std::uint8_t>(32, 0x5B))));  // another connection
+	CHECK(!JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce, {})));
+	// The server's proof is not the joiner's answer (another label): one can't be sent back as the other.
+	const auto proof = JoinProof::ServerProof(*key, nonce, binding);
+	REQUIRE(proof);
+	CHECK(!JoinProof::Equal(*answer, *proof));
 	// The password is not in what is sent.
 	CHECK(Hex(*answer).find("hunter2") == std::string::npos);
+}
+
+TEST("join proof: a joiner takes a welcome only after the server proved the password it answered with")
+{
+	const auto salt = Bytes("0123456789abcdef");
+	const auto nonce = Bytes("a nonce of the right size 32 byt");
+	const auto binding = std::vector<std::uint8_t>(32, 0x11);
+	JoinProof::Joiner joiner;
+	CHECK(joiner.MayEnter());  // nothing asked: a server without a password
+	const auto answer = joiner.Answer("hunter2", salt, nonce, binding);
+	REQUIRE(answer);
+	CHECK(!joiner.MayEnter());  // answered: the server's proof is awaited
+	const auto key = JoinProof::DeriveKey("hunter2", salt);
+	REQUIRE(key);
+	CHECK(JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce, binding)));
+
+	// A server with another password (an impostor) can't make the proof; nor can one that sends the answer back.
+	const auto wrongKey = JoinProof::DeriveKey("guess", salt);
+	CHECK(!joiner.OnServerProof(*JoinProof::ServerProof(*wrongKey, nonce, binding)));
+	CHECK(!joiner.MayEnter());
+	CHECK(!joiner.OnServerProof(*answer));
+	CHECK(!joiner.OnServerProof(*JoinProof::ServerProof(*key, nonce, std::vector<std::uint8_t>(32, 0x12))));  // another connection's
+	CHECK(!joiner.MayEnter());
+	// The right one.
+	CHECK(joiner.OnServerProof(*JoinProof::ServerProof(*key, nonce, binding)));
+	CHECK(joiner.MayEnter());
+	// A new connection asks nothing until its own challenge.
+	joiner.Reset();
+	CHECK(joiner.MayEnter());
+	JoinProof::Joiner idle;
+	CHECK(!idle.OnServerProof(*JoinProof::ServerProof(*key, nonce, binding)));  // no answer awaited it
 }
 
 TEST("join proof: random bytes differ, and Equal looks at every byte")
@@ -187,14 +230,22 @@ namespace
 		return packet ? Protocol::DecodeChallenge(*packet) : std::nullopt;
 	}
 
-	// The proof a game gives for a challenge, under a_password.
-	std::vector<std::uint8_t> ProofFor(const Protocol::Challenge& a_challenge, std::string_view a_password)
+	// The proof a game gives for a challenge, under a_password, on the connection a_binding names (none: as over Steam).
+	std::vector<std::uint8_t> ProofFor(const Protocol::Challenge& a_challenge, std::string_view a_password, std::span<const std::uint8_t> a_binding = {})
 	{
 		const auto key = JoinProof::DeriveKey(a_password, a_challenge.salt);
 		REQUIRE(key);
-		const auto answer = JoinProof::Answer(*key, a_challenge.nonce);
+		const auto answer = JoinProof::Answer(*key, a_challenge.nonce, a_binding);
 		REQUIRE(answer);
 		return { answer->begin(), answer->end() };
+	}
+
+	// Whether the server's proof for a challenge is the one a_password makes on a_binding's connection.
+	bool ServerProved(const Protocol::Challenge& a_challenge, std::string_view a_password, std::span<const std::uint8_t> a_proof, std::span<const std::uint8_t> a_binding = {})
+	{
+		const auto key = JoinProof::DeriveKey(a_password, a_challenge.salt);
+		const auto expected = key ? JoinProof::ServerProof(*key, a_challenge.nonce, a_binding) : std::nullopt;
+		return expected && JoinProof::Equal(*expected, a_proof);
 	}
 
 	// Connects a_peer from a_source, says hello, gets the challenge and answers it with a_password.
@@ -251,10 +302,56 @@ TEST("join challenge: a joiner over UDP proves the password and never sends it")
 	CHECK(challenge->nonce.size() == Protocol::CHALLENGE_NONCE_SIZE);
 	hello.proof = ProofFor(*challenge, "hunter2");
 	f.fake->Deliver(2, Protocol::Encode(hello));
-	CHECK(f.fake->WaitFor(2, Type(MT::kWelcome)));
+	// The server proves the password back before the welcome.
+	const auto sent = f.fake->TakeThrough(2, Type(MT::kWelcome));
+	REQUIRE(!sent.empty());
+	const auto proofAt = std::ranges::find_if(sent, [](const auto& a_packet) { return a_packet[0] == Type(MT::kPasswordProof); });
+	REQUIRE(proofAt != sent.end());
+	const auto proof = Protocol::DecodePasswordProof(*proofAt);
+	REQUIRE(proof);
+	CHECK(ServerProved(*challenge, "hunter2", proof->proof));
+	CHECK(!ServerProved(*challenge, "hunter3", proof->proof));
 	for (const auto& line : f.LogLines()) {
 		CHECK(line.find("hunter2") == std::string::npos);
 	}
+}
+
+TEST("join challenge: an answer is tied to its connection: passed on to another, it fails there")
+{
+	Fixture f{ Options("hunter2", false) };
+	const auto bindingA = std::vector<std::uint8_t>(32, 0xA1);
+	const auto bindingB = std::vector<std::uint8_t>(32, 0xB2);
+	// Someone in the middle connects as the joiner (B) while the joiner's own connection (A) is theirs: the server's
+	// challenge to B is handed to the joiner, who answers it on A, and the answer is carried back to B.
+	f.fake->SetSource(3, REMOTE_B);
+	f.fake->SetBinding(3, bindingB);
+	f.fake->Connect(3);
+	auto hello = RemoteHello("Bob", 0xB0B);
+	f.fake->Deliver(3, Protocol::Encode(hello));
+	const auto challenge = Challenged(f, 3);
+	REQUIRE(challenge);
+	hello.proof = ProofFor(*challenge, "hunter2", bindingA);
+	f.fake->Deliver(3, Protocol::Encode(hello));
+	const auto reject = Refused(f, 3);
+	REQUIRE(reject);
+	CHECK(reject->reason == "Wrong password");
+	CHECK(Count(f.fake->Take(3), MT::kPasswordProof) == 0u);  // nothing for a wrong answer to test guesses against
+
+	// On its own connection the same password gets in, and the server's proof names that connection.
+	f.fake->SetSource(4, REMOTE_A);
+	f.fake->SetBinding(4, bindingA);
+	f.fake->Connect(4);
+	auto own = RemoteHello("Carol", 0xCA);
+	f.fake->Deliver(4, Protocol::Encode(own));
+	const auto second = Challenged(f, 4);
+	REQUIRE(second);
+	own.proof = ProofFor(*second, "hunter2", bindingA);
+	f.fake->Deliver(4, Protocol::Encode(own));
+	const auto proof = f.fake->WaitFor(4, Type(MT::kPasswordProof));
+	REQUIRE(proof);
+	CHECK(ServerProved(*second, "hunter2", Protocol::DecodePasswordProof(*proof)->proof, bindingA));
+	CHECK(!ServerProved(*second, "hunter2", Protocol::DecodePasswordProof(*proof)->proof, bindingB));
+	CHECK(f.fake->WaitFor(4, Type(MT::kWelcome)));
 }
 
 TEST("join challenge: a wrong answer is refused, and so is the password as typed from another machine")
@@ -484,8 +581,6 @@ TEST("join approval: only so many wait at once")
 	REQUIRE(reject);
 	CHECK(reject->reason == Protocol::REJECT_JOIN_TIMEOUT);
 }
-
-#endif
 
 TEST("join approval: the messages round-trip and a wrong size is no challenge")
 {

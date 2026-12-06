@@ -609,6 +609,7 @@ reject.join_refused = ホストに参加を断られました
 reject.join_timeout = ホストが時間内に応答しませんでした。後でもう一度お試しください。
 reject.too_many = あなたのアドレスからのパスワード間違いが多すぎます。数分後にもう一度お試しください。
 session.join_waiting = マルチプレイ：ホストが参加を許可するのを待っています
+session.server_unproven = マルチプレイ：サーバーがホストのパスワードを知っていることを証明しなかったため、参加しませんでした。ホストにアドレスを確認してください。
 session.join_asks = マルチプレイ：{name}さんがアドレスで参加しようとしています。ホスト操作を開いて許可または拒否してください。
 menu.join_asks = 参加待ち：{n}
 menu.join_ask = {name}さんがアドレスで参加しようとしています。
