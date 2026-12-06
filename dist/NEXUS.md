@@ -10,88 +10,58 @@ docs/RELEASING.md.
 - **Category:** Gameplay
 - **Short description** (about 240 characters: the field stores no more, whatever the form says):
 
-War never changes. Who you fight it with does. Join a friend's Fallout 4 with a Steam invite or by address: 4 players or more, same enemies, loot, quests and settlements, revives, voice chat. Your save stays yours. Open source.
+War never changes. Who you fight it with does. This is co-op for Fallout 4. Host from the F1 menu and invite your friends through Steam. Everyone keeps their own save. It's still in alpha, so back up your saves.
 
 ## Description (BBCode)
 
 ```
-[size=5][b]Bring your friends to the Commonwealth[/b][/size]
+[size=5][b]Co-op for Fallout 4[/b][/size]
 
-Fallout 4 was never meant to be played alone. Storm raider camps side by side, drag a downed friend back into the fight, finish quests as a squad and build a settlement you all defend. One player hosts and friends join through Steam: 4 players by default, more if the host allows it. No port forwarding, no VPN, no IP addresses: send an invite from the Steam overlay and your friends drop into your world. No Steam, or on the same network? Friends can also join by the host's address from the F1 menu. Everyone keeps their own save, character and gear.
+War never changes. Who you fight it with does.
 
-A trailer made by Clentonium:
+I wanted to play Fallout 4 with my friends, so I made this. One person hosts and the others join through Steam. Your friends show up in your world as their own characters, and you fight the same raiders together.
+
+You can do quests together and build up the host's settlements as a team. If you go down, a friend has 45 seconds to get you back up. Everyone keeps their own save and character. It's four players by default, and the host can allow more.
+
+Clentonium made a trailer for the mod. Thanks, Clentonium!
 [youtube]M-0j-Ab9g2Q[/youtube]
 
-[size=4][b]What's coming next[/b][/size]
-How far along each feature and fix for the next version is (click the picture for the full tracker):
-[url=https://jolley71717.github.io/F4Multiplayer/?from=nexus][img]https://jolley71717.github.io/F4Multiplayer/tracker-dark.png[/img][/url]
-[url=https://jolley71717.github.io/F4Multiplayer/versions/index.html?from=nexus]All versions and what changed in each[/url]
-
-[size=4][b]Build settlements together[/b][/size]
-Stand in the same settlement and build it as a team. What your friend builds or wires appears in the host's settlement as it goes up: the same walls, the same power grid, the same turrets. Hand out jobs to settlers, set up supply lines, scrap and repair, and watch the settlement's food, water, defense and happiness grow for everyone. When raiders come for it, it's one attack, and you hold the walls together.
-
-[size=4][b]Accomplish quests together[/b][/size]
-With the host's [b]More quests[/b] switch on, about 80% of the game's quests are shared, the add-ons' included. When one of you moves a quest on, everyone moves with it: side quests, the companions' own quests, radiant jobs, random fights on the road, even the main story and the factions, so you face the big choices as a group. Turn in a quest and everyone gets the reward. Get thrown out of a faction and you're both out. Prefer your own pace? The host can let each player play the main story on their own.
-
-[size=4][b]Fight side by side[/b][/size]
-Every NPC is the same in every game: the raider you're shooting is the one your friend is shooting, in the same place, with the same health. Enemies go after any of you, kills count for everyone, and you can see who is in VATS. Take a lethal hit and you go down instead of dying: a friend has 45 seconds to get you back up.
-
-[size=4][b]See your friends in your world[/b][/size]
-Your friends appear as themselves: their own face, body, armor and weapons, their mods' gear included, with their name and health overhead. You see them run, aim, reload, throw grenades, climb into power armor and cheer. Talk with Steam voice chat that fades with distance, ping a spot with "over here!", check where everyone is, or teleport to a friend who's wandered off.
-
-[size=4][b]A world that remembers[/b][/size]
-The host's PC keeps the shared world between sessions: the NPCs you killed stay dead until their area resets in the host's game, the walls you built still stand, and the map fills in with every place anyone discovered. Time and weather follow the host. Disconnect, reload or die, and your game catches up on what happened while you were away.
-
-[size=4][b]Requirements[/b][/size]
+[size=4][b]What you need[/b][/size]
 [list]
-[*]Fallout 4 [b]1.11.240[/b] (the mod checks for this exact version). Built and tested on Steam; without Steam you can still host and join by address, but invites, the friends list and voice chat are off.
-[*]Windows, or Linux / Steam Deck through Proton 9 or later, started from Steam (steps in INSTALL.md). Linux isn't on our test PCs: reports welcome.
+[*]Fallout 4 version [b]1.11.240[/b]. The mod checks for this exact version.
 [*][url=https://www.nexusmods.com/fallout4/mods/42147]F4SE[/url] 0.7.9
 [*][url=https://www.nexusmods.com/fallout4/mods/47327]Address Library for F4SE Plugins[/url] (its 1.11.240 file)
-[*]Everyone needs the same version of this mod, and ideally [b]the same mods[/b] (in any order).
+[*]The same version of this mod for everyone in the session
 [/list]
+I build and test it on the Steam version of the game. Install it with Vortex or Mod Organizer 2, or unzip it into your Fallout 4 Data folder.
 
-[size=4][b]Install[/b][/size]
-Install with Vortex or Mod Organizer 2, or extract the zip into Fallout 4\Data. The full guide is in the zip: F4Multiplayer\INSTALL.md.
+Try to run the same mods as your friends. Different mods can work, but anything from a mod only one of you has won't show up for the others.
 
-[size=4][b]How to play[/b][/size]
-[list=1]
-[*]Everyone starts the game with F4SE and loads a save.
-[*]The host presses F1 and picks [b]Host a session[/b] (or sets [b]bHost = true[/b] in Data\F4SE\Plugins\F4Multiplayer.ini, which the mod writes the first time the game starts with it and keeps across updates). Friends change nothing.
-[*]The host invites: Shift+Tab, Friends, right-click a friend, Invite to Game. Or the friend right-clicks the host in Steam's friends list and picks Join Game.
-[*]No Steam, or on the same network or a VPN? The friend presses F1 and picks [b]Join a friend[/b], [b]Join by address[/b], and types the host's address. The host lets them in from [b]Host controls[/b]. INSTALL.md, "Joining by address" and "Playing without Steam", has the details.
-[*]To share the most quests, the host turns on [b]More quests[/b] in the F1 menu.
-[/list]
-If Steam started Fallout 4 for you from an invite, it started without F4SE and the mod isn't loaded: close it, start the game with F4SE, then join again.
+[size=4][b]Getting started[/b][/size]
+Everyone starts the game through F4SE and loads a save. The host presses F1 and picks [b]Host a session[/b]. Then invite your friends from the Steam overlay. A friend can also right-click you in their Steam friends list and pick Join Game.
 
-[size=4][b]Good to know[/b][/size]
+If Steam opens the game for you from an invite, it opens without F4SE and the mod won't load. Close it and start it again with F4SE. Then join.
+
+If someone can't use Steam, they can join by the host's address from the F1 menu. The [url=https://github.com/Jolley71717/F4Multiplayer/blob/main/dist/INSTALL.md#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn]install guide[/url] explains how.
+
+[size=4][b]It's an alpha[/b][/size]
+Back up your saves before you play, or keep a separate save just for co-op. Some things aren't shared yet and you will run into bugs.
+
+If something breaks, please tell me on GitHub with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url]. Attach your log file. It's in Documents\My Games\Fallout4\F4SE and it's called F4Multiplayer.log. If the game crashed, there's a crash file in the same folder that I'd like to see too. A log from your friend's game helps too.
+
+Updates come to Nexus in batches. GitHub gets each new build first.
+
+[size=4][b]What I'm working on[/b][/size]
+This picture shows how far along the next version is. Click it for the full tracker.
+[url=https://jolley71717.github.io/F4Multiplayer/?from=nexus][img]https://jolley71717.github.io/F4Multiplayer/tracker-dark.png[/img][/url]
+[url=https://jolley71717.github.io/F4Multiplayer/versions/index.html?from=nexus]Older versions and what changed in each[/url]
+
+The GitHub page has the longer version of everything here.
 [list]
-[*][b]Your own game stays yours:[/b] perks, SPECIAL, caps, inventory, weapons and armor, companions' affinity and romance, survival needs and radiation are each player's own. Loot in the world (ammo, chems, food, junk) is shared, and a friend paying in a conversation never charges you.
-[*][b]Starting out:[/b] a new character plays the Vault 111 opening alone and joins the shared world on leaving the vault. Alternate-start mods are untried; details in INSTALL.md.
-[*][b]Controls:[/b] F1 menu, F6 player list, F7 teleport to a friend, F8 "over here!" ping, F10 where your friends are, F2 to F4 emotes, hold the mouse back button to talk.
-[*][b]Mods:[/b] friends may have different mods: what comes from a mod only one player has is left out in the other games, and a joiner is told which mods differ.
-[*][b]Languages:[/b] English, French, German, Italian, Spanish, Polish, Brazilian Portuguese, Russian, Ukrainian, Japanese, and Simplified and Traditional Chinese (Japanese and Chinese need the game in that language).
+[*][url=https://github.com/Jolley71717/F4Multiplayer/blob/main/docs/SYNCED.md]What's shared between games and what isn't yet[/url]
+[*][url=https://github.com/Jolley71717/F4Multiplayer/blob/main/dist/INSTALL.md]Install guide and settings[/url]
 [/list]
-
-[size=4][b]Alpha[/b][/size]
-Back up your saves first, or keep a separate save for co-op.
-
-[b]Known gaps[/b]
-[list]
-[*]The full list of what is shared and what isn't yet: [url=https://github.com/Jolley71717/F4Multiplayer/blob/main/docs/SYNCED.md]What is shared[/url].
-[*]Building is shared only at settlements the host owns. At a friend's own settlement, each player's pieces stay their own.
-[*]Radiant jobs whose enemies are made on the spot (the Castle's defense, the refugees, High Ground) stay each player's own. Escort, rescue and kill jobs are shared.
-[*]To give a friend an item, drop it near them: keys, notes, holotapes, bobbleheads, magazines and quest items can't be given.
-[*]Some doors a quest script opens may still open only for the player who opened them.
-[/list]
-
-[b]Something broke?[/b]
-Report it on GitHub with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url] and drag the log file itself into it: Documents\My Games\Fallout4\F4SE\F4Multiplayer.log (or F4Multiplayer.1.log if you've restarted the game since), from both games if you can. If the game crashed, add the mod's own F4Multiplayer-crash-<date>_<time>.txt from the same folder and, if you have a crash logger such as Buffout 4 or Addictol, its crash log too. The log calls other players "player N" and leaves out Steam IDs and IP addresses. Logs from older versions, crash logs and screenshots can still show names, so check those first.
-
-Updates come to Nexus in batches. The newest build is always on GitHub.
-
-[size=4][b]Open source[/b][/size]
-GPL-3.0. Source and releases: [url=https://github.com/Jolley71717/F4Multiplayer]github.com/Jolley71717/F4Multiplayer[/url].
+The mod is open source under GPL-3.0. The code is at [url=https://github.com/Jolley71717/F4Multiplayer]github.com/Jolley71717/F4Multiplayer[/url].
 ```
 
 ## Permissions
