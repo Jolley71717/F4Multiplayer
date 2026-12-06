@@ -43,6 +43,10 @@
   the password), compared in constant time, and each wrong one makes that address wait before its password is looked at
   again: 1 s, doubling, and from the tenth in a row 10 minutes after each, forgotten after an hour without one or a right one
   (common/JoinGuard.h, in memory only). The log says so when a row starts and when the long waits start, never per guess.
+  An answer made from an empty password is refused but isn't a guess: it is what a game joining by address sends before its
+  player typed the host's password, and what it sends trying again on its own, since it forgets a typed password the
+  server called wrong (src/net/JoinPassword.h). So an honest first try, or a friend at the same address who hasn't typed
+  yet, never makes anyone wait.
   A game sends its password as typed only to its own server (over this machine's loopback); everyone else is challenged,
   Steam friends too, and the answer is made from `sPassword` for our own server and a Steam friend's, and for a server
   joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this

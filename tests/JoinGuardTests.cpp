@@ -427,6 +427,58 @@ TEST("join guard: wrong passwords from one address make it wait longer each time
 	CHECK(f.fake->WaitFor(91, Type(MT::kWelcome)));
 }
 
+TEST("join guard: an answer made from no password is refused but is no guess: the right one gets in at once after many")
+{
+	Fixture f{ Options("hunter2", false) };
+	f.HoldClock();
+	// A game joining by address before its player typed the host's password, trying again on its own: refused each time
+	// for the password (the menu asks for it), never for too many wrong ones.
+	PeerId peer = 2;
+	for (int i = 0; i < JoinGuard::MAX_WRONG + 2; ++i, ++peer) {
+		JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "");
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+	}
+	CHECK(f.LoggedTimes("wrong password from") == 0u);
+	// The player types it: in at once, no wait.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
+}
+
+TEST("join guard: after a few wrong passwords at an address, the right one gets in once the short wait is over, and the row starts again")
+{
+	Fixture f{ Options("hunter2", false) };
+	f.HoldClock();
+	PeerId peer = 2;
+	// Someone at the same address (one NAT, one tunnel) guesses wrong three times, each after its wait.
+	for (int count = 1; count <= 3; ++count, ++peer) {
+		JoinAnswering(f, peer, REMOTE_A, RemoteHello("Mallory", 0xBAD), "wrong");
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+		f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::WaitAfter(count)));
+	}
+	// The wait after the third is over: a player there with the right password gets in.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
+	++peer;
+	// The right password started the address afresh: a wrong one now waits the first wait only.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Mallory", 0xBAD), "wrong");
+	REQUIRE(Refused(f, peer));
+	REQUIRE(f.fake->WaitDisconnected(peer));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.LoggedTimes("wrong password from") == 2u);  // a second row started
+	++peer;
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::WaitAfter(1)));
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Carol", 0xCA), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
+}
+
 TEST("join guard: a third connection of one address that isn't in yet is turned away")
 {
 	Fixture f{ Options("hunter2", false) };

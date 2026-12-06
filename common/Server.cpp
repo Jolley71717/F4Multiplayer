@@ -545,6 +545,8 @@ void Server::Run()
 	JoinGuard                                 joinGuard;
 	JoinProof::Salt                           joinSalt{};
 	std::optional<JoinProof::Key>             joinKey;
+	// An empty password's key under joinSalt: what a game joining by address answers with before its player typed one.
+	std::optional<JoinProof::Key>             blankKey;
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
@@ -1962,6 +1964,16 @@ void Server::Run()
 				a_player.challenged = false;  // one answer for each nonce
 				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
+					// An answer made from no password at all is a game joining by address before its player typed the host's
+					// password (this refusal is what asks them to): refused, but not a guess, so it makes the address wait no
+					// longer. Nor does a game trying again on its own with nothing typed, or another joiner at that address.
+					if (!blankKey) {
+						blankKey = JoinProof::DeriveKey({}, joinSalt);
+					}
+					if (const auto blank = blankKey ? JoinProof::Answer(*blankKey, a_player.nonce) : std::nullopt; blank && JoinProof::Equal(*blank, hello->proof)) {
+						reject(a_player, "Wrong password");
+						return;
+					}
 					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
 					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
 						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));

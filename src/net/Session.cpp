@@ -92,6 +92,7 @@
 #include "Log.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
+#include "net/JoinPassword.h"
 #include "net/ModDiff.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
@@ -160,9 +161,9 @@ namespace Session
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
 		// The password typed for this join by address (the menu's "Type the host's password"): kept in memory only, for the
-		// address it was typed for, never written to the ini or the log, and never our own host password.
-		std::string joinPassword;
-		std::string joinPasswordFor;
+		// address it was typed for, never written to the ini or the log, and never our own host password. Forgotten once that
+		// server says it is wrong (net/JoinPassword.h).
+		JoinPassword joinPassword;
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
@@ -575,7 +576,7 @@ namespace Session
 			if (hostedServer || client != &udpClient) {
 				return Config::Get().password;
 			}
-			return joinPasswordFor == serverAddress ? joinPassword : std::string{};
+			return joinPassword.For(serverAddress);
 		}
 
 		void HandlePacket(std::span<const std::uint8_t> a_data);
@@ -716,6 +717,11 @@ namespace Session
 							Text::FormatEnglish("session.notice", { { "text", Text::Reject(msg->reason, Text::OwnVersion(), true) } }));
 					}
 					nextConnectAttempt = Clock::now() + answer.retryIn;
+					// A join by address answered with a wrong typed password: it isn't tried again on its own (each wrong guess
+					// makes our address wait longer); the menu asks for it again.
+					if (msg->reason == "Wrong password") {
+						joinPassword.OnWrong();
+					}
 					// Banned: trying again would be refused every time (and fill the host's log); the player joins again
 					// from the menu once the host has unbanned them.
 					// Turned away by the host's hand (or not answered in time): the same, the host would be asked every minute.
@@ -735,6 +741,9 @@ namespace Session
 						hello.proof.assign(answer->begin(), answer->end());
 						SendOut(Protocol::Encode(hello), true);
 						REX::INFO("[tla] g hello proof=1");  // the same hello, answering the challenge
+						if (!hostedServer && client == &udpClient) {
+							joinPassword.Answered(serverAddress);  // forgotten if the server says it is wrong (kReject)
+						}
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
 					}
@@ -2497,8 +2506,7 @@ namespace Session
 		if (hostedServer || client != &udpClient || serverAddress.empty()) {
 			return false;
 		}
-		joinPassword = std::move(a_password);
-		joinPasswordFor = serverAddress;
+		joinPassword.Set(std::move(a_password), serverAddress);
 		return true;
 	}
 
