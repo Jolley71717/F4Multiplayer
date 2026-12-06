@@ -1,7 +1,7 @@
 {
- "release": "0.29.4",
+ "release": "0.29.5",
  "known_issues": [],
- "updated": "2026-12-06T22:59:53+00:00",
+ "updated": "2026-12-06T23:42:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -360,6 +360,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
+  },
+  {
+   "id": "1r884",
+   "title": "Settlers a beacon recruits aren't shared: they don't show or count in the other player's game",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1vf3",
@@ -931,6 +939,15 @@
    "note": "Merged for the next release; tested with the dedicated server and in the game.",
    "pr": 190,
    "desc": "The dedicated server saves its session by replacing the session file. On Windows that can fail if another program, such as antivirus, has the file open. The time of day doesn't count as a change, so a failed save is not tried again until something else changes and the saved time can be out of date. We plan to retry a failed save at the next check."
+  },
+  {
+   "id": "53egh",
+   "title": "Security: a peer's dropped item, gift or rack weapon can be any object (an NPC, a projectile, an explosion), placed in other players' games",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
   },
   {
    "id": "54wt",
@@ -1538,6 +1555,15 @@
    "partial": "0.19.0"
   },
   {
+   "id": "8nr7m",
+   "title": "Security: a peer can empty ammo, aid and junk from your own stash containers from anywhere",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
+  },
+  {
    "id": "8nsa",
    "title": "Player input dead after a game's first load: keys reach the game, the player never moves",
    "kind": "bug",
@@ -1898,6 +1924,15 @@
    "pr": 462
   },
   {
+   "id": "alavt",
+   "title": "Security: a friend's workshop requests can flood or tear down the host's settlements, with no cost or cap",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
+  },
+  {
    "id": "atg2",
    "title": "Camera stuck underground after being downed and revived (client); Pip-Boy won't open; reload needed",
    "kind": "bug",
@@ -2225,6 +2260,14 @@
    "desc": "With the story shared (sStory = Shared), one player finished Codsworth's search for Shaun in Sanctuary while the host had to repeat the talk and the search. 0.9.2 fixes a story-stage ordering problem that matches the report. We can't rule out other causes, so more details are welcome."
   },
   {
+   "id": "co0wb",
+   "title": "Ann Codman's conversation opened with no reply options while the friend stood near; the host was stuck until a dialogue reset",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "copm",
    "title": "Shared rolls: one NPC of 36 built with a different trait slot on simultaneous arrival",
    "kind": "bug",
@@ -2493,6 +2536,15 @@
    "priority": 4,
    "stage": 0,
    "note": "Nexus request, not planned"
+  },
+  {
+   "id": "e6o0v",
+   "title": "Security: any player can kill another on demand with made-up NPC hits, friendly fire off or not",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
   },
   {
    "id": "e9yk",
@@ -3327,6 +3379,15 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 483
+  },
+  {
+   "id": "irpcg",
+   "title": "Security: a peer can kill any non-essential NPC in every game by claiming it, kept in the session",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
   },
   {
    "id": "irq2",
@@ -5729,6 +5790,15 @@
    "desc": "We found that the game stops reading an object's scripts after the first one in one kind of check, so a gate with several scripts could be judged wrongly and traps were missed at random. The mod now handles this when checking gates, workshop objects and traps. Two-game tests of doors and traps passed."
   },
   {
+   "id": "w7kbn",
+   "title": "Security: a peer can put any NPC, a companion included, into a hostile faction through vendor-faction reports",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.5",
+   "pr": 853
+  },
+  {
    "id": "w8d75",
    "title": "Encounters: in a chain of three triggers, the third run gives way to the middle one that itself just gave way, leaving the third spot empty",
    "kind": "bug",
@@ -5861,6 +5931,14 @@
    "title": "Crash report says no crash logger is loaded while AddictolCrashLogger.dll is",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "xex8j",
+   "title": "A quest reward from a line an NPC speaks is never shared with friends (QuestRewards reads the wrong topic manager)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
