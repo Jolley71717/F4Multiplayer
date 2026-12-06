@@ -463,6 +463,8 @@ TEST("spawns: what an owner's game says of its spawn reaches the others, and nob
 	Fixture    f;
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
+	StandAt(f, 1, 0, 0x3C, 0.0f, 0.0f, 0.0f);  // both in the world, together: a hit is judged by where they are
+	StandAt(f, 2, 0, 0x3C, 500.0f, 0.0f, 0.0f);
 	f.fake->Deliver(1, Report(Raider(SPAWN)));
 	Clear(f, { 1, 2 });
 

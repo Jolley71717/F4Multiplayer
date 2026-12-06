@@ -27,6 +27,11 @@ namespace DownRules
 	inline constexpr auto  HELP_TIME = 2s;      // standing next to a downed friend this long helps them up
 	inline constexpr auto  HELP_RETRY = 3s;     // before helping the same friend again
 	inline constexpr float HELP_RANGE = 300.0f; // game units (about 4 m): "right here" in the down notice is 5 m
+	// A friend's help-up is taken from beside us: within this of our player, in our cell or worldspace, as their stand-in
+	// stands here (its position comes a moment late). One from farther, or from a friend in another space, is a modified
+	// game using up our revives; the server refuses those too (Server.cpp handleRevive).
+	inline constexpr float HELP_UP_REACH = 2048.0f;
+	constexpr bool HelpFromBeside(std::optional<float> a_apart) { return a_apart && *a_apart <= HELP_UP_REACH; }
 	inline constexpr auto  FIGHT_OVER = 30s;    // out of a fight this long, it is over (revives "per fight")
 	inline constexpr auto  PUT_DOWN_RETRY = 500ms;  // stood up by the game while waiting for help: put down again this often
 	inline constexpr auto  PUT_DOWN_GIVE_UP = 5s;   // still up after this long of that: up it is

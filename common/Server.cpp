@@ -14,6 +14,7 @@
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
+#include "WorkshopPace.h"
 #include "ObjectMovers.h"
 #include "Protocol.h"
 #include "Redact.h"
@@ -122,6 +123,26 @@ namespace
 	// A destructible object is reported by a game that has it loaded, as a trap is: within the loaded cells around the
 	// reporter (a car can be shot from the far side of them), never across the map.
 	constexpr float DESTRUCTION_RANGE = 16000.0f;
+	// An item is dropped where its dropper stands (it settles for up to five seconds first, and may fall or roll), and a gift
+	// put in a container they have open: kept only within this of where they are, or were as they last changed place within
+	// LEFT_GRACE (through a door as it settled). Never across the map.
+	constexpr float DROP_REACH = 16384.0f;
+	// A move this far between two of a player's states is a change of place (a fast travel, a load), as a door to another
+	// space is: the place they left is kept, and a report made there is still near them for LEFT_GRACE.
+	constexpr float LEFT_JUMP = 4096.0f;
+	constexpr auto  LEFT_GRACE = std::chrono::seconds(30);
+	// A game sees, hits and kills only what it has loaded around its player: past the farthest that reaches (uGridsToLoad
+	// raised to 7 included, and a long shot), another player's game reports no hit on a stand-in (PlayerHits::HIT_REACH in
+	// the receiving game) and no death of an NPC (handleDeath). The host's own game is the session's world: its deaths
+	// are not judged so.
+	constexpr float HIT_REACH = 32768.0f;
+	constexpr float DEATH_REACH = 32768.0f;
+	// A friend helps a downed player up from beside them (DownRules::HELP_RANGE, 300 units, in the helper's game): believed
+	// from within this of the downed player, with room for their positions reaching the server late (DownRules::HELP_UP_REACH).
+	constexpr float HELP_UP_REACH = 2048.0f;
+	// Where the game that runs an NPC last had it (its kActorStates), for a death reported with no place: kept for at most
+	// this many NPCs, those nobody runs any longer making room first.
+	constexpr std::size_t MAX_NPC_SPOTS = 8192;
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -392,6 +413,13 @@ namespace
 		bool                       characterKnown = false;
 		std::vector<std::uint32_t> untagged;      // pieces reported (placed) since their welcome or load, before their record
 		bool                       ownListOwed = false;  // their record, once it comes, is answered with kOwnWorkshopItems
+		// Where they were before their last change of place (a door to another space, a load, a fast travel), and when: a report
+		// their game made just before it (a drop still settling as they went through a door) is judged against that place too
+		// (nearLately).
+		Protocol::PlayerState      leftState;
+		Clock::time_point          leftAt{};
+		// What their game reported that no honest game does, refused: each kind logged once a connection (refusedOnce).
+		std::set<std::string, std::less<>> refusalsLogged;
 	};
 
 	struct Ownership
@@ -613,6 +641,8 @@ void Server::Run()
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
+	RewardBook::Gate                                      rewardGate;    // what each player's game reported of the stages it turned in, and their rewards' pace (by Who)
+	WorkshopPace::Book                                    workshopPace;  // the pace and totals of each friend's shared workshop requests (by Who)
 	const auto                                            maxObjectPlaces = (std::min)(options.maxObjectPlaces, ObjectMovers::MAX_PLACES);
 	ObjectMovers::Places                                  objectPlaces{ maxObjectPlaces };  // where each came to rest last, for a game that loads it later. Saved.
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
@@ -719,6 +749,15 @@ void Server::Run()
 	// Where an NPC fell, by the report that killed it; a joiner gets these before the dead list so its copy
 	// lies where the killer saw it. Not saved: after a restart the list alone is what there is.
 	std::unordered_map<std::uint32_t, std::array<float, 3>> deathPositions;
+	// Where the game that runs each NPC last had it, and whose game that was (its kActorStates, up to MAX_NPC_SPOTS): a death
+	// another player reports of an NPC a game other than theirs ran is judged by it (handleDeath). Not saved.
+	struct NpcSpot
+	{
+		std::uint32_t from = 0;
+		std::uint32_t cell = 0, worldspace = 0;
+		float         x = 0.0f, y = 0.0f, z = 0.0f;
+	};
+	std::unordered_map<std::uint32_t, NpcSpot> npcSpots;
 	// Who reported each death this run, and when: that player alone may say once where its corpse came to rest
 	// (Protocol::CORPSE_REST_WINDOW). Not saved.
 	struct RestFrom
@@ -980,12 +1019,15 @@ void Server::Run()
 		benchNumbers.Clear();
 		settlerRoster.Clear();
 		rewardLedger.Clear();
+		rewardGate.Clear();
+		workshopPace.Clear();
 		destructions.clear();
 		objectPlaces.Clear();
 		spawns.clear();
 		spawnOrder.clear();
 		loans.clear();
 		npcEquipment.clear();
+		npcSpots.clear();
 		npcBuilds.Clear();
 		buildsFullLogged = false;
 		buildsRefusedSaid.clear();
@@ -2303,6 +2345,13 @@ void Server::Run()
 		if (a_player.hasState && state->sequence <= a_player.state.sequence) {
 			return;  // out of order
 		}
+		if (a_player.hasState) {
+			const float dx = state->x - a_player.state.x, dy = state->y - a_player.state.y, dz = state->z - a_player.state.z;
+			if (state->cell != a_player.state.cell || state->worldspace != a_player.state.worldspace || !(dx * dx + dy * dy + dz * dz <= LEFT_JUMP * LEFT_JUMP)) {
+				a_player.leftState = a_player.state;
+				a_player.leftAt = Clock::now();
+			}
+		}
 		a_player.state = *state;
 		a_player.hasState = true;
 		a_player.stateDirty = true;
@@ -2528,6 +2577,47 @@ void Server::Run()
 		});
 	};
 
+	// Whether a spot is within a_range of where the player is, in the same interior cell or worldspace, or of where they
+	// were before they last changed place, if that was within LEFT_GRACE (a report their game made as they went). A player
+	// who hasn't said where they are yet is near nothing.
+	const auto nearLately = [](const Player& a_player, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_x, float a_y, float a_z, float a_range) {
+		const auto within = [&](const Protocol::PlayerState& a_state) {
+			if (a_state.cell != a_cell || a_state.worldspace != a_worldspace) {
+				return false;
+			}
+			const float dx = a_x - a_state.x, dy = a_y - a_state.y, dz = a_z - a_state.z;
+			return dx * dx + dy * dy + dz * dz <= a_range * a_range;  // NaN fails
+		};
+		if (!a_player.hasState) {
+			return false;
+		}
+		return within(a_player.state) || (a_player.leftAt != Clock::time_point{} && Clock::now() - a_player.leftAt <= LEFT_GRACE && within(a_player.leftState));
+	};
+	// The same for a spot their game names with no cell or worldspace (where an NPC fell there): its coordinates are those
+	// of the space they are in, or were in as they left it, so it is measured from each.
+	const auto nearPointLately = [&](const Player& a_player, float a_x, float a_y, float a_z, float a_range) {
+		const auto& now = a_player.state;
+		const auto& left = a_player.leftState;
+		return nearLately(a_player, now.cell, now.worldspace, a_x, a_y, a_z, a_range) || nearLately(a_player, left.cell, left.worldspace, a_x, a_y, a_z, a_range);
+	};
+	// Whether a_player is, or lately was, within a_range of where a_other is, or lately was (either may have gone through a
+	// door as the report was made). Nobody is near a player who hasn't said where they are.
+	const auto nearPlayerLately = [&](const Player& a_player, const Player& a_other, float a_range) {
+		if (!a_other.hasState) {
+			return false;
+		}
+		const auto near = [&](const Protocol::PlayerState& a_at) { return nearLately(a_player, a_at.cell, a_at.worldspace, a_at.x, a_at.y, a_at.z, a_range); };
+		return near(a_other.state) || (a_other.leftAt != Clock::time_point{} && Clock::now() - a_other.leftAt <= LEFT_GRACE && near(a_other.leftState));
+	};
+
+	// A report no honest game makes, refused: logged once a connection for each kind (a_kind), so a modified game's flood
+	// is one line, and a game that sends one by mistake is still seen.
+	const auto refusedOnce = [&](Player& a_player, std::string_view a_kind, std::string_view a_what) {
+		if (a_player.refusalsLogged.size() < 64 && a_player.refusalsLogged.emplace(a_kind).second) {
+			log(std::format("server: refused player {}'s {}: {} (said once a connection)", a_player.id, a_kind, a_what));
+		}
+	};
+
 	const auto handleDeath = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -2601,6 +2691,29 @@ void Server::Run()
 				return;
 			}
 		}
+		// Another player's game kills only what it has loaded around its player. Its death is believed only with the reporter
+		// within DEATH_REACH of where another game that ran the NPC last had it (a fighter stands near what they fight, and
+		// where it stood is that game's word, not the reporter's), and, where it says where the corpse lies, only with that
+		// within DEATH_REACH of where they are or lately were. Else a modified game could kill every vendor and quest giver in the session from anywhere
+		// (it takes one over, or says it fights it, then reports it dead). One said with no place, of an NPC no other game
+		// ran (a script killed one with no 3D there), has nothing to judge it by and is believed as before; every game still
+		// judges a story character's death by where the reporter is (RemoteEdits::KillsOurCopy). The host's own game is the
+		// session's world and is not judged so.
+		if (!a_player.local) {
+			const bool  placed = death->x != 0.0f || death->y != 0.0f || death->z != 0.0f;
+			const auto  spot = npcSpots.find(death->refId);
+			const char* refused = nullptr;
+			if (spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+				!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, DEATH_REACH)) {
+				refused = "death far from where it was";
+			} else if (placed && !nearPointLately(a_player, death->x, death->y, death->z, DEATH_REACH)) {
+				refused = "death far from them";
+			}
+			if (refused) {
+				refusedOnce(a_player, refused, std::format("{:08X} at {:.0f},{:.0f},{:.0f}", death->refId, death->x, death->y, death->z));
+				return;
+			}
+		}
 		if (deadActors.contains(death->refId) || !withinShare(a_player, kDeaths)) {
 			return;
 		}
@@ -2648,6 +2761,7 @@ void Server::Run()
 			sendOwners({ { death->refId, 0 } }, 0);
 		}
 		npcEquipment.erase(death->refId);
+		npcSpots.erase(death->refId);
 		npcBuilds.Forget(death->refId);
 		npcHealths.Forget(death->refId);
 		npcIdentities.erase(death->refId);
@@ -3779,6 +3893,14 @@ void Server::Run()
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
 			return;
 		}
+		// Kept only near where its dropper is (or just was): a drop or a gift is made where they stand, never at another
+		// player's feet across the map. Their game keeps the item as it is.
+		if (!nearLately(a_player, item->cell, item->worldspace, item->x, item->y, item->z, DROP_REACH)) {
+			tlaReport(0, "refused");
+			refuse();
+			refusedOnce(a_player, item->holder != 0 ? "gift far from them" : "drop far from them", std::format("{:08X} at {:.0f},{:.0f},{:.0f}", item->base, item->x, item->y, item->z));
+			return;
+		}
 		const auto added = drops.Add(a_player.id, *item);
 		if (!added.evicted.empty()) {
 			// The oldest drops lying there made way for this one (a cap reached): gone for everyone, their copies with them.
@@ -4045,6 +4167,14 @@ void Server::Run()
 		const auto host = localHost();
 		if (!host || host->id == a_player.id) {
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
+			return;
+		}
+		// At a hand's pace, and within a friend's totals at a settlement and in all (WorkshopPace, each back in full over 8 hours): the host's game is
+		// never asked for free pieces by the hundred, nor to clear a settlement at once. Past either, refused as over budget:
+		// the friend's piece stays their own, the host's as it is.
+		if (const auto over = workshopPace.Take(RewardBook::Who(a_player.helloId, a_player.id), request->op, request->workshop, Clock::now()); over != WorkshopPace::Over::kNone) {
+			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
+			refusedOnce(a_player, WorkshopPace::Name(over), std::format("{} at workbench {:08X}", Protocol::OpName(request->op), request->workshop));
 			return;
 		}
 		auto out = *request;
@@ -4631,6 +4761,13 @@ void Server::Run()
 				return true;
 			}
 			it->second.down = a_state.life == Protocol::ActorLife::kDown;
+			// Where it is, for a death another player reports of it (handleDeath). NPCs nobody runs now make room first.
+			if (npcSpots.size() >= MAX_NPC_SPOTS && !npcSpots.contains(a_state.refId)) {
+				std::erase_if(npcSpots, [&](const auto& a_entry) { return !actorOwners.contains(a_entry.first); });
+			}
+			if (npcSpots.size() < MAX_NPC_SPOTS || npcSpots.contains(a_state.refId)) {
+				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z };
+			}
 			return false;
 		});
 		if (!states->empty()) {
@@ -4684,6 +4821,17 @@ void Server::Run()
 				}
 				return;
 			}
+		}
+		// A hit lands on the victim's stand-in in the reporter's game, which has it loaded around its player: believed only
+		// from within HIT_REACH of the victim (either may have gone through a door as it landed). Else a modified game could
+		// name any NPC and hurt any player wherever they are.
+		const auto victim = playerById(hit->playerId);
+		if (!victim || !victim->welcomed) {
+			return;
+		}
+		if (!nearPlayerLately(a_player, *victim, HIT_REACH)) {
+			refusedOnce(a_player, "hit far from its victim", std::format("on player {} by {:08X}", victim->id, hit->attacker));
+			return;
 		}
 		// No single hit beyond what the strongest weapon does, and no more per second from one
 		// reporter than a fight can produce; the rest is dropped.
@@ -5162,11 +5310,22 @@ void Server::Run()
 		if (!revive || revive->playerId == a_player.id) {
 			return;
 		}
-		for (const auto& [key, other] : players) {
-			if (other.welcomed && other.id == revive->playerId) {
-				send(key, Protocol::Encode(Protocol::Revive{ a_player.id }, Protocol::MessageType::kRevived), true);
-			}
+		// A friend helps up a player whose game said they are down, from beside them (HELP_UP_REACH). Each help-up uses one of
+		// the downed player's revives (the host's rules), so one from anywhere else, or of a player who isn't down, is
+		// refused: else a modified game could use them all up from across the map.
+		const auto downed = playerById(revive->playerId);
+		if (!downed || !downed->welcomed) {
+			return;
 		}
+		if (!downed->status || !downed->status->downed) {
+			refusedOnce(a_player, "help-up of a player who isn't down", std::format("player {}", downed->id));
+			return;
+		}
+		if (!nearPlayerLately(a_player, *downed, HELP_UP_REACH)) {
+			refusedOnce(a_player, "help-up from far away", std::format("player {}", downed->id));
+			return;
+		}
+		send(downed->key, Protocol::Encode(Protocol::Revive{ a_player.id }, Protocol::MessageType::kRevived), true);
 	};
 
 	const auto handleQuestDone = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -5192,8 +5351,20 @@ void Server::Run()
 		if (!report) {
 			return;
 		}
+		const auto          who = RewardBook::Who(a_player.helloId, a_player.id);
+		const auto          now = Clock::now();
 		RewardBook::Claimed reward{ report->kind, report->quest, report->source, report->xp, report->items };
-		const auto [entry, refusal] = rewardLedger.Add(a_player.id, RewardBook::Who(a_player.helloId, a_player.id), std::move(reward), Clock::now());
+		// What no honest turn-in gives, a stage's reward for a stage their game never said it did, or rewards at a pace no
+		// turn-ins come at (RewardBook::Gate): refused, and nobody is sent it.
+		if (const auto doubt = rewardGate.Check(who, reward, now); doubt != RewardBook::Doubt::kNone) {
+			refusedOnce(a_player, std::format("quest reward ({})", RewardBook::Why(doubt)),
+				std::format("{:08X} {} {}, {} item(s), {} XP", report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage", report->source, report->items.size(), report->xp));
+			return;
+		}
+		const auto [entry, refusal] = rewardLedger.Add(a_player.id, who, reward, now);
+		if (entry) {
+			rewardGate.Took(who, reward, now);
+		}
 		if (!entry) {
 			log(std::format("server: player {}'s reward ({:08X} {} {}) refused: {}", a_player.id, report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage",
 				report->source, refusal == RewardBook::Ledger::Refusal::kRepeat ? "they reported it already" : "another player turned the same in just before"));
@@ -5217,7 +5388,13 @@ void Server::Run()
 			return;
 		}
 		auto stage = Protocol::DecodeQuestStage(a_data);
-		if (!stage || !Protocol::IsShareableRef(stage->quest) || !withinShare(a_player, kQuestStages)) {
+		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
+			return;
+		}
+		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
+		// report of it the session kept.
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, Clock::now());
+		if (!withinShare(a_player, kQuestStages)) {
 			return;
 		}
 		if (questStageKeys.contains(questKey(*stage))) {

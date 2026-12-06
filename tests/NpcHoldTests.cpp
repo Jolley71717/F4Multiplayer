@@ -59,6 +59,7 @@ namespace
 				f.fake->SetLocal(a_peer);
 			}
 			id = JoinAs(f, a_peer, std::move(a_name), a_identity);
+			StandAt(f, a_peer, 0, 0x3C, 0.0f, 0.0f, 0.0f);  // in the world, at the fight: the server judges kills by it
 		}
 
 		[[nodiscard]] std::uint32_t OwnerOf(std::uint32_t a_ref) const

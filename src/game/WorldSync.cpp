@@ -22,6 +22,7 @@
 #include "game/GameStop.h"
 #include "game/HealthShare.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
@@ -529,8 +530,9 @@ namespace WorldSync
 			if (!LoadedActor(a_refId)) {
 				return false;  // not loaded yet; try again when its cell loads
 			}
-			// With everyone on their own story, a unique or essential character that died in a friend's game nowhere
-			// near the friend (a quest of theirs killed it, or the report is made up) lives on here: ours is then
+			// A unique or essential character that died in a friend's game nowhere near the friend (a quest of theirs
+			// killed it, or the report is made up) lives on here, shared story or not; only a replay from the session
+			// kills one unseen, and only with a shared story (RemoteEdits::KillsOurCopy). Ours is then
 			// ours alone (the session has it dead, so nobody runs it for us and no health comes). It leaves the dead
 			// we know of, so if we kill it ourselves later our report goes out like any other.
 			// A report whose reporter seems nowhere near waits a moment first: their position may be behind it.
@@ -1827,6 +1829,11 @@ namespace WorldSync
 			{
 				// LootScope keeps the player and stand-ins out already (Holder::kPlayer); judged once more where it is done.
 				if (!Equipment::MayChange(SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container), OwnGear::Change::kContainer)) {
+					return;
+				}
+				// And only ever an item an inventory holds (LootScope judged it one already): a console additem of anything else (an
+				// NPC, a projectile) a modified game names is never run.
+				if (!ItemCopies::InventoryObject(a_change.item)) {
 					return;
 				}
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
@@ -3254,11 +3261,12 @@ namespace WorldSync
 		ResolveGateLists();
 	}
 
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId)
 	{
 		friendlyFire = a_friendlyFire;
 		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
+		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
@@ -4220,7 +4228,7 @@ namespace WorldSync
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
-		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
+		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}
