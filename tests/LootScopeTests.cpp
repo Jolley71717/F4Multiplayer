@@ -735,7 +735,7 @@ TEST("loot sync: a friend's stash in the same home container stays when the othe
 	bob.Receive(f);
 	CHECK(bob.In(HOME_CHEST, CAPS) == 50);
 	CHECK(bob.In(HOME_CHEST, AMMO_38) == 30);
-	CHECK(bob.In(HOME_CHEST, STEEL) == 1);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 2);  // his own, all of it
 	CHECK(bob.LeftOut() == leftOut + 1);
 	CHECK(bob.loot.Stats().emptiedApplied == 0);
 }
