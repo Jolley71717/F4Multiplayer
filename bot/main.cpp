@@ -333,88 +333,111 @@ int main(int argc, char* argv[])
 	bool       everWelcomed = false;  // (--rejoin-loop can end waiting for a welcome)
 	std::uint32_t sequence = 0;
 	Protocol::Hello sentHello;  // kept to say again with the answer to a password challenge
+	// The connection's encryption (common/SecureLink.h): the hello goes once the server's handshake came. A new one for
+	// each connection (--rejoin-loop).
+	SecureLink::ClientLink link;
+	JoinProof::Joiner      joiner;  // the password's answer, and the server's proof of it
 
 	for (;;) {
 		ENetEvent event;
 		while (enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				std::cout << "connected, sending hello\n";
-				sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
-				Net::Send(peer, Protocol::Encode(sentHello), true);
+				link = SecureLink::ClientLink{};
+				joiner.Reset();
+				for (const auto& packet : link.Start()) {
+					Net::SendRaw(peer, Protocol::CHANNEL_RELIABLE, packet, true);
+				}
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{
-					const std::span<const std::uint8_t> data{ event.packet->data, event.packet->dataLength };
+					auto step = link.Receive(event.channelID, { event.packet->data, event.packet->dataLength });
+					enet_packet_destroy(event.packet);
+					if (step.opened) {
+						std::cout << "connected, sending hello\n";
+						sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
+						Net::Send(peer, link, Protocol::Encode(sentHello), true);
+					}
+					if (!step.packet) {
+						break;
+					}
+					const std::span<const std::uint8_t> data{ *step.packet };
 					switch (Protocol::PeekType(data).value_or(Protocol::MessageType{})) {
 					case Protocol::MessageType::kChallenge:
 						// A server holding a password wants it proved: the hello again, with the answer in place of the password.
 						if (const auto msg = Protocol::DecodeChallenge(data)) {
-							const auto key = JoinProof::DeriveKey(password, msg->salt);
-							const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
-							if (answer) {
+							if (const auto answer = joiner.Answer(password, msg->salt, msg->nonce, link.Binding())) {
 								auto hello = sentHello;
 								hello.password.clear();
 								hello.proof.assign(answer->begin(), answer->end());
-								Net::Send(peer, Protocol::Encode(hello), true);
+								Net::Send(peer, link, Protocol::Encode(hello), true);
 							}
 						}
 						break;
+					case Protocol::MessageType::kPasswordProof:
+						if (const auto msg = Protocol::DecodePasswordProof(data)) {
+							std::cout << (joiner.OnServerProof(msg->proof) ? "the server proved the password\n" : "the server's password proof is wrong\n");
+						}
+						break;
 					case Protocol::MessageType::kWelcome:
+						if (!joiner.MayEnter()) {
+							std::cout << "the server did not prove the password; leaving\n";
+							return 6;
+						}
 						if (const auto msg = Protocol::DecodeWelcome(data)) {
 							std::cout << "welcomed as player " << msg->playerId << " in session " << std::hex << msg->sessionId << std::dec << (msg->friendlyFire ? " (friendly fire)" : "") << (msg->sharedStory ? " (shared story)" : "") << std::endl;
 							welcomed = true;
 							everWelcomed = true;
 							if (shootWeapon) {
-								Net::Send(peer, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon } }, Protocol::MessageType::kEquipment), true);
 							}
-							Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
+							Net::Send(peer, link, Protocol::Encode(Protocol::PlayerStatus{ 0, 0x0001F228, 0, static_cast<std::uint8_t>(statusDowned ? 0 : statusHealth), 7, statusDowned, statusOpening }, Protocol::MessageType::kReportStatus), true);
 							if (reviveTarget) {
-								Net::Send(peer, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Revive{ reviveTarget }, Protocol::MessageType::kRevive), true);
 							}
 							if (sendPing) {
-								Net::Send(peer, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::Ping{ 0, cell, cell ? 0 : worldspace, cx + 2000.0f, cy, cz }, Protocol::MessageType::kPing), true);
 							}
 							if (xpGain > 0.0f) {
-								Net::Send(peer, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::XpGain{ 0, xpGain }, Protocol::MessageType::kReportXp), true);
 							}
 							if (markerRef) {
-								Net::Send(peer, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::MarkersFound{ 0, { { markerRef, 3 } } }, Protocol::MessageType::kReportMarkers), true);
 							}
 							if (questDone) {
-								Net::Send(peer, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::QuestDone{ 0, questDone }, Protocol::MessageType::kReportQuestDone), true);
 							}
 							if (questStage.quest) {
 								std::cout << "reporting quest stage\n";
-								Net::Send(peer, Protocol::Encode(questStage, Protocol::MessageType::kReportQuestStage), true);
+								Net::Send(peer, link, Protocol::Encode(questStage, Protocol::MessageType::kReportQuestStage), true);
 							}
 							if (ownRef) {
 								std::cout << "claiming npc\n";
-								Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
+								Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { ownRef, Protocol::ClaimReason::kCompanion } }), true);
 							}
 							if (doorState.refId) {
 								std::cout << "reporting door state\n";
-								Net::Send(peer, Protocol::Encode(doorState, Protocol::MessageType::kReportRefState), true);
+								Net::Send(peer, link, Protocol::Encode(doorState, Protocol::MessageType::kReportRefState), true);
 							}
 							if (pickupRef) {
 								std::cout << "reporting pickup\n";
-								Net::Send(peer, Protocol::Encode(Protocol::RefPickedUp{ pickupRef }, Protocol::MessageType::kReportPickup), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::RefPickedUp{ pickupRef }, Protocol::MessageType::kReportPickup), true);
 							}
 							if (lootContainer) {
 								std::cout << "reporting container change\n";
-								Net::Send(peer, Protocol::Encode(Protocol::ContainerChange{ lootContainer, lootItem, lootCount }, Protocol::MessageType::kReportContainer), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ContainerChange{ lootContainer, lootItem, lootCount }, Protocol::MessageType::kReportContainer), true);
 							}
 							if (healthRef) {
 								std::cout << "reporting health of " << std::hex << healthRef << std::dec << " = " << healthValue << '\n';
-								Net::Send(peer, Protocol::Encode(Protocol::ActorHealth{ healthRef, healthValue }, Protocol::MessageType::kReportHealth), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorHealth{ healthRef, healthValue }, Protocol::MessageType::kReportHealth), true);
 							}
 							if (killRef) {
 								std::cout << "reporting kill of " << std::hex << killRef << std::dec << '\n';
-								Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ killRef, 0, true }, Protocol::MessageType::kReportDeath), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ killRef, 0, true }, Protocol::MessageType::kReportDeath), true);
 							}
 							if (foundDeadRef) {
 								std::cout << "reporting " << std::hex << foundDeadRef << std::dec << " found dead\n";
-								Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ .refId = foundDeadRef, .foundDead = true }, Protocol::MessageType::kReportDeath), true);
+								Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ .refId = foundDeadRef, .foundDead = true }, Protocol::MessageType::kReportDeath), true);
 							}
 						}
 						break;
@@ -431,7 +454,7 @@ int main(int argc, char* argv[])
 							if (hitPlayer.playerId == msg->playerId && !hitSent) {
 								hitSent = true;
 								std::cout << "reporting player hit" << std::endl;
-								Net::Send(peer, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
+								Net::Send(peer, link, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 							}
 						}
 						break;
@@ -507,7 +530,7 @@ int main(int argc, char* argv[])
 							voiceBytes += msg->data.size();
 							if (voiceEcho) {
 								msg->playerId = 0;
-								Net::Send(peer, Protocol::Encode(*msg, Protocol::MessageType::kVoice), false);
+								Net::Send(peer, link, Protocol::Encode(*msg, Protocol::MessageType::kVoice), false);
 							}
 						}
 						break;
@@ -586,7 +609,6 @@ int main(int argc, char* argv[])
 					default:
 						break;
 					}
-					enet_packet_destroy(event.packet);
 				}
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
@@ -618,7 +640,7 @@ int main(int argc, char* argv[])
 
 		if (welcomed && voiceSilence && now >= nextVoice) {
 			nextVoice = now + std::chrono::milliseconds(100);
-			Net::Send(peer, Protocol::Encode(Protocol::VoiceData{ 0, SilencePacket(2400) }, Protocol::MessageType::kVoice), false);
+			Net::Send(peer, link, Protocol::Encode(Protocol::VoiceData{ 0, SilencePacket(2400) }, Protocol::MessageType::kVoice), false);
 		}
 
 		if (welcomed && now >= nextSend) {
@@ -663,7 +685,7 @@ int main(int argc, char* argv[])
 			const bool shoot = shootWeapon && !walking && sequence % 15 == 0;
 			if (timeHour >= 0.0f && sequence % 150 == 1) {
 				const float hour = static_cast<float>(std::fmod(timeDays, 1.0) * 24.0);
-				Net::Send(peer, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
+				Net::Send(peer, link, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
 				timeDays += timeStep / 24.0;
 			}
 			if (shootWeapon) {
@@ -671,13 +693,13 @@ int main(int argc, char* argv[])
 			}
 			if (sayRef && sequence % 90 == 5) {
 				const auto text = std::format("Test line {} - can you hear me?", ++linesSaid);
-				Net::Send(peer, Protocol::Encode(Protocol::Line{ 0, *sayRef, text }, Protocol::MessageType::kReportLine), true);
+				Net::Send(peer, link, Protocol::Encode(Protocol::Line{ 0, *sayRef, text }, Protocol::MessageType::kReportLine), true);
 			}
 			if (talkRef && sequence % 60 == 1) {
-				Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { talkRef, Protocol::ClaimReason::kInteract } }), true);
+				Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { talkRef, Protocol::ClaimReason::kInteract } }), true);
 			}
 			if (shoot) {
-				Net::Send(peer, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
+				Net::Send(peer, link, Protocol::Encode(Protocol::Shot{ 0, ownRef }, Protocol::MessageType::kReportShot), false);
 			}
 			if (flood != Flood::kNone && floodSent < floodCount) {
 				if (flood == Flood::kClaims) {
@@ -685,16 +707,16 @@ int main(int argc, char* argv[])
 					for (; claims.size() < FLOOD_CLAIMS_PER_PACKET && floodSent < floodCount; ++floodSent) {
 						claims.push_back({ floodFrom + floodSent, Protocol::ClaimReason::kUnowned });
 					}
-					Net::Send(peer, Protocol::Encode(claims), true);
+					Net::Send(peer, link, Protocol::Encode(claims), true);
 				}
 				for (std::uint32_t n = 0; flood != Flood::kClaims && n < FLOOD_PER_SEND && floodSent < floodCount; ++n, ++floodSent) {
 					const auto ref = floodFrom + floodSent;
 					if (flood == Flood::kKills) {
-						Net::Send(peer, Protocol::Encode(Protocol::ActorDeath{ ref, 0, true }, Protocol::MessageType::kReportDeath), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::ActorDeath{ ref, 0, true }, Protocol::MessageType::kReportDeath), true);
 					} else if (flood == Flood::kLoot) {
-						Net::Send(peer, Protocol::Encode(Protocol::ContainerChange{ ref, 0x0000000F, -1 }, Protocol::MessageType::kReportContainer), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::ContainerChange{ ref, 0x0000000F, -1 }, Protocol::MessageType::kReportContainer), true);
 					} else {
-						Net::Send(peer, Protocol::Encode(Protocol::RefPickedUp{ ref }, Protocol::MessageType::kReportPickup), true);
+						Net::Send(peer, link, Protocol::Encode(Protocol::RefPickedUp{ ref }, Protocol::MessageType::kReportPickup), true);
 					}
 				}
 				if (floodSent == floodCount) {
@@ -717,11 +739,11 @@ int main(int argc, char* argv[])
 				npc.sentMs = state.sentMs;  // sampled with our own state: the copies draw it by our clock (MirrorClock.h)
 				// Like the game: 20 a second near players (2 of every 3 sends), else 10.
 				if (npcSlow ? sequence % 3 == 0 : sequence % 3 != 0) {
-					Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorState>{ npc }, Protocol::MessageType::kActorStates), false);
+					Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorState>{ npc }, Protocol::MessageType::kActorStates), false);
 				}
 				state.x = state.y = 0.0f;
 			}
-			Net::Send(peer, Protocol::Encode(state), false);
+			Net::Send(peer, link, Protocol::Encode(state), false);
 		}
 	}
 

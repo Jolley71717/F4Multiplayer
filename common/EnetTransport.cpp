@@ -5,6 +5,7 @@
 #include "Redact.h"
 
 #include <format>
+#include <utility>
 
 namespace
 {
@@ -58,8 +59,9 @@ EnetServerTransport::~EnetServerTransport()
 
 void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 {
-	ENetEvent event;
-	int       wait = a_waitMs;
+	ENetEvent  event;
+	int        wait = a_waitMs;
+	const auto now = std::chrono::steady_clock::now();
 	while (enet_host_service(host, &event, static_cast<enet_uint32>(wait)) > 0) {
 		wait = 0;
 		switch (event.type) {
@@ -68,19 +70,35 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 				const auto id = nextId++;
 				peers[id] = event.peer;
 				ids[event.peer] = id;
+				links[id].connectedAt = now;
 				enet_peer_timeout(event.peer, 0, 10000, 20000);
 				a_out.push_back({ TransportEvent::Type::kConnect, id, {} });
 			}
 			break;
 		case ENET_EVENT_TYPE_RECEIVE:
 			if (const auto it = ids.find(event.peer); it != ids.end()) {
-				a_out.push_back({ TransportEvent::Type::kPacket, it->second, { event.packet->data, event.packet->data + event.packet->dataLength } });
+				// The link first (common/SecureLink.h): the server gets only what its seal let through.
+				auto& link = links[it->second].link;
+				auto  step = link.Receive(event.channelID, { event.packet->data, event.packet->dataLength });
+				if (!step.reply.empty()) {
+					Net::SendRaw(event.peer, Protocol::CHANNEL_RELIABLE, step.reply, true);
+				}
+				if (step.close) {
+					enet_peer_disconnect_later(event.peer, 0);
+				}
+				if (step.packet) {
+					a_out.push_back({ TransportEvent::Type::kPacket, it->second, std::move(*step.packet) });
+				}
 			}
 			enet_packet_destroy(event.packet);
 			break;
 		case ENET_EVENT_TYPE_DISCONNECT:
 			if (const auto it = ids.find(event.peer); it != ids.end()) {
 				a_out.push_back({ TransportEvent::Type::kDisconnect, it->second, {} });
+				if (const auto link = links.find(it->second); link != links.end()) {
+					forged += link->second.link.TakeForged();
+					links.erase(link);
+				}
 				peers.erase(it->second);
 				ids.erase(it);
 			}
@@ -89,12 +107,23 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 			break;
 		}
 	}
+	// A connection that hasn't opened its link in time goes (the server drops one that says no hello too).
+	for (auto& [id, link] : links) {
+		if (!link.link.IsOpen() && !link.link.IsClosed() && now - link.connectedAt > SecureLink::HANDSHAKE_TIMEOUT) {
+			link.link.Close();
+			if (const auto peer = peers.find(id); peer != peers.end()) {
+				enet_peer_disconnect(peer->second, 0);
+			}
+		}
+	}
 }
 
 void EnetServerTransport::Send(PeerId a_peer, std::span<const std::uint8_t> a_data, bool a_reliable)
 {
 	if (const auto it = peers.find(a_peer); it != peers.end()) {
-		Net::Send(it->second, a_data, a_reliable);
+		if (const auto link = links.find(a_peer); link != links.end()) {
+			Net::Send(it->second, link->second.link, a_data, a_reliable);
+		}
 	}
 }
 
@@ -112,7 +141,27 @@ void EnetServerTransport::Close()
 	}
 	peers.clear();
 	ids.clear();
+	links.clear();
 	enet_host_flush(host);
+}
+
+std::vector<std::uint8_t> EnetServerTransport::ChannelBinding(PeerId a_peer) const
+{
+	const auto it = links.find(a_peer);
+	if (it == links.end() || !it->second.link.IsOpen()) {
+		return {};
+	}
+	const auto& binding = it->second.link.Binding();
+	return { binding.begin(), binding.end() };
+}
+
+std::uint64_t EnetServerTransport::TakeForged()
+{
+	auto total = std::exchange(forged, 0);
+	for (auto& [id, link] : links) {
+		total += link.link.TakeForged();
+	}
+	return total;
 }
 
 bool EnetServerTransport::IsLocal(PeerId a_peer) const

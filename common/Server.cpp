@@ -538,6 +538,8 @@ void Server::Run()
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
+	std::uint64_t                             forgedPackets = 0;  // packets the encrypted links dropped since the last log line
+	std::optional<Clock::time_point>          forgedLogged;
 	static_cast<void>(JoinProof::Random(joinSalt));
 	// Host controls: nobody new joins while locked (not saved: a restart opens it again) but those who joined during
 	// this server run and dropped out, and the host's bans.
@@ -1932,13 +1934,23 @@ void Server::Run()
 				return;
 			} else {
 				a_player.challenged = false;  // one answer for each nonce
-				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce) : std::nullopt;
+				// The answer is tied to this connection (its channel binding): one heard or passed on from another fails here.
+				const auto binding = transports[static_cast<std::size_t>(a_player.key >> 32)]->ChannelBinding(static_cast<PeerId>(a_player.key));
+				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce, binding) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
 					joinGuard.OnWrongPassword(a_player.source, now);
 					log(std::format("server: wrong password from {}", describe(a_player.key)));
 					reject(a_player, "Wrong password");
 					return;
 				}
+				// The server proves it knows the password too, before anything else is said to them: the joiner takes no
+				// welcome (nor a wait) without it. Only now: a stranger who connects gets nothing to try guesses against.
+				const auto proof = JoinProof::ServerProof(*joinKey, a_player.nonce, binding);
+				if (!proof) {
+					reject(a_player, "The server could not check the password");
+					return;
+				}
+				send(a_player.key, Protocol::Encode(Protocol::PasswordProof{ { proof->begin(), proof->end() } }), true);
 			}
 			a_player.passwordOk = true;
 		}
@@ -6127,6 +6139,14 @@ void Server::Run()
 		}
 		if (tick % 64 == 0) {
 			objectMovers.Prune(now);  // moves over (about once a second)
+			// Packets the encrypted links dropped (changed, replayed or forged on the way): counted, said at most once a minute.
+			for (const auto& transport : transports) {
+				forgedPackets += transport->TakeForged();
+			}
+			if (forgedPackets != 0 && (!forgedLogged || now - *forgedLogged >= std::chrono::minutes(1))) {
+				log(std::format("server: dropped {} packets over UDP that failed the connection's check", std::exchange(forgedPackets, 0)));
+				forgedLogged = now;
+			}
 		}
 
 		for (const auto& line : TakeConsole()) {

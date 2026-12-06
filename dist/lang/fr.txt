@@ -594,6 +594,7 @@ reject.join_refused = L'hôte ne t'a pas laissé entrer
 reject.join_timeout = L'hôte n'a pas répondu à temps. Réessaie plus tard.
 reject.too_many = Trop de mots de passe erronés depuis ton adresse. Réessaie dans quelques minutes.
 session.join_waiting = Multijoueur : en attente que l'hôte te laisse entrer
+session.server_unproven = Multijoueur : le serveur n'a pas prouvé qu'il connaît le mot de passe de l'hôte, tu n'as donc pas rejoint la partie. Vérifie l'adresse avec l'hôte.
 session.join_asks = Multijoueur : {name} veut rejoindre par adresse. Ouvre les contrôles de l'hôte pour le laisser entrer ou le refuser.
 menu.join_asks = En attente de rejoindre : {n}
 menu.join_ask = {name} veut rejoindre par adresse.

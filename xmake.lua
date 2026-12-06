@@ -40,6 +40,12 @@ add_rules("mode.debug", "mode.releasedbg")
 add_rules("plugin.vsxmake.autoupdate")
 
 add_requires("enet v1.3.18")  -- pinned: a new enet release must not slip into a release build unnoticed
+-- the encryption of connections over UDP and the password's key (common/LinkCrypto.h, common/JoinProof.h). Pinned to
+-- one release, whose source tarball xmake-repo's package checks by SHA-256 (1.0.22's is
+-- adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349, as on the release's GitHub page). Always built here
+-- from that source: build = true takes no prebuilt binary from xmake's mirror, system = false no copy installed on the
+-- machine. On Linux its configure script runs (autoconf, automake, libtool and pkg-config, from the system).
+add_requires("libsodium 1.0.22", { build = true, system = false })
 
 -- keep the build machine's paths (and so the user name) out of the binaries: __FILE__ loses the
 -- project directory, and the .pdb is referred to by name only
@@ -102,7 +108,7 @@ target("F4MPCommon")
     add_includedirs("common", { public = true })
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/SharedRoll.h
     analyze()
-    add_packages("enet", { public = true })
+    add_packages("enet", "libsodium", { public = true })
     if is_plat("windows") then
         add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
         -- the call guard's thunk (common/CallGuard.h), assembled by MSVC's ml64; a build without it (xwin) has no guard

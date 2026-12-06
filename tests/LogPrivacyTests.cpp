@@ -5,7 +5,7 @@
 
 #include "ServerFixture.h"
 
-#include "Net.h"
+#include "UdpClient.h"
 #include "Redact.h"
 #include "SourceTree.h"
 #include "net/ModDiff.h"
@@ -272,96 +272,10 @@ namespace
 {
 	// A player's game on this machine, connected to the server's real UDP transport (ENet) the way
 	// the host's own game and the bot connect.
-	class UdpPlayer
+	struct UdpPlayer : UdpClient
 	{
-	public:
-		explicit UdpPlayer(std::uint16_t a_port)
-		{
-			initialized = Net::Initialize();
-			host = initialized ? enet_host_create(nullptr, 1, Protocol::CHANNEL_COUNT, 0, 0) : nullptr;
-			if (host) {
-				ENetAddress address{};
-				enet_address_set_host_ip(&address, "127.0.0.1");
-				address.port = a_port;
-				peer = enet_host_connect(host, &address, Protocol::CHANNEL_COUNT, 0);
-			}
-		}
-
-		~UdpPlayer()
-		{
-			if (peer) {
-				enet_peer_reset(peer);
-			}
-			if (host) {
-				enet_host_destroy(host);
-			}
-			if (initialized) {
-				Net::Shutdown();
-			}
-		}
-
-		UdpPlayer(const UdpPlayer&) = delete;
-		UdpPlayer& operator=(const UdpPlayer&) = delete;
-
-		// Services the connection until a packet of a_type arrives (or a_timeout passes).
-		std::optional<std::vector<std::uint8_t>> WaitFor(std::uint8_t a_type, std::chrono::milliseconds a_timeout = 30s)
-		{
-			const auto until = std::chrono::steady_clock::now() + a_timeout;
-			while (host && std::chrono::steady_clock::now() < until) {
-				ENetEvent event;
-				while (enet_host_service(host, &event, 10) > 0) {
-					if (event.type == ENET_EVENT_TYPE_CONNECT) {
-						connected = true;
-					} else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
-						connected = false;
-						peer = nullptr;
-					} else if (event.type == ENET_EVENT_TYPE_RECEIVE) {
-						std::vector<std::uint8_t> data{ event.packet->data, event.packet->data + event.packet->dataLength };
-						enet_packet_destroy(event.packet);
-						if (!data.empty() && data[0] == a_type) {
-							return data;
-						}
-					}
-				}
-			}
-			return std::nullopt;
-		}
-
-		bool Connect()
-		{
-			const auto until = std::chrono::steady_clock::now() + 30s;
-			while (peer && !connected && std::chrono::steady_clock::now() < until) {
-				WaitFor(0xFF, 20ms);
-			}
-			return connected;
-		}
-
-		void Send(const std::vector<std::uint8_t>& a_packet)
-		{
-			if (peer) {
-				Net::Send(peer, a_packet, true);
-				enet_host_flush(host);
-			}
-		}
-
-		// Quits the way a game does: tells the server, and waits for it to agree.
-		void Leave()
-		{
-			if (!peer) {
-				return;
-			}
-			enet_peer_disconnect(peer, 0);
-			const auto until = std::chrono::steady_clock::now() + 30s;
-			while (peer && std::chrono::steady_clock::now() < until) {
-				WaitFor(0xFF, 20ms);
-			}
-		}
-
-	private:
-		bool      initialized = false;
-		ENetHost* host = nullptr;
-		ENetPeer* peer = nullptr;
-		bool      connected = false;
+		explicit UdpPlayer(std::uint16_t a_port) :
+			UdpClient("127.0.0.1", a_port) {}
 	};
 
 	// Waits for the server's log to have a line holding a_text.

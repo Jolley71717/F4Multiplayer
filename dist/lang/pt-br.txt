@@ -590,6 +590,7 @@ reject.join_refused = O anfitrião não deixou você entrar
 reject.join_timeout = O anfitrião não respondeu a tempo. Tente de novo mais tarde.
 reject.too_many = Senhas erradas demais vindas do seu endereço. Tente de novo em alguns minutos.
 session.join_waiting = Multijogador: esperando o anfitrião deixar você entrar
+session.server_unproven = Multijogador: o servidor não provou que conhece a senha do anfitrião, então você não entrou. Confira o endereço com o anfitrião.
 session.join_asks = Multijogador: {name} quer entrar pelo endereço. Abra os controles do anfitrião para deixar entrar ou recusar.
 menu.join_asks = Esperando para entrar: {n}
 menu.join_ask = {name} quer entrar pelo endereço.

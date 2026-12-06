@@ -590,6 +590,7 @@ reject.join_refused = 主機沒有讓你加入
 reject.join_timeout = 主機未及時回應。請稍後再試。
 reject.too_many = 你的位址輸入錯誤密碼次數過多。請幾分鐘後再試。
 session.join_waiting = 多人遊戲：正在等待主機允許你加入
+session.server_unproven = 多人遊戲：伺服器未能證明它知道主機的密碼，因此你沒有加入。請向主機核對位址。
 session.join_asks = 多人遊戲：{name} 想透過位址加入。開啟主機控制以允許或拒絕。
 menu.join_asks = 等待加入：{n}
 menu.join_ask = {name} 想透過位址加入。

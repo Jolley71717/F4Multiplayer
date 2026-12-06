@@ -10,6 +10,8 @@ namespace
 {
 	// How long a connection may take to come up before the friend is told nothing answered (and it goes on trying).
 	constexpr auto CONNECT_DEADLINE = 8s;
+	// How often a line may say that packets failed the encrypted link's check (common/SecureLink.h).
+	constexpr auto FORGED_LOG_INTERVAL = 60s;
 
 	// One name lookup, on a thread of its own: getaddrinfo can block for a long time on a name that does not resolve, and the
 	// game's thread joins this one when the player leaves or joins elsewhere. The thread holds only this.
@@ -86,14 +88,20 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 	host->maximumPacketSize = 1024 * 1024;
 	enet_peer_timeout(peer, 0, 10000, 20000);
 
-	bool       connected = false;
-	Failure    failure = Failure::kNone;  // set only when the connection ends by itself, not by our Disconnect
-	const auto started = std::chrono::steady_clock::now();
+	// The connection is up for the game once its encrypted link is (common/SecureLink.h): ENet's connection comes first,
+	// then the handshake. Before it the server can only refuse us (a version's refusal, which the game shows).
+	SecureLink::ClientLink link;
+	bool                   enetUp = false;
+	bool                   connected = false;
+	bool                   heard = false;  // the server said anything (a refusal before the link): it answered
+	Failure                failure = Failure::kNone;  // set only when the connection ends by itself, not by our Disconnect
+	const auto             started = std::chrono::steady_clock::now();
+	auto                   forgedLogged = started - FORGED_LOG_INTERVAL;
 	while (!stopRequested) {
 		auto pending = TakeOutgoing();
 		if (connected) {
 			for (const auto& packet : pending) {
-				Net::Send(peer, packet.data, packet.reliable);
+				Net::Send(peer, link, packet.data, packet.reliable);
 			}
 		}
 
@@ -101,16 +109,39 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 		while (enet_host_service(host, &event, 2) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				connected = true;
-				status = Status::kConnected;
-				Push({ Event::Type::kConnected, {} });
+				{
+					enetUp = true;
+					const auto start = link.Start();
+					if (start.empty()) {
+						REX::ERROR("NetClient: the connection's encryption could not start");
+						stopRequested = true;
+						break;
+					}
+					for (const auto& packet : start) {
+						Net::SendRaw(peer, Protocol::CHANNEL_RELIABLE, packet, true);
+					}
+				}
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
-				Push({ Event::Type::kPacket, { event.packet->data, event.packet->data + event.packet->dataLength } });
-				enet_packet_destroy(event.packet);
+				{
+					auto step = link.Receive(event.channelID, { event.packet->data, event.packet->dataLength });
+					enet_packet_destroy(event.packet);
+					if (step.opened) {
+						connected = true;
+						const auto& binding = link.Binding();
+						SetChannelBinding({ binding.begin(), binding.end() });
+						status = Status::kConnected;
+						Push({ Event::Type::kConnected, {} });
+					}
+					if (step.packet) {
+						heard = true;
+						Push({ Event::Type::kPacket, std::move(*step.packet) });
+					}
+				}
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
-				failure = connected ? Failure::kLost : Failure::kNoAnswer;
+				failure = connected || heard ? Failure::kLost : Failure::kNoAnswer;
+				enetUp = false;
 				connected = false;
 				stopRequested = true;
 				break;
@@ -118,13 +149,19 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 				break;
 			}
 		}
+		if (const auto now = std::chrono::steady_clock::now(); now - forgedLogged >= FORGED_LOG_INTERVAL) {
+			if (const auto forged = link.TakeForged(); forged != 0) {
+				REX::WARN("NetClient: dropped {} packets that failed the connection's check", forged);
+				forgedLogged = now;
+			}
+		}
 		if (!connected && failure == Failure::kNone && std::chrono::steady_clock::now() - started > CONNECT_DEADLINE) {
-			failure = Failure::kNoAnswer;
+			failure = heard ? Failure::kLost : Failure::kNoAnswer;
 			stopRequested = true;
 		}
 	}
 
-	if (connected) {
+	if (enetUp) {
 		enet_peer_disconnect(peer, 0);
 		// Give the server a moment to hear about it, so others see us leave immediately.
 		ENetEvent event;

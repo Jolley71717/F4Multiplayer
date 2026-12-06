@@ -590,6 +590,7 @@ reject.join_refused = Der Host hat dich nicht hereingelassen
 reject.join_timeout = Der Host hat nicht rechtzeitig geantwortet. Versuche es später erneut.
 reject.too_many = Zu viele falsche Passwörter von deiner Adresse. Versuche es in ein paar Minuten erneut.
 session.join_waiting = Multiplayer: Warte darauf, dass der Host dich hereinlässt
+session.server_unproven = Multiplayer: Der Server hat nicht bewiesen, dass er das Passwort des Hosts kennt, daher bist du nicht beigetreten. Prüfe die Adresse mit dem Host.
 session.join_asks = Multiplayer: {name} möchte per Adresse beitreten. Öffne die Host-Steuerung, um die Person hereinzulassen oder abzuweisen.
 menu.join_asks = Wartet auf Beitritt: {n}
 menu.join_ask = {name} möchte per Adresse beitreten.

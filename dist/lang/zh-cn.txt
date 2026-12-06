@@ -590,6 +590,7 @@ reject.join_refused = 主机没有让你加入
 reject.join_timeout = 主机未及时回应。请稍后再试。
 reject.too_many = 你的地址输入错误密码次数过多。请几分钟后再试。
 session.join_waiting = 多人游戏：正在等待主机允许你加入
+session.server_unproven = 多人游戏：服务器未能证明它知道主机的密码，因此你没有加入。请向主机核对地址。
 session.join_asks = 多人游戏：{name} 想通过地址加入。打开主机控制以允许或拒绝。
 menu.join_asks = 等待加入：{n}
 menu.join_ask = {name} 想通过地址加入。

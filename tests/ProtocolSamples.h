@@ -381,6 +381,7 @@ namespace ProtocolSamples
 			{ { 7, "Alice" }, { 9, "ÐÐµÐ¹Ñ" } } }), D(DecodeHostInfo) });
 		s.push_back({ "Challenge", Encode(Challenge{ std::vector<std::uint8_t>(CHALLENGE_SALT_SIZE, 0x11), std::vector<std::uint8_t>(CHALLENGE_NONCE_SIZE, 0x22) }), D(DecodeChallenge) });
 		s.push_back({ "JoinWait", Encode(JoinWait{}), D(DecodeJoinWait) });
+		s.push_back({ "PasswordProof", Encode(PasswordProof{ std::vector<std::uint8_t>(PROOF_SIZE, 0x33) }), D(DecodePasswordProof) });
 		s.push_back({ "LoadOrder", Encode(LoadOrder{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" }, { "HDTextures.esm" } }), D(DecodeLoadOrder) });
 		for (const auto type : { MT::kReportDrop, MT::kDropPlaced }) {
 			s.push_back({ "Drop", Encode(MakeDrop(), type), D(DecodeDroppedItem) });
@@ -557,6 +558,7 @@ namespace ProtocolSamples
 		case MT::kWelcome:
 		case MT::kChallenge:
 		case MT::kJoinWait:
+		case MT::kPasswordProof:
 		case MT::kSessionWorld:
 		case MT::kSessionRules:
 		case MT::kRollLives:
