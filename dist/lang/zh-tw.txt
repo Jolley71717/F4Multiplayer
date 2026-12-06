@@ -19,6 +19,7 @@ session.disconnected = 多人連線：已斷線
 session.hosting_cant_join = 多人連線：你正在擔任主機，所以無法加入好友。請先在 {key} 選單中選擇「停止擔任主機」。
 session.host_waits_for_world = 多人連線：本遊戲設為擔任主機（F4Multiplayer.ini 中的 bHost = true），所以無法加入好友。請在 {key} 選單中選擇「停止擔任主機」，或將 bHost 設為 false。
 session.host_off_unfinished = 多人連線：上次主機還沒啟動完遊戲就關閉了，所以這次不會自動擔任主機。要擔任主機，請在 {key} 選單中選擇「建立房間」。
+session.call_guard = 多人連線：遊戲中載入的某個東西破壞了對 Windows 或 Steam 的呼叫（{call}）；本模組已修復。如果在擔任主機或加入時遊戲當機，本模組的日誌會寫明是什麼攔截了這個呼叫。
 session.host_off_after_crash = 多人連線：上次在沒有其他人加入的主機過程中遊戲當機了，所以這次不會自動擔任主機。要擔任主機，請在 {key} 選單中選擇「建立房間」。
 session.no_answer = 多人遊戲:該位址沒有回應。請檢查位址、主機是否正在開房,以及對方的防火牆和路由器是否放行UDP連接埠{port}。會繼續嘗試。
 session.bad_name = 多人遊戲:找不到該名稱。請檢查拼寫。

@@ -40,6 +40,7 @@ namespace Text
 		// At launch, when bHost went off because the last launch closed while hosting started (net/HostStart.h): the start is
 		// remembered once it works, so a crash in it no longer hosts again at every launch.
 		{ "session.host_off_unfinished", "Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the {key} menu to host." },
+		{ "session.call_guard", "Multiplayer: something loaded in the game broke a call into Windows or Steam ({call}); the mod repaired it. If the game crashes when hosting or joining, the mod's log names what hooks that call." },
 		{ "session.host_off_after_crash", "Multiplayer: the game crashed last time while hosting with nobody else in, so this game won't host on its own. Pick Host a session in the {key} menu to host." },
 		{ "session.no_answer", "Multiplayer: no answer from that address. Check the address, that the host is hosting, and that their firewall and router let UDP port {port} in. Trying again." },
 		{ "session.bad_name", "Multiplayer: the name could not be found. Check the spelling." },

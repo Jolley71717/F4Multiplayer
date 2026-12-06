@@ -21,6 +21,7 @@ session.disconnected = Multiplayer: rozłączono
 session.hosting_cant_join = Multiplayer: hostujesz grę, więc nie możesz dołączyć do znajomych. Najpierw wybierz Zakończ hostowanie w menu {key}.
 session.host_waits_for_world = Multiplayer: ta gra jest ustawiona na hostowanie (bHost = true w F4Multiplayer.ini), więc nie może dołączyć do znajomych. Wybierz Zakończ hostowanie w menu {key} albo ustaw bHost = false.
 session.host_off_unfinished = Multiplayer: ostatnio hostowanie nie zdążyło się uruchomić (gra zamknęła się wcześniej), więc ta gra nie zacznie hostować sama. Wybierz Hostuj sesję w menu {key}, aby hostować.
+session.call_guard = Multiplayer: coś wczytanego w grze zepsuło wywołanie Windows lub Steam ({call}); mod je naprawił. Jeśli gra ulega awarii przy hostowaniu lub dołączaniu, log moda podaje, co przechwytuje to wywołanie.
 session.host_off_after_crash = Multiplayer: ostatnio gra uległa awarii podczas hostowania, gdy nikt inny nie dołączył, więc ta gra nie zacznie hostować sama. Wybierz Hostuj sesję w menu {key}, aby hostować.
 session.no_answer = Multiplayer: brak odpowiedzi z tego adresu. Sprawdź adres, czy host prowadzi grę i czy jego zapora oraz router przepuszczają port UDP {port}. Próby trwają.
 session.bad_name = Multiplayer: nie znaleziono tej nazwy. Sprawdź pisownię.
