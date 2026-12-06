@@ -28,9 +28,12 @@
 #               Under 5 s (StateBuffer::STALE_AFTER): past it the host's game deletes the stand-in and makes a new one when the
 #               VM's states come back, and the raider loses its target (2026-12-05, an 8 s stall)
 #   takeover    the VM's player shoots the raider (dev click; the VM's game takes it over): the VM's copy acts from then on
-#   save-vm     (not in the default PHASES) the VM's game saves (console save SAVE_NAME, one throwaway save overwritten each
-#               run): its copy is let go of for the save and mirrored again after it, never acting. The host's raider's
-#               blows struck meanwhile must be taken (ignored= stays 0), not counted as the bug's moments
+#   save-vm     (not in the default PHASES) the VM's player quick saves (a real F5, as a player saves; the game's own
+#               quick save, as the other F5 repros make): its copy is let go of for the save and mirrored again after it, never
+#               acting. The host's raider's blows struck meanwhile must be taken (ignored= stays 0), not counted as the bug's
+#               moments. Not a console save: one run inside the console's queued command crashed the VM's game twice right
+#               after the save (2026-12-05: an evp the mod queued as the copy was let go of for the save moved the engine's
+#               console queue under the command it was running; lib.sh rquicksave). A phase whose save was not written is VOID
 # A drop of health with no report taken between two reads is the VM's own copy's blow; one with a report taken is the
 # host's. Each phase's line: health lost, reports taken/ignored (and the health they cost, dealt=), the VM's own copies' blows
 # (npcBlowsOnUs=, or the drops with no report on a build without it), and the reads between which BOTH kinds landed while
@@ -47,7 +50,6 @@ cd "$(dirname "$0")" || exit 2
 CELL=${CELL:-CorvegaAssemblyPlant01}; RAIDER=${RAIDER:-0007BCF4}; PHASE=${PHASE:-15}; STALL=${STALL:-8}; STALL_VM=${STALL_VM:-4}
 NEAR=${NEAR:-400}; PHASE_TRIES=${PHASE_TRIES:-2}
 PHASES=${PHASES:-plain stall-host plain stall-vm plain takeover}
-SAVE_NAME=${SAVE_NAME:-f4mp_repro_npc_blow_once}
 RAIDERS=0001CBED   # RaiderFaction
 AV_HEALTH=000002D4
 run_cap 1200
@@ -185,7 +187,9 @@ phase() {
 		say "  the VM's player shot the raider $k time(s) (dev turnto and click: real fire; it was held still for them: setrestrained); who runs it now: player $o (2 = the VM's game)"
 		[ "$o" = 2 ] || say "  note: the VM's game did not take the raider over"
 		;;
-	save-vm) say "  the VM's game saves (console save $SAVE_NAME: a throwaway save, overwritten each run)"; (dc vm "console save $SAVE_NAME" >/dev/null &) ;;
+	save-vm)
+		# in the background, as the phase reads on through the save; its line is looked for after the phase
+		say "  the VM's player quick saves (a real F5)"; rmark vm save; (rkey vm $VK_F5 80 &) ;;
 	esac
 	CALL_PH+=("$PH_N")   # this call's restoreav opens its stretch of the VM's log (the explosions count below)
 	local hp_a=$h0 n_a=$n0
@@ -226,6 +230,9 @@ phase() {
 	PH_NAMES[PH_N]=$name; PH_ONCE[PH_N]=$once
 	# A save's copy reads as acting for the frames it is let go of, never acting: its reports are taken by design, no bug's moment
 	if [ "$name" = save-vm ]; then
+		local saved; saved=$(rsince vm save | grep -E 'Save: .* written \(' | tail -1 | cut -c1-160)
+		[ -n "$saved" ] || verdict VOID "the VM's quick save (a real F5) was not written in the save phase: it tested nothing (key: $(dc vm focus | cut -c1-80))"
+		say "  save-vm: $saved"
 		SAVE_IGNORED=$((SAVE_IGNORED + i1 - i0))
 	else
 		[ "$both" -gt 0 ] && [ "$ownb" -gt 0 ] && BUG=$((BUG + both))

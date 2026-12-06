@@ -15,12 +15,12 @@
 # (console setpos, set-up: hostile copies near the traveller stop the travel, "enemies nearby"); the VM's game places RAIDERS raiders
 # round its player (dev spawnenemies, set-up, their health raised by console modav); once the host has copies, the host travels by
 # the Pip-Boy's map (map_travel, below: the pad only, learned once from the VM's screen) to Red Rocket Truck Stop: its autosave,
-# then the loading screen. After WAIT s (Puppets' idle refresh: 0.29.0 crashed 5 s after the save) a console save sweeps the forms'
+# then the loading screen. After WAIT s (Puppets' idle refresh: 0.29.0 crashed 5 s after the save) a quick save (a real F5) sweeps the forms'
 # map (SaveGuard's "the forms' map holds ... freed memory" names an entry left dangling). The raiders are removed.
 # REPRO: YES when the host's game dies, or its log says the forms' map holds freed memory, after a round whose travel kept a copy
 # through its save; NO when every such round left nothing dangling (on a build with the fix its log says "was let go of by the
 # engine meanwhile" for each copy so let go of); VOID when no round's travel kept a copy through its save.
-# Saves made: kc810_<round> in the host's own saves (console save), the travel's autosave.
+# Saves made: the host's quick save each round (a real F5; not a console save, lib.sh rquicksave), the travel's autosave.
 # Known limit (2026-12-04, 0.29.1 and the fix): Red Rocket is close to Sanctuary; on the rig its travel kept 6 copies through the
 # save with the flag on for the whole loading screen (7-12 s, as in #810), but their cell stayed loaded, so nothing was freed. A farther marker
 # must be one the save has discovered (console tmm 1 shows markers but they could not be travelled to here).
@@ -97,8 +97,8 @@ for round in $(seq 1 "$ROUNDS"); do
 	[ "$k" -ge 1 ] && KEPT=$((KEPT + 1))
 	LETGO=$((LETGO + lg))
 	rmark host sv$round
-	dc host "console save kc810_$round" >/dev/null
-	sleep 6
+	rquicksave host || say "round $round: the host's quick save (a real F5) was not written in 20 s"
+	sleep 2
 	host_alive || { rkeep host kept-copy-travel; rkeep vm kept-copy-travel; verdict YES "round $round: the host's game died at the save after the travel (its sweep of the forms' map)"; }
 	bk=$(rsince host sv$round | grep -cE "SaveGuard: the forms' map holds [0-9A-F]{8} at [0-9A-F]+, freed memory")
 	[ "$bk" -gt 0 ] && { BROKEN=$((BROKEN + bk)); rsince host sv$round | grep -E "freed memory" | cut -c1-260 | head -4 | while read -r l; do say "  host: $l"; done; }
