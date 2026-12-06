@@ -1799,6 +1799,9 @@ distinct ones:
 | `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,625,852 | 41 | 1 min 57 s |
 | `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `workpins`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | 2,148 | 16 steps | 1 s |
 | `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | 18,656 | 32 | 2 s |
+| `SavePath_TravelLoad` | as `Travel`, 1 load, without `NoDanglingForm` | violates `NoCrash` | violates `NoCrash` | 5,290 | 17 steps | 1 s |
+| `SavePath_FixPrune` | as `TravelLoad`, and fix `prune` (not `replay`) | pass | pass | 5,496 | 21 | 1 s |
+| `SavePath_PruneNoReplay` | as `FixPrune`, 2 saves | violates `NoCrash` | violates `NoCrash` | 13,205 | 22 steps | 1 s |
 | `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 7,405,229 drawn | - | 2 min 19 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
@@ -2041,6 +2044,28 @@ off, each kept ref whose id is no longer the one it was kept under (`ThroughSave
 that id and given the engine's two steps again, `RemoveFromDataStructures` and `SetFormID`: out of the map, its record
 dropped, its id given back. Every model that passed, and `OffMain` and `MainReleaseLoad` (whose findings it would hide
 otherwise), runs with it.
+
+Finding 7 (GitHub #829): the load calls into the entry finding 6 leaves. `SavePath_TravelLoad`, `NoCrash`, 17 steps, with
+every fix 0.29.0 has: finding 6's trace (a fast travel's autosave on the save's own thread, the old cell letting go of
+the kept stand-in under the flag, the next frame taking the flag off late and freeing it, its entry left), then a load.
+The load looks forms up by id on its own thread and calls into what the map gives; `Load` now crashes on any entry of
+ours that is freed memory read as such (`junk`). #829's joiner log is that trace step by step: the autosave of a fast
+travel on thread 7968, not the main thread ("the main thread took the stand-ins out for the save"); "2 reference(s) kept
+through a save still had the temporary flag, with no end of the save told; taken off now" 8 s later; the next save's
+sweep found the stand-in's entry freed ("kept through save 3 of this run ... at this very address"; vtable
+`42083400C40C6500`, not canonical); 94 s later the joiner loaded a save and crashed on the load's thread at
+`Fallout4.exe+109A8F4`, reading `0xFFFFFFFFFFFFFFFF`: `GameScript::HandlePolicy` (vtable slot 10,
+`GetHandleScriptsMovedFrom`, +109A8B0, id 2249978) looked an inventory item's container up by id (`GetFormByNumericID`,
++311B80) and called `AsReference` (`call [rdx+0x198]`) through that vtable, for the Papyrus VM (`call [rax+0x50]` on
+the VM's handle policy at +212A9F0, id 2315266). A call through a non-canonical address faults with
+`0xFFFFFFFFFFFFFFFF` as the address read.
+
+`SavePath_FixReplay` (0.29.2) passes with the load reading the map: the entry is never left. Fix `"prune"`
+(`SaveGuard::TakeOutBroken`, `PruneBroken`) covers the load whatever left the entry: an entry under a created id whose
+form has no game vtable (and none of any module's) is taken out of the map with the engine's own removal, by every save's
+sweep and as the last step before a load. `SavePath_FixPrune` (no `"replay"`) passes `NoCrash`; `SavePath_PruneNoReplay`
+(two saves) shows why it is not enough alone: a freed stand-in whose first word still reads as a game vtable passes
+`LiveForm`, stays in the map and is read by the next save's sweep. The models with every fix run with both.
 
 ### The autosave-only interleaving most likely behind #756, and a rig repro
 
