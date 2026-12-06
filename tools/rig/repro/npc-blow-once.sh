@@ -56,8 +56,10 @@ need_session
 hp() { local v; v=$(dc vm "av 00000014 $AV_HEALTH"); awk -v v="$v" 'BEGIN { if (v ~ /^-?[0-9.]+$/) printf "%.1f", v }'; }
 standin_of() { dc "$1" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2; }
 # ns: taken ignored dealt blows blowDamage puppetHitsOnUs ("-" for a field the build has not)
+# Asked again (up to 8 times, 1 s apart) while the answer has no hit counts: during the VM's save one came back without them,
+# read as "none of the fields", and the phase's sums failed (2026-12-05)
 ns() {
-	local s; s=$(dc vm 'net status')
+	local s k; for k in 1 2 3 4 5 6 7 8; do s=$(dc vm 'net status'); grep -q 'hits: taken=' <<<"$s" && break; sleep 1; done
 	local t i d b
 	t=$(grep -oE 'hits: taken=[0-9]+' <<<"$s" | cut -d= -f2); i=$(grep -oE ' ignored=[0-9]+ (dealt|mult)=' <<<"$s" | head -1 | grep -oE '[0-9]+')
 	d=$(grep -oE ' dealt=[0-9.]+' <<<"$s" | head -1 | cut -d= -f2); b=$(grep -oE 'npcBlowsOnUs=[0-9]+/[0-9.]+' <<<"$s" | cut -d= -f2)
@@ -66,6 +68,13 @@ ns() {
 }
 # num <word>: the word when it is a whole number, else 0 (a field the build has not)
 num() { [[ $1 =~ ^[0-9]+$ ]] && echo "$1" || echo 0; }
+# snap: the VM player's health (SH) and its hit counts (SN) read together: the counts, the health, the counts again, until the
+# two count reads agree (up to 5 tries), so no report lands between the health and its counts. A report taken between a phase's
+# health read and its counts read was once a drop "with no report" (2026-12-05, 19:13:58)
+snap() {
+	local a b k; for k in 1 2 3 4 5; do a=$(ns); SH=$(hp); b=$(ns); [ "$a" = "$b" ] && [ -n "$SH" ] && break; done
+	SN=$b
+}
 acts() { local m; m=$(dc vm "mirror $RAIDER"); grep -q 'mirror=true' <<<"$m" && grep -q 'registered=true' <<<"$m" && echo puppet || echo acts; }   # registered: a puppet mirrored from the runner's states
 
 say "set-up: both games to SanctuaryExt, then the host's game to $CELL first and the VM's after (console coc), so the host's runs the raiders"
@@ -156,7 +165,7 @@ phase() {
 	local name=$1 h0 h1 n0 n1 a end lost=0 own=0 both=0 rep=0
 	local f=$REPRO_OUT/phase-$name-$SECONDS.tsv
 	dc vm 'console player.restoreav health 10000' >/dev/null; sleep 0.3
-	h0=$(hp); n0=$(ns); end=$((SECONDS + PHASE))
+	snap; h0=$SH; n0=$SN; end=$((SECONDS + PHASE))
 	case "$name" in
 	stall-host) say "  the host's main thread held $STALL s (dev stall)"; (dc host "stall $STALL" >/dev/null &); end=$((end + STALL)) ;;
 	stall-vm) say "  the VM's main thread held $STALL_VM s (dev stall)"; (dc vm "stall $STALL_VM" >/dev/null &); end=$((end + STALL_VM)) ;;
@@ -175,7 +184,7 @@ phase() {
 	local hp_a=$h0 n_a=$n0
 	while [ $SECONDS -lt "$end" ]; do
 		sleep 0.25
-		h1=$(hp); n1=$(ns); a=$(acts)
+		snap; h1=$SH; n1=$SN; a=$(acts)
 		[ -n "$h1" ] || continue
 		printf '%s\t%s\t%s\t%s\n' "$(date +%T.%N | cut -c1-12)" "$h1" "$n1" "$a" >> "$f"
 		local dt dh ob
@@ -187,8 +196,8 @@ phase() {
 		if [ "$a" = acts ] && [ "$dt" -gt 0 ]; then both=$((both + dt)); fi
 		hp_a=$h1; n_a=$n1
 	done
-	lost=$(awk -v a="$h0" -v b="$(hp)" 'BEGIN { printf "%.0f", a - b }')
-	read -r t0 i0 d0 b0 bd0 p0 <<<"$n0"; read -r t1 i1 d1 b1 bd1 p1 <<<"$(ns)"
+	snap; lost=$(awk -v a="$h0" -v b="$SH" 'BEGIN { printf "%.0f", a - b }')
+	read -r t0 i0 d0 b0 bd0 p0 <<<"$n0"; read -r t1 i1 d1 b1 bd1 p1 <<<"$SN"
 	local dealt="-" blows="-"
 	[ "$d0" != - ] && dealt=$(awk -v a="$d0" -v b="$d1" 'BEGIN { printf "%.0f", b - a }')
 	[ "$b0" != - ] && blows="$((b1 - b0)) ($(awk -v a="$bd0" -v b="$bd1" 'BEGIN { printf "%.0f", b - a }') health)"
