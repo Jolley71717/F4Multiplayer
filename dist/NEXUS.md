@@ -47,7 +47,7 @@ If someone can't use Steam, they can join by the host's address from the F1 menu
 [size=4][b]It's an alpha[/b][/size]
 Back up your saves before you play, or keep a separate save just for co-op. Some things aren't shared yet and you will run into bugs.
 
-If something breaks, please tell me on GitHub with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url]. Attach your log file. It's in Documents\My Games\Fallout4\F4SE and it's called F4Multiplayer.log. If the game crashed, there's a crash file in the same folder that I'd like to see too. A log from your friend's game helps too.
+If something breaks, please tell me on GitHub with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url]. Attach your log file. It's in Documents\My Games\Fallout4\F4SE and it's called F4Multiplayer.log. If the game crashed, I'd also like the crash file from the same folder. A log from your friend's game helps too.
 
 Updates come to Nexus in batches. GitHub gets each new build first.
 
