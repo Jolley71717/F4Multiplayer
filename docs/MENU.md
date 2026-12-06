@@ -85,18 +85,6 @@ password (as your ini has it) or that there is none, and how many players are ba
   under *Password* in the panel's settings. There's no typing with a gamepad, or in the message box: the box has only *New password*.
 - *Banned (N)*: the bans, newest first, by name while the server that banned them still runs, and
   by a short alias (`~3fa2c1`) and date after; pressing one lifts it, and *Unban everyone* lifts all.
-- *Allowed addresses: every address* or *Allowed addresses: N*: who may join by address (`sAllowedAddresses`,
-  `common/AddressAllowList.h`). Its page lists the entries masked (`203.0.113.x`, `198.51.100.x/24`), whole while
-  *Show the addresses (hold)* is held, as the join page's recent addresses are. *Add an address* opens a dialog like
-  the address one, taking digits, dots and one `/` (Ctrl+V pastes the clipboard's first line); a bad entry says so in
-  the dialog and nothing is saved. Choosing an entry takes it off; the last one, and *Let every address join*, ask
-  first, since an empty list lets every address in. Each change is written to the ini and handed to our own server in
-  the same process (`Server::SetAllowedAddresses`, no message on the network), which takes it on its next tick: a UDP
-  connection from an address off the list is dropped as it connects, before it has a player id or any packet of
-  its is read, and logged masked at most once a minute per address. This PC and Steam friends are never kept out;
-  players already in stay. The message box can't type, so there the page only takes entries off and turns the list
-  off. There is no "always allow this address" on a joiner's *Let in* page: the host's game never learns a joiner's
-  address, and while the list is on, only addresses on it get as far as asking.
 
 Each command goes to your own server (`kHostCommand`, protocol 42) and the page after it waits for
 its answer (`kHostInfo`), up to a second, so it shows what is true. The server takes these only
