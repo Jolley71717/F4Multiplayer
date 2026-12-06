@@ -23,7 +23,7 @@ run-name: Tests ${{ github.event_name == 'pull_request' && format('PR {0}', gith
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, next-1.0]
   push:
     # ci-tmp: snapshots that tools build by hand; vet-runner: main's commit, for vet.yml (as in build.yml)
     branches-ignore: ["ci-tmp/**", vet-runner]

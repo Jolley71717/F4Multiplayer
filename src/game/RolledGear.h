@@ -47,7 +47,9 @@
 // holds unmarked for a marked one). A marked piece the owner only carries is swapped for an unmarked one rather than taken
 // off: the engine puts its outfit's items back on. The marked pieces are given before anything is taken (Order), so the copy
 // never holds none of them in between. Which outfit's mark: MarkOutfit. What a dressing gave, and what the copy held of the
-// owner's at a dressing, is its own from then on (Matched, Given): a pickpocket's take is never given back. A copy given up
+// owner's at a dressing, is its own from then on (Matched, Given): a pickpocket's take is never given back. It is never
+// taken or given again, only taken off (kept in its pockets) where the owner's NPC now wears another, unless it has an
+// outfit's mark (a gun matched at the first dressing kept the slot for good: the owner's next gun was never put on). A copy given up
 // on loses what the engine rolled on top, all but its last marked item (Leftovers).
 // The one gear an NPC spends is its throwables (a grenade, a mine, a molotov): a copy holds no more of one than its owner's
 // NPC (Owner::counts, Plan::trim), and none once the owner's has thrown its last, its own or given ones included (Held::spent).
@@ -177,7 +179,7 @@ namespace RolledGear
 		std::optional<std::vector<Protocol::ItemMod>> mods;
 		bool outfit = false;     // a stack of it carries the mark of the copy's outfit (ExtraOutfitItem, MarkOutfit's)
 		bool otherMark = false;  // a stack of it carries another outfit's mark (its sleep outfit's, an old outfit's)
-		bool given = false;      // an earlier dressing gave it (Rollable's a_given): only ever swapped for a marked one of itself
+		bool given = false;      // an earlier dressing gave it or matched it (Rollable's a_given): only ever taken off, or swapped for a marked one of itself
 		std::uint32_t count = 1;  // how many of it, its stacks together
 		// A throwable its own lists can give (Reach::Has: a grenade, a mine, a molotov), the gear an NPC spends: taken when its
 		// owner's NPC has none, given or matched or not (a thrown molotov is gone), and held no more of than the owner's.
@@ -303,7 +305,18 @@ namespace RolledGear
 				continue;
 			}
 			if (!ours(held.item)) {
-				continue;  // its own: nothing this game's roll gave it, or what a dressing gave it or found it holding
+				// Its own: nothing this game's roll gave it, or what a dressing gave it or found it holding (Held::given),
+				// never taken or given. One of the latter is of the owner's roll, though, and worn where the owner's NPC
+				// now wears another (it drew another gun, or put this one away) is only taken off, kept in its pockets,
+				// so the owner's goes on in its place. Kept on, it filled the slot for good: the owner's new gun was
+				// never given or put on (Johnny D. kept his pipe gun in a friend's game whatever the host's drew), and
+				// the plan was empty, so the 2 s look and `gear` said it matched. Not one with an outfit's mark: the
+				// engine puts its outfit's items back on.
+				if (held.given && held.worn && !ownerWears(held.item) && !held.outfit && !held.otherMark && a_wearable(held.item) &&
+					(a_slots(held.item) & unmatched) == 0) {
+					plan.unequip.push_back(held.item);
+				}
+				continue;
 			}
 			if (!ownerHas(held.item)) {
 				if (held.worn && (a_slots(held.item) & unmatched) != 0) {
@@ -532,6 +545,62 @@ namespace RolledGear
 		}
 		std::ranges::sort(out);
 		out.erase(std::unique(out.begin(), out.end()), out.end());
+		return out;
+	}
+
+	// What a copy wears that still differs from its owner's NPC with no rule to say why, when a dressing would change
+	// nothing (Make's plan empty): `gear`'s match= says no for it, so the rig never reads a copy holding another gun as a
+	// match. lacks: the owner's worn items it doesn't wear; extra: what it wears that the owner's doesn't.
+	struct Unexplained
+	{
+		std::vector<std::uint32_t> lacks;
+		std::vector<std::uint32_t> extra;
+
+		[[nodiscard]] bool Empty() const { return lacks.empty() && extra.empty(); }
+	};
+
+	// Make's rules that leave a difference, each by design: what a_wearable says no to (a frame's pieces, armor in a frame,
+	// what was made at runtime); an owner's item the copy doesn't hold and may not be given (Unrolled's, or one a dressing
+	// gave and a player took since: a_rolled says no); a worn item of the copy's that its lists can't give (a_reached says
+	// no: a unique, what this game gave it) or one with an outfit's mark that a dressing gave or matched (the engine puts it
+	// back on), and the owner's worn item in the slots either fills; a worn item of the copy's in a slot where the owner's
+	// wears what it can't have; a quest's item. a_rolled, a_wearable and a_slots as Make's; a_reached(item): Reach::Has.
+	// Anything else is a dressing gone wrong: the 2 s look or `gear` said "match" for a copy whose gun was its owner's
+	// first one, matched and kept for good (Make's given rule, before it put such a gun away).
+	template <class Rolled, class Reached, class Wearable, class SlotsOf>
+	[[nodiscard]] Unexplained Unexplain(const Owner& a_owner, const std::vector<Held>& a_copy, Rolled&& a_rolled, Reached&& a_reached, Wearable&& a_wearable, SlotsOf&& a_slots)
+	{
+		Unexplained out;
+		const auto  ownerWears = [&](std::uint32_t a_item) { return std::ranges::contains(a_owner.worn, a_item); };
+		const auto  heldOf = [&](std::uint32_t a_item) -> const Held* {
+			const auto it = std::ranges::find(a_copy, a_item, &Held::item);
+			return it != a_copy.end() ? &*it : nullptr;
+		};
+		Slots unmatched = 0;
+		for (const auto item : a_owner.worn) {
+			if (!heldOf(item) && !(a_rolled(item) && a_wearable(item))) {
+				unmatched |= a_slots(item);
+			}
+		}
+		Slots own = 0;  // filled by a worn item of the copy's that stays by design
+		for (const auto& held : a_copy) {
+			if (!held.worn || ownerWears(held.item) || !a_wearable(held.item)) {
+				continue;
+			}
+			const bool kept = held.quest || !a_reached(held.item) || (held.given && (held.outfit || held.otherMark)) || (a_slots(held.item) & unmatched) != 0;
+			if (kept) {
+				own |= a_slots(held.item);
+			} else {
+				out.extra.push_back(held.item);
+			}
+		}
+		for (const auto item : a_owner.worn) {
+			const auto held = heldOf(item);
+			if ((held && held->worn) || !a_wearable(item) || (!held && !a_rolled(item)) || (a_slots(item) & own) != 0) {
+				continue;
+			}
+			out.lacks.push_back(item);
+		}
 		return out;
 	}
 

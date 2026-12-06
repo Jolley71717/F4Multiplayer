@@ -52,7 +52,18 @@ namespace SavedCopies
 		kKept,    // a copy this run keeps, or waits to delete: the session's own bookkeeping removes it
 		kOther,   // something that is no copy of ours: another base, no block keyword, a piece linked to a workbench, a drop
 		kOurs,    // the copy the save held: a reference made at run time, of that base, blocked, linked to nothing
+		kClaimable,  // that, in a session, where a report may still claim it (Claimable): left for now, as while its cell isn't loaded
 	};
+
+	// In a session, whether the copy a save held (kOurs) may still be claimed by a report however quiet the building has been:
+	// its cell attached since the cell look last looked (a_cellLooked false), so what waits for that cell hasn't been let into
+	// line yet, or a report still waits near it (a_reportNear). Both looks run once a second on clocks of their own: judged
+	// before the cell look let its report in, the copy was removed, and what our player kept in it went into their pockets,
+	// while the report then made a new copy, empty (specs/tla/CopyStash.tla, finding 1). Out of a session nothing claims it.
+	constexpr Found Claimable(bool a_inSession, bool a_cellLooked, bool a_reportNear)
+	{
+		return a_inSession && (!a_cellLooked || a_reportNear) ? Found::kClaimable : Found::kOurs;
+	}
 
 	// How long a session's building must have been quiet (nothing came from the server, nothing waits in line) before the copies a
 	// save held that no report claimed are known to be the session's no longer: pieces its host scrapped or moved since that save
@@ -132,7 +143,7 @@ namespace SavedCopies
 	// The copies a loaded save named that haven't been settled yet.
 	//
 	// The engine Look asks:
-	//   Found Find(const Entry&)                   what the game holds under the id now
+	//   Found Find(const Entry&)                   what the game holds under the id now (kClaimable: see Claimable)
 	//   bool  Ready(const Entry&, Duration seen)   whether that reference may be deleted now (its 3D in, or seen long enough:
 	//                                              DeferredDelete::Safe), `seen` how long ago it was first found
 	//   void  Remove(const Entry&)                 removes it as a session's end removes a copy
@@ -169,6 +180,10 @@ namespace SavedCopies
 				switch (a_engine.Find(entry)) {
 				case Found::kAbsent:
 					a_entry.seen.reset();  // its cell unloaded again: waited for afresh when it loads
+					return false;
+				case Found::kClaimable:
+					++heldForClaim;
+					a_entry.seen.reset();  // judged once the session's reports for its cell have been tried
 					return false;
 				case Found::kGone:
 					++alreadyGone;
@@ -214,6 +229,7 @@ namespace SavedCopies
 		std::uint32_t KeptBySession() const { return keptBySession; }
 		std::uint32_t NotOurs() const { return notOurs; }
 		std::uint32_t AlreadyGone() const { return alreadyGone; }
+		std::uint32_t HeldForClaim() const { return heldForClaim; }
 
 	private:
 		struct Waiting
@@ -224,6 +240,6 @@ namespace SavedCopies
 		};
 
 		std::vector<Waiting> entries;
-		std::uint32_t        loaded = 0, removed = 0, keptBySession = 0, notOurs = 0, alreadyGone = 0;
+		std::uint32_t        loaded = 0, removed = 0, keptBySession = 0, notOurs = 0, alreadyGone = 0, heldForClaim = 0;
 	};
 }

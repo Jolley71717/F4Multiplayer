@@ -618,6 +618,12 @@ void Server::Run()
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
 	// too) until it dies, its owner's game lets it go, or its owner leaves. Not saved: it is in no save but its owner's.
 	std::unordered_map<std::uint32_t, Protocol::Spawn>    spawns;
+	// The order the spawns were granted in, by spawn id (one held id's number is kept as it is shared on plain): a joiner
+	// hears the spawns held in that order, as everyone else heard them, so every game numbers them alike
+	// (src/game/Encounters.h; specs/tla/README.md, EncounterRuns finding 8). An id no longer held is dropped as a joiner is
+	// welcomed.
+	std::unordered_map<std::uint32_t, std::uint64_t>      spawnOrder;
+	std::uint64_t                                         spawnsGranted = 0;
 	// The latest choice made at each quest terminal row (src/game/TerminalRules.h), whoever made it, and when: told to a
 	// joiner while it is fresh (TERMINAL_CHOICE_LIFE), its maker still here and the row not one set once (the reserves, the
 	// self-destruct: live only), and the joiner's game makes it only where its race is on near that player. Not saved:
@@ -977,6 +983,7 @@ void Server::Run()
 		destructions.clear();
 		objectPlaces.Clear();
 		spawns.clear();
+		spawnOrder.clear();
 		loans.clear();
 		npcEquipment.clear();
 		npcBuilds.Clear();
@@ -2150,10 +2157,23 @@ void Server::Run()
 			}
 		}
 		// The NPCs other games made at runtime and share now: the newcomer places its copies, before it hears who runs them.
+		// In the order they were granted: the newcomer numbers them as they come, and two of a friend's encounter runs
+		// must come in the order every other game had them (a third run between them waits on it: Encounters::Book::Kept).
+		std::erase_if(spawnOrder, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		std::vector<const Protocol::Spawn*> held;
+		held.reserve(spawns.size());
 		for (const auto& [ref, spawn] : spawns) {
 			if (spawn.playerId != a_player.id) {
-				send(a_player.key, Protocol::Encode(spawn, Protocol::MessageType::kSpawned), true);
+				held.push_back(&spawn);
 			}
+		}
+		const auto orderOf = [&](const Protocol::Spawn* a_spawn) {
+			const auto it = spawnOrder.find(a_spawn->refId);
+			return it != spawnOrder.end() ? it->second : 0;
+		};
+		std::ranges::sort(held, [&](const Protocol::Spawn* a_l, const Protocol::Spawn* a_r) { return orderOf(a_l) < orderOf(a_r); });
+		for (const auto* spawn : held) {
+			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
 		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
@@ -4453,6 +4473,7 @@ void Server::Run()
 			return;
 		}
 		spawns[spawn->refId] = *spawn;
+		spawnOrder[spawn->refId] = ++spawnsGranted;
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);

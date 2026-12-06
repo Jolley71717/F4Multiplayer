@@ -691,8 +691,8 @@
   would take off something it wears that the owner's copy does not, and nothing is ever added or
   unequipped (the NPC is a real one of that game and goes into its saves: a settler the host dressed keeps
   the host's armor, and a corpse holds only its own roll, the weapon it dropped as it died put back: below, "What a dying
-  NPC drops"). An NPC in a power armor frame is left alone, and
-  power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
+  NPC drops"). An NPC in a power armor frame is given only what goes in its hands (its weapon, a grenade:
+  `GearPlan::InHands`), and power armor pieces are never put on a body. Where its roll lacks the owner's item it wears its own; the
   one thing it is given is a grenade or mine to hold for a replayed throw, which the throw spends.
 - Rolled gear (0.25.0, `RolledGear.h`, game-free and tested; `Equipment::WearRolled`): the NPC's template is the
   session's (Roll, below), but its outfit's leveled lists, its inventory's lists (its weapon) and each weapon's object
@@ -712,10 +712,13 @@
   from then on (`RolledGear::Rollable`, `RolledGear::Given`, kept for that reference until our copy dies; a report that
   leaves the gear unsaid for a moment keeps it): never given again, taken or swapped. A living NPC's pockets are each
   player's own, so a knife given (or of its own roll), pickpocketed and given again at the next look would be a knife
-  for every visit. The cost: a matched or given item stays the copy's own for as long as it lives, whatever the owner's
-  does with theirs. A weapon the owner's NPC is disarmed of stays on our copy; and a matched piece the copy keeps
-  wearing holds its slot, so a new piece the owner's NPC puts on there later is not given (the copy keeps its own in
-  that slot). Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
+  for every visit. The cost: a matched or given item stays in the copy's pockets for as long as it lives, whatever the
+  owner's does with theirs. It is only taken off: worn where the owner's NPC no longer wears it (it drew another gun, or
+  was disarmed), it goes in its pockets and the owner's goes on (given when its lists can give it), unless it has an
+  outfit's mark (the engine would put it back on). Kept on, it held its slot for good: Johnny D.'s copy at the Atom
+  Cats' garage, whose pipe gun both games had rolled, kept it through every gun the host's Johnny D. drew (rig,
+  2026-12-05; specs/tla NpcGear finding 2). `gear`'s `match=` says no for a copy that wears otherwise than its owner's
+  NPC with no rule to say why (`RolledGear::Unexplain`), not only when a dressing would change something. Forgotten when our copy dies (a death from the owner's game, or ours seen dead). The one exception is what an NPC spends, its throwables (a grenade, a mine, a molotov its lists can
   give): the report says how many of each the owner's copy holds (`NpcEquipment::counts`, in the 0.25.0 part of the
   wire), and our copy holds no more (`RolledGear::Plan::trim`, some of a stack taken out) and none once the owner's has
   thrown its last, given or matched or not (`Held::spent`). More is never given for a count: a pickpocketed grenade
@@ -735,7 +738,11 @@
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
   linked). The copy is dressed when it is mirrored (placed before the report came, loaded again after its cell unloaded)
-  and when a new report comes; one the engine undoes 6 times in a row is given up on until its owner's gear changes, and
+  and when a new report comes. In a power armor frame too, in its hands only (`GearPlan::InHands`: its armor is the
+  frame's, left as it is, and dressed once it is out, as the 2 s look sees it differ): a copy in a frame was left alone
+  once, and kept its own roll's gun for good when it was in its frame before its dressing (an Atom Cat our game
+  placed in power armor, or one whose dressing waited for the engine while MirrorFrames put it in the owner's frame), or
+  when the owner's NPC drew another gun in its frame (a rifle in one game, a shotgun in another: specs/tla NpcGear). One the engine undoes 6 times in a row is given up on until its owner's gear changes, and
   then loses what the engine rolled on top of it last, all but its last marked item (`RolledGear::Leftovers`), so its
   corpse holds no more than the owner's. A corpse keeps what it was dressed in, so the shared loot is the owner's.
   The outfit's mark: the engine marks each item an outfit gave (`ExtraOutfitItem`, the outfit's ID on the stack) and
@@ -1345,13 +1352,27 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   seen in the scan), whose number is below our run's first grant (or our run has none yet), means theirs was first:
   ours is booked for a stop as its actor is seen, before it is offered, and stopped from Spawns' frame, outside the
   actor scan; both games decide alike, so exactly one stops (only the later run ever gives way, whatever each game
-  sees of the other's positions). An encounter's spot is its markers, and a friend's also holds where its actors walk
+  sees of the other's positions). A friend's spawn counts only `RIVAL_SETTLE` (1 s) after it came, so a release already
+  on its way (their save loaded, or they stopped that run) lands first. A friend's run that is itself later than another
+  friend's run near it (three triggers in a chain: `Book::Kept` takes the friends' runs in the server's order, each kept
+  unless an earlier kept run collides with it) is to give way in its own game, so ours waits `CHAIN_WAIT` (5 s) on it
+  before it counts; without the wait the third run gave way to the second, which then gave way to the first, and nothing
+  was left at the third trigger. The welcome lists the spawns the server holds in the order it granted them, so a joiner
+  numbers them as everyone else did. An encounter's spot is its markers, and a friend's also holds where its actors walk
   to: a travelling merchant two cells on still holds the trigger he was rolled at, and the road he is on, so a second
   merchant is not rolled beside him. Never while our player is in a
   conversation or a scene, nor before the world's runs are settled (`Encounters::Holds`, from `Spawns::PlayerInTalk`:
   a stop removes every actor of the run, the speaker among them, whichever the scan is looking at; ours is judged
-  again once they are done, while the window lasts). Past the window ours stays (its player is in it), `OwnMadeNpcAt`
-  keeps covering the same-encounter case, and the encounter quests already running on the session's first in-world
+  again once they are done, and the time talking is not counted by the window, up to `TALK_LIMIT`, 2 minutes a run:
+  `Book::Talking`). Past the window ours stays (its player is in it), except beside an earlier run of the same
+  encounter: a friend's run of the same encounter quest at our trigger (one of its spawns, live or dead, shared within
+  `SAME_SPOT`, 1000 units, of our run's trigger or a marker its aliases hold: `Book::OursMarked`, the same references in
+  every game's run there; a dead one only within `COLLIDE_RANGE` of a live one, as an ended run's dead stay on the
+  book; where the actors stand says nothing, two groups come from opposite sides; a run whose trigger
+  can't be read is judged by where its actors first stood), or
+  of a named character's anywhere in the place, is given way to whatever our window, settled or hurt, since each game
+  would otherwise withhold the other's copies (`OwnMadeNpcAt`, and `BaseOk` for a named character) and each player see
+  only their own NPCs (specs/tla EncounterRuns findings 2, 4, 7, 9, 10 and 11). The encounter quests already running on the session's first in-world
   frame, or the first after a load, are settled, never stopped (`Spawns::SettleRunning` lists them from the data
   handler, `Book::Settle`; every run seen after is fresh): they began before the book could know when, and a
   long-running encounter is not stopped partway for a friend's that came to stand beside it. A link failure is no
@@ -1384,7 +1405,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   once, and raiders vanishing from a player's sights twenty seconds in is worse than two fights side by side. And a run
   one of whose actors has hit its player is never stopped (`Book::OursHurt`, from WorldSync's hit watch through
   `Spawns::OnPlayerHitBy`, drained on Spawns' frame): that player is in the fight, so a friend's encounter beside it
-  runs too. The encounters with an objective (`Encounters::SharesRun`: the 16 checkpoints under attack, RECheckpoint01
+  runs too, unless it is the same encounter at the same spot: then ours gives way and the friend's raiders are placed
+  where ours stood, rather than each player fighting a group the other can't see. The encounters with an objective (`Encounters::SharesRun`: the 16 checkpoints under attack, RECheckpoint01
   to 16, "help the defenders"; the treasure hunts, RETreasureHuntSC01 to 06, a corpse with a note; RESceneKMK01 and 02;
   the add-ons' like them) are also shared by their run, as a radiant is (RadiantSync, the same messages: the server
   relays `kReportRadiantStart` and `kReportRadiantStage` as it does a radiant's, keeping nothing; a game without this
@@ -4871,6 +4893,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   `keptLastSave=`, `flagsTakenOff=`, `flagsTakenOffLate=` (taken off by a safety: the save's end was never told),
   `notKeptFull=`, `notKeptNotOurs=`, `recordsLeft=`; `net status`: `keptThroughSave=` (stand-ins/frame copies) and
   `notKeptForSave=` (stand-ins/NPC copies, each logged with why).
+  A freed form left in the forms' map is taken out of it (`SaveGuard::TakeOutBroken`, `ThroughSave::TakeOutBroken`):
+  every save's sweep, and the last step before every load (`PruneBroken`), finds the entries under created ids whose
+  first word is no vtable of the game's nor an address in any module, tells each, and takes it out with the engine's own
+  removal (+315A70, under the forms' map's lock and the editor ids' map's lock, as `RemoveFromDataStructures` does),
+  then drops any record left under the id. The engine looks forms up by id through that map and calls into what it finds:
+  a load's Papyrus VM did, for an item's container (`HandlePolicy`, +109A8F4, GitHub #829), on an entry a stand-in let go
+  of under the temporary flag had left (fixed at its cause in 0.29.2, `TakeOutLetGo`). `saveguard`: `brokenForms=`,
+  `brokenTakenOut=`.
   A friend's frame is theirs (`FriendFrame.h`, `RemotePlayers::KeepOutOfFrame`, through `Equipment::SetFrameGate`):
   every frame copy the session placed here is kept from our player, whoever used it last (a friend's parked one, the
   one their stand-in wears or got out of, and every copy of a frame their game shares), and they are told whose it is

@@ -26,6 +26,8 @@
 #include "game/CombatReactions.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
+#include "CallGuard.h"
+#include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "game/Compass.h"
 #include "game/ExitInventory.h"
@@ -1759,6 +1761,11 @@ namespace Session
 			CrashWatch::SetSession(hosting ? CrashReport::Session::kHosting : welcomed ? CrashReport::Session::kJoined : CrashReport::Session::kNone,
 				static_cast<std::uint32_t>(RemotePlayers::List().size() + 1));
 		}
+		// A call into Windows or Steam came back with a register changed, which the call guard put back (CallGuard.h): the
+		// player is told once for each such call, as the log is.
+		if (const auto call = CallGuard::TakeUnshown()) {
+			Notify("session.call_guard", { { "call", *call } });
+		}
 		// Each stretch below is a part of the dev channel's `perf`, the packets it sends included.
 		Perf::Stretches perf;
 		PERF_NEXT(perf, "Story");
@@ -1892,6 +1899,7 @@ namespace Session
 
 		if (!serverAddress.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && now >= nextConnectAttempt && InGame()) {
 			nextConnectAttempt = now + RECONNECT_DELAY;
+			CallGuardSetup::LookForHooks("connecting");  // a hook put on the network functions since the last look
 			client->Connect(serverAddress, Config::Get().port);
 		}
 

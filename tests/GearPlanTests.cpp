@@ -155,7 +155,7 @@ TEST("npc gear: someone who doesn't run the NPC can't dress it in power armor pi
 	CHECK((hosts.Plan(report->items) == std::vector<std::uint32_t>{ PIPE_PISTOL }));
 }
 
-TEST("npc gear: a raider sitting in its power armor in our game is left in its frame, whatever its owner's copy wears")
+TEST("npc gear: a raider sitting in its power armor in our game stays in its frame and draws its owner's gun")
 {
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Host")));
@@ -166,8 +166,10 @@ TEST("npc gear: a raider sitting in its power armor in our game is left in its f
 	const auto report = NextGear(f, 1);
 	REQUIRE(report);
 
+	// Its body is the frame's: the clothes stay off. The pistol goes in its hands, as in Bob's game (a raider in power armor
+	// had a rifle in one game and its own roll's shotgun in another).
 	NpcCopy hosts{ .carried = { T45_HELMET, T45_TORSO, PIPE_PISTOL, SETTLER_CLOTHES }, .worn = { T45_HELMET, T45_TORSO }, .inFrame = true };
-	CHECK(hosts.Plan(report->items).empty());
+	CHECK((hosts.Plan(report->items) == std::vector<std::uint32_t>{ PIPE_PISTOL }));
 }
 
 TEST("npc gear: a newcomer dresses its copy from the last report once, and its corpse holds only its own roll")
@@ -216,4 +218,27 @@ TEST("gear plan: an owner's copy that took something off leaves ours wearing it"
 	copy.Dress({ PIPE_PISTOL });
 	CHECK(copy.Wears(HAT));
 	CHECK(copy.Wears(PIPE_PISTOL));
+}
+
+TEST("gear plan: in a power armor frame only what goes in its hands: its gun and a grenade, never armor")
+{
+	NpcCopy copy{ .carried = { T45_HELMET, T45_TORSO, PIPE_PISTOL, COMBAT_RIFLE, FRAG_GRENADE, HAT, SETTLER_CLOTHES },
+		.worn = { T45_HELMET, T45_TORSO },
+		.inFrame = true };
+	CHECK((copy.Plan({ T45_HELMET, T45_TORSO, COMBAT_RIFLE, FRAG_GRENADE, HAT, SETTLER_CLOTHES }) == std::vector<std::uint32_t>{ COMBAT_RIFLE, FRAG_GRENADE }));
+	// GearPlan's own rule still holds in a frame: a gun of its own in its hands isn't pushed out (RolledGear's dressing
+	// swaps it where its lists rolled it), and it keeps its own when it carries none of theirs.
+	NpcCopy drawn{ .carried = { T45_HELMET, PIPE_PISTOL, COMBAT_RIFLE, FRAG_GRENADE }, .worn = { T45_HELMET, PIPE_PISTOL }, .inFrame = true };
+	CHECK((drawn.Plan({ T45_HELMET, COMBAT_RIFLE, FRAG_GRENADE }) == std::vector<std::uint32_t>{ FRAG_GRENADE }));
+	NpcCopy own{ .carried = { T45_HELMET, PIPE_PISTOL }, .worn = { T45_HELMET, PIPE_PISTOL }, .inFrame = true };
+	CHECK(own.Plan({ T45_HELMET, COMBAT_RIFLE }).empty());
+}
+
+TEST("gear plan: what goes in the hands is a weapon's or a grenade's slot alone")
+{
+	CHECK(GearPlan::InHands(GearPlan::WEAPON_SLOT));
+	CHECK(GearPlan::InHands(GearPlan::THROWABLE_SLOT));
+	CHECK(!GearPlan::InHands(Slots{ 1 } << 3));
+	CHECK(!GearPlan::InHands(GearPlan::WEAPON_SLOT | (Slots{ 1 } << 3)));
+	CHECK(!GearPlan::InHands(0));
 }

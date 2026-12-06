@@ -14,13 +14,15 @@ for the rig.
 | `Workshop.tla` | A friend's build at the host's settlement in the shared-workshop mode: the request, the host's piece and answer, the friend's piece kept when no answer comes, the server's book of pieces, the own-pieces audit after a welcome (`src/game/WorkshopSync.cpp`, `src/game/SharedWorkshop.h`, `src/game/WorkshopApply.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `WeaponFire.tla` | A friend's shot replayed on their stand-in (or on our copy of an NPC another game runs), and what becomes of the actor's own fire: the replay's decision, the hold armed or forgotten, the graph taking or refusing the attack, the fire held, or launched inert, neutral or as the engine's own (`src/game/WeaponFire.cpp`, `src/game/AttackKind.h`, `src/game/InertShot.h`, `src/game/InertShots.cpp`). |
 | `SavePath.tla` | A game's save while friends' stand-ins stand in its world, for 1 to 4 players: the refs kept through it with the engine's temporary flag, the sweep of the forms' map, the engine's write, the flag taken off, which thread runs each of them (manual saves, quicksaves, every autosave, the exit save), cells unloading and friends leaving meanwhile, and the host's session file (`src/game/SaveGuard.cpp`, `src/game/ThroughSave.h`, `src/main.cpp`, `src/game/SaveLoadHold.h`, `src/game/RemotePlayers.cpp`, `common/Server.cpp`). |
-| `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
+| `EncounterRuns.tla` | Random encounters, 2 to 4 games: which game's run holds a spot, by the server's order of spawn messages each game numbers alike, the later run giving way within its window unless settled, hurt or held by a conversation, and whatever its window to an earlier run of the same encounter at its spot; the copies placed or withheld where an actor of our own of the same encounter stands; link failures and the rejoin, saves loaded, reports the server refuses (`src/game/Encounters.h`, `src/game/Spawns.cpp`, `common/Server.cpp`). The plan for the specs to come is in `PLAN.md`. |
 | `NpcBlow.tla` | Who runs an NPC, and who deals a blow on it: the server's owner table, takeovers and releases, a hit's numbered damage and its answer, a grenade's blow dealt by the runner's game alone (the copies given it back or made ghosts), health reports, a death reported and applied by the console, a loading screen (`src/game/WorldSync.cpp`, `src/game/CopyWatch.cpp`, `src/game/CopyHealth.h`, `src/game/DamageHold.h`, `src/game/WeaponFire.cpp`, `src/game/BlastShield.h`, `src/game/NpcSync.cpp`, `src/game/SessionDeaths.h`, `common/Server.cpp`). |
 | `NpcAttack.tla` | An NPC's blows on the players, two games: each game's copy acting (its own AI) or a puppet, the blows on a game's own player and on the friend's stand-in passed on as a PlayerHit, the server's relay, who runs it changing by claims, takeovers and releases, a stalled link and the copy let go to its own AI (`src/game/WorldSync.cpp`, `src/game/NpcSync.cpp`, `src/game/NpcPlace.h`, `src/game/Puppets.cpp`, `src/net/Session.cpp`, `src/net/PlayerHitRules.h`, `common/Server.cpp`). |
 | `NpcDown.tla` | Who runs an NPC while it is down (a protected or essential NPC knocked down, a companion downed): the runner's states saying down, the server's owner table and its takeovers, offers and releases, the copies lying down with the runner's and getting up with it, the engine's own get-up, a copy down of its own (`common/Server.cpp`, `src/game/NpcSync.cpp`, `src/game/CopyDown.h`, `src/game/WorldSync.cpp`, `src/game/Puppets.cpp`). |
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
+| `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
+| `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -109,34 +111,61 @@ length of the trace it found):
 | `WeaponFire_FixSticky` | as `Calm` with `Late`, fix `sticky` | pass | pass | 3,795,380 | 17 | 48 s |
 | `WeaponFire_Soak1202` | the 2026-12-02 soak's trails-off burst: 8 replays, 2 fires a take, `Late` | pass | pass | 38,302 | 17 | 2 s |
 | `WeaponFire_Fixed` | everything at once (`Toggle`, `Late`, the copy room and the hook either way), both fixes | pass | pass | 13,863,120 | 19 | 3 min 22 s |
-| `EncounterRuns_Calm` | 3 games, one trigger, different encounters | pass | pass | 768,861 | 38 | 40 s |
-| `EncounterRuns_CalmSame` | 3 games, one trigger, the same encounter | pass | pass | 312,045 | 38 | 17 s |
-| `EncounterRuns_Calm4` | 4 games, one trigger; simulated, 20,000 behaviours | pass | pass | 946,098 drawn | - | 17 s |
-| `EncounterRuns_Chain` | 3 games, three triggers in a chain | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 252,688 | 27 steps | 13 s |
-| `EncounterRuns_Talk` | 2 games, one trigger, a conversation | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,065 | 19 steps | 2 s |
-| `EncounterRuns_TalkSame` | as `Talk`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,338 | 17 steps | 1 s |
-| `EncounterRuns_TalkDouble` | as `TalkSame`, `NoDoubleAtSpotAtRest` alone | violates `NoDoubleAtSpotAtRest` | violates `NoDoubleAtSpotAtRest` | 1,449 | 18 steps | 2 s |
-| `EncounterRuns_Rejoin` | 2 games, one trigger, 1 failure (the code before the fix, `Fixes = {}`) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 12,536 | 19 steps | 3 s |
-| `EncounterRuns_RejoinSame` | as `Rejoin`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 7,150 | 17 steps | 2 s |
-| `EncounterRuns_Fight` | 2 games, one trigger, the same fight, `Fight` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 606 | 15 steps | 2 s |
-| `EncounterRuns_Stall` | 2 games, one trigger, `Stall` | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,052 | 17 steps | 2 s |
-| `EncounterRuns_Border` | 2 games, two near triggers, borderline | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 611 | 17 steps | 2 s |
-| `EncounterRuns_Unique` | 3 games, the chain's ends roll one named character's encounter, `Unique` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,322 | 21 steps | 2 s |
-| `EncounterRuns_Order` | 2 games roll at one trigger, a third drops and rejoins | violates `OrderAgreeAtRest` | violates `OrderAgreeAtRest` | 42,882 | 26 steps | 4 s |
-| `EncounterRuns_RejoinWatch` | as `Order`, the other invariants | pass | pass | 43,673 | 29 | 3 s |
+| `EncounterRuns_Calm` | 3 games, one trigger, different encounters | pass | pass | 768,861 | 38 | 29 s |
+| `EncounterRuns_CalmSame` | 3 games, one trigger, the same encounter | pass | pass | 312,045 | 38 | 13 s |
+| `EncounterRuns_Calm4` | 4 games, one trigger; simulated, 20,000 behaviours | pass | pass | 1,893,380 drawn | - | 23 s |
+| `EncounterRuns_Chain` | 3 games, three triggers in a chain | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 252,824 | 27 steps | 10 s |
+| `EncounterRuns_Talk` | 2 games, one trigger, a conversation | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,053 | 19 steps | 1 s |
+| `EncounterRuns_TalkSame` | as `Talk`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,326 | 17 steps | 1 s |
+| `EncounterRuns_TalkDouble` | as `TalkSame`, `NoDoubleAtSpotAtRest` alone | violates `NoDoubleAtSpotAtRest` | violates `NoDoubleAtSpotAtRest` | 1,501 | 18 steps | 1 s |
+| `EncounterRuns_Rejoin` | 2 games, one trigger, 1 failure (the code before the fix, `Fixes = {}`) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 12,595 | 19 steps | 3 s |
+| `EncounterRuns_RejoinSame` | as `Rejoin`, the same encounter | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 7,144 | 17 steps | 2 s |
+| `EncounterRuns_Fight` | 2 games, one trigger, the same fight, `Fight` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 624 | 15 steps | 2 s |
+| `EncounterRuns_Stall` | 2 games, one trigger, `Stall` | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,071 | 17 steps | 2 s |
+| `EncounterRuns_Border` | 2 games, two near triggers, borderline | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 644 | 17 steps | 2 s |
+| `EncounterRuns_Unique` | 3 games, the chain's ends roll one named character's encounter, `Unique` | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,314 | 21 steps | 1 s |
+| `EncounterRuns_Order` | 2 games roll at one trigger, a third drops and rejoins | violates `OrderAgreeAtRest` | violates `OrderAgreeAtRest` | 43,007 | 26 steps | 3 s |
+| `EncounterRuns_RejoinWatch` | as `Order`, the other invariants | pass | pass | 43,673 | 29 | 4 s |
 | `EncounterRuns_FixRejoin` | as `Rejoin`, fixes `rejoin` and `contact` (in the code), `Together` | pass | pass | 19,562 | 31 | 3 s |
 | `EncounterRuns_FixRejoinSame` | as `RejoinSame`, fixes `rejoin` and `contact`, `Together` | pass | pass | 13,486 | 31 | 2 s |
-| `EncounterRuns_FixRejoin2` | as `FixRejoin`, player 1's link failing twice (once maybe inside the hold) | pass | pass | 59,298 | 42 | 4 s |
-| `EncounterRuns_RejoinApart` | as `FixRejoin` without `Together` (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,745 | 27 steps | 2 s |
-| `EncounterRuns_RejoinApartSame` | as `FixRejoinSame` without `Together` (finding 9) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 12,687 | 25 steps | 3 s |
-| `EncounterRuns_RejoinBothOut` | as `FixRejoin2`, both links failing (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 200,764 | 30 steps | 8 s |
-| `EncounterRuns_RejoinNoContact` | as `FixRejoin` without `contact`: windows run on through the silence before a failure is noticed | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 13,538 | 21 steps | 4 s |
-| `EncounterRuns_Load` | 2 games, one trigger, the same encounter, a loading screen, fixes `rejoin` and `contact`, `Together` (finding 5) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,716 | 17 steps | 3 s |
-| `EncounterRuns_FixLoad` | as `Load`, fix `frames` (in the code) | pass | pass | 1,300 | 21 | 2 s |
-| `EncounterRuns_FixLoad3` | 3 games, one trigger, the same encounter, a link failure (the third game's) and a loading screen, every fix; simulated, 20,000 behaviours (exhaustive locally: 56,270,150 states, depth 55, 18 min, no error) | pass | pass | 2,607,583 drawn | - | 19 s |
-| `EncounterRuns_FixLoad4` | 4 games, one trigger, the same encounter, a link failure and a loading screen, every fix; simulated, 20,000 behaviours | pass | pass | 3,981,803 drawn | - | 29 s |
+| `EncounterRuns_FixRejoin2` | as `FixRejoin`, player 1's link failing twice (once maybe inside the hold) | pass | pass | 59,298 | 42 | 3 s |
+| `EncounterRuns_RejoinApart` | as `FixRejoin` without `Together` (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,866 | 27 steps | 3 s |
+| `EncounterRuns_RejoinApartSame` | as `FixRejoinSame` without `Together` (finding 9) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 12,835 | 25 steps | 2 s |
+| `EncounterRuns_RejoinBothOut` | as `FixRejoin2`, both links failing (finding 9) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 200,587 | 30 steps | 6 s |
+| `EncounterRuns_RejoinNoContact` | as `FixRejoin` without `contact`: windows run on through the silence before a failure is noticed | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 13,812 | 21 steps | 3 s |
+| `EncounterRuns_Load` | 2 games, one trigger, the same encounter, a loading screen, fixes `rejoin` and `contact`, `Together` (finding 5) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 1,732 | 17 steps | 2 s |
+| `EncounterRuns_FixLoad` | as `Load`, fix `frames` (in the code) | pass | pass | 1,300 | 21 | 1 s |
+| `EncounterRuns_FixLoad3` | 3 games, one trigger, the same encounter, a link failure (the third game's) and a loading screen, every fix; simulated, 20,000 behaviours (exhaustive locally: 56,270,150 states, depth 55, 18 min, no error) | pass | pass | 1,305,770 drawn | - | 14 s |
+| `EncounterRuns_FixLoad4` | 4 games, one trigger, the same encounter, a link failure and a loading screen, every fix; simulated, 20,000 behaviours | pass | pass | 2,010,627 drawn | - | 24 s |
+| `EncounterRuns_NoTalk` | as `FixTalk`, every fix but `talk` (finding 2) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 2,053 | 19 steps | 2 s |
+| `EncounterRuns_FixTalk` | 2 games, one trigger, different encounters, a conversation through a window; every fix | pass | pass | 2,140 | 21 | 2 s |
+| `EncounterRuns_FixTalkSame` | as `FixTalk`, the same encounter | pass | pass | 1,548 | 21 | 2 s |
+| `EncounterRuns_NoSame` | as `FixFight`, every fix but `same` (finding 4) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 624 | 15 steps | 2 s |
+| `EncounterRuns_FixFight` | 2 games roll the same fight at one trigger, each actor may hurt its player first; every fix | pass | pass | 1,233 | 21 | 2 s |
+| `EncounterRuns_NoUnique` | as `FixUnique`, every fix but `unique` (finding 7) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 1,318 | 21 steps | 1 s |
+| `EncounterRuns_FixUnique` | 3 games, the chain's ends roll the same named character's encounter; every fix | pass | pass | 3,517 | 25 | 2 s |
+| `EncounterRuns_NoChain` | as `FixChain`, every fix but `chain` (finding 1) | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 256,244 | 27 steps | 11 s |
+| `EncounterRuns_FixChain` | 3 games, three triggers in a chain; every fix | pass | pass | 359,389 | 38 | 16 s |
+| `EncounterRuns_FixChain4` | 4 games in a chain (the fourth at the middle trigger), the same encounter, a conversation; every fix; simulated, 20,000 behaviours | pass | pass | 2,037,727 drawn | - | 28 s |
+| `EncounterRuns_FixChainApart4` | as `FixChain4`, different encounters; simulated, 20,000 behaviours | pass | pass | 2,053,239 drawn | - | 27 s |
+| `EncounterRuns_FixRejoinApartSame` | finding 9, the same encounter; every fix | pass | pass | 15,002 | 31 | 2 s |
+| `EncounterRuns_FixRejoinApart` | finding 9, different encounters, every fix: every game shows both runs (`OneRunPerSpotAtRest` not checked) | pass | pass | 20,838 | 31 | 2 s |
+| `EncounterRuns_RejoinApartFixes` | as `FixRejoinApart`, `OneRunPerSpotAtRest` only: two encounters side by side stay (a protocol change, 1.0) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 19,983 | 27 steps | 2 s |
+| `EncounterRuns_Save` | 2 games, one trigger, the same encounter, a save loaded; every fix but `same` (finding 10) | violates `SameRunsEverywhereAtRest` | violates `SameRunsEverywhereAtRest` | 4,861 | 16 steps | 2 s |
+| `EncounterRuns_NoSettle` | as `FixSave`, every fix but `settle` (finding 10) | violates `NoEmptySpotAtRest` | violates `NoEmptySpotAtRest` | 16,670 | 22 steps | 3 s |
+| `EncounterRuns_FixSave` | as `Save`, every fix | pass | pass | 14,588 | 29 | 2 s |
+| `EncounterRuns_SaveApart` | as `Save`, different encounters, every fix: every game shows both runs (`OneRunPerSpotAtRest` not checked) | pass | pass | 17,630 | 28 | 3 s |
+| `EncounterRuns_FixRefuse` | 2 games, one trigger, the same encounter, two reports refused; every fix | pass | pass | 1,098 | 25 | 2 s |
+| `EncounterRuns_FixApart` | 2 games, one trigger, the same encounter, crossing at different times, a conversation and a loading screen; every fix | pass | pass | 6,192 | 23 | 3 s |
+| `EncounterRuns_Fixed3` | 3 games, one trigger, the same encounter, crossing at different times: a fight, a conversation, a link failure, a loading screen, a save and a refusal; every fix; simulated, 20,000 behaviours | pass | pass | 1,565,127 drawn | - | 17 s |
+| `EncounterRuns_Fixed3Apart` | as `Fixed3`, different encounters (`OneRunPerSpotAtRest` not checked); simulated | pass | pass | 1,667,713 drawn | - | 19 s |
+| `EncounterRuns_Fixed4` | as `Fixed3`, 4 games; simulated, 20,000 behaviours | pass | pass | 2,189,658 drawn | - | 27 s |
+| `EncounterRuns_SaveSpread` | as `FixSave`, the actors standing apart (`Spread`); every fix but `marks` (finding 11) | violates `OneRunPerSpotAtRest` | violates `OneRunPerSpotAtRest` | 9,650 | 18 steps | 2 s |
+| `EncounterRuns_FixSaveSpread` | as `SaveSpread`, every fix | pass | pass | 20,974 | 29 | 4 s |
+| `EncounterRuns_FixFightSpread` | as `FixFight`, `Spread`; every fix | pass | pass | 1,809 | 21 | 2 s |
+| `EncounterRuns_Fixed3Spread` | as `Fixed3`, `Spread`; every fix; simulated, 20,000 behaviours | pass | pass | 1,594,682 drawn | - | 17 s |
 
-The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 1 worker (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
+The `WeaponFire` rows are from a local run with 2 workers (a soak had the host). The `EncounterRuns` rows are from a local run with 2 workers (the rig was in use). The `QuestStage`, `KillLoot` and `Workshop` rows, and the counts and times of `ItemPickup_FixOffers`,
 `ItemPickup_FixUnblocked` and `ItemPickup_Fixed` (since `HelloPending`, "A note on the link model"), are from a local
 run (8 workers on 16 cores); the counts of a model that passes are the same anywhere, the times are not.
 
@@ -1771,6 +1800,9 @@ distinct ones:
 | `SavePath_Fixed3` | N = 3, every kind, queued, self door, `Late`, `NoPost`, 764, every fix, 2 saves, 1 load | pass | pass | 1,625,852 | 41 | 1 min 57 s |
 | `SavePath_Travel` | 1 fast travel autosave, queued, self travel, `NoPost`, 764, fixes `pin`, `workpins`, `mainrelease`, `loadrelease`, `waitwork` | violates `NoDanglingForm` | violates `NoDanglingForm` | 2,148 | 16 steps | 1 s |
 | `SavePath_FixReplay` | as `Travel`, 2 saves, 1 load, and fix `replay` | pass | pass | 18,656 | 32 | 2 s |
+| `SavePath_TravelLoad` | as `Travel`, 1 load, without `NoDanglingForm` | violates `NoCrash` | violates `NoCrash` | 5,290 | 17 steps | 1 s |
+| `SavePath_FixPrune` | as `TravelLoad`, and fix `prune` (not `replay`) | pass | pass | 5,496 | 21 | 1 s |
+| `SavePath_PruneNoReplay` | as `FixPrune`, 2 saves | violates `NoCrash` | violates `NoCrash` | 13,205 | 22 steps | 1 s |
 | `SavePath_Sim4` | N = 4, all save, all 7 kinds, self door and travel, `Late`, `NoPost`, 764, every fix, 3 saves each, 1 load, 3 changes, 1 restart; 10,000 behaviours of up to 150 steps | pass | pass | 7,405,229 drawn | - | 2 min 19 s |
 
 `Refs` is written as a union of enumerated sets: written as a filtered set (`{r \in Games \X Games : r[1] # r[2]}`),
@@ -2014,6 +2046,28 @@ that id and given the engine's two steps again, `RemoveFromDataStructures` and `
 dropped, its id given back. Every model that passed, and `OffMain` and `MainReleaseLoad` (whose findings it would hide
 otherwise), runs with it.
 
+Finding 7 (GitHub #829): the load calls into the entry finding 6 leaves. `SavePath_TravelLoad`, `NoCrash`, 17 steps, with
+every fix 0.29.0 has: finding 6's trace (a fast travel's autosave on the save's own thread, the old cell letting go of
+the kept stand-in under the flag, the next frame taking the flag off late and freeing it, its entry left), then a load.
+The load looks forms up by id on its own thread and calls into what the map gives; `Load` now crashes on any entry of
+ours that is freed memory read as such (`junk`). #829's joiner log is that trace step by step: the autosave of a fast
+travel on thread 7968, not the main thread ("the main thread took the stand-ins out for the save"); "2 reference(s) kept
+through a save still had the temporary flag, with no end of the save told; taken off now" 8 s later; the next save's
+sweep found the stand-in's entry freed ("kept through save 3 of this run ... at this very address"; vtable
+`42083400C40C6500`, not canonical); 94 s later the joiner loaded a save and crashed on the load's thread at
+`Fallout4.exe+109A8F4`, reading `0xFFFFFFFFFFFFFFFF`: `GameScript::HandlePolicy` (vtable slot 10,
+`GetHandleScriptsMovedFrom`, +109A8B0, id 2249978) looked an inventory item's container up by id (`GetFormByNumericID`,
++311B80) and called `AsReference` (`call [rdx+0x198]`) through that vtable, for the Papyrus VM (`call [rax+0x50]` on
+the VM's handle policy at +212A9F0, id 2315266). A call through a non-canonical address faults with
+`0xFFFFFFFFFFFFFFFF` as the address read.
+
+`SavePath_FixReplay` (0.29.2) passes with the load reading the map: the entry is never left. Fix `"prune"`
+(`SaveGuard::TakeOutBroken`, `PruneBroken`) covers the load whatever left the entry: an entry under a created id whose
+form has no game vtable (and none of any module's) is taken out of the map with the engine's own removal, by every save's
+sweep and as the last step before a load. `SavePath_FixPrune` (no `"replay"`) passes `NoCrash`; `SavePath_PruneNoReplay`
+(two saves) shows why it is not enough alone: a freed stand-in whose first word still reads as a game vtable passes
+`LiveForm`, stays in the map and is read by the next save's sweep. The models with every fix run with both.
+
 ### The autosave-only interleaving most likely behind #756, and a rig repro
 
 Every autosave-only path the model finds goes through a door's or fast travel's loading screen, the one time the main
@@ -2090,6 +2144,29 @@ with `contact` also while it is out of contact (`sIn` false: the code's `Book::C
 the silence before a dead link is noticed is `ServerDrop`'s one step); the code settles
 instead when it was out longer than `AWAY_LIMIT` (2 minutes), which the model, with no time, leaves out.
 
+With `Together` off the players cross the trigger at any time apart: a roll may come after the friend's run has stood
+for good. A save loaded (`SaveLoad`, at most `MaxSaves`) takes our run back to where the save had it (none, or its actor
+standing and not yet shared; a run that was stopped may stand again) and releases our spawns, and the first frame after
+it settles what runs (`SettleLoad`). The server may refuse a report (`SrvRefuse`, at most `MaxRefusals`: its limits of
+32 spawns a player, 16 calm, 128 a session); the run's actor is then offered again.
+
+The fixes this branch adds to the code, each behind a flag in `Fixes`:
+
+- `talk` (finding 2): a window doesn't count our player's time in a conversation or a scene (`Book::Talking`, up to
+  `TALK_LIMIT`, 2 minutes a run), so a stop held by the talk is carried out as it ends.
+- `same` (findings 4, 9 and 10): a run gives way to a friend's earlier run of the same encounter quest at its spot
+  (`SAME_SPOT`, 1000 units: the same trigger, where each game would withhold the other's copies), whatever its window,
+  settled or hurt. Only the holds (unsettled, the hold after a rejoin) put it off.
+- `unique` (finding 7): for a named character, the same encounter anywhere in the place counts as at our spot.
+- `chain` (finding 1): a friend's run that is itself later than another friend's run near it (`Book::Kept`, the runs
+  taken in the server's order) is no rival until it has stood `CHAIN_WAIT` (5 s) more: it is to give way, ours to stay.
+- `settle` (finding 10): a friend's spawn is a rival only `RIVAL_SETTLE` (1 s) after it came, so a release already on
+  its way (their save loaded, or they stopped that run) lands first.
+- `marks` (finding 11): "at the same trigger" is told by our run's own references, its trigger and the markers its
+  aliases hold near it (`Book::OursMarked`, `Encounters::MarksOf`), against every spawn of the friend's run of it, the
+  dead among them; not by where the actors of either run stand. With `Spread` (the two runs' actors farther than
+  `SAME_SPOT` apart where the book compared them) the rule without it never saw the friend's run at our trigger.
+
 ### Variables
 
 | Variable | Meaning | Code |
@@ -2105,13 +2182,14 @@ instead when it was out longer than `AWAY_LIMIT` (2 minutes), which the model, w
 | `copy[g][h]` | our copy of h's actor stands | `SpawnBook::Theirs` `local` |
 | `spawns` | the spawns the server holds | `spawns`, `actorOwners` (`Server.cpp:616`) |
 | `sIn`, `cState`, `c2s`, `s2c`, `nDrops` | each game's link, as in Workshop | - |
+| `nSaves`, `nRefusals` | saves loaded and reports refused so far | - |
 
 Constants: `Games`, `Rollers` (who crosses a trigger), `Droppers` (whose link may fail), `RunAt`, `Near`, `Borderline`,
 `SameQuest` (pairs of games that rolled the same encounter quest), the switches `Unique` (the encounter's actor is a named
-character), `Fight` (an actor can hurt its player before the run hears of an earlier one), `Stall` and `Together` (the
+character), `Spread` (two runs of the same encounter at one trigger have actors farther than `SAME_SPOT` apart where the book compares them: finding 11), `Fight` (an actor can hurt its player before the run hears of an earlier one), `Stall` and `Together` (the
 players cross the trigger together: no roll once a run's window has closed), `MaxDrops`, `MaxTalks`, and `Fixes`, a
-subset of {`rejoin`, `contact`, `frames`} (finding 3's fix and finding 5's, all in the code), and `MaxLoads`
-(loading screens or stalls in all). The layouts are operators in the spec (`OneSpot`, `TwoSpots`,
+subset of {`rejoin`, `contact`, `frames`, `talk`, `same`, `unique`, `chain`, `settle`, `marks`} (all in the code), `MaxLoads`
+(loading screens or stalls in all), `MaxSaves` and `MaxRefusals`. The layouts are operators in the spec (`OneSpot`, `TwoSpots`,
 `ChainSpots`), set with `<-` in each `.cfg`.
 
 ### Actions
@@ -2133,6 +2211,9 @@ subset of {`rejoin`, `contact`, `frames`} (finding 3's fix and finding 5's, all 
 | `SrvRelease` | `handleRelease` (`Server.cpp:4132-4157`) |
 | `SrvHello` | the welcome (`Server.cpp:2142-2147`); read once the old connection is gone |
 | `ServerDrop` | leave -> `releaseAll` (`Server.cpp:1556-1585`): the spawn erased, nobody runs it |
+| `SrvRefuse`, `RecvRefused` | `handleSpawn`'s limits (`Server.cpp`): the report refused, our run's actor offered again |
+| `SaveLoad` | `Spawns::OnGameLoaded` -> `Reset`: our spawns released, copies and records gone, `settleRuns`; answers to our reports still on their way are dropped |
+| `SettleLoad` | the first frame after the load: `SettleRunning` -> `Book::Settle` |
 | `ClientDrop`, `Rejoin` | `Session.cpp:1262` -> `Spawns::Reset` (`Spawns.cpp:2973-3023`): copies and records gone, `Book::Clear`, `ours.Clear`, `settleRuns = true`; with `rejoin`, `Book::LeftSession` instead of `Clear`: the runs kept, settled and hurt as they were, their grants dropped |
 
 Invariants, at rest (`Quiescent`: every game in, nothing in flight, every run shared and decided for good, nobody
@@ -2147,13 +2228,21 @@ talking, every copy that is to be placed placed):
 ### Left out
 
 Several actors a run (the run's grant is its first actor's; a first actor that dies early leaves the later ones
-numbered after a friend's run: a variant of finding 3's kind), runs that end on their own (`OursOver`, the actors shared
+numbered after a friend's run: a variant of finding 3's kind; the fixes judge a run by its first grant and the
+`same` rule by any of its actors' spots, so a run of several actors decides as one of one, and a refused actor is
+`SrvRefuse`), runs that end on their own (`OursOver`, the actors shared
 on plain), deaths, encounter kinds (`MayCollide`: the model's runs are all of one kind), `STOPPED_FOR` and a fresh roll
-of a stopped quest, `StopDue`'s wait for the quest's start, the spawn limits (32 a player, 16 calm, 128 a session: every
-report is granted here), `PLACE_RANGE`/`KEEP_RANGE` (every game is near every spot), a save's load (the same reset and
-settle as a link failure, with its own record of friends' spawns kept; a loading screen without a load is modelled,
-`LoadStart`/`LoadEnd`), runs shared by run (`EncounterRuns.cpp`,
+of a stopped quest, `StopDue`'s wait for the quest's start, `PLACE_RANGE`/`KEEP_RANGE` (every game is near every spot),
+time (`TALK_LIMIT`: a talk longer than 2 minutes lets the window run on; `CHAIN_WAIT`: a friend's run that is to give
+way does so within 5 s), a save that reorders a chain (a run that gave way coming back to stand, granted after the run
+that gave way to it), runs shared by run (`EncounterRuns.cpp`,
 `EncounterRunBook.h`: checkpoints, treasure hunts), leaving for good, and the server's restart.
+
+The `marks` fix is modelled as exact: with it, "at the same trigger" is `RunAt` equality. The code measures it
+(`SAME_SPOT` from our run's trigger and markers), so the model leaves out a run whose aliases hold no trigger (judged by
+its actors, as without the fix, so `Spread` still applies to it), two triggers of the same quest whose markers lie within
+`SAME_SPOT` of each other (counted as one), and a friend's earlier run of the quest that ended at our trigger with its
+dead still on the book while its new run stands elsewhere (its dead count only within `COLLIDE_RANGE` of a live one).
 
 ## EncounterRuns: findings
 
@@ -2163,6 +2252,15 @@ one run stays and every game shows it. Each finding below is a hypothesis until 
 need two games, which the rig has; finding 1 needs three games that roll encounters, which it hasn't (F4MPBot can't
 spawn NPCs). Several of them say how two players can each see their own run's NPCs where they stand, as the Nexus
 report of 2026-12-03 (four players on 0.28.0) describes: findings 2, 3 and 4 with the same encounter, and 7.
+
+Fixed in the code: findings 1, 2, 3, 4, 5, 7, 8 and 10, and finding 9 with the same encounter. With every fix in,
+`EncounterRuns_Fixed3.cfg` and `EncounterRuns_Fixed4.cfg` (three and four games at one trigger, the same encounter,
+crossing at different times, with a fight, a conversation, a link failure, a loading screen, a save loaded and a refused
+report; simulated) end with one run at the spot and every game showing it, and `EncounterRuns_FixChain4.cfg` and
+`EncounterRuns_FixChainApart4.cfg` do for four games at three triggers in a chain. What is left: two different
+encounters side by side after a link failure or a save (findings 9 and 10 with different encounters), each shown in
+every game (`EncounterRuns_FixRejoinApart.cfg`, `EncounterRuns_SaveApart.cfg`, `EncounterRuns_Fixed3Apart.cfg` pass;
+`EncounterRuns_RejoinApartFixes.cfg` keeps the one-run-a-spot violation on purpose), and finding 6, the cost of a range.
 
 ### 1. Three triggers in a chain: the middle run's spawn stops the third, then goes itself (3 games)
 
@@ -2179,6 +2277,15 @@ moment.
 Suggested fix: give way only to a run that stands for good, or check again before the stop is carried out (at
 `StopPending`) that the rival is still live; and a run stopped for a rival that then went is started again, or never
 stopped before the rival's run has been granted and stood out its own window (`Book::Stands`).
+
+Fixed in the code (fix `chain`, `Book::Kept` and `CHAIN_WAIT` in `Book::RivalOf`): each game works out from its own
+book which friends' runs are kept, taking them in the server's order (every game numbers the spawn messages alike, and
+the welcome now lists the spawns in the order they were granted: finding 8), each kept unless an earlier kept run of
+another player collides with it. A friend's run that is not kept is to give way in its own game, so ours waits
+`CHAIN_WAIT` (5 s) on it before it counts: by then it has gone (its release came) and ours stays. `EncounterRuns_FixChain.cfg`
+passes and `EncounterRuns_NoChain.cfg` (every fix but `chain`) violates `NoEmptySpotAtRest`; with four games
+(`EncounterRuns_FixChain4.cfg`, the same encounter, and `EncounterRuns_FixChainApart4.cfg`, different ones, both with a
+conversation, simulated) every game ends with the same runs. Unit tests: `Book::Kept`'s cases and the wait.
 
 Rig: needs three games that roll encounters; the rig's two games plus F4MPBot can't. Model only for now; a log check of
 a three-player session would look for `is stopped: player N's encounter ... already runs` naming a spawn that the same
@@ -2202,6 +2309,13 @@ Suggested fix: past the window, a held run of the same encounter at the same spo
 friend's (follows it, as EncounterRuns does for runs shared by run) instead of standing alone; or a held stop is carried
 out once the conversation ends if it ends within a longer limit, and a copy placed before our own roll is withdrawn when
 ours stays.
+
+Fixed in the code (fix `talk`, `Book::Talking`, called each frame of a session from `Spawns::Frame`): our player's time in
+a conversation or a scene is taken out of every window still open, as `Ran` does for a gap between frames, up to
+`TALK_LIMIT` (2 minutes) a run. The stop held by the talk is carried out as the talk ends, with the window the run had as
+it began. `EncounterRuns_FixTalk.cfg` and `EncounterRuns_FixTalkSame.cfg` pass; `EncounterRuns_NoTalk.cfg` (every fix
+but `talk`) violates `OneRunPerSpotAtRest`. A talk longer than 2 minutes still lets the window run on (left out). With
+the same encounter the `same` rule (finding 4) also stops our run once the talk ends, whatever its window.
 
 Rig repro (two games): host and VM walk into one scene trigger together (a road trigger where traders or RESceneLC01
 roll); the host crosses first. On the VM, open a dialogue at once (with the encounter's actor when it greets, or any NPC)
@@ -2267,6 +2381,14 @@ Suggested fix: for the same encounter at the same spot, give `OursHurt` no veto 
 copy would be withheld; or, when both stay, place the copies anyway (two raider groups is better than two private
 fights).
 
+Fixed in the code (fix `same`, `Book::RivalOf`): a friend's earlier run of the same encounter quest whose spot is within
+`SAME_SPOT` (1000 units) of where one of our run's actors first stood is a rival whatever our run's window, settled or
+hurt. The two games number the two spawns alike, so only the later run gives way: its raiders go and the earlier run's
+copies are placed. `EncounterRuns_FixFight.cfg` passes and `EncounterRuns_NoSame.cfg` (every fix but `same`) violates
+`OneRunPerSpotAtRest`. The cost: a player fighting their own raiders sees them replaced by the friend's group at the same
+markers (logged: the stop line says `the same encounter at our spot`). Different encounters side by side stay as
+DESIGN.md accepts.
+
 Rig repro (two games): host and VM cross a chokepoint or assault trigger together (`dcfast.sh both` for the presses that
 move them over it), both runs the same encounter (repeat until the logs show the same quest on both). YES: no `is stopped`
 line on either, `ours stands for it` on both, and a kill in one game is not seen in the other.
@@ -2315,6 +2437,13 @@ the other's. Player 2, between them, sees both: the same named character twice.
 Suggested fix: withhold a named character's copy only within `COLLIDE_RANGE` of our own run's spot (where they would
 stand together), and place it beyond.
 
+Fixed in the code (fix `unique`): a friend's earlier run of the same encounter quest whose actor is a named character
+(`Theirs::unique`, from `TESNPC::IsUnique`) is a rival anywhere in the same place, whatever our window, as the `same`
+rule. The later run gives way, `BaseOk` no longer has a run of ours to withhold the copy for, and every game shows the
+one named character. `EncounterRuns_FixUnique.cfg` passes and `EncounterRuns_NoUnique.cfg` (every fix but `unique`)
+violates `SameRunsEverywhereAtRest`. The suggested fix above was not taken: placing the copy beyond our run's spot would
+still show the named character twice.
+
 Rig repro (two games): host and VM cross two triggers of one kind 3000 to 6000 units apart that rolled the same
 named-character encounter (seen in the logs). YES: each game logs no copy placed for the other's actor and each player
 sees only their own; the third-player half needs three games.
@@ -2328,6 +2457,11 @@ always comes after the welcome, so every spawn in it is earlier than its runs wh
 under way are settled. It would matter if the order were ever used between two friends' spawns (finding 1's suggested
 fix should not use it). `EncounterRuns_RejoinWatch.cfg` checks the other invariants with only a watching third game's
 link failing: they hold.
+
+Fixed in the server, with no change to the messages: it keeps the order it granted each spawn in (`spawnOrder`), and the
+welcome lists the spawns in that order. Finding 1's fix uses the order between two friends' spawns, so a joiner now
+needs it. The model's welcome still sends any order (an older server); the order a joiner gets is tested in
+`tests/EncounterTests.cpp` (12 spawns through the server fixture).
 
 ### 9. A run that stood before a link failure, and a friend's rolled at its spot while its game is out (2 games)
 
@@ -2351,9 +2485,65 @@ gives its rejoined game's spawns of the same run their old places; or a spawn sa
 (a flag of `SpawnKind::kEncounter`), and a fresh run gives way to such a spawn within range whatever its number. Both
 change the protocol.
 
+Fixed in the code for the same encounter (fix `same`): player 2's run is the earlier one now, and player 1's run, of the
+same quest at the same spot, gives way to it though it stood for good; every game shows player 2's.
+`EncounterRuns_FixRejoinApartSame.cfg` passes. With different encounters both runs still stay, and every game shows both
+(`EncounterRuns_FixRejoinApart.cfg` passes its other invariants; `EncounterRuns_RejoinApartFixes.cfg` still violates
+`OneRunPerSpotAtRest`): two encounters at one spot, which DESIGN.md accepts for runs that each stood. Ending that needs
+one of the protocol changes above, for 1.0.
+
 Rig repro (two games): host and VM cross one trigger, the VM 30 s before the host, so the VM's run stands; `net drop` on
 the VM just before the host crosses (the host's roll comes while the VM is out), then rejoin. YES: after the rejoin both
 runs stand, no `is stopped` line in either log. NO: the host's run stops.
+
+### 10. A save loaded with a run under way brings it back settled beside a friend's (2 games)
+
+`EncounterRuns_Save.cfg` (`SameRunsEverywhereAtRest`; every fix but `same`). Two players cross one trigger and roll the
+same encounter; player 1's run is granted first. Before player 2's game has stopped its run for it, player 2 loads a
+save taken with their run's actor already standing (a quick load, or a save from just after the roll): their spawn is
+released, and the first frame after the load settles what runs (`SettleRunning`), their run included. A settled run
+never gives way, player 1's is the earlier and doesn't either: both stay, and with the same encounter each game
+withholds the other's copy (`OwnMadeNpcAt`), so each player sees only their own NPCs. A second form: a friend's spawn
+whose release is already on its way (their save loaded) stops our run, and their run, back from the save, gives way in
+turn: nothing at the spot (`EncounterRuns_NoSettle.cfg`, every fix but `settle`, `NoEmptySpotAtRest`).
+
+Fixed in the code: the `same` rule makes a settled run of the same encounter at the spot give way to the earlier one,
+and `RIVAL_SETTLE` (1 s, fix `settle`) lets the release land before a friend's spawn counts. `EncounterRuns_FixSave.cfg`
+passes. With different encounters both runs stay, each shown in every game (`EncounterRuns_SaveApart.cfg` passes its
+other invariants), as finding 9's.
+
+Rig repro (two games): host and VM cross one trigger together and roll the same encounter (repeat until the logs say
+so); the VM's run stops. Save on the host as the encounter's actor stands, wait 30 s, load it. YES: after the load the
+host's log has `already running as the session's world came up, settled` naming the encounter and no `is stopped` line;
+each game shows only its own NPCs. With the fix: one of the two runs stops within a second or two of the load, and both
+games show the same NPCs.
+
+### 11. The same encounter at one trigger, its actors standing apart: neither run gives way (2 games)
+
+`EncounterRuns_SaveSpread.cfg` (`OneRunPerSpotAtRest`; every fix but `marks`, `Spread`). The model's spot was the
+trigger (`RunAt`), and its `same` rule compared triggers; the code's compared where single actors stood, our run's where
+the scan first met each, the friend's where each was shared, against `SAME_SPOT` (1000 units). Found on the rig
+(2026-12-05, `tools/rig/repro/encounter-same-spot.sh save`, PR 835's first fix): REAssaultSC02 at the Corvega trigger
+00187334, whose CenterMarker is 1114 units from the trigger and whose ghouls and super mutants are made at markers on
+opposite sides. The VM quick loaded a save with its run under way beside the host's earlier run: settled, it could give
+way only by the `same` rule, its actors were met where they had walked to before the save, the host's live actors had
+been shared 1300 to 1600 units from them, and the nearest had died (a dead spawn counted for nothing). Both runs stood,
+and with no actor of ours within 128 units of theirs no copy was withheld: each game showed both. The trace: g1's run
+is granted, g2 rolls the same encounter at the trigger, g2 loads a save with its run under way, settles it, and both
+are shared and stand. Any run past its window that relies on `same` is open to it: hurt in the same fight (finding 4),
+standing through a link failure (finding 9), a save (finding 10).
+
+Fixed in the code: our run's spot for the `same` rule is its own references, read once a run from the quest's aliases
+(the alias filled from the story event: RETriggerScript sends the trigger itself; then every non-actor reference the
+other aliases hold within `COLLIDE_RANGE` of it, the markers), the same references in every game's run at that trigger;
+the friend's run is at our trigger when any of its spawns, live or dead (not one let go of; a dead one only shared within
+`COLLIDE_RANGE` of a live one, since an ended run's dead stay on the book), was shared within `SAME_SPOT` of one of them. A run with no trigger in its aliases is judged by its actors, as before.
+`EncounterRuns_FixSaveSpread.cfg`, `EncounterRuns_FixFightSpread.cfg` and `EncounterRuns_Fixed3Spread.cfg` (3 games,
+simulated) pass.
+
+Rig repro: `tools/rig/repro/encounter-same-spot.sh save` (as finding 10's). YES: both games' runs stand 20 s after the
+VM's quick load. With the fix: the VM's log says `stands at its trigger (...) with N marker(s) near it`, then `is
+stopped: ... (the same encounter there ...)`, and the host's game shows one run.
 
 ### Log events needed (EncounterRuns)
 
@@ -2779,6 +2969,120 @@ steps): the runner lets it go while it is down, and the copy that lay down for i
 | `NpcDown_FixKeep` | as `Haylen`, fixes `keep`, `nokill` | violates `AgreeAtRest` | violates `AgreeAtRest` | 3 | 2 steps | 0 s |
 | `NpcDown_LetGo` | 2 games, a lets go, fixes `keep`, `nokill`, `standup` | violates `NoStandOnRunnerChange` | violates `NoStandOnRunnerChange` | 58 | 8 steps | 0 s |
 | `NpcDown_Fixed3` | 3 games, 2 hitters, a let-go, 2 knock-downs, every fix | pass | pass | 1,118,704 | 47 | 28 s |
+
+## NpcGear: what is modelled
+
+Line numbers in the NpcGear sections are those of `main` at 2d35fe27a4.
+
+One NPC run by the owner's game, with a copy in each other game. Its gear is two parts: the weapon in its hands (`w`)
+and the armor it carries (`a`); a frame's own pieces are left out (never dressed: `RolledGear::Make`'s `a_wearable`). Each
+copy rolls its own gear as it loads (its own game's leveled lists; a save from before the session, a cell's reset), and
+an NPC placed in power armor is in a frame of its own game's as it loads (`frame = "own"`), before the mirror registers it.
+The owner's game reports what its NPC holds and the frame it is in whenever that changes (`SendOwnedGear`,
+`NpcSync.cpp:1165-1222`); each game keeps the last report (`knownRolled`) and dresses a loaded copy to it
+(`ApplyEquipment` 3106-3153, the registration 2645-2649: `WearOrLater` 1357-1369, `DressRolled` 1316-1355,
+`Equipment::WearRolled`), then puts it in a frame copy when the owner's is in one, or out of our copy when it is out
+(`MirrorFrames::Want`, after the dressing). A dressing waits for the engine when the copy's 3D is new (`ReadyForItems`:
+`wearLater`, done by `RetryWears` 1371-1402, after the frame); one done marks the copy watched (`rolledWatch`), and the
+2 s look dresses a watched copy again when it no longer matches (`CheckRolled` 1408-1470, `Equipment::RolledCheck`).
+The copy carries weapons besides the one drawn, and what a dressing gave it or found it holding of the owner's is its own
+from then on (`givenBook`: `RolledGear::Rollable`'s `a_given`, `Matched`): never given again (a player may have
+pickpocketed it) or taken. A player may pickpocket a weapon the copy carries and hasn't drawn.
+
+### Variables
+
+`ownW`, `ownA`, `ownIn` (the owner's NPC), `moves` (its swaps and frame moves, bounded), `sent` (`sentGear`), `net` (the
+server's relay to each game), `known` (`knownRolled`), `loaded`, `nLoads`, `w` and `a` (the copy's drawn weapon and
+armor), `carry` (the weapons it carries), `given` (`givenBook`), `picks` (pickpockets, bounded), `frame` (`"none"`,
+`"own"`, `"copy"`), `pending` (`wearLater`), `watched` (`rolledWatch`).
+
+### Actions
+
+`OwnerSwap` (the owner's NPC draws another gun), `OwnerFrameMove` (it gets in or out of a frame), `OwnerSend`, `Recv`
+(the report: kept, a loaded copy dressed now or later, then `MirrorFrames::Want`), `Load` (its own roll and frame, the
+registration's dressing now or later), `Unload`, `CopyLeavesFrame` (out of its own game's frame), `Retry` (`RetryWears`),
+`Check` (`CheckRolled`), `Pickpocket` (a carried weapon, not the drawn one). `DW`, `DC`, `DG` are `RolledGear::Make` for
+the hands (`RolledGear.h`): the owner's weapon is drawn when the copy carries it or may be given it; else it keeps its
+own drawn. Its drawn weapon of its own (`given`) that the owner's no longer wears: before fix `FixKept` kept drawn, and its
+slot with it (Make's `kept`: nothing of the owner's given or put on there); with it, put away in its pockets. One not its
+own that the owner lacks is taken. Each dressing makes what it then holds of the owner's its own (`Matched`). `MayDress` is `Equipment::MayDressRolled` (`Equipment.cpp:1298-1301`): before the fix it says no in
+a frame, and the fallback (`GearPlan::Equip`, nothing in a frame, only what the copy carries out of one) changes nothing,
+as the copy carries only its own roll. Fix `FixFrame`: in a frame the copy is dressed in its hands (its weapon; its armor
+left as it is), and watched, so the look dresses its armor once it is out.
+
+"At rest": every report sent and taken, every copy loaded, no dressing waiting, and no watched copy a look would dress
+again. `SameAtRest`: at rest every copy holds the owner's weapon, but one a player took from it after it was given or
+matched (never given back, by design), and one out of a frame carries the owner's armor.
+
+### Left out
+
+Which items a copy's lists can roll (taken as all: `RolledGear::Walk`'s reach), mods, the outfit's mark and the engine
+rolling an outfit again (the look's give-up after 6), throwables' counts, death and the corpse's loot (KillLoot), a
+change of runner (the new runner's NPC was a dressed copy, so its report is the old one's), companions and settlers
+(never dressed to a roll), the owner's NPC carrying more than its drawn weapon, armor of the copy's own (`given` is
+modelled for weapons only).
+
+## NpcGear: findings
+
+### 1. A copy in a power armor frame is never dressed: it keeps its own roll's gun (Nexus, 0.28.0)
+
+A report from a 4-player game: an Atom Cat in power armor had a rifle in one player's game and a double-barrel shotgun in
+another's. `Equipment::MayDressRolled` says no for an actor in a frame (`!InPowerArmor`, `Equipment.cpp:1300`), and
+`GearPlan::Equip` returns nothing in a frame (`GearPlan.h:37-39`), so a copy in a frame at its dressing keeps whatever its
+own game rolled. It is never watched (`DressRolled` returns before the watch), and `RolledCheck` says "matches" for a
+copy in a frame, so neither the 2 s look nor the rig's `gear` (`match=yes`) ever sees the difference. Three ways in, each
+a trace:
+
+- `NpcGear_OwnFrame.cfg` (`SameAtRest`, 4 steps): the copy's own game has it in its own frame as it loads (an Atom Cat at
+  the garage), its own roll a shotgun; the owner's report (a rifle) comes and the copy is not dressed.
+- `NpcGear_OwnerFrame.cfg` (`SameAtRest`, 5 steps): the owner's NPC is in a frame; our copy loads with its 3D new, so
+  the registration's dressing waits (`wearLater`; the 2026-12-04 log in GitHub #805 shows 144,349 item-work waits in one
+  evening), `MirrorFrames::Want` puts it in the frame copy meanwhile, and `RetryWears` finds it in a frame. The same
+  model finds the owner's NPC drawing another gun in its frame: the copy, already in its frame copy, keeps the first.
+
+Rolls differ between games whenever the copy's game rolled the NPC on its own: a save that visited the place before the
+session (or before the session's dice), a cell's reset at another time. The rig's run of 2026-12-04 at the Atom Cats'
+garage had fresh rolls in both games, which matched without a dressing, so it showed no difference.
+
+Fixed (no protocol change): a copy in a frame is dressed in what goes in its hands (`GearPlan::InHands`: a weapon's or a
+grenade's slot alone; `Equipment::PlanRolled`'s `wearable` and `GearPlan::Equip` in a frame). Its armor is the frame's
+and left as it is; it is watched, so once it is out of the frame the 2 s look dresses its armor too.
+`NpcGear_FixOwnFrame.cfg`, `NpcGear_FixOwnerFrame.cfg` and `NpcGear_Fixed.cfg` (2 copies, both frames, 2 owner moves, 2
+loads each) pass. Rig recipe: `tools/rig/repro/atomcats-gun-swap.sh` (Johnny D., 001164F8, in a T-60 frame at the
+Atom Cats' garage, the host's game running him: the host's Johnny D. given guns its lists can roll and made to draw
+each; YES when the VM's copy keeps another gun). It found finding 2.
+
+### 2. A gun its first dressing matched keeps the copy's hands for good (rig, 2026-12-05)
+
+The rig ran the recipe above on this fix and the copy never followed: Johnny D.'s copy kept its pipe gun across about 35
+guns the host's Johnny D. was given and drew, and `gear` said `match=yes` each time. Both games had rolled the same pipe
+gun, so the first dressing changed nothing and made it the copy's own (`RolledGear::Matched` into `givenBook`: a
+pickpocketed item is never given back). From then on `Make` read it as the copy's own (`Rollable` says no for what is in
+`a_given`) worn in a slot the owner's no longer wears it in, so the slot was `kept`: the owner's new gun, which its lists
+could give (`unrolled=-`), was never given or put on, and the plan was empty, so the 2 s look and `gear` said it matched.
+The same holds out of a frame, and for an NPC that draws the other gun it carries (out of ammo): the copy held both,
+both its own, and never drew the owner's. `NpcGear_Kept.cfg` (`SameAtRest`, 7 steps): the copy loads with the owner's
+rifle (matched), the owner's NPC draws a shotgun, and the copy keeps its rifle.
+
+Fixed: a drawn item of the copy's own (`Held::given`) that the owner's NPC no longer wears is taken off, kept in its
+pockets (never taken or given), when the owner's wears something there the copy carries or may be given, or nothing
+(`Make`; not one with an outfit's mark, which the engine puts back on). `NpcGear_FixKept.cfg` (pickpockets, 2 swaps, 2
+loads) and every `Fix` model pass with it. `gear`'s `match=` no longer reads an empty plan alone: it also says no for a
+copy that wears otherwise than the owner's NPC with no rule of `Make`'s to explain it (`RolledGear::Unexplain`,
+`Equipment::RolledMatch`), so a copy holding another gun is never read as a match again.
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `NpcGear_Calm` | 2 copies, no frame, 1 owner swap, 2 loads each, fix `FixKept` | pass | pass | 8,265 | 16 | 2 s |
+| `NpcGear_OwnFrame` | 1 copy in its own game's frame, 1 load | violates `SameAtRest` | violates `SameAtRest` | 39 | 4 steps | 1 s |
+| `NpcGear_OwnerFrame` | 1 copy, the owner's NPC in a frame, 1 owner move | violates `SameAtRest` | violates `SameAtRest` | 194 | 5 steps | 1 s |
+| `NpcGear_FixOwnFrame` | as `OwnFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 46 | 6 | 0 s |
+| `NpcGear_FixOwnerFrame` | as `OwnerFrame`, fixes `FixFrame`, `FixKept` | pass | pass | 305 | 9 | 0 s |
+| `NpcGear_Fixed` | 2 copies, both frames, 2 owner moves, 2 loads each, fixes `FixFrame`, `FixKept` | pass | pass | 691,993 | 21 | 31 s |
+| `NpcGear_Kept` | 1 copy, no frame, 1 owner swap, fix `FixFrame` | violates `SameAtRest` | violates `SameAtRest` | 100 | 7 steps | 1 s |
+| `NpcGear_FixKept` | as `Kept`, 2 owner swaps, 2 loads, 1 pickpocket, fixes `FixFrame`, `FixKept` | pass | pass | 631 | 13 | 0 s |
+
+(Times on a local run, 2 workers.)
 
 ## FrameLoan: what is modelled
 
@@ -3609,3 +3913,83 @@ count is of the states it drew):
 | `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
 
 The whole spec takes under 3 minutes this way.
+
+## CopyStash: what is modelled
+
+A friend who keeps their things in a box at the host's settlement keeps them in our copy of the host's box (the
+shared-workshop rule: a friend's game shows each piece the host built as a copy of its own, WorkshopSync's `Create`).
+When a copy goes, `Delete` empties it into our player first (`removeallitems 00000014`): right when the piece is gone
+(scrapped, the session ended), and the whole stash in the player's pockets when the piece still stands and a new copy,
+empty, takes the old one's place. A player sees that as "my stashed items came into my inventory", at a moment that
+looks random: the time they come back to the settlement (after sleeping somewhere else, a fast travel, a load).
+
+None of `SharedStorage`, `JoinSync` or `ItemPickup` models this: the stash is never moved by a storage, ledger or
+pickup message, but by the workshop's own copies being judged gone. So it is a spec of its own, small enough for TLC
+to explore whole in a second.
+
+One copy C, holding the player's stash. Its cell is away and a report for the piece waits for that cell
+(`WorkshopInbox`'s `Pending`), in one of two ways (`Triggers`):
+
+- `"saved"`: our world loaded a save that held C (a save made in a session writes every copy), and the session sent
+  its building again after the load. C is the save's (`SavedCopies::Book`), not yet the session's.
+- `"resent"`: C is the session's copy and the server sent the piece's report again (the host's game sends all its
+  pieces after each of its loads; the server sends a game the whole building after each world request it makes).
+
+Then the player comes back: the cell attaches, C's 3D loads, and three looks find it, each on a clock of its own: the
+cell look (`NewlyAttachedCells`, `TryPendingNear`: the waiting report gets in line, `Drain` applies it), the
+saved-copies look (`LookAtSavedCopies`), and `Live`'s look for a copy whose handle went with its cell, which waits a
+second after its last miss (`LOOK_AGAIN_AFTER`). `HostScraps` lets the piece be gone in the host's world since the save
+(no report claims C): that copy must still go. `Fixes` switches the suggested fixes on.
+
+Invariants: `StashStays` (the stash stays in the copy while the piece stands) and `OneCopyAtRest` (once nothing is
+left to do the piece has one copy here, and a scrapped piece none).
+
+## CopyStash: findings
+
+### 1. After a load, the saved-copies look removes the save's copy before the cell look lets its report in (proven by trace and code)
+
+`CopyStash_Saved.cfg`, `StashStays`, 5 steps: the player loads a save (or the session sends the building again after
+one) away from the settlement; more than `CLAIM_QUIET` (10 s) passes. They walk back; the cell attaches, the copy's 3D
+loads, and the saved-copies look runs before the cell look of that second: nothing is in line, the building has been
+quiet, so `SessionMayClaim` is false and the copy is removed. `Delete` empties the stash into the player; then the
+report, let in by the cell look, finds no copy and makes a new one, empty.
+
+Fix `"claim"` (`SavedCopies::Claimable`): in a session, a save's copy whose cell the cell look hasn't seen yet, or near
+which a report still waits, is held (`Found::kClaimable`) like one whose cell isn't loaded. `CopyStash_FixClaim.cfg`
+passes, the host's scrapped piece's copy still going once its cell was looked at.
+
+### 2. A report sent again is applied while the frame's look still puts off looking for the copy (proven by trace and code)
+
+`CopyStash_Resent.cfg`, `StashStays`, 7 steps: the report waits for the cell; the player comes back; `Live` missed the
+copy under its ID less than a second ago (its handle went with the cell). The cell look lets the report in and `Drain`
+applies it within that second: `Place` asks `StandingOf`, which finds nothing, so the copy is taken for gone,
+discarded (buried: no live reference) and made again, empty. A second later the graveyard's sweep finds the old copy
+and deletes it, emptying the stash into the player.
+
+Fix `"refind"` (`World::Refind`): before `Place` takes a known copy for gone it looks for it now, whatever the throttle
+put off. `CopyStash_FixRefind.cfg` passes; `CopyStash_ResentClaim.cfg` shows fix `"claim"` alone doesn't cover it.
+`CopyStash_Fixed.cfg` (both triggers, the host's scraps, both fixes) passes.
+
+### Seen in reading, left as they are
+
+- A link failure ends the session: every copy goes, its contents to the player, and the rejoin makes the copies anew,
+  empty. That is by design (the session's end must not lose the player's things), and the notice says so.
+- A friend's save never keeps the host's settlement (the maintainer's rule), so a stash kept in a copy is safe only
+  while the session lasts; it comes to the player when the session ends.
+
+### Log events needed (CopyStash)
+
+`Delete` says, for each copy emptied into the player, why it went (discarded by a report, a session's end; buried
+earlier; a save's copy no session keeps), its base and cell, and how many stacks and items came to the player. A
+`saved copies` count of copies held for a claim is in `HeldForClaim`.
+
+Results (a local run, one TLC worker; the traces in `traces/` are those runs'):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `CopyStash_Saved` | trigger `saved`, no fix | violates `StashStays` | violates `StashStays` | 22 | 5 steps | 0 s |
+| `CopyStash_Resent` | trigger `resent`, no fix | violates `StashStays` | violates `StashStays` | 47 | 7 steps | 0 s |
+| `CopyStash_ResentClaim` | trigger `resent`, fix `claim` | violates `StashStays` | violates `StashStays` | 47 | 7 steps | 0 s |
+| `CopyStash_FixClaim` | trigger `saved`, the host may have scrapped the piece, fix `claim` | pass | pass | 50 | 6 | 0 s |
+| `CopyStash_FixRefind` | trigger `resent`, fix `refind` | pass | pass | 40 | 7 | 0 s |
+| `CopyStash_Fixed` | both triggers, the host may have scrapped the piece, both fixes | pass | pass | 90 | 7 | 0 s |

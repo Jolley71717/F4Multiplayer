@@ -161,7 +161,16 @@ namespace
 			own[a_ref] = nextId++;
 		}
 
+		// Copies whose handle went with their cell, which the look every frame makes doesn't look for under their ID yet (WorkshopSync's
+		// Live: a second after its last miss): StandingOf finds nothing of them, Refind does.
+		std::set<int> unseen;
+
 		std::optional<WorkshopApply::Standing> StandingOf(Copy a_copy) const
+		{
+			return unseen.contains(a_copy) ? std::nullopt : Refind(a_copy);
+		}
+
+		std::optional<WorkshopApply::Standing> Refind(Copy a_copy) const
 		{
 			const auto it = world.find(a_copy);
 			if (it == world.end()) {
@@ -1301,6 +1310,47 @@ TEST("workshop session: what you keep in a friend's container comes to you when 
 	bob.Leave();
 	CHECK(bob.world.empty());
 	CHECK(bob.inventory == 7);
+}
+
+TEST("workshop session: what you keep in a friend's container stays in it when its report comes again as you come back to its cell")
+{
+	// specs/tla/CopyStash.tla, finding 2: the session sends the piece again (the host loaded a save, or our game asked for the
+	// world again) while our player is away; it waits for the cell. Back there, the cheap look hasn't found the copy yet.
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.Receive(Received(f, 2));
+
+	auto crate = Wall(0xFF000010, 500.0f);
+	crate.base = CRATE;
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.contains({ alice, crate.refId }));
+	const auto copy = bob.copies.at({ alice, crate.refId });
+	bob.world[copy].held += 9;  // Bob keeps his stash in it
+
+	// He goes away (to bed in another cell); the crate's report comes again and waits for its cell.
+	const auto here = WorkshopCells::Exterior(COMMONWEALTH, 500.0f, 1000.0f);
+	bob.loaded.erase(here);
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.inbox.Pending().Size() == 1);
+
+	// Back: the cell attaches, and the copy's handle went with it.
+	bob.unseen.insert(copy);
+	bob.Attach(here);
+	bob.RunUntilIdle();
+
+	CHECK(bob.copies.at({ alice, crate.refId }) == copy);  // the same copy, not made again
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(copy).held == 9);  // his stash stays in it
+	CHECK(bob.inventory == 0);            // nothing came to his pockets
+	CHECK(bob.counts.refound == 1);
+	CHECK(bob.counts.recreated == 0);
 }
 
 TEST("workshop session: a friend's container that comes stocked is copied empty, as the workshop builds it, and a full one an older version left in your save is replaced")

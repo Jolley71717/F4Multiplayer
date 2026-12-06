@@ -3402,9 +3402,10 @@ namespace NpcSync
 		}
 		if (const auto report = knownRolled.find(sid); sid != 0 && report != knownRolled.end()) {
 			const auto given = givenBook.Of(sid, actor->GetFormID());
-			// match: a dressing would change nothing on it now (Equipment::RolledCheck), else what it would do; unloaded: it has no
-			// 3D, so it is not dressed (the rig's tools/rig/gearcmp.sh says so rather than read it as a match).
-			const auto differs = Equipment::RolledCheck(actor, report->second, given);
+			// match: a dressing would change nothing on it now and it wears what its owner's does but where a rule says otherwise
+			// (Equipment::RolledMatch), else what differs; unloaded: it has no 3D, so it is not dressed (the rig's
+			// tools/rig/gearcmp.sh says so rather than read it as a match).
+			const auto differs = Equipment::RolledMatch(actor, report->second, given);
 			const auto match = !actor->Get3D() ? std::string("unloaded") : differs ? std::format("no ({})", *differs) : std::string("yes");
 			// unrolled: the owner's items the copy's lists can't give (picked up or given in play there), never given here.
 			std::string counts;

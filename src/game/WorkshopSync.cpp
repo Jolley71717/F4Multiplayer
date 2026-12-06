@@ -224,6 +224,7 @@ namespace WorkshopSync
 		void DropPending(const SharedWorkshop::Pending& a_pending, const char* a_when);  // a piece of ours waiting for an answer goes
 		SharedWorkshop::KeptNow KeptStateOf(std::uint32_t a_piece);  // how a piece kept as ours stands now (defined after KeepOwn)
 		void WithdrawHosts(const SharedWorkshop::Pending& a_pending, const Key& a_hosts, const char* a_when);  // (defined after KeptStateOf)
+		bool CellLooked(std::uint32_t a_cell);  // the cell look has seen this cell attached (defined with it, below)
 		// The last reference a destroyed event named, on the main thread: what the host's store for a friend reads after its one
 		// engine call (the engine's store deletes a created piece deferred, so the reference may be neither disabled nor deleted yet).
 		std::uint32_t destroyedHere = 0;
@@ -231,14 +232,15 @@ namespace WorkshopSync
 		// The copy's reference: through its handle, or, once that names nothing (its cell unloaded), the reference under its
 		// ID while that is the copy (WorkshopApply::SameCopy) and no workshop object of ours (an ID something else freed
 		// and our own build took since), whose handle is kept from then on. None while its cell isn't loaded. Its graph is
-		// made anew with its 3D: what we told the old one is forgotten.
-		RE::NiPointer<RE::TESObjectREFR> Live(const Copy& a_copy)
+		// made anew with its 3D: what we told the old one is forgotten. The look under its ID is put off for LOOK_AGAIN_AFTER
+		// after a miss, unless a_now: one whose answer decides whether the copy is gone (WorkshopApply::Place's Refind).
+		RE::NiPointer<RE::TESObjectREFR> Live(const Copy& a_copy, bool a_now = false)
 		{
 			if (auto ref = a_copy.ref.get()) {
 				return ref;
 			}
 			const auto now = Clock::now();
-			if (a_copy.id == 0 || now - a_copy.missedAt < LOOK_AGAIN_AFTER) {
+			if (a_copy.id == 0 || (!a_now && now - a_copy.missedAt < LOOK_AGAIN_AFTER)) {
 				return {};  // (the Mirror asks four times a second for each copy)
 			}
 			RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_copy.id) };
@@ -975,10 +977,10 @@ namespace WorkshopSync
 		}
 
 		// Where the copy stands, for following its piece (WorkshopApply::Follow); none if it's gone, or in
-		// no cell.
-		std::optional<WorkshopApply::Standing> StandingOf(const Copy& a_copy)
+		// no cell. a_now: looked for under its ID now, whenever Live last missed it (see Live).
+		std::optional<WorkshopApply::Standing> StandingOf(const Copy& a_copy, bool a_now = false)
 		{
-			const auto ref = Live(a_copy);
+			const auto ref = Live(a_copy, a_now);
 			const auto cell = ref ? ref->GetParentCell() : nullptr;
 			if (!cell) {
 				return std::nullopt;
@@ -1116,6 +1118,22 @@ namespace WorkshopSync
 			}
 			RE::BSAutoReadLock l{ list->rwLock };
 			return !list->data.empty();
+		}
+
+		// What a reference holds, for the log: its stacks and their items.
+		std::pair<std::size_t, std::uint64_t> HeldCount(RE::TESObjectREFR* a_ref)
+		{
+			std::pair<std::size_t, std::uint64_t> held{};
+			const auto list = a_ref->inventoryList;
+			if (!list) {
+				return held;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				++held.first;
+				held.second += entry.GetCount();
+			}
+			return held;
 		}
 
 		// ---- Power: no grid names a copy (see WorkshopPower) ----------------------------------------------
@@ -1437,8 +1455,8 @@ namespace WorkshopSync
 
 		// Deletes a copy. What we kept in a copy of a friend's container comes to us first: it would have
 		// gone with the copy (their scrap, a move to another cell, or the session ending). Only a
-		// container's (WorkshopApply::Rescues): a turret or a robot holds its own gear.
-		void Delete(RE::TESObjectREFR* a_ref)
+		// container's (WorkshopApply::Rescues): a turret or a robot holds its own gear. a_why says, in the log, what removed it.
+		void Delete(RE::TESObjectREFR* a_ref, const char* a_why)
 		{
 			// A copy of a container someone built shows the session's loot of the piece (BuiltHolders): that is in the piece,
 			// in its builder's game, and comes out first. Only what our player kept in it beyond that comes to them.
@@ -1446,8 +1464,14 @@ namespace WorkshopSync
 			// rather than the session's loot had twice (WorldSync says so in the log).
 			const bool known = KindOf(a_ref) != WorkshopApply::Kind::kContainer || WorldSync::CopyGoing(a_ref->GetFormID());
 			if (known && WorkshopApply::Rescues(KindOf(a_ref), HoldsItems(a_ref), Blocked(*a_ref) && !IsWorkshopObject(a_ref))) {
+				// Said whole every time: what a copy held going into the pockets is what a player sees as their stash moving
+				// into their inventory, and which way it came is what tells a fault from a scrap.
+				const auto [stacks, items] = HeldCount(a_ref);
+				const auto base = a_ref->GetObjectReference();
+				const auto cell = a_ref->GetParentCell();
+				REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) goes ({}); what it held went to the player: {} stacks, {} items",
+					a_ref->GetFormID(), base ? base->GetFormID() : 0, cell ? cell->GetFormID() : 0, a_why, stacks, items);
 				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems 00000014", a_ref->GetFormID()).c_str());
-				REX::INFO("WorkshopSync: copy {:08X} goes; what it held went to the player", a_ref->GetFormID());
 				Hud::Notify(Text::Get("workshop.rescued"));
 				++itemsRescued;
 			}
@@ -1467,7 +1491,7 @@ namespace WorkshopSync
 		// Deletes the copy now, or once it is safe to; one whose cell isn't loaded (no reference under its ID now) waits in the
 		// graveyard until it is, and goes then (Frame in a session, Sweep out of one): leaving the session, or a friend's
 		// scrap, deletes it even if we were elsewhere.
-		void Remove(Copy& a_copy)
+		void Remove(Copy& a_copy, const char* a_why)
 		{
 			const bool known = static_cast<bool>(a_copy.ref.get());
 			const auto ref = Live(a_copy);
@@ -1479,7 +1503,7 @@ namespace WorkshopSync
 				a_copy.placedAt = Clock::now();  // made again with its cell just now: its 3D may still be loading (DeferredDelete)
 			}
 			if (DeferredDelete::Safe(ref->Get3D() != nullptr, Clock::now() - a_copy.placedAt)) {
-				Delete(ref.get());
+				Delete(ref.get(), a_why);
 			} else {
 				Bury(a_copy);
 			}
@@ -1513,7 +1537,7 @@ namespace WorkshopSync
 				if (!DeferredDelete::Safe(ref->Get3D() != nullptr, a_now - a_copy.placedAt)) {
 					return false;
 				}
-				Delete(ref.get());
+				Delete(ref.get(), "buried earlier, its cell back");
 				return true;
 			});
 		}
@@ -1543,6 +1567,8 @@ namespace WorkshopSync
 
 		struct SavedCopiesEngine
 		{
+			bool inSession = false;  // welcomed: the session's reports may claim the copies (SavedCopies::Claimable)
+
 			SavedCopies::Found Find(const SavedCopies::Entry& a_entry)
 			{
 				const auto form = RE::TESForm::GetFormByID(a_entry.id);
@@ -1564,7 +1590,17 @@ namespace WorkshopSync
 				if (BaseIdOf(*ref) != a_entry.base || !Blocked(*ref) || IsWorkshopObject(ref) || Drops::IsCopyRef(a_entry.id)) {
 					return SavedCopies::Found::kOther;
 				}
-				return SavedCopies::Found::kOurs;
+				// The cell look (Frame) lets what waits for a cell that attached into line; until it has seen this one, and while a
+				// report still waits near it, the session may claim the copy (SavedCopies::Claimable).
+				const auto cell = ref->GetParentCell();
+				if (!cell) {
+					return SavedCopies::Found::kAbsent;
+				}
+				WorkshopCells::Where where = WorkshopCells::Interior(cell->GetFormID());
+				if (!cell->IsInterior()) {
+					where = cell->worldSpace ? WorkshopCells::Exterior(cell->worldSpace->GetFormID(), ref->data.location.x, ref->data.location.y) : WorkshopCells::Where{};
+				}
+				return SavedCopies::Claimable(inSession, CellLooked(cell->GetFormID()), !inbox.Pending().Near(where).empty());
 			}
 
 			bool Ready(const SavedCopies::Entry& a_entry, Clock::duration a_seen)
@@ -1585,13 +1621,14 @@ namespace WorkshopSync
 					REX::INFO("WorkshopSync: copy {:08X} (base {:08X}, cell {:08X}) a save held, which no session keeps: removed", a_entry.id, a_entry.base,
 						cell ? cell->GetFormID() : 0);
 				}
-				Delete(ref.get());  // a container's contents to the player, off our power if the game tied it in, buried
+				Delete(ref.get(), "a save's, no session keeps it");  // a container's contents to the player, off our power if the game tied it in, buried
 			}
 		};
 
-		// Looks at what the loaded save's record named, once a second, in the world (not between worlds). a_session: in a
-		// session, whose reports find the copies the save held (FindExisting); none is removed then.
-		void LookAtSavedCopies(Clock::time_point a_now, bool a_session)
+		// Looks at what the loaded save's record named, once a second, in the world (not between worlds). a_mayClaim: the session's
+		// reports may still find the copies the save held (FindExisting; SavedCopies::SessionMayClaim); none is removed then.
+		// a_inSession: welcomed, so a copy whose cell's reports haven't been tried yet is left too (SavedCopies::Claimable).
+		void LookAtSavedCopies(Clock::time_point a_now, bool a_mayClaim, bool a_inSession)
 		{
 			if (savedCopies.Empty() || a_now < nextSavedCopiesLook) {
 				return;
@@ -1601,8 +1638,8 @@ namespace WorkshopSync
 			if (!player || !player->GetParentCell() || Hud::LoadingScreenUp()) {
 				return;
 			}
-			SavedCopiesEngine engine;
-			if (const auto removed = savedCopies.Look(engine, a_session, a_now); removed > 0) {
+			SavedCopiesEngine engine{ .inSession = a_inSession };
+			if (const auto removed = savedCopies.Look(engine, a_mayClaim, a_now); removed > 0) {
 				REX::INFO("WorkshopSync: {} copies a save held removed ({} still to find)", removed, savedCopies.Size());
 			}
 		}
@@ -2071,6 +2108,7 @@ namespace WorkshopSync
 				return WorkshopSync::InReach(a_item);
 			}
 			auto                     StandingOf(const Copy& a_copy) { return WorkshopSync::StandingOf(a_copy); }
+			auto                     Refind(const Copy& a_copy) { return WorkshopSync::StandingOf(a_copy, true); }
 			void                     MoveTo(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveTo(a_copy, a_item); }
 			void                     MoveAcross(const Copy& a_copy, const Protocol::WorkshopItem& a_item) { WorkshopSync::MoveAcross(a_copy, a_item); }
 			// A copy made, or found standing from an earlier session: ours to remove, and out of workshop mode's reach. Noted with
@@ -2098,7 +2136,7 @@ namespace WorkshopSync
 			{
 				ForgetCopy(a_copy);
 				auto copy = a_copy;
-				Remove(copy);
+				Remove(copy, "discarded: scrapped, moved, made again or the session ended");
 			}
 
 			bool OwnLoaded(const Protocol::WorkshopItem& a_item) { return SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) != nullptr; }
@@ -2238,6 +2276,11 @@ namespace WorkshopSync
 			}
 			attachedCells = std::move(attached);
 			return fresh;
+		}
+
+		bool CellLooked(std::uint32_t a_cell)
+		{
+			return attachedCells.contains(a_cell);
 		}
 
 		// ---- Settlement junk the host scrapped before the session ------------------------------------
@@ -10568,8 +10611,9 @@ namespace WorkshopSync
 		}
 		// In a session the session's reports find the copies a save held (FindExisting) and the book settles each as the session
 		// keeps it; one that no report claimed once the session's building has come in is a piece the host has scrapped or moved
-		// since that save, and goes (SavedCopies::SessionMayClaim).
-		LookAtSavedCopies(now, SavedCopies::SessionMayClaim(inbox.Queued(), now - Clock::time_point{ Clock::duration{ claimInputAt.load() } }));
+		// since that save, and goes (SavedCopies::SessionMayClaim), but never before the cell look has let in what waits for its
+		// cell, nor while a report still waits near it (SavedCopies::Claimable): what our player kept in it would go to their pockets.
+		LookAtSavedCopies(now, SavedCopies::SessionMayClaim(inbox.Queued(), now - Clock::time_point{ Clock::duration{ claimInputAt.load() } }), true);
 		if (a_host) {
 			WalkAndSend(now);
 		}
@@ -10797,7 +10841,7 @@ namespace WorkshopSync
 		const auto now = Clock::now();
 		HushStrays(now);  // a copy the save holds that no session keeps is shown unpowered, with or without a session
 		LookAtBuried(now, false);  // what the session buried stays buried after it, in the player's own game
-		LookAtSavedCopies(now, false);  // the copies a save held, removed as their cells load: no session keeps them
+		LookAtSavedCopies(now, false, false);  // the copies a save held, removed as their cells load: no session keeps them
 		if (graveyard.empty()) {
 			return;
 		}
