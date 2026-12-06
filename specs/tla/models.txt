@@ -212,3 +212,10 @@ NpcGear_FixOwnerFrame.cfg         NpcGear      1   pass
 NpcGear_Fixed.cfg                 NpcGear      2   pass
 NpcGear_Kept.cfg                  NpcGear      1   violates SameAtRest
 NpcGear_FixKept.cfg               NpcGear      1   pass
+# What a friend keeps in our copy of the host's container, as its cell attaches again (README.md: CopyStash)
+CopyStash_Saved.cfg               CopyStash    1   violates StashStays
+CopyStash_Resent.cfg              CopyStash    1   violates StashStays
+CopyStash_ResentClaim.cfg         CopyStash    1   violates StashStays
+CopyStash_FixClaim.cfg            CopyStash    1   pass
+CopyStash_FixRefind.cfg           CopyStash    1   pass
+CopyStash_Fixed.cfg               CopyStash    1   pass

@@ -22,6 +22,8 @@
 //   WorkshopCells::Where WhereOf(item), WhereScrapped(item)   where it waits until it is
 //   bool InReach(item)                                   it stands within its workbench's reach
 //   std::optional<Standing> StandingOf(const Copy&)      none if the copy is gone
+//   std::optional<Standing> Refind(const Copy&)          the same, looked for now whatever a cheaper look put off: asked before
+//                                                        a copy StandingOf found nothing of is taken for gone (Place)
 //   void MoveTo(const Copy&, item)                       moves it within its cell
 //   void MoveAcross(const Copy&, item)                   moves a piece of the world itself into the cell its new spot is in, as the
 //                                                        mover's own drop did (Loaded(item) has said that cell is attached here)
@@ -56,6 +58,7 @@ namespace WorkshopApply
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
 		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
+		std::uint32_t refound = 0;       // copies the cheap look missed (their cell just attached) that Place's own look found (Refind)
 		std::uint32_t olderForgotten = 0;  // waiting moves or scraps of a piece of the world made old by a newer one (ForgetOlderOf)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
 		std::uint32_t leftovers = 0;     // copies a save held twice at one spot, or over a piece of ours: gone
@@ -303,7 +306,15 @@ namespace WorkshopApply
 			return true;
 		}
 		if (const auto it = a_copies.find(a_key); it != a_copies.end()) {
-			const auto now = a_world.StandingOf(it->second);
+			auto now = a_world.StandingOf(it->second);
+			if (!now) {
+				// Not seen by the look every frame makes (WorkshopSync's Live looks under the copy's ID only a second after its last
+				// miss), yet a report waiting for a cell that just attached finds its copy in it. Taken for gone here, the copy was
+				// made again, and the old one, buried, emptied what our player kept in it into their pockets as the graveyard
+				// deleted it (specs/tla/CopyStash.tla, finding 2): looked for now, before anything is decided.
+				now = a_world.Refind(it->second);
+				a_counts.refound += now ? 1 : 0;
+			}
 			if (now && Follow(a_world, it->second, *now, a_item, a_counts)) {
 				return true;
 			}
