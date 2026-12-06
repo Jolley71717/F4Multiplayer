@@ -90,6 +90,7 @@ namespace RackDisplays
 		std::map<std::uint32_t, std::vector<RackWeapon>> lists;  // by player
 		std::unordered_map<std::uint64_t, Copy>          copies;  // by RackShare::CopyKey
 		std::unordered_set<std::uint64_t>                unplaceable;
+		std::unordered_set<std::uint32_t>                refusedPlayers;  // players whose list named something no rack shows (said once each)
 		std::unordered_map<std::uint64_t, Clock::time_point> noRackUntil;  // no rack of ours there, or placing failed: not shown until then
 		std::unordered_set<std::uint64_t>                lateSaid;     // copies placed again for a late block, said once each
 		Clock::time_point                                nextPlace{};
@@ -284,8 +285,7 @@ namespace RackDisplays
 
 		RE::ObjectRefHandle PlaceCopy(const RackWeapon& a_entry, RE::TESObjectCELL* a_cell, std::uint32_t a_serial)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_entry.item.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_entry.item.base);
 			if (!object) {
 				return {};
 			}
@@ -621,6 +621,14 @@ namespace RackDisplays
 					}
 					if (RackShare::OursThere(entry, ours)) {
 						++hidden;
+						continue;
+					}
+					if (const auto form = RE::TESForm::GetFormByID(entry.item.base); form && !RackShare::Receivable(ItemCopies::KindOf(form))) {
+						unplaceable.insert(key);
+						if (refusedPlayers.insert(playerId).second) {
+							REX::WARN("RackDisplays: player {}'s rack list names {:08X}, form type {}, which is no weapon; not shown (said once per player)", playerId, entry.item.base,
+								static_cast<int>(form->GetFormType()));
+						}
 						continue;
 					}
 					if (!ItemCopies::Placeable(entry.item)) {

@@ -68,6 +68,14 @@ namespace DropBook
 		return Givable::kGive;
 	}
 
+	// A friend's drop, as our game reads its base: placed here only if it is what a drop gives (Judge: an inventory item
+	// everyone shares, not one each player collects). A report of anything else (an NPC, a projectile, an explosion, a
+	// key, a bobblehead) comes only from a modified game, and is never made here.
+	constexpr bool Receivable(LootScope::Item a_kind, bool a_featured)
+	{
+		return Judge(ItemFacts{ .kind = a_kind, .featured = a_featured, .count = 1 }) == Givable::kGive;
+	}
+
 	// ---- when it has come to rest ----------------------------------------------------------------------------
 
 	// A dropped item falls and rolls: it is reported where it comes to rest, so every copy lies where the dropper sees it.

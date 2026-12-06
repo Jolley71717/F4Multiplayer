@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/LootScope.h"
 
 #include <cstdint>
 #include <functional>
@@ -14,7 +15,16 @@ namespace ItemCopies
 	// The mod is here (a form of that ID, an attachment mod).
 	[[nodiscard]] bool ModHere(std::uint32_t a_mod);
 
-	// Whether our game can make that very item: its base and every mod on it are here.
+	// What kind of item a form is: LootScope::Item::kOther for anything an inventory doesn't hold (an NPC, a projectile,
+	// an explosion, a hazard, an activator, a container, furniture).
+	[[nodiscard]] LootScope::Item KindOf(const RE::TESForm* a_form);
+
+	// Our game's form of that ID, only if it is an item an inventory holds (KindOf). Whatever another game names as an
+	// item is made or moved here as one only through this, never as anything else a modified game could name.
+	[[nodiscard]] RE::TESBoundObject* InventoryObject(std::uint32_t a_formId);
+
+	// Whether our game can make that very item: its base is an inventory item here (InventoryObject) and every mod on it
+	// is here.
 	[[nodiscard]] bool Placeable(const Protocol::DroppedItem& a_item);
 
 	// The extra data our copy is made with: the item's instance (its mods, as Equipment::Give builds a stand-in's), its

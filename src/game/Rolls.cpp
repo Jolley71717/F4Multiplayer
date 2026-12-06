@@ -245,6 +245,11 @@ namespace Rolls
 		return out;
 	}
 
+	bool IsVendorFaction(std::uint32_t a_faction)
+	{
+		return std::ranges::any_of(VendorFactions(), [&](const RE::TESFaction* a_vendor) { return a_vendor->GetFormID() == a_faction; });
+	}
+
 	std::vector<NpcRoll::FactionRank> OwnVendorFactions(RE::Actor* a_actor)
 	{
 		auto in = VendorFactionsIn(a_actor);

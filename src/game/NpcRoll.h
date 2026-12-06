@@ -98,6 +98,18 @@ namespace NpcRoll
 		a_identity.factions = std::move(a_factions);
 	}
 
+	// A vendor list from another game (kVendorFactions) names only vendor factions, the ones with a merchant container
+	// (Rolls::IsVendorFaction), as our own does (Rolls::OwnVendorFactions): anything else it names (a raider faction, which
+	// would turn a companion or a settler on us) comes only from a modified game and is left out. How many were.
+	template <class IsVendor>
+	std::size_t KeepVendorFactions(Protocol::NpcIdentity& a_identity, IsVendor&& a_isVendor)
+	{
+		if (a_identity.mask != 0 || !(a_identity.flags & Protocol::NpcIdentity::kVendorFactions)) {
+			return 0;
+		}
+		return static_cast<std::size_t>(std::erase_if(a_identity.factions, [&](const FactionRank& a_entry) { return !Shared(a_entry.faction) || !a_isVendor(a_entry.faction); }));
+	}
+
 	// The vendor factions in a report of a plugin's NPC (an empty list says it has none now).
 	inline void SetVendorFactions(Protocol::NpcIdentity& a_identity, std::vector<FactionRank> a_factions)
 	{
