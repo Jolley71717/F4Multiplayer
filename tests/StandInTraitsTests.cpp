@@ -31,10 +31,10 @@ namespace
 
 TEST("stand-in traits: a crippled limb is one whose condition is at 0 or below, in the status's bit order")
 {
-	CHECK(StandInTraits::Crippled({ 100, 100, 100, 100, 100, 100 }) == 0);
-	CHECK(StandInTraits::Crippled({ 100, 100, 100, 100, 0, 100 }) == Limb::kLeftLeg);
-	CHECK(StandInTraits::Crippled({ -5, 1, 100, 0, 100, 0 }) == (Limb::kHead | Limb::kRightArm | Limb::kRightLeg));
-	CHECK(StandInTraits::Crippled({ 0, 0, 0, 0, 0, 0 }) == Limb::kAll);
+	CHECK((StandInTraits::Crippled({ 100, 100, 100, 100, 100, 100 }) == 0));
+	CHECK((StandInTraits::Crippled({ 100, 100, 100, 100, 0, 100 }) == Limb::kLeftLeg));
+	CHECK((StandInTraits::Crippled({ -5, 1, 100, 0, 100, 0 }) == (Limb::kHead | Limb::kRightArm | Limb::kRightLeg)));
+	CHECK((StandInTraits::Crippled({ 0, 0, 0, 0, 0, 0 }) == Limb::kAll));
 	static_assert(StandInTraits::LIMBS.size() == 6);
 	for (std::size_t i = 0; i < StandInTraits::LIMBS.size(); ++i) {
 		CHECK(StandInTraits::LIMBS[i].bit == (1u << i));
@@ -48,7 +48,7 @@ TEST("stand-in traits: only perks that change how the world treats their owner a
 	CHECK(!StandInTraits::Allowed(SNEAK5));
 	CHECK(!StandInTraits::Allowed(INTIMIDATION));
 	CHECK(!StandInTraits::Allowed(0));
-	CHECK(StandInTraits::Told({ SNEAK1, INTIMIDATION, SNEAK2, SNEAK1, SNEAK5 }) == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 });
+	CHECK((StandInTraits::Told({ SNEAK1, INTIMIDATION, SNEAK2, SNEAK1, SNEAK5 }) == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 }));
 
 	// A status naming a perk not on the list (another game's choice, or a made-up packet) gives nothing.
 	Given      given;
@@ -61,14 +61,14 @@ TEST("stand-in traits: perks are given once, taken back when the owner loses the
 {
 	Given given;
 	auto  plan = StandInTraits::Next(given, Wanted{ .perks = { SNEAK1, SNEAK2 } }, STAND_IN, false);
-	CHECK(plan.give == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 });
+	CHECK((plan.give == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 }));
 	CHECK(plan.takeBack.empty());
 	CHECK(!StandInTraits::Next(given, Wanted{ .perks = { SNEAK2, SNEAK1 } }, STAND_IN, false).Any());  // the same, in another order
 
 	plan = StandInTraits::Next(given, Wanted{ .perks = { SNEAK1, SNEAK2, SNEAK3 } }, STAND_IN, false);  // a rank up
 	CHECK(plan.give == std::vector<std::uint32_t>{ SNEAK3 });
 	plan = StandInTraits::Next(given, Wanted{ .perks = { SNEAK3 } }, STAND_IN, false);  // a respec
-	CHECK(plan.takeBack == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 });
+	CHECK((plan.takeBack == std::vector<std::uint32_t>{ SNEAK1, SNEAK2 }));
 	const auto lines = StandInTraits::Commands(STAND_IN, plan);
 	CHECK(Has(lines, "FF001234.removeperk 0004C935"));
 	CHECK(Has(lines, "FF001234.removeperk 000B9882"));
@@ -94,7 +94,7 @@ TEST("stand-in traits: a crippled limb is damaged on the stand-in, and restored 
 	CHECK(lines.size() == 2);
 
 	// Bits past the six limbs are none of ours.
-	CHECK(!StandInTraits::Next(given, Wanted{ .crippled = static_cast<std::uint8_t>(Limb::kHead | 0xC0) }, STAND_IN, false).Any());
+	CHECK((!StandInTraits::Next(given, Wanted{ .crippled = static_cast<std::uint8_t>(Limb::kHead | 0xC0) }, STAND_IN, false).Any()));
 }
 
 TEST("stand-in traits: invisible, or veiled by a chameleon effect while sneaking, the stand-in is hidden from NPCs' eyes")
@@ -109,11 +109,11 @@ TEST("stand-in traits: invisible, or veiled by a chameleon effect while sneaking
 	CHECK(!plan.Any());
 	plan = StandInTraits::Next(given, Wanted{ .veils = Veil::kChameleon }, STAND_IN, true);  // they crouch
 	CHECK(plan.hide);
-	CHECK(StandInTraits::Commands(STAND_IN, plan) == std::vector<std::string>{ "FF001234.setav invisibility 1" });
-	CHECK(!StandInTraits::Next(given, Wanted{ .veils = Veil::kChameleon }, STAND_IN, true).Any());
+	CHECK((StandInTraits::Commands(STAND_IN, plan) == std::vector<std::string>{ "FF001234.setav invisibility 1" }));
+	CHECK((!StandInTraits::Next(given, Wanted{ .veils = Veil::kChameleon }, STAND_IN, true).Any()));
 	plan = StandInTraits::Next(given, Wanted{ .veils = Veil::kChameleon }, STAND_IN, false);  // they stand up
 	CHECK(plan.unhide);
-	CHECK(StandInTraits::Commands(STAND_IN, plan) == std::vector<std::string>{ "FF001234.setav invisibility 0" });
+	CHECK((StandInTraits::Commands(STAND_IN, plan) == std::vector<std::string>{ "FF001234.setav invisibility 0" }));
 }
 
 TEST("stand-in traits: a new stand-in is given everything afresh, and none is given while there is none")
