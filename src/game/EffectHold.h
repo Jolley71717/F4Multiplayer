@@ -25,7 +25,9 @@
 //     stopped by a menu (the hack's terminal is on the Pip-Boy, however long the player reads it);
 //   - an effect booked as ours is still on it (EffectBegan; the game reads the NPC's active effects);
 //   - it went unconscious after our touch (Robotics Expert's shutdown is SetUnconscious, no effect);
-//   - it became a commanded actor after our touch (Intimidation's command, Robotics Expert's).
+//   - it became a commanded actor after our touch (Intimidation's command, Robotics Expert's);
+//   - it was hostile to our player at or after our touch and no longer is (a turret a hacked terminal turned to our
+//     side: its factions, no effect; a pacified raider).
 // Never for one gone from our loaded world or dead (NpcHold keeps one falling until its death is reported). A spawn a
 // friend's game made is never handed over (the server keeps it with its maker): the claims still note us fighting it,
 // so a death of ours (the self-destruct) is believed; its effect stays ours alone.
@@ -57,6 +59,7 @@ namespace EffectHold
 		bool effectOn = false;     // an effect booked for it (Effects) is still on it and active
 		bool unconscious = false;  // its life state is unconscious
 		bool commanded = false;    // the engine has it as a commanded actor
+		bool hostileToUs = false;  // it is hostile to our player
 	};
 
 	enum class Why : std::uint8_t
@@ -66,6 +69,7 @@ namespace EffectHold
 		kEffect,       // an effect of ours is on it
 		kUnconscious,  // it went unconscious after our touch
 		kCommanded,    // it became a commanded actor after our touch
+		kCalmed,       // hostile to our player at or after our touch, and no longer
 	};
 
 	struct Verdict
@@ -169,6 +173,9 @@ namespace EffectHold
 			if (!a_facts.commanded) {
 				entry.wasCommanded = false;
 			}
+			if (a_facts.hostileToUs) {
+				entry.wasHostile = true;
+			}
 			Verdict verdict;
 			if (a_now - entry.touchedAt < TOUCH_HOLD) {
 				verdict.why = Why::kTouch;
@@ -178,6 +185,8 @@ namespace EffectHold
 				verdict.why = Why::kUnconscious;
 			} else if (a_facts.commanded && !entry.wasCommanded) {
 				verdict.why = Why::kCommanded;
+			} else if (entry.wasHostile && !a_facts.hostileToUs) {
+				verdict.why = Why::kCalmed;
 			} else {
 				entries.erase(it);
 				return {};
@@ -205,6 +214,7 @@ namespace EffectHold
 			bool                       judged = false;
 			bool                       wasUnconscious = false;
 			bool                       wasCommanded = false;
+			bool                       wasHostile = false;  // seen hostile to our player since the touch
 			bool                       logged = false;
 		};
 

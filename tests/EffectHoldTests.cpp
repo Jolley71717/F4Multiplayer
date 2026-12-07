@@ -152,6 +152,28 @@ TEST("effect hold: a shutdown or a command counts only when it came after our to
 	CHECK(other.Judge(RAIDER, With(false, false, true), t0 + 2min).why == Why::kCommanded);
 }
 
+TEST("effect hold: a turret a hacked terminal turned to our side is held while it stays friendly to our player")
+{
+	// The terminal's use touches the turrets it links to (EffectWatch); its choice changes their factions, no effect.
+	EffectHold::Book book;
+	const auto       t0 = Clock::now();
+	constexpr std::uint32_t TURRET = 0x0001F303;
+	book.Touched(TURRET, t0);
+	CHECK(book.Judge(TURRET, { .here = true, .hostileToUs = true }, t0).why == Why::kTouch);
+	for (auto now = t0 + 1s; now < t0 + 30s; now += 250ms) {
+		book.Stopped(now);  // the terminal's menu
+		CHECK(book.Judge(TURRET, { .here = true, .hostileToUs = true }, now).why == Why::kTouch);
+	}
+	CHECK(book.Judge(TURRET, HERE, t0 + 31s).why == Why::kTouch);  // turned: no longer hostile
+	CHECK(book.Judge(TURRET, HERE, t0 + 1h).why == Why::kCalmed);
+	CHECK(book.Judge(TURRET, { .here = true, .hostileToUs = true }, t0 + 1h + 1s).why == Why::kNone);  // hostile again
+
+	// A friendly NPC our player talked to is never held for being friendly.
+	book.Touched(RAIDER, t0);
+	CHECK(book.Judge(RAIDER, HERE, t0).why == Why::kTouch);
+	CHECK(book.Judge(RAIDER, HERE, t0 + 11s).why == Why::kNone);
+}
+
 TEST("effect hold: one unloaded or dead is let go at once, effects or not")
 {
 	EffectHold::Book book;

@@ -11,7 +11,9 @@ namespace RE
 }
 
 // The engine's side of EffectHold: our player's activations of actors (a talk, a perk's activation such as Robotics
-// Expert's Hack or Intimidation's) and the magic effects that begin on actors (TESMagicEffectApplyEvent), taken on the
+// Expert's Hack or Intimidation's), the turrets and robots a terminal our player used commands (its LinkTerminalTurret,
+// LinkTerminalProtectron and LinkTerminalAssaultron chains: the hacked terminal's and the hacker holotapes' shutdown,
+// frenzy and turn-to-our-side), and the magic effects that begin on actors (TESMagicEffectApplyEvent), taken on the
 // event's thread and handed to NpcSync on the main thread; and whether an actor still carries an effect.
 namespace EffectWatch
 {
@@ -34,4 +36,5 @@ namespace EffectWatch
 	[[nodiscard]] std::uint32_t Activations();
 	[[nodiscard]] std::uint32_t Effects();
 	[[nodiscard]] std::uint32_t Overflow();
+	[[nodiscard]] std::uint32_t TerminalActors();
 }

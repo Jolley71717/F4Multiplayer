@@ -1046,6 +1046,8 @@
 - What our player puts on an NPC that lasts is held where the NPC runs (`EffectHold.h`, game-free and tested;
   `EffectWatch.cpp`): a perk's activation (Intimidation, Animal Friend and Wasteland Whisperer pacify, Robotics Expert's
   hack shuts a robot down, sets it to self-destruct, turns it on its own side or puts it under the player's command),
+  the turrets and robots a terminal our player used links to (its LinkTerminalTurret, LinkTerminalProtectron and
+  LinkTerminalAssaultron chains: the hacked terminal's and the hacker holotapes' shutdown, frenzy and turn to our side),
   a spell or a weapon's effect our player cast on it (the Mesmetron, the Cryolator, Iron Fist's paralysis), or an effect
   the NPC cast on itself within 5 s of our player's touch (Intimidation's hold-up spell is the target's own cast, the
   hacked robot's meltdown cloak its own ability). Such a state lived only in the game where it was put on: elsewhere the
@@ -1057,13 +1059,14 @@
   `OnLocalInteraction` (a takeover, or our claim that refuses a friend's hit the takeover, and `NpcHold`'s fight, so no
   hand-off gives it away). Held for 10 s after the last touch (an activation by our player, an effect of theirs), not
   counting time a menu stops our game; while an effect booked as ours is on it (its active effects, read each scan);
-  and while it is unconscious or a commanded actor since our touch (Robotics Expert's shutdown is `SetUnconscious`, the
-  commands `SetDoingFavor` and `SetCommandState`). Its death, whenever it comes, goes from the game that runs it. Not
+  while it is unconscious or a commanded actor since our touch (Robotics Expert's shutdown is `SetUnconscious`, the
+  commands `SetDoingFavor` and `SetCommandState`); and while it is no longer hostile to our player after being so at or
+  since the touch (a turret the terminal turned to our side changes factions, no effect). Its death, whenever it comes, goes from the game that runs it. Not
   covered: a spawn a friend's game made, their companion, one down in their game (the server hands none over): the
   claims still note us fighting it, so its death in our game is believed, but a pacify or a shutdown stays in our game
   alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
-  `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/effects begun
-  on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
+  `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/actors touched
+  through a terminal/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,

@@ -1,5 +1,6 @@
 #include "game/EffectWatch.h"
 
+#include "game/LinkedTargets.h"
 #include "game/Puppets.h"
 
 #include <mutex>
@@ -9,13 +10,21 @@ namespace EffectWatch
 	namespace
 	{
 		constexpr std::size_t MAX_INBOX = 256;  // a frame's worth: a shotgun's enchanted pellets on a crowd
+		constexpr std::size_t MAX_CHAIN = 32;   // actors followed down one terminal link chain (a wall of turrets)
+
+		// What a terminal's link keywords lead to that its menu and holotapes command (shut down, turn on, turn to the
+		// player's side, frenzy, sabotage): LinkTerminalTurret, LinkTerminalProtectron, LinkTerminalAssaultron, in
+		// Fallout4.esm. Each is a chain: the terminal links the first, it the next.
+		constexpr std::uint32_t TERMINAL_ACTOR_LINKS[] = { 0x000F9E1A, 0x000F9E1B, 0x0014EEEE };
 
 		std::mutex                 inboxLock;
 		std::vector<std::uint32_t> activatedInbox;
 		std::vector<Began>         beganInbox;
+		std::vector<std::uint32_t> terminalInbox;  // terminals our player used
 		std::uint32_t              activations = 0;
 		std::uint32_t              effects = 0;
 		std::uint32_t              overflow = 0;
+		std::uint32_t              terminalActors = 0;  // turrets and robots touched through a terminal our player used
 
 		// An NPC: an actor that is not our player and not a friend's stand-in (whose effects are their game's).
 		RE::Actor* NpcOf(RE::TESObjectREFR* a_ref)
@@ -34,7 +43,15 @@ namespace EffectWatch
 				if (!by || !by->IsPlayerRef()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				if (const auto npc = NpcOf(a_event.objectActivated.get()); npc && !npc->IsDead(false)) {
+				const auto target = a_event.objectActivated.get();
+				if (const auto base = target ? target->GetObjectReference() : nullptr; base && base->Is(RE::ENUM_FORM_ID::kTERM)) {
+					std::scoped_lock l{ inboxLock };
+					if (terminalInbox.size() < MAX_INBOX) {
+						terminalInbox.push_back(target->GetFormID());
+					}
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				if (const auto npc = NpcOf(target); npc && !npc->IsDead(false)) {
 					std::scoped_lock l{ inboxLock };
 					if (activatedInbox.size() < MAX_INBOX) {
 						activatedInbox.push_back(npc->GetFormID());
@@ -92,13 +109,38 @@ namespace EffectWatch
 
 	void Take(std::vector<std::uint32_t>& a_activated, std::vector<Began>& a_began)
 	{
-		std::scoped_lock l{ inboxLock };
-		activations += static_cast<std::uint32_t>(activatedInbox.size());
-		effects += static_cast<std::uint32_t>(beganInbox.size());
-		a_activated.swap(activatedInbox);
-		a_began.swap(beganInbox);
-		activatedInbox.clear();
-		beganInbox.clear();
+		std::vector<std::uint32_t> terminals;
+		{
+			std::scoped_lock l{ inboxLock };
+			activations += static_cast<std::uint32_t>(activatedInbox.size());
+			effects += static_cast<std::uint32_t>(beganInbox.size());
+			a_activated.swap(activatedInbox);
+			a_began.swap(beganInbox);
+			terminals.swap(terminalInbox);
+			activatedInbox.clear();
+			beganInbox.clear();
+		}
+		// A terminal's turrets and robots: touched by our player's use of it (main thread: the links are read here).
+		for (const auto id : terminals) {
+			const auto terminal = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+			if (!terminal) {
+				continue;
+			}
+			for (const auto keyword : TERMINAL_ACTOR_LINKS) {
+				const RE::TESObjectREFR* at = terminal;
+				for (std::size_t i = 0; i < MAX_CHAIN && at; ++i) {
+					const auto next = LinkedTargets::Under(*at, keyword);
+					if (!next || next == terminal || next == at) {
+						break;
+					}
+					if (const auto npc = NpcOf(next); npc && !npc->IsDead(false) && !std::ranges::contains(a_activated, npc->GetFormID())) {
+						a_activated.push_back(npc->GetFormID());
+						++terminalActors;
+					}
+					at = next;
+				}
+			}
+		}
 	}
 
 	bool AnyOn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_effects)
@@ -142,5 +184,10 @@ namespace EffectWatch
 	{
 		std::scoped_lock l{ inboxLock };
 		return overflow;
+	}
+
+	std::uint32_t TerminalActors()
+	{
+		return terminalActors;  // main thread only (Take)
 	}
 }
