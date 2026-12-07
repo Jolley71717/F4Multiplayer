@@ -1,5 +1,5 @@
 # questscan.ps1 [-Data <game Data folder>] [-SetsOther | -Moves | -Rules [-Files 2,3] | -PerGame | -Globals [-Quests <regex>] | -DisabledParents | -Companion | -Hostile | -HostileActors |
-# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -GoesBack] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
+# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -GoesBack | -WorkshopObjectives] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
 # archives; nothing is written there) and lists every quest stage whose own fragment takes something from the player,
 # unequips them or empties their inventory by a direct call on Game.GetPlayer() or a PlayerRef property, with whether a
 # session shares the quest (what it does not see, such as calls through kmyQuest or a player alias, is listed in
@@ -84,8 +84,12 @@
 # open: MS07 99 sets its 5; OrderScan in tools/questscan.cs says how), one row for each stage between the two that the
 # quest goes on to afterwards (read by hand there, NEXT): a friend's such stage is then taken although it is below the
 # quest's current stage.
+# With -WorkshopObjectives: every quest's settlement objectives (WorkshopParentScript's workshopObjectives), which each
+# game counts on its own workbench, with whether its count takes a completion back (rollbackObjective) and whether the
+# done stage completes the objective itself, and src/game/WorkshopObjectives.h's KEPT rows (WorkshopObjectiveScan in
+# tools/questscan.cs says which): in a session, where such a done stage is done, its objective is kept completed.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$WorkshopObjectives,
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
@@ -99,6 +103,7 @@ if ($DisabledParents) {
 $filter = Join-Path $PSScriptRoot '..\src\game\QuestFilter.h'
 $radiants = Join-Path $PSScriptRoot '..\src\game\RadiantRules.h'
 $stageRules = Join-Path $PSScriptRoot '..\src\game\StageRules.h'
+if ($WorkshopObjectives) { [WorkshopObjectiveScan]::Run($Data); return }
 if ($Function) { [MoveScan]::Dump($Data, $Function); return }
 if ($Actors) { [ParentScan]::Actors($Data, [string[]]$Actors); return }
 if ($Companion) { [CompanionScan]::Run($Data, $filter, $stageRules, [string[]]$Quests); return }
