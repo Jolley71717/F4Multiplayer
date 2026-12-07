@@ -5,6 +5,7 @@
 
 #include "JoinGuard.h"
 #include "JoinProof.h"
+#include "WelcomeGate.h"
 
 #include <string>
 #include <vector>
@@ -33,34 +34,55 @@ TEST("join guard: the protocol's challenge sizes are the proof's")
 	CHECK(Protocol::PROOF_SIZE == JoinProof::PROOF_SIZE);
 }
 
-TEST("join guard: a source is limited on wrong passwords, and a source of 0 never is")
+TEST("join guard: each wrong password makes the source wait twice as long, up to the long wait; a source of 0 never waits")
 {
-	JoinGuard   guard;
-	const auto  t0 = JoinGuard::Clock::now();
-	const auto  source = std::uint64_t{ 77 };
-	for (int i = 0; i < JoinGuard::MAX_WRONG - 1; ++i) {
-		guard.OnWrongPassword(source, t0 + std::chrono::seconds(i));
-		CHECK(!guard.Blocked(source, t0 + std::chrono::seconds(i)));
+	JoinGuard  guard;
+	const auto t0 = JoinGuard::Clock::now();
+	const auto source = std::uint64_t{ 77 };
+	CHECK(!guard.Blocked(source, t0));
+	auto now = t0;
+	for (int count = 1; count < JoinGuard::MAX_WRONG; ++count) {
+		CHECK(guard.OnWrongPassword(source, now) == count);
+		const auto wait = JoinGuard::FIRST_WAIT * (1 << (count - 1));  // 1 s, 2 s, 4 s ... 256 s
+		CHECK(JoinGuard::WaitAfter(count) == wait);
+		CHECK(guard.Blocked(source, now));
+		CHECK(guard.Blocked(source, now + wait - 1ms));
+		CHECK(!guard.Blocked(source, now + wait));
+		CHECK(!guard.Blocked(99, now));  // another address
+		now += wait;
 	}
-	guard.OnWrongPassword(source, t0 + 10s);
-	CHECK(guard.Blocked(source, t0 + 11s));
-	CHECK(!guard.Blocked(99, t0 + 11s));  // another address
-	CHECK(guard.Blocked(source, t0 + 10s + JoinGuard::BLOCK - 1s));
-	CHECK(!guard.Blocked(source, t0 + 10s + JoinGuard::BLOCK + 1s));
+	// The tenth: the long wait, and again after every one past it.
+	CHECK(guard.OnWrongPassword(source, now) == JoinGuard::MAX_WRONG);
+	CHECK(guard.Blocked(source, now + JoinGuard::BLOCK - 1s));
+	CHECK(!guard.Blocked(source, now + JoinGuard::BLOCK));
+	now += JoinGuard::BLOCK;
+	CHECK(guard.OnWrongPassword(source, now) == JoinGuard::MAX_WRONG + 1);
+	CHECK(guard.Blocked(source, now + JoinGuard::BLOCK - 1s));
+	CHECK(JoinGuard::WaitAfter(JoinGuard::MAX_WRONG + 50) == JoinGuard::BLOCK);
+	// About six guesses an hour from one address, once it is in the long waits.
+	CHECK(std::chrono::hours(1) / JoinGuard::BLOCK == 6);
 	for (int i = 0; i < 50; ++i) {
-		guard.OnWrongPassword(0, t0);
+		CHECK(guard.OnWrongPassword(0, t0) == 0);
 	}
 	CHECK(!guard.Blocked(0, t0));
 }
 
-TEST("join guard: wrong passwords spread over more than the window do not block")
+TEST("join guard: the right password, or an hour with no wrong one, starts a source afresh")
 {
 	JoinGuard  guard;
 	const auto t0 = JoinGuard::Clock::now();
-	for (int i = 0; i < 20; ++i) {
-		guard.OnWrongPassword(5, t0 + i * 20s);  // three a minute: under the limit
+	for (int i = 0; i < 5; ++i) {
+		static_cast<void>(guard.OnWrongPassword(5, t0 + std::chrono::minutes(i * 10)));
 	}
-	CHECK(!guard.Blocked(5, t0 + 400s));
+	guard.OnPasswordOk(5);
+	CHECK(!guard.Blocked(5, t0 + 50min));
+	CHECK(guard.OnWrongPassword(5, t0 + 50min) == 1);  // a friend who mistyped once more waits a second, not minutes
+
+	for (int i = 0; i < 4; ++i) {
+		static_cast<void>(guard.OnWrongPassword(6, t0 + std::chrono::minutes(i * 10)));
+	}
+	CHECK(guard.OnWrongPassword(6, t0 + 30min + JoinGuard::FORGET) == 1);
+	CHECK(guard.OnWrongPassword(6, t0 + 30min + JoinGuard::FORGET + 2s) == 2);  // within the hour: counted on
 }
 
 TEST("join guard: only so many connections of a source are open, and so many a minute")
@@ -89,15 +111,42 @@ TEST("join guard: only so many connections of a source are open, and so many a m
 	CHECK(busy.MayConnect(8, t0 + 61s + 5s));
 }
 
-TEST("join guard: the sources it keeps are bounded")
+TEST("join guard: the sources it keeps are bounded, and a source that guessed wrong is the last forgotten")
 {
 	JoinGuard  guard;
 	const auto t0 = JoinGuard::Clock::now();
-	for (std::uint64_t i = 1; i <= JoinGuard::MAX_SOURCES + 200; ++i) {
+	static_cast<void>(guard.OnWrongPassword(1, t0));  // the first address seen, the longest unheard of
+	for (std::uint64_t i = 2; i <= JoinGuard::MAX_SOURCES + 200; ++i) {
 		static_cast<void>(guard.MayConnect(i, t0 + std::chrono::milliseconds(i)));
 		guard.OnSettled(i);
 	}
 	CHECK(guard.Size() <= JoinGuard::MAX_SOURCES);
+	// Past its wait, its count is still there: its next wrong one is the second, not a fresh first.
+	CHECK(guard.OnWrongPassword(1, t0 + 10s) == 2);
+}
+
+TEST("welcome gate: before the welcome the server reads a hello only, a game only the answers to its hello")
+{
+	using Protocol::MessageType;
+	std::size_t serverReads = 0;
+	for (int value = 0; value <= 255; ++value) {
+		const auto type = static_cast<MessageType>(value);
+		serverReads += WelcomeGate::ServerReads(type) ? 1 : 0;
+	}
+	CHECK(serverReads == 1u);
+	CHECK(WelcomeGate::ServerReads(MessageType::kHello));
+	CHECK(!WelcomeGate::ServerReads(MessageType::kHeartbeat));
+	CHECK(WelcomeGate::ServerExpects(MessageType::kHeartbeat));
+	CHECK(!WelcomeGate::ServerReads(MessageType::kHostCommand));
+	CHECK(!WelcomeGate::ServerReads(MessageType::kReportDeath));
+	for (const auto type : { MessageType::kWelcome, MessageType::kPluginTable, MessageType::kLoadOrder, MessageType::kReject, MessageType::kChallenge, MessageType::kJoinWait,
+			 MessageType::kRemoved }) {
+		CHECK(WelcomeGate::ClientReads(type));
+	}
+	for (const auto type : { MessageType::kPlayerJoined, MessageType::kWorldState, MessageType::kActorDied, MessageType::kHostInfo, MessageType::kSessionRules, MessageType::kHeartbeatAck,
+			 MessageType::kHello }) {
+		CHECK(!WelcomeGate::ClientReads(type));
+	}
 }
 
 #ifdef _WIN32
@@ -327,24 +376,107 @@ TEST("join challenge: no password set, no challenge")
 	CHECK(f.Join(2, RemoteHello("Bob", 0xB0B)));
 }
 
-TEST("join guard: five wrong passwords from one address block it, other addresses are not")
+TEST("join guard: wrong passwords from one address make it wait longer each time, other addresses do not wait")
 {
 	Fixture f{ Options("hunter2", false) };
-	for (PeerId peer = 2; peer < 7; ++peer) {
+	f.HoldClock();  // the waits are counted on the server's clock: moved by hand here
+	PeerId peer = 2;
+	const auto wrongOnce = [&] {
 		JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "wrong");
-		CHECK(Refused(f, peer));
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+		++peer;
+	};
+	// Comes again at once: refused without its password being looked at (no challenge).
+	const auto refusedAtOnce = [&] {
+		f.fake->SetSource(peer, REMOTE_A);
+		f.fake->Connect(peer);
+		f.fake->Deliver(peer, Protocol::Encode(RemoteHello("Bob", 0xB0B)));
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == Protocol::REJECT_TOO_MANY);
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+		CHECK(Count(f.fake->Take(peer), MT::kChallenge) == 0u);
+		++peer;
+	};
+	for (int count = 1; count < JoinGuard::MAX_WRONG; ++count) {
+		wrongOnce();
+		refusedAtOnce();
+		f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::WaitAfter(count)));
+		f.Advance(61s);  // and past the minute's connects (JoinGuard::MAX_CONNECTS)
+	}
+	wrongOnce();  // the tenth
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::BLOCK) - 1s);
+	refusedAtOnce();  // still, nearly ten minutes on
+	// Logged when the row starts and when the long waits start, not for each guess.
+	CHECK(f.LoggedTimes("wrong password from") == 1u);
+	CHECK(f.LoggedTimes("wrong passwords in a row from") == 1u);
+	for (const auto& line : f.LogLines()) {
+		CHECK(line.find("hunter2") == std::string::npos);
+	}
+	// Another address gets in all along.
+	JoinAnswering(f, 90, REMOTE_B, RemoteHello("Carol", 0xCA), "hunter2");
+	CHECK(f.fake->WaitFor(90, Type(MT::kWelcome)));
+	// And the address itself, once its wait is over, with the right password.
+	f.Advance(2s);
+	JoinAnswering(f, 91, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	CHECK(f.fake->WaitFor(91, Type(MT::kWelcome)));
+}
+
+TEST("join guard: an answer made from no password is refused but is no guess: the right one gets in at once after many")
+{
+	Fixture f{ Options("hunter2", false) };
+	f.HoldClock();
+	// A game joining by address before its player typed the host's password, trying again on its own: refused each time
+	// for the password (the menu asks for it), never for too many wrong ones.
+	PeerId peer = 2;
+	for (int i = 0; i < JoinGuard::MAX_WRONG + 2; ++i, ++peer) {
+		JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "");
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
 		REQUIRE(f.fake->WaitDisconnected(peer));
 		REQUIRE(f.fake->Settle());
 	}
-	f.fake->SetSource(8, REMOTE_A);
-	f.fake->Connect(8);
-	f.fake->Deliver(8, Protocol::Encode(RemoteHello("Bob", 0xB0B)));
-	const auto reject = Refused(f, 8);
-	REQUIRE(reject);
-	CHECK(reject->reason == Protocol::REJECT_TOO_MANY);
-	// Another address still gets in.
-	JoinAnswering(f, 9, REMOTE_B, RemoteHello("Carol", 0xCA), "hunter2");
-	CHECK(f.fake->WaitFor(9, Type(MT::kWelcome)));
+	CHECK(f.LoggedTimes("wrong password from") == 0u);
+	// The player types it: in at once, no wait.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
+}
+
+TEST("join guard: after a few wrong passwords at an address, the right one gets in once the short wait is over, and the row starts again")
+{
+	Fixture f{ Options("hunter2", false) };
+	f.HoldClock();
+	PeerId peer = 2;
+	// Someone at the same address (one NAT, one tunnel) guesses wrong three times, each after its wait.
+	for (int count = 1; count <= 3; ++count, ++peer) {
+		JoinAnswering(f, peer, REMOTE_A, RemoteHello("Mallory", 0xBAD), "wrong");
+		const auto reject = Refused(f, peer);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+		f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::WaitAfter(count)));
+	}
+	// The wait after the third is over: a player there with the right password gets in.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
+	++peer;
+	// The right password started the address afresh: a wrong one now waits the first wait only.
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Mallory", 0xBAD), "wrong");
+	REQUIRE(Refused(f, peer));
+	REQUIRE(f.fake->WaitDisconnected(peer));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.LoggedTimes("wrong password from") == 2u);  // a second row started
+	++peer;
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(JoinGuard::WaitAfter(1)));
+	JoinAnswering(f, peer, REMOTE_A, RemoteHello("Carol", 0xCA), "hunter2");
+	CHECK(f.fake->WaitFor(peer, Type(MT::kWelcome)));
 }
 
 TEST("join guard: a third connection of one address that isn't in yet is turned away")
@@ -485,6 +617,68 @@ TEST("join approval: only so many wait at once")
 	CHECK(reject->reason == Protocol::REJECT_JOIN_TIMEOUT);
 }
 
+TEST("join guard: another game on this machine, or a tunnel delivering joiners to it, proves the password and waits for the host")
+{
+	Fixture f{ Options("hunter2", true) };
+	JoinHost(f, "hunter2");
+	// From this machine (a tunnel's own connection, say), not the host's game: its password as typed isn't taken.
+	f.fake->SetLocal(2);
+	f.fake->Connect(2);
+	auto hello = RemoteHello("Bob", 0xB0B);
+	hello.password = "hunter2";
+	f.fake->Deliver(2, Protocol::Encode(hello));
+	const auto challenge = Challenged(f, 2);
+	REQUIRE(challenge);
+	hello.password.clear();
+	hello.proof = ProofFor(*challenge, "hunter2");
+	f.fake->Deliver(2, Protocol::Encode(hello));
+	CHECK(f.fake->WaitFor(2, Type(MT::kJoinWait)));  // and the host is asked, as for anyone by address
+
+	// A wrong one makes every joiner through this machine wait, as one address.
+	f.fake->SetLocal(3);
+	JoinAnswering(f, 3, 0, RemoteHello("Mallory", 0xBAD), "nope");
+	REQUIRE(Refused(f, 3));
+	f.fake->SetLocal(4);
+	f.fake->Connect(4);
+	f.fake->Deliver(4, Protocol::Encode(RemoteHello("Mallory", 0xBAD2)));
+	const auto reject = Refused(f, 4);
+	REQUIRE(reject);
+	CHECK(reject->reason == Protocol::REJECT_TOO_MANY);
+}
+
+TEST("join guard: a joiner by address the host banned can't come back from that address as someone new")
+{
+	Fixture f{ Options("hunter2", true) };
+	JoinHost(f, "hunter2");
+	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
+	const auto waiting = WaitingInfo(f, 1);
+	REQUIRE(waiting);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kAdmit, waiting->waiting[0].id }));
+	const auto welcome = f.fake->WaitFor(2, Type(MT::kWelcome));
+	REQUIRE(welcome);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kBan, Protocol::DecodeWelcome(*welcome)->playerId }));
+	REQUIRE(f.fake->WaitDisconnected(2));
+	REQUIRE(f.fake->Settle());
+
+	// Back from the same address with a new game identity: refused as banned, the host not asked.
+	f.fake->SetSource(3, REMOTE_A);
+	f.fake->Connect(3);
+	f.fake->Deliver(3, Protocol::Encode(RemoteHello("Robert", 0xB0B2)));
+	const auto reject = Refused(f, 3);
+	REQUIRE(reject);
+	CHECK(reject->reason == Protocol::REJECT_BANNED);
+	CHECK(f.LoggedSoon("banned by address"));
+	// Someone else, from another address, is asked about as usual.
+	JoinAnswering(f, 4, REMOTE_B, RemoteHello("Carol", 0xCA), "hunter2");
+	CHECK(f.fake->WaitFor(4, Type(MT::kJoinWait)));
+
+	// The host lifts every ban: the address may ask again.
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kUnban, 0 }));
+	REQUIRE(f.fake->Settle());
+	JoinAnswering(f, 5, REMOTE_A, RemoteHello("Robert", 0xB0B2), "hunter2");
+	CHECK(f.fake->WaitFor(5, Type(MT::kJoinWait)));
+}
+
 #endif
 
 TEST("join approval: the messages round-trip and a wrong size is no challenge")
@@ -501,4 +695,23 @@ TEST("join approval: the messages round-trip and a wrong size is no challenge")
 	Protocol::HostInfo info;
 	info.waiting = { { 3, "Bob" }, { 4, "Carol" } };
 	CHECK(Protocol::DecodeHostInfo(Protocol::Encode(info)) == info);
+}
+
+TEST("join guard: a joiner adds at most so many new plugins to a session's table that has some")
+{
+	Fixture f;  // a dedicated server: the first arrival's plugins make the table
+	auto    first = Fixture::MakeHello("Alice", 0xA11CE);
+	first.plugins = Protocol::ComparedLoadOrder({ "Fallout4.esm" }, {});
+	REQUIRE(f.Join(1, first));
+	CHECK(f.LoggedSoon("the session's plugin table has 1 plugins (1 new)"));
+
+	std::vector<std::string> full{ "Fallout4.esm" };
+	for (int i = 0; i < 300; ++i) {
+		full.push_back(std::format("MadeUp{}.esp", i));
+	}
+	auto many = Fixture::MakeHello("Mallory", 0xBAD);
+	many.plugins = Protocol::ComparedLoadOrder(full, {});
+	REQUIRE(f.Join(2, many));  // let in all the same: their game translates by plugin name, and skips what has no place
+	CHECK(f.LoggedSoon("the session's plugin table has 65 plugins (64 new)"));
+	CHECK(f.LoggedSoon("brought 64 new plugins, as many as a joiner may add"));
 }
