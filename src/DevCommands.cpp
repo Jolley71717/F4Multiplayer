@@ -2663,9 +2663,10 @@ namespace DevCommands
 		}
 
 		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
-		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches: each as
-		// id:on|off, with :dead for a dead actor and :? for a handle that names no reference here. The ghoul pack's repro
-		// reads which ghouls a marker wakes from it.
+		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches (the first 64):
+		// each as id:on|off, with :npc for an actor and :dead for a dead one, joined by '+'; '?' for a handle that names no
+		// reference here. The plan's text comes last (it has spaces). The ghoul pack's repro (ghoul-pack-marker.sh) reads
+		// which ghouls a marker wakes from it.
 		std::string EnableChainCommand(std::string_view a_args)
 		{
 			const auto ref = LookupRef(a_args);
@@ -2680,15 +2681,16 @@ namespace DevCommands
 				}
 				const auto child = a_handle.get();
 				if (!child) {
-					kids += kids.empty() ? "?" : ",?";
+					kids += kids.empty() ? "?" : "+?";
 					return;
 				}
 				const auto actor = child->As<RE::Actor>();
-				kids += std::format("{}{:08X}:{}{}", kids.empty() ? "" : ",", child->GetFormID(), child->IsDisabled() ? "off" : "on", actor && actor->IsDead(false) ? ":dead" : "");
+				kids += std::format("{}{:08X}:{}{}{}", kids.empty() ? "" : "+", child->GetFormID(), child->IsDisabled() ? "off" : "on", actor ? ":npc" : "",
+					actor && actor->IsDead(false) ? ":dead" : "");
 			});
 			const auto plan = EnableParents::Plan(ref, Story::Shared());
-			return std::format("ref={:08X} disabled={} verdict={} switches={} plan={} kidCount={} kids={}", ref->GetFormID(), ref->IsDisabled(),
-				std::to_underlying(plan.verdict), EnableChain::SwitchesOn(plan), EnableParents::Describe(plan), count, kids.empty() ? "none" : kids);
+			return std::format("ref={:08X} disabled={} kidCount={} kids={} verdict={} switches={} target={:08X} plan={}", ref->GetFormID(), ref->IsDisabled(), count,
+				kids.empty() ? "none" : kids, std::to_underlying(plan.verdict), EnableChain::SwitchesOn(plan), plan.target, EnableParents::Describe(plan));
 		}
 
 		// openstate <refHex>: a reference's open state as the game reads it (none, open, opening, closed, closing; a gear door, an
