@@ -5,6 +5,7 @@
 #include "game/SaveGuard.h"
 
 #include <mutex>
+#include <utility>
 
 namespace EffectWatch
 {
@@ -18,6 +19,26 @@ namespace EffectWatch
 		// Fallout4.esm. Each is a chain: the terminal links the first, it the next.
 		constexpr std::uint32_t TERMINAL_ACTOR_LINKS[] = { 0x000F9E1A, 0x000F9E1B, 0x0014EEEE };
 
+		// Robotics Expert's Hack (its secondary activation) runs the perk's fragment and fires no activation event: the
+		// fragment links our player to the robot under perkRoboticsExpertLink (Fallout4.esm) and shows the hack's terminal
+		// (perkRoboticsExpertInterface) on the Pip-Boy. So the terminal menu opening with our player linked to a robot
+		// within reach is our player's hack of it.
+		constexpr std::uint32_t ROBOTICS_EXPERT_LINK = 0x00046D7C;
+		constexpr float         HACK_REACH = 600.0f;  // the activation's reach and a big robot's bound, with slack
+
+		// Effects only our player's perks put on an NPC (their fragments run in the activating player's game alone):
+		// Intimidation's, Animal Friend's and Wasteland Whisperer's hold-up (pacify, its explosion effect, incite and
+		// command) and Robotics Expert's frenzy. The fragment has the target cast them on itself, or an activator casts
+		// them, so they come as the NPC's own cast and with no activation event before them: booked as ours whoever cast
+		// them.
+		constexpr std::uint32_t PERK_EFFECTS[] = {
+			0x000E1A52,  // holdupPacifyEffect
+			0x001C2797,  // holdupExplosionEffect
+			0x001C504D,  // HoldupFrenzyEffect
+			0x001C504F,  // HoldupCommandEffect
+			0x002495DA,  // RoboticsExpertFrenzySpellEffect
+		};
+
 		std::mutex                 inboxLock;
 		std::vector<std::uint32_t> activatedInbox;
 		std::vector<Began>         beganInbox;
@@ -26,6 +47,8 @@ namespace EffectWatch
 		std::uint32_t              effects = 0;
 		std::uint32_t              overflow = 0;
 		std::uint32_t              terminalActors = 0;  // turrets and robots touched through a terminal our player used
+		bool                       terminalMenuOpened = false;  // since the last Take: Robotics Expert's hack, maybe
+		std::uint32_t              hacks = 0;                   // robots touched by our player's Robotics Expert hack
 
 		// An NPC: an actor that is not our player and not a friend's stand-in (whose effects are their game's).
 		RE::Actor* NpcOf(RE::TESObjectREFR* a_ref)
@@ -75,9 +98,15 @@ namespace EffectWatch
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto caster = a_event.caster.get();
-				const auto who = !caster || caster == npc ? EffectHold::Caster::kItself :
-				                 caster->IsPlayerRef()          ? EffectHold::Caster::kOurPlayer :
-				                                                  EffectHold::Caster::kOther;
+				auto       who = !caster || caster == npc ? EffectHold::Caster::kItself :
+				                 caster->IsPlayerRef()    ? EffectHold::Caster::kOurPlayer :
+				                                            EffectHold::Caster::kOther;
+				if (who == EffectHold::Caster::kItself && std::ranges::contains(PERK_EFFECTS, a_event.magicEffectFormID)) {
+					who = EffectHold::Caster::kOurPlayer;
+				}
+				if (who == EffectHold::Caster::kOther && !caster->As<RE::Actor>() && std::ranges::contains(PERK_EFFECTS, a_event.magicEffectFormID)) {
+					who = EffectHold::Caster::kOurPlayer;  // Robotics Expert's frenzy: cast by the hack's activator
+				}
 				if (who == EffectHold::Caster::kOther) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
@@ -91,14 +120,46 @@ namespace EffectWatch
 			}
 		};
 
+		class MenuWatcher :
+			public RE::BSTEventSink<RE::MenuOpenCloseEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent& a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
+			{
+				if (a_event.opening && a_event.menuName == "TerminalMenu"sv) {
+					std::scoped_lock l{ inboxLock };
+					terminalMenuOpened = true;
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
 		ActivateWatcher    activateWatcher;
 		EffectApplyWatcher effectWatcher;
+		MenuWatcher        menuWatcher;
+
+		// The robot our player's Robotics Expert hack is on, if the terminal that opened is the hack's (main thread).
+		RE::Actor* HackedRobot()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return nullptr;
+			}
+			const auto npc = NpcOf(LinkedTargets::Under(*player, ROBOTICS_EXPERT_LINK));
+			if (!npc || npc->IsDead(false) || !npc->GetParentCell()) {
+				return nullptr;
+			}
+			return npc->GetPosition().GetDistance(player->GetPosition()) <= HACK_REACH ? npc : nullptr;
+		}
 	}
 
 	void Install()
 	{
 		if (const auto source = RE::TESActivateEvent::GetEventSource()) {
 			source->RegisterSink(&activateWatcher);
+		}
+		if (const auto ui = RE::UI::GetSingleton()) {
+			ui->RegisterSink<RE::MenuOpenCloseEvent>(&menuWatcher);
 		}
 		if (const auto source = RE::TESMagicEffectApplyEvent::GetEventSource()) {
 			source->RegisterSink(&effectWatcher);
@@ -111,8 +172,10 @@ namespace EffectWatch
 	void Take(std::vector<std::uint32_t>& a_activated, std::vector<Began>& a_began)
 	{
 		std::vector<std::uint32_t> terminals;
+		bool                       terminalMenu = false;
 		{
 			std::scoped_lock l{ inboxLock };
+			terminalMenu = std::exchange(terminalMenuOpened, false);
 			activations += static_cast<std::uint32_t>(activatedInbox.size());
 			effects += static_cast<std::uint32_t>(beganInbox.size());
 			a_activated.swap(activatedInbox);
@@ -120,6 +183,12 @@ namespace EffectWatch
 			terminals.swap(terminalInbox);
 			activatedInbox.clear();
 			beganInbox.clear();
+		}
+		if (terminalMenu) {
+			if (const auto robot = HackedRobot(); robot && !std::ranges::contains(a_activated, robot->GetFormID())) {
+				a_activated.push_back(robot->GetFormID());
+				++hacks;
+			}
 		}
 		// A terminal's turrets and robots: touched by our player's use of it (main thread: the links are read here).
 		for (const auto id : terminals) {
@@ -190,5 +259,10 @@ namespace EffectWatch
 	std::uint32_t TerminalActors()
 	{
 		return terminalActors;  // main thread only (Take)
+	}
+
+	std::uint32_t Hacks()
+	{
+		return hacks;  // main thread only (Take)
 	}
 }

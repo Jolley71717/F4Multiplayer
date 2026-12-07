@@ -1049,8 +1049,11 @@
   the turrets and robots a terminal our player used links to (its LinkTerminalTurret, LinkTerminalProtectron and
   LinkTerminalAssaultron chains: the hacked terminal's and the hacker holotapes' shutdown, frenzy and turn to our side),
   a spell or a weapon's effect our player cast on it (the Mesmetron, the Cryolator, Iron Fist's paralysis), or an effect
-  the NPC cast on itself within 5 s of our player's touch (Intimidation's hold-up spell is the target's own cast, the
-  hacked robot's meltdown cloak its own ability). Such a state lived only in the game where it was put on: elsewhere the
+  the NPC cast on itself within 5 s of our player's touch (the hacked robot's meltdown cloak is its own ability). Two
+  perks fire no activation event: Robotics Expert's Hack links our player to the robot (`perkRoboticsExpertLink`) and
+  opens its terminal on the Pip-Boy, so the terminal menu opening with our player linked to a robot within reach is a
+  touch of it; the pacify perks' hold-up, incite and command effects and Robotics Expert's frenzy come as the NPC's own
+  cast or an activator's, and only our player's perk scripts cast them in our game, so they are booked as ours. Such a state lived only in the game where it was put on: elsewhere the
   NPC is a copy with its owner's state, and the owner's NPC never had it. A player hacked a robot to self-destruct; it
   blew up in their game and stood in their friend's: their game lost the robot to the friend's while the hack's
   terminal stood on the Pip-Boy (the pause hand-off), and its death came after the server's 10 s of a fight, from a game
@@ -1066,7 +1069,7 @@
   claims still note us fighting it, so its death in our game is believed, but a pacify or a shutdown stays in our game
   alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
   `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/actors touched
-  through a terminal/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
+  through a terminal/robots touched by a Robotics Expert hack/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,
