@@ -561,7 +561,8 @@ namespace QuestFilter
 	// alias's TryToEnable), the caravan's robots, its dead and the Mechanist's robots, and DLC01MQ01's 2100 starts it only
 	// where the campsite's marker isn't loaded. A friend caught up on 2100 standing at the campsite never started it: the
 	// caravan's actors came on there only through the host's game (their deaths there, Ada while it ran her), and once the
-	// host had gone Ada stayed off, the quest stuck at speaking to her (GitHub #865). Not a fight whose outcome is a
+	// host had gone Ada stayed off, the quest stuck at speaking to her (GitHub #865; the host's start-up stage starts it there
+	// only with Porter and Hurtz alive, which WorldSync's KillWaitsForStart sees to). Not a fight whose outcome is a
 	// faction's or a settlement's (Acadia's defence, Sierra Petrovita's attack, the airport and Mass Fusion battles): those
 	// stay the chooser's, with sQuests = safe.
 	// Sorted by file and form ID; each is in SILENT.

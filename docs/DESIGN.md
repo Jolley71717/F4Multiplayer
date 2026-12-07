@@ -4427,7 +4427,14 @@ marker isn't loaded (the game's own guard against the caravan popping in before 
 caravan's actors came on in the joiner's game only through the host's (the robots' deaths there switch their enable parent
 on; Ada, down and not dead, was switched on only while the host's game ran her). Once the host had left, Ada stayed off in
 the joiner's game and Mechanical Menace was stuck at speaking to her (the rig, 0.29.7: tools/rig/repro/automatron-joiner.sh).
-Shared with the story, the host's start-up stage starts the caravan in the joiner's game wherever its player stands.
+Walking away and back did nothing, and neither did sQuests = safe, which shares the caravan already: the host's start-up
+stage came, but the caravan would not start there, as its aliases (Ada's, Porter's and Hurtz's unique actors) take no dead
+actor, and WorldSync had switched Porter and Hurtz on to kill them, as they had died in the host's game. With them brought
+back to life by console the same start went through and enabled Ada. So two changes: the caravan is shared with the story
+(the host's start-up stage starts it in the joiner's game wherever its player stands), and an NPC that is off here and died
+in a friend's game is left off, its kill waiting, while a quest of the game's own that has never run here names it in an
+alias that needs it alive (RemoteEdits::KillWaitsForStart: its unique actor or forced reference, neither optional nor
+allowing the dead). That quest's own start switches it on here, and the kill goes ahead as it loads.
 
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is
