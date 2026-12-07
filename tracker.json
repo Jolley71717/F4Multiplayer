@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T06:31:00+00:00",
+ "updated": "2026-12-07T06:54:21+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -853,6 +853,14 @@
    "note": "Player report: modded armor attachments don't show on a friend"
   },
   {
+   "id": "4jy74",
+   "title": "Automatron: Ada and her caravan's robots missing at the campsite on 0.29.6 (worked on 0.28.1): Mechanical Menace can't go on",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Next after the beds fix; repro on the rig when the PC is free"
+  },
+  {
    "id": "4k0r",
    "title": "Pip-Boy map: your own arrow is hard to see among friends' player icons; shrink friends' icons and names or enlarge your own arrow (Nexus, 0.23.2)",
    "kind": "feature",
@@ -883,8 +891,9 @@
    "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Cause found on paper; repro next"
+   "stage": 1,
+   "note": "Fix in draft PR 864 (the quest's done stage keeps the bed objective met in every game); CI building",
+   "pr": 864
   },
   {
    "id": "4o2r",
