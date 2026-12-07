@@ -34,6 +34,7 @@
 #include "game/SessionDeaths.h"
 #include "game/NpcHold.h"
 #include "game/NpcSync.h"
+#include "game/Official.h"
 #include "game/OpenMenus.h"
 #include "game/PendingContainers.h"
 #include "game/QuestStageLayout.h"
@@ -457,6 +458,149 @@ namespace WorldSync
 		std::unordered_set<std::uint32_t> storyKillsLogged;
 		std::uint32_t                     switchedOnToKill = 0;  // off here, on and killed in the reporter's game: switched on to die
 		std::unordered_set<std::uint32_t> switchOnTried;
+		std::uint32_t                     killsWaitingForStart = 0;  // ... left off instead: a quest of ours that never ran here needs it alive to start
+		std::unordered_set<std::uint32_t> waitForStartLogged;
+
+		// The form ID at a_address + 0x14 (TESForm::formID), the read guarded: a word that isn't a form's address costs a 0,
+		// not the game (as RadiantSync reads the game's forced aliases).
+		std::uint32_t FormIdAtGuarded(std::uint64_t a_address)
+		{
+			__try {
+				return *reinterpret_cast<const std::uint32_t*>(a_address + 0x14);
+			} __except (1) {
+				return 0;
+			}
+		}
+
+		// The form an alias's fill word names: a form's address (how the game holds a unique actor's NPC_) or a form ID; 0 for
+		// neither.
+		std::uint32_t FormOfWord(std::uint64_t a_word)
+		{
+			if (a_word >= 0x10000 && (a_word >> 48) == 0) {
+				if (const auto id = FormIdAtGuarded(a_word); id != 0 && reinterpret_cast<std::uint64_t>(RE::TESForm::GetFormByID(id)) == a_word) {
+					return id;
+				}
+			}
+			if ((a_word >> 32) == 0 && a_word != 0 && RE::TESForm::GetFormByID(static_cast<std::uint32_t>(a_word))) {
+				return static_cast<std::uint32_t>(a_word);
+			}
+			return 0;
+		}
+
+		// The reference aliases of the game's own quests that name an actor: its unique actor (the NPC_ it was placed as, for
+		// one built from a leveled list: Automatron's caravan robots) or its forced reference. Indexed once, by the NPC_ a
+		// unique actor names and the reference a forced one does (the quests' definitions don't change in play), so a marker's
+		// children are looked up without a pass over every quest each (EnableParents::WaitingForStartUnder).
+		struct NamingAlias
+		{
+			std::uint32_t quest = 0;
+			std::uint32_t flags = 0;
+		};
+		struct NamingIndex
+		{
+			bool                                                        built = false;
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
+		};
+		NamingIndex namingIndex;
+
+		// The reference a forced alias's fill word names: a reference's address, its form ID or its handle; 0 for none.
+		std::uint32_t ForcedRefOfWord(std::uint64_t a_word)
+		{
+			if (const auto id = FormOfWord(a_word); id != 0) {
+				return id;
+			}
+			if (a_word != 0 && (a_word >> 32) == 0) {
+				const auto          word = static_cast<std::uint32_t>(a_word);
+				RE::ObjectRefHandle handle;
+				std::memcpy(&handle, &word, sizeof(word));
+				if (const auto ref = handle.get()) {
+					return ref->GetFormID();
+				}
+			}
+			return 0;
+		}
+
+		const NamingIndex& Naming()
+		{
+			if (namingIndex.built) {
+				return namingIndex;
+			}
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return namingIndex;
+			}
+			namingIndex.built = true;
+			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !Official::IsOfficialForm(quest)) {
+					continue;
+				}
+				for (const auto alias : quest->aliases) {
+					const char* type = alias ? alias->QType().c_str() : nullptr;
+					if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+						continue;
+					}
+					const auto ref = static_cast<const RE::BGSRefAlias*>(alias);
+					const auto word = ref->fillData.data[0];
+					const NamingAlias entry{ quest->GetFormID(), alias->flags.underlying() };
+					if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kUniqueActor)) {
+						if (const auto npc = FormOfWord(word); npc != 0) {
+							namingIndex.byUniqueActor[npc].push_back(entry);
+						}
+					} else if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kForced)) {
+						if (const auto id = ForcedRefOfWord(word); id != 0) {
+							namingIndex.byForced[id].push_back(entry);
+						}
+					}
+				}
+			}
+			std::size_t unique = 0;
+			std::size_t forced = 0;
+			for (const auto& [npc, aliases] : namingIndex.byUniqueActor) {
+				unique += aliases.size();
+			}
+			for (const auto& [id, aliases] : namingIndex.byForced) {
+				forced += aliases.size();
+			}
+			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
+				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced);
+			return namingIndex;
+		}
+
+		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
+		// or null.
+		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
+		{
+			const auto& index = Naming();
+			const auto  leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+			const auto  base = a_actor->GetObjectReference();
+			const auto  placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0u;
+			const auto  waits = [](const std::vector<NamingAlias>& a_aliases) -> RE::TESQuest* {
+				for (const auto& alias : a_aliases) {
+					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(alias.quest);
+					if (!quest) {
+						continue;
+					}
+					const auto flags = quest->data.flags;
+					if (RemoteEdits::KillWaitsForStart({ .flags = alias.flags,
+							.running = (flags & StageLog::QUEST_RUNNING) != 0,
+							.anyStageDone = !QuestStageLayout::Done(quest).empty(),
+							.completed = (flags & StageLog::QUEST_COMPLETED) != 0 })) {
+						return quest;
+					}
+				}
+				return nullptr;
+			};
+			if (const auto unique = placedAs ? index.byUniqueActor.find(placedAs) : index.byUniqueActor.end(); unique != index.byUniqueActor.end()) {
+				if (const auto quest = waits(unique->second)) {
+					return quest;
+				}
+			}
+			if (const auto forced = index.byForced.find(a_actor->GetFormID()); forced != index.byForced.end()) {
+				return waits(forced->second);
+			}
+			return nullptr;
+		}
 
 		// Moves our copy to where the corpse lies in the reporter's game (a_at: all zero, unknown), unless it is close
 		// enough already or far from ours: a report doesn't pull an NPC across the map.
@@ -513,6 +657,20 @@ namespace WorldSync
 			// does for one whose owner's copy runs, so the kill finds it and leaves a corpse here too. Off, it has no 3D and
 			// the kill waited for good. Never a character of our own story (RemoteEdits::MaySwitchOn); tried once.
 			if (actor && actor->IsDisabled() && !actor->IsDeleted()) {
+				// ... unless a quest of ours that never ran here needs it alive to start: its start is what switches it on here,
+				// and killed first, the quest could never start (RemoteEdits::KillWaitsForStart). Left off till then; the kill
+				// is tried again as it loads.
+				if (const auto quest = StartWaitingFor(actor)) {
+					if (waitForStartLogged.insert(a_refId).second) {
+						++killsWaitingForStart;
+						OurActs::Note(a_refId, OurActs::By::kWorldSync, OurActs::Act::kKeptOff, a_death.reporter);
+						const char* name = quest->GetFullName();
+						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game; left off, its kill waiting: {:08X} '{}' has not started here and needs it alive "
+								  "to start (its start switches it on)",
+							a_refId, a_death.reporter, quest->GetFormID(), name ? name : "");
+					}
+					return false;
+				}
 				const auto cell = actor->GetParentCell();
 				if (RemoteEdits::SwitchOnToKill(true, false, cell && cell->IsAttached(), Story::Shared(), DescribeStory(actor)) && switchOnTried.insert(a_refId).second) {
 					// One an enable parent switches through that parent: the engine ignores an enable of it (EnableChain.h).
@@ -3428,6 +3586,11 @@ namespace WorldSync
 		return DescribeDead(a_actor);
 	}
 
+	RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor)
+	{
+		return a_actor ? StartWaitingFor(a_actor) : nullptr;
+	}
+
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
@@ -4109,6 +4272,7 @@ namespace WorldSync
 		protectedKept.clear();
 		essentialHeld.clear();
 		switchOnTried.clear();
+		waitForStartLogged.clear();
 		pendingHealth.clear();
 		friendsBlows.Clear();
 		ownersLastWord.clear();
@@ -4222,7 +4386,7 @@ namespace WorldSync
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
 			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, loadApplied, retryUs, retryUsMax,
+		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +

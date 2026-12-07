@@ -75,6 +75,8 @@ namespace EnableChain
 		std::uint32_t changeFlags = CHANGES_UNKNOWN;   // what our save records as changed on the parent (CHANGE_FORM_FLAGS ...)
 		bool          parentDead = false;              // the parent is an actor, dead here: it would come back as a corpse with its children
 		std::uint32_t children = 0;                    // the references the parent switches here (ExtraEnableStateChildren)
+		std::uint32_t waitingForStart = 0;             // characters the parent switches, down through the markers under it, that a quest
+		                                               // of the game's own that never ran here needs alive to start (WorldSync::QuestWaitingToStart)
 	};
 
 	// Whether a parent that is off here is off as its plugin left it, not because our game switched it off: its plugin
@@ -113,6 +115,7 @@ namespace EnableChain
 		kTooMany,      // the chain's parents switch more than MAX_CHILDREN references; nothing done
 		kStoryTurnsOff,  // a quest, scene or other script of the game's own turns a parent off again somewhere (a quest's later stage): left to our own story; nothing done
 		kNotCovered,     // a parent is from an official file the table of the game's scripts (DisabledParents.h) doesn't cover; nothing done
+		kStartWaits,     // a parent also switches a character a quest that never ran here needs alive to start: that start switches it on; nothing done
 	};
 
 	struct Plan
@@ -144,6 +147,7 @@ namespace EnableChain
 		bool          overridden = false;
 		const Link*   story = nullptr;       // the first link the table refuses (kNotCovered, kStoryTurnsOff): told once the top is known off
 		const Link*   characters = nullptr;  // the first link with a character of a story under it (kOwnStory)
+		const Link*   starts = nullptr;      // the first link with a character under it that a quest still has to start with (kStartWaits)
 		for (const auto& link : a_links) {
 			if (link.parent == 0) {
 				return { Verdict::kNoParent, 0 };
@@ -165,6 +169,9 @@ namespace EnableChain
 			if (!story && (link.notCovered || (link.storyTurnsOff && !link.resetOnly))) {
 				story = &link;
 			}
+			if (!starts && link.waitingForStart != 0) {
+				starts = &link;
+			}
 			if (!characters && link.storyCharacters != 0) {
 				characters = &link;
 			}
@@ -176,6 +183,13 @@ namespace EnableChain
 		const auto  at = [&](Verdict a_verdict) { return Plan{ a_verdict, top.parent, children, overridden, true, top.changeFlags, top.plugin }; };
 		if (!top.parentOff) {
 			return at(Verdict::kParentOn);
+		}
+		// A marker that also switches a character a quest of ours that never ran here needs alive to start (Automatron's
+		// caravan: its marker switches Porter and Hurtz with the Mechanist's robots): switched on to kill one of the others, it
+		// would let that character be killed too, and the quest could never start (GitHub #865). The quest's start switches
+		// the marker on; the kills wait till then. Shared story or not.
+		if (starts) {
+			return { Verdict::kStartWaits, starts->parent };
 		}
 		if (story) {
 			return { story->notCovered ? Verdict::kNotCovered : Verdict::kStoryTurnsOff, story->parent };
@@ -226,6 +240,8 @@ namespace EnableChain
 			return "nothing: its enable parent switches too many references";
 		case Verdict::kStoryTurnsOff:
 			return "nothing: a quest or script of the game's own turns its enable parent off again later; left to our own story";
+		case Verdict::kStartWaits:
+			return "nothing: its enable parent also switches a character that a quest of ours, not started here, needs alive to start (that start switches it on)";
 		case Verdict::kNotCovered:
 			return "nothing: its enable parent comes from an official file this build's table doesn't cover";
 		}

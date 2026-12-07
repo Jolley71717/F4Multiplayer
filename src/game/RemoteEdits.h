@@ -83,6 +83,32 @@ namespace RemoteEdits
 		return a_off && !a_deleted && a_cellDrawn && MaySwitchOn(a_sharedStory, a_npc);
 	}
 
+	// BGSBaseAlias's flags that let an alias start its quest without its NPC alive: Optional and Allow Dead.
+	inline constexpr std::uint32_t ALIAS_OPTIONAL = 1u << 1;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+
+	// One alias of a quest of our game's own that names the NPC (its unique actor, or its forced reference), as our game
+	// has the quest now.
+	struct StartAlias
+	{
+		std::uint32_t flags = 0;          // the alias's flags (ALIAS_OPTIONAL, ALIAS_ALLOW_DEAD ...)
+		bool          running = false;    // the quest runs here
+		bool          anyStageDone = false;  // ... or ran here once: a stage of it is done
+		bool          completed = false;
+	};
+
+	// Whether the kill of an NPC switched off here waits (left off, not switched on) for a quest that has never run here:
+	// one whose alias needs the NPC (not optional) and won't take it dead. The quest's own start is what switches such an
+	// NPC on, and with it dead first the game can't fill the alias, so the quest could never start here at all. Automatron's
+	// caravan (DLC01MQ01Caravan): its start-up stage enables Ada, and its aliases are Ada's, Porter's and Hurtz's unique
+	// actors, alive only; a joiner whose game had not started it yet (caught up on DLC01MQ01's 2100 at the campsite, which
+	// starts it only where the campsite isn't loaded) took the host's deaths of Porter and Hurtz, switched on and killed
+	// here, and Ada never came on there (GitHub #865). Once the quest has started here the kill goes ahead as any.
+	constexpr bool KillWaitsForStart(const StartAlias& a_alias)
+	{
+		return (a_alias.flags & (ALIAS_OPTIONAL | ALIAS_ALLOW_DEAD)) == 0 && !a_alias.running && !a_alias.anyStageDone && !a_alias.completed;
+	}
+
 	// A friend's companion is moved to where their game says it is (from a cell we haven't loaded, or after
 	// its owner's copy ran off) only while that is beside the friend's own stand-in: a companion follows its
 	// player. Its uniqueness is no reason to leave it behind (every vanilla companion is unique).

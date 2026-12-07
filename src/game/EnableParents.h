@@ -237,6 +237,35 @@ namespace EnableParents
 		return story;
 	}
 
+	// How many characters a_parent switches here, directly or through the markers under it (down MAX_DEPTH levels, at most
+	// MAX_CHILDREN_COUNTED references), that a quest of the game's own that never ran here needs alive to start
+	// (WorldSync::QuestWaitingToStart: Automatron's caravan's Porter and Hurtz). A reference not found here counts as none.
+	inline std::uint32_t WaitingForStartUnder(RE::TESObjectREFR* a_parent)
+	{
+		std::uint32_t                                 waiting = 0;
+		std::uint32_t                                 seen = 0;
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> level{ RE::NiPointer<RE::TESObjectREFR>{ a_parent } };
+		for (std::size_t depth = 0; !level.empty() && depth < EnableChain::MAX_DEPTH && seen < MAX_CHILDREN_COUNTED; ++depth) {
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> next;
+			for (const auto& parent : level) {
+				seen += ForEachChild(parent.get(), [&](const RE::ObjectRefHandle& a_handle) {
+					auto child = a_handle.get();
+					if (!child) {
+						return;
+					}
+					if (const auto actor = child->As<RE::Actor>(); actor && WorldSync::QuestWaitingToStart(actor)) {
+						++waiting;
+					}
+					if (child.get() != a_parent && child->extraList && child->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateChildren)) {
+						next.push_back(std::move(child));
+					}
+				});
+			}
+			level = std::move(next);
+		}
+		return waiting;
+	}
+
 	// What our save records as changed on a_ref (all of them, CHANGE_FORM_FLAGS among them); EnableChain::CHANGES_UNKNOWN
 	// when the game's save bookkeeping isn't there.
 	inline std::uint32_t ChangeFlags(RE::TESObjectREFR* a_ref)
@@ -289,6 +318,11 @@ namespace EnableParents
 		// every link's below it, with what they switch. Only the top's count is needed (EnableChain::Decide).
 		if (!a_sharedStory && count > 0 && count <= EnableChain::MAX_DEPTH && held && links[count - 1].parent == held->GetFormID()) {
 			links[count - 1].storyCharacters = StoryCharactersUnder(held.get());
+		}
+		// ... and, shared story or not, for characters a quest of ours that never ran here still has to start with (the
+		// top switches them all). Read only for a top that is off: one that is on switches nothing more.
+		if (count > 0 && count <= EnableChain::MAX_DEPTH && held && links[count - 1].parent == held->GetFormID() && links[count - 1].parentOff) {
+			links[count - 1].waitingForStart = WaitingForStartUnder(held.get());
 		}
 		return EnableChain::Decide(a_ref->GetFormID(), std::span{ links.data(), count }, a_sharedStory);
 	}
