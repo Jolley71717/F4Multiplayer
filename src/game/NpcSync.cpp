@@ -7,6 +7,8 @@
 #include "game/CopyDown.h"
 #include "game/CopyWatch.h"
 #include "game/CreatureGait.h"
+#include "game/EffectHold.h"
+#include "game/EffectWatch.h"
 #include "game/Companions.h"
 #include "game/Dialogue.h"
 #include "game/EnableParents.h"
@@ -165,6 +167,12 @@ namespace NpcSync
 		std::uint32_t                                        commandBench = 0;
 		std::vector<SettlerCommand::Judged>                  commanding;
 		std::uint32_t                                        settlerTakeovers = 0;
+		// NPCs our player put something lasting on (a pacify perk, Robotics Expert's hack, a spell or a weapon's effect):
+		// taken over and kept while it lasts (EffectHold.h). effectHolds: holds begun; effectsBooked: effects booked as ours.
+		EffectHold::Book  effectHold;
+		Clock::time_point nextEffectJudge{};
+		std::uint32_t     effectHolds = 0;
+		std::uint32_t     effectsBooked = 0;
 		std::uint32_t                                        conversations = 0;
 		std::uint32_t                                        localFallbacks = 0;  // mirrors handed to local AI (owner far, quiet or elsewhere)
 		// Why (NpcPlace::Lost, by number), how many while the owner's status named a menu that stops their game (their
@@ -2949,6 +2957,62 @@ namespace NpcSync
 		lastActivatedAt = Clock::now();
 	}
 
+	namespace
+	{
+		// EffectHold's round: what our player touched and the effects begun since the last frame booked, every frame; the
+		// held NPCs judged every SCAN_INTERVAL, and each one due a claim claimed as a hit claims it (OnLocalInteraction:
+		// taken over from a friend's game, claimed again when ours, and fought, so no hand-off gives it away).
+		void HoldEffects(Clock::time_point a_now)
+		{
+			std::vector<std::uint32_t>      activated;
+			std::vector<EffectWatch::Began> began;
+			EffectWatch::Take(activated, began);
+			for (const auto local : activated) {
+				if (const auto id = SessionId(local)) {
+					effectHold.Touched(id, a_now);
+				}
+			}
+			for (const auto& effect : began) {
+				const auto id = SessionId(effect.target);
+				if (id != 0 && effectHold.EffectBegan(id, effect.effect, effect.caster, a_now) && ++effectsBooked <= 20) {
+					REX::INFO("NpcSync: effect {:08X} on {:08X} (runner {}) is our player's ({}): the NPC is held while it lasts",
+						effect.effect, id, OwnerOf(id), effect.caster == EffectHold::Caster::kOurPlayer ? "their cast" : "its own cast right after their touch");
+				}
+			}
+			// The hack's terminal is on the Pip-Boy: a touch does not run out while a menu stops our game.
+			if (GameStop::Now() && !Hud::LoadingScreenUp()) {
+				effectHold.Stopped(a_now);
+			}
+			if (a_now < nextEffectJudge) {
+				return;
+			}
+			nextEffectJudge = a_now + SCAN_INTERVAL;
+			for (const auto id : effectHold.Ids()) {
+				const auto        local = LocalId(id);
+				const auto        actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+				EffectHold::Facts facts;
+				if (actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D()) {
+					facts.here = true;
+					facts.dead = actor->IsDead(false);
+					facts.effectOn = EffectWatch::AnyOn(actor, effectHold.Effects(id));
+					facts.unconscious = static_cast<RE::ActorState&>(*actor).lifeState == static_cast<std::uint32_t>(RE::ACTOR_LIFE_STATE::kUnconscious);
+					facts.commanded = actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kIsCommandedActor);
+					const auto player = RE::PlayerCharacter::GetSingleton();
+					facts.hostileToUs = player && actor->GetHostileToActor(player);
+				}
+				const auto verdict = effectHold.Judge(id, facts, a_now);
+				if (verdict.began) {
+					++effectHolds;
+					REX::INFO("NpcSync: holding {:08X} (runner {}) while our player's touch or effect on it lasts: claimed every {} s, handed to nobody",
+						id, OwnerOf(id), std::chrono::duration_cast<std::chrono::seconds>(EffectHold::CLAIM_INTERVAL).count());
+				}
+				if (verdict.claim) {
+					OnLocalInteraction(id);
+				}
+			}
+		}
+	}
+
 	void Frame(bool a_hosting)
 	{
 		hosting = a_hosting;
@@ -2989,6 +3053,7 @@ namespace NpcSync
 			nextScan = now + SCAN_INTERVAL;
 			Scan(now);
 		}
+		HoldEffects(now);
 		if (now >= nextStates) {
 			// On schedule, not an interval after this frame (see Session's SEND_INTERVAL).
 			nextStates += STATE_INTERVAL;
@@ -3256,6 +3321,7 @@ namespace NpcSync
 		notBroughtOver.clear();
 		absentFought.clear();
 		heardDead.clear();
+		effectHold.Clear();
 		localId = 0;
 		sentGear.clear();
 		runBuilds.clear();
@@ -3541,11 +3607,11 @@ namespace NpcSync
 		// fallbackWhy: elsewhere/silent/far (NpcPlace::Lost); hands: changes of hands/within 10 s of the last (NpcHands.h);
 		// snapBacks: jumps of a body's length or more as a copy is mirrored again, and the longest; holds: copies held
 		// still while their owner's game was stopped by a menu/of them let go after all, and the longest hold in seconds.
-		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
+		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
 			fastNpcs, mirrors.size(), puppeted, owners.size(), talkingTo, conversations, talksRefused, talksForced, localFallbacks, fallbackWhy[std::to_underlying(NpcPlace::Lost::kElsewhere)], fallbackWhy[std::to_underlying(NpcPlace::Lost::kSilent)],
 			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
 			broughtOver, broughtIn, switchedOn, switchedOnParents, handOffs, handOffsCameBack, friendlyHandOffs, friendlyCameBack, handOffBook.BackedOffCount(), handOffsExcused, pauseHandOffs, std::chrono::duration<float>(stoppedFor).count(), minDelay, maxDelay, gearSent, gearApplied, rollsSent, rolls.Size(), rollsWritten, rollsKept, factionsSet, claimBook.Refusals(), switchOns.GaveUp(), bringIns.GaveUp(), meter.Last(), meter.Most(), meter.BusyFrames(), meter.Registrations(), meter.Releases(),
-			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
+			keptOffStory, notBroughtOwnerFar, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
