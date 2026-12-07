@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T15:34:05+00:00",
+ "updated": "2026-12-07T15:35:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4121,9 +4121,9 @@
    "id": "mc0s",
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
-   "priority": 4,
+   "priority": 2,
    "stage": 0,
-   "note": ""
+   "note": "Player saw it: a robot hacked to self-destruct died in one game only"
   },
   {
    "id": "mh10",
