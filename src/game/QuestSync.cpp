@@ -41,6 +41,7 @@
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/Story.h"
+#include "game/WorkshopObjectives.h"
 #include "game/WorldSync.h"
 #include "Text.h"
 
@@ -3224,6 +3225,59 @@ namespace QuestSync
 			}
 		}
 
+		// A settlement's objective that its quest's done stage says is met, which this game's own count took back or never
+		// completed (src/game/WorkshopObjectives.h: Sanctuary's beds, water, food and defense, Nuka-World's outposts):
+		// completed again, and once it reads completed the quest's script looks at its objectives again (REFRESH: Min01's
+		// bAllObjectivesComplete, which the wrap-up's lines wait for). In a session only; not while paused.
+		WorkshopObjectives::Book workshopObjectivesAsked;
+		void KeepWorkshopObjectives(Clock::time_point a_now)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler || Paused()) {
+				return;
+			}
+			for (const auto& row : WorkshopObjectives::KEPT) {
+				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, StageRules::FileName(static_cast<StageRules::File>(row.file)));
+				if (!quest) {
+					continue;  // the add-on isn't installed
+				}
+				const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
+				const auto key = WorkshopObjectives::Key(row.file, row.quest, row.objective);
+				for (const auto objective : quest->objectives) {
+					if (!objective || objective->index != row.objective) {
+						continue;
+					}
+					const char* name = quest->GetFullName();
+					const auto  state = static_cast<std::int32_t>(objective->state);
+					if (!WorkshopObjectives::Completes(true, running, QuestStageLayout::IsStageDone(quest, row.doneStage), state)) {
+						if (workshopObjectivesAsked.Settled(key)) {
+							if (const auto refresh = WorkshopObjectives::RefreshFor(row.file, row.quest); refresh && running &&
+								!Papyrus::CallMethod(quest, refresh->script, refresh->function, false)) {
+								REX::WARN("QuestSync: could not call {}.{} on {:08X} after completing its objective {}", refresh->script, refresh->function, quest->GetFormID(), row.objective);
+							}
+						}
+						break;
+					}
+					switch (workshopObjectivesAsked.Open(key, a_now)) {
+					case WorkshopObjectives::Ask::kAsk:
+						REX::INFO("QuestSync: {:08X} '{}' objective {} reads open with its done stage {} done here (this game's own count of its settlement took it back, "
+								  "or the stage came from a friend): completing it",
+							quest->GetFormID(), name ? name : "", row.objective, row.doneStage);
+						RE::Console::ExecuteCommand(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective).c_str());
+						++repaired;
+						break;
+					case WorkshopObjectives::Ask::kGiveUp:
+						REX::WARN("QuestSync: {:08X} '{}' objective {} still reads open after {} tries to complete it; leaving it for this session",
+							quest->GetFormID(), name ? name : "", row.objective, WorkshopObjectives::TRIES);
+						break;
+					case WorkshopObjectives::Ask::kNone:
+						break;
+					}
+					break;
+				}
+			}
+		}
+
 		// Virgil left disabled by an older version in a friend's save past Kellogg's memory (StageRules::FixesVirgil): MQ204's
 		// 5 set while the quest runs, past the talk with Amari; Virgil's reference enabled after its end, unless he is dead or
 		// cured. Not mid-fight, nor in a conversation or a menu. Asked again at most every VIRGIL_RETRY while it still
@@ -3803,6 +3857,10 @@ namespace QuestSync
 			RepairVirgil(now);
 			CompleteLeftShown(now);
 		}
+		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
+		if (a_inSession && report) {
+			KeepWorkshopObjectives(now);
+		}
 
 		// Radiants' runs: ours begun, friends' started here, ended ones closed (before the stages done here are looked at,
 		// so a run begun now takes the stages done so far with its start).
@@ -4037,6 +4095,7 @@ namespace QuestSync
 		eachStartsGaveUp.clear();
 		skippedStartsAsked.clear();
 		leftShownAsked.clear();  // a later session tries again
+		workshopObjectivesAsked.Clear();
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();

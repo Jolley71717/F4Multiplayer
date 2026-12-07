@@ -6163,3 +6163,179 @@ public static class StoryEventScan
         return sb.ToString();
     }
 }
+
+// The game's settlement objectives (WorkshopParentScript's WorkshopObjective structs: a quest script's workshopObjectives
+// property), what src/game/WorkshopObjectives.h's KEPT was made from. Each game counts such an objective on its own
+// workbench (WorkshopParentScript.UpdateWorkshopObjectivesSpecific, run by the quest's WorkshopEventsQuestScript on every
+// workshop event): GetValue of the rating's actor value, or GetBaseValue with useBaseValue (Sanctuary's beds), against a
+// global (maxCount) through Quest.ModObjectiveGlobal, which completes the objective at its target and then sets doneStage.
+// With rollbackObjective it goes on counting after doneStage, and ModObjectiveGlobal takes the completion back when this
+// game's own count is short. Listed per row: the quest, the objective, its start and done stages, the rating, base or
+// value, counted (a maxCount global) or not, rollback, and whether the done stage's fragment, or a stage of its own quest
+// it sets, completes the objective itself (else only the counting game's ModObjectiveGlobal did). KEPT rows: counted, done
+// stage not the start stage, and either rollback or a done stage that doesn't complete it, less SKIP_KEPT (by hand, why).
+public static class WorkshopObjectiveScan
+{
+    // Rows the rule would take that are left out, by quest editor ID and objective, with why.
+    static readonly Dictionary<string, string> SKIP_KEPT = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        { "DLC03FarHarborS01Defend 0", "its done stage 120 starts the attack, which its 150 also sets when the attack comes before the defense is built" },
+    };
+
+    class V
+    {
+        public byte[] B; public int P; public int Format = 2;
+        public byte U8() { return B[P++]; }
+        public short S16() { var v = BitConverter.ToInt16(B, P); P += 2; return v; }
+        public ushort U16() { var v = BitConverter.ToUInt16(B, P); P += 2; return v; }
+        public uint U32() { var v = BitConverter.ToUInt32(B, P); P += 4; return v; }
+        public string W() { int n = U16(); var s = Encoding.ASCII.GetString(B, P, n); P += n; return s; }
+    }
+
+    // A property's value as text; a struct as name=value members, a struct array as a list of them.
+    static object Value(V v, int a_type)
+    {
+        switch (a_type)
+        {
+            case 0: return null;
+            case 1: { uint form; if (v.Format == 1) { form = v.U32(); v.S16(); v.U16(); } else { v.U16(); v.S16(); form = v.U32(); } return form.ToString("X8"); }
+            case 2: return v.W();
+            case 3: return ((int)v.U32()).ToString();
+            case 4: { var x = BitConverter.ToSingle(v.B, v.P); v.P += 4; return x.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+            case 5: return v.U8() != 0 ? "True" : "False";
+            case 6: return Value(v, v.U8());
+            case 7: { var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); uint n = v.U32(); for (uint k = 0; k < n; k++) { var name = v.W(); int t = v.U8(); v.U8(); members[name] = Value(v, t) as string; } return members; }
+            case 11: case 12: case 13: case 14: case 15: case 16: { uint n = v.U32(); for (uint k = 0; k < n; k++) Value(v, a_type - 10); return null; }
+            case 17:
+                {
+                    var list = new List<Dictionary<string, string>>(); uint n = v.U32();
+                    for (uint k = 0; k < n; k++) { var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); uint m = v.U32(); for (uint j = 0; j < m; j++) { var name = v.W(); int t = v.U8(); v.U8(); members[name] = Value(v, t) as string; } list.Add(members); }
+                    return list;
+                }
+            default: throw new Exception("property type " + a_type);
+        }
+    }
+
+    // The workshopObjectives of a quest's own scripts (its VMAD's first part), with the script that holds them; empty if none.
+    static List<Tuple<string, List<Dictionary<string, string>>>> Objectives(byte[] a_body, int a_at)
+    {
+        var found = new List<Tuple<string, List<Dictionary<string, string>>>>();
+        var v = new V { B = a_body, P = a_at };
+        v.S16(); v.Format = v.S16();
+        int scripts = v.U16();
+        for (int s = 0; s < scripts; s++)
+        {
+            var script = v.W();
+            if (script.Length == 0) continue;
+            v.U8();
+            int props = v.U16();
+            for (int p = 0; p < props; p++)
+            {
+                var name = v.W(); int type = v.U8(); v.U8();
+                var value = Value(v, type);
+                if (name.Equals("workshopObjectives", StringComparison.OrdinalIgnoreCase) && value is List<Dictionary<string, string>>)
+                    found.Add(Tuple.Create(script, (List<Dictionary<string, string>>)value));
+            }
+        }
+        return found;
+    }
+
+    static string Get(Dictionary<string, string> a_row, string a_name, string a_default) { string s; return a_row.TryGetValue(a_name, out s) && s != null ? s : a_default; }
+
+    // Whether the stage's fragment completes the objective, or a stage of its own quest it sets does (a few deep).
+    static bool Completes(Dictionary<int, List<GearScan.Func>> a_stages, int a_stage, int a_objective, int a_depth)
+    {
+        List<GearScan.Func> funcs;
+        if (a_depth > 4 || !a_stages.TryGetValue(a_stage, out funcs)) return false;
+        foreach (var f in funcs)
+            foreach (var i in f.Code)
+            {
+                if (i.Op != 23 || i.Args.Count < 4 || !i.Args[1].Equals("self", StringComparison.OrdinalIgnoreCase)) continue;
+                if (i.Args[0].Equals("SetObjectiveCompleted", StringComparison.OrdinalIgnoreCase) && i.Args[3] == a_objective.ToString()) return true;
+                if (i.Args[0].Equals("CompleteAllObjectives", StringComparison.OrdinalIgnoreCase)) return true;
+                int next;
+                if (i.Args[0].Equals("SetStage", StringComparison.OrdinalIgnoreCase) && int.TryParse(i.Args[3], out next) && next != a_stage && Completes(a_stages, next, a_objective, a_depth + 1)) return true;
+            }
+        return false;
+    }
+
+    public static string Run(string a_data)
+    {
+        var sb = new StringBuilder();
+        var kept = new List<string>();
+        for (int file = 0; file < GearScan.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, GearScan.MASTERS[file].Esm);
+            if (!File.Exists(path)) { sb.AppendLine("# " + GearScan.MASTERS[file].Esm + ": not installed"); continue; }
+            var quests = new Dictionary<uint, GearScan.Quest>();
+            foreach (var q in GearScan.Quests(path, file)) quests[q.Id & 0xFFFFFF] = q;
+            var fragments = new Dictionary<uint, List<GearScan.Func>>();
+            foreach (var kv in GearScan.Ba2(Path.Combine(a_data, GearScan.MASTERS[file].Ba2), n => n.IndexOf(@"\fragments\quests\", StringComparison.OrdinalIgnoreCase) >= 0 && n.EndsWith(".pex", StringComparison.OrdinalIgnoreCase)))
+            {
+                var name = Path.GetFileNameWithoutExtension(kv.Key);
+                uint id;
+                if (!uint.TryParse(name.Substring(name.LastIndexOf('_') + 1), System.Globalization.NumberStyles.HexNumber, null, out id)) continue;
+                try { fragments[id & 0xFFFFFF] = GearScan.Pex(kv.Value); } catch (Exception) { }
+            }
+            var all = File.ReadAllBytes(path);
+            int masters = GearScan.Masters(path);
+            int pos = 24 + (int)BitConverter.ToUInt32(all, 4);
+            while (pos < all.Length)
+            {
+                string type = Encoding.ASCII.GetString(all, pos, 4); uint gsize = BitConverter.ToUInt32(all, pos + 4);
+                if (type != "GRUP" || Encoding.ASCII.GetString(all, pos + 8, 4) != "QUST") { pos += (int)gsize; continue; }
+                int end = pos + (int)gsize, p = pos + 24;
+                while (p < end)
+                {
+                    string rt = Encoding.ASCII.GetString(all, p, 4); uint rsize = BitConverter.ToUInt32(all, p + 4);
+                    if (rt == "GRUP") { p += 24; continue; }
+                    uint flags = BitConverter.ToUInt32(all, p + 8), rid = BitConverter.ToUInt32(all, p + 12);
+                    byte[] body; int bo, bl;
+                    if ((flags & 0x40000) != 0) { int ds = (int)BitConverter.ToUInt32(all, p + 24); body = GearScan.Inflate(all, p + 28, (int)rsize - 4, ds); bo = 0; bl = ds; }
+                    else { body = all; bo = p + 24; bl = (int)rsize; }
+                    GearScan.Quest quest;
+                    if (rt == "QUST" && (rid >> 24) == masters && quests.TryGetValue(rid & 0xFFFFFF, out quest))
+                    {
+                        for (int s = bo, big = -1; s + 6 <= bo + bl;)
+                        {
+                            string st = Encoding.ASCII.GetString(body, s, 4); int ss = BitConverter.ToUInt16(body, s + 4);
+                            if (big >= 0) { ss = big; big = -1; }
+                            if (st == "XXXX") { big = (int)BitConverter.ToUInt32(body, s + 6); s += 10; continue; }
+                            if (st == "VMAD")
+                            {
+                                List<Tuple<string, List<Dictionary<string, string>>>> found;
+                                try { found = Objectives(body, s + 6); }
+                                catch (Exception ex) { sb.AppendLine(string.Format("# {0:X6} {1}: could not read its VMAD: {2}", rid & 0xFFFFFF, quest.Edid, ex.Message)); break; }
+                                var stages = new Dictionary<int, List<GearScan.Func>>();
+                                List<GearScan.Func> funcs;
+                                if (fragments.TryGetValue(rid & 0xFFFFFF, out funcs))
+                                    foreach (var f in funcs) { int stage; if (GearScan.StageOf(quest, f, out stage)) { if (!stages.ContainsKey(stage)) stages[stage] = new List<GearScan.Func>(); stages[stage].Add(f); } }
+                                foreach (var script in found)
+                                    foreach (var row in script.Item2)
+                                    {
+                                        int index = int.Parse(Get(row, "index", "0")), start = int.Parse(Get(row, "startStage", "0")), done = int.Parse(Get(row, "doneStage", "0"));
+                                        bool counted = Get(row, "maxCount", null) != null, rollback = Get(row, "rollbackObjective", "False") == "True", baseValue = Get(row, "useBaseValue", "False") == "True";
+                                        bool completes = Completes(stages, done, index, 0);
+                                        string key = quest.Edid + " " + index, skip;
+                                        bool take = counted && done != start && (rollback || !completes);
+                                        string line = string.Format("{0} {1:X6} {2,-32} {3,-24} objective {4,5} start {5,5} done {6,5} rating {7,2} {8,-5} {9,-7} rollback={10,-5} doneCompletes={11,-5}", file, rid & 0xFFFFFF, quest.Edid, script.Item1, index, start, done,
+                                            Get(row, "ratingIndex", "0"), baseValue ? "base" : "value", counted ? "counted" : "-", rollback, completes);
+                                        if (take && SKIP_KEPT.TryGetValue(key, out skip)) line += " [left out: " + skip + "]";
+                                        else if (take) { line += " KEPT"; kept.Add(string.Format("{{ {0}, 0x{1:X6}, {2}, {3}, {4}, {5}, {6} }},  // {7}", file, rid & 0xFFFFFF, index, start, done, baseValue ? "true" : "false", rollback ? "true" : "false", quest.Edid)); }
+                                        sb.AppendLine(line);
+                                    }
+                                break;
+                            }
+                            s += 6 + ss;
+                        }
+                    }
+                    p += 24 + (int)rsize;
+                }
+                break;
+            }
+        }
+        sb.AppendLine("# KEPT (src/game/WorkshopObjectives.h): file, quest, objective, start stage, done stage, base value, rollback");
+        foreach (var k in kept) sb.AppendLine(k);
+        return sb.ToString();
+    }
+}

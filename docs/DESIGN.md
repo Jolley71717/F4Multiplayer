@@ -7213,6 +7213,37 @@ writes the permanent one, the recount the base and damage). What it added it alo
 Not beds: a modifier on beds would show in the scripts' `GetValue` as beds the settlement doesn't have in the Pip-Boy
 or in the daily update's count. They are sent and kept, and put on no workbench (`ResourceMirror::APPLIED`).
 
+**A settlement's quest objectives** (src/game/WorkshopObjectives.h, QuestSync's `KeepWorkshopObjectives`). Sanctuary's
+"build beds, water, food and defense" (Min01 1000, 1200, 1300, 1400) and Nuka-World's outposts (DLC04MQ04 300, 310, 320)
+are counted by each game on its own workbench (`WorkshopParentScript.UpdateWorkshopObjectivesSpecific`, on every workshop
+event there): the rating's `GetValue`, or `GetBaseValue` for the beds (the only objective in the game's files that reads
+the base), through `Quest.ModObjectiveGlobal`, which completes the objective at its target and then sets its done stage
+(1010 for the beds), a stage every game takes. Sanctuary's four go on counting after it (`rollbackObjective`), and
+`ModObjectiveGlobal` takes the completion back while this game's own count is short. So a friend whose game took 1010
+from the host's five beds had it completed, then built a bed of their own, and their game's count (1 of 5) reopened it,
+with `bAllObjectivesComplete`, which Preston's and Sturges' wrap-up lines wait for (Nexus, 0.29.x: both players had to
+build five beds). Food, water and defense read `GetValue`, which the mirror fills, so they reached the target in both
+games; beds can't be mirrored (above). With the shared workshop the friend's own count at the host's settlement is 0 for
+every kind, and anything that moves it (their own pieces from before, a build counted before the host's game takes it
+over) reopens any of the four the same way. Nuka-World's three never roll back, but their done stage doesn't complete
+them either: in a friend's game that took it they stayed shown.
+
+The rule: the done stage decides, as the session shares it. In a session, an objective of `KEPT` (from the game's files:
+tools/questscan.ps1 -WorkshopObjectives) whose done stage is done here and which reads shown and open is completed
+(`setobjectivecompleted`, asked again after 10 s while still open, 3 times in a row, then one warning for the session;
+one that read completed is asked for afresh at its next rollback), and once it reads completed Min01's script looks at
+its objectives again (`Min01Script.HandleWorkshopEvent`, which sets `bAllObjectivesComplete`). Whichever game's own count
+gets there first meets it for everyone; nothing is added to any count, so the settlers' beds, the Pip-Boy and the daily
+update stay each game's own, the reason beds aren't mirrored. Counting a friend's beds where the objective reads them
+was the other way, and isn't possible without the base value, which those read too. Limits: a rollback still shows
+"Build beds 1/5" for a moment before it is completed again; in a session where each game builds its own pieces, beds
+count per builder (three of the host's and two of a friend's meet nothing; five of either meet it for both); out of a
+session the game's own count is vanilla's again. Not kept: the objectives whose done stage completes them and that never
+roll back (the attacks' defense, MinRadiantOwned06/07, RRR04, the Castle's): the stage settles those in every game; the
+uncounted ones (no target global: Min03's artillery, MinRecruit06, MQ206's parts), which nothing takes back; and Far
+Harbor's DLC03FarHarborS01Defend 0, whose done stage, the attack's start, its 150 sets too when the attack comes before
+the defense is built. The rig repro is tools/rig/repro/sanctuary-beds.sh.
+
 Trade-offs and limits:
 
 - A friend's piece counts only while we have its copy (its report placed, its workbench loaded here once); copies are
