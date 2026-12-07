@@ -4465,6 +4465,17 @@ _sws_unchanged() {  # _sws_unchanged <check> <before> <after> [int]: passes only
 _sws_scrap_asked() { grep -qE "WorkshopSync: the scrap of our copy $2 of player [0-9]+'s [0-9A-F]{8} at workbench [0-9A-F]{8} asked of the host as request [0-9]+" "$(win_read sws "$1")"; }
 _sws_scrap_answered() { grep -qE "WorkshopSync: request [0-9]+ \(scrap\) at workbench [0-9A-F]{8}: $2" "$(win_read sws "$1")"; }
 _sws_gone() { local ri; ri=$(dc "$1" "refinfo $2"); case "$ri" in error*) return 0;; esac; [ "$(field "$ri" deleted)" = true ] || [ "$(field "$ri" disabled)" = true ]; }
+# _sws_walk_up <who> <ref> <label>: that player walks (real movement, the pad) to within SWS_AIM_NEAR u of the reference before
+# workshop mode is entered to aim at it. Workshop mode's pick casts only so far and highlights the nearest body its ray meets, and
+# the walk to the workbench (300 u) leaves the player wherever the bench's side put it: 2026-12-06 the VM stood 941 u from the
+# host's generator it was to scrap (the cast met nothing that far: radius 68, inCast=false, every aim) and 430 u from the host's
+# settler with a static 147 u along the ray in between (the supply line's aim), both read as rig faults and the steps' checks
+# were never made. A player walks up to what they mean to scrap; so does the rig. A walk that never arrives is a rig fault (walk).
+SWS_AIM_NEAR=${SWS_AIM_NEAR:-180}
+_sws_walk_up() {
+	local rc; walk "$1" "$3: set-up: $1 walks up to $2 (within $SWS_AIM_NEAR u, for workshop mode's pick)" 0.6 "$SWS_AIM_NEAR" "$2"; rc=$?
+	pads_off; return $rc
+}
 step_sharedws_scrap() {
 	section "shared workshop: a friend scraps the host's piece (the real Scrap key and the engine's confirmation; console placement, SetOwnedByPlayer and throwaway saves on both)"
 	local r label="sharedws-scrap"
@@ -4489,6 +4500,7 @@ step_sharedws_scrap() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -4597,6 +4609,7 @@ step_sharedws_store() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -5495,6 +5508,7 @@ _sws_supply_body() {
 	if wait_for 30 _sws_recruit_placed vm "$spawn"; then c=$(_sws_recruit_copy vm "$spawn"); pass "$label: precondition: the VM's game placed its copy of the host's settler" "host $hs (spawn $spawn), copy $c"
 	else fail "$label: precondition: the VM's game placed its copy of the host's settler" "spawn $spawn: $(grep -E "Spawns: .*$spawn" "$(win_read sws vm)" | tail -2 | tr '\n' '|' | cut -c1-300)"; return; fi
 	ids="($c|$spawn|$hs)"   # the settler in the VM's log lines: its copy, or the session's id
+	_sws_walk_up vm "$c" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	a0=$(_sws_counter vm transfersAsked); n0=$(_sws_counter vm transfersNotAsked); p0=$(_sws_counter vm transfersApplied); f0=$(_sws_counter vm transfersRefused)
