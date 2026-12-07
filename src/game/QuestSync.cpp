@@ -1,4 +1,5 @@
 #include "game/QuestSync.h"
+#include "game/OurActs.h"
 #include "game/Official.h"
 
 #include "AttackBook.h"
@@ -1492,6 +1493,7 @@ namespace QuestSync
 		void SetStageHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
 			const auto id = a_quest->GetFormID();
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, a_stage);
 			RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, a_stage).c_str());
 			FadeWatch::Arm(std::format("set {:08X} stage {}", id, a_stage));
 			NoteSetHere(a_quest, a_stage);
@@ -1523,6 +1525,7 @@ namespace QuestSync
 			if (!QuestStageLayout::MarkDone(a_quest, a_stage)) {
 				return false;
 			}
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
 			if (!Unordered(a_quest) && a_stage > a_quest->currentStage) {
 				a_quest->currentStage = a_stage;
 				a_quest->AddChange(RE::CHANGE_TYPES::kQuestStages);
@@ -2023,6 +2026,9 @@ namespace QuestSync
 			// The done bit, then the quest's current stage as TESQuest::SetStage leaves it (the companions' quests are ordered;
 			// MarkDone leaves it), saved with the stages.
 			const bool  fresh = QuestStageLayout::MarkDone(a_quest, a_stage);
+			if (fresh) {
+				OurActs::Note(a_quest->GetFormID(), OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
+			}
 			const bool  marked = fresh || QuestStageLayout::IsStageDone(a_quest, a_stage);
 			std::size_t missed = marked ? 0 : 1;
 			if (marked && a_stage > a_quest->currentStage) {
@@ -2299,6 +2305,7 @@ namespace QuestSync
 			const auto  id = quest->GetFormID();
 			const char* name = quest->GetFullName();
 			if (a_kick.kickStage == 0) {
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
 				StageChanged(id, Clock::now());
 				return std::format("{:08X} '{}' started, its start-up stage the kick-out", id, name ? name : "");
@@ -2370,6 +2377,7 @@ namespace QuestSync
 					}
 					continue;
 				}
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
 				remoteStageAt[id] = a_now;
 				StageChanged(id, a_now);
@@ -2812,6 +2820,7 @@ namespace QuestSync
 					return StageLog::Set::kSkipped;
 				}
 				++start.tries;
+				OurActs::Note(a_quest, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", a_quest).c_str());
 				if (eachWaitLogged.insert(Key(a_quest, a_stage)).second) {
 					REX::INFO("QuestSync: {:08X} '{}' stage {} is its companion's owner's: starting the quest here first", a_quest, name ? name : "", a_stage);
@@ -3041,6 +3050,7 @@ namespace QuestSync
 							  "the start of {} timer",
 						id, name ? name : "", std::chrono::duration_cast<std::chrono::seconds>(wait.played).count(), row.after, row.sets, row.sets,
 						hosting ? "the host's" : "this game's own");
+					OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, row.sets);
 					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, row.sets).c_str());
 					StageChanged(id, a_now);
 					wait.played = Clock::duration::zero();  // not again at once if the console's set takes a poll to show
@@ -3466,6 +3476,9 @@ namespace QuestSync
 		bool marked = false;
 		if (close.mark) {
 			marked = QuestStageLayout::MarkDone(a_quest, a_stage);
+			if (marked) {
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
+			}
 			if (const auto known = doneStages.find(id); known != doneStages.end()) {
 				StageLog::Insert(known->second.stages, a_stage);
 				known->second.digest.reset();
@@ -3483,6 +3496,7 @@ namespace QuestSync
 			a_quest->AddChange(RE::CHANGE_TYPES::kQuestFlags);
 		}
 		if (close.stop) {
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStopped);
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
 		}
 		REX::INFO("QuestSync: {:08X} '{}' stage {} is a friend's turn-in whose reward was given here: {}{}{} (its script not run)", id, name ? name : "", a_stage,

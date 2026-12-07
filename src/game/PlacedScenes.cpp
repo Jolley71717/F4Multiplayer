@@ -1,4 +1,5 @@
 #include "game/PlacedScenes.h"
+#include "game/OurActs.h"
 #include "game/EffectTasks.h"
 
 #include "Config.h"
@@ -149,6 +150,7 @@ namespace PlacedScenes
 			std::uint32_t count = 0;
 			for (const auto stage : StagesOf(a_quest)) {
 				if (stage != a_run.event->shutdown && QuestStageLayout::MarkDone(a_quest, stage)) {
+					OurActs::Note(a_quest->GetFormID(), OurActs::By::kPlacedScenes, OurActs::Act::kStageMarked, stage);
 					++count;
 				}
 			}
@@ -164,6 +166,7 @@ namespace PlacedScenes
 				if (actor && !actor->IsDisabled() && !actor->IsDeleted()) {
 					EffectTasks::Retire(actor);  // its effects go with its AI process (EffectTask.h)
 					actor->Disable();
+					OurActs::Note(id, OurActs::By::kPlacedScenes, OurActs::Act::kDisabled);
 					++count;
 				}
 			}
@@ -220,6 +223,7 @@ namespace PlacedScenes
 				break;
 			case Act::kMark:
 				if (a_stage.stage != run->event->shutdown && QuestStageLayout::MarkDone(quest, a_stage.stage)) {
+					OurActs::Note(quest->GetFormID(), OurActs::By::kPlacedScenes, OurActs::Act::kStageMarked, a_stage.stage);
 					++marked;
 				}
 				break;
@@ -287,6 +291,7 @@ namespace PlacedScenes
 			if (run.stopDue) {
 				run.stopDue = false;
 				if (run.facts.running) {
+					OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
 					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
 					++stopped;
 				}
@@ -315,6 +320,7 @@ namespace PlacedScenes
 				++claimsForFriends;
 				REX::INFO("PlacedScenes: {:08X} ({}): a friend's stand-in stands in the trigger's area for stage {}: set here, as the trigger would for our player",
 					run.quest, run.event->title, *claim);
+				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStageSet, *claim);
 				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", run.quest, *claim).c_str());
 			}
 		}
@@ -367,6 +373,7 @@ namespace PlacedScenes
 		for (auto& run : runs) {
 			Refresh(run);
 			if (run.role == Role::kYielded && run.facts.running) {
+				OurActs::Note(run.quest, OurActs::By::kPlacedScenes, OurActs::Act::kStopped);
 				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", run.quest).c_str());
 				++stopped;
 				REX::INFO("PlacedScenes: {:08X} ({}): the session ended: our run that yielded stops", run.quest, run.event->title);
