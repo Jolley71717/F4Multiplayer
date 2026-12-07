@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T14:02:28+00:00",
+ "updated": "2026-12-07T15:34:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1245,6 +1245,14 @@
    "priority": 4,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "6m5zo",
+   "title": "Finch Farm: host and joiner get different outcomes (Jake lives for host, dies for joiner); joiner must redo the quest",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Player report #858: Finch Farm outcome differs between host and joiner"
   },
   {
    "id": "6o40",
