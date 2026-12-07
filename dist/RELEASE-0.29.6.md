@@ -2,11 +2,11 @@ Players on 0.29.x can play together. Hosts should update first.
 
 ## Security
 
-This update is for joining by address, the way you play when you forward a port or use a tunnel like Tailscale instead of a Steam invite. Steam invites were never open to strangers, so if you only play through Steam nothing changes for you. If you host by address, update before your next session.
+Most of this update is for joining by address, the way you play when you forward a port or use a tunnel like Tailscale instead of a Steam invite. Steam invites were never open to strangers. If you host by address, update before your next session.
 
-Before this update, the following could happen when you played by address, and now it can't.
-- Someone who found your open port could keep guessing your session password. Now each wrong guess makes that address wait longer before the next one counts, up to ten minutes a guess.
-- Your game sent your own password, as you typed it, to the server you joined. Now your game only proves it knows the password, and a server you join by address only ever gets the password you typed for it, never your own.
+Before this update, the following could happen, and now it can't.
+- When you hosted by address, someone who found your open port could keep guessing your session password. Now each wrong guess makes that address wait longer before the next one counts, up to ten minutes a guess.
+- Your game sent your own password, as you typed it, to the server you joined, over Steam too. Now your game only proves it knows the password, and a server you join by address only ever gets the password you typed for it, never your own.
 - A joiner coming in through a tunnel on the host's own PC was treated as the host and skipped the password and the host's approval. Now they are asked like any other joiner.
 - A banned player could come back from the same address with a new identity. A ban now holds their address too, until the host's game closes.
 - A joiner could fill the session's mod list with made-up names so later friends couldn't join. A joiner now adds at most 64 new mods to it.

@@ -1,6 +1,6 @@
 Security update for joining by address (a forwarded port or a tunnel like Tailscale). Steam invites were never open to strangers. If you host by address, update before your next session, and hosts should update first.
 Security: wrong passwords are slowed down. Each wrong guess from an address makes it wait longer before the next one counts, up to ten minutes a guess.
-Security: your game no longer sends your own password to the server you join. It only proves it knows the password, and a server you join by address only gets the password you typed for it.
+Security: your game no longer sends your own password to the server you join, over Steam too. It only proves it knows the password, and a server you join by address only gets the password you typed for it.
 Security: a joiner coming in through a tunnel on the host's own PC is no longer treated as the host. They type the password and wait for approval like anyone else.
 Security: a ban now holds the banned player's address too, so they can't come back with a new identity.
 Security: a joiner can no longer fill the session's mod list with made-up names to keep friends out.
