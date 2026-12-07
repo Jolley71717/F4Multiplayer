@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T06:54:21+00:00",
+ "updated": "2026-12-07T07:11:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -891,8 +891,8 @@
    "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Fix in draft PR 864 (the quest's done stage keeps the bed objective met in every game); CI building",
+   "stage": 3,
+   "note": "Reviewed; waiting for the rig test",
    "pr": 864
   },
   {
@@ -919,6 +919,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 835
+  },
+  {
+   "id": "4ug2q",
+   "title": "Use the f4decomp decompilation as a reverse-engineering reference once its source is published",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4vhn",
