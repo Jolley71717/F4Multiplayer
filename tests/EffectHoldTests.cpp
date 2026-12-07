@@ -333,7 +333,9 @@ TEST("effect hold: the friend hacks a robot the host's game runs to self-destruc
 	CHECK(bob.OwnerOf(PROTECTRON) == bob.id);
 	CHECK(host.OwnerOf(PROTECTRON) == bob.id);
 
-	bob.effects.Stopped(t0 + 20s);  // the terminal
+	for (auto now = t0; now <= t0 + 20s; now += 250ms) {
+		bob.effects.Stopped(now);  // the terminal on the Pip-Boy: every frame our game is stopped
+	}
 	CHECK(bob.effects.EffectBegan(PROTECTRON, MELTDOWN_CLOAK, Caster::kItself, t0 + 21s));
 	bob.JudgeHeld(PROTECTRON, With(true), t0 + 30s);
 	bob.Dies(PROTECTRON);

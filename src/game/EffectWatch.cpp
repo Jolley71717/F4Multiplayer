@@ -2,6 +2,7 @@
 
 #include "game/LinkedTargets.h"
 #include "game/Puppets.h"
+#include "game/SaveGuard.h"
 
 #include <mutex>
 
@@ -122,7 +123,7 @@ namespace EffectWatch
 		}
 		// A terminal's turrets and robots: touched by our player's use of it (main thread: the links are read here).
 		for (const auto id : terminals) {
-			const auto terminal = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+			const auto terminal = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 			if (!terminal) {
 				continue;
 			}
