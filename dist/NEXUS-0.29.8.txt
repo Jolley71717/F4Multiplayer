@@ -1,0 +1,2 @@
+Automatron: Ada and her caravan now show up at the campsite for a joining player, so Mechanical Menace can go on.
+A robot hacked with Robotics Expert to self-destruct now blows up in both games, not only in the hacker's.
