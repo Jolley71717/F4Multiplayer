@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T18:50:08+00:00",
+ "updated": "2026-12-07T18:52:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1331,8 +1331,8 @@
    "title": "Turrets and robots a terminal or a hacker holotape shuts down, frenzies or turns to the player's side stay so only in that player's game",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Covered by the same fix: using a terminal holds the turrets and robots it commands",
+   "stage": 5,
+   "note": "Effect hold merged; ships in 0.29.8",
    "pr": 869
   },
   {
@@ -4139,8 +4139,8 @@
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Game-tested: a robot hacked to self-destruct now dies in both games; waiting for a fresh code review",
+   "stage": 5,
+   "note": "Effect hold merged; ships in 0.29.8",
    "pr": 869
   },
   {
@@ -5721,8 +5721,8 @@
    "title": "A weapon's or consumable's effect on an NPC another game runs (the Mesmetron's frenzy, the Cryolator's freeze, the Syringer's syringes, a legendary Freezing or Staggering weapon, a pulse grenade) holds only in the shooter's game",
    "kind": "bug",
    "priority": 3,
-   "stage": 2,
-   "note": "Covered by the same fix as the pacify perks, when the shooter's game can take the NPC over",
+   "stage": 5,
+   "note": "Effect hold merged; ships in 0.29.8",
    "pr": 869
   },
   {
