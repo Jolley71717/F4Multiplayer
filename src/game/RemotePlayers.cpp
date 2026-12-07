@@ -31,6 +31,7 @@
 #include "game/StandInSeat.h"
 #include "game/StandInSpace.h"
 #include "game/StandInPass.h"
+#include "game/StandInTraits.h"
 #include "game/StateBuffer.h"
 
 #include "game/Face.h"
@@ -181,6 +182,8 @@ namespace RemotePlayers
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
+			StandInTraits::Wanted traits;                // what their status says the stand-in carries of them
+			StandInTraits::Given  traitsGiven;           // what we put on the current stand-in (see UpdateTraits)
 		};
 
 		std::map<std::uint32_t, RemotePlayer> players;
@@ -563,6 +566,26 @@ namespace RemotePlayers
 		std::optional<bool> SamePlace(RE::TESObjectREFR* a_one, RE::TESObjectREFR* a_other)
 		{
 			return FriendLight::SamePlace(PlaceOf(a_one), PlaceOf(a_other));
+		}
+
+		// Perks, crippled limbs and veils put on the stand-in, and taken back, as their status says (StandInTraits).
+		std::uint32_t traitChanges = 0;
+
+		void UpdateTraits(RemotePlayer& a_player, RE::Actor* a_actor, bool a_sneaking)
+		{
+			// Once it has its 3D and AI process: a perk or a limb's damage needs the actor's process (as a script's does).
+			const auto actorId = a_actor && a_actor->Get3D() && a_actor->currentProcess ? a_actor->GetFormID() : 0;
+			const auto plan = StandInTraits::Next(a_player.traitsGiven, a_player.traits, actorId, a_sneaking);
+			if (!plan.Any()) {
+				return;
+			}
+			for (const auto& command : StandInTraits::Commands(actorId, plan)) {
+				RE::Console::ExecuteCommand(command.c_str());
+			}
+			if (++traitChanges <= 40) {
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} given {} perk(s), {} taken back, limbs crippled {:02X} healed {:02X}{}{}", a_player.id, actorId,
+					plan.give.size(), plan.takeBack.size(), plan.cripple, plan.heal, plan.hide ? ", hidden from NPCs' eyes" : "", plan.unhide ? ", seen again" : "");
+			}
 		}
 
 		// Keeps a light at the stand-in while their Pip-Boy light is on, and removes it when it goes off. It is remade only
@@ -3427,6 +3450,14 @@ namespace RemotePlayers
 		}
 	}
 
+	void SetTraits(std::uint32_t a_id, std::uint8_t a_crippled, std::uint8_t a_veils, std::vector<std::uint32_t> a_perks)
+	{
+		if (const auto it = players.find(a_id); it != players.end()) {
+			// Update() puts them on the stand-in (UpdateTraits)
+			it->second.traits = StandInTraits::Wanted{ .crippled = a_crippled, .veils = a_veils, .perks = std::move(a_perks) };
+		}
+	}
+
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -4055,6 +4086,7 @@ namespace RemotePlayers
 			}
 
 			UpdateLight(remote, actor, localCell, now);
+			UpdateTraits(remote, actor, (state->flags & Protocol::kSneaking) != 0);
 			UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
 			// Held for their furniture, it is not where its target is: no hold to check.
 			if (UpdateSeat(remote, actor, spot, now, playedNow)) {
@@ -4248,6 +4280,10 @@ namespace RemotePlayers
 				const auto ourSeat = remote.seatRef.get();
 				const auto seatIn = actor ? Puppets::FurnitureOf(actor) : RE::NiPointer<RE::TESObjectREFR>{};
 				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries);
+			}
+			// What the stand-in carries of them (StandInTraits): perks given, limbs crippled, hidden from NPCs' eyes.
+			if (!remote.traitsGiven.perks.empty() || remote.traitsGiven.crippled != 0 || remote.traitsGiven.hidden) {
+				armor += std::format(" traits=perks:{},limbs:{:02X},hidden:{}", remote.traitsGiven.perks.size(), remote.traitsGiven.crippled, remote.traitsGiven.hidden);
 			}
 			// The menu they are in, and the Pip-Boy raises (and early lowers) played on their stand-ins.
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {

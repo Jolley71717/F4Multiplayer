@@ -35,6 +35,7 @@
 #include "game/RollHook.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
+#include "game/StandInTraits.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
 #include "game/XpClaim.h"
@@ -608,6 +609,41 @@ namespace Party
 			return own;
 		}
 
+		// What our stand-in in friends' games carries of us (StandInTraits): our crippled limbs, what hides us, and our perks
+		// that change how the world treats us.
+		void SampleTraits(RE::PlayerCharacter* a_player, const RE::ActorValue& a_values, Protocol::PlayerStatus& a_status)
+		{
+			const auto& owner = static_cast<const RE::ActorValueOwner&>(*a_player);
+			const auto  condition = [&](RE::ActorValueInfo* a_info) { return a_info ? owner.GetActorValue(*a_info) : 100.0f; };
+			a_status.crippled = StandInTraits::Crippled({ condition(a_values.perceptionCondition), condition(a_values.enduranceCondition),
+				condition(a_values.leftAttackCondition), condition(a_values.rightAttackCondition), condition(a_values.leftMobiltyCondition),
+				condition(a_values.rightMobilityCondition) });
+			bool chameleon = false;
+			bool invisible = a_values.invisibility && owner.GetActorValue(*a_values.invisibility) > 0.0f;
+			if (const auto list = static_cast<RE::MagicTarget*>(a_player)->GetActiveEffectList()) {
+				using Flags = RE::ActiveEffect::Flags;
+				using Archetype = RE::EffectArchetypes::ArchetypeID;
+				for (const auto& entry : list->data) {
+					const auto effect = entry.get();
+					const auto setting = effect && effect->effect ? effect->effect->effectSetting : nullptr;
+					if (!setting || effect->flags.any(Flags::kInactive, Flags::kDispelled, Flags::kWornOff)) {
+						continue;
+					}
+					const auto archetype = setting->data.archetype.get();
+					chameleon = chameleon || archetype == Archetype::kChameleon;
+					invisible = invisible || archetype == Archetype::kInvisibility;
+				}
+			}
+			a_status.veils = static_cast<std::uint8_t>((chameleon ? Protocol::Veil::kChameleon : 0) | (invisible ? Protocol::Veil::kInvisible : 0));
+			std::vector<std::uint32_t> owned;
+			for (const auto& allowed : StandInTraits::PERKS) {
+				if (const auto perk = RE::TESForm::GetFormByID<RE::BGSPerk>(allowed.id); perk && a_player->GetPerkRank(perk) > 0) {
+					owned.push_back(allowed.id);
+				}
+			}
+			a_status.perks = StandInTraits::Told(owned);
+		}
+
 		std::optional<Protocol::PlayerStatus> SampleStatus()
 		{
 			const auto player = Player();
@@ -680,6 +716,7 @@ namespace Party
 			status.lends = Config::Get().lendPowerArmor;
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
 			status.seat = StandInSeat::Tell(OwnSeatOf(player, status.powerArmor));
+			SampleTraits(player, *values, status);
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);
 			}
@@ -1195,6 +1232,7 @@ namespace Party
 		RemotePlayers::SetSeat(a_status.playerId, a_status.seat);
 		RemotePlayers::SetHealth(a_status.playerId, a_status.health, a_status.downed);
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
+		RemotePlayers::SetTraits(a_status.playerId, a_status.crippled, a_status.veils, a_status.perks);
 	}
 
 	// A friend's ping: on our compass in their color for PingRules::LIFETIME (in place of their last one), and a HUD

@@ -365,6 +365,21 @@ TEST("form translate: a friend in a frame lent to them names it by spawn id, whi
 	CHECK(out.fields == 0);
 }
 
+TEST("form translate: a status's perks follow their plugins, and one of a plugin the other side lacks is left off")
+{
+	PlayerStatus status{ 2, 0, 0, 100, 5 };
+	status.crippled = Limb::kRightLeg;
+	status.perks = { SHARED, MINE };
+	Result     out;
+	const auto there = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto told = DecodePlayerStatus(*there);
+	REQUIRE(told);
+	CHECK(told->perks == std::vector<std::uint32_t>{ SESSION_SHARED });
+	CHECK(told->crippled == Limb::kRightLeg);
+	CHECK(out.entries == 1);
+}
+
 TEST("form translate: a lent frame's piece whose base or mod the other side lacks is left out, the rest keep their slots")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };

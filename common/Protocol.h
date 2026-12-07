@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -2511,6 +2511,31 @@ namespace Protocol
 		inline constexpr std::uint8_t kMax = kOther;
 	}
 
+	// A player's crippled limbs (PlayerStatus::crippled, 1.0): the limbs whose condition is at 0 in their game.
+	namespace Limb
+	{
+		inline constexpr std::uint8_t kHead = 1 << 0;      // PerceptionCondition
+		inline constexpr std::uint8_t kTorso = 1 << 1;     // EnduranceCondition
+		inline constexpr std::uint8_t kLeftArm = 1 << 2;   // LeftAttackCondition
+		inline constexpr std::uint8_t kRightArm = 1 << 3;  // RightAttackCondition
+		inline constexpr std::uint8_t kLeftLeg = 1 << 4;   // LeftMobilityCondition
+		inline constexpr std::uint8_t kRightLeg = 1 << 5;  // RightMobilityCondition
+		inline constexpr std::uint8_t kAll = (1 << 6) - 1;
+		inline constexpr std::uint8_t kLegs = kLeftLeg | kRightLeg;
+	}
+
+	// What hides a player from NPCs' eyes in their game (PlayerStatus::veils, 1.0): their Chameleon and Invisibility actor
+	// values above 0 (a Stealth Boy, a chameleon armor piece while they sneak, a chem).
+	namespace Veil
+	{
+		inline constexpr std::uint8_t kChameleon = 1 << 0;
+		inline constexpr std::uint8_t kInvisible = 1 << 1;
+		inline constexpr std::uint8_t kAll = (1 << 2) - 1;
+	}
+
+	// The perks a status names (PlayerStatus::perks): far more than the allow-list holds (src/game/StandInTraits.h).
+	inline constexpr std::size_t MAX_TRAIT_PERKS = 32;
+
 	// playerId is ignored client -> server in all of these.
 	inline constexpr std::uint8_t  NO_DIFFICULTY = 0xFF;
 	inline constexpr std::uint8_t  MAX_DIFFICULTY = 6;
@@ -2550,6 +2575,14 @@ namespace Protocol
 		// The NPC they are in a conversation with, as a claim names it (0: none; protocol 86). Only while the conversation
 		// is theirs: one a friend owns first is ended in their game and never named (TalkOwner).
 		std::uint32_t talkingTo = 0;
+		// What their stand-in in a friend's game carries of them (1.0; src/game/StandInTraits.h): their crippled limbs
+		// (Limb bits: legs limp there), what hides them (Veil bits: the stand-in gets the same actor values, so NPCs there
+		// see it as the player's own game's NPCs see them), and their perks that change how the world treats them (Sneak's
+		// ranks and the rest of StandInTraits::PERKS: detection, mines, floor traps), which the stand-in is given. New
+		// fields at the end.
+		std::uint8_t               crippled = 0;
+		std::uint8_t               veils = 0;
+		std::vector<std::uint32_t> perks;
 
 		bool operator==(const PlayerStatus&) const = default;
 	};
@@ -6716,6 +6749,13 @@ namespace Protocol
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
 		w.U32(a_msg.talkingTo);  // protocol 86
+		w.U8(a_msg.crippled);    // 1.0: what the stand-in carries
+		w.U8(a_msg.veils);
+		const auto perks = (std::min)(a_msg.perks.size(), MAX_TRAIT_PERKS);
+		w.U8(static_cast<std::uint8_t>(perks));
+		for (std::size_t i = 0; i < perks; ++i) {
+			w.U32(a_msg.perks[i]);
+		}
 		return w.Data();
 	}
 
@@ -6762,6 +6802,15 @@ namespace Protocol
 		msg.difficulty = r.U8();
 		msg.legendaryMult = r.U16();
 		msg.talkingTo = r.U32();
+		msg.crippled = r.U8();
+		msg.veils = r.U8();
+		const auto perks = r.U8();
+		if (perks > MAX_TRAIT_PERKS || (msg.crippled & ~Limb::kAll) != 0 || (msg.veils & ~Veil::kAll) != 0) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < perks && r.Ok(); ++i) {
+			msg.perks.push_back(r.U32());
+		}
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
 			return std::nullopt;
 		}

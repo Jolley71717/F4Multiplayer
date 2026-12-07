@@ -43,6 +43,9 @@ namespace RemotePlayers
 	// The kind of menu they are in (Protocol::MenuKind, from their status): in the Pip-Boy their stand-in raises its own
 	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
+	// What their stand-in carries of them (from their status; StandInTraits): their crippled limbs (Protocol::Limb), what
+	// hides them (Protocol::Veil) and their perks that change how the world treats them, as our game names them.
+	void SetTraits(std::uint32_t a_id, std::uint8_t a_crippled, std::uint8_t a_veils, std::vector<std::uint32_t> a_perks);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
 	// (a copy is shown there).
