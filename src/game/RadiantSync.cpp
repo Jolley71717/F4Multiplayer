@@ -1,4 +1,5 @@
 #include "game/RadiantSync.h"
+#include "game/OurActs.h"
 
 #include "Config.h"
 #include "Text.h"
@@ -1645,6 +1646,7 @@ namespace RadiantSync
 				}
 				if (!QuestStageLayout::IsStageDone(quest, stage)) {
 					if (QuestStageLayout::MarkDone(quest, stage)) {
+						OurActs::Note(quest->GetFormID(), OurActs::By::kRadiantSync, OurActs::Act::kStageMarked, stage);
 						holds.insert({ a_quest, stage });
 						++stagesHeld;
 						REX::INFO("RadiantSync: {:08X} '{}' stage {} is held here, the run's owner's (its script never runs here: marked done until the owner's comes, never reported)",

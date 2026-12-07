@@ -1,4 +1,5 @@
 #include "game/EncounterRuns.h"
+#include "game/OurActs.h"
 
 #include "game/EncounterRunBook.h"
 #include "game/Encounters.h"
@@ -146,12 +147,14 @@ namespace EncounterRuns
 			}
 			const auto driver = DriverOf(a_quest);
 			if (const auto end = Encounters::EndFirst(driver ? driver->row : nullptr, driver && QuestStageLayout::IsStageDone(quest, driver->row->end))) {
+				OurActs::Note(a_quest, OurActs::By::kEncounterRuns, OurActs::Act::kStageSet, *end);
 				RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", a_quest, *end).c_str());
 				pendingStops.push_back({ a_quest, *end, Clock::now() + Encounters::END_FIRST_WAIT });
 				REX::INFO("EncounterRuns: {:08X} '{}' stopped here ({}): its clean-up stage {} set first, its trigger armed again; stopped in {} s", a_quest, NameOf(a_quest), a_why,
 					*end, std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count());
 				return;
 			}
+			OurActs::Note(a_quest, OurActs::By::kEncounterRuns, OurActs::Act::kStopped);
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_quest).c_str());
 		}
 
@@ -168,6 +171,7 @@ namespace EncounterRuns
 				} else if (!QuestStageLayout::IsStageDone(quest, a_stop.end)) {
 					REX::INFO("EncounterRuns: {:08X} '{}' runs anew (its clean-up stage {} not done): left running", a_stop.quest, NameOf(a_stop.quest), a_stop.end);
 				} else {
+					OurActs::Note(a_stop.quest, OurActs::By::kEncounterRuns, OurActs::Act::kStopped);
 					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_stop.quest).c_str());
 					REX::INFO("EncounterRuns: {:08X} '{}' stopped, {} s after its clean-up stage {}", a_stop.quest, NameOf(a_stop.quest),
 						std::chrono::duration_cast<std::chrono::seconds>(Encounters::END_FIRST_WAIT).count(), a_stop.end);

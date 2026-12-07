@@ -1,4 +1,5 @@
 #include "game/WorldSync.h"
+#include "game/OurActs.h"
 
 #include "Config.h"
 #include "MainThread.h"
@@ -519,6 +520,7 @@ namespace WorldSync
 					if (EnableChain::SwitchesOn(plan)) {
 						NpcSync::CountCommands(1);
 						++switchedOnToKill;
+						OurActs::Note(a_refId, OurActs::By::kWorldSync, OurActs::Act::kEnabled, a_death.reporter);
 						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game: switched on to kill it: {}", a_refId, a_death.reporter, EnableParents::Describe(plan));
 					} else {
 						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game; left off: {}", a_refId, a_death.reporter,
@@ -3624,6 +3626,7 @@ namespace WorldSync
 			}
 			overrideProtected(extra, false);
 		}
+		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
 		RE::Console::ExecuteCommand(std::format("{:08X}.kill", a_actor->GetFormID()).c_str());
 		NpcSync::CountCommands(1);
 		if (lift) {
