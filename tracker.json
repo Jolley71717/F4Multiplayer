@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T05:00:03+00:00",
+ "updated": "2026-12-07T05:51:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -147,8 +147,9 @@
    "title": "Encounters: a named character rolled in two games 3000-6000 u apart: neither gives way and each game hides the other's copy everywhere",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Fixed in 0.29.4; waiting for a test in a game",
+   "pr": 835
   },
   {
    "id": "0my0",
@@ -1823,8 +1824,9 @@
    "title": "Encounters: in the same fight at one trigger, each run's raider hits its own player first, so neither run gives way and each player fights their own raiders",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Fixed in 0.29.4; waiting for a test in a game",
+   "pr": 835
   },
   {
    "id": "a7rwi",
@@ -2113,6 +2115,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 482
+  },
+  {
+   "id": "bq7za",
+   "title": "NPCs behind an enable marker (ghoul packs) switched on in one game stay off in the other: the switch-on fix-up refuses story-turned-off, unofficial-patch and own-story chains",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found looking into the ghoul report; needs a repro"
   },
   {
    "id": "br7k",
@@ -4757,8 +4767,9 @@
    "title": "Encounters: a conversation or scene through the give-way window leaves two runs (or private NPCs for the same encounter)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Fixed in 0.29.4; waiting for a test in a game",
+   "pr": 835
   },
   {
    "id": "qk3t",
@@ -4773,8 +4784,8 @@
    "title": "Some NPCs and ghouls show in one player's game only, and quests seem not to sync (Nexus, joiner of a friend's game)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Waiting for both players' logs"
+   "stage": 1,
+   "note": "Looked into: likely not encounters on 0.29.4+; separate cause filed; waiting for logs"
   },
   {
    "id": "qliu",
@@ -5835,8 +5846,9 @@
    "title": "Encounters: in a chain of three triggers, the third run gives way to the middle one that itself just gave way, leaving the third spot empty",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Fixed in 0.29.4; waiting for a test in a game",
+   "pr": 835
   },
   {
    "id": "w972",
