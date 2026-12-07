@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T11:09:35+00:00",
+ "updated": "2026-12-07T11:30:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -891,8 +891,8 @@
    "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
-   "note": "Rig-tested before/after, shared and own-workshop modes, both directions: PASS",
+   "stage": 5,
+   "note": "Merged to main; ships in the next patch.",
    "pr": 864
   },
   {
