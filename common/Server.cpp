@@ -1,5 +1,6 @@
 #include "Server.h"
 
+#include "AddressAllowList.h"
 #include "BanList.h"
 #include "DropStore.h"
 #include "ModVersions.h"
@@ -7,6 +8,7 @@
 #include "FormIds.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
+#include "WelcomeGate.h"
 #include "NpcHealths.h"
 #include "Name.h"
 #include "AttackBook.h"
@@ -173,6 +175,15 @@ namespace
 	constexpr auto XP_REPORT_INTERVAL = std::chrono::milliseconds(500);
 	// Connections that haven't said Hello by then are dropped (they hold a slot).
 	constexpr auto HELLO_TIMEOUT = std::chrono::seconds(5);
+	// The source (ServerTransport::Source) every connection from this machine but the host's own game is given at its hello:
+	// one that a tunnel or port relay on this machine forwards from somewhere else (its real address unknown), or another
+	// game or bot here. A joiner by address like any other, so the password challenge, the wrong-password waits, the host's
+	// approval and a ban by address hold for all of them together. Never 0 (that is no source), and no salted address's
+	// value in practice.
+	constexpr std::uint64_t LOOPBACK_SOURCE = 0x4C4F4F504241434Bull;
+	// New plugins one joiner other than the host's own game may add to a session's plugin table that has some already
+	// (FormIds::Extend): a friend's own mods fit, made-up names can't use up the places later joiners need.
+	constexpr std::size_t MAX_PLUGINS_ADDED = 64;
 	// How long a joiner by address waits for the host to let them in.
 	constexpr auto APPROVAL_TIMEOUT = std::chrono::seconds(60);
 	// A player who hits or talks to an NPC another player runs takes it over, at most every Options::takeoverCooldown.
@@ -476,6 +487,18 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 
 	options = a_options;
 
+	// The allowed addresses: an entry that can't be read is left out and said, never read as everyone; a list with none
+	// that can be read is refused (it would let in nobody, and a host who wrote one meant to let somebody in).
+	const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+	for (const auto& bad : allow.Errors()) {
+		log(std::format("server: allowed address {} of {} is left out: {}", bad.index, allow.Entries(), bad.reason));
+	}
+	if (!allow.Usable()) {
+		log(std::format("server: none of the {} allowed address(es) can be read, so the server does not start: correct them, or leave "
+						"the list empty to let every address join", allow.Entries()));
+		return false;
+	}
+
 	// Allow a couple of extra connections so full servers can still send a rejection.
 	std::string error;
 	// A port a network can reach gets a few more, so a couple of idle strangers can't hold every one (JoinGuard).
@@ -483,6 +506,10 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	if (!enet) {
 		log("server: " + error);
 		return false;
+	}
+	enet->SetAllowList(allow, log);
+	if (!allow.AllowsAll()) {
+		log(std::format("server: joins over UDP only from the {} allowed address(es) and this machine", allow.Ranges().size()));
 	}
 	transports.clear();
 	transports.push_back(std::move(enet));
@@ -563,9 +590,14 @@ void Server::Run()
 	JoinGuard                                 joinGuard;
 	JoinProof::Salt                           joinSalt{};
 	std::optional<JoinProof::Key>             joinKey;
+	// An empty password's key under joinSalt: what a game joining by address answers with before its player typed one.
+	std::optional<JoinProof::Key>             blankKey;
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
+	// Messages other than a hello from connections not in the session yet (WelcomeGate), dropped unread since the last log line.
+	std::size_t                               unwelcomed = 0;
+	Clock::time_point                         unwelcomedLogged{};
 	static_cast<void>(JoinProof::Random(joinSalt));
 	// Host controls: nobody new joins while locked (not saved: a restart opens it again) but those who joined during
 	// this server run and dropped out, and the host's bans.
@@ -588,6 +620,10 @@ void Server::Run()
 	std::unordered_set<std::uint64_t> removed;
 	std::unordered_set<std::uint64_t> removedAccounts;
 	BanList                     bans;
+	// The address (source) of each joiner by address banned in this run, by their ban's id: their game can say hello as
+	// someone new, their address stays. Kept in memory only (sources are salted for this run); a restart keeps the ban by
+	// identity alone.
+	std::unordered_map<std::uint64_t, std::uint64_t> bannedSources;
 	const std::filesystem::path banPath{ options.banFile };
 	if (!options.banFile.empty()) {
 		const auto error = bans.Load(banPath);
@@ -1927,6 +1963,10 @@ void Server::Run()
 		// another PC connects from this machine too.
 		const bool local = options.hostIdentity != 0 && hello->identity == options.hostIdentity &&
 		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key));
+		// Another connection from this machine is a joiner by address whose real address is unknown (LOOPBACK_SOURCE).
+		if (!local && a_player.source == 0 && a_player.transportId == 0 && transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key))) {
+			a_player.source = LOOPBACK_SOURCE;
+		}
 		const auto now = Clock::now();
 		// Too many wrong passwords from this address lately: nothing else is said to it.
 		if (!local && joinGuard.Blocked(a_player.source, now)) {
@@ -1941,6 +1981,13 @@ void Server::Run()
 				log(std::format("server: refused {}: banned ({})", describe(a_player.key), ban->Alias()));
 				reject(a_player, Protocol::REJECT_BANNED);
 				return;
+			}
+			if (a_player.source != 0) {
+				if (const auto it = std::ranges::find_if(bannedSources, [&](const auto& a_entry) { return a_entry.second == a_player.source; }); it != bannedSources.end()) {
+					log(std::format("server: refused {}: banned by address ({})", describe(a_player.key), BanList::AliasOf(it->first)));
+					reject(a_player, Protocol::REJECT_BANNED);
+					return;
+				}
 			}
 			// Locked: nobody new. Someone who joined during this server run is not new: their game restarted (a hello
 			// again, or a new connection while the old one is still here), or it crashed or their connection dropped and
@@ -1976,12 +2023,28 @@ void Server::Run()
 				a_player.challenged = false;  // one answer for each nonce
 				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
-					joinGuard.OnWrongPassword(a_player.source, now);
-					log(std::format("server: wrong password from {}", describe(a_player.key)));
+					// An answer made from no password at all is a game joining by address before its player typed the host's
+					// password (this refusal is what asks them to): refused, but not a guess, so it makes the address wait no
+					// longer. Nor does a game trying again on its own with nothing typed, or another joiner at that address.
+					if (!blankKey) {
+						blankKey = JoinProof::DeriveKey({}, joinSalt);
+					}
+					if (const auto blank = blankKey ? JoinProof::Answer(*blankKey, a_player.nonce) : std::nullopt; blank && JoinProof::Equal(*blank, hello->proof)) {
+						reject(a_player, "Wrong password");
+						return;
+					}
+					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
+					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
+						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
+					} else if (count == JoinGuard::MAX_WRONG) {
+						log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
+							std::chrono::duration_cast<std::chrono::minutes>(JoinGuard::BLOCK).count()));
+					}
 					reject(a_player, "Wrong password");
 					return;
 				}
 			}
+			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
 		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
@@ -2109,7 +2172,12 @@ void Server::Run()
 		// stays what it was), and the players already in hear the new table on the reliable channel, ahead of anything
 		// numbered by it. Then the newcomer's, before the welcome. Their hello's one form ID, sent before they knew
 		// the table, is translated here.
-		if (const auto added = FormIds::Extend(sessionTable, hello->plugins); added != 0) {
+		// A joiner other than the host's game adds at most MAX_PLUGINS_ADDED to a table that has plugins already.
+		const auto addable = local || sessionTable.empty() ? Protocol::MAX_PLUGINS : MAX_PLUGINS_ADDED;
+		if (const auto added = FormIds::Extend(sessionTable, hello->plugins, addable); added != 0) {
+			if (added == addable && addable == MAX_PLUGINS_ADDED) {
+				log(std::format("server: player {} brought {} new plugins, as many as a joiner may add: any more are left out of the session's table", a_player.id, MAX_PLUGINS_ADDED));
+			}
 			++sessionTableVersion;
 			touched();
 			log(std::format("server: the session's plugin table has {} plugins ({} new)", FormIds::Table::Of(sessionTable).Size(), added));
@@ -5612,6 +5680,9 @@ void Server::Run()
 			result = HostResult::kNoIdentity;
 		} else {
 			log(std::format("server: player {} was banned by {} ({}; {} banned)", target.id, a_by, entry->Alias(), bans.Size()));
+			if (target.source != 0 && target.transportId == 0) {
+				bannedSources[entry->Id()] = target.source;  // a joiner by address: their address too, for this run
+			}
 			if (!saveBans()) {
 				result = HostResult::kNotSaved;
 			}
@@ -5637,12 +5708,14 @@ void Server::Run()
 	const auto unban = [&](std::uint64_t a_id, std::string_view a_by) {
 		if (a_id == 0) {
 			const auto lifted = bans.Clear();
+			bannedSources.clear();
 			log(std::format("server: every ban lifted by {} ({})", a_by, lifted));
 		} else {
 			const auto alias = BanList::AliasOf(a_id);
 			if (!bans.Remove(a_id)) {
 				return Protocol::HostResult::kNoSuchBan;
 			}
+			bannedSources.erase(a_id);
 			log(std::format("server: {} unbanned by {} ({} banned)", alias, a_by, bans.Size()));
 		}
 		return saveBans() ? Protocol::HostResult::kDone : Protocol::HostResult::kNotSaved;
@@ -5778,6 +5851,28 @@ void Server::Run()
 		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
 	};
 
+	// The allowed addresses changed (the host's menu, the console): every UDP listener takes them for its next connection.
+	// Players already in stay. A list that would let in nobody but this machine is refused and the old one kept.
+	const auto setAllowed = [&](const std::string& a_text, std::string_view a_who) {
+		const auto allow = AddressAllowList::Parse(a_text);
+		if (!allow.Usable()) {
+			log(std::format("server: {} gave allowed addresses none of which can be read; the list stays as it was", a_who));
+			return false;
+		}
+		options.allowedAddresses = a_text;
+		for (auto& transport : transports) {
+			if (const auto enet = dynamic_cast<EnetServerTransport*>(transport.get())) {
+				enet->SetAllowList(allow, log);
+			}
+		}
+		if (allow.AllowsAll()) {
+			log(std::format("server: {} turned the allowed addresses off: every address can join", a_who));
+		} else {
+			log(std::format("server: {} set the allowed addresses: {} (and this machine)", a_who, allow.Ranges().size()));
+		}
+		return true;
+	};
+
 	const auto console = [&](std::string_view a_line) {
 		std::vector<std::string_view> words;
 		for (std::string_view rest = a_line; !rest.empty();) {
@@ -5814,7 +5909,8 @@ void Server::Run()
 		};
 		std::uint32_t id = 0;
 		if (command == "help") {
-			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock");
+			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
+				"allowed | allow <address | range | all> | disallow <n | address | range>");
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -5866,6 +5962,49 @@ void Server::Run()
 		} else if ((command == "lock" || command == "unlock") && words.size() == 1) {
 			setLocked(command == "lock", "the console");
 			tellHost(Protocol::HostResult::kNone, command == "lock" ? Protocol::HostAction::kLock : Protocol::HostAction::kUnlock);
+		} else if (command == "allowed" && words.size() == 1) {
+			// Masked, as every address in this output is: an entry is named by its number for disallow.
+			const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (allow.AllowsAll()) {
+				log("server: console: every address can join (allow <address or range> starts a list)");
+				return;
+			}
+			log(std::format("server: console: {} allowed, and this machine (disallow <n> takes one off)", allow.Ranges().size()));
+			for (std::size_t i = 0; i < allow.Ranges().size(); ++i) {
+				log(std::format("server: console: allowed {}: {}", i + 1, AddressAllowList::Masked(allow.Ranges()[i])));
+			}
+		} else if ((command == "allow" || command == "disallow") && words.size() == 2) {
+			auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (command == "allow" && words[1] == "all") {
+				setAllowed({}, "the console");
+				return;
+			}
+			std::optional<AddressAllowList::Range> range;
+			std::uint32_t index = 0;
+			const auto [indexEnd, indexError] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), index);
+			if (command == "disallow" && indexError == std::errc{} && indexEnd == words[1].data() + words[1].size()) {
+				if (index >= 1 && index <= allow.Ranges().size()) {
+					range = allow.Ranges()[index - 1];
+				} else {
+					log("server: console: no such entry (allowed lists them)");
+					return;
+				}
+			} else {
+				std::string reason;
+				range = AddressAllowList::ParseOne(words[1], reason);
+				if (!range) {
+					log("server: console: " + reason);
+					return;
+				}
+			}
+			if (command == "allow" ? !allow.Add(*range) : !allow.Remove(*range)) {
+				log(command == "allow" ? "server: console: that is on the list already" : "server: console: that is not on the list (allowed lists it)");
+				return;
+			}
+			if (command == "disallow" && allow.AllowsAll()) {
+				log("server: console: that was the last one, so the list is off: every address can join again");
+			}
+			setAllowed(allow.ToText(), "the console");
 		} else {
 			log("server: console: unknown command (help lists them)");
 		}
@@ -5877,7 +6016,20 @@ void Server::Run()
 		if (a_player.kicked) {
 			return;
 		}
-		switch (Protocol::PeekType(a_data).value_or(MessageType{})) {
+		const auto type = Protocol::PeekType(a_data).value_or(MessageType{});
+		// Not in the session yet: only a hello is read (common/WelcomeGate.h). The rest is dropped unread; a count of what a
+		// game wouldn't send then is logged once a minute at most.
+		if (!a_player.welcomed && !WelcomeGate::ServerReads(type)) {
+			if (!WelcomeGate::ServerExpects(type)) {
+				++unwelcomed;
+				if (const auto now = Clock::now(); now - unwelcomedLogged >= std::chrono::minutes(1)) {
+					log(std::format("server: messages dropped unread from connections not in the session yet: {}", std::exchange(unwelcomed, 0)));
+					unwelcomedLogged = now;
+				}
+			}
+			return;
+		}
+		switch (type) {
 		case MessageType::kHello:
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
@@ -6192,6 +6344,8 @@ void Server::Run()
                     request->error = std::move(error);
                     break;
                 }
+                // The allowed addresses hold here too (Start said what it left out, and refused a list it can't use).
+                transport->SetAllowList(AddressAllowList::Parse(options.allowedAddresses), log);
                 // A slot a closed listener left is used again.
                 std::size_t slot = 0;
                 while (slot < transports.size() && !dynamic_cast<ClosedTransport*>(transports[slot].get())) {
@@ -6311,6 +6465,9 @@ void Server::Run()
 		}
 		for (const auto& [rule, on] : TakeDevRules()) {
 			devRule(rule, on);
+		}
+		if (const auto allowed = TakeAllowChange()) {
+			setAllowed(*allowed, "the host");
 		}
 
 		for (auto& [key, player] : players) {

@@ -12,10 +12,12 @@
 #include <mutex>
 #include <set>
 #include "game/UiAddressEntry.h"
+#include "AddressAllowList.h"
 #include "LocalAddress.h"
 #include "Server.h"
 #include "TimeScaleBook.h"
 #include "Text.h"
+#include "WelcomeGate.h"
 #include "game/Achievements.h"
 #include "game/AimPoint.h"
 #include "game/AutoSave.h"
@@ -91,6 +93,7 @@
 #include "Log.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
+#include "net/JoinPassword.h"
 #include "net/ModDiff.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
@@ -158,6 +161,10 @@ namespace Session
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
+		// The password typed for this join by address (the menu's "Type the host's password"): kept in memory only, for the
+		// address it was typed for, never written to the ini or the log, and never our own host password. Forgotten once that
+		// server says it is wrong (net/JoinPassword.h).
+		JoinPassword joinPassword;
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
@@ -498,6 +505,9 @@ namespace Session
 		// counted, and the plugin it was of named once in the log.
 		FormIds::Mapper forms;
 		bool            tableThisConnection = false;
+		// Messages the server sent this connection before its welcome that the join doesn't need (WelcomeGate): dropped, and
+		// logged once a connection.
+		bool unwelcomedLogged = false;
 		struct FormSkips
 		{
 			std::uint32_t packets = 0;  // messages dropped
@@ -565,11 +575,34 @@ namespace Session
 			}
 		}
 
+		// What answers a server's password challenge. Our own server: our host password (sPassword). A Steam friend's
+		// session: sPassword too, as before (friends who share one password over Steam keep doing so). A server joined by
+		// address: only what was typed for that address, so a server run by someone else never gets an answer made from our
+		// own host password; with nothing typed the answer is an empty password's, the server refuses it, and the menu asks
+		// for the host's password.
+		std::string AnswerPassword()
+		{
+			if (hostedServer || client != &udpClient) {
+				return Config::Get().password;
+			}
+			return joinPassword.For(serverAddress);
+		}
+
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
+			// Before our welcome only what the join needs is read (common/WelcomeGate.h): anything else is not the server's
+			// answer to our hello.
+			if (!welcomed) {
+				if (const auto type = Protocol::PeekType(a_data); !type || !WelcomeGate::ClientReads(*type)) {
+					if (!std::exchange(unwelcomedLogged, true)) {
+						REX::WARN("Session: a message came before our welcome and was dropped (type {})", type ? static_cast<int>(*type) : -1);
+					}
+					return;
+				}
+			}
 			if (!forms.Identity()) {
 				auto result = FormTranslate::Translate(a_data, forms, FormTranslate::Way::kToLocal);
 				NoteSkips(result, FormTranslate::Way::kToLocal, a_data);
@@ -693,6 +726,11 @@ namespace Session
 							Text::FormatEnglish("session.notice", { { "text", Text::Reject(msg->reason, Text::OwnVersion(), true) } }));
 					}
 					nextConnectAttempt = Clock::now() + answer.retryIn;
+					// A join by address answered with a wrong typed password: it isn't tried again on its own (each wrong guess
+					// makes our address wait longer); the menu asks for it again.
+					if (msg->reason == "Wrong password") {
+						joinPassword.OnWrong();
+					}
 					// Banned: trying again would be refused every time (and fill the host's log); the player joins again
 					// from the menu once the host has unbanned them.
 					// Turned away by the host's hand (or not answered in time): the same, the host would be asked every minute.
@@ -704,7 +742,7 @@ namespace Session
 			case MessageType::kChallenge:
 				// The server wants the password proved: our hello again, with the answer in it (the password never leaves).
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && !welcomed) {
-					const auto key = JoinProof::DeriveKey(Config::Get().password, msg->salt);
+					const auto key = JoinProof::DeriveKey(AnswerPassword(), msg->salt);
 					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
 					if (answer) {
 						auto hello = sentHello;
@@ -712,6 +750,9 @@ namespace Session
 						hello.proof.assign(answer->begin(), answer->end());
 						SendOut(Protocol::Encode(hello), true);
 						REX::INFO("[tla] g hello proof=1");  // the same hello, answering the challenge
+						if (!hostedServer && client == &udpClient) {
+							joinPassword.Answered(serverAddress);  // forgotten if the server says it is wrong (kReject)
+						}
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
 					}
@@ -1330,6 +1371,7 @@ namespace Session
 			hostInfo.reset();
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
+			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
@@ -1549,6 +1591,12 @@ namespace Session
 			return Text::Get(key);
 		}
 		const auto& settings = Config::Get();
+		// An allow list with no entry that can be read would let in nobody: said plainly, rather than as a port that failed
+		// (the server would refuse it the same way, and its log line says which entries are wrong).
+		if (!AddressAllowList::Parse(settings.allowedAddresses).Usable()) {
+			REX::INFO("Session: can't host: {}", Text::GetEnglish("host.err_allowed"));
+			return Text::Get("host.err_allowed");
+		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
@@ -1558,6 +1606,7 @@ namespace Session
 		options.port = settings.port;
 		options.maxPlayers = settings.maxPlayers;
 		options.password = settings.password;
+		options.allowedAddresses = settings.allowedAddresses;
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
 		options.udpLoopbackOnly = steamMode;
@@ -1652,6 +1701,16 @@ namespace Session
 		settings.directJoin = a_on;
 		Config::Write("bDirectJoin", a_on ? "true" : "false");
 		return {};
+	}
+
+	void SetAllowedAddresses(std::string a_text)
+	{
+		auto& settings = Config::Mutable();
+		settings.allowedAddresses = a_text;
+		Config::Write("sAllowedAddresses", a_text);  // the log says only whether there is a list (Config::ShownValue)
+		if (hostedServer && hostedServer->Running()) {
+			hostedServer->SetAllowedAddresses(std::move(a_text));
+		}
 	}
 
 	std::string DevSetRule(std::string a_rule, bool a_on)
@@ -1818,9 +1877,9 @@ namespace Session
 					hello.name = PlayerName();
 					sentName = hello.name;
 					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
-					// Over a UDP connection to another machine the password never travels as typed: it answers the server's
-					// challenge (kChallenge). Steam's connection is private, and our own server is on this machine.
-					hello.password = (client == &udpClient && !hostedServer) ? std::string{} : settings.password;
+					// The password never travels as typed, to any server but our own (in this game, over this machine's loopback):
+					// it answers the server's challenge (kChallenge), so a server we join never reads it.
+					hello.password = hostedServer ? settings.password : std::string{};
 					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = Identity::Get();
@@ -1836,6 +1895,16 @@ namespace Session
 					const bool wasWelcomed = welcomed;
 					OnDisconnected();
 					lastFailure = event.failure;
+					// The host's allowed addresses keep ours out: said like a refusal (the menu shows it too), and tried again in
+					// a minute rather than every few seconds.
+					if (lastFailure == ClientConnection::Failure::kNotAllowed && !hostedServer) {
+						const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
+						if (answer.notify) {
+							Say(Text::Format("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL) } }),
+								Text::FormatEnglish("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL, Text::OwnVersion(), true) } }));
+						}
+						nextConnectAttempt = Clock::now() + answer.retryIn;
+					}
 					// A friend who typed a wrong address is told once; the game goes on trying every few seconds.
 					const bool nothingCame = lastFailure == ClientConnection::Failure::kResolve || lastFailure == ClientConnection::Failure::kNoAnswer;
 					if (!wasWelcomed && nothingCame && !failureTold && !hostedServer && !serverAddress.empty() && !SteamTransport::ParseAddress(serverAddress)) {
@@ -2466,6 +2535,15 @@ namespace Session
 	{
 		refusals.Clear();
 		nextConnectAttempt = {};
+	}
+
+	bool SetJoinPassword(std::string a_password)
+	{
+		if (hostedServer || client != &udpClient || serverAddress.empty()) {
+			return false;
+		}
+		joinPassword.Set(std::move(a_password), serverAddress);
+		return true;
 	}
 
 	void ConnectTo(std::string a_address)

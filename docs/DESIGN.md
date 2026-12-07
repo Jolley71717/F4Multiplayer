@@ -21,7 +21,11 @@
   unreliable ones carry player state (30 Hz) and NPC states (20 Hz for NPCs in combat or within 3000
   units of any player, 10 Hz for the rest). The server relays new player states every 16 ms.
   - ENet (UDP, `common/EnetTransport.cpp`) is always on. With Steam it listens on 127.0.0.1 only, for
-    the host's own game.
+    the host's own game. A host's allowed addresses (`sAllowedAddresses`, `--allowed-addresses`;
+    `common/AddressAllowList.h`, IPv4 addresses and CIDR ranges) are checked at `ENET_EVENT_TYPE_CONNECT`: a peer
+    from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now`, its data
+    `AddressAllowList::REFUSED` (a game that knows it says why and tries again in a minute), before it gets a
+    peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
   - Steam (`src/steam/`): `ISteamNetworkingMessages` through Valve's relays, addressed by Steam ID
     ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
@@ -36,6 +40,25 @@
 - **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
+  Until its welcome a connection is read for its hello only, and a game reads only the answers to its hello (the
+  challenge, the wait for the host, a refusal, the plugin table and the welcome): everything else is dropped unread on both
+  sides (common/WelcomeGate.h), so a stranger who reaches a forwarded port gets to no handler but the hello's. Over UDP from
+  another machine the password is proved, never sent (common/JoinProof.h: an HMAC of a fresh nonce under a PBKDF2 key of
+  the password), compared in constant time, and each wrong one makes that address wait before its password is looked at
+  again: 1 s, doubling, and from the tenth in a row 10 minutes after each, forgotten after an hour without one or a right one
+  (common/JoinGuard.h, in memory only). The log says so when a row starts and when the long waits start, never per guess.
+  An answer made from an empty password is refused but isn't a guess: it is what a game joining by address sends before its
+  player typed the host's password, and what it sends trying again on its own, since it forgets a typed password the
+  server called wrong (src/net/JoinPassword.h). So an honest first try, or a friend at the same address who hasn't typed
+  yet, never makes anyone wait.
+  A game sends its password as typed only to its own server (over this machine's loopback); everyone else is challenged,
+  Steam friends too, and the answer is made from `sPassword` for our own server and a Steam friend's, and for a server
+  joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this
+  machine that isn't the host's own game (a tunnel that delivers joiners there, a bot, a second game) is a joiner by
+  address with one shared source, so the challenge, the waits, the host's approval and bans hold for it. A ban of a
+  joiner by address also bans their address for the server's run (sources are salted per run), since their game picks
+  its own identity. A joiner other than the host's game adds at most 64 new plugins to a session's plugin table that has
+  some already.
   Connections that don't say Hello within 5 s are dropped. Each player has rate budgets (60 states/s,
   60 NPC state batches/s, 500 events/s).
   What a player may cost the others over a whole run is kept apart from their connection, by Steam ID
