@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T15:58:19+00:00",
+ "updated": "2026-12-07T16:25:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4173,8 +4173,9 @@
    "title": "Enemies detect a sneaking friend's stand-in without the friend's stealth perks, Stealth Boy or shadowed armor",
    "kind": "bug",
    "priority": 4,
-   "stage": 1,
-   "note": "Being looked into: a friend's stealth carried to their stand-in"
+   "stage": 2,
+   "note": "Fix built (draft PR, 1.0): a friend's Sneak ranks and stealth go on their character in your game; game test next",
+   "pr": 871
   },
   {
    "id": "mkbe",
@@ -6382,8 +6383,9 @@
    "title": "A player's Sneak perk (no enemy mines or floor traps set off) does not hold when a friend is near: their stand-in sets the trap off in the friend's game",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Being looked into: the Sneak perk's safe walk over traps when a friend is near"
+   "stage": 2,
+   "note": "Fix built (draft PR, 1.0): a friend's Sneak rank goes on their character in your game, so mines treat it as theirs do; game test next",
+   "pr": 871
   },
   {
    "id": "yr5j",
@@ -6460,8 +6462,9 @@
    "title": "A friend with a crippled leg doesn't limp on the other screen",
    "kind": "bug",
    "priority": 4,
-   "stage": 1,
-   "note": "Being looked into: crippled limbs shown on the other screen"
+   "stage": 2,
+   "note": "Fix built (draft PR, 1.0): a friend's crippled limbs go on their character in your game; game test next",
+   "pr": 871
   },
   {
    "id": "z3vl",
