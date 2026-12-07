@@ -1,7 +1,7 @@
 {
- "release": "0.29.6",
+ "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T11:30:25+00:00",
+ "updated": "2026-12-07T14:02:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -858,7 +858,8 @@
    "kind": "bug",
    "priority": 1,
    "stage": 1,
-   "note": "Looked into: how Ada and the caravan come into the world read from the DLC's records, the 0.28.1-0.29.6 changes reviewed, rig repro written; not reproduced yet (solo, both session directions, saves and loads)"
+   "note": "Diagnostic log shipped in 0.29.7; waiting on a player's log",
+   "pr": 866
   },
   {
    "id": "4k0r",
@@ -891,8 +892,8 @@
    "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged to main; ships in the next patch.",
+   "stage": 7,
+   "note": "Shipped in 0.29.7",
    "pr": 864
   },
   {
@@ -2138,8 +2139,8 @@
    "title": "NPCs behind an enable marker (ghoul packs) switched on in one game stay off in the other: the switch-on fix-up refuses story-turned-off, unofficial-patch and own-story chains",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged to main; ships in the next patch.",
+   "stage": 7,
+   "note": "Shipped in 0.29.7",
    "pr": 863
   },
   {
