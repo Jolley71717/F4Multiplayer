@@ -1,7 +1,7 @@
 {
  "release": "0.29.5",
  "known_issues": [],
- "updated": "2026-12-06T23:42:35+00:00",
+ "updated": "2026-12-07T01:59:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2331,6 +2331,14 @@
    "desc": "Some structures built in workshop mode did not show up for the other player. 0.9.0 added power wires, building done before the session started, and moved settlement pieces. The next release adds a host setting, bShareGuestBuilds (off by default), so a guest's earlier building only comes into the host's world when the host turns it on, and a second friend reporting the same piece makes no second copy. Tested on two real games; the three-player case and large settlements are still to check."
   },
   {
+   "id": "cww4z",
+   "title": "Join by address: the too-many-wrong-passwords message says 'a few minutes' even when the wait is short",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Queued for next-1.0 (message text is in the protocol)"
+  },
+  {
    "id": "cxvh",
    "title": "Menu badges: two review nits (over-long comment above DropAll, release log line lacks the parked count)",
    "kind": "feature",
@@ -4357,9 +4365,9 @@
    "title": "Join by address: allow list of source addresses",
    "kind": "feature",
    "priority": 2,
-   "stage": 4,
-   "note": "reverted from main until a real game's join by address is tested (rig firewall needs the maintainer); reland by reverting d7f5085c40",
-   "pr": 845
+   "stage": 5,
+   "note": "Merged; ships in 0.29.6",
+   "pr": 857
   },
   {
    "id": "nx4h",
