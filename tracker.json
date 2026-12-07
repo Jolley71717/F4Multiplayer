@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T15:42:36+00:00",
+ "updated": "2026-12-07T15:58:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1325,6 +1325,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 463
+  },
+  {
+   "id": "6wran",
+   "title": "Turrets and robots a terminal or a hacker holotape shuts down, frenzies or turns to the player's side stay so only in that player's game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 2,
+   "note": "Covered by the same fix: using a terminal holds the turrets and robots it commands",
+   "pr": 869
   },
   {
    "id": "6xkg",
@@ -3512,6 +3521,14 @@
    "note": ""
   },
   {
+   "id": "j44r3",
+   "title": "Attack Dog: Dogmeat's hold on an NPC another game runs may hold it only in Dogmeat's game",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found while fixing the pacify perks; not looked at in a game yet"
+  },
+  {
    "id": "j6132",
    "title": "Friend's automatic or multi-round gun shows fewer tracers than shots",
    "kind": "bug",
@@ -4122,8 +4139,9 @@
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Being looked into: a pacify or hacking perk's effect on an NPC the other game runs"
+   "stage": 2,
+   "note": "Fix built (draft PR): the game that puts a pacify or a robot hack on an NPC now runs that NPC while it lasts; game test next",
+   "pr": 869
   },
   {
    "id": "mh10",
@@ -5696,6 +5714,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "vg0bo",
+   "title": "A weapon's or consumable's effect on an NPC another game runs (the Mesmetron's frenzy, the Cryolator's freeze, the Syringer's syringes, a legendary Freezing or Staggering weapon, a pulse grenade) holds only in the shooter's game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 2,
+   "note": "Covered by the same fix as the pacify perks, when the shooter's game can take the NPC over",
+   "pr": 869
   },
   {
    "id": "vhhm",
