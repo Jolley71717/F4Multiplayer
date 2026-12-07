@@ -66,6 +66,8 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/EnableParents.h"
+#include "game/Story.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
@@ -2658,6 +2660,35 @@ namespace DevCommands
 					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
+		}
+
+		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
+		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches: each as
+		// id:on|off, with :dead for a dead actor and :? for a handle that names no reference here. The ghoul pack's repro
+		// reads which ghouls a marker wakes from it.
+		std::string EnableChainCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			if (!ref) {
+				return "error: usage: enablechain <refHex> (no such reference)";
+			}
+			std::string kids;
+			std::uint32_t count = 0;
+			EnableParents::ForEachChild(ref, [&](const RE::ObjectRefHandle& a_handle) {
+				if (count++ >= 64) {
+					return;
+				}
+				const auto child = a_handle.get();
+				if (!child) {
+					kids += kids.empty() ? "?" : ",?";
+					return;
+				}
+				const auto actor = child->As<RE::Actor>();
+				kids += std::format("{}{:08X}:{}{}", kids.empty() ? "" : ",", child->GetFormID(), child->IsDisabled() ? "off" : "on", actor && actor->IsDead(false) ? ":dead" : "");
+			});
+			const auto plan = EnableParents::Plan(ref, Story::Shared());
+			return std::format("ref={:08X} disabled={} verdict={} switches={} plan={} kidCount={} kids={}", ref->GetFormID(), ref->IsDisabled(),
+				std::to_underlying(plan.verdict), EnableChain::SwitchesOn(plan), EnableParents::Describe(plan), count, kids.empty() ? "none" : kids);
 		}
 
 		// openstate <refHex>: a reference's open state as the game reads it (none, open, opening, closed, closing; a gear door, an
@@ -5873,6 +5904,7 @@ namespace DevCommands
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "openstate", OpenState },
+			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },

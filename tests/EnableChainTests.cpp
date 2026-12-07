@@ -19,6 +19,8 @@ namespace
 	constexpr std::uint32_t MIRELURK = 0x000C3DB4;  // one of Salem's LvlMirelurkCrab, under Gun Run's marker
 	constexpr std::uint32_t ENABLER = 0x000C3D6F;   // MirelurkQuestEnabler, off until DN083_Barney's stage 30
 	constexpr std::uint32_t MARKER = 0x000E4610;
+	constexpr std::uint32_t GHOUL_FRONT = 0x000EF108;  // DN068_GhoulFrontEnabler: off in Fallout4.esm, a trigger wakes its three ghouls
+	constexpr std::uint32_t GHOUL = 0x000EF10A;        // one of them (an id for the tests)
 
 	// A link to a parent of the game's own files, as its plugin left it (off here only if off there), switching
 	// a_children references.
@@ -120,12 +122,42 @@ TEST("enable chain: nothing when a parent is not found here, or is deleted")
 	CHECK(!EnableChain::SwitchesOn(EnableChain::Decide(MIRELURK, higher, true)));
 }
 
-TEST("enable chain: with everyone on their own story no parent is switched on")
+TEST("enable chain: with everyone on their own story a parent is switched on only when it switches no character of a story")
 {
-	const std::array links{ Vanilla(ENABLER, true) };
-	const auto       plan = EnableChain::Decide(MIRELURK, links, false);
-	CHECK(plan.verdict == Verdict::kOwnStory);
-	CHECK(!EnableChain::SwitchesOn(plan));
+	// A ghoul pack's marker: three feral ghouls, none of them unique, essential or in a quest's alias. Up to 0.29.6 it was
+	// refused all the same with sStory = own, and the friend fought ghouls our player never saw.
+	const std::array ghouls{ Vanilla(GHOUL_FRONT, true, 3) };
+	const auto       plan = EnableChain::Decide(GHOUL, ghouls, false);
+	CHECK(plan.verdict == Verdict::kParent);
+	CHECK(plan.target == GHOUL_FRONT);
+	CHECK(EnableChain::SwitchesOn(plan));
+
+	// A scene's marker that also switches a character of a story (ours may not have brought them in yet): left off.
+	auto scene = Vanilla(ENABLER, true, 12);
+	scene.storyCharacters = 1;
+	const std::array withStory{ scene };
+	const auto       refused = EnableChain::Decide(MIRELURK, withStory, false);
+	CHECK(refused.verdict == Verdict::kOwnStory);
+	CHECK(refused.target == ENABLER);
+	CHECK(!EnableChain::SwitchesOn(refused));
+	// Anywhere along the chain (the top's count covers what the links below switch: EnableParents::Plan reads it there).
+	const std::array chain{ Vanilla(MARKER, true), scene };
+	CHECK(EnableChain::Decide(MIRELURK, chain, false).verdict == Verdict::kOwnStory);
+	// With the story shared the count is not read: the session's story is everyone's.
+	CHECK(EnableChain::Decide(MIRELURK, withStory, true).verdict == Verdict::kParent);
+	// The top on already: nothing to switch on, and the log says that.
+	scene.parentOff = false;
+	const std::array on{ scene };
+	CHECK(EnableChain::Decide(MIRELURK, on, false).verdict == Verdict::kParentOn);
+	// The other refusals hold with everyone on their own story too.
+	auto airport = Vanilla(0x0019C046, true);
+	airport.storyTurnsOff = true;
+	const std::array story{ airport };
+	CHECK(EnableChain::Decide(MIRELURK, story, false).verdict == Verdict::kStoryTurnsOff);
+	auto modded = Vanilla(ENABLER, true);
+	modded.official = false;
+	const std::array mod{ modded };
+	CHECK(EnableChain::Decide(MIRELURK, mod, false).verdict == Verdict::kUnofficial);
 }
 
 TEST("enable chain: Salem's marker as a fresh game has it, its flags recorded as changed by the engine, is switched on")
@@ -181,6 +213,43 @@ TEST("enable chain: a parent its plugin has off is switched on with no save book
 	CHECK(plan.verdict == Verdict::kParent);
 	CHECK(plan.target == ENABLER);
 	CHECK(EnableChain::SwitchesOn(plan));
+}
+
+TEST("enable chain: a parent only its own reset script turns off is switched on: a trigger's ghoul pack")
+{
+	// DN068_GhoulFrontEnabler: DefaultDisableRefOnLoadOrReset on itself is the only script that turns it off, so the next
+	// reset of its cell turns it off again whatever we do. Up to 0.29.6 it was refused as kStoryTurnsOff.
+	auto front = Vanilla(GHOUL_FRONT, true, 3);
+	front.storyTurnsOff = true;
+	front.resetOnly = true;
+	const std::array links{ front };
+	const auto       plan = EnableChain::Decide(GHOUL, links, true);
+	CHECK(plan.verdict == Verdict::kParent);
+	CHECK(plan.target == GHOUL_FRONT);
+	CHECK(EnableChain::SwitchesOn(plan));
+	CHECK(EnableChain::Decide(GHOUL, links, false).verdict == Verdict::kParent);
+	// A quest's ambush marker (DN084_Inst303_DescentAmbushEnableMarker: DN084's stage 228 on, 391 off) is a story beat:
+	// a game past it has it off for good, so it stays left to our own story.
+	auto descent = Vanilla(0x000F8E1E, true, 3);
+	descent.storyTurnsOff = true;
+	const std::array quest{ descent };
+	CHECK(EnableChain::Decide(GHOUL, quest, true).verdict == Verdict::kStoryTurnsOff);
+	// One link of the chain a story beat: refused, whatever the others are.
+	const std::array mixed{ front, descent };
+	const auto       refused = EnableChain::Decide(GHOUL, mixed, true);
+	CHECK(refused.verdict == Verdict::kStoryTurnsOff);
+	CHECK(refused.target == 0x000F8E1Eu);
+	// A reset script says nothing of an official file the table wasn't made from.
+	front.notCovered = true;
+	const std::array workshop{ front };
+	CHECK(EnableChain::Decide(GHOUL, workshop, true).verdict == Verdict::kNotCovered);
+	// Its plugin has it on, our game has it off: kChanged as before (our location cleared, say).
+	auto cleared = Vanilla(0x00224970, true, 2);
+	cleared.plugin = PluginState::kOn;
+	cleared.storyTurnsOff = true;
+	cleared.resetOnly = true;
+	const std::array onInPlugin{ cleared };
+	CHECK(EnableChain::Decide(GHOUL, onInPlugin, true).verdict == Verdict::kChanged);
 }
 
 TEST("enable chain: a parent a script of the game's own turns off again is left to our own story")
@@ -278,9 +347,35 @@ TEST("enable chain: the plan carries the top's change flags and plugin state for
 	CHECK(!EnableChain::Decide(MIRELURK, {}, true).atTop);
 }
 
-TEST("enable chain: a link or a parent of a plugin outside the game's own files is left alone")
+TEST("enable chain: a vanilla marker another plugin changes is switched on, and the plan says so")
 {
-	// A mod only our game has that hides a vanilla NPC behind a marker of its own (or overrides the NPC to name one).
+	// The Unofficial Patch overrides many vanilla references and markers. Up to 0.29.6 any link or parent a plugin outside
+	// the game's own files changed was refused (kUnofficial), and with it most ghoul packs of a game that has the patch.
+	auto patched = Vanilla(GHOUL_FRONT, true, 3);
+	patched.overridden = true;
+	const std::array links{ patched };
+	const auto       plan = EnableChain::Decide(GHOUL, links, true);
+	CHECK(plan.verdict == Verdict::kParent);
+	CHECK(plan.target == GHOUL_FRONT);
+	CHECK(plan.overridden);
+	CHECK(EnableChain::SwitchesOn(plan));
+	// Anywhere along the chain; the log is told either way.
+	const std::array chain{ patched, Vanilla(ENABLER, true) };
+	const auto       top = EnableChain::Decide(GHOUL, chain, true);
+	CHECK(top.verdict == Verdict::kParent);
+	CHECK(top.target == ENABLER);
+	CHECK(top.overridden);
+	const std::array plain{ Vanilla(GHOUL_FRONT, true, 3) };
+	CHECK(!EnableChain::Decide(GHOUL, plain, true).overridden);
+	// The other checks still read the patched marker: on in its plugin (as the patch left it), off here, is kChanged.
+	patched.plugin = PluginState::kOn;
+	const std::array changed{ patched };
+	CHECK(EnableChain::Decide(GHOUL, changed, true).verdict == Verdict::kChanged);
+}
+
+TEST("enable chain: a parent a plugin outside the game's own files made is left alone")
+{
+	// A mod only our game has that hides a vanilla NPC behind a marker of its own.
 	auto modded = Vanilla(ENABLER, true);
 	modded.official = false;
 	const std::array links{ modded };
@@ -393,6 +488,7 @@ TEST("enable chain: the markers quests turn on and off again are in the table, G
 	}
 	// MirelurkQuestEnabler: only DN083_Barney's stage 30 names it, to turn it on.
 	CHECK(!DisabledParents::Contains("Fallout4.esm", 0x000C3D6F));
+	CHECK(!DisabledParents::OnlyReset("Fallout4.esm", 0x000C3D6F));
 	// DmndSecurityEnableMarker, on in its plugin (the rig's negative case: refused as kChanged, not through the table).
 	CHECK(!DisabledParents::Contains("Fallout4.esm", 0x000E1AC8));
 	// By the plugin that made it, in any case, its load order's index ignored.
@@ -419,4 +515,46 @@ TEST("enable chain: the table names the files it was made from, and covers only 
 	for (const auto& entry : DisabledParents::PARENTS) {
 		CHECK(DisabledParents::Covers(DisabledParents::FILES[entry.file]));
 	}
+}
+
+TEST("enable chain: the table's reset-only parents are its own, sorted, one entry each")
+{
+	static_assert(std::size(DisabledParents::RESETS) == DisabledParents::RESETS_SCANNED, "DisabledParents.h was changed by hand: run tools/questscan.ps1 -DisabledParents");
+	const auto less = [](const DisabledParents::Entry& a, const DisabledParents::Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };
+	CHECK(std::ranges::is_sorted(DisabledParents::RESETS, less));
+	CHECK(std::ranges::adjacent_find(DisabledParents::RESETS, [](const auto& a, const auto& b) { return a.file == b.file && a.id == b.id; }) == std::end(DisabledParents::RESETS));
+	for (const auto& entry : DisabledParents::RESETS) {
+		CHECK(std::ranges::binary_search(DisabledParents::PARENTS, entry, less));  // a reset-only parent is one the table has
+	}
+}
+
+TEST("enable chain: the ghoul packs a trigger wakes are reset-only, the quests' ambushes are not")
+{
+	// Each turned off by its own DefaultDisableRefOnLoadOrReset alone.
+	for (const std::uint32_t id : {
+			 0x000D39D1u,  // DN024_GhoulPipeEnabler
+			 0x000EF108u,  // DN068_GhoulFrontEnabler
+			 0x000EF109u,  // DN068_GhoulBackEnabler
+			 0x000EF121u,  // DN068_GhoulLoadingAreaEnabler001
+			 0x001152F4u,  // DN165_GhoulEnableMarker_Subway (Boston Airport)
+			 0x001152F5u,  // DN165_GhoulEnableMarker_Baggage
+			 0x001152F6u,  // DN165_GhoulEnableMarker_Facilities
+			 0x0011530Eu,  // DN165_GhoulEnableMarker_Facilities2
+		 }) {
+		CHECK(DisabledParents::Contains("Fallout4.esm", id));
+		CHECK(DisabledParents::OnlyReset("Fallout4.esm", id));
+		CHECK(DisabledParents::OnlyReset("FALLOUT4.ESM", id | 0x01000000));  // any case, its load order's index ignored
+	}
+	// Turned off by a quest's stage or alias: a story beat, left to our own story.
+	for (const std::uint32_t id : {
+			 0x0019C046u,  // BoSAirportGuards
+			 0x000F8E1Eu,  // DN084_Inst303_DescentAmbushEnableMarker
+			 0x00116DB9u,  // RR302_GhoulEnableTempMarker (DN130's stage fragments)
+			 0x00107414u,  // DN138's Alias_AmbushActivator
+			 0x0019FC99u,  // FallonsBookshelfEnableMarker: its reset script and one more, so not reset-only
+		 }) {
+		CHECK(DisabledParents::Contains("Fallout4.esm", id));
+		CHECK(!DisabledParents::OnlyReset("Fallout4.esm", id));
+	}
+	CHECK(!DisabledParents::OnlyReset("SomeMod.esp", 0x000EF108));
 }
