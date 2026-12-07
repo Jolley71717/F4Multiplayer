@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T16:25:38+00:00",
+ "updated": "2026-12-07T17:35:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -857,9 +857,9 @@
    "title": "Automatron: Ada and her caravan's robots missing at the campsite on 0.29.6 (worked on 0.28.1): Mechanical Menace can't go on",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Diagnostic log shipped in 0.29.7; waiting on a player's log",
-   "pr": 866
+   "stage": 4,
+   "note": "Reproduced as the joiner and fixed; fix passed 4 of 4 on the rig",
+   "pr": 872
   },
   {
    "id": "4k0r",
