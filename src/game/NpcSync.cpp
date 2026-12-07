@@ -200,7 +200,7 @@ namespace NpcSync
 		// runner sends none for one dead or dying in its game.
 		std::unordered_map<std::uint32_t, Clock::time_point> heardDead;
 		constexpr std::size_t                                MAX_HEARD_DEAD = 256;
-		RetryBudget::Budget                                  switchOns{ 5s };  // SwitchOn, per NPC: three tries at most
+		RetryBudget::Budget                                  switchOns{ 5s, RetryBudget::ROUND_GAP };  // SwitchOn, per NPC: three tries, three more a minute after
 		RetryBudget::Budget                                  bringIns{ 10s };  // BringIn, the same
 		CommandMeter::Meter                                  meter;  // console commands a frame, and copies taken over a frame
 		// Ours handed to a friend's game, by any of the three hand-offs, and the strikes of the ones that came back unclaimed
@@ -2385,8 +2385,11 @@ namespace NpcSync
 			if (a_verdict == RetryBudget::Verdict::kFirst) {
 				REX::INFO("NpcSync: {:08X} is off here but its owner's copy is running; result: {}", a_state.refId, EnableParents::Describe(plan));
 			} else if (a_verdict == RetryBudget::Verdict::kLast) {
-				REX::INFO("NpcSync: {:08X} is off here, last try to switch it on (result: {}); after {} tries it stays off here", a_state.refId, EnableParents::Describe(plan),
-					RetryBudget::TRIES);
+				REX::INFO("NpcSync: {:08X} is off here, last try of {} to switch it on (result: {}); tried again every {} s while its owner's copy runs", a_state.refId,
+					RetryBudget::TRIES, EnableParents::Describe(plan), std::chrono::duration_cast<std::chrono::seconds>(RetryBudget::ROUND_GAP).count());
+			} else if (a_verdict == RetryBudget::Verdict::kRound && EnableChain::SwitchesOn(plan)) {
+				// A later round said only when it does something: what refused it before (a child not loaded yet) changed.
+				REX::INFO("NpcSync: {:08X} is still off here while its owner's copy runs; tried again: {}", a_state.refId, EnableParents::Describe(plan));
 			}
 			if (EnableChain::SwitchesOn(plan)) {
 				meter.Count(1);

@@ -942,20 +942,30 @@
 - Fix-ups: a copy that is off here while the owner's runs is switched on (`enable`), and a friend's companion
   standing near us whose copy is in a cell we have not loaded is moved here (`moveto`). Each is tried at most
   every 5 s (10 s for moving) and three times per NPC (`RetryBudget`): one a quest keeps off in our game is
-  then left as it is. The tries start over once the copy is on, or here (`net status`: `gaveUp=`).
+  then left as it is. The tries start over once the copy is on, or here (`net status`: `gaveUp=`). A switch-on gets
+  three more, quietly, each minute after its last try while the owner's copy still runs (`RetryBudget::ROUND_GAP`;
+  the log says a later round only when it switches something on): what refused it may have changed (the marker's
+  children loaded as our player came near). Up to 0.29.6 three tries spent early left a friend's ghoul pack off here for
+  the rest of the session.
   One an enable parent switches is switched on through the parent at the top of its chain (`EnableChain.h`,
   game-free and tested; `EnableParents.h`): the engine's own `enable` returns at once for a reference with an
   enable parent ("... has enable state parent ... will be ignored"), so up to 0.10.1 such a copy stayed off for
   good. Gun Run (DN083_Barney, a misc quest, so each game runs its own) enables Salem's mirelurks, their ambush
   spots and eggs through one marker (MirelurkQuestEnabler, 000C3D6F) at its stage 30, in the game of the player who
-  got there; a friend fought a mirelurk the other player could not see anywhere (a Nexus report on 0.10.1). Never a
-  parent with everyone on their own story (one marker often switches a whole scene, characters of our own story
-  among them), nor one the opposite way (that parent would have to go off). The friend's NPC running proves only
+  got there; a friend fought a mirelurk the other player could not see anywhere (a Nexus report on 0.10.1). With
+  everyone on their own story, never a parent that switches a character of a story (unique, essential or in a quest's
+  alias) or a reference not found here, down through the markers under it (one marker often switches a whole scene,
+  characters of our own story among them; up to 0.29.6 no parent at all then, ghoul packs included), nor one the
+  opposite way (that parent would have to go off). The friend's NPC running proves only
   that their chain is on, not that ours is off because our game is behind: a plugin only our game has may hide a
   vanilla NPC behind a marker that stays off, or our story may be ahead and a quest of ours switched the marker off
-  again. So a parent is switched on only when every link and parent comes from the game's own files (Fallout4.esm
-  and the official add-ons, no other plugin changing them) the table below was made from, no script of the game's
-  own ever turns a parent of the chain off, the top is off as its plugin has it, no parent is a dead actor or deleted, and the chain's parents
+  again. So a parent is switched on only when every parent was made by the game's own files (Fallout4.esm and the
+  official add-ons) the table below was made from (another plugin changing a vanilla link or marker, as the Unofficial
+  Patch does to many, is let through and named in the log: up to 0.29.6 it was refused, and with it most ghoul packs of
+  a game with the patch), no quest, scene or other script of the game's own ever turns a parent of the chain off (one
+  that only its own reset script turns off, DefaultDisableRefOnLoadOrReset or defaultDisableOnResetIfLocWasCleared on
+  itself, is off again at its cell's next reset whatever we do: `DisabledParents::RESETS`, 69 of them, the ghoul packs
+  a trigger wakes in Boston Airport, DN024 and DN068 among them), the top is off as its plugin has it, no parent is a dead actor or deleted, and the chain's parents
   switch at most 64 references between them (Gun Run's marker: 48). The scripts that turn parents off are read from
   the game's files once and kept in a table (`DisabledParents.h`, written by `tools/questscan.ps1
   -DisabledParents`: quest stage fragments, quest, alias, reference, base object, topic, scene, package, perk and
@@ -978,7 +988,8 @@
   off through a variable set at run time, a struct, a collection element reached by index, a conditioned alias or
   one filled from a location that isn't forced, or by the console; one our story never needed to touch (our quest
   took another branch); an NPC a mod only the friend has freed of its parent; a base-game marker that a script of an
-  add-on the table wasn't made from turns off. The table names the files it was made from (`COVERED`), and a parent
+  add-on the table wasn't made from turns off; a vanilla marker or link a mod changes, or a mod's script turns off (no
+  table covers a mod's scripts). The table names the files it was made from (`COVERED`), and a parent
   from any other official file (the workshop add-ons, Vault-Tec's among them, weren't installed where it was made) is
   never switched on (`kNotCovered`). The
   log line says what was switched on or why nothing, with that count, the top's change flags and its state in its

@@ -2495,6 +2495,26 @@ public static class ParentScan
         h.AppendLine();
         h.AppendLine("\t// How many entries the scan wrote (tests/EnableChainTests.cpp checks PARENTS against it: an entry added or lost by hand shows).");
         h.AppendLine("\tinline constexpr std::size_t SCANNED = " + table.Count + ";");
+        // The parents only their own reset script turns off: every reason found is one of the reset scripts on the parent
+        // itself (EnableChain::Link::resetOnly lets them be switched on: the next reset of the cell turns them off again).
+        var resetScript = new System.Text.RegularExpressions.Regex("^[A-Z]{4} [^:]+: (DefaultDisableRefOnLoadOrReset|defaultDisableOnResetIfLocWasCleared) on itself$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var resets = table.Where(id => why[id].All(w => resetScript.IsMatch(w))).ToList();
+        h.AppendLine();
+        h.AppendLine("\t// The parents of PARENTS that only their own reset script turns off (DefaultDisableRefOnLoadOrReset,");
+        h.AppendLine("\t// defaultDisableOnResetIfLocWasCleared, attached to the parent itself), no quest, scene or other script: a trigger's");
+        h.AppendLine("\t// ambush that is off again at the next reset of its cell (the ghouls of Boston Airport's subway, DN165_GhoulEnableMarker_Subway).");
+        h.AppendLine("\t// Switching one on changes nothing of a story (EnableChain::Link::resetOnly). Sorted as PARENTS.");
+        h.AppendLine("\tinline constexpr Entry RESETS[] = {");
+        foreach (var id in resets)
+        {
+            Ref r; refs.TryGetValue(id, out r);
+            var edid = r != null && r.Edid.Length > 0 ? r.Edid : "(no editor id)";
+            h.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6} }},  // {2}: {3}, {4} children ({6} actors); {5}", id >> 24, id & 0xFFFFFF, edid, r != null && (r.Flags & 0x800) != 0 ? "off" : "on", children[id], why[id][0], actors.ContainsKey(id) ? actors[id] : 0));
+        }
+        h.AppendLine("\t};");
+        h.AppendLine();
+        h.AppendLine("\t// How many of them the scan wrote.");
+        h.AppendLine("\tinline constexpr std::size_t RESETS_SCANNED = " + resets.Count + ";");
         h.AppendLine();
         h.AppendLine("\t// The index in FILES of a plugin's file name (any case), or FILES.size().");
         h.AppendLine("\tconstexpr std::size_t FileIndex(std::string_view a_file)");
@@ -2526,6 +2546,18 @@ public static class ParentScan
         h.AppendLine("\t\tconst Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };");
         h.AppendLine("\t\tconst auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };");
         h.AppendLine("\t\treturn std::ranges::binary_search(PARENTS, key, less);");
+        h.AppendLine("\t}");
+        h.AppendLine();
+        h.AppendLine("\t// Whether the reference a_id that the plugin a_file made is one only its own reset script turns off (RESETS).");
+        h.AppendLine("\tconstexpr bool OnlyReset(std::string_view a_file, std::uint32_t a_id)");
+        h.AppendLine("\t{");
+        h.AppendLine("\t\tconst auto file = FileIndex(a_file);");
+        h.AppendLine("\t\tif (file == FILES.size()) {");
+        h.AppendLine("\t\t\treturn false;");
+        h.AppendLine("\t\t}");
+        h.AppendLine("\t\tconst Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };");
+        h.AppendLine("\t\tconst auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };");
+        h.AppendLine("\t\treturn std::ranges::binary_search(RESETS, key, less);");
         h.AppendLine("\t}");
         h.AppendLine("}");
         return new Result { Header = h.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), Report = report.ToString(), Count = table.Count };
