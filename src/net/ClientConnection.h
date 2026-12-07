@@ -1,5 +1,10 @@
 #pragma once
 
+#include "AddressAllowList.h"
+
+#include <cstdint>
+#include <vector>
+
 // A connection from this game to the session server, over ENet (NetClient) or Steam (SteamClient).
 // The network runs on a background thread so the connection stays alive through loading screens;
 // the game thread exchanges packets through queues.
@@ -20,7 +25,17 @@ public:
 		kResolve,   // the name could not be found
 		kNoAnswer,  // nothing answered in time, or the peer went away before the connection was up
 		kLost,      // it was up, and ended
+		kNotAllowed,  // the server keeps our address out (its allowed addresses: AddressAllowList::REFUSED)
 	};
+
+	// Why an ENet connection ended, from whether it was up and the disconnect's data (0 for a plain one).
+	[[nodiscard]] static constexpr Failure FailureOf(bool a_connected, std::uint32_t a_data)
+	{
+		if (a_data == AddressAllowList::REFUSED) {
+			return Failure::kNotAllowed;
+		}
+		return a_connected ? Failure::kLost : Failure::kNoAnswer;
+	}
 
 	struct Event
 	{

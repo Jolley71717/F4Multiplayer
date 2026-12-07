@@ -5,9 +5,9 @@
 #include "Test.h"
 
 #include "AddressAllowList.h"
-#include "EnetTransport.h"
-#include "Protocol.h"
 #include "Text.h"
+#include "net/ClientConnection.h"
+#include "net/Refusals.h"
 
 #include <chrono>
 #include <string>
@@ -233,14 +233,21 @@ TEST("allowed addresses: the refusal log stays bounded however many addresses kn
 	CHECK(log.Size() <= RefusalLog::MAX_ADDRESSES);
 }
 
-TEST("allow list: an address kept out is told why, in a refusal every game shows as it came")
+TEST("allow list: an address kept out is told why, and its game says so and tries again in a minute")
 {
-	const auto& packet = EnetServerTransport::RefusalPacket();
-	CHECK(Protocol::PeekType(packet) == Protocol::MessageType::kReject);
-	const auto reject = Protocol::DecodeReject(packet);
-	REQUIRE(reject);
-	CHECK(reject->reason == AddressAllowList::REFUSAL);
-	// Not one of the texts a game knows (Text::Reject): shown as it came, in full, by a game of any version.
-	CHECK(Text::Reject(reject->reason, "") == AddressAllowList::REFUSAL);
-	CHECK(Text::Reject(reject->reason, "", true) == AddressAllowList::REFUSAL);
+	// The disconnect's data names the refusal; a plain disconnect (0) is what it always was.
+	CHECK(AddressAllowList::REFUSED != 0u);
+	CHECK(ClientConnection::FailureOf(true, AddressAllowList::REFUSED) == ClientConnection::Failure::kNotAllowed);
+	CHECK(ClientConnection::FailureOf(false, AddressAllowList::REFUSED) == ClientConnection::Failure::kNotAllowed);
+	CHECK(ClientConnection::FailureOf(true, 0) == ClientConnection::Failure::kLost);
+	CHECK(ClientConnection::FailureOf(false, 0) == ClientConnection::Failure::kNoAnswer);
+	// Taken as a refusal: told each time, the next try a minute on (not every few seconds).
+	Refusals refusals;
+	const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
+	CHECK(answer.notify);
+	CHECK(answer.retryIn == std::chrono::seconds{ 60 });
+	CHECK(refusals.Last() == AddressAllowList::REFUSAL);
+	// Not one of the texts a game knows (Text::Reject): shown as it came, in full.
+	CHECK(Text::Reject(AddressAllowList::REFUSAL, "") == AddressAllowList::REFUSAL);
+	CHECK(Text::Reject(AddressAllowList::REFUSAL, "", true) == AddressAllowList::REFUSAL);
 }

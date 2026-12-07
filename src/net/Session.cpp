@@ -1854,6 +1854,16 @@ namespace Session
 					const bool wasWelcomed = welcomed;
 					OnDisconnected();
 					lastFailure = event.failure;
+					// The host's allowed addresses keep ours out: said like a refusal (the menu shows it too), and tried again in
+					// a minute rather than every few seconds.
+					if (lastFailure == ClientConnection::Failure::kNotAllowed && !hostedServer) {
+						const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
+						if (answer.notify) {
+							Say(Text::Format("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL) } }),
+								Text::FormatEnglish("session.notice", { { "text", Text::Reject(AddressAllowList::REFUSAL, Text::OwnVersion(), true) } }));
+						}
+						nextConnectAttempt = Clock::now() + answer.retryIn;
+					}
 					// A friend who typed a wrong address is told once; the game goes on trying every few seconds.
 					const bool nothingCame = lastFailure == ClientConnection::Failure::kResolve || lastFailure == ClientConnection::Failure::kNoAnswer;
 					if (!wasWelcomed && nothingCame && !failureTold && !hostedServer && !serverAddress.empty() && !SteamTransport::ParseAddress(serverAddress)) {

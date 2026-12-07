@@ -7,7 +7,6 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 
 struct _ENetHost;
 struct _ENetPeer;
@@ -22,13 +21,11 @@ public:
 
 	~EnetServerTransport() override;
 
-	// Only addresses a_allow lets in may connect (it always lets in this machine): any other is sent RefusalPacket and
-	// dropped as it connects, before it has a peer id or any packet of its is read, and said through a_log (masked) at most
-	// once a minute per address. The default list lets in every address. Set before the first Poll, on the thread that polls.
+	// Only addresses a_allow lets in may connect (it always lets in this machine): any other is dropped as it connects,
+	// with AddressAllowList::REFUSED as the disconnect's data, before it has a peer id or any packet of its is read, and
+	// said through a_log (masked) at most once a minute per address. The default list lets in every address. Set before the
+	// first Poll, on the thread that polls.
 	void SetAllowList(AddressAllowList a_allow, std::function<void(std::string_view)> a_log);
-
-	// What an address the list keeps out is sent as it is dropped: a Reject whose reason is AddressAllowList::REFUSAL.
-	[[nodiscard]] static const std::vector<std::uint8_t>& RefusalPacket();
 
 	void Poll(std::vector<TransportEvent>& a_out, int a_waitMs) override;
 	void Send(PeerId a_peer, std::span<const std::uint8_t> a_data, bool a_reliable) override;

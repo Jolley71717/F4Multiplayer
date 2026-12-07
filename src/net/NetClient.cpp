@@ -110,7 +110,7 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 				enet_packet_destroy(event.packet);
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
-				failure = connected ? Failure::kLost : Failure::kNoAnswer;
+				failure = FailureOf(connected, event.data);
 				connected = false;
 				stopRequested = true;
 				break;

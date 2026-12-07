@@ -23,9 +23,13 @@
 class AddressAllowList
 {
 public:
-	// What a game whose address isn't on the list is told before it is dropped (a Protocol::Reject's reason): sent once,
-	// never waited for, and nothing of it is read. English on the wire like every refusal; a game shows a text it doesn't
-	// know as it came, so a game of any version says it.
+	// A game whose address isn't on the list is dropped as it connects with this as the disconnect's data (ENet carries
+	// it in the disconnect itself, so no packet waits on the dropped peer and its place is free at once). A game that knows
+	// it (ClientConnection::Failure::kNotAllowed) says REFUSAL and tries again in a minute; an older one sees a plain
+	// disconnect (0) as before. Not 0, and no other disconnect of ours uses it.
+	static constexpr std::uint32_t REFUSED = 0x414C4C57;  // "ALLW"
+	// What that game tells its player, in English as a server's refusals are (Text::Reject shows a text it doesn't know as
+	// it came).
 	static constexpr std::string_view REFUSAL = "The host lets in only the addresses on its list, and yours isn't on it. Ask the host to add it.";
 
 	struct Range
