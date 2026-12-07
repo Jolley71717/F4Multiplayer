@@ -6,7 +6,7 @@
 
 #include "AddressAllowList.h"
 #include "Text.h"
-#include "net/ClientConnection.h"
+#include "net/ConnectionFailure.h"
 #include "net/Refusals.h"
 
 #include <chrono>
@@ -237,10 +237,10 @@ TEST("allow list: an address kept out is told why, and its game says so and trie
 {
 	// The disconnect's data names the refusal; a plain disconnect (0) is what it always was.
 	CHECK(AddressAllowList::REFUSED != 0u);
-	CHECK(ClientConnection::FailureOf(true, AddressAllowList::REFUSED) == ClientConnection::Failure::kNotAllowed);
-	CHECK(ClientConnection::FailureOf(false, AddressAllowList::REFUSED) == ClientConnection::Failure::kNotAllowed);
-	CHECK(ClientConnection::FailureOf(true, 0) == ClientConnection::Failure::kLost);
-	CHECK(ClientConnection::FailureOf(false, 0) == ClientConnection::Failure::kNoAnswer);
+	CHECK(EnetFailure(true, AddressAllowList::REFUSED) == ConnectionFailure::kNotAllowed);
+	CHECK(EnetFailure(false, AddressAllowList::REFUSED) == ConnectionFailure::kNotAllowed);
+	CHECK(EnetFailure(true, 0) == ConnectionFailure::kLost);
+	CHECK(EnetFailure(false, 0) == ConnectionFailure::kNoAnswer);
 	// Taken as a refusal: told each time, the next try a minute on (not every few seconds).
 	Refusals refusals;
 	const auto answer = refusals.OnReject(AddressAllowList::REFUSAL);
