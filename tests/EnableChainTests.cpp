@@ -160,6 +160,37 @@ TEST("enable chain: with everyone on their own story a parent is switched on onl
 	CHECK(EnableChain::Decide(MIRELURK, mod, false).verdict == Verdict::kUnofficial);
 }
 
+TEST("enable chain: a parent that also switches a character a quest not started here needs alive to start is left off (GitHub #865)")
+{
+	// Automatron's caravan: 0100FF8A switches Porter and Hurtz (in DLC01MQ01Caravan's aliases, which take no dead actor) with
+	// the Mechanist's robots and the caravan's dead. A robot that died in the host's game is switched on here to be killed:
+	// through the marker it brought Porter and Hurtz on as well, and they were killed as they loaded, so the joiner's caravan
+	// could never start and Ada stayed off.
+	constexpr std::uint32_t CARAVAN_MARKER = 0x0100FF8A;
+	constexpr std::uint32_t MECHANIST_BOT = 0x0100FFDD;
+	auto                    marker = Vanilla(CARAVAN_MARKER, true, 19);
+	marker.waitingForStart = 2;
+	const std::array links{ marker };
+	for (const bool shared : { true, false }) {
+		const auto plan = EnableChain::Decide(MECHANIST_BOT, links, shared);
+		CHECK(plan.verdict == Verdict::kStartWaits);
+		CHECK(plan.target == CARAVAN_MARKER);
+		CHECK(!EnableChain::SwitchesOn(plan));
+	}
+	// Anywhere along the chain.
+	const std::array chain{ Vanilla(MARKER, true), marker };
+	CHECK(EnableChain::Decide(MECHANIST_BOT, chain, true).verdict == Verdict::kStartWaits);
+	const std::array below{ marker, Vanilla(MARKER, true) };
+	CHECK(EnableChain::Decide(MECHANIST_BOT, below, true).verdict == Verdict::kStartWaits);
+	// The quest started here (its start switched the marker on): nothing waits, and the top is on already.
+	marker.waitingForStart = 0;
+	const std::array started{ marker };
+	CHECK(EnableChain::Decide(MECHANIST_BOT, started, true).verdict == Verdict::kParent);
+	marker.parentOff = false;
+	const std::array on{ marker };
+	CHECK(EnableChain::Decide(MECHANIST_BOT, on, true).verdict == Verdict::kParentOn);
+}
+
 TEST("enable chain: Salem's marker as a fresh game has it, its flags recorded as changed by the engine, is switched on")
 {
 	// The rig's game: Gun Run at stage 5, nobody had touched the marker, and our save recorded CHANGE_FORM_FLAGS on it
@@ -435,7 +466,7 @@ TEST("enable chain: every verdict has a name for the log")
 {
 	for (const auto verdict : { Verdict::kSelf, Verdict::kParent, Verdict::kParentOn, Verdict::kOpposite, Verdict::kNoParent, Verdict::kTooDeep, Verdict::kOwnStory,
 			 Verdict::kUnofficial, Verdict::kChanged, Verdict::kParentDead, Verdict::kTooMany, Verdict::kStoryTurnsOff,
-			 Verdict::kNotCovered }) {
+			 Verdict::kNotCovered, Verdict::kStartWaits }) {
 		CHECK(EnableChain::VerdictName(verdict) != "?");
 	}
 }

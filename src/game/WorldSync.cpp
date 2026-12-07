@@ -488,32 +488,49 @@ namespace WorldSync
 		}
 
 		// The reference aliases of the game's own quests that name an actor: its unique actor (the NPC_ it was placed as, for
-		// one built from a leveled list: Automatron's caravan robots) or its forced reference. Read once per actor (the
-		// quests' definitions don't change in play).
+		// one built from a leveled list: Automatron's caravan robots) or its forced reference. Indexed once, by the NPC_ a
+		// unique actor names and the reference a forced one does (the quests' definitions don't change in play), so a marker's
+		// children are looked up without a pass over every quest each (EnableParents::WaitingForStartUnder).
 		struct NamingAlias
 		{
 			std::uint32_t quest = 0;
 			std::uint32_t flags = 0;
 		};
-		std::unordered_map<std::uint32_t, std::vector<NamingAlias>> namingAliases;
-
-		const std::vector<NamingAlias>& AliasesNaming(RE::Actor* a_actor)
+		struct NamingIndex
 		{
-			const auto id = a_actor->GetFormID();
-			if (const auto known = namingAliases.find(id); known != namingAliases.end()) {
-				return known->second;
+			bool                                                        built = false;
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
+		};
+		NamingIndex namingIndex;
+
+		// The reference a forced alias's fill word names: a reference's address, its form ID or its handle; 0 for none.
+		std::uint32_t ForcedRefOfWord(std::uint64_t a_word)
+		{
+			if (const auto id = FormOfWord(a_word); id != 0) {
+				return id;
 			}
-			auto&      out = namingAliases[id];
+			if (a_word != 0 && (a_word >> 32) == 0) {
+				const auto          word = static_cast<std::uint32_t>(a_word);
+				RE::ObjectRefHandle handle;
+				std::memcpy(&handle, &word, sizeof(word));
+				if (const auto ref = handle.get()) {
+					return ref->GetFormID();
+				}
+			}
+			return 0;
+		}
+
+		const NamingIndex& Naming()
+		{
+			if (namingIndex.built) {
+				return namingIndex;
+			}
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			if (!handler) {
-				return out;
+				return namingIndex;
 			}
-			const auto          leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
-			const auto          base = a_actor->GetObjectReference();
-			const std::uint32_t placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0;
-			const auto          handle = a_actor->GetHandle();
-			std::uint32_t       handleWord = 0;
-			std::memcpy(&handleWord, &handle, sizeof(handleWord));
+			namingIndex.built = true;
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest || !Official::IsOfficialForm(quest)) {
 					continue;
@@ -525,36 +542,62 @@ namespace WorldSync
 					}
 					const auto ref = static_cast<const RE::BGSRefAlias*>(alias);
 					const auto word = ref->fillData.data[0];
-					bool       names = false;
+					const NamingAlias entry{ quest->GetFormID(), alias->flags.underlying() };
 					if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kUniqueActor)) {
-						names = placedAs != 0 && FormOfWord(word) == placedAs;
+						if (const auto npc = FormOfWord(word); npc != 0) {
+							namingIndex.byUniqueActor[npc].push_back(entry);
+						}
 					} else if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kForced)) {
-						names = word == reinterpret_cast<std::uint64_t>(a_actor) || FormOfWord(word) == id || (handleWord != 0 && word == handleWord);
-					}
-					if (names) {
-						out.push_back({ quest->GetFormID(), alias->flags.underlying() });
+						if (const auto id = ForcedRefOfWord(word); id != 0) {
+							namingIndex.byForced[id].push_back(entry);
+						}
 					}
 				}
 			}
-			return out;
+			std::size_t unique = 0;
+			std::size_t forced = 0;
+			for (const auto& [npc, aliases] : namingIndex.byUniqueActor) {
+				unique += aliases.size();
+			}
+			for (const auto& [id, aliases] : namingIndex.byForced) {
+				forced += aliases.size();
+			}
+			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
+				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced);
+			return namingIndex;
 		}
 
 		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
 		// or null.
 		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
 		{
-			for (const auto& alias : AliasesNaming(a_actor)) {
-				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(alias.quest);
-				if (!quest) {
-					continue;
+			const auto& index = Naming();
+			const auto  leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+			const auto  base = a_actor->GetObjectReference();
+			const auto  placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0u;
+			const auto  waits = [](const std::vector<NamingAlias>& a_aliases) -> RE::TESQuest* {
+				for (const auto& alias : a_aliases) {
+					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(alias.quest);
+					if (!quest) {
+						continue;
+					}
+					const auto flags = quest->data.flags;
+					if (RemoteEdits::KillWaitsForStart({ .flags = alias.flags,
+							.running = (flags & StageLog::QUEST_RUNNING) != 0,
+							.anyStageDone = !QuestStageLayout::Done(quest).empty(),
+							.completed = (flags & StageLog::QUEST_COMPLETED) != 0 })) {
+						return quest;
+					}
 				}
-				const auto flags = quest->data.flags;
-				if (RemoteEdits::KillWaitsForStart({ .flags = alias.flags,
-						.running = (flags & StageLog::QUEST_RUNNING) != 0,
-						.anyStageDone = !QuestStageLayout::Done(quest).empty(),
-						.completed = (flags & StageLog::QUEST_COMPLETED) != 0 })) {
+				return nullptr;
+			};
+			if (const auto unique = placedAs ? index.byUniqueActor.find(placedAs) : index.byUniqueActor.end(); unique != index.byUniqueActor.end()) {
+				if (const auto quest = waits(unique->second)) {
 					return quest;
 				}
+			}
+			if (const auto forced = index.byForced.find(a_actor->GetFormID()); forced != index.byForced.end()) {
+				return waits(forced->second);
 			}
 			return nullptr;
 		}
@@ -3543,6 +3586,11 @@ namespace WorldSync
 		return DescribeDead(a_actor);
 	}
 
+	RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor)
+	{
+		return a_actor ? StartWaitingFor(a_actor) : nullptr;
+	}
+
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
@@ -4225,7 +4273,6 @@ namespace WorldSync
 		essentialHeld.clear();
 		switchOnTried.clear();
 		waitForStartLogged.clear();
-		namingAliases.clear();
 		pendingHealth.clear();
 		friendsBlows.Clear();
 		ownersLastWord.clear();

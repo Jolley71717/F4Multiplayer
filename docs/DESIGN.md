@@ -4434,7 +4434,9 @@ back to life by console the same start went through and enabled Ada. So two chan
 (the host's start-up stage starts it in the joiner's game wherever its player stands), and an NPC that is off here and died
 in a friend's game is left off, its kill waiting, while a quest of the game's own that has never run here names it in an
 alias that needs it alive (RemoteEdits::KillWaitsForStart: its unique actor or forced reference, neither optional nor
-allowing the dead). That quest's own start switches it on here, and the kill goes ahead as it loads.
+allowing the dead), and so is an enable parent that would switch it on with the one to be killed (EnableChain::Verdict::kStartWaits:
+the caravan's marker switches Porter and Hurtz with the Mechanist's robots, and a robot's death switched it on, the two with it, on
+the rig's first try of the fix). That quest's own start switches them on here, and the kills go ahead as they load.
 
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is

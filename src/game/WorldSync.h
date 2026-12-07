@@ -62,6 +62,10 @@ namespace WorldSync
 
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
+	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
+	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
+	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
+	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
