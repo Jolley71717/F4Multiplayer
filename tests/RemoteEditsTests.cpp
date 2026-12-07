@@ -49,6 +49,21 @@ TEST("remote edits: an NPC off here that a friend's game switched on and killed 
 	CHECK(SwitchOnToKill(true, false, true, true, PRESTON));  // unless the story is shared
 }
 
+TEST("remote edits: an NPC off here that a quest of ours still has to start with alive waits for that start before it is killed (GitHub #865)")
+{
+	constexpr std::uint32_t CARAVAN_FLAGS = 0x280;  // DLC01MQ01Caravan's Ada, Porter and Hurtz: Allow Disabled, Allow Reserved
+	// Automatron's caravan never started in the joiner's game: Porter's kill waits, or the caravan (and Ada) never could
+	CHECK(KillWaitsForStart({ .flags = CARAVAN_FLAGS }));
+	// once it runs here (its start-up stage switched Porter on), or ran here once, the kill goes ahead
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .running = true }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .anyStageDone = true }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS, .completed = true }));
+	// an alias that takes the dead, or that the quest can start without, is no reason to wait
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS | ALIAS_ALLOW_DEAD }));
+	CHECK(!KillWaitsForStart({ .flags = CARAVAN_FLAGS | ALIAS_OPTIONAL }));
+	CHECK(ALIAS_OPTIONAL == 0x2 && ALIAS_ALLOW_DEAD == 0x10);  // BGSBaseAlias::FLAGS kOptional, kAllowDead
+}
+
 TEST("remote edits: a friend's kill kills anyone but our own story's unique or essential characters, unless they saw it")
 {
 	CHECK(MayKill(false, RAIDER, false));
