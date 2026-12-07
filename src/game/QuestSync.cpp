@@ -3227,19 +3227,46 @@ namespace QuestSync
 
 		// A settlement's objective that its quest's done stage says is met, which this game's own count took back or never
 		// completed (src/game/WorkshopObjectives.h: Sanctuary's beds, water, food and defense, Nuka-World's outposts):
-		// completed again, and once it reads completed the quest's script looks at its objectives again (REFRESH: Min01's
-		// bAllObjectivesComplete, which the wrap-up's lines wait for). In a session only; not while paused.
+		// completed again. Whenever one more of a quest's objectives is met here (by that, or by a friend's done stage), the
+		// quest's script looks at its objectives again (REFRESH: Min01's bAllObjectivesComplete, which the wrap-up's lines
+		// wait for; a friend's stage runs no workshop event here). In a session only; not while paused.
 		WorkshopObjectives::Book workshopObjectivesAsked;
+		WorkshopObjectives::Met  workshopObjectivesMet;
 		void KeepWorkshopObjectives(Clock::time_point a_now)
 		{
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			if (!handler || Paused()) {
 				return;
 			}
+			// each quest's objectives met here this look (done stage done, completed), in KEPT's order (a quest's rows together)
+			std::uint64_t lastQuest = 0;
+			RE::TESQuest* lastForm = nullptr;
+			unsigned      met = 0;
+			const auto    looked = [&]() {
+				if (!lastForm || !workshopObjectivesMet.Grew(lastQuest, met)) {
+					return;
+				}
+				const auto file = static_cast<std::uint8_t>(lastQuest >> 32);
+				const auto refresh = WorkshopObjectives::RefreshFor(file, static_cast<std::uint32_t>(lastQuest & 0xFFFFFFFF));
+				if (!refresh || (lastForm->data.flags & QUEST_RUNNING) == 0) {
+					return;
+				}
+				if (Papyrus::CallMethod(lastForm, refresh->script, refresh->function, false)) {
+					REX::INFO("QuestSync: {:08X} has {} of its settlement objectives met here now: {}.{} called, so it looks at them again", lastForm->GetFormID(), met, refresh->script, refresh->function);
+				} else {
+					REX::WARN("QuestSync: could not call {}.{} on {:08X} with {} of its settlement objectives met here", refresh->script, refresh->function, lastForm->GetFormID(), met);
+				}
+			};
 			for (const auto& row : WorkshopObjectives::KEPT) {
 				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, StageRules::FileName(static_cast<StageRules::File>(row.file)));
 				if (!quest) {
 					continue;  // the add-on isn't installed
+				}
+				if (const auto questKey = WorkshopObjectives::QuestKey(row.file, row.quest); questKey != lastQuest) {
+					looked();
+					lastQuest = questKey;
+					lastForm = quest;
+					met = 0;
 				}
 				const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
 				const auto key = WorkshopObjectives::Key(row.file, row.quest, row.objective);
@@ -3249,13 +3276,12 @@ namespace QuestSync
 					}
 					const char* name = quest->GetFullName();
 					const auto  state = static_cast<std::int32_t>(objective->state);
-					if (!WorkshopObjectives::Completes(true, running, QuestStageLayout::IsStageDone(quest, row.doneStage), state)) {
-						if (workshopObjectivesAsked.Settled(key)) {
-							if (const auto refresh = WorkshopObjectives::RefreshFor(row.file, row.quest); refresh && running &&
-								!Papyrus::CallMethod(quest, refresh->script, refresh->function, false)) {
-								REX::WARN("QuestSync: could not call {}.{} on {:08X} after completing its objective {}", refresh->script, refresh->function, quest->GetFormID(), row.objective);
-							}
-						}
+					const bool  doneStage = QuestStageLayout::IsStageDone(quest, row.doneStage);
+					if (doneStage && (state & WorkshopObjectives::STATE_COMPLETED) != 0) {
+						++met;
+					}
+					if (!WorkshopObjectives::Completes(true, running, doneStage, state)) {
+						workshopObjectivesAsked.Settled(key);
 						break;
 					}
 					switch (workshopObjectivesAsked.Open(key, a_now)) {
@@ -3276,6 +3302,7 @@ namespace QuestSync
 					break;
 				}
 			}
+			looked();
 		}
 
 		// Virgil left disabled by an older version in a friend's save past Kellogg's memory (StageRules::FixesVirgil): MQ204's
@@ -4096,6 +4123,7 @@ namespace QuestSync
 		skippedStartsAsked.clear();
 		leftShownAsked.clear();  // a later session tries again
 		workshopObjectivesAsked.Clear();
+		workshopObjectivesMet.Clear();
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();

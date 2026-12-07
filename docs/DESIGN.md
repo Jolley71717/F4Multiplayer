@@ -7231,8 +7231,11 @@ them either: in a friend's game that took it they stayed shown.
 The rule: the done stage decides, as the session shares it. In a session, an objective of `KEPT` (from the game's files:
 tools/questscan.ps1 -WorkshopObjectives) whose done stage is done here and which reads shown and open is completed
 (`setobjectivecompleted`, asked again after 10 s while still open, 3 times in a row, then one warning for the session;
-one that read completed is asked for afresh at its next rollback), and once it reads completed Min01's script looks at
-its objectives again (`Min01Script.HandleWorkshopEvent`, which sets `bAllObjectivesComplete`). Whichever game's own count
+one that read completed is asked for afresh at its next rollback). Whenever one more of the quest's objectives is met
+here, by that completion or by a friend's done stage, Min01's script looks at its objectives again
+(`Min01Script.HandleWorkshopEvent`, which sets `bAllObjectivesComplete`): a stage set from a friend runs no workshop event
+here, so a friend's game that took the last done stage (1410) kept the flag false and never had Preston's wrap-up line
+(rig, 2026-12-07). Whichever game's own count
 gets there first meets it for everyone; nothing is added to any count, so the settlers' beds, the Pip-Boy and the daily
 update stay each game's own, the reason beds aren't mirrored. Counting a friend's beds where the objective reads them
 was the other way, and isn't possible without the base value, which those read too. Limits: a rollback still shows

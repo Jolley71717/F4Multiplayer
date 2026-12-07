@@ -37,8 +37,12 @@
 //     counting game's ModObjectiveGlobal completed it, so a friend's game that took the stage keeps it shown for good.
 //
 // The rule: in a session, an objective of KEPT whose done stage is done in this game, and which reads shown and not
-// completed, is completed (QuestSync's KeepWorkshopObjectives), and the quest's script told to look at its objectives
-// again (REFRESH: Min01Script.HandleWorkshopEvent, which sets bAllObjectivesComplete). The quest's stage, which every
+// completed, is completed (QuestSync's KeepWorkshopObjectives). Whenever the number of a quest's KEPT objectives met here
+// (done stage done, objective completed) goes up, by that completion or by a friend's done stage whose fragment completed
+// it, the quest's script is told to look at its objectives again (REFRESH: Min01Script.HandleWorkshopEvent, which sets
+// bAllObjectivesComplete). A stage set from a friend runs no workshop event here, so without it a friend's game that took
+// the last done stage (1410) kept bAllObjectivesComplete false, and Preston's wrap-up line never came there (rig,
+// 2026-12-07). The quest's stage, which every
 // game takes, decides: whichever game's own count gets there first meets it for all. Nothing is added to any count: the
 // settlers' beds, the Pip-Boy and the daily update stay each game's own, as before. Out of a session the game's own count
 // is vanilla's again (a save from a session that went on alone counts its own beds). Each ModObjectiveGlobal that takes
@@ -83,9 +87,10 @@ namespace WorkshopObjectives
 		{ 3, DLC04MQ04, 320, 270, 320, false, false },
 	};
 
-	// The quest's script function that looks at its objectives again, called once one is completed here: Min01Script's
-	// HandleWorkshopEvent sets bAllObjectivesComplete from them (the wrap-up's dialogue condition, GetVMQuestVariable), which
-	// its own workshop event would only set at the next piece built there. DLC04MQ04's script keeps no such flag.
+	// The quest's script function that looks at its objectives again, called once one more of them is met here (Met):
+	// Min01Script's HandleWorkshopEvent sets bAllObjectivesComplete from them (the wrap-up's dialogue condition,
+	// GetVMQuestVariable), which its own workshop event would only set at the next piece built there, and a friend's stage
+	// runs no workshop event here. DLC04MQ04's script keeps no such flag.
 	struct Refresh
 	{
 		std::uint8_t     file;
@@ -181,6 +186,33 @@ namespace WorkshopObjectives
 		};
 		std::unordered_map<std::uint64_t, Entry> entries;
 	};
+
+	// How many of each quest's KEPT objectives were met here (done stage done, objective completed) when last looked at, in
+	// one session (QuestSync's KeepWorkshopObjectives). The quest's script is to look at its objectives again (REFRESH)
+	// whenever the number goes up: a completion of ours after a rollback, a friend's done stage, or the first look of a
+	// session at a quest with some met already (a call too many is harmless: HandleWorkshopEvent only reads the states).
+	class Met
+	{
+	public:
+		// The number met now for a quest (a_quest: file << 32 | form ID); true if it is more than at the last look.
+		bool Grew(std::uint64_t a_quest, unsigned a_met)
+		{
+			const auto [it, added] = counts.try_emplace(a_quest, 0u);
+			const bool grew = a_met > it->second;
+			it->second = a_met;
+			return grew;
+		}
+
+		void Clear() { counts.clear(); }
+
+	private:
+		std::unordered_map<std::uint64_t, unsigned> counts;
+	};
+
+	[[nodiscard]] constexpr std::uint64_t QuestKey(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return (static_cast<std::uint64_t>(a_file) << 32) | a_quest;
+	}
 
 	[[nodiscard]] constexpr std::uint64_t Key(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_objective)
 	{

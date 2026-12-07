@@ -137,3 +137,32 @@ TEST("workshop objectives: the asks: again after RETRY while still open, TRIES i
 	CHECK(book.Tries(key) == 0);
 	CHECK(book.Open(key, t0 + 3h) == Ask::kAsk);
 }
+
+TEST("workshop objectives: the quest's script looks again whenever one more of its objectives is met here, a friend's done stage too")
+{
+	using namespace WorkshopObjectives;
+	Met        met;
+	const auto min01 = QuestKey(0, MIN01);
+	const auto dlc04 = QuestKey(3, DLC04MQ04);
+	CHECK(min01 != dlc04);
+	CHECK(QuestKey(0, MIN01) != QuestKey(3, MIN01));  // by file too
+
+	// None met at the first look: nothing to look at.
+	CHECK(!met.Grew(min01, 0));
+	// The host's beds met (its own 1010, or a friend's game that took it): look again.
+	CHECK(met.Grew(min01, 1));
+	CHECK(!met.Grew(min01, 1));  // once
+	// The rig's case (2026-12-07): a friend's game took water's, food's and defense's done stages (1210, 1310, 1410) from the
+	// host; their fragments completed them, no workshop event ran here, and bAllObjectivesComplete stayed false until it looked.
+	CHECK(met.Grew(min01, 4));
+	CHECK(!met.Grew(min01, 4));
+	// That game's own next bed took beds back (3 met), then KeepWorkshopObjectives completed it again (4): look again.
+	CHECK(!met.Grew(min01, 3));
+	CHECK(met.Grew(min01, 4));
+	// Each quest its own count.
+	CHECK(met.Grew(dlc04, 1));
+	CHECK(!met.Grew(min01, 4));
+	// A later session looks afresh (a session that joined with some met already looks once).
+	met.Clear();
+	CHECK(met.Grew(min01, 4));
+}
