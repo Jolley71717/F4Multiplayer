@@ -4420,6 +4420,15 @@ and could only put a friend's woken wave back to sleep, leaving their arena wait
 whose outcome is a faction's or a settlement's (Acadia's defence, Sierra Petrovita's attack, the airport and Mass Fusion
 battles) stays sQuests = safe's.
 
+Automatron's caravan fight, DLC01MQ01Caravan, is one of them too (GitHub #865). Its start-up stage enables Ada, the
+caravan's robots, its dead and the Mechanist's robots, and only DLC01MQ01's 2100 starts it, and only where the campsite's
+marker isn't loaded (the game's own guard against the caravan popping in before the player's eyes). A joiner caught up on
+2100 while standing at the campsite never started it, and under sQuests = story nothing brought the host's run of it: the
+caravan's actors came on in the joiner's game only through the host's (the robots' deaths there switch their enable parent
+on; Ada, down and not dead, was switched on only while the host's game ran her). Once the host had left, Ada stayed off in
+the joiner's game and Mechanical Menace was stuck at speaking to her (the rig, 0.29.7: tools/rig/repro/automatron-joiner.sh).
+Shared with the story, the host's start-up stage starts the caravan in the joiner's game wherever its player stands.
+
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is
 the chooser's for both): the Brotherhood's kick-out BoSKickOut (its 20, and 30 for Mass Fusion's: the player out of the

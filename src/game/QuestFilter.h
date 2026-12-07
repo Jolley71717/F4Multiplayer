@@ -556,8 +556,14 @@ namespace QuestFilter
 	// whatever sQuests says, as sQuests = safe shares them: every game wakes the same wave. Each read by hand: the Castle's
 	// mirelurk waves (DN029FirstWave, DN029SecondWaveA and B), Rotten Landfill's fight (DN119Fight), Far Harbor's fight at
 	// the docks (DLC03MQ02Fight, whose stages the story's DLC03MQ02 follows: shared only with the story, as here) and the
-	// Battlezone's waves (DLC04GZBattlezone). Not a fight whose outcome is a faction's or a settlement's (Acadia's defence,
-	// Sierra Petrovita's attack, the airport and Mass Fusion battles): those stay the chooser's, with sQuests = safe.
+	// Battlezone's waves (DLC04GZBattlezone). And Automatron's caravan under the Mechanist's robots (DLC01MQ01Caravan, whose
+	// stages the story's DLC01MQ01 follows: shared only with the story, as Far Harbor's): its start-up stage enables Ada (her
+	// alias's TryToEnable), the caravan's robots, its dead and the Mechanist's robots, and DLC01MQ01's 2100 starts it only
+	// where the campsite's marker isn't loaded. A friend caught up on 2100 standing at the campsite never started it: the
+	// caravan's actors came on there only through the host's game (their deaths there, Ada while it ran her), and once the
+	// host had gone Ada stayed off, the quest stuck at speaking to her (GitHub #865). Not a fight whose outcome is a
+	// faction's or a settlement's (Acadia's defence, Sierra Petrovita's attack, the airport and Mass Fusion battles): those
+	// stay the chooser's, with sQuests = safe.
 	// Sorted by file and form ID; each is in SILENT.
 	inline constexpr Local FIGHTS[] = {
 		{ 0, 0x0ABF55 },  // DN029FirstWave
@@ -565,6 +571,7 @@ namespace QuestFilter
 		{ 0, 0x0AE44C },  // DN029SecondWaveB
 		{ 0, 0x0BACBC },  // DN119Fight
 		{ 1, 0x043822 },  // DLC03MQ02Fight
+		{ 2, 0x00FF87 },  // DLC01MQ01Caravan
 		{ 3, 0x0295C8 },  // DLC04GZBattlezone
 	};
 
