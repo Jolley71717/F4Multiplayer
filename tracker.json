@@ -1,7 +1,7 @@
 {
  "release": "0.29.5",
  "known_issues": [],
- "updated": "2026-12-07T01:59:19+00:00",
+ "updated": "2026-12-07T02:55:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -133,6 +133,14 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "0kj1d",
+   "title": "Host crash while building: the host's last 20 minutes of saves were not loaded; the friend kept the settlement work",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Waiting for the host's logs (GitHub #860)"
   },
   {
    "id": "0klnz",
