@@ -12,6 +12,12 @@ namespace
 	constexpr std::size_t MAX_PACKET_SIZE = 1024 * 1024;
 }
 
+const std::vector<std::uint8_t>& EnetServerTransport::RefusalPacket()
+{
+	static const auto packet = Protocol::Encode(Protocol::Reject{ std::string{ AddressAllowList::REFUSAL } });
+	return packet;
+}
+
 std::unique_ptr<EnetServerTransport> EnetServerTransport::Create(std::uint16_t a_port, std::size_t a_maxPeers, bool a_loopbackOnly, std::string& a_error, const std::string& a_bindIp)
 {
 	if (a_maxPeers == 0 || a_maxPeers > ENET_PROTOCOL_MAXIMUM_PEER_ID) {
@@ -71,14 +77,17 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 		switch (event.type) {
 		case ENET_EVENT_TYPE_CONNECT:
 			if (const auto ip = ENET_NET_TO_HOST_32(event.peer->address.host); !allow.Allows(ip)) {
-				// Not on the allowed addresses: dropped now and told so (a friend whose address changed hears it at once
-				// instead of timing out). It never gets an id, so nothing it sends reaches the server.
+				// Not on the allowed addresses: told why (a friend whose address changed reads it at once instead of trying
+				// in silence) and dropped now. It never gets an id, so nothing it sends reaches the server. The refusal goes
+				// out with this flush, never waited for: the peer's place is free again at once.
 				if (log && refusals.ShouldLog(ip, RefusalLog::Clock::now())) {
 					char text[64]{};
 					enet_address_get_host_ip(&event.peer->address, text, sizeof(text));
 					log(std::format("server: refused udp {}: not on the allowed addresses (said once a minute per address)",
 						Redact::MaskAddress(text, event.peer->address.port)));
 				}
+				Net::Send(event.peer, RefusalPacket(), true);
+				enet_host_flush(host);
 				enet_peer_disconnect_now(event.peer, 0);
 			} else {
 				const auto id = nextId++;

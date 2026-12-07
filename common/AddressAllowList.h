@@ -23,6 +23,11 @@
 class AddressAllowList
 {
 public:
+	// What a game whose address isn't on the list is told before it is dropped (a Protocol::Reject's reason): sent once,
+	// never waited for, and nothing of it is read. English on the wire like every refusal; a game shows a text it doesn't
+	// know as it came, so a game of any version says it.
+	static constexpr std::string_view REFUSAL = "The host lets in only the addresses on its list, and yours isn't on it. Ask the host to add it.";
+
 	struct Range
 	{
 		std::uint32_t base = 0;  // its host bits are zero

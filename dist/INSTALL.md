@@ -395,7 +395,7 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 **Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work.
 
-**Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
+**Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect, and their game says the host lets in only the addresses on its list. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
 
 Everyone in the session needs the same version of the mod.
 

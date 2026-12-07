@@ -5,6 +5,9 @@
 #include "Test.h"
 
 #include "AddressAllowList.h"
+#include "EnetTransport.h"
+#include "Protocol.h"
+#include "Text.h"
 
 #include <chrono>
 #include <string>
@@ -228,4 +231,16 @@ TEST("allowed addresses: the refusal log stays bounded however many addresses kn
 	// A minute on, the old ones are forgotten to make room.
 	CHECK(log.ShouldLog(0x0A000001u, t0 + 61s));
 	CHECK(log.Size() <= RefusalLog::MAX_ADDRESSES);
+}
+
+TEST("allow list: an address kept out is told why, in a refusal every game shows as it came")
+{
+	const auto& packet = EnetServerTransport::RefusalPacket();
+	CHECK(Protocol::PeekType(packet) == Protocol::MessageType::kReject);
+	const auto reject = Protocol::DecodeReject(packet);
+	REQUIRE(reject);
+	CHECK(reject->reason == AddressAllowList::REFUSAL);
+	// Not one of the texts a game knows (Text::Reject): shown as it came, in full, by a game of any version.
+	CHECK(Text::Reject(reject->reason, "") == AddressAllowList::REFUSAL);
+	CHECK(Text::Reject(reject->reason, "", true) == AddressAllowList::REFUSAL);
 }
