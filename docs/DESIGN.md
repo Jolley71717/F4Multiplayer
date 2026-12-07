@@ -1043,6 +1043,27 @@
   its game copies them from the friend's (`NpcPlace::Follows`), and a hit takes one back as any takeover does. A
   quick look at the Pip-Boy (under 5 s) changes nothing; a loading screen ends the count. `net status`:
   `pauseHandOffs=`, `pausedFor=` (seconds the current stop has lasted).
+- What our player puts on an NPC that lasts is held where the NPC runs (`EffectHold.h`, game-free and tested;
+  `EffectWatch.cpp`): a perk's activation (Intimidation, Animal Friend and Wasteland Whisperer pacify, Robotics Expert's
+  hack shuts a robot down, sets it to self-destruct, turns it on its own side or puts it under the player's command),
+  a spell or a weapon's effect our player cast on it (the Mesmetron, the Cryolator, Iron Fist's paralysis), or an effect
+  the NPC cast on itself within 5 s of our player's touch (Intimidation's hold-up spell is the target's own cast, the
+  hacked robot's meltdown cloak its own ability). Such a state lived only in the game where it was put on: elsewhere the
+  NPC is a copy with its owner's state, and the owner's NPC never had it. A player hacked a robot to self-destruct; it
+  blew up in their game and stood in their friend's: their game lost the robot to the friend's while the hack's
+  terminal stood on the Pip-Boy (the pause hand-off), and its death came after the server's 10 s of a fight, from a game
+  that no longer ran it, and was dropped (a Nexus report on 0.29.7). Now our game takes such an NPC over and keeps it
+  while the state lasts, as it keeps one our player hits or talks to: claimed every 2 s through
+  `OnLocalInteraction` (a takeover, or our claim that refuses a friend's hit the takeover, and `NpcHold`'s fight, so no
+  hand-off gives it away). Held for 10 s after the last touch (an activation by our player, an effect of theirs), not
+  counting time a menu stops our game; while an effect booked as ours is on it (its active effects, read each scan);
+  and while it is unconscious or a commanded actor since our touch (Robotics Expert's shutdown is `SetUnconscious`, the
+  commands `SetDoingFavor` and `SetCommandState`). Its death, whenever it comes, goes from the game that runs it. Not
+  covered: a spawn a friend's game made, their companion, one down in their game (the server hands none over): the
+  claims still note us fighting it, so its death in our game is believed, but a pacify or a shutdown stays in our game
+  alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
+  `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/effects begun
+  on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
 - Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,

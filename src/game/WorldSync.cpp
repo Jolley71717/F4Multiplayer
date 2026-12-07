@@ -12,6 +12,7 @@
 #include "game/DeathReports.h"
 #include "game/BlockerShare.h"
 #include "game/DoorShare.h"
+#include "game/EffectWatch.h"
 #include "game/EnableParents.h"
 #include "game/EventTap.h"
 #include "game/Encounters.h"
@@ -3246,6 +3247,7 @@ namespace WorldSync
 		if (const auto source = RE::TESActivateEvent::GetEventSource()) {
 			source->RegisterSink(&activateWatcher);
 		}
+		EffectWatch::Install();  // our player's touches and effects on NPCs, for NpcSync's effect hold
 		if (const auto source = RE::TESHarvestEvent::ItemHarvested::GetEventSource()) {
 			source->RegisterSink(&harvestWatcher);
 		} else {
