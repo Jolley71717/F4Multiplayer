@@ -46,6 +46,9 @@ namespace Session
 	// PC's addresses beside the running session, so nobody in it is dropped but those who came in by address. Written to the
 	// ini (bDirectJoin) either way. Returns "" or why it failed (nothing changed). Without Steam the port is always open.
 	[[nodiscard]] std::string SetDirectJoin(bool a_on);
+	// The allowed addresses (sAllowedAddresses, common/AddressAllowList.h) as a_text, from the host controls: written to the ini,
+	// and while we host, our server takes them for every new connection at once (players already in stay).
+	void SetAllowedAddresses(std::string a_text);
 	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);

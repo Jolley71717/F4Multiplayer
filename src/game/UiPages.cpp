@@ -7,6 +7,7 @@
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/UiKeyNames.h"
+#include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
 #include "game/UiPasswordEntry.h"
 #include "game/UiSettingsRows.h"
@@ -98,17 +99,21 @@ namespace UiPages
 		bool                keyWaiting = false;  // the same for the panel, asked for with the menu key
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
 		std::string         typedPassword;           // the password page's text so far
-		// A dialog to type in is showing, with the keys going to it: the password, or the address to join.
+		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
 		enum class Typing
 		{
 			kNone,
 			kPassword,
-			kAddress
+			kAddress,
+			kAllow
 		};
 		Typing              typing = Typing::kNone;
 		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
-		// The join-by-address page shows the recent addresses whole while its button is held (and for a moment, so a tap shows too).
+		std::string         typedAllow;    // the same for an address or range to allow (host controls)
+		// The join-by-address page shows the recent addresses whole while its button is held (and for a moment, so a tap shows
+		// too), and the allowed addresses' page its list.
 		bool                onAddressPage = false;
+		bool                onAllowPage = false;
 		bool                addressesShown = false;
 		std::chrono::steady_clock::time_point addressesShownAt{};
 		UiPanel::Page        nextPage;         // what the next page has besides its text and rows, in the panel: Show takes it, panel or not
@@ -209,6 +214,7 @@ namespace UiPages
 				UiPanel::CaptureText(false);
 				typing = Typing::kNone;
 				onAddressPage = false;
+				onAllowPage = false;
 				addressesShown = false;
 				return;
 			}
@@ -846,6 +852,121 @@ namespace UiPages
 			ShowPaged(body, std::move(entries), a_page, ShowJoinWaiting, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
 		}
 
+		// --- The allowed addresses (sAllowedAddresses, common/AddressAllowList.h): who may join by address. Kept in the ini,
+		// and our server takes each change for its next connection (Session::SetAllowedAddresses), with nothing sent to it
+		// over the network. Shown masked except while the show button is held, as the recent addresses to join are; typed
+		// in a dialog of their own (digits, dots and one /).
+
+		AddressAllowList AllowList()
+		{
+			return AddressAllowList::Parse(Config::Get().allowedAddresses);
+		}
+
+		// "255.255.255.255/32" at most.
+		constexpr std::size_t MAX_ALLOW_TYPED = 18;
+
+		bool AddAllowTyped(std::string& a_typed, std::uint32_t a_character)
+		{
+			if (!((a_character >= '0' && a_character <= '9') || a_character == '.' || a_character == '/') || a_typed.size() >= MAX_ALLOW_TYPED) {
+				return false;
+			}
+			a_typed.push_back(static_cast<char>(a_character));
+			return true;
+		}
+
+		void ShowAllowPage(std::size_t a_page, bool a_reveal);
+
+		void ShowAllowList(std::size_t a_page)
+		{
+			ShowAllowPage(a_page, false);
+		}
+
+		// The list off, or its last entry taken off (the same): every address can join again, so it is asked first.
+		void ShowAllowOffConfirm()
+		{
+			Show(Text::Get("menu.allow_off_confirm"), { { Text::Get("menu.back"), [] { ShowAllowList(0); } }, { Text::Get("menu.allow_off_button"), [] {
+																						Session::SetAllowedAddresses({});
+																						ShowAllowList(0);
+																					} } });
+		}
+
+		// The dialog to type an address or a range in: the whole of it shows, as it comes.
+		void ShowAllowInput(std::string a_hint)
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] {
+										   typedAllow.clear();
+										   ShowAllowList(0);
+									   } } };
+			rows.push_back({ Text::Get("menu.allow_add_button"), [] {
+								std::string reason;
+								const auto  range = AddressAllowList::ParseOne(typedAllow, reason);
+								if (!range) {
+									nextPage.keepRow = true;
+									ShowAllowInput(Text::Get("menu.allow_bad"));
+									return;
+								}
+								auto list = AllowList();
+								list.Add(*range);  // one on the list already changes nothing
+								typedAllow.clear();
+								Session::SetAllowedAddresses(list.ToText());
+								ShowAllowList(0);
+							} });
+			nextPage.input = true;
+			nextPage.inputText = typedAllow;
+			ShowDialog(Text::Get("menu.allow_add"), a_hint.empty() ? Text::Get("menu.allow_add_hint") : a_hint, std::move(rows));
+			typing = Typing::kAllow;
+			UiPanel::CaptureText(true);
+		}
+
+		// The list: add one (the panel only: the box can't type), take one off, show them whole, or turn the list off.
+		void ShowAllowPage(std::size_t a_page, bool a_reveal)
+		{
+			if (!Session::GetStatus().hosting) {
+				ShowMain();
+				return;
+			}
+			const auto  list = AllowList();
+			const auto& ranges = list.Ranges();
+			std::string body = ranges.empty() ? Text::Get("menu.allow_page_all") : Text::Format("menu.allow_page_n", { { "n", ranges.size() } });
+			std::vector<Button> entries;
+			if (inPanel) {
+				entries.push_back({ Text::Get("menu.allow_add"), [] {
+									   typedAllow.clear();
+									   ShowAllowInput({});
+								   },
+					Text::Get("menu.allow_add_hint") });
+			}
+			for (const auto& range : ranges) {
+				const auto shown = a_reveal ? AddressAllowList::Text(range) : AddressAllowList::Masked(range);
+				if (!inPanel) {
+					body += "\n" + shown;  // the panel has room for them on its rows alone
+				}
+				entries.push_back({ Text::Format("menu.allow_remove", { { "address", shown } }), [range] {
+									   auto now = AllowList();
+									   if (now.Ranges().size() <= 1) {
+										   ShowAllowOffConfirm();  // the last one: the list goes off
+										   return;
+									   }
+									   now.Remove(range);
+									   Session::SetAllowedAddresses(now.ToText());
+									   ShowAllowList(0);
+								   } });
+			}
+			if (!ranges.empty()) {
+				if (inPanel) {
+					entries.push_back({ Text::Get("menu.addr_show"), [] {
+										   addressesShownAt = std::chrono::steady_clock::now();
+										   nextPage.keepRow = true;
+										   ShowAllowPage(0, true);
+									   } });
+				}
+				entries.push_back({ Text::Get("menu.allow_off"), ShowAllowOffConfirm });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowAllowList, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+			onAllowPage = true;  // after Show, which clears them
+			addressesShown = a_reveal;
+		}
+
 		// The host controls' first page: the session's lock, password and bans, and a button for each.
 		void ShowHostControls(std::size_t a_page)
 		{
@@ -869,7 +990,10 @@ namespace UiPages
 			const auto bansLine = Text::Format("menu.hc_banned", { { "n", info->bans } });
 			const auto status = Session::GetStatus();
 			const auto directLine = status.direct && status.steam ? DirectLine(*info) : std::string{};
-			const auto body = inPanel ? std::string{} : lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine + (directLine.empty() ? "" : "\n" + directLine);
+			const auto allowed = AllowList().Ranges().size();
+			const auto allowLine = allowed == 0 ? Text::Get("menu.allow_row_all") : Text::Format("menu.allow_row_n", { { "n", allowed } });
+			const auto body = inPanel ? std::string{} :
+			                            lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
 			std::vector<Button> entries;
 			if (!info->waiting.empty()) {
 				// First, so the host sees it: someone by address waits to be let in.
@@ -885,6 +1009,7 @@ namespace UiPages
 				lockLine });
 			entries.push_back({ Text::Get("menu.hc_password_button"), ShowHostPassword, PasswordLine(*info) });
 			entries.push_back({ Text::Format("menu.hc_bans", { { "n", info->bans } }), [] { ShowBans(0); }, bansLine });
+			entries.push_back({ allowLine, [] { ShowAllowList(0); }, Text::Get("menu.allow_hint") });
 			if (status.steam) {
 				// Without Steam the port is open already, and the page says so in the status line.
 				const bool on = status.direct;
@@ -1444,6 +1569,19 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
+		if (typing == Typing::kAllow) {
+			if (a_key == UiKeyNames::BACKSPACE) {
+				if (typedAllow.empty()) {
+					return;
+				}
+				typedAllow.pop_back();
+			} else if (!AddAllowTyped(typedAllow, a_character)) {
+				return;
+			}
+			nextPage.keepRow = true;
+			ShowAllowInput({});
+			return;
+		}
 		const bool address = typing == Typing::kAddress;
 		auto&      typed = address ? typedAddress : typedPassword;
 		if (a_key == UiKeyNames::BACKSPACE) {
@@ -1476,6 +1614,25 @@ namespace UiPages
 			} else {
 				typedAddress = address;  // a paste replaces what was typed
 				ShowAddressInput({});
+			}
+			return;
+		}
+		if (typing == Typing::kAllow) {
+			// The first line without the spaces around it, whole or not at all (nothing half-pasted).
+			auto line = std::string_view{ text }.substr(0, text.find_first_of("\r\n"));
+			const auto first = line.find_first_not_of(" \t");
+			line = first == std::string_view::npos ? std::string_view{} : line.substr(first, line.find_last_not_of(" \t") - first + 1);
+			std::string pasted;
+			bool        whole = !line.empty();
+			for (const unsigned char c : line) {
+				whole = whole && AddAllowTyped(pasted, c);
+			}
+			nextPage.keepRow = true;
+			if (!whole) {
+				ShowAllowInput(Text::Get("menu.allow_bad"));
+			} else {
+				typedAllow = std::move(pasted);  // a paste replaces what was typed
+				ShowAllowInput({});
 			}
 			return;
 		}
@@ -1564,10 +1721,16 @@ namespace UiPages
 			ShowJoin(page);
 		}
 		// The recent addresses show whole while the show button is held (Enter, or the left mouse button: its row was pressed
-		// with one of them), and for three seconds at least so a tap shows them too; then they are masked again.
-		if (addressesShown && onAddressPage && inPanel && std::chrono::steady_clock::now() - addressesShownAt >= 3s && !Hotkeys::Held(UiKeyNames::ENTER) && !Hotkeys::Held(0x01)) {
+		// with one of them), and for three seconds at least so a tap shows them too; then they are masked again. The allowed
+		// addresses the same.
+		if (addressesShown && (onAddressPage || onAllowPage) && inPanel && std::chrono::steady_clock::now() - addressesShownAt >= 3s && !Hotkeys::Held(UiKeyNames::ENTER) &&
+			!Hotkeys::Held(0x01)) {
 			nextPage.keepRow = true;
-			ShowJoinByAddress(false);
+			if (onAllowPage) {
+				ShowAllowList(0);
+			} else {
+				ShowJoinByAddress(false);
+			}
 		}
 		if (pendingHost) {
 			const auto info = Session::HostControls();

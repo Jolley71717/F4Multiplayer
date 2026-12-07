@@ -40,6 +40,10 @@ namespace Config
 		std::size_t   maxPlayers = 4;
 		std::string   password;
 
+		// sAllowedAddresses, hosting: the only addresses that may join over UDP (Server::Options::allowedAddresses, IPv4
+		// addresses and ranges). Empty = every address. Steam friends and this PC are never kept out. Host controls edit it.
+		std::string allowedAddresses;
+
 		// When hosting: players can hurt each other.
 		bool friendlyFire = false;
 

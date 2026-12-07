@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/ConnectionFailure.h"
+
 // A connection from this game to the session server, over ENet (NetClient) or Steam (SteamClient).
 // The network runs on a background thread so the connection stays alive through loading screens;
 // the game thread exchanges packets through queues.
@@ -13,14 +15,8 @@ public:
 		kConnected,  // transport is up; the server may still reject the Hello
 	};
 
-	// Why a connection ended before or after it was up. Nothing here names an address: the log and the menu say what it was.
-	enum class Failure : std::uint8_t
-	{
-		kNone,
-		kResolve,   // the name could not be found
-		kNoAnswer,  // nothing answered in time, or the peer went away before the connection was up
-		kLost,      // it was up, and ended
-	};
+	// Why a connection ended before or after it was up (net/ConnectionFailure.h).
+	using Failure = ConnectionFailure;
 
 	struct Event
 	{
