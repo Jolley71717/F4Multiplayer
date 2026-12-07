@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T17:57:08+00:00",
+ "updated": "2026-12-07T18:50:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4139,8 +4139,8 @@
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix built (draft PR): the game that puts a pacify or a robot hack on an NPC now runs that NPC while it lasts; game test next",
+   "stage": 4,
+   "note": "Game-tested: a robot hacked to self-destruct now dies in both games; waiting for a fresh code review",
    "pr": 869
   },
   {
@@ -4174,7 +4174,7 @@
    "kind": "bug",
    "priority": 4,
    "stage": 2,
-   "note": "Fix built (draft PR, 1.0): a friend's Sneak ranks and stealth go on their character in your game; game test next",
+   "note": "In a game: a friend's Sneak ranks and Stealth Boy go on their character, but a raider already fighting it kept shooting it; more work needed",
    "pr": 871
   },
   {
@@ -6384,7 +6384,7 @@
    "kind": "bug",
    "priority": 3,
    "stage": 2,
-   "note": "Fix built (draft PR, 1.0): a friend's Sneak rank goes on their character in your game, so mines treat it as theirs do; game test next",
+   "note": "In a game: a friend's Sneak ranks go on their character in your game; mines and plates not tested yet",
    "pr": 871
   },
   {
@@ -6463,7 +6463,7 @@
    "kind": "bug",
    "priority": 4,
    "stage": 2,
-   "note": "Fix built (draft PR, 1.0): a friend's crippled limbs go on their character in your game; game test next",
+   "note": "In a game: a friend's crippled limbs go on their character in your game; whether it visibly limps is not settled yet",
    "pr": 871
   },
   {
