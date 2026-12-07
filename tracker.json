@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T07:11:01+00:00",
+ "updated": "2026-12-07T11:09:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -857,8 +857,8 @@
    "title": "Automatron: Ada and her caravan's robots missing at the campsite on 0.29.6 (worked on 0.28.1): Mechanical Menace can't go on",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Next after the beds fix; repro on the rig when the PC is free"
+   "stage": 1,
+   "note": "Looked into: how Ada and the caravan come into the world read from the DLC's records, the 0.28.1-0.29.6 changes reviewed, rig repro written; not reproduced yet (solo, both session directions, saves and loads)"
   },
   {
    "id": "4k0r",
@@ -891,8 +891,8 @@
    "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; waiting for the rig test",
+   "stage": 4,
+   "note": "Rig-tested before/after, shared and own-workshop modes, both directions: PASS",
    "pr": 864
   },
   {
@@ -2138,8 +2138,8 @@
    "title": "NPCs behind an enable marker (ghoul packs) switched on in one game stay off in the other: the switch-on fix-up refuses story-turned-off, unofficial-patch and own-story chains",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; waiting for the rig test",
+   "stage": 5,
+   "note": "Merged to main; ships in the next patch.",
    "pr": 863
   },
   {
