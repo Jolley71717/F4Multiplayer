@@ -1,7 +1,7 @@
 {
  "release": "0.29.6",
  "known_issues": [],
- "updated": "2026-12-07T04:23:06+00:00",
+ "updated": "2026-12-07T05:00:03+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -876,6 +876,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "4nd6t",
+   "title": "Sanctuary's 'build beds' objective: beds a friend builds never count in your own game, so each player builds their own",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Cause found on paper; repro next"
   },
   {
    "id": "4o2r",
@@ -4759,6 +4767,14 @@
    "priority": 3,
    "stage": 1,
    "note": "Being worked"
+  },
+  {
+   "id": "qk5ja",
+   "title": "Some NPCs and ghouls show in one player's game only, and quests seem not to sync (Nexus, joiner of a friend's game)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Waiting for both players' logs"
   },
   {
    "id": "qliu",
