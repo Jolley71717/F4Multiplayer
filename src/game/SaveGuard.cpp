@@ -1,4 +1,5 @@
 #include "game/SaveGuard.h"
+#include "game/OurActs.h"
 #include "game/EffectTasks.h"
 #include "game/DeferredDelete.h"
 #include "game/Equipment.h"
@@ -515,6 +516,7 @@ namespace SaveGuard
 				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					EffectTasks::Retire(ref);
 					ref->Disable();
+					OurActs::Note(a_id, OurActs::By::kSaveGuard, OurActs::Act::kDisabled);
 				}
 				noted[a_id].on = false;
 				++turnedOff;

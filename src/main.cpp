@@ -69,6 +69,7 @@
 #include "game/SavedCopies.h"
 #include "game/WorkshopSync.h"
 #include "game/QuestSync.h"
+#include "game/QuestWatch.h"
 #include "net/Session.h"
 #include "Text.h"
 
@@ -856,6 +857,10 @@ namespace
 			{
 				PERF_SCOPE("HavokGuard");
 				HavokGuard::Frame();
+			}
+			{
+				PERF_SCOPE("QuestWatch");
+				QuestWatch::Frame();  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
 			}
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");

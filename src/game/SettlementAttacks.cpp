@@ -1,4 +1,5 @@
 #include "game/SettlementAttacks.h"
+#include "game/OurActs.h"
 
 #include "AttackBook.h"
 #include "Config.h"
@@ -764,6 +765,7 @@ namespace SettlementAttacks
 				break;
 			case AttackBook::SiegeStep::kHold:
 				if (QuestStageLayout::MarkDone(quest, siege.startStage)) {
+					OurActs::Note(quest->GetFormID(), OurActs::By::kSettlementAttacks, OurActs::Act::kStageMarked, siege.startStage);
 					run.held = true;
 					++siegesHeld;
 					REX::INFO("SettlementAttacks: our siege {:08X} '{}' at {:08X} ({}) is held: the host's game decides it (stage {} marked done, its fight never begins here)", id, EditorId(quest),

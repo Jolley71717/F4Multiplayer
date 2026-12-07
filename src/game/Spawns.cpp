@@ -16,6 +16,7 @@
 #include "game/NpcPlace.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
+#include "game/OurActs.h"
 #include "game/OpenMenus.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
@@ -1145,6 +1146,7 @@ namespace Spawns
 			}
 			RemotePlayers::Discard(a_actor->GetHandle(), Clock::now());
 			++actorsRemoved;
+			OurActs::Note(local, OurActs::By::kEncounters, OurActs::Act::kRemoved);
 			if (actorsRemoved <= LOGGED) {
 				const auto name = a_actor->GetDisplayFullName();
 				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, name ? name : "", a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
@@ -1258,6 +1260,7 @@ namespace Spawns
 			}
 			for (const auto quest : due) {
 				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());
+				OurActs::Note(quest, OurActs::By::kEncounters, OurActs::Act::kStopped);
 				NpcSync::CountCommands(1);
 			}
 			for (const auto& removal : pendingRemovals) {
@@ -2429,6 +2432,7 @@ namespace Spawns
 		EffectTasks::Retire(actor);
 		actor->Disable();
 		followDisabled[a_local] = actor->GetHandle();
+		OurActs::Note(a_local, OurActs::By::kEncounters, OurActs::Act::kDisabled);
 		if (++followDisabledCount <= LOGGED) {
 			REX::INFO("Encounters: {:08X}, made by our game for {:08X} '{}' and not loaded, is disabled: our game follows a friend's run of it, whose actor fills its alias "
 					  "(goes once the alias is forced onto our copy)",

@@ -1,4 +1,5 @@
 #include "game/HavokGuard.h"
+#include "game/OurActs.h"
 
 #include "game/EffectTasks.h"
 
@@ -191,6 +192,7 @@ namespace HavokGuard
 				if (action == HavokNan::Action::kReset) {
 					held[found.refId] = ref->GetHandle();
 					EffectTasks::Retire(ref.get());  // an actor's effects go with its AI process (EffectTask.h)
+					OurActs::Note(found.refId, OurActs::By::kHavokGuard, OurActs::Act::kDisabled);
 					ref->Disable();  // at once (the console's `disable` is queued: a save could come before it, and keep it)
 					++result.reset;
 					++put;
@@ -218,6 +220,7 @@ namespace HavokGuard
 				return;
 			}
 			ref->Enable(false);
+			OurActs::Note(a_id, OurActs::By::kHavokGuard, OurActs::Act::kEnabled);
 			REX::INFO("Havok NaN: {:08X} enabled again: its 3D and physics made again from its place", a_id);
 		}
 

@@ -1,6 +1,7 @@
 #include "game/NpcSync.h"
 
 #include "game/ActorMods.h"
+#include "game/OurActs.h"
 #include "game/AimPoint.h"
 #include "game/CommandMeter.h"
 #include "game/CopyDown.h"
@@ -200,7 +201,7 @@ namespace NpcSync
 		// runner sends none for one dead or dying in its game.
 		std::unordered_map<std::uint32_t, Clock::time_point> heardDead;
 		constexpr std::size_t                                MAX_HEARD_DEAD = 256;
-		RetryBudget::Budget                                  switchOns{ 5s };  // SwitchOn, per NPC: three tries at most
+		RetryBudget::Budget                                  switchOns{ 5s, RetryBudget::ROUND_GAP };  // SwitchOn, per NPC: three tries, three more a minute after
 		RetryBudget::Budget                                  bringIns{ 10s };  // BringIn, the same
 		CommandMeter::Meter                                  meter;  // console commands a frame, and copies taken over a frame
 		// Ours handed to a friend's game, by any of the three hand-offs, and the strikes of the ones that came back unclaimed
@@ -1558,6 +1559,7 @@ namespace NpcSync
 					continue;  // counted against the budget all the same: a mod that can't be called on is given up on
 				}
 				++modCalls;
+				OurActs::Note(LocalId(id), OurActs::By::kNpcSync, OurActs::Act::kParts, OwnerOf(id));
 				modCallBook.Sent(id, serial);
 				modCall = ModCall{ id, serial, a_now, call->remove, call->mod.mod };
 				return;
@@ -2325,6 +2327,7 @@ namespace NpcSync
 			if (copy.off && !copy.unusable && !RemoteEdits::MaySwitchOn(Story::Shared(), WorldSync::DescribeStory(actor))) {
 				copy.unusable = true;
 				if (keptOff.insert(a_state.refId).second) {
+					OurActs::Note(a_state.refId, OurActs::By::kNpcSync, OurActs::Act::kKeptOff, a_owner);
 					++keptOffStory;
 					REX::INFO("NpcSync: leaving {:08X} off: its owner's copy runs, but it is a character of our own story", a_state.refId);
 				}
@@ -2358,6 +2361,7 @@ namespace NpcSync
 				REX::INFO("NpcSync: bringing {:08X} in to ({:.0f},{:.0f},{:.0f}) where its owner's copy is; ours was {} (cell {:08X} ws {:08X})", a_state.refId, at.x, at.y, at.z,
 					actor->Get3D() ? "loaded elsewhere" : "in an unloaded cell", ours.first, ours.second);
 			}
+			OurActs::Note(a_state.refId, OurActs::By::kNpcSync, OurActs::Act::kMoved, OwnerOf(a_state.refId));
 			RE::Console::ExecuteCommand(std::format("{:08X}.moveto player", a_state.refId).c_str());
 			RE::Console::ExecuteCommand(std::format("{:08X}.setpos x {:.0f}", a_state.refId, at.x).c_str());
 			RE::Console::ExecuteCommand(std::format("{:08X}.setpos y {:.0f}", a_state.refId, at.y).c_str());
@@ -2385,10 +2389,14 @@ namespace NpcSync
 			if (a_verdict == RetryBudget::Verdict::kFirst) {
 				REX::INFO("NpcSync: {:08X} is off here but its owner's copy is running; result: {}", a_state.refId, EnableParents::Describe(plan));
 			} else if (a_verdict == RetryBudget::Verdict::kLast) {
-				REX::INFO("NpcSync: {:08X} is off here, last try to switch it on (result: {}); after {} tries it stays off here", a_state.refId, EnableParents::Describe(plan),
-					RetryBudget::TRIES);
+				REX::INFO("NpcSync: {:08X} is off here, last try of {} to switch it on (result: {}); tried again every {} s while its owner's copy runs", a_state.refId,
+					RetryBudget::TRIES, EnableParents::Describe(plan), std::chrono::duration_cast<std::chrono::seconds>(RetryBudget::ROUND_GAP).count());
+			} else if (a_verdict == RetryBudget::Verdict::kRound && EnableChain::SwitchesOn(plan)) {
+				// A later round said only when it does something: what refused it before (a child not loaded yet) changed.
+				REX::INFO("NpcSync: {:08X} is still off here while its owner's copy runs; tried again: {}", a_state.refId, EnableParents::Describe(plan));
 			}
 			if (EnableChain::SwitchesOn(plan)) {
+				OurActs::Note(actor->GetFormID(), OurActs::By::kNpcSync, OurActs::Act::kEnabled, OwnerOf(a_state.refId));
 				meter.Count(1);
 			}
 		}
@@ -3480,6 +3488,11 @@ namespace NpcSync
 	std::uint32_t Owner(std::uint32_t a_refId)
 	{
 		return OwnerOf(a_refId);
+	}
+
+	bool Mirrored(std::uint32_t a_refId)
+	{
+		return mirrors.contains(a_refId);
 	}
 
 	std::uint32_t SessionId(std::uint32_t a_formId)
