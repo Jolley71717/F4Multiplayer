@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T15:35:01+00:00",
+ "updated": "2026-12-07T15:38:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4122,8 +4122,8 @@
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Player saw it: a robot hacked to self-destruct died in one game only"
+   "stage": 1,
+   "note": "Being looked into: a pacify or hacking perk's effect on an NPC the other game runs"
   },
   {
    "id": "mh10",
@@ -5147,8 +5147,8 @@
    "title": "A perk's hit effect on an NPC another game runs (a crippled limb, a paralysing palm, a disarm, a knockdown, a stagger) shows only in the hitter's game",
    "kind": "bug",
    "priority": 4,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Being looked into with the pacify and hacking perks"
   },
   {
    "id": "smoy",
