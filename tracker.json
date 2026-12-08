@@ -1,7 +1,7 @@
 {
  "release": "0.29.8",
  "known_issues": [],
- "updated": "2026-12-08T11:09:24+00:00",
+ "updated": "2026-12-08T12:39:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1853,6 +1853,14 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 742
+  },
+  {
+   "id": "9vxtc",
+   "title": "A friend's copy of a spawned NPC can stay standing after it died in its owner's game (4 kills tried, given up) when the friend's game runs slow",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig; control run next"
   },
   {
    "id": "9zpdb",
@@ -4235,9 +4243,9 @@
    "id": "mlz6j",
    "title": "A player in power armor can end up stuck after a jump: can't move or leave the suit (E or console)",
    "kind": "bug",
-   "priority": 0,
+   "priority": 2,
    "stage": 1,
-   "note": "Pre-existing (0.29.7 too); cause hunt on the AMD PC"
+   "note": "Needs a repro: gone after the first runs on 12-08"
   },
   {
    "id": "mnss",
@@ -5712,8 +5720,8 @@
    "title": "Kellogg's memories (Memory Den lounger, Dangerous Minds): the other player's game stays blurry for good",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Fix built (PR open); rig check next.",
+   "stage": 3,
+   "note": "Rig: fixed for new play; an already-blurred save still loads blurred, cleanup next",
    "pr": 875
   },
   {
