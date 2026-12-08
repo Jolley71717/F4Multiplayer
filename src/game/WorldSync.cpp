@@ -3001,8 +3001,7 @@ namespace WorldSync
 			facts.questAlias = InQuestAlias(ref);
 			switch (LootScope::OfPickup(facts)) {
 			case LootScope::Scope::kShared:
-				// A catch-up names every pickup the session kept, from players who need not have been near: a weapon or armor
-				// is taken out of our world only by a live report.
+				// A catch-up names pickups from anywhere: a weapon or armor goes only with a live report (LootScope::CatchUpTakes).
 				if (catchUpPickups.contains(a_refId) && !LootScope::CatchUpTakes(facts.kind)) {
 					++catchUpGearKept;
 					return true;
