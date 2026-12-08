@@ -1,7 +1,7 @@
 {
  "release": "0.29.8",
  "known_issues": [],
- "updated": "2026-12-08T12:52:52+00:00",
+ "updated": "2026-12-08T14:16:42+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5720,8 +5720,8 @@
    "title": "Kellogg's memories (Memory Den lounger, Dangerous Minds): the other player's game stays blurry for good",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Rig: fixed for new play; an already-blurred save still loads blurred, cleanup next",
+   "stage": 5,
+   "note": "Merged; ships in 0.29.9 (clears already-blurred saves too)",
    "pr": 875
   },
   {
