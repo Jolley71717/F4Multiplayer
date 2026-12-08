@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "Transport.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -44,10 +46,10 @@ public:
 		// connect through Steam instead.
 		bool udpLoopbackOnly = false;
 
-		// The Hello::identity of the game this server runs in (0: none, a dedicated server). That game,
-		// connecting from this machine, is the host: its clock is the session's, and an NPC it finds
-		// already dead in its save is dead for everyone. Any other connection from this machine (a bot, a
-		// tunnel to another PC) is an ordinary player.
+		// The Hello::identity of the game this server runs in (0: none, a dedicated server). That game, connecting from
+		// this machine and showing this run's host token (HostToken), is the host: its clock is the session's, and an NPC
+		// it finds already dead in its save is dead for everyone. Any other connection from this machine (a bot, a tunnel
+		// to another PC) is an ordinary player, and any other hello with this identity, from anywhere, is refused.
 		std::uint64_t hostIdentity = 0;
 
 		// Players can hurt each other (their hits on each other's stand-ins are passed on).
@@ -139,6 +141,10 @@ public:
 		std::string banFile;
 	};
 
+	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this
+	// machine): another game sharing that player.id file, which makes a new one once the file is gone.
+	static constexpr std::string_view HOST_IDENTITY_REFUSAL = "This game has the host's identity: on this PC, delete F4Multiplayer_player.id and join again";
+
 	using LogFn = std::function<void(std::string_view)>;
 
 	explicit Server(LogFn a_log);
@@ -152,6 +158,11 @@ public:
 	bool Start(const Options& a_options, std::vector<std::unique_ptr<ServerTransport>> a_extraTransports = {});
 	// Stops the server thread; the session file is written first.
 	void Stop();
+
+	// The host's token for this run (Options::hostIdentity set): Protocol::PROOF_SIZE random bytes made by Start, which the
+	// host's own game, in this process, puts in its hello's proof to its own server over this machine's loopback. Empty on
+	// a dedicated server or before Start. Set before the server thread starts, read-only while it runs. Never logged.
+	[[nodiscard]] std::span<const std::uint8_t> HostToken() const;
 
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
@@ -260,6 +271,8 @@ private:
 
 	LogFn                                         log;
 	Options                                       options;
+	std::array<std::uint8_t, Protocol::PROOF_SIZE> hostToken{};  // HostToken, while hasHostToken
+	bool                                          hasHostToken = false;
 	std::vector<std::unique_ptr<ServerTransport>> transports;
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };

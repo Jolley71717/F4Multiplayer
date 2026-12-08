@@ -3,6 +3,10 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <fstream>
+#endif
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -77,7 +81,12 @@ namespace JoinProof
 		return BCRYPT_SUCCESS(BCryptDeriveKeyPBKDF2(provider.Get(), const_cast<PUCHAR>(password), static_cast<ULONG>(a_password.size()), const_cast<PUCHAR>(salt), static_cast<ULONG>(a_salt.size()), a_iterations, a_out.data(), static_cast<ULONG>(a_out.size()), 0));
 	}
 #else
-	bool Random(std::span<std::uint8_t>) { return false; }
+	// The system's generator here too (the hosted server's token needs it, in the coverage build's tests as well).
+	bool Random(std::span<std::uint8_t> a_out)
+	{
+		std::ifstream source{ "/dev/urandom", std::ios::binary };
+		return source.read(reinterpret_cast<char*>(a_out.data()), static_cast<std::streamsize>(a_out.size())) && source.gcount() == static_cast<std::streamsize>(a_out.size());
+	}
 	std::optional<std::array<std::uint8_t, 32>> Hmac(std::span<const std::uint8_t>, std::span<const std::uint8_t>) { return std::nullopt; }
 	bool Pbkdf2(std::string_view, std::span<const std::uint8_t>, std::uint32_t, std::span<std::uint8_t>) { return false; }
 #endif

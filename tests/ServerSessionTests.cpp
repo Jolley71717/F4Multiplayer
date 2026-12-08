@@ -1237,15 +1237,22 @@ TEST("server session: another game on the server's machine, or the host's identi
 	REQUIRE(bot);
 	f.fake->Drop(9);
 	Settle(f, 9);
-	const auto faker = f.Join(3, Fixture::MakeHello("Faker", HOST));  // not on this machine
-	REQUIRE(faker);
-	f.fake->Take(1);
-	f.fake->Take(2);
-	f.fake->Take(3);
+	Clear(f, { 1, 2 });
+	// The host's identity, not on this machine: refused, and nobody hears of a player leaving or joining.
+	f.fake->Connect(3);
+	f.fake->Deliver(3, Protocol::Encode(Fixture::MakeHello("Faker", HOST)));
+	const auto refusal = f.fake->WaitFor(3, Type(MT::kReject));
+	REQUIRE(refusal);
+	CHECK(Protocol::DecodeReject(*refusal)->reason == Server::HOST_IDENTITY_REFUSAL);
+	CHECK(!f.fake->WaitFor(3, Type(MT::kWelcome), 200ms));
+	for (const PeerId peer : { PeerId{ 1 }, PeerId{ 2 } }) {
+		const auto got = Received(f, peer);
+		CHECK(Count(got, MT::kPlayerLeft) == 0);
+		CHECK(Count(got, MT::kPlayerJoined) == 0);
+	}
 
 	// Neither is the host, so Alice, here longest, owns the clock.
 	f.fake->Deliver(2, TimeReport(20.0f));
-	f.fake->Deliver(3, TimeReport(21.0f));
 	CHECK(OfType(Settle(f, 1), MT::kWorldTime).empty());
 	f.fake->Deliver(1, TimeReport(8.0f));
 	const auto packet = f.fake->WaitFor(2, Type(MT::kWorldTime));
