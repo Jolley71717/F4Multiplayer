@@ -253,6 +253,7 @@ workshop.shared.transfer_no_leader = Der Host hat „Lokaler Anführer“ nicht:
 workshop.shared.transfer_not_hosts = Dieser Siedler gehört nicht dem Host: er kann nicht in die Siedlungen des Hosts geschickt werden
 workshop.shared.transfer_off = Der Host lässt Freunde seine Siedler nicht schicken
 workshop.shared.transfer_host_away = Der Host ist nicht in dieser Siedlung: ihre Siedler können jetzt nicht geschickt werden
+workshop.shared.send_theirs = Dieser NPC gehört einem anderen Spieler: nur dessen Spiel kann ihn in eine Siedlung schicken
 drops.container_hint = Waffen und Rüstungen, die du in einen Behälter legst, bleiben nur in deinem Spiel. Um sie einem Freund zu geben, lass sie in seiner Nähe fallen
 drops.not_given = Freunde können diesen Gegenstand nicht aufheben: Er bleibt nur in deinem Spiel liegen
 drops.taken_first = Ein Freund hat ihn zuerst aufgehoben
