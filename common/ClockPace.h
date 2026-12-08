@@ -15,7 +15,7 @@
 //
 // Honest play moves the clock on at the game's own pace (a game hour in a few real minutes) and by a sleep or a wait (up
 // to a day at once). Each report is measured as a follower would move for it, from the last one passed on, and paid for
-// out of a budget of game hours: BURST_HOURS at once (two full sleeps), refilled at HOURS_PER_MINUTE (far past the game's
+// out of a budget of game hours: BURST_HOURS at once (a week of sleeps and waits), refilled at HOURS_PER_MINUTE (far past the game's
 // own pace). One that costs more than is left is passed on moved only as far as the budget goes, so the others' clocks
 // follow a long sleep within minutes, never days in a moment. A report that moves the clock back costs nothing (a game
 // that loaded an older save); what moves it on again from there is paid for. The host's own game is the session's world
@@ -24,7 +24,7 @@ namespace ClockPace
 {
 	using Clock = std::chrono::steady_clock;
 
-	inline constexpr double BURST_HOURS = 48.0;
+	inline constexpr double BURST_HOURS = 7.0 * 24.0;  // a week: days slept or waited through in a row pass at once
 	inline constexpr double HOURS_PER_MINUTE = 2.4;  // a day in ten real minutes; the game's own pace is a third of an hour
 	// As src/game/WorldClock.cpp: a follower goes by the day count within these, else lines up the time of day.
 	inline constexpr double MAX_FOLLOW_HOURS = 72.0;

@@ -713,7 +713,8 @@ without it they last until it stops. `--allowed-addresses 203.0.113.7,198.51.100
 (IPv4 addresses and ranges; this PC always can), and at the console `allowed` lists them masked, `allow <address or range>`
 adds one, `disallow <n>` (or the address) takes one off and `allow all` lets every address join again. The session's
 clock is the lowest-numbered player's; `clock <n>` gives it to player n while they are in, `clock auto` gives it back. The
-others' clocks follow a long sleep within minutes, a day at most every ten minutes. Changes at the console last until the
+others' clocks follow its sleeps and waits at once up to a week of game time; past that they catch up a day every ten
+real minutes, so their sky runs fast for a while. Changes at the console last until the
 server stops.
 
 ## Known limitations (early version)

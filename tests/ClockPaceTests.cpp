@@ -62,26 +62,27 @@ TEST("clock pace: play's own pace and a night's sleep pass as they are")
 	CHECK(pace.Clamped() == 0);
 }
 
-TEST("clock pace: days ahead at once are passed on only as far as the budget goes, then at its refill")
+TEST("clock pace: days ahead are passed on only as far as the budget goes, then at its refill")
 {
 	Pace pace;
-	const auto start = pace.Take(1, At(3.25), T0);
-	CHECK(Same(start.daysPassed, 3.25));
-	// Two days in a moment: the whole burst.
+	CHECK(Same(pace.Take(1, At(3.25), T0).daysPassed, 3.25));
+	// Six days in moments, two at a time (a follower goes by its day count up to three): the burst is a week.
 	CHECK(Same(pace.Take(1, At(5.25), T0).daysPassed, 5.25));
-	// A third: nothing left, the session's clock stays where it was (its weather goes on).
-	auto next = pace.Take(1, At(6.25), T0);
-	CHECK(Same(next.daysPassed, 5.25));
+	CHECK(Same(pace.Take(1, At(7.25), T0).daysPassed, 7.25));
+	CHECK(Same(pace.Take(1, At(9.25), T0).daysPassed, 9.25));
+	// Two more: one day is left, so the session's clock goes that far (its weather goes on).
+	auto next = pace.Take(1, At(11.25), T0);
+	CHECK(Same(next.daysPassed, 10.25));
 	CHECK(Same(next.gameHour, 6.0));
 	CHECK(next.weather == 0x1234);
 	CHECK(pace.Clamped() == 1);
 	// Five minutes on: half a day of it.
-	next = pace.Take(1, At(6.25), T0 + 5min);
-	CHECK(Same(next.daysPassed, 5.75));
+	next = pace.Take(1, At(11.25), T0 + 5min);
+	CHECK(Same(next.daysPassed, 10.75));
 	CHECK(Same(next.gameHour, 18.0));
 	// A few minutes more: the rest.
-	next = pace.Take(1, At(6.25), T0 + 11min);
-	CHECK(Same(next.daysPassed, 6.25));
+	next = pace.Take(1, At(11.25), T0 + 11min);
+	CHECK(Same(next.daysPassed, 11.25));
 	CHECK(pace.Clamped() == 2);
 }
 

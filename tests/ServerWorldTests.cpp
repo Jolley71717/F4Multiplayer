@@ -4831,3 +4831,23 @@ TEST("shared workshop: a friend's requests past a hand's pace are refused by the
 	CHECK(requests(Received(f, 1)).size() == 1);
 	CHECK(answers(Received(f, 2)).empty());
 }
+
+TEST("server trust: a friend's kill its runner's game names covers that friend's kill XP, not the runner's")
+{
+	Fixture    f;
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Claim(NPC));
+	f.fake->Deliver(2, Damage(NPC, 0.4f));  // Bob fights it in Alice's game
+	Together(f, { 1, 2, 3 });
+	Clear(f, { 1, 2, 3 });
+
+	f.fake->Deliver(1, FriendsKillAt(NPC, bob, 250.0f));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::XpGain{ 0, 4200.0f }, MT::kReportXp));  // Bob's game: a big kill's XP
+	f.fake->Deliver(1, Protocol::Encode(Protocol::XpGain{ 0, 300.0f }, MT::kReportXp));   // Alice's: no kill of hers
+	const auto toCarol = Decoded(Received(f, 3), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(toCarol.size() == 1);
+	CHECK(toCarol[0].playerId == bob);
+	CHECK(toCarol[0].xp == 4200.0f);
+}

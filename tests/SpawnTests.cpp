@@ -1715,3 +1715,29 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	CHECK(bobTheirs.Decide(*aliceId, ours, T0) == Act::kForget);
 	CHECK(bobOurs.IdOf(BOB_RAIDER) == *bobId);
 }
+
+TEST("spawns: a spawn's death covers its killer's kill XP, its owner's own or a friend's its owner's game names")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Report(Raider(SPAWN)));
+	f.fake->Deliver(1, Report(Raider(SPAWN2)));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ActorHealth{ SPAWN2, 0.5f }, MT::kReportDamage));  // Bob fights the second
+	Clear(f, { 1, 2, 3 });
+	const auto xp = [](float a_xp) { return Protocol::Encode(Protocol::XpGain{ 0, a_xp }, MT::kReportXp); };
+
+	// Alice's own kill of the first, then its XP.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN, .playerId = 999, .killed = true, .x = 1000.0f, .y = 2000.0f, .z = 100.0f }, MT::kReportDeath));
+	f.fake->Deliver(1, xp(60.0f));
+	// Bob's XP for the second comes before Alice's game reports his blow killed it: it waits for the death.
+	f.fake->Deliver(2, xp(90.0f));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN2, .playerId = 999, .x = 1000.0f, .y = 2000.0f, .z = 100.0f, .killerId = bob }, MT::kReportDeath));
+	const auto toCarol = Decoded(Received(f, 3), MT::kPartyXp, [](auto a_data) { return Protocol::DecodeXpGain(a_data); });
+	REQUIRE(toCarol.size() == 2);
+	CHECK(toCarol[0].playerId == alice);
+	CHECK(toCarol[0].xp == 60.0f);
+	CHECK(toCarol[1].playerId == bob);
+	CHECK(toCarol[1].xp == 90.0f);
+}

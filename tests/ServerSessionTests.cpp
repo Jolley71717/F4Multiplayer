@@ -1410,7 +1410,7 @@ TEST("server session: kill XP goes only as far as the reporter's kills cover it"
 	// One kill covers one kill's XP at most (XpBook::KILL_CREDIT).
 	f.Advance(31s);  // the kill above is no longer hers to claim, and the budget is full again
 	f.fake->Deliver(1, KillReport(0x00031002));
-	f.fake->Deliver(1, XpReport(2500.0f));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT + 500.0f));
 	auto xp = XpOf(Settle(f, 2));
 	REQUIRE(xp.size() == 1);
 	CHECK(xp[0] == XpBook::KILL_CREDIT);
@@ -1453,16 +1453,16 @@ TEST("server session: shared XP is capped by the player's budget")
 	for (std::uint32_t i = 0; i < 10; ++i) {
 		f.fake->Deliver(1, KillReport(0x00031100 + i));  // credit for far more than the budget
 	}
-	f.fake->Deliver(1, XpReport(2000.0f));
-	f.fake->Deliver(1, XpReport(2000.0f));
-	f.fake->Deliver(1, XpReport(2000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
 	auto xp = XpOf(Settle(f, 2));
 	REQUIRE(xp.size() == 2);
-	CHECK(xp[0] == 2000.0f);
-	CHECK(xp[1] == XpBook::BUDGET - 2000.0f);  // the rest of the budget; the clock is held, so nothing refilled
+	CHECK(xp[0] == 4000.0f);
+	CHECK(xp[1] == XpBook::BUDGET - 4000.0f);  // the rest of the budget; the clock is held, so nothing refilled
 	// A second later, a tenth of the budget more.
 	f.Advance(1s);
-	f.fake->Deliver(1, XpReport(2000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
 	xp = XpOf(Settle(f, 2));
 	REQUIRE(xp.size() == 1);
 	CHECK(xp[0] >= XpBook::BUDGET / 10.0f - 1.0f);
@@ -2136,4 +2136,26 @@ TEST("server session file: a session saved with its plugin table carries on when
 	CHECK(std::ranges::contains(world[0].deadActors, B_NPC));
 	// In the host's game now, that NPC is 07000801.
 	CHECK(FormIds::Mapper(HelloWith("Host", after).plugins, tables[0].plugins).ToLocal(B_NPC) == 0x07000801u);
+}
+
+TEST("server session: the host's own game's kill XP is shared as a friend's is, by its kills")
+{
+	constexpr std::uint64_t HOST = 0x1111;
+	Server::Options         options;
+	options.hostIdentity = HOST;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", HOST));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(1, KillReport(0x00031301));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT));
+	f.fake->Deliver(1, XpReport(100.0f));  // no second kill
+	const auto xp = Decoded(Settle(f, 2), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0].playerId == host->playerId);
+	CHECK(xp[0].xp == XpBook::KILL_CREDIT);
 }

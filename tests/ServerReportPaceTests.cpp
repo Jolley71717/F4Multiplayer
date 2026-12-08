@@ -137,22 +137,24 @@ TEST("report pace: on a dedicated server, a clock moves the session's on at most
 	const auto timeTo = [&](PeerId a_peer) { return Decoded(Received(f, a_peer), MT::kWorldTime, Protocol::DecodeWorldTime); };
 	f.fake->Deliver(1, Time(3.25));
 	f.fake->Deliver(1, Time(3.5));   // a night's sleep
-	f.fake->Deliver(1, Time(4.5));   // and a day's
-	f.fake->Deliver(1, Time(5.75));  // and more: past the burst
+	f.fake->Deliver(1, Time(5.5));   // two days' waits
+	f.fake->Deliver(1, Time(7.5));
+	f.fake->Deliver(1, Time(9.5));
+	f.fake->Deliver(1, Time(11.5));  // past the week's burst
 	auto told = timeTo(2);
-	REQUIRE(told.size() == 4);
+	REQUIRE(told.size() == 6);
 	CHECK(told[0].playerId == alice);
 	CHECK(std::fabs(told[1].daysPassed - 3.5f) < 1e-3f);
-	CHECK(std::fabs(told[2].daysPassed - 4.5f) < 1e-3f);
-	CHECK(std::fabs(told[3].daysPassed - 5.25f) < 1e-3f);  // as far as the budget went: 18 of the 30 hours
+	CHECK(std::fabs(told[4].daysPassed - 9.5f) < 1e-3f);
+	CHECK(std::fabs(told[5].daysPassed - 10.25f) < 1e-3f);  // as far as the budget went: 18 of the 48 hours
 	CHECK(f.Logged("clock moving on faster than sleeping does"));
 
-	// Ten minutes on, the rest follows.
-	f.Advance(10min);
-	f.fake->Deliver(1, Time(5.75));
+	// Some minutes on, the rest follows.
+	f.Advance(13min);  // 30 hours to go: a day every ten minutes
+	f.fake->Deliver(1, Time(11.5));
 	told = timeTo(2);
 	REQUIRE(told.size() == 1);
-	CHECK(std::fabs(told[0].daysPassed - 5.75f) < 1e-3f);
+	CHECK(std::fabs(told[0].daysPassed - 11.5f) < 1e-3f);
 }
 
 TEST("report pace: the host's own game's clock is the session's, sleeps and all")

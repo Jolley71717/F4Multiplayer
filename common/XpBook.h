@@ -21,16 +21,17 @@ namespace XpBook
 {
 	using Clock = std::chrono::steady_clock;
 
-	// One kill's XP at most: a high-level legendary with the game's XP perks and difficulty bonus stays under it.
-	inline constexpr float KILL_CREDIT = 1500.0f;
-	// Kills' credit held at once (a settlement's defence): ten kills' worth.
-	inline constexpr float MAX_CREDIT = 10.0f * KILL_CREDIT;
+	// One kill's XP at most: a high-level legendary or mythic creature with Survival's bonus and the game's XP perks (Idiot
+	// Savant's) stays under it.
+	inline constexpr float KILL_CREDIT = 5000.0f;
+	// Kills' credit held at once: four big kills' worth (a fight's many small kills each leave most of theirs unused).
+	inline constexpr float MAX_CREDIT = 4.0f * KILL_CREDIT;
 	// A kill's credit is gone this long after the player's last credited kill: its XP was reported seconds after it.
 	inline constexpr auto CREDIT_LIFE = std::chrono::seconds(30);
 	// A report's XP not covered yet waits this long for its kill to be accepted, then is dropped.
 	inline constexpr auto PENDING_LIFE = std::chrono::seconds(10);
 	// XP one player's reports may pass on: a big fight's worth every few seconds.
-	inline constexpr float BUDGET = 3000.0f;
+	inline constexpr float BUDGET = 6000.0f;
 	inline constexpr auto  REFILL_TIME = std::chrono::seconds(10);
 	inline constexpr float REPORT_BURST = 10.0f;
 	inline constexpr auto  REPORT_INTERVAL = std::chrono::milliseconds(500);

@@ -42,7 +42,7 @@ TEST("xp book: one kill covers at most one kill's XP; a blast's kills cover the 
 {
 	Account account;
 	CHECK(account.Kill(T0) == 0.0f);
-	CHECK(account.Report(5000.0f, T0 + 3s) == XpBook::KILL_CREDIT);
+	CHECK(account.Report(XpBook::KILL_CREDIT + 800.0f, T0 + 3s) == XpBook::KILL_CREDIT);
 	CHECK(account.Credit() == 0.0f);
 
 	// A grenade's three kills, reported as one, the deaths a moment after it.
@@ -80,7 +80,7 @@ TEST("xp book: reports pass on at most the budget, refilled over time, in at mos
 	}
 	CHECK(account.Report(XpBook::BUDGET, T0) == XpBook::BUDGET);
 	CHECK(account.Report(100.0f, T0) == 0.0f);  // the budget is spent
-	CHECK(account.Report(500.0f, T0 + 1s) == XpBook::BUDGET / 10.0f);
+	CHECK(account.Report(XpBook::BUDGET, T0 + 1s) == XpBook::BUDGET / 10.0f);
 
 	Account burst;
 	for (int i = 0; i < 10; ++i) {
