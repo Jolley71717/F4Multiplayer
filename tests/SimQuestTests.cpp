@@ -901,7 +901,7 @@ TEST("sim quests: the same kick-out stages reached in play, with no quickstart d
 	CHECK(Done(host, INST307FIGHT).empty());
 }
 
-TEST("sim quests: a quickstart that reaches a friend's game all the same (an older version's report) is never set there, live or caught up from the session, and holds nothing up")
+TEST("sim quests: a quickstart an older version's game reports is refused by the server, never set in a friend's game, live or caught up; one a game is handed all the same is dropped there, and holds nothing up")
 {
 	Session s{ SharedStory() };
 	auto&   host = s.Host();
@@ -922,23 +922,34 @@ TEST("sim quests: a quickstart that reaches a friend's game all the same (an old
 	for (const auto player : { &host, &bob }) {
 		CHECK(Done(*player, DN084).empty());
 		CHECK(Done(*player, INST307FIGHT).empty());
-		CHECK(player->Quests().debugDropped == 2);  // dropped, not kept for later
+		CHECK(player->Quests().debugDropped == 0);  // the server took neither (StageAuthority), nor kept them for later
 		CHECK(player->Quests().Skipped().empty());
 		CHECK(player->Quests().WaitingCount() == 0);
 		CHECK(player->Quests().Notices().empty());
 	}
+
+	// Handed them all the same (a server that passes every stage on, as one before StageAuthority did), a game drops
+	// them: dropped, not kept for later.
+	bob.Quests().Apply(Protocol::QuestStage{ DN084, 2, old.Id() }, true);
+	bob.Quests().Apply(Protocol::QuestStage{ INST307FIGHT, 8, old.Id() }, true);
+	s.PlayFor(5s);
+	CHECK(Done(bob, DN084).empty());
+	CHECK(Done(bob, INST307FIGHT).empty());
+	CHECK(bob.Quests().debugDropped == 2);
+	CHECK(bob.Quests().Skipped().empty());
+	CHECK(bob.Quests().WaitingCount() == 0);
 
 	// Play goes on past them: nothing waits behind a dropped quickstart.
 	host.Stage(DN084, 10);
 	s.PlayFor(5s);
 	CHECK((Done(bob, DN084) == Stages{ 10 }));
 
-	// Carol joins later: the session holds the old game's quickstarts, and her game drops them the same way.
+	// Carol joins later: the session never held the old game's quickstarts.
 	REQUIRE(carol.Join());
 	s.PlayFor(10s);
 	CHECK((Done(carol, DN084) == Stages{ 10 }));
 	CHECK(Done(carol, INST307FIGHT).empty());
-	CHECK(carol.Quests().debugDropped == 2);
+	CHECK(carol.Quests().debugDropped == 0);
 	CHECK(carol.Quests().Skipped().empty());
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
@@ -1042,7 +1053,7 @@ TEST("sim quests: a host whose save has BoS303's quickstart done reports neither
 	}
 }
 
-TEST("sim quests: BoS303's quickstarts from an older version's game are never set in a friend's, live or caught up, so no friend's game runs Mass Fusion's 3 for one; play goes on past them")
+TEST("sim quests: BoS303's quickstarts from an older version's game are refused by the server and never set in a friend's, live or caught up, so no friend's game runs Mass Fusion's 3 for one; play goes on past them")
 {
 	Session s{ SharedStory() };
 	auto&   host = s.Host();
@@ -1064,15 +1075,24 @@ TEST("sim quests: BoS303's quickstarts from an older version's game are never se
 		CHECK(Done(*player, BOS303).empty());
 		CHECK(Done(*player, DN084).empty());
 		CHECK(Done(*player, INSTKICKOUT).empty());
-		CHECK(player->Quests().debugDropped == 2);  // dropped, not kept for later
+		CHECK(player->Quests().debugDropped == 0);  // the server took neither (StageAuthority), nor kept them for later
 		CHECK(player->Quests().Skipped().empty());
 		CHECK(player->Quests().WaitingCount() == 0);
 		CHECK(player->Quests().Notices().empty());
 	}
 
-	// Carol joins later: the session holds the old game's quickstarts, and her game drops them the same way.
+	// Carol joins later: the session never held the old game's quickstarts.
 	REQUIRE(carol.Join());
 	s.PlayFor(10s);
+	CHECK(Done(carol, BOS303).empty());
+	CHECK(Done(carol, DN084).empty());
+	CHECK(carol.Quests().debugDropped == 0);
+	CHECK(carol.Quests().WaitingCount() == 0);
+
+	// Handed them all the same (a server that passes every stage on), her game drops them too.
+	carol.Quests().Apply(Protocol::QuestStage{ BOS303, 2, old.Id() }, true);
+	carol.Quests().Apply(Protocol::QuestStage{ BOS303, 1, old.Id() }, true);
+	s.PlayFor(5s);
 	CHECK(Done(carol, BOS303).empty());
 	CHECK(Done(carol, DN084).empty());
 	CHECK(carol.Quests().debugDropped == 2);
@@ -2762,7 +2782,13 @@ TEST("sim quests: with a shared story, the host's talk with Codsworth and his se
 	old.Stage(VAULT111, 40);  // into the cryopod
 	s.PlayFor(10s);
 	CHECK((Done(bob, MQ102) == Stages{ 0, 1, 2 }));  // still in the vault: it all waits
-	CHECK(bob.Quests().openingDropped == 2);         // the old game's vault stages are dropped, not kept for later
+	CHECK(bob.Quests().openingDropped == 0);         // the server refuses the old game's vault stages
+
+	// Handed them all the same (a server that passes every stage on), a game drops them, not keeping them for later.
+	bob.Quests().Apply(Protocol::QuestStage{ MQ102, 4, old.Id() }, true);
+	bob.Quests().Apply(Protocol::QuestStage{ VAULT111, 40, old.Id() }, true);
+	CHECK((Done(bob, MQ102) == Stages{ 0, 1, 2 }));
+	CHECK(bob.Quests().openingDropped == 2);
 
 	Reach(bob, MQ102, { 3, 4, 5, 6, 7, 8, 9 });
 	OutOfTheVault(bob);
