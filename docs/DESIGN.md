@@ -52,8 +52,8 @@
   server called wrong (src/net/JoinPassword.h). So an honest first try, or a friend at the same address who hasn't typed
   yet, never makes anyone wait.
   The host's own game shows its server a token made for the server's run (`Server::HostToken`, 32 random bytes, in the
-  hello's proof), over this machine's loopback; it is never asked for the password. The host's identity is no secret and
-  never was proof: a hello with it that doesn't show the token from this machine is refused at once, from anywhere, before
+  hello's proof), over this machine's loopback; it is never asked for the password. The host's identity alone is not
+  proof: a hello with it that doesn't show the token from this machine is refused at once, from anywhere, before
   anything is looked up or changed for it (no player ID, no connection dropped, no question to the host).
   Everyone else is challenged, Steam friends too, and the answer is made from `sPassword` for a Steam friend's server, and
   for a server joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this
