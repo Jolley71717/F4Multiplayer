@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-07T18:52:25+00:00",
+ "updated": "2026-12-08T09:44:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3494,6 +3494,14 @@
    "note": "A change for the next release; we can't yet say how much it helps.",
    "pr": 161,
    "desc": "A player reported that a friend's run, walk and jump animations lagged. The next release makes a friend who sets off from standing move at the right pace at once, instead of at the slowest rate. In testing the movement measured the same as before, so we can't yet say how much it helps."
+  },
+  {
+   "id": "iwz4h",
+   "title": "No NPC voices at all on a fresh save with only F4SE, Address Library and the mod (Nexus, 2026-12-07)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus 2026-12-07; waiting on the player's details and a repro on the new PC"
   },
   {
    "id": "ix39",
