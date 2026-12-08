@@ -25,7 +25,9 @@ pa_reading() { dc $W pa; }
 in_suit() { [ "$(field "$(pa_reading)" extraPA)" = true ]; }
 out_suit() { [ "$(field "$(pa_reading)" extraPA)" = false ]; }
 
-# sampler <file>: one line per reading until $REPRO_OUT/stop-sampler exists
+# sampler <file>: one line per reading until $REPRO_OUT/stop-sampler exists. It shares the VM's dev channel with the walk's keys: each
+# key is held by the game for its own duration, so a reading in between only delays when the next key is sent; SAMPLE_GAP
+# (seconds, 0.1 by default) leaves room between rounds of readings.
 sampler() {
 	local f=$1
 	while [ ! -e "$REPRO_OUT/stop-sampler" ]; do
@@ -34,6 +36,7 @@ sampler() {
 		echo "$(date +%T.%3N) controls: $(dc $W controls | cut -c1-400)" >> "$f"
 		echo "$(date +%T.%3N) menus: $(dc $W menus | grep -oE 'open=[^ ]*' | cut -c1-120)" >> "$f"
 		echo "$(date +%T.%3N) anim: $(dc $W "anim 14 $ANIM_VARS" | cut -c1-500)" >> "$f"
+		sleep "${SAMPLE_GAP:-0.1}"
 	done
 }
 frames_off() {
@@ -44,6 +47,7 @@ frames_off() {
 	done
 }
 on_end frames_off
+on_end touch "$REPRO_OUT/stop-sampler"   # an early verdict or a signal stops a sampler still running (it polls the VM's dev channel)
 
 got_in=0; stuck=0; summary=""
 for round in $(seq 1 "$ROUNDS"); do

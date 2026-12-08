@@ -21,7 +21,7 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 SITTER=${1:-host}; WHERE=${2:-near}; FRIEND=$(other_game "$SITTER")
 MQ202=000229E9; MQ203=000229EA; DEN=${DEN:-GoodneighborTheMemoryDen}; WAIT=${WAIT:-150}
-FFMPEG='C:\Users\F4MP\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.0.2-full_build\bin\ffmpeg.exe'
+FFMPEG=${FFMPEG:-}   # the VM's ffmpeg.exe; found there when CLIP is set (Get-Command, else the winget package's)
 case "$SITTER" in host|vm) ;; *) verdict VOID "usage: memory-blur-friend.sh [host|vm] [near|far]";; esac
 case "$WHERE" in near|far) ;; *) verdict VOID "usage: memory-blur-friend.sh [host|vm] [near|far]";; esac
 need_session
@@ -41,6 +41,8 @@ say "sitter in cell $c1; friend in cell $(cell "$FRIEND"); MQ203 done before: si
 rmark "$SITTER" blur; rmark "$FRIEND" blur
 
 if [ -n "$CLIP" ]; then
+	[ -n "$FFMPEG" ] || FFMPEG=$(vmssh '$c = Get-Command ffmpeg -ErrorAction SilentlyContinue; if ($c) { $c.Source } else { (Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }' | tr -d '\r')
+	[ -n "$FFMPEG" ] || verdict VOID "CLIP is set but the VM has no ffmpeg (winget install Gyan.FFmpeg there, or set FFMPEG=)"
 	vmssh "Remove-Item C:\F4MP\rec.mp4 -ErrorAction SilentlyContinue; & C:\F4MP\in-vm-run.ps1 -Name \"F4MP-Rec-\$(Get-Date -Format HHmmssfff)\" -Exe 'C:\Windows\System32\conhost.exe' -Arguments '--headless \"$FFMPEG\" -y -loglevel error -f gdigrab -framerate 30 -i desktop -t $CLIP -c:v libx264 -preset ultrafast -crf 22 -pix_fmt yuv420p C:\F4MP\rec.mp4'" >/dev/null
 	say "recording the VM's screen for $CLIP s"; sleep 3
 fi
