@@ -1,7 +1,7 @@
 {
- "release": "0.29.8",
+ "release": "0.29.9",
  "known_issues": [],
- "updated": "2026-12-08T16:13:10+00:00",
+ "updated": "2026-12-08T17:07:16+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -229,6 +229,15 @@
    "priority": 1,
    "stage": 7,
    "note": "0.21.3 shipped on GitHub and Nexus"
+  },
+  {
+   "id": "0ww7l",
+   "title": "Security: a friend running a modified copy of the mod could skip or break quests for everyone",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.9",
+   "pr": 876
   },
   {
    "id": "13e5",
@@ -2466,6 +2475,15 @@
    "stage": 7,
    "note": "Fixed and shipped.",
    "pr": 414
+  },
+  {
+   "id": "dbb5d",
+   "title": "Security: another player could take over as host in your game",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.29.9",
+   "pr": 877
   },
   {
    "id": "dcvg",
@@ -5720,8 +5738,8 @@
    "title": "Kellogg's memories (Memory Den lounger, Dangerous Minds): the other player's game stays blurry for good",
    "kind": "bug",
    "priority": 1,
-   "stage": 6,
-   "note": "In 0.29.9-rc1, being tested on the rig",
+   "stage": 7,
+   "note": "Shipped in 0.29.9",
    "pr": 875
   },
   {
