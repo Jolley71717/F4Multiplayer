@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace Companions
@@ -51,6 +52,8 @@ namespace Companions
 		std::uint32_t                   dismissCallsRefused = 0;  // calls the VM wouldn't queue
 		std::uint32_t                   dismissCallsQueued = 0;   // calls queued; the VM's answers to them below
 		std::uint32_t                   unsettledLooks = 0;       // looks skipped: a save or load on, a loading screen, settling after a load, no cell
+		std::uint32_t                   dismissalsWaiting = 0;    // due dismissals held back: the owner's stand-in not beside our copy (OwnerBesideCopy)
+		std::unordered_set<std::uint32_t> waitLogged;             // NPCs whose wait for their owner was logged (once each)
 
 		// What the VM said of a dismissal it was given, on one of its threads: it ran the function (returned), or cancelled
 		// the call. Frame logs each with what the alias holds then, so a dismissal that runs and still leaves the companion
@@ -199,6 +202,43 @@ namespace Companions
 			return Dialogue::Holds(a_actor) || NpcSync::TalkingTo() == a_actor->GetFormID();
 		}
 
+		// Where our copy of the NPC stands, loaded or not (nothing: in no cell).
+		std::optional<CompanionRules::Place> PlaceOf(const RE::Actor* a_actor)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			if (!cell) {
+				return std::nullopt;
+			}
+			const auto& at = a_actor->data.location;
+			return cell->IsInterior() ? CompanionRules::Place{ cell->GetFormID(), 0, at.x, at.y, at.z } :
+			                            CompanionRules::Place{ 0, cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
+		// Where a player's stand-in is, as they last said (nothing: never heard from, or gone).
+		std::optional<CompanionRules::Place> PlaceOfPlayer(std::uint32_t a_playerId)
+		{
+			const auto state = a_playerId != 0 ? RemotePlayers::LastStateOf(a_playerId) : std::nullopt;
+			if (!state) {
+				return std::nullopt;
+			}
+			return CompanionRules::Place{ state->cell, state->worldspace, state->x, state->y, state->z };
+		}
+
+		// A refused copy is dismissed only beside its owner's stand-in (CompanionRules::OWNER_BESIDE_COPY); one that waits
+		// is said once in the log.
+		bool ReadyToDismiss(std::uint32_t a_id, std::uint32_t a_owner)
+		{
+			if (CompanionRules::OwnerBesideCopy(PlaceOfPlayer(a_owner), PlaceOf(LoadedActor(a_id)))) {
+				waitLogged.erase(a_id);
+				return true;
+			}
+			++dismissalsWaiting;
+			if (waitLogged.size() < 64 && waitLogged.insert(a_id).second) {
+				REX::INFO("Companions: {:08X} ({}) is player {}'s by the server's word, but their stand-in is not beside it here: kept until it is", a_id, NameOf(a_id), a_owner);
+			}
+			return false;
+		}
+
 		constexpr std::string_view SlotName(Slot a_slot) { return a_slot == Slot::kDogmeat ? DOGMEAT_ALIAS : COMPANION_ALIAS; }
 
 		// The function a dismissal of that slot's copy calls (see Dismiss).
@@ -317,7 +357,7 @@ namespace Companions
 		for (const auto id : book.GivenUp(now)) {
 			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, NameOf(id), CompanionRules::DISMISS_TRIES);
 		}
-		if (const auto due = book.DueDismissal(now)) {
+		if (const auto due = book.DueDismissal(now, ReadyToDismiss)) {
 			const auto actor = LoadedActor(due->id);
 			if (GameStop::Now() || (actor && (Busy(actor) || !Up(actor)))) {
 				return;  // after the pause, the conversation, or once the copy is up again
@@ -423,8 +463,8 @@ namespace Companions
 
 	std::string Describe()
 	{
-		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={}", dismissCallsQueued, dismissCallsRan, dismissCallsCancelled,
-			dismissCallsRefused, unsettledLooks);
+		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={}", dismissCallsQueued, dismissCallsRan, dismissCallsCancelled,
+			dismissCallsRefused, unsettledLooks, dismissalsWaiting);
 	}
 
 	std::string List()

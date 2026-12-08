@@ -6,6 +6,9 @@
 #include "game/CompanionRules.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
+#include <vector>
 
 using namespace std::chrono_literals;
 using CompanionRules::Book;
@@ -470,4 +473,43 @@ TEST("companion rules: the NPCs another player's are listed for VATS, ours and f
 	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ CURIE }));
 	book.Reset();
 	CHECK(book.OthersOf(US).empty());
+}
+
+TEST("companion rules: a refused copy is dismissed only beside its owner's stand-in, and waiting costs no try")
+{
+	Book book;
+	(void)book.Look({ { DOGMEAT, Slot::kDogmeat }, { PIPER, Slot::kCompanion } }, T0);
+	CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+	CHECK(book.OnOwner(Owner(PIPER, THEM), US, T0).verdict == Verdict::kRefused);
+	const auto later = T0 + CompanionRules::DISMISS_DELAY;
+	// The owner the server named is passed to the check; a check that holds every one back leaves none due.
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> asked;
+	CHECK(!book.DueDismissal(later, [&](std::uint32_t a_id, std::uint32_t a_owner) { asked.emplace_back(a_id, a_owner); return false; }));
+	CHECK(asked.size() == 2);
+	CHECK(std::ranges::all_of(asked, [](const auto& a_entry) { return a_entry.second == THEM; }));
+	// One held back keeps no other from going first.
+	auto due = book.DueDismissal(later, [](std::uint32_t a_id, std::uint32_t) { return a_id == PIPER; });
+	REQUIRE(due);
+	CHECK(due->id == PIPER);
+	// Held back for an hour, Dogmeat still has every try left, and nothing was given up on.
+	due = book.DueDismissal(later + 1h, [](std::uint32_t a_id, std::uint32_t) { return a_id == DOGMEAT; });
+	REQUIRE(due);
+	CHECK(due->id == DOGMEAT && due->attempt == 1);
+	CHECK(book.GivenUp(later + 1h).empty());
+}
+
+TEST("companion rules: an owner is beside our copy only in the same space and within reach")
+{
+	using CompanionRules::OwnerBesideCopy;
+	using CompanionRules::Place;
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t VAULT = 0x0001F8A6;
+	const Place copy{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f };
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1500.0f, 2000.0f, 100.0f }, copy));
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY, 2000.0f, 100.0f }, copy));
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY + 10.0f, 2000.0f, 100.0f }, copy));  // across the map
+	CHECK(!OwnerBesideCopy(Place{ VAULT, 0, 1000.0f, 2000.0f, 100.0f }, copy));  // the same numbers in an interior
+	CHECK(!OwnerBesideCopy(std::nullopt, copy));  // never heard from, or gone
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f }, std::nullopt));  // our copy is in no cell
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 100.0f }, copy));
 }

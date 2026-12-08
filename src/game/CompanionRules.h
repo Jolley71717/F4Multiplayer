@@ -41,6 +41,34 @@ namespace CompanionRules
 	constexpr auto DISMISS_RETRY = std::chrono::seconds(10);
 	constexpr int  DISMISS_TRIES = 3;
 
+	// Our copy of a companion the server says is another player's is dismissed only while that player's stand-in stands
+	// within this of it here (the same cell, or the same worldspace): an owner's companion follows them, and its copy here
+	// is placed where their game has it, so the two are together whenever the owner's word is true. A companion whose
+	// owner is far away, or gone, stays in our aliases until they meet; a recruit reported from nowhere near it dismisses
+	// nothing here.
+	constexpr float OWNER_BESIDE_COPY = 4096.0f;
+
+	// Where a player's stand-in or our copy stands, as OwnerBesideCopy compares them: an interior cell (worldspace 0) or a
+	// worldspace (cell 0), and where in it.
+	struct Place
+	{
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0.0f, y = 0.0f, z = 0.0f;
+	};
+
+	// Whether the owner's stand-in (where they last said they are; nothing if not heard from, or gone) is beside our copy
+	// (nothing: not in our world). Another space, or coordinates that aren't numbers, are never beside.
+	[[nodiscard]] inline bool OwnerBesideCopy(const std::optional<Place>& a_owner, const std::optional<Place>& a_copy)
+	{
+		if (!a_owner || !a_copy || a_owner->cell != a_copy->cell || a_owner->worldspace != a_copy->worldspace) {
+			return false;
+		}
+		const float dx = a_owner->x - a_copy->x, dy = a_owner->y - a_copy->y, dz = a_owner->z - a_copy->z;
+		const float squared = dx * dx + dy * dy + dz * dz;
+		return squared >= 0.0f && squared <= OWNER_BESIDE_COPY * OWNER_BESIDE_COPY;  // NaN fails
+	}
+
 	// Which of the Followers quest's aliases holds the NPC: the script dismisses each its own way.
 	enum class Slot : std::uint8_t
 	{
@@ -254,9 +282,20 @@ namespace CompanionRules
 		// Dismissing once the call went). None for one its quest alone keeps: no alias holds it.
 		[[nodiscard]] std::optional<Dismissal> DueDismissal(Clock::time_point a_now) const
 		{
+			return DueDismissal(a_now, [](std::uint32_t, std::uint32_t) { return true; });
+		}
+
+		// The same, of those a_ready(npc, owner the server named) lets go now (OwnerBesideCopy): one it holds back waits,
+		// costs no try, and keeps no other from going first.
+		template <class Ready>
+		[[nodiscard]] std::optional<Dismissal> DueDismissal(Clock::time_point a_now, Ready&& a_ready) const
+		{
 			for (const auto& [id, entry] : recruited) {
 				if (entry.refused && !entry.kept && !entry.gaveUp && entry.tries < DISMISS_TRIES && a_now >= entry.nextDismissAt) {
-					return Dismissal{ id, entry.slot, entry.tries + 1 };
+					const auto owner = owners.find(id);
+					if (a_ready(id, owner != owners.end() ? owner->second.playerId : 0u)) {
+						return Dismissal{ id, entry.slot, entry.tries + 1 };
+					}
 				}
 			}
 			return std::nullopt;
