@@ -1153,6 +1153,26 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (`SettlerSpawns.h`) is never withheld this way: a settler of our own save standing there is another person. So each
   game fights its own, as before spawns were shared; the friend's hits on theirs reach nobody here, as no copy is
   loaded. `net status`: `npcOursThere=` is one number, the copies withheld; the no-copy log names the reason.
+- A vehicle (an actor the engine seats riders on: the vertibirds' race, or a base with `hasPassengerMounts`) is shared
+  as any NPC once it fights, and each game placed a copy of the other's quest bird beside its own (GitHub #692): in
+  Shadow of Steel both birds fly the same path a little apart in time (265 to 2052 units on the rig, 2026-11-29), never
+  within `NPC_SAME_SPOT`, and the copy placed in flight was kept. At the Prydwen it docked on our pad 15 units from our
+  bird, and E got neither player off until it was deleted (GitHub #693). A vehicle's copy has two rules of its own
+  (`SpawnBook::VehicleWhy`), which take a placed copy away too: no copy while the vehicle our player rides, our own
+  game's and the same quest's or encounter's (`StandsFor`), is within 4096 units of where their game has theirs
+  (`VEHICLE_SAME_RIDE`: its answer; the friend is still seen, as their stand-in), and none within 1772 units of another
+  vehicle here (`VEHICLE_CLEARANCE`: two vertibirds' half-diagonals, 822 each, and 128 to get off), ours or another
+  friend's copy placed before it (`VehicleCounts`: of two placed copies that drift together, the one under the higher
+  spawn id goes, so they never go for each other in turn; with three players or more each game's own vehicle is no copy
+  there, so games may keep different ones). A dead vehicle (a bird shot down) is a wreck and counts for neither rule. A
+  copy is withheld from 256 units farther than it is taken (`VEHICLE_MARGIN`), so it is not placed and deleted over and
+  over at the edge, and one our player or a friend's stand-in rides (`RemotePlayers::StandInRides`: seated in it) is
+  never taken. Whether a friend's spawn is a vehicle at all is seen in its own base, the base our copy is placed from,
+  or our placed copy, and once any one showed it the spawn stays a vehicle while it lasts (`SpawnBook::VehicleKind`):
+  once the owner's roll is in, the copy is placed from the roll's leveled list, which shows nothing, and on the rig
+  that made the bird a vehicle only while it had a copy, so a copy was placed and taken every 2 s of the flight.
+  `Spawns::LookAroundVehicle` looks once a second. `net status`: `vehicleCopiesWithheld=` and `vehicleCopiesGone=`; the log says `gets no copy here` or
+  `goes`, with the reason and the distance.
 - A living copy goes when its player leaves it 9000 units behind (placed again on coming back), when its cell
   unloads, before every load (and before a save, unless it is kept through it: "Kept through a save"), and when the
   spawn is over.
