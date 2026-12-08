@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-08T10:32:00+00:00",
+ "updated": "2026-12-08T10:54:22+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4233,11 +4233,11 @@
   },
   {
    "id": "mlz6j",
-   "title": "0.29.8-rc1: the VM player can't get into or out of power armor (E and console)",
+   "title": "A player in power armor can end up stuck after a jump: can't move or leave the suit (E or console)",
    "kind": "bug",
    "priority": 0,
    "stage": 1,
-   "note": "Bisecting #869 vs #872 on the rig"
+   "note": "Pre-existing (0.29.7 too); cause hunt on the AMD PC"
   },
   {
    "id": "mnss",
