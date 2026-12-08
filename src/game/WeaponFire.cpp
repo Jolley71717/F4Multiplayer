@@ -325,6 +325,7 @@ namespace WeaponFire
 		std::uint32_t            explosionsForOurs = 0;   // ... of those, far from our player, beside an NPC our game runs
 		std::uint32_t            explosionRefusedRadius = 0;  // ... not set off: no throw makes one that big (or it has no radius)
 		std::uint32_t            explosionsNoSource = 0;      // ... not set off: an NPC's we have no copy of
+		std::uint32_t            explosionsFarFromSource = 0; // ... not set off: an NPC's, too far from our copy of it (RemoteEdits::SourceNear)
 		std::uint32_t            copiesShielded = 0;  // our copies of NPCs other games run made ghosts against a friend's explosion (BlastShield)
 		std::uint32_t            shieldsEnded = 0;    // ... and no ghosts again
 		std::uint32_t            shieldsHurt = 0;     // ... that lost health meanwhile all the same
@@ -1339,8 +1340,8 @@ namespace WeaponFire
 
 	std::string DescribeBlasts()
 	{
-		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={}", blasts.Size(),
-			areaWatches.Size(), explosionsNotShared, explosionsOfStandIns, explosionsOfOthers, explosionsKept, explosionsForOurs, explosionsNoSource, blastsNamed, blastsNearest, blastsAmbiguous, shotsWatched,
+		return std::format("blasts={} areaWatches={} explosionsNotShared={} standInExplosions={} othersExplosions={} explosionsKept={} explosionsForOurs={} explosionsNoSource={} explosionsFarFromSource={} blastsNamed={}/{}/{} shotsWatched={}/{} nearFriends={} deathBlasts={}", blasts.Size(),
+			areaWatches.Size(), explosionsNotShared, explosionsOfStandIns, explosionsOfOthers, explosionsKept, explosionsForOurs, explosionsNoSource, explosionsFarFromSource, blastsNamed, blastsNearest, blastsAmbiguous, shotsWatched,
 			shotsChecked, explosionsNearFriends, deathBlasts);
 	}
 
@@ -2509,6 +2510,22 @@ namespace WeaponFire
 		if (!RemoteEdits::SourceHere(a_explosion.source, a_explosion.source ? NpcSync::LocalRef(a_explosion.source) : 0)) {
 			++explosionsNoSource;
 			return;
+		}
+		// An NPC's blast goes off only near our copy of that NPC (RemoteEdits::SourceNear): where it went off is the
+		// reporter's word, where the NPC stands here is ours.
+		if (a_explosion.source != 0) {
+			const auto copy = SaveGuard::LookUp<RE::Actor>(NpcSync::LocalRef(a_explosion.source));
+			const auto copyCell = copy && !copy->IsDeleted() && !copy->IsDisabled() ? copy->GetParentCell() : nullptr;
+			std::optional<RemoteEdits::Spot> copySpot;
+			if (copyCell) {
+				const auto& at = copy->data.location;
+				copySpot = copyCell->IsInterior() ? RemoteEdits::Spot{ copyCell->GetFormID(), 0, at.x, at.y, at.z } :
+				                                    RemoteEdits::Spot{ 0, copyCell->worldSpace ? copyCell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+			}
+			if (!RemoteEdits::SourceNear(a_explosion.source, copySpot, RemoteEdits::SpotOf(a_explosion))) {
+				++explosionsFarFromSource;
+				return;
+			}
 		}
 		const auto&             us = player->data.location;
 		const RemoteEdits::Spot here = cell->IsInterior() ? RemoteEdits::Spot{ cell->GetFormID(), 0, us.x, us.y, us.z } :

@@ -244,6 +244,8 @@ namespace WorldSync
 		std::uint32_t                                        doorBudgetHits = 0;  // frames whose poll went over DoorShare::POLL_BUDGET: the sweep's rest and the walk left for later
 		std::uint32_t                                        refStatesApplied = 0;  // lock/open changes taken from other players
 		std::uint32_t                                        blockersOpened = 0;    // invisible walls a friend's game took down, taken down here too (BlockerShare)
+		std::uint32_t                                        friendsLocksRefused = 0;  // locks no pick opens, not locked by another player's word: we lack the key (DoorShare::TakesFriendsLock)
+		std::unordered_set<std::uint32_t>                    locksRefusedLogged;       // ... each said once in the log
 		std::uint32_t                                        blockersReported = 0;  // ... and ours that came down, said to them
 
 		// Activators (buttons, switches, levers) pressed in another player's game are pressed here too, by
@@ -308,6 +310,10 @@ namespace WorldSync
 		// Vendors' chests (each faction's merchant container): trading stays in each player's game.
 		std::unordered_set<std::uint32_t> vendorChests;
 
+		// Pickups a catch-up (a world state) named, not a live report, until each is done with: a weapon or armor among them
+		// is left where it lies (LootScope::CatchUpTakes). A live report of the same item makes it live.
+		std::unordered_set<std::uint32_t> catchUpPickups;
+		std::uint32_t                     catchUpGearKept = 0;  // weapons and armor a catch-up named, left lying here
 		std::unordered_set<std::uint32_t> pendingPickups;
 		// Pending pickups whose item was found in no cell, and since when (see TryApplyPickup).
 		std::unordered_map<std::uint32_t, Clock::time_point> pickupUnplacedSince;
@@ -2528,6 +2534,18 @@ namespace WorldSync
 			return state;
 		}
 
+		// Whether our player carries the key to a lock.
+		bool HaveKey(const RE::REFR_LOCK* a_lock)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !a_lock || !a_lock->key) {
+				return false;
+			}
+			std::uint32_t count = 0;
+			player->GetItemCount(count, a_lock->key, false);
+			return count > 0;
+		}
+
 		// Applies another player's door/lock state. Returns false to try again later.
 		bool TryApplyRefState(const Protocol::RefState& a_state, bool a_inWorld)
 		{
@@ -2566,7 +2584,22 @@ namespace WorldSync
 			if (!DoorShare::Says(*current)) {
 				return true;  // here, and nothing of it is shared (an elevator's open state is its script's)
 			}
-			if (a_state.locked != Protocol::RefState::kUnknown && current->locked != Protocol::RefState::kUnknown && a_state.locked != current->locked) {
+			// A lock no pick opens is locked here by another player's word only while our player has its key (DoorShare::TakesFriendsLock).
+			const auto lock = ref->GetLock();
+			const bool lockRefused = a_state.locked == Protocol::RefState::kYes && current->locked == Protocol::RefState::kNo && lock &&
+			                         !DoorShare::TakesFriendsLock(lock->baseLevel, HaveKey(lock));
+			if (lockRefused) {
+				// Ours stays unlocked, and is not said back to the session as a change of ours (which would unlock it for the
+				// player whose game locked it): what we last told it is now where ours stands.
+				if (const auto said = watched.find(a_state.refId); said != watched.end()) {
+					said->second.lastSent.locked = current->locked;
+				}
+				++friendsLocksRefused;
+				if (locksRefusedLogged.size() < 64 && locksRefusedLogged.insert(a_state.refId).second) {
+					REX::INFO("WorldSync: {:08X} not locked by another player's word: no pick opens its lock (level {}) and our player lacks its key", a_state.refId, lock->baseLevel);
+				}
+			}
+			if (!lockRefused && a_state.locked != Protocol::RefState::kUnknown && current->locked != Protocol::RefState::kUnknown && a_state.locked != current->locked) {
 				ref->GetLock()->SetLocked(a_state.locked == Protocol::RefState::kYes);
 				ref->AddLockChange();
 				++refStatesApplied;
@@ -2968,6 +3001,12 @@ namespace WorldSync
 			facts.questAlias = InQuestAlias(ref);
 			switch (LootScope::OfPickup(facts)) {
 			case LootScope::Scope::kShared:
+				// A catch-up names every pickup the session kept, from players who need not have been near: a weapon or armor
+				// is taken out of our world only by a live report.
+				if (catchUpPickups.contains(a_refId) && !LootScope::CatchUpTakes(facts.kind)) {
+					++catchUpGearKept;
+					return true;
+				}
 				break;
 			case LootScope::Scope::kPersonal:
 				++personalSkipped;
@@ -3318,6 +3357,7 @@ namespace WorldSync
 			done += RetryContainer(a_id, a_inWorld);
 			if (pendingPickups.contains(a_id) && TryApplyPickup(a_id, a_inWorld)) {
 				pendingPickups.erase(a_id);
+				catchUpPickups.erase(a_id);
 				++done;
 			}
 			if (const auto it = pendingRefStates.find(a_id); it != pendingRefStates.end() && TryApplyRefState(it->second, a_inWorld)) {
@@ -3486,14 +3526,22 @@ namespace WorldSync
 	namespace
 	{
 		// The Apply* entry points, with CanApply() worked out by the caller (once for a whole world state).
-		void OfferPickup(std::uint32_t a_refId, bool a_inWorld)
+		// a_catchUp: named by a world state, not a live report (catchUpPickups). One still waiting from a live report stays live.
+		void OfferPickup(std::uint32_t a_refId, bool a_inWorld, bool a_catchUp = false)
 		{
 			if (!IsShareableRef(a_refId)) {
 				return;
 			}
 			pickedUpKnown.insert(a_refId);
+			if (!a_catchUp) {
+				catchUpPickups.erase(a_refId);
+			} else if (!pendingPickups.contains(a_refId)) {
+				catchUpPickups.insert(a_refId);
+			}
 			if (!TryApplyPickup(a_refId, a_inWorld)) {
 				pendingPickups.insert(a_refId);
+			} else {
+				catchUpPickups.erase(a_refId);
 			}
 		}
 
@@ -3676,7 +3724,7 @@ namespace WorldSync
 			REX::WARN("WorldSync: the server's log ends at #{}; let go of {} waiting container changes numbered past it", a_state.containerFirstIndex, letGo);
 		}
 		for (const auto id : a_state.pickedUp) {
-			OfferPickup(id, inWorld);
+			OfferPickup(id, inWorld, true);
 		}
 		for (const auto& state : a_state.refStates) {
 			OfferRefState(state, inWorld);
@@ -4282,6 +4330,7 @@ namespace WorldSync
 		spawnHealths.Clear();
 		nextSpawnHealthTry = {};
 		pendingPickups.clear();
+		catchUpPickups.clear();
 		pickupUnplacedSince.clear();
 		pickedUpKnown.clear();
 		hitLastFrame.clear();
@@ -4384,9 +4433,9 @@ namespace WorldSync
 		// personal= means what it did in 0.8.5: other players' personal items left alone (pickups and loot).
 		// The player's own moves kept here are personalSent= and, by what held the item, holderDropped=.
 		const auto  holderDropped = loot.KeptSent(Scope::kPerPlayer) + loot.KeptSent(Scope::kVendor) + loot.KeptSent(Scope::kNotYetDead) + loot.KeptSent(Scope::kUnsupported);
-		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} watched={} linked={} acts={}/{}/{} states={}/{} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
+		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} catchUpGearKept={} watched={} linked={} acts={}/{}/{} states={}/{} locksRefused={} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
-			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, corpsesMoved, pendingRefStates.size(),
+			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
 		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,

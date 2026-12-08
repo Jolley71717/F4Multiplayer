@@ -166,6 +166,16 @@ namespace LootScope
 		return IsPersonal(a_item, Direction::kTake) ? Scope::kPersonal : Scope::kShared;
 	}
 
+	// Whether a shared pickup a catch-up names (a world state after a join or a load: every pickup the session kept, by
+	// whoever reported it, with no one there to judge it by) is taken out of our world too. Not a weapon or armor: those
+	// go only with a live report, when the picker's stand-in is in the world with it. At worst one stays where a friend
+	// took theirs in a world we didn't have loaded (two copies of a gun); taken, a report from anywhere could empty every
+	// display case and armor stand in our world for good.
+	constexpr bool CatchUpTakes(Item a_kind)
+	{
+		return a_kind != Item::kWeapon && a_kind != Item::kArmor;
+	}
+
 	constexpr std::string_view Name(Scope a_scope)
 	{
 		switch (a_scope) {
