@@ -1,0 +1,28 @@
+#pragma once
+
+#include <string>
+
+// A probe of the engine's paired (two-actor) synced animations: kill moves, VATS sync kills, paired furniture enters.
+// Nothing shares them yet; this only logs each one that starts in our game, to learn what a kill move looks like before
+// it is sent: who the two actors are, the idle each process says it is playing, and whether the engine marks a kill
+// move. It changes nothing in the game.
+//
+// Fallout4.exe 1.11.240: 0x140811860 (id 2214431) starts a two-actor synced animation from a request (+08 the first
+// actor, +10 the second, both ACHR; +28 and +30 each one's part, handed to 0x14080C1A0, id 2214402, which adds an actor
+// to the new instance), refusing it if either actor is already marked as in one (ActorState flags2 bit 21). It is called
+// from 0x140CE97A0+DB (id 2231428, the actor's idle start, which the AI process's idle code calls from 13 places) and
+// from 0x140CE9A70+3D (id 2231432, a sibling reached through a pointer). Both calls are hooked; the original runs first
+// and the hook only reads.
+namespace SyncAnimProbe
+{
+	// At plugin load (one shared trampoline stub), with the dev channel on only: a probe, not for players. False when
+	// 1.11.240's calls aren't where they should be.
+	bool Install();
+
+	// The counts and the last few starts, for the syncanims dev command.
+	[[nodiscard]] std::string Describe();
+
+	// Plays an idle on an actor with a target through the AI process (AIProcess::PlayIdle), the way a friend's kill move
+	// would be replayed: for the pairidle dev command. Main thread.
+	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target);
+}

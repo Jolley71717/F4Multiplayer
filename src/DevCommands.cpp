@@ -72,6 +72,7 @@
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
 #include "game/SyncAnimMark.h"
+#include "game/SyncAnimProbe.h"
 #include "game/Storage.h"
 #include "game/StateBuffer.h"
 #include "game/DeathDrops.h"
@@ -5370,6 +5371,32 @@ namespace DevCommands
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
 		// synced animation behind it, as a bad start does, to make a stuck save: the guard clears it at the next game start.
+		// syncanims: paired animations (kill moves, sync kills, paired enters) seen starting, and the last few (SyncAnimProbe.h).
+		std::string SyncAnims(std::string_view)
+		{
+			return SyncAnimProbe::Describe();
+		}
+
+		// pairidle <actorHex> <idleHex> <targetHex>: plays an idle on the actor with the target through its AI process, as a
+		// friend's kill move would be replayed (find kill moves with `idles KillMove`).
+		std::string PairIdle(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex>";
+			if (args.size() != 3) {
+				return usage;
+			}
+			const auto actorRef = LookupRef(args[0]);
+			const auto actor = actorRef ? actorRef->As<RE::Actor>() : nullptr;
+			const auto idleId = ParseHex(args[1]);
+			const auto idle = idleId ? RE::TESForm::GetFormByID<RE::TESIdleForm>(*idleId) : nullptr;
+			const auto target = LookupRef(args[2]);
+			if (!actor || !idle || !target) {
+				return usage;
+			}
+			return SyncAnimProbe::PlayPaired(actor, idle, target);
+		}
+
 		std::string SyncMark(std::string_view a_args)
 		{
 			if (a_args == "set") {
@@ -6018,6 +6045,8 @@ namespace DevCommands
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },
 			Entry{ "syncmark", SyncMark },
+			Entry{ "syncanims", SyncAnims },
+			Entry{ "pairidle", PairIdle },
 			Entry{ "workshop", Workshop },
 			Entry{ "objects", ObjectsCommand },
 			Entry{ "destruct", DestructCommand },
