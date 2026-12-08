@@ -41,12 +41,28 @@ namespace CompanionRules
 	constexpr auto DISMISS_RETRY = std::chrono::seconds(10);
 	constexpr int  DISMISS_TRIES = 3;
 
-	// Our copy of a companion the server says is another player's is dismissed only while that player's stand-in stands
-	// within this of it here (the same cell, or the same worldspace): an owner's companion follows them, and its copy here
-	// is placed where their game has it, so the two are together whenever the owner's word is true. A companion whose
-	// owner is far away, or gone, stays in our aliases until they meet; a recruit reported from nowhere near it dismisses
-	// nothing here.
+	// Our copy of a companion the server says is another player's, while that player is in the session, is dismissed once
+	// their stand-in stands within this of it here (the same cell, or the same worldspace): an owner's companion follows
+	// them, and its copy here is placed where their game has it, so the two are together whenever the owner's word is true.
+	// While they are here but not beside it, it waits, at most OWNER_WAIT, then goes all the same. One whose owner left the
+	// session (held for them) goes as soon as it is due, as before.
 	constexpr float OWNER_BESIDE_COPY = 4096.0f;
+	constexpr auto  OWNER_WAIT = std::chrono::minutes(5);
+
+	// Where the owner the server named stands to our copy, as the game sees it.
+	enum class OwnerAt : std::uint8_t
+	{
+		kBeside,  // their stand-in is beside our copy (OwnerBesideCopy)
+		kAway,    // they are in the session, somewhere else
+		kGone,    // not in the session (or none named)
+	};
+
+	// Whether a due dismissal goes now: beside its owner, its owner gone (or held for them by the server), or waited
+	// OWNER_WAIT for them already.
+	[[nodiscard]] constexpr bool DismissNow(OwnerAt a_owner, bool a_held, Clock::duration a_waited)
+	{
+		return a_held || a_owner != OwnerAt::kAway || a_waited >= OWNER_WAIT;
+	}
 
 	// Where a player's stand-in or our copy stands, as OwnerBesideCopy compares them: an interior cell (worldspace 0) or a
 	// worldspace (cell 0), and where in it.
@@ -272,6 +288,7 @@ namespace CompanionRules
 				}
 				entry->tries = 0;
 				entry->nextDismissAt = a_now + DISMISS_DELAY;
+				entry->dueSince = entry->nextDismissAt;
 				++refusals;
 				return { Verdict::kRefused, a_word.playerId, held };
 			}
@@ -282,18 +299,20 @@ namespace CompanionRules
 		// Dismissing once the call went). None for one its quest alone keeps: no alias holds it.
 		[[nodiscard]] std::optional<Dismissal> DueDismissal(Clock::time_point a_now) const
 		{
-			return DueDismissal(a_now, [](std::uint32_t, std::uint32_t) { return true; });
+			return DueDismissal(a_now, [](std::uint32_t, std::uint32_t) { return OwnerAt::kBeside; });
 		}
 
-		// The same, of those a_ready(npc, owner the server named) lets go now (OwnerBesideCopy): one it holds back waits,
-		// costs no try, and keeps no other from going first.
-		template <class Ready>
-		[[nodiscard]] std::optional<Dismissal> DueDismissal(Clock::time_point a_now, Ready&& a_ready) const
+		// The same, with a_where(npc, owner the server named) saying where that owner stands to our copy (OwnerAt): one whose
+		// owner is here but away waits for them (DismissNow), costs no try meanwhile, and keeps no other from going first.
+		template <class Where>
+		[[nodiscard]] std::optional<Dismissal> DueDismissal(Clock::time_point a_now, Where&& a_where) const
 		{
 			for (const auto& [id, entry] : recruited) {
 				if (entry.refused && !entry.kept && !entry.gaveUp && entry.tries < DISMISS_TRIES && a_now >= entry.nextDismissAt) {
 					const auto owner = owners.find(id);
-					if (a_ready(id, owner != owners.end() ? owner->second.playerId : 0u)) {
+					const auto ownerId = owner != owners.end() ? owner->second.playerId : 0u;
+					const bool held = owner != owners.end() && owner->second.held;
+					if (DismissNow(ownerId != 0 ? a_where(id, ownerId) : OwnerAt::kGone, held, a_now - entry.dueSince)) {
 						return Dismissal{ id, entry.slot, entry.tries + 1 };
 					}
 				}
@@ -385,6 +404,7 @@ namespace CompanionRules
 			int               tries = 0;
 			Clock::time_point reportedAt{};
 			Clock::time_point nextDismissAt{};
+			Clock::time_point dueSince{};  // when its first dismissal fell due (the wait for its owner counts from here: OWNER_WAIT)
 			bool              kept = false;  // as last looked at: its own quest keeps it, no alias (Held::kept)
 		};
 
