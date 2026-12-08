@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-08T10:18:07+00:00",
+ "updated": "2026-12-08T10:18:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5705,7 +5705,8 @@
    "kind": "bug",
    "priority": 1,
    "stage": 2,
-   "note": "Fix built; rig check next."
+   "note": "Fix built (PR open); rig check next.",
+   "pr": 875
   },
   {
    "id": "vfq2",
