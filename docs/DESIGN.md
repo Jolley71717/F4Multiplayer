@@ -284,8 +284,8 @@
   18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
   298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
   across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
-  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
-  them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
+  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default up to 0.29,
+  leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
   D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
   With the walk held (rig, 2026-11-29: found less put 0.8 u, back-steps 0.2%), the glided body stalled on a third of its
   frames and leapt on the next: its steps were taken on the engine frame timer's time, which gives each frame the length
@@ -310,8 +310,8 @@
   ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
   footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
-  our ground already. The defaults (`place`, `let`) stay until the rig has passed glide with `air` on the jump, stairs,
-  slope, ledge and uneven-ground takes.
+  our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
+  film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
   Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
   speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
   with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A

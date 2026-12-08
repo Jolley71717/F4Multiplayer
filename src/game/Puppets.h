@@ -42,7 +42,7 @@ namespace Puppets
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
-	// (as shipped). kGlide: moved along it by a velocity on the engine frame's time, what it is off the path blended out
+	// (as shipped up to 0.29). kGlide, the default: moved along it by a velocity on the engine frame's time, what it is off the path blended out
 	// (MotionDrive.h), put there only on its first frame, after a stall, in a new space or when far off; its legs' Direction
 	// and the engine's movement fields from the way it is drawn going. Every kind of puppet (stand-ins, mirrored NPCs and
 	// companions, creatures) alike. Dev: puppetdrive. Any thread.
