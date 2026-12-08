@@ -4242,6 +4242,32 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
   a status round trip later.
 - The server relays the status as it does any (`handleStatus`) and keeps nothing more: the claim lives and ends with the status.
   Not covered: a quest scene one game plays that holds the other game's player without a dialogue menu (ForeignScene's case).
+- A conversation beats a scene that only holds the NPC (`TalkOwner::KeepsHold`). An NPC in a scene our player is in
+  (`Dialogue::Holds`, a town scene of `PlacedScenes`) is claimed again every 2 s while that lasts, so nobody takes it over
+  mid-scene; but not while a friend's status names it and it is no conversation of ours. A friend's conversation with an NPC
+  our game runs is a conversation with their copy, which runs no AI and says nothing; their game asks for the NPC every 5 s,
+  and the server grants it only 5 s after its runner's last claim, so our 2 s claims kept it ours forever (rig, 2026-11-28:
+  both games put in Vault 81 by the console, Austin's greeting scene Vault81AustinGreet began in both, the host's game ran
+  Austin for its own, and the friend's game sat in Austin's conversation, the dialogue menu up, no key ending it, until it was
+  restarted). The log says "holds our player in a scene, but player N is in a conversation with it". Not a scene of a quest
+  the session shares: that scene is the quest's progress, and with its NPC gone our copy would stall and our own escape (below)
+  would stop it; the friend's conversation is the one let go there, by their escape.
+
+### A conversation our game can't play is ended (src/game/HeldTalk.h, Dialogue.cpp)
+
+The class of the Vault 81 lock: our player held in dialogue by a speaker our game does not run. Whatever keeps the NPC with
+its runner (its own player's scene, a fight, a town scene it plays for the session, a companion's owner, a takeover the server
+refuses), our copy of it says no line, and the conversation can't go on here. So while our player is in dialogue (the dialogue
+menu up, or the engine's dialogue state) and the conversation's speaker is an NPC another game runs (with no speaker, every NPC
+the session shares in our player's scene), for 20 s without a break (`HeldTalk::RELEASE_AFTER`: a takeover that can land has
+landed by then), the conversation is ended as a forced one is (`Dialogue::End(true)`: speaker let go, its scene with our player
+stopped, the reset, the menu hidden last), the scene stopped with it (not the session's own scene, which only a friend's stages
+end), and a stage the stopped scene sets is held back as a foreign scene's is (`ForeignScene::Guard`). The same speaker holding
+our player again within 90 s (a greeting that starts over) is ended after 3 s, unless our player pressed E on it again (the
+whole wait); an end that didn't take is tried every 5 s for as long as the hold lasts. A speaker our game runs, one nobody runs (its own AI here), and one that is no NPC the session shares
+(a terminal, an intercom, a friend's stand-in) are never a reason, nor is anything in the opening (`Story::InOpening`). The log
+says "Dialogue: ending our player's conversation" with the speaker, the scene, its quest and whose game runs it;
+`Dialogue::Describe`'s `heldEnded=` counts them.
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
