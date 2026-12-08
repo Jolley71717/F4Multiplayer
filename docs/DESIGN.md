@@ -619,6 +619,29 @@
   0.6 to 2.8 s on the rig (2026-12-03), and the thigh read saw no swing on a skeleton the watcher's camera did not
   pose. Both are gone (tested in SneakMoveTests).
 - A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
+- What the stand-in carries of its player (src/game/StandInTraits.h; 1.0, `PlayerStatus::crippled`, `veils` and `perks`,
+  new fields at the end of the status, kept by the server for joiners). NPCs and traps of the game that holds the
+  stand-in treat it as their own game treats the player: their Sneak ranks (an enemy that game runs found a friend with
+  every rank as easily as an unskilled one), mines (a friend whose Sneak keeps mines quiet set our copy off, and its
+  report set theirs off) and a crippled leg (they limped, their stand-in walked upright).
+  - Perks: their game tells the perks it has of `StandInTraits::PERKS`, the perks of Fallout4.esm every entry of which
+    is one of the entry points that change how the world treats their owner (CalculateMineExplodeChance 0x03,
+    IgnoreRunningDuringDetection 0x0F, ModDetectionLight 0x2F, ModDetectionMovement 0x30, ModDetectionSneakSkill 0x39)
+    with no script or ability: Sneak 1-4, the Sneak bobblehead's, Covert Operations', StealthBoyBonuses and an unused
+    one, found by a scan of the PERK records of Fallout4.esm and the DLCs. The stand-in is given them (console
+    `addperk`) and they are taken back as their owner loses them (`removeperk`), only those we gave; a perk the status
+    names that is not on the list is never given. Sneak 5 carries a sneaking spell and is left out: a rank 5 sneaker's
+    stand-in hides as rank 4.
+  - Crippled limbs (`Protocol::Limb`: head, torso, each arm, each leg): the stand-in's own limb conditions damaged to 0
+    (`damageav`) and restored (`restoreav`) as the owner's are, so its engine plays the cripple and the limp as for any
+    actor. Its health is held full apart (Puppets' KeepHealthy restores health alone).
+  - Veils (`Protocol::Veil`): Fallout 4 has no Chameleon actor value and a Stealth Boy's chameleon effect runs a script,
+    so neither is put on the stand-in; its Invisibility actor value is set to 1 while the owner has an Invisibility
+    effect, or a Chameleon one and sneaks (a Stealth Boy and chameleon armor work only then), and back to 0 after.
+  - Each change is put on the stand-in once it has its 3D and AI process, and all of it again on a new stand-in.
+  `net status` shows `traits=perks:N,limbs:XX,hidden:B` on a stand-in carrying any; the log says what each change gave
+  (the first 40). Not tested in a game yet: whether the engine runs a perk's detection and mine entry points for a
+  non-player actor, plays the limp from the limb's condition alone, and reads the Invisibility value in detection.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 

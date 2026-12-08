@@ -669,6 +669,12 @@ TEST("property: a status with any level, health and flags reads back as sent, an
 		status.light = random.Chance(0.5);
 		status.powerArmor = random.Chance(0.5);
 		status.lends = random.Chance(0.5);
+		status.crippled = static_cast<std::uint8_t>(random.Int(0, Limb::kAll));
+		status.veils = static_cast<std::uint8_t>(random.Int(0, Veil::kAll));
+		status.perks.resize(random.U32(0, static_cast<std::uint32_t>(MAX_TRAIT_PERKS)));
+		for (auto& perk : status.perks) {
+			perk = random.U32(1, 0x00FFFFFF);
+		}
 		const auto packet = Encode(status, MT::kReportStatus);
 		const auto back = DecodePlayerStatus(packet);
 		REQUIRE(back);
@@ -676,6 +682,7 @@ TEST("property: a status with any level, health and flags reads back as sent, an
 		CHECK(back->health == status.health);
 		CHECK(back->location == status.location && back->cell == status.cell);
 		CHECK(back->downed == status.downed && back->opening == status.opening && back->light == status.light && back->powerArmor == status.powerArmor && back->lends == status.lends);
+		CHECK(back->crippled == status.crippled && back->veils == status.veils && back->perks == status.perks);
 		CHECK(RefusesEveryPrefix(packet, [](auto a_d) { return DecodePlayerStatus(a_d); }));
 		auto hurt = status;
 		hurt.health = static_cast<std::uint8_t>(random.Int(101, 255));
