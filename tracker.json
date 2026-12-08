@@ -1,7 +1,7 @@
 {
  "release": "0.29.8",
  "known_issues": [],
- "updated": "2026-12-08T12:47:07+00:00",
+ "updated": "2026-12-08T12:52:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3259,14 +3259,6 @@
    "stage": 7,
    "note": "",
    "pr": 298
-  },
-  {
-   "id": "hwdqm",
-   "title": "review-label and vet-label workflows fail to start (startup_failure) on every run since 2026-12-03",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": "Label workflows fail to start; labels checked by hand meanwhile"
   },
   {
    "id": "hwwt9",
