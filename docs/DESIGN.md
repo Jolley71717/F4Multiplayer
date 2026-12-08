@@ -3861,7 +3861,7 @@ among them), MQ204 on from the friend's game and Nick's talk (SKIPPED_STARTS), b
 own (SOLO rows with own set): 100 (set by StartQuest) starts Amari's voice-over scene, which sets 120, whose IntroDone
 pauses the first memory with its look on the screen (MQ203Script.PauseMemoryScenes: Apply PausedImod, a blur). Only the
 memory's walk (StartMemory, as the player steps into a memory) and its way out (FinishQuest) take it off, and neither runs
-in a friend's game: up to 0.29.8 that friend's screen stayed blurred for good (Nexus, 2026-12). tools/questscan.ps1
+in a friend's game: up to 0.29.8 that friend's screen stayed blurred for good (Nexus, 2026-12), in every save made since too. After each load, our player in no memory's place and not inside Kellogg's (MQ203 10 done here, 1000 not), the look is taken off (LoungerRescue::PAUSED_LOOK, MemoryLounger). tools/questscan.ps1
 -Imods lists every shared stage that puts an image-space effect on the screen; of the memories' (Kellogg's, the Memory
 Den's, DiMA's) every one is SOLO or a quickstart but DiMA's way out, whose effect needs its player in the memory. MQ203
 1000 is set in a game whose player is in the memory (MQ203 10 done there: their own lounger, or an older version's pull), live or caught up, near or far,
