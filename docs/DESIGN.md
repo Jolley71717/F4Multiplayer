@@ -5143,7 +5143,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   waits for the victim's next AI update) is held for 2.5 s, then reported unless a quest stage
   changed or a location was discovered meanwhile (that XP isn't shared: the quest reaches the others
   by itself); others get `fXpShare` of it through `player.modav experience`. Shares received are
-  credited so they aren't reported again. The server allows each player 10000 shared XP per 10 s.
+  credited so they aren't reported again. The server passes a report on only as far as kills it took from that player
+  cover it (common/XpBook.h: each death it accepted whose killer they are, a spawn's too, covers up to 1500 XP for 30 s;
+  a report that comes before its kill waits 10 s for it), and at most 3000 XP per 10 s. A kill the session never hears
+  of (a runtime NPC no game shares) gives the friends no share.
 - Catch-up XP (common/CatchUpXp.h, game-free and tested; the host's `iCatchUpXp`, `SessionRules::catchUpXp`, protocol
   64, 10 by default): a player below the players' average level (the mean of our level and the levels in the statuses
   of the players here, those in the opening left out) earns `iCatchUpXp` percent more kill XP per level behind, at most
@@ -5182,11 +5185,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   `net status`: `group=x players= writes= rereads=`. Rig-tested 2026-11-10 (damage, restore), the rest not in a game.
 - Time and weather: everyone reports `Calendar::gameHour`, `gameDaysPassed` and
   `Sky::currentWeather` every 5 s; the server passes on only the host's (a player on its machine,
-  else the one there longest). The game keeps GameDaysPassed at midnights passed + hour / 24, so
+  else the lowest-numbered player). The game keeps GameDaysPassed at midnights passed + hour / 24, so
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. Weather is forced only outside in the same worldspace.
+  within the same day. Weather is forced only outside in the same worldspace. With no host's game here (a dedicated
+  server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
+  session's on at most at a sleep's pace (common/ClockPace.h: 48 game hours at once, then a day every ten real minutes;
+  a report past it is passed on moved only as far as that goes).
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our

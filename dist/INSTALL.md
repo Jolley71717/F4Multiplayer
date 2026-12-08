@@ -711,8 +711,10 @@ password (`password -` removes it, `password` says whether one is set) and `help
 Ctrl+C stops the server. `--ban-file PATH` keeps the bans in a file so they outlive the server;
 without it they last until it stops. `--allowed-addresses 203.0.113.7,198.51.100.0/24` lets only those addresses join
 (IPv4 addresses and ranges; this PC always can), and at the console `allowed` lists them masked, `allow <address or range>`
-adds one, `disallow <n>` (or the address) takes one off and `allow all` lets every address join again. Changes at the console
-last until the server stops.
+adds one, `disallow <n>` (or the address) takes one off and `allow all` lets every address join again. The session's
+clock is the lowest-numbered player's; `clock <n>` gives it to player n while they are in, `clock auto` gives it back. The
+others' clocks follow a long sleep within minutes, a day at most every ten minutes. Changes at the console last until the
+server stops.
 
 ## Known limitations (early version)
 
