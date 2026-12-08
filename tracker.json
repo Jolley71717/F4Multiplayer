@@ -1,7 +1,7 @@
 {
  "release": "0.29.9",
  "known_issues": [],
- "updated": "2026-12-08T17:07:16+00:00",
+ "updated": "2026-12-08T23:31:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -460,6 +460,14 @@
    "priority": 2,
    "stage": 1,
    "note": ""
+  },
+  {
+   "id": "2bjii",
+   "title": "A friend's stand-in keeps a landing / arms-out pose for about 3 s after the friend is placed or lands",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Seen on the rig 12-08"
   },
   {
    "id": "2bttn",
@@ -1389,8 +1397,8 @@
    "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Engine path found; probe next (AMD PC)"
   },
   {
    "id": "760z",
@@ -2537,6 +2545,14 @@
    "note": "Fixed and shipped."
   },
   {
+   "id": "dy667",
+   "title": "A large black shape covered part of the host's view at the Vault 111 platform (0.25.0 session; cause unknown, maybe not the mod)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Seen once on the rig 12-08; may not be the mod"
+  },
+  {
    "id": "dyqb",
    "title": "Kill XP is lost (not shared, no catch-up top-up) when a menu that stops the game opens during the victim's fall",
    "kind": "bug",
@@ -2803,8 +2819,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fix reviewed at 50c44882; rig before/after film next",
+   "stage": 1,
+   "note": "Rig film 12-08: still jitters on jumps and ledges in 0.29.9; back to the fix",
    "pr": 697
   },
   {
@@ -5032,8 +5048,8 @@
    "title": "Check: WorkshopNPCFaction on a friend's copies may let the friend assign the owner's settler to their workshop",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "reviewed; rig session running",
+   "stage": 5,
+   "note": "Merged to main (PR 673); ships in the next release",
    "pr": 673
   },
   {
