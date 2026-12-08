@@ -1442,6 +1442,56 @@ public static class MoveScan
     }
 }
 
+// The shared quests' stages that put an image-space effect on the player's screen (-Imods): a stage whose fragment, a
+// script function it calls, a stage it sets or a scene it starts (walked as -Moves walks them, MoveScan.Walk with Scenes)
+// applies an ImageSpaceModifier (Apply, ApplyCrossFade, PopTo) or puts the HUD in memory mode
+// (Game.SetInsideMemoryHUDMode(true)). One that is timed fades by itself; one that holds (Kellogg's memory's PausedImod,
+// which only MQ203Script.PauseMemoryScenes(false) and FinishQuest remove) stays on until a script removes it, and a
+// friend's game that runs the stage but never the memory's way out keeps it for good: StageRules.h's SOLO rows (a
+// memory's way in and its own stages) were checked against this list, and tests/StageRulesTests.cpp holds what it found.
+// One line per stage: file, quest, stage, quest name, the first chain found to an effect. Over-counted where a branch is
+// decided at run time (DLC03:MQ04Script.EnterVR(false) applies its exit effect only where VRActive); what it does not see
+// is as -Moves (a scene started by dialogue or a package, a call through an untyped variable).
+public static class ImodScan
+{
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+
+    static string Direct(List<GearScan.Instr> a_code)
+    {
+        foreach (var i in a_code)
+        {
+            if (i.Op == 23 && i.Args.Count > 1 && (Is(i.Args[0], "Apply") || Is(i.Args[0], "ApplyCrossFade") || Is(i.Args[0], "PopTo")))
+                return i.Args[0] + " " + i.Args[1].Replace("::", "").Replace("_var", "");
+            if (i.Op == 25 && i.Args.Count > 3 && Is(i.Args[0], "game") && Is(i.Args[1], "SetInsideMemoryHUDMode") && Is(i.Args[3], "True"))
+                return "SetInsideMemoryHUDMode(true)";
+        }
+        return null;
+    }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var walk = new MoveScan.Walk { Direct = Direct, Scenes = true };
+        var lines = new SortedSet<string>();
+        for (int file = 0; file < MoveScan.perFile.Count; file++)
+        {
+            foreach (var quest in MoveScan.perFile[file].Values)
+            {
+                if (QuestScan.Shared(quest, file) == "not shared") continue;
+                foreach (var st in MoveScan.Fragments(file, quest.Id).Keys)
+                {
+                    var why = walk.Stage(file, quest, st);
+                    if (why != null) lines.Add(string.Format("{0} {1:X6} {2,5} {3,-34} {4}", file, quest.Id & 0xFFFFFF, st, quest.Edid, why));
+                }
+            }
+        }
+        var sb = new StringBuilder();
+        foreach (var l in lines) sb.AppendLine(l);
+        sb.AppendLine(string.Format("# {0} shared stages put an image-space effect on the screen", lines.Count));
+        return sb.ToString();
+    }
+}
+
 // The enable parents (a reference some placed reference names in its XESP) that a script of the game's own turns off
 // somewhere: what src/game/DisabledParents.h holds (tools/questscan.ps1 -DisabledParents writes it). Read from the
 // official plugins found (Fallout4.esm and the add-ons) and their script archives. A script turns a reference off when

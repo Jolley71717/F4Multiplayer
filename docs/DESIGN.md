@@ -3857,16 +3857,22 @@ memory's progress in their game then came from the lounger player's stages, and 
 (FinishQuest), was set only beside that player as a mover (a player in the memory's cell is rarely beside them as the
 stage comes; caught up after a load it was skipped for good): left in the memory without a Pip-Boy, weapons or talk,
 save after save (Nexus, 0.16.0). A friend now gets what a far friend always got: the rest of MQ202 and MQ203 (no move
-among them), MQ204 on from the friend's game and Nick's talk (SKIPPED_STARTS). MQ203 1000 is set in a game whose player
-is in the memory (MQ203 10 done there: their own lounger, or an older version's pull), live or caught up, near or far,
+among them), MQ204 on from the friend's game and Nick's talk (SKIPPED_STARTS), but for MQ203 100 and 120, the memory's
+own (SOLO rows with own set): 100 (set by StartQuest) starts Amari's voice-over scene, which sets 120, whose IntroDone
+pauses the first memory with its look on the screen (MQ203Script.PauseMemoryScenes: Apply PausedImod, a blur). Only the
+memory's walk (StartMemory, as the player steps into a memory) and its way out (FinishQuest) take it off, and neither runs
+in a friend's game: up to 0.29.8 that friend's screen stayed blurred for good (Nexus, 2026-12). tools/questscan.ps1
+-Imods lists every shared stage that puts an image-space effect on the screen; of the memories' (Kellogg's, the Memory
+Den's, DiMA's) every one is SOLO or a quickstart but DiMA's way out, whose effect needs its player in the memory. MQ203
+1000 is set in a game whose player is in the memory (MQ203 10 done there: their own lounger, or an older version's pull), live or caught up, near or far,
 whatever else holds stages (the log: "setting ... this player is in the memory ..., and it brings them out and gives
 back their controls"). A joiner's save left in the memory is brought out at its next join (the host's baseline carries
 the host's 1000). A host's save left in the memory (pulled in by a joiner's lounger under an older version) is brought out
 only while the server's session still holds the joiner's 1000 (a joiner sends no baseline): with a new or reset session
 file it stays in, and the console's `setstage 229EA 1000` brings that player out. In a game that isn't in the memory it is
 skipped ("it brings the player out of a memory, and this player isn't in it (SOLO)"): it would sit the player on the
-lounger and play the memory's exit. There, where the friend's first stage of MQ203 after its 10 started the quest (live
-its 100, which MQ203Script.StartQuest sets about 4 s before its 20; caught up, its 20), the way out still ends it
+lounger and play the memory's exit. There, where the friend's first stage of MQ203 after its 10 started the quest (its 20,
+which MQ203Script.StartQuest sets about 4 s after its 100), the way out still ends it
 (StageRules::ClosesOutside, QuestSync's CloseMemoryHere): 1000 marked done without its script, its log entries in the
 journal, the objectives still shown completed and the quest completed ("closes the memory's quest here, whose player
 isn't in it"), so the memory's objectives don't stay in the Pip-Boy, as they did for a far friend up to 0.18; an older
