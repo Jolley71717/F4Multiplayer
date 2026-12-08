@@ -1,7 +1,7 @@
 {
  "release": "0.29.7",
  "known_issues": [],
- "updated": "2026-12-08T10:18:53+00:00",
+ "updated": "2026-12-08T10:32:00+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4230,6 +4230,14 @@
    "stage": 7,
    "note": "Fixed in 0.9.0 for alt-tabbing out of the game.",
    "desc": "With bRunInBackground on, pressing Alt to tab out could make the character shoot at clicks meant for another window, because the game kept reading the mouse and keys while unfocused. 0.9.0 stops the game reading input while its window is not in front. A click that brings the game back to the front is not counted."
+  },
+  {
+   "id": "mlz6j",
+   "title": "0.29.8-rc1: the VM player can't get into or out of power armor (E and console)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 1,
+   "note": "Bisecting #869 vs #872 on the rig"
   },
   {
    "id": "mnss",
