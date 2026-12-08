@@ -275,6 +275,8 @@ namespace StageRules
 		{ 0, 0x0229EA, 7, kMoves | kDebug, 0 },  // FadeOutGame (by 10) [a quickstart]
 		{ 0, 0x0229EA, 8, kMoves | kDebug, 0 },  // FadeOutGame (by 10) [a quickstart]
 		{ 0, 0x0229EA, 10, kMoves, 100 },  // MQ203Script.StartQuest: into the memory
+		{ 0, 0x0229EA, 100, 0, 0 },  // starts Amari's voice-over scene, which sets 120 (a SOLO row only: no move)
+		{ 0, 0x0229EA, 120, 0, 0 },  // IntroDone: the memory's paused look (PausedImod) on the screen (a SOLO row only: no move)
 		{ 0, 0x0229EA, 1000, kMoves, 111 },  // MQ203Script.FinishQuest: out of it, back on the lounger
 		{ 0, 0x0229EC, 5, 0, 10 },  // MQ207
 		{ 0, 0x0229EC, 10, 0, 1 },
@@ -1078,8 +1080,15 @@ namespace StageRules
 	// out (inside*) is set in a game that is in the memory (its way in done here, by the player's own lounger or a
 	// version before this), whatever else: live or caught up, near or far; it brings the player out onto the lounger and
 	// gives the controls back. In a game that isn't, it is skipped as the way in is (it would sit the player on the
-	// lounger, play the memory's exit and set MQ204 10, which comes from the friend's game anyway). Sorted by file, quest
-	// and stage.
+	// lounger, play the memory's exit and set MQ204 10, which comes from the friend's game anyway). Two of the memory's own
+	// stages are the lounger player's too (own): StartQuest sets 100, which starts Amari's voice-over scene, which sets 120,
+	// whose IntroDone pauses the first memory with its look (MQ203Script.PauseMemoryScenes(MemoryA, true, true): Apply
+	// PausedImod, the blur). Only PauseMemoryScenes(.., false, true), when the player walks into a memory's trigger
+	// (StartMemory), and the way out (FinishQuest) remove it. Shared, they ran in the friend's game too, which never walks the
+	// memory nor runs its way out (skipped, above): the friend's screen stayed blurred for good (Nexus, 2026-12). So neither is
+	// set from a friend's game; MQ203 starts there at its 20 instead (tools/questscan.ps1 -Imods: every shared stage that puts
+	// an image-space effect on the screen; of the memories' only these two hold one that the way out takes off, and
+	// tests/StageRulesTests.cpp checks each of the list against these rows). Sorted by file, quest and stage.
 	//
 	// The Memory Den's own memory (FFGoodneighbor01, Irma's lounger, before Nick is found) is the same pattern with its way
 	// out unshared. 30 (the player sits down: the lounger's alias, DefaultAliasOnActivate) takes the movement, the menus and
@@ -1129,6 +1138,8 @@ namespace StageRules
 		{ 0, 0x0229E9, 200, 0, 0, 0, 0 },                    // starts the scene MQ202_010_MemoryLounger, a phase of which sets 300
 		{ 0, 0x0229E9, 300, 0, 0, 0, 0 },                    // the lounger: sets MQ203 10 (and starts Nick's talk after the memory)
 		{ 0, 0x0229EA, 10, 0, 0, 0, 0 },                     // MQ203Script.StartQuest: into Kellogg's memory, the Pip-Boy, weapons and talk taken
+		{ 0, 0x0229EA, 100, 0, 0, 0, 0, true },              // (StartQuest) Amari's voice-over scene: sets 120
+		{ 0, 0x0229EA, 120, 0, 0, 0, 0, true },              // IntroDone: PauseMemoryScenes(MemoryA, true, true) puts PausedImod on the screen
 		{ 0, 0x0229EA, 1000, 0x0229EA, 10, 0x0229E9, 160 },  // MQ203Script.FinishQuest: out of it onto the lounger, all given back
 		{ 0, 0x108EC0, 30, 0, 0, 0, 0 },                     // FFGoodneighbor01: the player sat in the den's lounger, controls taken, the lounger scene (sets 40)
 		{ 0, 0x108EC0, 40, 0, 0, 0, 0 },                     // MemorySequence 10: into the memory
@@ -1289,8 +1300,9 @@ namespace StageRules
 	//
 	// The memory's own stages (a row's stages up to memoryTo) are its player's alone the other way too: a game whose way in
 	// isn't done never reports one that it did by itself (OthersMemory). There the quest runs only because a friend's stage
-	// started it, and its stages' scripts start that game's own copies of the memory's scenes (MQ203 100 Amari's
-	// voice-over, 120 IntroDone, 140 InitializeAllScenes, the walk's MakeMemoryVisible; MQ204 10 Amari's wake-up scene).
+	// started it, and its stages' scripts start that game's own copies of the memory's scenes (MQ203 140
+	// InitializeAllScenes, the walk's MakeMemoryVisible; MQ204 10 Amari's wake-up scene; up to 0.29.8 MQ203 100 Amari's
+	// voice-over and 120 IntroDone too, SOLO since: 120 left the memory's paused look on that game's screen).
 	// They run with nobody in them and set the memory's next stages on their own clock. A rig run had a friend's game set
 	// MQ203 120 about 9 s after the host's 100, and 320, 420 and 520 about 4 s after the host's 300, 400 and 500: past the
 	// 3 s in which a stage counts as a script's reaction to a friend's, so they were reported, and the lounger player's game

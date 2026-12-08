@@ -25,6 +25,7 @@
 #include "SessionBuilds.h"
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
+#include "StageAuthority.h"
 #include "StorageBook.h"
 #include "TokenBucket.h"
 #include "VersionCheck.h"
@@ -157,6 +158,13 @@ namespace
 	// is shared and saved with the session; a client making them up could otherwise empty the map.
 	constexpr double DEATH_BURST = 60.0;
 	constexpr double DEATHS_PER_SECOND = 2.0;
+	// New quest stages one joiner's game may add to the session (one the session has already costs nothing): what a game
+	// holds back while it isn't welcomed and sends at once when it is (LinkOutbox::Outbox::MAX_UNSENT, 1024), then two a
+	// second, far past what play sets (a quest's script sets a few at a time). The host's own game has none: its story is
+	// the session's, all of it reported as its server welcomes it. A stage is kept for the session and set in every game
+	// that shares its quest, so the budget keeps a joiner's pace of new stages to play's own.
+	constexpr double QUEST_STAGE_BURST = 1024.0;
+	constexpr double QUEST_STAGES_PER_SECOND = 2.0;
 	// All joiners together, on top of each one's own: a client that leaves and comes back as someone new
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
@@ -286,13 +294,15 @@ namespace
 		TokenBucket explosions;
 		TokenBucket deaths;
 		TokenBucket stageExplosions;  // destructible stages' own, relayed with the stage (handleDestruction)
+		TokenBucket questStages;      // new quest stages a joiner's game adds to the session (handleQuestStage)
 
 		RateBudget() :
 			RateBudget(1.0)
 		{}
 		explicit RateBudget(double a_share) :
 			explosions(a_share * EXPLOSION_BURST, a_share * EXPLOSIONS_PER_SECOND), deaths(a_share * DEATH_BURST, a_share * DEATHS_PER_SECOND),
-			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND)
+			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND),
+			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND)
 		{}
 	};
 
@@ -487,6 +497,17 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 
 	options = a_options;
 
+	// The host's token for this run: a hosted server never runs without one (HostToken).
+	hostToken.fill(0);
+	hasHostToken = false;
+	if (options.hostIdentity != 0) {
+		if (!JoinProof::Random(hostToken)) {
+			log("server: the host's token could not be made; the server does not start");
+			return false;
+		}
+		hasHostToken = true;
+	}
+
 	// The allowed addresses: an entry that can't be read is left out and said, never read as everyone; a list with none
 	// that can be read is refused (it would let in nobody, and a host who wrote one meant to let somebody in).
 	const auto allow = AddressAllowList::Parse(options.allowedAddresses);
@@ -532,6 +553,11 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 		log(std::format("server: group VATS slow motion on: while anyone is in VATS, every game runs at x{:.2f}", group));
 	}
 	return true;
+}
+
+std::span<const std::uint8_t> Server::HostToken() const
+{
+	return hasHostToken ? std::span<const std::uint8_t>{ hostToken } : std::span<const std::uint8_t>{};
 }
 
 void Server::Stop()
@@ -582,6 +608,17 @@ void Server::Run()
 	// saved session's, or the first player's load order, with every later joiner's other plugins added after it.
 	std::vector<std::string>                  sessionTable;
 	std::uint64_t                             sessionTableVersion = 0;  // moves on with every change to it
+	// The table as a quest's plugin is named by it (questOf), made again when the table changes.
+	FormIds::Table                            questTable;
+	std::optional<std::uint64_t>              questTableVersion;
+	// A quest's form ID in the session's numbering, named by its plugin (StageAuthority: what the server takes of a quest).
+	const auto questOf = [&](std::uint32_t a_quest) {
+		if (questTableVersion != sessionTableVersion) {
+			questTable = FormIds::Table::Of(sessionTable);
+			questTableVersion = sessionTableVersion;
+		}
+		return StageAuthority::QuestOf(questTable, a_quest);
+	};
 	std::uint64_t                             sessionId = NewSessionId();
 	// The password as clients can send it (the wire format caps its length). The host can change it (HostCommand).
 	auto password = options.password.substr(0, Protocol::MAX_PASSWORD_LENGTH);
@@ -899,10 +936,22 @@ void Server::Run()
 					kept = trap;
 				}
 			}
-			questStages = saved->questStages;
+			// What no game in play reports goes (StageAuthority::KeptOnLoad: an older server took any stage and kept it).
+			questStages.clear();
 			questStageKeys.clear();
-			for (const auto& stage : questStages) {
+			std::size_t questStagesLeftOut = 0;
+			for (const auto& stage : saved->questStages) {
+				if (!StageAuthority::KeptOnLoad(questOf(stage.quest), stage.stage)) {
+					++questStagesLeftOut;
+					continue;
+				}
+				questStages.push_back(stage);
 				questStageKeys.insert(questKey(stage));
+			}
+			if (questStagesLeftOut != 0) {
+				log(std::format("server: the saved session had {} quest stage(s) no game in play reports (a developer's quickstart, the opening, a quest that "
+				                "isn't shared by its stages); left out",
+					questStagesLeftOut));  // the file keeps them until the session's next save; each load leaves them out again
 			}
 			worldTime = saved->worldTime;
 			for (const auto& [ref, flags] : saved->markers) {
@@ -1958,14 +2007,22 @@ void Server::Run()
 			reject(a_player, VersionCheck::Refusal(verdict == VersionCheck::Verdict::kHostOlder, ours, theirs));
 			return;
 		}
-		// The host's own game: the game this server runs in, by its identity, connecting from this machine.
-		// The identity alone isn't enough (it isn't a secret), and nor is the address: a bot or a tunnel to
-		// another PC connects from this machine too.
+		// The host's own game: the game this server runs in, by its identity, connecting from this machine, with this run's
+		// host token in its hello's proof (HostToken: only that game, in this process, holds it). The identity alone isn't
+		// enough (it isn't a secret), and nor is the address: a bot or a tunnel to another PC connects from this machine too.
 		const bool local = options.hostIdentity != 0 && hello->identity == options.hostIdentity &&
-		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key));
+		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key)) && hasHostToken &&
+		                   JoinProof::Equal(hello->proof, hostToken);
 		// Another connection from this machine is a joiner by address whose real address is unknown (LOOPBACK_SOURCE).
 		if (!local && a_player.source == 0 && a_player.transportId == 0 && transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key))) {
 			a_player.source = LOOPBACK_SOURCE;
+		}
+		// The host's identity is the host's game's alone: any other hello with it is refused here, before anything is
+		// looked up or changed for it (no player ID, no connection dropped, no question to the host).
+		if (!local && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
+			log(std::format("server: refused {}: it says it is the host's game, but isn't", describe(a_player.key)));
+			reject(a_player, HOST_IDENTITY_REFUSAL);
+			return;
 		}
 		const auto now = Clock::now();
 		// Too many wrong passwords from this address lately: nothing else is said to it.
@@ -2005,11 +2062,15 @@ void Server::Run()
 				return;
 			}
 		}
-		if (!password.empty() && !a_player.passwordOk) {
+		// The host's own game holds the password: it is never asked for it.
+		if (local) {
+			a_player.passwordOk = true;
+		}
+		if (!local && !password.empty() && !a_player.passwordOk) {
 			const auto bytes = [](const std::string& a_text) { return std::span<const std::uint8_t>{ reinterpret_cast<const std::uint8_t*>(a_text.data()), a_text.size() }; };
 			if (a_player.source == 0 && !hello->password.empty() && hello->proof.empty()) {
-				// Steam's own connection is private, and nothing readable leaves this machine on a loopback one: the password
-				// as typed does for those.
+				// Steam's own connection is private: the password as typed does for it (the host's own game, the other
+				// connection without a source, is never asked).
 				if (!JoinProof::Equal(bytes(hello->password), bytes(password))) {
 					log(std::format("server: wrong password from {}", describe(a_player.key)));
 					reject(a_player, "Wrong password");
@@ -5459,13 +5520,26 @@ void Server::Run()
 		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
 			return;
 		}
+		// What no game in play reports, or none but the host's (StageAuthority): taken from nobody else, kept for nobody,
+		// and no turn-in of it either.
+		if (const auto refusal = StageAuthority::Judge(questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
+			refusedOnce(a_player, std::format("quest stage ({})", StageAuthority::Why(refusal)), std::format("{:08X} stage {}", stage->quest, stage->stage));
+			return;
+		}
+		const auto now = Clock::now();
+		const bool known = questStageKeys.contains(questKey(*stage));
+		// A joiner's new stages within their budget and all joiners' (QUEST_STAGE_BURST); one the session has costs nothing.
+		if (!known && !a_player.local && !spend(a_player, &RateBudget::questStages, now)) {
+			refusedOnce(a_player, "quest stages past their budget", std::format("{:08X} stage {} (and any more until it refills)", stage->quest, stage->stage));
+			return;
+		}
 		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
 		// report of it the session kept.
-		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, Clock::now());
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
 		if (!withinShare(a_player, kQuestStages)) {
 			return;
 		}
-		if (questStageKeys.contains(questKey(*stage))) {
+		if (known) {
 			// Kept already: the first report stays, but one kept bare (a session from before stages carried globals,
 			// Protocol 70, or a reporter whose game lacked one) takes the globals a later report of it carries, so a
 			// joiner's game sets it as the chooser's instead of skipping it. Not told to those in the session (they
@@ -5508,6 +5582,11 @@ void Server::Run()
 		if (!start) {
 			return;
 		}
+		// A settlement attack's run is the host's game's alone to share (StageAuthority::TakesRadiantStart).
+		if (!StageAuthority::TakesRadiantStart(questOf(start->quest), a_player.local)) {
+			refusedOnce(a_player, "settlement attack's run (only the host's game shares one)", std::format("{:08X}", start->quest));
+			return;
+		}
 		start->playerId = a_player.id;  // the run's origin
 		broadcast(Protocol::Encode(*start, Protocol::MessageType::kRadiantStarted), true, a_player.key);
 	};
@@ -5518,6 +5597,13 @@ void Server::Run()
 		}
 		auto stage = Protocol::DecodeRadiantStage(a_data);
 		if (!stage) {
+			return;
+		}
+		// A stage of a settlement attack's run only of the host's game's run (StageAuthority::TakesRadiantStage): each game
+		// that follows it reports its stages too. The host's game's player ID is its identity's, here now or not.
+		if (const auto host = options.hostIdentity != 0 ? identities.find(options.hostIdentity) : identities.end();
+			!StageAuthority::TakesRadiantStage(questOf(stage->quest), stage->origin, host != identities.end() ? host->second : 0)) {
+			refusedOnce(a_player, "stage of a settlement attack's run that isn't the host's game's", std::format("{:08X} stage {} of player {}'s run", stage->quest, stage->stage, stage->origin));
 			return;
 		}
 		stage->playerId = a_player.id;
