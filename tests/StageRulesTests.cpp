@@ -438,11 +438,12 @@ TEST("stage rules: Kellogg's memory is the lounger's player's alone (SOLO): a fr
 	CHECK(std::ranges::adjacent_find(SOLO, {}, proj) == std::end(SOLO));
 	for (const auto& row : SOLO) {
 		// Every row is a move the scan found (kMoves), shared as any other but for this table: no quickstart, payment or
-		// bridge. A memory's own stage that moves nobody (the Memory Den's 45, which gives back 30's controls) has a row of
-		// no flag, for Judge to find it by.
+		// bridge. A memory's own stage that moves nobody (the Memory Den's 45, which gives back 30's controls; MQ203 100 and
+		// 120, the first memory's paused look) has a row of no flag, for Judge to find it by.
 		const auto rule = StageRules::Find(static_cast<File>(row.file), row.quest, row.stage);
 		REQUIRE(rule);
-		CHECK(rule->flags == (row.own && row.stage == 45 ? 0 : kMoves));
+		const bool movesNobody = row.own && ((row.quest == 0x108EC0 && row.stage == 45) || (row.quest == 0x0229EA && (row.stage == 100 || row.stage == 120)));
+		CHECK(rule->flags == (movesNobody ? 0 : kMoves));
 		CHECK(FindSolo(rule) == &row);
 		CHECK(std::string_view{ WhySkipped(rule) }.find("SOLO") != std::string_view::npos);
 		// A way out names a way in of the same table, and a door that is one too; a way in or a memory's own names neither.
@@ -532,6 +533,105 @@ TEST("stage rules: Kellogg's memory is the lounger's player's alone (SOLO): a fr
 
 	CHECK(!FindSolo(Find(0x0229EA, 0)));  // MQ203's quickstart: kDebug, skipped as one
 	CHECK(!FindSolo(Find(0x0229E9, 300, File::kCoast)));
+}
+
+TEST("stage rules: Kellogg's memory's paused look (MQ203 100 and 120) is never put on a friend's screen, which no way out would clear")
+{
+	using namespace StageRules;
+	// tools/questscan.ps1 -Imods: MQ203 100 starts Amari's voice-over scene, which sets 120, whose IntroDone calls
+	// MQ203Script.PauseMemoryScenes(MemoryA, true, true): Apply PausedImod. Only the memory's walk (StartMemory unpauses
+	// with the look off) and its way out (1000, FinishQuest: remove PausedImod) take it off, and neither ever runs in a
+	// friend's game (1000 is skipped where the player isn't inside). Shared, the friend's screen stayed blurred for good
+	// (Nexus, 2026-12). Both are the memory's own (SOLO), skipped in every situation, near the lounger or far, live or
+	// caught up, offered, inside or not.
+	for (const std::uint16_t stage : { 100, 120 }) {
+		const auto rule = Find(0x0229EA, stage);
+		REQUIRE(rule);
+		CHECK(rule->flags == 0);
+		const auto row = FindSolo(rule);
+		REQUIRE(row);
+		CHECK(row->own);
+		CHECK(row->insideQuest == 0);
+		CHECK(std::string_view{ WhySkipped(rule) }.find("part of a memory") != std::string_view::npos);
+		CHECK(Judge(rule, { .sharedStory = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .followable = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true, .followable = true, .offered = 5s }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .inside = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = true, .inMemory = true }) == Verdict::kSkip);
+		CHECK(Judge(rule, { .sharedStory = false, .live = true, .nearFriend = true }) == Verdict::kSkip);
+	}
+	// The rest of the memory still reaches the friend, as before: 20 (which starts MQ203 there now that 100 is skipped, and
+	// sets MQ202 310), 140 (InitializeAllScenes: pauses the other memories with no look) and the walk's exits.
+	for (const std::uint16_t stage : { 20, 140, 200, 220, 900, 920, 1100 }) {
+		CHECK(!FindSolo(Find(0x0229EA, stage)));
+		CHECK(Judge(Find(0x0229EA, stage), { .sharedStory = true }) == Verdict::kSet);
+	}
+
+	// Every shared stage the scan found putting an image-space effect on the screen, by its fragment or what it reaches
+	// (-Imods, in its order: file, quest, stage), and what keeps it off a screen that would keep it. A memory's (Kellogg's,
+	// the Memory Den's, DiMA's) is SOLO or a quickstart: its effect is taken off only by that memory's own walk or way out,
+	// which runs only in its player's game. DiMA's way out (DLC03MQ04_05 350) is the one memory stage that is neither: its
+	// EnterVR(false) applies the exit's effect only where that memory's VRActive (the player is in it) and is a kMoves row
+	// that waits while the player is in a memory (kMemoryWaits). The rest are timed effects that fade by themselves, set
+	// only beside the friend who did them (kMoves): the Pip-Boy's (MQ102 4), the ending's fade (MQ302 850) and the
+	// opening's cryo wake (MQ101 0, which MQ101TVStation and MQ101SanctuaryHills would start again).
+	struct Effect
+	{
+		File          file;
+		std::uint32_t quest;
+		std::uint16_t stage;
+		bool          memory;  // a memory's: its effect stays until the memory's own walk or way out takes it off
+	};
+	constexpr Effect EFFECTS[] = {
+		{ File::kFallout4, 0x01CC2A, 4, false },  // MQ102: PipboyAnimInImod
+		{ File::kFallout4, 0x0229E9, 170, true },  // MQ202: (the lounger scene, MQ203 10) MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0229E9, 200, true },
+		{ File::kFallout4, 0x0229E9, 300, true },
+		{ File::kFallout4, 0x0229EA, 0, true },  // MQ203: (10) MemoryLoungerEnterImod, then PausedImod and the memory HUD
+		{ File::kFallout4, 0x0229EA, 1, true },
+		{ File::kFallout4, 0x0229EA, 2, true },
+		{ File::kFallout4, 0x0229EA, 3, true },
+		{ File::kFallout4, 0x0229EA, 4, true },
+		{ File::kFallout4, 0x0229EA, 5, true },
+		{ File::kFallout4, 0x0229EA, 6, true },
+		{ File::kFallout4, 0x0229EA, 7, true },
+		{ File::kFallout4, 0x0229EA, 8, true },
+		{ File::kFallout4, 0x0229EA, 10, true },
+		{ File::kFallout4, 0x0229EA, 100, true },  // (the voice-over scene, 120) PausedImod
+		{ File::kFallout4, 0x0229EA, 120, true },  // IntroDone: PausedImod
+		{ File::kFallout4, 0x0229EA, 1000, true },  // FinishQuest: MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0229EE, 850, false },  // MQ302: FadetoBlackImod
+		{ File::kFallout4, 0x06B500, 0, true },  // MQ204: (MQ203 1000) MemoryLoungerEnterImod
+		{ File::kFallout4, 0x0BA4F2, 100, false },  // MQ101TVStation: (MQ101 0) pCryoWakeImod
+		{ File::kFallout4, 0x0BA4F2, 150, false },
+		{ File::kFallout4, 0x0BA4F2, 200, false },
+		{ File::kFallout4, 0x0C3309, 91, false },  // MQ101SanctuaryHills: (MQ101 0) pCryoWakeImod
+		{ File::kFallout4, 0x0C3309, 500, false },
+		{ File::kFallout4, 0x108EC0, 30, true },  // FFGoodneighbor01: (MemorySequence 10) MemoryLoungerEnterImod, the memory HUD
+		{ File::kFallout4, 0x108EC0, 40, true },
+		{ File::kCoast, 0x01CBFA, 1, true },  // DLC03MQ04_01: EnterVR(true), DLC03VRWorldEnter
+		{ File::kCoast, 0x01E3FE, 350, true },  // DLC03MQ04_05: EnterVR(false), DLC03VRWorldExit where VRActive
+	};
+	for (const auto& effect : EFFECTS) {
+		const auto rule = Find(effect.quest, effect.stage, effect.file);
+		REQUIRE(rule);
+		const auto solo = FindSolo(rule);
+		if (effect.memory && !(effect.file == File::kCoast && effect.quest == 0x01E3FE)) {
+			CHECK((solo || (rule->flags & kDebug)));
+			CHECK(Judge(rule, { .sharedStory = true, .live = true, .nearFriend = true }) == Verdict::kSkip);  // not even beside the friend
+			CHECK(Judge(rule, { .sharedStory = true }) == Verdict::kSkip);
+			if (solo && solo->insideQuest) {
+				CHECK(Judge(rule, { .sharedStory = true, .inside = true }) == Verdict::kSet);  // a way out: only where its player is in
+			}
+		} else {
+			// A move: set beside the friend who did it (or a bridge, warned), and never while the player is in a memory; a
+			// payment besides, never.
+			CHECK((rule->flags & kMoves));
+			CHECK(Judge(rule, { .sharedStory = true, .live = true, .inMemory = true }) == ((rule->flags & kPays) ? Verdict::kSkip : Verdict::kMemoryWaits));
+		}
+	}
 }
 
 TEST("stage rules: the Memory Den's own memory and DiMA's are their player's alone (SOLO): a friend beside them is never taken in, and nothing of theirs ends a memory under a player in it")

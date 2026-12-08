@@ -1308,11 +1308,15 @@ TEST("sim quests: Kellogg's memory shows no objective, and its stages still reac
 		CHECK(!bob.Quests().Has(MQ202, stage));
 	}
 	CHECK(!bob.Quests().Has(MQ203, 10));
-	// The memory's other stages reach him: its 100 starts it there for the session (its 20, behind 100 by then, is passed;
-	// what its script sets, MQ202 310, came from the host's game as Dangerous Minds' own).
+	// Nor its 100 and 120 (SOLO, the memory's own): 100's voice-over scene sets 120, whose IntroDone puts the first memory's
+	// paused look (PausedImod) on the screen, and only the memory's walk or its way out takes it off, neither of which runs in
+	// his game. The memory's other stages reach him: its 20 starts it there for the session (what its script sets, MQ202
+	// 310, came from the host's game as Dangerous Minds' own too).
+	CHECK(!bob.Quests().Has(MQ203, 100));
+	CHECK(!bob.Quests().Has(MQ203, 120));
 	CHECK((bob.Quests().started == std::vector<std::uint32_t>{ MQ203 }));
 	CHECK(bob.Quests().Of(MQ203).running);
-	CHECK((Done(bob, MQ203) == Stages{ 100, 120, 140, 200, 220, 900, 920 }));
+	CHECK((Done(bob, MQ203) == Stages{ 20, 140, 200, 220, 900, 920 }));
 	CHECK(bob.Quests().Has(MQ202, 310));
 
 	// The host comes out (1000; its script sets MQ204 10, Amari's wake-up scene), and the scene ends (MQ204 5, whose script
@@ -1361,27 +1365,30 @@ TEST("sim quests: a friend's own copies of Kellogg's memory's scenes set its sta
 	REQUIRE((Done(bob, MQ202) == Stages{ 10, 155 }));
 	const auto bobReported = bob.Quests().reported;
 
-	// A rig run's order. The host lies on the lounger and its game sets MQ203 100 (StartQuest), which starts the quest in
-	// Bob's game. Bob's own copy of the memory's scenes then ends ahead of the host's: his game sets 120 (IntroDone) by
-	// itself 9 s after the host's 100 came, then 140, past the 3 s in which a stage counts as a script's reaction.
+	// A rig run's order. The host lies on the lounger and its game sets MQ203 100 (StartQuest). It once started the quest in
+	// Bob's game, and with it his own copy of Amari's voice-over scene, which set 120 (IntroDone) there 9 s later: the
+	// first memory's paused look on his screen, for good. 100 and 120 are the memory's own now (SOLO): never set in his
+	// game, the quest starts there at the host's 20.
 	Reach(host, MQ202, { 160, 170, 200, 300 });
 	s.PlayFor(1s);
 	host.Stage(MQ203, 100);
 	s.PlayFor(9s);
-	REQUIRE(bob.Quests().Has(MQ203, 100));
-	bob.Stage(MQ203, 120);
-	s.PlayFor(4s);
-	bob.Stage(MQ203, 140);
-	s.PlayFor(6s);
-	// None of them reaches the host's game: its player hasn't got there yet.
-	CHECK(!host.Quests().Has(MQ203, 120));
-	CHECK(!host.Quests().Has(MQ203, 140));
+	CHECK(!bob.Quests().Has(MQ203, 100));
+	CHECK(!bob.Quests().Of(MQ203).running);
 
-	// The host walks on to the third memory's exit (300), and Bob's game sets the next memory's 320 by itself 4 s after the
-	// host's 300 came.
-	Reach(host, MQ203, { 20, 120, 140, 200, 220, 300 });
+	// The host's StartQuest sets 20 4 s after its 100: that starts the quest in Bob's game.
+	host.Stage(MQ203, 20);
+	s.PlayFor(5s);
+	REQUIRE(bob.Quests().Has(MQ203, 20));
+	CHECK(bob.Quests().Of(MQ203).running);
+
+	// The host walks on to the third memory's exit (300), and Bob's game sets the next memory's 320 by itself some seconds
+	// after the host's 300 came, past the 3 s in which a stage counts as a script's reaction.
+	Reach(host, MQ203, { 120, 140, 200, 220, 300 });
 	s.PlayFor(5s);
 	REQUIRE(bob.Quests().Has(MQ203, 300));
+	CHECK((Done(bob, MQ203) == Stages{ 20, 140, 200, 220, 300 }));
+	s.PlayFor(4s);
 	bob.Stage(MQ203, 320);
 	s.PlayFor(10s);
 	CHECK(!host.Quests().Has(MQ203, 320));
@@ -1404,7 +1411,7 @@ TEST("sim quests: a friend's own copies of Kellogg's memory's scenes set its sta
 	CHECK(host.Quests().Of(MQ203).running);
 	// Nothing of the memory left Bob's game, its stages set here or held as done before the quest was started.
 	CHECK(bob.Quests().reported == bobReported);
-	CHECK(bob.Quests().othersMemory == 5);  // MQ203 120, 140, 320 and 1100, MQ204 5
+	CHECK(bob.Quests().othersMemory == 3);  // MQ203 320 and 1100, MQ204 5
 
 	// The host's own scene ends; the story goes on in both games.
 	host.Stage(MQ204, 5);
@@ -1437,20 +1444,15 @@ TEST("sim quests: the mirror image: a friend lies on the lounger and the host st
 	REQUIRE((Done(host, MQ202) == Stages{ 10, 155 }));
 	const auto hostReported = host.Quests().reported;
 
-	// Bob lies on the lounger; his game sets MQ203 100, which starts the quest in the host's game and Carol's. The host's
-	// own copy of the memory's scenes ends ahead of Bob's walk: 120 9 s after Bob's 100 came, then 140.
+	// Bob lies on the lounger; his game sets MQ203 100, the memory's own (SOLO): set in neither the host's game nor Carol's,
+	// so neither starts its own copy of Amari's voice-over scene, whose 120 would put the memory's paused look on their screen.
 	Reach(bob, MQ202, { 160, 170, 200, 300 });
 	s.PlayFor(1s);
 	bob.Stage(MQ203, 100);
 	s.PlayFor(9s);
-	REQUIRE(host.Quests().Has(MQ203, 100));
-	host.Stage(MQ203, 120);
-	s.PlayFor(4s);
-	host.Stage(MQ203, 140);
-	s.PlayFor(6s);
-	for (const auto player : { &bob, &carol }) {
-		CHECK(!player->Quests().Has(MQ203, 120));
-		CHECK(!player->Quests().Has(MQ203, 140));
+	for (const auto player : { &host, &carol }) {
+		CHECK(!player->Quests().Has(MQ203, 100));
+		CHECK(!player->Quests().Of(MQ203).running);
 	}
 	// Nobody else was moved or pulled in: the lounger and MQ203 10 are Bob's only (SOLO).
 	CHECK(host.Quests().moved == 0);
@@ -1458,16 +1460,16 @@ TEST("sim quests: the mirror image: a friend lies on the lounger and the host st
 	CHECK(!host.Quests().Has(MQ203, 10));
 
 	// The host loads a save, still outside: its baseline is queued again (QueueBaseline), and carries no MQ203 stage (the
-	// quest isn't started there: its way in isn't done, and it isn't completed), so its 120 and 140 still reach neither.
+	// quest isn't started there: its way in isn't done, and it isn't completed).
 	const auto baselinedBefore = host.Quests().baselined;
 	host.LoadGame(host.SaveGame());
 	s.PlayFor(10s);
 	CHECK(host.Quests().baselined > baselinedBefore);
 	CHECK((Order(bob, MQ203) == std::vector<std::uint16_t>{ 10, 100 }));
-	CHECK((Order(carol, MQ203) == std::vector<std::uint16_t>{ 100 }));
+	CHECK(Order(carol, MQ203).empty());
 
-	// After the load the quest counts as started in the host's game only once a friend's stage starts it there again. Its
-	// copy's 220, done before that, is held (as done before the quest was started), and when Bob's walk starts it there it
+	// The quest counts as started in the host's game only once a friend's stage starts it there. A copy's 220, done before
+	// that, is held (as done before the quest was started), and when Bob's walk starts it there it
 	// is let go and dropped as the memory's, not reported.
 	const auto othersBefore = host.Quests().othersMemory;
 	host.Stage(MQ203, 220);
@@ -1482,7 +1484,7 @@ TEST("sim quests: the mirror image: a friend lies on the lounger and the host st
 	s.PlayFor(10s);
 	// Bob's MQ203 is his own walk, in its own order; Carol has his walk and nothing of the host's copy.
 	CHECK((Order(bob, MQ203) == std::vector<std::uint16_t>{ 10, 100, 20, 120, 140, 200, 220, 300 }));
-	CHECK((Done(carol, MQ203) == Stages{ 100, 120, 140, 200, 220, 300 }));
+	CHECK((Done(carol, MQ203) == Stages{ 20, 140, 200, 220, 300 }));
 
 	// Bob's way out reaches the host and Carol, and closes the memory's quest in both games; MQ204 10 too. Nobody moved.
 	Reach(bob, MQ203, { 900, 920, 1000 });
@@ -1505,9 +1507,9 @@ TEST("sim quests: the mirror image: a friend lies on the lounger and the host st
 		CHECK(!player->Quests().Has(MQ203, 1100));
 	}
 	CHECK(bob.Quests().Of(MQ203).running);
-	// Nothing of the memory left the host's game: MQ203 120, 140, 220, 320 and 1100, MQ204 5.
+	// Nothing of the memory left the host's game: MQ203 220, 320 and 1100, MQ204 5.
 	CHECK(host.Quests().reported == hostReported);
-	CHECK(host.Quests().othersMemory == 6);
+	CHECK(host.Quests().othersMemory == 4);
 
 	// Bob's scene ends: his 5 reaches Carol, whose scene hasn't ended, and is set after 10 there (StageRules::SETS_AFTER),
 	// its script with it (MQ203 1100). In the host's game it is done already.
