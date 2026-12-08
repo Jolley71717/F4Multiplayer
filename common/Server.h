@@ -81,6 +81,9 @@ public:
 		// game has no limit. Generous: a player picks up and kills a few hundred things an hour.
 		std::size_t maxWorldEntriesPerPlayer = 15000;
 		std::size_t maxWorkshopItemsPerPlayer = 10000;
+		// Of those, what one player's game may keep at one settlement (its workbench): every other game places a copy of each
+		// piece there, in one place. Room for a very big settlement (a few thousand pieces); the host's own game has no limit.
+		std::size_t maxWorkshopItemsPerSettlement = 4000;
 		// Objects one player's game may give a kept place to (ObjectMovers::Places) in one server run. Well under its
 		// 2048 (MAX_PLACES): a full Places forgets the place kept longest, so a joiner's made-up objects can't push out
 		// the host's places. Held to at most a quarter of maxObjectPlaces (512) whatever is set (--max-share sets it with

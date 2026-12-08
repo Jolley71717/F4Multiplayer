@@ -296,6 +296,7 @@ namespace WorkshopSync
 		std::uint32_t worldScrapped = 0;  // pieces of the world itself (a settlement's junk) scrapped by someone else
 		std::uint32_t hostsPiecesTaken = 0;  // of those, the host's settlement's own linked pieces, taken out in full (TakeOutHostsPiece)
 		std::atomic<std::uint32_t> worldAsked{ 0 };  // a friend's game: scraps and stores of a settlement's own pieces asked of the host (AskWorld)
+		std::atomic<std::uint32_t> worldEditsRefused{ 0 };  // other players' moves and scraps of our settlements' own pieces not made here (WorldPieceEditApplies)
 		std::uint32_t anchorRefused = 0;  // named something that is no workbench here as their workbench
 		std::uint32_t scrapRefused = 0;   // scraps of the world refused: not junk workshop mode scraps, or outside the build area
 		// Scraps waiting for their workbench's build-area volumes to load (the game can't tell whether the
@@ -1968,6 +1969,7 @@ namespace WorkshopSync
 		RemoteEdits::BuildArea BuildAreaState(const RE::TESObjectREFR& a_bench);
 		// Defined with the shared workshop below.
 		bool HostsReport(std::uint32_t a_player);
+		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move);
 		bool EngineCanStore(RE::TESObjectREFR& a_ref);
 		bool Held(RE::TESObjectREFR& a_ref);
 		void WireKeyAsk(RE::TESObjectREFR& a_copy, bool a_store);
@@ -2022,6 +2024,8 @@ namespace WorkshopSync
 				why = "an enable parent switches it";
 			} else if (SpaceOf(workshop->GetParentCell()) != SpaceOf(ref->GetParentCell())) {
 				why = "not in its workbench's cell or worldspace";
+			} else if (!WorldPieceEditApplies(a_item, *workshop, false)) {
+				why = "our player owns this settlement, and the scrap is not the host's game's";
 			} else {
 				// The host's game's report of a piece linked here to the very workbench it names: its settlement's own piece.
 				const bool hostsPiece = HostsReport(a_item.playerId) && BenchOf(*ref) == workshop;
@@ -2146,14 +2150,15 @@ namespace WorkshopSync
 
 			// Ours of a piece of the world a friend moved, if a friend may move it: one of that workbench's own
 			// workshop items here too (what workshop mode lets a player move: no quest's prop, door or loose
-			// item is linked to a workbench), the same object, standing.
+			// item is linked to a workbench), the same object, standing, and at a settlement whose pieces that
+			// player may arrange here (WorldPieceEditApplies).
 			std::optional<Copy> OwnPiece(const Protocol::WorkshopItem& a_item)
 			{
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				const auto bench = ref ? BenchOf(*ref) : nullptr;
 				if (!base || BaseIdOf(*ref) != a_item.base || !Buildable(base) || ref->IsDisabled() || ref->IsDeleted() || !bench || bench->GetFormID() != a_item.workshop ||
-					!IsWorkbenchAnchor(bench)) {
+					!IsWorkbenchAnchor(bench) || !WorldPieceEditApplies(a_item, *bench, true)) {
 					return std::nullopt;
 				}
 				return MakeCopy(ref->GetHandle(), Clock::now());
@@ -4231,6 +4236,29 @@ namespace WorkshopSync
 		bool EditAllowed()
 		{
 			return HostRules::Get().sharedWorkshopEdit;
+		}
+
+		bool OwnBench(RE::TESObjectREFR* a_bench);
+		bool Serves();
+
+		// Whether another player's move (a_move) or scrap of a piece the settlement of a_bench came with is made here
+		// (RemoteEdits::WorldPieceEditApplies): the host's game's always; anyone's at a settlement our player doesn't own here;
+		// at one we own, a friend's move only while our game hosts and lets friends edit its settlements. Counted and logged
+		// (the first few) when refused.
+		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move)
+		{
+			const auto host = hostId.load();
+			const bool fromHost = host != 0 && a_item.playerId == host;
+			const bool friendsMay = a_move && Serves() && EditAllowed();
+			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), friendsMay)) {
+				return true;
+			}
+			if (worldEditsRefused.fetch_add(1) < 8) {
+				REX::INFO("WorkshopSync: player {}'s {} of {:08X}, a piece settlement {:08X} came with, is not made here: our player owns that settlement and the "
+				          "report isn't the host's game's",
+					a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID());
+			}
+			return false;
 		}
 
 		// Whether our copy with this ID is of one of the host's pieces (under copyIdsLock).

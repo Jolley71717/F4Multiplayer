@@ -636,6 +636,17 @@ namespace RemoteEdits
 		}
 	}
 
+	// Whether another player's move or scrap of a piece a settlement came with (a plugin's reference: the same in every
+	// world, so it is our own piece that moves or goes) is made in our world, live or as a catch-up. A settlement our
+	// player owns in our save is ours to arrange: only the host's game edits its pieces here (its world is the session's),
+	// or a friend when our game hosts and lets friends edit the host's settlements (a_friendsMayEditHere: the shared
+	// workshop handing over, bSharedWorkshopEdit on; asked for moves only, as a friend's scrap there is a request the
+	// host's game performs, and so the host's own report). A settlement that isn't ours here follows whoever edited it.
+	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, bool a_friendsMayEditHere)
+	{
+		return a_fromHost || !a_ourSettlement || a_friendsMayEditHere;
+	}
+
 	// ---- A friend's look (RemotePlayers) --------------------------------------------------------
 
 	// The default stand-in bases: settlers with a fixed look and no factions, one per sex.

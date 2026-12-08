@@ -592,3 +592,15 @@ TEST("remote edits: an NPC's explosion goes off only near our copy of that NPC")
 	CHECK(!SourceNear(NPC, std::nullopt, at));  // our copy is in no cell
 	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, NaN, 10000.0f, 0.0f }, at));
 }
+
+TEST("remote edits: a settlement's own pieces are arranged here by the host's game, or anyone's where the settlement isn't ours")
+{
+	// The host's game: always (its world is the session's), ours or not.
+	CHECK(WorldPieceEditApplies(true, true, false));
+	CHECK(WorldPieceEditApplies(true, false, false));
+	// Another player's, at a settlement our player doesn't own here: followed, as before.
+	CHECK(WorldPieceEditApplies(false, false, false));
+	// ...at one we own: not made, unless our game hosts and lets friends edit its settlements (a move).
+	CHECK(!WorldPieceEditApplies(false, true, false));
+	CHECK(WorldPieceEditApplies(false, true, true));
+}

@@ -240,6 +240,26 @@ public:
 		(a_item.op == Protocol::WorkshopOp::kScrapped ? scraps : built)[key] = a_item;
 	}
 
+	// The pieces kept as a_builder's own building (no piece of the world they moved) that name a_workshop's workbench: what
+	// every other game places as copies at that settlement for them.
+	[[nodiscard]] std::size_t BuiltAt(std::uint32_t a_builder, std::uint32_t a_workshop) const
+	{
+		std::size_t count = 0;
+		for (auto it = built.lower_bound({ a_builder, 0 }); it != built.end() && it->first.first == a_builder; ++it) {
+			if (it->second.workshop == a_workshop && !Protocol::IsShareableRef(it->first.second)) {
+				++count;
+			}
+		}
+		return count;
+	}
+
+	// Whether the report is a new piece of the reporter's own building (not a piece of the world, nor one kept already):
+	// what makes one more copy at its settlement in every other game.
+	[[nodiscard]] bool AddsBuilt(const Protocol::WorkshopItem& a_item) const
+	{
+		return a_item.op == Protocol::WorkshopOp::kPlaced && !Protocol::IsShareableRef(a_item.refId) && Adds(a_item);
+	}
+
 	[[nodiscard]] const Items& Built() const { return built; }
 	[[nodiscard]] const Items& Scraps() const { return scraps; }
 	[[nodiscard]] std::size_t  LostCount() const { return lost.size(); }

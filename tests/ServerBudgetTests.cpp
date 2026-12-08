@@ -970,3 +970,58 @@ TEST("claims: an NPC a player runs that becomes their companion counts toward th
 	f.fake->Deliver(1, Claims({ { 0x00020006, Reason::kUnowned } }));  // as an ordinary NPC she can run it
 	CHECK(Count(Received(f, 2), MT::kActorOwners) == 1);
 }
+
+// Every other game places a copy of each piece a player builds, at its settlement: one player's game keeps at most
+// maxWorkshopItemsPerSettlement new pieces at one workbench. What they built there still moves and goes, another settlement
+// has room of its own, and the host's own game has no such limit.
+TEST("shares: one player's building at one settlement is capped, apart from their share")
+{
+	constexpr std::uint32_t OTHER_BENCH = 0x0001F2B2;
+	const auto              buildAt = [](std::uint32_t a_ref, std::uint32_t a_bench, float a_x = 10.0f) {
+		Protocol::WorkshopItem item;
+		item.refId = a_ref;
+		item.base = 0x0001F2A1;
+		item.workshop = a_bench;
+		item.position[0] = a_x;
+		return Protocol::Encode(item, MT::kReportWorkshopItem);
+	};
+	auto options = HostedOptions();
+	options.maxWorkshopItemsPerSettlement = 3;
+	Fixture f{ options };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	for (std::uint32_t i = 0; i < 5; ++i) {
+		f.fake->Deliver(2, Build(0xFF000001 + i));
+	}
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 3);
+	CHECK(f.LoggedCount("building past a settlement's share") == 1);
+
+	// What Bob kept there still moves and goes; once one is gone, there is room for one more.
+	f.fake->Deliver(2, Build(0xFF000001, Protocol::WorkshopOp::kPlaced, 50.0f));
+	f.fake->Deliver(2, Build(0xFF000002, Protocol::WorkshopOp::kScrapped));
+	f.fake->Deliver(2, Build(0xFF000010));
+	f.fake->Deliver(2, Build(0xFF000011));
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 3);
+
+	// Another settlement, and moves of the settlement's own pieces (a plugin's reference), aren't counted there.
+	f.fake->Deliver(2, buildAt(0xFF000020, OTHER_BENCH));
+	f.fake->Deliver(2, Build(0x00050001, Protocol::WorkshopOp::kPlaced, 30.0f));
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 2);
+
+	// The host's own game is not held to it.
+	for (std::uint32_t i = 0; i < 6; ++i) {
+		f.fake->Deliver(1, Build(0xFF000101 + i));
+	}
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 6);
+
+	// A joiner gets what was kept: Bob's three at the first settlement, one at the other, his move of the settlement's
+	// piece, and the host's six.
+	JoinAs(f, 4, "Dave");
+	std::size_t kept = 0;
+	for (const auto& batch : Decoded(Received(f, 4), MT::kWorkshopItems, Protocol::DecodeWorkshopItems)) {
+		kept += batch.size();
+	}
+	CHECK(kept == 11);
+}
