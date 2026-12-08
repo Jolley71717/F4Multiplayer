@@ -1878,9 +1878,14 @@ namespace Session
 					hello.name = PlayerName();
 					sentName = hello.name;
 					BugReport::Note(sentName, BugReport::Name::kOwn);  // the name the others see us by (a character's, or the ini's): out of the bug report
-					// The password never travels as typed, to any server but our own (in this game, over this machine's loopback):
-					// it answers the server's challenge (kChallenge), so a server we join never reads it.
-					hello.password = hostedServer ? settings.password : std::string{};
+					// The password never travels as typed: it answers the server's challenge (kChallenge), so a server we join
+					// never reads it. Our own server (in this game, over this machine's loopback) is shown its host token for
+					// this run instead, which makes us the host there and needs no password; read each time, so a server
+					// started again has its new one.
+					if (hostedServer) {
+						const auto token = hostedServer->HostToken();
+						hello.proof.assign(token.begin(), token.end());
+					}
 					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = Identity::Get();

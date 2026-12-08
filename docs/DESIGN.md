@@ -51,9 +51,12 @@
   player typed the host's password, and what it sends trying again on its own, since it forgets a typed password the
   server called wrong (src/net/JoinPassword.h). So an honest first try, or a friend at the same address who hasn't typed
   yet, never makes anyone wait.
-  A game sends its password as typed only to its own server (over this machine's loopback); everyone else is challenged,
-  Steam friends too, and the answer is made from `sPassword` for our own server and a Steam friend's, and for a server
-  joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this
+  The host's own game shows its server a token made for the server's run (`Server::HostToken`, 32 random bytes, in the
+  hello's proof), over this machine's loopback; it is never asked for the password. The host's identity is no secret and
+  never was proof: a hello with it that doesn't show the token from this machine is refused at once, from anywhere, before
+  anything is looked up or changed for it (no player ID, no connection dropped, no question to the host).
+  Everyone else is challenged, Steam friends too, and the answer is made from `sPassword` for a Steam friend's server, and
+  for a server joined by address only from what was typed for that address (kept in memory, never in the ini). A connection from this
   machine that isn't the host's own game (a tunnel that delivers joiners there, a bot, a second game) is a joiner by
   address with one shared source, so the challenge, the waits, the host's approval and bans hold for it. A ban of a
   joiner by address also bans their address for the server's run (sources are salted per run), since their game picks
@@ -7436,6 +7439,10 @@ The server is a relay with budgets; it has no copy of the world to check against
 judges what a friend's game says happened in it, by its own state. The game-free rules are in
 `src/game/RemoteEdits.h` (tested in `tests/RemoteEditsTests.cpp` and, end to end through the real
 server, in `tests/ServerWorldTests.cpp` under "host authority").
+
+"The host's game", on the server and in each game, means the one connection the server counted as the host: from this
+machine, with the host's identity and the run's host token (see Server above). Every rule below that trusts the host's
+game trusts that connection, and `Welcome::hostId` names it.
 
 | Message | Who may send it | Server check | Receiver check | In the session file |
 |---|---|---|---|---|

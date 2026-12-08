@@ -487,6 +487,17 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 
 	options = a_options;
 
+	// The host's token for this run: a hosted server never runs without one (HostToken).
+	hostToken.fill(0);
+	hasHostToken = false;
+	if (options.hostIdentity != 0) {
+		if (!JoinProof::Random(hostToken)) {
+			log("server: the host's token could not be made; the server does not start");
+			return false;
+		}
+		hasHostToken = true;
+	}
+
 	// The allowed addresses: an entry that can't be read is left out and said, never read as everyone; a list with none
 	// that can be read is refused (it would let in nobody, and a host who wrote one meant to let somebody in).
 	const auto allow = AddressAllowList::Parse(options.allowedAddresses);
@@ -532,6 +543,11 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 		log(std::format("server: group VATS slow motion on: while anyone is in VATS, every game runs at x{:.2f}", group));
 	}
 	return true;
+}
+
+std::span<const std::uint8_t> Server::HostToken() const
+{
+	return hasHostToken ? std::span<const std::uint8_t>{ hostToken } : std::span<const std::uint8_t>{};
 }
 
 void Server::Stop()
@@ -1958,14 +1974,22 @@ void Server::Run()
 			reject(a_player, VersionCheck::Refusal(verdict == VersionCheck::Verdict::kHostOlder, ours, theirs));
 			return;
 		}
-		// The host's own game: the game this server runs in, by its identity, connecting from this machine.
-		// The identity alone isn't enough (it isn't a secret), and nor is the address: a bot or a tunnel to
-		// another PC connects from this machine too.
+		// The host's own game: the game this server runs in, by its identity, connecting from this machine, with this run's
+		// host token in its hello's proof (HostToken: only that game, in this process, holds it). The identity alone isn't
+		// enough (it isn't a secret), and nor is the address: a bot or a tunnel to another PC connects from this machine too.
 		const bool local = options.hostIdentity != 0 && hello->identity == options.hostIdentity &&
-		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key));
+		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key)) && hasHostToken &&
+		                   JoinProof::Equal(hello->proof, hostToken);
 		// Another connection from this machine is a joiner by address whose real address is unknown (LOOPBACK_SOURCE).
 		if (!local && a_player.source == 0 && a_player.transportId == 0 && transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key))) {
 			a_player.source = LOOPBACK_SOURCE;
+		}
+		// The host's identity is the host's game's alone: any other hello with it is refused here, before anything is
+		// looked up or changed for it (no player ID, no connection dropped, no question to the host).
+		if (!local && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
+			log(std::format("server: refused {}: it says it is the host's game, but isn't", describe(a_player.key)));
+			reject(a_player, HOST_IDENTITY_REFUSAL);
+			return;
 		}
 		const auto now = Clock::now();
 		// Too many wrong passwords from this address lately: nothing else is said to it.
@@ -2005,11 +2029,15 @@ void Server::Run()
 				return;
 			}
 		}
-		if (!password.empty() && !a_player.passwordOk) {
+		// The host's own game holds the password: it is never asked for it.
+		if (local) {
+			a_player.passwordOk = true;
+		}
+		if (!local && !password.empty() && !a_player.passwordOk) {
 			const auto bytes = [](const std::string& a_text) { return std::span<const std::uint8_t>{ reinterpret_cast<const std::uint8_t*>(a_text.data()), a_text.size() }; };
 			if (a_player.source == 0 && !hello->password.empty() && hello->proof.empty()) {
-				// Steam's own connection is private, and nothing readable leaves this machine on a loopback one: the password
-				// as typed does for those.
+				// Steam's own connection is private: the password as typed does for it (the host's own game, the other
+				// connection without a source, is never asked).
 				if (!JoinProof::Equal(bytes(hello->password), bytes(password))) {
 					log(std::format("server: wrong password from {}", describe(a_player.key)));
 					reject(a_player, "Wrong password");

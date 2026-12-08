@@ -278,13 +278,11 @@ namespace
 		return std::nullopt;
 	}
 
-	// The host's own game: from this machine, so its password goes as typed (nothing readable leaves the PC).
-	void JoinHost(Fixture& a_f, std::string a_password = {})
+	// The host's own game: from this machine, with this run's host token (it is never asked for the password).
+	void JoinHost(Fixture& a_f)
 	{
 		a_f.fake->SetLocal(HOST_PEER);
-		auto hello = Fixture::MakeHello("Host", HOST);
-		hello.password = std::move(a_password);
-		REQUIRE(a_f.Join(HOST_PEER, hello));
+		REQUIRE(a_f.Join(HOST_PEER, a_f.HostHello("Host")));
 	}
 }
 
@@ -353,20 +351,38 @@ TEST("join challenge: an answer is good for its nonce only")
 	CHECK(reject->reason == "Wrong password");
 }
 
-TEST("join challenge: a Steam friend or the host's own game sends the password as before")
+TEST("join challenge: a Steam friend sends the password as before; the host's own game shows its token and is never challenged")
 {
-	Fixture f{ Options("hunter2", false) };
+	{
+		Fixture f{ Options("hunter2", false) };
+		f.fake->SetIdentity(2, 0x57EA000000000002ull);
+		auto hello = Fixture::MakeHello("Bob", 0xB0B);
+		hello.password = "hunter2";
+		CHECK(f.Join(2, hello));
+		auto wrong = Fixture::MakeHello("Carol", 0xCA);
+		wrong.password = "nope";
+		f.fake->Connect(3);
+		f.fake->Deliver(3, Protocol::Encode(wrong));
+		const auto reject = Refused(f, 3);
+		REQUIRE(reject);
+		CHECK(reject->reason == "Wrong password");
+	}
+
+	// Hosted: the host's game sends no password, only the token, and is welcomed without a challenge.
+	Fixture f{ Options("hunter2", true) };
+	f.fake->SetLocal(HOST_PEER);
+	const auto hello = f.HostHello("Host");
+	CHECK(hello.password.empty());
+	CHECK(hello.proof.size() == Protocol::PROOF_SIZE);
+	f.fake->Connect(HOST_PEER);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(hello));
+	CHECK(f.fake->WaitFor(HOST_PEER, Type(MT::kWelcome)));
+	CHECK(Count(f.fake->Take(HOST_PEER), MT::kChallenge) == 0u);
+	// A Steam friend there still sends the password as typed.
 	f.fake->SetIdentity(2, 0x57EA000000000002ull);
-	auto hello = Fixture::MakeHello("Bob", 0xB0B);
-	hello.password = "hunter2";
-	CHECK(f.Join(2, hello));
-	auto wrong = Fixture::MakeHello("Carol", 0xCA);
-	wrong.password = "nope";
-	f.fake->Connect(3);
-	f.fake->Deliver(3, Protocol::Encode(wrong));
-	const auto reject = Refused(f, 3);
-	REQUIRE(reject);
-	CHECK(reject->reason == "Wrong password");
+	auto bob = Fixture::MakeHello("Bob", 0xB0B);
+	bob.password = "hunter2";
+	CHECK(f.Join(2, bob));
 }
 
 TEST("join challenge: no password set, no challenge")
@@ -497,7 +513,7 @@ TEST("join guard: a third connection of one address that isn't in yet is turned 
 TEST("join approval: the host lets a joiner by address in, and the joiner is told to wait")
 {
 	Fixture f{ Options("hunter2", true) };
-	JoinHost(f, "hunter2");
+	JoinHost(f);
 	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
 	CHECK(f.fake->WaitFor(2, Type(MT::kJoinWait)));
 	const auto waiting = WaitingInfo(f, 1);
@@ -515,7 +531,7 @@ TEST("join approval: the host lets a joiner by address in, and the joiner is tol
 TEST("join approval: a joiner the host refuses is told so and dropped")
 {
 	Fixture f{ Options("hunter2", true) };
-	JoinHost(f, "hunter2");
+	JoinHost(f);
 	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
 	const auto waiting = WaitingInfo(f, 1);
 	REQUIRE(waiting);
@@ -530,7 +546,7 @@ TEST("join approval: a joiner the host doesn't answer is turned away when the wa
 {
 	Fixture f{ Options("hunter2", true) };
 	f.HoldClock();
-	JoinHost(f, "hunter2");
+	JoinHost(f);
 	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
 	REQUIRE(WaitingInfo(f, 1));
 	f.Advance(30s);
@@ -620,7 +636,7 @@ TEST("join approval: only so many wait at once")
 TEST("join guard: another game on this machine, or a tunnel delivering joiners to it, proves the password and waits for the host")
 {
 	Fixture f{ Options("hunter2", true) };
-	JoinHost(f, "hunter2");
+	JoinHost(f);
 	// From this machine (a tunnel's own connection, say), not the host's game: its password as typed isn't taken.
 	f.fake->SetLocal(2);
 	f.fake->Connect(2);
@@ -649,7 +665,7 @@ TEST("join guard: another game on this machine, or a tunnel delivering joiners t
 TEST("join guard: a joiner by address the host banned can't come back from that address as someone new")
 {
 	Fixture f{ Options("hunter2", true) };
-	JoinHost(f, "hunter2");
+	JoinHost(f);
 	JoinAnswering(f, 2, REMOTE_A, RemoteHello("Bob", 0xB0B), "hunter2");
 	const auto waiting = WaitingInfo(f, 1);
 	REQUIRE(waiting);

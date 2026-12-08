@@ -918,6 +918,11 @@ namespace Sim
 		hello.name = name;
 		hello.identity = identity;
 		hello.world = loot.Hello(LootSync::Clock::now());
+		// The host's game shows its own server this run's host token (Session's kConnected).
+		if (host && session.fixture && identity == session.options.hostIdentity) {
+			const auto token = session.fixture->server.HostToken();
+			hello.proof.assign(token.begin(), token.end());
+		}
 		return Protocol::Encode(hello);
 	}
 
