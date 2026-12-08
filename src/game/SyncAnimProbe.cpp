@@ -36,6 +36,7 @@ namespace SyncAnimProbe
 		std::atomic<bool>          installed{ false };
 		std::atomic<std::uint32_t> started{ 0 };
 		std::atomic<std::uint32_t> refused{ 0 };
+		std::atomic<std::uint32_t> nothingNew{ 0 };  // said yes, started nothing new
 
 		std::mutex              lastLock;
 		std::deque<std::string> last;
@@ -77,12 +78,21 @@ namespace SyncAnimProbe
 				actor->IsPlayerRef() ? " (player)" : "", IdleText(middle ? middle->currentIdle : nullptr), IdleText(middle ? middle->lastIdlePlayed : nullptr), killMove);
 		}
 
-		// In place of the idle start's call: the engine's start runs as it was, then the pair is written down.
+		// In place of the idle start's call: the engine's start runs as it was, then a new pair is written down. The start
+		// says yes without starting anything when an instance already holds both actors or the second part doesn't check
+		// out; only a new instance sets the out byte (+811ACB), so that is what counts as a start.
+		//
+		// The idle start can run off the main thread: the other actor's process is read as it stands, which is good
+		// enough for a log line (a probe, dev channel only).
 		bool StartHook(void* a_manager, std::byte* a_request, bool* a_out)
 		{
 			const bool ok = originalStart(a_manager, a_request, a_out);
 			if (!ok) {
 				refused.fetch_add(1, std::memory_order_relaxed);
+				return ok;
+			}
+			if (!a_out || !*a_out) {
+				nothingNew.fetch_add(1, std::memory_order_relaxed);
 				return ok;
 			}
 			const auto count = started.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -150,15 +160,13 @@ namespace SyncAnimProbe
 			HookSite(site);
 		}
 		installed = true;
-		if (installed) {
-			REX::INFO("SyncAnimProbe: paired animations (kill moves, sync kills, paired enters) are logged as they start");
-		}
+		REX::INFO("SyncAnimProbe: paired animations (kill moves, sync kills, paired enters) are logged as they start");
 		return installed;
 	}
 
 	std::string Describe()
 	{
-		std::string out = std::format("installed={} started={} refused={}", installed.load(), started.load(), refused.load());
+		std::string out = std::format("installed={} started={} nothingNew={} refused={}", installed.load(), started.load(), nothingNew.load(), refused.load());
 		const std::scoped_lock l{ lastLock };
 		for (const auto& line : last) {
 			out += " || " + line;
