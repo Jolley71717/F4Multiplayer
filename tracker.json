@@ -1,7 +1,7 @@
 {
- "release": "0.29.7",
+ "release": "0.29.8",
  "known_issues": [],
- "updated": "2026-12-08T10:54:22+00:00",
+ "updated": "2026-12-08T11:09:24+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -857,8 +857,8 @@
    "title": "Automatron: Ada and her caravan's robots missing at the campsite on 0.29.6 (worked on 0.28.1): Mechanical Menace can't go on",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Fix merged; ships in 0.29.8",
+   "stage": 7,
+   "note": "Shipped in 0.29.8",
    "pr": 872
   },
   {
@@ -1331,8 +1331,8 @@
    "title": "Turrets and robots a terminal or a hacker holotape shuts down, frenzies or turns to the player's side stay so only in that player's game",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Effect hold merged; ships in 0.29.8",
+   "stage": 7,
+   "note": "Shipped in 0.29.8",
    "pr": 869
   },
   {
@@ -4147,8 +4147,8 @@
    "title": "A pacify perk (Intimidation, Animal Friend, Wasteland Whisperer) or Robotics Expert used on an NPC another game runs holds only in the perk owner's game",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Effect hold merged; ships in 0.29.8",
+   "stage": 7,
+   "note": "Shipped in 0.29.8",
    "pr": 869
   },
   {
@@ -5738,8 +5738,8 @@
    "title": "A weapon's or consumable's effect on an NPC another game runs (the Mesmetron's frenzy, the Cryolator's freeze, the Syringer's syringes, a legendary Freezing or Staggering weapon, a pulse grenade) holds only in the shooter's game",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
-   "note": "Effect hold merged; ships in 0.29.8",
+   "stage": 7,
+   "note": "Shipped in 0.29.8",
    "pr": 869
   },
   {
