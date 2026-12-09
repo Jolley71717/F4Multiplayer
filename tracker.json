@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T19:08:31+00:00",
+ "updated": "2026-12-09T19:29:44+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6036,6 +6036,14 @@
    "note": ""
   },
   {
+   "id": "vqf2h",
+   "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "vqk3",
    "title": "A fire critical kill's burnt body (and the frost and char shaders of a critical kill) shows only in the killer's game",
    "kind": "bug",
@@ -6161,8 +6169,8 @@
    "title": "Enemies from spawn mods (War of the Commonwealth, FCOM) sometimes shown to one player only",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed: an enemy turned to ash is brought back; a game test is next",
+   "stage": 2,
+   "note": "The first fix failed its game test (the enemy never reached the new code); it is being reworked",
    "pr": 895
   },
   {
