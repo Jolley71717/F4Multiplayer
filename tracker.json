@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T21:03:34+00:00",
+ "updated": "2026-12-09T21:48:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2615,8 +2615,8 @@
    "title": "Host never replays the joiner's kill moves: its stand-in is already marked in a pair when the replay arrives",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Cause found and fixed in a PR, reviewed; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: the joiner's kill moves play on the host again",
    "pr": 897
   },
   {
@@ -2860,7 +2860,7 @@
    "id": "emr6v",
    "title": "A host NPC started a paired animation on the joiner's stand-in",
    "kind": "bug",
-   "priority": 4,
+   "priority": 3,
    "stage": 0,
    "note": "Found in a game test"
   },
@@ -6049,8 +6049,8 @@
    "title": "A host-run NPC carries a synced-animation mark with no start seen, so a friend's kill move on it is dropped",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Cause found and fixed in a PR, reviewed; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: the joiner's kill moves play on the host again",
    "pr": 897
   },
   {
