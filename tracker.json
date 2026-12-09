@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T06:05:35+00:00",
+ "updated": "2026-12-09T06:32:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -378,6 +378,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
+  },
+  {
+   "id": "1qbtp",
+   "title": "A friend wearing only armor pieces shows up in a settler's clothes in other players' games",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "Outside fix checked and reviewed; rig test next",
+   "pr": 838
   },
   {
    "id": "1r884",
@@ -3161,8 +3170,9 @@
    "title": "Friend wears a stray chest + right arm armor piece near you (Creation Club NCR Ranger Veteran Armor with torso mods)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; rig test next"
+   "stage": 2,
+   "note": "Fix brought up to date with main; rig test next",
+   "pr": 569
   },
   {
    "id": "h4er",
