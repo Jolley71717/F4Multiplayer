@@ -3565,7 +3565,12 @@ that has held for 3 s (`CopyRevive.h`, game-free and tested; WorldSync's `RaiseC
 runner's state less than 1 s old (`HEARD_NOW`: one heard within 3 s may be falling there right now) and for our
 player's container menu on that body to close (`raisesHeld=` looks held for each). A character of a story (unique,
 essential or in a quest's alias, other than a random encounter's: a friend's encounter followed here holds our copies
-of its raiders in its aliases, `EncounterRuns`) is left as it lies. Before, the corpse lay until its own cell reset: on
+of its raiders in its aliases, `EncounterRuns`) is left as it lies. A copy turned to ash here (an energy weapon's kill: the actor
+disabled with no 3D, a glowing pile in its place, `ExtraAshPileRef`) is raised too (`AshedCopy`, `ashRaised=`): its
+first try enables it, so the engine loads its body, and disables the pile; the next try raises the body as any other
+(or, should it still have none, raises it as it is, the engine putting its 3D back). Before, a copy with no 3D was
+never raised: on the rig a raider the joiner's save had as ash stayed unseen there while the host's game had it alive
+and fighting, its hits on the joiner landing, after a cell reload too (2026-12-09, Concord). Before, the corpse lay until its own cell reset: on
 the rig a friend's grenade killed three copies the friend's game still had where the host's game had them before it
 restarted, while the raiders stood elsewhere in the host's game and lived on. A raised copy stands at the health its
 game gives it until the runner's next report, and CopyWatch's book of it goes with the raise (`CopyWatch::Raised`):
