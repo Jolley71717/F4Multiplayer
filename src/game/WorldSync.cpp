@@ -1142,21 +1142,14 @@ namespace WorldSync
 
 		std::uint32_t ashRaised = 0;  // raise steps on copies turned to ash here (AshedCopy)
 
-		// Our copy of a_id, dead and turned to ash here (an energy weapon's kill: the actor disabled with no 3D, a glowing pile
-		// in its place, ExtraAshPileRef) in a cell that is loaded. LoadedActor gives none with no 3D, so such a copy was never
+		// Our copy of a_id, dead and turned to ash here (NpcSync::IsAshed: no 3D, disabled or not, a glowing pile in its place,
+		// ExtraAshPileRef) in a cell that is loaded; NpcSync hears it dead by that, as it can't by its body. LoadedActor gives none with no 3D, so such a copy was never
 		// raised: its runner's game had it alive and fighting, its hits on our player landed, and nothing showed here, after a
 		// cell reload too (the rig, 2026-12-09, Concord: a raider dead in the joiner's save, alive in the host's game).
 		RE::Actor* AshedCopy(std::uint32_t a_id)
 		{
 			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
-			if (!actor || actor->IsDeleted() || actor->IsPlayerRef() || Puppets::IsPuppet(actor) || actor->Get3D() || !actor->IsDead(false)) {
-				return nullptr;
-			}
-			const auto cell = actor->GetParentCell();
-			if (!cell || !cell->IsAttached() || !actor->extraList || !actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef)) {
-				return nullptr;
-			}
-			return actor;
+			return NpcSync::IsAshed(actor) ? actor : nullptr;
 		}
 
 		// The ash pile an actor turned to ash left (ExtraAshPileRef, extra data kAshpileRef: after BSExtraData's 0x18 bytes
@@ -1262,9 +1255,9 @@ namespace WorldSync
 					REX::INFO("WorldSync: our copy of {:08X} lies dead while player {}'s game has it alive; a character of a story, it is left as it lies", id, NpcSync::Owner(id));
 				}
 				if (verdict == CopyRevive::Verdict::kRaise && ashed) {
-					// First its body back and its pile away (enabled, the engine loads its 3D: a dead body), raised as any
-					// copy on the next try (RETRY_AFTER). Should that leave it bodiless, the next try raises it as it is,
-					// the engine putting its 3D back with it.
+					// Disabled (as an ash kill may leave it): first enabled, so the engine loads its body, raised as any copy on
+					// the next try (RETRY_AFTER). Not disabled (the rig, 2026-12-09), or still bodiless on a later try: raised as
+					// it is, the engine putting its 3D back with it. Its pile is taken away either way.
 					const bool first = actor->IsDisabled();
 					const auto pile = AshPileOf(actor);
 					if (first) {
