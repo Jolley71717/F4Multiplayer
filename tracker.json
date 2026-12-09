@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T07:02:53+00:00",
+ "updated": "2026-12-09T07:25:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1424,9 +1424,9 @@
    "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "We can now see each kill move start in the game; syncing it to friends is being built",
-   "pr": 884
+   "stage": 2,
+   "note": "Kill moves are now shared with friends in a pull request; review and a rig test next",
+   "pr": 889
   },
   {
    "id": "760z",
