@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T22:44:53+00:00",
+ "updated": "2026-12-09T22:47:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4553,6 +4553,14 @@
    "pr": 194,
    "partial": "0.9.1 and 0.9.2",
    "desc": "One player's game showed an enemy as a hostile scavenger while the host's showed a friendly settler, and the host's shots healed it. 0.9.2 makes such an enemy the same in every game, and 0.9.1 fixed a heal-back after a takeover. The fixes have not been tried in a real game, and an enemy already in the world whose side differs between games is not covered."
+  },
+  {
+   "id": "n8xoc",
+   "title": "Unit test 'server world: NPC ownership is capped per player' always waits out Burst's 60 s deadline",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in passing: one unit test takes about a minute on every PC"
   },
   {
    "id": "nbeo",
