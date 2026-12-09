@@ -1,6 +1,7 @@
 #include "game/TextureWait.h"
 
 #include "HangWatch.h"
+#include "game/Drops.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -349,6 +350,12 @@ namespace TextureWait
 				HandOver();
 			} catch (...) {
 				REX::ERROR("Texture wait: the hand-over before a move failed");
+			}
+			// Our drops the server hasn't answered make way while the cells the move clears are still there.
+			try {
+				Drops::BeforeMove();
+			} catch (...) {
+				REX::ERROR("Texture wait: our drops before a move failed");
 			}
 			return runPump();
 		}

@@ -11,8 +11,9 @@ namespace TextureWait
 	// At plugin load: puts the hand-over in front of Main::OnIdle's call to PositionPlayerJob::Run, once its five bytes
 	// are checked to be that call (TextureFlush::CallTarget). From then on, right before every move of the player
 	// starts, when the texture walk owes the streamer requests it has counted with `pending` set, the main thread hands
-	// them over (the engine's SubmitBatch, under the texture update's lock) and logs it. False (logged) when the call
-	// isn't there: the game is then left as it is.
+	// them over (the engine's SubmitBatch, under the texture update's lock) and logs it. Our drops not answered yet make way
+	// there too (Drops::BeforeMove), while the cells the move clears are still there. False (logged) when the call isn't
+	// there: the game is then left as it is.
 	bool Install();
 
 	// For the frame watch's report, from its thread (the main thread is stopped for a look): empty unless the main

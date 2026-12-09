@@ -89,6 +89,65 @@ namespace DropBook
 		return a_sinceDrop >= SETTLE_MAX || (a_sinceDrop >= SETTLE_MIN && a_sinceMoved >= SETTLE_STILL);
 	}
 
+	// ---- as our player leaves it ------------------------------------------------------------------------------
+
+	// A move of our player (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
+	// with its cell: the engine keeps its record under the cell and brings it back when the cell loads again, but nothing
+	// of ours resolves to it until then. A drop the move caught still settling was found gone and never shared (the rig: a
+	// fast travel 166 ms after the drop), and one reported but not answered yet was kept by the answer, its item gone from
+	// under us. So as our player leaves (a_leaving: a move about to start, a loading screen up, or the item's cell no longer
+	// attached), a drop still waiting is reported at once where it lies, and its item makes way at once, while its cell is
+	// still there to take it out of. The server's answer then finds it gone already (Answer).
+	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached)
+	{
+		return a_moving || a_loadingScreen || !a_cellAttached;
+	}
+
+	enum class Settle : std::uint8_t
+	{
+		kWait,        // still falling or rolling
+		kReport,      // at rest: reported, and it makes way on the server's answer
+		kReportLeft,  // our player leaves it: reported where it lies, and it makes way now
+		kMakeWay,     // reported already, and our player leaves it before the answer: it makes way now
+		kAnswer,      // reported (and made way, if our player left it): waiting for the answer
+	};
+
+	// A drop of ours that still lies where it was dropped (one found gone before it made way is forgotten: picked up
+	// again, scrapped, or unloaded with a cell this missed). a_mayMakeWay: the swap may take its item out of our world
+	// (OwnGear's kOwnDrop); if not, a leaving one waits as before, never reported without making way.
+	constexpr Settle SettleOf(bool a_reported, bool a_madeWay, bool a_leaving, bool a_mayMakeWay, Clock::duration a_sinceDrop, Clock::duration a_sinceMoved)
+	{
+		if (a_madeWay || (a_reported && !(a_leaving && a_mayMakeWay))) {
+			return Settle::kAnswer;
+		}
+		if (a_leaving && a_mayMakeWay) {
+			return a_reported ? Settle::kMakeWay : Settle::kReportLeft;
+		}
+		return Settled(a_sinceDrop, a_sinceMoved) ? Settle::kReport : Settle::kWait;
+	}
+
+	// The server's answer to our drop's report (kDropPlaced, to us alone at first).
+	enum class Answer : std::uint8_t
+	{
+		kSwap,      // kept: the item lying here makes way for a copy (kPlaced)
+		kPlaced,    // kept, and the item made way already as our player left it (kPlaced)
+		kKept,      // kept, but the item is gone (picked up again, scrapped): it never lay there for anyone (kKept)
+		kRefused,   // not kept (too many lying about): the item stays on our ground, ours alone
+		kGiveBack,  // not kept, and the item made way already: it comes back to our world (as an unconfirmed one does)
+	};
+
+	// a_lies: the item still lies here and the swap may take it out of our world.
+	constexpr Answer AnswerOf(bool a_kept, bool a_madeWay, bool a_lies)
+	{
+		if (!a_kept) {
+			return a_madeWay ? Answer::kGiveBack : Answer::kRefused;
+		}
+		if (a_madeWay) {
+			return Answer::kPlaced;
+		}
+		return a_lies ? Answer::kSwap : Answer::kKept;
+	}
+
 	// ---- which reference our player's item became ----------------------------------------------------------------
 
 	// The engine's event names no reference for some drops, so the item is looked for near our player (Drops' scan). Only

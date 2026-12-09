@@ -64,6 +64,45 @@ TEST("drop book: a dropped item is reported once it has rested, never sooner tha
 	CHECK(DropBook::Settled(DropBook::SETTLE_MAX, 0ms));  // still rolling: reported where it is
 }
 
+TEST("drop book: our player leaves a drop on a move, a loading screen, or its cell going")
+{
+	CHECK(!DropBook::Leaving(false, false, true));  // staying where it lies
+	CHECK(DropBook::Leaving(true, false, true));    // a fast travel or a load door about to start: the cells are still there
+	CHECK(DropBook::Leaving(false, true, true));    // a loading screen this frame sees
+	CHECK(DropBook::Leaving(false, false, false));  // its cell no longer attached
+}
+
+TEST("drop book: a drop still waiting as our player leaves it is reported at once and makes way; otherwise it rests first")
+{
+	using DropBook::Settle;
+	// The rig's case: a fast travel 166 ms after the drop, the item still falling. Reported where it is, out of our world now.
+	CHECK(DropBook::SettleOf(false, false, true, true, 166ms, 0ms) == Settle::kReportLeft);
+	// Staying: the rest path as before.
+	CHECK(DropBook::SettleOf(false, false, false, false, 166ms, 0ms) == Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, false, false, 2s, 600ms) == Settle::kReport);
+	CHECK(DropBook::SettleOf(true, false, false, false, 3s, 2s) == Settle::kAnswer);
+	// Reported at rest, and our player leaves before the answer: it makes way now, while its cell is there.
+	CHECK(DropBook::SettleOf(true, false, true, true, 2s, 600ms) == Settle::kMakeWay);
+	// Made way already: only the answer is left, whatever happens.
+	CHECK(DropBook::SettleOf(true, true, true, true, 2s, 600ms) == Settle::kAnswer);
+	CHECK(DropBook::SettleOf(true, true, false, false, 2s, 600ms) == Settle::kAnswer);
+	// One the swap may not take out of our world is never reported without making way: as before, it waits.
+	CHECK(DropBook::SettleOf(false, false, true, false, 166ms, 0ms) == Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, true, false, 2s, 600ms) == Settle::kReport);
+	CHECK(DropBook::SettleOf(true, false, true, false, 2s, 600ms) == Settle::kAnswer);
+}
+
+TEST("drop book: the server's answer swaps a drop lying here, finds one that made way as we left, and gives a refused one back")
+{
+	using DropBook::Answer;
+	CHECK(DropBook::AnswerOf(true, false, true) == Answer::kSwap);
+	CHECK(DropBook::AnswerOf(true, false, false) == Answer::kKept);    // picked up again before the answer
+	CHECK(DropBook::AnswerOf(true, true, false) == Answer::kPlaced);   // made way as our player left it: nothing left to take out
+	CHECK(DropBook::AnswerOf(false, false, true) == Answer::kRefused); // stays on our ground
+	CHECK(DropBook::AnswerOf(false, false, false) == Answer::kRefused);
+	CHECK(DropBook::AnswerOf(false, true, false) == Answer::kGiveBack);  // out of our world already: it comes back, never lost
+}
+
 TEST("drop book: one claim per item until answered, again after the retry time, and only so many at once")
 {
 	DropBook::Claims claims;
