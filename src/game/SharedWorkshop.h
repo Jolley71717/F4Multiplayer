@@ -979,6 +979,72 @@ namespace SharedWorkshop
 		return false;
 	}
 
+	// What joins two pieces a workbench's grids join (Joined): each edge's connector between them, either way round, each
+	// once (0, a snap's edge, included). A friend's wire refused as wired already is explained by these (#590's player strung
+	// the same wire seven times, each refused so: what their game showed of the first one is the question).
+	[[nodiscard]] inline std::vector<std::uint32_t> Joining(std::span<const WorkshopPower::Grid> a_grids, std::uint32_t a_one, std::uint32_t a_other)
+	{
+		std::vector<std::uint32_t> connectors;
+		for (const auto& grid : a_grids) {
+			for (const auto& edge : grid.edges) {
+				if (((edge.node == a_one && edge.connection == a_other) || (edge.node == a_other && edge.connection == a_one)) && std::ranges::find(connectors, edge.connector) == connectors.end()) {
+					connectors.push_back(edge.connector);
+				}
+			}
+		}
+		return connectors;
+	}
+
+	// What an edge's connector between two wired pieces is in the host's game, read for a wire refused as wired already.
+	enum class Connector : std::uint8_t
+	{
+		kSnap,      // no connector: the two are snapped together, no wire between them
+		kGone,      // a reference no more (missing, deleted or switched off): the grid names a wire that went (a stale edge)
+		kNotWire,   // a reference that is no wire
+		kCopy,      // our copy of a friend's piece (never on the host's grids: the audits' business)
+		kUnshaped,  // our wire, its shape not readable yet (still being drawn, or an end loose): no friend's game takes it yet
+		kWire,      // our wire, standing and drawn: reported again, so a friend's game that lost its copy draws it again
+	};
+
+	[[nodiscard]] constexpr Connector WhatJoins(std::uint32_t a_connector, bool a_found, bool a_gone, bool a_wire, bool a_copy, bool a_shaped)
+	{
+		if (a_connector == 0) {
+			return Connector::kSnap;
+		}
+		if (!a_found || a_gone) {
+			return Connector::kGone;
+		}
+		if (!a_wire) {
+			return Connector::kNotWire;
+		}
+		if (a_copy) {
+			return Connector::kCopy;
+		}
+		return a_shaped ? Connector::kWire : Connector::kUnshaped;
+	}
+
+	// A wire's report is sent again only for a standing wire of ours a friend's game can draw.
+	[[nodiscard]] constexpr bool ReportsAgain(Connector a_what) { return a_what == Connector::kWire; }
+
+	[[nodiscard]] constexpr const char* Name(Connector a_what)
+	{
+		switch (a_what) {
+		case Connector::kSnap:
+			return "snapped";
+		case Connector::kGone:
+			return "gone";
+		case Connector::kNotWire:
+			return "no wire";
+		case Connector::kCopy:
+			return "a copy";
+		case Connector::kUnshaped:
+			return "our wire, not drawn yet";
+		case Connector::kWire:
+			return "our wire";
+		}
+		return "?";
+	}
+
 	// A friend asks from the settlement itself: workshop mode opens only at its workbench, and a settlement's build area reaches
 	// a few thousand units from it at most. A request whose asker is farther than this from the workbench, or somewhere we
 	// can't place (another cell or worldspace, or not yet said), comes only from a modified game: refused (kOutOfReach). Judged

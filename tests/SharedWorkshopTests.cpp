@@ -408,6 +408,9 @@ TEST("shared workshop: a wire ends only on a piece with the workshopPowerConnect
 	CHECK(TakesWire(0.0f, true));  // a construction light: the keyword
 	CHECK(TakesWire(1.0f, true));
 	CHECK(TakesWire(-1.0f, false));  // the filter tests the value against 0, nothing else
+	// The radio beacons (the recruitment beacon 0002A193, Nuka-World's raider radio beacon 01015AA0, both read from the
+	// masters) have the keyword and no value, as the construction light: a wire ends on them in the host's game.
+	CHECK(TakesWire(0.0f, true));
 }
 
 TEST("shared workshop: the grids join two pieces when an edge links them, either way round; a shared grid alone does not")
@@ -423,6 +426,40 @@ TEST("shared workshop: the grids join two pieces when an edge links them, either
 	CHECK(!Joined(grids, GEN, PYLON));   // one grid, but no edge between them: a wire may go there
 	CHECK(!Joined(grids, GEN, OTHER));
 	CHECK(!Joined({}, GEN, LIGHT));
+}
+
+TEST("shared workshop: what joins two pieces is each edge's connector between them, either way round, each once, a snap's 0 too")
+{
+	constexpr std::uint32_t GEN = 0xFF000010, BEACON = 0xFF000020, PYLON = 0xFF000030, STRUNG = 0xFF000040, STALE = 0xFF000041, APART = 0xFF000050;
+	std::vector<WorkshopPower::Grid> grids(2);
+	grids[0].edges = { { GEN, BEACON, STRUNG }, { BEACON, GEN, STRUNG }, { BEACON, PYLON, 0 } };
+	grids[1].edges = { { BEACON, GEN, STALE }, { GEN, APART, 0xFF000060 } };
+	CHECK((Joining(grids, GEN, BEACON) == std::vector<std::uint32_t>{ STRUNG, STALE }));  // both grids, each connector once, either way round
+	CHECK((Joining(grids, BEACON, GEN) == std::vector<std::uint32_t>{ STRUNG, STALE }));
+	CHECK((Joining(grids, PYLON, BEACON) == std::vector<std::uint32_t>{ 0 }));  // a snap
+	CHECK(Joining(grids, GEN, PYLON).empty());
+	CHECK(Joining({}, GEN, BEACON).empty());
+	// Joining names something exactly when Joined says they are joined.
+	for (const auto& [one, other] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{ { GEN, BEACON }, { PYLON, BEACON }, { GEN, PYLON }, { GEN, APART }, { APART, PYLON } }) {
+		CHECK(Joining(grids, one, other).empty() == !Joined(grids, one, other));
+	}
+}
+
+TEST("shared workshop: a connector between two wired pieces is a snap, gone, no wire, a copy, an undrawn wire or our wire; only our drawn wire is reported again")
+{
+	CHECK(WhatJoins(0, false, false, false, false, false) == Connector::kSnap);
+	CHECK(WhatJoins(WIRE, false, false, false, false, false) == Connector::kGone);  // no reference under the id: a stale edge
+	CHECK(WhatJoins(WIRE, true, true, true, false, true) == Connector::kGone);      // deleted or switched off, drawn or not
+	CHECK(WhatJoins(WIRE, true, false, false, false, false) == Connector::kNotWire);
+	CHECK(WhatJoins(WIRE, true, false, true, true, true) == Connector::kCopy);
+	CHECK(WhatJoins(WIRE, true, false, true, false, false) == Connector::kUnshaped);
+	CHECK(WhatJoins(WIRE, true, false, true, false, true) == Connector::kWire);
+	std::set<std::string> names;
+	for (const auto what : { Connector::kSnap, Connector::kGone, Connector::kNotWire, Connector::kCopy, Connector::kUnshaped, Connector::kWire }) {
+		CHECK(ReportsAgain(what) == (what == Connector::kWire));
+		names.insert(Name(what));
+	}
+	CHECK(names.size() == 6);
 }
 
 TEST("shared workshop: the workbenches the answers taught: refused as not the host's, or the host's; the newest word stands")

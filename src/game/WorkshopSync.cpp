@@ -5855,6 +5855,58 @@ namespace WorkshopSync
 			}
 		}
 
+		// A wire of ours the host's game refused, said with what our game shows of it (#590: a guest strung the same wire seven
+		// times more after the first was strung, each refused as wired already; whether their game showed the first is the
+		// question). Each end's copy, and the host's wires we hold copies of: how many, and the nearest to either end (where
+		// it stands from each, drawn or not). The host's game says its half (SayWireRefused). The first few are said.
+		std::uint32_t wireAnswersSaid = 0;
+
+		void SayWireAnswer(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		{
+			constexpr std::uint32_t MAX_SAID = 32;
+			if (a_why == Protocol::WorkshopAnswer::Why::kApplied || !a_pending.asked || wireAnswersSaid >= MAX_SAID) {
+				return;
+			}
+			++wireAnswersSaid;
+			const auto                                      host = hostId.load();
+			const std::array<std::uint32_t, 2>              asked{ a_pending.asked->wireFrom, a_pending.asked->wireTo };
+			std::array<RE::NiPointer<RE::TESObjectREFR>, 2> ends;
+			std::string                                     endsText;
+			for (std::size_t i = 0; i < asked.size(); ++i) {
+				const auto it = copies.find(Key{ host, asked[i] });
+				ends[i] = it != copies.end() ? Live(it->second) : RE::NiPointer<RE::TESObjectREFR>{};
+				endsText += std::format("{}the host's {:08X}: {}", i == 0 ? "" : ", ", asked[i],
+					ends[i] ? std::format("our copy {:08X} (3D {}{})", ends[i]->GetFormID(), ends[i]->Get3D() ? "yes" : "no", ends[i]->IsDisabled() ? ", switched off" : "") :
+							  std::string{ it != copies.end() ? "a copy not loaded here" : "no copy here" });
+			}
+			std::size_t wires = 0;
+			std::string nearest = ends[0] && ends[1] ? "none" : "(an end has no copy loaded here)";
+			float       best = std::numeric_limits<float>::max();
+			for (const auto& [key, copy] : copies) {
+				if (key.first != host || copy.base != WIRE_BASE) {
+					continue;
+				}
+				const auto ref = Live(copy);
+				if (!ref) {
+					continue;
+				}
+				++wires;
+				if (!ends[0] || !ends[1]) {
+					continue;
+				}
+				const auto& at = ref->data.location;
+				const float one = at.GetDistance(ends[0]->data.location);
+				const float other = at.GetDistance(ends[1]->data.location);
+				if (std::min(one, other) < best) {
+					best = std::min(one, other);
+					nearest = std::format("{:08X} (the host's {:08X}, {:.0f} and {:.0f} units from the ends, 3D {}{})", ref->GetFormID(), key.second, one, other,
+						ref->Get3D() ? "yes" : "no", ref->IsDisabled() ? ", switched off" : "");
+				}
+			}
+			REX::INFO("WorkshopSync: our wire (request {}) at workbench {:08X} refused ({}): {}; we hold {} loaded copies of the host's wires, the nearest to the ends {}", a_seq,
+				a_pending.bench, Protocol::Name(a_why), endsText, wires, nearest);
+		}
+
 		void Answered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, const Key& a_made)
 		{
 			if (a_pending.withdrawFor != 0) {
@@ -5882,6 +5934,9 @@ namespace WorkshopSync
 			++(a_why == Protocol::WorkshopAnswer::Why::kApplied ? answersApplied : answersRefused);
 			REX::INFO("WorkshopSync: request {} ({}) at workbench {:08X}: {}{}", a_seq, Protocol::OpName(a_op), a_pending.bench, Protocol::Name(a_why),
 				a_made.second != 0 ? std::format(", the host's {:08X}", a_made.second) : std::string{});
+			if (a_op == Protocol::WorkshopRequestOp::kWire) {
+				SayWireAnswer(a_seq, a_why, a_pending);
+			}
 			if (verdict.notice) {
 				Hud::Notify(Text::Get(verdict.notice));
 			}
@@ -5961,11 +6016,15 @@ namespace WorkshopSync
 				DetachWire(*a_item, ends, a_bench);
 				if (taught.IsNotOwned(benchId)) {
 					Hud::Notify(Text::Get("workshop.shared.wire_refused"));
+					REX::INFO("WorkshopSync: wire {:08X} between copies of the host's {:08X} and {:08X} taken off, not asked: the host's game said workbench {:08X} isn't its own",
+						a_item->GetFormID(), from->second, to->second, benchId);
 					return true;
 				}
 				const auto seq = requests.Open(Protocol::WorkshopRequestOp::kWire, 0, benchId, Clock::now());
 				if (!seq) {
 					Hud::Notify(Text::Get("workshop.shared.wire_refused"));
+					REX::INFO("WorkshopSync: wire {:08X} between copies of the host's {:08X} and {:08X} taken off, not asked: {} requests wait already", a_item->GetFormID(),
+						from->second, to->second, SharedWorkshop::MAX_PENDING);
 					return true;
 				}
 				Protocol::WorkshopRequest request;
@@ -6846,6 +6905,59 @@ namespace WorkshopSync
 			const auto                               info = values ? values->workshopPowerConnection : nullptr;
 			const float                              connection = info ? a_ref.GetActorValue(*info) : 0.0f;
 			return SharedWorkshop::TakesWire(connection, *keyword && static_cast<const RE::IKeywordFormBase&>(a_ref).HasKeyword(*keyword));
+		}
+
+		// A friend's wire the host's game refused or failed to string, said with what the host's game found (#590: a guest's
+		// generator-to-beacon wire, strung once, then asked seven times more and refused as wired already; what the guest's
+		// game showed of the first wire is what the next log has to tell). Each end as it stands here; for one wired already,
+		// what joins the two on our grids (SharedWorkshop::Joining, WhatJoins). A standing, drawn wire of ours between them is
+		// reported again (ReportsAgain): a friend's game that strings a second wire shows none, and a copy it lost or never
+		// drew comes back so (an ordinary placed report: one it holds already stays as it is). The first few are said.
+		constexpr std::uint32_t MAX_WIRE_REFUSALS_SAID = 32;
+		std::uint32_t           wireRefusalsSaid = 0;
+		std::uint32_t           wiresReportedAgain = 0;  // our wires reported again for a friend's second wire
+
+		std::string WireEndText(std::uint32_t a_id, const RE::TESObjectREFR* a_bench)
+		{
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+			if (!ref) {
+				return std::format("{:08X}(no reference here)", a_id);
+			}
+			const auto base = ref->GetObjectReference();
+			const auto bench = BenchOf(*ref);
+			return std::format("{:08X}(base {:08X}{}{}{}, workbench {:08X}{}, takes a wire {}, 3D {})", a_id, base ? base->GetFormID() : 0, ref->IsDeleted() ? ", deleted" : "",
+				ref->IsDisabled() ? ", switched off" : "", IsCopy(ref) ? ", a copy" : "", bench ? bench->GetFormID() : 0, bench && bench != a_bench ? " (not the request's)" : "",
+				TakesWire(*ref) ? "yes" : "no", ref->Get3D() ? "yes" : "no");
+		}
+
+		void SayWireRefused(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why)
+		{
+			if (a_request.op != Protocol::WorkshopRequestOp::kWire) {
+				return;
+			}
+			const auto  bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.workshop);
+			std::string joins;
+			std::size_t again = 0;
+			if (a_why == Protocol::WorkshopAnswer::Why::kAlreadyWired && bench) {
+				for (const auto connector : SharedWorkshop::Joining(GridsOf(bench), a_request.wireFrom, a_request.wireTo)) {
+					const auto ref = connector != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(connector) : nullptr;
+					const bool wire = ref && IsWire(ref->GetObjectReference());
+					const auto what = SharedWorkshop::WhatJoins(connector, ref != nullptr, ref && (ref->IsDeleted() || ref->IsDisabled()), wire, ref && IsCopy(ref),
+						wire && WireShapeOf(*ref).has_value());
+					const bool sentAgain = SharedWorkshop::ReportsAgain(what) && ReportRef(ref, bench, Protocol::WorkshopOp::kPlaced);
+					again += sentAgain ? 1 : 0;
+					joins += std::format("{}{:08X} ({}{})", joins.empty() ? "" : ", ", connector, SharedWorkshop::Name(what), sentAgain ? ", reported again" : "");
+				}
+				wiresReportedAgain += static_cast<std::uint32_t>(again);
+			}
+			if (wireRefusalsSaid >= MAX_WIRE_REFUSALS_SAID) {
+				return;
+			}
+			++wireRefusalsSaid;
+			REX::INFO("WorkshopSync: player {}'s wire (request {}) at workbench {:08X} not strung ({}): from {} to {}{}{}", a_request.playerId, a_request.seq, a_request.workshop,
+				Protocol::Name(a_why), WireEndText(a_request.wireFrom, bench), WireEndText(a_request.wireTo, bench),
+				a_why == Protocol::WorkshopAnswer::Why::kAlreadyWired ? "; our grids join them by: " : "",
+				a_why == Protocol::WorkshopAnswer::Why::kAlreadyWired ? (joins.empty() ? std::string{ "nothing (read again: joined no more)" } : joins) : std::string{});
 		}
 
 		// What the host's game finds of a request (SharedWorkshop::Refusal looks in this order).
@@ -7760,10 +7872,14 @@ namespace WorkshopSync
 					const auto facts = FactsOf(request);
 					if (const auto why = SharedWorkshop::Refusal(request.op, facts)) {
 						Answer(request, *why, 0);
+						SayWireRefused(request, *why);
 						return true;
 					}
 					const auto made = MakeWire(*SaveGuard::LookUp<RE::TESObjectREFR>(request.wireFrom), *SaveGuard::LookUp<RE::TESObjectREFR>(request.wireTo), *bench);
 					Answer(request, made ? Protocol::WorkshopAnswer::Why::kApplied : Protocol::WorkshopAnswer::Why::kFailed, made ? made->GetFormID() : 0);
+					if (!made) {
+						SayWireRefused(request, Protocol::WorkshopAnswer::Why::kFailed);
+					}
 					return true;
 				}
 				const auto steps = FinishPiece(*ref, *bench);
@@ -8628,6 +8744,7 @@ namespace WorkshopSync
 				Hud::Notify(Text::Get("workshop.shared.host_open_bench"));
 			}
 			Answer(a_request, *why, 0);
+			SayWireRefused(a_request, *why);
 			return;
 		}
 		if (making.size() >= SharedWorkshop::MAX_PENDING) {
@@ -10581,8 +10698,8 @@ namespace WorkshopSync
 			storesRefused.load(), scrapsRefused.load(), scrapsAsked.load(), storesAsked.load(), scrapKeys.load(), scrapKeyNo.load(), requestsSent, requestsHeld, buildsTakenBack, wiresAsked, wiresMixed, wiresDetached, requests.Waiting(), requests.Dropped(), answersApplied, answersRefused, answersLate, answersUnknown, adoptedHere,
 			adoptsDeferred, adoptMissing, taught.Size(), madeHere.size(), straysFound, requestsServed, requestsRefused, making.size(), answersHeld, finishedHere, finishSteps, wiresMadeHere, wiresCounted, wiresUncounted,
 			scrapsServed, storesServed, eventsPosted.load(), eventsDropped.load()) +
-		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
-				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost);
+		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={} wiresReportedAgain={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
+				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost, wiresReportedAgain);
 	}
 
 	void InstallLights()
