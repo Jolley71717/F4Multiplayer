@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T08:15:35+00:00",
+ "updated": "2026-12-09T09:37:10+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5032,6 +5032,14 @@
    "stage": 7,
    "note": "Not seen on 0.22.2: 40 trips in and out of a built-up Sanctuary with 80 saves, no crash",
    "pr": 291
+  },
+  {
+   "id": "qt225",
+   "title": "Kill moves: the replaying game's player gets the engine's kill XP from a friend's kill move",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in the kill-move rig test; queued after the kill-move sync lands"
   },
   {
    "id": "qwed",
