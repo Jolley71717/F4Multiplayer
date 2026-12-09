@@ -182,6 +182,34 @@ namespace RemoteEdits
 		return Within(a_distance, CORPSE_MOVE_RANGE);
 	}
 
+	// ---- Pickups (WorldSync) ---------------------------------------------------------------------
+	//
+	// A friend's live pickup (kRefPickedUp names its picker: the server's id for the sender, never their own claim) is
+	// taken as a live one only while the picker's stand-in stands near the item: measured to our own copy of the item when
+	// our game has one, otherwise to where the picker's game said it lay. An item is picked up from arm's length; the
+	// reach is far more, for a state a moment behind and an item our physics rolled a little way. One not near, or with
+	// nothing to measure (no state of the picker's here, no place for the item), is taken as a pickup the session's
+	// record names at a join (a catch-up's: no weapon or armor, LootScope::CatchUpTakes), which it is at our next load
+	// anyway: the server keeps it.
+	constexpr float PICKUP_REACH = 2048.0f;
+
+	// a_picker: where the picker last said they were; a_ourItem: our copy of the item; a_said: where the picker's game had
+	// it (each nothing when not known).
+	inline bool PickupNear(const std::optional<Spot>& a_picker, const std::optional<Spot>& a_ourItem, const std::optional<Spot>& a_said)
+	{
+		const auto& item = a_ourItem ? a_ourItem : a_said;
+		return a_picker && item && Within(Distance(*a_picker, *item), PICKUP_REACH);
+	}
+
+	// Where a pickup says its item lay, if it says.
+	inline std::optional<Spot> SpotOf(const Protocol::RefPickedUp& a_pickup)
+	{
+		if (!a_pickup.placed) {
+			return std::nullopt;
+		}
+		return Spot{ a_pickup.cell, a_pickup.worldspace, a_pickup.position[0], a_pickup.position[1], a_pickup.position[2] };
+	}
+
 	// ---- Explosions (WeaponFire) ----------------------------------------------------------------
 	//
 	// Who sets off an explosion, and who deals its blows (docs/DESIGN.md, "Who sets off an explosion"): every explosion

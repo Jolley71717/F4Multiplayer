@@ -350,7 +350,7 @@ namespace Protocol
 		kReportDeath = 3,  // an actor died in the sender's world
 		kReportHealth = 4,  // the sender damaged an actor; this is its health now
 		kReportContainer = 5,  // the sender took items from / put items into a container (one a player built: by its piece's key, ContainerChange::builder)
-		kReportPickup = 6,     // the sender picked up an item lying in the world
+		kReportPickup = 6,     // the sender picked up an item lying in the world (RefPickedUp: where it lay)
 		kReportRefState = 7,   // a door/container the sender used is now open/closed, locked/unlocked
 		kEquipment = 8,        // what the sender is wearing and holding
 		kClaimActors = 9,      // the sender has these NPCs loaded and offers to run their AI
@@ -432,7 +432,7 @@ namespace Protocol
 		kWorldState = 107,    // sent on join: everything that already happened this session
 		kActorHealth = 108,   // an actor's health changed in another player's world
 		kContainerChanged = 109,  // a player changed a container's contents (also echoed to that player; a built one's key as it is to the receiver)
-		kRefPickedUp = 110,       // another player picked up this world item
+		kRefPickedUp = 110,       // another player picked up this world item (RefPickedUp, the picker named by the server)
 		kRefStateChanged = 111,   // a door/container's open or lock state changed in another player's world
 		kPlayerEquipment = 112,   // what another player is wearing and holding
 		kActorOwners = 113,       // who runs these NPCs' AI (0 = nobody)
@@ -1329,9 +1329,22 @@ namespace Protocol
 		bool operator==(const StorageRefusal&) const = default;
 	};
 
+	// A pickup of an item lying in the world (kReportPickup, kRefPickedUp; a plant picked too). playerId is the picker: the
+	// server sets it to the sender's id when it passes the pickup on, and ignores whatever a sender put there. With
+	// `placed`, where the item lay as it was picked up in the picker's game: cell and worldspace as a PlayerState's (an
+	// interior cell and worldspace 0, or cell 0 and the worldspace outside) and its position. A receiving game judges a
+	// live pickup by how near the picker's stand-in is to the item (WorldSync::ApplyRemotePickup); a world state's list names
+	// pickups with no picker and no place.
 	struct RefPickedUp
 	{
-		std::uint32_t refId = 0;
+		std::uint32_t        refId = 0;
+		std::uint32_t        playerId = 0;
+		bool                 placed = false;
+		std::uint32_t        cell = 0;
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+
+		bool operator==(const RefPickedUp&) const = default;
 	};
 
 	// Open and lock state of a door (or anything else that opens) or a lockable container.
@@ -4604,6 +4617,15 @@ namespace Protocol
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.refId);
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.placed ? 1 : 0);
+		if (a_msg.placed) {
+			w.U32(a_msg.cell);
+			w.U32(a_msg.worldspace);
+			for (const auto v : a_msg.position) {
+				w.F32(v);
+			}
+		}
 		return w.Data();
 	}
 
@@ -4613,7 +4635,22 @@ namespace Protocol
 		r.U8();
 		RefPickedUp msg;
 		msg.refId = r.U32();
-		if (!r.Ok() || !r.AtEnd()) {
+		msg.playerId = r.U32();
+		const auto placed = r.U8();
+		if (placed > 1) {
+			return std::nullopt;
+		}
+		msg.placed = placed == 1;
+		if (msg.placed) {
+			msg.cell = r.U32();
+			msg.worldspace = r.U32();
+			for (auto& v : msg.position) {
+				v = r.F32();
+			}
+		}
+		// A place is an interior cell or a worldspace, never both or neither, at a position the world can hold.
+		if (!r.Ok() || !r.AtEnd() ||
+			(msg.placed && ((msg.cell == 0) == (msg.worldspace == 0) || !std::ranges::all_of(msg.position, [](float a_v) { return InWorld(a_v); })))) {
 			return std::nullopt;
 		}
 		return msg;

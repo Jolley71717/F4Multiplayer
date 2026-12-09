@@ -202,6 +202,9 @@ namespace WorldSync
 			std::uint32_t     ref;
 			std::uint32_t     base;
 			Clock::time_point time{};
+			// Where our player's activation found the reference (its pickup's place: PickupReport), read as it happened,
+			// before a pickup takes it out of the world.
+			std::optional<RemoteEdits::Spot> place{};
 		};
 		std::vector<Activation> activateInbox;
 		// Doors an NPC opened (TESActivateEvent: the door, and the NPC as Activation::base), sorted out in Frame()
@@ -317,6 +320,7 @@ namespace WorldSync
 		// is left where it lies (LootScope::CatchUpTakes). A live report of the same item makes it live.
 		std::unordered_set<std::uint32_t> catchUpPickups;
 		std::uint32_t                     catchUpGearKept = 0;  // weapons and armor a catch-up named, left lying here
+		LogPace::Pace                     farPickupLog;         // friends' live pickups not judged near their stand-in (ApplyRemotePickup)
 		std::unordered_set<std::uint32_t> pendingPickups;
 		// Pending pickups whose item was found in no cell, and since when (see TryApplyPickup).
 		std::unordered_map<std::uint32_t, Clock::time_point> pickupUnplacedSince;
@@ -468,6 +472,38 @@ namespace WorldSync
 				return { cell->GetFormID(), 0, at.x, at.y, at.z };
 			}
 			return { 0, cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
+		// Where a reference of our world lies, as players' states name places; nothing when it is in no cell (or in an
+		// exterior one of no worldspace) or at no position the wire can hold.
+		std::optional<RemoteEdits::Spot> PlaceOf(const RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref ? a_ref->GetParentCell() : nullptr;
+			if (!cell || (!cell->IsInterior() && !cell->worldSpace)) {
+				return std::nullopt;
+			}
+			const auto& at = a_ref->data.location;
+			if (!Protocol::InWorld(at.x) || !Protocol::InWorld(at.y) || !Protocol::InWorld(at.z)) {
+				return std::nullopt;
+			}
+			if (cell->IsInterior()) {
+				return RemoteEdits::Spot{ cell->GetFormID(), 0, at.x, at.y, at.z };
+			}
+			return RemoteEdits::Spot{ 0, cell->worldSpace->GetFormID(), at.x, at.y, at.z };
+		}
+
+		// Our player's pickup of a_ref, with where the item lay when it has a place (a_place): each friend's game judges it by
+		// how near our stand-in is (RemoteEdits::PickupNear). The picker is the server's to name.
+		std::vector<std::uint8_t> PickupReport(std::uint32_t a_ref, const std::optional<RemoteEdits::Spot>& a_place)
+		{
+			Protocol::RefPickedUp report{ .refId = a_ref };
+			if (a_place) {
+				report.placed = true;
+				report.cell = a_place->cell;
+				report.worldspace = a_place->worldspace;
+				report.position = { a_place->x, a_place->y, a_place->z };
+			}
+			return Protocol::Encode(report, Protocol::MessageType::kReportPickup);
 		}
 
 		std::uint32_t                     storyKillsKept = 0;  // story characters a friend killed away from us: alive here (own story)
@@ -1726,7 +1762,7 @@ namespace WorldSync
 				}
 				const auto base = target->GetObjectReference();
 				std::scoped_lock l{ inboxLock };
-				activateInbox.push_back({ target->GetFormID(), base ? base->GetFormID() : 0 });
+				activateInbox.push_back({ target->GetFormID(), base ? base->GetFormID() : 0, {}, PlaceOf(target.get()) });
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
@@ -2350,7 +2386,7 @@ namespace WorldSync
 				// Per-player loot: the item stays in friends' worlds (the host's bPerPlayerLoot). Drops still hears of it: dropped
 				// again, it is a gift like any other (its own claim, not this report).
 				if (!lootRule.PerPlayerLoot()) {
-					Queue(Protocol::Encode(Protocol::RefPickedUp{ match->ref }, Protocol::MessageType::kReportPickup));
+					Queue(PickupReport(match->ref, match->place));
 				}
 				Drops::OnPickedUp(match->ref);  // dropped again, the item comes back into the world as this reference
 				recentActivations.erase(match);
@@ -4035,9 +4071,32 @@ namespace WorldSync
 		return MenuOn(a_refId);
 	}
 
-	void ApplyRemotePickup(std::uint32_t a_refId)
+	void ApplyRemotePickup(const Protocol::RefPickedUp& a_pickup)
 	{
-		OfferPickup(a_refId, CanApply());
+		// A live pickup names its picker (the server's id for the sender): taken as live only with their stand-in near the
+		// item, by our copy of it if we have one, or by where their game said it lay (RemoteEdits::PickupNear). Otherwise
+		// it is taken as a catch-up's (no weapon or armor), as the session's record of it would be at our next load.
+		bool live = true;
+		if (a_pickup.playerId != 0 && IsShareableRef(a_pickup.refId)) {
+			const auto state = RemotePlayers::LastStateOf(a_pickup.playerId);
+			const auto picker = state ? std::optional{ RemoteEdits::SpotOf(*state) } : std::nullopt;
+			const auto ours = PlaceOf(SaveGuard::LookUp<RE::TESObjectREFR>(a_pickup.refId));
+			const auto said = RemoteEdits::SpotOf(a_pickup);
+			live = RemoteEdits::PickupNear(picker, ours, said);
+			if (!live) {
+				if (farPickupLog.Due(Clock::now())) {
+					const auto& item = ours ? ours : said;
+					REX::INFO("WorldSync: {:08X} pickup by player {} taken as a catch-up's (no weapon or armor): {} ({} such since the last line)", a_pickup.refId,
+						a_pickup.playerId,
+						!picker ? std::string{ "no state of theirs here" } :
+						!item   ? std::string{ "no place for the item" } :
+						!RemoteEdits::SameSpace(*picker, *item) ? std::format("they are in another cell or worldspace than {} copy", ours ? "our" : "their game's") :
+						          std::format("they are {:.0f} from {} copy", RemoteEdits::Distance(*picker, *item), ours ? "our" : "their game's"),
+						farPickupLog.Since());
+				}
+			}
+		}
+		OfferPickup(a_pickup.refId, CanApply(), !live);
 	}
 
 	void ApplyRemoteRefState(const Protocol::RefState& a_state)
@@ -4229,7 +4288,7 @@ namespace WorldSync
 			if (lootRule.PerPlayerLoot()) {
 				continue;  // per-player loot (the session's rule): the plant stays unpicked in friends' worlds
 			}
-			Queue(Protocol::Encode(Protocol::RefPickedUp{ id }, Protocol::MessageType::kReportPickup));
+			Queue(PickupReport(id, PlaceOf(SaveGuard::LookUp<RE::TESObjectREFR>(id))));  // a plant stays where it grows
 			++harvestsSent;
 		}
 		WatchNpcDoors(now, newNpcDoors);
@@ -4549,9 +4608,9 @@ namespace WorldSync
 		// personal= means what it did in 0.8.5: other players' personal items left alone (pickups and loot).
 		// The player's own moves kept here are personalSent= and, by what held the item, holderDropped=.
 		const auto  holderDropped = loot.KeptSent(Scope::kPerPlayer) + loot.KeptSent(Scope::kVendor) + loot.KeptSent(Scope::kNotYetDead) + loot.KeptSent(Scope::kUnsupported);
-		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} catchUpGearKept={} watched={} linked={} acts={}/{}/{} states={}/{} locksRefused={} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
+		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} catchUpGearKept={} pickupsFar={} watched={} linked={} acts={}/{}/{} states={}/{} locksRefused={} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
-			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
+			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, farPickupLog.Count(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
 		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,

@@ -3662,11 +3662,16 @@ void Server::Run()
 		if (!allowEvent(a_player)) {
 			return;
 		}
-		const auto pickup = Protocol::DecodeRefPickedUp(a_data);
+		auto pickup = Protocol::DecodeRefPickedUp(a_data);
 		if (!pickup || !Protocol::IsShareableRef(pickup->refId) || pickedUp.size() >= maxWorldEntries || pickedUp.contains(pickup->refId) ||
 			!withinShare(a_player, kPickups)) {
 			return;
 		}
+		// The picker is the sender, whatever the report says: each receiving game judges a live pickup by where that player's
+		// stand-in is (WorldSync::ApplyRemotePickup). Not judged here: a pickup kept through a lost link comes after its picker
+		// has moved on (LinkOutbox), and one dropped here would be dropped from the session for good. The place goes on as
+		// the picker's game said it.
+		pickup->playerId = a_player.id;
 		pickedUp.emplace(pickup->refId, a_player.id);
 		objectPlaces.Forget(pickup->refId);  // in someone's pockets now, at no place
 		++budgetOf(a_player).added[kPickups];

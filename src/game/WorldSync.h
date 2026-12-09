@@ -117,7 +117,8 @@ namespace WorldSync
 	// Whether our player's container menu is open on a_refId, or on one whose handle isn't read yet (a frame after it shows).
 	// Main thread. DeathDrops holds a body's put-back while it is looted: the menu lists its drop as an entry of its own.
 	[[nodiscard]] bool ContainerMenuOn(std::uint32_t a_refId);
-	void ApplyRemotePickup(std::uint32_t a_refId);
+	// A friend's pickup (RemoteEdits::PickupNear judges a live one by the picker's stand-in).
+	void ApplyRemotePickup(const Protocol::RefPickedUp& a_pickup);
 	void ApplyRemoteRefState(const Protocol::RefState& a_state);
 
 	// Applies pending remote changes as references load, and collects local events. Call every frame.
