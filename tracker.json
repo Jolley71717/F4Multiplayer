@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T23:18:24+00:00",
+ "updated": "2026-12-09T23:56:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1949,8 +1949,9 @@
    "title": "A friend's copy of a spawned NPC can stay standing after it died in its owner's game (4 kills tried, given up) when the friend's game runs slow",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found on the rig; control run next"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 900
   },
   {
    "id": "9zpdb",
@@ -6957,8 +6958,9 @@
    "title": "Encounters: both runs stand when a friend rejoins within seconds of the host starting the same encounter",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "found in PR 835's rig rejoin run"
+   "stage": 2,
+   "note": "PR 899: when a friend rejoins right after the host starts the same encounter, the doubled run now gives way. Waiting for review and a game test.",
+   "pr": 899
   },
   {
    "id": "zzf5",
