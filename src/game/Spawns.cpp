@@ -4,6 +4,7 @@
 #include "game/CopyKill.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
+#include "game/KillMoveSync.h"
 #include "game/Dialogue.h"
 #include "game/EncounterRunBook.h"
 #include "game/EncounterRuns.h"
@@ -494,6 +495,11 @@ namespace Spawns
 		// The deaths that wait (CopyKill::Book): each killed once it stands loaded in the world, tried again while it stands.
 		void TryKill(std::uint32_t a_local, Clock::time_point a_now)
 		{
+			// A friend's kill move plays on our copy: its death lands as it ends (KillMoves.h). The replay's own limits bound
+			// the wait (KillMoves::MAX_RUN), so no age of the death is needed here; tried again next frame (TryKills).
+			if (KillMoveSync::HoldsDeath(a_local, Clock::duration::zero())) {
+				return;
+			}
 			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && WorldSync::IsEssential(actor);

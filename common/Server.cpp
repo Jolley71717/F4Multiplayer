@@ -143,6 +143,9 @@ namespace
 	// are not judged so.
 	constexpr float HIT_REACH = 32768.0f;
 	constexpr float DEATH_REACH = 32768.0f;
+	// A kill move is played standing at the victim: believed with the reporter within this of where another game that ran
+	// the victim last had it (that game's states lag, and the reporter's own may have just gone through a door).
+	constexpr float KILL_MOVE_REACH = 4096.0f;
 	// A friend helps a downed player up from beside them (DownRules::HELP_RANGE, 300 units, in the helper's game): believed
 	// from within this of the downed player, with room for their positions reaching the server late (DownRules::HELP_UP_REACH).
 	constexpr float HELP_UP_REACH = 2048.0f;
@@ -5081,6 +5084,34 @@ void Server::Run()
 		broadcast(Protocol::Encode(Protocol::Shot{ a_player.id, shot->refId, shot->action, shot->sound, shot->heading, shot->pitch, shot->projectile }, Protocol::MessageType::kShotFired), false, a_player.key);
 	};
 
+	// A kill move by the player, or by an NPC they run, on an NPC that isn't dead: relayed to everyone else, who play it on
+	// their copies and hold the victim's death until it ends. The victim stands beside the attacker: where another game
+	// that ran it last had it is within KILL_MOVE_REACH of the reporter (or lately was), as a death is judged, so a
+	// modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
+	const auto handleKillMove = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto move = Protocol::DecodeKillMove(a_data);
+		if (!move || deadActors.contains(move->victim)) {
+			return;
+		}
+		if (move->attacker != 0) {
+			const auto it = actorOwners.find(move->attacker);
+			if (it == actorOwners.end() || it->second.playerId != a_player.id) {
+				refusedOnce(a_player, "kill move by an NPC they don't run", std::format("{:08X}", move->attacker));
+				return;
+			}
+		}
+		const auto spot = npcSpots.find(move->victim);
+		if (!a_player.local && spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+			!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, KILL_MOVE_REACH)) {
+			refusedOnce(a_player, "kill move far from its victim", std::format("{:08X}", move->victim));
+			return;
+		}
+		broadcast(Protocol::Encode(Protocol::KillMove{ a_player.id, move->attacker, move->victim, move->idle }, Protocol::MessageType::kKillMove), true, a_player.key);
+	};
+
 	const auto handleStatus = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -6401,6 +6432,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportShot:
 			handleShot(a_player, a_data);
+			break;
+		case MessageType::kReportKillMove:
+			handleKillMove(a_player, a_data);
 			break;
 		case MessageType::kReportStatus:
 			handleStatus(a_player, a_data);
