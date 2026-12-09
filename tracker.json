@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T19:51:50+00:00",
+ "updated": "2026-12-09T20:47:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2616,7 +2616,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "note": "The fix did no harm in a game test, but the stuck mark it clears didn't show up; waiting on a repro",
    "pr": 896
   },
   {
@@ -2855,6 +2855,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 682
+  },
+  {
+   "id": "emr6v",
+   "title": "A host NPC started a paired animation on the joiner's stand-in",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in a game test"
   },
   {
    "id": "emzg",
@@ -6037,6 +6045,14 @@
    "note": ""
   },
   {
+   "id": "vp81r",
+   "title": "A host-run NPC carries a synced-animation mark with no start seen, so a friend's kill move on it is dropped",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "vqf2h",
    "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
    "kind": "bug",
@@ -6170,8 +6186,8 @@
    "title": "Enemies from spawn mods (War of the Commonwealth, FCOM) sometimes shown to one player only",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reworked fix reviewed; a game test on the saved ash case is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: an enemy turned to ash in one game is brought back there",
    "pr": 895
   },
   {
