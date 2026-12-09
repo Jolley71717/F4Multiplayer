@@ -2,6 +2,7 @@
 
 #include "RewardBook.h"
 #include "Text.h"
+#include "game/Dialogue.h"
 #include "game/Gifts.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
@@ -258,7 +259,9 @@ namespace QuestRewards
 				return;
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto topics = RE::MenuTopicManager::GetSingleton();
+			// Not RE::MenuTopicManager::GetSingleton(): its ID is MenuControls', through which the speaker is always none
+			// and only our player's own lines were seen (game/Dialogue.cpp).
+			const auto topics = Dialogue::TopicManager();
 			RE::NiPointer<RE::TESObjectREFR> speakerRef;
 			if (topics && topics->menuOpen) {
 				speakerRef = topics->speaker.get();
