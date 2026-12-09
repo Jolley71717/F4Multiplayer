@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T18:43:23+00:00",
+ "updated": "2026-12-09T19:08:31+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1121,8 +1121,8 @@
    "title": "Host's game finds no voice file for a friend's player lines (PlayerVoiceMale01 0008659B)",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: the host hears these lines again",
    "pr": 894
   },
   {
@@ -2611,6 +2611,14 @@
    "pr": 669
   },
   {
+   "id": "dmihz",
+   "title": "Host never replays the joiner's kill moves: its stand-in is already marked in a pair when the replay arrives",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "dmxn",
    "title": "Server: a client's status level is unbounded and SessionLevel's highest pins the session at it for life",
    "kind": "bug",
@@ -3412,6 +3420,14 @@
    "pr": 669
   },
   {
+   "id": "hzn9a",
+   "title": "A restrained spawned raider's copy stands ~410 u from the original on the joiner",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "i27c",
    "title": "A rejoining game's copies of NPCs a friend runs keep their own health until the NPC's health next changes",
    "kind": "bug",
@@ -4142,6 +4158,14 @@
    "note": ""
   },
   {
+   "id": "le0tm",
+   "title": "Adopted kill move slides the host's copy of the victim ~550 u and runs past 10 s",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "lisn",
    "title": "NPC hits on a stand-in by an attacker the victim can't see (or friendly fire) still skip the victim's perks",
    "kind": "bug",
@@ -4576,8 +4600,8 @@
    "title": "XP from something other than a kill, gained ~3 s after a gun kill, is shared as kill XP",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed: only the XP a kill gives is shared as kill XP; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: only a kill's own XP is shared",
    "pr": 892
   },
   {
@@ -4867,6 +4891,14 @@
    "priority": 4,
    "stage": 0,
    "note": "Found while checking every read-change-write of a player file for PR 533."
+  },
+  {
+   "id": "pllll",
+   "title": "A friend's kill move is replayed at any distance (1012 u from the victim), and its death then dropped",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in a game test"
   },
   {
    "id": "pn99",
@@ -5880,8 +5912,8 @@
    "title": "Host's game finds no voice file for Codsworth's lines said in a joiner's conversation (0005687B, voice 00019FE3)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: the host hears these lines again",
    "pr": 894
   },
   {
