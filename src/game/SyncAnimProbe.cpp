@@ -5,10 +5,13 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <deque>
+#include <excpt.h>
 #include <format>
 #include <mutex>
+#include <vector>
 
 namespace SyncAnimProbe
 {
@@ -41,6 +44,27 @@ namespace SyncAnimProbe
 		std::mutex              lastLock;
 		std::deque<std::string> last;
 
+		// A start's two actors, read again on the main thread after it: at the start itself the idle start hasn't set
+		// the process's idle or the kill-move mark yet (rig, 2026-12-08: every start read none and false, even the kill
+		// moves pairidle played).
+		using Clock = std::chrono::steady_clock;
+		constexpr std::array<std::chrono::milliseconds, 2> LATER{ std::chrono::milliseconds(150), std::chrono::milliseconds(700) };
+		constexpr std::size_t                              PENDING_MAX = 16;
+		constexpr std::size_t                              PROCESS_SCAN = sizeof(RE::MiddleHighProcessData);  // scanned for idles
+		constexpr std::size_t                              REQUEST_SCAN = 0x60;   // of the start's request, for idles
+		constexpr std::uint32_t                            IN_PAIR_BIT = 1u << 21;  // ActorState +0C: in a paired animation
+
+		struct Pending
+		{
+			std::uint32_t     number = 0;  // which start
+			std::uint32_t     first = 0;
+			std::uint32_t     second = 0;
+			Clock::time_point at{};
+			std::size_t       step = 0;  // of LATER
+		};
+		std::mutex          pendingLock;
+		std::deque<Pending> pending;
+
 		template <class T>
 		T Read(const std::byte* a_at)
 		{
@@ -64,8 +88,43 @@ namespace SyncAnimProbe
 			return std::format("{:08X} {} ev={}", a_idle->GetFormID(), editorId && *editorId ? editorId : "?", event && *event ? event : "?");
 		}
 
-		// One actor of the pair: its form, its base, what its process says it plays, and the engine's kill-move mark.
-		std::string ActorText(RE::TESObjectREFR* a_ref)
+		// The vtable at an address, or 0 when it can't be read. No C++ objects here: __try needs a frame without unwinding.
+		std::uintptr_t VtableAt(std::uintptr_t a_at)
+		{
+			__try {
+				return *reinterpret_cast<const std::uintptr_t*>(a_at);
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return 0;
+			}
+		}
+
+		// The idle a pointer-sized value points at, if it is one: a user-space, aligned address whose vtable is TESIdleForm's.
+		const RE::TESIdleForm* IdleAt(std::uintptr_t a_value)
+		{
+			constexpr std::uintptr_t LOWEST = 0x10000;
+			constexpr std::uintptr_t HIGHEST = 0x00007FFFFFFFFFFF;
+			if (a_value < LOWEST || a_value > HIGHEST || (a_value & 7) != 0) {
+				return nullptr;
+			}
+			return VtableAt(a_value) == RE::VTABLE::TESIdleForm[0].address() ? reinterpret_cast<const RE::TESIdleForm*>(a_value) : nullptr;
+		}
+
+		// Every idle a block of memory points at, by offset: where the game really keeps what an actor plays, whatever
+		// CommonLib's layout says.
+		std::string IdlesIn(const std::byte* a_block, std::size_t a_size)
+		{
+			std::string out;
+			for (std::size_t offset = 0; offset + sizeof(std::uintptr_t) <= a_size; offset += sizeof(std::uintptr_t)) {
+				if (const auto idle = IdleAt(Read<std::uintptr_t>(a_block + offset))) {
+					out += std::format("{}+{:X}={}", out.empty() ? "" : ", ", offset, IdleText(idle));
+				}
+			}
+			return out.empty() ? "none" : out;
+		}
+
+		// One actor of the pair: its form, its base, what its process says it plays, the engine's kill-move mark and the
+		// paired-animation bit the start checks (ActorState +0C bit 21). With a_scan, every idle its process data points at.
+		std::string ActorText(RE::TESObjectREFR* a_ref, bool a_scan)
 		{
 			const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
 			if (!actor) {
@@ -74,8 +133,15 @@ namespace SyncAnimProbe
 			const auto process = actor->currentProcess;
 			const auto middle = process ? process->middleHigh : nullptr;
 			const bool killMove = actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kIsInKillMove);
-			return std::format("{:08X} base {:08X}{} current [{}] last [{}] killMove={}", actor->GetFormID(), IdOf(actor->GetObjectReference()),
-				actor->IsPlayerRef() ? " (player)" : "", IdleText(middle ? middle->currentIdle : nullptr), IdleText(middle ? middle->lastIdlePlayed : nullptr), killMove);
+			const auto state = reinterpret_cast<const std::byte*>(&static_cast<RE::ActorState&>(*actor));
+			const bool inPair = (Read<std::uint32_t>(state + 0x0C) & IN_PAIR_BIT) != 0;
+			auto       text = std::format("{:08X} base {:08X}{} current [{}] last [{}] killMove={} inPair={}", actor->GetFormID(),
+						IdOf(actor->GetObjectReference()), actor->IsPlayerRef() ? " (player)" : "", IdleText(middle ? middle->currentIdle : nullptr),
+						IdleText(middle ? middle->lastIdlePlayed : nullptr), killMove, inPair);
+			if (a_scan) {
+				text += std::format(" idles [{}]", middle ? IdlesIn(reinterpret_cast<const std::byte*>(middle), PROCESS_SCAN) : "no process data");
+			}
+			return text;
 		}
 
 		// In place of the idle start's call: the engine's start runs as it was, then a new pair is written down. The start
@@ -98,10 +164,16 @@ namespace SyncAnimProbe
 			const auto count = started.fetch_add(1, std::memory_order_relaxed) + 1;
 			const auto first = Read<RE::TESObjectREFR*>(a_request + FIRST_ACTOR);
 			const auto second = Read<RE::TESObjectREFR*>(a_request + SECOND_ACTOR);
-			auto       text = std::format("{} | {} | parts {:X} {:X}", ActorText(first), ActorText(second), Read<std::uintptr_t>(a_request + FIRST_PART),
-					  Read<std::uintptr_t>(a_request + SECOND_PART));
+			auto       text = std::format("{} | {} | parts {:X} {:X} | request idles [{}]", ActorText(first, false), ActorText(second, false),
+					  Read<std::uintptr_t>(a_request + FIRST_PART), Read<std::uintptr_t>(a_request + SECOND_PART), IdlesIn(a_request, REQUEST_SCAN));
 			if (count <= LOGGED) {
-				REX::INFO("SyncAnimProbe: a paired animation started: {}{}", text, count == LOGGED ? " (the last one logged; syncanims counts them)" : "");
+				const std::scoped_lock p{ pendingLock };
+				if (pending.size() < PENDING_MAX) {
+					pending.push_back({ count, IdOf(first), IdOf(second), Clock::now(), 0 });
+				}
+			}
+			if (count <= LOGGED) {
+				REX::INFO("SyncAnimProbe: a paired animation started (#{}): {}{}", count, text, count == LOGGED ? " (the last one logged; syncanims counts them)" : "");
 			}
 			const std::scoped_lock l{ lastLock };
 			last.push_back(std::move(text));
@@ -162,6 +234,36 @@ namespace SyncAnimProbe
 		installed = true;
 		REX::INFO("SyncAnimProbe: paired animations (kill moves, sync kills, paired enters) are logged as they start");
 		return installed;
+	}
+
+	void Frame()
+	{
+		if (!installed) {
+			return;
+		}
+		std::vector<Pending> due;
+		{
+			const std::scoped_lock p{ pendingLock };
+			const auto             now = Clock::now();
+			for (auto it = pending.begin(); it != pending.end();) {
+				if (now - it->at < LATER[it->step]) {
+					++it;
+					continue;
+				}
+				due.push_back(*it);
+				if (++it->step == LATER.size()) {
+					it = pending.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+		for (const auto& start : due) {
+			const auto first = RE::TESForm::GetFormByID<RE::TESObjectREFR>(start.first);
+			const auto second = RE::TESForm::GetFormByID<RE::TESObjectREFR>(start.second);
+			REX::INFO("SyncAnimProbe: start #{} after {} ms: {} | {}", start.number, LATER[start.step].count(), ActorText(first, true),
+				ActorText(second, true));
+		}
 	}
 
 	std::string Describe()

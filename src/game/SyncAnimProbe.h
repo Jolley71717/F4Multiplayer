@@ -19,6 +19,11 @@ namespace SyncAnimProbe
 	// 1.11.240's calls aren't where they should be.
 	bool Install();
 
+	// Main thread, each frame: each start's two actors are logged again 150 and 700 ms after it, once the idle start
+	// has set what the start alone hasn't yet (the process's idle, the kill-move mark), with every idle their process
+	// data points at, by offset.
+	void Frame();
+
 	// The counts and the last few starts, for the syncanims dev command.
 	[[nodiscard]] std::string Describe();
 
