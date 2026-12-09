@@ -262,9 +262,9 @@ namespace Puppets
 		std::mutex                                    lock;
 		std::unordered_map<const RE::Actor*, Puppet> puppets;
 		std::atomic<std::size_t>                      puppetCount{ 0 };
-		std::atomic<Drive>                            driveMode{ Drive::kPlace };    // SetDrive
+		std::atomic<Drive>                            driveMode{ Drive::kGlide };    // SetDrive
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
-		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kLet };  // SetEngineMove
+		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kAir };  // SetEngineMove
 		std::atomic<GlideClock>                       glideClock{ GlideClock::kWall };       // SetGlideClock
 		std::atomic<GlideVertical>                    glideVertical{ GlideVertical::kPath };  // SetGlideVertical
 		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...

@@ -40,7 +40,7 @@
 // ground already. Kept free of the game so it can be tested.
 namespace StandInMove
 {
-	// Dev: puppetdrive engine let|hold|all|air. kLet is what shipped: the engine moves it as it likes.
+	// Dev: puppetdrive engine let|hold|all|air. kAir is the default; kLet is what shipped up to 0.29: the engine moves it as it likes.
 	enum class Mode : std::uint8_t
 	{
 		kLet,
