@@ -203,6 +203,11 @@ The commands it uses:
 - `syncmark [set]`: the player's synced-animation mark (on, the player gets no input) and its guard, which
   clears a mark with no synced animation behind it at each game's start. `set` turns the mark on, to make a stuck
   save: loading it must leave the player free.
+- `syncanims`: paired animations (kill moves, VATS sync kills, paired enters) seen starting in this game since
+  launch, with the last few: both actors, the idle each one's process says it plays, and the engine's kill-move
+  mark. The log has a line for each of the first 40. The dev channel's probe only; it changes nothing.
+- `pairidle <actorHex> <idleHex> <targetHex>`: plays an idle on the actor with the target through its AI process,
+  as a friend's kill move would be replayed. Find kill moves with `idles KillMove`.
 - `dialogue menu`: the dialogue menu's own state: on the menu stack and uppermost, handling input,
   its option buttons shown, the input context it put up.
 - `key`, `mouse` and `click` send through Windows, which hands input to whatever window is in front. They
