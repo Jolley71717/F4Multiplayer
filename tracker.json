@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T12:34:32+00:00",
+ "updated": "2026-12-09T14:45:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1167,6 +1167,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "60v5g",
+   "title": "Kill moves: a machete kill move's XP isn't shared when the victim is a copy",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in the kill-move game test; the friend gets no XP share for a machete kill move"
   },
   {
    "id": "64x3",
@@ -3501,8 +3509,8 @@
    "title": "Kill moves: a friend's move is refused when our victim copy carries a stale synced-animation mark",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Fixed and merged for the next release",
    "pr": 890
   },
   {
@@ -5047,8 +5055,8 @@
    "title": "Kill moves: the replaying game's player gets the engine's kill XP from a friend's kill move",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed: the engine's kill XP is held back for a replayed kill move; a game test is next",
+   "stage": 5,
+   "note": "Fixed and merged for the next release: a replayed kill move no longer gives the engine's kill XP",
    "pr": 890
   },
   {
