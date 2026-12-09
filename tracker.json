@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T18:22:51+00:00",
+ "updated": "2026-12-09T18:29:24+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6129,8 +6129,8 @@
    "title": "Enemies from spawn mods (War of the Commonwealth, FCOM) sometimes shown to one player only",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Reproduced in a game test: an enemy that died with no body in one player's world is never brought back there, yet still fights"
   },
   {
    "id": "w8d75",
