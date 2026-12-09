@@ -592,3 +592,130 @@ TEST("remote edits: an NPC's explosion goes off only near our copy of that NPC")
 	CHECK(!SourceNear(NPC, std::nullopt, at));  // our copy is in no cell
 	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, NaN, 10000.0f, 0.0f }, at));
 }
+
+TEST("remote edits: a settlement's own pieces are arranged here by the host's game, anyone where it isn't ours, and a friend who is there")
+{
+	constexpr auto kLiveAt = WorldEdit::kLiveAt;
+	constexpr auto kLiveAway = WorldEdit::kLiveAway;
+	constexpr auto kCatchUp = WorldEdit::kCatchUp;
+	// The host's game: always (its world is the session's), ours or not, however judged.
+	CHECK(WorldPieceEditApplies(true, true, kLiveAway, true));
+	CHECK(WorldPieceEditApplies(true, false, kCatchUp, false));
+	// Another player's, at a settlement our player doesn't own here: followed, as before, from anywhere.
+	CHECK(WorldPieceEditApplies(false, false, kLiveAway, false));
+	CHECK(WorldPieceEditApplies(false, false, kCatchUp, true));
+	// At one we own: a friend's live edit from the settlement itself, on a dedicated server (no host) as in a hosted
+	// session, with the shared workshop on or off.
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, false));
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, true));  // there now: an earlier refusal of it is no reason
+	// ...not one from far away.
+	CHECK(!WorldPieceEditApplies(false, true, kLiveAway, false));
+	// The session's catch-up (a join, a load): made, unless this game refused that very edit live this session.
+	CHECK(WorldPieceEditApplies(false, true, kCatchUp, false));
+	CHECK(!WorldPieceEditApplies(false, true, kCatchUp, true));
+}
+
+TEST("remote edits: a friend is at a settlement near its workbench, in its own cell or worldspace")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	CHECK(EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH - 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH + 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3D, 1000.0f, 2000.0f, 0.0f }, bench));        // another worldspace, the same numbers
+	CHECK(!EditorNear({ 0x1234, 0, 1000.0f, 2000.0f, 0.0f }, bench));      // an interior
+	CHECK(!EditorNear({ 0, 0x3C, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 0.0f }, bench));
+	const Spot interiorBench{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	CHECK(EditorNear({ 0x1234, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+	CHECK(!EditorNear({ 0x1235, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+}
+
+TEST("remote edits: where a friend has been is kept for the grace, a sample a second, for a bounded number of players")
+{
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	const Spot sanctuary{ 0, 0x3C, 0.0f, 0.0f, 0.0f };
+	const Spot faraway{ 0, 0x3C, 90000.0f, 0.0f, 0.0f };
+	const auto atSanctuary = [&](const Spot& a_spot) { return EditorNear(a_spot, sanctuary); };
+
+	Trail trail;
+	CHECK(!trail.AnyAt(7, t, atSanctuary));  // never seen
+	trail.Note(7, t, sanctuary);
+	trail.Note(7, t + 10s, faraway);  // fast-travelled off
+	CHECK(trail.AnyAt(7, t + 10s, atSanctuary));
+	CHECK(trail.AnyAt(7, t + EDITOR_GRACE, atSanctuary));       // still within the grace
+	CHECK(!trail.AnyAt(7, t + EDITOR_GRACE + 1s, atSanctuary));  // past it
+	CHECK(!trail.AnyAt(8, t + 10s, atSanctuary));  // only their own trail
+
+	// Samples closer than a second in one space are one; a change of space is noted at once.
+	Trail quick;
+	quick.Note(1, t, faraway);
+	quick.Note(1, t + 100ms, sanctuary);  // the same worldspace, too soon: not noted
+	CHECK(!quick.AnyAt(1, t + 200ms, atSanctuary));
+	const Spot vault{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	quick.Note(1, t + 300ms, vault);
+	CHECK(quick.AnyAt(1, t + 400ms, [&](const Spot& a_spot) { return SameSpace(a_spot, vault); }));
+
+	// Old samples are let go as new ones come.
+	Trail old;
+	old.Note(1, t - 1s, sanctuary);
+	for (int i = 0; i < 200; ++i) {
+		old.Note(1, t + std::chrono::seconds(i), faraway);
+	}
+	CHECK(!old.AnyAt(1, t + 199s, atSanctuary));
+
+	// At most EDITOR_PLAYERS players; one forgotten makes room.
+	Trail many;
+	for (std::uint32_t id = 1; id <= EDITOR_PLAYERS + 5; ++id) {
+		many.Note(id, t, sanctuary);
+	}
+	CHECK(many.Players() == EDITOR_PLAYERS);
+	CHECK(!many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Forget(1);
+	CHECK(!many.AnyAt(1, t, atSanctuary));
+	many.Note(EDITOR_PLAYERS + 1, t, sanctuary);
+	CHECK(many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Clear();
+	CHECK(many.Players() == 0);
+}
+
+// The receiving player is away from the settlement, so its workbench's cell isn't loaded and its place reads as none: a
+// friend's scrap made right at the workbench can't be judged then. It is made, never refused, and judged later by where the
+// friend was when it came, once the workbench's place can be read.
+TEST("remote edits: a friend's edit at a settlement whose workbench isn't loaded here is not refused for it")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	const Spot unread{ 0, 0, 1000.0f, 2000.0f, 0.0f };  // no cell, no worldspace: its cell isn't loaded here
+	const std::vector<Spot> atBench{ { 0, 0x3C, 1100.0f, 2000.0f, 0.0f } };
+	const std::vector<Spot> faraway{ { 0, 0x3C, 90000.0f, 2000.0f, 0.0f } };
+	const auto noArea = [](const Spot&) { return false; };
+
+	CHECK(!JudgeEditor(std::nullopt, atBench, noArea));
+	CHECK(!JudgeEditor(unread, atBench, noArea));
+	CHECK(!JudgeEditor(unread, faraway, noArea));  // not even from far: this game can't tell
+	CHECK(!JudgeEditor(unread, {}, noArea));
+	// Unjudged, it is made, whatever was refused before (no check ran to refuse it).
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, false));
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, true));
+
+	// Once the workbench's place is read, the places the friend was in when it came decide.
+	CHECK(JudgeEditor(bench, atBench, noArea) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, faraway, noArea) == WorldEdit::kLiveAway);
+	CHECK(JudgeEditor(bench, {}, noArea) == WorldEdit::kLiveAway);  // never said where they were
+	// The build area counts only in the workbench's own space.
+	const auto everywhere = [](const Spot&) { return true; };
+	CHECK(JudgeEditor(bench, faraway, everywhere) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, { { 0x1234, 0, 1000.0f, 2000.0f, 0.0f } }, everywhere) == WorldEdit::kLiveAway);
+
+	// What a Trail gives for an edit to be judged later: the grace's places, newest first, at most so many.
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	Trail trail;
+	trail.Note(1, t, bench);
+	trail.Note(1, t + 5s, faraway[0]);
+	const auto recent = trail.Recent(1, t + 6s, EDITOR_SEEN);
+	REQUIRE(recent.size() == 2);
+	CHECK(recent[0].x == faraway[0].x);
+	CHECK(recent[1].x == bench.x);
+	CHECK(trail.Recent(1, t + 6s, 1).size() == 1);
+	CHECK(trail.Recent(1, t + EDITOR_GRACE + 1s, EDITOR_SEEN).size() == 1);  // the first is past the grace
+	CHECK(trail.Recent(2, t, EDITOR_SEEN).empty());
+}

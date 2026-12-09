@@ -1113,7 +1113,7 @@ namespace Session
 				break;
 			case MessageType::kWorkshopItem:
 				if (const auto msg = Protocol::DecodeWorkshopItem(a_data)) {
-					WorkshopSync::Apply(*msg);
+					WorkshopSync::Apply(*msg, true);
 				}
 				break;
 			case MessageType::kWorkshopItems:

@@ -3929,6 +3929,13 @@ void Server::Run()
 		if (workshop.Adds(*item) && !withinShare(a_player, kWorkshop)) {
 			return;
 		}
+		// ...and past their share at one settlement (Options::maxWorkshopItemsPerSettlement), nothing new there either.
+		if (!a_player.local && workshop.AddsBuilt(*item) &&
+			workshop.BuiltAt(a_player.id, item->workshop) >= options.maxWorkshopItemsPerSettlement) {
+			refusedOnce(a_player, "building past a settlement's share",
+				std::format("{:08X} at workbench {:08X}: {} kept there already", item->refId, item->workshop, options.maxWorkshopItemsPerSettlement));
+			return;
+		}
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
