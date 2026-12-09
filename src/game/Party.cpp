@@ -900,10 +900,13 @@ namespace Party
 			const auto player = a_player;
 
 			if (heldXp > 0.0f && a_now - heldSince >= XP_HOLD) {
-				// The quest and map checks poll (every 0.5 s and 2 s), so look a little before too.
+				// By timing, a quest stage's or a discovery's XP in the hold's window may be in the hold: withheld then. Exact kill
+				// XP (the hook) holds none but the kills', so it is never withheld (an encounter quest's stage at a kill took the
+				// kill's share). The quest and map checks poll (every 0.5 s and 2 s), so look a little before too.
+				const bool exact = KillMoveSync::XpHookInstalled();
 				const auto from = heldSince - 1s;
-				const bool byStage = QuestSync::LastStageChange() >= from;
-				if (byStage || MapShare::LastDiscovery() >= from) {
+				const bool byStage = !exact && QuestSync::LastStageChange() >= from;
+				if (byStage || (!exact && MapShare::LastDiscovery() >= from)) {
 					++xpWithheld;
 					if (xpWithheld <= XP_LOGGED) {
 						// Which quest's stage (or a discovery) made it so: an encounter's own stage at a kill would keep every
@@ -931,7 +934,7 @@ namespace Party
 					const auto bonus = CatchUpXp::Bonus(catchUp, heldXp);
 					if (bonus > 0) {
 						const auto  menus = XpMenusSeen();
-						const bool  withheld = CatchUpXp::MenuEarnedXp(menus, heldSince, a_now);
+						const bool  withheld = !exact && CatchUpXp::MenuEarnedXp(menus, heldSince, a_now);  // exact: no menu's XP is held
 						std::string decision;
 						if (withheld) {
 							++catchUpWithheld;

@@ -5230,9 +5230,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   lock, a terminal, a discovery, the console) is never kill XP, however close to a kill it comes (round 8 of the kill-move
   work found a terminal's XP 3 s after a kill shared as kill XP by the old timing). Where the hook isn't in (another
   plugin patched that call), it falls back to timing: XP gained within 2 s after a player kill (or up to 5 s before its
-  death event, which waits for the victim's next AI update). Kill XP is held for 2.5 s, then reported unless a quest stage
-  changed or a location was discovered meanwhile (that XP isn't shared: the quest reaches the others
-  by itself); others get `fXpShare` of it through `player.modav experience`. Shares received are
+  death event, which waits for the victim's next AI update). Kill XP is held for 2.5 s, then reported. By the timing fallback only, it is withheld when a quest stage
+  changed or a location was discovered meanwhile (that XP may be in the hold and isn't shared: the quest reaches the
+  others by itself); exact kill XP holds no other XP, so it is never withheld; others get `fXpShare` of it through `player.modav experience`. Shares received are
   credited so they aren't reported again. The server passes a report on only as far as kills it took from that player
   cover it (common/XpBook.h: each death it accepted whose killer they are, a spawn's too, covers up to 5000 XP for 30 s;
   a report that comes before its kill waits 10 s for it), and at most 6000 XP per 10 s. A kill the session never hears
@@ -5243,7 +5243,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   double. Kills only: the extra is given with `player.modav experience` when held XP is judged a kill's (the end of the
   2.5 s hold above, where a quest stage or a discovery in the window withholds it), and credited as a share is, so it is
   neither reported as kill XP nor topped up again, and not at all when a menu that earns XP (a lock, a terminal, a
-  workbench, the workshop) was open at any point of the hold's window, as that XP is held with the kill's
+  workbench, the workshop) was open at any point of the hold's window under the timing fallback, as that XP may be held
+  with the kill's (exact kill XP is topped up whatever menu was open)
   (`catchUp= withheld=`). The window runs from 1 s before the held XP's first gain (a menu's XP lands as it closes) to
   the flush, and is judged by the menus' own open and close times (`OpenMenus::TimesOf`, `CatchUpXp::MenuEarnedXp`,
   game-free and tested with timestamps): open at the flush, or opened or closed in the window. A menu opened after the
