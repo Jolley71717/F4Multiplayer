@@ -1,7 +1,7 @@
 {
  "release": "0.29.9",
  "known_issues": [],
- "updated": "2026-12-08T23:31:56+00:00",
+ "updated": "2026-12-09T00:29:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -466,8 +466,8 @@
    "title": "A friend's stand-in keeps a landing / arms-out pose for about 3 s after the friend is placed or lands",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Seen on the rig 12-08"
+   "stage": 1,
+   "note": "Cause found on the rig 12-08"
   },
   {
    "id": "2bttn",
@@ -2819,9 +2819,9 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Rig film 12-08: still jitters on jumps and ledges in 0.29.9; back to the fix",
-   "pr": 697
+   "stage": 5,
+   "note": "Smoother default merged (PR 886); rim edges still being tuned",
+   "pr": 886
   },
   {
    "id": "f6ah",
@@ -5857,6 +5857,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "vumuo",
+   "title": "Stand-in jump height drawn further off the friend's real height with glide + engine air (V metric worse than place/let)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "Measured on the rig 12-08"
   },
   {
    "id": "vwa1",
