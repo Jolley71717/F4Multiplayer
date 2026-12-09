@@ -4,6 +4,7 @@
 #include "ServerFixture.h"
 #include "FormIds.h"
 #include "SessionFile.h"
+#include "XpBook.h"
 #include "net/ModDiff.h"
 
 #include <algorithm>
@@ -115,6 +116,12 @@ namespace
 	std::vector<std::uint8_t> XpReport(float a_xp)
 	{
 		return Protocol::Encode(Protocol::XpGain{ 0, a_xp }, MT::kReportXp);
+	}
+
+	// Our player killed a_ref (an NPC nobody's game runs, no corpse place): a death the session takes from them.
+	std::vector<std::uint8_t> KillReport(std::uint32_t a_ref)
+	{
+		return Protocol::Encode(Protocol::ActorDeath{ a_ref, 0, true }, MT::kReportDeath);
 	}
 
 	std::vector<float> XpOf(const Packets& a_packets)
@@ -1372,6 +1379,7 @@ TEST("server session: XP is shared with the others under the sender's ID")
 	REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
 	f.fake->Take(1);
 
+	f.fake->Deliver(1, KillReport(0x00031001));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::XpGain{ 999, 40.0f }, MT::kReportXp));
 	for (const PeerId peer : { 2u, 3u }) {
 		const auto packet = f.fake->WaitFor(peer, Type(MT::kPartyXp));
@@ -1384,25 +1392,81 @@ TEST("server session: XP is shared with the others under the sender's ID")
 	CHECK(OfType(Settle(f, 1), MT::kPartyXp).empty());
 }
 
+TEST("server session: kill XP goes only as far as the reporter's kills cover it")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	// No kill of hers: nothing, however long it waits.
+	f.fake->Deliver(1, XpReport(500.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	f.Advance(11s);
+	f.fake->Deliver(1, KillReport(0x00031001));
+	CHECK(XpOf(Settle(f, 2)).empty());  // that kill came after the report's wait was up
+
+	// One kill covers one kill's XP at most (XpBook::KILL_CREDIT).
+	f.Advance(31s);  // the kill above is no longer hers to claim, and the budget is full again
+	f.fake->Deliver(1, KillReport(0x00031002));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT + 500.0f));
+	auto xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0] == XpBook::KILL_CREDIT);
+
+	// A kill already dead in the session is no kill of hers.
+	f.Advance(31s);
+	f.fake->Deliver(1, KillReport(0x00031002));
+	f.fake->Deliver(1, XpReport(100.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	CHECK(f.Logged("kill XP past their kills"));
+}
+
+TEST("server session: kill XP reported before its kill was taken waits for it")
+{
+	Fixture f;
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	REQUIRE(alice);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(1, XpReport(120.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	f.Advance(3s);
+	f.fake->Deliver(1, KillReport(0x00031003));
+	const auto xp = Decoded(Settle(f, 2), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0].xp == 120.0f);
+	CHECK(xp[0].playerId == alice->playerId);
+	CHECK(!f.Logged("kill XP past their kills"));
+}
+
 TEST("server session: shared XP is capped by the player's budget")
 {
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
-	f.fake->Deliver(1, XpReport(6000.0f));
-	f.fake->Deliver(1, XpReport(6000.0f));
-	f.fake->Deliver(1, XpReport(Protocol::MAX_XP_SHARE));
-	const auto xp = XpOf(Settle(f, 2));
-	REQUIRE(xp.size() >= 2);
-	CHECK(xp[0] == 6000.0f);
-	// The rest of the budget (plus what refilled in a moment, 1000 a second).
-	CHECK(xp[1] >= 4000.0f);
-	CHECK(xp[1] < 4500.0f);
-	float total = 0.0f;
-	for (const auto x : xp) {
-		total += x;
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 10; ++i) {
+		f.fake->Deliver(1, KillReport(0x00031100 + i));  // credit for far more than the budget
 	}
-	CHECK(total < Protocol::MAX_XP_SHARE + 500.0f);
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	auto xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 2);
+	CHECK(xp[0] == 4000.0f);
+	CHECK(xp[1] == XpBook::BUDGET - 4000.0f);  // the rest of the budget; the clock is held, so nothing refilled
+	// A second later, a tenth of the budget more.
+	f.Advance(1s);
+	f.fake->Deliver(1, XpReport(4000.0f));
+	xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0] >= XpBook::BUDGET / 10.0f - 1.0f);
+	CHECK(xp[0] <= XpBook::BUDGET / 10.0f + 1.0f);
 }
 
 TEST("server session: shared XP reports are limited to a burst")
@@ -1410,13 +1474,15 @@ TEST("server session: shared XP reports are limited to a burst")
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, KillReport(0x00031200));
 	for (int i = 0; i < 15; ++i) {
 		f.fake->Deliver(1, XpReport(5.0f));
 	}
 	const auto xp = XpOf(Settle(f, 2));
 	// 10 at once, one more every half second.
-	CHECK(xp.size() >= 10);
-	CHECK(xp.size() <= 11);
+	CHECK(xp.size() == 10);
 }
 
 TEST("server session: XP from a connection without a hello is not shared")
@@ -2070,4 +2136,26 @@ TEST("server session file: a session saved with its plugin table carries on when
 	CHECK(std::ranges::contains(world[0].deadActors, B_NPC));
 	// In the host's game now, that NPC is 07000801.
 	CHECK(FormIds::Mapper(HelloWith("Host", after).plugins, tables[0].plugins).ToLocal(B_NPC) == 0x07000801u);
+}
+
+TEST("server session: the host's own game's kill XP is shared as a friend's is, by its kills")
+{
+	constexpr std::uint64_t HOST = 0x1111;
+	Server::Options         options;
+	options.hostIdentity = HOST;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", HOST));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(1, KillReport(0x00031301));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT));
+	f.fake->Deliver(1, XpReport(100.0f));  // no second kill
+	const auto xp = Decoded(Settle(f, 2), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0].playerId == host->playerId);
+	CHECK(xp[0].xp == XpBook::KILL_CREDIT);
 }

@@ -4,6 +4,7 @@
 // never meets a limit.
 
 #include "FriendGame.h"
+#include "XpBook.h"
 
 #include <algorithm>
 #include <array>
@@ -553,15 +554,19 @@ TEST("budgets: shared XP spent before a rejoin isn't there again after it")
 	JoinAs(f, 2, "Bob", 0xB0B);
 	Clear(f, { 1, 2 });
 	const auto spent = std::chrono::steady_clock::now();
-	f.fake->Deliver(2, Xp(Protocol::MAX_XP_SHARE));
+	f.fake->Deliver(2, Death(0x00031001));
+	f.fake->Deliver(2, Death(0x00031002));  // two kills cover the whole budget
+	f.fake->Deliver(2, Xp(XpBook::BUDGET));
 	const auto first = Decoded(Received(f, 1), MT::kPartyXp, Protocol::DecodeXpGain);
 	REQUIRE(first.size() == 1);
-	CHECK(first[0].xp == Protocol::MAX_XP_SHARE);
+	CHECK(first[0].xp == XpBook::BUDGET);
 
 	f.fake->Drop(2);
 	JoinAs(f, 3, "Bob", 0xB0B);
 	Clear(f, { 1 });
-	f.fake->Deliver(3, Xp(Protocol::MAX_XP_SHARE));
+	f.fake->Deliver(3, Death(0x00031003));
+	f.fake->Deliver(3, Death(0x00031004));
+	f.fake->Deliver(3, Xp(XpBook::BUDGET));
 	float again = 0.0f;
 	for (const auto& gain : Decoded(Received(f, 1), MT::kPartyXp, Protocol::DecodeXpGain)) {
 		again += gain.xp;
@@ -569,9 +574,9 @@ TEST("budgets: shared XP spent before a rejoin isn't there again after it")
 	// Only what refilled in the time between, however long the rejoin took: a tenth of the budget a
 	// second (and a little for rounding), not all of it again.
 	const auto between = std::chrono::duration<float>(std::chrono::steady_clock::now() - spent).count();
-	CHECK(again <= Protocol::MAX_XP_SHARE * between / 10.0f + 1.0f);
+	CHECK(again <= XpBook::BUDGET * between / 10.0f + 1.0f);
 	if (between < 5.0f) {
-		CHECK(again < Protocol::MAX_XP_SHARE / 2);
+		CHECK(again < XpBook::BUDGET / 2);
 	}
 }
 
