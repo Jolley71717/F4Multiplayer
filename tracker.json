@@ -1,7 +1,7 @@
 {
- "release": "0.29.9",
+ "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T04:27:13+00:00",
+ "updated": "2026-12-09T06:05:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -466,8 +466,8 @@
    "title": "A friend's stand-in keeps a landing / arms-out pose for about 3 s after the friend is placed or lands",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fix merged after a rig check; ships in 0.29.10",
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
    "pr": 887
   },
   {
@@ -1300,6 +1300,15 @@
    "pr": 287
   },
   {
+   "id": "6ok76",
+   "title": "Security: a friend running a modified copy could push a dedicated server's clock far ahead",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 885
+  },
+  {
    "id": "6p4v",
    "title": "Nexus: a friend's NPC conversation lines flash by too fast at the top; show them as subtitles, timed with the speech",
    "kind": "feature",
@@ -1560,6 +1569,15 @@
    "note": "Queued"
   },
   {
+   "id": "88x5f",
+   "title": "Security: a friend running a modified copy could duplicate items from a container someone else built",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 883
+  },
+  {
    "id": "8915",
    "title": "Crash with the WARS mod (rewrites bullet trajectories): host and client crash logs attached",
    "kind": "bug",
@@ -1803,6 +1821,15 @@
    "pr": 282
   },
   {
+   "id": "9lw0t",
+   "title": "Security: a friend running a modified copy could complete quests for everyone",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 885
+  },
+  {
    "id": "9nmud",
    "title": "A mine's red HUD marker stays on the joiner's HUD after the host or Dogmeat sets it off (GH #814)",
    "kind": "bug",
@@ -1826,6 +1853,15 @@
    "priority": 4,
    "stage": 7,
    "note": "Being fixed in the stand-in Pip-Boy PR 173"
+  },
+  {
+   "id": "9qoe0",
+   "title": "Security: a friend running a modified copy could hand out huge amounts of XP to everyone",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 885
   },
   {
    "id": "9qqoq",
@@ -2211,6 +2247,15 @@
    "note": "Shipped."
   },
   {
+   "id": "bsbqy",
+   "title": "Security: a friend running a modified copy could set off explosions, open locks or remove weapons and armor from anywhere",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 881
+  },
+  {
    "id": "bv79",
    "title": "Catch-up skips Dangerous Minds stage 300, so a joiner loses the companion's post-surgery talk",
    "kind": "bug",
@@ -2414,6 +2459,15 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ct95s",
+   "title": "Security: another player could take your companion away",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 882
   },
   {
    "id": "ctl",
@@ -2828,8 +2882,8 @@
    "title": "A friend's stand-in jitters, worst on ledges and edges",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Smoother default merged (PR 886); rim edges still being tuned",
+   "stage": 1,
+   "note": "Smoother movement shipped in 0.29.10; rim edges still being tuned",
    "pr": 886
   },
   {
@@ -3891,6 +3945,15 @@
    "note": "Merged for the next release; tested in two games.",
    "pr": 201,
    "desc": "Sometimes a friend's grenade or Molotov stayed visible in their hand after the throw. We found why nothing ever hid it again, but not what makes it show in the first place. The next release hides a grenade left in the hand between throws, and the log records when it happens so the cause can be found."
+  },
+  {
+   "id": "ks1n3",
+   "title": "Security: a friend running a modified copy could flood a settlement with copies, or scrap and move its pieces from across the map",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 880
   },
   {
    "id": "kswk",
@@ -5065,8 +5128,8 @@
    "title": "Check: WorkshopNPCFaction on a friend's copies may let the friend assign the owner's settler to their workshop",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged to main (PR 673); ships in the next release",
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
    "pr": 673
   },
   {
@@ -6224,6 +6287,15 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 460
+  },
+  {
+   "id": "xregp",
+   "title": "Security: a friend running a modified copy could pick terminal options for everyone",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 7,
+   "note": "Shipped in 0.29.10",
+   "pr": 885
   },
   {
    "id": "xtbql",
