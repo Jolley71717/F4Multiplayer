@@ -2318,7 +2318,11 @@ the hook's dev logging).
   dead, with the reporter within 4096 units of where another game that ran the victim last had it (`KILL_MOVE_REACH`, as
   a death is judged), so a modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
 - The others play it on their copies: the idle on the attacker (`AIProcess::PlayIdle`, the victim its target), only
-  with both loaded, alive, within 1024 units of each other (`KillMoves::MAX_APART`) and neither in a pair already. Copies
+  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The mark comes on more paths
+  than the hooked start (the synchronized-animation manager's scene begin and add-an-actor, +80CB73 and +81017A): in the
+  rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
+  plays here already and is taken as the replay; one marked: the move waits up to 1.5 s for it to end, then is dropped
+  (`KillMoves::Arrive`). Copies
   are held still meanwhile (`Puppets::Hold`), so their runners' states don't pull them out of the engine's alignment.
   PlayIdle's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
   seen on either copy, has ended once it is off both, and is let go if it never comes within 1.5 s or still runs after
@@ -2331,8 +2335,8 @@ the hook's dev logging).
   replaying game's player the kill's XP besides their share, straight from the engine. Keeping the victim from dying for the
   replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
-- `net status`: `killMoves: reported= played= notPlayed= noStart= tooLong= deathsHeld= playing=`; the log names each one
-  not played and why.
+- `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= playing= waiting=`; the log names each one
+  not played and why, with both copies' marks, holds and distance.
 - Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
   kind only when the pair kills).

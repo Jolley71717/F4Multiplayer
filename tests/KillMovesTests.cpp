@@ -77,6 +77,28 @@ TEST("kill moves: a replay still marked past its longest run is let go")
 	CHECK(Next(replay, true, T0 + KillMoves::MAX_RUN + 1ms) == Step::kTooLong);
 }
 
+TEST("kill moves: a friend's move is played on free copies, taken over on a pair already playing")
+{
+	using KillMoves::Arrival;
+	using KillMoves::Arrive;
+	CHECK(Arrive(false, false, false, 0s) == Arrival::kPlay);
+	CHECK(Arrive(false, true, true, 0s) == Arrival::kAdopt);  // the engine paired our copies before the message came
+	CHECK(Arrive(false, true, true, KillMoves::START_WAIT + 1s) == Arrival::kAdopt);
+	// A replay of ours on the victim already: never a second one.
+	CHECK(Arrive(true, false, false, 0s) == Arrival::kRefuse);
+	CHECK(Arrive(true, true, true, 0s) == Arrival::kRefuse);
+}
+
+TEST("kill moves: a friend's move waits a little for one copy's synced animation to end")
+{
+	using KillMoves::Arrival;
+	using KillMoves::Arrive;
+	CHECK(Arrive(false, true, false, 0s) == Arrival::kWait);
+	CHECK(Arrive(false, false, true, KillMoves::START_WAIT - 1ms) == Arrival::kWait);
+	CHECK(Arrive(false, false, false, KillMoves::START_WAIT - 1ms) == Arrival::kPlay);  // it ended: played late
+	CHECK(Arrive(false, true, false, KillMoves::START_WAIT) == Arrival::kRefuse);
+}
+
 TEST("kill moves: a victim's death waits only while its replay plays, and not for long")
 {
 	CHECK(KillMoves::HoldsDeath(true, 0s));

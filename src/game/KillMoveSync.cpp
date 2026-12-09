@@ -64,6 +64,107 @@ namespace KillMoveSync
 					a_move.victim, a_move.idle, a_why);
 			}
 		}
+
+		// Both copies as a log line has them: the synced-animation mark, held, and how far apart.
+		std::string Copies(RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			const auto one = [](RE::Actor* a_actor) {
+				return a_actor ? std::format("{:08X} synced={} held={}", a_actor->GetFormID(), SyncAnimProbe::InPair(a_actor), Puppets::IsHeld(a_actor)) :
+				                 std::string{ "none" };
+			};
+			const auto apart = a_attacker && a_victim ? a_attacker->GetPosition().GetDistance(a_victim->GetPosition()) : -1.0f;
+			return std::format("attacker {}, victim {}, {:.0f} apart", one(a_attacker), one(a_victim), apart);
+		}
+
+		// A friend's kill move waiting for one of our copies' synced animation to end (KillMoves::Arrive).
+		struct Waiting
+		{
+			Protocol::KillMove move;
+			Clock::time_point  since{};
+		};
+		std::vector<Waiting> waiting;
+		constexpr std::size_t WAITING_MAX = 8;
+
+		std::uint32_t adopted = 0, waited = 0;
+
+		// One try at a friend's kill move; false while it waits.
+		bool Try(const Protocol::KillMove& a_move, Clock::time_point a_since, Clock::time_point a_now)
+		{
+			RE::Actor* attacker = nullptr;
+			if (a_move.attacker == 0) {
+				attacker = ActorOf(RemotePlayers::ActorIdOf(a_move.playerId));
+			} else if (!NpcSync::RunsLocally(a_move.attacker)) {
+				attacker = ActorOf(NpcSync::LocalRef(a_move.attacker));
+			}
+			const auto victimId = NpcSync::LocalRef(a_move.victim);
+			const auto victim = ActorOf(victimId);
+			const auto idle = RE::TESForm::GetFormByID<RE::TESIdleForm>(a_move.idle);
+			if (!attacker || !victim || !idle) {
+				Refuse(!idle ? "no such idle" : "a copy isn't here", a_move);
+				return true;
+			}
+			if (!attacker->Get3D() || !victim->Get3D() || attacker->IsDead(false) || victim->IsDead(false)) {
+				Refuse("a copy isn't loaded, or is dead", a_move);
+				return true;
+			}
+			if (attacker->GetPosition().GetDistance(victim->GetPosition()) > KillMoves::MAX_APART) {
+				Refuse("the copies are too far apart", a_move);
+				return true;
+			}
+			// Held already (in furniture, or waiting to get in): its seat has it, and our letting go would take it from there.
+			if (Puppets::IsHeld(attacker) || Puppets::IsHeld(victim)) {
+				Refuse(std::format("a copy is held in furniture ({})", Copies(attacker, victim)), a_move);
+				return true;
+			}
+			const auto arrival = KillMoves::Arrive(playing.contains(victimId), SyncAnimProbe::InPair(attacker), SyncAnimProbe::InPair(victim), a_now - a_since);
+			switch (arrival) {
+			case KillMoves::Arrival::kWait:
+				return false;
+			case KillMoves::Arrival::kRefuse:
+				Refuse(playing.contains(victimId) ? "a replay plays on the victim already" :
+				                                    std::format("a copy stayed in a synced animation ({})", Copies(attacker, victim)),
+					a_move);
+				return true;
+			case KillMoves::Arrival::kPlay:
+			case KillMoves::Arrival::kAdopt:
+				break;
+			}
+			const auto process = attacker->currentProcess;
+			if (arrival == KillMoves::Arrival::kPlay && !process) {
+				Refuse("the attacker has no process", a_move);
+				return true;
+			}
+			Playing entry{ .replay = { a_now }, .attacker = attacker->GetFormID(), .victim = victimId };
+			// Copies follow their runners' states: held, the engine's pair places and animates them.
+			if (Puppets::IsRegistered(attacker)) {
+				Puppets::Hold(attacker, true);
+				entry.heldAttacker = true;
+			}
+			if (Puppets::IsRegistered(victim)) {
+				Puppets::Hold(victim, true);
+				entry.heldVictim = true;
+			}
+			const auto copies = Copies(attacker, victim);
+			if (arrival == KillMoves::Arrival::kAdopt) {
+				playing[victimId] = entry;
+				if (++adopted <= 20) {
+					REX::INFO("KillMoveSync: player {}'s kill move ({:08X}) found our copies in a synced animation already, taken as its replay ({})",
+						a_move.playerId, a_move.idle, copies);
+				}
+				return true;
+			}
+			const bool said = process->PlayIdle(*attacker, idle, victim);  // its answer isn't what tells a start (KillMoves.h): the mark is
+			playing[victimId] = entry;
+			if (a_now != a_since) {
+				++waited;
+			}
+			if (++played <= 20) {
+				REX::INFO("KillMoveSync: player {}'s kill move played here{}: idle {:08X}, PlayIdle said {} ({})", a_move.playerId,
+					a_now != a_since ? std::format(" after {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_since).count()) : "",
+					a_move.idle, said, copies);
+			}
+			return true;
+		}
 	}
 
 	std::vector<Protocol::KillMove> TakeReports()
@@ -102,55 +203,20 @@ namespace KillMoveSync
 
 	void Apply(const Protocol::KillMove& a_move)
 	{
-		RE::Actor* attacker = nullptr;
-		if (a_move.attacker == 0) {
-			attacker = ActorOf(RemotePlayers::ActorIdOf(a_move.playerId));
-		} else if (!NpcSync::RunsLocally(a_move.attacker)) {
-			attacker = ActorOf(NpcSync::LocalRef(a_move.attacker));
+		const auto now = Clock::now();
+		if (Try(a_move, now, now)) {
+			return;
 		}
-		const auto victimId = NpcSync::LocalRef(a_move.victim);
-		const auto victim = ActorOf(victimId);
-		const auto idle = RE::TESForm::GetFormByID<RE::TESIdleForm>(a_move.idle);
-		if (!attacker || !victim || !idle) {
-			return Refuse(!idle ? "no such idle" : "a copy isn't here", a_move);
+		if (waiting.size() >= WAITING_MAX) {
+			return Refuse("too many kill moves wait already", a_move);
 		}
-		if (!attacker->Get3D() || !victim->Get3D() || attacker->IsDead(false) || victim->IsDead(false)) {
-			return Refuse("a copy isn't loaded, or is dead", a_move);
-		}
-		if (attacker->GetPosition().GetDistance(victim->GetPosition()) > KillMoves::MAX_APART) {
-			return Refuse("the copies are too far apart", a_move);
-		}
-		if (playing.contains(victimId) || SyncAnimProbe::InPair(attacker) || SyncAnimProbe::InPair(victim)) {
-			return Refuse("a copy is in a paired animation already", a_move);
-		}
-		// Held already (in furniture, or waiting to get in): its seat has it, and our letting go would take it from there.
-		if (Puppets::IsHeld(attacker) || Puppets::IsHeld(victim)) {
-			return Refuse("a copy is held in furniture", a_move);
-		}
-		const auto process = attacker->currentProcess;
-		if (!process) {
-			return Refuse("the attacker has no process", a_move);
-		}
-		Playing entry{ .replay = { Clock::now() }, .attacker = attacker->GetFormID(), .victim = victimId };
-		// Copies follow their runners' states: held, the engine's pair places and animates them.
-		if (Puppets::IsRegistered(attacker)) {
-			Puppets::Hold(attacker, true);
-			entry.heldAttacker = true;
-		}
-		if (Puppets::IsRegistered(victim)) {
-			Puppets::Hold(victim, true);
-			entry.heldVictim = true;
-		}
-		process->PlayIdle(*attacker, idle, victim);  // its answer isn't what tells a start (KillMoves.h): the mark is
-		playing[victimId] = entry;
-		if (++played <= 20) {
-			REX::INFO("KillMoveSync: player {}'s kill move played here: {:08X} on {:08X} (idle {:08X})", a_move.playerId, entry.attacker, victimId, a_move.idle);
-		}
+		waiting.push_back({ a_move, now });
 	}
 
 	void Frame()
 	{
 		const auto now = Clock::now();
+		std::erase_if(waiting, [now](const Waiting& a_waiting) { return Try(a_waiting.move, a_waiting.since, now); });
 		for (auto it = playing.begin(); it != playing.end();) {
 			auto&      entry = it->second;
 			const bool marked = SyncAnimProbe::InPair(ActorOf(entry.attacker)) || SyncAnimProbe::InPair(ActorOf(entry.victim));
@@ -160,7 +226,7 @@ namespace KillMoveSync
 				continue;
 			}
 			if (step == KillMoves::Step::kNoStart && ++noStart <= 20) {
-				REX::INFO("KillMoveSync: the kill move played on {:08X} never started here; let go", entry.victim);
+				REX::INFO("KillMoveSync: the kill move played on {:08X} never started here; let go ({})", entry.victim, Copies(ActorOf(entry.attacker), ActorOf(entry.victim)));
 			} else if (step == KillMoves::Step::kTooLong && ++tooLong <= 20) {
 				REX::WARN("KillMoveSync: the kill move played on {:08X} ran past {} s; let go", entry.victim, std::chrono::duration_cast<std::chrono::seconds>(KillMoves::MAX_RUN).count());
 			}
@@ -187,11 +253,12 @@ namespace KillMoveSync
 			Let(entry);
 		}
 		playing.clear();
+		waiting.clear();
 	}
 
 	std::string Describe()
 	{
-		return std::format("killMoves: reported={} played={} notPlayed={} noStart={} tooLong={} deathsHeld={} playing={}", reported, played, notPlayed, noStart,
-			tooLong, deathsHeld, playing.size());
+		return std::format("killMoves: reported={} played={} adopted={} waited={} notPlayed={} noStart={} tooLong={} deathsHeld={} playing={} waiting={}",
+			reported, played, adopted, waited, notPlayed, noStart, tooLong, deathsHeld, playing.size(), waiting.size());
 	}
 }

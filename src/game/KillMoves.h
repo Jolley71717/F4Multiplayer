@@ -58,6 +58,34 @@ namespace KillMoves
 		return age > START_WAIT ? Step::kNoStart : Step::kWait;
 	}
 
+	// What a friend's kill move that reaches us does, by the synced-animation mark on our copies as it comes. The engine's
+	// synchronized-animation manager sets that mark on more paths than the two-actor start SyncAnimProbe hooks (its scene
+	// begin and its add-an-actor, +80CB73 and +81017A): in the rig's round 3 our copies carried it when a friend's kill
+	// move came with no start of ours seen, and the move was refused. Both marked: they play a pair here already, taken
+	// as the replay (held, the death waits). One marked: it may be ending something else, so the move waits for it a
+	// little, as long as a replay waits for its start.
+	enum class Arrival
+	{
+		kPlay,    // neither marked: play it
+		kAdopt,   // both marked: playing together here already
+		kWait,    // one marked: try again next frame
+		kRefuse,  // one still marked after START_WAIT, or a replay plays on the victim already
+	};
+
+	[[nodiscard]] constexpr Arrival Arrive(bool a_replaying, bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
+	{
+		if (a_replaying) {
+			return Arrival::kRefuse;
+		}
+		if (a_attackerMarked && a_victimMarked) {
+			return Arrival::kAdopt;
+		}
+		if (!a_attackerMarked && !a_victimMarked) {
+			return Arrival::kPlay;
+		}
+		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kRefuse;
+	}
+
 	// Whether a death of the victim that came a_sinceHeard ago waits: only while its replay runs, and never past DEATH_HOLD.
 	[[nodiscard]] constexpr bool HoldsDeath(bool a_replaying, Clock::duration a_sinceHeard)
 	{
