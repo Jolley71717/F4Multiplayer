@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T20:47:49+00:00",
+ "updated": "2026-12-09T21:03:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2616,8 +2616,8 @@
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "The fix did no harm in a game test, but the stuck mark it clears didn't show up; waiting on a repro",
-   "pr": 896
+   "note": "Cause found and fixed in a PR, reviewed; a game test is next",
+   "pr": 897
   },
   {
    "id": "dmxn",
@@ -6049,8 +6049,9 @@
    "title": "A host-run NPC carries a synced-animation mark with no start seen, so a friend's kill move on it is dropped",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found in a game test"
+   "stage": 3,
+   "note": "Cause found and fixed in a PR, reviewed; a game test is next",
+   "pr": 897
   },
   {
    "id": "vqf2h",
