@@ -2102,6 +2102,48 @@ namespace Puppets
 		}
 	}
 
+	std::optional<std::uint8_t> SpareFromKill(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsDeleted() || !a_actor->extraList) {
+			return std::nullopt;
+		}
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor); entry && entry->npcOverride) {
+				return std::nullopt;  // laid down with its runner's: SetNpcDown keeps it essential, and puts its own back
+			}
+		}
+		const auto before = EssentialOverrideOf(a_actor);
+		if (before == 1) {
+			return std::nullopt;  // essential through its own override already (a stand-in, a script's): nothing to put back
+		}
+		MakeEssential(a_actor);
+		return before;
+	}
+
+	void EndSpare(RE::Actor* a_actor, std::uint8_t a_before, bool a_standUp)
+	{
+		if (!a_actor || a_actor->IsDeleted()) {
+			return;
+		}
+		{
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_actor); entry && entry->npcOverride) {
+				// Laid down with its runner's meanwhile: SetNpcDown took our override for its own, so the one before ours is
+				// what it puts back as it gets up.
+				entry->npcOverride = a_before;
+				return;
+			}
+		}
+		if (a_standUp && !a_actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*a_actor).lifeState))) {
+			// Its health back first: stood up at none, the engine would put it down again at once (as SetNpcDown's get-up).
+			KeepHealthy(a_actor);
+			a_actor->boolFlags.reset(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery);
+			a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
+		}
+		PutEssentialBack(a_actor, a_before);
+	}
+
 	void ReleaseNpc(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsDeleted()) {
