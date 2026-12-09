@@ -175,6 +175,26 @@ namespace
 		return Protocol::Encode(Protocol::MarkersFound{ 999, std::move(a_markers) }, MT::kReportMarkers);
 	}
 
+	// a_count markers discovered (flags 3) from a_first on, in one report.
+	auto MarkerRun(std::uint32_t a_first, std::size_t a_count)
+	{
+		std::vector<Protocol::MapMarker> markers;
+		for (std::size_t i = 0; i < a_count; ++i) {
+			markers.push_back({ a_first + static_cast<std::uint32_t>(i), 3 });
+		}
+		return Markers(std::move(markers));
+	}
+
+	// How many markers the packets pass on, all batches together.
+	std::size_t MarkersIn(const Packets& a_packets)
+	{
+		std::size_t count = 0;
+		for (const auto& found : Decoded(a_packets, MT::kMarkersFound, Protocol::DecodeMarkers)) {
+			count += found.markers.size();
+		}
+		return count;
+	}
+
 	// Sends a_packets as fast as possible, then waits until a_watcher has been sent a_count
 	// packets of a_type, emptying every peer's queue along the way (big bursts would make WaitFor
 	// slow). Returns what a_watcher got.
@@ -2142,6 +2162,7 @@ TEST("server world: only new map markers are relayed, and late joiners get them 
 	Fixture    f;
 	const auto alice = JoinAs(f, 1, "Alice");
 	JoinAs(f, 2, "Bob");
+	Together(f, { 1, 2 });
 	Clear(f, { 1, 2 });
 
 	f.fake->Deliver(1, Markers({ { 0x00A00001, 1 }, { 0x00A00002, 3 } }));
@@ -2170,12 +2191,18 @@ TEST("server world: only new map markers are relayed, and late joiners get them 
 	CHECK(found[0].markers[1].flags == 3);
 }
 
+// The host's game has no marker budget, so only the session's room stops it.
 TEST("server world: map markers are capped at MAX_SESSION_MARKERS")
 {
-	constexpr std::size_t PACKETS = Protocol::MAX_SESSION_MARKERS / Protocol::MAX_MARKERS_PER_PACKET + 2;
-	Fixture               f;
-	JoinAs(f, 1, "Alice");
+	constexpr std::size_t     PACKETS = Protocol::MAX_SESSION_MARKERS / Protocol::MAX_MARKERS_PER_PACKET + 2;
+	constexpr std::uint64_t   HOST = 0x4242;
+	Server::Options           options;
+	options.hostIdentity = HOST;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
 	JoinAs(f, 2, "Bob");
+	Together(f, { 1, 2 });
 	Clear(f, { 1, 2 });
 
 	std::uint32_t ref = 0x00A00000;
@@ -2208,6 +2235,157 @@ TEST("server world: map markers are capped at MAX_SESSION_MARKERS")
 		total += batch.markers.size();
 	}
 	CHECK(total == Protocol::MAX_SESSION_MARKERS);
+}
+
+TEST("server world: map markers from a game that hasn't said where it is are refused")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Together(f, { 2 });
+	Clear(f, { 1, 2 });
+
+	// Welcomed, but no state yet (still loading in): nothing kept, nothing passed on.
+	f.fake->Deliver(1, Markers({ { 0x00A00001, 3 } }));
+	CHECK(Count(Received(f, 2), MT::kMarkersFound) == 0);
+	CHECK(f.LoggedSoon(std::format("refused player {}'s map markers before their game said where they are", alice)));
+
+	// In the world: the same report is taken.
+	Together(f, { 1 });
+	f.fake->Deliver(1, Markers({ { 0x00A00001, 3 } }));
+	const auto found = Decoded(Received(f, 2), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].playerId == alice);
+	REQUIRE(found[0].markers.size() == 1);
+	CHECK(found[0].markers[0].refId == 0x00A00001);
+}
+
+TEST("server world: map markers of a plugin the session doesn't have are refused")
+{
+	Fixture f;
+	auto    hello = Fixture::MakeHello("Alice");
+	hello.plugins = Protocol::ComparedLoadOrder({ "Fallout4.esm", "DLCCoast.esm" }, { "Light.esl" });
+	const auto welcome = f.Join(1, hello);
+	REQUIRE(welcome);
+	const auto alice = welcome->playerId;
+	JoinAs(f, 2, "Bob");
+	Together(f, { 1, 2 });
+	Clear(f, { 1, 2 });
+
+	// Fallout4.esm's, DLCCoast.esm's and the light plugin's are; a third full plugin's and a second light one's aren't.
+	f.fake->Deliver(1, Markers({ { 0x00A00001, 3 }, { 0x01A00001, 3 }, { 0xFE000801, 3 }, { 0x02A00001, 3 }, { 0xFE001801, 3 } }));
+	const auto found = Decoded(Received(f, 2), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);
+	REQUIRE(found[0].markers.size() == 3);
+	CHECK(found[0].markers[0].refId == 0x00A00001);
+	CHECK(found[0].markers[1].refId == 0x01A00001);
+	CHECK(found[0].markers[2].refId == 0xFE000801);
+	CHECK(f.LoggedSoon(std::format("refused player {}'s map marker of a plugin the session doesn't have", alice)));
+
+	// Nor are they kept for a late joiner.
+	JoinAs(f, 3, "Carol");
+	CHECK(MarkersIn(Received(f, 3)) == 3);
+}
+
+TEST("server world: a joiner's new map markers go at play's pace, the host's and the known ones cost nothing")
+{
+	constexpr std::uint64_t HOST = 0x4242;
+	Server::Options         options;
+	options.hostIdentity = HOST;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Host", HOST);
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Together(f, { 1, 2, 3 });
+	Clear(f, { 1, 2, 3 });
+	f.HoldClock();
+
+	// The host's game: all of a full report, and again.
+	f.fake->Deliver(1, MarkerRun(0x00B00000, Protocol::MAX_MARKERS_PER_PACKET));
+	f.fake->Deliver(1, MarkerRun(0x00B10000, Protocol::MAX_MARKERS_PER_PACKET));
+	CHECK(MarkersIn(Received(f, 3)) == 2 * Protocol::MAX_MARKERS_PER_PACKET);
+
+	// Bob's: the burst at once, the rest of the report refused.
+	f.fake->Deliver(2, MarkerRun(0x00A00000, 100));
+	auto found = Decoded(Received(f, 3), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].playerId == bob);
+	REQUIRE(found[0].markers.size() == 64);
+	CHECK(found[0].markers.back().refId == 0x00A00000 + 63);
+	CHECK(f.LoggedSoon(std::format("refused player {}'s map markers past their budget", bob)));
+
+	// What the session has costs nothing (the host's, his own again): nothing to pass on, nothing refused.
+	f.fake->Deliver(2, MarkerRun(0x00B00000, 50));
+	f.fake->Deliver(2, MarkerRun(0x00A00000, 64));
+	CHECK(MarkersIn(Received(f, 3)) == 0);
+
+	// Four seconds on: one more, of a place the session has or a new one.
+	Sync(f, 2);
+	f.Advance(4000ms);
+	f.fake->Deliver(2, MarkerRun(0x00A00000 + 64, 2));
+	found = Decoded(Received(f, 3), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);
+	REQUIRE(found[0].markers.size() == 1);
+	CHECK(found[0].markers[0].refId == 0x00A00000 + 64);
+
+	// A new flag on a place the session has costs one too: refused while none is left, taken once one is.
+	f.fake->Deliver(1, Markers({ { 0x00C00000, 1 } }));
+	Sync(f, 1);
+	f.fake->Deliver(2, Markers({ { 0x00C00000, 2 } }));
+	found = Decoded(Received(f, 3), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);  // the host's alone
+	REQUIRE(found[0].markers.size() == 1);
+	CHECK(found[0].markers[0].flags == 1);
+	Sync(f, 2);
+	f.Advance(4000ms);
+	f.fake->Deliver(2, Markers({ { 0x00C00000, 2 } }));
+	found = Decoded(Received(f, 3), MT::kMarkersFound, Protocol::DecodeMarkers);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].playerId == bob);
+	REQUIRE(found[0].markers.size() == 1);
+	CHECK(found[0].markers[0].refId == 0x00C00000);
+	CHECK(found[0].markers[0].flags == 3);
+}
+
+TEST("server world: a joiner adds at most their share of new map markers in a server's run, kept across a rejoin")
+{
+	constexpr std::uint64_t BOB = 0xB0B;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob", BOB);
+	Together(f, { 1, 2 });
+	Clear(f, { 1, 2 });
+	f.HoldClock();
+
+	// 64 at a time, the budget refilled in between: his share, then none.
+	std::uint32_t ref = 0x00A00000;
+	std::size_t   relayed = 0;
+	for (std::size_t sent = 0; sent < Protocol::MAX_MARKERS_PER_PLAYER + 64; sent += 64) {
+		f.fake->Deliver(2, MarkerRun(ref, 64));
+		ref += 64;
+		relayed += MarkersIn(Received(f, 1));
+		Sync(f, 2);
+		f.Advance(300s);
+	}
+	CHECK(relayed == Protocol::MAX_MARKERS_PER_PLAYER);
+	CHECK(f.LoggedSoon(std::format("refused player {}'s map markers past their share", bob)));
+
+	// A flag new to a place the session has isn't a new place: still taken.
+	f.fake->Deliver(1, Markers({ { 0x00D00000, 1 } }));
+	Sync(f, 1);
+	f.fake->Deliver(2, Markers({ { 0x00D00000, 2 } }));
+	CHECK(MarkersIn(Received(f, 1)) == 1);
+
+	// Back as himself, on a new connection: the share is his still.
+	f.fake->Drop(2);
+	Sync(f, 1);
+	f.Advance(300s);
+	JoinAs(f, 4, "Bob", BOB);
+	Together(f, { 4 });
+	Clear(f, { 1, 4 });
+	f.fake->Deliver(4, MarkerRun(ref, 10));
+	CHECK(MarkersIn(Received(f, 1)) == 0);
 }
 
 TEST("server world: a newcomer sees the others' equipment and status")
@@ -2267,6 +2445,7 @@ TEST("server world: a different load order starts a fresh world")
 	f.fake->Deliver(1, Pickup(ITEM));
 	f.fake->Deliver(1, Door(DOOR, 1, 1));
 	f.fake->Deliver(1, Stage(QUEST, 10));
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));  // in the world: its marker is kept
 	f.fake->Deliver(1, Markers({ { 0x00A00001, 1 } }));
 	Sync(f, 1);
 	f.fake->Drop(1);

@@ -171,6 +171,13 @@ namespace
 	// that shares its quest, so the budget keeps a joiner's pace of new stages to play's own.
 	constexpr double QUEST_STAGE_BURST = 1024.0;
 	constexpr double QUEST_STAGES_PER_SECOND = 2.0;
+	// Map markers one joiner's game may add to the session (a place new to it, or a flag new to a place it has; one the
+	// session has costs nothing). A game reports only what changes in its own world while it plays (MapShare polls every
+	// 2 s, from what its save had as it came in), so play's pace is a place now and then: a quest that puts a few on the
+	// map at once, a flight that passes several. Past it a joiner's reports are not passed on: a broken or modified game
+	// can't put every place on everyone's map. The host's own game has none, as for quest stages.
+	constexpr double MARKER_BURST = 64.0;
+	constexpr double MARKERS_PER_SECOND = 0.25;
 	// All joiners together, on top of each one's own: a client that leaves and comes back as someone new
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
@@ -307,6 +314,7 @@ namespace
 		TokenBucket deaths;
 		TokenBucket stageExplosions;  // destructible stages' own, relayed with the stage (handleDestruction)
 		TokenBucket questStages;      // new quest stages a joiner's game adds to the session (handleQuestStage)
+		TokenBucket markers;          // map markers (or their flags) new to the session from a joiner's game (handleMarkers)
 
 		RateBudget() :
 			RateBudget(1.0)
@@ -314,7 +322,7 @@ namespace
 		explicit RateBudget(double a_share) :
 			explosions(a_share * EXPLOSION_BURST, a_share * EXPLOSIONS_PER_SECOND), deaths(a_share * DEATH_BURST, a_share * DEATHS_PER_SECOND),
 			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND),
-			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND)
+			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND)
 		{}
 	};
 
@@ -346,6 +354,7 @@ namespace
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
 		std::array<bool, kTables>        shareLogged{};
+		std::size_t       markersAdded = 0;  // map markers their game added to the session this run (Protocol::MAX_MARKERS_PER_PLAYER)
 		std::unordered_set<std::uint32_t> placedObjects;  // objects whose place their share paid for: the same one again, after the table forgot it, costs nothing (at most the share)
 		int               connections = 0;  // connections using it (it isn't forgotten while any do)
 		Clock::time_point lastSeen{};
@@ -631,6 +640,19 @@ void Server::Run()
 			questTableVersion = sessionTableVersion;
 		}
 		return StageAuthority::QuestOf(questTable, a_quest);
+	};
+	// Whether a form ID's plugin is in the session's table, so a game in play has it; any is while there is no table (a
+	// session started by a tool's hello: every ID is as the games number it).
+	const auto ofSessionPlugin = [&](std::uint32_t a_id) {
+		if (sessionTable.empty()) {
+			return true;
+		}
+		if (questTableVersion != sessionTableVersion) {
+			questTable = FormIds::Table::Of(sessionTable);
+			questTableVersion = sessionTableVersion;
+		}
+		const auto place = FormIds::PlaceOf(a_id);
+		return place && questTable.At(*place) != nullptr;
 	};
 	std::uint64_t                             sessionId = NewSessionId();
 	// The password as clients can send it (the wire format caps its length). The host can change it (HostCommand).
@@ -1164,6 +1186,7 @@ void Server::Run()
 		for (auto& [key, budget] : budgets) {
 			budget.added = {};
 			budget.shareLogged = {};
+			budget.markersAdded = 0;
 			budget.placedObjects.clear();
 		}
 		sessionId = NewSessionId();
@@ -5520,7 +5543,11 @@ void Server::Run()
 		broadcast(Protocol::Encode(*gain, Protocol::MessageType::kPartyXp), true, a_player.key);
 	};
 
-	// Map markers: only what's new to the session is passed on.
+	// Map markers: only what's new to the session is passed on, and only what a game in play could have found. The server
+	// has no game data, so it can't tell a map marker from another reference: each game applies only references that are
+	// map markers there (MapShare's ApplyNow). What it checks: the reporter's game is in the world (it said where it is; a
+	// game reports only while it plays), each reference is of a plugin the session has, and a joiner adds new places and
+	// flags at play's pace and up to their share (MARKER_BURST, Protocol::MAX_MARKERS_PER_PLAYER).
 	const auto handleMarkers = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -5529,18 +5556,41 @@ void Server::Run()
 		if (!found) {
 			return;
 		}
+		if (!a_player.hasState) {
+			refusedOnce(a_player, "map markers before their game said where they are", std::format("{} marker(s)", found->markers.size()));
+			return;
+		}
+		const auto             now = Clock::now();
+		auto&                  budget = budgetOf(a_player);
 		Protocol::MarkersFound news{ a_player.id, {} };
 		for (const auto& marker : found->markers) {
 			const auto it = markers.find(marker.refId);
-			if (it == markers.end() && markers.size() >= Protocol::MAX_SESSION_MARKERS) {
+			const bool known = it != markers.end();
+			if (known && (marker.flags & ~it->second) == 0) {
+				continue;  // nothing new: costs nothing
+			}
+			if (!known && markers.size() >= Protocol::MAX_SESSION_MARKERS) {
 				continue;
 			}
-			auto& flags = markers[marker.refId];
-			if ((marker.flags & ~flags) != 0) {
-				flags |= marker.flags;
-				touched();
-				news.markers.push_back({ marker.refId, flags });
+			if (!ofSessionPlugin(marker.refId)) {
+				refusedOnce(a_player, "map marker of a plugin the session doesn't have", std::format("{:08X}", marker.refId));
+				continue;
 			}
+			if (!a_player.local) {
+				if (!known && budget.markersAdded >= Protocol::MAX_MARKERS_PER_PLAYER) {
+					refusedOnce(a_player, "map markers past their share", std::format("{:08X} (they added {} this run)", marker.refId, budget.markersAdded));
+					continue;
+				}
+				if (!spend(a_player, &RateBudget::markers, now)) {
+					refusedOnce(a_player, "map markers past their budget", std::format("{:08X} (and any more until it refills)", marker.refId));
+					continue;
+				}
+				budget.markersAdded += known ? 0 : 1;
+			}
+			auto& flags = markers[marker.refId];
+			flags |= marker.flags;
+			touched();
+			news.markers.push_back({ marker.refId, flags });
 		}
 		if (!news.markers.empty()) {
 			broadcast(Protocol::Encode(news, Protocol::MessageType::kMarkersFound), true, a_player.key);

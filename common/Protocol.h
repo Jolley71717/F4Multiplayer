@@ -2729,6 +2729,10 @@ namespace Protocol
 	inline constexpr std::size_t MAX_VOICE_BYTES = 4000;
 	inline constexpr std::size_t MAX_MARKERS_PER_PACKET = 200;
 	inline constexpr std::size_t MAX_SESSION_MARKERS = 8192;
+	// New places one joiner's game may add to the session in a server's run, kept across rejoins (the host's game has no
+	// limit): more than any load order's places, a quarter of the session's room, so one player can't fill it for the
+	// others.
+	inline constexpr std::size_t MAX_MARKERS_PER_PLAYER = MAX_SESSION_MARKERS / 4;
 
 	struct MapMarker
 	{
