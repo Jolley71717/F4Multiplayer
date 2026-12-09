@@ -150,6 +150,10 @@ namespace WorldSync
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
 
+	// A friend's kill move (player a_playerId's) began on our copy or NPC a_local: if our game runs it, its death is their
+	// kill (NpcHold::FriendsBlows::KillMove; a_theirKill false for one by an NPC their game runs). Main thread.
+	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill);
+
 	// Local events to send to the server since the last call (a request for container changes a gap
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();

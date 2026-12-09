@@ -7,6 +7,7 @@
 #include "game/SaveGuard.h"
 #include "game/SyncAnimProbe.h"
 #include "game/TextureFlush.h"
+#include "game/WorldSync.h"
 
 #include <algorithm>
 #include <array>
@@ -31,8 +32,6 @@ namespace KillMoveSync
 			std::uint32_t     victim = 0;
 			bool              heldAttacker = false;
 			bool              heldVictim = false;
-			bool              watchAttacker = true;  // whose synced-animation mark tells the replay's start and end (KillMoves::Watched)
-			bool              watchVictim = true;
 			bool              deathNoted = false;  // a death of the victim waited (counted once)
 		};
 		std::unordered_map<std::uint32_t, Playing> playing;
@@ -180,17 +179,20 @@ namespace KillMoveSync
 			if (arrival == KillMoves::Arrival::kWait) {
 				return false;
 			}
+			if (arrival == KillMoves::Arrival::kRefuse) {
+				Refuse(std::format("a copy stayed in a synced animation ({})", Copies(attacker, victim)), a_move);
+				return true;
+			}
 			const auto process = attacker->currentProcess;
 			if (arrival != KillMoves::Arrival::kAdopt && !process) {
 				Refuse("the attacker has no process", a_move);
 				return true;
 			}
 			const auto copies = Copies(attacker, victim);  // as they came, before our holds
+			// Its death here is the friend's kill: the engine's pair kills it naming their stand-in, and no damage of theirs comes
+			// (WorldSync::NoteKillMove; for an NPC we run, our death report names them, and the server credits their kill XP).
+			WorldSync::NoteKillMove(victimId, a_move.playerId, a_move.attacker == 0);
 			Playing entry{ .replay = { a_now }, .attacker = attacker->GetFormID(), .victim = victimId };
-			if (arrival == KillMoves::Arrival::kPlayStale) {
-				entry.watchAttacker = !attackerMarked;
-				entry.watchVictim = !victimMarked;
-			}
 			// Copies follow their runners' states: held, the engine's pair places and animates them.
 			if (Puppets::IsRegistered(attacker)) {
 				Puppets::Hold(attacker, true);
@@ -213,9 +215,8 @@ namespace KillMoveSync
 			playing[victimId] = entry;
 			NoteVictim(victimId, Clock::time_point::max());
 			if (++played <= 20) {
-				REX::INFO("KillMoveSync: player {}'s kill move played here{}{}: idle {:08X}, PlayIdle said {} ({})", a_move.playerId,
+				REX::INFO("KillMoveSync: player {}'s kill move played here{}: idle {:08X}, PlayIdle said {} ({})", a_move.playerId,
 					a_now != a_since ? std::format(" after {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_since).count()) : "",
-					arrival == KillMoves::Arrival::kPlayStale ? ", past a stale mark (the clear copy watched)" : "",
 					a_move.idle, said, copies);
 			}
 			return true;
@@ -300,8 +301,7 @@ namespace KillMoveSync
 		std::erase_if(waiting, [now](const Waiting& a_waiting) { return Try(a_waiting.move, a_waiting.since, now); });
 		for (auto it = playing.begin(); it != playing.end();) {
 			auto&      entry = it->second;
-			const bool marked = KillMoves::Watched(SyncAnimProbe::InPair(ActorOf(entry.attacker)), SyncAnimProbe::InPair(ActorOf(entry.victim)), entry.watchAttacker,
-				entry.watchVictim);
+			const bool marked = SyncAnimProbe::InPair(ActorOf(entry.attacker)) || SyncAnimProbe::InPair(ActorOf(entry.victim));
 			const auto step = KillMoves::Next(entry.replay, marked, now);
 			if (step == KillMoves::Step::kWait) {
 				++it;

@@ -2323,9 +2323,8 @@ the hook's dev logging).
   rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
   plays here already and is taken as the replay (two marks only say each copy is in some synchronized scene; beside
   each other as a friend's kill move begins, they are taken to be in this one). One marked: the move waits up to 1.5 s
-  for it to end, holding the victim's death meanwhile, then is played past the stale mark, its start and end read on the
-  clear copy alone (round 4: a victim copy placed 2.5 s before kept a mark no start set) (`KillMoves::Arrive`,
-  `KillMoves::Watched`). Copies
+  for it to end, holding the victim's death meanwhile, then is dropped (round 4: a victim copy placed 2.5 s before kept
+  a mark no start set; round 5: played past it, the engine refused it) (`KillMoves::Arrive`). Copies
   are held still meanwhile (`Puppets::Hold`), so their runners' states don't pull them out of the engine's alignment.
   PlayIdle's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
   seen on either copy, has ended once it is off both, and is let go if it never comes within 1.5 s or still runs after
@@ -2338,7 +2337,12 @@ the hook's dev logging).
   replaying game's player the kill's XP besides their share (round 4: +8 for +3): the actor's kill (id 2230339) rewards
   the player at +102C through `Actor::RewardExperience` (id 2230428), the dying actor its target, and that call is
   hooked (byte-checked): no reward for a victim of a replay here, while it plays and 3 s after (`KillMoves::XP_GRACE`,
-  a gun bash kills at its very end). Its other callers (locks, terminals, discoveries) are left be. Keeping the victim from dying for the
+  a gun bash kills at its very end). Its other callers (locks, terminals, discoveries) are left be. Our player's own kill of
+  a replay's victim in that time gets no engine XP either (rare; the share still pays). The kill is the friend's: the
+  engine's pair kills an NPC we run naming their stand-in, and no damage of theirs comes, so a friend's kill move is
+  kept as their blow on it (`NpcHold::FriendsBlows::KillMove`) and our death report names them; the server believes
+  that of a player whose own kill move it relayed (it counts as fighting the victim), so their kill XP is shared (round
+  5: the host got none for a joiner's kill move on an NPC the host ran). Keeping the victim from dying for the
   replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
 - `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one

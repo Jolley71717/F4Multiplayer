@@ -86,32 +86,16 @@ TEST("kill moves: a friend's move is played on free copies, taken over on a pair
 	CHECK(Arrive(true, true, KillMoves::START_WAIT + 1s) == Arrival::kAdopt);
 }
 
-TEST("kill moves: a friend's move waits a little for one copy's synced animation to end, then plays past a stale one")
+TEST("kill moves: a friend's move waits a little for one copy's synced animation to end, then is dropped")
 {
 	using KillMoves::Arrival;
 	using KillMoves::Arrive;
 	CHECK(Arrive(true, false, 0s) == Arrival::kWait);
 	CHECK(Arrive(false, true, KillMoves::START_WAIT - 1ms) == Arrival::kWait);
 	CHECK(Arrive(false, false, KillMoves::START_WAIT - 1ms) == Arrival::kPlay);  // it ended: played late
-	// Round 4: a victim copy kept a mark no start of ours set.
-	CHECK(Arrive(false, true, KillMoves::START_WAIT) == Arrival::kPlayStale);
-	CHECK(Arrive(true, false, KillMoves::START_WAIT + 1s) == Arrival::kPlayStale);
-}
-
-TEST("kill moves: a replay past a stale mark reads its start and end on the clear copy")
-{
-	// The victim's stale mark is left out (Watched): the replay starts only once the attacker is marked, and ends with it.
-	KillMoves::Replay replay{ T0 };
-	CHECK(Next(replay, KillMoves::Watched(false, true, true, false), T0 + 100ms) == Step::kWait);
-	CHECK(!replay.seen);
-	CHECK(Next(replay, KillMoves::Watched(true, true, true, false), T0 + 200ms) == Step::kWait);
-	CHECK(Next(replay, KillMoves::Watched(false, true, true, false), T0 + 3s) == Step::kEnded);
-
-	KillMoves::Replay never{ T0 };
-	CHECK(Next(never, KillMoves::Watched(false, true, true, false), T0 + KillMoves::START_WAIT + 1ms) == Step::kNoStart);
-	// Both watched (a plain play, an adopted pair): either mark counts.
-	CHECK(KillMoves::Watched(false, true, true, true));
-	CHECK(!KillMoves::Watched(false, false, true, true));
+	// Round 4: a victim copy kept a mark no start of ours set; round 5: played past it, nothing started.
+	CHECK(Arrive(false, true, KillMoves::START_WAIT) == Arrival::kRefuse);
+	CHECK(Arrive(true, false, KillMoves::START_WAIT + 1s) == Arrival::kRefuse);
 }
 
 TEST("kill moves: a victim's death waits only while its replay plays, and not for long")

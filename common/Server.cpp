@@ -5109,6 +5109,12 @@ void Server::Run()
 			refusedOnce(a_player, "kill move far from its victim", std::format("{:08X}", move->victim));
 			return;
 		}
+		// The player's own kill move is their fight with the victim: the engine's pair kills it in the game that runs it with
+		// no damage of theirs, and that game's death report names them (ActorDeath::killerId, friendsKill), which is believed
+		// only of a player fighting it. Their kill XP is then covered (creditKill).
+		if (move->attacker == 0) {
+			noteFighting(a_player, move->victim, Clock::now());
+		}
 		// With no other game's word on where the victim is (nobody else ran it), there is nothing to judge it by, as for a
 		// death said with no place: it is passed on. Each receiver still plays it only on its own copies, loaded, alive and
 		// side by side (KillMoves::MAX_APART), and holds a death for it 8 s at most.

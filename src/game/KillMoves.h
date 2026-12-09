@@ -69,13 +69,14 @@ namespace KillMoves
 	// beside each other (MAX_APART) as a friend's kill move begins, they are taken to be. One marked: it may be ending
 	// something else, so the move waits for it a little, as long as a replay waits for its start, and the victim's death
 	// waits with it. Still marked after that, the mark is stale (round 4: a victim copy placed 2.5 s before carried it
-	// with no start seen, and kept it): the move is played anyway, its start and end read on the clear copy alone.
+	// with no start seen, and kept it) and the move is dropped: played past it, the engine refused it and nothing started
+	// (round 5), so the death lands at once instead of after a replay that never comes.
 	enum class Arrival
 	{
-		kPlay,       // neither marked: play it, both copies watched
-		kAdopt,      // both marked: playing together here already
-		kWait,       // one marked: try again next frame
-		kPlayStale,  // one still marked after START_WAIT: play it, the clear copy watched
+		kPlay,    // neither marked: play it
+		kAdopt,   // both marked: playing together here already
+		kWait,    // one marked: try again next frame
+		kRefuse,  // one still marked after START_WAIT: a stale mark, dropped
 	};
 
 	[[nodiscard]] constexpr Arrival Arrive(bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
@@ -86,13 +87,7 @@ namespace KillMoves
 		if (!a_attackerMarked && !a_victimMarked) {
 			return Arrival::kPlay;
 		}
-		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kPlayStale;
-	}
-
-	// Whether a replay's copies are marked, as Next reads it: only the copies it watches count (a stale mark is left out).
-	[[nodiscard]] constexpr bool Watched(bool a_attackerMarked, bool a_victimMarked, bool a_watchAttacker, bool a_watchVictim)
-	{
-		return (a_watchAttacker && a_attackerMarked) || (a_watchVictim && a_victimMarked);
+		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kRefuse;
 	}
 
 	// Whether a death of the victim that came a_sinceHeard ago waits: only while its replay runs, and never past DEATH_HOLD.
