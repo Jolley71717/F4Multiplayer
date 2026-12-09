@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T14:56:38+00:00",
+ "updated": "2026-12-09T16:05:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1482,6 +1482,14 @@
    "pr": 480,
    "partial": "0.19.0",
    "desc": "A player reported that other players' faces look a little narrower than in each player's own game. We checked that the face data reaches the friend's game complete. Our best guess is a head-shaping strength value that isn't sent along, but we could not confirm it without testing in the game."
+  },
+  {
+   "id": "7imwg",
+   "title": "Joiner stuck on an endless loading screen after fast travel (Nexus, with location mods)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Reported on Nexus; waiting for the hang report and logs"
   },
   {
    "id": "7q5o",
