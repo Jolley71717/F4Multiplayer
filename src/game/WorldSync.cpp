@@ -443,7 +443,7 @@ namespace WorldSync
 		CopyKill::Book                                           killsLanding;
 		std::unordered_map<std::uint32_t, DeathReports::Report> killsLandingFor;
 		std::uint32_t                                            killsAgain = 0;      // kills made again: the last left it standing
-		std::uint32_t                                            killsGivenUp = 0;    // ... and given up after CopyKill::TRIES
+		std::uint32_t                                            killsGivenUp = 0;    // ... and given up (CopyKill::GivesUp)
 		std::uint32_t                                            killGhostWaits = 0;  // kills that waited for a ghost of ours to come off
 		std::unordered_set<std::uint32_t> essentialHeld;       // those, logged once each
 
@@ -843,7 +843,7 @@ namespace WorldSync
 			case CopyKill::Verdict::kGiveUp:
 				++killsGivenUp;
 				REX::WARN("WorldSync: {:08X} still stands after {} kills for its death in player {}'s game; left as it is (protected {}, essential {}, life state {})", a_refId,
-					CopyKill::TRIES, report->second.reporter, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential,
+					tries, report->second.reporter, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential,
 					static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState));
 				killsLandingFor.erase(report);
 				break;
