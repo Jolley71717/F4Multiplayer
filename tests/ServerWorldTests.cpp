@@ -2126,8 +2126,10 @@ TEST("server world: a death another player reports is believed only near them, a
 	f.fake->Deliver(1, Protocol::Encode(states, MT::kActorStates));
 	Clear(f, { 1, 2, 3 });
 
-	// Mallory says she fights the vendor and killed it, where she stands and then where it stands: neither is believed.
+	// Mallory says she fights the vendor (her claim is refused, far from where Alice's game has it, but her damage report
+	// notes her fighting it) and killed it, where she stands and then where it stands: neither is believed.
 	f.fake->Deliver(3, Claim(NPC, Reason::kInteract));
+	f.fake->Deliver(3, Damage(NPC, 0.2f));
 	f.fake->Deliver(3, DeathAt(NPC, true, -90000.0f));
 	f.fake->Deliver(3, DeathAt(NPC, true, 500.0f));
 	f.fake->Deliver(3, Death(NPC));
