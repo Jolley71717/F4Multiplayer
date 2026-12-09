@@ -758,3 +758,23 @@ TEST("form translate: a rack's weapon whose base, mod, place or rack the other s
 	REQUIRE(none);
 	CHECK(DecodeRackWeapons(*none)->entries.empty());
 }
+
+TEST("form translate: a kill move goes only with both actors and its idle named on the other side")
+{
+	// Our player's kill move on a shared NPC, with a shared idle: renumbered and sent.
+	const auto packet = After(Encode(KillMove{ 2, 0, SHARED, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	const auto move = DecodeKillMove(*packet);
+	REQUIRE(move);
+	CHECK(move->attacker == 0u);
+	CHECK(move->victim == SESSION_SHARED);
+	CHECK(move->idle == SESSION_SHARED);
+	// A victim, an attacker or an idle from a plugin the other side lacks: nothing to play there.
+	CHECK(!After(Encode(KillMove{ 2, 0, MINE, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession));
+	CHECK(!After(Encode(KillMove{ 2, MINE, SHARED, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession));
+	CHECK(!After(Encode(KillMove{ 2, 0, SHARED, MINE }, MT::kReportKillMove), MISSING, Way::kToSession));
+	// A spawn's victim id passes as it is.
+	const auto spawn = After(Encode(KillMove{ 2, 0, RUNTIME_REF, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
+	REQUIRE(spawn);
+	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
+}

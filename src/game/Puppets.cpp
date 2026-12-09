@@ -2053,6 +2053,13 @@ namespace Puppets
 		return Find(a_actor) != nullptr;
 	}
 
+	bool IsHeld(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		const auto       entry = Find(a_actor);
+		return entry && entry->held;
+	}
+
 	bool InFurniture(const RE::Actor* a_actor)
 	{
 		return a_actor && OccupiedFurniture(a_actor) != nullptr;

@@ -4851,3 +4851,56 @@ TEST("server trust: a friend's kill its runner's game names covers that friend's
 	CHECK(toCarol[0].playerId == bob);
 	CHECK(toCarol[0].xp == 4200.0f);
 }
+
+TEST("server world: a kill move is relayed from the attacker's runner only, beside its victim")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	const auto mallory = JoinAs(f, 3, "Mallory");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, 300.0f, 0.0f));
+	f.fake->Deliver(3, StateAt(1, -90000.0f, 40000.0f));  // across the map
+	// Alice's game runs a settler and a raider beside her, and says where they stand.
+	f.fake->Deliver(1, Claim({ { NPC, Reason::kUnowned }, { NPC2, Reason::kUnowned } }));
+	std::vector<Protocol::ActorState> states(2);
+	states[0].refId = NPC, states[0].worldspace = 0x3C, states[0].x = 500.0f;
+	states[1].refId = NPC2, states[1].worldspace = 0x3C, states[1].x = 800.0f;
+	f.fake->Deliver(1, Protocol::Encode(states, MT::kActorStates));
+	Clear(f, { 1, 2, 3 });
+	constexpr std::uint32_t IDLE = 0x001EF20D;
+
+	// Bob, beside the raider, kills it with a kill move: everyone else sees it, with his id.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::KillMove{ 999, 0, NPC2, IDLE }, MT::kReportKillMove));
+	const auto toAlice = Decoded(Received(f, 1), MT::kKillMove, Protocol::DecodeKillMove);
+	REQUIRE(toAlice.size() == 1);
+	CHECK(toAlice[0].playerId == bob);
+	CHECK(toAlice[0].attacker == 0u);
+	CHECK(toAlice[0].victim == NPC2);
+	CHECK(toAlice[0].idle == IDLE);
+	CHECK(Count(Received(f, 3), MT::kKillMove) == 1);
+	CHECK(Count(Received(f, 2), MT::kKillMove) == 0);
+	Clear(f, { 1, 2, 3 });
+
+	// Alice's settler kills the raider: her NPC, so hers to tell.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::KillMove{ 0, NPC, NPC2, IDLE }, MT::kReportKillMove));
+	const auto npcMove = Decoded(Received(f, 2), MT::kKillMove, Protocol::DecodeKillMove);
+	REQUIRE(npcMove.size() == 1);
+	CHECK(npcMove[0].playerId == alice);
+	CHECK(npcMove[0].attacker == NPC);
+	Clear(f, { 1, 2, 3 });
+
+	// Mallory, across the map, plays one on the raider, and makes Alice's settler play one: neither goes.
+	f.fake->Deliver(3, Protocol::Encode(Protocol::KillMove{ 0, 0, NPC2, IDLE }, MT::kReportKillMove));
+	f.fake->Deliver(3, Protocol::Encode(Protocol::KillMove{ 0, NPC, NPC2, IDLE }, MT::kReportKillMove));
+	CHECK(Count(Received(f, 1), MT::kKillMove) == 0);
+	CHECK(Count(Received(f, 2), MT::kKillMove) == 0);
+	CHECK(f.LoggedSoon(std::format("refused player {}'s kill move far from its victim", mallory)));
+	CHECK(f.LoggedSoon(std::format("refused player {}'s kill move by an NPC they don't run", mallory)));
+
+	// A dead victim: nothing to play.
+	f.fake->Deliver(1, Death(NPC2));
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(2, Protocol::Encode(Protocol::KillMove{ 0, 0, NPC2, IDLE }, MT::kReportKillMove));
+	CHECK(Count(Received(f, 1), MT::kKillMove) == 0);
+}

@@ -18,6 +18,7 @@
 #include "game/Encounters.h"
 #include "game/Drops.h"
 #include "game/Gifts.h"
+#include "game/KillMoveSync.h"
 #include "game/Equipment.h"
 #include "game/FloraShare.h"
 #include "game/FoundDead.h"
@@ -652,6 +653,10 @@ namespace WorldSync
 			if (actor && DeadHere(actor)) {
 				dead.SawDead(a_refId);
 				return true;
+			}
+			// A friend's kill move plays on our copy: its death lands as it ends (KillMoves.h), not halfway through it.
+			if (actor && KillMoveSync::HoldsDeath(actor->GetFormID(), Clock::now() - a_death.heard)) {
+				return false;
 			}
 			// Our copy lies down with its runner's (Puppets::SetNpcDown), essential through an override of ours while it does: the
 			// death that came is the runner's, so the copy's own override is back before it is judged and killed (an essential

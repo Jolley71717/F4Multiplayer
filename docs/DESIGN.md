@@ -2313,6 +2313,50 @@ goes off once in each game, `deathBlasts=` up on both sides and nothing reported
 each game (`explosions=` up by one on each side, `standInExplosions=0`), each NPC it hits loses its health once, the
 same in both games.
 
+## Kill moves (src/game/KillMoves.h, KillMoveSync.cpp, SyncAnimProbe.cpp; new in 0.30)
+
+A kill move (a melee or gun-bash kill animation the engine plays on two actors at once) was its attacker's game's alone:
+a friend saw the victim fall where it stood. The engine starts every paired animation (kill moves, VATS sync kills,
+paired furniture enters) through one call, 0x140811860 (id 2214431), from the actor's idle start and a sibling; both call
+sites are hooked (one shared trampoline stub, each byte-checked first; the hook calls the original and only reads). A new
+pair is one where the start made an instance (its out byte set). The start's request holds the attacker at +08, the
+victim at +10 and the paired idle at +48 (a TESIdleForm, e.g. `PairedKillPistolBash`); both actors carry the mark the
+start sets, ActorState +0C bit 21, until the pair is over. Nothing else tells one: on 1.11.240 neither actor's process
+data points at the idle (CommonLib's `currentIdle` and `lastIdlePlayed` and a scan of all of MiddleHighProcessData read
+none, at the start and 700 ms later) and `kIsInKillMove` stays false (the rig, 2026-12-08, with the dev probe that is now
+the hook's dev logging).
+
+- The game that runs the attacker reports it (`kReportKillMove` 203, `KillMove`: 0 for its player or an NPC it runs, the
+  victim's session id, the idle). Not reported: a start whose attacker is a copy (a friend's stand-in, an NPC mirrored from
+  another game: that is a replay), a victim the session has no id for (a player, a stand-in, a runtime NPC never shared),
+  an idle made at run time (`KillMoves::Decide`).
+- The server passes it on (`kKillMove` 204) from the attacker's runner only (an NPC attacker's owner), for a victim not
+  dead, with the reporter within 4096 units of where another game that ran the victim last had it (`KILL_MOVE_REACH`, as
+  a death is judged), so a modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
+- The others play it on their copies: the idle on the attacker (`AIProcess::PlayIdle`, the victim its target), only
+  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The mark comes on more paths
+  than the hooked start (the synchronized-animation manager's scene begin and add-an-actor, +80CB73 and +81017A): in the
+  rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
+  plays here already and is taken as the replay; one marked: the move waits up to 1.5 s for it to end, then is dropped
+  (`KillMoves::Arrive`). Copies
+  are held still meanwhile (`Puppets::Hold`), so their runners' states don't pull them out of the engine's alignment.
+  PlayIdle's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
+  seen on either copy, has ended once it is off both, and is let go if it never comes within 1.5 s or still runs after
+  10 s (`KillMoves::Next`).
+- The victim's death (its runner's report) waits while the replay plays, never more than 8 s after it came
+  (`KillMoves::HoldsDeath`, in WorldSync's kill and a spawn copy's), so the kill lands at the end of the animation
+  instead of cutting it. The engine kills the victim in the replaying game too, at the point in the pair its idle kills
+  (the end for a gun bash, midway for a machete), naming the attacker's copy: the runner's death and this one agree, and
+  a copy's death reported from it is dropped by the server (its reporter wasn't fighting it). Not yet: that kill gives the
+  replaying game's player the kill's XP besides their share, straight from the engine. Keeping the victim from dying for the
+  replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
+  midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
+- `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= playing= waiting=`; the log names each one
+  not played and why, with both copies' marks, holds and distance.
+- Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
+  VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
+  kind only when the pair kills).
+
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
 Everything shared is named by form ID, and a form ID's top byte is its plugin's place in the load
@@ -7539,6 +7583,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
+| `kKillMove` | the game that runs the attacker (its player, or an NPC it runs) | the event budget; an NPC attacker only from its owner; a victim not dead, within 4096 units of the reporter where another game that ran it last had it (`KILL_MOVE_REACH`); an actor id, never the attacker, and a plugin file's idle | played only on our copies of both, loaded, alive, within 1024 units of each other and in no pair already; the victim's death waits at most 8 s for it | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
