@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T17:23:38+00:00",
+ "updated": "2026-12-09T17:46:37+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4575,8 +4575,9 @@
    "title": "XP from something other than a kill, gained ~3 s after a gun kill, is shared as kill XP",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in a game test; XP from a lock or terminal right after a kill can be shared as kill XP"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed: only the XP a kill gives is shared as kill XP; a game test is next",
+   "pr": 892
   },
   {
    "id": "nmrt",
