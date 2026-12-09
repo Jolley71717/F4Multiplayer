@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T07:31:39+00:00",
+ "updated": "2026-12-09T08:15:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1424,8 +1424,8 @@
    "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Kill moves now play in a friend's game and the kill lands at the animation's end; reviewed, rig test next",
+   "stage": 2,
+   "note": "Kill moves play in a friend's game; the rig found a joiner's kill moves aren't sent yet and the replay gives extra XP, being fixed",
    "pr": 889
   },
   {
@@ -3853,6 +3853,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 476
+  },
+  {
+   "id": "kaqru",
+   "title": "Disabling an NPC the host's game spawned doesn't disable the joiner's copy",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found on the rig; queued"
   },
   {
    "id": "kayn",
