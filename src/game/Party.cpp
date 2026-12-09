@@ -1,4 +1,5 @@
 #include "game/Party.h"
+
 #include "game/ArmorFrames.h"
 
 #include "game/SaveGuard.h"
@@ -21,6 +22,7 @@
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/KillFeed.h"
+#include "game/KillMoveSync.h"
 #include "game/MapShare.h"
 #include "game/UiKeyNames.h"
 #include "game/UiPages.h"
@@ -112,6 +114,8 @@ namespace Party
 
 		std::optional<float> lastXp;
 		float                xpCredit = 0.0f;  // shares we applied, not to be reported as our own XP
+		float                killXpUnseen = 0.0f;  // kill XP taken (WorldSync::TakeKillXp) not yet seen in our experience
+		float                otherXp = 0.0f;  // XP gained last poll that no kill took (yet): no kill's unless the next take claims it
 		Clock::time_point    killWindowEnd{};
 		XpClaim              unclaimed{ UNCLAIMED_XP_WINDOW };  // XP that came before its kill was seen
 		float                heldXp = 0.0f;  // kill XP waiting for XP_HOLD
@@ -800,23 +804,60 @@ namespace Party
 			return out.empty() ? "no XP menu in the last minute" : out;
 		}
 
-		// Reports XP we got for kills, so the others get their share.
-		void TrackXp(Clock::time_point a_now)
+		// Kill XP held to share (FlushHeldXp). The kill (death event) and its XP can come in either order: the death event
+		// waits for the victim's next AI update.
+		void HoldXp(float a_xp, Clock::time_point a_since)
 		{
-			const auto player = Player();
-			const auto info = ExperienceInfo();
-			if (!player || !info) {
-				return;
+			if (heldXp <= 0.0f) {
+				heldSince = a_since;
 			}
-			UpdateCatchUp(player);
-			// The kill (death event) and its XP can come in either order: the death event waits
-			// for the victim's next AI update.
-			const auto hold = [&](float a_xp, Clock::time_point a_since) {
-				if (heldXp <= 0.0f) {
-					heldSince = a_since;
-				}
-				heldXp += a_xp;
-			};
+			heldXp += a_xp;
+		}
+
+		// Kill XP as the engine's kill gives it (KillMoveSync's hook, WorldSync::TakeKillXp): exactly that is held to share,
+		// and every other gain is no kill's (a quest's, a lock's, a terminal's, a discovery's), whenever it comes.
+		void TrackXpExactly(RE::PlayerCharacter* a_player, const RE::ActorValueInfo& a_info, Clock::time_point a_now)
+		{
+			(void)WorldSync::TakePlayerKills();  // death events no longer tell which XP is a kill's
+			const float xp = static_cast<const RE::ActorValueOwner&>(*a_player).GetActorValue(a_info);
+			// The kill may run off the main thread, so its grant and its NoteKillXp can fall either side of this read: a take
+			// with its XP not yet read comes off a later gain (killXpUnseen), and a gain read with its kill not yet told waits
+			// one poll (otherXp) for it before it is called no kill's.
+			float kill = WorldSync::TakeKillXp();
+			if (kill > 0.0f) {
+				HoldXp(kill, a_now);
+				const float late = (std::min)(kill, otherXp);
+				otherXp -= late;
+				kill -= late;
+				killXpUnseen += kill;
+			}
+			if (otherXp >= 1.0f) {
+				QuestRewards::OnOwnXp(otherXp);  // no kill's: a turn-in stage's quest XP is claimed from these (QuestRewards)
+			}
+			otherXp = 0.0f;
+			if (lastXp && xp > *lastXp) {
+				float       gain = xp - *lastXp;
+				const float ofKills = (std::min)(gain, killXpUnseen);
+				killXpUnseen -= ofKills;
+				gain -= ofKills;
+				const float credited = (std::min)(gain, xpCredit);
+				xpCredit -= credited;
+				gain -= credited;
+				otherXp = gain;
+			}
+			if (lastXp && xp < *lastXp) {
+				killXpUnseen = 0.0f;  // our experience went down (a load, a console change): nothing of the kills to look for
+			}
+			lastXp = xp;
+		}
+
+		// Kill XP by timing, where the hook isn't in (another plugin's patch at the call): XP within KILL_XP_WINDOW after a
+		// death event naming our player, or UNCLAIMED_XP_WINDOW before it.
+		void TrackXpByTiming(RE::PlayerCharacter* a_player, const RE::ActorValueInfo& a_info, Clock::time_point a_now)
+		{
+			const auto player = a_player;
+			const auto info = &a_info;
+			const auto hold = [](float a_xp, Clock::time_point a_since) { HoldXp(a_xp, a_since); };
 			// The window runs only while the game plays: a menu that stops it holds the victim's fall, and so the death
 			// event that claims the XP, for as long as it is up (XpClaim).
 			if (const auto expired = unclaimed.Tick(a_now, GameStop::Now())) {
@@ -851,6 +892,12 @@ namespace Party
 				}
 			}
 			lastXp = xp;
+		}
+
+		// Kill XP held XP_HOLD, then reported for the friends' shares (or withheld), and topped up behind the party's level.
+		void FlushHeldXp(RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			const auto player = a_player;
 
 			if (heldXp > 0.0f && a_now - heldSince >= XP_HOLD) {
 				// The quest and map checks poll (every 0.5 s and 2 s), so look a little before too.
@@ -923,6 +970,23 @@ namespace Party
 				Hud::Notify(Text::Format("party.catchup_xp", { { "xp", std::format("{:.0f}", catchUpNotice) } }));
 				catchUpNotice = 0.0f;
 			}
+		}
+
+		// Reports XP we got for kills, so the others get their share.
+		void TrackXp(Clock::time_point a_now)
+		{
+			const auto player = Player();
+			const auto info = ExperienceInfo();
+			if (!player || !info) {
+				return;
+			}
+			UpdateCatchUp(player);
+			if (KillMoveSync::XpHookInstalled()) {
+				TrackXpExactly(player, *info, a_now);
+			} else {
+				TrackXpByTiming(player, *info, a_now);
+			}
+			FlushHeldXp(player, a_now);
 		}
 
 		RE::bhkCharacterController* Controller(RE::Actor* a_actor)
@@ -1583,6 +1647,8 @@ namespace Party
 	{
 		// The loaded save has its own XP: the difference isn't something we earned.
 		lastXp.reset();
+		killXpUnseen = 0.0f;
+		otherXp = 0.0f;
 		unclaimed.Reset();
 		heldXp = 0.0f;
 		killWindowEnd = {};

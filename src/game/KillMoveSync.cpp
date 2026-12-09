@@ -84,13 +84,18 @@ namespace KillMoveSync
 					return;
 				}
 			}
-			// The engine's own word that this XP is a kill's: Party claims it as kill XP (shared) whatever the death event names,
-			// as for a kill move's pair, which kills a copy midway with no death event naming our player (round 6). Told
-			// before the grant, so the claim's window is open when the XP lands.
-			if (a_actor && a_actor->IsPlayerRef()) {
-				WorldSync::NoteKillXp();
-			}
+			// The engine's own word that this XP is a kill's, and how much it is: our player's experience before and after the
+			// grant (the engine's perks and difficulty applied). Party shares exactly that as kill XP, whatever the death event
+			// names (a kill move's pair kills a copy midway with no death event naming our player: round 6), and no other XP
+			// (round 8: XP from elsewhere a few seconds after a kill went as kill XP by the old timing).
+			const auto values = RE::ActorValue::GetSingleton();
+			const auto info = values ? values->experience : nullptr;
+			const bool ours = a_actor && a_actor->IsPlayerRef() && info;
+			const auto before = ours ? static_cast<const RE::ActorValueOwner&>(*a_actor).GetActorValue(*info) : 0.0f;
 			originalReward(a_actor, a_xp, a_direct, a_target, a_weapon);
+			if (ours) {
+				WorldSync::NoteKillXp(static_cast<const RE::ActorValueOwner&>(*a_actor).GetActorValue(*info) - before);
+			}
 		}
 
 		// A stand-in, or an NPC another game runs that we mirror: a copy, whose kill moves are replays.
@@ -261,6 +266,11 @@ namespace KillMoveSync
 			}
 		}
 		return out;
+	}
+
+	bool XpHookInstalled()
+	{
+		return originalReward != nullptr;
 	}
 
 	bool InstallXpHook()

@@ -33,6 +33,10 @@ namespace KillMoveSync
 	// shares its XP). Once, at load, before any session; false when the call isn't where 1.11.240 has it.
 	bool InstallXpHook();
 
+	// Whether the hook is in: every kill's XP is then told as it is given (WorldSync::TakeKillXp), and Party takes kill XP
+	// from that alone, not from the timing of death events.
+	[[nodiscard]] bool XpHookInstalled();
+
 	// For net status: reported, played, not played (copies missing or apart), let go without a start, deaths held.
 	[[nodiscard]] std::string Describe();
 }
