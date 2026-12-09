@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T06:32:25+00:00",
+ "updated": "2026-12-09T07:02:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1425,7 +1425,8 @@
    "kind": "feature",
    "priority": 2,
    "stage": 1,
-   "note": "Engine path found; probe next (AMD PC)"
+   "note": "We can now see each kill move start in the game; syncing it to friends is being built",
+   "pr": 884
   },
   {
    "id": "760z",
