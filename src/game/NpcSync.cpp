@@ -2817,6 +2817,12 @@ namespace NpcSync
 			}
 			const auto actor = LoadedActor(state.refId);
 			if (!actor) {
+				// Turned to ash here (IsAshed): no body, so not loaded, yet as dead as any copy, and raised the same way.
+				const auto ashed = spawn || absent ? nullptr : SaveGuard::LookUp<RE::Actor>(LocalId(state.refId));
+				if (ashed && IsAshed(ashed) && state.life != Protocol::ActorLife::kDown &&
+					(heardDead.size() < MAX_HEARD_DEAD || heardDead.contains(state.refId))) {
+					heardDead[state.refId] = now;
+				}
 				continue;
 			}
 			// Our copy lies dead while its runner's game has the NPC alive: WorldSync raises it (CopyRevive.h).
@@ -2851,6 +2857,15 @@ namespace NpcSync
 	bool RunsLocally(std::uint32_t a_refId)
 	{
 		return owned.contains(a_refId);
+	}
+
+	bool IsAshed(RE::Actor* a_actor)
+	{
+		if (!a_actor || a_actor->IsDeleted() || a_actor->IsPlayerRef() || Puppets::IsPuppet(a_actor) || a_actor->Get3D() || !a_actor->IsDead(false)) {
+			return false;
+		}
+		const auto cell = a_actor->GetParentCell();
+		return cell && cell->IsAttached() && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAshpileRef);
 	}
 
 	std::vector<Heard> HeardDead()

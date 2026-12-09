@@ -1142,6 +1142,39 @@ namespace WorldSync
 			return on == 0 || on == a_id;
 		}
 
+		std::uint32_t ashRaised = 0;  // raise steps on copies turned to ash here (AshedCopy)
+
+		// Our copy of a_id, dead and turned to ash here (NpcSync::IsAshed: no 3D, disabled or not, a glowing pile in its place,
+		// ExtraAshPileRef) in a cell that is loaded; NpcSync hears it dead by that, as it can't by its body. LoadedActor gives none with no 3D, so such a copy was never
+		// raised: its runner's game had it alive and fighting, its hits on our player landed, and nothing showed here, after a
+		// cell reload too (the rig, 2026-12-09, Concord: a raider dead in the joiner's save, alive in the host's game).
+		RE::Actor* AshedCopy(std::uint32_t a_id)
+		{
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
+			return NpcSync::IsAshed(actor) ? actor : nullptr;
+		}
+
+		// The ash pile an actor turned to ash left (ExtraAshPileRef, extra data kAshpileRef: after BSExtraData's 0x18 bytes
+		// the pile's handle, as ExtraReferenceHandles holds its own), when that names a reference, not an actor, near it.
+		RE::TESObjectREFR* AshPileOf(RE::Actor* a_actor)
+		{
+			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kAshpileRef) : nullptr;
+			if (!extra) {
+				return nullptr;
+			}
+			std::uint32_t raw = 0;
+			std::memcpy(&raw, reinterpret_cast<const std::byte*>(extra) + 0x18, sizeof(raw));
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(raw));
+			std::memcpy(&handle, &raw, sizeof(raw));
+			const auto pile = raw != 0 ? handle.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			if (!pile || pile->IsDeleted() || pile->As<RE::Actor>() || pile->GetParentCell() != a_actor->GetParentCell() ||
+				pile->data.location.GetDistance(a_actor->data.location) > 1024.0f) {
+				return nullptr;
+			}
+			return pile.get();
+		}
+
 		// Copies lying dead here while the NPC lives in its runner's game (CopyRevive.h), once a second. First our own death
 		// reports the server did not take (SessionDeaths::Ledger::StillRun): no longer dead for us. Then the copies of NPCs
 		// alive in their runner's game (a state of it came while ours lay dead: NpcSync::HeardDead) and alive for the session
@@ -1169,14 +1202,16 @@ namespace WorldSync
 				REX::INFO("WorldSync: {:08X} lives after all: our report of its death was not taken (player {} still runs it); its death is forgotten here", id, NpcSync::Owner(id));
 			}
 			for (const auto& [id, heardAt] : NpcSync::HeardDead()) {
-				const auto actor = LoadedActor(id);
-				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
+				const auto body = LoadedActor(id);
+				const auto ashed = body ? nullptr : AshedCopy(id);
+				const auto actor = body ? body : ashed;
+				if (!actor || actor->IsDeleted() || (!ashed && !actor->Get3D())) {
 					continue;
 				}
 				// Down of its own here (not lying down for its runner's: CopyDown) while its runner's game has it up (a state
 				// saying so: NpcSync::HeardDead keeps none that says down): stood up once that lasts, as a dead one is raised
 				// below. A story character too: down is no death of its story. Not one the session has dead.
-				const bool downOwn = CopyDown::DownOfItsOwn(actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState)), Puppets::IsNpcDown(actor), false);
+				const bool downOwn = !ashed && CopyDown::DownOfItsOwn(actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState)), Puppets::IsNpcDown(actor), false);
 				const auto standUp = standUps.Judge(id,
 					{ .deadHere = downOwn, .deadForUs = dead.Contains(id), .runsElsewhere = runsElsewhere(id), .heardAlive = true, .heardNow = a_now - heardAt <= CopyRevive::HEARD_NOW },
 					a_now);
@@ -1221,7 +1256,29 @@ namespace WorldSync
 					++raisesLeft;
 					REX::INFO("WorldSync: our copy of {:08X} lies dead while player {}'s game has it alive; a character of a story, it is left as it lies", id, NpcSync::Owner(id));
 				}
-				if (verdict == CopyRevive::Verdict::kRaise) {
+				if (verdict == CopyRevive::Verdict::kRaise && ashed) {
+					// Disabled (as an ash kill may leave it): first enabled, so the engine loads its body, raised as any copy on
+					// the next try (RETRY_AFTER). Not disabled (the rig, 2026-12-09), or still bodiless on a later try: raised as
+					// it is, the engine putting its 3D back with it. Its pile is taken away either way.
+					const bool first = actor->IsDisabled();
+					const auto pile = AshPileOf(actor);
+					if (first) {
+						actor->Enable(false);
+					} else {
+						killsLanding.Forget(id);
+						killsLandingFor.erase(id);
+						actor->Resurrect(false, true);
+						CopyWatch::Raised(id);
+					}
+					if (pile && !pile->IsDisabled()) {
+						pile->Disable();
+					}
+					++ashRaised;
+					NpcSync::CountCommands(1);
+					REX::INFO("WorldSync: our copy of {:08X} lay as ash while player {}'s game has it alive; {}{}", id, NpcSync::Owner(id),
+						first ? "its body put back, raised on the next try" : "raised with no body here (the engine puts its 3D back)",
+						pile ? std::format(", its ash pile {:08X} taken away", pile->GetFormID()) : std::string{ ", no ash pile found" });
+				} else if (verdict == CopyRevive::Verdict::kRaise) {
 					// Its inventory as it is (what our player took from the corpse stays taken), its 3D put back. Health is the
 					// engine's (full) until the runner's next report, and CopyWatch's book of the copy goes with the raise
 					// (CopyWatch::Raised), so it is a copy first seen there: kept, the book would hold the dead figure its fall
@@ -4468,7 +4525,7 @@ namespace WorldSync
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
-		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
+		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +

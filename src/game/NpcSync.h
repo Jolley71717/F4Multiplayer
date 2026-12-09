@@ -40,6 +40,11 @@ namespace NpcSync
 	};
 	[[nodiscard]] std::vector<Heard> HeardDead();
 
+	// An NPC of ours lying dead as ash here, in a loaded cell: an energy weapon's kill leaves the actor with no 3D (disabled or
+	// not: the rig, 2026-12-09, found one not), a glowing pile in its place (ExtraAshPileRef). Its copy has no body to mirror,
+	// so it is heard dead (HeardDead) by this rather than by being loaded, and raised (WorldSync's RaiseCopies).
+	[[nodiscard]] bool IsAshed(RE::Actor* a_actor);
+
 	// The NPC the player is talking to (0 = none).
 	[[nodiscard]] std::uint32_t TalkingTo();
 
