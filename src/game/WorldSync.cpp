@@ -139,6 +139,8 @@ namespace WorldSync
 		// what waits for it to load.
 		std::vector<std::uint32_t> refLoadInbox;
 		std::atomic<std::uint32_t>        playerKills{ 0 };  // anything the player killed, shared or not
+		std::mutex                        killXpLock;
+		float                             killXp = 0.0f;  // our player's XP the engine's kills gave since the last take (NoteKillXp)
 		// Hits by an actor (our player's, or any other's) on NPCs every game has. Which are ours to report is decided
 		// in Frame(), where who runs what can be read (CopyHealth::Judge).
 		struct Hit
@@ -4305,9 +4307,19 @@ namespace WorldSync
 		return playerKills.exchange(0);
 	}
 
-	void NoteKillXp()
+	void NoteKillXp(float a_xp)
 	{
 		++playerKills;
+		if (a_xp > 0.0f) {
+			const std::scoped_lock l{ killXpLock };
+			killXp += a_xp;
+		}
+	}
+
+	float TakeKillXp()
+	{
+		const std::scoped_lock l{ killXpLock };
+		return std::exchange(killXp, 0.0f);
 	}
 
 	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill)

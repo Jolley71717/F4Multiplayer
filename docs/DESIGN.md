@@ -2352,7 +2352,7 @@ the hook's dev logging).
   a copy's death reported from it is dropped by the server (its reporter wasn't fighting it). That kill would give the
   replaying game's player the kill's XP besides their share (round 4: +8 for +3): the actor's kill (id 2230339) rewards
   the player at +102C through `Actor::RewardExperience` (id 2230428), the dying actor its target, and that call is
-  hooked (byte-checked): no reward for a victim of a replay here, while it plays and 3 s after (`KillMoves::XP_GRACE`,
+  hooked (byte-checked): no reward for a victim of a replay here (and every other kill's reward is how Party knows kill XP, see "Kill XP"), while it plays and 3 s after (`KillMoves::XP_GRACE`,
   a gun bash kills at its very end). Its other callers (locks, terminals, discoveries) are left be. Our player's own kill of
   a replay's victim in that time gets no engine XP either (rare; the share still pays). The kill is the friend's: the
   engine's pair kills an NPC we run naming their stand-in, and no damage of theirs comes, so a friend's kill move is
@@ -5224,10 +5224,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   back, so the runner's game shows the line itself (`WorldSync: <ref> died of player N's blow here: reported as their
   kill`, `friendsKills=` in `net status`), and the feed shows a victim's kill once in 10 s (`KillFeed::Book`), so the friend's own report of
   the same death, crossing the runner's on the way, is not a second line.
-- Kill XP: XP gained within 2 s after a player kill (or up to 5 s before its death event, which
-  waits for the victim's next AI update) is held for 2.5 s, then reported unless a quest stage
-  changed or a location was discovered meanwhile (that XP isn't shared: the quest reaches the others
-  by itself); others get `fXpShare` of it through `player.modav experience`. Shares received are
+- Kill XP: exactly the XP the engine's kill gives our player (the hook on the kill's `Actor::RewardExperience`, see
+  "Kill moves": our experience read before and after the grant, perks and difficulty in it; `WorldSync::TakeKillXp`),
+  whatever the death event names, a companion's kill's XP for the player included. XP from anything else (a quest, a
+  lock, a terminal, a discovery, the console) is never kill XP, however close to a kill it comes (round 8 of the kill-move
+  work found a terminal's XP 3 s after a kill shared as kill XP by the old timing). Where the hook isn't in (another
+  plugin patched that call), it falls back to timing: XP gained within 2 s after a player kill (or up to 5 s before its
+  death event, which waits for the victim's next AI update). Kill XP is held for 2.5 s, then reported. By the timing fallback only, it is withheld when a quest stage
+  changed or a location was discovered meanwhile (that XP may be in the hold and isn't shared: the quest reaches the
+  others by itself); exact kill XP holds no other XP, so it is never withheld; others get `fXpShare` of it through `player.modav experience`. Shares received are
   credited so they aren't reported again. The server passes a report on only as far as kills it took from that player
   cover it (common/XpBook.h: each death it accepted whose killer they are, a spawn's too, covers up to 5000 XP for 30 s;
   a report that comes before its kill waits 10 s for it), and at most 6000 XP per 10 s. A kill the session never hears
@@ -5238,14 +5243,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   double. Kills only: the extra is given with `player.modav experience` when held XP is judged a kill's (the end of the
   2.5 s hold above, where a quest stage or a discovery in the window withholds it), and credited as a share is, so it is
   neither reported as kill XP nor topped up again, and not at all when a menu that earns XP (a lock, a terminal, a
-  workbench, the workshop) was open at any point of the hold's window, as that XP is held with the kill's
+  workbench, the workshop) was open at any point of the hold's window under the timing fallback, as that XP may be held
+  with the kill's (exact kill XP is topped up whatever menu was open)
   (`catchUp= withheld=`). The window runs from 1 s before the held XP's first gain (a menu's XP lands as it closes) to
   the flush, and is judged by the menus' own open and close times (`OpenMenus::TimesOf`, `CatchUpXp::MenuEarnedXp`,
   game-free and tested with timestamps): open at the flush, or opened or closed in the window. A menu opened after the
   flush is no business of that hold's (on the rig, 2026-11-10, a terminal opened by the console's `activate` came up
   about 2 to 3 s after it was sent, after the flush, so the top-up stood, as it should). A withheld top-up is logged; with
   `sLogLevel=debug` so is every other catch-up flush, with its times and the XP menus of the last minute, and XP dropped
-  unclaimed. A menu that stops the game during the victim's fall holds back the kill's death event (it comes at the end
+  unclaimed. Under the timing fallback, a menu that stops the game during the victim's fall holds back the kill's death event (it comes at the end
   of the fall), so the kill's XP waits as unclaimed XP, 5 s of steady time (`UNCLAIMED_XP_WINDOW`), and past that is
   dropped: neither shared nor topped up. That limit of the share is older than catch-up XP, which follows it.
   Ahead of the average, our own XP is as the game gives it and our
