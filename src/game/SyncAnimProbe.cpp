@@ -1,6 +1,7 @@
 #include "game/SyncAnimProbe.h"
 
 #include "Config.h"
+#include "game/SaveGuard.h"
 #include "game/TextureFlush.h"
 
 #include <array>
@@ -259,8 +260,8 @@ namespace SyncAnimProbe
 			}
 		}
 		for (const auto& start : due) {
-			const auto first = RE::TESForm::GetFormByID<RE::TESObjectREFR>(start.first);
-			const auto second = RE::TESForm::GetFormByID<RE::TESObjectREFR>(start.second);
+			const auto first = SaveGuard::LookUp(start.first);
+			const auto second = SaveGuard::LookUp(start.second);
 			REX::INFO("SyncAnimProbe: start #{} after {} ms: {} | {}", start.number, LATER[start.step].count(), ActorText(first, true),
 				ActorText(second, true));
 		}
