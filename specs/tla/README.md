@@ -1610,6 +1610,18 @@ for a moment in power armor, its AI's, which are better held). The map's cap the
 refusing a new one. The hold's bookkeeping is in `WeaponFire.cpp`'s anonymous namespace with the engine; moved to a
 game-free header (say `FireHold.h`: `Arm`, `Forget`, `Holds`), it could be replay-tested against this model (below).
 
+Written as fix `sticky` in PR 785 (a draft until the rig repro below says YES): the hold's
+bookkeeping moved to `src/game/FireHold.h` (`Book`: `Arm`, `Forget`, `Holds`, `Clear`, unit tested in
+`tests/FireHoldTests.cpp`), `AttackKind::HoldsOwnFire` with no window, the map's cap evicting the hold armed longest ago.
+Where the code goes past the model: a sticky hold must end when the actor stops being a puppet, which the model has no
+action for (its actors never leave), or a form id given to the next reference, or an NPC our game runs now, would have
+its own shots held for good. So the hold also ends when a stand-in is deleted (`RemotePlayers`), when a mirror is let go
+of (`NpcSync` `StopMirroring`, the ownership passing to our game among the reasons), at a save, a load and the
+session's end (`WeaponFire::EndAllReplays`), and on a fire of an actor our game runs (`ownedNpcs`, `ourCompanions`: never
+held, the hold forgotten). A gun change ends nothing, as in the model (`Equip` leaves `armed`): the next fire is the
+next replay's. `firesHeldLate=` counts the fires held 1.5 s or more after their replay (what the window let go), the
+first 20 logged apart from the others.
+
 Rig repro: the trails off on the watcher, the VM's player fires single shots of the Gatling laser and then of the Gauss
 rifle (charged) at a wall. YES when the host's log has `fired <n> ms after a replayed shot` with n above 1500, or
 `firesHeld=` short of the attacks the graph took while `trails=` rises (an escaped fire swapped inert: `steps.sh`

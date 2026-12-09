@@ -48,18 +48,16 @@ namespace AttackKind
 		return a_event == Event::kFire || !a_holdsGun;
 	}
 
-	// Whether a stand-in's own "WeaponFire" is kept from the engine: a gun's (a throw's, payload "2", is held by
-	// ThrowReplays) within HOLD_FIRE_FOR of a shot replayed on it. The replay's "attackStart" plays the firing animation,
-	// and the animation's "WeaponFire" had the engine fire a real bullet from the stand-in (seen on the rig: a 10mm round
-	// of the stand-in's hit our player on every replayed shot, whichever way it faced, so a friend's every shot showed
-	// the other player a hit's flash, blood and damage marker). The friend's shot is fired in their game, not here. A
-	// stand-in never attacks on its own (Puppets), so a window after the last replay is enough: an automatic gun's next
-	// replay renews it.
-	inline constexpr std::chrono::milliseconds HOLD_FIRE_FOR{ 1500 };
-
-	constexpr bool HoldsOwnFire(Event a_event, bool a_throw, std::chrono::steady_clock::duration a_sinceReplay)
+	// Whether a stand-in's own event is one its hold keeps from the engine, once a shot replayed on it armed the hold
+	// (FireHold.h): a gun's "WeaponFire" (a throw's, payload "2", is held by ThrowReplays; a swing fires nothing). The
+	// replay's "attackStart" plays the firing animation, and the animation's "WeaponFire" had the engine fire a real bullet
+	// from the stand-in (seen on the rig: a 10mm round of the stand-in's hit our player on every replayed shot, whichever
+	// way it faced, so a friend's every shot showed the other player a hit's flash, blood and damage marker). The friend's
+	// shot is fired in their game, not here. A stand-in never attacks on its own (Puppets), so the hold stands until its
+	// next replay: with a window of 1.5 s after the last replay, a fire that came later (a gun's wind-up) escaped it.
+	constexpr bool HoldsOwnFire(Event a_event, bool a_throw)
 	{
-		return a_event == Event::kFire && !a_throw && a_sinceReplay >= std::chrono::steady_clock::duration::zero() && a_sinceReplay <= HOLD_FIRE_FOR;
+		return a_event == Event::kFire && !a_throw;
 	}
 
 	// The projectile record's flags (BGSProjectile::BGSProjectileFlags; WeaponFire.cpp checks them against CommonLib's):

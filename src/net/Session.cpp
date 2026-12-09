@@ -1394,6 +1394,7 @@ namespace Session
 			WeaponFire::EndAllShields();
 			InertShots::ForgetExpected();  // no stand-in of this session fires again
 			WeaponFire::DropHandThrowables();
+			WeaponFire::EndAllReplays();  // no puppet of this session fires again; the NPCs it mirrored are ours now
 			MenuBadges::DropAll();
 			MenuBadges::Release();  // the model and our node it hangs under go with the session
 			Party::Reset();
@@ -2359,6 +2360,7 @@ namespace Session
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
+		step("the fire holds", [] { WeaponFire::EndAllReplays(); });  // the stand-ins and the mirrors went just above
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
