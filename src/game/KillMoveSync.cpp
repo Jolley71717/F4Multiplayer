@@ -123,6 +123,10 @@ namespace KillMoveSync
 		if (playing.contains(victimId) || SyncAnimProbe::InPair(attacker) || SyncAnimProbe::InPair(victim)) {
 			return Refuse("a copy is in a paired animation already", a_move);
 		}
+		// Held already (in furniture, or waiting to get in): its seat has it, and our letting go would take it from there.
+		if (Puppets::IsHeld(attacker) || Puppets::IsHeld(victim)) {
+			return Refuse("a copy is held in furniture", a_move);
+		}
 		const auto process = attacker->currentProcess;
 		if (!process) {
 			return Refuse("the attacker has no process", a_move);

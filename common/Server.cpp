@@ -5109,6 +5109,9 @@ void Server::Run()
 			refusedOnce(a_player, "kill move far from its victim", std::format("{:08X}", move->victim));
 			return;
 		}
+		// With no other game's word on where the victim is (nobody else ran it), there is nothing to judge it by, as for a
+		// death said with no place: it is passed on. Each receiver still plays it only on its own copies, loaded, alive and
+		// side by side (KillMoves::MAX_APART), and holds a death for it 8 s at most.
 		broadcast(Protocol::Encode(Protocol::KillMove{ a_player.id, move->attacker, move->victim, move->idle }, Protocol::MessageType::kKillMove), true, a_player.key);
 	};
 
