@@ -2321,8 +2321,11 @@ the hook's dev logging).
   with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The mark comes on more paths
   than the hooked start (the synchronized-animation manager's scene begin and add-an-actor, +80CB73 and +81017A): in the
   rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
-  plays here already and is taken as the replay; one marked: the move waits up to 1.5 s for it to end, then is dropped
-  (`KillMoves::Arrive`). Copies
+  plays here already and is taken as the replay (two marks only say each copy is in some synchronized scene; beside
+  each other as a friend's kill move begins, they are taken to be in this one). One marked: the move waits up to 1.5 s
+  for it to end, holding the victim's death meanwhile, then is played past the stale mark, its start and end read on the
+  clear copy alone (round 4: a victim copy placed 2.5 s before kept a mark no start set) (`KillMoves::Arrive`,
+  `KillMoves::Watched`). Copies
   are held still meanwhile (`Puppets::Hold`), so their runners' states don't pull them out of the engine's alignment.
   PlayIdle's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
   seen on either copy, has ended once it is off both, and is let go if it never comes within 1.5 s or still runs after

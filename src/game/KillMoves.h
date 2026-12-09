@@ -62,28 +62,34 @@ namespace KillMoves
 	// synchronized-animation manager sets that mark on more paths than the two-actor start SyncAnimProbe hooks (its scene
 	// begin and its add-an-actor, +80CB73 and +81017A): in the rig's round 3 our copies carried it when a friend's kill
 	// move came with no start of ours seen, and the move was refused. Both marked: they play a pair here already, taken
-	// as the replay (held, the death waits). One marked: it may be ending something else, so the move waits for it a
-	// little, as long as a replay waits for its start.
+	// as the replay (held, the death waits). Two marks only say each copy is in some synchronized scene, not the same one;
+	// beside each other (MAX_APART) as a friend's kill move begins, they are taken to be. One marked: it may be ending
+	// something else, so the move waits for it a little, as long as a replay waits for its start, and the victim's death
+	// waits with it. Still marked after that, the mark is stale (round 4: a victim copy placed 2.5 s before carried it
+	// with no start seen, and kept it): the move is played anyway, its start and end read on the clear copy alone.
 	enum class Arrival
 	{
-		kPlay,    // neither marked: play it
-		kAdopt,   // both marked: playing together here already
-		kWait,    // one marked: try again next frame
-		kRefuse,  // one still marked after START_WAIT, or a replay plays on the victim already
+		kPlay,       // neither marked: play it, both copies watched
+		kAdopt,      // both marked: playing together here already
+		kWait,       // one marked: try again next frame
+		kPlayStale,  // one still marked after START_WAIT: play it, the clear copy watched
 	};
 
-	[[nodiscard]] constexpr Arrival Arrive(bool a_replaying, bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
+	[[nodiscard]] constexpr Arrival Arrive(bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
 	{
-		if (a_replaying) {
-			return Arrival::kRefuse;
-		}
 		if (a_attackerMarked && a_victimMarked) {
 			return Arrival::kAdopt;
 		}
 		if (!a_attackerMarked && !a_victimMarked) {
 			return Arrival::kPlay;
 		}
-		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kRefuse;
+		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kPlayStale;
+	}
+
+	// Whether a replay's copies are marked, as Next reads it: only the copies it watches count (a stale mark is left out).
+	[[nodiscard]] constexpr bool Watched(bool a_attackerMarked, bool a_victimMarked, bool a_watchAttacker, bool a_watchVictim)
+	{
+		return (a_watchAttacker && a_attackerMarked) || (a_watchVictim && a_victimMarked);
 	}
 
 	// Whether a death of the victim that came a_sinceHeard ago waits: only while its replay runs, and never past DEATH_HOLD.
