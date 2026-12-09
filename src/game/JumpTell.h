@@ -11,18 +11,20 @@
 // jumpStart: a jump's kJumping state lasts under one of our 30 Hz samples, so a real jump came as kInAir alone, and played
 // the fall.
 //
-// So a fall is told only once its friend has been in the air FALL_AFTER by their states, a jump as soon as they have risen
-// RISE since they left the ground (or the state says kJumping), and a landing only after one of those was told. A flicker
-// is told nothing. Receiving side: a friend on any build is drawn so. Kept free of the game so it can be tested.
+// The flickers are no matter of time: in that take 65 of the 87 spans in the air were under 150 ms, but 22 ran 150 to 606 ms
+// with the friend's height unchanged. So what is told goes by height: a fall once its friend has dropped FALL_DROP since they
+// left the ground by their states, a jump once they have risen RISE (or the state says kJumping), and a landing only after
+// one of those was told. A flicker on the flat, however long, is told nothing. Receiving side: a friend on any build is
+// drawn so. Kept free of the game so it can be tested.
 namespace JumpTell
 {
 	using Clock = std::chrono::steady_clock;
 
-	// In the air this long by its friend's states, not risen: a fall (off a ledge, down a slope). A drop of a few units off a
-	// kerb plays no fall, as the engine's own often does not.
-	inline constexpr auto FALL_AFTER = std::chrono::milliseconds(150);
-	// Risen this far since its friend left the ground by their states: a jump. A stair's step is under it.
-	inline constexpr float RISE = 16.0f;
+	// Dropped this far since its friend left the ground by their states: a fall (off a ledge). Over a stair's step; a drop off
+	// a kerb plays no fall, as the engine's own often does not.
+	inline constexpr float FALL_DROP = 32.0f;
+	// Risen this far since then: a jump (about 0.1 s into one). Over a stair's step, so a flicker running up stairs is none.
+	inline constexpr float RISE = 32.0f;
 
 	enum class Tell
 	{
@@ -57,7 +59,7 @@ namespace JumpTell
 		if (a_jumping || a_z - a_air.fromZ >= RISE) {
 			return Tell::kStart;
 		}
-		if (a_now - a_air.since >= FALL_AFTER) {
+		if (a_air.fromZ - a_z >= FALL_DROP) {
 			return Tell::kFall;
 		}
 		return Tell::kNone;

@@ -315,9 +315,10 @@
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
-  start and run event. A fall is now told once its friend has been in the air 150 ms by their states, a jump once
-  they have risen 16 units since leaving the ground (or their state says jumping), and a landing only after one of
-  those. Receiving side: a friend on any build is drawn so.
+  start and run event. The flips are no matter of time (a quarter of them 150 to 606 ms, the height unchanged), so what
+  is told goes by height: a fall once its friend has dropped 32 units since leaving the ground by their states, a jump
+  once they have risen 32 (or their state says jumping), and a landing only after one of those. Receiving side: a
+  friend on any build is drawn so.
   Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
   speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
   with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
