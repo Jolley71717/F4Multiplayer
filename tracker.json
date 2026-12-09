@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T12:10:12+00:00",
+ "updated": "2026-12-09T12:34:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3501,8 +3501,9 @@
    "title": "Kill moves: a friend's move is refused when our victim copy carries a stale synced-animation mark",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in the kill-move game test; a rare missed replay, the victim still dies"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 890
   },
   {
    "id": "ikwn",
@@ -5046,8 +5047,9 @@
    "title": "Kill moves: the replaying game's player gets the engine's kill XP from a friend's kill move",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in the kill-move rig test; queued after the kill-move sync lands"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed: the engine's kill XP is held back for a replayed kill move; a game test is next",
+   "pr": 890
   },
   {
    "id": "qwed",
