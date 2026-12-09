@@ -676,3 +676,46 @@ TEST("remote edits: where a friend has been is kept for the grace, a sample a se
 	many.Clear();
 	CHECK(many.Players() == 0);
 }
+
+// The receiving player is away from the settlement, so its workbench's cell isn't loaded and its place reads as none: a
+// friend's scrap made right at the workbench can't be judged then. It is made, never refused, and judged later by where the
+// friend was when it came, once the workbench's place can be read.
+TEST("remote edits: a friend's edit at a settlement whose workbench isn't loaded here is not refused for it")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	const Spot unread{ 0, 0, 1000.0f, 2000.0f, 0.0f };  // no cell, no worldspace: its cell isn't loaded here
+	const std::vector<Spot> atBench{ { 0, 0x3C, 1100.0f, 2000.0f, 0.0f } };
+	const std::vector<Spot> faraway{ { 0, 0x3C, 90000.0f, 2000.0f, 0.0f } };
+	const auto noArea = [](const Spot&) { return false; };
+
+	CHECK(!JudgeEditor(std::nullopt, atBench, noArea));
+	CHECK(!JudgeEditor(unread, atBench, noArea));
+	CHECK(!JudgeEditor(unread, faraway, noArea));  // not even from far: this game can't tell
+	CHECK(!JudgeEditor(unread, {}, noArea));
+	// Unjudged, it is made, whatever was refused before (no check ran to refuse it).
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, false));
+	CHECK(WorldPieceEditApplies(false, true, WorldEdit::kUnjudged, true));
+
+	// Once the workbench's place is read, the places the friend was in when it came decide.
+	CHECK(JudgeEditor(bench, atBench, noArea) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, faraway, noArea) == WorldEdit::kLiveAway);
+	CHECK(JudgeEditor(bench, {}, noArea) == WorldEdit::kLiveAway);  // never said where they were
+	// The build area counts only in the workbench's own space.
+	const auto everywhere = [](const Spot&) { return true; };
+	CHECK(JudgeEditor(bench, faraway, everywhere) == WorldEdit::kLiveAt);
+	CHECK(JudgeEditor(bench, { { 0x1234, 0, 1000.0f, 2000.0f, 0.0f } }, everywhere) == WorldEdit::kLiveAway);
+
+	// What a Trail gives for an edit to be judged later: the grace's places, newest first, at most so many.
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	Trail trail;
+	trail.Note(1, t, bench);
+	trail.Note(1, t + 5s, faraway[0]);
+	const auto recent = trail.Recent(1, t + 6s, EDITOR_SEEN);
+	REQUIRE(recent.size() == 2);
+	CHECK(recent[0].x == faraway[0].x);
+	CHECK(recent[1].x == bench.x);
+	CHECK(trail.Recent(1, t + 6s, 1).size() == 1);
+	CHECK(trail.Recent(1, t + EDITOR_GRACE + 1s, EDITOR_SEEN).size() == 1);  // the first is past the grace
+	CHECK(trail.Recent(2, t, EDITOR_SEEN).empty());
+}

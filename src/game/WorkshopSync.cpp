@@ -298,14 +298,20 @@ namespace WorkshopSync
 		std::atomic<std::uint32_t> worldAsked{ 0 };  // a friend's game: scraps and stores of a settlement's own pieces asked of the host (AskWorld)
 		std::atomic<std::uint32_t> worldEditsRefused{ 0 };  // other players' moves and scraps of our settlements' own pieces not made here (WorldPieceEditApplies)
 		// Who edits a settlement's own pieces from where (WorldPieceEditApplies), all on the main thread: where each friend has
-		// been lately (sampled by Frame), how each friend's live edit of such a piece was judged as it came (none: its workbench
-		// wasn't found then, judged when it is applied), and the live edits refused here this session, refused again when the
-		// session sends them once more (a load, a rejoin). Bounded; forgotten when we leave.
-		constexpr std::size_t                                    MAX_JUDGED_EDITS = 8192;
-		RemoteEdits::Trail                                       editorTrail;
-		Clock::time_point                                        editorSampleAt{};
-		std::map<Key, std::optional<RemoteEdits::WorldEdit>>     liveEdits;
-		std::set<Key>                                            refusedLive;
+		// been lately (sampled by Frame), how each friend's live edit of such a piece was judged as it came (none: its workbench's
+		// place couldn't be read then, kept with where they were, judged when it is applied), and the live edits refused here
+		// this session, refused again when the session sends them once more (a load, a rejoin). Bounded; forgotten when we leave.
+		struct LiveEdit
+		{
+			std::optional<RemoteEdits::WorldEdit> judged;
+			std::vector<RemoteEdits::Spot>        seen;  // while not judged: where the sender was when it came
+		};
+		constexpr std::size_t MAX_JUDGED_EDITS = 4096;
+		RemoteEdits::Trail    editorTrail;
+		Clock::time_point     editorSampleAt{};
+		std::map<Key, LiveEdit> liveEdits;
+		std::set<Key>         refusedLive;
+		std::uint32_t         worldEditsUnjudged = 0;  // of those edits at our settlements, made because this game couldn't judge them
 		std::uint32_t anchorRefused = 0;  // named something that is no workbench here as their workbench
 		std::uint32_t scrapRefused = 0;   // scraps of the world refused: not junk workshop mode scraps, or outside the build area
 		// Scraps waiting for their workbench's build-area volumes to load (the game can't tell whether the
@@ -4274,22 +4280,33 @@ namespace WorkshopSync
 			}
 		}
 
-		// Whether a friend's stand-in is at the settlement of a_bench, or was in the last RemoteEdits::EDITOR_GRACE: in the same
-		// cell (an interior) or worldspace, near its workbench or in its build area. By where their game says they are, as every
-		// position check is.
-		bool EditorAt(std::uint32_t a_player, const RE::TESObjectREFR& a_bench)
+		// Where a friend's stand-in is and was in the last RemoteEdits::EDITOR_GRACE, by where their game says they are, as every
+		// position check is: their latest state first, then the Trail's samples.
+		std::vector<RemoteEdits::Spot> EditorSpots(std::uint32_t a_player)
 		{
-			const auto bench = SpotOfRef(a_bench);
-			const auto at = [&](const RemoteEdits::Spot& a_spot) {
-				return RemoteEdits::EditorNear(a_spot, bench) || (RemoteEdits::SameSpace(a_spot, bench) && InBuildArea(a_bench, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }));
-			};
-			const auto now = RemotePlayers::LastStateOf(a_player);
-			return (now && at(RemoteEdits::SpotOf(*now))) || editorTrail.AnyAt(a_player, Clock::now(), at);
+			std::vector<RemoteEdits::Spot> seen;
+			if (const auto now = RemotePlayers::LastStateOf(a_player)) {
+				seen.push_back(RemoteEdits::SpotOf(*now));
+			}
+			for (const auto& spot : editorTrail.Recent(a_player, Clock::now(), RemoteEdits::EDITOR_SEEN - seen.size())) {
+				seen.push_back(spot);
+			}
+			return seen;
+		}
+
+		// Whether those places put the friend at the settlement of a_bench (RemoteEdits::JudgeEditor): in the same cell (an
+		// interior) or worldspace, near its workbench or in its build area. Nothing while the workbench's place can't be read
+		// here (its cell not loaded): this game can't tell, and judges again later.
+		std::optional<RemoteEdits::WorldEdit> JudgeEditor(const std::vector<RemoteEdits::Spot>& a_seen, const RE::TESObjectREFR& a_bench)
+		{
+			return RemoteEdits::JudgeEditor(SpotOfRef(a_bench), a_seen,
+				[&](const RemoteEdits::Spot& a_spot) { return InBuildArea(a_bench, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }); });
 		}
 
 		// A friend's report of a settlement's own piece (a move or a scrap of a plugin's reference), as it comes: a live one is
-		// judged now by where its sender is and has been, against its workbench (EditorAt; none if that isn't found yet: judged
-		// when it is applied); one the session sends again (a catch-up) drops what was judged of an earlier one.
+		// judged now by where its sender is and has been, against its workbench (JudgeEditor). If that can't be judged yet (the
+		// workbench not found, or its cell not loaded here), the places they were in are kept with it and judged when it is
+		// applied. One the session sends again (a catch-up) drops what was judged of an earlier one.
 		void NoteWorldEdit(const Protocol::WorkshopItem& a_item, bool a_live)
 		{
 			if (!Protocol::IsShareableRef(a_item.refId) || (a_item.op != Protocol::WorkshopOp::kPlaced && a_item.op != Protocol::WorkshopOp::kScrapped)) {
@@ -4300,20 +4317,24 @@ namespace WorkshopSync
 				liveEdits.erase(key);
 				return;
 			}
-			std::optional<RemoteEdits::WorldEdit> judged;
+			LiveEdit edit;
+			edit.seen = EditorSpots(a_item.playerId);
 			if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop); IsWorkbenchAnchor(bench)) {
-				judged = EditorAt(a_item.playerId, *bench) ? RemoteEdits::WorldEdit::kLiveAt : RemoteEdits::WorldEdit::kLiveAway;
+				edit.judged = JudgeEditor(edit.seen, *bench);
+			}
+			if (edit.judged) {
+				edit.seen.clear();
 			}
 			if (liveEdits.size() >= MAX_JUDGED_EDITS && !liveEdits.contains(key)) {
 				liveEdits.erase(liveEdits.begin());
 			}
-			liveEdits[key] = judged;
+			liveEdits[key] = std::move(edit);
 		}
 
 		// Whether another player's move (a_move) or scrap of a piece the settlement of a_bench came with is made here
 		// (RemoteEdits::WorldPieceEditApplies): the host's game's always; anyone's at a settlement our player doesn't own here;
-		// at one we own, a friend's live one only if they were at that settlement (NoteWorldEdit), and one the session sends
-		// again unless it was refused live here this session. Counted and logged (the first few) when refused.
+		// at one we own, a friend's live one if they were at that settlement (NoteWorldEdit) or this game can't tell, and one the
+		// session sends again unless it was refused live here this session. Counted and logged (the first few) when refused.
 		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move)
 		{
 			const auto host = hostId.load();
@@ -4321,14 +4342,21 @@ namespace WorkshopSync
 			const Key  key{ a_item.playerId, a_item.refId };
 			auto       edit = RemoteEdits::WorldEdit::kCatchUp;
 			if (const auto live = liveEdits.find(key); live != liveEdits.end()) {
-				if (!live->second) {
-					live->second = EditorAt(a_item.playerId, a_bench) ? RemoteEdits::WorldEdit::kLiveAt : RemoteEdits::WorldEdit::kLiveAway;
+				if (!live->second.judged) {
+					live->second.judged = JudgeEditor(live->second.seen, a_bench);  // by where they were when it came
+					if (live->second.judged) {
+						live->second.seen.clear();
+					}
 				}
-				edit = *live->second;
+				edit = live->second.judged.value_or(RemoteEdits::WorldEdit::kUnjudged);
 			}
 			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), edit, refusedLive.contains(key))) {
 				if (edit == RemoteEdits::WorldEdit::kLiveAt) {
 					refusedLive.erase(key);
+				} else if (edit == RemoteEdits::WorldEdit::kUnjudged && worldEditsUnjudged++ < 8) {
+					REX::INFO("WorkshopSync: player {}'s {} of {:08X} at workbench {:08X} is made: where that workbench stands can't be read here, so where "
+					          "they were can't be judged",
+						a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID());
 				}
 				return true;
 			}

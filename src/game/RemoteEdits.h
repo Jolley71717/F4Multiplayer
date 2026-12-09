@@ -647,12 +647,14 @@ namespace RemoteEdits
 	// session (a_refusedLive: our load, a rejoin). A catch-up edit this game never refused (made while we were away, or
 	// before this game started) is made: the session's record is all there is to judge it by, and a friend's clearing of a
 	// settlement would otherwise stand in their world alone. The same on a dedicated server (no host's game) and with the
-	// shared workshop off.
+	// shared workshop off. A live edit this game can't judge (kUnjudged: the workbench's place isn't known here, as while its
+	// cell isn't loaded) is made: only a check that ran and failed refuses one, and only that is held against it later.
 	enum class WorldEdit : std::uint8_t
 	{
 		kLiveAt,
 		kLiveAway,
 		kCatchUp,
+		kUnjudged,
 	};
 
 	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, WorldEdit a_edit, bool a_refusedLive)
@@ -660,7 +662,7 @@ namespace RemoteEdits
 		if (a_fromHost || !a_ourSettlement) {
 			return true;
 		}
-		return a_edit == WorldEdit::kLiveAt || (a_edit == WorldEdit::kCatchUp && !a_refusedLive);
+		return a_edit == WorldEdit::kLiveAt || a_edit == WorldEdit::kUnjudged || (a_edit == WorldEdit::kCatchUp && !a_refusedLive);
 	}
 
 	// A friend is at a settlement from this close to its workbench (as a friend's request is judged, SharedWorkshop::
@@ -671,6 +673,23 @@ namespace RemoteEdits
 	{
 		return Within(Distance(a_editor, a_bench), EDITOR_REACH);
 	}
+
+	// How a friend's live edit is judged, by the places they were in when it came (a_seen: their state then and their
+	// Trail) against the workbench: kLiveAt from any of them near it, or in its build area (a_inArea(spot), asked only in
+	// the workbench's own space); kLiveAway from none. Nothing while the workbench's place isn't known here (a_bench: no
+	// cell or worldspace read for it, as while its cell isn't loaded): judged again once it is, by the same places.
+	template <class InArea>
+	std::optional<WorldEdit> JudgeEditor(const std::optional<Spot>& a_bench, const std::vector<Spot>& a_seen, InArea&& a_inArea)
+	{
+		if (!a_bench || (a_bench->cell == 0 && a_bench->worldspace == 0)) {
+			return std::nullopt;
+		}
+		const bool at = std::ranges::any_of(a_seen, [&](const Spot& a_spot) { return EditorNear(a_spot, *a_bench) || (SameSpace(a_spot, *a_bench) && a_inArea(a_spot)); });
+		return at ? WorldEdit::kLiveAt : WorldEdit::kLiveAway;
+	}
+
+	// At most this many places kept per edit waiting to be judged (their state, and a Trail's samples).
+	inline constexpr std::size_t EDITOR_SEEN = 32;
 
 	// Where each friend has been in the last EDITOR_GRACE, sampled about once each EDITOR_SAMPLE from the states they send,
 	// so an edit that arrives just after they left the settlement (a fast travel, a door, their state ahead of their
@@ -712,6 +731,20 @@ namespace RemoteEdits
 				return false;
 			}
 			return std::ranges::any_of(it->second, [&](const Sample& a_sample) { return a_now - a_sample.at <= EDITOR_GRACE && a_at(a_sample.spot); });
+		}
+
+		// The places the player was in the last EDITOR_GRACE, newest first, at most a_max.
+		[[nodiscard]] std::vector<Spot> Recent(std::uint32_t a_player, Clock::time_point a_now, std::size_t a_max) const
+		{
+			std::vector<Spot> out;
+			if (const auto it = trails.find(a_player); it != trails.end()) {
+				for (auto sample = it->second.rbegin(); sample != it->second.rend() && out.size() < a_max; ++sample) {
+					if (a_now - sample->at <= EDITOR_GRACE) {
+						out.push_back(sample->spot);
+					}
+				}
+			}
+			return out;
 		}
 
 		void Forget(std::uint32_t a_player) { trails.erase(a_player); }
