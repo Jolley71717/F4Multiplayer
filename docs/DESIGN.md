@@ -2334,11 +2334,14 @@ the hook's dev logging).
   (`KillMoves::HoldsDeath`, in WorldSync's kill and a spawn copy's), so the kill lands at the end of the animation
   instead of cutting it. The engine kills the victim in the replaying game too, at the point in the pair its idle kills
   (the end for a gun bash, midway for a machete), naming the attacker's copy: the runner's death and this one agree, and
-  a copy's death reported from it is dropped by the server (its reporter wasn't fighting it). Not yet: that kill gives the
-  replaying game's player the kill's XP besides their share, straight from the engine. Keeping the victim from dying for the
+  a copy's death reported from it is dropped by the server (its reporter wasn't fighting it). That kill would give the
+  replaying game's player the kill's XP besides their share (round 4: +8 for +3): the actor's kill (id 2230339) rewards
+  the player at +102C through `Actor::RewardExperience` (id 2230428), the dying actor its target, and that call is
+  hooked (byte-checked): no reward for a victim of a replay here, while it plays and 3 s after (`KillMoves::XP_GRACE`,
+  a gun bash kills at its very end). Its other callers (locks, terminals, discoveries) are left be. Keeping the victim from dying for the
   replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
-- `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= playing= waiting=`; the log names each one
+- `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
   not played and why, with both copies' marks, holds and distance.
 - Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's

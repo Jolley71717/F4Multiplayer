@@ -29,6 +29,9 @@ namespace KillMoves
 	// The copies are put side by side by the engine's own alignment; further apart than this, one of them is out of step
 	// with its runner (or not where the kill happened), and nothing is played.
 	inline constexpr float MAX_APART = 1024.0f;
+	// The engine's kill of a replay's victim can come as the replay is let go (a gun bash kills at its very end): its XP
+	// is held back this long after (KillMoveSync's XP hook).
+	inline constexpr auto XP_GRACE = std::chrono::seconds(3);
 
 	enum class Step
 	{

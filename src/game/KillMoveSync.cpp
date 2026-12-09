@@ -6,8 +6,13 @@
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/SyncAnimProbe.h"
+#include "game/TextureFlush.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <mutex>
 #include <format>
 #include <unordered_map>
 #include <utility>
@@ -39,6 +44,50 @@ namespace KillMoveSync
 			return a_formId != 0 ? SaveGuard::LookUp<RE::Actor>(a_formId) : nullptr;
 		}
 
+		// The victims of the replays here, for the XP hook (which may run off the main thread): while a replay plays
+		// (until max), and a little after it is let go (KillMoves::XP_GRACE), as the engine's kill can come at its very end.
+		std::mutex                                                  victimsLock;
+		std::unordered_map<std::uint32_t, Clock::time_point> replayVictims;
+
+		void NoteVictim(std::uint32_t a_formId, Clock::time_point a_until)
+		{
+			const std::scoped_lock l{ victimsLock };
+			replayVictims[a_formId] = a_until;
+		}
+
+		// 1.11.240: the actor's kill (id 2230339) rewards our player at +102C: Actor::RewardExperience (id 2230428) on the
+		// player, the dying actor its target (KillMoves.h, the XP). Its other callers (locks, terminals, discoveries) are left be.
+		constexpr REL::ID     KILL{ 2230339 };
+		constexpr REL::ID     REWARD{ 2230428 };
+		constexpr std::size_t KILL_REWARD_CALL = 0x102C;
+		constexpr std::size_t CALL_STUB = 14;
+
+		using RewardFn = void (*)(RE::Actor*, float, bool, RE::TESObjectREFR*, RE::TESObjectREFR*);
+		RewardFn                   originalReward = nullptr;
+		std::atomic<std::uint32_t> xpKept{ 0 };
+
+		// In place of the kill's reward: none for a victim of a friend's kill move replayed here (the friend's kill, whose XP
+		// the party shares), the engine's own otherwise.
+		void RewardHook(RE::Actor* a_actor, float a_xp, bool a_direct, RE::TESObjectREFR* a_target, RE::TESObjectREFR* a_weapon)
+		{
+			if (a_target) {
+				const auto id = a_target->GetFormID();
+				bool       replayed = false;
+				{
+					const std::scoped_lock l{ victimsLock };
+					const auto             it = replayVictims.find(id);
+					replayed = it != replayVictims.end() && Clock::now() < it->second;
+				}
+				if (replayed) {
+					if (xpKept.fetch_add(1, std::memory_order_relaxed) < 20) {
+						REX::INFO("KillMoveSync: the engine's {:.1f} kill XP for {:08X} not given: a friend's kill move, replayed here (the party shares its XP)", a_xp, id);
+					}
+					return;
+				}
+			}
+			originalReward(a_actor, a_xp, a_direct, a_target, a_weapon);
+		}
+
 		// A stand-in, or an NPC another game runs that we mirror: a copy, whose kill moves are replays.
 		bool IsCopy(RE::Actor* a_actor)
 		{
@@ -51,6 +100,7 @@ namespace KillMoveSync
 
 		void Let(Playing& a_playing)
 		{
+			NoteVictim(a_playing.victim, Clock::now() + KillMoves::XP_GRACE);
 			if (a_playing.heldAttacker) {
 				Puppets::Hold(ActorOf(a_playing.attacker), false);
 			}
@@ -152,6 +202,7 @@ namespace KillMoveSync
 			}
 			if (arrival == KillMoves::Arrival::kAdopt) {
 				playing[victimId] = entry;
+				NoteVictim(victimId, Clock::time_point::max());
 				if (++adopted <= 20) {
 					REX::INFO("KillMoveSync: player {}'s kill move ({:08X}) found our copies in a synced animation already, taken as its replay ({})",
 						a_move.playerId, a_move.idle, copies);
@@ -160,6 +211,7 @@ namespace KillMoveSync
 			}
 			const bool said = process->PlayIdle(*attacker, idle, victim);  // its answer isn't what tells a start (KillMoves.h): the mark is
 			playing[victimId] = entry;
+			NoteVictim(victimId, Clock::time_point::max());
 			if (++played <= 20) {
 				REX::INFO("KillMoveSync: player {}'s kill move played here{}{}: idle {:08X}, PlayIdle said {} ({})", a_move.playerId,
 					a_now != a_since ? std::format(" after {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_since).count()) : "",
@@ -204,6 +256,27 @@ namespace KillMoveSync
 		return out;
 	}
 
+	bool InstallXpHook()
+	{
+		if (originalReward) {
+			return true;
+		}
+		if (REL::GetTrampoline().free_size() < CALL_STUB) {
+			REX::WARN("KillMoveSync: no room for the kill XP hook ({} bytes free); a friend's kill move replayed here gives our player its XP too", REL::GetTrampoline().free_size());
+			return false;
+		}
+		const auto                  at = KILL.address() + KILL_REWARD_CALL;
+		std::array<std::uint8_t, 5> bytes{};
+		std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
+		if (TextureFlush::CallTarget(bytes, at) != REWARD.address()) {
+			REX::WARN("KillMoveSync: the kill's +{:X} doesn't call the XP reward where 1.11.240 does (another plugin's patch?); left as it is", KILL_REWARD_CALL);
+			return false;
+		}
+		originalReward = reinterpret_cast<RewardFn>(REL::GetTrampoline().write_call<5>(at, &RewardHook));
+		REX::INFO("KillMoveSync: the engine's kill XP is held back for the victims of friends' kill moves replayed here");
+		return true;
+	}
+
 	void Apply(const Protocol::KillMove& a_move)
 	{
 		const auto now = Clock::now();
@@ -220,6 +293,10 @@ namespace KillMoveSync
 	void Frame()
 	{
 		const auto now = Clock::now();
+		{
+			const std::scoped_lock l{ victimsLock };
+			std::erase_if(replayVictims, [now](const auto& a_victim) { return a_victim.second <= now; });
+		}
 		std::erase_if(waiting, [now](const Waiting& a_waiting) { return Try(a_waiting.move, a_waiting.since, now); });
 		for (auto it = playing.begin(); it != playing.end();) {
 			auto&      entry = it->second;
@@ -270,11 +347,13 @@ namespace KillMoveSync
 		}
 		playing.clear();
 		waiting.clear();
+		const std::scoped_lock l{ victimsLock };
+		replayVictims.clear();
 	}
 
 	std::string Describe()
 	{
-		return std::format("killMoves: reported={} played={} adopted={} waited={} notPlayed={} noStart={} tooLong={} deathsHeld={} playing={} waiting={}",
-			reported, played, adopted, waited, notPlayed, noStart, tooLong, deathsHeld, playing.size(), waiting.size());
+		return std::format("killMoves: reported={} played={} adopted={} waited={} notPlayed={} noStart={} tooLong={} deathsHeld={} xpKept={} playing={} waiting={}",
+			reported, played, adopted, waited, notPlayed, noStart, tooLong, deathsHeld, xpKept.load(), playing.size(), waiting.size());
 	}
 }
