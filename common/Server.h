@@ -83,7 +83,15 @@ public:
 		std::size_t maxWorkshopItemsPerPlayer = 10000;
 		// Of those, what one player's game may keep at one settlement (its workbench): every other game places a copy of each
 		// piece there, in one place. Room for a very big settlement (a few thousand pieces); the host's own game has no limit.
+		// --max-share scales it with the share (SettlementShareOf).
 		std::size_t maxWorkshopItemsPerSettlement = 4000;
+		// What a player's share of built objects gives them at one settlement: the same part of it as the defaults (4000 of
+		// 10000), and room for one piece at least.
+		[[nodiscard]] static constexpr std::size_t SettlementShareOf(std::size_t a_share)
+		{
+			const std::size_t part = a_share / 5 * 2 + a_share % 5 * 2 / 5;
+			return part > 0 ? part : 1;
+		}
 		// Objects one player's game may give a kept place to (ObjectMovers::Places) in one server run. Well under its
 		// 2048 (MAX_PLACES): a full Places forgets the place kept longest, so a joiner's made-up objects can't push out
 		// the host's places. Held to at most a quarter of maxObjectPlaces (512) whatever is set (--max-share sets it with

@@ -240,14 +240,24 @@ public:
 		(a_item.op == Protocol::WorkshopOp::kScrapped ? scraps : built)[key] = a_item;
 	}
 
-	// The pieces kept as a_builder's own building (no piece of the world they moved) that name a_workshop's workbench: what
-	// every other game places as copies at that settlement for them.
-	[[nodiscard]] std::size_t BuiltAt(std::uint32_t a_builder, std::uint32_t a_workshop) const
+	// The pieces kept as a_player's own building (no piece of the world they moved) that name a_workshop's workbench, under
+	// any character of theirs (their id, and each builder id of theirs: a second character's pieces kept apart): what every
+	// other game places as copies at that settlement for them.
+	[[nodiscard]] std::size_t BuiltAt(std::uint32_t a_player, std::uint32_t a_workshop) const
 	{
-		std::size_t count = 0;
-		for (auto it = built.lower_bound({ a_builder, 0 }); it != built.end() && it->first.first == a_builder; ++it) {
-			if (it->second.workshop == a_workshop && !Protocol::IsShareableRef(it->first.second)) {
-				++count;
+		const auto at = [&](std::uint32_t a_builder) {
+			std::size_t count = 0;
+			for (auto it = built.lower_bound({ a_builder, 0 }); it != built.end() && it->first.first == a_builder; ++it) {
+				if (it->second.workshop == a_workshop && !Protocol::IsShareableRef(it->first.second)) {
+					++count;
+				}
+			}
+			return count;
+		};
+		std::size_t count = at(a_player);
+		if (const auto next = nextBuilder.find(a_player); next != nextBuilder.end() && a_player != 0 && a_player <= BUILDER_PLAYER_MASK) {
+			for (std::uint32_t n = 0; n < next->second && n <= BUILDER_NUMBERS; ++n) {
+				count += at(BUILDER_BASE | (n << 16) | a_player);
 			}
 		}
 		return count;

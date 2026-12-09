@@ -3931,7 +3931,7 @@ void Server::Run()
 		}
 		// ...and past their share at one settlement (Options::maxWorkshopItemsPerSettlement), nothing new there either.
 		if (!a_player.local && workshop.AddsBuilt(*item) &&
-			workshop.BuiltAt(workshop.BuilderOf(a_player.id, item->character, item->refId), item->workshop) >= options.maxWorkshopItemsPerSettlement) {
+			workshop.BuiltAt(a_player.id, item->workshop) >= options.maxWorkshopItemsPerSettlement) {
 			refusedOnce(a_player, "building past a settlement's share",
 				std::format("{:08X} at workbench {:08X}: {} kept there already", item->refId, item->workshop, options.maxWorkshopItemsPerSettlement));
 			return;

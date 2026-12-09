@@ -4,12 +4,14 @@
 // never meets a limit.
 
 #include "FriendGame.h"
+#include "WorkshopStore.h"
 #include "XpBook.h"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <map>
 #include <set>
 #include <thread>
@@ -1024,4 +1026,67 @@ TEST("shares: one player's building at one settlement is capped, apart from thei
 		kept += batch.size();
 	}
 	CHECK(kept == 11);
+}
+
+// With no host's game (a dedicated server) the cap holds for every player alike.
+TEST("shares: in a session with no host's game, every player's building at one settlement is capped")
+{
+	Server::Options options;
+	options.maxWorkshopItemsPerSettlement = 2;
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 4; ++i) {
+		f.fake->Deliver(1, Build(0xFF000001 + i));
+		f.fake->Deliver(2, Build(0xFF000101 + i));
+	}
+	CHECK(Count(Received(f, 2), MT::kWorkshopItem) == 2);
+	CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 2);
+	CHECK(f.LoggedCount("building past a settlement's share") == 2);
+}
+
+// A second character of a player's whose world numbers its pieces as the first's did has them kept apart, under a builder
+// id of the player's: they count toward the player's cap at that settlement with the first character's.
+TEST("shares: a settlement's cap counts a player's pieces under every character of theirs")
+{
+	auto options = HostedOptions();
+	options.maxWorkshopItemsPerSettlement = 3;
+	Fixture f{ options };
+	JoinAsHost(f, 1);
+	f.fake->SetIdentity(2, BOB_STEAM);
+	const auto bob = JoinAs(f, 2, "Bob", BOB_STEAM);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropRecord{ .character = 0xB0B0000000000001 }));
+	f.fake->Deliver(2, Build(0xFF000001));
+	f.fake->Deliver(2, Build(0xFF000002));
+	Sync(f, 2);
+	f.fake->Drop(2);
+	REQUIRE(f.LoggedSoon(std::format("player {} left", bob)));
+
+	f.fake->SetIdentity(3, BOB_STEAM);
+	CHECK(JoinAs(f, 3, "Bob", BOB_STEAM) == bob);
+	f.fake->Deliver(3, Protocol::Encode(Protocol::DropRecord{ .character = 0xB0B0000000000002 }));
+	Sync(f, 3);
+	Clear(f, { 1 });
+	f.fake->Deliver(3, Build(0xFF000001));  // the second's own piece, under the first's ID: kept apart, the third there
+	f.fake->Deliver(3, Build(0xFF000002));  // past the cap
+	f.fake->Deliver(3, Build(0xFF000009));  // past the cap, under his own id too
+	Sync(f, 3);
+	const auto hostSees = Decoded(Received(f, 1), MT::kWorkshopItem, Protocol::DecodeWorkshopItem);
+	REQUIRE(hostSees.size() == 1);
+	CHECK(WorkshopStore::IsBuilderId(hostSees[0].playerId));
+	CHECK(WorkshopStore::PlayerOf(hostSees[0].playerId) == bob);
+	CHECK(f.LoggedCount("building past a settlement's share") == 1);
+}
+
+// --max-share raises (or lowers) the cap at one settlement with the share: the defaults' part of it.
+TEST("shares: a player's cap at one settlement follows their share of built objects")
+{
+	const Server::Options defaults;
+	CHECK(Server::Options::SettlementShareOf(defaults.maxWorkshopItemsPerPlayer) == defaults.maxWorkshopItemsPerSettlement);
+	CHECK(Server::Options::SettlementShareOf(100000) == 40000);
+	CHECK(Server::Options::SettlementShareOf(12) == 4);
+	CHECK(Server::Options::SettlementShareOf(1) == 1);
+	CHECK(Server::Options::SettlementShareOf(0) == 1);  // a share of none refuses every build anyway
+	CHECK(Server::Options::SettlementShareOf(std::numeric_limits<std::size_t>::max()) > std::numeric_limits<std::size_t>::max() / 5);
 }

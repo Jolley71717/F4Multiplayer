@@ -593,14 +593,86 @@ TEST("remote edits: an NPC's explosion goes off only near our copy of that NPC")
 	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, NaN, 10000.0f, 0.0f }, at));
 }
 
-TEST("remote edits: a settlement's own pieces are arranged here by the host's game, or anyone's where the settlement isn't ours")
+TEST("remote edits: a settlement's own pieces are arranged here by the host's game, anyone where it isn't ours, and a friend who is there")
 {
-	// The host's game: always (its world is the session's), ours or not.
-	CHECK(WorldPieceEditApplies(true, true, false));
-	CHECK(WorldPieceEditApplies(true, false, false));
-	// Another player's, at a settlement our player doesn't own here: followed, as before.
-	CHECK(WorldPieceEditApplies(false, false, false));
-	// ...at one we own: not made, unless our game hosts and lets friends edit its settlements (a move).
-	CHECK(!WorldPieceEditApplies(false, true, false));
-	CHECK(WorldPieceEditApplies(false, true, true));
+	constexpr auto kLiveAt = WorldEdit::kLiveAt;
+	constexpr auto kLiveAway = WorldEdit::kLiveAway;
+	constexpr auto kCatchUp = WorldEdit::kCatchUp;
+	// The host's game: always (its world is the session's), ours or not, however judged.
+	CHECK(WorldPieceEditApplies(true, true, kLiveAway, true));
+	CHECK(WorldPieceEditApplies(true, false, kCatchUp, false));
+	// Another player's, at a settlement our player doesn't own here: followed, as before, from anywhere.
+	CHECK(WorldPieceEditApplies(false, false, kLiveAway, false));
+	CHECK(WorldPieceEditApplies(false, false, kCatchUp, true));
+	// At one we own: a friend's live edit from the settlement itself, on a dedicated server (no host) as in a hosted
+	// session, with the shared workshop on or off.
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, false));
+	CHECK(WorldPieceEditApplies(false, true, kLiveAt, true));  // there now: an earlier refusal of it is no reason
+	// ...not one from far away.
+	CHECK(!WorldPieceEditApplies(false, true, kLiveAway, false));
+	// The session's catch-up (a join, a load): made, unless this game refused that very edit live this session.
+	CHECK(WorldPieceEditApplies(false, true, kCatchUp, false));
+	CHECK(!WorldPieceEditApplies(false, true, kCatchUp, true));
+}
+
+TEST("remote edits: a friend is at a settlement near its workbench, in its own cell or worldspace")
+{
+	const Spot bench{ 0, 0x3C, 1000.0f, 2000.0f, 0.0f };
+	CHECK(EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH - 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3C, 1000.0f, 2000.0f + EDITOR_REACH + 1.0f, 0.0f }, bench));
+	CHECK(!EditorNear({ 0, 0x3D, 1000.0f, 2000.0f, 0.0f }, bench));        // another worldspace, the same numbers
+	CHECK(!EditorNear({ 0x1234, 0, 1000.0f, 2000.0f, 0.0f }, bench));      // an interior
+	CHECK(!EditorNear({ 0, 0x3C, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 0.0f }, bench));
+	const Spot interiorBench{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	CHECK(EditorNear({ 0x1234, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+	CHECK(!EditorNear({ 0x1235, 0, 500.0f, 0.0f, 0.0f }, interiorBench));
+}
+
+TEST("remote edits: where a friend has been is kept for the grace, a sample a second, for a bounded number of players")
+{
+	using namespace std::chrono_literals;
+	const auto t = std::chrono::steady_clock::time_point{} + 1000s;
+	const Spot sanctuary{ 0, 0x3C, 0.0f, 0.0f, 0.0f };
+	const Spot faraway{ 0, 0x3C, 90000.0f, 0.0f, 0.0f };
+	const auto atSanctuary = [&](const Spot& a_spot) { return EditorNear(a_spot, sanctuary); };
+
+	Trail trail;
+	CHECK(!trail.AnyAt(7, t, atSanctuary));  // never seen
+	trail.Note(7, t, sanctuary);
+	trail.Note(7, t + 10s, faraway);  // fast-travelled off
+	CHECK(trail.AnyAt(7, t + 10s, atSanctuary));
+	CHECK(trail.AnyAt(7, t + EDITOR_GRACE, atSanctuary));       // still within the grace
+	CHECK(!trail.AnyAt(7, t + EDITOR_GRACE + 1s, atSanctuary));  // past it
+	CHECK(!trail.AnyAt(8, t + 10s, atSanctuary));  // only their own trail
+
+	// Samples closer than a second in one space are one; a change of space is noted at once.
+	Trail quick;
+	quick.Note(1, t, faraway);
+	quick.Note(1, t + 100ms, sanctuary);  // the same worldspace, too soon: not noted
+	CHECK(!quick.AnyAt(1, t + 200ms, atSanctuary));
+	const Spot vault{ 0x1234, 0, 0.0f, 0.0f, 0.0f };
+	quick.Note(1, t + 300ms, vault);
+	CHECK(quick.AnyAt(1, t + 400ms, [&](const Spot& a_spot) { return SameSpace(a_spot, vault); }));
+
+	// Old samples are let go as new ones come.
+	Trail old;
+	old.Note(1, t - 1s, sanctuary);
+	for (int i = 0; i < 200; ++i) {
+		old.Note(1, t + std::chrono::seconds(i), faraway);
+	}
+	CHECK(!old.AnyAt(1, t + 199s, atSanctuary));
+
+	// At most EDITOR_PLAYERS players; one forgotten makes room.
+	Trail many;
+	for (std::uint32_t id = 1; id <= EDITOR_PLAYERS + 5; ++id) {
+		many.Note(id, t, sanctuary);
+	}
+	CHECK(many.Players() == EDITOR_PLAYERS);
+	CHECK(!many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Forget(1);
+	CHECK(!many.AnyAt(1, t, atSanctuary));
+	many.Note(EDITOR_PLAYERS + 1, t, sanctuary);
+	CHECK(many.AnyAt(EDITOR_PLAYERS + 1, t, atSanctuary));
+	many.Clear();
+	CHECK(many.Players() == 0);
 }

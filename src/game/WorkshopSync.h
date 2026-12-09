@@ -182,8 +182,8 @@ namespace WorkshopSync
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeFromWorldBefore(bool a_sameWorld);
 
 	// Another player built, moved or scrapped something: in line behind what came before, and placed a
-	// few a frame (Frame).
-	void Apply(const Protocol::WorkshopItem& a_item);
+	// few a frame (Frame). a_live: as it happened (kWorkshopItem), not the session's catch-up (kWorkshopItems).
+	void Apply(const Protocol::WorkshopItem& a_item, bool a_live = false);
 
 	// One packet of what the session keeps as built by us (after the welcome and each load): each piece is looked for in
 	// our world, and what it lacks is reported gone, for the server to take out for everyone (WorkshopAudit).

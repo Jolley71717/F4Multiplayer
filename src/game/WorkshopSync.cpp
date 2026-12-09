@@ -297,6 +297,15 @@ namespace WorkshopSync
 		std::uint32_t hostsPiecesTaken = 0;  // of those, the host's settlement's own linked pieces, taken out in full (TakeOutHostsPiece)
 		std::atomic<std::uint32_t> worldAsked{ 0 };  // a friend's game: scraps and stores of a settlement's own pieces asked of the host (AskWorld)
 		std::atomic<std::uint32_t> worldEditsRefused{ 0 };  // other players' moves and scraps of our settlements' own pieces not made here (WorldPieceEditApplies)
+		// Who edits a settlement's own pieces from where (WorldPieceEditApplies), all on the main thread: where each friend has
+		// been lately (sampled by Frame), how each friend's live edit of such a piece was judged as it came (none: its workbench
+		// wasn't found then, judged when it is applied), and the live edits refused here this session, refused again when the
+		// session sends them once more (a load, a rejoin). Bounded; forgotten when we leave.
+		constexpr std::size_t                                    MAX_JUDGED_EDITS = 8192;
+		RemoteEdits::Trail                                       editorTrail;
+		Clock::time_point                                        editorSampleAt{};
+		std::map<Key, std::optional<RemoteEdits::WorldEdit>>     liveEdits;
+		std::set<Key>                                            refusedLive;
 		std::uint32_t anchorRefused = 0;  // named something that is no workbench here as their workbench
 		std::uint32_t scrapRefused = 0;   // scraps of the world refused: not junk workshop mode scraps, or outside the build area
 		// Scraps waiting for their workbench's build-area volumes to load (the game can't tell whether the
@@ -2025,7 +2034,7 @@ namespace WorkshopSync
 			} else if (SpaceOf(workshop->GetParentCell()) != SpaceOf(ref->GetParentCell())) {
 				why = "not in its workbench's cell or worldspace";
 			} else if (!WorldPieceEditApplies(a_item, *workshop, false)) {
-				why = "our player owns this settlement, and the scrap is not the host's game's";
+				why = "our player owns this settlement, and the one who scrapped it was not at it";
 			} else {
 				// The host's game's report of a piece linked here to the very workbench it names: its settlement's own piece.
 				const bool hostsPiece = HostsReport(a_item.playerId) && BenchOf(*ref) == workshop;
@@ -4239,24 +4248,97 @@ namespace WorkshopSync
 		}
 
 		bool OwnBench(RE::TESObjectREFR* a_bench);
-		bool Serves();
+
+		// Where a reference stands, as RemoteEdits compares places: its interior cell, or its worldspace.
+		RemoteEdits::Spot SpotOfRef(const RE::TESObjectREFR& a_ref)
+		{
+			const auto  cell = a_ref.GetParentCell();
+			const auto& at = a_ref.data.location;
+			if (cell && cell->IsInterior()) {
+				return { cell->GetFormID(), 0, at.x, at.y, at.z };
+			}
+			return { 0, cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
+		// Where each friend is, noted about once a second (RemoteEdits::Trail). The main thread.
+		void SampleEditors(Clock::time_point a_now)
+		{
+			if (a_now < editorSampleAt) {
+				return;
+			}
+			editorSampleAt = a_now + RemoteEdits::EDITOR_SAMPLE;
+			for (const auto& player : RemotePlayers::List()) {
+				if (player.state) {
+					editorTrail.Note(player.id, a_now, RemoteEdits::SpotOf(*player.state));
+				}
+			}
+		}
+
+		// Whether a friend's stand-in is at the settlement of a_bench, or was in the last RemoteEdits::EDITOR_GRACE: in the same
+		// cell (an interior) or worldspace, near its workbench or in its build area. By where their game says they are, as every
+		// position check is.
+		bool EditorAt(std::uint32_t a_player, const RE::TESObjectREFR& a_bench)
+		{
+			const auto bench = SpotOfRef(a_bench);
+			const auto at = [&](const RemoteEdits::Spot& a_spot) {
+				return RemoteEdits::EditorNear(a_spot, bench) || (RemoteEdits::SameSpace(a_spot, bench) && InBuildArea(a_bench, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }));
+			};
+			const auto now = RemotePlayers::LastStateOf(a_player);
+			return (now && at(RemoteEdits::SpotOf(*now))) || editorTrail.AnyAt(a_player, Clock::now(), at);
+		}
+
+		// A friend's report of a settlement's own piece (a move or a scrap of a plugin's reference), as it comes: a live one is
+		// judged now by where its sender is and has been, against its workbench (EditorAt; none if that isn't found yet: judged
+		// when it is applied); one the session sends again (a catch-up) drops what was judged of an earlier one.
+		void NoteWorldEdit(const Protocol::WorkshopItem& a_item, bool a_live)
+		{
+			if (!Protocol::IsShareableRef(a_item.refId) || (a_item.op != Protocol::WorkshopOp::kPlaced && a_item.op != Protocol::WorkshopOp::kScrapped)) {
+				return;
+			}
+			const Key key{ a_item.playerId, a_item.refId };
+			if (!a_live) {
+				liveEdits.erase(key);
+				return;
+			}
+			std::optional<RemoteEdits::WorldEdit> judged;
+			if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop); IsWorkbenchAnchor(bench)) {
+				judged = EditorAt(a_item.playerId, *bench) ? RemoteEdits::WorldEdit::kLiveAt : RemoteEdits::WorldEdit::kLiveAway;
+			}
+			if (liveEdits.size() >= MAX_JUDGED_EDITS && !liveEdits.contains(key)) {
+				liveEdits.erase(liveEdits.begin());
+			}
+			liveEdits[key] = judged;
+		}
 
 		// Whether another player's move (a_move) or scrap of a piece the settlement of a_bench came with is made here
 		// (RemoteEdits::WorldPieceEditApplies): the host's game's always; anyone's at a settlement our player doesn't own here;
-		// at one we own, a friend's move only while our game hosts and lets friends edit its settlements. Counted and logged
-		// (the first few) when refused.
+		// at one we own, a friend's live one only if they were at that settlement (NoteWorldEdit), and one the session sends
+		// again unless it was refused live here this session. Counted and logged (the first few) when refused.
 		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move)
 		{
 			const auto host = hostId.load();
 			const bool fromHost = host != 0 && a_item.playerId == host;
-			const bool friendsMay = a_move && Serves() && EditAllowed();
-			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), friendsMay)) {
+			const Key  key{ a_item.playerId, a_item.refId };
+			auto       edit = RemoteEdits::WorldEdit::kCatchUp;
+			if (const auto live = liveEdits.find(key); live != liveEdits.end()) {
+				if (!live->second) {
+					live->second = EditorAt(a_item.playerId, a_bench) ? RemoteEdits::WorldEdit::kLiveAt : RemoteEdits::WorldEdit::kLiveAway;
+				}
+				edit = *live->second;
+			}
+			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), edit, refusedLive.contains(key))) {
+				if (edit == RemoteEdits::WorldEdit::kLiveAt) {
+					refusedLive.erase(key);
+				}
 				return true;
 			}
+			if (edit == RemoteEdits::WorldEdit::kLiveAway && refusedLive.size() < MAX_JUDGED_EDITS) {
+				refusedLive.insert(key);
+			}
 			if (worldEditsRefused.fetch_add(1) < 8) {
-				REX::INFO("WorkshopSync: player {}'s {} of {:08X}, a piece settlement {:08X} came with, is not made here: our player owns that settlement and the "
-				          "report isn't the host's game's",
-					a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID());
+				REX::INFO("WorkshopSync: player {}'s {} of {:08X}, a piece settlement {:08X} came with, is not made here: our player owns that settlement, and {}",
+					a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID(),
+					edit == RemoteEdits::WorldEdit::kLiveAway ? "that player was not at it" : "the same edit was refused when it came this session");
 			}
 			return false;
 		}
@@ -10700,6 +10782,7 @@ namespace WorkshopSync
 		const bool shares = BuiltWalk::Shares(a_host, HostRules::Get());
 		++frameNumber;  // what the grids name is read again (GridNamed)
 		SweepGraveyard(now);
+		SampleEditors(now);
 		if (now >= nextCellLook) {
 			nextCellLook = now + CELL_LOOK_INTERVAL;
 			std::vector<WorkshopCells::Where> attachedNow;
@@ -10820,9 +10903,10 @@ namespace WorkshopSync
 		return packets;
 	}
 
-	void Apply(const Protocol::WorkshopItem& a_item)
+	void Apply(const Protocol::WorkshopItem& a_item, bool a_live)
 	{
 		claimInputAt.store(Clock::now().time_since_epoch().count());
+		NoteWorldEdit(a_item, a_live);
 		inbox.Arrive({ a_item.playerId, a_item.refId }, a_item);
 	}
 
@@ -10926,6 +11010,10 @@ namespace WorkshopSync
 		}
 		sentScraps.Clear();
 		ClearAudit();
+		editorTrail.Clear();
+		editorSampleAt = {};
+		liveEdits.clear();
+		refusedLive.clear();
 		reporter.Clear();
 		mirror.Clear();
 		// The host's settlement figures were the session's: our workshop bar shows our own world's again.
@@ -11222,6 +11310,7 @@ namespace WorkshopSync
 	void OnPlayerLeft(std::uint32_t a_playerId)
 	{
 		mirror.Freeze(a_playerId);
+		editorTrail.Forget(a_playerId);
 		damageMirror.ForgetPlayer(a_playerId);  // their copies stay as wrecked as they were last told
 		// Their pieces count here no more: off our workbenches now, not at the next look.
 		theirResources.Forget(a_playerId);

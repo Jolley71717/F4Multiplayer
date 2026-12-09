@@ -10,7 +10,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -637,15 +639,93 @@ namespace RemoteEdits
 	}
 
 	// Whether another player's move or scrap of a piece a settlement came with (a plugin's reference: the same in every
-	// world, so it is our own piece that moves or goes) is made in our world, live or as a catch-up. A settlement our
-	// player owns in our save is ours to arrange: only the host's game edits its pieces here (its world is the session's),
-	// or a friend when our game hosts and lets friends edit the host's settlements (a_friendsMayEditHere: the shared
-	// workshop handing over, bSharedWorkshopEdit on; asked for moves only, as a friend's scrap there is a request the
-	// host's game performs, and so the host's own report). A settlement that isn't ours here follows whoever edited it.
-	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, bool a_friendsMayEditHere)
+	// world, so it is our own piece that moves or goes) is made in our world. The host's game's always (its world is the
+	// session's, and it performs friends' requests at its settlements from wherever its player stands), and anyone's at a
+	// settlement our player doesn't own here, as before. At one our player owns, a friend's live edit is made while their
+	// stand-in is at that settlement (kLiveAt: EditorAt, now or in the EDITOR_GRACE before), as workshop mode edits only
+	// there; one from far away is not (kLiveAway), and neither is the same edit when the session sends it again in this
+	// session (a_refusedLive: our load, a rejoin). A catch-up edit this game never refused (made while we were away, or
+	// before this game started) is made: the session's record is all there is to judge it by, and a friend's clearing of a
+	// settlement would otherwise stand in their world alone. The same on a dedicated server (no host's game) and with the
+	// shared workshop off.
+	enum class WorldEdit : std::uint8_t
 	{
-		return a_fromHost || !a_ourSettlement || a_friendsMayEditHere;
+		kLiveAt,
+		kLiveAway,
+		kCatchUp,
+	};
+
+	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, WorldEdit a_edit, bool a_refusedLive)
+	{
+		if (a_fromHost || !a_ourSettlement) {
+			return true;
+		}
+		return a_edit == WorldEdit::kLiveAt || (a_edit == WorldEdit::kCatchUp && !a_refusedLive);
 	}
+
+	// A friend is at a settlement from this close to its workbench (as a friend's request is judged, SharedWorkshop::
+	// AskerNear), or anywhere in its build area: workshop mode opens only at the workbench, and edits only in the area.
+	inline constexpr float EDITOR_REACH = 16384.0f;
+
+	inline bool EditorNear(const Spot& a_editor, const Spot& a_bench)
+	{
+		return Within(Distance(a_editor, a_bench), EDITOR_REACH);
+	}
+
+	// Where each friend has been in the last EDITOR_GRACE, sampled about once each EDITOR_SAMPLE from the states they send,
+	// so an edit that arrives just after they left the settlement (a fast travel, a door, their state ahead of their
+	// report) still finds them there. Bounded: EDITOR_PLAYERS players, a sample a second each.
+	inline constexpr auto        EDITOR_GRACE = std::chrono::seconds(30);
+	inline constexpr auto        EDITOR_SAMPLE = std::chrono::seconds(1);
+	inline constexpr std::size_t EDITOR_PLAYERS = 64;
+
+	class Trail
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		void Note(std::uint32_t a_player, Clock::time_point a_now, const Spot& a_spot)
+		{
+			auto it = trails.find(a_player);
+			if (it == trails.end()) {
+				if (trails.size() >= EDITOR_PLAYERS) {
+					return;
+				}
+				it = trails.emplace(a_player, std::deque<Sample>{}).first;
+			}
+			auto& spots = it->second;
+			if (!spots.empty() && a_now - spots.back().at < EDITOR_SAMPLE && SameSpace(spots.back().spot, a_spot)) {
+				return;
+			}
+			spots.push_back({ a_now, a_spot });
+			while (!spots.empty() && a_now - spots.front().at > EDITOR_GRACE) {
+				spots.pop_front();
+			}
+		}
+
+		// Whether a_at(spot) holds for any place the player was in the last EDITOR_GRACE.
+		template <class At>
+		bool AnyAt(std::uint32_t a_player, Clock::time_point a_now, At&& a_at) const
+		{
+			const auto it = trails.find(a_player);
+			if (it == trails.end()) {
+				return false;
+			}
+			return std::ranges::any_of(it->second, [&](const Sample& a_sample) { return a_now - a_sample.at <= EDITOR_GRACE && a_at(a_sample.spot); });
+		}
+
+		void Forget(std::uint32_t a_player) { trails.erase(a_player); }
+		void Clear() { trails.clear(); }
+		[[nodiscard]] std::size_t Players() const { return trails.size(); }
+
+	private:
+		struct Sample
+		{
+			Clock::time_point at;
+			Spot              spot;
+		};
+		std::map<std::uint32_t, std::deque<Sample>> trails;
+	};
 
 	// ---- A friend's look (RemotePlayers) --------------------------------------------------------
 
