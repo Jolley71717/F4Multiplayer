@@ -330,6 +330,12 @@ namespace WorldSync
 		std::unordered_set<std::uint32_t> hitLastFrame;
 		// Health values from other players for actors that weren't loaded yet.
 		std::unordered_map<std::uint32_t, float> pendingHealth;
+		// The last health each NPC's runner told for it (ApplyRemoteHealth), kept while our copy lies dead too: a raised copy takes
+		// it (RestoreHeardHealth), as no report comes again until the runner's game hurts the NPC once more.
+		std::unordered_map<std::uint32_t, float> heardHealth;
+		std::uint32_t                            healthRestored = 0;
+		void                                     RestoreHeardHealth(std::uint32_t a_id);
+		bool                                     CanApply();
 		// ... and for our copies of friends' spawns not heard of, placed or loaded yet, by spawn id (SpawnHealths), tried
 		// every SPAWN_HEALTH_RETRY.
 		SpawnHealths::Book spawnHealths;
@@ -1269,6 +1275,7 @@ namespace WorldSync
 						killsLandingFor.erase(id);
 						actor->Resurrect(false, true);
 						CopyWatch::Raised(id);
+						RestoreHeardHealth(id);
 					}
 					if (pile && !pile->IsDisabled()) {
 						pile->Disable();
@@ -1280,14 +1287,16 @@ namespace WorldSync
 						pile ? std::format(", its ash pile {:08X} taken away", pile->GetFormID()) : std::string{ ", no ash pile found" });
 				} else if (verdict == CopyRevive::Verdict::kRaise) {
 					// Its inventory as it is (what our player took from the corpse stays taken), its 3D put back. Health is the
-					// engine's (full) until the runner's next report, and CopyWatch's book of the copy goes with the raise
-					// (CopyWatch::Raised), so it is a copy first seen there: kept, the book would hold the dead figure its fall
+					// runner's last word on it (RestoreHeardHealth: told while ours lay dead, and not again until the runner's game
+					// hurts the NPC once more), and CopyWatch's book of the copy goes with the raise (CopyWatch::Raised), so it is a
+					// copy first seen there: kept, the book would hold the dead figure its fall
 					// booked, read the full health as a gain no report gave it, and take it back down to 1 a tenth of a second
 					// on; no report would set it right until the runner's game damaged the NPC, and the next scratch killed it.
 					killsLanding.Forget(id);  // alive for the session: not killed again (LandKill)
 					killsLandingFor.erase(id);
 					actor->Resurrect(false, true);
 					CopyWatch::Raised(id);
+					RestoreHeardHealth(id);
 					NpcSync::CountCommands(1);
 					REX::INFO("WorldSync: our copy of {:08X} lay dead while player {}'s game has it alive; raised ({}), so it is mirrored again", id, NpcSync::Owner(id),
 						DeadHere(actor) ? "still dead after it: tried again later" : "up");
@@ -1346,6 +1355,24 @@ namespace WorldSync
 				}
 			}
 			return true;
+		}
+
+		void RestoreHeardHealth(std::uint32_t a_id)
+		{
+			const auto it = heardHealth.find(a_id);
+			if (it == heardHealth.end() || it->second >= 1.0f) {
+				return;  // none told, or unhurt: the engine's full health is right
+			}
+			const float fraction = it->second;
+			if (const auto actor = LoadedActor(a_id); actor && actor->IsDead(false)) {
+				return;  // the raise has not taken yet: kept for its next try (RaiseCopies calls this again)
+			}
+			const bool  set = TrySetHealth(a_id, fraction, CanApply());
+			if (!set) {
+				pendingHealth[a_id] = fraction;  // taken once it can be (ApplyWaiting)
+			}
+			++healthRestored;
+			REX::INFO("WorldSync: our raised copy of {:08X} takes the health its runner last told, {:.0f}%{}", a_id, fraction * 100.0f, set ? "" : " (once it can)");
 		}
 
 		// The health of the NPCs our game runs, as the friends last heard it (HealthShare): what changed is reported.
@@ -3827,6 +3854,11 @@ namespace WorldSync
 		if (!IsShareableRef(a_refId)) {
 			return;
 		}
+		// Kept whatever our copy is: one lying dead here and raised later (RaiseCopies) takes it then.
+		if (heardHealth.size() >= MAX_PENDING_HEALTH && !heardHealth.contains(a_refId)) {
+			heardHealth.clear();
+		}
+		heardHealth.insert_or_assign(a_refId, a_health);
 		if (dead.Contains(a_refId)) {
 			DropHealth(a_refId, "a friend's report of its health", a_health);
 			return;
@@ -4406,6 +4438,7 @@ namespace WorldSync
 		essentialHeld.clear();
 		switchOnTried.clear();
 		waitForStartLogged.clear();
+		heardHealth.clear();
 		pendingHealth.clear();
 		friendsBlows.Clear();
 		ownersLastWord.clear();
@@ -4525,7 +4558,7 @@ namespace WorldSync
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
-		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised) +
+		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={} healthRestored={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised, healthRestored) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +

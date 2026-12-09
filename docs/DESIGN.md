@@ -3577,8 +3577,11 @@ or still bodiless, is raised as it is, the engine putting its 3D back. Its ash p
 never raised: on the rig a raider the joiner's save had as ash stayed unseen there while the host's game had it alive
 and fighting, its hits on the joiner landing, after a cell reload too (2026-12-09, Concord). Before, the corpse lay until its own cell reset: on
 the rig a friend's grenade killed three copies the friend's game still had where the host's game had them before it
-restarted, while the raiders stood elsewhere in the host's game and lived on. A raised copy stands at the health its
-game gives it until the runner's next report, and CopyWatch's book of it goes with the raise (`CopyWatch::Raised`):
+restarted, while the raiders stood elsewhere in the host's game and lived on. A raised copy takes the health its runner last
+told for the NPC (`RestoreHeardHealth`, `healthRestored=`): kept from every report, including those heard while the copy
+lay dead (a joiner is told the health of every hurt NPC as it joins, before its own dead copies are raised), since the
+runner reports again only when the NPC's health changes. Before, those were dropped, and a copy raised at the join stood
+at full health for minutes while its runner had it hurt (the rig, 2026-12-09). CopyWatch's book of it goes with the raise (`CopyWatch::Raised`):
 kept, the dead figure its fall booked would read the full health as a gain no report gave it and take it back to
 1 health a tenth of a second on, with no report to set it right until the runner's game damaged the NPC. Hits by that
 NPC on a stand-in in the runner's game reach the player even while their
