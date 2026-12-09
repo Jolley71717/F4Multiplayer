@@ -8,6 +8,14 @@
 // player, not just the rig: a save made while stuck loads stuck.
 namespace SyncAnimMark
 {
+	// At plugin load, before any actor is built: ActorState's constructor (+CEB250) clears the mark too, so no actor starts
+	// marked by whatever its memory held (StuckSyncAnim.h). Every actor the game builds at run time had the chance: a
+	// friend's stand-in made at a join, a spawned raider, a copy placed for a friend's NPC, which the engine's paired start
+	// then refused (it refuses an actor already marked), so a friend's kill move on it was never replayed (the rig,
+	// 2026-12-09: the joiner's stand-in marked all session, a raider marked 7 s after it was placed, with no synced
+	// animation of either). One byte of the constructor's mask, byte-checked; false when it isn't 1.11.240's.
+	bool InstallConstructorFix();
+
 	// A game started: a new game, or a save loaded. (The run's first game is looked at without it.) Main thread.
 	void OnGameStart();
 

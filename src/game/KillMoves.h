@@ -61,10 +61,9 @@ namespace KillMoves
 		return age > START_WAIT ? Step::kNoStart : Step::kWait;
 	}
 
-	// What a friend's kill move that reaches us does, by the synced-animation mark on our copies as it comes. The engine's
-	// synchronized-animation manager sets that mark on more paths than the two-actor start SyncAnimProbe hooks (its scene
-	// begin and its add-an-actor, +80CB73 and +81017A): in the rig's round 3 our copies carried it when a friend's kill
-	// move came with no start of ours seen, and the move was refused. Both marked: they play a pair here already, taken
+	// What a friend's kill move that reaches us does, by the synced-animation mark on our copies as it comes. Rounds 3, 4
+	// and 9 found copies marked with no start of ours seen: ActorState's constructor left the bit as the memory held it,
+	// now cleared there (SyncAnimMark::InstallConstructorFix); the start refuses an actor already marked. Both marked: they play a pair here already, taken
 	// as the replay (held, the death waits). Two marks only say each copy is in some synchronized scene, not the same one;
 	// beside each other (MAX_APART) as a friend's kill move begins, they are taken to be. One marked: it may be ending
 	// something else, so the move waits for it a little, as long as a replay waits for its start, and the victim's death

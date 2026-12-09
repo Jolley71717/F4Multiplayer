@@ -2334,9 +2334,13 @@ the hook's dev logging).
   dead, with the reporter within 4096 units of where another game that ran the victim last had it (`KILL_MOVE_REACH`, as
   a death is judged), so a modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
 - The others play it on their copies: the idle on the attacker (`AIProcess::PlayIdle`, the victim its target), only
-  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The mark comes on more paths
-  than the hooked start (the synchronized-animation manager's scene begin and add-an-actor, +80CB73 and +81017A): in the
-  rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
+  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The engine sets the mark
+  only in that start (and when a save's load restores its synchronized scenes), and refuses a start on an actor already
+  marked; yet copies carried it with no start of ours seen (rounds 3, 4 and 9: the joiner's stand-in all session, a
+  raider 7 s after it was placed), because ActorState's constructor (+CEB250) clears flags2 only in bits 0-7 and 9-19
+  and left the mark as the memory held it. Every actor built at run time could start marked, and every friend's move
+  on it was dropped; the constructor's mask now clears it too (one byte, byte-checked:
+  `SyncAnimMark::InstallConstructorFix`). Both copies marked: the pair
   plays here already and is taken as the replay (two marks only say each copy is in some synchronized scene; beside
   each other as a friend's kill move begins, they are taken to be in this one). One marked: the move waits up to 1.5 s
   for it to end, holding the victim's death meanwhile, then is dropped (round 4: a victim copy placed 2.5 s before kept
