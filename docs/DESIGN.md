@@ -682,6 +682,14 @@
     its job, and keeps the jobs its own player gave. On the rig (2026-11-01, Sanctuary, Codsworth as the shared settler)
     the host and the joiner each gave him a crop through workshop mode, the joiner's game taking him over first
     (`settlerTakeovers=1`).
+  - any claim but the host's own game's, a runner's on its own NPC and an owner's on their companion (the server's
+    companion book) is judged by where another game that runs the NPC, or ran it in the last minute, last had it (its
+    states: the server's `npcSpots`): refused with the claimer more than `CLAIM_REACH` (32768 units, as a death's
+    reach) from that, in the same interior cell or worldspace, or where they were before they last changed place
+    within `LEFT_GRACE`, and the claimer told who runs it. A game has loaded, fights and talks to only what is around
+    its player, so an honest claim is always that near; before, a claim was taken at its word. An NPC no other game has said a place for (first sight) or let go over a minute ago (it may have walked
+    on unloaded) has nothing to judge a claim by, and the claim passes as before. Refusals are counted and logged at
+    most every 10 s (`claim on ... refused: far from where ...`).
 - The owner sends its NPCs' cell/worldspace, position, heading, speed, moveMode and weapon-drawn at
   20 Hz when they're in combat or within 3000 units of any player, else 10 Hz (unreliable). The
   others register the NPC as a `Puppets::Kind::kNpc` puppet: AI off, movement copied with
