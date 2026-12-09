@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T14:45:47+00:00",
+ "updated": "2026-12-09T14:56:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1173,8 +1173,9 @@
    "title": "Kill moves: a machete kill move's XP isn't shared when the victim is a copy",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in the kill-move game test; the friend gets no XP share for a machete kill move"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 891
   },
   {
    "id": "64x3",
