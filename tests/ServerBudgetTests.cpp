@@ -4,11 +4,14 @@
 // never meets a limit.
 
 #include "FriendGame.h"
+#include "WorkshopStore.h"
+#include "XpBook.h"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <map>
 #include <set>
 #include <thread>
@@ -553,15 +556,19 @@ TEST("budgets: shared XP spent before a rejoin isn't there again after it")
 	JoinAs(f, 2, "Bob", 0xB0B);
 	Clear(f, { 1, 2 });
 	const auto spent = std::chrono::steady_clock::now();
-	f.fake->Deliver(2, Xp(Protocol::MAX_XP_SHARE));
+	f.fake->Deliver(2, Death(0x00031001));
+	f.fake->Deliver(2, Death(0x00031002));  // two kills cover the whole budget
+	f.fake->Deliver(2, Xp(XpBook::BUDGET));
 	const auto first = Decoded(Received(f, 1), MT::kPartyXp, Protocol::DecodeXpGain);
 	REQUIRE(first.size() == 1);
-	CHECK(first[0].xp == Protocol::MAX_XP_SHARE);
+	CHECK(first[0].xp == XpBook::BUDGET);
 
 	f.fake->Drop(2);
 	JoinAs(f, 3, "Bob", 0xB0B);
 	Clear(f, { 1 });
-	f.fake->Deliver(3, Xp(Protocol::MAX_XP_SHARE));
+	f.fake->Deliver(3, Death(0x00031003));
+	f.fake->Deliver(3, Death(0x00031004));
+	f.fake->Deliver(3, Xp(XpBook::BUDGET));
 	float again = 0.0f;
 	for (const auto& gain : Decoded(Received(f, 1), MT::kPartyXp, Protocol::DecodeXpGain)) {
 		again += gain.xp;
@@ -569,9 +576,9 @@ TEST("budgets: shared XP spent before a rejoin isn't there again after it")
 	// Only what refilled in the time between, however long the rejoin took: a tenth of the budget a
 	// second (and a little for rounding), not all of it again.
 	const auto between = std::chrono::duration<float>(std::chrono::steady_clock::now() - spent).count();
-	CHECK(again <= Protocol::MAX_XP_SHARE * between / 10.0f + 1.0f);
+	CHECK(again <= XpBook::BUDGET * between / 10.0f + 1.0f);
 	if (between < 5.0f) {
-		CHECK(again < Protocol::MAX_XP_SHARE / 2);
+		CHECK(again < XpBook::BUDGET / 2);
 	}
 }
 
@@ -964,4 +971,122 @@ TEST("claims: an NPC a player runs that becomes their companion counts toward th
 	CHECK(Count(Received(f, 2), MT::kActorOwners) == 0);
 	f.fake->Deliver(1, Claims({ { 0x00020006, Reason::kUnowned } }));  // as an ordinary NPC she can run it
 	CHECK(Count(Received(f, 2), MT::kActorOwners) == 1);
+}
+
+// Every other game places a copy of each piece a player builds, at its settlement: one player's game keeps at most
+// maxWorkshopItemsPerSettlement new pieces at one workbench. What they built there still moves and goes, another settlement
+// has room of its own, and the host's own game has no such limit.
+TEST("shares: one player's building at one settlement is capped, apart from their share")
+{
+	constexpr std::uint32_t OTHER_BENCH = 0x0001F2B2;
+	const auto              buildAt = [](std::uint32_t a_ref, std::uint32_t a_bench, float a_x = 10.0f) {
+		Protocol::WorkshopItem item;
+		item.refId = a_ref;
+		item.base = 0x0001F2A1;
+		item.workshop = a_bench;
+		item.position[0] = a_x;
+		return Protocol::Encode(item, MT::kReportWorkshopItem);
+	};
+	auto options = HostedOptions();
+	options.maxWorkshopItemsPerSettlement = 3;
+	Fixture f{ options };
+	JoinAsHost(f, 1);
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Clear(f, { 1, 2, 3 });
+	for (std::uint32_t i = 0; i < 5; ++i) {
+		f.fake->Deliver(2, Build(0xFF000001 + i));
+	}
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 3);
+	CHECK(f.LoggedCount("building past a settlement's share") == 1);
+
+	// What Bob kept there still moves and goes; once one is gone, there is room for one more.
+	f.fake->Deliver(2, Build(0xFF000001, Protocol::WorkshopOp::kPlaced, 50.0f));
+	f.fake->Deliver(2, Build(0xFF000002, Protocol::WorkshopOp::kScrapped));
+	f.fake->Deliver(2, Build(0xFF000010));
+	f.fake->Deliver(2, Build(0xFF000011));
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 3);
+
+	// Another settlement, and moves of the settlement's own pieces (a plugin's reference), aren't counted there.
+	f.fake->Deliver(2, buildAt(0xFF000020, OTHER_BENCH));
+	f.fake->Deliver(2, Build(0x00050001, Protocol::WorkshopOp::kPlaced, 30.0f));
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 2);
+
+	// The host's own game is not held to it.
+	for (std::uint32_t i = 0; i < 6; ++i) {
+		f.fake->Deliver(1, Build(0xFF000101 + i));
+	}
+	CHECK(Count(Received(f, 3), MT::kWorkshopItem) == 6);
+
+	// A joiner gets what was kept: Bob's three at the first settlement, one at the other, his move of the settlement's
+	// piece, and the host's six.
+	JoinAs(f, 4, "Dave");
+	std::size_t kept = 0;
+	for (const auto& batch : Decoded(Received(f, 4), MT::kWorkshopItems, Protocol::DecodeWorkshopItems)) {
+		kept += batch.size();
+	}
+	CHECK(kept == 11);
+}
+
+// With no host's game (a dedicated server) the cap holds for every player alike.
+TEST("shares: in a session with no host's game, every player's building at one settlement is capped")
+{
+	Server::Options options;
+	options.maxWorkshopItemsPerSettlement = 2;
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 4; ++i) {
+		f.fake->Deliver(1, Build(0xFF000001 + i));
+		f.fake->Deliver(2, Build(0xFF000101 + i));
+	}
+	CHECK(Count(Received(f, 2), MT::kWorkshopItem) == 2);
+	CHECK(Count(Received(f, 1), MT::kWorkshopItem) == 2);
+	CHECK(f.LoggedCount("building past a settlement's share") == 2);
+}
+
+// A second character of a player's whose world numbers its pieces as the first's did has them kept apart, under a builder
+// id of the player's: they count toward the player's cap at that settlement with the first character's.
+TEST("shares: a settlement's cap counts a player's pieces under every character of theirs")
+{
+	auto options = HostedOptions();
+	options.maxWorkshopItemsPerSettlement = 3;
+	Fixture f{ options };
+	JoinAsHost(f, 1);
+	f.fake->SetIdentity(2, BOB_STEAM);
+	const auto bob = JoinAs(f, 2, "Bob", BOB_STEAM);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropRecord{ .character = 0xB0B0000000000001 }));
+	f.fake->Deliver(2, Build(0xFF000001));
+	f.fake->Deliver(2, Build(0xFF000002));
+	Sync(f, 2);
+	f.fake->Drop(2);
+	REQUIRE(f.LoggedSoon(std::format("player {} left", bob)));
+
+	f.fake->SetIdentity(3, BOB_STEAM);
+	CHECK(JoinAs(f, 3, "Bob", BOB_STEAM) == bob);
+	f.fake->Deliver(3, Protocol::Encode(Protocol::DropRecord{ .character = 0xB0B0000000000002 }));
+	Sync(f, 3);
+	Clear(f, { 1 });
+	f.fake->Deliver(3, Build(0xFF000001));  // the second's own piece, under the first's ID: kept apart, the third there
+	f.fake->Deliver(3, Build(0xFF000002));  // past the cap
+	f.fake->Deliver(3, Build(0xFF000009));  // past the cap, under his own id too
+	Sync(f, 3);
+	const auto hostSees = Decoded(Received(f, 1), MT::kWorkshopItem, Protocol::DecodeWorkshopItem);
+	REQUIRE(hostSees.size() == 1);
+	CHECK(WorkshopStore::IsBuilderId(hostSees[0].playerId));
+	CHECK(WorkshopStore::PlayerOf(hostSees[0].playerId) == bob);
+	CHECK(f.LoggedCount("building past a settlement's share") == 1);
+}
+
+// --max-share raises (or lowers) the cap at one settlement with the share: the defaults' part of it.
+TEST("shares: a player's cap at one settlement follows their share of built objects")
+{
+	const Server::Options defaults;
+	CHECK(Server::Options::SettlementShareOf(defaults.maxWorkshopItemsPerPlayer) == defaults.maxWorkshopItemsPerSettlement);
+	CHECK(Server::Options::SettlementShareOf(100000) == 40000);
+	CHECK(Server::Options::SettlementShareOf(12) == 4);
+	CHECK(Server::Options::SettlementShareOf(1) == 1);
+	CHECK(Server::Options::SettlementShareOf(0) == 1);  // a share of none refuses every build anyway
+	CHECK(Server::Options::SettlementShareOf(std::numeric_limits<std::size_t>::max()) > std::numeric_limits<std::size_t>::max() / 5);
 }

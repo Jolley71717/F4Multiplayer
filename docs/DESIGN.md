@@ -69,7 +69,8 @@
   bucket of three world states refilled one per 10 s (past it a hello, or the world state after a load,
   waits for the refill rather than being refused), shared XP, face changes. Each player but the host has
   a share of each session table (15000 kills, pickups, doors and quest stages, 30000 container changes,
-  10000 built objects; `Server::Options`; a fresh session starts them again); the log says once when a
+  10000 built objects, of them at most 4000 kept at one settlement's workbench (`--max-share` scales it, 2 in 5), which every other game places as
+  copies in one place; `Server::Options`; a fresh session starts them again); the log says once when a
   share is used up and when a table reaches 80% and 100%, and each game's HUD says so once a session
   at 80%.
 - **Client:** `src/net/NetClient.cpp` keeps ENet (including DNS lookups) on its own thread, so the
@@ -284,8 +285,8 @@
   18-19% of its frames, placed or glided; glided looked worse to the eye, and its drawn step speed was off its average by
   298% against 188% placed, while the glided path we put it on was only 7% off. `puppetdrive engine hold` takes that walk
   across the ground from a puppet our update places (Actor::ApplyMovementDelta, vtable 0xAD: its vertical part, the fall
-  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default until the rig has compared
-  them, leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
+  and the footing, is kept; src/game/StandInMove.h, game-free, tested); `let`, the default up to 0.29,
+  leaves it. The probe's last columns say what the engine asked and what was applied, and `tools/rig/jitter.awk`'s
   D line measures the drawn path, which is the bar of `tools/rig/repro/standin-jitter.sh`.
   With the walk held (rig, 2026-11-29: found less put 0.8 u, back-steps 0.2%), the glided body stalled on a third of its
   frames and leapt on the next: its steps were taken on the engine frame timer's time, which gives each frame the length
@@ -310,8 +311,15 @@
   ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
   footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
-  our ground already. The defaults (`place`, `let`) stay until the rig has passed glide with `air` on the jump, stairs,
-  slope, ledge and uneven-ground takes.
+  our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
+  film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
+  times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
+  each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
+  start and run event. The flips are no matter of time (a quarter of them 150 to 606 ms, the height unchanged), so what
+  is told goes by height: a fall once its friend has dropped 32 units since leaving the ground by their states, a jump
+  once they have risen 32 (or their state says jumping), and a landing only after one of those. Receiving side: a
+  friend on any build is drawn so.
   Walk or run (public issue #703, `src/game/Gait.h`): a stand-in's gait went by its friend's moveMode bits before their
   speed, and the running bit is the friend's run toggle, not what their legs play: a gently pushed stick (or any walk
   with the toggle on) goes at a walk's pace with the bit still set, and the stand-in played the run in slow motion. A
@@ -2511,8 +2519,15 @@ for them. A piece the loot named that leaves the session, scrapped or reported l
 world lacks it), numbers its emptying (`CONTAINER_EMPTIED` by player 0 at that key), so a new piece given the same id
 starts empty in every game's book, and the builder's game lets go of the changes still waiting for the old one
 (`builtStale=`: those numbered before the emptying, checked before whether the piece is loaded).
+The server keeps what the session has in each piece as it numbers the changes there (`common/BuiltStock.h`: each copy's
+book, made empty and brought on change by change, a take of more than there is taking what there is, the emptying starting
+it again; made again from the session file's changes as it is read). A take by anyone but the piece's builder is made at
+their copy, which holds that and nothing of what the builder keeps there of their own, so a take of more is refused (and
+logged once a connection) and their game undoes it: the builder's own things stay, and a friend's take that lost a race to
+the builder's own take of the same things is given back instead of had twice. The host's own game is not judged so. An
+emptying of a piece comes from the server alone (as it leaves the building); one a game reports is dropped.
 A move at a built container the server doesn't number, for whatever reason (no such piece stands, the event budget, the
-player's share, a full table), is answered with a `kStorageRefused` naming its builder (`StorageRefusal::builder`, after
+player's share, a full table, more taken than the session has there), is answered with a `kStorageRefused` naming its builder (`StorageRefusal::builder`, after
 the reason, only for a runtime container), and so is one the session can't name (FormTranslate drops it: Session hands it
 to `WorldSync::Unsent`). The sender's game booked the move as it went: booking only at the echo would let another
 player's change, shown first, take back out of the copy what the player had just put in, and the move is made in the
@@ -5143,7 +5158,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   waits for the victim's next AI update) is held for 2.5 s, then reported unless a quest stage
   changed or a location was discovered meanwhile (that XP isn't shared: the quest reaches the others
   by itself); others get `fXpShare` of it through `player.modav experience`. Shares received are
-  credited so they aren't reported again. The server allows each player 10000 shared XP per 10 s.
+  credited so they aren't reported again. The server passes a report on only as far as kills it took from that player
+  cover it (common/XpBook.h: each death it accepted whose killer they are, a spawn's too, covers up to 5000 XP for 30 s;
+  a report that comes before its kill waits 10 s for it), and at most 6000 XP per 10 s. A kill the session never hears
+  of (a runtime NPC no game shares) gives the friends no share.
 - Catch-up XP (common/CatchUpXp.h, game-free and tested; the host's `iCatchUpXp`, `SessionRules::catchUpXp`, protocol
   64, 10 by default): a player below the players' average level (the mean of our level and the levels in the statuses
   of the players here, those in the opening left out) earns `iCatchUpXp` percent more kill XP per level behind, at most
@@ -5182,11 +5200,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   `net status`: `group=x players= writes= rereads=`. Rig-tested 2026-11-10 (damage, restore), the rest not in a game.
 - Time and weather: everyone reports `Calendar::gameHour`, `gameDaysPassed` and
   `Sky::currentWeather` every 5 s; the server passes on only the host's (a player on its machine,
-  else the one there longest). The game keeps GameDaysPassed at midnights passed + hour / 24, so
+  else the lowest-numbered player). The game keeps GameDaysPassed at midnights passed + hour / 24, so
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. Weather is forced only outside in the same worldspace.
+  within the same day. Weather is forced only outside in the same worldspace. With no host's game here (a dedicated
+  server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
+  session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
+  a report past it is passed on moved only as far as that goes).
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
@@ -7062,12 +7083,54 @@ linked" against its own world's links, so a route the host already has may be li
 
 **Dev and the rig.** `wsmode`'s settlers line gains `transferHooks transfersAsked transfersNotAsked transfersApplied
 transfersRefused transfersServed transfersTurnedDown hostSettlements hostLeader hostRunsOpen listedAnswers perkAnswers
-settlementsTold settlementsReports`. The rig check `sharedws-supply` (opt-in, written with the feature and not run): the host
+settlementsTold settlementsReports theirsKept` (below). The rig check `sharedws-supply` (opt-in, written with the feature and not run): the host
 owns Sanctuary and Red Rocket with Local Leader 1 (console set-up, said so), Codsworth the host's settler at Sanctuary; both
 players walk to Sanctuary's workbench; the VM in workshop mode selects Codsworth, picks Supply Line and Red Rocket with the
 real keys. It asserts the VM heard the host's settlements, its list answered for the host, the pick ran on the VM's main thread
 and the caravan menu closed by itself, the host's game served the supply line (a new line from Sanctuary in its game) or, when
 Sanctuary had lines already, refused a second one on a linked route, the VM's game sent nothing itself, and its save is clean.
+
+### A settlement menu our dialogue opens on another player's NPC (src/game/SettlerTransfers.h, WorkshopSync.cpp)
+
+A friend's game runs its own dialogue on what it holds of the host's NPCs: our copy of a runtime one, the host's plugin
+settler as our save has it, a friend's companion. A line that sends that NPC to a settlement would make it a settler of the
+friend's save, sent to a settlement of the friend's world, while the host's game never hears of it: the rescued settler's "join my settlement" was one (fixed by leaving `REDialogueRescued` out of the roll's
+factions, `NpcRoll::Shared`).
+
+**What the records say (Fallout4.esm and the add-ons, read, not run).** Every dialogue, scene and script that sends an NPC to a
+settlement does it through one Papyrus call, `WorkshopParentScript.AddActorToWorkshopPlayerChoice` or
+`AddPermanentActorToWorkshopPlayerChoice`, which opens the same caravan menu as workshop mode's Move
+(`OpenWorkshopSettlementMenu(Ex)`: `Workshop_CaravanMenu`, 2225103) and whose pick is the same `SendWNPCTransferEvent`
+(2201647, +0xE7) with another keyword (`WorkshopAssignHome`, `WorkshopAssignHomePermanentActor`); the NPC's WorkshopNPCScript
+(`OnWorkshopNPCTransfer`) does the rest. Nothing else of the game's moves an NPC to a settlement. The WorkshopParent lines
+conditioned on `WorkshopNPCFaction` (000337F3) are of two kinds: those that ask the faction to be 0 (a recruit's "come live at
+my settlement"), which our copies never pass because the roll gives them the faction, and a few (0010CBB0, 0010CBBA,
+0010CBC0) with no script fragment and no scene, which do nothing. Taking the faction off copies would open the first kind, so
+it stays. What is left: the plugins' NPCs the host's game made its settlers whom the friend's own save can still recruit (a
+vendor, a rescued named NPC, a synth child), a friend's companion dismissed "to a settlement", and any add-on's line of the
+same shape.
+
+**The rule.** The caravan menu's pick, whatever its keyword, is never our game's own for another player's NPC
+(`SettlerTransfers::OnPick`): our copy of another player's runtime NPC (`Spawns::CopyIdOf`), a settler the host's game names at
+its settlements (`SettlerRoster`, under the shared workshop) unless it is our own player's companion, or a friend's companion
+(`Companions::FollowsFriend`; `SettlerTransfers::Theirs`). Our own companion stays ours to send home: `FollowersScript.DismissCompanion`
+opens the menu (`OpenWorkshopSettlementMenuEx`, or `AddPermanentActorToWorkshopPlayerChoice`) before `ClearCompanion`, so our
+Followers aliases still hold it at the pick (`Companions::Ours`), and our Codsworth or Dogmeat goes where we send it even
+though the host's game keeps its own at Sanctuary. The event
+is not sent and the friend sees `workshop.shared.send_theirs`; workshop mode at a settlement the host's game runs asks the
+host's game as before. The topic still shows (refusing the pick covers every line, an add-on's too, without a list of
+INFOs to keep up), and the line's own script goes on: `AddActorToWorkshopPlayerChoice` waits for a workshop that never comes
+and its callers ignore what it returns. The same hook, off the main thread, passes the pick on at once only when the view
+(`HookView`, which now names those NPCs) says it is our own NPC (`PassesNow`); otherwise the main thread decides.
+
+**Not covered.** A plugin's NPC the host's game made its settler but doesn't name (the shared workshop off, or its settlement
+not loaded at the host lately) still goes where the friend's dialogue sends it, in the friend's save alone. A line's other
+changes to the copy (its "new settler" flag, a command state) stay in the friend's game and touch nothing of the host's.
+
+**Dev and the rig.** `theirsKept` on `wsmode`'s settlers line counts the picks kept, and each is logged with the NPC, the
+location and why. Not run in a game; the steps are in the pull request (a friend asks the host's named settler, recruitable in
+the friend's own save, to live at one of the friend's settlements: the notice shows, the settler stays where the host's game
+has it in both games, and the friend's save holds no new settler).
 
 ## Settlement damage and repair (src/game/WorkshopDamage.h, WorkshopSync.cpp, Destructibles.cpp)
 
@@ -7462,12 +7525,12 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kNpcIdentity` | the player running the NPC | owner only; the first runner's report stands (a later runner's is ignored) until the NPC dies, nobody runs it or that player leaves; an actor id, a level of at most 1000, slots only with the NPC it was placed as, at most 32 factions, none 0 or twice | only for our copy of an NPC another game runs, while we mirror it: a roll only when ours is leveled, was placed as the same NPC and every one of the roll's NPCs is one our lists can give; factions only on our copy of a friend's spawn, never PlayerFaction or our companion's; 3 tries; a plugin NPC's vendor list (any game's word) only the factions with a merchant container, a store's, that are nobody's enemy (`NpcRoll::KeepVendorFactions`, `NpcRoll::KeptFromFriend`), so no game puts a companion or a settler in a hostile faction | no (a plugin NPC made their roll goes into our save as it) |
-| `kContainerChanged` | anyone | at most 30000 changes per player in the session | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
+| `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportStorage`, `kViewStorage`, `kReportStorageShort`, `kStorageSettle`, `kReleaseStorage` | the hosting game (a listing, a shortfall, a container given back); any game (a view, a settle) | the rule on and the event budget; a container is given back only by the server's local player and only one it keeps (anything else does nothing), and a viewer's move there in the 10 s after is refused, never numbered; a listing only from the server's local player, at most 1024 stacks, its changes added from its number on (clamped to the log); a view only of a kept container that isn't stale, at most 8 viewers each, and only from a player whose last world state is settled (else answered closed); a shortfall only for a numbered take of that container by a player (never one by nobody), answered once (and the take corrected in the log to what was there); a settle only one per world request, for the last one, once that world state has gone: it undoes in the true copy only the sender's own numbered moves at a container another game keeps, up to the log's length, each once until a later settle says their world has it (none from before the claim), a put undone no more than the book holds while fresh, numbered as a change by nobody and counted against the settler's share of the container log, all of a settle or none of it (past it the player stays unsettled); a first claim takes back out of the true copy what friends put in it before, net (no more than everyone's moves added or the listing holds); its late moves at most 2304, budgeted as moves, only at the container the player viewed last; a friend's container change at a kept container is budgeted first (2304, 500/s; refusals the same; views 16, 8/s), is refused while their settle is pending, then needs their view and must be held (and the item mappable to the host's plugins), else it is refused and never numbered | the owners only from the server; contents only for the container we view; a refusal only undoes a move of ours still on its way, or one this world reported as ordinary loot as the container was claimed (once: the report is forgotten); a `kStorageCaughtUp` only settles when it names our last request and the ledger waits for nothing; nothing is ever done on our player after a load or a rejoin | the owners and the moves undone, whatever the rule (layout 38 when there are any; owners come back stale) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
 | `kDropRecord` | each game, of its own world | at most 4 a second (the last one is answered too); another session's counts as empty; a player's own drops and takes only | | no |
-| `kWorkshopItem` | anyone | caps of 20000 built and 20000 scrapped; a piece of the world itself is kept moved once, where its last mover put it (an earlier move by someone else goes, `WorkshopStore::Report`), so a joiner gets one spot | the anchor must be a workbench (`anchorRefused`); scale clamped to [0.1, 10]; a scrap must be buildable, unscripted, not a quest or enable-parent item, in the same space and in its build area: while some of the area's volumes are not loaded, a scrap outside the loaded ones waits (`scrapRefused`, `scrapDeferred`; a waiting scrap is tried again as cells near it attach, so `scrapDeferred` can stay above 0 until a player walks there); a wire's shape must be numbers, its ends within 4096 units of its middle, its slack in [0, 2] and its thickness in (0, 16] (the item is refused whole), and a wire without one is not drawn (`unplaceable`); a moved piece of the world itself moves only the receiver's own one, and only one linked to that workbench as its workshop item, of the same object (`ownRefused`); one carried into another cell goes into that cell here too, as the mover's own drop took theirs (`Workshop::MakeReferenceStatic` hands it to `TESObjectREFR::MoveRefToNewSpace`; `WorkshopSync::MoveAcross`, `movedOwnAcross`), once that cell is attached here; a newer move of such a piece, another player's or our own player's, drops an older move of it still waiting here for its cell, and a newer scrap drops anything of it waiting, but a move never drops a scrap (`WorkshopApply::ForgetOlderOf`, `olderForgotten`); the newer move takes the place of the older mover's in the shares, whether they are connected or not | yes |
+| `kWorkshopItem` | anyone | caps of 20000 built and 20000 scrapped; a piece of the world itself is kept moved once, where its last mover put it (an earlier move by someone else goes, `WorkshopStore::Report`), so a joiner gets one spot | the anchor must be a workbench (`anchorRefused`); scale clamped to [0.1, 10]; a scrap must be buildable, unscripted, not a quest or enable-parent item, in the same space and in its build area: while some of the area's volumes are not loaded, a scrap outside the loaded ones waits (`scrapRefused`, `scrapDeferred`; a waiting scrap is tried again as cells near it attach, so `scrapDeferred` can stay above 0 until a player walks there); a wire's shape must be numbers, its ends within 4096 units of its middle, its slack in [0, 2] and its thickness in (0, 16] (the item is refused whole), and a wire without one is not drawn (`unplaceable`); a moved piece of the world itself moves only the receiver's own one, and only one linked to that workbench as its workshop item, of the same object, and at a settlement the receiver's player owns in their save only from the host's game, or from a friend whose stand-in is at that settlement (within 16384 units of its workbench or in its build area, now or in the 30 s before: `RemoteEdits::Trail`), judged as the live report comes, or, while the workbench's cell isn't loaded here, when it is applied, by where they were when it came (made if it still can't be judged: only a check that failed refuses one); the session's catch-up of such an edit is made unless this game refused that very edit live this session (`ownRefused`, and a scrap likewise, `scrapRefused`; `worldEditsRefused` counts both); one carried into another cell goes into that cell here too, as the mover's own drop took theirs (`Workshop::MakeReferenceStatic` hands it to `TESObjectREFR::MoveRefToNewSpace`; `WorkshopSync::MoveAcross`, `movedOwnAcross`), once that cell is attached here; a newer move of such a piece, another player's or our own player's, drops an older move of it still waiting here for its cell, and a newer scrap drops anything of it waiting, but a move never drops a scrap (`WorkshopApply::ForgetOlderOf`, `olderForgotten`); the newer move takes the place of the older mover's in the shares, whether they are connected or not | yes |
 | `kWorkshopResources` | anyone, of their own pieces | the event budget; 1 to 128 entries, each a reference from the runtime range, a mask of the six kinds and a finite value above 0 and at most 100000 for each (else the message is dropped), each read as at most its kind's `MAX_RESOURCE_PIECE`; the sender stamped | counted only at the workbench of a copy we made of that player's piece (keyed by builder and their reference), never for a piece of our own or of the world; at most 8192 pieces kept; each friend's sum at a workbench, and all friends' sum, at most `MAX_BENCH`; on a workbench's temporary modifier, taken off before every save and when they leave; no beds | no |
 | `kWorkshopPower` | anyone, of their own pieces | the event budget; at least one entry, each a reference from the runtime range and a state of 0 or 1; the sender stamped | shown only on a copy we made of that player's piece (keyed by builder and their reference), never on a piece of our own or of the world; at most 8192 pieces kept; shown without the game's power events, so no script of ours runs on it | no |
 | `kWorkshopDamage` | anyone, of their own pieces | the event budget; 1 to 128 entries, each a reference from the runtime range, a flags byte with no unknown bit and, when it says so, a finite health of 0 to 1.0e7; the sender stamped | shown only on a copy we made of that player's piece (keyed by builder and their reference), never on a piece of our own, of the world or an actor; at most 8192 pieces kept; a copy that won't take the state is tried 6 times a minute at most; shown without an explosion, a debris script or a report of ours | no |

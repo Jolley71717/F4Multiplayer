@@ -3,6 +3,7 @@
 // others built and its copies showing it, and a copy's removal handing over nothing twice. A plugin's container stays as
 // it was.
 
+#include "BuiltStock.h"
 #include "LootGame.h"
 
 #include "SessionFile.h"
@@ -959,4 +960,59 @@ TEST("built holders: the book says which copies are behind it, a copy found anew
 	CHECK((book.Show(key, COPY, { { STIM, 4 } }) == BuiltHolders::Book::Deltas{ { STIM, -4 } }));
 	CHECK(!book.Behind(key, COPY));
 	CHECK(book.Keys().empty());
+}
+
+// ---- what another player's take at a piece can be ---------------------------------------------------------------------------
+
+TEST("built holders: the server's stock of a piece follows its numbered changes as a copy's book does")
+{
+	BuiltStock stock;
+	const auto change = [](std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_builder = 1) { return Protocol::ContainerChange{ PIECE, a_item, a_count, a_builder }; };
+	CHECK(!stock.TakeFits(change(STIM, -1)));  // nothing put in yet
+	stock.Numbered(change(STIM, 5));
+	CHECK(stock.TakeFits(change(STIM, -5)));
+	CHECK(!stock.TakeFits(change(STIM, -6)));
+	CHECK(!stock.TakeFits(change(AMMO, -1)));
+	CHECK(stock.TakeFits(change(STIM, 3)));                  // a put always fits
+	CHECK(stock.TakeFits({ CHEST, STIM, -9 }));              // and so does any change at a plugin's container
+	CHECK(!stock.TakeFits(change(STIM, -1, 2)));             // another builder's piece under the same ID holds none
+	stock.Numbered(change(STIM, -8));                        // the builder took their own as well: none is left, never fewer
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 0);
+	stock.Numbered(change(STIM, 2));
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 2);
+	stock.Numbered(change(Protocol::CONTAINER_EMPTIED, -1));  // it left the session's building
+	CHECK(stock.Pieces() == 0);
+
+	// Made again from the session's changes as they are read back.
+	stock.Rebuild({ { 0, 1, change(STIM, 4) }, { 1, 2, change(STIM, -1) }, { 2, 1, change(AMMO, 3) } });
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 3);
+	CHECK(stock.Of({ 1, PIECE }, AMMO) == 3);
+}
+
+TEST("built holders: a take at a copy past what the session put in the piece is refused, and the builder's own things stay")
+{
+	Pair p;
+	p.host.holders[PIECE][AMMO] = 40;  // the host's own, in the crate before the session: no copy holds them
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+
+	// A take no copy could make (the copy holds none of the ammo), or more than the session put: refused, nothing taken.
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, AMMO, -40, p.hostId }, MT::kReportContainer));
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, STIM, -6, p.hostId }, MT::kReportContainer));
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, Protocol::CONTAINER_EMPTIED, -1, p.hostId }, MT::kReportContainer));
+	p.Settle();
+	CHECK(p.host.In(PIECE, AMMO) == 40);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+	CHECK(p.friendGame.builtRefusals == 2);
+	CHECK(p.f.Logged("take at a built container past what the session put there"));
+
+	// The friend's honest take of what the session put there goes through, and the builder's own take of their own things too.
+	p.friendGame.Take(p.f, COPY, STIM, 5);
+	p.host.Take(p.f, PIECE, AMMO, 40);
+	p.Settle();
+	CHECK(p.host.In(PIECE, STIM) == 0);
+	CHECK(p.friendGame.Carried(STIM) == 15);
+	CHECK(p.host.Carried(AMMO) == 40);
+	CHECK(p.friendGame.builtRefusals == 2);
 }

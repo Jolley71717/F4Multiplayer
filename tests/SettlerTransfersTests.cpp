@@ -149,6 +149,89 @@ TEST("settler transfers: a friend's pick at the host's settlement is asked of th
 	CHECK(Says(PickWith([](Picked& a_picked) { a_picked.destination = false; }), Pick::kRefuse, "workshop.shared.transfer_bad_destination"));
 }
 
+TEST("settler transfers: a dialogue's or a scene's settlement menu never sends another player's NPC to one of our settlements")
+{
+	// No workshop mode (a settler's "live at my settlement", a rescued person's, a companion dismissed home): the menu's
+	// keyword is any of the game's, its action ours to ask nothing of. Our game's own NPC goes as the game sends it.
+	Picked talk;
+	talk.settlerShared = true;
+	talk.destination = true;
+	for (const auto action : { Action::kNone, Action::kSupplyLine, Action::kMove }) {
+		for (const bool handsOver : { false, true }) {
+			auto own = talk;
+			own.action = action;
+			own.handsOver = handsOver;
+			CHECK(SettlerTransfers::OnPick(own).pick == Pick::kEngine);
+			// Our copy of another player's runtime NPC, a settler the host's game names, a friend's companion: refused.
+			auto copy = own;
+			copy.settlerCopy = true;
+			CHECK(Says(SettlerTransfers::OnPick(copy), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+			auto theirs = own;
+			theirs.theirs = true;
+			CHECK(Says(SettlerTransfers::OnPick(theirs), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+			// Workshop mode at our own world's settlement: the same.
+			theirs.bench = BENCH;
+			CHECK(Says(SettlerTransfers::OnPick(theirs), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+		}
+	}
+	// Workshop mode at the host's settlement: the host's settler is asked of the host's game, as ever.
+	CHECK(PickWith([](Picked& a_picked) { a_picked.theirs = true; }).pick == Pick::kAsk);
+	CHECK(PickWith([](Picked& a_picked) {
+		a_picked.theirs = true;
+		a_picked.action = Action::kMove;
+	}).pick == Pick::kAsk);
+	// ...but no other keyword of that menu is ever our game's own for it.
+	CHECK(Says(PickWith([](Picked& a_picked) {
+		a_picked.theirs = true;
+		a_picked.action = Action::kNone;
+	}), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+	// The rule off: our game's workshop mode, but never another player's NPC.
+	CHECK(Says(PickWith([](Picked& a_picked) {
+		a_picked.handsOver = false;
+		a_picked.settlerCopy = true;
+	}), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+	CHECK(Says(PickWith([](Picked& a_picked) {
+		a_picked.handsOver = false;
+		a_picked.theirs = true;
+	}), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+	// Under the rule at our own world's settlement: the copy's own notice; a plugin's NPC of theirs, the general one.
+	CHECK(Says(PickWith([](Picked& a_picked) {
+		a_picked.hostRuns = false;
+		a_picked.settlerCopy = true;
+		a_picked.theirs = true;
+	}), Pick::kRefuse, "workshop.shared.assign_their_settler"));
+	CHECK(Says(PickWith([](Picked& a_picked) {
+		a_picked.hostRuns = false;
+		a_picked.theirs = true;
+	}), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+}
+
+TEST("settler transfers: another player's NPC is a friend's companion, or the host's named settler that isn't our own companion")
+{
+	// a friend's companion: theirs, whatever else is said of it
+	CHECK(SettlerTransfers::Theirs(true, false, false));
+	CHECK(SettlerTransfers::Theirs(true, false, true));
+	CHECK(SettlerTransfers::Theirs(true, true, true));
+	// the host's named settler: theirs, unless our aliases hold it (our Codsworth dismissed home while the host's sits at Sanctuary)
+	CHECK(SettlerTransfers::Theirs(false, false, true));
+	CHECK(!SettlerTransfers::Theirs(false, true, true));
+	// named by no one and no friend's companion: ours, our companion or not
+	CHECK(!SettlerTransfers::Theirs(false, false, false));
+	CHECK(!SettlerTransfers::Theirs(false, true, false));
+	// so our own companion's dismissal goes to our scripts, a dialogue's menu or workshop mode at our own settlement alike
+	for (const std::uint32_t bench : { std::uint32_t{ 0 }, BENCH }) {
+		Picked dismissed;
+		dismissed.handsOver = true;
+		dismissed.bench = bench;
+		dismissed.settlerShared = true;
+		dismissed.destination = true;
+		dismissed.theirs = SettlerTransfers::Theirs(false, true, true);
+		CHECK(SettlerTransfers::OnPick(dismissed).pick == Pick::kEngine);
+		dismissed.theirs = SettlerTransfers::Theirs(false, false, true);
+		CHECK(Says(SettlerTransfers::OnPick(dismissed), Pick::kRefuse, SettlerTransfers::SEND_THEIRS));
+	}
+}
+
 TEST("settler transfers: a list made from the host's settlements never becomes our game's own pick, even with the host gone")
 {
 	// Listed from the host's settlements and the host still runs it: asked as ever.
@@ -192,7 +275,7 @@ TEST("settler transfers: the pick's hook passes it on at once only when every fa
 	int                                checked = 0;
 	for (const auto action : actions) {
 		for (const auto bench : benches) {
-			for (unsigned bits = 0; bits < 128; ++bits) {
+			for (unsigned bits = 0; bits < 256; ++bits) {
 				Picked picked;
 				picked.action = action;
 				picked.bench = bench;
@@ -203,15 +286,17 @@ TEST("settler transfers: the pick's hook passes it on at once only when every fa
 				picked.destination = (bits & 16) != 0;
 				picked.editAllowed = (bits & 32) != 0;
 				picked.listedFromHost = (bits & 64) != 0;
+				picked.theirs = (bits & 128) != 0;
 				for (unsigned known = 0; known < 4; ++known) {
 					const bool runsKnown = (known & 1) != 0;
 					const bool settlerKnown = (known & 2) != 0;
 					bool       all = true;
-					for (unsigned v = 0; v < 16; ++v) {
+					for (unsigned v = 0; v < 32; ++v) {
 						auto p = picked;
 						p.hostRuns = runsKnown ? picked.hostRuns : (v & 1) != 0;
 						p.settlerShared = settlerKnown ? picked.settlerShared : (v & 2) != 0;
 						p.settlerCopy = settlerKnown ? picked.settlerCopy : (v & 4) != 0;
+						p.theirs = settlerKnown ? picked.theirs : (v & 16) != 0;
 						p.pending = (v & 8) != 0;
 						all = all && SettlerTransfers::OnPick(p).pick == Pick::kEngine;
 					}
@@ -229,7 +314,7 @@ TEST("settler transfers: the pick's hook passes it on at once only when every fa
 			}
 		}
 	}
-	CHECK(checked == 3 * 2 * 128 * 4);
+	CHECK(checked == 3 * 2 * 256 * 4);
 	// the host's settler: kept whatever the hook can't tell; our own plugin settler at our own settlement: on at once
 	CHECK(!SettlerTransfers::PassesNow(Asked(), false, false));
 	CHECK(!SettlerTransfers::PassesNow(Asked(Action::kMove), true, true));
@@ -238,6 +323,14 @@ TEST("settler transfers: the pick's hook passes it on at once only when every fa
 	CHECK(SettlerTransfers::PassesNow(own, true, true));
 	CHECK(!SettlerTransfers::PassesNow(own, true, false));  // a runtime settler the view doesn't name: may be another player's copy
 	CHECK(!SettlerTransfers::PassesNow(own, false, true));  // a settlement the view doesn't know: may be the host's
+	// a dialogue's menu (no workshop mode): on at once for our own NPC, kept for another player's or one the view can't tell
+	Picked talk;
+	talk.settlerShared = true;
+	talk.destination = true;
+	CHECK(SettlerTransfers::PassesNow(talk, true, true));
+	CHECK(!SettlerTransfers::PassesNow(talk, true, false));
+	talk.theirs = true;
+	CHECK(!SettlerTransfers::PassesNow(talk, true, true));
 }
 
 TEST("settler transfers: the host's game sends the settler only when every fact holds, refusing in order")

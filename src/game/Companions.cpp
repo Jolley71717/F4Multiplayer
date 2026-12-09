@@ -19,6 +19,7 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 
 namespace Companions
@@ -51,6 +52,8 @@ namespace Companions
 		std::uint32_t                   dismissCallsRefused = 0;  // calls the VM wouldn't queue
 		std::uint32_t                   dismissCallsQueued = 0;   // calls queued; the VM's answers to them below
 		std::uint32_t                   unsettledLooks = 0;       // looks skipped: a save or load on, a loading screen, settling after a load, no cell
+		std::uint32_t                   dismissalsWaiting = 0;    // refused copies that waited for their owner's stand-in to be beside them (OwnerBesideCopy), counted once each
+		std::unordered_set<std::uint32_t> waiting;                // those waiting now (each counted and logged once)
 
 		// What the VM said of a dismissal it was given, on one of its threads: it ran the function (returned), or cancelled
 		// the call. Frame logs each with what the alias holds then, so a dismissal that runs and still leaves the companion
@@ -199,6 +202,46 @@ namespace Companions
 			return Dialogue::Holds(a_actor) || NpcSync::TalkingTo() == a_actor->GetFormID();
 		}
 
+		// Where our copy of the NPC stands, loaded or not (nothing: in no cell).
+		std::optional<CompanionRules::Place> PlaceOf(const RE::Actor* a_actor)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			if (!cell) {
+				return std::nullopt;
+			}
+			const auto& at = a_actor->data.location;
+			return cell->IsInterior() ? CompanionRules::Place{ cell->GetFormID(), 0, at.x, at.y, at.z } :
+			                            CompanionRules::Place{ 0, cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
+		// Where a player's stand-in is, as they last said (nothing: never heard from, or gone).
+		std::optional<CompanionRules::Place> PlaceOfPlayer(std::uint32_t a_playerId)
+		{
+			const auto state = a_playerId != 0 ? RemotePlayers::LastStateOf(a_playerId) : std::nullopt;
+			if (!state) {
+				return std::nullopt;
+			}
+			return CompanionRules::Place{ state->cell, state->worldspace, state->x, state->y, state->z };
+		}
+
+		// Where the owner the server named stands to our copy (CompanionRules::OwnerAt). A copy that starts waiting for its
+		// owner is counted and said once in the log.
+		CompanionRules::OwnerAt WhereIsOwner(std::uint32_t a_id, std::uint32_t a_owner)
+		{
+			if (!RemotePlayers::Has(a_owner)) {
+				return CompanionRules::OwnerAt::kGone;
+			}
+			if (CompanionRules::OwnerBesideCopy(PlaceOfPlayer(a_owner), PlaceOf(LoadedActor(a_id)))) {
+				return CompanionRules::OwnerAt::kBeside;
+			}
+			if (waiting.size() < 64 && waiting.insert(a_id).second) {
+				++dismissalsWaiting;
+				REX::INFO("Companions: {:08X} ({}) is player {}'s by the server's word, but their stand-in is not beside it here: it waits for them (at most {} s)", a_id,
+					NameOf(a_id), a_owner, std::chrono::duration_cast<std::chrono::seconds>(CompanionRules::OWNER_WAIT).count());
+			}
+			return CompanionRules::OwnerAt::kAway;
+		}
+
 		constexpr std::string_view SlotName(Slot a_slot) { return a_slot == Slot::kDogmeat ? DOGMEAT_ALIAS : COMPANION_ALIAS; }
 
 		// The function a dismissal of that slot's copy calls (see Dismiss).
@@ -317,10 +360,14 @@ namespace Companions
 		for (const auto id : book.GivenUp(now)) {
 			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, NameOf(id), CompanionRules::DISMISS_TRIES);
 		}
-		if (const auto due = book.DueDismissal(now)) {
+		if (const auto due = book.DueDismissal(now, WhereIsOwner)) {
 			const auto actor = LoadedActor(due->id);
 			if (GameStop::Now() || (actor && (Busy(actor) || !Up(actor)))) {
 				return;  // after the pause, the conversation, or once the copy is up again
+			}
+			waiting.erase(due->id);
+			if (due->attempt == 1) {  // the notice goes as the copy leaves, not at the refusal
+				Hud::Notify(Text::Format("companion.theirs", { { "player", PlayerName(book.OwnerOf(due->id).value_or(0)) }, { "npc", NameOf(due->id) } }));
 			}
 			// An NPC the aliases hold but the game can't find counts as a try: the aliases say otherwise next look, or it is given up on.
 			if (actor && Dismiss(quest, actor, due->slot)) {
@@ -346,8 +393,7 @@ namespace Companions
 			REX::INFO("Companions: {:08X} ({}) is ours", a_owner.refId, name);
 			break;
 		case CompanionRules::Verdict::kRefused:
-			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; our recruit is refused: dismissing our copy", a_owner.refId, name, word.playerId, word.held ? ", held while they are away" : "");
-			Hud::Notify(Text::Format("companion.theirs", { { "player", PlayerName(word.playerId) }, { "npc", name } }));
+			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; our recruit is refused: our copy is dismissed beside them (or once they leave, or after the wait)", a_owner.refId, name, word.playerId, word.held ? ", held while they are away" : "");
 			break;
 		case CompanionRules::Verdict::kKept:
 			REX::INFO("Companions: {:08X} ({}) is player {}'s{}; its own quest keeps it ours here and no alias of ours holds it: nothing to dismiss, reported again once they let it go",
@@ -361,6 +407,7 @@ namespace Companions
 			break;
 		case CompanionRules::Verdict::kFree:
 			REX::INFO("Companions: {:08X} ({}) is free", a_owner.refId, name);
+			waiting.erase(a_owner.refId);
 			break;
 		case CompanionRules::Verdict::kFull:
 			REX::WARN("Companions: the server keeps no more companions for us; {:08X} ({}) is left as it is", a_owner.refId, name);
@@ -387,6 +434,7 @@ namespace Companions
 	void OnGameLoaded()
 	{
 		book.Reload();
+		waiting.clear();
 		(void)TakeAnswers();  // answers to calls made before the load: logged against the loaded save's aliases they would mislead
 		lastLook = {};
 	}
@@ -394,6 +442,7 @@ namespace Companions
 	void Reset()
 	{
 		book.Reset();
+		waiting.clear();
 		outgoing.clear();
 		(void)TakeAnswers();
 		lastLook = {};
@@ -423,8 +472,8 @@ namespace Companions
 
 	std::string Describe()
 	{
-		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={}", dismissCallsQueued, dismissCallsRan, dismissCallsCancelled,
-			dismissCallsRefused, unsettledLooks);
+		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={}", dismissCallsQueued, dismissCallsRan, dismissCallsCancelled,
+			dismissCallsRefused, unsettledLooks, dismissalsWaiting);
 	}
 
 	std::string List()

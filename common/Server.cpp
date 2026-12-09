@@ -13,6 +13,8 @@
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
+#include "BuiltStock.h"
+#include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
@@ -30,6 +32,7 @@
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "XpBook.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
@@ -169,6 +172,17 @@ namespace
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
 	constexpr std::size_t MAX_COMPANIONS_PER_PLAYER = 4;
+	// A quest completed (kReportQuestDone, a HUD line in every other game): one player's game says a few at once (a quest
+	// line's end completes more than one), then one every 20 s; the same quest again from them within
+	// QUEST_DONE_AGAIN is a repeat. At most MAX_QUEST_DONES_KEPT quests remembered per player.
+	constexpr double      QUEST_DONE_BURST = 8.0;
+	constexpr double      QUEST_DONES_PER_SECOND = 1.0 / 20.0;
+	constexpr auto        QUEST_DONE_AGAIN = std::chrono::minutes(2);
+	constexpr std::size_t MAX_QUEST_DONES_KEPT = 256;
+	// A choice at a quest's terminal (kReportTerminalChoice): a player's clicks at a terminal, a few at once, then one every
+	// two seconds. A row set once (TerminalValues::once) is taken once while the last one is fresh (TERMINAL_CHOICE_LIFE).
+	constexpr double      TERMINAL_CHOICE_BURST = 6.0;
+	constexpr double      TERMINAL_CHOICES_PER_SECOND = 0.5;
 	// Hello identities remembered per server run; a client can make up new ones, so there's a cap.
 	constexpr std::size_t MAX_IDENTITIES = 1024;
 	// Budgets remembered per server run (see Budget). Past this, the one unused longest goes; never one
@@ -176,11 +190,6 @@ namespace
 	constexpr std::size_t MAX_BUDGET_KEYS = 1024;
 	constexpr std::size_t MAX_WORKSHOP_ITEMS = 20000;  // built objects remembered for joiners (a big settlement is a few thousand)
 	constexpr std::size_t MAX_WORLD_SCRAPS = 20000;    // pieces of the world scrapped, remembered apart from what's built
-	// Shared XP: at most MAX_XP_SHARE per XP_REFILL_TIME, in at most XP_REPORT_BURST reports
-	// (one more each XP_REPORT_INTERVAL).
-	constexpr auto XP_REFILL_TIME = std::chrono::seconds(10);
-	constexpr int  XP_REPORT_BURST = 10;
-	constexpr auto XP_REPORT_INTERVAL = std::chrono::milliseconds(500);
 	// Connections that haven't said Hello by then are dropped (they hold a slot).
 	constexpr auto HELLO_TIMEOUT = std::chrono::seconds(5);
 	// The source (ServerTransport::Source) every connection from this machine but the host's own game is given at its hello:
@@ -312,9 +321,7 @@ namespace
 	{
 		double            worldStateTokens = WORLD_STATE_BUCKET;
 		Clock::time_point worldStateRefill{};
-		float             xpBudget = Protocol::MAX_XP_SHARE;
-		float             xpReports = XP_REPORT_BURST;
-		Clock::time_point xpRefilled{};
+		XpBook::Account   xp;  // shared kill XP: what their kills cover, and its pace (common/XpBook.h)
 		Clock::time_point lastFace{};
 		Clock::time_point lastLine{};
 		bool              floodLogged = false;
@@ -329,6 +336,9 @@ namespace
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
 		TokenBucket       storageViews{ STORAGE_VIEW_BURST, STORAGE_VIEWS_PER_SECOND };     // contents sent to a view
+		TokenBucket       questDones{ QUEST_DONE_BURST, QUEST_DONES_PER_SECOND };         // quests completed, told to the others
+		std::unordered_map<std::uint32_t, Clock::time_point> questDoneAt;                 // ...each one's last, for repeats
+		TokenBucket       terminalChoices{ TERMINAL_CHOICE_BURST, TERMINAL_CHOICES_PER_SECOND };  // choices at quest terminals
 		Clock::time_point spawnsLogged{};
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
@@ -693,6 +703,9 @@ void Server::Run()
 	// game's book of it (BuiltHolders::Book) starts again should its builder's game give the same ID to a new piece. Made
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
+	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
+	// can be. Made again from the table when a session is read.
+	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
 	bool                                                  builtRefusedLogged = false;
@@ -842,6 +855,11 @@ void Server::Run()
 	constexpr std::size_t MAX_DEATH_POSITIONS_SENT = 500;  // the same, for the repeat check (quest << 16 | stage)
 	const auto questKey = [](const Protocol::QuestStage& a_stage) { return (static_cast<std::uint64_t>(a_stage.quest) << 16) | a_stage.stage; };
 	std::optional<Protocol::WorldTime>                    worldTime;    // from the first player
+	// Whose clock is the session's (handleTime): the host's own game's; with none here, the player the console named (clock
+	// <n>) while they are here, else the lowest player ID. A clock other than the host's game's moves the session's on at
+	// most at a sleep's pace (common/ClockPace.h). Not saved.
+	std::optional<std::uint32_t>                          clockKeeper;
+	ClockPace::Pace                                       clockPace;
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -912,6 +930,7 @@ void Server::Run()
 			changesReadBack = containerChanges.size();
 			containersAuthored.clear();
 			builtHolders.clear();
+			builtStock.Rebuild(containerChanges);
 			for (const auto& change : containerChanges) {
 				++containersAuthored[change.playerId];
 				if (!Protocol::IsBuiltHolder(change.change)) {
@@ -1092,6 +1111,7 @@ void Server::Run()
 		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
+		builtStock.Clear();
 		deathPositions.clear();
 		restFrom.clear();
 		diedAt.clear();
@@ -1132,6 +1152,7 @@ void Server::Run()
 		questStageKeys.clear();
 		terminalChoices = {};  // the new session's terminals are untouched; a rejoining maker keeps their player number
 		worldTime.reset();
+		clockPace.Forget();
 		markers.clear();
 		hostHadAlive.clear();
 		nearFullLogged = {};
@@ -2645,6 +2666,22 @@ void Server::Run()
 		send(a_player.key, Protocol::Encode(death, Protocol::MessageType::kActorDied), true);
 	};
 
+	// A death the session took (its killerId and playerId set): its killer's kill XP is covered for one kill more
+	// (common/XpBook.h), and any of theirs that waited for it goes to the others now.
+	const auto creditKill = [&](const Protocol::ActorDeath& a_death) {
+		const auto killerId = Protocol::KillerOf(a_death);
+		const auto key = killerId != 0 ? keyOfPlayer(killerId) : ConnectionKey{ 0 };
+		const auto it = key != 0 ? players.find(key) : players.end();
+		if (it == players.end() || !it->second.welcomed) {
+			return;
+		}
+		auto&       killer = it->second;
+		const float xp = budgetOf(killer).xp.Kill(Clock::now());
+		if (xp >= 1.0f) {
+			broadcast(Protocol::Encode(Protocol::XpGain{ killer.id, xp }, Protocol::MessageType::kPartyXp), true, killer.key);
+		}
+	};
+
 	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
 	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
 	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
@@ -2673,6 +2710,7 @@ void Server::Run()
 		a_death.killerId = friendsKill(a_player, a_death, now);
 		a_death.playerId = a_player.id;
 		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(a_death);
 		sendOwners({ { a_death.refId, 0 } }, 0);
 		endLoansOfGoneSpawns();
 	};
@@ -2897,6 +2935,7 @@ void Server::Run()
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(*death);
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
 			auto& lives = rollLives[death->refId];
@@ -3158,6 +3197,21 @@ void Server::Run()
 			refuse(Protocol::StorageReason::kClosed);  // no such piece kept: nobody's to change
 			return;
 		}
+		// A built piece is emptied by the session alone, as it leaves the building (builtGone); no game reports one (a
+		// player's container is storage, never told bare). And a take at a piece someone else built is made at their copy,
+		// which holds what the session has in the piece (BuiltStock) and nothing of what its builder keeps there: one of more
+		// is refused, so their game undoes it and the builder's own things stay. The host's own game is not judged so.
+		if (built && change->item == Protocol::CONTAINER_EMPTIED) {
+			refusedOnce(a_player, "emptying of a built container", std::format("{:08X}", change->container));
+			return;
+		}
+		if (built && !a_player.local && sent->builder != a_player.id && !builtStock.TakeFits(*change)) {
+			refusedOnce(a_player, "take at a built container past what the session put there",
+				std::format("{} of {:08X} at {:08X}, the session has {}", -change->count, change->item, change->container,
+					builtStock.Of({ change->builder, change->container }, change->item)));
+			refuse(Protocol::StorageReason::kNotHeld);
+			return;
+		}
 		if (a_late && !atFriends) {
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
@@ -3250,6 +3304,7 @@ void Server::Run()
 		touched();
 		if (built) {
 			builtHolders.insert({ change->builder, change->container });  // a scrap of the piece empties it (handleWorkshopItem)
+			builtStock.Numbered(containerChanges.back().change);
 		}
 		// Not to a player owed the world state: it carries this change, in order after the ones before it.
 		// Nor to one whose hello waits for their budget: their game restarted, and the hello's world state
@@ -3280,6 +3335,7 @@ void Server::Run()
 		}
 		const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 		containerChanges.push_back({ numbered, 0, { a_key.second, Protocol::CONTAINER_EMPTIED, -1, a_key.first } });
+		builtStock.Numbered(containerChanges.back().change);
 		noteFill(kContainers, containerChanges.size());
 		touched();
 		for (const auto& [key, other] : players) {
@@ -3873,6 +3929,13 @@ void Server::Run()
 		if (workshop.Adds(*item) && !withinShare(a_player, kWorkshop)) {
 			return;
 		}
+		// ...and past their share at one settlement (Options::maxWorkshopItemsPerSettlement), nothing new there either.
+		if (!a_player.local && workshop.AddsBuilt(*item) &&
+			workshop.BuiltAt(a_player.id, item->workshop) >= options.maxWorkshopItemsPerSettlement) {
+			refusedOnce(a_player, "building past a settlement's share",
+				std::format("{:08X} at workbench {:08X}: {} kept there already", item->refId, item->workshop, options.maxWorkshopItemsPerSettlement));
+			return;
+		}
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
@@ -4351,6 +4414,20 @@ void Server::Run()
 		}
 		auto choice = Protocol::DecodeTerminalChoice(a_data);
 		if (!choice) {
+			return;
+		}
+		// From a game in the world (a terminal is used there, and the others make a choice only near its maker), at a
+		// player's pace at a terminal; a row set once is taken once while the last is fresh (the others' games make it once).
+		if (!a_player.hasState) {
+			refusedOnce(a_player, "terminal choice before their game said where they are", std::format("row {} = {}", choice->row, choice->value));
+			return;
+		}
+		const auto now = Clock::now();
+		if (const auto& kept = terminalChoices[choice->row]; Protocol::TERMINAL_VALUES[choice->row].once && kept && now - kept->at < TERMINAL_CHOICE_LIFE) {
+			return;  // it happened already
+		}
+		if (!budgetOf(a_player).terminalChoices.Take(now)) {
+			refusedOnce(a_player, "terminal choices faster than a terminal is used", std::format("row {} = {}", choice->row, choice->value));
 			return;
 		}
 		choice->playerId = a_player.id;
@@ -5028,8 +5105,17 @@ void Server::Run()
 		if (!allowEvent(a_player)) {
 			return;
 		}
+		const bool named = !a_player.local && clockKeeper && std::ranges::any_of(players, [&](const auto& a_entry) {
+			return a_entry.second.welcomed && a_entry.second.id == *clockKeeper;
+		});
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key && (other.local > a_player.local || (other.local == a_player.local && other.id < a_player.id))) {
+			if (!other.welcomed || key == a_player.key) {
+				continue;
+			}
+			if (other.local > a_player.local) {
+				return;  // the host's own game is here: its clock is the session's
+			}
+			if (other.local == a_player.local && (named ? other.id == *clockKeeper : other.id < a_player.id)) {
 				return;
 			}
 		}
@@ -5038,6 +5124,16 @@ void Server::Run()
 			return;
 		}
 		time->playerId = a_player.id;
+		if (a_player.local) {
+			clockPace.Took(a_player.id, *time);
+		} else {
+			const auto clamped = clockPace.Clamped();
+			*time = clockPace.Take(a_player.id, *time, Clock::now());
+			if (clockPace.Clamped() != clamped) {
+				refusedOnce(a_player, "clock moving on faster than sleeping does", std::format("day {:.2f} hour {:.2f}: the others follow it at most a day in ten minutes",
+					time->daysPassed, time->gameHour));
+			}
+		}
 		worldTime = *time;
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
@@ -5367,21 +5463,19 @@ void Server::Run()
 		if (!gain) {
 			return;
 		}
-		const auto now = Clock::now();
-		auto&      budget = budgetOf(a_player);  // kept across a reconnect: leaving and coming back doesn't refill it
-		if (budget.xpRefilled == Clock::time_point{}) {
-			budget.xpRefilled = now;
+		// Only as far as kills the session took from them cover it (common/XpBook.h); the account is kept across a reconnect:
+		// leaving and coming back doesn't refill it.
+		auto&       account = budgetOf(a_player).xp;
+		const float requested = gain->xp;
+		const float droppedBefore = account.Dropped();
+		gain->xp = account.Report(requested, Clock::now());
+		if (account.Dropped() > droppedBefore) {
+			refusedOnce(a_player, "kill XP past their kills or its pace", std::format("{:.0f} XP reported, {:.0f} passed on, {:.0f} kept for kills to come",
+				requested, gain->xp, account.Pending()));
 		}
-		const float elapsed = std::chrono::duration<float>(now - budget.xpRefilled).count();
-		budget.xpRefilled = now;
-		budget.xpBudget = (std::min)(Protocol::MAX_XP_SHARE, budget.xpBudget + elapsed * Protocol::MAX_XP_SHARE / std::chrono::duration<float>(XP_REFILL_TIME).count());
-		budget.xpReports = (std::min)(static_cast<float>(XP_REPORT_BURST), budget.xpReports + elapsed / std::chrono::duration<float>(XP_REPORT_INTERVAL).count());
-		gain->xp = (std::min)(gain->xp, budget.xpBudget);
-		if (budget.xpReports < 1.0f || gain->xp < 1.0f) {
+		if (gain->xp < 1.0f) {
 			return;
 		}
-		budget.xpReports -= 1.0f;
-		budget.xpBudget -= gain->xp;
 		gain->playerId = a_player.id;
 		broadcast(Protocol::Encode(*gain, Protocol::MessageType::kPartyXp), true, a_player.key);
 	};
@@ -5462,9 +5556,27 @@ void Server::Run()
 			return;
 		}
 		auto done = Protocol::DecodeQuestDone(a_data);
-		if (!done) {
+		if (!done || !Protocol::IsShareableRef(done->quest)) {
+			return;  // a game's own runtime quest is in no other game
+		}
+		// A completion is told once, at the pace quests are completed: the same quest again soon is a repeat.
+		auto&      budget = budgetOf(a_player);
+		const auto now = Clock::now();
+		if (const auto it = budget.questDoneAt.find(done->quest); it != budget.questDoneAt.end() && now - it->second < QUEST_DONE_AGAIN) {
+			refusedOnce(a_player, "quest completed again", std::format("{:08X}", done->quest));
 			return;
 		}
+		if (!budget.questDones.Take(now)) {
+			refusedOnce(a_player, "quests completed faster than play completes them", std::format("{:08X}", done->quest));
+			return;
+		}
+		if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+			std::erase_if(budget.questDoneAt, [&](const auto& a_entry) { return now - a_entry.second >= QUEST_DONE_AGAIN; });
+			if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+				budget.questDoneAt.clear();
+			}
+		}
+		budget.questDoneAt[done->quest] = now;
 		done->playerId = a_player.id;
 		broadcast(Protocol::Encode(*done, Protocol::MessageType::kQuestDone), true, a_player.key);
 	};
@@ -5996,7 +6108,13 @@ void Server::Run()
 		std::uint32_t id = 0;
 		if (command == "help") {
 			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
-				"allowed | allow <address | range | all> | disallow <n | address | range>");
+				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto>");
+		} else if (command == "clock" && words.size() == 2 && words[1] == "auto") {
+			clockKeeper.reset();
+			log("server: console: the session's clock is the host's game's, else the lowest player number's");
+		} else if (command == "clock" && number(id)) {
+			clockKeeper = id;
+			log(std::format("server: console: player {}'s game keeps the session's clock while they are here (unless the host's game is)", id));
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -6520,6 +6638,7 @@ void Server::Run()
 						// The clock belonged to someone who's gone; the next player brings their own.
 						if (welcomedCount() == 0) {
 							worldTime.reset();
+							clockPace.Forget();
 						}
 					}
 					break;

@@ -5,7 +5,8 @@
 // always may. The console changes it while the server runs (allow, disallow, allowed); the change lasts until it stops.
 // --max-world-entries: how much each of the session's tables may hold (at most the default, 60000).
 // --max-share: how much one player other than the host may add to each table this run (kills, pickups,
-// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given). Both are for trying
+// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given; of the building, 2 in 5
+// at one settlement, 4000 by default). Both are for trying
 // the limits (tools\soak.ps1 -Abuse).
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
@@ -162,6 +163,7 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (std::size_t share = 0; arg == "--max-share" && hasValue && ParseNumber(argv[i + 1], share)) {
 			options.maxWorldEntriesPerPlayer = options.maxContainerChangesPerPlayer = options.maxWorkshopItemsPerPlayer = options.maxObjectPlacesPerPlayer = share;
+			options.maxWorkshopItemsPerSettlement = Server::Options::SettlementShareOf(share);
 			++i;
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"

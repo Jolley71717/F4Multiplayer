@@ -18,14 +18,28 @@
 // settler's workshop script turns into the supply line or the move. Local Leader is the host's player's: a friend's menu
 // asks for its own player's rank and is told the host's, and the host's game refuses a supply line without it.
 // Nothing of it is written into the friend's game or save. These are the rules of both ends, game-free, for the tests.
+//
+// The same menu is every settlement menu the game opens: a dialogue's or a scene's "come live at my settlement"
+// (WorkshopParentScript.AddActorToWorkshopPlayerChoice, a rescued settler's, Sheffield's, a vendor's, Ada's...), a
+// companion's "go home" (FollowersScript.DismissCompanion) and an add-on's own (ObjectReference.OpenWorkshopSettlementMenuEx
+// opens it from Papyrus; the menu's pick sends the same event, then hands the location back to the script). Every one of
+// them moves or recruits the NPC through that event alone: no dialogue line or scene of the game's or its add-ons' moves
+// one to a settlement any other way (read from their topic infos, their scenes and the scripts those call). So the pick is
+// where our game is kept from sending another player's NPC anywhere: our copy of another player's runtime NPC (a rescued
+// settler, a recruit), a settler the host's game names at its settlements (SettlerRoster.h) or a friend's companion. Its
+// own game's world holds where it lives; ours would have made it a settler of our save, sent to a settlement of our world
+// that the other game never hears of.
 namespace SettlerTransfers
 {
+	// Our game's pick for another player's NPC: kept from our scripts, with this notice.
+	inline constexpr const char* SEND_THEIRS = "workshop.shared.send_theirs";
+
 	using Why = Protocol::WorkshopAnswer::Why;
 
 	// What the caravan menu was opened for (its action keyword: the menu's own, as workshop mode's Supply Line or Move set it).
 	enum class Action : std::uint8_t
 	{
-		kNone,        // any other keyword: not ours to change
+		kNone,        // any other keyword (a dialogue's "live at my settlement", WorkshopAssignHomePermanentActor's): never a request
 		kSupplyLine,  // WorkshopAssignCaravan's
 		kMove,        // WorkshopAssignHome's
 	};
@@ -75,6 +89,8 @@ namespace SettlerTransfers
 		bool          hostRuns = false;       // SettlerRequests::HostRuns for that workbench
 		bool          settlerShared = false;  // the session knows the settler (a plugin's NPC, or a spawn): the host's game can be told which
 		bool          settlerCopy = false;    // the settler is our copy of another player's runtime NPC (Spawns::CopyIdOf)
+		bool          theirs = false;         // a plugin's NPC another player's game holds: a settler the host's game names at its
+		                                      // settlements (SettlerRoster), or a friend's companion (Companions::FollowsFriend)
 		bool          destination = false;    // the pick is a plugin's location (the same in every game), not one our game made
 		bool          editAllowed = false;    // the host's bSharedWorkshopEdit
 		bool          pending = false;        // a request for this settler waits for its answer
@@ -94,54 +110,69 @@ namespace SettlerTransfers
 		const char* notice = nullptr;  // the text key shown to the player (a refusal)
 	};
 
+	// Whether a plugin's NPC is another player's game's to send anywhere (Picked::theirs): a friend's companion, as the server
+	// last said (Companions::FollowsFriend), or a settler the host's game names at its settlements (a friend's game under the
+	// rule) that isn't our player's own companion (Companions::Ours: our Followers aliases hold it and the server says it is
+	// no one else's). A companion's dismissal opens its settlement menu before it clears the alias (FollowersScript's
+	// DismissCompanion: OpenWorkshopSettlementMenuEx, or AddPermanentActorToWorkshopPlayerChoice, then ClearCompanion), so our
+	// own Codsworth, Dogmeat or Preston, whom the host's game keeps at its Sanctuary, is still ours to send home.
+	[[nodiscard]] constexpr bool Theirs(bool a_friendsCompanion, bool a_ourCompanion, bool a_hostNames)
+	{
+		return a_friendsCompanion || (a_hostNames && !a_ourCompanion);
+	}
+
 	[[nodiscard]] constexpr Decision OnPick(const Picked& a_picked)
 	{
-		if (a_picked.action == Action::kNone) {
-			return { Pick::kEngine, nullptr };
-		}
+		const bool request = a_picked.action != Action::kNone;  // what workshop mode's Supply Line or Move could ask
 		// A list made from the host's settlements whose pick comes when the host's game no longer runs this settlement (it
 		// left the session, or the settlement was found not to be its): the destination is the host's, not one our own game
 		// listed, so our game sends nothing and asks nothing.
-		if (a_picked.listedFromHost && (!a_picked.handsOver || a_picked.bench == 0 || !a_picked.hostRuns)) {
+		if (request && a_picked.listedFromHost && (!a_picked.handsOver || a_picked.bench == 0 || !a_picked.hostRuns)) {
 			return { Pick::kRefuse, "workshop.shared.transfer_host_away" };
 		}
-		if (!a_picked.handsOver || a_picked.bench == 0) {
-			return { Pick::kEngine, nullptr };
+		if (request && a_picked.handsOver && a_picked.bench != 0 && a_picked.hostRuns) {
+			// At the host's settlement the menu lists the host's settlements: our own game's settler (made here at run time)
+			// can't be named to the host's game, and our game can't send it to a settlement only the host owns.
+			if (!a_picked.settlerShared) {
+				return { Pick::kRefuse, "workshop.shared.transfer_not_hosts" };
+			}
+			if (!a_picked.editAllowed) {
+				return { Pick::kRefuse, "workshop.shared.transfer_off" };
+			}
+			if (a_picked.pending) {
+				return { Pick::kRefuse, "workshop.shared.assign_pending" };
+			}
+			if (!a_picked.destination) {
+				return { Pick::kRefuse, "workshop.shared.transfer_bad_destination" };
+			}
+			return { Pick::kAsk, nullptr };
 		}
-		if (!a_picked.hostRuns) {
-			// Our own world's settlement, as before the rule; but our scripts never send our copy of another player's NPC.
-			return a_picked.settlerCopy ? Decision{ Pick::kRefuse, "workshop.shared.assign_their_settler" } : Decision{ Pick::kEngine, nullptr };
+		// Anywhere else (workshop mode at our own world's settlement, the rule not in force, or no workshop mode at all: a
+		// dialogue's or a scene's settlement menu) our game's own event, but never for another player's NPC: our scripts would
+		// make it a settler of ours, which the other game never hears of.
+		if (request && a_picked.handsOver && a_picked.bench != 0 && a_picked.settlerCopy) {
+			return { Pick::kRefuse, "workshop.shared.assign_their_settler" };  // (the settlement may yet be known as the host's)
 		}
-		// At the host's settlement the menu lists the host's settlements: our own game's settler (made here at run time) can't
-		// be named to the host's game, and our game can't send it to a settlement only the host owns.
-		if (!a_picked.settlerShared) {
-			return { Pick::kRefuse, "workshop.shared.transfer_not_hosts" };
+		if (a_picked.settlerCopy || a_picked.theirs) {
+			return { Pick::kRefuse, SEND_THEIRS };
 		}
-		if (!a_picked.editAllowed) {
-			return { Pick::kRefuse, "workshop.shared.transfer_off" };
-		}
-		if (a_picked.pending) {
-			return { Pick::kRefuse, "workshop.shared.assign_pending" };
-		}
-		if (!a_picked.destination) {
-			return { Pick::kRefuse, "workshop.shared.transfer_bad_destination" };
-		}
-		return { Pick::kAsk, nullptr };
+		return { Pick::kEngine, nullptr };
 	}
 
 	// Whether the caravan menu's pick goes on to the engine at once, as its hook sees it on whatever thread the menu runs it
-	// (SettlerRequests.h, "the hooks"). a_picked's hostRuns is read only when a_hostRunsKnown, its settlerShared and
-	// settlerCopy only when a_settlerKnown; its pending never: every value one of them could take must give the game's own
+	// (SettlerRequests.h, "the hooks"). a_picked's hostRuns is read only when a_hostRunsKnown, its settlerShared,
+	// settlerCopy and theirs only when a_settlerKnown; its pending never: every value one of them could take must give the game's own
 	// path. Anything else is kept from the engine and decided on the main thread (OnPick), which sends the event itself
 	// should that say the game's own path after all.
 	[[nodiscard]] constexpr bool PassesNow(Picked a_picked, bool a_hostRunsKnown, bool a_settlerKnown)
 	{
 		const Picked seen = a_picked;
-		for (unsigned mask = 0; mask < 16; ++mask) {
+		for (unsigned mask = 0; mask < 32; ++mask) {
 			const bool runs = (mask & 1) != 0;
 			const bool shared = (mask & 2) != 0;
 			const bool copy = (mask & 4) != 0;
-			if ((a_hostRunsKnown && runs) || (a_settlerKnown && (shared || copy))) {
+			const bool theirs = (mask & 16) != 0;
+			if ((a_hostRunsKnown && runs) || (a_settlerKnown && (shared || copy || theirs))) {
 				continue;  // a known value is taken as it is, once (at its bits' 0)
 			}
 			Picked picked = seen;
@@ -151,6 +182,7 @@ namespace SettlerTransfers
 			if (!a_settlerKnown) {
 				picked.settlerShared = shared;
 				picked.settlerCopy = copy;
+				picked.theirs = theirs;
 			}
 			picked.pending = (mask & 8) != 0;
 			if (OnPick(picked).pick != Pick::kEngine) {

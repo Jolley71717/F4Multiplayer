@@ -22,6 +22,7 @@
 #include "game/SharedMove.h"
 #include "game/SettlerRequests.h"
 #include "game/Spawns.h"
+#include "game/Companions.h"
 #include "SettlerRoster.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
@@ -295,6 +296,22 @@ namespace WorkshopSync
 		std::uint32_t worldScrapped = 0;  // pieces of the world itself (a settlement's junk) scrapped by someone else
 		std::uint32_t hostsPiecesTaken = 0;  // of those, the host's settlement's own linked pieces, taken out in full (TakeOutHostsPiece)
 		std::atomic<std::uint32_t> worldAsked{ 0 };  // a friend's game: scraps and stores of a settlement's own pieces asked of the host (AskWorld)
+		std::atomic<std::uint32_t> worldEditsRefused{ 0 };  // other players' moves and scraps of our settlements' own pieces not made here (WorldPieceEditApplies)
+		// Who edits a settlement's own pieces from where (WorldPieceEditApplies), all on the main thread: where each friend has
+		// been lately (sampled by Frame), how each friend's live edit of such a piece was judged as it came (none: its workbench's
+		// place couldn't be read then, kept with where they were, judged when it is applied), and the live edits refused here
+		// this session, refused again when the session sends them once more (a load, a rejoin). Bounded; forgotten when we leave.
+		struct LiveEdit
+		{
+			std::optional<RemoteEdits::WorldEdit> judged;
+			std::vector<RemoteEdits::Spot>        seen;  // while not judged: where the sender was when it came
+		};
+		constexpr std::size_t MAX_JUDGED_EDITS = 4096;
+		RemoteEdits::Trail    editorTrail;
+		Clock::time_point     editorSampleAt{};
+		std::map<Key, LiveEdit> liveEdits;
+		std::set<Key>         refusedLive;
+		std::uint32_t         worldEditsUnjudged = 0;  // of those edits at our settlements, made because this game couldn't judge them
 		std::uint32_t anchorRefused = 0;  // named something that is no workbench here as their workbench
 		std::uint32_t scrapRefused = 0;   // scraps of the world refused: not junk workshop mode scraps, or outside the build area
 		// Scraps waiting for their workbench's build-area volumes to load (the game can't tell whether the
@@ -1967,6 +1984,7 @@ namespace WorkshopSync
 		RemoteEdits::BuildArea BuildAreaState(const RE::TESObjectREFR& a_bench);
 		// Defined with the shared workshop below.
 		bool HostsReport(std::uint32_t a_player);
+		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move);
 		bool EngineCanStore(RE::TESObjectREFR& a_ref);
 		bool Held(RE::TESObjectREFR& a_ref);
 		void WireKeyAsk(RE::TESObjectREFR& a_copy, bool a_store);
@@ -2021,6 +2039,8 @@ namespace WorkshopSync
 				why = "an enable parent switches it";
 			} else if (SpaceOf(workshop->GetParentCell()) != SpaceOf(ref->GetParentCell())) {
 				why = "not in its workbench's cell or worldspace";
+			} else if (!WorldPieceEditApplies(a_item, *workshop, false)) {
+				why = "our player owns this settlement, and the one who scrapped it was not at it";
 			} else {
 				// The host's game's report of a piece linked here to the very workbench it names: its settlement's own piece.
 				const bool hostsPiece = HostsReport(a_item.playerId) && BenchOf(*ref) == workshop;
@@ -2145,14 +2165,15 @@ namespace WorkshopSync
 
 			// Ours of a piece of the world a friend moved, if a friend may move it: one of that workbench's own
 			// workshop items here too (what workshop mode lets a player move: no quest's prop, door or loose
-			// item is linked to a workbench), the same object, standing.
+			// item is linked to a workbench), the same object, standing, and at a settlement whose pieces that
+			// player may arrange here (WorldPieceEditApplies).
 			std::optional<Copy> OwnPiece(const Protocol::WorkshopItem& a_item)
 			{
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId);
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				const auto bench = ref ? BenchOf(*ref) : nullptr;
 				if (!base || BaseIdOf(*ref) != a_item.base || !Buildable(base) || ref->IsDisabled() || ref->IsDeleted() || !bench || bench->GetFormID() != a_item.workshop ||
-					!IsWorkbenchAnchor(bench)) {
+					!IsWorkbenchAnchor(bench) || !WorldPieceEditApplies(a_item, *bench, true)) {
 					return std::nullopt;
 				}
 				return MakeCopy(ref->GetHandle(), Clock::now());
@@ -4230,6 +4251,124 @@ namespace WorkshopSync
 		bool EditAllowed()
 		{
 			return HostRules::Get().sharedWorkshopEdit;
+		}
+
+		bool OwnBench(RE::TESObjectREFR* a_bench);
+
+		// Where a reference stands, as RemoteEdits compares places: its interior cell, or its worldspace.
+		RemoteEdits::Spot SpotOfRef(const RE::TESObjectREFR& a_ref)
+		{
+			const auto  cell = a_ref.GetParentCell();
+			const auto& at = a_ref.data.location;
+			if (cell && cell->IsInterior()) {
+				return { cell->GetFormID(), 0, at.x, at.y, at.z };
+			}
+			return { 0, cell && cell->worldSpace ? cell->worldSpace->GetFormID() : 0, at.x, at.y, at.z };
+		}
+
+		// Where each friend is, noted about once a second (RemoteEdits::Trail). The main thread.
+		void SampleEditors(Clock::time_point a_now)
+		{
+			if (a_now < editorSampleAt) {
+				return;
+			}
+			editorSampleAt = a_now + RemoteEdits::EDITOR_SAMPLE;
+			for (const auto& player : RemotePlayers::List()) {
+				if (player.state) {
+					editorTrail.Note(player.id, a_now, RemoteEdits::SpotOf(*player.state));
+				}
+			}
+		}
+
+		// Where a friend's stand-in is and was in the last RemoteEdits::EDITOR_GRACE, by where their game says they are, as every
+		// position check is: their latest state first, then the Trail's samples.
+		std::vector<RemoteEdits::Spot> EditorSpots(std::uint32_t a_player)
+		{
+			std::vector<RemoteEdits::Spot> seen;
+			if (const auto now = RemotePlayers::LastStateOf(a_player)) {
+				seen.push_back(RemoteEdits::SpotOf(*now));
+			}
+			for (const auto& spot : editorTrail.Recent(a_player, Clock::now(), RemoteEdits::EDITOR_SEEN - seen.size())) {
+				seen.push_back(spot);
+			}
+			return seen;
+		}
+
+		// Whether those places put the friend at the settlement of a_bench (RemoteEdits::JudgeEditor): in the same cell (an
+		// interior) or worldspace, near its workbench or in its build area. Nothing while the workbench's place can't be read
+		// here (its cell not loaded): this game can't tell, and judges again later.
+		std::optional<RemoteEdits::WorldEdit> JudgeEditor(const std::vector<RemoteEdits::Spot>& a_seen, const RE::TESObjectREFR& a_bench)
+		{
+			return RemoteEdits::JudgeEditor(SpotOfRef(a_bench), a_seen,
+				[&](const RemoteEdits::Spot& a_spot) { return InBuildArea(a_bench, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }); });
+		}
+
+		// A friend's report of a settlement's own piece (a move or a scrap of a plugin's reference), as it comes: a live one is
+		// judged now by where its sender is and has been, against its workbench (JudgeEditor). If that can't be judged yet (the
+		// workbench not found, or its cell not loaded here), the places they were in are kept with it and judged when it is
+		// applied. One the session sends again (a catch-up) drops what was judged of an earlier one.
+		void NoteWorldEdit(const Protocol::WorkshopItem& a_item, bool a_live)
+		{
+			if (!Protocol::IsShareableRef(a_item.refId) || (a_item.op != Protocol::WorkshopOp::kPlaced && a_item.op != Protocol::WorkshopOp::kScrapped)) {
+				return;
+			}
+			const Key key{ a_item.playerId, a_item.refId };
+			if (!a_live) {
+				liveEdits.erase(key);
+				return;
+			}
+			LiveEdit edit;
+			edit.seen = EditorSpots(a_item.playerId);
+			if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_item.workshop); IsWorkbenchAnchor(bench)) {
+				edit.judged = JudgeEditor(edit.seen, *bench);
+			}
+			if (edit.judged) {
+				edit.seen.clear();
+			}
+			if (liveEdits.size() >= MAX_JUDGED_EDITS && !liveEdits.contains(key)) {
+				liveEdits.erase(liveEdits.begin());
+			}
+			liveEdits[key] = std::move(edit);
+		}
+
+		// Whether another player's move (a_move) or scrap of a piece the settlement of a_bench came with is made here
+		// (RemoteEdits::WorldPieceEditApplies): the host's game's always; anyone's at a settlement our player doesn't own here;
+		// at one we own, a friend's live one if they were at that settlement (NoteWorldEdit) or this game can't tell, and one the
+		// session sends again unless it was refused live here this session. Counted and logged (the first few) when refused.
+		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move)
+		{
+			const auto host = hostId.load();
+			const bool fromHost = host != 0 && a_item.playerId == host;
+			const Key  key{ a_item.playerId, a_item.refId };
+			auto       edit = RemoteEdits::WorldEdit::kCatchUp;
+			if (const auto live = liveEdits.find(key); live != liveEdits.end()) {
+				if (!live->second.judged) {
+					live->second.judged = JudgeEditor(live->second.seen, a_bench);  // by where they were when it came
+					if (live->second.judged) {
+						live->second.seen.clear();
+					}
+				}
+				edit = live->second.judged.value_or(RemoteEdits::WorldEdit::kUnjudged);
+			}
+			if (RemoteEdits::WorldPieceEditApplies(fromHost, OwnBench(&a_bench), edit, refusedLive.contains(key))) {
+				if (edit == RemoteEdits::WorldEdit::kLiveAt) {
+					refusedLive.erase(key);
+				} else if (edit == RemoteEdits::WorldEdit::kUnjudged && worldEditsUnjudged++ < 8) {
+					REX::INFO("WorkshopSync: player {}'s {} of {:08X} at workbench {:08X} is made: where that workbench stands can't be read here, so where "
+					          "they were can't be judged",
+						a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID());
+				}
+				return true;
+			}
+			if (edit == RemoteEdits::WorldEdit::kLiveAway && refusedLive.size() < MAX_JUDGED_EDITS) {
+				refusedLive.insert(key);
+			}
+			if (worldEditsRefused.fetch_add(1) < 8) {
+				REX::INFO("WorkshopSync: player {}'s {} of {:08X}, a piece settlement {:08X} came with, is not made here: our player owns that settlement, and {}",
+					a_item.playerId, a_move ? "move" : "scrap", a_item.refId, a_bench.GetFormID(),
+					edit == RemoteEdits::WorldEdit::kLiveAway ? "that player was not at it" : "the same edit was refused when it came this session");
+			}
+			return false;
 		}
 
 		// Whether our copy with this ID is of one of the host's pieces (under copyIdsLock).
@@ -8657,6 +8796,7 @@ namespace WorkshopSync
 		std::uint32_t transfersRefused = 0;     // ...refused, or never answered
 		std::uint32_t transfersServed = 0;      // the host's side: friends' supply lines and moves sent
 		std::uint32_t transfersTurnedDown = 0;  // ...refused
+		std::uint32_t theirsKept = 0;           // our settlement menus' picks for another player's NPC, kept from our scripts
 
 		SettlerTransfers::Teller   settlementsSent;   // the host's game: what it told of its settlements
 		Clock::time_point          nextSettlementsRound{};
@@ -9164,9 +9304,34 @@ namespace WorkshopSync
 				keptOwnPieces.size(), hostSettlements.Owned().size());
 		}
 
+		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
+		// friend's companion, or a settler the host's game names at its settlements (a friend's game under the rule) unless it
+		// is our player's own companion. Main thread.
+		bool IsTheirs(std::uint32_t a_id, std::uint32_t a_session)
+		{
+			const bool friends = Companions::FollowsFriend(a_id);
+			const bool named = !friends && a_session != 0 && HandsOver() && roster.Names(a_session);
+			return SettlerTransfers::Theirs(friends, named && Companions::Ours(a_id), named);
+		}
+
+		// The same, every one of them loaded or not, as our game's ids, for the hooks' view. Main thread.
+		std::vector<std::uint32_t> TheirNpcs()
+		{
+			auto out = Companions::FriendsCompanions();
+			if (HandsOver()) {
+				for (const auto settler : roster.Named()) {
+					if (const auto local = NpcSync::LocalRef(settler); local != 0 && SettlerTransfers::Theirs(false, Companions::Ours(local), true)) {
+						out.push_back(local);
+					}
+				}
+			}
+			return out;
+		}
+
 		// The main thread, every frame of a session: the hooks' view (hookView). In workshop mode at a settlement while requests
 		// are handed over, the runtime NPCs loaded (and the one our player commands) with the session's facts of each; anywhere
-		// else the hooks pass every command on without a look at a settler, so none are named.
+		// else the hooks pass every command on without a look at a settler, so none are named. Everywhere, the plugins' NPCs
+		// another player's game holds (TheirNpcs): a settlement menu our dialogue opens for one of them is kept from our scripts.
 		void PublishHookView()
 		{
 			const bool                                 handsOver = HandsOver();
@@ -9191,8 +9356,9 @@ namespace WorkshopSync
 					}
 				}
 			}
+			auto theirs = TheirNpcs();
 			std::scoped_lock l{ hookViewLock };
-			hookView.Set(handsOver, bench, runs, std::move(runtime));
+			hookView.Set(handsOver, bench, runs, std::move(runtime), std::move(theirs));
 		}
 
 		void SettlersFrame(Clock::time_point a_now)
@@ -9419,9 +9585,10 @@ namespace WorkshopSync
 			originalGiveCommand(a_actor, a_target, a_command);
 		}
 
-		// Our player's pick in the caravan menu (Supply Line or Move) for a settler at a settlement the host's game runs: asked
-		// of the host's game, or refused here; nothing is sent anywhere by our game. False: the game's own path. The main thread
-		// (the hook's own call there, or PostPick).
+		// Our player's pick in a settlement menu: the caravan menu of workshop mode's Supply Line or Move, or the one a dialogue,
+		// a scene or a companion's dismissal opens (the same menu, SettlerTransfers.h). For a settler at a settlement the host's
+		// game runs, asked of the host's game, or refused here; for another player's NPC anywhere, refused here; nothing is sent
+		// anywhere by our game. False: the game's own path. The main thread (the hook's own call there, or PostPick).
 		bool PickTransfer(RE::TESObjectREFR& a_settler, RE::BGSLocation* a_location, SettlerTransfers::Action a_action, std::uint32_t a_bench, bool a_listedFromHost)
 		{
 			MainThread::Assert("WorkshopSync::PickTransfer");
@@ -9433,6 +9600,7 @@ namespace WorkshopSync
 			const auto session = a_settler.As<RE::Actor>() ? NpcSync::SessionId(settlerId) : 0;
 			picked.settlerShared = session != 0;
 			picked.settlerCopy = Spawns::CopyIdOf(settlerId) != 0;
+			picked.theirs = IsTheirs(settlerId, session);
 			const auto location = a_location ? a_location->GetFormID() : 0;
 			picked.destination = location != 0 && (location >> 24) != 0xFF;
 			picked.editAllowed = EditAllowed();
@@ -9442,6 +9610,13 @@ namespace WorkshopSync
 			const auto decision = SettlerTransfers::OnPick(picked);
 			if (decision.pick == SettlerTransfers::Pick::kEngine) {
 				return false;
+			}
+			if (decision.pick == SettlerTransfers::Pick::kRefuse && decision.notice == SettlerTransfers::SEND_THEIRS) {
+				++theirsKept;
+				REX::INFO("WorkshopSync: our game's settlement menu picked {:08X} for {:08X} (another player's: {}; workbench {:08X}): not sent to our scripts, the NPC stays where its own game has it",
+					location, settlerId, picked.settlerCopy ? "our copy of their runtime NPC" : Companions::FollowsFriend(settlerId) ? "a friend's companion" : "a settler the host's game names", picked.bench);
+				Hud::Notify(Text::Get(decision.notice));
+				return true;
 			}
 			if (decision.pick == SettlerTransfers::Pick::kRefuse) {
 				++transfersNotAsked;
@@ -9502,15 +9677,17 @@ namespace WorkshopSync
 			picked.hostRuns = runs.value_or(false);
 			picked.settlerShared = settler && settler->shared;
 			picked.settlerCopy = settler && settler->copy;
+			picked.theirs = settler && settler->theirs;
 			return SettlerTransfers::PassesNow(picked, runs.has_value(), settler.has_value());
 		}
 
 		// A pick kept from the engine off the main thread, decided there as PostGive decides a command: dropped if a load came
-		// between, the settler changed or the location is no longer that form; dropped too when the host's game went since
-		// (unless the list was the host's: PickTransfer refuses that with its own notice); else PickTransfer, and where that finds
-		// the game's own path after all, the engine's event sent then, as the hook would have.
+		// between, the settler changed or the location is no longer that form; dropped too when it was workshop mode's Supply
+		// Line or Move at a settlement while the rule handed requests over and the host's game went since (unless the list was
+		// the host's: PickTransfer refuses that with its own notice); else PickTransfer, and where that finds the game's own path
+		// after all, the engine's event sent then, as the hook would have.
 		void PostPick(const RE::NiPointer<RE::TESObjectREFR>& a_npc, RE::BGSLocation* a_location, RE::BGSKeyword* a_keyword, SettlerTransfers::Action a_action,
-			std::uint32_t a_bench, bool a_listedFromHost)
+			std::uint32_t a_bench, bool a_listedFromHost, bool a_askable)
 		{
 			const auto npcId = a_npc->GetFormID();
 			const auto npcBase = a_npc->GetObjectReference();
@@ -9520,7 +9697,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: our player's {} for {:08X} to {:08X} came off the main thread: decided there, at the next frame", Protocol::OpName(SettlerTransfers::OpOf(a_action)),
 					npcId, locationId);
 			}
-			MainThread::Post([npc = a_npc, a_location, a_keyword, a_action, a_bench, a_listedFromHost, npcId, npcBase, locationId, generation] {
+			MainThread::Post([npc = a_npc, a_location, a_keyword, a_action, a_bench, a_listedFromHost, a_askable, npcId, npcBase, locationId, generation] {
 				const auto op = Protocol::OpName(SettlerTransfers::OpOf(a_action));
 				if (generation != loadGeneration.load() || !StillSame(npc.get(), npcId, npcBase, true) ||
 					(a_location && RE::TESForm::GetFormByID(locationId) != a_location)) {
@@ -9530,7 +9707,7 @@ namespace WorkshopSync
 					}
 					return;
 				}
-				if (!a_listedFromHost && !HandsOver()) {
+				if (a_askable && !a_listedFromHost && !HandsOver()) {
 					++transfersNotAsked;
 					settlerDropped.fetch_add(1);
 					REX::INFO("WorkshopSync: our player's {} for {:08X} to {:08X} dropped: the host's game went before the main thread ran it", op, npcId, locationId);
@@ -9548,26 +9725,29 @@ namespace WorkshopSync
 		}
 
 		// The caravan menu's pick, in both games: at a settlement the host's game runs, kept from our game's event and asked of
-		// the host's; everything else goes on as the game has it. On the main thread decided at once; on any other (a menu's
-		// callback may come on the UI's thread, as workshop mode's Accept does) passed on at once only where the view says it
-		// is the game's own, else kept and decided on the main thread (PostPick).
+		// the host's; for another player's NPC (any settlement menu: workshop mode's, a dialogue's, a scene's or a dismissed
+		// companion's), kept from our game's event; everything else goes on as the game has it. On the main thread decided at
+		// once; on any other (a menu's callback may come on the UI's thread, as workshop mode's Accept does) passed on at once
+		// only where the view says it is the game's own, else kept and decided on the main thread (PostPick).
 		void TransferEventHook(const RE::NiPointer<RE::TESObjectREFR>* a_npc, RE::BGSLocation* a_location, RE::BGSKeyword* a_keyword)
 		{
-			const auto action = ActionOfKeyword(a_keyword);
-			if (action != SettlerTransfers::Action::kNone && a_npc && *a_npc) {
+			if (a_npc && *a_npc) {
+				const auto action = ActionOfKeyword(a_keyword);
+				// (a list from the host's settlements is one of workshop mode's: taken here, once, by its own pick)
+				const bool listed = action != SettlerTransfers::Action::kNone && listedFromHost.exchange(false, std::memory_order_acq_rel);
+				const auto bench = OpenBench();
 				if (MainThread::IsMain()) {
-					if ((HandsOver() || listedFromHost.load(std::memory_order_acquire)) &&
-						PickTransfer(**a_npc, a_location, action, OpenBench(), listedFromHost.exchange(false, std::memory_order_acq_rel))) {
+					if (PickTransfer(**a_npc, a_location, action, bench, listed)) {
 						return;
 					}
-				} else {
-					// (a list from the host's settlements always keeps the pick: taken here, once, as the main thread's call would)
-					const auto bench = OpenBench();
-					const bool listed = listedFromHost.exchange(false, std::memory_order_acq_rel);
-					if (!PickPassesNow(**a_npc, a_location, action, bench, listed)) {
-						PostPick(*a_npc, a_location, a_keyword, action, bench, listed);
-						return;
+				} else if (!PickPassesNow(**a_npc, a_location, action, bench, listed)) {
+					bool askable = false;
+					{
+						std::scoped_lock l{ hookViewLock };
+						askable = hookView.HandsOver() && bench != 0 && action != SettlerTransfers::Action::kNone;
 					}
+					PostPick(*a_npc, a_location, a_keyword, action, bench, listed, askable);
+					return;
 				}
 			}
 			originalTransferEvent(a_npc, a_location, a_keyword);
@@ -9978,17 +10158,18 @@ namespace WorkshopSync
 		// our game's form ids); offeredYes: the engine's questions answered yes for them; rosterSent/rosterReports: the host's
 		// game's settlements told, and the lists sent. settlerPosted: jobs and caravan picks the hooks kept from the engine off
 		// the main thread and handed to it; settlerDropped: of those, dropped there (a load, a reference gone, the host gone);
-		// settlerLate: of those, our game's own after all (the engine's event sent then).
+		// settlerLate: of those, our game's own after all (the engine's event sent then); theirsKept: our settlement menus' picks
+		// (workshop mode's, a dialogue's, a scene's) for another player's NPC, kept from our scripts with a notice.
 		std::string ids;
 		for (std::size_t i = 0; i < offeredHere.size() && i < 8; ++i) {
 			ids += std::format("{}{:08X}", i ? "," : "", offeredHere[i]);
 		}
-		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={}",
+		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={}",
 			originalGiveCommand != nullptr, OpenBench(), OpenBench() != 0 && HostRunsSettlement(OpenBench()), commanded ? commanded->GetFormID() : 0, assignsAsked, assignsNotAsked, assignsApplied,
 			assignsRefused, assignsServed, assignsTurnedDown, assignsPaced, originalActorHasKeyword != nullptr, roster.Benches(), roster.Of(OpenBench()).size(), rosterTaken, offeredHere.size(),
 			ids.empty() ? std::string{ "none" } : ids, offeredYes.load(), rosterSent.Benches(), rosterSent.Reports(), originalTransferEvent != nullptr, transfersAsked, transfersNotAsked,
 			transfersApplied, transfersRefused, transfersServed, transfersTurnedDown, hostSettlements.Owned().size(), hostRank.load(), hostRunsOpen.load(), listedAnswers.load(),
-			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate);
+			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept);
 	}
 
 	void OnWelcome(std::uint32_t a_hostId)
@@ -10629,6 +10810,7 @@ namespace WorkshopSync
 		const bool shares = BuiltWalk::Shares(a_host, HostRules::Get());
 		++frameNumber;  // what the grids name is read again (GridNamed)
 		SweepGraveyard(now);
+		SampleEditors(now);
 		if (now >= nextCellLook) {
 			nextCellLook = now + CELL_LOOK_INTERVAL;
 			std::vector<WorkshopCells::Where> attachedNow;
@@ -10749,9 +10931,10 @@ namespace WorkshopSync
 		return packets;
 	}
 
-	void Apply(const Protocol::WorkshopItem& a_item)
+	void Apply(const Protocol::WorkshopItem& a_item, bool a_live)
 	{
 		claimInputAt.store(Clock::now().time_since_epoch().count());
+		NoteWorldEdit(a_item, a_live);
 		inbox.Arrive({ a_item.playerId, a_item.refId }, a_item);
 	}
 
@@ -10855,6 +11038,10 @@ namespace WorkshopSync
 		}
 		sentScraps.Clear();
 		ClearAudit();
+		editorTrail.Clear();
+		editorSampleAt = {};
+		liveEdits.clear();
+		refusedLive.clear();
 		reporter.Clear();
 		mirror.Clear();
 		// The host's settlement figures were the session's: our workshop bar shows our own world's again.
@@ -11151,6 +11338,7 @@ namespace WorkshopSync
 	void OnPlayerLeft(std::uint32_t a_playerId)
 	{
 		mirror.Freeze(a_playerId);
+		editorTrail.Forget(a_playerId);
 		damageMirror.ForgetPlayer(a_playerId);  // their copies stay as wrecked as they were last told
 		// Their pieces count here no more: off our workbenches now, not at the next look.
 		theirResources.Forget(a_playerId);

@@ -254,6 +254,7 @@ workshop.shared.transfer_no_leader = L'host non ha il talento Leader locale: ser
 workshop.shared.transfer_not_hosts = Quel colono non è dell'host: non può essere mandato negli insediamenti dell'host
 workshop.shared.transfer_off = L'host non permette agli amici di mandare i suoi coloni
 workshop.shared.transfer_host_away = L'host non è in questo insediamento: ora i suoi coloni non possono essere mandati
+workshop.shared.send_theirs = Quel PNG è di un altro giocatore: solo il suo gioco può mandarlo in un insediamento
 drops.container_hint = Armi e armature che metti in un contenitore restano solo nel tuo gioco. Per darne una a un amico, lasciala cadere vicino a lui
 drops.not_given = I tuoi amici non possono raccogliere questo oggetto: resta a terra solo nel tuo gioco
 drops.taken_first = Un amico l'ha raccolto prima di te
