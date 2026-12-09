@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T09:37:10+00:00",
+ "updated": "2026-12-09T12:10:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1424,8 +1424,8 @@
    "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "Kill moves play in a friend's game; the rig found a joiner's kill moves aren't sent yet and the replay gives extra XP, being fixed",
+   "stage": 5,
+   "note": "Kill moves play in a friend's game both ways; merged for the next release",
    "pr": 889
   },
   {
@@ -3495,6 +3495,14 @@
    "stage": 7,
    "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 648
+  },
+  {
+   "id": "ijf1h",
+   "title": "Kill moves: a friend's move is refused when our victim copy carries a stale synced-animation mark",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in the kill-move game test; a rare missed replay, the victim still dies"
   },
   {
    "id": "ikwn",
