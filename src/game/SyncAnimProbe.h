@@ -13,6 +13,13 @@
 // from 0x140CE97A0+DB (id 2231428, the actor's idle start, which the AI process's idle code calls from 13 places) and
 // from 0x140CE9A70+3D (id 2231432, a sibling reached through a pointer). Both calls are hooked; the original runs first
 // and the hook only reads.
+//
+// What the rig found (2026-12-08, host alone, three kill moves played by pairidle): the request holds the idle at +48
+// (the TESIdleForm, e.g. 001EF20D PairedKillPistolBash), and both actors carry the bit at ActorState +0C bit 21 from the
+// start. The process data never points at the idle (not at the start, 150 or 700 ms later: CommonLib's currentIdle and
+// lastIdlePlayed and a scan of all of MiddleHighProcessData read none), and Actor's kIsInKillMove stays false. So a kill
+// move is known by the request alone: its idle and its two actors. AIProcess::PlayIdle answered "refused" once for a kill
+// move that did start and kill (00047FBE), so its answer isn't what tells a start; this hook is.
 namespace SyncAnimProbe
 {
 	// At plugin load (one shared trampoline stub), with the dev channel on only: a probe, not for players. False when
