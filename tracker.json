@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T22:47:19+00:00",
+ "updated": "2026-12-09T23:18:24+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4840,6 +4840,14 @@
    "pr": 298
   },
   {
+   "id": "p3wr5",
+   "title": "A dead copy keeps a positive health while its runner's corpse reads below zero",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in a game test"
+  },
+  {
    "id": "p5n9",
    "title": "Corpses settle 110-115 units apart in the two games right after a death (before anyone moves them)",
    "kind": "bug",
@@ -6066,8 +6074,8 @@
    "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
    "kind": "bug",
    "priority": 3,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Merged for 1.0 after a game test: a raised enemy comes back at the host's health",
    "pr": 898
   },
   {
