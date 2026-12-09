@@ -1,6 +1,7 @@
 #include "game/Party.h"
 #include "game/ArmorFrames.h"
 
+#include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
 #include "CatchUpXp.h"
@@ -239,7 +240,7 @@ namespace Party
 			} else if (a_ping.kind == Protocol::PingKind::kItem && Protocol::IsShareableRef(a_ping.target)) {
 				id = a_ping.target;
 			}
-			const auto ref = id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(id) : nullptr;
+			const auto ref = id ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
 			return ref && ref->GetParentCell() && !ref->IsDeleted() && !ref->IsDisabled() ? ref : nullptr;
 		}
 
@@ -628,6 +629,7 @@ namespace Party
 			status.legendaryMult = difficulty.legendaryMult;
 			status.downed = Downed::WaitsForHelp();
 			status.opening = Story::InOpening();
+			status.talkingTo = NpcSync::TalkClaimed();  // only a conversation that is ours (NpcSync, TalkOwner)
 			status.light = player->IsPipboyLightOn();
 			// The kind of menu we are in (the Pip-Boy, paused, a container...), never what it shows: friends' stand-ins of us
 			// raise their Pip-Boy, and show an icon over the head (MenuIcons).
@@ -1184,6 +1186,7 @@ namespace Party
 				Hud::Notify(Text::Format("party.friend_back_up", { { "player", name } }));
 			}
 		}
+		NpcSync::OnPeerTalk(a_status.playerId, a_status.talkingTo);
 		entry.status = a_status;
 		entry.hasStatus = true;
 		RemotePlayers::SetLight(a_status.playerId, a_status.light);
@@ -1276,7 +1279,7 @@ namespace Party
 		if (by == 0) {
 			return;
 		}
-		const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_death.refId);
+		const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_death.refId);
 		const auto base = ref ? ref->GetObjectReference() : nullptr;
 		const auto victim = base ? std::string{ RE::TESFullName::GetFullName(*base) } : std::string{};
 		const auto killer = RemotePlayers::NameOf(by);  // none for our own player: no line for our own kills
@@ -1304,6 +1307,7 @@ namespace Party
 	void OnPlayerLeft(std::uint32_t a_id)
 	{
 		known.erase(a_id);
+		NpcSync::OnPeerGone(a_id);
 		Downed::OnPlayerLeft(a_id);
 		pings.Forget(a_id);
 		if (teleportTarget == a_id) {

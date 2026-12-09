@@ -37,7 +37,7 @@
 . "$RIG/state.sh"
 
 LOOP="movement combat terminals grenades trails workshop bench loot doors quests questactors drops downed pa_vm pa_host churn"
-ALL="preflight cleanup $LOOP reconnect fuzz final"
+ALL="preflight cleanup $LOOP deathdrop reconnect fuzz final"
 only=""; only_set=""; skip=""; churn_min=${SMOKE_CHURN_MIN:-3}; soak_min=""
 while [ $# -gt 0 ]; do
 	case "$1" in --only|--skip|--churn|--soak) [ $# -ge 2 ] || { echo "$1 wants a value"; exit 2; };; esac
@@ -141,8 +141,10 @@ if [ -n "$soak_min" ] && [ -z "$A_RIG_STOPPED" ]; then
 	elif [ $((SECONDS + last / 2)) -lt "$soak_end" ]; then fail "soak: ran as long as asked" "$(( (SECONDS - soak_end) / 60 + soak_min )) min of the $soak_min asked for, with more than half a round ($((last / 120)) min) left"; fi
 fi
 run radiants  step_radiants
+run deathdrop step_death_drop  # once a run, after the loop: kills up to DD_BODIES of Diamond City's guards (console kill) for the rest of the run
 run drops_stay step_drops stay  # opt-in (--only drops_stay): giving an item with the giver staying on it, taken by a press on the giver's stand-in
 run follow    step_follow     # opt-in (--only follow): it sets quest stages for good, on throwaway saves
+run direct    step_direct     # opt-in (--only direct): the VM hosts with join by address on, the host PC joins by the typed address (wrong password refused, the right one waits, the VM lets it in); changes both inis, so back them up first
 run workshop-together step_workshop_together  # opt-in (--only workshop-together): the host's build (quiet + wsfinish: the engine's placed event) reaches a friend in and out of workshop mode at Sanctuary (console placement, SetOwnedByPlayer)
 run sharedws-power step_sharedws_power  # opt-in (--only sharedws-power): the shared workshop's build and wire hand-over, with in-session saves (throwaway saves)
 run sharedws-prereq step_sharedws_prereq  # opt-in (--only sharedws-prereq): a deleted copy stays deleted across cell reloads, a save and a solo load; machinegun turrets shared, their buried copies survive two loads (throwaway saves)
@@ -161,10 +163,14 @@ run sharedws-repair step_sharedws_repair  # opt-in (--only sharedws-repair): the
 run sharedws-store step_sharedws_store  # opt-in (--only sharedws-store): a friend's store of the host's piece as a request (the real Store key and yes/no box), placed back from the host's stored list (throwaway saves)
 run sharedws-preplaced step_sharedws_preplaced  # opt-in (--only sharedws-preplaced): the settlement's own pre-placed pieces (Sanctuary's crops and armor workbench): the host's store taken out in a friend's game, a friend's scrap and store of them asked of the host (the real keys; console SetOwnedByPlayer, throwaway saves: the pieces stay deleted, reload the save before a second run)
 run sharedws-move step_sharedws_move  # opt-in (--only sharedws-move): a friend's move of the host's piece as a request (the host's steps, the request, then the engine's grab behind wsmode grab on; SWS_MOVE_GRAB=0 leaves the grab out; throwaway saves)
+run sharedws-moveclass step_sharedws_moveclass  # opt-in (--only sharedws-moveclass): a friend moves what stands on, what is wired and an actor, and removes a wire (throwaway saves)
 run sharedws-numbers step_sharedws_numbers  # opt-in (--only sharedws-numbers): a friend sees the host's settlement figures (the bar's calls answered, the line said), after the host's generator, turret and bed and after their scrap
 run sharedws-assign step_sharedws_assign  # opt-in (--only sharedws-assign): a friend's job for the host's settler as a request (the real Command and Assign keys; console set-up of the settler and the bed, a throwaway save)
 run sharedws-supply step_sharedws_supply  # opt-in (--only sharedws-supply): a friend sends the host's settler on a supply line as a request (the real Supply Line and Accept keys; console SetOwnedByPlayer, Local Leader and the settler on the host, a throwaway save)
 run sharedws-recruit step_sharedws_recruit  # opt-in (--only sharedws-recruit): a settler the host's game made at run time is seen by a friend as a spawn of the settlers' kind (console: the settler made and AddActorToWorkshopPUBLIC on the host; a throwaway save)
+run sharedws-vendor step_sharedws_vendor  # opt-in (--only sharedws-vendor): a settler given a store is in its vendor faction in the friend's game too, so the friend's barter shows the store (console placement, SetOwnedByPlayer, AddActorToWorkshopPUBLIC and Actor.ShowBarterMenu; throwaway state)
+run sharedws-putaway step_sharedws_putaway  # opt-in (--only sharedws-putaway): a friend's own pieces at a settlement the host owns are put away for the session (culled, walk-through, shown again on leaving; console placement and SetOwnedByPlayer, no saves)
+run sharedws-link step_sharedws_link  # opt-in (--only sharedws-link): a friend's build over a failing link: a late answer matched and adopted, a build asked again after a dropped link (dev net drop) and made once, a piece kept as its own standing through a reconnect (dev wsmode hold; console placement and SetOwnedByPlayer, no saves)
 run companions step_companions  # opt-in (--only companions): recruits and dismisses Dogmeat by console, kills and restarts the VM's game
 run companions_human step_companions_human  # opt-in (--only companions_human): the Companion slot with Codsworth at Sanctuary, by console
 run swap_greeting step_swap_greeting  # opt-in (--only swap_greeting): a look at a conversation beside a companion dismissed in a console swap, the list closed by a real Tab and by the plugin's cancel; the host's game alone
@@ -179,7 +185,9 @@ run rewards   step_rewards    # opt-in (--only rewards): it sets quest stages fo
 run throwables step_throwables  # opt-in (--only throwables): each throwable (found by name) thrown once each way; the watcher's inhand=hung/dropped rise by one each
 run sneak_holster step_sneak_holster  # opt-in (--only sneak_holster): a crouched walk with a pistol drawn, holstered mid-walk; the stand-in walks on
 run slowed_friend step_slowed_friend  # opt-in (--only slowed_friend): a walk with the walker's game slowed alone (console sgtm, then a Jet); the stand-in's stride stays the control's
-run bump      step_bump       # opt-in (--only bump): each player walks dead-centre into the other's stand-in (walkto: real movement); it steps aside and the walk arrives
+run time_speed step_time_speed  # opt-in (--only time_speed): VATS in and out on the real keys, the pause menu over VATS, loading screens (two back to back) and 2 min of play in each game; the time multiplier stays 1 and vsync what the engine set
+run vsync_other_mod step_vsync_other_mod  # opt-in (--only vsync_other_mod): the rig plays another mod that turns vsync off for loading screens (vsync 0 before a coc, put back during it); vsync must be the engine's after the load (FAILs on builds up to 0.26.1)
+run bump      step_bump       # opt-in (--only bump): each player pushes the stick dead-centre into the other's stand-in (real movement); it is let through and the stand-in is solid again after
 run pipboy_hold step_pipboy_hold  # opt-in (--only pipboy_hold): the Pip-Boy opened 4 s and closed, 3 times each way; NPC copies stay held, none let go
 run seats     step_seats      # opt-in (--only seats): the host uses the water pump at Abernathy Farm (console coc and moveto); its stand-in on the VM stands where it stands with no try and no warning, then a look at each way into the pump (dev seat)
 run ambient-talk step_ambient_talk  # opt-in (--only ambient-talk): both games into Diamond City's market by console coc (AMB_CELL), the host's first; the VM's player walks up to a host-run NPC whose copy is in a scene in the VM's game and presses A

@@ -90,6 +90,7 @@ namespace RackDisplays
 		std::map<std::uint32_t, std::vector<RackWeapon>> lists;  // by player
 		std::unordered_map<std::uint64_t, Copy>          copies;  // by RackShare::CopyKey
 		std::unordered_set<std::uint64_t>                unplaceable;
+		std::unordered_set<std::uint32_t>                refusedPlayers;  // players whose list named something no rack shows (said once each)
 		std::unordered_map<std::uint64_t, Clock::time_point> noRackUntil;  // no rack of ours there, or placing failed: not shown until then
 		std::unordered_set<std::uint64_t>                lateSaid;     // copies placed again for a late block, said once each
 		Clock::time_point                                nextPlace{};
@@ -284,8 +285,7 @@ namespace RackDisplays
 
 		RE::ObjectRefHandle PlaceCopy(const RackWeapon& a_entry, RE::TESObjectCELL* a_cell, std::uint32_t a_serial)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_entry.item.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_entry.item.base);
 			if (!object) {
 				return {};
 			}
@@ -360,7 +360,13 @@ namespace RackDisplays
 				return true;
 			}
 			++pickedUp;
-			if (from && Equipment::MayChange(from, OwnGear::Change::kRackCopy) && ItemCopies::TakeOut(from, a_copy.entry.item, 1)) {
+			// An NPC's inventory is worked on only once the engine has the NPC ready and quiet (Equipment::ReadyForItems).
+			const auto holder = from ? from->As<RE::Actor>() : nullptr;
+			const bool ready = !holder || holder->IsPlayerRef() || Equipment::ReadyForItems(holder, "rack copy take-back");
+			if (from && ready && Equipment::MayChange(from, OwnGear::Change::kRackCopy) && ItemCopies::TakeOut(from, a_copy.entry.item, 1)) {
+				if (holder) {
+					Equipment::ItemWorkDone(holder);
+				}
 				++takenBack;
 				REX::WARN("RackDisplays: copy {:08X} of a friend's rack weapon {:08X} was picked up past its block; taken back out of {:08X}", a_copy.refId,
 					a_copy.entry.item.base, from->GetFormID());
@@ -617,6 +623,14 @@ namespace RackDisplays
 						++hidden;
 						continue;
 					}
+					if (const auto form = RE::TESForm::GetFormByID(entry.item.base); form && !RackShare::Receivable(ItemCopies::KindOf(form))) {
+						unplaceable.insert(key);
+						if (refusedPlayers.insert(playerId).second) {
+							REX::WARN("RackDisplays: player {}'s rack list names {:08X}, form type {}, which is no weapon; not shown (said once per player)", playerId, entry.item.base,
+								static_cast<int>(form->GetFormType()));
+						}
+						continue;
+					}
 					if (!ItemCopies::Placeable(entry.item)) {
 						unplaceable.insert(key);
 						++missing;
@@ -717,12 +731,23 @@ namespace RackDisplays
 		}
 	}
 
-	void DiscardCopies()
+	void DiscardCopies(bool a_save)
 	{
 		const auto now = Clock::now();
+		std::uint32_t kept = 0;
 		for (auto it = copies.begin(); it != copies.end();) {
 			const auto gone = it++;
+			// Before a save, a copy on its rack stays there, kept out of the save all the same (SaveGuard::KeepThroughSave),
+			// instead of vanishing for a moment at every save.
+			if (const auto ref = gone->second.ref.get(); a_save && ref && Loose(ref.get()) && RemotePlayers::KeepCopyThroughSave(ref.get())) {
+				++kept;
+				continue;
+			}
 			RemoveCopy(gone, now);
+		}
+		if (kept > 0) {
+			REX::INFO("RackDisplays: {} copy(ies) of friends' rack weapons stay on their racks through the save, kept out of it", kept);
+			return;  // an answer still to come for a copy kept is its own (each is matched by reference and serial)
 		}
 		std::scoped_lock l{ inboxLock };
 		blockedInbox.clear();

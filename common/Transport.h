@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -8,6 +9,10 @@
 // How the server talks to players. Each transport (ENet over UDP, Steam networking) hands out
 // its own peer IDs; the server tells them apart by transport.
 using PeerId = std::uint32_t;
+
+// How long a Steam link stays silent before either side calls it lost (SteamClient, SteamServerTransport; keepalives
+// go every second). A link failure is noticed no sooner than this after the last packet (Encounters::CONTACT_GRACE).
+inline constexpr auto STEAM_TIMEOUT = std::chrono::seconds(20);
 
 struct TransportEvent
 {
@@ -49,4 +54,10 @@ public:
 	// Who the peer is, as the transport itself knows them (a Steam ID), or 0 when it can't say (UDP). A
 	// client can't choose it, so the server keeps each player's budgets under it across reconnects.
 	[[nodiscard]] virtual std::uint64_t Identity(PeerId) const { return 0; }
+
+	// A value that is the same for every connection from one remote address, and 0 when there is none to tell (this
+	// machine, Steam). A UDP peer's password never travels readable and the host decides on it by hand; a source of 0
+	// doesn't need either (nothing readable crosses a wire, or Steam's own connection is private) and is never limited
+	// (common/JoinGuard.h). Salted: never logged or saved, only compared.
+	[[nodiscard]] virtual std::uint64_t Source(PeerId) const { return 0; }
 };

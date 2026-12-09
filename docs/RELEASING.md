@@ -121,7 +121,8 @@ camera and a working Pip-Boy. The bench step needs `bSharedStorage = true` in th
 ini and the session files up with `backup.sh` first: the containers of a settlement the host owns stay its storage in
 the session file); without it, it fails saying so. The questactors step (a shared quest's created creatures paired
 across games: Gun Run's mirelurks at Salem, then a silent quest's, both scenes reached by console placement and walked
-into) needs `sQuests = safe` there too, and fails saying so without it. `tools/rig/hits.sh` is the health check: both players shoot the
+into) needs `sQuests = safe` there too, and fails saying so without it. The deathdrop step, once a run after the loop,
+kills up to two of Diamond City's guards with the console in the game that runs them, for the rest of the run. `tools/rig/hits.sh` is the health check: both players shoot the
 same NPCs, and the two games' health must agree, never rise, and survive a pause menu. Both need the rig held
 (`tools/rig/guard.sh`) and leave no test-placed workshop pieces in the save (`tools/rig/cleanup.sh`).
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
@@ -151,13 +152,27 @@ Library changed, or an ID in `src/` is wrong: look at it before going further.
 
 ## Promotion to the release
 
-The release is the rc that held, not a new build. The soak of the rc's zip is a 90-minute run after the gate passes:
+The release is the rc that held, not a new build. How long the rc is tested depends on the release:
+
+- A **patch release** (`X.Y.Z` with Z above 0: fixes only, the same protocol and session layout as the release before
+  it) is promoted on its gate alone. The gate already runs the end steps (the VM's restart and rejoin, fuzz, the
+  cleanup and the end checks), so a passing gate on the rc's zip is its verdict, written as below with `run=gate`.
+  The 90-minute soak has caught real bugs only in releases with new features or a new protocol (0.8.8, 0.10.0,
+  0.14.0); since it became rounds of the gate it found nothing in a release that the gate had not already found.
+- A **minor or major release** (new features, a new protocol or session layout) gets the soak as well.
+- Which number to raise: a change to the wire protocol or to the session file's layout is always a **minor** (or
+  major) version. Players join each other when their major.minor is the same, whatever the patch, so a patch release
+  must never change either: if `main` holds such a change, the next release is X.Y.0 (a fix that can't wait
+  goes out from a short-lived branch off the last tag). The release bumps `set_version` and `F4MP_VERSION` in `xmake.lua` together (a test checks they
+  match); there is no protocol number to raise.
+
+The soak of the rc's zip is a 90-minute run after the gate passes:
 `SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 90`. It runs the whole standing set's loop
 (movement through the cell churn, every step with its checks, both directions where a step has two) round after round,
 25 to 30 minutes a round (three in 90 minutes), until the 90 minutes are up, then the end steps once: the VM's
 game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the crash logs, the plugin logs'
-new errors and the privacy scan. A failure names its round. The working set's growth from the first combat to each
-churn's end is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
+new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
+churn's end (the host's working set, the VM game's private bytes: Windows trims the VM's working set) is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
 that asserted only that both games were alive); looping the set exercises what players do over the same time. When it
 exits 0 with no crash on either machine and no report against the rc points at a regression, the soak's verdict goes
 in `dist/out/soak-verdict.txt`:
@@ -176,8 +191,9 @@ verdict=PASS
    without the dedicated server) holding the rc's files byte for byte, but for the About page's notes
    (`release-notes.md`, the rc's own in the rc), which become `dist/RELEASE-X.Y.Z.md`: write those notes
    first, it refuses without them. Then their manifest and the
-   `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the soak means
-   publishing by hand, as a deliberate and visible choice.
+   `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the test that the
+   release's kind needs (the gate for a patch, the gate and the soak otherwise) means publishing by hand, as a
+   deliberate and visible choice.
 2. Run the commands it prints: tag the rc's commit `vX.Y.Z`, push the tag, and create the GitHub
    release with `dist/RELEASE-X.Y.Z.md` as the notes (say there that the build is identical to rcN:
    its log still names `rcN`). Both zips go on the release. Commit those notes to the branch afterwards,
@@ -191,6 +207,20 @@ verdict=PASS
    `Nexus-Mods/upload-action`: the old version archived, the mod's version set to match. It needs the
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
+
+## The 1.0 branch
+
+Until 1.0 ships, two lines of work run side by side.
+
+- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
+  (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
+- `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
+  target `next-1.0` and get the same review and rig test as those for `main`.
+
+`next-1.0` is kept in step with `main`. After every merge to `main`, and at the latest after each patch release,
+`main` is merged into `next-1.0` (`git merge --no-ff origin/main`, then push) and any conflict is fixed there.
+Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `next-1.0` like any minor release
+(rc, gate, soak) and then becomes `main`.
 
 ## Notes for testers (put in every rc's notes)
 

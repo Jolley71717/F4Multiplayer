@@ -34,7 +34,9 @@ namespace StageRules
 	inline constexpr std::uint8_t kDebug = 1 << 6;    // a developer's quickstart, which only the console sets (IsDebug): never shared, neither reported nor set from a friend's, and what its script sets is not reported either (QUICKSTART_SETS);
 	                                                  // a quickstart stage 0 is no start-up stage, not run as its quest starts (StartRule, Starting)
 	inline constexpr std::uint8_t kEach = 1 << 7;     // a companion's quest: its script is the owner's (recruits, affinity, perks); a friend's game does only its EACH acts
-	                                                  // (objectives, the world) and marks it done without running it. Bit 7: bit 6 is kDebug's; the byte is full
+	                                                  // (objectives, the world) and marks it done without running it. Bit 7: bit 6 is kDebug's; the byte is full.
+	                                                  // Also a SAFE quest's stages with no companion and no driver, run only by the chooser's game (the
+	                                                  // cult's office scene and strip: DN019JoinCult); a mirror of one makes its HOSTILE calls itself
 	// What a stage does to its own player alone (the Hubologists' rads and extraction chair, their rank's global and bonus
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
@@ -221,7 +223,8 @@ namespace StageRules
 	// start-up stage of BoS100Fight, BoSM01Postquest, DLC01MQ01, DLC04MS02, DLC01Lair and DLC03MQ02Fight; and the last
 	// two's 1, the set-up only their quickstarts set): as plain kMoves rows they were reported, and a friend beside the
 	// player who typed one was offered the trip to a debug marker; the four stage 0s with no row were set at a friend's
-	// with no offer. 204 kDebug rows in all. A kDebug stage is not its quest's start-up stage, and no stage
+	// with no offer. 204 kDebug rows in all, and DN053 0 since Virgil's lab is SAFE's (by hand: the scan can't rule out that
+	// CustomItemQuest's struct sets it, and leaves it out as a stage 0 that is no start-up stage): 205. A kDebug stage is not its quest's start-up stage, and no stage
 	// that starts the quest is judged by it (StartRule). Left unmarked: DN070 5 (the rig's follow step sets it at the host's
 	// console as a friend's stage that moves the player), DLC03MQ04_01 1 (a quickstart by its note, but the way into
 	// DiMA's memories by its script: a SOLO way in, never set from a friend's), BoSM04Postquest 2 ("Warp to Dr. Li", no word of debug), the noted stages that neither
@@ -272,6 +275,8 @@ namespace StageRules
 		{ 0, 0x0229EA, 7, kMoves | kDebug, 0 },  // FadeOutGame (by 10) [a quickstart]
 		{ 0, 0x0229EA, 8, kMoves | kDebug, 0 },  // FadeOutGame (by 10) [a quickstart]
 		{ 0, 0x0229EA, 10, kMoves, 100 },  // MQ203Script.StartQuest: into the memory
+		{ 0, 0x0229EA, 100, 0, 0 },  // starts Amari's voice-over scene, which sets 120 (a SOLO row only: no move)
+		{ 0, 0x0229EA, 120, 0, 0 },  // IntroDone: the memory's paused look (PausedImod) on the screen (a SOLO row only: no move)
 		{ 0, 0x0229EA, 1000, kMoves, 111 },  // MQ203Script.FinishQuest: out of it, back on the lounger
 		{ 0, 0x0229EC, 5, 0, 10 },  // MQ207
 		{ 0, 0x0229EC, 10, 0, 1 },
@@ -471,7 +476,9 @@ namespace StageRules
 		{ 0, 0x07CC61, 100, 0, 1 },  // RR301
 		{ 0, 0x07CC61, 200, 0, 10 },
 		{ 0, 0x07CC61, 210, 0, 20 },
+		{ 0, 0x082579, 250, kPays, 0 },  // MS13NelsonDies: 2000 caps (a radiant's run: RadiantRules::Entry::kill)
 		{ 0, 0x084E40, 400, kPays, 0 },  // MS13MarowskiRevenge: caps
+		{ 0, 0x08806F, 310, kPays, 0 },  // MS13PaulDies: caps to Darcy (a radiant's run: RadiantRules::Entry::kill)
 		{ 0, 0x0986C7, 0, kMoves | kDebug, 20 },  // InstM01: MoveTo InstM03Playtest1 [a quickstart]
 		{ 0, 0x0986C7, 35, kPays, 0 },
 		{ 0, 0x099848, 90, kPays, 0 },  // MinRecruit02
@@ -496,6 +503,7 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 3, kMoves | kDebug, 20 },  // MoveTo BoSM04VirgilQuickstartMarker [a quickstart]
 		{ 0, 0x0ADCE5, 4, kMoves | kDebug, 20 },  // MoveTo BoSMQuickstartMarker [a quickstart]
+		{ 0, 0x0ADCE7, 0, kDebug, 0 },  // DN053: MoveTo MQ204VirgilInteriorMarkerRef, Virgil and the player (no start-up stage; nothing the scan follows sets it but, maybe, CustomItemQuest's struct) [a quickstart, by hand]
 		{ 0, 0x0AE44C, 200, 0, 10 },  // DN029SecondWaveB
 		{ 0, 0x0AE44C, 500, 0, 30 },
 		{ 0, 0x0AE51C, 0, kMoves | kBridge, 60 },  // BoS301
@@ -564,6 +572,12 @@ namespace StageRules
 		{ 0, 0x0C30DC, 0, kMoves | kBridge, 20 },  // BosR02
 		{ 0, 0x0C3309, 91, kMoves | kPays, 0 },  // MQ101SanctuaryHills: the same
 		{ 0, 0x0C3309, 500, kMoves | kPays, 0 },
+		{ 0, 0x0C5093, 400, kEach, 0 },  // DN019JoinCult: the leader's office scene (StartOfficeScene), the chooser's [by hand]
+		{ 0, 0x0C5093, 500, kEach, 0 },  // the cult turned on the player (HOSTILE: turned here all the same) and the office scene; EACH: objective 10 [by hand]
+		{ 0, 0x0C5093, 600, kEach, 0 },  // everything the player carries given to the leader (RemoveAllItems) and the office scene: the chooser's alone [by hand]
+		{ 0, 0x0C5093, 700, kPays, 0 },  // 500 caps paid to Thomas for the door [by hand]
+		{ 0, 0x0C5093, 710, kEach, 0 },  // Thomas threatened: sets 720, which sets 400 (the office scene) [by hand]
+		{ 0, 0x0C5093, 720, kEach, 0 },  // sets 400 (the office scene) [by hand]
 		{ 0, 0x0C8675, 0, kMoves | kBridge, 60 },  // BoSR03
 		{ 0, 0x0C9B0B, 10, kDebug, 0 },  // MQ00 [a quickstart]
 		{ 0, 0x0C9B0B, 30, kDebug, 0 },  // [a quickstart]
@@ -763,6 +777,22 @@ namespace StageRules
 		{ 2, 0x002833, 1, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
 		{ 2, 0x002833, 2, kMoves | kDebug, 20 },  // MoveTo DLC01MQ04HagenStart [a quickstart]
 		{ 2, 0x002833, 3, kMoves | kDebug, 20 },  // MoveTo CodsworthTalkMarker [a quickstart]
+		// Automatron's Rogue Robot jobs, shared by their run (RadiantRules::TRIGGERED; tools/questscan.ps1 -Companion
+		// -Quests DLC01MQPostQuestRadiant, checked by hand). Their 20 hands the job out: the robot's or its victim's first
+		// line, the objective shown and DLC01PlayerOnRadiant set (EACH's acts); the scenes' and travellers' 20 also sends
+		// the current companion's affinity event, the owner's companion's alone (kEach). The assaults' 40 (the attackers
+		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
+		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
+		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
+		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
+		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x008508, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
 		{ 3, 0x000801, 2, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartLockerRoomEntrance (by DLC04MQ01Gauntlet 6) [a quickstart]
@@ -1050,8 +1080,15 @@ namespace StageRules
 	// out (inside*) is set in a game that is in the memory (its way in done here, by the player's own lounger or a
 	// version before this), whatever else: live or caught up, near or far; it brings the player out onto the lounger and
 	// gives the controls back. In a game that isn't, it is skipped as the way in is (it would sit the player on the
-	// lounger, play the memory's exit and set MQ204 10, which comes from the friend's game anyway). Sorted by file, quest
-	// and stage.
+	// lounger, play the memory's exit and set MQ204 10, which comes from the friend's game anyway). Two of the memory's own
+	// stages are the lounger player's too (own): StartQuest sets 100, which starts Amari's voice-over scene, which sets 120,
+	// whose IntroDone pauses the first memory with its look (MQ203Script.PauseMemoryScenes(MemoryA, true, true): Apply
+	// PausedImod, the blur). Only PauseMemoryScenes(.., false, true), when the player walks into a memory's trigger
+	// (StartMemory), and the way out (FinishQuest) remove it. Shared, they ran in the friend's game too, which never walks the
+	// memory nor runs its way out (skipped, above): the friend's screen stayed blurred for good (Nexus, 2026-12). So neither is
+	// set from a friend's game; MQ203 starts there at its 20 instead (tools/questscan.ps1 -Imods: every shared stage that puts
+	// an image-space effect on the screen; of the memories' only these two hold one that the way out takes off, and
+	// tests/StageRulesTests.cpp checks each of the list against these rows). Sorted by file, quest and stage.
 	//
 	// The Memory Den's own memory (FFGoodneighbor01, Irma's lounger, before Nick is found) is the same pattern with its way
 	// out unshared. 30 (the player sits down: the lounger's alias, DefaultAliasOnActivate) takes the movement, the menus and
@@ -1101,6 +1138,8 @@ namespace StageRules
 		{ 0, 0x0229E9, 200, 0, 0, 0, 0 },                    // starts the scene MQ202_010_MemoryLounger, a phase of which sets 300
 		{ 0, 0x0229E9, 300, 0, 0, 0, 0 },                    // the lounger: sets MQ203 10 (and starts Nick's talk after the memory)
 		{ 0, 0x0229EA, 10, 0, 0, 0, 0 },                     // MQ203Script.StartQuest: into Kellogg's memory, the Pip-Boy, weapons and talk taken
+		{ 0, 0x0229EA, 100, 0, 0, 0, 0, true },              // (StartQuest) Amari's voice-over scene: sets 120
+		{ 0, 0x0229EA, 120, 0, 0, 0, 0, true },              // IntroDone: PauseMemoryScenes(MemoryA, true, true) puts PausedImod on the screen
 		{ 0, 0x0229EA, 1000, 0x0229EA, 10, 0x0229E9, 160 },  // MQ203Script.FinishQuest: out of it onto the lounger, all given back
 		{ 0, 0x108EC0, 30, 0, 0, 0, 0 },                     // FFGoodneighbor01: the player sat in the den's lounger, controls taken, the lounger scene (sets 40)
 		{ 0, 0x108EC0, 40, 0, 0, 0, 0 },                     // MemorySequence 10: into the memory
@@ -1261,8 +1300,9 @@ namespace StageRules
 	//
 	// The memory's own stages (a row's stages up to memoryTo) are its player's alone the other way too: a game whose way in
 	// isn't done never reports one that it did by itself (OthersMemory). There the quest runs only because a friend's stage
-	// started it, and its stages' scripts start that game's own copies of the memory's scenes (MQ203 100 Amari's
-	// voice-over, 120 IntroDone, 140 InitializeAllScenes, the walk's MakeMemoryVisible; MQ204 10 Amari's wake-up scene).
+	// started it, and its stages' scripts start that game's own copies of the memory's scenes (MQ203 140
+	// InitializeAllScenes, the walk's MakeMemoryVisible; MQ204 10 Amari's wake-up scene; up to 0.29.8 MQ203 100 Amari's
+	// voice-over and 120 IntroDone too, SOLO since: 120 left the memory's paused look on that game's screen).
 	// They run with nobody in them and set the memory's next stages on their own clock. A rig run had a friend's game set
 	// MQ203 120 about 9 s after the host's 100, and 320, 420 and 520 about 4 s after the host's 300, 400 and 500: past the
 	// 3 s in which a stage counts as a script's reaction to a friend's, so they were reported, and the lounger player's game
@@ -4345,6 +4385,65 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 6 },  // BoSM04 255 <- Inst307Fight 6
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 7 },  // BoSM04 255 <- Inst307Fight 7
 		{ 0, 0x0ADCE5, 255, 0, 0x174029, 8 },  // BoSM04 255 <- Inst307Fight 8
+		{ 0, 0x0ADCE7, 10, 0, 0x043275, 1 },  // DN053 10 <- RR303 1
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 2 },  // DN053 10 <- DN084 2
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 4 },  // DN053 10 <- DN084 4
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 6 },  // DN053 10 <- DN084 6
+		{ 0, 0x0ADCE7, 10, 0, 0x06D646, 8 },  // DN053 10 <- DN084 8
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 0 },  // DN053 10 <- BoSM04 0
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 1 },  // DN053 10 <- BoSM04 1
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 2 },  // DN053 10 <- BoSM04 2
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 3 },  // DN053 10 <- BoSM04 3
+		{ 0, 0x0ADCE7, 10, 0, 0x0ADCE5, 4 },  // DN053 10 <- BoSM04 4
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 1 },  // DN053 10 <- RR304 1
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 20 },  // DN053 10 <- RR304 20
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 25 },  // DN053 10 <- RR304 25
+		{ 0, 0x0ADCE7, 10, 0, 0x142FD3, 30 },  // DN053 10 <- RR304 30
+		{ 0, 0x0ADCE7, 10, 0, 0x145722, 0 },  // DN053 10 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 0 },  // DN053 10 <- Inst307Fight 0
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 1 },  // DN053 10 <- Inst307Fight 1
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 2 },  // DN053 10 <- Inst307Fight 2
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 3 },  // DN053 10 <- Inst307Fight 3
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 4 },  // DN053 10 <- Inst307Fight 4
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 5 },  // DN053 10 <- Inst307Fight 5
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 6 },  // DN053 10 <- Inst307Fight 6
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 7 },  // DN053 10 <- Inst307Fight 7
+		{ 0, 0x0ADCE7, 10, 0, 0x174029, 8 },  // DN053 10 <- Inst307Fight 8
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 0 },  // DN053 20 <- BoSM04 0
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 1 },  // DN053 20 <- BoSM04 1
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 2 },  // DN053 20 <- BoSM04 2
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 3 },  // DN053 20 <- BoSM04 3
+		{ 0, 0x0ADCE7, 20, 0, 0x0ADCE5, 4 },  // DN053 20 <- BoSM04 4
+		{ 0, 0x0ADCE7, 31, 0, 0x145722, 0 },  // DN053 31 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 50, 0, 0x145722, 0 },  // DN053 50 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 51, 0, 0x145722, 0 },  // DN053 51 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 52, 0, 0x145722, 0 },  // DN053 52 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 55, 0, 0x145722, 0 },  // DN053 55 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 60, 0, 0x145722, 0 },  // DN053 60 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 61, 0, 0x145722, 0 },  // DN053 61 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 62, 0, 0x145722, 0 },  // DN053 62 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 63, 0, 0x145722, 0 },  // DN053 63 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 64, 0, 0x145722, 0 },  // DN053 64 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 65, 0, 0x145722, 0 },  // DN053 65 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 66, 0, 0x145722, 0 },  // DN053 66 <- BoSM04Postquest 0
+		{ 0, 0x0ADCE7, 255, 0, 0x043275, 1 },  // DN053 255 <- RR303 1
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 2 },  // DN053 255 <- DN084 2
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 4 },  // DN053 255 <- DN084 4
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 6 },  // DN053 255 <- DN084 6
+		{ 0, 0x0ADCE7, 255, 0, 0x06D646, 8 },  // DN053 255 <- DN084 8
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 1 },  // DN053 255 <- RR304 1
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 20 },  // DN053 255 <- RR304 20
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 25 },  // DN053 255 <- RR304 25
+		{ 0, 0x0ADCE7, 255, 0, 0x142FD3, 30 },  // DN053 255 <- RR304 30
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 0 },  // DN053 255 <- Inst307Fight 0
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 1 },  // DN053 255 <- Inst307Fight 1
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 2 },  // DN053 255 <- Inst307Fight 2
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 3 },  // DN053 255 <- Inst307Fight 3
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 4 },  // DN053 255 <- Inst307Fight 4
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 5 },  // DN053 255 <- Inst307Fight 5
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 6 },  // DN053 255 <- Inst307Fight 6
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 7 },  // DN053 255 <- Inst307Fight 7
+		{ 0, 0x0ADCE7, 255, 0, 0x174029, 8 },  // DN053 255 <- Inst307Fight 8
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 0 },  // BoS301 10 <- BoS302 0
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 1 },  // BoS301 10 <- BoS302 1
 		{ 0, 0x0AE51C, 10, 0, 0x0B9F9D, 2 },  // BoS301 10 <- BoS302 2
@@ -7710,7 +7809,7 @@ namespace StageRules
 	// settling with Clarke), which stay passed. So do FFBunkerHill03's prisoners' stages below its 200, which is set only
 	// once each prisoner is rescued or killed: one prisoner rescued there may be killed here. Which stages follow is read
 	// by hand (NEXT in tools/questscan.cs, with why); tools/questscan.ps1 -GoesBack finds the go-backs and lists those
-	// with nothing following (28 of the 39) and any not read by hand (no row). What it cannot see is said there: a lower
+	// with nothing following (28 of the 41) and any not read by hand (no row). What it cannot see is said there: a lower
 	// stage that play sets after a higher one with no stage's script between them has no row. Sorted by file, quest, the
 	// higher stage, the lower and the one that follows.
 	struct GoBack
@@ -7767,6 +7866,12 @@ namespace StageRules
 		{ 0, 0x043275, 11200, 900, 1275 },  // RR303: 11200 sets 900, then 1275 follows
 		{ 0, 0x043275, 11200, 900, 1300 },  // RR303: 11200 sets 900, then 1300 follows
 		{ 0, 0x043275, 11200, 900, 1400 },  // RR303: 11200 sets 900, then 1400 follows
+		{ 0, 0x0684D0, 140, 20, 50 },  // DN123: 140 sets 20, then 50 follows
+		{ 0, 0x0684D0, 140, 20, 60 },  // DN123: 140 sets 20, then 60 follows
+		{ 0, 0x0684D0, 140, 20, 61 },  // DN123: 140 sets 20, then 61 follows
+		{ 0, 0x0684D0, 140, 20, 110 },  // DN123: 140 sets 20, then 110 follows
+		{ 0, 0x0684D0, 150, 20, 110 },  // DN123: 150 sets 20, then 110 follows
+		{ 0, 0x0684D0, 150, 20, 140 },  // DN123: 150 sets 20, then 140 follows
 		{ 1, 0x004F2C, 300, 200, 240 },  // DLC03MQPostQuest: 300 sets 200, then 240 follows
 		{ 1, 0x004F2C, 300, 200, 255 },  // DLC03MQPostQuest: 300 sets 200, then 255 follows
 		{ 3, 0x000800, 810, 400, 500 },  // DLC04MQ00: 810 sets 400, then 500 follows
@@ -7798,7 +7903,19 @@ namespace StageRules
 	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and 5 would show its 120 again on a
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
-	// the lower one itself. Read by hand. Sorted by file, quest, the higher stage and the stage.
+	// the lower one itself.
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
+	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
+	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
+	// that game for the whole job (the rig, 2026-11-28: both players at the box). Taken until 200 (the job done: its 500
+	// clears the global, and a 20 after it would leave it at 1). The scenes and the travellers have no 30.
+	// Join the Cult (DN019JoinCult): the door to the amphitheater paid for (700) or threatened open (710) sets 720, whose script
+	// sets 400, the leader's office scene; the leader's answer in it is 500 (the cult turned on the player) or 600 (everything
+	// the player carries given to him). In a friend's game that took the 720 both would be passed as behind it (the rig,
+	// 2026-12-01: the host's 600 and 500 never reached the VM). The quest never completes and neither answer is taken back, so
+	// no stage ends the rows (NO_UNTIL).
+	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
 		std::uint8_t  file;   // File
@@ -7807,17 +7924,27 @@ namespace StageRules
 		std::uint16_t stage;  // ...this lower one,
 		std::uint16_t until;  // ...as long as this stage, higher than both, isn't done here
 	};
+	inline constexpr std::uint16_t NO_UNTIL = 0xFFFF;  // SetAfter::until: no stage ends the row (no quest stage is 0xFFFF)
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 0, 0x0C5093, 720, 500, NO_UNTIL },  // DN019JoinCult: the door paid for or threatened open (720 sets 400, the office scene), then
+		{ 0, 0x0C5093, 720, 600, NO_UNTIL },  // the leader's answer in it: 500 (the cult turned on the player) or 600 (everything given)
+		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box
+		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
+		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
+		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
 	// isn't done here yet. Settled here, then, only once it is done here (QuestSync's IsSettled). a_done(stage) says whether
-	// that stage of the same quest is done in this game.
+	// that stage of the same quest is done in this game. Never for a quest that doesn't run here (a_running): its higher
+	// stage done says it ran and stopped, and the lower stage set now would start it again with nothing of the run (an
+	// assault's 20 waiting in the queue as its run was stopped here, its 1000 done: DLC01PlayerOnRadiant set to 1 by an
+	// empty job). Passed then as before, behind the quest's current stage.
 	template <class Done>
-	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Done&& a_done)
+	[[nodiscard]] inline bool SetAfterHigher(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_running, Done&& a_done)
 	{
-		return std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
+		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
 	}
@@ -8182,7 +8309,9 @@ namespace StageRules
 		{ 0, 0x0ABF55, 500 },  // DN029FirstWave
 		{ 0, 0x0AC7B3, 20 }, { 0, 0x0AC7B3, 25 }, { 0, 0x0AC7B3, 30 }, { 0, 0x0AC7B3, 200 },  // Inst306
 		{ 0, 0x0ADCA6, 400 }, { 0, 0x0ADCA6, 450 },  // DN029SecondWaveA
-		{ 0, 0x0ADCE5, 0 }, { 0, 0x0ADCE5, 1 }, { 0, 0x0ADCE5, 2 }, { 0, 0x0ADCE5, 3 }, { 0, 0x0ADCE5, 4 },  // BoSM04
+		{ 0, 0x0ADCE5, 0 }, { 0, 0x0ADCE5, 1 }, { 0, 0x0ADCE5, 2 }, { 0, 0x0ADCE5, 3 }, { 0, 0x0ADCE5, 4 }, { 0, 0x0ADCE5, 11 }, { 0, 0x0ADCE5, 105 },  // BoSM04
+		{ 0, 0x0ADCE5, 255 },
+		{ 0, 0x0ADCE7, 63 }, { 0, 0x0ADCE7, 64 }, { 0, 0x0ADCE7, 80 }, { 0, 0x0ADCE7, 100 },  // DN053
 		{ 0, 0x0AE44C, 500 }, { 0, 0x0AE44C, 1000 },  // DN029SecondWaveB
 		{ 0, 0x0AE51C, 0 }, { 0, 0x0AE51C, 1 }, { 0, 0x0AE51C, 2 }, { 0, 0x0AE51C, 3 }, { 0, 0x0AE51C, 4 }, { 0, 0x0AE51C, 65 }, { 0, 0x0AE51C, 75 },  // BoS301
 		{ 0, 0x0AE51C, 76 }, { 0, 0x0AE51C, 90 }, { 0, 0x0AE51C, 170 }, { 0, 0x0AE51C, 255 },
@@ -8205,6 +8334,7 @@ namespace StageRules
 		{ 0, 0x0BDB04, 0 }, { 0, 0x0BDB04, 15 }, { 0, 0x0BDB04, 20 }, { 0, 0x0BDB04, 40 }, { 0, 0x0BDB04, 50 }, { 0, 0x0BDB04, 100 }, { 0, 0x0BDB04, 180 },  // MinDefendCastle
 		{ 0, 0x0BDB04, 200 },
 		{ 0, 0x0C30DC, 0 }, { 0, 0x0C30DC, 10 }, { 0, 0x0C30DC, 40 }, { 0, 0x0C30DC, 50 },  // BosR02
+		{ 0, 0x0C5093, 650 },  // DN019JoinCult
 		{ 0, 0x0C8675, 0 },  // BoSR03
 		{ 0, 0x0CF3E2, 0 },  // BoSR04
 		{ 0, 0x0CF3E3, 10 }, { 0, 0x0CF3E3, 20 },  // BoSR04_AO_Scribe
@@ -8373,7 +8503,7 @@ namespace StageRules
 		return std::ranges::binary_search(SETS_ANOTHER, key, {}, [](const Setter& a_setter) { return std::tuple{ a_setter.file, a_setter.quest, a_setter.stage }; });
 	}
 
-	// What a friend's game does for a companion quest's kEach stage in place of its script: the half of it that is the
+	// What a friend's game does for a companion quest's kEach stage (or one of the chooser's, DN019JoinCult's) in place of its script: the half of it that is the
 	// world's and the journal's, not the owner's companion's. Read off the stage fragments by hand
 	// (tools/questscan.ps1 -Companion lists them), in the order they run.
 	enum class Act : std::uint8_t
@@ -8428,6 +8558,9 @@ namespace StageRules
 		{ 0, 0x027411, 255, Act::kComplete, NO_ALIAS, 0, 130 },
 		{ 0, 0x027411, 255, Act::kTake, 8 },  // COMMacBCure
 		{ 0, 0x027411, 255, Act::kCompleteQuest },
+		// The cult (DN019JoinCult, SAFE's): the leader's office scene plays in the chooser's game alone, and what the
+		// player gives him or pays Thomas is the chooser's; 500's objective is both players'.
+		{ 0, 0x0C5093, 500, Act::kComplete, NO_ALIAS, 0, 10 },
 		{ 0, 0x16454E, 200, Act::kComplete, NO_ALIAS, 0, 150 },  // COMCurieQuest
 		{ 0, 0x16454E, 200, Act::kShow, NO_ALIAS, 0, 200 },
 		{ 0, 0x16454E, 300, Act::kComplete, NO_ALIAS, 0, 200 },
@@ -8448,6 +8581,17 @@ namespace StageRules
 		{ 0, 0x16454E, 600, Act::kCompleteQuest },
 		{ 0, 0x1666C5, 255, Act::kComplete, NO_ALIAS, 0, 50 },  // COMCaitQuest
 		{ 0, 0x1666C5, 255, Act::kCompleteQuest },
+		// Automatron's Rogue Robot scenes and travellers (RadiantRules::TRIGGERED): their 20 shows the job and marks the
+		// player on one (DLC01PlayerOnRadiant, which keeps Ada's next job from being handed out and its 500 clears); the
+		// affinity event it also sends is the owner's companion's. The assaults' 20 and every 200 are plain stages.
+		{ 2, 0x003E8F, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene01
+		{ 2, 0x003E8F, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },  // DLC01PlayerOnRadiant
+		{ 2, 0x003E90, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel01
+		{ 2, 0x003E90, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x008508, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantTravel02
+		{ 2, 0x008508, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
+		{ 2, 0x00D5FC, 20, Act::kShow, NO_ALIAS, 0, 100 },  // DLC01MQPostQuestRadiantScene02
+		{ 2, 0x00D5FC, 20, Act::kGlobal, NO_ALIAS, 0x002E14, 1 },
 	};
 
 	// Which game drives a companion's quest: the one whose own scripts took it on, which runs every stage of it with its
@@ -8871,6 +9015,32 @@ namespace StageRules
 		return rule && (rule->flags & kEach);
 	}
 
+	// The quest's kEach stages, ascending (RULES is sorted: one range looked up, not the whole table walked).
+	inline std::vector<std::uint16_t> EachStages(File a_file, std::uint32_t a_quest)
+	{
+		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest };
+		const auto proj = [](const Rule& a_rule) { return std::tuple{ a_rule.file, a_rule.quest }; };
+		const auto [first, last] = std::ranges::equal_range(RULES, key, {}, proj);
+		std::vector<std::uint16_t> out;
+		for (auto it = first; it != last; ++it) {
+			if (it->flags & kEach) {
+				out.push_back(it->stage);
+			}
+		}
+		return out;
+	}
+
+	// The objective a stage's EACH acts show (kShow), if any.
+	inline std::optional<std::uint16_t> ShownBy(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (const auto& each : EachOf(a_file, a_quest, a_stage)) {
+			if (each.act == Act::kShow) {
+				return static_cast<std::uint16_t>(each.value);
+			}
+		}
+		return std::nullopt;
+	}
+
 	// The console lines an act is done by, given the ids it reads resolved in this game: the quest, the reference (its
 	// alias's, or form's), the form (kKill's actor base, kTake's item base), and the XP (kXp: the global's value). None for
 	// one done another way (kGlobal: the global's value written; kNewBody: NewBodyRemove, NewBodyReset and NewBodyAfter) or that can't be
@@ -9116,6 +9286,8 @@ namespace StageRules
 		{ 0, 0x0ADCE5, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x0ADCE5, 4, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
+		{ 0, 0x0ADCE7, 90, 0, 0x0ADDF7, kSetEnemy },  // DN053: SetEnemy VirgilFaction PlayerFaction
+		{ 0, 0x0ADCE7, 91, 0, 0x0ADDF7, kSetEnemy },  // SetEnemy VirgilFaction PlayerFaction (by 90)
 		{ 0, 0x0AE51C, 1, 0, 0x091895, kSetEnemy },  // BoS301: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0AE51C, 3, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
@@ -9128,6 +9300,7 @@ namespace StageRules
 		{ 0, 0x0B9F9D, 1, 0, 0x091895, kSetEnemy },  // BoS302: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0B9F9D, 255, 0, 0x05DE41, kSetPlayerEnemy },  // SetPlayerEnemy BrotherhoodofSteelFaction (by BoSDansePostGame 20)
+		{ 0, 0x0C5093, 500, 0, 0x0C518D, kSetEnemy },  // DN019JoinCult: SetEnemy DN019CultistFaction PlayerFaction (by dn019script.SetCultistHostility) [by editor ID]
 		{ 0, 0x0C9B0B, 10, 0, 0x05DE41, kSetEnemy },  // MQ00: SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 30, 0, 0x0994F6, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
 		{ 0, 0x0C9B0B, 40, 0, 0x05E558, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]

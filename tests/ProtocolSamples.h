@@ -96,6 +96,7 @@ namespace ProtocolSamples
 		a.gaitRate = static_cast<std::uint8_t>(200 - a_seed);
 		a.aimPitch = static_cast<std::int8_t>(-41 + static_cast<int>(a_seed));
 		a.sentMs = 0x7A3B0000u + a_seed * 50;
+		a.life = a_seed % 2 == 1 ? ActorLife::kDown : ActorLife::kUp;
 		return a;
 	}
 
@@ -110,6 +111,7 @@ namespace ProtocolSamples
 		h.world.containerFrom = 77;
 		h.identity = 0xFEDCBA9876543210ull;
 		h.plugins = { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp" };
+		h.proof.assign(PROOF_SIZE, 0xA5);
 		return h;
 	}
 
@@ -167,6 +169,8 @@ namespace ProtocolSamples
 		s.push_back({ "Welcome", Encode(Welcome{ 9, 0x1122334455667788ull, true, true, SessionRules{ .revive = true, .bleedOutSeconds = 60, .maxRevives = 2, .realTimeVats = false } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomeNpcLevelHost", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kHost } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomeNpcLevelOwn", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kOwn } }), D(DecodeWelcome), false });
+		s.push_back({ "WelcomePerPlayerLoot", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .perPlayerLoot = true }, 2 }), D(DecodeWelcome), false });
+		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
 		s.push_back({ "Reject", Encode(Reject{ "Server is full" }), D(DecodeReject), false });
@@ -185,6 +189,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportDamage, MT::kActorDamaged }) {
 			s.push_back({ "ActorHealth damage", Encode(ActorHealth{ REF_A, 0.25f, 7, 3 }, type), D(DecodeActorHealth) });
+			s.push_back({ "ActorHealth damage by an NPC", Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .playerId = 3, .byKind = BlowBy::kNpc, .by = REF_B }, type), D(DecodeActorHealth) });
 		}
 		for (const auto type : { MT::kReportDamageAnswer, MT::kDamageAnswer }) {
 			s.push_back({ "DamageAnswer", Encode(DamageAnswer{ REF_A, 7, 3, DamageAnswer::Why::kHeldTooLong, 0.25f }, type), D(DecodeDamageAnswer) });
@@ -240,6 +245,10 @@ namespace ProtocolSamples
 			PlayerStatus inPipboy{ 3, 0x0001D5E0, 0x0001A2B3, 87, 42 };
 			inPipboy.menu = MenuKind::kPipboy;
 			s.push_back({ "PlayerStatus(menu)", Encode(inPipboy, type), D(DecodePlayerStatus) });
+			PlayerStatus talking{ 3, 0x0001D5E0, 0x0001A2B3, 87, 42 };
+			talking.menu = MenuKind::kTalking;
+			talking.talkingTo = REF_A;
+			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
 			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3 }, type), D(DecodeWorldTime) });
@@ -279,6 +288,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportNpcEquipment, MT::kNpcEquipment }) {
 			s.push_back({ "NpcEquipment", Encode(NpcEquipment{ 2, REF_A, { 0x00024F55, 0x000B3F4E } }, type), D(DecodeNpcEquipment) });
 			s.push_back({ "NpcEquipment(robot, in a frame)", Encode(NpcEquipment{ 2, REF_A, { 0x00024F55 }, true, { { 0x0100A1B2, 0, 1 }, { 0x0100A1B3, 2, 0 } }, 0x0002DB1A }, type), D(DecodeNpcEquipment) });
+			s.push_back({ "NpcEquipment(rolled gear)", Encode(NpcEquipment{ .playerId = 2, .refId = REF_A, .items = { 0x00024F55, 0x000B3F4E }, .rolledRead = true, .carried = { 0x0001F66B }, .mods = { { 0x00024F55, 4, { { 0x0100A1B2, 0, 1 } } } }, .counts = { { 0x0001F66B, 2 } } }, type), D(DecodeNpcEquipment) });
 		}
 		for (const auto type : { MT::kReportNpcIdentity, MT::kNpcIdentity }) {
 			NpcIdentity roll{ .playerId = 2, .refId = REF_A, .originalBase = 0x0002A1B4, .level = 21, .flags = NpcIdentity::kLegendary, .mask = 0b0000'1000'1001 };
@@ -287,6 +297,7 @@ namespace ProtocolSamples
 			roll.templates[7] = 0x0002A1B5;
 			s.push_back({ "NpcIdentity", Encode(roll, type), D(DecodeNpcIdentity) });
 			s.push_back({ "NpcIdentityFactions", Encode(NpcIdentity{ .playerId = 2, .refId = RUNTIME_REF, .level = 8, .flags = NpcIdentity::kFactions, .factions = { { 0x0001BCC0, 0 }, { 0x00058302, 1 } } }, type), D(DecodeNpcIdentity) });
+			s.push_back({ "NpcIdentityVendor", Encode(NpcIdentity{ .playerId = 2, .refId = REF_A, .flags = NpcIdentity::kVendorFactions, .factions = { { 0x0006E7A1, 0 } } }, type), D(DecodeNpcIdentity) });
 		}
 		{
 			NpcIdentity roll{ .playerId = 2, .refId = REF_A, .originalBase = 0x0002A1B4, .level = 21, .mask = 0b0000'0000'0001 };
@@ -366,7 +377,10 @@ namespace ProtocolSamples
 		s.push_back({ "HostInfoRequest", Encode(HostInfoRequest{}), D(DecodeHostInfoRequest) });
 		s.push_back({ "Removed", Encode(Removed{ RemovedReason::kBanned }), D(DecodeRemoved) });
 		s.push_back({ "HostInfo", Encode(HostInfo{ true, true, HostResult::kDone, HostAction::kBan, 2,
-			{ { 0x1111222233334444ull, "~3fa2c1", "\xD0\x9D\xD0\xB5\xD0\xB9\xD1\x82", 1792000000 }, { 0x5555666677778888ull, "~0b1c2d", "", 1792000100 } } }), D(DecodeHostInfo) });
+			{ { 0x1111222233334444ull, "~3fa2c1", "\xD0\x9D\xD0\xB5\xD0\xB9\xD1\x82", 1792000000 }, { 0x5555666677778888ull, "~0b1c2d", "", 1792000100 } },
+			{ { 7, "Alice" }, { 9, "ÐÐµÐ¹Ñ" } } }), D(DecodeHostInfo) });
+		s.push_back({ "Challenge", Encode(Challenge{ std::vector<std::uint8_t>(CHALLENGE_SALT_SIZE, 0x11), std::vector<std::uint8_t>(CHALLENGE_NONCE_SIZE, 0x22) }), D(DecodeChallenge) });
+		s.push_back({ "JoinWait", Encode(JoinWait{}), D(DecodeJoinWait) });
 		s.push_back({ "LoadOrder", Encode(LoadOrder{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" }, { "HDTextures.esm" } }), D(DecodeLoadOrder) });
 		for (const auto type : { MT::kReportDrop, MT::kDropPlaced }) {
 			s.push_back({ "Drop", Encode(MakeDrop(), type), D(DecodeDroppedItem) });
@@ -452,6 +466,7 @@ namespace ProtocolSamples
 		s.push_back({ "StorageRefusal", Encode(StorageRefusal{ REF_A, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kNotHeld }), D(DecodeStorageRefusal) });
 		s.push_back({ "StorageRefusal(short)", Encode(StorageRefusal{ REF_A, 0x0001F276, -2, 17, StorageReason::kShort }), D(DecodeStorageRefusal) });
 		s.push_back({ "StorageRefusal(closed)", Encode(StorageRefusal{ REF_A, 0, 0, STORAGE_NOT_NUMBERED, StorageReason::kClosed }), D(DecodeStorageRefusal) });
+		s.push_back({ "StorageRefusal(built)", Encode(StorageRefusal{ RUNTIME_REF, 0x0001F276, -5, STORAGE_NOT_NUMBERED, StorageReason::kClosed, 3 }), D(DecodeStorageRefusal) });
 		for (const auto type : { MT::kBorrowFrame, MT::kLoanAsked }) {
 			s.push_back({ "FrameBorrow", Encode(FrameBorrow{ 2, RUNTIME_REF }, type), D(DecodeFrameBorrow) });
 		}
@@ -540,7 +555,10 @@ namespace ProtocolSamples
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
 		case MT::kWelcome:
+		case MT::kChallenge:
+		case MT::kJoinWait:
 		case MT::kSessionWorld:
+		case MT::kSessionRules:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:

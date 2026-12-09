@@ -1,5 +1,6 @@
 #include "steam/Steam.h"
 
+#include "BugReport.h"
 #include "Redact.h"
 #include "Text.h"
 
@@ -210,7 +211,7 @@ namespace Steam
 				return;
 			}
 			if (hosting) {
-				Note("can't join another game while hosting (set bHost = false to join friends)");
+				Note("can't join another game while hosting (Stop hosting first)");
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}
@@ -433,6 +434,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
+			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of the bug report (old logs named it)
 			const auto overlay = Overlay();
 			REX::INFO("Steam: ready ({}); app {}, overlay {}{}", Redact::Alias(LocalId()), api->steamUtils ? api->GetAppID(api->steamUtils) : 0,
 				!overlay ? "unknown" : *overlay ? "in the game" : "not in the game yet",
@@ -621,6 +623,7 @@ namespace Steam
 			scan.inGame += a_friend.gameId == FALLOUT4_APP_ID;
 			if (a_friend.lobby != 0 && scan.hosting.size() < MAX_LISTED) {
 				scan.hosting.push_back({ a_friend.id, a_friend.lobby, a_friend.name });
+				BugReport::Note(a_friend.name, BugReport::Name::kFriend);  // shown on the join page: taken out of the bug report
 			}
 			// Online friends only, and only with sLogLevel = debug: the join page is the one place this runs.
 			// By alias, never by name, and not what else they play: inF4 is what the join page's advice is about.

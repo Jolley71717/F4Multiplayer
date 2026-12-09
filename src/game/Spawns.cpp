@@ -16,11 +16,13 @@
 #include "game/NpcPlace.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
+#include "game/OurActs.h"
 #include "game/OpenMenus.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/QuestActors.h"
 #include "game/QuestFilter.h"
+#include "game/QuestStartRules.h"
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RefTag.h"
@@ -65,6 +67,9 @@ namespace Spawns
 			HeldCopy::Ids       ids;
 			// A frame's copy: since when where its owner's game has it has read out of our sight (SpawnBook::FrameFacts::outOfView).
 			std::optional<Clock::time_point> outOfViewSince;
+			// An NPC's copy that lay dead here of a death the session has, when last seen (Frame): a corpse, which is handed to
+			// our game where a living copy would be deleted (LeaveCorpse), also once the engine unloaded it with its cell.
+			bool corpse = false;
 		};
 		std::unordered_map<std::uint32_t, Placed> placed;
 
@@ -112,6 +117,7 @@ namespace Spawns
 		// by spawn id, the encounter quest each of our offered actors is of, so its grant can take its number.
 		Encounters::Book                                 encounters;
 		std::unordered_map<std::uint32_t, std::uint64_t> theirSeq;
+		std::unordered_map<std::uint32_t, Clock::time_point> theirHeard;  // ... and when it came (Encounters::RIVAL_SETTLE)
 		std::unordered_map<std::uint32_t, std::uint32_t> offeredEncounter;
 		// Of those, the ones offered calm (neither fighting nor hostile), by spawn id: at most Encounters::MAX_CALM at once,
 		// so a fight's spawns are never refused for a crowd of bystanders; our calm actors held back for it, each noted once.
@@ -186,6 +192,8 @@ namespace Spawns
 		// removal is asked (their alias forced onto our copy), with no wait to stand loaded, which would never come.
 		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> followDisabled;
 		constexpr std::size_t                                  MAX_FOLLOW_DISABLED = 64;
+		std::uint32_t              runsMarked = 0;   // our runs whose trigger and markers were read (EncounterMarks)
+		std::uint32_t              corpsesKept = 0;  // corpses of stopped runs' actors that died in the run, left standing (StopPending)
 		std::uint32_t              runsHurt = 0, followRemoved = 0, followKept = 0, followWaited = 0, followDisabledCount = 0;
 
 		// When each friend's spawn was first seen here: its copy waits a moment for their roll of it (NpcRoll::IDENTITY_WAIT).
@@ -230,8 +238,12 @@ namespace Spawns
 
 		std::uint32_t reported = 0, granted = 0, refused = 0, received = 0;
 		std::uint32_t copiesPlaced = 0, placeFailed = 0, copiesDiscarded = 0, copiesLost = 0, copiesKilled = 0, oursKilled = 0;
+		std::uint32_t keptThroughSaves = 0;        // living copies kept in the world through a save (DiscardCopies), all saves together
+		std::uint32_t framesKeptThroughSaves = 0;  // frame copies kept so
 		std::uint32_t framesReported = 0, frameCopiesPlaced = 0, frameCopiesMoved = 0, frameCopiesTaken = 0;
 		std::uint32_t copiesUnloaded = 0, copiesBack = 0;      // copies the engine unloaded with their cell: forgotten, or held again (Refresh)
+		std::uint32_t corpsesLeft = 0;                         // dead copies handed to our game as corpses, never deleted (LeaveCorpse)
+		std::uint32_t corpsesHeld = 0;                         // ... and not handed over: a quest's alias that makes its actor held them
 		std::uint32_t copiesRolled = 0, copiesNotRolled = 0;  // copies of leveled spawns built from their owner's roll as placed (RollHook), or not
 		// Friends' frames a frame of our own stands for (SpawnBook::FrameFacts::oursThere), by spawn id while it does: no copy.
 		std::unordered_set<std::uint32_t> oursThere;
@@ -263,6 +275,11 @@ namespace Spawns
 		// brings it back beside a new copy), and the book then finds no copy there (kLost).
 		void Refresh(std::uint32_t a_id, Placed& a_placed)
 		{
+			// A corpse the engine unloaded with its cell is not forgotten: its record would be dropped, and the corpse gone with
+			// what lies on it when its cell loads again. It stays as it is until Frame hands it to our game (LeaveCorpse).
+			if (a_placed.corpse && !a_placed.handle.get() && theirs.LeavesCorpse(a_id)) {
+				return;
+			}
 			const auto local = a_placed.ids.id;
 			switch (SaveGuard::Refresh(a_placed.handle, a_placed.ids)) {
 			case HeldCopy::Lost::kNone:
@@ -456,18 +473,19 @@ namespace Spawns
 		CopyKill::Book pendingKills;
 		std::uint32_t  killsTried = 0, protectionsLifted = 0, killsGivenUp = 0;
 		std::uint32_t  endlessKept = 0;  // deaths of friends' copies of ours, whose health has no end here: it stands (ApplyDeath)
+		std::uint32_t  ownKept = 0;      // ... and of ours a player didn't kill there, protected or essential here (CopyKill::ForOwnDeath)
 
 		// The kill itself (the console's, the engine's death path: animation, ragdoll, the quests' and scripts' death
-		// events). A protected one (only the player may kill it) has that lifted for this kill alone: the console's kill
-		// names no killer (WorldSync::KillNamingNoKiller). True when its protection was lifted.
-		bool Kill(RE::Actor* a_actor)
+		// events). A protected one (only the player may kill it) has that lifted for this kill alone when a_mayLift: the
+		// console's kill names no killer (WorldSync::KillNamingNoKiller). True when its protection was lifted.
+		bool Kill(RE::Actor* a_actor, bool a_mayLift)
 		{
 			const auto local = a_actor->GetFormID();
 			if (killedHere.size() >= MAX_KILLED_HERE) {
 				killedHere.clear();
 			}
 			killedHere.insert(local);
-			const bool lift = WorldSync::KillNamingNoKiller(a_actor);
+			const bool lift = WorldSync::KillNamingNoKiller(a_actor, a_mayLift);
 			protectionsLifted += lift;
 			++killsTried;
 			return lift;
@@ -476,15 +494,30 @@ namespace Spawns
 		// The deaths that wait (CopyKill::Book): each killed once it stands loaded in the world, tried again while it stands.
 		void TryKill(std::uint32_t a_local, Clock::time_point a_now)
 		{
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
-			const CopyKill::Facts facts{ .there = there, .deadHere = there && actor->IsDead(false), .inWorld = WorldSync::InWorld(), .loaded = there && actor->Get3D() != nullptr };
+			const bool essential = there && WorldSync::IsEssential(actor);
+			// Knocked down is not dead (CopyKill::LiesDead): it is killed all the same.
+			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
+			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
+				.loaded = there && actor->Get3D() != nullptr };
 			const auto tries = pendingKills.Tries(a_local);
+			const auto whose = pendingKills.WhoseOf(a_local);
 			switch (pendingKills.Judge(a_local, facts, a_now)) {
 			case CopyKill::Verdict::kKill:
 				{
 					const auto id = theirs.IdOf(a_local) ? theirs.IdOf(a_local) : ours.IdOf(a_local);
-					const bool lifted = Kill(actor);
+					const auto rule = CopyKill::ForOwnDeath(actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential, whose);
+					if (whose != CopyKill::Whose::kCopy && rule == CopyKill::Protection::kKept) {
+						// Our own, which the game keeps (protected, and no player's kill; or essential): it lives on here.
+						pendingKills.Forget(a_local);
+						if (++ownKept <= LOGGED) {
+							REX::INFO("Spawns: a friend's copy of our {:08X} (spawn {:08X}) fell to no player's kill there; {} here, it lives on", a_local, id,
+								essential ? "essential" : "protected (only a player may kill it)");
+						}
+						break;
+					}
+					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift);
 					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
 						tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
 					break;
@@ -530,7 +563,7 @@ namespace Spawns
 			for (const auto id : theirs.Ids()) {
 				const auto heard = theirs.HeardAliveAfterDeath(id);
 				const auto local = theirs.LocalOf(id);
-				const auto actor = heard && !paired.contains(id) ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+				const auto actor = heard && !paired.contains(id) ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
 					continue;
 				}
@@ -920,6 +953,40 @@ namespace Spawns
 			return {};
 		}
 
+		// Where our run of the encounter a_quest is, by its references (Encounters::MarksOf, for Book::OursMarked): the
+		// reference its alias filled from the story event holds (RETriggerScript sends the trigger itself: REAssaultSC02's
+		// TRIGGER), then what its other aliases hold that is no actor and no reference its own start made (the markers
+		// found near the trigger: CenterMarker, Attacker01Marker, Defender01Marker...). None without a trigger.
+		std::vector<RemoteEdits::Spot> EncounterMarks(std::uint32_t a_quest)
+		{
+			const auto quest = a_quest != 0 ? RE::TESForm::GetFormByID<RE::TESQuest>(a_quest) : nullptr;
+			if (!quest) {
+				return {};
+			}
+			std::optional<RemoteEdits::Spot> trigger;
+			std::vector<RemoteEdits::Spot>   markers;
+			for (const auto alias : quest->aliases) {
+				if (!alias || alias->fillType == QuestActors::FILL_CREATED) {
+					continue;
+				}
+				const char* type = alias->QType().c_str();
+				if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+					continue;
+				}
+				const auto ref = quest->GetAliasedRef(alias->aliasID).get();
+				if (!ref || ref->IsDeleted() || ref->As<RE::Actor>() || !ref->GetParentCell()) {
+					continue;
+				}
+				const auto at = SpotOf(ref.get());
+				if (!trigger && static_cast<std::uint16_t>(alias->fillType) == QuestStartRules::FILL_FROM_EVENT) {
+					trigger = at;
+				} else {
+					markers.push_back(at);
+				}
+			}
+			return Encounters::MarksOf(trigger, markers);
+		}
+
 		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it), to a_fn(quest
 		// id). An alias the quest's script forced onto it, or that its conditions filled with it, doesn't count: the NPC
 		// is some other quest's, or a settler's, and that quest's stop never deletes it.
@@ -987,9 +1054,20 @@ namespace Spawns
 			return name ? Encounters::KindOf(name) : Encounters::Kind::kUnknown;
 		}
 
+		// Friends' encounter spawns as the book judges them: each of its quest's kind, whether its actor is a named character
+		// (one of it in the world: our run of its encounter gives way to an earlier one anywhere in the place), and when it came.
 		std::vector<Encounters::Theirs> TheirEncounters()
 		{
-			return Encounters::TheirsOf(theirs, theirSeq, EncounterKind);
+			auto out = Encounters::TheirsOf(theirs, theirSeq, EncounterKind);
+			for (auto& one : out) {
+				const auto copy = theirs.Find(one.spawnId);
+				const auto npc = copy ? RE::TESForm::GetFormByID<RE::TESNPC>(copy->spawn.base) : nullptr;
+				one.unique = npc && npc->IsUnique();
+				if (const auto heard = theirHeard.find(one.spawnId); heard != theirHeard.end()) {
+					one.heard = heard->second;
+				}
+			}
+			return out;
 		}
 
 		// Friends' live spawns our book holds as the host's game's settlers (SettlerSpawns.h), for the dev line.
@@ -1043,8 +1121,9 @@ namespace Spawns
 				pendingStops.push_back({ a_quest, a_now });
 			}
 			++encountersStopped;
-			REX::INFO("Encounters: our {:08X} '{}' is stopped: player {}'s encounter {:08X} '{}' (their {:08X}) already runs {:.0f} units from it, and was first", a_quest, QuestName(a_quest), a_rival.player,
-				a_rival.quest, QuestName(a_rival.quest), a_rival.spawnId, a_rival.distance);
+			REX::INFO("Encounters: our {:08X} '{}' is stopped: player {}'s encounter {:08X} '{}' (their {:08X}) already runs {:.0f} units from it, and was first{}", a_quest, QuestName(a_quest), a_rival.player,
+				a_rival.quest, QuestName(a_rival.quest), a_rival.spawnId, a_rival.distance,
+				a_rival.same ? " (the same encounter there, or its named character anywhere: ours gives way whatever its window)" : "");
 		}
 
 		// An actor of a run of ours we stopped (a_quest, for the log) is removed: disabled now and deleted a moment later
@@ -1067,10 +1146,40 @@ namespace Spawns
 			}
 			RemotePlayers::Discard(a_actor->GetHandle(), Clock::now());
 			++actorsRemoved;
+			OurActs::Note(local, OurActs::By::kEncounters, OurActs::Act::kRemoved);
 			if (actorsRemoved <= LOGGED) {
 				const auto name = a_actor->GetDisplayFullName();
 				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, name ? name : "", a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
 					ours.Shares(local) ? "; its spawn is released as it goes" : "");
+			}
+		}
+
+		// Every actor the quest's created aliases hold, loaded or not, and every loaded one whose alias array still names it
+		// (alive or dead), for a_out: what a stop of its run removes (StopPending, RunActors).
+		void GatherRunActors(std::uint32_t a_quest, std::vector<Removal>& a_out)
+		{
+			if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+				for (const auto alias : form->aliases) {
+					if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
+						continue;
+					}
+					const char* type = alias->QType().c_str();
+					if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+						continue;
+					}
+					const auto ref = form->GetAliasedRef(alias->aliasID).get();
+					if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
+						a_out.push_back({ actor->GetHandle(), a_quest });
+					}
+				}
+			}
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					const auto ptr = handle.get();
+					if (const auto actor = ptr.get(); actor && CreatedBy(actor, a_quest)) {
+						a_out.push_back({ actor->GetHandle(), a_quest });
+					}
+				}
 			}
 		}
 
@@ -1124,42 +1233,34 @@ namespace Spawns
 				return true;
 			});
 			for (const auto quest : due) {
-				if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(quest)) {
-					for (const auto alias : form->aliases) {
-						if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
-							continue;
-						}
-						const char* type = alias->QType().c_str();
-						if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
-							continue;
-						}
-						const auto ref = form->GetAliasedRef(alias->aliasID).get();
-						if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
-							removals.push_back({ actor->GetHandle(), quest });
-						}
-					}
-				}
-				if (lists) {
-					for (const auto& handle : lists->highActorHandles) {
-						const auto ptr = handle.get();
-						if (const auto actor = ptr.get(); actor && CreatedBy(actor, quest)) {
-							removals.push_back({ actor->GetHandle(), quest });
-						}
-					}
-				}
+				GatherRunActors(quest, removals);
 			}
-			for (const auto& doomed : encounters.TakeDoomed(held)) {
-				if (const auto it = encounterActors.find(doomed.local); it != encounterActors.end()) {
-					removals.push_back({ it->second, doomed.quest });
+			const auto doomed = encounters.TakeDoomed(held);
+			for (const auto& one : doomed) {
+				if (const auto it = encounterActors.find(one.local); it != encounterActors.end()) {
+					removals.push_back({ it->second, one.quest });
 				}
 			}
 			for (const auto& removal : removals) {
-				if (const auto ref = removal.handle.get(); ref && ref->As<RE::Actor>()) {
-					RemoveActor(ref->As<RE::Actor>(), removal.quest);
+				const auto ref = removal.handle.get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (!actor) {
+					continue;
 				}
+				// One that died in the run (met alive, a corpse now) stays, with its loot and its death: a run hurt or past its
+				// window may give way to an earlier run of the same encounter after its fight began (Book::KeepsCorpse).
+				if (Encounters::Book::KeepsCorpse(doomed, removal.quest, actor->GetFormID(), actor->IsDead(false))) {
+					if (++corpsesKept <= LOGGED) {
+						REX::INFO("Encounters: {:08X}, a corpse of our stopped {:08X} '{}', stays: it died in the run (its loot and its death are a fight's that happened)", actor->GetFormID(),
+							removal.quest, QuestName(removal.quest));
+					}
+					continue;
+				}
+				RemoveActor(actor, removal.quest);
 			}
 			for (const auto quest : due) {
 				RE::Console::ExecuteCommand(std::format("stopquest {:08X}", quest).c_str());
+				OurActs::Note(quest, OurActs::By::kEncounters, OurActs::Act::kStopped);
 				NpcSync::CountCommands(1);
 			}
 			for (const auto& removal : pendingRemovals) {
@@ -1174,7 +1275,9 @@ namespace Spawns
 		}
 
 		// The encounter quests running here as the session's first in-world frame comes, or the first after a load: settled
-		// in the book, never stopped for a friend's (Encounters::Book::Settle). Every run seen after this is fresh.
+		// in the book, never stopped for a friend's (Encounters::Book::Settle). Every run seen after this is fresh. Back
+		// within Encounters::AWAY_LIMIT of a link failure, the book's runs are as they were, and what it has not met began
+		// while we were out: fresh, not settled.
 		void SettleRunning(Clock::time_point a_now)
 		{
 			settleRuns = false;
@@ -1199,14 +1302,28 @@ namespace Spawns
 						quest->eventID, storyQuests.contains(quest->GetFormID()) ? "lists" : "does not list");
 				}
 			}
-			encounters.Settle(running, a_now);
+			const auto left = encounters.LeftAt();
+			const auto met = encounters.Settle(running, a_now);
 			REX::INFO("Encounters: the story manager's quest nodes list {} quests{}", storyQuests.size(), storyQuests.empty() ? " (none read: the quest's event alone tells an encounter)" : "");
-			if (!running.empty()) {
+			const auto namesOf = [](const std::vector<std::uint32_t>& a_quests) {
 				std::string names;
-				for (const auto quest : running) {
+				for (const auto quest : a_quests) {
 					names += std::format("{}{:08X} '{}'", names.empty() ? "" : ", ", quest, QuestName(quest));
 				}
-				REX::INFO("Encounters: {} already running as the session's world came up, settled (never stopped for a friend's): {}", running.size(), names);
+				return names;
+			};
+			if (!met.settled.empty()) {
+				REX::INFO("Encounters: {} already running as the session's world came up, settled (never stopped for a friend's): {}", met.settled.size(), namesOf(met.settled));
+			}
+			if (left) {
+				const auto away = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *left).count();
+				if (met.rejoin) {
+					REX::INFO("Encounters: back in a session {} ms after we last heard one: {} run{} of ours kept as they were (windows counting only the time in a session){}{}", away,
+						encounters.Size() - met.fresh.size(), encounters.Size() - met.fresh.size() == 1 ? "" : "s",
+						met.fresh.empty() ? "" : std::format("; {} begun while we were out, fresh (judged against the session's spawns, not settled): ", met.fresh.size()), namesOf(met.fresh));
+				} else {
+					REX::INFO("Encounters: in a session {} ms after we last heard one, past the limit for a rejoin: what runs is settled, as at a session's start", away);
+				}
 			}
 		}
 
@@ -1245,7 +1362,7 @@ namespace Spawns
 				}
 				// Loaded (its 3D in), so the scan still sees it: one unloaded is being let go of (NpcSync's release), and a
 				// report of it now would race the release and leave the server a spawn nobody runs. It is let go of here too.
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 				if (actor && !actor->IsDead(false) && !actor->IsDeleted() && !actor->IsDisabled() && actor->GetParentCell() && actor->Get3D()) {
 					const auto base = BaseToPlace(actor);
 					const auto at = SpotOf(actor);
@@ -1410,7 +1527,7 @@ namespace Spawns
 			++unpairs;
 		}
 
-		void Discard(std::uint32_t a_id);
+		void Discard(std::uint32_t a_id, bool a_corpseStays = true);
 
 		// A friend's live spawn not paired (a quest actor, or a plain one that may be a spot twin): our twin of it paired with
 		// it (true), or held back from a copy while ours stands for it (true: nothing to place), or neither (false: as for any
@@ -1482,16 +1599,74 @@ namespace Spawns
 			}
 		}
 
+		// Our copy of a spawn that lies dead here, of a death the session has (Theirs::LeavesCorpse), is handed to our game
+		// as it lies, with what is on it: an ordinary corpse of our world from then on (saved, unloaded and brought back with
+		// its cell, cleaned up by the engine as its own are), and the spawn is over for our book. True when it was. Deleted
+		// as a living copy is, it took along what our player had not looted yet, and what they had put on it: a friend's
+		// enemy's corpse was gone from our game at our next save (every save deletes the copies, and a dead one is never
+		// placed again), as its cell unloaded, KEEP_RANGE behind us, and when the session ended.
+		// Never one whose kill has not landed here yet (Kill waits for it to stand loaded): alive in our game, it goes as a
+		// living copy does. The corpse is no dead NPC of ours to share (OursToShare takes the living only), and what is taken
+		// from it after this is no longer told to the session.
+		// Never one that an alias a quest's start fills by making its actor still holds (a friend's run our game follows,
+		// its alias forced onto our copy: EncounterRuns, RadiantSync): there the corpse would be our game's own actor of the
+		// quest. A followed run disables or removes those (DisableFollowed, RemoveFollowedActor), and a save holding one
+		// enabled is no hollow run when loaded after the owner's ended (Encounters::IsHollow), but one taken as ours and
+		// shared. It goes as a living copy does until the quest lets go of it (its run over, the aliases cleared).
+		bool LeaveCorpse(std::uint32_t a_id)
+		{
+			if (!theirs.LeavesCorpse(a_id) || paired.contains(a_id)) {
+				return false;
+			}
+			const auto it = placed.find(a_id);
+			if (it == placed.end()) {
+				return false;
+			}
+			const auto local = theirs.LocalOf(a_id);
+			if (const auto ref = it->second.handle.get()) {
+				const auto actor = ref->As<RE::Actor>();
+				if (!actor || actor->GetFormID() != local || actor->IsDeleted() || !actor->IsDead(false)) {
+					return false;
+				}
+				std::uint32_t holder = 0;
+				ForCreators(actor, [&](std::uint32_t a_creator) { holder = holder != 0 ? holder : a_creator; });
+				if (holder != 0) {
+					if (++corpsesHeld <= LOGGED) {
+						REX::INFO("Spawns: {:08X}, our copy of player {}'s {:08X}, lies dead in an alias of {:08X} '{}': not left as a corpse while the quest holds it", local,
+							theirs.Find(a_id)->spawn.playerId, a_id, holder, QuestName(holder));
+					}
+					return false;
+				}
+			} else if (!it->second.corpse || it->second.ids.id != local) {
+				return false;  // unloaded with its cell before it was seen dead here
+			}
+			const auto playerId = theirs.Find(a_id)->spawn.playerId;
+			NpcSync::DropMirror(a_id);
+			SaveGuard::Release(local);  // by its id: the engine may have unloaded it with its cell, whose record of it brings it back
+			placed.erase(it);
+			theirs.Forget(a_id);
+			seenAt.erase(a_id);
+			if (++corpsesLeft <= LOGGED) {
+				REX::INFO("Spawns: {:08X}, our copy of player {}'s {:08X}, lies dead: left to our game as a corpse, with what is on it", local, playerId, a_id);
+			}
+			return true;
+		}
+
 		// Deletes our copy of a spawn (the record stays, unplaced, unless the spawn is over). Ours paired with it is
-		// unpaired instead, never deleted.
-		void Discard(std::uint32_t a_id)
+		// unpaired instead, never deleted. A corpse is not deleted but handed to our game (LeaveCorpse), unless the caller
+		// says it goes too (a_corpseStays false: a load is coming and takes the old world, or our game has the NPC itself now).
+		void Discard(std::uint32_t a_id, bool a_corpseStays)
 		{
 			if (paired.contains(a_id)) {
 				Unpair(a_id, "our copies go");
 				return;
 			}
+			if (a_corpseStays && LeaveCorpse(a_id)) {
+				return;
+			}
 			NpcSync::DropMirror(a_id);
 			if (const auto it = placed.find(a_id); it != placed.end()) {
+				it->second.corpse = false;  // it goes for good: an unloaded corpse's record is dropped as any copy's is
 				Refresh(a_id, it->second);  // one the engine unloaded is forgotten here, its record dropped
 				if (const auto local = theirs.LocalOf(a_id)) {
 					if (leaving.size() >= MAX_LEAVING) {
@@ -1606,14 +1781,15 @@ namespace Spawns
 			} else {
 				oursThere.erase(a_id);
 			}
-			// Our player being sent out of the frame a loaded save had them in, near where their game has this one (the loan of
-			// it over with the load, it stands again where our player got in): no copy of it there until they are out, as the
+			// Our player being sent out of a borrowed frame near where their game has this one (the frame a loaded save had them
+			// in, the loan of it over with the load; or one whose loan ended with its owner still here: it stands again where our
+			// player got in): no copy of it there until they are out, as the
 			// engine gets nobody out of power armor with a frame where they step back to (FrameLoans::KeepsClear).
 			facts.keptClear = !facts.lent && FrameLoans::KeepsClear(copy->at);
 			if (facts.keptClear) {
 				if (keptClear.insert(a_id).second) {
 					++frameCopiesKeptClear;
-					REX::INFO("Spawns: player {}'s frame {:08X} stands near our player, who is being sent out of the frame a loaded save had them in; no copy of it there until they are out",
+					REX::INFO("Spawns: player {}'s frame {:08X} stands near our player, who is being sent out of a borrowed frame; no copy of it there until they are out",
 						copy->spawn.playerId, a_id);
 				}
 			} else if (keptClear.erase(a_id) > 0) {
@@ -1717,9 +1893,17 @@ namespace Spawns
 				if (theirs.IdOf(local) != 0) {
 					continue;
 				}
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(local);
 				const auto key = actor && !actor->IsDeleted() ? EncounterOf(actor) : AliasKey{};
-				if (key.quest == 0 || !QuestRunningHere(key.quest) || !encounters.OursHurt(key.quest)) {
+				if (key.quest == 0 || !QuestRunningHere(key.quest)) {
+					continue;
+				}
+				// Out of the session after a link failure the scan doesn't run: a run rolled meanwhile is met by its actor's
+				// hit (it stands as we come back, its player in it), not left to be judged as fresh.
+				if (!encounters.Knows(key.quest) && encounters.Away() && !actor->IsDisabled()) {
+					encounters.OursSeen(key.quest, local, SpotOf(actor), Clock::now(), true, EncounterKind(key.quest));
+				}
+				if (!encounters.OursHurt(key.quest)) {
 					continue;
 				}
 				++runsHurt;
@@ -1819,7 +2003,9 @@ namespace Spawns
 	bool EncounterGivingWay(std::uint32_t a_quest)
 	{
 		const auto now = Clock::now();
-		return encounters.IsStopped(a_quest, now) || encounters.MayStop(a_quest, now) || std::ranges::contains(pendingStops, a_quest, &PendingStop::quest);
+		// MayGiveWay, not MayStop: a run held after a rejoin (Encounters::REJOIN_HOLD) may yet give way, and a friend's shared
+		// run of it waits meanwhile instead of being dropped as one our game runs as its own (RunBook::Judge).
+		return encounters.IsStopped(a_quest, now) || encounters.MayGiveWay(a_quest, now) || std::ranges::contains(pendingStops, a_quest, &PendingStop::quest);
 	}
 
 	bool TheirEncounterLive(std::uint32_t a_player, std::uint32_t a_quest)
@@ -1842,6 +2028,12 @@ namespace Spawns
 		const auto ref = copy->local != 0 ? CopyOf(a_id) : RE::NiPointer<RE::TESObjectREFR>{};
 		const bool there = ref && !ref->IsDeleted() && ref->GetFormID() == copy->local;
 		return { there ? copy->local : 0u, copy->dead || copy->gone };
+	}
+
+	bool IsSettlerCopy(std::uint32_t a_id)
+	{
+		const auto copy = theirs.Find(a_id);
+		return copy && copy->spawn.kind == Protocol::SpawnKind::kSettler;
 	}
 
 	void OnPlayerHitBy(std::uint32_t a_local)
@@ -1882,6 +2074,9 @@ namespace Spawns
 			}
 		}
 		const auto now = Clock::now();
+		if (!settleRuns) {
+			encounters.Ran(now);  // the scan comes before Frame: a loading screen or a stall just over is taken out of the windows first
+		}
 		const auto at = SpotOf(a_actor);
 		NoteFirstSeen(a_actor, at);  // where a script placed it, for a friend's spawn of the same placing (QuestActors::SpotTwin)
 		// A random encounter's actor (Encounters.h) is ours to share calm or fighting, from the moment it stands: unless a
@@ -1933,7 +2128,25 @@ namespace Spawns
 				}
 				encounterActors.try_emplace(local, a_actor->GetHandle());
 			}
-			if (encounters.MayStop(encounter.quest, now, { .unsettled = settleRuns })) {
+			// Our run's spot by its trigger and markers, read once a run: what tells a friend's run of the same encounter at
+			// our trigger, wherever the actors of either stand (Encounters::SAME_SPOT).
+			if (!encounters.Marked(encounter.quest) && encounters.Knows(encounter.quest)) {
+				const auto marks = EncounterMarks(encounter.quest);
+				encounters.OursMarked(encounter.quest, marks);
+				if (++runsMarked <= LOGGED) {
+					if (marks.empty()) {
+						REX::INFO("Encounters: our {:08X} '{}' has no trigger in its aliases: a friend's run of it is at our spot by where our actors first stood", encounter.quest,
+							QuestName(encounter.quest));
+					} else {
+						REX::INFO("Encounters: our {:08X} '{}' stands at its trigger ({:.0f},{:.0f},{:.0f}) with {} marker(s) near it: a friend's run of it shared within {:.0f} units of one is at our spot",
+							encounter.quest, QuestName(encounter.quest), marks.front().x, marks.front().y, marks.front().z, marks.size() - 1, Encounters::SAME_SPOT);
+					}
+				}
+			}
+			// Judged at every look while the run is known and not stopped: inside its window it gives way to any earlier
+			// encounter near it, and past it (or settled, or hurt) still to an earlier run of the same encounter at its spot, or
+			// of a named character's anywhere (Encounters::Book::RivalOf).
+			if (!settleRuns && encounters.Knows(encounter.quest) && !encounters.IsStopped(encounter.quest, now)) {
 				const Encounters::Holds holds{ .unsettled = settleRuns, .talking = PlayerInTalk() };
 				if (const auto rival = encounters.RivalOf(encounter.quest, TheirEncounters(), now, holds)) {
 					StopEncounter(encounter.quest, *rival, now);
@@ -2179,7 +2392,7 @@ namespace Spawns
 
 	void RemoveFollowedActor(std::uint32_t a_local, std::uint32_t a_quest)
 	{
-		const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 		if (!actor || actor->IsDeleted() || !Protocol::IsSpawnRef(a_local) || theirs.IdOf(a_local) != 0 || NpcSync::IsOurCompanion(actor) || Leaving(a_local)) {
 			return;
 		}
@@ -2205,7 +2418,7 @@ namespace Spawns
 
 	bool DisableFollowed(std::uint32_t a_local, std::uint32_t a_quest)
 	{
-		const auto actor = RE::TESForm::GetFormByID<RE::Actor>(a_local);
+		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 		if (!actor || actor->IsDeleted() || actor->IsDisabled() || actor->Get3D() || !Protocol::IsSpawnRef(a_local) || theirs.IdOf(a_local) != 0 ||
 			NpcSync::IsOurCompanion(actor) || Leaving(a_local) || !CreatedBy(actor, a_quest)) {
 			return false;
@@ -2219,6 +2432,7 @@ namespace Spawns
 		EffectTasks::Retire(actor);
 		actor->Disable();
 		followDisabled[a_local] = actor->GetHandle();
+		OurActs::Note(a_local, OurActs::By::kEncounters, OurActs::Act::kDisabled);
 		if (++followDisabledCount <= LOGGED) {
 			REX::INFO("Encounters: {:08X}, made by our game for {:08X} '{}' and not loaded, is disabled: our game follows a friend's run of it, whose actor fills its alias "
 					  "(goes once the alias is forced onto our copy)",
@@ -2246,7 +2460,7 @@ namespace Spawns
 		// as one only when what it names is a settlement's workbench in our game's files: otherwise it is a plain spawn
 		// here, placed as any.
 		if (SettlerSpawns::IsSettler(a_spawn.kind)) {
-			const bool workbench = WorkshopSync::IsWorkbenchAnchor(RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_spawn.quest));
+			const bool workbench = WorkshopSync::IsWorkbenchAnchor(SaveGuard::LookUp<RE::TESObjectREFR>(a_spawn.quest));
 			if (!workbench) {
 				++settlersVetoed;
 				if (settlersVetoed <= LOGGED) {
@@ -2276,6 +2490,7 @@ namespace Spawns
 			// Its number in the server's order (Encounters.h): the same in every game, so two games that rolled encounters at
 			// one spot agree on which was first.
 			theirSeq[a_spawn.refId] = encounters.Next();
+			theirHeard[a_spawn.refId] = Clock::now();
 			const bool encounter = a_spawn.kind == Protocol::SpawnKind::kEncounter;
 			const bool settler = SettlerSpawns::IsSettler(a_spawn.kind);
 			encountersReceived += encounter;
@@ -2449,14 +2664,16 @@ namespace Spawns
 			return;
 		}
 		std::uint32_t local = 0;
+		auto          whose = CopyKill::Whose::kCopy;
 		if (theirs.Knows(a_death.refId)) {
 			local = theirs.Died(a_death.refId);
 			copiesKilled += local != 0;
 		} else if ((local = ours.LocalOf(a_death.refId)) != 0) {
+			whose = Protocol::KillerOf(a_death) != 0 ? CopyKill::Whose::kOwnByPlayer : CopyKill::Whose::kOwnByNobody;
 			// A friend's copy of ours fell, while ours has a health with no end here (an infinite maximum: a script or the
 			// console made it immortal). Nothing fells it in our game, and a friend's damage on it is refused (DamageHold):
 			// it stands, as an essential one does.
-			if (const auto actor = RE::TESForm::GetFormByID<RE::Actor>(local); actor && !actor->IsDead(false) && WorldSync::HealthWithoutEnd(actor)) {
+			if (const auto actor = SaveGuard::LookUp<RE::Actor>(local); actor && !actor->IsDead(false) && WorldSync::HealthWithoutEnd(actor)) {
 				if (++endlessKept <= LOGGED) {
 					REX::INFO("Spawns: player {}'s copy of our {:08X} (spawn {:08X}) fell, but its health has no end here: it stands", a_death.playerId, local, a_death.refId);
 				}
@@ -2466,7 +2683,7 @@ namespace Spawns
 		}
 		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame).
 		if (local != 0) {
-			pendingKills.Add(local);
+			pendingKills.Add(local, whose);
 			TryKill(local, Clock::now());
 		}
 	}
@@ -2502,6 +2719,35 @@ namespace Spawns
 		}
 	}
 
+	bool StopsBooked()
+	{
+		return WorldSync::InWorld() && LocalPlayer() != 0;
+	}
+
+	std::vector<RE::ObjectRefHandle> RunActors(std::uint32_t a_quest)
+	{
+		std::vector<Removal> found;
+		if (a_quest != 0) {
+			GatherRunActors(a_quest, found);
+		}
+		std::vector<RE::ObjectRefHandle> out;
+		for (const auto& removal : found) {
+			if (removal.handle && !std::ranges::contains(out, removal.handle)) {
+				out.push_back(removal.handle);
+			}
+		}
+		return out;
+	}
+
+	void RemoveRunActors(std::uint32_t a_quest, const std::vector<RE::ObjectRefHandle>& a_actors)
+	{
+		for (const auto& handle : a_actors) {
+			if (handle) {
+				pendingRemovals.push_back({ handle, a_quest });  // Frame takes only one that still is an actor (a deleted one's handle is stale)
+			}
+		}
+	}
+
 	void Frame()
 	{
 		// Our encounters first: runs booked for a stop are stopped here, outside the actor scan that found them, and runs
@@ -2509,6 +2755,10 @@ namespace Spawns
 		if (WorldSync::InWorld() && LocalPlayer() != 0) {
 			if (settleRuns) {
 				SettleRunning(Clock::now());
+			}
+			encounters.Ran(Clock::now());  // a loading screen or a stall since the last frame is not counted by the windows
+			if (!settleRuns) {
+				encounters.Talking(PlayerInTalk(), Clock::now());  // nor is our player's time in a conversation or a scene
 			}
 			StopPending();
 			CheckRuns(Clock::now());
@@ -2542,7 +2792,7 @@ namespace Spawns
 					REX::INFO("Spawns: our game has {:08X} now; our copy of player {}'s goes, and ours is mirrored", id, copy->spawn.playerId);
 				}
 				if (copy->local != 0) {
-					Discard(id);
+					Discard(id, false);  // a corpse too: our game's own reference is here now, and would lie beside it
 				}
 				theirs.Forget(id);
 				continue;
@@ -2569,7 +2819,15 @@ namespace Spawns
 			const auto from = PlaceBase(id, copy->spawn.base);
 			if (copy->local != 0) {
 				const auto ref = CopyOf(id);  // one the engine unloaded with its cell: back, or forgotten (see Refresh)
+				// A corpse the engine unloaded with its cell is our game's from here on: its cell brings it back as it lay.
+				if (!ref && LeaveCorpse(id)) {
+					continue;  // the record is gone: copy points at nothing now
+				}
 				facts.copyThere = ref && !ref->IsDeleted() && ref->GetFormID() == copy->local;
+				if (const auto it = placed.find(id); it != placed.end() && facts.copyThere) {
+					const auto actor = ref->As<RE::Actor>();
+					it->second.corpse = actor && actor->IsDead(false) && theirs.LeavesCorpse(id);
+				}
 				// Just placed, it has a cell before its 3D (SpawnBook::LOAD_WAIT): not taken for one that unloaded.
 				if (facts.copyThere && ref->GetParentCell()) {
 					facts.copyAt = SpotOf(ref.get());
@@ -2674,6 +2932,7 @@ namespace Spawns
 		std::erase_if(yielding, [&](const auto& a_entry) { return now - a_entry.second.since >= YIELD_WAIT; });
 		std::erase_if(keptClear, [&](std::uint32_t a_id) { return !theirs.Find(a_id); });
 		std::erase_if(theirSeq, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
+		std::erase_if(theirHeard, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(offeredEncounter, [&](const auto& a_entry) { return !ours.Holds(a_entry.first); });
 	}
 
@@ -2682,7 +2941,7 @@ namespace Spawns
 		return std::exchange(outgoing, {});
 	}
 
-	void DiscardCopies()
+	void DiscardCopies(bool a_load)
 	{
 		for (const auto id : theirs.Ids()) {
 			const auto copy = theirs.Find(id);
@@ -2703,7 +2962,29 @@ namespace Spawns
 					continue;
 				}
 			}
-			Discard(id);
+			// Before a save, a living copy (not one of our game's own creatures paired with theirs, which is ours to save as our
+			// game has it) stays where it is, drawn and mirrored as it is, and is kept out of the save all the same
+			// (RemotePlayers::KeepNpcCopyThroughSave: never one in a frame, seated or talking, which goes as before with its copies):
+			// taken out and placed anew, a friend's enemies vanished for a moment at every save. NpcSync::ReleaseMirrors leaves its
+			// mirror as it is.
+			// So does a copy of a friend's frame (one they left standing, or their parked one taken over) with nobody else in it
+			// and nobody being sent out of it (RemotePlayers::KeepCopyThroughSave), as an item's copy does.
+			if (const auto it = placed.find(id); !a_load && it != placed.end() && !paired.contains(id)) {
+				const auto ref = it->second.handle.get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (actor && actor->GetFormID() == copy->local && !actor->IsDead(false) && RemotePlayers::KeepNpcCopyThroughSave(actor)) {
+					++keptThroughSaves;
+					continue;
+				}
+				if (ref && !actor && ref->GetFormID() == copy->local && Equipment::IsPowerArmorFrame(ref->GetObjectReference()) &&
+					RemotePlayers::KeepCopyThroughSave(ref.get())) {
+					++framesKeptThroughSaves;
+					continue;
+				}
+			}
+			// Before a save a corpse is handed to our game, and saved as its own are (LeaveCorpse). A load takes the old world,
+			// corpses and all: there it is deleted as the living copies are.
+			Discard(id, !a_load);
 		}
 	}
 
@@ -2810,10 +3091,20 @@ namespace Spawns
 		}
 	}
 
-	void Reset()
+	void Reset(Clock::time_point a_lastHeard)
 	{
+		// The hits on our player not taken yet are taken first, while their ids still name the actors that hit and our
+		// copies of friends' NPCs are still known as theirs (a run of ours whose actor hurt our player stands); out of the
+		// session they are taken each frame (IdleFrame). Out of the world (a loading screen, a quit to the menu) they go.
+		if (WorldSync::InWorld()) {
+			TakeHits();
+		} else {
+			std::scoped_lock l{ hitsLock };
+			hitsOnUs.clear();
+		}
 		// Every copy goes, as at a save, but none is kept: one someone is being sent out of waits for them in RemotePlayers
-		// (or, with the session over, is left to them).
+		// (or, with the session over, is left to them). A corpse is handed to our game, as at a save (LeaveCorpse): what
+		// lies on a friend's dead enemy is still there for our player after the session.
 		for (const auto id : theirs.Ids()) {
 			if (const auto copy = theirs.Find(id); copy && copy->local != 0) {
 				Discard(id);
@@ -2839,8 +3130,21 @@ namespace Spawns
 		keptClear.clear();
 		killedHere.clear();
 		pendingKills.Clear();
-		encounters.Clear();
+		// Our world goes on without the session, and so do our encounter runs: the book keeps them (when each began,
+		// settled, hurt) and the stops it made, so a run rolled a moment before the link failed, or while out, is judged
+		// as one against the welcome's spawns as we come back, not settled, its window counting only the time in contact
+		// (Encounters::Book::LeftSession, Settle). The stops booked and not carried out are dropped below: their runs are
+		// met afresh. Our encounter actors' handles stay (encounterActors).
+		{
+			std::vector<std::uint32_t> unstopped;
+			unstopped.reserve(pendingStops.size());
+			for (const auto& stop : pendingStops) {
+				unstopped.push_back(stop.quest);
+			}
+			encounters.LeftSession(Clock::now(), a_lastHeard, unstopped);
+		}
 		theirSeq.clear();
+		theirHeard.clear();
 		offeredEncounter.clear();
 		calmOffered.clear();
 		shareSettle.Clear();
@@ -2853,19 +3157,31 @@ namespace Spawns
 		followRemovals.clear();
 		followDisabled.clear();
 		followSettle.Clear();
-		{
-			std::scoped_lock l{ hitsLock };  // hits by NPCs of the world left behind
-			hitsOnUs.clear();
-		}
-		encounterActors.clear();
-		settleRuns = true;  // the next session's world is settled as it comes up
+		settleRuns = true;  // the next session's world is met as it comes up: what runs then, the book judges (Settle)
 		outgoing.clear();
+	}
+
+	void OnServerChanged()
+	{
+		encounters.ServerChanged();
+	}
+
+	void Heard(Clock::time_point a_at)
+	{
+		encounters.Heard(a_at);
+	}
+
+	void IdleFrame()
+	{
+		if (WorldSync::InWorld()) {
+			TakeHits();
+		}
 	}
 
 	std::string Describe()
 	{
-		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
-			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, ownFrames.size(), framesReported,
+		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} keptThroughSaves={}/{} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
+			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, keptThroughSaves, framesKeptThroughSaves, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, ownFrames.size(), framesReported,
 			frameCopiesPlaced, frameCopiesMoved, frameCopiesTaken, copiesUnloaded, copiesBack, oursThere.size(), frameCopiesWithheld, keptClear.size(), frameCopiesKeptClear, npcCopiesWithheld, copiesRolled, copiesNotRolled, absentBooked, absentNoBase.size(), unrunKept, unrunEnded,
 			paired.size(), pairs, unpairs, keyedReported, twinsHeld, rollsRestored, spotPairs, yields, keyTakenPlain) +
 		       std::format(" encounters: runs={} shared={} calm={} calmHeld={} received={} stopped={} stopsWaited={} removed={} over={} sharedOn={} theirsOver={} kindsVetoed={} hurt={} followRemoved={} followKept={} followWaited={} followDisabled={} radiantActors={} settle={}/{}/{}", encounters.Size(), encountersShared, calmOffered.size(), calmHeld,
@@ -2874,6 +3190,7 @@ namespace Spawns
 		       // The host's game's settlers (SettlerSpawns.h). Every field's name is this segment's own: the rig reads a field by its name.
 		       std::format(" settlers: settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", ours.Settlers(), settlersShared, settlersHeld,
 			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
+		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
 		       Unplaced() + " " + FrameLoans::Describe();
 	}
 }

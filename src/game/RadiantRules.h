@@ -33,12 +33,13 @@
 // settlement requests, Preston's requests from settlements the player has (but their attacks), the Brotherhood's,
 // the Institute's and the Railroad's jobs, and Diamond City's wanted posters. The jobs whose targets or helpers are
 // NPCs the quest makes at runtime (a courser, a patrol, a captive, a synth, an assault's defenders, the Brotherhood's
-// squire and scribe, the Minutemen's synth boss) are shared by their run too, with those actors the run's owner's
+// squire and scribe, the Minutemen's synth boss and refugees) are shared by their run too, with those actors the run's owner's
 // (Entry::spawned): one game's runtime NPCs are in its friends' games already, as copies (Spawns), placed while both
 // players stand near them, and a friend's game puts its copies into the quest's aliases in place of the second set its
-// own start made. Preston's "defend the settlement" jobs are attacks (Entry::attack): shared only from the game that
-// hosts the session, whose attackers are the only ones; a friend's game holds its own attack back. Left alone, each
-// player's own: the Castle's siege, the Minutemen's refugees, a vertibird flown by a scene. Those stay unshared even
+// own start made. Preston's "defend the settlement" jobs and Far Harbor's two settlement attacks are attacks
+// (Entry::attack): shared only from the game that hosts the session, whose attackers are the only ones; a friend's game holds its own attack back. Left alone, each
+// player's own: a vertibird flown by a scene. The Castle's siege is the session host's, as the settlement attacks are
+// (common/AttackBook.h, SIEGES: src/game/SettlementAttacks.cpp), not a run shared here. Those stay unshared even
 // when the story is (before, a friend's stage started them here with this game's own targets). Kept free of the game
 // so it can be tested; RadiantSync reads the quests.
 namespace RadiantRules
@@ -73,6 +74,13 @@ namespace RadiantRules
 		// before. In a friend's game that shares the host's run, its own attack never starts (HoldsAttack): its attackers
 		// stay disabled where its start made them, and the host's, copies there (Spawns), are the attack.
 		bool attack = false;
+		// Started by the story manager at a death (its KILL event: the victim, the killer and the place in its aliases),
+		// shown to no one first: a run of it is shared as soon as it runs (Handed), not once an objective shows. The run's
+		// victim is its needed reference alias filled from the event (Victims): a friend's game starts the run only once
+		// that NPC is dead there or the session has told it so (KillJoins), never for one alive in its world. The killer,
+		// a player in the owner's game, is this game's player in a friend's (a player in a fill stands for the player:
+		// Protocol::PLAYER_REF_ID), so the quest's own script reads "killed by the player" in every game alike.
+		bool kill = false;
 	};
 
 	// The radiants by file and form ID (tools/questscan.cs reads them; their aliases were read the same way). Fallout4.esm's first.
@@ -91,10 +99,15 @@ namespace RadiantRules
 		// A synth boss made at runtime at its dungeon's boss (its 200 the boss dead, its 400 the reward): the owner's
 		// stands in every game, as the Brotherhood's squire does (Entry::spawned).
 		Entry{ 0, 0x157577, "MinRecruit08", Share::kShared, false, true },
-		// Refugees made at runtime, two to five of them enabled at random by its start (the rest deleted), who become the
-		// settlement's settlers at its 400 (WorkshopParent's AddActorToWorkshopPUBLIC on each in its own collection, an
-		// alias that can't be forced): a friend's game would add its own set, or none. Left alone.
-		Entry{ 0, 0x164167, "MinRecruit09", Share::kLeftAlone },
+		// Refugees made at runtime (a collection its start creates, two to five of them enabled at random, the rest
+		// deleted, and their spokesman), who are to settle the hostile settlement the player clears, becoming its settlers
+		// at its 400 (WorkshopParent's AddActorToWorkshopPUBLIC on each living one of its own collection; the settlement
+		// the player's: SetOwnedByPlayer). The owner's stand in every game (Entry::spawned): the spokesman's alias is forced
+		// onto the friend's copy, and the friend's own refugees are removed as the owner's come, so a friend's 400 adds
+		// none of its own (the collection can't be forced: the owner's are the owner's settlers, the copies a friend sees).
+		// Its 400 is set once in each game, the reward each player's own. Started by Preston's story event, as the synth
+		// boss's: never started again here (NOT_RESTARTED).
+		Entry{ 0, 0x164167, "MinRecruit09", Share::kShared, false, true },
 		// Preston's requests from the player's own settlements.
 		Entry{ 0, 0x03DF95, "MinRadiantOwned02", Share::kShared },               // raiders
 		Entry{ 0, 0x03E0C1, "MinRadiantOwned03ChangeLocOnly", Share::kShared },  // kidnapping
@@ -115,9 +128,18 @@ namespace RadiantRules
 		Entry{ 0, 0x186A08, "MinRadiantOwned08", Share::kShared, false, false, true },  // gunners
 		Entry{ 0, 0x0E477F, "MinRadiantOwned04_BOS", Share::kShared, false, false, true },
 		Entry{ 0, 0x1533A9, "MinRadiantOwned11", Share::kShared, false, false, true },  // synths (WorkshopSynthAttackScript)
+		// Far Harbor's two settlement attacks (DLC03:WorkshopRadiantOwnedDefendScript, which extends MinRecruitQuestScript,
+		// with a WorkshopAttackScript of theirs): the same stages, clock and Workshop alias as Preston's, so the same rule.
+		// 01's attackers keep coming on a timer from its 130 to its 200 (DLC03:WorkshopTimedAttackScript): only where the
+		// attack started, the host's game. 03 then has the player follow the settlement's spokesman to the trappers'
+		// dungeon (405-450): the spokesman made a teammate (415) is the owner's escort, its scene (418) the owner's too.
+		Entry{ 1, 0x00EB4C, "DLC03WorkshopRadiantOwned01", Share::kShared, false, false, true },  // fog condensers broken, then an attack
+		Entry{ 1, 0x039953, "DLC03WorkshopRadiantOwned03", Share::kShared, false, false, true },  // trappers, then their dungeon
 		// The Castle's siege: scripted waves from a holding cell (its _Attackers quest fills each wave), vertibirds and
-		// Preston's lines, started by its starter at a story event. Left alone: a siege belongs with the attacks the
-		// session's host books for everyone, not with the jobs shared by their run.
+		// Preston's lines, started by its starter at a story event. Not shared by its run: the session's host decides it
+		// as the settlement attacks (common/AttackBook.h, SIEGES): a friend's game holds its own fight back while the
+		// host's is on and sets its own end stage when the host's is won. Its starter and its waves' helper run in each
+		// game for its own run; the waves are the host's runtime actors, copies in a friend's game.
 		Entry{ 0, 0x0BDB04, "MinDefendCastle", Share::kLeftAlone },
 		Entry{ 0, 0x176328, "MinDefendCastleRadiantStarter", Share::kLeftAlone },
 		Entry{ 0, 0x22FD6E, "MinDefendCastle_Attackers", Share::kLeftAlone },
@@ -182,7 +204,28 @@ namespace RadiantRules
 		Entry{ 0, 0x14182C, "FFDiamondCityWanted01", Share::kShared },
 		Entry{ 0, 0x18127D, "FFDiamondCityWanted04", Share::kShared },
 		Entry{ 0, 0x181280, "FFDiamondCityWanted07", Share::kShared },
-		Entry{ 0, 0x02C59B, "FFDiamondCity05", Share::kLeftAlone },  // a bloatfly's gland: the bloatfly is made at runtime
+		// Fly Fishing (misc, runs once; Diamond City's giver hands it out by a line of dialogue): its Dungeon by conditions,
+		// the bloatfly made at the dungeon's edge marker as it starts, and the gland made in the bloatfly, which its 15 (the
+		// bloatfly dying) enables and adds to it. Shared by its run with the owner's bloatfly standing in every game
+		// (Entry::spawned: the friend's own is removed as the owner's copy comes), so both players hunt the one bloatfly at
+		// the one dungeon; the gland is each game's own, put in that game's copy by its own 15. Its 100 (the gland handed
+		// in) is a plain stage set once in each game, as the wanted posters' payment is: each game's script pays its own
+		// player the reward once and takes that player's gland, if they hold one (the player who handed it in has none
+		// left; a friend who looted their own loses that one). A friend's own run with another dungeon is kept (replace
+		// stays false: it runs once, so a stopped run of it could never be offered again), and it is never started again
+		// here (NOT_RESTARTED): only the giver's line starts it.
+		Entry{ 0, 0x02C59B, "FFDiamondCity05", Share::kShared, false, true },  // a bloatfly made at the dungeon, its gland made in it
+		// Diamond City Blues' (MS13) deaths (misc, run once, Entry::kill): MS13KillActorNode starts one when Henry Cooke,
+		// Nelson Latimer or Paul Pembroke dies, by anyone's hand, once MS13 has reached them: the victim (needed), the
+		// killer and the place (both optional) from the KILL event, the rest unique actors. Each quest's Startup reads the
+		// killer (the player, an enemy of theirs, or Paul) and MS13's stages to set how the death is looked into (Colette's,
+		// Malcolm's, Darcy's), and its later stages pay a reward (each game's own, once) or take caps (StageRules kPays).
+		// Before, no friend's game could start the owner's: the victim comes only from the event, which a friend's game
+		// never has (its copy dies by the session's word, or not at all while unloaded). Now the owner's run is shared with
+		// its fills, the victim forced into the friend's alias and the killer read as the friend's own player.
+		Entry{ 0, 0x08C106, "MS13CookeDies", Share::kShared, false, false, false, true },   // Colette looks into Cooke's death
+		Entry{ 0, 0x082579, "MS13NelsonDies", Share::kShared, false, false, false, true },  // Malcolm looks into Nelson's death; his men may come after the player
+		Entry{ 0, 0x08806F, "MS13PaulDies", Share::kShared, false, false, false, true },    // Darcy mourns Paul; Marowski's photo
 		// The add-ons' radiants and the story manager's side quests that were each player's own (QuestFilter::PER_GAME,
 		// which said these four could be shared by their run): every alias is filled by its conditions, from the start's
 		// event or is the game's own reference, and what the quest makes at runtime (the settlement's two created
@@ -190,12 +233,44 @@ namespace RadiantRules
 		// friend's own run of it with other targets is not stopped (replace stays false). Left in PER_GAME, as not shared by
 		// a run: the cache jobs (StealCache, DefendCache: their attackers and defenders are made at runtime and the enemy
 		// gang is rolled in each game) and DLC04RaidCoerce (its 20 takes the settlement from the player; tools/questscan.ps1
-		// -Safe reports a shared radiant's stage that does), and the gang jobs Kill and Collar Rival Boss (DLC04_RQ_Manager runs in
-		// every save with Nuka-World, so nothing says the player took the raiders' path: they return with a check tested on a raider save).
+		// -Safe reports a shared radiant's stage that does). Nuka-World's gang jobs on a boss or a troublemaker are below
+		// (RAIDER_JOBS).
 		Entry{ 0, 0x026340, "DN121", Share::kShared },                        // Saugus Ironworks: the settlement from the event; 2 aliases made at runtime
 		Entry{ 0, 0x0482CD, "DN151", Share::kShared },                        // Weston Water Treatment: the settlement from the event (its 500 places something at runtime)
 		Entry{ 1, 0x00EB51, "DLC03WorkshopRadiantOwned02", Share::kShared },  // Far Harbor: a settlement's request
 		Entry{ 1, 0x040A86, "DLC03WorkshopRadiantOwned04", Share::kShared },
+		// Automatron's Rogue Robot jobs (DLC01:DLC01RadiantQuestScript, which extends REScript): the giver's story event (Ada
+		// or the Mechanist hands them out: DLC01MQ03's StartRadiantQuest) rolls one of them, its trigger box (TRIGGER) and
+		// markers by conditions from the player given it, and
+		// its start makes the robot, its victims or its gang (Entry::spawned): the owner's stand in every game, the
+		// friend's own removed as they come, and the Enemies, Raiders and RaiderBots collections (which can't be forced)
+		// go the same way. Their 200 counts the job towards Headhunting in each game (TRIGGERED, below: one run per
+		// trigger, so no game counts two). Never started again here: only the giver's event starts them
+		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, flies a vertibird with its pilot and gunner by a scene,
+		// as High Ground's: each player's own (QuestFilter::PER_GAME).
+		Entry{ 2, 0x003E8A, "DLC01MQPostQuestRadiantAssault01", Share::kShared, false, true },      // a robot and the five settlers it attacks
+		Entry{ 2, 0x003E8F, "DLC01MQPostQuestRadiantScene01", Share::kShared, false, true },        // a robot and its enemies
+		Entry{ 2, 0x003E90, "DLC01MQPostQuestRadiantTravel01", Share::kShared, false, true },       // a travelling robot
+		Entry{ 2, 0x008508, "DLC01MQPostQuestRadiantTravel02", Share::kShared, false, true },       // a robot, raiders and raider bots
+		Entry{ 2, 0x00AF4C, "DLC01MQPostQuestRadiantAssault04_Inst", Share::kShared, false, true },  // robots and the Institute's synths
+		Entry{ 2, 0x00AF4D, "DLC01MQPostQuestRadiantAssault02", Share::kShared, false, true },      // three robots and five settlers
+		Entry{ 2, 0x00AF50, "DLC01MQPostQuestRadiantAssault03_Min", Share::kShared, false, true },  // robots and the Minutemen
+		Entry{ 2, 0x00D5FC, "DLC01MQPostQuestRadiantScene02", Share::kShared, false, true },        // a robot and its enemies by a dungeon
+		// Nuka-World's gang jobs on one person (DLC04:DLC04_RQ_QuestScript; a raider's, RAIDER_JOBS): DLC04_RQ_Manager sends
+		// DLC04_RQ_Start with the giver (Mags, Nisha or Mason) as a giver comes near, and the story manager rolls one job;
+		// its 0 fills the rest (the reason and the target's faction are each game's, for its lines only). The job waits
+		// for the player at the giver, untaken, until its 10 (taken: objective 10 shown; the 9, turned down, stops it and the
+		// giver rolls another), so a friend's own untaken one is stopped for the owner's (replace: its OnQuestShutdown frees
+		// the giver's slot, nothing else). The rival boss is the boss placed at a place picked by conditions, the same in
+		// every game; the troublemaker is made at runtime at a marker there (Entry::spawned: the owner's stands in every
+		// game), its sex rolled in each game. Its 100 (the target dead or collared, by either player: the friend's game
+		// lets its player collar its copy too, its OnQuestInit allows it) sets the giver's affinity stages in each game; its
+		// 150 pays the reward in each game (RewardPlayer, a levelled list), the chooser's outcome for both. Never started
+		// again here (NOT_RESTARTED): the giver is filled from the event, and the giver rolls a new one as it comes near.
+		Entry{ 3, 0x017F46, "DLC04_RQ_KillRivalBoss", Share::kShared, true },             // a place's boss to kill
+		Entry{ 3, 0x0322DA, "DLC04_RQ_KillTroubleMaker", Share::kShared, true, true },    // a troublemaker made at a place, to kill
+		Entry{ 3, 0x032A66, "DLC04_RQ_CollarTroubleMaker", Share::kShared, true, true },  // a troublemaker made at a place, to collar
+		Entry{ 3, 0x04BD3C, "DLC04_RQ_CollarRivalBoss", Share::kShared, true },           // a place's boss to collar
 	};
 
 	// The radiant filed under a quest's file and its form ID there (no load index).
@@ -223,9 +298,11 @@ namespace RadiantRules
 		return std::ranges::any_of(RADIANTS, [&](const Entry& a_entry) { return a_entry.quest == a_quest; });
 	}
 
-	// Takes, OfferOf, LeavesCounted and Replaces below are keyed by a quest's runtime form ID, as RadiantSync holds it. All
-	// their rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there the runtime ID
-	// is the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them.
+	// OfferOf, LeavesCounted and Replaces(std::uint32_t, ...) below are keyed by a quest's runtime form ID, as RadiantSync
+	// holds it. All their rows are Fallout4.esm's, whose load index is 00 in every load order (it is the master), so there
+	// the runtime ID is the local one; an add-on's quest has a runtime ID above 0x00FFFFFF and matches none of them.
+	// RadiantSync calls Replaces by the radiant's row (Replaces(const Entry&, ...)), which holds for every file. Takes and Reports
+	// name the quest by its file and its form ID there (their rows hold Far Harbor's attacks too).
 
 	// Stages of a shared radiant never taken from a friend: the developers' shortcuts, which a player never reaches
 	// (BoSR01's, BosR02's, BoSR03's, BoSR04's and BoSR05's 0 make the player a member of the Brotherhood, set its
@@ -238,11 +315,18 @@ namespace RadiantRules
 	// enables this game's own attackers, or kills them all where its start had no story event to size the attack); their
 	// 300 resolves it, rolling the settlement's damage (CheckResolveAttack) unless the attackers are dead here or the
 	// settlement is loaded. A friend's game has the host's attack instead: the end of it comes as the host's 200 (the
-	// attackers dead), 310 (failed) or 400 (the reward).
+	// attackers dead), 310 (failed) or 400 (the reward). Far Harbor's two (DLC03WorkshopRadiantOwned01 and 03) are the same
+	// script family (DLC03:WorkshopRadiantOwnedDefendScript extends MinRecruitQuestScript, and a WorkshopAttackScript of
+	// theirs, DLC03:WorkshopTimedAttackScript for 01, starts the attack): their 130 and 300 too. 03 then sends the player
+	// to the trappers' dungeon with the settlement's spokesman: its 415 makes the spokesman the player's teammate
+	// (SetPlayerTeammate: the escort) and its 418 starts the spokesman's scene at the dungeon, each game's own, as the
+	// Brotherhood's escorts are their owner's alone. Rows by file and form ID there (file 0, Fallout4.esm, unless named: an
+	// add-on's runtime form ID carries its load index, so RadiantSync looks its rows up by file).
 	struct Untaken
 	{
 		std::uint32_t quest;
 		std::uint16_t stage;
+		std::uint8_t  file = 0;  // StageRules::File, as Entry::file
 	};
 	inline constexpr std::array UNTAKEN{
 		Untaken{ 0x00064EC7, 0 },  // BoSR01
@@ -263,11 +347,24 @@ namespace RadiantRules
 		Untaken{ 0x000E477F, 300 },
 		Untaken{ 0x001533A9, 130 },  // MinRadiantOwned11
 		Untaken{ 0x001533A9, 300 },
+		Untaken{ 0x00EB4C, 130, 1 },  // DLC03WorkshopRadiantOwned01 (Far Harbor)
+		Untaken{ 0x00EB4C, 300, 1 },
+		Untaken{ 0x039953, 130, 1 },  // DLC03WorkshopRadiantOwned03 (Far Harbor)
+		Untaken{ 0x039953, 300, 1 },
+		Untaken{ 0x039953, 415, 1 },  // the spokesman made the player's teammate: the owner's escort
+		Untaken{ 0x039953, 418, 1 },  // the spokesman's scene at the trappers' dungeon
 	};
 
+	// Whether a friend's stage of a shared radiant is set here, by the quest's file and its form ID there.
+	inline bool Takes(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::none_of(UNTAKEN, [&](const Untaken& a_untaken) { return a_untaken.file == a_file && a_untaken.quest == a_quest && a_untaken.stage == a_stage; });
+	}
+
+	// The same for a Fallout4.esm quest (its runtime form ID is its form ID there).
 	inline bool Takes(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
-		return std::ranges::none_of(UNTAKEN, [&](const Untaken& a_untaken) { return a_untaken.quest == a_quest && a_untaken.stage == a_stage; });
+		return Takes(0, a_quest, a_stage);
 	}
 
 	// Stages of a shared radiant with actors made at runtime (Entry::spawned) that only the run's owner reports: a
@@ -285,7 +382,7 @@ namespace RadiantRules
 	// failed (310: the settlers dead, or the settlement's damage too high) are the host's, where the attack is. A friend's
 	// game sets its own as they happen there (its settlers, its settlement's damage), but its arrival never starts the
 	// host's attack while the host is away, and its own count never ends the host's. The reward (400) is either player's
-	// turn-in, as any job's.
+	// turn-in, as any job's. Far Harbor's two settlement attacks the same (their rows by file: Untaken::file).
 	inline constexpr std::array OWNER_STAGES{
 		Untaken{ 0x000C8675, 45 },  // BoSR03
 		Untaken{ 0x000CF3E2, 65 },  // BoSR04
@@ -313,13 +410,27 @@ namespace RadiantRules
 		Untaken{ 0x001533A9, 200 },
 		Untaken{ 0x001533A9, 290 },
 		Untaken{ 0x001533A9, 310 },
+		Untaken{ 0x00EB4C, 70, 1 },  // DLC03WorkshopRadiantOwned01 (Far Harbor: its CheckLocation sets 70 and starts the clock, as MinRadiantOwned01Script's)
+		Untaken{ 0x00EB4C, 200, 1 },
+		Untaken{ 0x00EB4C, 290, 1 },
+		Untaken{ 0x00EB4C, 310, 1 },
+		Untaken{ 0x039953, 70, 1 },  // DLC03WorkshopRadiantOwned03 (Far Harbor: the same)
+		Untaken{ 0x039953, 200, 1 },
+		Untaken{ 0x039953, 290, 1 },
+		Untaken{ 0x039953, 310, 1 },
 	};
 
 	// Whether a stage of a run shared here is reported to the friends: every stage of our own run, and of a friend's run
-	// every stage but OWNER_STAGES' (a_ours: the run is this game's).
+	// every stage but OWNER_STAGES' (a_ours: the run is this game's). By the quest's file and its form ID there.
+	inline bool Reports(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_ours)
+	{
+		return a_ours || std::ranges::none_of(OWNER_STAGES, [&](const Untaken& a_stage_) { return a_stage_.file == a_file && a_stage_.quest == a_quest && a_stage_.stage == a_stage; });
+	}
+
+	// The same for a Fallout4.esm quest (its runtime form ID is its form ID there).
 	inline bool Reports(std::uint32_t a_quest, std::uint16_t a_stage, bool a_ours)
 	{
-		return a_ours || std::ranges::none_of(OWNER_STAGES, [&](const Untaken& a_stage_) { return a_stage_.quest == a_quest && a_stage_.stage == a_stage; });
+		return Reports(0, a_quest, a_stage, a_ours);
 	}
 
 	// Shared radiants this game never starts again itself (RadiantSync::RestartOwn: `startquest`, after its own run was
@@ -330,20 +441,73 @@ namespace RadiantRules
 	// Leading by Example (BoSR03) is started again: its start-up stage is 5, and Kells' greeting that offers it is
 	// conditioned on its stage being 5 (the same state his own line leaves it in). The Institute's start when the player
 	// joins and wait at their 5 or 10 for the giver, and the Railroad's are offered at their 50 by their own start.
-	// The Minutemen's synth boss job (MinRecruit08) is started by Preston's story event (MinutemenCentralQuest's, which
+	// The Minutemen's synth boss and refugee jobs (MinRecruit08 and 09) are started by Preston's story event (MinutemenCentralQuest's, which
 	// turns his intro on), which can't start a quest that runs: one started by hand has no event and would sit mute until
 	// its shutdown days run out, Preston offering none of its kind meanwhile; its dialogue is conditioned on its 20 not
 	// being done. Preston's attacks are started by the same event, but are never run again here: never stopped for a
 	// friend's run (Entry::replace) and never hollow (no actor of theirs is followed: Entry::spawned).
+	// Automatron's Rogue Robot jobs (TRIGGERED) are started by the giver's story event alone (DLC01MQ03's, with no
+	// reference or location: TRIGGER is picked by its conditions), and the player asks the giver for the next. Fly
+	// Fishing (FFDiamondCity05) runs once and only its giver's line starts it: a run of it started by hand would hand out
+	// no job, and one stopped could never be given again.
+	// By file and form ID there, as RADIANTS: an add-on's form ID is no Fallout4.esm quest's.
+	struct Filed
+	{
+		std::uint8_t  file;
+		std::uint32_t quest;
+	};
 	inline constexpr std::array NOT_RESTARTED{
-		0x000CF3E2u,  // BoSR04
-		0x00157577u,  // MinRecruit08
+		Filed{ 0, 0x02C59B },  // FFDiamondCity05: runs once, started by its giver's line alone
+		Filed{ 0, 0x0CF3E2 },  // BoSR04
+		Filed{ 0, 0x157577 },  // MinRecruit08
+		Filed{ 0, 0x164167 },  // MinRecruit09
+		Filed{ 2, 0x003E8A },  // DLC01MQPostQuestRadiantAssault01
+		Filed{ 2, 0x003E8F },  // DLC01MQPostQuestRadiantScene01
+		Filed{ 2, 0x003E90 },  // DLC01MQPostQuestRadiantTravel01
+		Filed{ 2, 0x008508 },  // DLC01MQPostQuestRadiantTravel02
+		Filed{ 2, 0x00AF4C },  // DLC01MQPostQuestRadiantAssault04_Inst
+		Filed{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02
+		Filed{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min
+		Filed{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02
+		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss: the giver from the event, which rolls a new one as it comes near
+		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
+		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
+		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
 	};
 
-	// Whether this game's own run of the quest, stopped, is started again by this game (false: left to its giver).
-	inline bool Restarts(std::uint32_t a_quest)
+	// Whether this game's own run of the quest (its file and form ID there), stopped, is started again by this game
+	// (false: left to its giver or its trigger).
+	inline bool Restarts(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return std::ranges::find(NOT_RESTARTED, a_quest) == NOT_RESTARTED.end();
+		return std::ranges::none_of(NOT_RESTARTED, [&](const Filed& a_filed) { return a_filed.file == a_file && a_filed.quest == a_quest; });
+	}
+
+	// Nuka-World's gang jobs (above) are a raider's: DLC04_RQ_Manager runs in every save with Nuka-World, and the givers
+	// roll a job as they come near whatever the player did, but only a raider is handed one. A friend's game takes the
+	// owner's run only where its own player is on the raiders' path too: the Overboss (DLC04MQ04's 10, set as DLC04MQ03
+	// crowns the player) and not thrown out since (DLC04PlayerKickedOut, 1 once the gangs turn on the player:
+	// DLC04KickOutHandlerScript). Anywhere else the job would be handed to a player the gangs don't serve, or shoot.
+	// By file and form ID there, as RADIANTS.
+	inline constexpr std::array RAIDER_JOBS{
+		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss
+		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
+		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
+		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
+	};
+	inline constexpr std::uint8_t  RAIDER_FILE = 3;           // DLCNukaWorld.esm
+	inline constexpr std::uint32_t RAIDER_QUEST = 0x000804;   // DLC04MQ04
+	inline constexpr std::uint16_t RAIDER_STAGE = 10;         // the player made Overboss
+	inline constexpr std::uint32_t KICKED_OUT = 0x00CCC1;     // DLC04PlayerKickedOut, a global
+
+	inline bool IsRaiderJob(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return std::ranges::any_of(RAIDER_JOBS, [&](const Filed& a_filed) { return a_filed.file == a_file && a_filed.quest == a_quest; });
+	}
+
+	// Whether this game's player is on the raiders' path (RAIDER_JOBS): Overboss, and not thrown out since.
+	inline bool OnRaiderPath(bool a_overboss, float a_kickedOut)
+	{
+		return a_overboss && a_kickedOut == 0.0f;
 	}
 
 	// The radiants this game starts again itself (RestartOwn: Entry::replace or Entry::spawned, and Restarts), each read
@@ -372,6 +536,373 @@ namespace RadiantRules
 		0x00186C79u,  // RRR07
 	};
 
+	// ---- Radiants a trigger rolls (Automatron's Rogue Robot jobs) ----------------------------------
+	//
+	// A job is handed out by the giver (Ada or the Mechanist: their line runs DLC01MQ03's StartRadiantQuest, a story event
+	// with no reference or location), and the story manager picks one of the Rogue Robot jobs in that player's game, its
+	// trigger box by conditions (alias 1, TRIGGER: an RETrigger box of its kind over 5000 units from that player, the same
+	// placed reference in every game; the boxes are placed disabled) and its markers linked near it. The box is turned Off
+	// by the job's 10 (RETriggerScript.QuestStarted) and On again by its 1000 (ReArmTrigger); a player walking into an On
+	// box sends the box's own event, the base game's random encounters, not these. Two players each given a job (or one
+	// given it in each game) can roll the same box, most often for two different jobs, at the same markers: a friend's
+	// game would run its own and the owner's it follows, two sets of robots, and count two jobs towards Headhunting (each
+	// 200's CompleteRadiantQuest: DLC01MQ03Count + 1). So one run per trigger (JudgeClash): where a
+	// friend's run of one of these comes with the trigger of a run of ours, one of the two gives way, the same one in
+	// both games.
+	//   - Ours not handed out yet (no objective shown: our Begin hasn't sent it, so the friend's game knows nothing of
+	//     ours) gives way to theirs, which was.
+	//   - Both handed out (sent at about the same time, each before the other's came): the run of the player with the
+	//     lower id in the session stands. Both games know both runs, so they decide alike, and exactly one gives way.
+	//   - A run its player is in (ENGAGED: the assault begun as they came near, their part taken, the job done) never gives
+	//     way; theirs is then declined here, each player's own (two sets, both in a fight, as two random encounters met).
+	//   - A friend's run here of the same player as the new one is their older run, which their game no longer has: it
+	//     gives way (ClashFacts::sameOwner, JudgeClash), shared again where the targets are the same.
+	// The time from the quest's start says nothing here (Encounters' STOP_WINDOW): the job starts far from its box and
+	// robot (the box is picked over 5000 units from the player). Its stages say how far the player is in.
+	// Ours that gives way to another quest of the family is cleaned up first (STOP_REARM), then stopped with every actor
+	// its aliases made (Spawns::StopQuestRun); to the same quest, it is followed as any spawned radiant (its actors removed
+	// as the owner's come). Either way the one run left counts once in each game, the chooser's outcome for both.
+	inline constexpr std::uint8_t           TRIGGERED_FILE = 2;  // DLCRobot.esm
+	inline constexpr std::array<std::uint32_t, 8> TRIGGERED{
+		0x003E8A,  // DLC01MQPostQuestRadiantAssault01
+		0x003E8F,  // DLC01MQPostQuestRadiantScene01
+		0x003E90,  // DLC01MQPostQuestRadiantTravel01
+		0x008508,  // DLC01MQPostQuestRadiantTravel02
+		0x00AF4C,  // DLC01MQPostQuestRadiantAssault04_Inst
+		0x00AF4D,  // DLC01MQPostQuestRadiantAssault02
+		0x00AF50,  // DLC01MQPostQuestRadiantAssault03_Min
+		0x00D5FC,  // DLC01MQPostQuestRadiantScene02
+	};
+	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all eight
+	// Stages that say the player is in the job: 30 the assault begun (the player near: REScript's distance check), 35
+	// the player took part (an assault's 40 puts its settlers in REDialogueRescued only where 35 is done), 40 and 50 the
+	// assault over, 200 the job done, 500 its end.
+	inline constexpr std::array<std::uint16_t, 6> ENGAGED{ 30, 35, 40, 50, 200, 500 };
+	// 1000 cleans the job up and arms its trigger again (CleanupAssault, ReArmTrigger(TRIGGER)): nothing of the game's own
+	// that the scans read sets it, so a run stopped by this mod (given way, or left hollow in a friend's game whose owner
+	// left) is given it first, or its trigger would never roll a job there again. Its fragment reads the TRIGGER alias,
+	// which the stop clears, so the stop waits STOP_REARM_WAIT for the fragment to have run.
+	inline constexpr std::uint16_t STOP_REARM = 1000;
+	inline constexpr auto          STOP_REARM_WAIT = std::chrono::seconds{ 2 };
+	// DLC01PlayerOnRadiant (a global of DLCRobot.esm): 1 from a job's 20 (handed out) to its 500, which the story manager
+	// reads before it rolls another. A run stopped before its 500 here would leave it at 1, and no Rogue Robot job would
+	// roll in that game again: set back to 0 as it stops.
+	inline constexpr std::uint32_t ON_RADIANT_GLOBAL = 0x002E14;
+	inline constexpr std::uint16_t ON_RADIANT_CLEARED = 500;
+
+	inline bool IsTriggered(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return a_file == TRIGGERED_FILE && std::ranges::find(TRIGGERED, a_quest) != TRIGGERED.end();
+	}
+
+	// The trigger a run's fills name (the friend's form, as their RadiantStart sends it), or 0.
+	inline std::uint32_t TriggerOf(std::span<const Protocol::RadiantFill> a_fills)
+	{
+		const auto it = std::ranges::find_if(a_fills, [](const Protocol::RadiantFill& a_fill) { return a_fill.alias == TRIGGER_ALIAS && a_fill.kind == 0; });
+		return it != a_fills.end() ? it->form : 0u;
+	}
+
+	// Whether our player is in a run by its stages done here (ENGAGED).
+	inline bool Engaged(std::span<const std::uint16_t> a_done)
+	{
+		return std::ranges::any_of(a_done, [](std::uint16_t a_stage) { return std::ranges::find(ENGAGED, a_stage) != ENGAGED.end(); });
+	}
+
+	// What becomes of a friend's run of the family that comes where a run of the family already runs here.
+	enum class Clash : std::uint8_t
+	{
+		kNone,    // not at the same trigger: both run, as before
+		kKept,    // the run here stands: theirs is declined here, each player's own
+		kYields,  // ours gives way: stopped (another quest) or followed (the same), theirs shared here
+	};
+
+	// The run of the family running here at the trigger of a friend's that came.
+	struct ClashFacts
+	{
+		bool          sameTrigger = false;  // its TRIGGER holds the friend's trigger
+		bool          ours = false;         // this game's own run (not a friend's we follow, nor one starting here)
+		bool          given = false;        // handed out here and sent (our Begin: book.Shares, OursRun)
+		bool          engaged = false;      // Engaged(its stages done here)
+		bool          sameOwner = false;    // a friend's run (followed, or starting here) of the same player as the new one
+		bool          sameQuest = false;    // the same quest as the new one
+		std::uint32_t self = 0;             // our player's id in the session
+		std::uint32_t theirs = 0;           // the friend's run's origin
+	};
+
+	// A run here that is the same player's as their new one is that player's older run at the trigger, which their game no
+	// longer has (it loaded a save from before the job was handed out, and the trigger rolled it again under a new number):
+	// it gives way, engaged or not (its player's job is the new one now). The same quest with the same targets is then
+	// shared again, as any run shared again under a new number (kCompare); with other markers, or another quest of the
+	// family (the trigger rolled another job this time), the old one is stopped before theirs starts here, its trigger
+	// armed again first, rather than run on until it is found hollow while theirs is declined.
+	inline Clash JudgeClash(const ClashFacts& a_facts)
+	{
+		if (!a_facts.sameTrigger) {
+			return Clash::kNone;
+		}
+		if (a_facts.sameOwner) {
+			return Clash::kYields;
+		}
+		if (!a_facts.ours || a_facts.engaged) {
+			return Clash::kKept;
+		}
+		if (!a_facts.given) {
+			return Clash::kYields;
+		}
+		return a_facts.theirs < a_facts.self ? Clash::kYields : Clash::kKept;
+	}
+
+	// What this game does to its run of the family before stopping it: 1000 where it isn't done, and the global set back
+	// where 500 isn't done (a_done: its stages done here).
+	struct StopSteps
+	{
+		bool rearm = false;
+		bool clearOnRadiant = false;
+	};
+
+	inline StopSteps StopStepsOf(std::span<const std::uint16_t> a_done)
+	{
+		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
+		return { !done(STOP_REARM), !done(ON_RADIANT_CLEARED) };
+	}
+
+	// Whether a run of the family holds DLC01PlayerOnRadiant at 1 here: handed out (20) and not ended (500). Another run
+	// of the family that does (the friend's run ours gave way to, its 20 taken here) keeps it at 1 as ours stops.
+	inline constexpr std::uint16_t ON_RADIANT_SET = 20;
+	inline bool HoldsOnRadiant(std::span<const std::uint16_t> a_done)
+	{
+		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
+		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
+	}
+
+	// The Brotherhood's assault (DLC01MQPostQuestRadiantAssault05_BOS) is no shared run (QuestFilter::PER_GAME: its vertibird
+	// flies by a scene), but the same triggers roll it and it sets and clears the same global (its 20 and 500): one running
+	// here, handed out, holds DLC01PlayerOnRadiant as any of the family does, and no stop of ours sets it back meanwhile.
+	inline constexpr std::uint32_t ON_RADIANT_BOS = 0x00AF51;
+	inline bool SetsOnRadiant(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return IsTriggered(a_file, a_quest) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
+	}
+
+	// ---- A run of the family this mod stops (RadiantSync's TriggerStop) ---------------------------------
+	//
+	// Step by step, each Frame: it settles first (STOP_SETTLE_WAIT: a run just started here has its start-up stage 10
+	// queued, whose QuestStarted switches the trigger off, and the 1000 set before it ran would race it on another script
+	// thread and leave the trigger off); then its 1000 (STOP_REARM: the trigger armed again) where it isn't done; then
+	// STOP_REARM_WAIT for that fragment to have read the TRIGGER alias; then the stop. In a session (Spawns' Frame runs:
+	// welcomed, in the world) the stop is booked with Spawns, which removes every actor its aliases made, loaded or not,
+	// before the quest's stop; booked again every STOP_BOOK_WAIT while the quest still runs (a session's end, or a load,
+	// drops Spawns' booked stops); and stopped by the console (stopquest: the quest's own clean-up deletes what its aliases
+	// made) STOP_DIRECT_WAIT after the first booking if it still runs. Out of a session (the hollow sweep of a friend's job
+	// whose owner quit, or of a save loaded alone) Spawns' Frame doesn't run: stopped by the console at once. A quest still
+	// running STOP_GIVE_UP_WAIT after the console's stop is let be (warned): the job runs on as the player's own, its own
+	// 500 clears DLC01PlayerOnRadiant. The stop is kept, and the run guarded (never handed out, never judged at its
+	// trigger), until the quest has actually stopped or the stop is given up, STOP_LONGEST at most. One that stops by
+	// itself first (an assault's own 1000 completes it) has the actors its aliases held, read while it ran (its stop
+	// clears the aliases, and CleanupAssault only clears the script's own references to them), removed all the same; one
+	// that stops before its 1000 (in the settle: the player's resetquest, the game's own stop) has its trigger armed again
+	// directly (RETriggerScript.ReArmTrigger, what the 1000 calls). Only once it is over is DLC01PlayerOnRadiant set back,
+	// and a friend's run waiting at the same trigger (or of the same quest) started (StartWaits).
+	inline constexpr auto STOP_SETTLE_WAIT = std::chrono::seconds{ 2 };
+	inline constexpr auto STOP_BOOK_WAIT = std::chrono::seconds{ 3 };
+	inline constexpr auto STOP_DIRECT_WAIT = std::chrono::seconds{ 9 };
+	inline constexpr auto STOP_GIVE_UP_WAIT = std::chrono::seconds{ 6 };
+	inline constexpr auto STOP_LONGEST = STOP_SETTLE_WAIT + STOP_REARM_WAIT + STOP_DIRECT_WAIT + STOP_GIVE_UP_WAIT;
+
+	struct StopFacts
+	{
+		bool running = false;        // the quest still runs here
+		bool needsRearm = false;     // its 1000 isn't done (StopStepsOf)
+		bool rearmed = false;        // its 1000 was set by this stop (or its trigger armed again directly)
+		bool rearmDue = false;       // STOP_SETTLE_WAIT is over
+		bool stopDue = false;        // STOP_REARM_WAIT after the 1000 (or the settle, with no 1000 to set) is over
+		bool stopBooked = false;     // Spawns::StopQuestRun was asked
+		bool booksHere = false;      // Spawns stops what is booked (its Frame runs: in a session, welcomed, in the world)
+		bool rebookDue = false;      // STOP_BOOK_WAIT since the last booking
+		bool directDue = false;      // STOP_DIRECT_WAIT since the first booking
+		bool stoppedDirect = false;  // the console's stopquest was given
+		bool giveUpDue = false;      // STOP_GIVE_UP_WAIT since the console's stop
+	};
+
+	enum class StopStep : std::uint8_t
+	{
+		kWait,          // nothing yet: kept, the run guarded
+		kRearm,         // its 1000 now
+		kRearmTrigger,  // it stopped before its 1000: its trigger armed again directly (RETriggerScript.ReArmTrigger)
+		kStop,          // its stop booked (again) with Spawns now (its actors removed first, loaded or not)
+		kStopNow,       // stopped by the console now (out of a session, or the booked stop never came)
+		kSweep,         // it stopped without our stop (its own 1000 completed it): the actors read while it ran removed; then over
+		kOver,          // stopped by our stop: over (the global set back if nothing else holds it, the entry gone)
+		kGiveUp,        // it still runs after the console's stop: let be (warned), the entry gone, the global its own
+	};
+
+	inline StopStep NextStopStep(const StopFacts& a_facts)
+	{
+		if (a_facts.needsRearm && !a_facts.rearmed) {
+			if (!a_facts.running) {
+				return StopStep::kRearmTrigger;
+			}
+			return a_facts.rearmDue ? StopStep::kRearm : StopStep::kWait;
+		}
+		if (!a_facts.stopDue) {
+			return StopStep::kWait;
+		}
+		if (a_facts.running) {
+			if (a_facts.stoppedDirect) {
+				return a_facts.giveUpDue ? StopStep::kGiveUp : StopStep::kWait;
+			}
+			if (!a_facts.booksHere || (a_facts.stopBooked && a_facts.directDue)) {
+				return StopStep::kStopNow;
+			}
+			return !a_facts.stopBooked || a_facts.rebookDue ? StopStep::kStop : StopStep::kWait;
+		}
+		return a_facts.stopBooked || a_facts.stoppedDirect ? StopStep::kOver : StopStep::kSweep;
+	}
+
+	// Whether a stop sets DLC01PlayerOnRadiant back as it ends at a_end (a_clearOnRadiant: StopStepsOf said so; whether
+	// another job holds it is asked apart): once the quest has stopped (kOver, kSweep), and when the stop is given up (the
+	// quest still runs after the console's stop) unless what runs on is the player's own job handed out here
+	// (a_playersOwn: our run, its 20 done), whose own 500 sets it back. A friend's run left running (followed, left hollow,
+	// started here with other markers, a same player's older run) is no job of this player's: the global left at 1 would
+	// keep the giver from handing out any Rogue Robot job in this save again.
+	constexpr bool ClearsOnRadiant(StopStep a_end, bool a_clearOnRadiant, bool a_playersOwn)
+	{
+		if (!a_clearOnRadiant) {
+			return false;
+		}
+		switch (a_end) {
+		case StopStep::kOver:
+		case StopStep::kSweep:
+			return true;
+		case StopStep::kGiveUp:
+			return !a_playersOwn;
+		default:
+			return false;
+		}
+	}
+
+	// A run of the family this mod is stopping: its quest, and the trigger its TRIGGER held as the stop began (the stop
+	// clears the alias).
+	struct TriggerStopAt
+	{
+		std::uint32_t quest = 0;
+		std::uint32_t trigger = 0;
+	};
+
+	// Whether a friend's run (a_quest, its trigger here a_trigger, 0 for none) waits before this game starts it: the game's
+	// own stop of a run of its quest still under way (a_stopUnderWay), or a stop of ours of a run of the family of the same
+	// quest or at the same trigger not over yet. Their start's stage 10 switches the trigger off; started while ours is still
+	// stopping, ours' 1000 (the trigger on) would race it, and ours' end would set DLC01PlayerOnRadiant back after their 20
+	// set it.
+	inline bool StartWaits(bool a_stopUnderWay, std::uint32_t a_quest, std::uint32_t a_trigger, std::span<const TriggerStopAt> a_stops)
+	{
+		return a_stopUnderWay || std::ranges::any_of(a_stops, [&](const TriggerStopAt& a_stop) {
+			return a_stop.quest == a_quest || (a_trigger != 0 && a_stop.trigger == a_trigger);
+		});
+	}
+
+	// How a shared radiant's run is stopped by this mod (given way, started here with other markers, or left hollow): the
+	// family's through TriggerStop (its trigger armed again and its made actors removed), the others' by the console's
+	// stopquest.
+	inline bool StopsByTrigger(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return IsTriggered(a_file, a_quest);
+	}
+
+	// ---- The run's owner's stages in a friend's game (StageRules kEach rows of a shared radiant) -----------
+	//
+	// A shared radiant's stage whose script is the run's owner's (the scenes' and travellers' 20: the hand-out, with the
+	// owner's companion's affinity event; the assaults' 40: the rescued settlers' "come live at my settlement" and the
+	// watch for one joining a settlement) must never run its script in a friend's game that follows the run, however it
+	// comes to be set there: the friend's copy of the robot speaks first, or the friend's copies of the attackers die
+	// there first and its own script sets the 40. So the friend's game holds them: each is marked done there as the run is
+	// followed (Holds: its own script's SetStage then does nothing, as the Castle's siege is held), never reported to the
+	// owner (ReportsStage), and when the owner's comes it is set without its script, its EACH acts alone (SetsHeld), once no
+	// earlier stage of the run waits in the queue, or HELD_DUE_LIMIT after it came (HeldDue), so the stages go in their
+	// order. A game whose own run gave way to a friend's of the same quest with the same targets follows theirs too (it
+	// owns a run of it and follows the other): it holds them as any follower. The job still counts once in each game: the
+	// 200 is a plain stage, the owner's taken once with its script (an assault's 40 sets 200 only in the owner's game).
+	// Whether this game follows a friend's run of the quest for the holds: followed (their actors standing for its own) and
+	// shared, and not this game's own run, unless ours gave way to theirs of the same quest with the same targets
+	// (a_gaveWay: both runs in the book, theirs followed).
+	inline bool FollowsTheirs(bool a_followed, bool a_shared, bool a_ours, bool a_gaveWay)
+	{
+		return a_followed && a_shared && (!a_ours || a_gaveWay);
+	}
+
+	inline bool Holds(bool a_follows, bool a_ownersStage, bool a_doneHere)
+	{
+		return a_follows && a_ownersStage && !a_doneHere;
+	}
+
+	// Whether a stage done here is reported under the run: an owner's stage only by the owner's game, a_owner (its own run,
+	// not one it follows: a game whose run gave way to a friend's and follows it is no owner), never by a follower's (held,
+	// or set by its play before the run was followed).
+	inline bool ReportsStage(bool a_owner, bool a_ownersStage)
+	{
+		return a_owner || !a_ownersStage;
+	}
+
+	// Whether the owner's stage that came is set here without its script (the acts alone, by RadiantSync rather than the
+	// queue, which drops a stage done here): this game follows the run and the stage reads done (held).
+	inline bool SetsHeld(bool a_follows, bool a_ownersStage, bool a_doneHere)
+	{
+		return a_follows && a_ownersStage && a_doneHere;
+	}
+
+	// Whether a held stage of the owner's that came is set now (a_waited since it came): none of the run's earlier stages
+	// still waits in QuestSync's queue, or it has waited HELD_DUE_LIMIT (an earlier stage that waits for ever, a scene or a
+	// menu holding the queue, never keeps the owner's from being set; RadiantSync logs it).
+	inline constexpr auto HELD_DUE_LIMIT = std::chrono::seconds{ 20 };
+	inline bool HeldDue(std::uint16_t a_stage, std::span<const std::uint16_t> a_waiting, std::chrono::steady_clock::duration a_waited = {})
+	{
+		return a_waited >= HELD_DUE_LIMIT || std::ranges::none_of(a_waiting, [&](std::uint16_t a_waits) { return a_waits < a_stage; });
+	}
+
+	// What an owner's stage leaves here once it has really been set (its script in the owner's game, or the owner's set here
+	// with its EACH acts, SetHeldStage): the objective its EACH acts show (the scenes' and travellers' 20: 100), or the
+	// stage its script sets at once (the assaults' 40: their 200). A held stage marked done here leaves neither, and a held
+	// mark is written into the save (QuestStageLayout::MarkDone sets the stage's done bit): a save made while following, then
+	// loaded alone or with the run no longer followed, would keep the owner's stage done with nothing of it, so the player's
+	// own play could never set it (their own robots killed, the 40 does nothing, no 200: the job stuck, DLC01PlayerOnRadiant
+	// at 1). a_shows: the objective the stage's EACH acts show (kShow), if any.
+	struct HeldTrace
+	{
+		std::uint16_t objective = 0;  // shown by the stage (0: none)
+		std::uint16_t sets = 0;       // set by its script at once (0: none)
+	};
+	inline constexpr std::uint16_t RESCUE_STAGE = 40;  // the assaults' 40 (the attackers dead), which sets ...
+	inline constexpr std::uint16_t JOB_COUNTED = 200;  // ... their 200 (CompleteRadiantQuest)
+	inline HeldTrace TraceOf(std::uint16_t a_stage, std::optional<std::uint16_t> a_shows)
+	{
+		if (a_shows && *a_shows != 0) {
+			return { .objective = *a_shows };
+		}
+		if (a_stage == RESCUE_STAGE) {
+			return { .sets = JOB_COUNTED };
+		}
+		return {};
+	}
+
+	// Whether an owner's stage done here is a held mark left over (its trace missing): to be let go (its done bit cleared)
+	// where the run isn't followed (after a load, the run followed no more), and taken among the holds where it is (so it is
+	// let go once the run isn't). A stage with no trace known is never cleared. a_done: the quest's stages done here;
+	// a_shown: its objectives shown (displayed or completed).
+	inline bool HeldLeftover(const HeldTrace& a_trace, std::span<const std::uint16_t> a_done, std::span<const std::uint16_t> a_shown)
+	{
+		if (a_trace.objective != 0) {
+			return std::ranges::find(a_shown, a_trace.objective) == a_shown.end();
+		}
+		if (a_trace.sets != 0) {
+			return std::ranges::find(a_done, a_trace.sets) == a_done.end();
+		}
+		return false;
+	}
+
+	// How long after a load the leftover held marks are looked for (HeldLeftover): a save can hold a stage's fragment on its
+	// Papyrus stack, which sets the trace (the 40's SetStage 200) a moment after the load.
+	inline constexpr auto HELD_REPAIR_WAIT = std::chrono::seconds{ 5 };
+
 	// ---- Preston's attacks (Entry::attack) --------------------------------------------------------
 
 	// Whether this game shares its own run of a radiant once it is handed out here: every shared one, but an attack only
@@ -380,6 +911,22 @@ namespace RadiantRules
 	inline bool Begins(const Entry& a_entry, bool a_hosting)
 	{
 		return a_entry.share == Share::kShared && (!a_entry.attack || a_hosting);
+	}
+
+	// Whether our run of it counts as handed out here, to be shared (Begins): its player has been given it (an objective
+	// shown, a_shown: QuestSync::PlayerStarted), or it is a death's (Entry::kill), which shows nothing at first and is the
+	// death's from the moment it runs.
+	inline bool Handed(const Entry& a_entry, bool a_shown)
+	{
+		return a_shown || a_entry.kill;
+	}
+
+	// Whether a run's fills name a player (ours, or a friend's stand-in here) as the player (Protocol::PLAYER_REF_ID):
+	// only a death's, whose killer each game reads as its own player. Every other run leaves a player out, as before:
+	// an older game refuses a start naming one, and an encounter's run would read the player as a target near ours.
+	inline bool SendsPlayers(const Entry& a_entry)
+	{
+		return a_entry.kill;
 	}
 
 	// Whether a friend's run of a radiant, sent here, may be shared here: not an attack while this game hosts (only the
@@ -854,10 +1401,16 @@ namespace RadiantRules
 	// A friend's run of a quest that runs here with other targets: whether this game's run is stopped for theirs. Only one
 	// the book doesn't know (no run shared here, ours or a friend's), that this player hasn't been given (a_given: an
 	// objective shown), of a quest that may be (Entry::replace) and can run again (a_runOnce: the quest's own flag).
+	// By the radiant's row, of any file (RadiantSync looks it up by file: EntryOf): Nuka-World's gang jobs are replaced too.
+	inline bool Replaces(const Entry& a_entry, bool a_known, bool a_given, bool a_runOnce)
+	{
+		return a_entry.share == Share::kShared && a_entry.replace && !a_known && !a_given && !a_runOnce;
+	}
+
 	inline bool Replaces(std::uint32_t a_quest, bool a_known, bool a_given, bool a_runOnce)
 	{
 		const auto entry = Find(0, a_quest);  // Fallout4.esm's only (see above)
-		return entry && entry->share == Share::kShared && entry->replace && !a_known && !a_given && !a_runOnce;
+		return entry && Replaces(*entry, a_known, a_given, a_runOnce);
 	}
 
 	// ---- Fills ------------------------------------------------------------------------------------
@@ -900,6 +1453,20 @@ namespace RadiantRules
 	constexpr std::uint32_t ForcedFlags(std::uint32_t a_flags, bool a_lifted)
 	{
 		return (a_flags & ~ALIAS_BY_OTHERS) | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
+	}
+
+	// Whether a forced alias's own conditions are lifted for a friend's start (put back with the rest): an optional pick
+	// that follows this game's state (above), and every alias forced for a Rogue Robot run (TRIGGERED: a_triggered). Those
+	// are picked by conditions that read the owner's player: TRIGGER is an RETrigger box in the Commonwealth over 5000
+	// units from that player as the job was handed out (GetInWorldspace, GetIsID, GetDistance, HasKeyword), the markers,
+	// objects and patrol points are the ones linked near it, and the robot and its victims are made by the start (their
+	// copies forced here). In the friend's game its player stands elsewhere, often at that box, so the box's own
+	// conditions fail and so does the start, every time: the run stayed each player's own (the rig, 2026-11-28). The
+	// owner's game has judged them; this game takes its picks as they are. Reservations are kept as for any needed alias
+	// (ForcedFlags): a pick another quest of this game holds still fails the start.
+	constexpr bool LiftsConditions(bool a_optional, bool a_triggered)
+	{
+		return a_optional || a_triggered;
 	}
 
 	// ---- Loosened on a failed start ----------------------------------------------------------------
@@ -1005,6 +1572,50 @@ namespace RadiantRules
 		[[nodiscard]] bool Ok() const { return fallback.empty(); }
 	};
 
+	// ---- A settlement held here by a job of ours the player was never given -----------------------------
+	//
+	// Each game's story manager rolls its own settlement jobs, and one it rolls is often never handed out: no objective
+	// shown, its player never told (Far Harbor's Deadliest Catch, a trapper attack let run to its own end). Such a run still
+	// holds its settlement: its workshop and location sit in aliases that reserve them (flag 1), and a friend's run at that
+	// settlement needs both in aliases that reserve them too, which a forced alias keeps (ForcedFlags). So the friend's
+	// run never started here, whatever settlement job it was (the rig, 2026-12-02: the host's Far Harbor attack at Dalton
+	// Farm, held in the friend's game by its own untold Deadliest Catch there). A run of ours that holds a target of
+	// theirs gives way only where nothing of it was the player's: a shared radiant (RADIANTS) of this game's own, never
+	// given (no objective shown, never sent), not a friend's run followed nor one starting here. It is stopped, and
+	// theirs started once it has (the game rolls new jobs of its own later). Any other holder (a job the player was given,
+	// a friend's run, a story or companion quest) keeps it, and theirs stays each player's own, as before.
+	inline constexpr std::uint32_t ALIAS_RESERVES = 1u << 0;
+
+	// Whether a run here holds a target of a friend's run: a reference or location it holds in an alias that reserves
+	// it (a_reserved) that their run forces here (a_theirs).
+	inline bool HoldsTargetOf(std::span<const Force> a_theirs, std::span<const Force> a_reserved)
+	{
+		return std::ranges::any_of(a_reserved, [&](const Force& a_held) {
+			return a_held.form != 0 && std::ranges::any_of(a_theirs, [&](const Force& a_force) { return a_force.kind == a_held.kind && a_force.form == a_held.form; });
+		});
+	}
+
+	// Whether a friend's pick forced into an alias with these flags fails where another quest here reserves it: a needed
+	// alias that doesn't take a reserved one (an optional alias takes one for the start: ForcedFlags).
+	constexpr bool ReservationBlocks(std::uint32_t a_flags)
+	{
+		return !(a_flags & ALIAS_OPTIONAL) && !(a_flags & ALIAS_ALLOW_RESERVED);
+	}
+
+	// What a run here that holds a target of a friend's run is (above).
+	struct HolderFacts
+	{
+		bool shared = false;    // shared in the session (ours handed out and sent, or a friend's we follow)
+		bool starting = false;  // a friend's run of it starting here
+		bool told = false;      // its player has been given it (an objective shown: QuestSync::PlayerStarted)
+	};
+
+	// Whether it gives way to the friend's run (stopped, theirs started after): only a job of ours never given.
+	constexpr bool HolderYields(const HolderFacts& a_facts)
+	{
+		return !a_facts.shared && !a_facts.starting && !a_facts.told;
+	}
+
 	inline const Protocol::RadiantFill* FillFor(std::span<const Protocol::RadiantFill> a_fills, const Alias& a_alias)
 	{
 		const auto it = std::ranges::find_if(a_fills, [&](const Protocol::RadiantFill& a_fill) { return a_fill.alias == a_alias.id && a_fill.kind == static_cast<std::uint8_t>(a_alias.kind); });
@@ -1109,19 +1720,23 @@ namespace RadiantRules
 			}
 			// A place is the run's target whichever way it is filled (a fill type read wrong leaves it checked).
 			const bool unforced = alias.kind == Kind::kRef && alias.fill != Fill::kSource && samePlace && std::ranges::find(a_unforced, alias.id) != a_unforced.end();
-			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced;
+			const std::uint32_t ours = a_here(alias.kind, alias.id);
+			// A player in either game's fill (a death's killer: Protocol::PLAYER_REF_ID, which each game reads as its own) is
+			// no target either game picks: whoever the alias holds in the other (its player, a stand-in, no one: a death the
+			// session told it of names no killer), the run is the same.
+			const bool player = alias.kind == Kind::kRef && (fill->form == Protocol::PLAYER_REF_ID || ours == Protocol::PLAYER_REF_ID);
+			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced && !player;
 			std::uint32_t theirs = 0;
 			if (fill->form != 0) {
 				const std::optional<std::uint32_t> local = a_resolve(alias.kind, fill->form);
 				if (!local || *local == 0) {
 					if (alias.fill == Fill::kSource || alias.kind == Kind::kLoc) {
-						out.push_back({ alias.id, alias.name, true, fill->form, a_here(alias.kind, alias.id) });
+						out.push_back({ alias.id, alias.name, true, fill->form, ours });
 					}
 					continue;
 				}
 				theirs = *local;
 			}
-			const std::uint32_t ours = a_here(alias.kind, alias.id);
 			if (ours != theirs) {
 				out.push_back({ alias.id, alias.name, picked, theirs, ours });
 			}
@@ -1134,6 +1749,39 @@ namespace RadiantRules
 		return std::ranges::none_of(a_mismatches, &Mismatch::decisive);
 	}
 
+	// ---- A death's run (Entry::kill) ----------------------------------------------------------------
+
+	// The run's victims, as this game's references: what a_plan forces into the reference aliases that must fill from the
+	// event (Fill::kSource, not optional). A death's killer is optional, its place a location.
+	inline std::vector<std::uint32_t> Victims(std::span<const Alias> a_aliases, const Plan& a_plan)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& force : a_plan.forces) {
+			const auto alias = std::ranges::find_if(a_aliases, [&](const Alias& a_alias) { return a_alias.id == force.alias && a_alias.kind == force.kind; });
+			if (alias != a_aliases.end() && alias->kind == Kind::kRef && alias->fill == Fill::kSource && !alias->optional && force.form != 0) {
+				out.push_back(force.form);
+			}
+		}
+		return out;
+	}
+
+	// Whether a friend's run of a death starts here, for one victim: dead in this game (a_deadHere), or its death told by
+	// the session and held until our copy is loaded (a_toldDead: WorldSync). Never for one alive here: the quest would look
+	// into the death of someone standing in this player's world.
+	constexpr bool KillJoins(bool a_deadHere, bool a_toldDead)
+	{
+		return a_deadHere || a_toldDead;
+	}
+
+	// How long a friend's run of a death whose victim lives here waits its turn before it is turned down: the session's word
+	// of the death (or our copy's kill for it) may come a little after the run's start, and a run turned down stays so.
+	inline constexpr std::chrono::seconds VICTIM_WAIT{ 20 };
+
+	constexpr bool VictimWaits(std::chrono::steady_clock::duration a_waited)
+	{
+		return a_waited < VICTIM_WAIT;
+	}
+
 	// ---- Runs -------------------------------------------------------------------------------------
 
 	// One run of a radiant: the game that started it (its player id in the session) and its number there.
@@ -1144,6 +1792,35 @@ namespace RadiantRules
 
 		auto operator<=>(const Run&) const = default;
 	};
+
+	// What this game knows of a run of the family at the trigger of a friend's new run (RadiantSync's TriggerClash), read
+	// from its Book and Followed.
+	struct RunAt
+	{
+		bool                           starting = false;  // a friend's run starting here (Book::IsStarting)
+		bool                           followed = false;  // a friend's run this game follows (Followed::Follows)
+		bool                           shared = false;    // Book::Shares
+		std::span<const Run>           runs;              // the Book's runs of it (Book::RunsOf)
+		std::span<const std::uint16_t> done;              // its stages done here
+		bool                           sameQuest = false;
+	};
+
+	// The facts JudgeClash reads, for a friend's new run a_theirs at the same trigger.
+	inline ClashFacts ClashFactsOf(const RunAt& a_here, std::uint32_t a_self, const Run& a_theirs)
+	{
+		const bool oursShared = a_here.shared && std::ranges::any_of(a_here.runs, [&](const Run& a_run) { return a_run.origin == a_self; });
+		ClashFacts facts;
+		facts.sameTrigger = true;
+		facts.ours = !a_here.starting && !a_here.followed && (!a_here.shared || oursShared);
+		facts.given = oursShared;
+		facts.engaged = Engaged(a_here.done);
+		facts.sameOwner = !facts.ours && !a_here.runs.empty() && a_theirs.origin != a_self &&
+		                  std::ranges::all_of(a_here.runs, [&](const Run& a_run) { return a_run.origin == a_theirs.origin; });
+		facts.sameQuest = a_here.sameQuest;
+		facts.self = a_self;
+		facts.theirs = a_theirs.origin;
+		return facts;
+	}
 
 	// What becomes of a friend's start here.
 	enum class Answer : std::uint8_t
@@ -1231,7 +1908,7 @@ namespace RadiantRules
 
 	inline constexpr std::uint16_t SAVED_VERSION = 1;
 	inline constexpr std::uint16_t SAVED_VERSION_INTROS = 2;  // with Saved::intros after the rest: written only when there is one
-	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (63; room for the settlement attacks to come)
+	inline constexpr std::size_t   MAX_SAVED_QUESTS = 128;    // RADIANTS has fewer (75; room for the jobs to come)
 	inline constexpr std::size_t   MAX_SAVED_RUNS = 8;        // of one quest's (the latest kept)
 	inline constexpr std::size_t   MAX_SAVED_FINISHED = 256;  // of one session's (the oldest forgotten)
 	inline constexpr std::size_t   MAX_SAVED_SESSIONS = 4;    // the one played longest ago forgotten
@@ -1511,6 +2188,13 @@ namespace RadiantRules
 		[[nodiscard]] bool Knows(std::uint32_t a_quest) const
 		{
 			return quests.contains(a_quest);
+		}
+
+		// The runs of the quest known here (shared, or starting), empty for none.
+		[[nodiscard]] std::span<const Run> RunsOf(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() ? std::span<const Run>{ it->second.runs } : std::span<const Run>{};
 		}
 
 		[[nodiscard]] bool IsStarting(std::uint32_t a_quest) const

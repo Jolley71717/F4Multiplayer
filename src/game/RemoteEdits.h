@@ -10,7 +10,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -83,6 +85,32 @@ namespace RemoteEdits
 		return a_off && !a_deleted && a_cellDrawn && MaySwitchOn(a_sharedStory, a_npc);
 	}
 
+	// BGSBaseAlias's flags that let an alias start its quest without its NPC alive: Optional and Allow Dead.
+	inline constexpr std::uint32_t ALIAS_OPTIONAL = 1u << 1;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+
+	// One alias of a quest of our game's own that names the NPC (its unique actor, or its forced reference), as our game
+	// has the quest now.
+	struct StartAlias
+	{
+		std::uint32_t flags = 0;          // the alias's flags (ALIAS_OPTIONAL, ALIAS_ALLOW_DEAD ...)
+		bool          running = false;    // the quest runs here
+		bool          anyStageDone = false;  // ... or ran here once: a stage of it is done
+		bool          completed = false;
+	};
+
+	// Whether the kill of an NPC switched off here waits (left off, not switched on) for a quest that has never run here:
+	// one whose alias needs the NPC (not optional) and won't take it dead. The quest's own start is what switches such an
+	// NPC on, and with it dead first the game can't fill the alias, so the quest could never start here at all. Automatron's
+	// caravan (DLC01MQ01Caravan): its start-up stage enables Ada, and its aliases are Ada's, Porter's and Hurtz's unique
+	// actors, alive only; a joiner whose game had not started it yet (caught up on DLC01MQ01's 2100 at the campsite, which
+	// starts it only where the campsite isn't loaded) took the host's deaths of Porter and Hurtz, switched on and killed
+	// here, and Ada never came on there (GitHub #865). Once the quest has started here the kill goes ahead as any.
+	constexpr bool KillWaitsForStart(const StartAlias& a_alias)
+	{
+		return (a_alias.flags & (ALIAS_OPTIONAL | ALIAS_ALLOW_DEAD)) == 0 && !a_alias.running && !a_alias.anyStageDone && !a_alias.completed;
+	}
+
 	// A friend's companion is moved to where their game says it is (from a cell we haven't loaded, or after
 	// its owner's copy ran off) only while that is beside the friend's own stand-in: a companion follows its
 	// player. Its uniqueness is no reason to leave it behind (every vanilla companion is unique).
@@ -124,20 +152,25 @@ namespace RemoteEdits
 		return a_reporter && Witnessed(SameSpace(*a_reporter, a_actor), Distance(*a_reporter, a_actor));
 	}
 
-	// Whether a death another player reported kills our copy. Anyone else dies; a unique or essential
-	// character of our own story only when the reporter was there. Being in a quest's alias is no reason
-	// to keep one alive: radiant quests put generic raiders in aliases.
-	constexpr bool MayKill(bool a_sharedStory, const FoundDead::Npc& a_npc, bool a_witnessed)
+	// Whether a death another player reported kills our copy. Anyone else dies; a unique or essential character (a
+	// vendor, a quest giver, a protected settler) only when the reporter was there. With a shared story a death the
+	// session replays (a join, a load) or the host's game reports kills one too (a_live false): the host's story is
+	// everyone's, and the games there judged it as it came. A live one from a friend's game nowhere near our copy is a
+	// quest of theirs killing it far from them, which the shared stage does here too, or made up (a modified game's way
+	// to kill every vendor in every game). Being in a quest's alias is no reason to keep one alive: radiant quests put
+	// generic raiders in aliases.
+	constexpr bool MayKill(bool a_sharedStory, const FoundDead::Npc& a_npc, bool a_witnessed, bool a_live = false)
 	{
-		return a_sharedStory || !(a_npc.unique || a_npc.essential) || a_witnessed;
+		return !(a_npc.unique || a_npc.essential) || a_witnessed || (a_sharedStory && !a_live);
 	}
 
 	// The same, for our copy standing at a_actor: a_reporterThen is where the reporter was when the report
 	// came, a_reporterNow where they are now (their state can come after the report; either may be unknown).
+	// a_live: a friend's game (not the host's) reported it just now (not a replay from the session).
 	inline bool KillsOurCopy(bool a_sharedStory, const FoundDead::Npc& a_npc, const std::optional<Spot>& a_reporterThen, const std::optional<Spot>& a_reporterNow,
-		const Spot& a_actor)
+		const Spot& a_actor, bool a_live = false)
 	{
-		return MayKill(a_sharedStory, a_npc, Witnessed(a_reporterThen, a_actor) || Witnessed(a_reporterNow, a_actor));
+		return MayKill(a_sharedStory, a_npc, Witnessed(a_reporterThen, a_actor) || Witnessed(a_reporterNow, a_actor), a_live);
 	}
 
 	// The corpse is put where it fell in the reporter's game only from this close; farther, it dies where
@@ -212,6 +245,19 @@ namespace RemoteEdits
 	constexpr bool SourceHere(std::uint32_t a_source, std::uint32_t a_local)
 	{
 		return a_source == 0 || a_local != 0;
+	}
+
+	// An NPC's blast hurts everyone where it goes off (a player's own passes friends by), so one an NPC set off is set off
+	// here only within this of where our copy of that NPC stands: a grenade's throw, a missile's flight, with room for our
+	// copy trailing its runner's. Where the reporter says it went off is their word; where the NPC is here is ours.
+	constexpr float SOURCE_REACH = 12000.0f;
+
+	// Whether a friend's explosion is near enough to the one that set it off as our game has it: their player's (a_source
+	// 0) is judged by where they stand (the server's range, and SetOff); an NPC's only by our copy of it (a_copy: where it
+	// stands here, nothing when our copy is in no cell), in the same space and within SOURCE_REACH.
+	inline bool SourceNear(std::uint32_t a_source, const std::optional<Spot>& a_copy, const Spot& a_at)
+	{
+		return a_source == 0 || (a_copy && Within(Distance(*a_copy, a_at), SOURCE_REACH));
 	}
 
 	// Whether our game sends an explosion our player (or an NPC we run) set off: only when the server is sure to pass it
@@ -408,14 +454,6 @@ namespace RemoteEdits
 		return a_seen.ours ? BlastBlow::kOurs : BlastBlow::kNone;
 	}
 
-	// Whether a hit on a friend's stand-in is passed on to them (a PlayerHit): not an explosion's that goes off in their
-	// game too (DealtThere: one we reported, a trap's, a death blast), as it hurts them there; passed on as well, it
-	// hurt them twice (an NPC's grenade or missile at them). An explosion we can't tell (a_seen null) is passed on.
-	constexpr bool PassStandInHit(bool a_explosion, const Seen* a_seen)
-	{
-		return !a_explosion || !a_seen || !DealtThere(*a_seen);
-	}
-
 	// The explosions our game saw lately and what became of each (main thread).
 	class BlastLog
 	{
@@ -599,6 +637,128 @@ namespace RemoteEdits
 			return Within(a_distanceToBench, BUILD_AREA_RADIUS) ? Verdict::kApply : Verdict::kRefuse;
 		}
 	}
+
+	// Whether another player's move or scrap of a piece a settlement came with (a plugin's reference: the same in every
+	// world, so it is our own piece that moves or goes) is made in our world. The host's game's always (its world is the
+	// session's, and it performs friends' requests at its settlements from wherever its player stands), and anyone's at a
+	// settlement our player doesn't own here, as before. At one our player owns, a friend's live edit is made while their
+	// stand-in is at that settlement (kLiveAt: EditorAt, now or in the EDITOR_GRACE before), as workshop mode edits only
+	// there; one from far away is not (kLiveAway), and neither is the same edit when the session sends it again in this
+	// session (a_refusedLive: our load, a rejoin). A catch-up edit this game never refused (made while we were away, or
+	// before this game started) is made: the session's record is all there is to judge it by, and a friend's clearing of a
+	// settlement would otherwise stand in their world alone. The same on a dedicated server (no host's game) and with the
+	// shared workshop off. A live edit this game can't judge (kUnjudged: the workbench's place isn't known here, as while its
+	// cell isn't loaded) is made: only a check that ran and failed refuses one, and only that is held against it later.
+	enum class WorldEdit : std::uint8_t
+	{
+		kLiveAt,
+		kLiveAway,
+		kCatchUp,
+		kUnjudged,
+	};
+
+	constexpr bool WorldPieceEditApplies(bool a_fromHost, bool a_ourSettlement, WorldEdit a_edit, bool a_refusedLive)
+	{
+		if (a_fromHost || !a_ourSettlement) {
+			return true;
+		}
+		return a_edit == WorldEdit::kLiveAt || a_edit == WorldEdit::kUnjudged || (a_edit == WorldEdit::kCatchUp && !a_refusedLive);
+	}
+
+	// A friend is at a settlement from this close to its workbench (as a friend's request is judged, SharedWorkshop::
+	// AskerNear), or anywhere in its build area: workshop mode opens only at the workbench, and edits only in the area.
+	inline constexpr float EDITOR_REACH = 16384.0f;
+
+	inline bool EditorNear(const Spot& a_editor, const Spot& a_bench)
+	{
+		return Within(Distance(a_editor, a_bench), EDITOR_REACH);
+	}
+
+	// How a friend's live edit is judged, by the places they were in when it came (a_seen: their state then and their
+	// Trail) against the workbench: kLiveAt from any of them near it, or in its build area (a_inArea(spot), asked only in
+	// the workbench's own space); kLiveAway from none. Nothing while the workbench's place isn't known here (a_bench: no
+	// cell or worldspace read for it, as while its cell isn't loaded): judged again once it is, by the same places.
+	template <class InArea>
+	std::optional<WorldEdit> JudgeEditor(const std::optional<Spot>& a_bench, const std::vector<Spot>& a_seen, InArea&& a_inArea)
+	{
+		if (!a_bench || (a_bench->cell == 0 && a_bench->worldspace == 0)) {
+			return std::nullopt;
+		}
+		const bool at = std::ranges::any_of(a_seen, [&](const Spot& a_spot) { return EditorNear(a_spot, *a_bench) || (SameSpace(a_spot, *a_bench) && a_inArea(a_spot)); });
+		return at ? WorldEdit::kLiveAt : WorldEdit::kLiveAway;
+	}
+
+	// At most this many places kept per edit waiting to be judged (their state, and a Trail's samples).
+	inline constexpr std::size_t EDITOR_SEEN = 32;
+
+	// Where each friend has been in the last EDITOR_GRACE, sampled about once each EDITOR_SAMPLE from the states they send,
+	// so an edit that arrives just after they left the settlement (a fast travel, a door, their state ahead of their
+	// report) still finds them there. Bounded: EDITOR_PLAYERS players, a sample a second each.
+	inline constexpr auto        EDITOR_GRACE = std::chrono::seconds(30);
+	inline constexpr auto        EDITOR_SAMPLE = std::chrono::seconds(1);
+	inline constexpr std::size_t EDITOR_PLAYERS = 64;
+
+	class Trail
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		void Note(std::uint32_t a_player, Clock::time_point a_now, const Spot& a_spot)
+		{
+			auto it = trails.find(a_player);
+			if (it == trails.end()) {
+				if (trails.size() >= EDITOR_PLAYERS) {
+					return;
+				}
+				it = trails.emplace(a_player, std::deque<Sample>{}).first;
+			}
+			auto& spots = it->second;
+			if (!spots.empty() && a_now - spots.back().at < EDITOR_SAMPLE && SameSpace(spots.back().spot, a_spot)) {
+				return;
+			}
+			spots.push_back({ a_now, a_spot });
+			while (!spots.empty() && a_now - spots.front().at > EDITOR_GRACE) {
+				spots.pop_front();
+			}
+		}
+
+		// Whether a_at(spot) holds for any place the player was in the last EDITOR_GRACE.
+		template <class At>
+		bool AnyAt(std::uint32_t a_player, Clock::time_point a_now, At&& a_at) const
+		{
+			const auto it = trails.find(a_player);
+			if (it == trails.end()) {
+				return false;
+			}
+			return std::ranges::any_of(it->second, [&](const Sample& a_sample) { return a_now - a_sample.at <= EDITOR_GRACE && a_at(a_sample.spot); });
+		}
+
+		// The places the player was in the last EDITOR_GRACE, newest first, at most a_max.
+		[[nodiscard]] std::vector<Spot> Recent(std::uint32_t a_player, Clock::time_point a_now, std::size_t a_max) const
+		{
+			std::vector<Spot> out;
+			if (const auto it = trails.find(a_player); it != trails.end()) {
+				for (auto sample = it->second.rbegin(); sample != it->second.rend() && out.size() < a_max; ++sample) {
+					if (a_now - sample->at <= EDITOR_GRACE) {
+						out.push_back(sample->spot);
+					}
+				}
+			}
+			return out;
+		}
+
+		void Forget(std::uint32_t a_player) { trails.erase(a_player); }
+		void Clear() { trails.clear(); }
+		[[nodiscard]] std::size_t Players() const { return trails.size(); }
+
+	private:
+		struct Sample
+		{
+			Clock::time_point at;
+			Spot              spot;
+		};
+		std::map<std::uint32_t, std::deque<Sample>> trails;
+	};
 
 	// ---- A friend's look (RemotePlayers) --------------------------------------------------------
 

@@ -13,10 +13,18 @@ rules that keep the project safe to publish.
 - **An idea:** [open an idea](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=idea.yml).
 - **A question or help getting a session going:** the
   [Nexus page's posts](https://www.nexusmods.com/fallout4/mods/109812?tab=posts).
+- **Writing:** the Nexus page's text is [dist/NEXUS.md](dist/NEXUS.md), and the README, INSTALL.md and docs/SYNCED.md
+  are plain Markdown too. Rewrites that make them shorter or clearer are welcome as a pull request, and so are
+  translations of the mod's text ([dist/lang](dist/lang)).
 - **A change:** a pull request against `main`. Say what it does, how you tested it, and whether it
   touches the protocol (the template asks). Small, focused pull requests get looked at faster.
 
 The maintainer reviews every issue and pull request.
+
+Attach files with GitHub's own uploader (drag them into the text box). A comment that links a download hosted
+elsewhere (a Discord upload, a file locker, a shortened link, or an archive or program on another site) is hidden as
+spam by `.github/workflows/link-guard.yml`, and an issue with such a link gets the `suspicious-link` label, until the
+maintainer has looked: that is how malware is spread on GitHub.
 
 ## Building
 
@@ -64,6 +72,10 @@ A run that ends early prints the test that was running on stderr: `CRASHED in <t
 `std::terminate`; exit code 99) or `EXITED in <test>` (an `exit()` in a test; its own exit code). `tools/testloop.sh [runs] [filter]` runs the tests over and
 over (50 times by default), keeps each run's log in `build/testloop/` and stops at the first run that ended early.
 `tools/soak.ps1` runs the standalone server with five bots that join, leave, crash and rejoin.
+`bash tools/check-files.sh` checks that every config and script file parses (YAML workflows and issue forms,
+JSON, TOML, shell, PowerShell); CI runs it on every pull request. A new kind of config or data file gets a check
+there or a unit test: a file that doesn't parse often fails silently where it is used (GitHub hid the bug form
+for a month over one colon).
 `xmake config --analyze=y` turns on the MSVC code analyser for our own sources.
 
 The tests also build and run on Linux (`xmake f -p linux --toolchain=gcc`, g++ 14 or newer: everything but the
@@ -100,20 +112,30 @@ There is no formatter configuration; match the code around you. The things that 
 
 ## The protocol
 
-`common/Protocol.h` is the wire format shared by the plugin, the server and the tools. Any change
-to what goes over the wire (a message layout, a new or removed message type, a changed meaning of a
-field, a different expectation on either side) **bumps `Protocol::VERSION`** in that file. The
-server refuses a different version, which is what makes everyone update together instead of
-desyncing quietly. Say in the pull request that you bumped it, or that the change does not touch
-the wire. Protocol tests live in `tests/ProtocolTests.cpp`.
+`common/Protocol.h` is the wire format shared by the plugin, the server and the tools. The mod's
+version names the protocol: a joiner's hello carries its version (`set_version` in `xmake.lua`), and the
+server lets in a joiner of its own major.minor, whatever the patch (`common/VersionCheck.h`). It refuses
+any other, naming both versions ("The host has F4Multiplayer 0.24.1 and you have 0.25.0"), which is what
+makes everyone update together instead of desyncing quietly.
+
+So any change to what goes over the wire (a message layout, a new or removed message type, a changed
+meaning of a field, a different expectation on either side) or to the session file's layout **means a
+new minor version**: it ships in the next X.Y.0, never in a patch. A patch release always plays with the
+other patches of its minor. Say in the pull request that the change touches the wire or the session
+layout, or that it does not. There is no protocol number to bump: the hello's old number slot holds a
+constant that never changes (`Protocol::HELLO_NUMBER`, so copies at 0.23 and older refuse a new one), and
+no number but a version is ever shown to anyone. Protocol tests live in `tests/ProtocolTests.cpp`.
 
 ## Branches and releases
 
 Work for a version lands on a `release-X.Y.Z` branch and is first published as a GitHub
 pre-release tagged `vX.Y.Z-rcN` once the unit tests and a two-game test pass. The same commit and
-the rc's own zip (`tools/promote.ps1`) become `vX.Y.Z`, fast-forwarded to `main`, after a 90-minute
-soak with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
+the rc's own zip (`tools/promote.ps1`) become `vX.Y.Z`, fast-forwarded to `main`, after the rig gate
+(and, for a release with new features or a new protocol, a 90-minute soak) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
 in [docs/RELEASING.md](docs/RELEASING.md).
+
+Until 1.0, bug fixes go to `main` and 1.0 work that changes the protocol or the session file goes to `next-1.0`,
+which follows `main` (docs/RELEASING.md, "The 1.0 branch").
 
 A pull request is merged only with the `reviewed` label, which says its code was read at its current head; the review
 itself is a comment naming that commit. New commits remove the label (`.github/workflows/review-label.yml`) until they

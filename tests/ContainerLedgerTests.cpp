@@ -490,6 +490,77 @@ TEST("loot sync: a change the host's game lost, still waiting for its chest in a
 	std::filesystem::remove(kept);
 }
 
+TEST("loot sync: after the host's game stops without writing its last loot, its next loot made before a friend is back still reaches the friend")
+{
+	// The host takes from the chest (numbered from #0) and its game is ended before the session file has it. Back from
+	// its save, the host takes from the safe before the joiner rejoins: the server gives that the numbers the joiner
+	// already counted. The joiner stayed in its world, and asks from its count: it must still get the safe's take,
+	// however many changes it was ahead and however many the host made first.
+	for (const std::uint32_t ahead : { 1u, 2u, 3u }) {
+		for (const std::uint32_t fresh : { 1u, 2u, 3u }) {
+			const auto path = SessionPath(std::format("restart-{}-{}", ahead, fresh));
+			const auto kept = path + ".15s-ago";
+			std::filesystem::remove(path);
+			Server::Options options;
+			options.sessionFile = path;
+			Game host{ 1, 0xA11CE }, joiner{ 2, 0xB0B };
+			for (auto* game : { &host, &joiner }) {
+				game->holders[CHEST] = { { AMMO, 100 } };
+				game->holders[SAFE] = { { CAPS, 300 } };
+			}
+			Game::Save hostSave;
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				joiner.Join(f, "Joiner");
+				host.Receive(f);
+				joiner.Receive(f);
+				hostSave = host.SaveGame(f);
+			}  // the file: no loot yet
+			std::filesystem::copy_file(path, kept, std::filesystem::copy_options::overwrite_existing);
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				joiner.Join(f, "Joiner");
+				host.Receive(f);
+				joiner.Receive(f);
+				for (std::uint32_t i = 0; i < ahead; ++i) {
+					host.Take(f, CHEST, AMMO, 1);
+				}
+				joiner.Receive(f);
+				CHECK(joiner.loot.Numbers().Numbers().Next() == ahead);
+			}
+			std::filesystem::copy_file(kept, path, std::filesystem::copy_options::overwrite_existing);  // ended before writing them
+			host.Restart(hostSave);
+			{
+				Fixture f{ options };
+				host.Join(f, "Host");
+				host.Receive(f);
+				for (std::uint32_t i = 0; i < fresh; ++i) {
+					host.Take(f, SAFE, CAPS, 10);  // numbered from #0 again
+				}
+				joiner.Join(f, "Joiner");  // asks from its count, `ahead`
+				host.Receive(f);
+				joiner.Receive(f);
+				CHECK(joiner.In(SAFE, CAPS) == 300 - 10 * static_cast<std::int64_t>(fresh));
+				CHECK(joiner.loot.Numbers().Numbers().Next() == fresh);
+				CHECK(joiner.loot.Waiting().empty());
+
+				// And the next loot by either side reaches the other.
+				joiner.Take(f, SAFE, CAPS, 5);
+				host.Take(f, SAFE, CAPS, 5);
+				host.Receive(f);
+				joiner.Receive(f);
+				CHECK(host.In(SAFE, CAPS) == joiner.In(SAFE, CAPS));
+				CHECK(host.loot.Numbers().Numbers().Next() == fresh + 2);
+				CHECK(joiner.loot.Numbers().Numbers().Next() == fresh + 2);
+			}
+			std::filesystem::remove(path);
+			std::filesystem::remove(kept);
+		}
+	}
+}
+
 TEST("loot sync: a save with no session's record, loaded in a session, catches up once and its next save carries the record")
 {
 	Fixture f;
@@ -1068,4 +1139,221 @@ TEST("loot sync: a gap whose answers never arrive is skipped after five asks, an
 	CHECK(numbers.Next() == 4);
 	CHECK(bob.In(CHEST, AMMO) == 75);
 	CHECK(alice.In(CHEST, AMMO) == 65);  // the change Bob gave up is the difference
+}
+
+TEST("container ledger: a friend's change numbered before our own move of the same item goes in as the session orders it")
+{
+	using ContainerLedger::FriendBeforeOurs;
+	using ContainerLedger::OwnAhead;
+	// Both took the last one: ours is numbered second, so it was short; the copy stays empty and ours goes back.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(0, -1, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 1 });
+	}
+	// Plenty for both: nothing goes back, and the copy loses what the friend took.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(3, -2, ahead);
+		CHECK(order.copy == 1);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// Two left, the friend took two and we one: ours was short by one.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -2, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 1 });
+	}
+	// Our put in the same moment stays in the container: the friend's take never takes it.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { 1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -1, ahead);
+		CHECK(order.copy == 1);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// A friend's put numbered before our short take fills it: it comes to our player, not the container.
+	{
+		const std::array<OwnAhead, 1> ahead{ { { -1, 1 } } };
+		const auto order = FriendBeforeOurs(0, 1, ahead);
+		CHECK(order.copy == 0);
+		CHECK(order.backs == std::vector<std::int64_t>{ 0 });
+	}
+	// A take and a put of ours in a row: the put fills nothing of the take before it.
+	{
+		const std::array<OwnAhead, 2> ahead{ { { -1, 0 }, { 1, 0 } } };
+		const auto order = FriendBeforeOurs(1, -1, ahead);
+		CHECK(order.copy == 1);
+		CHECK((order.backs == std::vector<std::int64_t>{ 1, 0 }));
+	}
+}
+
+TEST("container ledger: our moves not yet back numbered are the ones a friend's change comes before, with what went back of each")
+{
+	ContainerLedger::Receiver receiver;
+	receiver.OnWelcome(1, 3);
+	receiver.Reported({ CHEST, STIMPAK, -1 });
+	receiver.Reported({ CHEST, AMMO, -5 });
+	receiver.Reported({ SAFE, STIMPAK, 2 });
+	receiver.Reported({ CHEST, STIMPAK, 1 });
+	auto ahead = receiver.Ahead(CHEST, STIMPAK);
+	REQUIRE(ahead.size() == 2u);
+	CHECK(ahead[0].count == -1);
+	CHECK(ahead[1].count == 1);
+	const std::array<std::int64_t, 2> backs{ 1, 0 };
+	receiver.SetBacks(CHEST, STIMPAK, backs);
+	CHECK(receiver.Ahead(CHEST, STIMPAK)[0].back == 1);
+	// Its echo: gone from what is ahead.
+	Applied applied;
+	receiver.Live({ 0, 3, { CHEST, STIMPAK, -1 } }, Clock::now(), applied.Fn());
+	ahead = receiver.Ahead(CHEST, STIMPAK);
+	REQUIRE(ahead.size() == 1u);
+	CHECK(ahead[0].count == 1);
+	// A load: what we reported before it isn't in the world we have.
+	receiver.Load(1, 1);
+	CHECK(receiver.Ahead(CHEST, STIMPAK).empty());
+}
+
+TEST("loot sync: two players who take a chest's last stimpak at the same moment don't both keep it: the first numbered has it, the copies agree")
+{
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	for (auto* game : { &alice, &bob }) {
+		game->holders[CHEST] = { { STIMPAK, 1 } };
+	}
+	// Each takes it from their own copy before the other's take has come.
+	alice.Take(f, CHEST, STIMPAK, 1);
+	bob.Take(f, CHEST, STIMPAK, 1);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.Carried(STIMPAK) == 1);
+	CHECK(bob.Carried(STIMPAK) == 0);  // numbered second: short, and it went back
+	CHECK(alice.In(CHEST, STIMPAK) == 0);
+	CHECK(bob.In(CHEST, STIMPAK) == 0);
+	CHECK(bob.loot.Stats().tookFirst == 1);
+	CHECK(bob.loot.Stats().tookFirstItems == 1);
+	CHECK(alice.loot.Stats().tookFirst == 0);
+	CHECK(bob.lacked == 0);
+
+	// The copies variant: Alice takes and puts back while Bob takes. Numbered take, put, take: Bob's take gets what she put back.
+	for (auto* game : { &alice, &bob }) {
+		game->holders[SAFE] = { { STIMPAK, 1 } };
+	}
+	alice.Take(f, SAFE, STIMPAK, 1);
+	alice.Put(f, SAFE, STIMPAK, 1);
+	bob.Take(f, SAFE, STIMPAK, 1);
+	alice.Receive(f);
+	bob.Receive(f);
+	CHECK(alice.In(SAFE, STIMPAK) == bob.In(SAFE, STIMPAK));
+	CHECK(alice.In(SAFE, STIMPAK) + alice.Carried(STIMPAK) + bob.Carried(STIMPAK) == 2);  // one each from the two boxes, none twice
+	CHECK(bob.Carried(STIMPAK) == 1);
+	CHECK(alice.Carried(STIMPAK) == 1);
+}
+
+TEST("loot sync: a player who lost the race for a chest's last stimpak and put it back before hearing so takes the put back out again: one stimpak, not two")
+{
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	for (auto* game : { &alice, &bob }) {
+		game->holders[CHEST] = { { STIMPAK, 1 } };
+	}
+	// Both take it; Bob puts his back before Alice's take, numbered first, has come.
+	alice.Take(f, CHEST, STIMPAK, 1);
+	bob.Take(f, CHEST, STIMPAK, 1);
+	bob.Put(f, CHEST, STIMPAK, 1);
+	for (int round = 0; round < 3; ++round) {
+		alice.Receive(f);
+		bob.Receive(f);
+	}
+	CHECK(alice.Carried(STIMPAK) == 1);
+	CHECK(bob.Carried(STIMPAK) == 0);
+	CHECK(alice.In(CHEST, STIMPAK) == 0);  // the stimpak Bob put back was the one Alice has: it isn't in the chest too
+	CHECK(bob.In(CHEST, STIMPAK) == 0);
+	CHECK(bob.loot.Stats().tookFromPut == 1);
+	CHECK(bob.loot.Stats().tookFromPutShort == 0);
+	CHECK(bob.lacked == 1);  // the take back out of his inventory found it gone: in the chest, where it is taken from instead
+	CHECK(alice.loot.Stats().tookFromPut == 0);
+}
+
+TEST("loot sync: two or three players taking and putting one item at one chest in any order, their changes arriving late, end with the same chest and nothing had twice")
+{
+	std::mt19937 rng{ 20261202 };
+	int          chains = 0;
+	for (int run = 0; run < 300; ++run) {
+		Fixture f;
+		Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B }, carol{ 3, 0xCA401 };
+		std::vector<Game*> games{ &alice, &bob };
+		if (run % 3 == 0) {
+			games.push_back(&carol);
+		}
+		const auto start = static_cast<std::int64_t>(rng() % 4);
+		std::int64_t total = start;
+		for (auto* game : games) {
+			game->Join(f, "P");
+			game->holders[CHEST] = { { STIMPAK, start } };
+			game->carried[STIMPAK] = rng() % 3;
+			total += game->carried[STIMPAK];
+		}
+		std::string story;
+		for (int step = 0; step < 10; ++step) {
+			auto* game = games[rng() % games.size()];
+			const auto who = game == &alice ? 'A' : game == &bob ? 'B' : 'C';
+			switch (rng() % 4) {
+			case 0:
+			case 1:
+			{
+				const auto n = 1 + static_cast<std::int64_t>(rng() % 2);
+				story += std::format(" {}take{}", who, n);
+				game->Take(f, CHEST, STIMPAK, n);
+				break;
+			}
+			case 2:
+				story += std::format(" {}put", who);
+				game->Put(f, CHEST, STIMPAK, 1);
+				break;
+			default:
+				story += std::format(" {}recv", who);
+				game->Receive(f);
+				break;
+			}
+		}
+		for (int round = 0; round < 3; ++round) {
+			for (auto* game : games) {
+				game->Receive(f);
+			}
+		}
+		std::int64_t had = alice.In(CHEST, STIMPAK);
+		bool same = true;
+		bool chained = false;
+		for (auto* game : games) {
+			same = same && game->In(CHEST, STIMPAK) == alice.In(CHEST, STIMPAK);
+			had += game->Carried(STIMPAK);
+			chained = chained || game->loot.Stats().tookFromPutShort > 0;
+		}
+		// A player who put back an item they had only by a race they lost, and a third player who took that item before
+		// the take putting it right was numbered: that take comes back short (tookFromPutShort). The copies still agree;
+		// only the count can be one high. Rare, and it needs three players racing for one item.
+		if (same && chained) {
+			++chains;
+			CHECK(games.size() == 3u);
+			continue;
+		}
+		if (!same || had != total) {
+			std::string stats;
+			for (auto* game : games) {
+				const auto& st = game->loot.Stats();
+				stats += std::format(" [reordered {} tookFirst {}/{}/{}/{} lacked {} emptied {}/{}/{}]", st.reordered, st.tookFirst, st.tookFirstItems, st.tookFromPut, st.tookFromPutShort, game->lacked, st.emptiedSent,
+					st.emptiedApplied, st.emptiedStacks);
+			}
+			Test::Fail(__FILE__, __LINE__, std::format("run {}: start {}{} -> chest {}/{}/{} carried {}/{}/{} (total {} had {}){}", run, start, story, alice.In(CHEST, STIMPAK),
+				bob.In(CHEST, STIMPAK), carol.In(CHEST, STIMPAK), alice.Carried(STIMPAK), bob.Carried(STIMPAK), carol.Carried(STIMPAK), total, had, stats));
+			break;
+		}
+	}
+	CHECK(chains < 30);  // under one run in ten
 }

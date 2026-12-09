@@ -12,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -260,6 +261,56 @@ namespace ContainerLedger
 		std::uint32_t                                     count = 0;
 	};
 
+	// ---- a friend's change and ours in the same moment ------------------------------------------------------
+
+	// One of our own moves at an ordinary container (no game keeps it) not yet back numbered (Receiver::Ahead). Changes come
+	// in session order, our own with them, so the session numbers it after any friend's change that comes now; but our world
+	// has it already, made as if it came first.
+	struct OwnAhead
+	{
+		std::int32_t count = 0;  // as reported (< 0: a take)
+		std::int64_t back = 0;   // of a take: what of it went back out of our player's inventory since (FriendBeforeOurs)
+		bool         player = true;  // false: a take our game made to put a reordered take right, nothing of it in our player's inventory
+	};
+
+	struct Reordered
+	{
+		std::int64_t              copy = 0;  // what our copy should hold of the item, the friend's change in
+		std::vector<std::int64_t> backs;     // each of our moves' back from here, in a_ahead's order (a put's 0)
+	};
+
+	// A friend's numbered change of a_count (< 0: a take) at an ordinary container our copy holds a_have of the item in, while
+	// our own moves of it there (a_ahead, oldest first) are numbered after it. It goes in as the session orders it, so every
+	// copy ends the same and no item is had twice: the friend's change acts on what the container held at its number (what
+	// our copy holds less our moves), and then our moves are as they would have been after it. A take of ours that finds
+	// less left than it got (both players took the last one, each from their own copy, within a round trip) was short: the
+	// difference goes back out of our player's inventory (the friend has it). A friend's put that comes before a short take
+	// of ours fills it again, into our player's inventory rather than the container. Our puts always go in whole.
+	inline Reordered FriendBeforeOurs(std::int64_t a_have, std::int32_t a_count, std::span<const OwnAhead> a_ahead)
+	{
+		std::int64_t at = a_have;  // what the container held before our moves, the session's changes so far in
+		for (const auto& move : a_ahead) {
+			at -= move.count < 0 ? move.count + move.back : move.count;
+		}
+		at = (std::max)(std::int64_t{ 0 }, at);
+		at = a_count < 0 ? at - (std::min)(-static_cast<std::int64_t>(a_count), at) : at + a_count;
+		Reordered out;
+		out.backs.reserve(a_ahead.size());
+		for (const auto& move : a_ahead) {
+			if (move.count >= 0) {
+				at += move.count;
+				out.backs.push_back(0);
+				continue;
+			}
+			const auto wanted = -static_cast<std::int64_t>(move.count);
+			const auto got = (std::min)(wanted, at);
+			at -= got;
+			out.backs.push_back(wanted - got);
+		}
+		out.copy = at;
+		return out;
+	}
+
 	// The receiving end, as WorldSync runs it: which session our world belongs to, which player IDs are
 	// ours in it, and what of the changes that come goes into the world. Our own changes never go in: made
 	// in the world we have, they are in it; made before the save we loaded, that save is from before them,
@@ -306,12 +357,13 @@ namespace ContainerLedger
 		// We reported one of our own moves. It comes back numbered (live, or in a catch-up when our world
 		// lacks its number), maybe after a load: a move made in the frame before one goes out ahead of the
 		// load's request (WorldSync::FlushLoot), and its echo can arrive after the load either way.
-		void Reported(const Protocol::ContainerChange& a_change)
+		// a_player false: not a move of our player's (OwnAhead::player).
+		void Reported(const Protocol::ContainerChange& a_change, bool a_player = true)
 		{
 			if (reports.size() >= MAX_REPORTS) {
 				reports.pop_front();
 			}
-			reports.push_back({ a_change, world });
+			reports.push_back({ a_change, world, 0, a_player });
 		}
 
 		// A report of ours the server refused (it was never numbered): forgotten. True when it was made in the world we have now.
@@ -388,6 +440,30 @@ namespace ContainerLedger
 		[[nodiscard]] std::uint32_t  OwnSkipped() const { return ownSkipped; }
 		[[nodiscard]] std::uint32_t  DupRisk() const { return dups.Count(); }
 
+		// Our moves at a_container of a_item that haven't come back numbered, made in the world we have, oldest first
+		// (FriendBeforeOurs).
+		[[nodiscard]] std::vector<OwnAhead> Ahead(std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			std::vector<OwnAhead> out;
+			for (const auto& report : reports) {
+				if (Matches(report, a_container, a_item)) {
+					out.push_back({ report.change.count, report.back, report.player });
+				}
+			}
+			return out;
+		}
+
+		// Each of those moves' back (FriendBeforeOurs), in the order Ahead gave them.
+		void SetBacks(std::uint32_t a_container, std::uint32_t a_item, std::span<const std::int64_t> a_backs)
+		{
+			std::size_t k = 0;
+			for (auto& report : reports) {
+				if (k < a_backs.size() && Matches(report, a_container, a_item)) {
+					report.back = a_backs[k++];
+				}
+			}
+		}
+
 	private:
 		void Deliver(const Ready& a_ready, const Apply& a_apply, const Own& a_own)
 		{
@@ -418,7 +494,7 @@ namespace ContainerLedger
 		std::optional<std::uint32_t> MadeIn(const Protocol::ContainerChange& a_change)
 		{
 			const auto it = std::ranges::find_if(reports, [&](const Report& a_report) {
-				return a_report.change.container == a_change.container && a_report.change.item == a_change.item && a_report.change.count == a_change.count;
+				return a_report.change == a_change;
 			});
 			if (it == reports.end()) {
 				return std::nullopt;
@@ -432,7 +508,15 @@ namespace ContainerLedger
 		{
 			Protocol::ContainerChange change;
 			std::uint32_t             world = 0;
+			std::int64_t              back = 0;       // OwnAhead::back
+			bool                      player = true;  // OwnAhead::player
 		};
+
+		[[nodiscard]] bool Matches(const Report& a_report, std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			return a_report.world == world && a_report.change.container == a_container && a_report.change.item == a_item && a_report.change.builder == 0 &&
+			       a_report.change.count != 0;
+		}
 
 		std::uint64_t                     session = 0;
 		std::uint32_t                     world = 0;  // which world (counted by loads) our game has now

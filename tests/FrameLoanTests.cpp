@@ -563,3 +563,44 @@ TEST("frame loan: after loading a save made in a borrowed frame, our player is s
 	CHECK(ChooseAfterLoad(record, false, 0, false) == AfterLoad::kNothing);
 	CHECK(ChooseAfterLoad({}, true, 0x0019DED9, true) == AfterLoad::kNothing);
 }
+
+TEST("frame loan: a worn loan that ends with its owner still in the session sends our player out, every way it ends")
+{
+	using FrameLoan::OwnerlessFacts;
+	using FrameLoan::SendsOut;
+	using FrameLoan::SaysOwnerLeft;
+	using FrameLoan::NextStep;
+	const OwnerlessFacts worn{ .stage = Stage::kWorn, .ownerless = true, .ownerHere = true, .in = true };
+	// The loan held: never sent out of it.
+	auto facts = worn;
+	facts.ownerless = false;
+	CHECK(!SendsOut(facts, std::nullopt));
+	// Ended, its owner gone (they left, or the session is over): worn on, the suit going as they get out.
+	facts = worn;
+	facts.ownerHere = false;
+	CHECK(!SendsOut(facts, std::nullopt));
+	CHECK(SaysOwnerLeft(false));
+	// Each way it ends with them still here: the server's end (their game's load, or their player got into it as a late
+	// grant went out), our link's failure and our rejoin, or theirs and their rejoin. The same facts in each once the
+	// owner is in the session with us: sent out at once, not told they left.
+	CHECK(SendsOut(worn, std::nullopt));
+	CHECK(!SaysOwnerLeft(true));
+	// Again every SEND_OUT_EVERY while they are still in it, not every frame.
+	CHECK(!SendsOut(worn, 1s));
+	CHECK(SendsOut(worn, FrameLoan::SEND_OUT_EVERY));
+	// Out of it: the settle, then the loan's end (Finish: an ownerless suit goes, with no return).
+	facts = worn;
+	facts.in = false;
+	CHECK(!SendsOut(facts, std::nullopt));
+	CHECK(NextStep(Stage::kWorn, 1s, { .copyThere = true, .in = false }) == Step::kOut);
+	CHECK(NextStep(Stage::kOut, FrameLoan::EXIT_SETTLE, { .copyThere = true, .in = false }) == Step::kReturn);
+	// Out and back in within the settle: worn again, and sent out again.
+	CHECK(NextStep(Stage::kOut, 500ms, { .copyThere = true, .in = true }) == Step::kWorn);
+	CHECK(SendsOut(worn, FrameLoan::SEND_OUT_EVERY));
+	// Only a worn suit: an ask, a lend not got into yet and the settle after getting out are none of its business.
+	for (const auto stage : { Stage::kNone, Stage::kAsked, Stage::kLent, Stage::kOut }) {
+		facts = worn;
+		facts.stage = stage;
+		CHECK(!SendsOut(facts, std::nullopt));
+	}
+}

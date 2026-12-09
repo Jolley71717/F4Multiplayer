@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/HeldCopy.h"
+#include "game/ThroughSave.h"
 
 #include <cstdint>
 #include <optional>
@@ -77,8 +78,71 @@ namespace SaveGuard
 	// more, and its id may soon name an item of the game's (SaveStrays::Book::Release).
 	void Release(std::uint32_t a_id);
 
+	// Before a save (Session::OnBeforeSaveOrLoad): a reference of ours that stays in the world through the save, drawn as it
+	// is (a friend's stand-in, its frame copy and light, a friend's item lying here, a living copy of a friend's NPC), is kept
+	// out of it all the same: its record is dropped (Exclude) and, until the save is written (AfterSave), it carries the
+	// engine's temporary flag, with which the engine adds no record for it (ThroughSave.h has the evidence). Only for a
+	// created reference the session placed (Track; any other is refused, counted notKeptNotOurs=) that is anchored (in a
+	// cell, with a cell or worldspace to be saved under) and not deleted. False when it is not kept so: the caller takes it
+	// out of the world, as before.
+	bool KeepThroughSave(RE::TESObjectREFR* a_ref);
+
+	// Whether the reference is one kept through the save under way (KeepThroughSave): not to be let go of for it either.
+	[[nodiscard]] bool KeptThroughSave(const RE::TESObjectREFR* a_ref);
+
+	// A save's work begins (kPreSaveGame, first): anything a save before it left with the temporary flag, its end never
+	// told, has the flag taken off first.
+	void SaveBegins();
+
+	// The save is written (kPostSaveGame, on the main thread): the temporary flag comes off everything KeepThroughSave gave
+	// it. Asked again, as a safety, at the next frame, the next save and the next load (nothing is left by then).
+	void AfterSave();
+
+	// The safety: the temporary flag off anything a save left with it, its end never told (counted flagsTakenOffLate=, and
+	// warned). At the top of every frame, before any of our frame work, and first before a load, before anything of ours is
+	// let go of or handed to it (AddChange refuses a form with the flag).
+	void TakeLeftFlagsOff();
+
 	// Once a frame.
 	void Frame();
+
+	// The scope of a save's own work (main.cpp's kPreSaveGame): every reference the work reads through LookUp or
+	// HoldForWork on this thread is held (a strong reference) until the work ends. The work may run on the save's own thread
+	// when the main thread does not come in 2 s, and the main thread runs on beside it, unloading cells: a reference it lets
+	// go of meanwhile is freed only once we let go of it, never between a reader's look and its call. When the work ends, on
+	// the main thread the references are let go of at once; on any other they are handed to the main thread (its next frame,
+	// or the next load's work before the load, as the holds of TakeFlagsOff are), so no destructor of one runs beside the
+	// main thread's work on its cell.
+	class SaveWork
+	{
+	public:
+		SaveWork();
+		SaveWork(const SaveWork&) = delete;
+		SaveWork& operator=(const SaveWork&) = delete;
+		~SaveWork();
+
+	private:
+		ThroughSave::Pins<RE::NiPointer<RE::TESObjectREFR>> pins;
+	};
+
+	// The reference under the id: inside a SaveWork on this thread, held until the work ends, and taken only under the forms'
+	// map's lock from a count above 0 (ThroughSave::TryPin), so it is never one being destroyed; null then for one on its way
+	// out (off the main thread) or a map entry that is freed memory. Outside a SaveWork, the plain look-up
+	// (TESForm::GetFormByID): the main thread's own frames free nothing under themselves. The plugin looks every reference
+	// up by id through this (tests/ThroughSaveTests.cpp holds it to that): the save's steps reach most of the plugin, and a
+	// look-up missed on their path would be read unheld.
+	RE::TESObjectREFR* LookUp(std::uint32_t a_id);
+
+	template <class T>
+	T* LookUp(std::uint32_t a_id)
+	{
+		const auto ref = LookUp(a_id);
+		return ref ? ref->As<T>() : nullptr;
+	}
+
+	// A strong reference got from a handle, kept until the save's work ends inside a SaveWork on this thread (so the raw
+	// pointer returned stays good to read through after the handle's own goes); outside one let go of at once, as before.
+	RE::TESObjectREFR* HoldForWork(RE::NiPointer<RE::TESObjectREFR> a_ref);
 
 	// Before a save: the created references that are strays (SaveStrays::Stray) are kept out of it (SaveStrays::Judge):
 	// ours with neither a cell nor a worldspace, and deleted ones in no cell that are ours or whose base no longer exists.

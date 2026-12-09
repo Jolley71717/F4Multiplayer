@@ -22,7 +22,8 @@ T_PA_MOVING=${T_PA_MOVING:-200}; T_PA_SETTLED=${T_PA_SETTLED:-40}
 # the limits below (p50 1.0 ms, p99 4.0 ms) are about twice the baseline's worst p99 and several times its p50: loose on purpose,
 # they catch a real regression and not rig noise. Compare against the baseline in docs/PERF.md for anything finer.
 T_PERF_P50=${T_PERF_P50:-1.0}; T_PERF_P99=${T_PERF_P99:-4.0}
-T_WS_GROWTH_MB=${T_WS_GROWTH_MB:-1000} # working set growth between two warm points of a run (a warning, not a failure: no baseline yet)
+T_WS_GROWTH_MB=${T_WS_GROWTH_MB:-1000} # the host's working set growth between two warm points of a run (a warning, not a failure: no baseline yet)
+T_VM_PRIV_GROWTH_MB=${T_VM_PRIV_GROWTH_MB:-500} # the VM game's private bytes growth over the same span (a 40-minute churn, 2026-11-25: +56 MB after the first 5 minutes)
 
 # ---- small readers ---------------------------------------------------------------------------------------------
 # actor_hp <who> <ref> -> "dead=false hp=57" (empty when the game has no such actor)
@@ -79,10 +80,13 @@ crash_verdict() {  # crash_verdict <label>: no new crash log on either machine, 
 	elif [ -n "$vx" ]; then rig_fault "$vsig" "$1 crash logs (vm)" "can't tell whether a crash log is new: $vx"
 	else pass "$1 crash logs (vm)" "none new$vs ($(crash_count "$v") on disk)"; fi
 }
-# working_set <who>: the game's working set in MB (empty if it can't be read)
+# working_set <who>: what the check of the game's memory reads, in MB (empty if it can't be read). The host's is its working set
+# (flat at 1.9 to 2.1 GB through a 40-minute churn; its private bytes swing 6 to 9 GB with the graphics driver). The VM's is its
+# PRIVATE BYTES: Windows trims the VM game's working set (1.6 GB to 320 MB and back within minutes, 2026-11-25) while its
+# private bytes stay level, so a mark taken in a trimmed moment read as a leak (+1237 MB in 0.22.2's gate, with private bytes +10 MB).
 working_set() {
 	if [ "$1" = host ]; then powershell -NoProfile -Command "[int]((Get-Process Fallout4 -ErrorAction SilentlyContinue | Select-Object -First 1).WorkingSet64/1MB)" 2>/dev/null | tr -d '\r'
-	else vmssh '[int]((Get-Process Fallout4 -ErrorAction SilentlyContinue | Select-Object -First 1).WorkingSet64/1MB)'; fi
+	else vmssh '[int]((Get-Process Fallout4 -ErrorAction SilentlyContinue | Select-Object -First 1).PrivateMemorySize64/1MB)'; fi
 }
 dll_md5() {  # dll_md5 <who>
 	if [ "$1" = host ]; then md5sum "$HOST_GAME/Data/F4SE/Plugins/F4Multiplayer.dll" 2>/dev/null | cut -c1-32
@@ -200,7 +204,7 @@ step_preflight() {
 	dll_preflight
 	WS0_HOST=$(working_set host); WS0_VM=$(working_set vm)
 	host 'perf reset' >/dev/null; vm 'perf reset' >/dev/null
-	pass "baselines taken" "crash logs host $(crash_count "$C_HOST0") vm $(crash_count "$C_VM0"); working set host ${WS0_HOST:-?} MB vm ${WS0_VM:-?} MB"
+	pass "baselines taken" "crash logs host $(crash_count "$C_HOST0") vm $(crash_count "$C_VM0"); memory: host working set ${WS0_HOST:-?} MB, vm private bytes ${WS0_VM:-?} MB"
 }
 
 # ---- movement -----------------------------------------------------------------------------------------------------
@@ -264,10 +268,14 @@ step_combat() {
 	local a n gun rows flagged tracks i ids shots=0
 	enter_both CorvegaAssemblyPlant01 18
 	echo "owners: host $(host 'net status' | grep -o 'npcs: owned=[0-9]* fast=[0-9]* mirrored=[0-9]*') vm $(vm 'net status' | grep -o 'npcs: owned=[0-9]* fast=[0-9]* mirrored=[0-9]*')"
-	host "console player.equipitem 0015B043" >/dev/null; host "draw on" >/dev/null; sleep 1
+	# the host's gun: the plain 10mm, one round a click, the same every run (_plain_10mm). It was the save's SMG (0015B043) held
+	# 700 ms, a burst of whatever rounds that hold gave, at whatever the actors list named third, dead or alive: the damage the
+	# health compare after it saw changed run to run. Now each shot is aimed at the third LIVING actor listed (the first when fewer).
+	_plain_10mm host combat 200; host "draw on" >/dev/null; sleep 1
 	bash "$RIG/dcfast.sh" both "trace start 20" >/dev/null; host focus >/dev/null; sleep 0.5
 	for n in 1 2 3 4 5 6; do
-		a=$(host 'actors 3000' | grep -o "^[0-9A-F]\{8\}\|; [0-9A-F]\{8\}" | tr -d '; ' | head -3 | tail -1)
+		ids=$(host 'actors 3000' | tr ';' '\n' | sed -nE "s/^ *([0-9A-F]{8}) .*dead=false.*/\1/p")
+		a=$(sed -n 3p <<<"$ids"); [ -n "$a" ] || a=$(head -1 <<<"$ids")
 		[ -n "$a" ] && host "turnto $a 300 12" >/dev/null
 		# a real click (assert.sh host_input): refused when another window covers the host's game, which is the rig's failure, recorded
 		# as such, and the rest of the host's shots are not tried (with none sent, the health check after the host shot would agree trivially: it is not made)
@@ -283,8 +291,8 @@ step_combat() {
 	expect_ge "NPC trace: NPCs tracked in both games" "$tracks" "$T_NPC_TRACKS"
 	expect_zero "NPC trace: NPCs floating or sunk (dz over 120 u)" "$flagged"
 	if [ "$shots" -gt 0 ]; then sleep 4; hp_compare "after the host shot"; else echo "after the host shot: health not compared (the host's click was refused, no shot went)"; fi
-	# the joiner's turn: gun, ammo, aim at each living actor in turn, real clicks
-	vm "console player.additem 00004822 1" >/dev/null; vm "console player.additem 0001F276 200" >/dev/null; vm "console player.equipitem 00004822" >/dev/null; vm "draw on" >/dev/null; sleep 1
+	# the joiner's turn: gun (the plain 10mm, the same every run: _plain_10mm), ammo, aim at each living actor in turn, real clicks
+	_plain_10mm vm combat 200; vm "draw on" >/dev/null; sleep 1
 	for a in $(actors_on_host | head -10); do
 		[ "$(field "$(vm "combat $a")" dead)" = "true" ] && continue
 		for i in 1 2; do vm "turnto $a 300" >/dev/null; sleep 0.4; vm "click 120" >/dev/null; sleep 1.2; done
@@ -436,6 +444,72 @@ _loot() {
 	elif [ -z "$left" ]; then pass "loot: the VM's takes reach the host's chests" "$taken shared stack(s) both games held gone from the host's copies; $other only the VM's roll had; $kept weapon/armor/personal stack(s) stay by design"
 	else fail "loot: the VM's takes reach the host's chests" "still in the host's copy:$left (of $taken shared stacks taken; details in ${LOOTED##*/})"; fi
 }
+# _loot_rolls: a chest starts with the same leveled loot in both games (GitHub #718; docs/SHARED-ROLLS.md, "Leveled items"). At
+# Super Duper Mart (SuperDuperMart01: an interior no settlement, workshop or shared storage reaches, its chests stocked from leveled
+# lists), plugin chests within 3000 u of the host (no workshop, rack, display or safe; not locked in either game) are rolled again in
+# BOTH games with the console's `<ref>.resetinventory` (said so: it stands in for a respawn, the engine's own reset), then each game's
+# copy is read (`count` makes it, `contents` lists it) and the two compared stack for stack, until LOOT_ROLLS (4) chests that hold
+# something were judged (at most LOOT_ROLLS_TRIES, 40, reset: there are about 40). Desks, lockers and cabinets go last: their lists
+# often roll nothing (2026-11-30: 9 of 11 chests tried were empty in both games), where a first aid box, a cooler or a crate seldom is.
+# Asserted, so that a match can't come from anything but the seeded roll:
+# - the item hooks are on in both games and both are in one respawn epoch (itemRolls=hooked, the same itemEpoch=);
+# - itemRollsSeeded= rose in BOTH games by at least the number of chests reset (each reset was a seeded roll, not the engine's);
+# - lootSent= did not change in either game across the step (no take or put carried one game's items into the other's copy);
+# - a chest is judged only when its reset read a leveled list (the host's itemLists= rose): fixed contents match on any build;
+# - every chest judged that holds something in either game holds the same in both, and at least one does.
+# On a build without the item hooks (main before 0.27.0) there is no itemRolls= or itemRollsSeeded=: those checks fail. Run before
+# the safe: its terminal and lock come after.
+LOOT_ROLLS=${LOOT_ROLLS:-4}; LOOT_ROLLS_TRIES=${LOOT_ROLLS_TRIES:-40}
+_loot_rolls() {
+	local c name h v hs0 vs0 hs1 vs1 hl0 hl1 n=0 tried=0 same=0 differ="" empty=0 unread="" fixed="" w d note="$A_OUT/lootrolls$(rsuf).txt"
+	: > "$note"
+	hs0=$(host 'net status'); vs0=$(vm 'net status')
+	expect_eq "loot rolls: the item hooks are on in the host's game" "$(field "$hs0" itemRolls)" hooked
+	expect_eq "loot rolls: the item hooks are on in the VM's game" "$(field "$vs0" itemRolls)" hooked
+	expect_match "loot rolls: the host's game has a respawn epoch" "$(field "$hs0" itemEpoch)" '^[0-9]+$'
+	expect_match "loot rolls: the VM's game has a respawn epoch" "$(field "$vs0" itemEpoch)" '^[0-9]+$'
+	is_int "$(field "$hs0" itemEpoch)" && is_int "$(field "$vs0" itemEpoch)" && expect_eq "loot rolls: both games are in one respawn epoch" "$(field "$vs0" itemEpoch)" "$(field "$hs0" itemEpoch)"
+	while IFS='|' read -r c name; do
+		[ -n "$c" ] || continue; [ $n -ge "$LOOT_ROLLS" ] && break; [ $tried -ge "$LOOT_ROLLS_TRIES" ] && break
+		[ "${c:0:2}" = FF ] && continue
+		case "$name" in *Workshop*|*Rack*|*Display*|*Mannequin*|*Safe*) echo "$c $name: left out (its kind)" >> "$note"; continue ;; esac
+		[ "$(dcf host "refinfo $c" locked)" = yes ] && { echo "$c $name: left out (locked in the host's game)" >> "$note"; continue; }
+		[ "$(dcf vm "refinfo $c" locked)" = yes ] && { echo "$c $name: left out (locked in the VM's game)" >> "$note"; continue; }
+		[ "$(dcf vm "refinfo $c" deleted)" = false ] || { echo "$c $name: left out (not in the VM's game)" >> "$note"; continue; }
+		tried=$((tried + 1))
+		hl0=$(dcf host 'net status' itemLists)
+		host "console $c.resetinventory" >/dev/null; vm "console $c.resetinventory" >/dev/null; sleep 1.5
+		host "count $c 0000000F" >/dev/null; vm "count $c 0000000F" >/dev/null
+		h=$(host "contents $c"); v=$(vm "contents $c")
+		hl1=$(dcf host 'net status' itemLists)
+		echo "$c $name: lists read in the host's game $hl0 -> $hl1; host $h | vm $v" >> "$note"
+		# fixed contents (no leveled list read) are the same on any build: not judged. Without the counter (an older build) every
+		# chest is judged.
+		if is_int "$hl0" && is_int "$hl1" && [ "$hl1" -le "$hl0" ]; then fixed="$fixed $c"; continue; fi
+		if ! contents_ok "$h" || ! contents_ok "$v"; then unread="$unread $c"; continue; fi
+		if ! has_items "$h" && ! has_items "$v"; then empty=$((empty + 1)); continue; fi
+		n=$((n + 1))
+		if [ "$(stacks_of "$h" | sort)" = "$(stacks_of "$v" | sort)" ]; then same=$((same + 1)); else differ="$differ $c"; fi
+	done < <(host 'refs 31 3000' | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//" \
+		| awk -F'|' '{ print ($2 ~ /Desk|Locker|Cabinet/ ? 1 : 0) "|" $0 }' | sort -t'|' -s -k1,1n | cut -d'|' -f2-)
+	sleep 2
+	hs1=$(host 'net status'); vs1=$(vm 'net status')
+	for w in host vm; do
+		local b a s0 s1
+		if [ $w = host ]; then b=$hs0; a=$hs1; else b=$vs0; a=$vs1; fi
+		s0=$(field "$b" itemRollsSeeded); s1=$(field "$a" itemRollsSeeded)
+		if is_int "$s0" && is_int "$s1"; then expect_ge "loot rolls: each reset was a seeded roll in the $w's game (itemRollsSeeded rose by the $tried chest(s) reset)" "$((s1 - s0))" "$tried"
+		else fail "loot rolls: each reset was a seeded roll in the $w's game" "itemRollsSeeded not reported (before '$s0', after '$s1'): no item hooks in this build"; fi
+		s0=$(field "$b" lootSent); s1=$(field "$a" lootSent)
+		if is_int "$s0" && is_int "$s1"; then expect_eq "loot rolls: the resets sent no loot change from the $w's game (lootSent)" "$s1" "$s0"
+		else fail "loot rolls: the resets sent no loot change from the $w's game (lootSent)" "lootSent not read (before '$s0', after '$s1')"; fi
+	done
+	echo "seeded: host $(field "$hs0" itemRollsSeeded) -> $(field "$hs1" itemRollsSeeded), vm $(field "$vs0" itemRollsSeeded) -> $(field "$vs1" itemRollsSeeded); lootSent: host $(field "$hs0" lootSent) -> $(field "$hs1" lootSent), vm $(field "$vs0" lootSent) -> $(field "$vs1" lootSent)" >> "$note"
+	d="$same the same${empty:+, $empty empty in both}${fixed:+; fixed contents, not judged:$fixed}${unread:+; not read:$unread}; ${note##*/}"
+	if [ -n "$differ" ]; then fail "loot rolls: a chest starts with the same leveled loot in both games" "different in the two games:$differ ($d)"
+	elif [ $same -gt 0 ]; then pass "loot rolls: a chest starts with the same leveled loot in both games" "$same chest(s) of leveled loot the same in both after a reset in each ($d)"
+	else fail "loot rolls: a chest starts with the same leveled loot in both games" "no chest of leveled loot held anything in either game after $tried reset(s) ($d): inconclusive"; fi
+}
 # ---- terminals, loot, the safe -----------------------------------------------------------------------------------------
 _useterm() { local who=$1 ref=$2; dc "$who" focus >/dev/null; sleep 0.5; dc "$who" "console $ref.activate player" >/dev/null; sleep 3; dc "$who" "key 0x0D 60" >/dev/null; sleep 2; dc "$who" "key 0x09 60" >/dev/null; sleep 1.5; clear_menus "$who" >/dev/null; sleep 1; }   # a blind second Tab opened the Pip-Boy when the first closed the terminal
 # _safe_term <who> <terminal> <safe>: that player opens the storage terminal (waiting for its menu, not a fixed 3 s; the activate tried
@@ -513,6 +587,7 @@ step_terminals() {
 	ns host; ns vm
 	expect_le "loot: host pending loot settled" "$(nsf host pendingLoot)" 5; expect_le "loot: vm pending loot settled" "$(nsf vm pendingLoot)" 5
 	enter_both SuperDuperMart01 16
+	_loot_rolls
 	_safe_unlock host; _safe_unlock vm
 	expect_match "terminals: both up at the end" "$(alive)" '^host=ingame=true vm=ingame=true$'
 }
@@ -589,21 +664,56 @@ step_grenades() {
 # (the one with the shooter's stand-in) must launch one inert trail per shot (`trails=`, `firesInert=`), hold none (`firesHeld=`), see no
 # hit by the stand-in on its player (`puppetHitsOnUs=`) or on any actor (`puppetHits=`), and have none left in flight afterwards
 # (`inertLive=`). Then each fires the laser once more facing the other (the watcher's player in the line of fire, 300 u): still no hit.
-# Then `trails off` on the watcher: the same shots are held as before (`firesHeld=`, `trailsHeld=` rise; `firesInert=`, `trails=` don't). What it measures is the
-# counters, not pixels: every laser trail must come out a tracer (`trailTracers=`), which a beam needs for its 3D; the beam itself was seen
-# drawn on the rig by eye (2026-11-07, docs/DESIGN.md, Weapon fire). The graph refuses an
-# attack while the last one plays, so a few of an automatic gun's shots launch nothing (T_TRAIL_FRACTION: the share of the shooter's shots
-# that must have launched a trail; the pistol and the laser lost 0 to 1 in 20 on the rig, 2026-11-06).
+# Then `trails off` on the watcher: the same shots are held as before (`trailsHeld=` and `firesHeld=` rise; `firesInert=`, `trails=`
+# don't). What it measures is the counters, not pixels: every laser trail must come out a tracer (`trailTracers=`), which a beam needs
+# for its 3D; the beam itself was seen drawn on the rig by eye (2026-11-07, docs/DESIGN.md, Weapon fire).
+#   The guns are fixed: each player is given the plain semi-automatic 10mm and the plain laser pistol, the same mods every run
+# (TRAIL_PISTOL_MODS, TRAIL_LASER_MODS; _tr_roll), and the mods are printed. `additem` rolls one of the gun's object templates,
+# and those rolls were the step's flakiness. Fallout4.esm's templates (its WEAP records' OBTS, read off the game's file;
+# `itemmods` numbers the rolled ones from 1): the 10mm rolls 5, three the plain '10mm Pistol' (mod_10mm_Receiver_Standard
+# 00091FC4), one the '10mm Auto Pistol' (mod_10mm_Receiver_Automatic1 00100E2E) and one random from the mod collections
+# (automatic and rapid receivers among them); the laser rolls 11, two the plain pistol, three with the spinning (automatic)
+# barrel, one with the beam splitter, one random, the rest rifles. The rig saw them: 10mm bursts of 12, 11 and 10 shots of 6
+# clicks, a laser's 8 shots of 6 clicks, a laser's 30 trails of 6 shots (2026-12-02's soaks).
+# A friend's stand-in replays each round as an attack, which its graph refuses while the last one plays, and an attack it takes
+# does not always fire either (the 2026-12-02 re-run, trails off: the graph took 10 of 10 replayed attacks and 9 fires were held,
+# with nothing launched and no hit, so none escaped). So the bursts of the 10mm that fired more than one round a click lost 1 to
+# 3 of 9 to 12 shots (2026-12-02, the host's 10mm: 12 shots 9 trails, 11/9, 10/9, 12/10; trails off 8 shots 6 held, 10/9), and
+# two soaks of 0.28.0-rc1 failed on them, while every burst of one round a click in those soaks launched or held all its shots
+# (6 of 6, 5 of 5).
+#   What the counters can prove, and what is asked of them:
+#   - Safety, strict: no hit by the stand-in on the watcher's player or on any actor (puppetHitsOnUs=, puppetHits=), none refused
+#     for want of room, none left in flight; with the trails off nothing launched inert (`trails=`: a fire that escapes the hold
+#     is swapped inert by the hook all the same and counted there, docs/DESIGN.md, Weapon fire) and firesInert= still.
+#   - Animation-rate counts (trails launched, firesInert=, firesHeld=, trailsHeld=): every shot of the plain gun's burst but
+#     T_TRAIL_LOST (1) (_tr_need; the pistol and the laser lost 0 to 1 in 20 on the rig, 2026-11-06). Not the attacks the graph
+#     took (`replayed=` played/asked, printed for the reader): a taken attack is not always a fire.
+#   - A burst with more shots than clicks is not the plain gun's: a rig fault (state), not a verdict on the mod.
 # Then each player swaps the 10mm in their hand for another copy with other mods (_gear_swap: the stand-in must hold the new copy),
 # and the VM fires the laser from inside power armor, then is shot at in it (_trails_pa).
 TRAIL_PISTOL=${TRAIL_PISTOL:-00004822}; TRAIL_PISTOL_AMMO=${TRAIL_PISTOL_AMMO:-0001F276}
 TRAIL_LASER=${TRAIL_LASER:-0009983B};   TRAIL_LASER_AMMO=${TRAIL_LASER_AMMO:-000C1897}
-T_TRAIL_FRACTION=${T_TRAIL_FRACTION:-80}
-# _tr_snap <who>: that game's "firesInert firesHeld trails trailsHeld puppetHitsOnUs inertLive inertRefusedFull shots trailTracers puppetHits trailsHeldGun", one `net status`
-_tr_snap() { local s; s=$(dc "$1" 'net status'); echo "$(field "$s" firesInert) $(field "$s" firesHeld) $(field "$s" trails) $(field "$s" trailsHeld) $(field "$s" puppetHitsOnUs) $(field "$s" inertLive) $(field "$s" inertRefusedFull) $(field "$s" shots) $(field "$s" trailTracers) $(field "$s" puppetHits) $(field "$s" trailsHeldGun)"; }
+# the plain guns' mods, as `itemmods` lists a copy's (any order). The 10mm's: receiver standard, grip standard, barrel very short,
+# magazine small, iron sights, no muzzle ('10mm Pistol'). The laser's: laser receiver standard 0012ECED, barrel short 0009983D,
+# grip standard 00099836, iron sights 001877FA, no muzzle 0004F21D (the 'Laser Gun' pistol).
+TRAIL_PISTOL_MODS=${TRAIL_PISTOL_MODS:-000231AB,0004F21D,00091FC2,00091FC4,00100E27,00148409}
+TRAIL_LASER_MODS=${TRAIL_LASER_MODS:-0004F21D,0009983D,00099836,0012ECED,001877FA}
+T_TRAIL_LOST=${T_TRAIL_LOST:-1}
+# _tr_need <shots>: of a burst of the plain gun, how many shots must have launched a trail (or, the trails off, been held): all but
+# T_TRAIL_LOST, at least 1
+_tr_need() { local n=$(( $1 - T_TRAIL_LOST )); [ "$n" -ge 1 ] || n=1; echo "$n"; }
+# _tr_plain <itemmods answer> <mods>: 0 when the first stack's mods are those, in any order (a player stripped of the gun and given one copy)
+_tr_plain() { [ -n "$2" ] && [ "$(_gs_stack "$1" 1)" = "$(tr ',' '\n' <<<"$2" | grep . | sort | paste -sd, -)" ]; }
+# _tr_stack1 <itemmods answer>: the first stack, as itemmods gives it (its template, mods and name), for the log
+_tr_stack1() { tr ';' '\n' <<<"$1" | grep '^ stack' | head -1 | sed 's/^ //' | cut -c1-300; }
+# _tr_snap <who>: that game's "firesInert firesHeld trails trailsHeld puppetHitsOnUs inertLive inertRefusedFull shots trailTracers puppetHits trailsHeldGun
+# played asked", one `net status` (the last two are `replayed=played/asked`: every shot replayed on anyone, and of those the ones whose
+# "attackStart" the graph took: printed for the reader, not asked of, since a taken attack is not always a fire)
+_tr_snap() { local s r; s=$(dc "$1" 'net status'); r=$(field "$s" replayed); echo "$(field "$s" firesInert) $(field "$s" firesHeld) $(field "$s" trails) $(field "$s" trailsHeld) $(field "$s" puppetHitsOnUs) $(field "$s" inertLive) $(field "$s" inertRefusedFull) $(field "$s" shots) $(field "$s" trailTracers) $(field "$s" puppetHits) $(field "$s" trailsHeldGun) $(part "$r" 1) $(part "$r" 2)"; }
 # _tr_strip <who> <gun>: every copy of that gun out of the player's inventory. One `removeitem <gun> 99` did not always
 # take them all (2026-11-08: the host kept an unequipped modded, enchanted 10mm, which `equipitem` then took), so it is
 # repeated until the player's count of it reads 0; a rig fault if it never does. The counts are printed to the log.
+# [label]: the step the rig fault is named for (trails when none: _plain_10mm's callers give their own).
 _tr_strip() {
 	local i n first
 	first=$(dc "$1" "count 00000014 $2")
@@ -614,44 +724,75 @@ _tr_strip() {
 	done
 	n=$(dc "$1" "count 00000014 $2")
 	echo "  $1: $2 copies before ${first:-?}, after ${n:-?}"
-	[ "$n" = 0 ] || rig_fault state "trails: $1's copies of $2 removed" "still '$n' after 5 removeitem tries (before '$first')"
+	[ "$n" = 0 ] || rig_fault state "${3:-trails}: $1's copies of $2 removed" "still '$n' after 5 removeitem tries (before '$first')"
 }
+# _tr_has_stack <who> <gun>: dev `itemmods` lists a stack of that gun in the player's inventory (an `additem` has landed)
+_tr_has_stack() { tr ';' '\n' <<<"$(dc "$1" "itemmods $2")" | grep -q '^ stack'; }
 _tr_idle() { [ "$(field "$(dc "$1" 'net status')" inertLive)" = 0 ]; }
-# _tr_roll <who> <gun>: a fresh copy of the gun for that player, one whose shots the watcher's game will not hold for the gun.
-# `additem` rolls the gun's object template, and the laser rolls a fire-setting receiver at times: an enchantment that lands on
-# a hit, whose shots a stand-in holds by design (trailsHeldGun). That measured the roll, not the build: every burst of that gun
-# was a rig fault and the whole step was run again (2026-11-14: three in one run, about 8 min of a soak's round). So the copy is
-# put in the player's hand and dev `proj 00000014` asked for enchantedOnHit= (the mod's own reading of the gun in that hand,
-# MuzzleFlash::GunEnchanted: what the watcher's game decides by for the stand-in's copy, built with the same mods); a copy that
-# carries one is taken out and another rolled, up to TRAIL_ROLLS, the last kept. A build whose `proj` has no such field, or no
-# answer: the first copy is kept as before, and the bursts' own rig fault speaks if it is enchanted.
-# Every one of the rolls read as enchanted is a FAIL, not the rig's: the receiver comes "at times", so TRAIL_ROLLS (6) fresh
-# copies in a row all read so are far likelier the mod reading a plain gun as enchanted, and that reading is the one a
-# friend's game holds the stand-in's shots by: it would hold every shot of that gun for good. The FAIL carries the kept
-# copy's mods (dev `itemmods`), so a reader can tell a real fire receiver from a misread. It is recorded before the bursts,
-# whose own rig fault stays as the backstop (and is all there is with TRAIL_ROLLS=1: one roll shows nothing either way).
-TRAIL_ROLLS=${TRAIL_ROLLS:-6}
-# A TRAIL_ROLLS that is no count of 1 or more (0, empty, a word) is taken as 1 and said: the step is never left with no gun.
+# _tr_roll <who> <gun> <mods>: the plain copy of the gun for that player (the caller has stripped every copy): one copy is added
+# (`additem` rolls the gun's object template) and dev `itemmods` read; a copy with other mods than <mods> is taken out and
+# another rolled, up to TRAIL_ROLLS (64: the laser's plain template is 2 of the 11 it rolls, (9/11)^64 is about 1 in
+# 370,000; the 10mm's is 3 of 5). Each roll's
+# template, mods and name are printed. No plain copy in TRAIL_ROLLS: a rig fault (state), and 1 (the bursts are not made with
+# another gun). The plain copy is then put in the player's hand and dev `proj 00000014` asked for enchantedOnHit= (the mod's own
+# reading of the gun in that hand, MuzzleFlash::GunEnchanted: what the watcher's game decides by for the stand-in's copy, built
+# with the same mods). The plain gun has no enchantment, so true is a FAIL: the mod would hold every shot of that gun by a
+# friend's stand-in. (Before the guns were fixed, the laser's rolls gave a fire-setting receiver at times, whose shots a
+# stand-in holds by design, trailsHeldGun: every burst of that gun was a rig fault, 2026-11-14.) A build whose `proj` has no
+# such field, or no answer: said, and the bursts' own check speaks.
+#   [label]: the step its rig fault and FAIL are named for (trails when none). Each roll's `itemmods` is read once the copy is
+# listed (_tr_has_stack, up to 5 s), not after a fixed second: a slow game's read of no stack was taken for a roll that isn't
+# the plain gun, and the copy stripped and rolled again.
+TRAIL_ROLLS=${TRAIL_ROLLS:-64}
+# A TRAIL_ROLLS that is no count of 1 or more (0, empty, a word) is taken as 1 and said.
 _tr_roll() {
-	local i p="" e="" rolls=$TRAIL_ROLLS
+	local i im="" p="" e="" rolls=$TRAIL_ROLLS ok=0 lb=${4:-trails}
 	[[ $rolls =~ ^[0-9]+$ ]] && [ "$rolls" -ge 1 ] || { echo "  $1: $2: TRAIL_ROLLS='$TRAIL_ROLLS' is no count of 1 or more: one roll is made"; rolls=1; }
 	for i in $(seq 1 "$rolls"); do
-		dc "$1" "console player.additem $2 1" >/dev/null; sleep 1
-		dc "$1" "console player.equipitem $2" >/dev/null; sleep 3
-		p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit)
-		# no gun found in the hand: asked once more with it drawn
-		[ -n "$e" ] || { dc "$1" "draw on" >/dev/null; sleep 1.5; p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit); }
-		[ "$e" = true ] && [ "$i" -lt "$rolls" ] || break
-		echo "  $1: roll $i of $2 carries an enchantment that lands on a hit (its shots would be held for the gun): taken out, rolled again"
-		_tr_strip "$1" "$2"
+		dc "$1" "console player.additem $2 1" >/dev/null
+		wait_for 5 _tr_has_stack "$1" "$2"
+		im=$(dc "$1" "itemmods $2")
+		if _tr_plain "$im" "$3"; then ok=1; break; fi
+		echo "  $1: $2: roll $i is not the plain gun ($(_tr_stack1 "$im")): taken out, rolled again"
+		_tr_strip "$1" "$2" "$lb"
 	done
+	if [ $ok = 0 ]; then
+		rig_fault state "$lb: set-up: the $1's plain $2 (mods $3)" "none of $rolls rolls had those mods; the last: $(_tr_stack1 "$im")"
+		return 1
+	fi
+	echo "  $1: $2: roll $i is the plain gun: $(_tr_stack1 "$im")"
+	dc "$1" "console player.equipitem $2" >/dev/null; sleep 3
+	p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit)
+	# no gun found in the hand: asked once more with it drawn
+	[ -n "$e" ] || { dc "$1" "draw on" >/dev/null; sleep 1.5; p=$(dc "$1" "proj 00000014"); e=$(field "$p" enchantedOnHit); }
 	case "$e" in
-		false) echo "  $1: $2: roll $i carries no enchantment that lands on a hit" ;;
-		true)
-			echo "  $1: $2: all $i rolls carry an enchantment that lands on a hit: the last is kept (its bursts' trail checks will be a rig fault)"
-			[ "$i" -lt 2 ] || fail "trails: set-up: the $1's game reads a fresh copy of $2 as carrying no enchantment that lands on a hit, within $i rolls" "all $i fresh copies read enchantedOnHit=true: the mod would hold every shot of this gun by a friend's stand-in; the kept copy's mods: $(dc "$1" "itemmods $2" | cut -c1-400); its proj: $(cut -c1-200 <<<"$p")" ;;
-		*) echo "  $1: $2: enchantedOnHit not read ('$(cut -c1-80 <<<"$p")': a build whose proj has no such field, or no gun in the hand): the first roll is kept" ;;
+		false) echo "  $1: $2: the plain copy carries no enchantment that lands on a hit" ;;
+		true) fail "$lb: the $1's game reads the plain $2 as carrying no enchantment that lands on a hit" "enchantedOnHit=true for the copy with the plain mods ($(_tr_stack1 "$im")): the mod would hold every shot of this gun by a friend's stand-in; its proj: $(cut -c1-200 <<<"$p")" ;;
+		*) echo "  $1: $2: enchantedOnHit not read ('$(cut -c1-80 <<<"$p")': a build whose proj has no such field, or no gun in the hand)" ;;
 	esac
+	return 0
+}
+# _plain_10mm <who> <label> [rounds]: the plain 10mm in the player's hand (TRAIL_PISTOL with TRAIL_PISTOL_MODS, the trails
+# step's gun: _tr_roll) and <rounds> (300) of its ammo, for every step that shoots the 10mm. Those steps used to `additem` a
+# fresh copy and `equipitem` it, and equipitem takes any copy in the inventory: a rolled receiver (automatic, two-round), or
+# one the save or an earlier run left (a legendary among them), so each run shot another gun (hits.sh's equipped read showed
+# the automatic receiver 00100E2E once, and a copy was added every run and never taken out). Now every 10mm copy goes first
+# (_tr_strip) and the plain one is rolled; a player who holds one copy only, the plain one, keeps it (no strip, no roll).
+# The kept copy's mods are printed. 1 when no plain copy was had (a rig fault, said by _tr_roll): the caller's shots then
+# have no gun to fire, and its section's FAILs are marked as maybe following from the set-up fault.
+_gun_in_hand() { grep -q " $2 '" <<<"$(dc "$1" 'equipped 00000014')"; }   # _gun_in_hand <who> <gun>: the player has it equipped
+_plain_10mm() {
+	local who=$1 lb=$2 n=${3:-300} im
+	dc "$who" "console player.additem $TRAIL_PISTOL_AMMO $n" >/dev/null
+	im=$(dc "$who" "itemmods $TRAIL_PISTOL")
+	if [ "$(dc "$who" "count 00000014 $TRAIL_PISTOL")" = 1 ] && _tr_plain "$im" "$TRAIL_PISTOL_MODS"; then
+		echo "  $who: $TRAIL_PISTOL: the plain gun is held already, kept: $(_tr_stack1 "$im")"
+		dc "$who" "console player.equipitem $TRAIL_PISTOL" >/dev/null
+		wait_for 5 _gun_in_hand "$who" "$TRAIL_PISTOL" || echo "  $who: $TRAIL_PISTOL: not read in the hand 5 s after equipitem ($(dc "$who" 'equipped 00000014' | cut -c1-80))"
+		return 0
+	fi
+	_tr_strip "$who" "$TRAIL_PISTOL" "$lb"
+	_tr_roll "$who" "$TRAIL_PISTOL" "$TRAIL_PISTOL_MODS" "$lb"
 }
 # _trail_burst <shooter> <gun> <label> <clicks> <on|off> [beam]: the shooter fires that gun; its friend's game (the watcher) has its trails
 # on or off. "beam": the gun's projectile is a tracer on every shot (the laser), so every trail must come out a tracer (trailTracers): a
@@ -670,34 +811,42 @@ _trail_burst() {
 	a=($(_tr_snap "$watcher")); s1=$(field "$(dc "$shooter" 'net status')" shots)
 	dc "$watcher" "trails on" >/dev/null
 	for v in "${b[@]}" "${a[@]}" "$s0" "$s1"; do is_int "$v" || ok=0; done
-	[ ${#b[@]} = 11 ] && [ ${#a[@]} = 11 ] || ok=0
+	[ ${#b[@]} = 13 ] && [ ${#a[@]} = 13 ] || ok=0
 	[ $ok = 1 ] || { fail "$label: counters read" "before '${b[*]}' after '${a[*]}' shooter's shots '$s0' '$s1'"; return; }
 	shots=$((s1 - s0))
 	if [ "$shots" -lt 1 ]; then rig_broken input "$label: the shooter's gun fired" "no shot counted in $shooter's game after $n clicks (before $s0, after $s1)"; return; fi
-	need=$(( (shots * T_TRAIL_FRACTION + 99) / 100 ))
+	need=$(_tr_need "$shots")
+	# safety, whatever the gun: no hit, none refused for room; with the trails off nothing launched inert (an escaped fire would be)
 	expect_zero "$label: no hit on the watcher's player by the stand-in (puppetHitsOnUs)" "$((a[4] - b[4]))"
 	expect_zero "$label: no hit on any actor by the stand-in (puppetHits)" "$((a[9] - b[9]))"
 	# the trails that reached a body and flew on through it (InertImpact.h): for the reader, not a check (a burst may miss)
 	echo "  $label: the watcher's trailPassThrough=$(field "$(dc "$watcher" 'net status')" trailPassThrough)"
 	expect_zero "$label: no inert shot refused for want of room" "$((a[6] - b[6]))"
-	# A shot held for its gun (trailsHeldGun: an enchantment of the gun lands on a hit) is by design (AttackKind::ShotReplay,
-	# EnchantmentOnHit): `additem` rolls the gun's object template, and the laser rolls a fire-setting receiver at times.
-	# That measures the roll, not the build: a rig fault, and the trail checks are not made. (The 10mm's rolls of this kind,
-	# 0.15.0 to 0.16.0-rc1, "12 mods": an armor-piercing automatic receiver, a constant effect on the wielder, which
-	# builds up to 0.16.0 held too; not a legendary, and not a copy removeitem left behind.)
-	if [ "$mode" = on ] && [ "$((a[10] - b[10]))" -gt 0 ]; then
-		rig_fault state "$label: the shooter's gun has no on-hit enchantment" "$((a[10] - b[10])) of $shots shot(s) held for the gun in the watcher's game (trailsHeldGun): the shooter's rolled copy carries one"
+	if [ "$mode" = off ]; then
+		expect_zero "$label (trails off): nothing launched inert" "$((a[2] - b[2]))"
+		expect_zero "$label (trails off): firesInert did not rise" "$((a[0] - b[0]))"
+	fi
+	# the burst's counts, for the reader and the comment block above (the rig's numbers)
+	echo "  $label: $shots shot(s) of $n clicks; in the watcher's game trails +$((a[2] - b[2])) firesInert +$((a[0] - b[0])) firesHeld +$((a[1] - b[1])) trailsHeld +$((a[3] - b[3])) trailsHeldGun +$((a[10] - b[10])) trailTracers +$((a[8] - b[8])); the graph took $((a[11] - b[11])) of $((a[12] - b[12])) replayed attacks"
+	# The plain gun fires one round a click: more shots than clicks is another gun in the shooter's hand, and its rounds the
+	# stand-in's graph refuses or swallows (the comment block above): a rig fault, and the counts of the animation are not judged.
+	if [ "$shots" -gt "$n" ]; then
+		rig_fault state "$label: the shooter's gun fires one round a click (the plain gun)" "$shots shots of $n clicks: the copy in $shooter's hand is not the plain one ($(_tr_stack1 "$(dc "$shooter" "itemmods $gun")"))"
 		return
 	fi
+	# A shot held for its gun (trailsHeldGun: an enchantment of the gun lands on a hit) is by design (AttackKind::ShotReplay,
+	# EnchantmentOnHit), but the plain gun has none (_tr_roll read enchantedOnHit=false): a shot of it held so is the mod's.
+	# (Before the guns were fixed: the laser's fire-setting receiver, and the 10mm's armor-piercing automatic one, 0.15.0 to
+	# 0.16.0-rc1, "12 mods", a constant effect on the wielder, which builds up to 0.16.0 held too.)
 	if [ "$mode" = on ]; then
+		expect_zero "$label: no shot held for the gun (trailsHeldGun: the plain gun carries no on-hit enchantment)" "$((a[10] - b[10]))"
 		expect_ge "$label: trails launched inert in the watcher's game (of $shots shots)" "$((a[2] - b[2]))" "$need"
 		expect_ge "$label: firesInert rose with them" "$((a[0] - b[0]))" "$need"
 		expect_zero "$label: none held (firesHeld)" "$((a[1] - b[1]))"
 		[ -z "$beam" ] || expect_ge "$label: every trail a tracer, so the beam is drawn (trailTracers)" "$((a[8] - b[8]))" "$((a[2] - b[2]))"
 		if wait_for 15 _tr_idle "$watcher"; then pass "$label: no inert shot left in flight" "inertLive back to 0"; else fail "$label: no inert shot left in flight" "inertLive still $(field "$(dc "$watcher" 'net status')" inertLive) after 15 s"; fi
 	else
-		expect_zero "$label (trails off): nothing launched inert" "$((a[2] - b[2]))"
-		expect_zero "$label (trails off): firesInert did not rise" "$((a[0] - b[0]))"
+		# every shot of the plain gun's burst held but T_TRAIL_LOST (_tr_need), its own fire and the shot itself
 		expect_ge "$label (trails off): held as before (firesHeld)" "$((a[1] - b[1]))" "$need"
 		expect_ge "$label (trails off): counted in trailsHeld" "$((a[3] - b[3]))" "$need"
 	fi
@@ -871,34 +1020,37 @@ _trails_pa() {
 }
 step_trails() {
 	section "friend shot trails (a stand-in's plain bullet and laser beam fly inert, both ways)"
-	local who gun h0="$C_HOST0" v0="$C_VM0" t0="$C_T0"   # the run's crash baseline, put back at the end: the end check counts from the start
+	local who gun plain=1 h0="$C_HOST0" v0="$C_VM0" t0="$C_T0"   # the run's crash baseline, put back at the end: the end check counts from the start
 	enter_both SanctuaryExt 14
 	crash_snapshot
 	place host -80650 89300 7784 270; place vm -80350 89300 7784 90   # 300 u apart, each facing away from the other
 	# Each player's own copies of the two guns go first, so `equipitem` takes the one given here: a copy picked up in play
 	# may carry a legendary whose effect lands on a hit, held by design (AttackKind::ShotReplay), and the step would
-	# measure the save, not the build. A fresh copy of each is then given (its object template rolled, as any `additem`).
+	# measure the save, not the build. Then the plain copy of each is given (_tr_roll: the same mods every run).
 	for who in host vm; do
 		for gun in "$TRAIL_PISTOL" "$TRAIL_LASER"; do _tr_strip "$who" "$gun"; done
 		for gun in "$TRAIL_PISTOL_AMMO 300" "$TRAIL_LASER_AMMO 300"; do dc "$who" "console player.additem $gun" >/dev/null; done
-		# each gun's copy: rolled again while it carries an enchantment that lands on a hit (the laser's did, 2026-11-14)
-		_tr_roll "$who" "$TRAIL_PISTOL"; _tr_roll "$who" "$TRAIL_LASER"
+		_tr_roll "$who" "$TRAIL_PISTOL" "$TRAIL_PISTOL_MODS" || plain=0
+		_tr_roll "$who" "$TRAIL_LASER" "$TRAIL_LASER_MODS" || plain=0
 	done
-	sleep 4
-	for who in host vm; do
-		_trail_burst "$who" "$TRAIL_PISTOL" "10mm shot by $who" 6 on
-		_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who" 6 on beam
-	done
-	# Facing each other: the watcher's player in the line of fire of the friend's inert laser.
-	place host -80650 89300 7784 90; place vm -80350 89300 7784 270; sleep 1
-	for who in host vm; do
-		_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who at the watcher" 5 on beam
-	done
-	place host -80650 89300 7784 270; place vm -80350 89300 7784 90; sleep 1
-	_trail_burst host "$TRAIL_PISTOL" "10mm shot by host" 5 off
-	for who in host vm; do dc "$who" "trails on" >/dev/null; done
+	# a player without the plain guns (a rig fault, said by _tr_roll): no burst is made with another gun
+	if [ "$plain" = 1 ]; then
+		sleep 4
+		for who in host vm; do
+			_trail_burst "$who" "$TRAIL_PISTOL" "10mm shot by $who" 6 on
+			_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who" 6 on beam
+		done
+		# Facing each other: the watcher's player in the line of fire of the friend's inert laser.
+		place host -80650 89300 7784 90; place vm -80350 89300 7784 270; sleep 1
+		for who in host vm; do
+			_trail_burst "$who" "$TRAIL_LASER" "laser shot by $who at the watcher" 5 on beam
+		done
+		place host -80650 89300 7784 270; place vm -80350 89300 7784 90; sleep 1
+		_trail_burst host "$TRAIL_PISTOL" "10mm shot by host" 5 off
+		for who in host vm; do dc "$who" "trails on" >/dev/null; done
+	fi
 	for who in host vm; do _gear_swap "$who"; done
-	_trails_pa
+	[ "$plain" = 1 ] && _trails_pa
 	for who in host vm; do dc "$who" "trails on" >/dev/null; done
 	crash_verdict "friend shot trails"
 	C_HOST0="$h0"; C_VM0="$v0"; C_T0="$t0"   # (it used to stay this step's, so a crash before the last trails step of a soak went unseen at the end)
@@ -2131,16 +2283,49 @@ step_kickout() {
 #    its own story manager: a WARN, as both players stood there); a pairing; each creature, by its alias, dead or alive alike after the kill.
 # Needs the host's sQuests = safe (`rules` quests=safe): a FAIL saying so otherwise. Once a game's run is over (a soak's later rounds),
 # there is nothing left to pair: a PASS when both games agree (a WARN otherwise), but only once this run has proved that scene's pairing
-# (QA_GR_PAIRED, QA_PAIRED: smoke.sh runs every step in one shell, so they last across rounds). A run that starts with a scene over
-# fails it: use a save from before Gun Run or the landfill fight.
+# (QA_GR_PAIRED, QA_PAIRED: smoke.sh runs every step in one shell, so they last across rounds), or an earlier run on the same DLL
+# proved it in the last 24 hours (a proof is kept per DLL in $STAGE/qa-proof: the release soak runs on the gate's save, where the gate
+# has played both scenes to their end). A run that starts with a scene over and no such proof fails it: use a save from before Gun
+# Run or the landfill fight. A fight that is over with its quest still running is compared creature by creature, unless a game
+# started again since the pairing was proved (the gate's reconnect restarts the VM's): that game's run made the creatures anew,
+# which never fought, so a WARN instead (GitHub 771).
 QA_GR_QUEST=001243D6; QA_GR_RE=${QA_GR_RE:-Mirelurk}; QA_GR_APPROACH=${QA_GR_APPROACH:--900 0}
 QA_QUEST=${QA_QUEST:-000BACBC}; QA_RE=${QA_RE:-^Molerat0[0-9]$}; QA_SCENE_REF=${QA_SCENE_REF:-0002C4D4}; QA_CELL=${QA_CELL:-}
 QA_TRIGGER_SPOT=${QA_TRIGGER_SPOT:-}; QA_APPROACH=${QA_APPROACH:-1500 0}
 # QA_FIRST=vm: the landfill's VM placed there alone first, and the host only once the VM's game has started the quest and made its
 # creatures (the joiner's game first, on purpose: the 0.14.0-rc1 soak's failing round, where both stood there and the VM's started it)
 QA_FIRST=${QA_FIRST:-}
-QA_GUN=00004822; QA_AMMO=0001F276   # a 10mm pistol and its rounds, given to both players (console) for the fight
 QA_GR_PAIRED=${QA_GR_PAIRED:-}; QA_PAIRED=${QA_PAIRED:-}   # set once a scene's pairing passes in this run
+QA_PAIRED_AT=${QA_PAIRED_AT:-}   # when QA_PAIRED was set (unix seconds)
+QA_PROOF_DIR=${QA_PROOF_DIR:-$STAGE/qa-proof}
+# _qa_record <scene key>: this run proved the scene's pairing on this DLL (A_DLL, the preflight's hash): kept for a later run on it
+_qa_record() { [ -n "${A_DLL:-}" ] || return 0; mkdir -p "$QA_PROOF_DIR" 2>/dev/null && echo "$(date '+%F %T') ${A_OUT:-}" > "$QA_PROOF_DIR/$A_DLL.$1"; }
+# _qa_earlier <scene key>: an earlier run on this same DLL proved the scene's pairing in the last 24 hours: prints when and where
+_qa_earlier() {
+	local f="$QA_PROOF_DIR/${A_DLL:-none}.$1"
+	[ -n "${A_DLL:-}" ] && [ -f "$f" ] && [ -n "$(find "$f" -mmin -1440 2>/dev/null)" ] && cat "$f"
+}
+# _qa_proved_at <scene key>: when the scene's pairing was proved (unix seconds): in this run (QA_PAIRED_AT), else by the earlier run
+# on this DLL (its proof file's time); empty when neither
+_qa_proved_at() {
+	if [ -n "${QA_PAIRED_AT:-}" ]; then echo "$QA_PAIRED_AT"; return; fi
+	local f="$QA_PROOF_DIR/${A_DLL:-none}.$1"
+	[ -n "${A_DLL:-}" ] && [ -f "$f" ] && stat -c %Y "$f" 2>/dev/null
+}
+# _qa_game_start <who>: when that game's process started (unix seconds, that machine's clock); empty when it could not be read
+_qa_game_start() {
+	local ps='[DateTimeOffset]::new((Get-Process Fallout4 -ErrorAction Stop | Select-Object -First 1).StartTime).ToUnixTimeSeconds()' s
+	if [ "$1" = host ]; then s=$(powershell -NoProfile -Command "$ps" 2>/dev/null | tr -d '\r' | tail -1)
+	else s=$(vmssh "$ps" | tail -1); fi
+	is_int "$s" && echo "$s"
+}
+# _qa_restarted_since <unix seconds>: the games (host, vm) whose process started after then, space-separated
+_qa_restarted_since() {
+	local w t out=""
+	is_int "$1" || return 0
+	for w in host vm; do t=$(_qa_game_start $w); is_int "$t" && [ "$t" -gt "$1" ] && out="$out $w"; done
+	echo "${out# }"
+}
 # _qa_aliases <who> <quest> <name regex> [fill type]: "<alias id> <ref>" of the quest's ref aliases of that fill type (4, created; any
 # with none) whose name matches and that hold a reference now (`aliases`: " | Ref 26 StartMirelurk01 flags=.. fillType=4 .. here=FF001234")
 _qa_aliases() {
@@ -2156,9 +2341,8 @@ _qa_any_paired() { local h v; h=$(_qa_paired host paired); v=$(_qa_paired vm pai
 _qa_all_dead() {  # _qa_all_dead <who> <"alias ref" lines>
 	local a r; while read -r a r; do [ -z "$r" ] && continue; [ "$(field "$(dc "$1" "combat $r")" dead)" = true ] || return 1; done <<<"$2"; return 0
 }
-_qa_arm() {  # _qa_arm <who>: a pistol and rounds, drawn
-	dc "$1" "console player.additem $QA_GUN 1" >/dev/null; dc "$1" "console player.additem $QA_AMMO 300" >/dev/null
-	dc "$1" "console player.equipitem $QA_GUN" >/dev/null; dc "$1" "draw on" >/dev/null; sleep 1
+_qa_arm() {  # _qa_arm <who> [label]: the plain 10mm (_plain_10mm, the same gun every run) and 300 rounds, drawn
+	_plain_10mm "$1" "${2:-quest actors}" 300; dc "$1" "draw on" >/dev/null; sleep 1
 }
 # _qa_first_alive <who> <"alias ref" lines>: the first of them alive in that game
 _qa_first_alive() { local a r; while read -r a r; do [ -n "$r" ] && [ "$(field "$(dc "$1" "combat $r")" dead)" = false ] && { echo "$r"; return; }; done <<<"$2"; }
@@ -2271,13 +2455,19 @@ _qa_refilled() {
 # _qa_paired_since: a pairing made since the caller read p0 (VM) and h0 (host): the pairs counts went up (a creature dead and let go is no
 # longer paired=)
 _qa_paired_since() { local a b; a=$(_qa_paired vm pairs); b=$(_qa_paired host pairs); { is_int "$a" && is_int "$p0" && [ "$a" -gt "$p0" ]; } || { is_int "$b" && is_int "$h0" && [ "$b" -gt "$h0" ]; }; }
-# _qa_unproven <label> <scene>: a scene over before this run proved its pairing: nothing about pairing was checked, so a FAIL
-_qa_unproven() { fail "$1: over before this run proved a pairing" "nothing left to pair, so the pairing was never checked: use a save from before $2"; }
+# _qa_unproven <label> <scene> <scene key>: a scene over before this run proved its pairing. An earlier run on this DLL that proved it
+# (the gate before the soak) counts: a PASS saying so, and 0. Otherwise nothing about pairing was checked: a FAIL, and 1.
+_qa_unproven() {
+	local e
+	if e=$(_qa_earlier "$3"); then pass "$1: its pairing was proved by an earlier run on this DLL" "${e:-?}"; return 0; fi
+	fail "$1: over before this run proved a pairing" "nothing left to pair, so the pairing was never checked (no earlier run on this DLL proved it in the last 24 h): use a save from before $2"
+	return 1
+}
 # _qa_over <label> <quest> <last stage> <proved>: the run is over in the host's game already (a soak's later rounds): both games agree or
-# not; only once this run proved the pairing (<proved> set)
+# not; only once this run (or an earlier one on this DLL) proved the pairing (<proved> set)
 _qa_over() {
 	_qa_has host "$2" "$3" || return 1
-	[ -n "$4" ] || { _qa_unproven "$1" "Gun Run"; return 0; }
+	[ -n "$4" ] || _qa_unproven "$1" "Gun Run" gunrun || return 0
 	if [ "$(_qa_done vm "$2")" = "$(_qa_done host "$2")" ]; then pass "$1: its run is over, nothing left to pair" "host and VM done $(_qa_done host "$2")"
 	else warn "$1: its run is over, nothing left to pair" "host done $(_qa_done host "$2"), VM $(_qa_done vm "$2")"; fi
 	return 0
@@ -2295,7 +2485,7 @@ _qa_gunrun() {
 	walk host "quest actors (Gun Run): set-up: the host walks up to the first mirelurk" 0.8 250 "$r"
 	if wait_for 20 _qa_has host $QA_GR_QUEST 5 && wait_for 20 _qa_has vm $QA_GR_QUEST 5; then pass "quest actors (Gun Run): the ambush (stage 5) in both games" "host done $(_qa_done host $QA_GR_QUEST), VM $(_qa_done vm $QA_GR_QUEST)"
 	else fail "quest actors (Gun Run): the ambush (stage 5) in both games" "host done $(_qa_done host $QA_GR_QUEST), VM $(_qa_done vm $QA_GR_QUEST)"; fi
-	if wait_for 15 _qa_any_paired; then QA_GR_PAIRED=1; pass "quest actors (Gun Run): a mirelurk paired" "VM paired=$(_qa_paired vm paired) pairs $p0 -> $(_qa_paired vm pairs) keyed=$(_qa_paired vm keyed); host paired=$(_qa_paired host paired) pairs $h0 -> $(_qa_paired host pairs) keyed=$(_qa_paired host keyed)"
+	if wait_for 15 _qa_any_paired; then QA_GR_PAIRED=1; _qa_record gunrun; pass "quest actors (Gun Run): a mirelurk paired" "VM paired=$(_qa_paired vm paired) pairs $p0 -> $(_qa_paired vm pairs) keyed=$(_qa_paired vm keyed); host paired=$(_qa_paired host paired) pairs $h0 -> $(_qa_paired host pairs) keyed=$(_qa_paired host keyed)"
 	else fail "quest actors (Gun Run): a mirelurk paired" "VM: $(dc vm 'net status' | grep -oE 'questActors: [^|;]*'); host: $(dc host 'net status' | grep -oE 'questActors: [^|;]*')"; fi
 	vl=$(_qa_aliases vm $QA_GR_QUEST "$QA_GR_RE" 4)
 	sleep 3; _qa_compare "quest actors (Gun Run): each mirelurk alike in both games, before the shots" "$hl" "$vl"
@@ -2315,7 +2505,7 @@ _qa_silent() {
 	# Started before and not running now: its run is over
 	f=$(field "$k" flags)
 	if _qa_started host $QA_QUEST && [[ $f =~ ^[0-9A-F]{4}$ ]] && [ $((0x$f & 1)) -eq 0 ]; then
-		[ -n "$QA_PAIRED" ] || { _qa_unproven "quest actors ($QA_QUEST)" "the landfill fight"; return; }
+		[ -n "$QA_PAIRED" ] || _qa_unproven "quest actors ($QA_QUEST)" "the landfill fight" "$QA_QUEST" || return
 		if [ "$(_qa_done vm $QA_QUEST)" = "$(_qa_done host $QA_QUEST)" ]; then pass "quest actors ($QA_QUEST): its run is over, nothing left to pair" "host and VM done $(_qa_done host $QA_QUEST)"
 		else warn "quest actors ($QA_QUEST): its run is over, nothing left to pair" "host done $(_qa_done host $QA_QUEST), VM $(_qa_done vm $QA_QUEST)"; fi
 		return
@@ -2324,7 +2514,19 @@ _qa_silent() {
 	# each creature must be dead in both games
 	hl=$(_qa_aliases host $QA_QUEST "$QA_RE" 4)
 	if _qa_started host $QA_QUEST && [ -n "$hl" ] && _qa_all_dead host "$hl"; then
-		[ -n "$QA_PAIRED" ] || { _qa_unproven "quest actors ($QA_QUEST)" "the landfill fight"; return; }
+		[ -n "$QA_PAIRED" ] || _qa_unproven "quest actors ($QA_QUEST)" "the landfill fight" "$QA_QUEST" || return
+		# A game started again since the pairing was proved (the gate's reconnect restarts the VM's, and the soak runs on after it)
+		# caught the quest up as it rejoined: its run made the aliases' creatures anew, in a place nobody has been to since. They
+		# never fought and nothing paired them: they stand alive, unloaded, against the other game's dead (0.28.0-rc1 soak: the VM's
+		# four molerats, made by its catch-up at 15:27 and never loaded since; the same on 0.27.0, rig 2026-12-02). That they come
+		# back at all is the mod's known gap (GitHub 771: once a player comes, they are shared and the fight plays again), and a
+		# WARN says so; this check compares the fight's own creatures, which a restarted game no longer has.
+		local again at
+		at=$(_qa_proved_at "$QA_QUEST"); again=$(_qa_restarted_since "$at")
+		if [ -n "$again" ]; then
+			warn "quest actors ($QA_QUEST): its fight is over, each creature dead in both games" "not compared: the $again game(s) started again after the fight's pairing was proved ($(date -d "@$at" '+%F %T')), and their run of the quest (done: host $(_qa_done host $QA_QUEST), VM $(_qa_done vm $QA_QUEST)) made its creatures anew: they never fought (known: GitHub 771)"
+			return
+		fi
 		_qa_compare "quest actors ($QA_QUEST): its fight is over, each creature dead in both games" "$hl" "$(_qa_aliases vm $QA_QUEST "$QA_RE" 4)"
 		return
 	fi
@@ -2353,7 +2555,7 @@ _qa_silent() {
 	else warn "quest actors ($QA_QUEST): the VM's game started it for the session" "no such line: its own game started it (both players stood at the scene)"; fi
 	if [ -z "$hl" ] || [ -z "$vl" ]; then fail "quest actors ($QA_QUEST): precondition: both games' creatures read from its aliases" "host '$hl' VM '$vl' (done: host $(_qa_done host $QA_QUEST), VM $(_qa_done vm $QA_QUEST))"; return; fi
 	# A pairing made at any time since the placement
-	if wait_for 15 _qa_paired_since; then QA_PAIRED=1; pass "quest actors ($QA_QUEST): a creature paired" "VM pairs $p0 -> $(_qa_paired vm pairs) paired=$(_qa_paired vm paired) keyed=$(_qa_paired vm keyed); host pairs $h0 -> $(_qa_paired host pairs) paired=$(_qa_paired host paired) keyed=$(_qa_paired host keyed)"
+	if wait_for 15 _qa_paired_since; then QA_PAIRED=1; QA_PAIRED_AT=$(date +%s); _qa_record "$QA_QUEST"; pass "quest actors ($QA_QUEST): a creature paired" "VM pairs $p0 -> $(_qa_paired vm pairs) paired=$(_qa_paired vm paired) keyed=$(_qa_paired vm keyed); host pairs $h0 -> $(_qa_paired host pairs) paired=$(_qa_paired host paired) keyed=$(_qa_paired host keyed)"
 	else fail "quest actors ($QA_QUEST): a creature paired" "VM: $(dc vm 'net status' | grep -oE 'questActors: [^|;]*' | cut -c1-120); host: $(dc host 'net status' | grep -oE 'questActors: [^|;]*' | cut -c1-120)"; fi
 	_qa_shoot "$hl" "$vl" 45 && who="all dead" || who="not all dead"; who="$who; injected on alias(es):${QA_INJECTED:- none}${QA_LEFT:+; left alone (run by the VM game):$QA_LEFT}"
 	# Compared are the aliases' creatures as they are after the shots, read again: the first read can be stale in one game and not the
@@ -2390,6 +2592,108 @@ step_questactors() {
 	expect_match "quest actors (Gun Run): both games up" "$(alive)" "host=ingame=true vm=ingame=true"
 	_qa_silent; pads_off
 	expect_match "quest actors ($QA_QUEST): both games up" "$(alive)" "host=ingame=true vm=ingame=true"
+}
+
+# ---- death drops: what an NPC drops as it dies is in one place, the same in both games (src/game/DeathDropRules.h) ------------------------------
+# As an NPC dies the engine drops the weapon in its hands to the ground, and each game's copy dropped what that copy held: before the fix
+# a Diamond City guard dropped its pipe gun in the host's game and its baton in the VM's, or dropped in one game only, and each player
+# could take one. Now every game in a session puts its body's drops back into it. At Diamond City (DiamondCityOrigin), up to DD_BODIES
+# (2) security guards alive and armed in both games are each rolled again in both games (console resetinventory, said so: both copies
+# then start the same, as the session's rolls make them) and killed with the console's kill (said so) in the game that runs it (`mirror`:
+# owned=true), the game a real kill lands in. DD_WAIT (8) s later, asserted:
+# - each guard lies dead in both games, every weapon it held is still in its body in both, and the two bodies hold the same;
+# - neither body holds any weapon more times than before the kill (a pickup asked again after a late one must not put a second in;
+#   weapons only: the engine adds a death item list's things to a body as it dies);
+# - no weapon made at runtime (a drop) lies newly within DD_NEAR (700) u of either body, in either game;
+# - deathDrops= (the drops put back) rose by at least one over the two games: a drop happened and was undone. None is a FAIL
+#   (nothing was shown); a build without the counter fails too;
+# - deathDropsFailed= (a pickup that left its drop lying) did not rise.
+DD_BODIES=${DD_BODIES:-2}; DD_NEAR=${DD_NEAR:-700}; DD_WAIT=${DD_WAIT:-8}
+declare -A _DD_TYPE
+_dd_type() { [ -n "${_DD_TYPE[$1]}" ] || _DD_TYPE[$1]=$(dcf vm "edid $1" type); echo "${_DD_TYPE[$1]}"; }
+# _dd_items <who> <ref>: what that copy holds, "<item>x<n>" (each item's stacks added up) sorted on one line; "?" when it can't be
+# read. Added up, a gun the engine put back in the corpse's hand after the pickup (its own stack, equipped) counts as in the body.
+_dd_items() {
+	local r; dc "$1" "count $2 0000000F" >/dev/null; r=$(dc "$1" "contents $2")
+	contents_ok "$r" || { echo "?"; return; }
+	stacks_of "$r" | awk '{ n[$1] += $2 } END { for (i in n) print i "x" n[i] }' | sort | paste -sd' ' -
+}
+_dd_weapons() { local s; for s in $1; do [ "$(_dd_type "${s%x*}")" = 43 ] && echo -n "$s "; done; }
+_dd_px() { local v; v=$(field "$1" "3d$2"); [ -n "$v" ] || v=$(field "$1" "$2"); echo "${v%.*}"; }
+_dd_ground() {  # _dd_ground <who> <refinfo>: the runtime weapon references lying within DD_NEAR of where that body is drawn
+	local x y; x=$(_dd_px "$2" x); y=$(_dd_px "$2" y); [ -n "$x" ] && [ -n "$y" ] || { echo "?"; return; }
+	dc "$1" "refs 43 8000" | tr ';' '\n' | grep -oE "FF[0-9A-F]{6} base=[0-9A-F]{8} .* at [-0-9]+ [-0-9]+" \
+		| awk -v x="$x" -v y="$y" -v r="$DD_NEAR" '{ n = split($0, f, " "); dx = f[n-1] - x; dy = f[n] - y; if (dx*dx + dy*dy <= r*r) print f[1] }' | sort | paste -sd' ' -
+}
+_dd_new() { comm -13 <(tr ' ' '\n' <<<"$1" | grep . | sort) <(tr ' ' '\n' <<<"$2" | grep . | sort) | paste -sd' ' -; }
+_dd_lost() {  # _dd_lost <before> <after>: the weapons of before that after holds fewer of (equipped or not)
+	local s n; for s in $(_dd_weapons "$1"); do n=$(tr ' ' '\n' <<<"$2" | grep -E "^${s%x*}x" | cut -dx -f2); [ "${n:-0}" -ge "${s#*x}" ] || echo -n "$s "; done
+}
+_dd_gained() {  # _dd_gained <before> <after>: the weapons after holds more of than before ("<item>x<before>-><after>")
+	local s i n b; for s in $(_dd_weapons "$2"); do i=${s%x*}; n=${s#*x}; b=$(tr ' ' '\n' <<<"$1" | grep -E "^${i}x" | cut -dx -f2); [ "$n" -le "${b:-0}" ] || echo -n "${i}x${b:-0}->$n "; done
+}
+_dd_more() {  # _dd_more <before> <after>: anything (ammo, caps, gear) after holds more of than before ("<item>x<before>-><after>")
+	local s i n b; for s in $2; do i=${s%x*}; n=${s#*x}; b=$(tr ' ' '\n' <<<"$1" | grep -E "^${i}x" | cut -dx -f2); [ "$n" -le "${b:-0}" ] || echo -n "${i}x${b:-0}->$n "; done
+}
+_dd_count() { local h v; h=$(dcf host 'net status' "$1"); v=$(dcf vm 'net status' "$1"); is_int "$h" && is_int "$v" && echo "$h $v"; }
+step_death_drop() {
+	section "death drops: a body's weapon stays in it, the same in both games"
+	local a name t hi vi hb vb ha va hg0 vg0 hg1 vg1 runner killed=0 lost new c0 c1 f0 f1 h0 v0 h1 v1 note="$A_OUT/deathdrop.txt" list
+	: > "$note"
+	enter_both DiamondCityOrigin 16
+	expect_match "death drops: both up at the start" "$(alive)" '^host=ingame=true vm=ingame=true$'
+	c0=$(_dd_count deathDrops); f0=$(_dd_count deathDropsFailed)
+	list=$(host "refs 45 9000 Security" | tr ';' '\n' | grep -oE "[0-9A-F]{8} base=[0-9A-F]+ '[^']*'" | sed -E "s/ base=[0-9A-F]+ '/|/; s/'$//")
+	while IFS='|' read -r a name; do
+		[ -n "$a" ] || continue; [ $killed -ge "$DD_BODIES" ] && break
+		[ "${a:0:2}" = FF ] && continue
+		hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
+		if [ "$(field "$hi" dead)" != false ] || [ "$(field "$vi" dead)" != false ] || [ "$(field "$vi" deleted)" != false ]; then echo "$a: left out (dead or missing in a game)" >> "$note"; continue; fi
+		runner=none; [ "$(dcf host "mirror $a" owned)" = true ] && runner=host; [ "$(dcf vm "mirror $a" owned)" = true ] && runner=vm
+		[ $runner = none ] && { echo "$a: left out (no game runs it)" >> "$note"; continue; }
+		host "console $a.resetinventory" >/dev/null; vm "console $a.resetinventory" >/dev/null; sleep 1.5
+		hb=$(_dd_items host "$a"); vb=$(_dd_items vm "$a")
+		if [ "$hb" = "?" ] || [ "$vb" = "?" ] || [ -z "$(_dd_weapons "$hb")" ] || [ -z "$(_dd_weapons "$vb")" ]; then echo "$a: left out (unread or unarmed: host [$hb] vm [$vb])" >> "$note"; continue; fi
+		hg0=$(_dd_ground host "$hi"); vg0=$(_dd_ground vm "$vi")
+		[ "$hg0" = "?" ] || [ "$vg0" = "?" ] && { echo "$a: left out (its place unread)" >> "$note"; continue; }
+		killed=$((killed + 1))
+		echo "$a '$name': run by the $runner's game; before: host [$hb] vm [$vb]; killed in the $runner's game (console kill)" >> "$note"
+		dc $runner "console $a.kill" >/dev/null; sleep "$DD_WAIT"
+		for t in 1 2 3 4; do  # a read that timed out (a busy game just after a death) is read again, never judged
+			hi=$(dc host "refinfo $a"); vi=$(dc vm "refinfo $a")
+			ha=$(_dd_items host "$a"); va=$(_dd_items vm "$a")
+			hg1=$(_dd_ground host "$hi"); vg1=$(_dd_ground vm "$vi")
+			[ -n "$(field "$hi" dead)" ] && [ -n "$(field "$vi" dead)" ] && [ "$ha" != "?" ] && [ "$va" != "?" ] && [ "$hg1" != "?" ] && [ "$vg1" != "?" ] && break
+			sleep 2
+		done
+		if [ -z "$(field "$hi" dead)" ] || [ -z "$(field "$vi" dead)" ] || [ "$ha" = "?" ] || [ "$va" = "?" ] || [ "$hg1" = "?" ] || [ "$vg1" = "?" ]; then
+			fail "death drops: guard $a read in both games after its death" "unread after 4 tries: host dead='$(field "$hi" dead)' [$ha] ground [$hg1] | vm dead='$(field "$vi" dead)' [$va] ground [$vg1]"; continue
+		fi
+		echo "$a: after: host [$ha] vm [$va]; ground before host [$hg0] vm [$vg0], after host [$hg1] vm [$vg1]; host: $(dc host "deathdrops $a") | vm: $(dc vm "deathdrops $a")" >> "$note"
+		expect_eq "death drops: guard $a lies dead in both games" "$(field "$hi" dead) $(field "$vi" dead)" "true true"
+		lost=$(_dd_lost "$hb" "$ha"); expect_eq "death drops: guard $a's weapons are all still in its body in the host's game" "${lost:-none}" none
+		lost=$(_dd_lost "$vb" "$va"); expect_eq "death drops: guard $a's weapons are all still in its body in the VM's game" "${lost:-none}" none
+		lost=$(_dd_gained "$hb" "$ha"); expect_eq "death drops: guard $a's body holds no weapon twice in the host's game" "${lost:-none}" none
+		lost=$(_dd_gained "$vb" "$va"); expect_eq "death drops: guard $a's body holds no weapon twice in the VM's game" "${lost:-none}" none
+		lost=$(_dd_more "$hb" "$ha"); expect_eq "death drops: guard $a's body holds nothing more than before its death in the host's game (a put-back adds nothing)" "${lost:-none}" none
+		lost=$(_dd_more "$vb" "$va"); expect_eq "death drops: guard $a's body holds nothing more than before its death in the VM's game (a put-back adds nothing)" "${lost:-none}" none
+		if [ "$hb" = "$vb" ]; then expect_eq "death drops: guard $a's body holds the same in both games" "$va" "$ha"
+		else echo "$a: the two copies held different things before the death (host [$hb] vm [$vb]): not compared whole, each checked for its own weapons" >> "$note"; fi
+		new=$(_dd_new "$hg0" "$hg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the host's game" "${new:-none}" none
+		new=$(_dd_new "$vg0" "$vg1"); expect_eq "death drops: no weapon dropped by guard $a lies on the ground in the VM's game" "${new:-none}" none
+	done <<<"$list"
+	if [ $killed -eq 0 ]; then fail "death drops: an armed guard alive in both games was killed" "none within 9000 u (${note##*/}): nothing shown"; return; fi
+	c1=$(_dd_count deathDrops); f1=$(_dd_count deathDropsFailed)
+	if [ -n "$c0" ] && [ -n "$c1" ]; then
+		read -r h0 v0 <<<"$c0"; read -r h1 v1 <<<"$c1"
+		# The engine drops a dying NPC's weapon only some of the time (a console kill often leaves it in the hand): with no
+		# drop there is nothing to put back, and the checks above (every weapon still in the body, none on the ground, the same
+		# in both games) are the step's verdict. Then the put-back itself was not exercised: said, never failed (0.27.0-rc2's
+		# gate: both guards kept their guns, deathDrops 1 -> 1 in both games, every other check passed).
+		if [ $((h1 - h0 + v1 - v0)) -ge 1 ]; then pass "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "$((h1 - h0 + v1 - v0))"
+		else warn "death drops: the $killed guards' drops went back into their bodies (deathDrops host $h0 -> $h1, vm $v0 -> $v1)" "no guard dropped its weapon this run: the put-back was not exercised (the body checks above still hold)"; fi
+		expect_eq "death drops: no put-back left its drop lying (deathDropsFailed host vm)" "$f1" "$f0"
+	else fail "death drops: the drops went back into the bodies" "deathDrops not in net status (before '$c0', after '$c1'): a build without the fix"; fi
 }
 
 # ---- giving an item: drop and pickup, both ways ---------------------------------------------------------------------------------------------
@@ -2816,7 +3120,7 @@ step_final() {
 	local g v
 	crash_verdict "run"
 	for g in host vm; do log_check $g "$g"; log_privacy $g "$g"; done
-	if [ -n "$WSB_VM" ]; then v=$(working_set vm); [ -n "$v" ] && warn_gt "working set growth (vm, since the rejoin settled)" "$((v - WSB_VM))" "$T_WS_GROWTH_MB" MB; echo "working set: vm $WSB_VM -> ${v:-?} MB (rejoin settled -> end)"; fi
+	if [ -n "$WSB_VM" ]; then v=$(working_set vm); [ -n "$v" ] && warn_gt "memory growth (vm private bytes, since the rejoin settled)" "$((v - WSB_VM))" "$T_VM_PRIV_GROWTH_MB" MB; echo "memory: vm private bytes $WSB_VM -> ${v:-?} MB (rejoin settled -> end)"; fi
 }
 
 # ---- the cleanup at the start of a run: a known-clean save ----------------------------------------------------------------------------
@@ -2833,9 +3137,9 @@ smoke_cleanup_start() {
 ws_mark() { WSA_HOST=$(working_set host); WSA_VM=$(working_set vm); }
 ws_check() {
 	local h v; h=$(working_set host); v=$(working_set vm)
-	echo "working set: host ${WSA_HOST:-?} -> ${h:-?} MB, vm ${WSA_VM:-?} -> ${v:-?} MB (after combat -> before the reconnect)"
+	echo "memory: host working set ${WSA_HOST:-?} -> ${h:-?} MB, vm private bytes ${WSA_VM:-?} -> ${v:-?} MB (after combat -> before the reconnect)"
 	if [ -n "$WSA_HOST" ] && [ -n "$h" ]; then warn_gt "working set growth (host, combat to churn end)" "$((h - WSA_HOST))" "$T_WS_GROWTH_MB" MB; fi
-	if [ -n "$WSA_VM" ] && [ -n "$v" ]; then warn_gt "working set growth (vm, combat to churn end)" "$((v - WSA_VM))" "$T_WS_GROWTH_MB" MB; fi
+	if [ -n "$WSA_VM" ] && [ -n "$v" ]; then warn_gt "memory growth (vm private bytes, combat to churn end)" "$((v - WSA_VM))" "$T_VM_PRIV_GROWTH_MB" MB; fi
 }
 
 # ---- a story-manager radiant shared by its run: Out of the Fire (DN121) and Troubled Waters (DN151) ----------------------------------------
@@ -2979,16 +3283,22 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in"
 	return 0
 }
-# A friend's wire to a radiator with an unwired light already in its range: the light powered on both games. The host's game
-# strings a friend's wire without PowerUtils::UpdateMovingWirelessItem on its ends (SharedWorkshop.h, WireStep), whose radiator
-# half connects a radiator's receivers in range; this holds that nothing is lost without it (MakeReferenceStatic connects them
-# as each piece is placed, and AddConnection carries them into the merged grid). If it fails, the fix is that call on radiator
-# ends alone, never on receivers. Set-up by console, said so: the host's pylon and light are made where wsreport place puts
-# them, moved by setpos (the pylon 300 units to the side of the step's generator, so it can't snap to it; the light 100 units
-# from the pylon, well inside its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's
-# steps (wsfinish), the pylon first. The control: before the wire the host's light is unpowered (no other power reaches that
-# spot). Then the VM wires the generator's copy to the pylon's copy (a request the host strings). Asserted: the host's light is
-# powered within 20 s, and the VM's copy of it shows the host's power and is lit.
+# A wire to a radiator with unwired lights already in its range: the lights powered in both games, whichever game strings it.
+# PowerUtils::UpdateMovingWirelessItem's radiator half connects a radiator's receivers in range that it doesn't reach yet; the
+# host's game runs it on a friend's wire's radiator ends (SharedWorkshop.h, WireStep::kRadiatorWireless), never on a receiver
+# end, and dev wswire does the same for the host's own wire. Without it this check failed (2026-11-24, twice): a light placed
+# in range of a pylon that already stood on an unpowered grid with another receiver isn't connected when it is placed
+# (Workshop::ExtraData::UpdateWirelessConnection looks at the grids, then at radiators no grid holds yet), and the wire to the
+# pylon left it dark in both games. Those runs had a bulb in the pylon's range by accident (the unopened-bench set-up's build,
+# applied, never scrapped); this check now makes that case on purpose: bulb A placed first, the pylon, then bulb B, so the pylon
+# reaches A and B is on no grid (said in the report: "B on no grid before the wire", or a WARN when the engine connected it after
+# all, and the check still runs). Set-up by console, said so: the host's pieces are made where wsreport place puts them, moved
+# by setpos (each pylon 300 or more units from any generator so nothing snaps; the bulbs 100 units from their pylon, well inside
+# its 500-unit PowerRadiation, read from Fallout4.esm), then reported and placed with the engine's steps (wsfinish). Each case has
+# its own small generator, so no light goes dark for want of power. The control: before the wire neither bulb is powered.
+# - the VM's wire (a request the host strings): from the VM's copy of the host's generator to the pylon's copy. Asserted: both of
+#   the host's bulbs powered within 20 s, both of the VM's copies show the host's power and are lit.
+# - the host's wire (dev wswire, the radiator half included): the VM's copies of both bulbs show the host's power and are lit.
 SWS_RADIATOR=${SWS_RADIATOR:-0015D76F}   # WorkshopPowerPylon01 (PowerRadiation 500); 000C01C6 is the wall conduit (WorkshopPowerConnectorWall01)
 _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host piece made, moved there, reported and finished; prints its reference (a FAIL goes to stderr, out of the caller's $(...))
 	local out r; out=$(host "wsreport place $1 $SANCT_BENCH quiet"); r=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
@@ -3000,32 +3310,60 @@ _sws_host_piece_at() {  # _sws_host_piece_at <base> <x> <y> <z> <label>: a host 
 	case "$out" in finished*) ;; *) fail "$5: precondition: the host's finish ran on its $r" "$out" >&2; echo ""; return 1;; esac
 	echo "$r"
 }
-_sws_radiator() {  # _sws_radiator <the host's generator> <its copy on the VM>
-	local gen=$1 vg=$2 label="sharedws (VM wire to a pylon, light in its range)" i x y z p l vp vl out
-	if [ -z "$gen" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and its VM copy are known" "generator '$gen' copy '$vg'"; return 1; fi
+_sws_add() { awk -v a="$1" -v b="$2" 'BEGIN{printf "%.1f", a + b}'; }
+_sws_radiator_case() {  # _sws_radiator_case <who wires: vm|host> <x offset> <the step's generator>: one pylon case (above)
+	local who=$1 dx=$2 gen=$3 label i x y z px g p a b va vb vg vp out grid ab
+	label="sharedws ($who wire to a pylon, two unwired bulbs in its range)"
 	i=$(host "refinfo $gen"); x=$(field "$i" x); y=$(field "$i" y); z=$(field "$i" z)
 	if [ -z "$x" ] || [ -z "$y" ] || [ -z "$z" ]; then setup_fault "$label: set-up: the generator's position" "$(cut -c1-160 <<<"$i")"; return 1; fi
+	px=$(_sws_add "$x" "$dx")
 	win_mark sws host; win_mark sws vm
-	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	g=$(_sws_host_piece_at "$SWS_GENERATOR" "$px" "$(_sws_add "$y" -400)" "$z" "$label"); [ -z "$g" ] && return 1
+	a=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" -100)" "$z" "$label"); [ -z "$a" ] && return 1
 	sleep 2
-	l=$(_sws_host_piece_at "$SWS_LIGHT" "$(awk -v a="$x" 'BEGIN{printf "%.1f", a + 300}')" "$(awk -v a="$y" 'BEGIN{printf "%.1f", a + 100}')" "$z" "$label"); [ -z "$l" ] && return 1
+	p=$(_sws_host_piece_at "$SWS_RADIATOR" "$px" "$y" "$z" "$label"); [ -z "$p" ] && return 1
+	sleep 2
+	b=$(_sws_host_piece_at "$SWS_LIGHT" "$px" "$(_sws_add "$y" 100)" "$z" "$label"); [ -z "$b" ] && return 1
 	sleep 3
-	if _sws_host_powered "$l"; then fail "$label: the control: before the wire the host's light by the pylon is unpowered" "$(host "wsinfo $l" | cut -c1-160) (another radiator reaches that spot?)"; return 1; fi
-	pass "$label: the control: before the wire the host's light by the pylon is unpowered" "pylon $p, light $l: powered=$(field "$(host "wsinfo $l")" powered)"
-	wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$l"
-	vp=$(_sws_copy_of vm "$p"); vl=$(_sws_copy_of vm "$l")
-	if [ -z "$vp" ] || [ -z "$vl" ]; then fail "$label: the VM has copies of the host's pylon and light" "pylon copy '$vp' light copy '$vl'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
+	if _sws_host_powered "$a" || _sws_host_powered "$b"; then fail "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "A: $(host "wsinfo $a" | cut -c1-120) | B: $(host "wsinfo $b" | cut -c1-120) (another radiator reaches that spot?)"; return 1; fi
+	grid=$(host "wsgrid $SANCT_BENCH")
+	ab="pylon $p, bulb A $a (on a grid: $(_sws_grid_has host "$a" && echo yes || echo no)), bulb B $b (on a grid: $(_sws_grid_has host "$b" && echo yes || echo no))"
+	pass "$label: the control: before the wire neither of the host's bulbs by the pylon is powered" "$ab"
+	if _sws_grid_has host "$b"; then warn "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "the engine connected it when it was placed: $(cut -c1-200 <<<"$grid")"
+	else pass "$label: the set-up: bulb B is on no grid before the wire (the 2026-11-24 case)" "$(cut -c1-160 <<<"$grid")"; fi
+	wait_for 15 _sws_has_copy vm "$g"; wait_for 15 _sws_has_copy vm "$p"; wait_for 15 _sws_has_copy vm "$a"; wait_for 15 _sws_has_copy vm "$b"
+	vg=$(_sws_copy_of vm "$g"); vp=$(_sws_copy_of vm "$p"); va=$(_sws_copy_of vm "$a"); vb=$(_sws_copy_of vm "$b")
+	if [ -z "$vg" ] || [ -z "$vp" ] || [ -z "$va" ] || [ -z "$vb" ]; then fail "$label: the VM has copies of the host's generator, pylon and bulbs" "generator '$vg' pylon '$vp' A '$va' B '$vb'; $(vm 'wspower copies' | cut -c1-160)"; return 1; fi
 	win_mark sws host; win_mark sws vm
-	out=$(vm "wswire $vg $vp")
-	case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
-	if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
-	else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
-	if wait_for 20 _sws_host_powered "$l"; then pass "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
-	else fail "$label: the host's unwired light in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $l" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
-	if wait_for 10 _sws_lit vm "$vl"; then pass "$label: the VM's copy of that light shows the host's power and is lit" "$(vm "wsinfo $vl" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
-	else fail "$label: the VM's copy of that light shows the host's power and is lit" "copy $vl: $(vm "wsinfo $vl" | cut -c1-200)"; fi
+	if [ "$who" = vm ]; then
+		out=$(vm "wswire $vg $vp")
+		case "$out" in requested*) pass "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out";; *) fail "$label: the VM's wire from the generator's copy to the pylon's copy is asked of the host" "$out"; return 1;; esac
+		if wait_for 15 _sws_answered vm; then pass "$label: the host strung the VM's wire to its pylon" "$(grep -oE 'WorkshopSync: request [0-9]+ \(wire\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+		else fail "$label: the host strung the VM's wire to its pylon" "$(grep -E 'WorkshopSync: (request|player)' "$A_OUT/windelta-sws-host.txt" "$A_OUT/windelta-sws-vm.txt" | tail -3 | tr '\n' '|')"; return 1; fi
+		sleep 1
+		if grep -qE "WorkshopSync: wire [0-9A-F]{8} strung from .*$p\(radiates [0-9]+: its receivers gathered\)" "$(win_read sws host)"; then pass "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -oE "WorkshopSync: wire [0-9A-F]{8} strung from [^;]*" "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"
+		else fail "$label: the host's wire gathered the pylon's receivers (its radiator end)" "$(grep -E 'WorkshopSync: wire [0-9A-F]{8} strung' "$A_OUT/windelta-sws-host.txt" | tail -1 | cut -c1-200)"; fi
+	else
+		out=$(host "wswire $g $p")
+		case "$out" in wire*"receivers gathered"*) pass "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out";; *) fail "$label: the host's wire from its generator to its pylon is strung, the pylon's receivers gathered" "$out"; return 1;; esac
+	fi
+	for i in "A $a" "B $b"; do
+		set -- $i
+		if wait_for 20 _sws_host_powered "$2"; then pass "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | grep -oE 'powered=[a-z]+|power=[0-9A-F]+' | tr '\n' ' ')"
+		else fail "$label: the host's unwired bulb $1 in the pylon's range is powered (within 20 s of the wire)" "$(host "wsinfo $2" | cut -c1-160) | $(host "wsgrid $SANCT_BENCH" | cut -c1-200)"; fi
+	done
+	for i in "A $va" "B $vb"; do
+		set -- $i
+		if wait_for 10 _sws_lit vm "$2"; then pass "$label: the VM's copy of bulb $1 shows the host's power and is lit" "$(vm "wsinfo $2" | grep -oE 'theirPower=[a-z]+|lit=[a-z]+' | tr '\n' ' ')"
+		else fail "$label: the VM's copy of bulb $1 shows the host's power and is lit" "copy $2: $(vm "wsinfo $2" | cut -c1-200)"; fi
+	done
 	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference"
 	return 0
+}
+_sws_radiator() {  # _sws_radiator <the host's generator>: the pylon cases, the VM's wire east of the generator and the host's west
+	if [ -z "$1" ]; then fail "sharedws (pylon): precondition: the host's generator is known" "generator '$1'"; return 1; fi
+	_sws_radiator_case vm 400 "$1"
+	_sws_radiator_case host -500 "$1"
 }
 # The real hooks, not the dev commands: workshop mode on the VM, its camera aimed at the middle of a copy's 3D (turnto ... aim),
 # a key pressed only once workshop mode highlights that copy with nothing held (dev workshop selected=; the wire's second end: with
@@ -3740,9 +4078,13 @@ step_sharedws_power() {
 		else warn "sharedws: a build at a workshop the host never opened is refused as such" "Sanctuary's bench had its workshop data already (an earlier run opened it): applied instead"; fi
 	else fail "sharedws: a build at a workshop the host never opened is answered" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; fi
 	[ -n "$unopened" ] && vm "wsscrap $unopened" >/dev/null
+	# Applied, that build left the host's bulb standing by the workbench, on no list: in the pylon's range it put the pylon on a
+	# grid before the check's light was placed (2026-11-24, both failing runs). The host's piece is scrapped by the host now.
+	local hb; hb=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_LIGHT\) built for player" "$(win_read sws host)" | head -1 | cut -d" " -f2)
+	if [ -n "$hb" ]; then _sws_placed host "$hb"; host "wsscrap $hb" >/dev/null; fi
 	if _ws_enter host; then sleep 3; _ws_exit host; pass "sharedws: set-up: the host opened Sanctuary's workshop once (its workshop data made)" "ok"; else setup_fault "sharedws: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
 	_sws_one_way host vm || return
-	_sws_radiator "$SWS_HG" "$SWS_VG"
+	_sws_radiator "$SWS_HG"
 	# the real hooks (workshop mode's own keys), the host in workshop mode, a bed, and a save in the pending window
 	if [ -n "$SWS_VG" ] && [ -n "$SWS_VL" ]; then _sws_real_hooks "$SWS_VG" "$SWS_VL"; else fail "sharedws (real hooks): the VM has copies of both the host's pieces" "generator '$SWS_VG' light '$SWS_VL'"; fi
 	_sws_host_busy
@@ -3796,6 +4138,202 @@ _sws_cleanup() {
 	# cleanup.sh applies the list on the host alone: the host-made ids only (a VM-made id can name something else there); the VM's own
 	# pieces went through its wsscrap above, and cleanup.sh's scan of the VM needs no list
 	bash "$RIG/cleanup.sh" run "$A_OUT/ws-placed-host.txt" >> "$A_OUT/cleanup.log" 2>&1
+}
+
+# ---- the shared workshop over a failing link: a late answer, a link dropped while a build is asked, and a piece kept as ours
+# through a reconnect (opt-in: smoke.sh --only sharedws-link) ---------------------------------------------------------------------
+# A friend's build is a request the host's game makes; with no answer in SharedWorkshop::ANSWER_WAIT (15 s) it is taken as refused
+# and kept as the friend's own (reported, so the host's game shows a copy of it). The host's answers are held for each case (dev
+# wsmode hold: the request is taken, not made or answered until wsmode serve) and the VM's link dropped by dev `net drop` (it
+# rejoins by itself in ~5 s, the same player). Asserted, a case each, with a piece of its own base (the host's own piece of one
+# base at a spot would stand for a friend's report of the same there, WorkshopSync's OursAt):
+#   late:  the hold outlasts the wait: the VM keeps the light as its own (a copy on the host); served, the late answer is matched,
+#          the light adopted as the host's piece, and the host's copy of the VM's own goes (the server keeps the piece once);
+#   drop:  the VM's link dropped while its build is asked: after the rejoin the VM asks again, the host knows it as the one it is
+#          making; served, the VM adopts the host's piece, built once;
+#   kept:  kept as ours, then the link dropped: after the rejoin the kept piece still stands in the VM's world (not put away) and
+#          is asked again; served, adopted, and the host's copy of the VM's own goes;
+#   lost:  the host makes the build and its answer is lost (dev wsmode lose), the VM's link dropped before its wait runs out:
+#          after the rejoin the VM asks again, the host answers with the piece it made, the VM adopts it, built once;
+#   changed: kept as ours, then moved 60 units (dev setpos, console placement), then served: the VM keeps its piece and asks
+#          the host's to go (a scrap of it); the host's goes, the VM's stands, shown on the host as its copy, no copy beside.
+# Then the games' link counters (wsmode, from the step's start): asked again, matched late, answered again, none left twice.
+# Set-up by console as sharedws-power's: both coc to SanctuaryExt, Sanctuary made the host's (SetOwnedByPlayer), both walk to
+# the workbench (real movement), the host opens its workshop once. The pieces go through the dev request path (wsreport place,
+# wsfinish). No saves.
+_swl_built_n() { grep -cE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for player [0-9]+ at workbench" "$(win_read swl "$1")"; }
+_swl_has() { grep -qE "$2" "$(win_read swl "$1")"; }
+_swl_host_piece() { grep -oE "WorkshopSync: [0-9A-F]{8} \(base $1\) built for player" "$A_OUT/windelta-swl-host.txt" | head -1 | cut -d' ' -f2; }
+_swl_count() { local v; v=$(field "$(dc "$1" wsmode)" "$2"); echo "${v:-0}"; }   # _swl_count <host|vm> <counter>: wsmode's link: counter (0 if none)
+_swl_host_gone() { local i; i=$(host "refinfo $1"); [ -z "$(field "$i" x)" ] || [ "$(field "$i" deleted)" = true ] || [ "$(field "$i" disabled)" = true ]; }   # _swl_host_gone <the host's ref>
+_swl_vm_copyless() { [ -z "$(_sws_copy_of vm "$1")" ]; }
+SWL_MOVED=${SWL_MOVED:-000DF45C}   # a chair: the changed case's piece (a base of its own, as each case's)
+_swl_host_copyless() { [ -z "$(_sws_copy_of host "$1")" ]; }
+_swl_stands() { local i; i=$(vm "refinfo $1"); [ -n "$(field "$i" x)" ] && [ "$(field "$i" deleted)" = false ] && [ "$(field "$i" disabled)" = false ] && [ "$(field "$(vm "wsputaway $1")" away)" = false ]; }   # _swl_stands <the VM's ref>: it stands in the VM's world, not deleted, disabled or put away
+_swl_hold() {  # _swl_hold <label>: the host's answers held
+	host "wsmode hold" >/dev/null
+	[ "$(field "$(host wsmode)" held)" = true ] && return 0
+	setup_fault "$1: set-up: the host's answers are held (dev wsmode hold)" "$(host wsmode | grep -oE 'host: .*' | cut -c1-160)"; host "wsmode serve" >/dev/null; return 1
+}
+_swl_drop() {  # _swl_drop <label>: the VM's link dropped, and back (the same session)
+	local r; r=$(dc vm "net drop")
+	case "$r" in dropped) ;; *) setup_fault "$1: set-up: the VM's game dropped its connection (dev net drop)" "net drop said '$r'"; return 1;; esac
+	sleep 2
+	if wait_for 40 _a_joined; then pass "$1: precondition: the VM's game rejoined by itself after net drop" "$(dc vm 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')"; return 0; fi
+	fail "$1: precondition: the VM's game rejoined by itself after net drop" "$(dc vm 'net status' | grep -oE 'status=[a-z]+ id=[0-9]+')"; return 1
+}
+# _swl_served <label> <the VM's ref> <base> <kept: yes|no>: the hold ended; the VM's piece adopted as the host's, built once, and
+# (kept) the host's copy of the VM's own report gone
+_swl_served() {
+	local label=$1 r=$2 base=$3 kept=$4 hp n
+	host "wsmode serve" >/dev/null
+	if wait_for 20 _swl_has host "WorkshopSync: [0-9A-F]{8} \(base $base\) built for player"; then hp=$(_swl_host_piece "$base"); _sws_placed host "$hp"; pass "$label: served, the host built the VM's piece" "$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $base\) built for player [0-9]+[^;]*" "$A_OUT/windelta-swl-host.txt" | head -1 | cut -c1-160)"
+	else fail "$label: served, the host built the VM's piece" "$(grep -E 'WorkshopSync: (player|request)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; return 1; fi
+	if wait_for 15 _swl_has vm "WorkshopSync: our $r .* is the host.s piece now"; then pass "$label: the VM's $r is adopted as the host's piece" "$(grep -oE "WorkshopSync: our $r [^;]*is the host.s piece now[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+	else fail "$label: the VM's $r is adopted as the host's piece" "$(grep -E "WorkshopSync: (request|our $r)" "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+	sleep 3; n=$(_swl_built_n host "$base")
+	expect_eq "$label: the host built the piece once" "$n" 1
+	if [ "$kept" = yes ]; then
+		if wait_for 15 _swl_host_copyless "$r"; then pass "$label: the host's copy of the VM's piece kept as its own is gone (the server keeps the piece once, the host's)" "host copies of $r: none"
+		else fail "$label: the host's copy of the VM's piece kept as its own is gone (the server keeps the piece once, the host's)" "host copy '$(_sws_copy_of host "$r")' of the VM's $r, and the host's own $hp"; fi
+	fi
+	expect_eq "$label: the host keeps no copy of the VM's piece beside its own" "$(_sws_copy_of host "$r")" ""
+}
+_swl_wait_kept() {  # _swl_wait_kept <label> <ref>: no answer in 15 s, the piece kept as the VM's own and shown on the host as its copy
+	if wait_for 25 _swl_has vm "WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8} got no answer in"; then pass "$1: with the answers held past the wait the VM takes its request as refused" "$(grep -oE 'WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8} got no answer in [0-9]+ s' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+	else fail "$1: with the answers held past the wait the VM takes its request as refused" "$(vm wsmode | cut -c1-200)"; host "wsmode serve" >/dev/null; return 1; fi
+	if wait_for 15 _sws_has_copy host "$2"; then pass "$1: the VM's piece, kept as its own, shows on the host as a copy" "copy $(_sws_copy_of host "$2")"
+	else fail "$1: the VM's piece, kept as its own, shows on the host as a copy" "no host copy of the VM's $2"; fi
+}
+step_sharedws_link() {
+	section "shared workshop over a failing link (a late answer, a drop while a build is asked, a kept piece through a reconnect; console placement, SetOwnedByPlayer, dev hold and net drop)"
+	local label r hp
+	r=$(dc host rules)
+	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "sharedws-link: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
+	# (SWL_CONTROL=1: the control run on a build from before the fix, which has no such counters: its cases are expected to fail)
+	[ -n "$SWL_CONTROL" ] || case "$(vm wsmode)" in *"link: resent="*) ;; *) fail "sharedws-link: precondition: the VM's build counts requests asked again (wsmode's link: part)" "$(vm wsmode | cut -c1-200)"; return;; esac
+	local k; declare -gA SWL_AT=()
+	for k in vm.resent vm.reasked vm.lateAdopted vm.lateLeft vm.withdrawsAsked vm.withdrawn host.answeredAgain host.answeredAtSpot; do SWL_AT[$k]=$(_swl_count "${k%%.*}" "${k#*.}"); done
+	enter_both SanctuaryExt 14
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "sharedws-link: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
+	vm "wsmode host" >/dev/null
+	walk host "sharedws-link: set-up: the host walks to Sanctuary's workbench" 0.8 200 $SANCT_BENCH || { pads_off; return; }
+	walk vm "sharedws-link: set-up: the VM walks to Sanctuary's workbench" 0.8 300 $SANCT_BENCH || { pads_off; return; }
+	pads_off
+	if _ws_enter host; then sleep 3; _ws_exit host; else setup_fault "sharedws-link: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
+
+	# late: the answer comes after the VM gave up waiting
+	label="sharedws-link (late answer)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_LIGHT" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	if _swl_wait_kept "$label" "$r"; then
+		_swl_served "$label" "$r" "$SWS_LIGHT" yes
+		if _swl_has vm "WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8}, taken as refused, answered late: made as the host's"; then pass "$label: the VM matched the late answer to its request" "$(grep -oE 'WorkshopSync: request [0-9]+ at workbench [0-9A-F]{8}, taken as refused, answered late[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+		else fail "$label: the VM matched the late answer to its request" "$(grep -E 'WorkshopSync: (request|an answer)' "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# drop: the VM's link fails while its build is asked
+	label="sharedws-link (link dropped while a build is asked)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_WIRED_LIGHT" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	sleep 1
+	if _swl_drop "$label"; then
+		if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed"; then pass "$label: after the rejoin the VM asks its build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1)"
+		else fail "$label: after the rejoin the VM asks its build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+		if _swl_stands "$r"; then pass "$label: the VM's piece still stands while it is asked again" "$(vm "refinfo $r" | cut -c1-120)"; else fail "$label: the VM's piece still stands while it is asked again" "$(vm "refinfo $r" | cut -c1-160)"; fi
+		if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again while it is being made"; then pass "$label: the host knows the request asked again as the one it is making" "$(grep -oE 'WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again while it is being made' "$A_OUT/windelta-swl-host.txt" | head -1)"
+		else fail "$label: the host knows the request asked again as the one it is making" "$(grep -E 'WorkshopSync: player' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+		_swl_served "$label" "$r" "$SWS_WIRED_LIGHT" no
+	fi
+	host "wsmode serve" >/dev/null
+
+	# kept: kept as ours, then the link drops; after the rejoin the piece still stands and is asked again
+	label="sharedws-link (kept as ours, then a reconnect)"
+	win_mark swl host; win_mark swl vm
+	_swl_hold "$label" || return
+	r=$(_sws_build_vm "$SWS_GENERATOR" "$label"); [ -z "$r" ] && { host "wsmode serve" >/dev/null; return; }
+	if _swl_wait_kept "$label" "$r" && _swl_drop "$label"; then
+		sleep 3
+		if _swl_stands "$r"; then pass "$label: after the rejoin the VM's kept piece still stands in its world (not put away)" "$(vm "wsputaway $r" | cut -c1-120)"
+		else fail "$label: after the rejoin the VM's kept piece still stands in its world (not put away)" "$(vm "refinfo $r" | cut -c1-160) | $(vm wsputaway | cut -c1-120)"; fi
+		if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed \(taken as refused before"; then pass "$label: after the rejoin the VM asks its kept build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+		else fail "$label: after the rejoin the VM asks its kept build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+		if wait_for 15 _sws_has_copy host "$r"; then pass "$label: after the rejoin the host still shows the VM's kept piece" "copy $(_sws_copy_of host "$r")"; else fail "$label: after the rejoin the host still shows the VM's kept piece" "no host copy of the VM's $r"; fi
+		_swl_served "$label" "$r" "$SWS_GENERATOR" yes
+	fi
+	host "wsmode serve" >/dev/null
+
+	# lost: the host made the build and its answer was lost with the link (dev wsmode lose: made, the answer never sent); the
+	# link dropped before the VM's wait ran out. Asked again after the rejoin, the host answers with the piece it made.
+	label="sharedws-link (made already, its answer lost)"
+	win_mark swl host; win_mark swl vm
+	host "wsmode lose" >/dev/null
+	if [ "$(field "$(host wsmode)" lose)" != true ]; then
+		setup_fault "$label: set-up: the host's answers are lost (dev wsmode lose)" "$(host wsmode | grep -oE 'link: [^|]*' | cut -c1-200)"
+	elif r=$(_sws_build_vm "$SWS_BED" "$label") && [ -n "$r" ]; then
+		if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ answered, the answer not sent \(wsmode lose"; then
+			hp=$(_swl_host_piece "$SWS_BED"); _sws_placed host "$hp"
+			pass "$label: the host built the VM's piece and its answer was not sent" "$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_BED\) built for player [0-9]+" "$A_OUT/windelta-swl-host.txt" | head -1)"
+			host "wsmode serve" >/dev/null
+			if _swl_drop "$label"; then
+				if wait_for 10 _swl_has vm "WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed"; then pass "$label: after the rejoin the VM asks its build again" "$(grep -oE 'WorkshopSync: request [0-9]+ \(build\) at workbench [0-9A-F]{8} asked again after the link failed[^;]*' "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+				else fail "$label: after the rejoin the VM asks its build again" "$(grep -E 'WorkshopSync' "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+				if wait_for 10 _swl_has host "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again: made already as $hp, answered again"; then pass "$label: the host answers the build asked again with the piece it made" "$(grep -oE "WorkshopSync: player [0-9]+.s request [0-9]+ \(build\) asked again: made already as $hp, answered again" "$A_OUT/windelta-swl-host.txt" | head -1)"
+				else fail "$label: the host answers the build asked again with the piece it made" "host piece $hp; $(grep -E 'WorkshopSync: player' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+				if wait_for 15 _swl_has vm "WorkshopSync: our $r .* is the host.s piece now"; then pass "$label: the VM's $r is adopted as the host's piece" "$(grep -oE "WorkshopSync: our $r [^;]*is the host.s piece now[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-200)"
+				else fail "$label: the VM's $r is adopted as the host's piece" "$(grep -E "WorkshopSync: (request|our $r)" "$A_OUT/windelta-swl-vm.txt" | tail -4 | tr '\n' '|' | cut -c1-400)"; fi
+				sleep 3
+				expect_eq "$label: the host built the piece once" "$(_swl_built_n host "$SWS_BED")" 1
+				expect_eq "$label: the host keeps no copy of the VM's piece beside its own" "$(_sws_copy_of host "$r")" ""
+			fi
+		else fail "$label: the host built the VM's piece and its answer was not sent" "$(grep -E 'WorkshopSync: (player|[0-9A-F]{8} \(base)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# changed: kept as ours, then moved (dev setpos, console placement), then the host's late answer: ours stays ours and the
+	# host's piece is asked to go (a scrap of it), so the piece stands once, the VM's
+	label="sharedws-link (kept as ours and moved, then a late answer)"
+	win_mark swl host; win_mark swl vm
+	if _swl_hold "$label" && r=$(_sws_build_vm "$SWL_MOVED" "$label") && [ -n "$r" ]; then
+		if _swl_wait_kept "$label" "$r"; then
+			local i to
+			i=$(vm "refinfo $r"); to="$(awk -v x="$(field "$i" x)" 'BEGIN{printf "%.1f", x + 60}') $(field "$i" y) $(field "$i" z)"
+			case "$(vm "setpos $r $to")" in error*|"") setup_fault "$label: set-up: the VM's kept $r is moved 60 units (dev setpos)" "$(vm "refinfo $r" | cut -c1-120)";;
+			*)
+				sleep 2
+				host "wsmode serve" >/dev/null
+				if wait_for 20 _swl_has host "WorkshopSync: [0-9A-F]{8} \(base $SWL_MOVED\) built for player"; then
+					hp=$(_swl_host_piece "$SWL_MOVED"); _sws_placed host "$hp"; pass "$label: served, the host built the VM's piece" "host $hp"
+					if wait_for 15 _swl_has vm "WorkshopSync: the host built our $r as its $hp after we kept it as ours \(answered late\), and ours was moved, wired or built on since: ours stays ours, the host.s piece asked to go"; then pass "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -oE "WorkshopSync: the host built our $r [^;]*asked to go[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1 | cut -c1-220)"
+					else fail "$label: the VM keeps its moved piece and asks the host's to go" "$(grep -E "WorkshopSync: (request|the host built our)" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 15 _swl_has vm "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone"; then pass "$label: the host's piece is taken out at the VM's asking" "$(grep -oE "WorkshopSync: request [0-9]+: the host.s piece made for our $r is gone[^;]*" "$A_OUT/windelta-swl-vm.txt" | head -1)"
+					else fail "$label: the host's piece is taken out at the VM's asking" "$(grep -E "WorkshopSync: request" "$A_OUT/windelta-swl-vm.txt" | tail -3 | tr '\n' '|' | cut -c1-400)"; fi
+					if wait_for 10 _swl_host_gone "$hp"; then pass "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-120)"; else fail "$label: the host's piece no longer stands in the host's world" "$(host "refinfo $hp" | cut -c1-160)"; fi
+					if _swl_stands "$r"; then pass "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-120)"; else fail "$label: the VM's moved piece still stands" "$(vm "refinfo $r" | cut -c1-160)"; fi
+					if wait_for 10 _sws_has_copy host "$r"; then pass "$label: the host shows the VM's piece (its copy), the one piece" "copy $(_sws_copy_of host "$r")"; else fail "$label: the host shows the VM's piece (its copy), the one piece" "no host copy of the VM's $r"; fi
+					if wait_for 10 _swl_vm_copyless "$hp"; then pass "$label: the VM keeps no copy of the host's piece beside its own" "VM copies of $hp: none"; else fail "$label: the VM keeps no copy of the host's piece beside its own" "VM copy '$(_sws_copy_of vm "$hp")' of the host's $hp"; fi
+				else fail "$label: served, the host built the VM's piece" "$(grep -E 'WorkshopSync: (player|request)' "$A_OUT/windelta-swl-host.txt" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi;;
+			esac
+		fi
+	fi
+	host "wsmode serve" >/dev/null
+
+	# What the games counted over the five cases (wsmode's link: part, from the step's start)
+	if [ -z "$SWL_CONTROL" ]; then
+		expect_ge "sharedws-link: the VM asked its open builds again after a rejoin (resent)" "$(( $(_swl_count vm resent) - ${SWL_AT[vm.resent]} ))" 3
+		expect_ge "sharedws-link: the VM asked a build it had kept as its own again (reasked)" "$(( $(_swl_count vm reasked) - ${SWL_AT[vm.reasked]} ))" 1
+		expect_ge "sharedws-link: the VM matched a late answer (lateAdopted)" "$(( $(_swl_count vm lateAdopted) - ${SWL_AT[vm.lateAdopted]} ))" 1
+		expect_ge "sharedws-link: the VM asked the host's piece to go for a piece it had changed (withdrawsAsked)" "$(( $(_swl_count vm withdrawsAsked) - ${SWL_AT[vm.withdrawsAsked]} ))" 1
+		expect_ge "sharedws-link: ...and it went (withdrawn)" "$(( $(_swl_count vm withdrawn) - ${SWL_AT[vm.withdrawn]} ))" 1
+		expect_eq "sharedws-link: the VM left no late answer's piece standing twice (lateLeft)" "$(( $(_swl_count vm lateLeft) - ${SWL_AT[vm.lateLeft]} ))" 0
+		expect_ge "sharedws-link: the host answered a build asked again with the piece it made (answeredAgain)" "$(( $(_swl_count host answeredAgain) - ${SWL_AT[host.answeredAgain]} ))" 1
+		expect_eq "sharedws-link: the host answered no build by a piece found at its spot (answeredAtSpot: it remembered all)" "$(( $(_swl_count host answeredAtSpot) - ${SWL_AT[host.answeredAtSpot]} ))" 0
+	fi
+	_sws_cleanup
 }
 
 # ---- the shared workshop's phase-2 prerequisites (opt-in: smoke.sh --only sharedws-prereq) -------------------------------------
@@ -3927,6 +4465,17 @@ _sws_unchanged() {  # _sws_unchanged <check> <before> <after> [int]: passes only
 _sws_scrap_asked() { grep -qE "WorkshopSync: the scrap of our copy $2 of player [0-9]+'s [0-9A-F]{8} at workbench [0-9A-F]{8} asked of the host as request [0-9]+" "$(win_read sws "$1")"; }
 _sws_scrap_answered() { grep -qE "WorkshopSync: request [0-9]+ \(scrap\) at workbench [0-9A-F]{8}: $2" "$(win_read sws "$1")"; }
 _sws_gone() { local ri; ri=$(dc "$1" "refinfo $2"); case "$ri" in error*) return 0;; esac; [ "$(field "$ri" deleted)" = true ] || [ "$(field "$ri" disabled)" = true ]; }
+# _sws_walk_up <who> <ref> <label>: that player walks (real movement, the pad) to within SWS_AIM_NEAR u of the reference before
+# workshop mode is entered to aim at it. Workshop mode's pick casts only so far and highlights the nearest body its ray meets, and
+# the walk to the workbench (300 u) leaves the player wherever the bench's side put it: 2026-12-06 the VM stood 941 u from the
+# host's generator it was to scrap (the cast met nothing that far: radius 68, inCast=false, every aim) and 430 u from the host's
+# settler with a static 147 u along the ray in between (the supply line's aim), both read as rig faults and the steps' checks
+# were never made. A player walks up to what they mean to scrap; so does the rig. A walk that never arrives is a rig fault (walk).
+SWS_AIM_NEAR=${SWS_AIM_NEAR:-180}
+_sws_walk_up() {
+	local rc; walk "$1" "$3: set-up: $1 walks up to $2 (within $SWS_AIM_NEAR u, for workshop mode's pick)" 0.6 "$SWS_AIM_NEAR" "$2"; rc=$?
+	pads_off; return $rc
+}
 step_sharedws_scrap() {
 	section "shared workshop: a friend scraps the host's piece (the real Scrap key and the engine's confirmation; console placement, SetOwnedByPlayer and throwaway saves on both)"
 	local r label="sharedws-scrap"
@@ -3951,6 +4500,7 @@ step_sharedws_scrap() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -4059,6 +4609,7 @@ step_sharedws_store() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -4298,7 +4849,7 @@ _sws_pre_body() {
 # moved. The request (the dev wsmove on the VM's copy: the copy put a step on and its move asked, as the drop of a grabbed copy
 # asks it): the host's game moves its bag with the engine's steps and answers applied, both stand at the spot, nothing is
 # yielded or counted anywhere; the copy of the generator asked the same way is refused (a power piece) and put back where it
-# stood. The engine's grab (SWS_MOVE_GRAB=1, the default; wsmode grab on: the dev switch it sits behind): with the switch off
+# stood. The engine's grab (SWS_MOVE_GRAB=1, the default; wsmode grab on: on by default; wsmode grab off is the dev switch that refuses it): with the switch off
 # the real Accept key on the copy is refused; with it on, the key picks the copy up in workshop mode, Cancel lets it go where
 # it stood and nothing is asked; picked up again, the VM turns its view (the held piece goes where it looks: the player's own
 # way of moving it, no setpos) until the engine says it can be put down, Accept puts it down, the move is asked, and the
@@ -4331,7 +4882,7 @@ step_sharedws_move() {
 	if [ "$(field "$r" sharedWorkshopEdit)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshopEdit is on" "rules say sharedWorkshopEdit='$(field "$r" sharedWorkshopEdit)'"; return; fi
 	if [ "$(field "$(vm wsmode)" hooks)" != true ]; then fail "$label: precondition: the VM's pick hooks are installed (the grab key's among them)" "$(vm wsmode | cut -c1-160)"; return; fi
 	if [ "$(field "$(vm wsmode)" edit)" != true ]; then fail "$label: precondition: the VM has the host's bSharedWorkshopEdit from the welcome" "$(vm wsmode | cut -c1-160)"; return; fi
-	expect_eq "$label: copies are not picked up in workshop mode until the dev switch says so (wsmode grab off by default)" "$(_sws_counter vm grab)" off
+	expect_eq "$label: copies are picked up in workshop mode by default (the grab switch is on; wsmode grab off is the dev switch that refuses it)" "$(_sws_counter vm grab)" on
 	enter_both SanctuaryExt 14
 	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
 	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "$label: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
@@ -4374,9 +4925,6 @@ step_sharedws_move() {
 	if _sws_at host "$hb" "$b1"; then pass "$label: the host's bag stands at the spot" "$(_sws_place host "$hb")"; else fail "$label: the host's bag stands at the spot" "asked '$b1', stands at '$(_sws_place host "$hb")'"; fi
 	if wait_for 15 _sws_at vm "$vb" "$b1"; then pass "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "$(_sws_place vm "$vb")"
 	else fail "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "host at '$b1', the copy at '$(_sws_place vm "$vb")'"; fi
-	out=$(host "wsmove $hg $gto")
-	if grep -q "^refused: the piece is wired or powered" <<<"$out" && _sws_at host "$hg" "$g0" 1; then pass "$label: the host's game refuses to move a power piece that way (its generator: a plain refusal, nothing moved)" "$(cut -c1-200 <<<"$out")"
-	else fail "$label: the host's game refuses to move a power piece that way (its generator: a plain refusal, nothing moved)" "$(cut -c1-240 <<<"$out"); stands at '$(_sws_place host "$hg")', stood at '$g0'"; fi
 	out=$(host "wsmove $hb $far")
 	if grep -q "^refused: too far from the workbench" <<<"$out" && grep -q "sameCell=false" <<<"$out" && _sws_at host "$hb" "$b1" 1; then pass "$label: ... and a move into another cell (out of reach: nothing moved)" "$(cut -c1-200 <<<"$out")"
 	else fail "$label: ... and a move into another cell (out of reach: nothing moved)" "$(cut -c1-240 <<<"$out"); stands at '$(_sws_place host "$hb")'"; fi
@@ -4410,20 +4958,18 @@ step_sharedws_move() {
 	_sws_unchanged "$label: the VM's build budget is what it was" "$vbud0" "$(_sws_budget vm)"
 	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference after the move"
 	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in after the move"
-	# a power piece's copy asked the same way: the host refuses, the copy goes back where it stood
+	# a power piece's copy asked the same way: the host carries it (its grid places and wires are taken off and put back), and the copy follows
 	win_mark sws host; win_mark sws vm
 	local vg0; vg0=$(_sws_place vm "$vg")
 	out=$(vm "wsmove $vg $gto")
-	case "$out" in "copy $vg put at "*"asked of the host as request "*) pass "$label: the VM's move of its copy of the generator is asked (the dev command skips the grab key's own refusal)" "$(cut -c1-200 <<<"$out")";; *) fail "$label: the VM's move of its copy of the generator is asked (the dev command skips the grab key's own refusal)" "$(cut -c1-240 <<<"$out")";; esac
-	if wait_for 20 _sws_move_answered vm "$vg" "the piece is wired or powered"; then pass "$label: the host's game refuses it: a power piece is not moved for a friend" "$(grep -oE 'WorkshopSync: request [0-9]+ \(move\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
-	else fail "$label: the host's game refuses it: a power piece is not moved for a friend" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|'); host: $(grep -E "WorkshopSync: (player|the move of our $hg)" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
-	if _sws_move_logged host "WorkshopSync: the move of our $hg for player [0-9]+'s request [0-9]+ refused \(.*power=true"; then pass "$label: ... for its power, said in the host's log" "$(grep -oE "WorkshopSync: the move of our $hg [^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-240)"
-	else fail "$label: ... for its power, said in the host's log" "$(grep -E "WorkshopSync: (the move of our|player)" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-300)"; fi
-	if wait_for 10 _sws_at vm "$vg" "$vg0" 1; then pass "$label: the VM's copy of the generator is back where it stood" "$(_sws_place vm "$vg")"; else fail "$label: the VM's copy of the generator is back where it stood" "stood at '$vg0', stands at '$(_sws_place vm "$vg")'"; fi
-	if _sws_at host "$hg" "$g0" 1; then pass "$label: the host's generator never moved" "$(_sws_place host "$hg")"; else fail "$label: the host's generator never moved" "stood at '$g0', stands at '$(_sws_place host "$hg")'"; fi
-	expect_eq "$label: the VM counts one copy put back" "$(( $(_sws_counter vm movesPutBack) - ${p0:-0} ))" 1
+	case "$out" in "copy $vg put at "*"asked of the host as request "*) pass "$label: the VM's move of its copy of the generator is asked" "$(cut -c1-200 <<<"$out")";; *) fail "$label: the VM's move of its copy of the generator is asked" "$(cut -c1-240 <<<"$out")";; esac
+	if wait_for 20 _sws_move_answered vm "$vg" applied; then pass "$label: the host's game moved its generator and answered applied (a power piece is carried for a friend)" "$(grep -oE 'WorkshopSync: request [0-9]+ \(move\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+	else fail "$label: the host's game moved its generator and answered applied (a power piece is carried for a friend)" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|'); host: $(grep -E "WorkshopSync: (player|the move of our $hg|our $hg)" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
+	if wait_for 5 _sws_at host "$hg" "$gto" 2; then pass "$label: the host's generator stands where the VM put its copy" "$(_sws_place host "$hg")"; else fail "$label: the host's generator stands where the VM put its copy" "asked '$gto', stands at '$(_sws_place host "$hg")'"; fi
+	if wait_for 10 _sws_at vm "$vg" "$gto" 2; then pass "$label: the VM's copy of the generator stands there too" "$(_sws_place vm "$vg")"; else fail "$label: the VM's copy of the generator stands there too" "asked '$gto', stands at '$(_sws_place vm "$vg")', stood at '$vg0'"; fi
+	expect_eq "$label: no copy was put back" "$(( $(_sws_counter vm movesPutBack) - ${p0:-0} ))" 0
 	expect_eq "$label: the dev moves ran on the VM's main thread (no off-thread call counted across them)" "$(field "$(dc vm 'net status')" offThread)" "${o0:-0}"
-	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference after the refused move"
+	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference after the move of a power piece"
 
 	# 3. the engine's grab, behind its dev switch: refused while off; on, a cancel asks nothing, a drop elsewhere asks the move
 	if [ "$SWS_MOVE_GRAB" = 1 ]; then
@@ -4431,6 +4977,7 @@ step_sharedws_move() {
 		if ! _ws_enter vm; then fail "$label: the VM enters workshop mode at the host's workbench" "$(vm workshop) | $(vm menus | grep -oE 'open=[^ ]*')"; _sws_cleanup; return; fi
 		if ! _sws_put_away vm "$label"; then _ws_exit vm; _sws_cleanup; return; fi
 		win_mark sws host; win_mark sws vm
+		vm "wsmode grab off" >/dev/null
 		r0=$(_sws_counter vm grabsRefused)
 		if _sws_aim_press vm "$vb" "$WS_KEY_SELECT" select "$label"; then
 			sleep 1
@@ -4585,7 +5132,7 @@ step_sharedws_repair() {
 	# ---- the damage: the host's gunfire, else the dev wreck -----------------------------------------------------------------
 	local destructible; destructible=$(_swr_of host "$hg" destructible)
 	if [ "$destructible" = 1 ]; then
-		pads_off; _qa_arm host; host focus >/dev/null
+		pads_off; _qa_arm host sharedws-repair; host focus >/dev/null
 		for i in $(seq 1 "$SWS_REPAIR_BURSTS"); do
 			host "turnto $hg 400 aim 0" >/dev/null; sleep 0.6
 			host_input "$label: the host's click reaches its game" -Click -HoldMs 400 || break
@@ -4688,7 +5235,7 @@ step_sharedws_repair() {
 	local m0 w0 hs0
 	if _swr_whole vm "$vg"; then
 		m0=$(_swr_counter vm mended); w0=$(_swr_counter vm wrecked); hs0=$(host "wsdamage $hg" | grep -oE 'said=[0-9] saidHealth=[^ ]* saidDestroyed=[0-9]')
-		_qa_arm vm
+		_qa_arm vm sharedws-repair
 		for i in 1 2 3 4 5 6; do vm "turnto $vg 400 aim 0" >/dev/null; sleep 0.6; vm "click 150" >/dev/null; sleep 0.8; done
 		vm "draw off" >/dev/null
 		if wait_for 8 _swr_whole vm "$vg"; then pass "$label: after the VM shoots its own copy, the copy is whole again (as the host's piece is)" "$(vm "wsdamage $vg" | cut -c1-200); mended +$(( $(_swr_counter vm mended) - ${m0:-0} ))"
@@ -4961,6 +5508,7 @@ _sws_supply_body() {
 	if wait_for 30 _sws_recruit_placed vm "$spawn"; then c=$(_sws_recruit_copy vm "$spawn"); pass "$label: precondition: the VM's game placed its copy of the host's settler" "host $hs (spawn $spawn), copy $c"
 	else fail "$label: precondition: the VM's game placed its copy of the host's settler" "spawn $spawn: $(grep -E "Spawns: .*$spawn" "$(win_read sws vm)" | tail -2 | tr '\n' '|' | cut -c1-300)"; return; fi
 	ids="($c|$spawn|$hs)"   # the settler in the VM's log lines: its copy, or the session's id
+	_sws_walk_up vm "$c" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	a0=$(_sws_counter vm transfersAsked); n0=$(_sws_counter vm transfersNotAsked); p0=$(_sws_counter vm transfersApplied); f0=$(_sws_counter vm transfersRefused)
@@ -5370,8 +5918,8 @@ step_radiant_rr() {
 	dc host "console $courser.kill 14" >/dev/null
 	echo "radiant-rr: the host's console killed its courser with the player as killer (kill 14: set-up)"
 	if ! wait_for 10 _e_dead host "$courser"; then
-		echo "radiant-rr: the courser still stands after kill 14: the host is given a pistol (00004822) and 300 rounds (0001F276), equips and draws it (console additem and equipitem: set-up), then fires at it (injected gunfire, set-up)"
-		_e_arm host; sleep 2
+		echo "radiant-rr: the courser still stands after kill 14: the host is given the plain 10mm (00004822, _plain_10mm) and 300 rounds (0001F276), equips and draws it (console removeitem, additem and equipitem: set-up), then fires at it (injected gunfire, set-up)"
+		_e_arm host radiant-rr; sleep 2
 		for i in 1 2 3 4 5 6 7 8; do _e_shoot host "$courser"; sleep 1.5; _e_dead host "$courser" && break; done
 	fi
 	if wait_for 10 _e_dead host "$courser"; then pass "radiant-rr: precondition: the host's courser is dead (killed by the player)" "$(dc host "ghosts $courser" | cut -c1-120)"
@@ -5834,6 +6382,7 @@ ENC_CP_CELL=${ENC_CP_CELL:-POIMilitaryBB09}; ENC_CP_TRIGGER=${ENC_CP_TRIGGER:-00
 ENC_CP_INIT=${ENC_CP_INIT:-000AC513}   # RECheckpointMinWon01_Init: the checkpoint's Minutemen defenders (ENC_CP_QUEST's Defender01); "-" for none
 ENC_CP_INIT_OTHER=${ENC_CP_INIT_OTHER:-$ENC_CP_INIT}   # the same for the VM's game alone; "-": no defenders there, and its follow of the host's run must start with the defender's alias loosened
 ENC_ROLL=${ENC_ROLL:-30}; ENC_SETTLE=${ENC_SETTLE:-30}; ENC_SHOTS=${ENC_SHOTS:-3}
+ENC_LOW_HP=${ENC_LOW_HP:-5}   # each living actor of the fight brought down to this health by its owner's console before the shots (0: left alone)
 ENC_SHOTS_MORE=${ENC_SHOTS_MORE:-6}   # when the first bursts kill none: up to that many more rounds of ENC_SHOTS bursts at the weakest actor, before any console kill
 ENC_FIGHT_NEAR=${ENC_FIGHT_NEAR:-1500}   # how far from ENC_FIGHT_TRIGGER both are placed before the walk in (_e_place_near)
 ENC_AWAY_CELL=${ENC_AWAY_CELL:-SanctuaryExt}; ENC_AWAY_WAIT=${ENC_AWAY_WAIT:-120}; ENC_SAVE=${ENC_SAVE:-f4mpencf}
@@ -5998,7 +6547,8 @@ _e_near_run() {
 	else echo "encounter-fight: the $other's game has no copy of some of the $owner's actors of $q after $ENC_SETTLE s: $(dc "$other" 'net status' | grep -oE 'spawns: [^;|]*' | cut -c1-200)$(dc "$other" 'net status' | grep -oE ' notShared=[0-9]+ unplaced=[0-9/]+')"; fi
 	return 0
 }
-_e_arm() { dc "$1" "console player.additem 00004822 1" >/dev/null; dc "$1" "console player.additem 0001F276 300" >/dev/null; dc "$1" "console player.equipitem 00004822" >/dev/null; dc "$1" "draw on" >/dev/null; }
+# _e_arm <who> [label]: the plain 10mm (_plain_10mm: the same gun every run) and 300 rounds, drawn
+_e_arm() { _plain_10mm "$1" "${2:-encounter-fight}" 300; dc "$1" "draw on" >/dev/null; }
 # _e_cp_running <who>: the checkpoint attacks (RECheckpoint01_... to RECheckpoint16_...) running in that game. Dev `quests edid:`
 # prints "<id> <editor id> '<name>' ... running=<bool>", 25 at most a call: RECheckpoint0 and RECheckpoint1 match 9 and 7.
 # (2026-11-12: this read `quests running:6`, which prints a quest's name, 'RE Checkpoint: Enemy Raiders', not its editor
@@ -6225,6 +6775,19 @@ _e_fight() {
 	elif [ "$ownHostile" = 0 ]; then
 		fail "encounter-fight: the $other's copies of the $owner's $q are as hostile to its player as the $owner's actors are to its own" "the $owner's $n actor(s) hostile to none, $calm shared '(calm)'; the $other's copies hostile: $hostile"
 	else expect_eq "encounter-fight: the $other's copies of the $owner's $q are hostile to its player, as the $owner's actors are to its own" "$hostile" "$ownHostile"; fi
+	# Each living actor of the run is brought down to ENC_LOW_HP health by the owner's console before the shots (damageav, set-up,
+	# said so; as hits.sh sets its targets' health), so the first shot that lands kills: the XP share, which only a kill by a shot
+	# gives, is then checked every run. Its rolled level and gear, and with them its health, changed run to run, and in 4 runs
+	# of 6 on 2026-11-14 the shots killed none (the extra rounds of bursts below came of that). The health the copies follow is
+	# the mod's health sync, as for any hit. ENC_LOW_HP=0 leaves their health alone.
+	if [ "$ENC_LOW_HP" -gt 0 ]; then
+		local low="" h0
+		while read -r local spawn; do
+			h0=$(_e_hp "$owner" "$local"); is_int "$h0" && [ "$h0" -gt "$ENC_LOW_HP" ] || continue
+			dc "$owner" "console $local.damageav health $((h0 - $ENC_LOW_HP))" >/dev/null; low="$low $local:$h0->$(_e_hp "$owner" "$local")"
+		done < "$alive"
+		echo "encounter-fight: set-up: the $owner's console brings its actors of $q down to $ENC_LOW_HP health before the shots (damageav):${low:- none above it}"
+	fi
 	for a in $(seq 1 "$ENC_SHOTS"); do
 		while read -r local spawn; do _e_dead "$owner" "$local" || _e_shoot "$owner" "$local"; done < "$alive"
 	done
@@ -8280,94 +8843,119 @@ step_throwables() {
 	for who in host vm; do dc $who "console player.equipitem $GRENADE_ITEM" >/dev/null; done   # the grenades step's own again
 }
 
-# sneak_holster: a friend who holsters mid sneak-walk (MoveSync::RestartAfterHolster): the walker crouches with a pistol drawn,
-# walks a straight line through the SanctuaryExt marker's spot (walkto.sh, real movement: from SH_START, 500 u behind the spot,
-# to SH_WALK_TO, about 3500 u at a heading of 60, about 31 s at the sneak's pace on the rig; at least SH_MIN_WALK_S, as with the
-# VM watching every read is an ssh round trip and the old 19 s walk to the doors step's gate ended before the last. The line from
-# 1000 u behind the spot to the gate ran into a yard's picket fence 180 u in, at a run too, 2026-11-14; this one is clear at a run
-# 3000 u each way from the spot) and holsters 2.5 + SH_CONTROL_S s in, walking on. Every read is made inside the walk: the walker's
-# `walkto` says it still walks after the last one (else the reads are a rig fault: no verdict on the stand-in's walk). In the
-# watcher's game, for the walker's stand-in: `anim` holsterRestarts up by at least one (one set-off as its weapon reaches the
-# holster, and one more each 0.6 s its legs then stand still while it should walk, five at most: HolsterWatch), and the log's
-# lines of them echoed ("sneak-walk set off again after a holster", each saying whether the graph took it, taken=; "legs move
-# again after its holster" follows one that worked, "legs still stand after" five that did not, which fails; the log holds a
-# session's first five and every 50th, so none in a long session is a WARN); the mod
-# holds it moving (anim moving=, the mod's own flag) on every read after the holster; and its graph walks from SH_SETTLE_S s
-# after the holster was asked (its clip, about a second, and the first of those set-offs: the one set-off at the holster left it
-# gliding, 2026-11-14), by two probes, each with a control of SH_CONTROL_S s before the holster (the pistol drawn, when it surely
-# walks): its foot events (animlog) in each of the SH_AFTER_S s after that, and its left thigh's swing (anim leg=, read back to back:
-# the bone's rotation, which a graph playing a walk moves and one gliding in its sneak idle holds still), at least SH_SWING_RATIO
-# of the control's swing: a gliding graph's blend settling drifts the thigh one way, a sixth of a stride (2026-11-14: 0.126
-# against a control's 0.741, and 0.112 against 0.541, both with no foot events). A probe whose control sees no walk (no foot events, or a swing under SH_LEG_SWING) can't tell a walk from a glide: a WARN, not a verdict. Not judged:
-# iSyncIdleLocomotion, which the mod sets from that same moving flag every frame (Puppets::DriveAnimation), not the graph's state.
-# The watcher's own player stands still meanwhile, off the walker's line (animlog records its events too: a standing player has
-# no foot events).
+# sneak_holster: a friend who holsters mid sneak-walk walks on (Gait::GraphSpeed): the walker crouches with a pistol drawn, walks
+# a straight line through the SanctuaryExt marker's spot (walkto.sh, real movement: from SH_START, 500 u behind the spot, to
+# SH_WALK_TO, about 3500 u at a heading of 60, about 31 s at the sneak's pace on the rig; at least SH_MIN_WALK_S, as with the VM
+# watching every read is an ssh round trip. The line from 1000 u behind the spot to the gate ran into a yard's picket fence 180 u
+# in, at a run too, 2026-11-14; this one is clear at a run 3000 u each way from the spot) and holsters 2.5 + SH_CONTROL_S s in,
+# walking on. Every read is made inside the walk: the walker's `walkto` says it still walks after the last one (else the reads are
+# a rig fault: no verdict on the stand-in's walk).
+# Its stand-in in the watcher's game glided crouched in one pose after the holster (2026-11-14 to 2026-12-03): the weapon-away
+# sneak's walk is a synced blend by Speed whose slowest child plays at a twentieth of its rate, and it was fed the speed its
+# friend's game reported (about 60 in third person at half stick, 98 in first person), far under the Speed the friend's own graph
+# plays there (122.7). The set-offs then sent after the holster each replayed the stand-to-walk clip from standing: the legs held
+# for 0.6 to 2.8 s more. Judged, from SH_SETTLE_S s after the holster was asked, for SH_AFTER_S s:
+# - its graph's steps keep pace with the walker's own: the foot events each game's `legsprobe` records (the walker's own graph in
+#   the walker's game, the stand-in's in the watcher's; tools/rig/strides.awk), the stand-in's at least SH_FEET_RATIO of the
+#   walker's, and its longest stretch with no step at most SH_GAP_RATIO times the walker's longest (and SH_GAP_MIN_MS): a held
+#   pose is one long gap. The walker's own count is its first-person graph's in first person (2026-12-03: 1.8 a second against its
+#   stand-in's 1.3 at the same pace), so the bar is a share. A walker with fewer than 2 steps in the window can't tell: a WARN;
+# - what the watcher sees of it: how far apart its feet are as drawn (`anim` feet=, the world positions of its foot bones, read
+#   back to back), whose swing over the window is at least SH_SWING_RATIO of the same swing in a control of SH_CONTROL_S s before
+#   the holster (the pistol drawn, the weapon-drawn sneak, which always walked). The thigh's rotation it used to read (`anim`
+#   leg=, its first row) stood still through real walks and moved through idles, and a skeleton out of the watcher's sight is not
+#   posed at all (2026-12-03): a control whose swing is under SH_FEET_SWING can't tell, a WARN;
+# - the mod holds it moving (anim moving=, the mod's own flag) on every read after the holster.
+# The watcher's own player stands still meanwhile, off the walker's line, facing along it.
 SH_WALK_TO=${SH_WALK_TO:-"-77751 91100"}   # 3000 u from the SanctuaryExt marker's spot (-80350 89600) at a heading of 60; a ref or "x y"
 SH_START=${SH_START:-"-80783 89350 7800 60"}   # x y z heading of the walker: 500 u behind the marker's spot on that line, facing along it
 SH_WATCH_SPOT=${SH_WATCH_SPOT:-"-80700 88994 7800 60"}   # the watcher: about 350 u off the walker's line, level with its start, facing the way it walks
-SH_CONTROL_S=${SH_CONTROL_S:-2}; SH_AFTER_S=${SH_AFTER_S:-3}
-SH_SETTLE_S=${SH_SETTLE_S:-3}   # from the holster asked to the first read after it: the holster's clip and the leg watch's first set-offs (0.6 s apart)
-SH_LEG_SWING=${SH_LEG_SWING:-0.05}   # the least control swing (the largest range of a thigh rotation entry over a window) that is a walk
+SH_CONTROL_S=${SH_CONTROL_S:-2}; SH_AFTER_S=${SH_AFTER_S:-4}
+SH_SETTLE_S=${SH_SETTLE_S:-1}   # from the holster asked to the window: the holster's clip (its weapon reaches the holster about 0.5 s on)
+SH_FEET_RATIO=${SH_FEET_RATIO:-0.5}   # the stand-in's steps in the window, at least this share of the walker's own
+SH_GAP_RATIO=${SH_GAP_RATIO:-2}; SH_GAP_MIN_MS=${SH_GAP_MIN_MS:-1300}   # its longest stretch with no step: at most this many times the walker's (or the floor)
+SH_FEET_SWING=${SH_FEET_SWING:-8}   # the least control swing of the feet's distance apart (units) that shows a drawn walk
 SH_SWING_RATIO=${SH_SWING_RATIO:-0.5}   # the least swing after the holster, as a share of the control's
 SH_MIN_WALK_S=${SH_MIN_WALK_S:-28}   # the shortest walk that holds every read when they go over ssh (a shorter one is a WARN)
 SH_PISTOL=${SH_PISTOL:-00004822}
 _sh_standin() { dc "$1" 'net status' | grep -oE "puppet=FF[0-9A-F]+" | head -1 | cut -d= -f2; }   # the other player's stand-in in that game
 _sh_walking() { case "$(dc "$1" walkto)" in "walking to"*) return 0;; esac; return 1; }
-# _sh_window <watcher> <stand-in> <seconds>: over that many seconds, the stand-in's foot events per second (SH_FEET: " n n ..."),
-# its thigh's swing over `anim` reads made back to back (SH_SWING; SH_LEGS the reads), how many of those reads said moving=true
-# (SH_MOVING of SH_READS) and the event tags seen (SH_TAGS, for the report).
+# _sh_csv <host|vm> <file>: that game's legsprobe file, copied here (the copy here deleted first: a copy that fails leaves none)
+_sh_csv() {
+	rm -f "$2"
+	if [ "$1" = host ]; then cp -f "$HOST_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null
+	else scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:$VM_F4SE/F4Multiplayer_legs.csv" "$2" 2>/dev/null; fi
+}
+# _sh_csv_clear <host|vm>: deletes that game's legsprobe file before a probe starts, so a stop that writes nothing leaves no file of
+# an earlier run to be judged; false while one is still there
+_sh_csv_clear() {
+	if [ "$1" = host ]; then rm -f "$HOST_F4SE/F4Multiplayer_legs.csv"; [ ! -e "$HOST_F4SE/F4Multiplayer_legs.csv" ]
+	else
+		local p="\$env:USERPROFILE/$VM_F4SE/F4Multiplayer_legs.csv"   # PowerShell takes / in a path
+		[ "$(vmssh "Remove-Item -Force -LiteralPath \"$p\" -ErrorAction SilentlyContinue; Test-Path -LiteralPath \"$p\"")" = False ]
+	fi
+}
+# _sh_ms <seconds>: the same in whole ms (a setting may have a decimal point, which $(( )) refuses)
+_sh_ms() { awk -v s="$1" 'BEGIN{printf "%d", s * 1000 + 0.5}'; }
+# _sh_window <watcher> <stand-in> <seconds>: `anim` reads of the stand-in back to back for that long: the swing of its feet's
+# distance apart as drawn (SH_SWING: the largest less the smallest; SH_FEET the reads) and how many reads said moving=true
+# (SH_MOVING of SH_READS).
 _sh_window() {
-	local w=$1 si=$2 s end a ev legs="" tags=""
-	SH_FEET=""; SH_MOVING=0; SH_READS=0
-	dc "$w" "animlog on $si" >/dev/null   # from here on
-	for s in $(seq 1 "$3"); do
-		end=$(( $(date +%s%N) + 1000000000 ))
-		while [ "$(date +%s%N)" -lt "$end" ]; do
-			a=$(dc "$w" "anim $si")
-			legs="$legs $(grep -oE 'leg=\([^)]*\)' <<<"$a" | head -1 | sed -E 's/^leg=\((.*)\)$/\1/')"
-			SH_READS=$((SH_READS + 1)); [ "$(field "$a" moving)" = true ] && SH_MOVING=$((SH_MOVING + 1))
-		done
-		ev=$(dc "$w" "animlog on $si")
-		SH_FEET="$SH_FEET $(grep -oE 'Foot[A-Za-z]*(Left|Right)' <<<"$ev" | wc -l)"
-		tags="$tags $(grep -oE '[A-Za-z0-9_.:]+\(' <<<"$ev" | tr -d '(' | tr '\n' ' ')"
+	local w=$1 si=$2 end a f feet=""
+	SH_MOVING=0; SH_READS=0
+	end=$(( $(date +%s%N) + $(_sh_ms "$3") * 1000000 ))
+	while [ "$(date +%s%N)" -lt "$end" ]; do
+		a=$(dc "$w" "anim $si")
+		f=$(field "$a" feet); is_num "$f" && feet="$feet $f"
+		SH_READS=$((SH_READS + 1)); [ "$(field "$a" moving)" = true ] && SH_MOVING=$((SH_MOVING + 1))
 	done
-	SH_LEGS=$legs
-	SH_SWING=$(awk -v l="$legs" 'BEGIN{n=split(l,r," "); m=-1; for (i=1;i<=n;i++) {if (split(r[i],v,",")!=3) continue; for (k=1;k<=3;k++) {if (!(k in lo) || v[k]+0<lo[k]) lo[k]=v[k]+0; if (!(k in hi) || v[k]+0>hi[k]) hi[k]=v[k]+0}}; for (k=1;k<=3;k++) if ((k in lo) && hi[k]-lo[k]>m) m=hi[k]-lo[k]; if (m<0) print ""; else printf "%.3f", m}')
-	SH_TAGS=$(tr ' ' '\n' <<<"$tags" | grep -v '^$' | sort | uniq -c | sort -rn | head -8 | awk '{printf "%s%s:%s", (NR>1?" ":""), $2, $1}')
+	SH_FEET=$feet
+	SH_SWING=$(awk -v l="$feet" 'BEGIN{n=split(l,v," "); if (n < 2) {print ""; exit} lo=hi=v[1]+0; for (i=2;i<=n;i++) {if (v[i]+0<lo) lo=v[i]+0; if (v[i]+0>hi) hi=v[i]+0}; printf "%.1f", hi-lo}')
 }
 _sh_one() {
-	local walker=$1 watcher wp si r0 r1 lines wlog cfeet cswing cmoving creads clegs ctags walked=1 n f secs want label="sneak_holster ($1 walks)"
+	local walker=$1 watcher wp si silabel probe="" r g walked=1 secs want cswing cfeet cmoving creads wsum ssum wfeet wgap sfeet sgap gapmax label="sneak_holster ($1 walks)"
 	watcher=$(other_game "$walker")
 	place "$walker" $SH_START; place "$watcher" $SH_WATCH_SPOT; sleep 3
 	si=$(_sh_standin "$watcher")
 	[ -n "$si" ] || { fail "$label: precondition: the walker's stand-in is found in the watcher's game" "no puppet= in its net status"; return; }
-	dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2
+	# the 10mm is the plain one every run (_plain_10mm); another SH_PISTOL is given as before
+	if [ "$SH_PISTOL" = "$TRAIL_PISTOL" ]; then _plain_10mm "$walker" sneak_holster
+	else dc "$walker" "console player.additem $SH_PISTOL 1" >/dev/null; dc "$walker" "console player.equipitem $SH_PISTOL" >/dev/null; sleep 2; fi
 	dc "$walker" "draw on" >/dev/null; sleep 2; dc "$walker" "sneak on" >/dev/null; sleep 2
-	r0=$(field "$(dc "$watcher" "anim $si")" holsterRestarts)
-	win_mark sneakholster "$watcher"
+	# Each game's file of an earlier run is deleted first, and each reply checked (a probe that did not start or stop is a failed
+	# check, never a file from before). Each reply says what it watches, by the label its rows carry (strides.awk's WHO: "me", the
+	# stand-in's form id); "(no events out)" is a graph whose foot events it can't see (the step's window would be empty).
+	silabel=$(printf '%08X' "0x$si")
+	for g in "$walker" "$watcher"; do _sh_csv_clear "$g" || probe="$probe; $g's legsprobe file of an earlier run could not be deleted"; done
+	r=$(dc "$walker" "legsprobe start me"); echo "  $label: the walker's probe: $r"
+	case "$r" in "watching me="*) ;; *) probe="$probe; the walker's legsprobe start: '${r:-no reply}'";; esac
+	r=$(dc "$watcher" "legsprobe start $si"); echo "  $label: the watcher's probe: $r"
+	case "$r" in "watching $silabel="*) ;; *) probe="$probe; the watcher's legsprobe start: '${r:-no reply}'";; esac
 	bash "$RIG/walkto.sh" "$walker" $SH_WALK_TO 0.5 120 60 > "$A_OUT/sneakholster-$walker.log" 2>&1 & wp=$!
 	sleep 2.5
 	_sh_walking "$walker" || walked=0
 	_sh_window "$watcher" "$si" "$SH_CONTROL_S"   # the control: walking, the pistol drawn
-	cfeet=$SH_FEET; cswing=$SH_SWING; cmoving=$SH_MOVING; creads=$SH_READS; clegs=$SH_LEGS; ctags=$SH_TAGS
+	cswing=$SH_SWING; cfeet=$SH_FEET; cmoving=$SH_MOVING; creads=$SH_READS
+	dc "$walker" "legsprobe mark holster" >/dev/null; dc "$watcher" "legsprobe mark holster" >/dev/null
 	dc "$walker" "draw off" >/dev/null
-	sleep "$SH_SETTLE_S"   # the holster plays, and legs that stood still after it are set off again
+	sleep "$SH_SETTLE_S"   # the holster plays
 	_sh_window "$watcher" "$si" "$SH_AFTER_S"
 	_sh_walking "$walker" || walked=0
-	dc "$watcher" "animlog off" >/dev/null
-	r1=$(field "$(dc "$watcher" "anim $si")" holsterRestarts)
+	# a stop that wrote its file says "<n> rows (<m> not kept: full) -> <path>"; none, or no rows, is a probe that failed
+	for g in "$walker" "$watcher"; do
+		r=$(dc "$g" "legsprobe stop"); echo "  $label: $g's probe stopped: $r"
+		[[ "$r" =~ ^([0-9]+)\ rows\ .*\ -\>\  ]] && [ "${BASH_REMATCH[1]}" -gt 0 ] || probe="$probe; $g's legsprobe stop: '${r:-no reply}'"
+	done
 	wait "$wp" || rig_fault walk "$label: the walk arrived (real movement)" "$(tail -1 "$A_OUT/sneakholster-$walker.log")"
 	dc "$walker" "sneak off" >/dev/null
-	echo "  $label: before the holster: feet/s:$cfeet swing=$cswing moving=$cmoving/$creads tags: $ctags"
-	echo "  $label: after the holster: feet/s:$SH_FEET swing=$SH_SWING moving=$SH_MOVING/$SH_READS tags: $SH_TAGS"
-	echo "  $label: thigh reads before:$clegs | after:$SH_LEGS"
-	wlog=$(win_read sneakholster "$watcher")
-	grep -E "Puppets: $si sneak-walk set off again after a holster|Puppets: $si's legs (move again after its holster|still stand after)" "$wlog" | sed -E 's/^/  log: /'
-	lines=$(grep -cE "Puppets: $si sneak-walk set off again after a holster" "$wlog")
-	if is_int "$r0" && is_int "$r1"; then expect_ge "$label: the stand-in's sneak-walk is set off again after the holster, at least once (anim holsterRestarts)" "$((r1 - r0))" 1; else fail "$label: the stand-in's sneak-walk is set off again after the holster, at least once (anim holsterRestarts)" "unreadable ('$r0' '$r1')"; fi
-	# The log says a session's first five set-offs and every 50th after: none of this one's is no fault in a long session.
-	if [ "$lines" -ge 1 ]; then pass "$label: the set-offs are in the log" "$lines line(s), echoed above"; else warn "$label: the set-offs are in the log" "no line (the log holds a session's first five and every 50th: a fresh session shows them)"; fi
-	expect_zero "$label: the stand-in's legs are not given up on (log: \"legs still stand after\")" "$(grep -cE "Puppets: $si's legs still stand after" "$wlog")"
+	_sh_csv "$walker" "$A_OUT/sneakholster-$walker-walker.csv"; _sh_csv "$watcher" "$A_OUT/sneakholster-$walker-standin.csv"
+	# the marks are a moment apart in the two games (two dev calls): each file's window is from its own
+	# and each counts only the rows of the actor it watched (WHO)
+	wsum=$(awk -v MARK=holster -v WHO=me -v SETTLE="$(_sh_ms "$SH_SETTLE_S")" -v WINDOW="$(_sh_ms "$SH_AFTER_S")" -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-walker.csv" 2>/dev/null)
+	ssum=$(awk -v MARK=holster -v WHO="$silabel" -v SETTLE="$(_sh_ms "$SH_SETTLE_S")" -v WINDOW="$(_sh_ms "$SH_AFTER_S")" -f "$RIG/strides.awk" "$A_OUT/sneakholster-$walker-standin.csv" 2>/dev/null)
+	echo "  $label: before the holster: feet apart:$cfeet (swing $cswing) moving=$cmoving/$creads"
+	echo "  $label: after the holster: feet apart:$SH_FEET (swing $SH_SWING) moving=$SH_MOVING/$SH_READS"
+	echo "  $label: steps in the window: the walker's own graph $wsum; its stand-in's $ssum"
 	if [ "$walked" = 0 ]; then
 		rig_fault walk "$label: every read falls inside the walk (walkto still walking after the last)" "the walk had ended: $(tail -1 "$A_OUT/sneakholster-$walker.log")"
 		return
@@ -8376,25 +8964,35 @@ _sh_one() {
 	secs=$(tail -1 "$A_OUT/sneakholster-$walker.log" | grep -oE 'after [0-9.]+ s' | grep -oE '[0-9.]+')
 	if is_num "$secs" && _cmp "$secs" '<' "$SH_MIN_WALK_S"; then warn "$label: the walk lasts at least $SH_MIN_WALK_S s (the reads' margin)" "$(tail -1 "$A_OUT/sneakholster-$walker.log")"; fi
 	expect_eq "$label: the mod holds the stand-in moving on every read after the holster (anim moving=)" "$SH_MOVING/$SH_READS" "$SH_READS/$SH_READS"
-	# Foot events: judged only if the control saw some.
-	n=0; for f in $cfeet; do n=$((n + f)); done
-	if [ "$n" = 0 ]; then
-		warn "$label: foot events in each of the $SH_AFTER_S s after the holster (animlog)" "none in the control either (the $SH_CONTROL_S s before, walking, the pistol drawn; per second:$cfeet): the probe can't tell a walk from a glide"
+	# Its graph's steps against the walker's own.
+	wfeet=$(field "$wsum" feet); wgap=$(field "$wsum" gap); sfeet=$(field "$ssum" feet); sgap=$(field "$ssum" gap)
+	if [ -n "$probe" ]; then
+		fail "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "the probe failed: ${probe#; }"
+	elif [ "$(field "$ssum" mark)" = - ] || [ -z "$ssum" ] || [ "$(field "$wsum" mark)" = - ] || [ -z "$wsum" ]; then
+		fail "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "no window: walker '$wsum', stand-in '$ssum' (a legsprobe file did not come back, or has no holster mark)"
+	elif ! is_int "$wfeet" || [ "$wfeet" -lt 2 ]; then
+		warn "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe)" "the walker's own graph took $wfeet steps in the $SH_AFTER_S s: the probe can't tell a walk from a glide"
 	else
-		n=0; for f in $SH_FEET; do [ "$f" -ge 1 ] && n=$((n + 1)); done
-		expect_eq "$label: foot events in each of the $SH_AFTER_S s after the holster (animlog; per second:$SH_FEET, control:$cfeet)" "$n" "$SH_AFTER_S"
-	fi
-	# The thigh's swing: judged only if the control's is a walk's, and against the control (a one-way drift is no stride).
-	if ! is_num "$cswing" || ! is_num "$SH_SWING"; then
-		fail "$label: the stand-in's thigh swings after the holster (anim leg=)" "unreadable (control '$cswing', after '$SH_SWING')"
-	elif _cmp "$cswing" '<' "$SH_LEG_SWING"; then
-		warn "$label: the stand-in's thigh swings after the holster (anim leg=)" "the control's swing (the $SH_CONTROL_S s before, walking, the pistol drawn) is $cswing, under $SH_LEG_SWING: the probe can't tell a walk from a glide"
-	else
-		want=$(awk -v c="$cswing" -v r="$SH_SWING_RATIO" 'BEGIN{printf "%.3f", c * r}')
-		if _cmp "$SH_SWING" '>=' "$want"; then
-			pass "$label: the stand-in's thigh swings after the holster (anim leg=)" "swing $SH_SWING (at least $want, $SH_SWING_RATIO of the control's $cswing)"
+		want=$(awk -v w="$wfeet" -v r="$SH_FEET_RATIO" 'BEGIN{printf "%d", (w * r == int(w * r)) ? w * r : int(w * r) + 1}')
+		expect_ge "$label: the stand-in's steps keep pace with the walker's after the holster (legsprobe: $sfeet steps, the walker's own $wfeet, from $SH_SETTLE_S s after the holster for $SH_AFTER_S s)" "$sfeet" "$want"
+		gapmax=$(awk -v g="$wgap" -v r="$SH_GAP_RATIO" -v m="$SH_GAP_MIN_MS" 'BEGIN{x=g*r; if (x<m) x=m; printf "%.0f", x}')
+		if is_num "$sgap" && _cmp "$sgap" '<=' "$gapmax"; then
+			pass "$label: the stand-in holds no pose after the holster (its longest stretch with no step)" "${sgap} ms, at most $gapmax (the walker's own longest ${wgap} ms)"
 		else
-			fail "$label: the stand-in's thigh swings after the holster (anim leg=)" "swing $SH_SWING, under $want ($SH_SWING_RATIO of the control's $cswing): it glides"
+			fail "$label: the stand-in holds no pose after the holster (its longest stretch with no step)" "${sgap} ms, over $gapmax (the walker's own longest ${wgap} ms): it held a pose"
+		fi
+	fi
+	# What the watcher sees: its feet's distance apart swings as a walk's does.
+	if ! is_num "$cswing" || ! is_num "$SH_SWING"; then
+		fail "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "unreadable (control '$cswing', after '$SH_SWING')"
+	elif _cmp "$cswing" '<' "$SH_FEET_SWING"; then
+		warn "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "the control's swing (the $SH_CONTROL_S s before, walking, the pistol drawn) is $cswing, under $SH_FEET_SWING: not posed in the watcher's sight, the probe can't tell"
+	else
+		want=$(awk -v c="$cswing" -v r="$SH_SWING_RATIO" 'BEGIN{printf "%.1f", c * r}')
+		if _cmp "$SH_SWING" '>=' "$want"; then
+			pass "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "swing $SH_SWING (at least $want, $SH_SWING_RATIO of the control's $cswing)"
+		else
+			fail "$label: the stand-in's feet swing as drawn after the holster (anim feet=)" "swing $SH_SWING, under $want ($SH_SWING_RATIO of the control's $cswing): it glides"
 		fi
 	fi
 }
@@ -8561,31 +9159,224 @@ step_slowed_friend() {
 	local who mode
 	for mode in $SF_MODES; do for who in host vm; do _sf_one "$who" "$mode"; done; done
 }
+# time_speed: the game's time multiplier and vsync stay the engine's own (GitHub #723: a host's game ran fast after a while,
+# walking faster than a friend ran, its animations and NPCs' voices rushed). In a session (enter_both, console coc, said so),
+# in each game in turn (TS_WHO), read from its own `timescale` (mult=, the game's global time multiplier; vsync=, the renderer's
+# present interval, which the engine sets from the screen's refresh rate: 3 at 144 Hz, 2 at 64 Hz):
+# - VATS opened by the real key (Q) and closed (Tab), TS_VATS times: in VATS mult= is what the host's rules make it, read
+#   first: the group's slow motion (`vatstime` groupSpeed= in either game, between 0 and 1: the host's bGroupVatsSlowdown),
+#   else 1 with real time VATS on (`rules` realTimeVats=true), else the game's own VATS slow motion, which this step leaves
+#   unjudged; after VATS mult= is 1 every time;
+# - VATS with the pause menu opened over it (Escape) and closed again, then VATS closed: mult= 1 after;
+# - loading screens: a console coc away and back, then two back to back (the second sent TS_BACK_S s into the first's screen):
+#   vsync= after each is what it was before them, never 0 (fast loading puts back only what it took), mult= 1;
+# - a while of play (TS_LONG_S s, read every 10 s): mult= never above 1.01, vsync= unchanged;
+# - at the end, the log has no "vsync was turned off again" (another mod fighting fast loading: a WARN, not the mod's
+#   fault), and its periodic "RealTime: time:" lines are counted.
+# A game whose vsync was already off before the test (vsync=0: its own settings or another mod) gets no vsync verdict: its
+# vsync checks are skipped with a WARN that says so, never passed. A VATS that never opened on the key (no
+# `vatsMenu=true`), host rules or a multiplier that cannot be read are rig faults, no verdict.
+TS_WHO=${TS_WHO:-"host vm"}; TS_VATS=${TS_VATS:-5}; TS_LONG_S=${TS_LONG_S:-120}; TS_BACK_S=${TS_BACK_S:-1.5}
+TS_CELL=${TS_CELL:-SanctuaryExt}; TS_AWAY=${TS_AWAY:-RedRocketExt}
+_ts() { dc "$1" timescale; }
+# _ts_near <got> <want>: the multiplier read is the one wanted, give or take 0.01 (it is printed to 4 places)
+_ts_near() { is_num "$1" && awk -v a="$1" -v b="$2" 'BEGIN{d = a - b; exit !(d <= 0.01 && d >= -0.01)}'; }
+_ts_one() {
+	local who=$1 other t v0 vs=1 m i bad=0 hi=0 lines rtv gs g want why what label="time_speed ($1)"
+	[ "$who" = host ] && other=vm || other=host
+	dc "$who" focus >/dev/null; sleep 1
+	t=$(_ts "$who"); v0=$(field "$t" vsync)
+	if ! is_int "$v0"; then rig_fault state "$label: set-up: its timescale has vsync=" "'$(cut -c1-200 <<<"$t")': a build without it?"; return; fi
+	echo "  $label: before: mult=$(field "$t" mult) vsync=$v0 refresh=$(field "$t" refresh)"
+	if [ "$v0" = 0 ]; then
+		vs=0
+		warn "$label: SKIPPED: the vsync checks (vsync was already off in this game before the test)" "vsync=0 before the test (its iPresentInterval 0, or another mod): a 0 after the loads would prove nothing, so no vsync verdict; the multiplier checks still run"
+	fi
+	# What the multiplier is in VATS: the host's rules, read now.
+	rtv=$(field "$(dc "$who" rules)" realTimeVats); gs=0
+	for g in "$who" "$other"; do
+		g=$(field "$(dc "$g" vatstime)" groupSpeed)
+		is_num "$g" && _cmp "$g" '>' 0 && _cmp "$g" '<' 1 && gs=$g
+	done
+	if [ "$rtv" != true ] && [ "$rtv" != false ]; then rig_fault state "$label: set-up: the host's realTimeVats rule is read" "rules realTimeVats='$rtv'"; return; fi
+	if _cmp "$gs" '>' 0; then want=$gs; why="the group's VATS slow motion, x$gs"
+	elif [ "$rtv" = true ]; then want=1; why="real time VATS"
+	else want=; why="the game's own VATS slow motion (real time VATS off): not judged in VATS"; fi
+	echo "  $label: in VATS the multiplier should be: ${want:-any} ($why)"
+	win_mark timespeed "$who"
+	# VATS in and out on the real keys.
+	for i in $(seq 1 "$TS_VATS"); do
+		dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5; t=$(_ts "$who")
+		if [ "$(field "$t" vatsMenu)" != true ]; then rig_fault input "$label: VATS opens on Q (cycle $i)" "vatsMenu='$(field "$t" vatsMenu)'"; return; fi
+		m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (cycle $i, in VATS)" "mult='$m'"; return; fi
+		[ -z "$want" ] || _ts_near "$m" "$want" || { bad=1; echo "  $label: cycle $i in VATS: mult=$m, want $want"; }
+		dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who")
+		[ "$(field "$t" vatsMenu)" = false ] || { dc "$who" "key 0x09 120" >/dev/null; sleep 2; t=$(_ts "$who"); }
+		m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (cycle $i, after VATS)" "mult='$m'"; return; fi
+		_ts_near "$m" 1 || { bad=1; echo "  $label: cycle $i after VATS: mult=$m"; }
+	done
+	what="VATS in and out $TS_VATS times: the multiplier is ${want:-not judged} in VATS ($why) and 1 after it"
+	if [ $bad = 0 ]; then pass "$label: $what" "every read as wanted"; else fail "$label: $what" "reads above"; fi
+	# The pause menu over VATS.
+	dc "$who" focus >/dev/null; dc "$who" "key 0x51 150" >/dev/null; sleep 1.5
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 2; m=$(dc "$who" menus | grep -oE 'open=[^ ]*')
+	dc "$who" "key 0x1B 120" >/dev/null; sleep 1.5; dc "$who" "key 0x09 120" >/dev/null; sleep 2
+	_menu_open "$who" VATSMenu && { dc "$who" "key 0x09 120" >/dev/null; sleep 2; }
+	clear_menus "$who" >/dev/null; sleep 3; t=$(_ts "$who")
+	echo "  $label: menus with the pause menu over VATS: $m"
+	expect_eq "$label: the pause menu over VATS, then VATS closed: the multiplier is 1" "$(field "$t" mult)" 1.0000
+	# Loading screens: away and back, then two back to back.
+	dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3; t=$(_ts "$who")
+	[ $vs = 0 ] || expect_eq "$label: after a loading screen (coc $TS_AWAY), vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep "$TS_BACK_S"; dc "$who" "console coc $TS_AWAY" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3; t=$(_ts "$who")
+	[ $vs = 0 ] || expect_eq "$label: after two loading screens back to back, vsync is what it was before" "$(field "$t" vsync)" "$v0"
+	expect_eq "$label: after the loading screens, the multiplier is 1" "$(field "$t" mult)" 1.0000
+	dc "$who" "console coc $TS_CELL" >/dev/null; sleep 4; wait_ingame "$who" 30; sleep 3
+	# A while of play.
+	bad=0
+	for i in $(seq 1 $((TS_LONG_S / 10))); do
+		sleep 10; t=$(_ts "$who"); m=$(field "$t" mult)
+		if ! is_num "$m"; then rig_fault state "$label: the multiplier is read (after $((i * 10)) s of play)" "mult='$m': no verdict on the while of play"; bad=2; break; fi
+		_cmp "$m" '>' "$hi" && hi=$m
+		_cmp "$m" '<=' 1.01 || { bad=1; echo "  $label: after $((i * 10)) s: mult=$m"; }
+		[ $vs = 0 ] || [ "$(field "$t" vsync)" = "$v0" ] || { bad=1; echo "  $label: after $((i * 10)) s: vsync=$(field "$t" vsync)"; }
+	done
+	what="$TS_LONG_S s of play: the multiplier never above 1.01"; [ $vs = 0 ] || what="$what and vsync unchanged"
+	if [ $bad = 0 ]; then pass "$label: $what" "highest mult=$hi, vsync=$v0"
+	elif [ $bad = 1 ]; then fail "$label: $what" "highest mult=$hi (reads above)"; fi
+	lines=$(grep -cE 'FastLoad: vsync was turned off again' "$(win_read timespeed "$who")")
+	[ "$lines" = 0 ] || warn "$label: nothing else turns vsync off after a loading screen" "$lines line(s) 'FastLoad: vsync was turned off again': another mod; left as it is (logged only)"
+	lines=$(grep -cE 'RealTime: time: mult=' "$(win_read timespeed "$who")")
+	echo "  $label: the log's periodic time lines in the window: $lines (every 5 min)"
+}
+step_time_speed() {
+	section "the game's time multiplier and vsync stay the engine's own through VATS, menus over VATS, loading screens and a while of play"
+	enter_both "$TS_CELL" 14
+	local who
+	for who in $TS_WHO; do _ts_one "$who"; done
+}
 
-# bump: a player pressed against a friend's stand-in is let past (StandInYield). Before, a walk dead-centre into a stand-in stuck
-# fast against it: two bodies touching, the stick pushed for 20 s and nothing moved (2026-11-07). Set-up: both games at
-# SanctuaryExt (console coc, said so); the one who stands is put at BUMP_SPOT, on sneak_holster's line (clear ground along it), and
-# the walker BUMP_BACK u behind that spot on the line, facing along it (console setpos, said so). The walker then walks (walkto.sh:
-# real movement, the pad's stick; never a position set) to the point BUMP_ON u past the spot on the same line: dead-centre through
-# where the other stands. Judged in the walker's game:
-# - the walk arrives (walkto's own "arrived": the player is within BUMP_RADIUS u of the point past the stand-in; a walk held by
-#   the stand-in ends "stuck" after 8 s);
-# - the stand-in stepped aside for it: net status' steppedAside= rose and the log says "stand-in steps aside". A walk that arrives
-#   with neither slid round the stand-in (the placing was not dead-centre): a WARN, nothing was pressed against;
-# - afterwards the stand-in is back where its friend stands: the log's "goes back to where they stand", and the walker's game's
-#   `refinfo <stand-in>` within BUMP_NEAR u of the other game's own `pos`.
-# The control, before it: the same walk along a line BUMP_SIDE u to the right of the one who stands. Nothing steps aside for a
-# player who walks by (steppedAside= does not rise). Run both ways.
+# vsync_other_mod: fast loading never leaves a game with no vsync when another mod turns vsync off for loading screens too
+# (GitHub #723: with no vsync the frame rate is uncapped, and Fallout 4 runs fast). The rig plays the other mod, in each game
+# in VOM_WHO, in a session (enter_both, console coc, said so): vsync set to 0 just before a loading screen opens (the other
+# mod, first to hear the screen open), the screen made (console coc VOM_AWAY), and VOM_AFTER_MS into it vsync put back to
+# the engine's own value (the other mod putting its own back, first to hear the screen close). Before the fix, fast loading
+# saved the 0 it found as the screen opened and put that 0 back as the screen closed, after the other mod: vsync stayed 0
+# for the rest of the run, and this step FAILs on such a build (main's DLL up to 0.26.1). Fast loading now leaves vsync it
+# found off alone and puts back only what it took: vsync is the engine's value after the load, a PASS. VOM_ROUNDS rounds.
+# Each round's verdict needs proof that the screen opened while vsync was 0, before the put-back (else a screen opening
+# after the put-back would find vsync on, take it and put it back, and pass any build): on a build with the `vsync` dev
+# command, its foundOff= count (screens that found vsync off) up by one in the round, and the log's "vsync was already off
+# as the loading screen opened" line with that count where the log writes it (MoveSync::Loggable: the first 5, then every
+# 50th). A build without the command (0.26.1) logs nothing as a screen opens: there a vsync of 0 after the load is its own
+# proof (only a screen that opened on the 0 puts 0 back after the put-back), and the engine's value is no proof, so it is
+# an inconclusive FAIL, never a PASS. A round with no proof is an inconclusive FAIL.
+# The writes before the screen go through the `vsync N` dev command where the build has it, else through tools/rig/vsync.ps1
+# (the renderer's present interval read and written in the game's memory, read-only otherwise); the put-back while the
+# screen is up is always the script's (the game's main thread is in the load then and answers no dev command); reads are
+# the script's. Rig faults, no verdict: vsync already 0 before (the game's own settings), not 0 after the forced write, or a
+# load over before the put-back (it then proves nothing). Each game's vsync is set back to its own value at the end.
+VOM_WHO=${VOM_WHO:-"host vm"}; VOM_ROUNDS=${VOM_ROUNDS:-2}; VOM_AFTER_MS=${VOM_AFTER_MS:-300}
+VOM_CELL=${VOM_CELL:-SanctuaryExt}; VOM_AWAY=${VOM_AWAY:-RedRocketExt}; VOM_MARGIN_S=${VOM_MARGIN_S:-3}
+VOM_PS1_VM='C:\F4MP\rig-vsync.ps1'
+# _vom_ps <host|vm> [-Set N] [-AfterMs MS]: tools/rig/vsync.ps1 on that machine; its "vsync=N refresh=R" line
+_vom_ps() {
+	local who=$1; shift
+	if [ "$who" = host ]; then
+		powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/vsync.ps1")" -GamePath "$(cygpath -w "$HOST_GAME")" "$@" 2>&1 | tr -d '\r' | tail -1
+	else
+		vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VOM_PS1_VM -GamePath '$(sed 's#/#\\#g' <<<"$VM_GAME")' $*" | tail -1
+	fi
+}
+_vom_read() { field "$(_vom_ps "$1")" vsync; }
+# _vom_set <host|vm> <n>: the dev command where the build has it, else the script
+_vom_set() { local a; a=$(dc "$1" "vsync $2"); grep -q '^vsync set to' <<<"$a" || _vom_ps "$1" -Set "$2" >/dev/null; }
+# _vom_found <host|vm>: the build's count of loading screens that found vsync off (the `vsync` dev command), empty without it
+_vom_found() { local n; n=$(field "$(dc "$1" vsync)" foundOff); is_int "$n" && echo "$n"; }
+_vom_one() {
+	local who=$1 v0 v r t0 tw t1 secs margin f0 f1 log name label="vsync_other_mod ($1)"
+	if [ "$who" = vm ]; then
+		scp -q -i "$VM_KEY" -o LogLevel=ERROR "$RIG/vsync.ps1" "$VM_SSH:C:/F4MP/rig-vsync.ps1" 2>/dev/null || { rig_fault setup "$label: set-up: the vsync script is copied to the VM" "scp failed"; return; }
+	fi
+	v0=$(_vom_read "$who")
+	if ! is_int "$v0"; then rig_fault setup "$label: set-up: the game's vsync is read" "'$(_vom_ps "$who")'"; return; fi
+	if [ "$v0" = 0 ]; then rig_fault setup "$label: set-up: vsync is on in this game before the test" "vsync was already off (0: its own settings or another mod): the check would prove nothing"; return; fi
+	echo "  $label: the engine's vsync: $v0 ($(_vom_ps "$who")); the build's vsync command: $(dc "$who" vsync | cut -c1-160)"
+	win_mark vsyncmod "$who"
+	for r in $(seq 1 "$VOM_ROUNDS"); do
+		sleep 6   # fast loading watches vsync for 5 s after it puts it back, for its log (FastLoadCap::Keeper): the round starts after
+		f0=$(_vom_found "$who")
+		_vom_set "$who" 0; v=$(_vom_read "$who")
+		if [ "$v" != 0 ]; then rig_fault setup "$label: set-up: the other mod's vsync 0 is set before the load (round $r)" "vsync='$v'"; _vom_set "$who" "$v0"; return; fi
+		t0=$(date +%s%N)
+		dc "$who" "console coc $VOM_AWAY" >/dev/null
+		_vom_ps "$who" -Set "$v0" -AfterMs "$VOM_AFTER_MS" >/dev/null   # the other mod puts its own back, the screen still up
+		tw=$(date +%s%N); wait_ingame "$who" 40; t1=$(date +%s%N); sleep 3
+		secs=$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		margin=$(awk -v a="$tw" -v b="$t1" 'BEGIN{printf "%.1f", (b - a) / 1e9}')
+		v=$(_vom_read "$who"); f1=$(_vom_found "$who")
+		name="$label: after a loading screen another mod turned vsync off for, vsync is the engine's again (round $r, load $secs s)"
+		# The game answers again as its load ends (wait_ingame asks every 2 s): the put-back is inside the screen when the
+		# answer came VOM_MARGIN_S s or more after it.
+		if _cmp "$margin" '<' "$VOM_MARGIN_S"; then
+			rig_fault setup "$label: the load outlasts the other mod's put-back (round $r)" "the game was in again $margin s after the put-back (load $secs s), under $VOM_MARGIN_S s: raise the load (VOM_AWAY) or lower VOM_AFTER_MS"
+		elif [ -n "$f0" ] && [ -n "$f1" ]; then
+			# The build counts screens that found vsync off: the proof is this round's one.
+			log=$(grep -cE "FastLoad: vsync was already off as the loading screen opened.*\($f1 so far\)" "$(win_read vsyncmod "$who")")
+			if [ $((f1 - f0)) != 1 ]; then
+				fail "$name" "inconclusive: no proof the screen opened before the put-back (foundOff $f0 -> $f1, want one more); vsync=$v"
+			elif [ "$log" = 0 ] && { [ "$f1" -le 5 ] || [ $((f1 % 50)) = 0 ]; }; then
+				fail "$name" "inconclusive: foundOff $f0 -> $f1 but no 'vsync was already off as the loading screen opened ... ($f1 so far)' line in the log; vsync=$v"
+			else
+				expect_eq "$name" "$v" "$v0"
+			fi
+		elif [ "$v" = 0 ]; then
+			# A build without the count: the 0 it put back after the put-back is the proof the screen opened on the 0.
+			fail "$name" "vsync=0 after the load: fast loading put back the 0 it found as the screen opened (the build has no vsync command; the 0 proves the order), want $v0"
+		else
+			fail "$name" "inconclusive: vsync=$v, but the build has no vsync command and logs nothing as a screen opens, so nothing proves the screen opened before the put-back: no PASS without that"
+		fi
+		_vom_set "$who" "$v0"   # whatever happened: the next round, and the game after the step, start from the engine's
+		dc "$who" "console coc $VOM_CELL" >/dev/null; sleep 4; wait_ingame "$who" 40; sleep 3
+	done
+	echo "  $label: its log: $(grep -E 'FastLoad: (vsync was already off|vsync was set to|vsync was turned off again|dev: vsync set)' "$(win_read vsyncmod "$who")" | tail -3 | cut -c1-200 | tr '\n' '|')"
+	v=$(_vom_read "$who"); [ "$v" = "$v0" ] || { _vom_set "$who" "$v0"; echo "  $label: vsync set back to $v0 at the end (was $v)"; }
+}
+step_vsync_other_mod() {
+	section "fast loading never leaves vsync off when another mod turns it off for loading screens too"
+	enter_both "$VOM_CELL" 14
+	local who
+	for who in $VOM_WHO; do _vom_one "$who"; done
+}
+
+# bump: a player pressed against a friend's stand-in is let through it (StandInPass). Before, a push dead-centre into a stand-in
+# stuck fast against it: two bodies touching, the stick pushed for 20 s and nothing moved (2026-11-07); a step aside (0.19.0 to
+# 0.26.0) was never seen to fire on the rig, a walk always slid round. Set-up: both games at SanctuaryExt (console coc, said so);
+# the one who stands is put at BUMP_SPOT, on sneak_holster's line (clear ground along it), facing back along it, and the walker
+# BUMP_TOUCH u behind that spot on the line, facing it (console setpos, said so; turned to the stand-in by dev turnto, a look).
+# The walker then pushes the pad's stick ahead (real movement; never a position set) for BUMP_PUSH_S s. Judged in the walker's game:
+# - it got through: at least BUMP_PAST u beyond the spot along the line;
+# - it was let through for its push: net status' letThrough= rose and the log says "pushed at player N's stand-in for ... ms: let
+#   through it" (not before StandInPass::PASS_AFTER);
+# - once clear, the stand-in is solid again (the log's "solid to our player again"), and it stood where its friend's own player
+#   does throughout: the walker's game's `refinfo <stand-in>` within BUMP_NEAR u of the other game's own `pos`.
+# The control, before it: a walk (walkto.sh) along a line BUMP_SIDE u to the right of the one who stands. Nothing lets a player
+# who walks by through (letThrough= does not rise). Run both ways.
 BUMP_SPOT=${BUMP_SPOT:-"-80350 89600 7800"}   # x y z: the SanctuaryExt marker's spot, on sneak_holster's line
 BUMP_HEADING=${BUMP_HEADING:-60}              # the line's heading, degrees: 0 along +y, 90 along +x
 BUMP_BACK=${BUMP_BACK:-300}; BUMP_ON=${BUMP_ON:-300}; BUMP_SIDE=${BUMP_SIDE:-150}; BUMP_RADIUS=${BUMP_RADIUS:-60}; BUMP_NEAR=${BUMP_NEAR:-20}
+BUMP_TOUCH=${BUMP_TOUCH:-70}; BUMP_PUSH_S=${BUMP_PUSH_S:-5}; BUMP_PAST=${BUMP_PAST:-60}
 # _bump_point <along> <aside>: "x y" that far along the line from BUMP_SPOT and that far to its right
 _bump_point() {
 	awk -v s="$BUMP_SPOT" -v h="$BUMP_HEADING" -v a="$1" -v r="$2" 'BEGIN{ split(s, p, " "); t = h * 3.14159265358979 / 180; printf "%d %d", p[1] + a * sin(t) + r * cos(t), p[2] + a * cos(t) - r * sin(t) }'
 }
-_bump_stepped() { local n; n=$(field "$(dc "$1" 'net status')" steppedAside); echo "${n:-0}"; }   # absent until the first
-# _bump_walk <walker> <aside> <log name>: the walker put behind the spot, that far to the right of the line, and walked past it;
-# BUMP_LAST the walk's last line. 0 = arrived.
+# _bump_ahead <"x y">: how far that point is past BUMP_SPOT along the line
+_bump_ahead() { awk -v s="$BUMP_SPOT" -v h="$BUMP_HEADING" -v q="$1" 'BEGIN{ split(s, p, " "); split(q, b, " "); if (b[1] == "") { print ""; exit } t = h * 3.14159265358979 / 180; printf "%d", (b[1] - p[1]) * sin(t) + (b[2] - p[2]) * cos(t) }'; }
+_bump_passed() { local n; n=$(field "$(dc "$1" 'net status')" letThrough); echo "${n:-0}"; }   # absent until the first
+# _bump_walk <walker> <aside>: the walker put behind the spot, that far to the right of the line, and walked past it; BUMP_LAST the
+# walk's last line. 0 = arrived.
 _bump_walk() {
 	local walker=$1 aside=$2 z
 	z=$(cut -d' ' -f3 <<<"$BUMP_SPOT")
@@ -8596,47 +9387,54 @@ _bump_walk() {
 	return 1
 }
 _bump_one() {
-	local walker=$1 stander si s0 s1 s2 d stepped back r dist label="bump ($1 walks into the other's stand-in)"
+	local walker=$1 stander si s0 s1 s2 d lets solid r dist got far=0 i label="bump ($1 pushes at the other's stand-in)"
 	stander=$(other_game "$walker")
 	place "$stander" $BUMP_SPOT $(( (BUMP_HEADING + 180) % 360 )); sleep 3
 	si=$(_sh_standin "$walker")
 	[ -n "$si" ] || { fail "$label: set-up: the stand-in is found in the walker's game" "no puppet= in its net status"; return; }
-	s0=$(_bump_stepped "$walker")
-	is_int "$s0" || { rig_fault state "$label: set-up: steppedAside read" "got '$s0' from the walker's net status"; return; }
+	s0=$(_bump_passed "$walker")
+	is_int "$s0" || { rig_fault state "$label: set-up: passed read" "got '$s0' from the walker's net status"; return; }
 	# the control: walking by
 	if _bump_walk "$walker" "$BUMP_SIDE"; then
-		s1=$(_bump_stepped "$walker")
-		expect_eq "$label: control: nothing steps aside for a walk past, $BUMP_SIDE u to the side (steppedAside)" "$s1" "$s0"
+		s1=$(_bump_passed "$walker")
+		expect_eq "$label: control: nothing lets a walk past through, $BUMP_SIDE u to the side (passed)" "$s1" "$s0"
 	else
 		rig_fault walk "$label: control: the walk past, $BUMP_SIDE u to the side, arrived (real movement)" "$BUMP_LAST"
-		s1=$(_bump_stepped "$walker")
+		s1=$(_bump_passed "$walker")
 	fi
-	# the walk dead-centre through where the other stands
+	# the push dead-centre at where the other stands
+	place "$walker" $(_bump_point "-$BUMP_TOUCH" 0) "$(cut -d' ' -f3 <<<"$BUMP_SPOT")" "$BUMP_HEADING"; sleep 3
+	dc "$walker" "turnto $si 300" >/dev/null; sleep 0.8
 	win_mark bump "$walker"
-	if _bump_walk "$walker" 0; then
-		pass "$label: the walk through where the other stands arrives (real movement)" "$BUMP_LAST"
+	dc "$walker" "pad stick l 0 1 $((BUMP_PUSH_S * 1000))" >/dev/null
+	for i in $(seq 1 $((BUMP_PUSH_S * 2))); do   # the stand-in kept where its friend stands while we push and pass
+		sleep 0.5
+		r=$(dc "$walker" "refinfo $si"); dist=$(_dist_xy "$(_xy_of "$stander")" "$(field "$r" x) $(field "$r" y)")
+		is_int "$dist" && [ "$dist" -gt "$far" ] && far=$dist
+	done
+	sleep 1; dc "$walker" "pad unplug" >/dev/null
+	got=$(_bump_ahead "$(_xy_of "$walker")")
+	if is_int "$got" && [ "$got" -ge "$BUMP_PAST" ]; then
+		pass "$label: the walker got through where the other stands (real movement)" "$got u past the spot after $BUMP_PUSH_S s of the stick held ahead"
 	else
-		fail "$label: the walk through where the other stands arrives (real movement)" "$BUMP_LAST; the stand-in $(_dist_xy "$(_xy_of "$walker")" "$(field "$(dc "$walker" "refinfo $si")" x) $(field "$(dc "$walker" "refinfo $si")" y)") u from the walker; net status: $(dc "$walker" 'net status' | grep -oE '(spaced|steppedAside|asideFrames)=[0-9]+' | tr '\n' ' ')"
+		fail "$label: the walker got through where the other stands (real movement)" "${got:-?} u past the spot (needs $BUMP_PAST); net status: $(dc "$walker" 'net status' | grep -oE '(spaced|letThrough|letThroughInside|letThroughFrames)=[0-9]+' | tr '\n' ' ')"
 	fi
-	sleep 3   # clear of their spot: the stand-in back
+	sleep 2
 	dc "$walker" "log flush" >/dev/null
 	d=$(win_read bump "$walker")
-	s2=$(_bump_stepped "$walker")
-	stepped=$(grep -cE "RemotePlayers: player [0-9]+'s stand-in steps aside" "$d")
-	back=$(grep -cE "RemotePlayers: player [0-9]+'s stand-in goes back to where they stand" "$d")
-	if is_int "$s1" && is_int "$s2" && [ $((s2 - s1)) -ge 1 ] && [ "$stepped" -ge 1 ]; then
-		pass "$label: the stand-in stepped aside for the walker pressed against it" "steppedAside $s1 -> $s2; $stepped \"steps aside\" line(s): $(grep -E "stand-in steps aside" "$d" | head -1 | sed -E 's/.*RemotePlayers: //' | cut -c1-160)"
-		expect_ge "$label: the stand-in went back once the walker was clear (\"goes back to where they stand\" lines)" "$back" 1
-	elif [[ $BUMP_LAST == *": arrived "* ]]; then
-		warn "$label: the stand-in stepped aside for the walker pressed against it" "steppedAside $s1 -> $s2, $stepped line(s), and the walk arrived: it slid round the stand-in, nothing was pressed against (the placing was not dead-centre)"
+	s2=$(_bump_passed "$walker")
+	lets=$(grep -cE "RemotePlayers: our player pushed at player [0-9]+'s stand-in for [0-9]+ ms: let through it" "$d")
+	solid=$(grep -cE "RemotePlayers: player [0-9]+'s stand-in is solid to our player again" "$d")
+	if is_int "$s1" && is_int "$s2" && [ $((s2 - s1)) -ge 1 ] && [ "$lets" -ge 1 ]; then
+		pass "$label: the walker was let through for its push" "passed $s1 -> $s2; $lets line(s): $(grep -E "let through it" "$d" | head -1 | sed -E 's/.*RemotePlayers: //' | cut -c1-160)"
+		expect_ge "$label: the stand-in is solid again once the walker is clear (\"solid to our player again\" lines)" "$solid" 1
 	else
-		fail "$label: the stand-in stepped aside for the walker pressed against it" "steppedAside $s1 -> $s2, $stepped \"steps aside\" line(s), and the walk did not arrive"
+		fail "$label: the walker was let through for its push" "passed $s1 -> $s2, $lets \"let through it\" line(s)"
 	fi
-	r=$(dc "$walker" "refinfo $si"); dist=$(_dist_xy "$(_xy_of "$stander")" "$(field "$r" x) $(field "$r" y)")
-	expect_le "$label: afterwards the stand-in stands where its friend's own player does" "$dist" "$BUMP_NEAR" u
+	expect_le "$label: the stand-in stood where its friend's own player does all along (furthest, read twice a second)" "$far" "$BUMP_NEAR" u
 }
 step_bump() {
-	section "bump: a player pressed against a friend's stand-in is let past (it steps aside), both ways"
+	section "bump: a player pressed against a friend's stand-in is let through it, both ways"
 	crash_snapshot
 	enter_both SanctuaryExt 14
 	_bump_one vm
@@ -9076,4 +9874,473 @@ step_faces() {
 	_faces_one vm
 	_faces_one host
 	crash_verdict "faces"
+}
+
+# ---- sharedws-putaway: a friend's own pieces at the host's settlement are put away for the session --------------------------------------
+# The VM (the friend) makes two pieces of its own at Sanctuary before it is the host's (a generator and a light: the engine's console
+# placement, linked to the workbench as a build is, `wsreport place ... quiet` and `wslink`), the host then owns Sanctuary. Checks: the VM
+# says "put away 2 of our own pieces", each is culled, the VM walks through where the generator stands (real movement; its collision is
+# off), the host's game puts nothing away, the host losing Sanctuary shows them again and getting it back puts them away again, leaving
+# the session shows them again, and the pieces are never disabled or deleted (what a save holds). Console placement and
+# SetOwnedByPlayer are the only set-up; no saves are made.
+_spa_said() { grep -qE "WorkshopSync: put away $2 of our own pieces at workbench $SANCT_BENCH" "$(win_read spa "$1")"; }
+_spa_shown() { grep -qE "WorkshopSync: shown again, $2 pieces of ours put away" "$(win_read spa "$1")"; }
+_spa_ref() {  # _spa_ref <base>: a piece of the VM's own, made at its feet and linked to Sanctuary's workbench; prints its id
+	local out ref
+	out=$(vm "wsreport place $1 $SANCT_BENCH quiet"); ref=$(grep -oE 'placed [0-9A-F]{8}' <<<"$out" | grep -oE '[0-9A-F]{8}')
+	[ -n "$ref" ] || return 1
+	vm "wslink $ref $SANCT_BENCH" >/dev/null; echo "$ref"
+}
+step_sharedws_putaway() {
+	section "shared workshop: a friend's own pieces at the host's settlement are put away for the session (console placement and SetOwnedByPlayer; no saves)"
+	local label="sharedws-putaway" r gen lamp info
+	r=$(dc host rules)
+	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
+	case "$(vm wsputaway)" in putaway:*) ;; *) fail "$label: precondition: the VM's build knows dev wsputaway" "$(vm wsputaway | cut -c1-160)"; return;; esac
+	enter_both SanctuaryExt 14
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 0" >/dev/null; sleep 2   # an earlier step may have left Sanctuary the host's
+	_spa_none() { [ "$(field "$(vm wsputaway)" hosted)" = 0 ]; }
+	wait_for 30 _spa_none
+	win_mark spa host; win_mark spa vm
+	gen=$(_spa_ref "$SWS_GENERATOR"); lamp=$(_spa_ref "$SWS_LIGHT")
+	if [ -z "$gen" ] || [ -z "$lamp" ]; then setup_fault "$label: set-up: the VM makes a generator and a light of its own at Sanctuary" "gen='$gen' lamp='$lamp'"; return; fi
+	_sws_placed vm "$gen"; _sws_placed vm "$lamp"
+	sleep 2
+	expect_eq "$label: before the host owns Sanctuary nothing of the VM's is put away" "$(field "$(vm wsputaway)" away)" 0
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "$label: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; _sws_cleanup; return; fi
+	vm "wsmode host" >/dev/null
+	crash_snapshot
+	# 1. put away
+	if wait_for 30 _spa_said vm 2; then pass "$label: the VM puts its two own pieces at the host's settlement away" "$(grep -E 'WorkshopSync: put away' "$(win_read spa vm)" | tail -1 | cut -c1-200)"
+	else fail "$label: the VM puts its two own pieces at the host's settlement away" "$(vm wsputaway | cut -c1-200); $(grep -E 'WorkshopSync: (put away|the host.s settlements)' "$(win_read spa vm)" | tail -2 | tr '\n' '|' | cut -c1-300)"; _sws_cleanup; return; fi
+	info=$(vm "wsputaway $gen")
+	expect_eq "$label: the generator is culled" "$(field "$info" culled)" true
+	expect_eq "$label: the generator is put away" "$(field "$info" away)" true
+	expect_eq "$label: the light is culled" "$(field "$(vm "wsputaway $lamp")" culled)" true
+	# 2. never disabled, moved or deleted: what a save holds
+	for r in "$gen" "$lamp"; do
+		expect_eq "$label: $r stays enabled and standing (a save holds it as before)" "$(field "$(vm "refinfo $r")" disabled)$(field "$(vm "wsinfo $r")" deleted)" "falsefalse"
+	done
+	# 3. walk through where the generator stands: solid, the walk would stop short of it
+	if [ "$(field "$(vm wsputaway)" walkThrough)" = true ]; then   # bPutAwayWalkThrough on in the VM's ini
+		if walk vm "$label: the VM walks through its own generator's place (put away, walk-through: no collision)" 0.6 45 "$gen"; then pass "$label: the VM walked to within 45 units of its put-away generator's centre" "$WALK_LAST"; fi
+		pads_off
+	else
+		pass "$label: (for the record) bPutAwayWalkThrough is off in the VM: the pieces are hidden and stay solid, no walk-through check" "walkThrough=false"
+	fi
+	# 4. the host puts nothing away
+	if grep -qE "WorkshopSync: put away" "$(win_read spa host)"; then fail "$label: the host's game puts nothing away" "$(grep -E 'WorkshopSync: put away' "$(win_read spa host)" | tail -1 | cut -c1-200)"; else pass "$label: the host's game puts nothing away" "no line"; fi
+	# 5. the host loses Sanctuary: shown again; regains it: put away again
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 0" >/dev/null; sleep 2
+	if wait_for 30 _spa_shown vm 2; then pass "$label: the host losing Sanctuary shows the VM's pieces again" "$(grep -E 'shown again' "$(win_read spa vm)" | tail -1 | cut -c1-160)"
+	else fail "$label: the host losing Sanctuary shows the VM's pieces again" "$(vm wsputaway | cut -c1-200)"; fi
+	expect_eq "$label: the generator is drawn again" "$(field "$(vm "wsputaway $gen")" culled)" false
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	wait_for 30 _spa_said vm 2
+	expect_eq "$label: the host regaining Sanctuary puts the generator away again" "$(field "$(vm "wsputaway $gen")" culled)" true
+	# 6. leaving the session: shown again without a load
+	vm "net leave" >/dev/null; sleep 4
+	expect_eq "$label: the VM leaving the session draws the generator again" "$(field "$(vm "wsputaway $gen")" culled)" false
+	expect_eq "$label: nothing is put away after the leave" "$(field "$(vm wsputaway)" away)" 0
+	crash_verdict "$label:"
+	_sws_cleanup
+	_sws_rejoin "$label"   # the VM is in the host's session again for whatever runs next
+}
+
+# ---- direct: joining by a typed address ----------------------------------------------------------------------------------
+# The VM hosts through Steam with "Join by address" on (the menu's Host controls), the host PC joins by the typed address
+# (so the host PC needs no firewall rule: only the VM's port is reached). A wrong password is refused, the right one waits for
+# the host's word, the VM lets the joiner in, both games see each other. Both menus are driven with `mpmenu` by button label,
+# and every check reads a game's state or log (no screenshot). The address, the password and the joiner's name are never printed.
+# Needs both games in the session at the start; leaves them in it (the host PC hosting, the VM joined through Steam) at the end.
+_mp_labels() { dc "$1" mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }   # greedy: a label may hold an apostrophe
+_mp_body() { dc "$1" mpmenu | sed -nE "s/.*body='(.*)'\$/\1/p"; }
+# _mp_has <who> <label regex>: that page has a button with such a label
+_mp_has() { local l; local IFS='|'; for l in $(_mp_labels "$1"); do [[ $l =~ $2 ]] && return 0; done; return 1; }
+# _mp_press <who> <label regex>: presses the first button whose label matches (button 0 is the page's way back); 1 when there is none
+_mp_press() {
+	local i=0 l; local IFS='|'
+	for l in $(_mp_labels "$1"); do
+		if [[ $l =~ $2 ]]; then dc "$1" "mpmenu press $i" >/dev/null; sleep 1.2; return 0; fi
+		i=$((i + 1))
+	done
+	return 1
+}
+# _mp_go <who> <label regex>...: presses each in turn, waiting up to 8 s for each to be on the page; 1 (naming the one) when one never comes
+_mp_go() {
+	local who=$1 re; shift
+	for re in "$@"; do
+		wait_for 8 _mp_has "$who" "$re" || { echo "no button '$re' on that page of $who's menu"; return 1; }
+		_mp_press "$who" "$re"
+	done
+}
+# _mp_fresh <who>: that game's menu closed and opened again at its first page
+_mp_fresh() { dc "$1" "mpmenu close" >/dev/null; sleep 1; dc "$1" focus >/dev/null; dc "$1" "mpmenu panel" >/dev/null; sleep 1.5; }
+# _mp_type <who> <text>: types in the dialog showing
+_mp_type() { dc "$1" "mpmenu type $2" >/dev/null; sleep 0.8; }
+_dir_status() { dc host 'net status' | grep -oE "status=[a-z]+|reject='[^']*'" | tr '\n' ' '; }
+_dir_reject() { [[ $(dc host 'net status') == *"reject='Wrong password'"* ]]; }
+_dir_joined() { [ "$(field "$(dc host 'net status')" status)" = joined ]; }
+_dir_waits() { _mp_has vm 'Waiting to join: 1'; }
+_dir_sees() { [ "$(grep -oE "puppet=FF[0-9A-F]+" <<<"$(dc "$1" 'net status')" | sort -u | wc -l)" -ge 1 ]; }
+_vm_status_joined() { [ "$(field "$(dc vm 'net status')" status)" = joined ]; }
+# _direct_leave: the host PC leaves, the VM turns joins by address off and stops hosting, then the usual set-up again (the host PC
+# hosts through Steam, the VM joins it): rig.sh join. The ini files are put back by the rig's backup restore, not here.
+_direct_leave() {
+	dc host "mpmenu close" >/dev/null; dc vm "mpmenu close" >/dev/null
+	dc host "net leave" >/dev/null; sleep 3
+	dc vm "net direct off" >/dev/null; dc vm "net stophost" >/dev/null; sleep 3
+	_mp_fresh host; _mp_go host "^Settings$" "^Password$" "^Remove password$" "^Remove password$" >/dev/null; dc host "mpmenu close" >/dev/null   # the typed passwords go: the VM joins with its own
+	_mp_fresh host; _mp_go host "^Host a session$" >/dev/null; dc host "mpmenu close" >/dev/null; sleep 3
+	bash "$STAGE/rig.sh" join > "$A_OUT/direct-join.log" 2>&1
+	wait_for 40 _vm_status_joined
+	expect_eq "direct: the VM is in the host PC's Steam session again" "$(field "$(dc vm 'net status')" status)" joined
+}
+step_direct() {
+	section "direct (the VM hosts with join by address on, the host PC joins by the typed address)"
+	local addr pw line f wrong=wrongpw7
+	expect_eq "direct: precondition: the VM is in the host's session" "$(field "$(dc vm 'net status')" status)" joined
+	clear_menus host >/dev/null; clear_menus vm >/dev/null
+	# the roles: the VM leaves, the host PC stops hosting, the VM hosts through Steam
+	dc vm "net leave" >/dev/null; sleep 4
+	_mp_fresh host; _mp_go host "^Stop hosting$" >/dev/null; sleep 3   # the menu's own, which also turns bHost off: the game would start hosting again by itself otherwise
+	dc host "mpmenu close" >/dev/null
+	expect_eq "direct: the VM hosts" "$(dc vm 'net host')" hosting
+	sleep 8
+	# 1. the VM's host controls: Join by address on (the menu's own switch; it makes up a password when there is none)
+	_mp_fresh vm
+	if ! _mp_go vm 'Host controls' 'Join by address: [Oo]ff' '^Turn on$'; then
+		fail "direct: the VM's menu turns join by address on" "page: $(_mp_labels vm | cut -c1-150)"; _direct_leave; return
+	fi
+	sleep 2
+	expect_match "direct: the VM's game says joins by address are on" "$(dc vm 'net status')" 'direct=(true|1|on)'
+	# the VM's address as this PC reaches it (the panel's page keeps the address line in a hint, not in text a channel reads)
+	addr=$(ping -n 1 -4 "${VM_SSH#*@}" | tr -d '\r' | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -1)
+	[ -n "$addr" ] && addr="$addr:7779"
+	[ -n "$addr" ] || { setup_fault "direct: the host controls name an address to join" "ping gave none (the VM's name did not resolve here)"; _direct_leave; return; }
+	pass "direct: the host controls name the address to join" "(not printed)"
+	pw=$(vmssh "(Get-Content \"$VM_GAME/Data/F4SE/Plugins/F4Multiplayer.ini\" | Where-Object { \$_ -match '^sPassword' }) -replace '^sPassword\\s*=\\s*',''" | tr -d '\r\n ')
+	[ -n "$pw" ] || { setup_fault "direct: join by address set a password" "the VM's ini holds none"; _direct_leave; return; }
+	pass "direct: join by address made the VM host a password" "(not printed)"
+	log_mark vm; log_mark host
+	# 2. the host PC: a wrong password, then a typed address
+	_mp_fresh host
+	_mp_go host '^Settings$' '^Password$' '^(Set a|Change) password$' || { fail "direct: the host PC's menu reaches the password box" "page: $(_mp_labels host | cut -c1-150)"; _direct_leave; return; }
+	_mp_type host "$wrong"; _mp_press host '^Save password$'
+	_mp_fresh host
+	_mp_go host '^Join a friend$' '^Join by address$' '^Type an address$' || { fail "direct: the host PC's menu reaches the address box" "page: $(_mp_labels host | cut -c1-150)"; _direct_leave; return; }
+	_mp_type host "$addr"; _mp_press host '^Join$'
+	if wait_for 25 _dir_reject; then pass "direct: a wrong password is refused" "$(_dir_status)"
+	else fail "direct: a wrong password is refused" "host PC: $(_dir_status)"; fi
+	_mp_fresh vm; _mp_go vm 'Host controls' >/dev/null; sleep 1
+	if _dir_waits; then fail "direct: a wrong password never waits at the host" "the VM lists someone waiting"; else pass "direct: a wrong password never waits at the host" "nobody waiting"; fi
+	# 3. the right password: it waits for the host's word
+	_mp_fresh host
+	if _mp_go host '^Type the host'; then
+		_mp_type host "$pw"; _mp_press host '^Save password$'
+	else fail "direct: the host PC's menu offers to type the host's password" "page: $(_mp_labels host | cut -c1-150)"; _direct_leave; return; fi
+	_mp_fresh vm; _mp_go vm 'Host controls' >/dev/null
+	if wait_for 30 _dir_waits; then pass "direct: the right password waits for the host's word" "the VM's host controls list one waiting"
+	else fail "direct: the right password waits for the host's word" "VM page: $(_mp_labels vm | cut -c1-150); host PC $(_dir_status)"; _direct_leave; return; fi
+	if _dir_joined; then fail "direct: nobody is in before the host lets them" "the host PC already says joined"; else pass "direct: nobody is in before the host lets them" "$(_dir_status)"; fi
+	# 4. the host lets them in: the row of the one waiting (its name), then Let in
+	_mp_press vm '^Waiting to join: 1$'; sleep 0.5
+	dc vm "mpmenu press 1" >/dev/null; sleep 1.2   # button 0 is Back, 1 the one waiting
+	_mp_press vm '^Let .* in$' || fail "direct: the VM's menu has a Let in button" "page: $(_mp_labels vm | cut -c1-150)"
+	if wait_for 30 _dir_joined; then pass "direct: let in, the host PC joins" "status=joined"
+	else fail "direct: let in, the host PC joins" "host PC: $(_dir_status)"; fi
+	sleep 6
+	wait_for 20 _dir_sees host; wait_for 20 _dir_sees vm
+	expect_eq "direct: the host PC sees the VM's player" "$(_dir_sees host && echo yes || echo no)" yes
+	expect_eq "direct: the VM sees the host PC's player" "$(_dir_sees vm && echo yes || echo no)" yes
+	# the plugin logs: no line holds the password (it is proved, never sent or logged)
+	f=$(log_delta_file vm)
+	if grep -qF "$pw" "$f" "$(log_delta_file host)" 2>/dev/null; then fail "direct: no log holds the password" "a log line names it"; else pass "direct: no log holds the password" "checked both logs"; fi
+	if grep -qiE 'by address|waiting for the host|let in|admit' "$f"; then pass "direct: the VM's log records the join by address" "$(grep -ciE 'by address|waiting for the host|let in|admit' "$f") line(s)"
+	else warn "direct: the VM's log records the join by address" "no line about it in the VM's log since the set-up"; fi
+	_direct_leave
+}
+
+# ---- the shared workshop's move and wire classes: a friend moves what stands on, what is wired and what is an actor, and removes a wire
+# (opt-in: smoke.sh --only sharedws-moveclass) ------------------------------------------------------------------------------------
+# The one-way set-up (the host's generator, the VM's construction light wired to it: the host's pieces, the VM's copies), then, by the
+# dev wsmove on the VM's copies (the request a drop of a grabbed copy asks): the generator moved (a power piece with a wire: its grid
+# places and its wire taken off and put back, the light still on the grid, the wire the same reference), the light moved (a wired
+# receiver), two sleeping bags with one stacked on the other (dev wsstack: the rig has no placement that stacks) moved as one (the child
+# keeps its place on the parent, both copies follow), the generator stacked on a bag and carried with it (a wired power piece as a
+# carried child), a machinegun turret (an actor), and the VM's removal of the wire (dev wsscrap on its copy, then a second wire removed
+# with dev wsstore). Asserted for each: answered applied, the host's pieces where they were asked, the VM's copies there too, nothing
+# copied twice or lost (the bench's items, the grids with no deleted reference, the VM's grids clean). Console placement,
+# SetOwnedByPlayer and throwaway saves, as the other sharedws steps.
+_sws_wsinfo_power() { field "$(dc "$1" "wsinfo $2")" power; }
+_sws_gridtext() { dc "$1" "wsgrid $SANCT_BENCH" | cut -c1-400; }
+_sws_asked_ok() {  # _sws_asked_ok <label> <vm copy> <x y z rz> <host ref> <what>: the dev wsmove asked, answered applied, both stand there
+	local label=$1 vc=$2 to=$3 hr=$4 what=$5 out
+	win_mark sws host; win_mark sws vm
+	out=$(vm "wsmove $vc $to")
+	case "$out" in "copy $vc put at "*"asked of the host as request "*) pass "$label: the VM's move of its copy of the $what is asked" "$(cut -c1-160 <<<"$out")";; *) fail "$label: the VM's move of its copy of the $what is asked" "$(cut -c1-240 <<<"$out")"; return 1;; esac
+	if wait_for 20 _sws_move_answered vm "$vc" applied; then pass "$label: the host answered applied: its $what is carried for the friend" "$(grep -oE 'WorkshopSync: request [0-9]+ \(move\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | tail -1)"
+	else fail "$label: the host answered applied: its $what is carried for the friend" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|'); host: $(grep -E "WorkshopSync: (the move of our $hr|our $hr)" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; return 1; fi
+	if wait_for 5 _sws_at host "$hr" "$to" 2; then pass "$label: the host's $what stands where the VM put its copy" "$(_sws_place host "$hr")"; else fail "$label: the host's $what stands where the VM put its copy" "asked '$to', stands at '$(_sws_place host "$hr")'"; fi
+	if wait_for 10 _sws_at vm "$vc" "$to" 2; then pass "$label: the VM's copy of the $what stands there after the host's report" "$(_sws_place vm "$vc")"; else fail "$label: the VM's copy of the $what stands there after the host's report" "asked '$to', stands at '$(_sws_place vm "$vc")'"; fi
+}
+_sws_alive() {  # _sws_alive <who> <ref>: that game's reference is neither deleted nor disabled
+	local i; i=$(dc "$1" "refinfo $2"); case "$i" in error*) return 1;; esac
+	[ "$(field "$i" deleted)" != true ] && [ "$(field "$i" disabled)" != true ]
+}
+step_sharedws_moveclass() {
+	section "shared workshop: a friend moves what stands on, what is wired and an actor, and removes a wire (the host's engine steps; console placement, SetOwnedByPlayer and throwaway saves)"
+	local r label="sharedws-moveclass"
+	r=$(dc host rules)
+	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
+	if [ "$(field "$r" sharedWorkshopEdit)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshopEdit is on" "rules say sharedWorkshopEdit='$(field "$r" sharedWorkshopEdit)'"; return; fi
+	enter_both SanctuaryExt 14
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "$label: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
+	vm "wsmode host" >/dev/null
+	_sws_keys vm || return
+	walk host "$label: set-up: the host walks to Sanctuary's workbench" 0.8 200 $SANCT_BENCH || { pads_off; return; }
+	walk vm "$label: set-up: the VM walks to Sanctuary's workbench" 0.8 300 $SANCT_BENCH || { pads_off; return; }
+	pads_off
+	if _ws_enter host; then sleep 3; _ws_exit host; pass "$label: set-up: the host opened Sanctuary's workshop once (its workshop data made)" "ok"; else setup_fault "$label: set-up: the host opened Sanctuary's workshop once" "$(host workshop)"; return; fi
+	_sws_one_way host vm || return
+	local hg=$SWS_HG vg=$SWS_VG hl w vw vl g0 gto l0 lto c0 out g p0
+	hl=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_WIRED_LIGHT\) built" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -d' ' -f2)
+	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
+	vl=$(_sws_copy_of vm "${hl:-0}")
+	if [ -z "$hg" ] || [ -z "$vg" ] || [ -z "$hl" ] || [ -z "$w" ] || [ -z "$vl" ]; then fail "$label: precondition: the host's generator, light and wire and the VM's copies of the generator and the light" "generator '$hg'/'$vg' light '$hl'/'$vl' wire '$w'"; _sws_cleanup; return; fi
+	crash_snapshot
+	g0=$(_sws_place host "$hg"); gto=$(_sws_step "$g0" 100); l0=$(_sws_place host "$hl"); lto=$(_sws_step "$l0" 80)
+	c0=$(_sws_stacks host); p0=$(_sws_wsinfo_power host "$hl")
+	# 1. a power piece with a wire: the generator
+	_sws_asked_ok "$label" "$vg" "$gto" "$hg" "generator (a power piece with a wire)"
+	if _sws_grid_has host "$hg" "$hl" "$w"; then pass "$label: the host's grid still holds the generator, the light and the same wire" "$(_sws_gridtext host)"; else fail "$label: the host's grid still holds the generator, the light and the same wire" "$(_sws_gridtext host)"; fi
+	if _sws_alive host "$w"; then pass "$label: the wire is the same reference, alive" "$w"; else fail "$label: the wire is the same reference, alive" "$(host "refinfo $w" | cut -c1-200)"; fi
+	expect_eq "$label: the light's power link is the same wire" "$(_sws_wsinfo_power host "$hl")" "$p0"
+	# 2. a wired receiver: the light
+	_sws_asked_ok "$label" "$vl" "$lto" "$hl" "light (wired, on the grid)"
+	if _sws_grid_has host "$hg" "$hl" "$w"; then pass "$label: ... the grid still holds the generator, the light and the wire" "$(_sws_gridtext host)"; else fail "$label: ... the grid still holds the generator, the light and the wire" "$(_sws_gridtext host)"; fi
+	g=$(host "wsgrid $SANCT_BENCH"); if grep -q "gone named=0" <<<"$g"; then pass "$label: the host's grids name no deleted reference after the power moves" "$(grep -oE 'copies named=[0-9]+ gone named=[0-9]+' <<<"$g")"; else fail "$label: the host's grids name no deleted reference after the power moves" "$(cut -c1-200 <<<"$g")"; fi
+	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference after them"
+	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in after them"
+	# 3. a piece with something standing on it (a bag on a bag), and the wired generator carried on a bag
+	local ba bb va vb a0 b0 a1 b1 a2 b1x ba_to
+	a0=$(_sws_place host "$hg"); ba=$(_sws_host_piece_at "$SWS_BED" $(_sws_step "$a0" 250 | cut -d" " -f1-3) "$label"); [ -z "$ba" ] && { _sws_cleanup; return; }
+	b0=$(_sws_place host "$ba"); bb=$(_sws_host_piece_at "$SWS_BED" $(_sws_step "$b0" 120 | cut -d" " -f1-3) "$label"); [ -z "$bb" ] && { _sws_cleanup; return; }
+	wait_for 15 _sws_has_copy vm "$ba"; wait_for 15 _sws_has_copy vm "$bb"
+	va=$(_sws_copy_of vm "$ba"); vb=$(_sws_copy_of vm "$bb")
+	if [ -z "$va" ] || [ -z "$vb" ]; then fail "$label: precondition: the VM has copies of both bags" "'$va' '$vb'"; _sws_cleanup; return; fi
+	out=$(host "wsstack $bb $ba"); case "$out" in *"stands on"*"1 stack children"*) pass "$label: set-up: the second bag stands on the first (dev wsstack)" "$out";; *) fail "$label: set-up: the second bag stands on the first (dev wsstack)" "$out"; _sws_cleanup; return;; esac
+	ba_to=$(_sws_step "$(_sws_place host "$ba")" 90)
+	b0=$(_sws_place host "$ba"); b1x=$(_sws_place host "$bb")
+	_sws_asked_ok "$label" "$va" "$ba_to" "$ba" "bag with another standing on it"
+	a1=$(_sws_place host "$ba"); b1=$(_sws_place host "$bb")
+	if awk -v a0="$b0" -v b0="$b1x" -v a1="$a1" -v b1="$b1" 'BEGIN{ split(a0,p0," "); split(b0,q0," "); split(a1,p1," "); split(b1,q1," "); dx=(q1[1]-p1[1])-(q0[1]-p0[1]); dy=(q1[2]-p1[2])-(q0[2]-p0[2]); exit !(sqrt(dx*dx+dy*dy)<=2 && (p1[1]!=p0[1] || p1[2]!=p0[2])) }'; then pass "$label: the bag standing on it was carried with it, at the same place on it" "parent $b0 -> $a1, child $b1x -> $b1"; else fail "$label: the bag standing on it was carried with it, at the same place on it" "parent $b0 -> $a1, child $b1x -> $b1"; fi
+	if wait_for 10 _sws_at vm "$vb" "$b1" 2; then pass "$label: the VM's copy of the carried bag follows" "$(_sws_place vm "$vb")"; else fail "$label: the VM's copy of the carried bag follows" "host $b1, VM $(_sws_place vm "$vb")"; fi
+	if _sws_alive host "$bb"; then pass "$label: the carried bag is alive, one of it" "$bb"; else fail "$label: the carried bag is alive, one of it" "$(host "refinfo $bb" | cut -c1-160)"; fi
+	# the wired generator as a child
+	out=$(host "wsstack $hg $ba"); case "$out" in *"stands on"*) pass "$label: set-up: the generator stands on the bag (dev wsstack)" "$out";; *) fail "$label: set-up: the generator stands on the bag (dev wsstack)" "$out";; esac
+	g0=$(_sws_place host "$hg"); a2=$(_sws_step "$(_sws_place host "$ba")" -90)
+	_sws_asked_ok "$label" "$va" "$a2" "$ba" "bag with the wired generator standing on it"
+	if _sws_grid_has host "$hg" "$hl" "$w"; then pass "$label: the grid still holds the carried generator, the light and the wire" "$(_sws_gridtext host)"; else fail "$label: the grid still holds the carried generator, the light and the wire" "$(_sws_gridtext host)"; fi
+	if ! _sws_at host "$hg" "$g0" 5; then pass "$label: the generator moved with the bag" "$g0 -> $(_sws_place host "$hg")"; else fail "$label: the generator moved with the bag" "$g0 -> $(_sws_place host "$hg")"; fi
+	# 4. an actor: a machinegun turret
+	local ht vt t0 tto
+	out=$(host "wsreport place $SWS_MG_TURRET $SANCT_BENCH"); ht=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	if [ -z "$ht" ]; then fail "$label: the host's machinegun turret is placed" "$out"; else
+		_sws_placed host "$ht"; sleep 2; host "wsfinish $ht $SANCT_BENCH" >/dev/null
+		wait_for 25 _sws_has_copy vm "$ht"; vt=$(_sws_copy_of vm "$ht")
+		t0=$(_sws_place host "$ht"); tto=$(_sws_step "$t0" 90)
+		if [ -z "$vt" ]; then fail "$label: the VM has a copy of the host's turret" "$(vm 'wspower copies' | cut -c1-160)"; else _sws_asked_ok "$label" "$vt" "$tto" "$ht" "machinegun turret (an actor)"; fi
+	fi
+	# 5. a wire: the VM removes the host's wire (scrap), then another is strung and stored
+	# (the host's wire gets its copy on the VM once its 3D is drawn: a wire the host strung for a friend sometimes never is, which the
+	# host's log says as "added nothing to the budget"; the moves above drew this one again, and it is reported once more here)
+	host "wsreport $w $SANCT_BENCH" >/dev/null; wait_for 40 _sws_has_copy vm "$w"; vw=$(_sws_copy_of vm "$w")
+	if [ -z "$vw" ]; then
+		# a wire the host strung is sometimes never drawn (its 3D is a bare root); the host moving an end strings it again with a rebuild
+		out=$(host "wsmove $hl $(_sws_step "$(_sws_place host "$hl")" 20)"); sleep 6
+		host "wsreport $w $SANCT_BENCH" >/dev/null; wait_for 40 _sws_has_copy vm "$w"; vw=$(_sws_copy_of vm "$w")
+	fi
+	if [ -z "$vw" ]; then fail "$label: precondition: the VM has a copy of the host's wire" "wire '$w': $(vm 'wspower copies' | cut -c1-200)"; _sws_cleanup; return; fi
+	win_mark sws host; win_mark sws vm
+	out=$(vm "wsscrap $vw")
+	case "$out" in *"scrap asked of the host"*) pass "$label: the VM's scrap of its copy of the wire is asked of the host" "$out";; *) fail "$label: the VM's scrap of its copy of the wire is asked of the host" "$out";; esac
+	if wait_for 20 _sws_scrap_answered vm applied; then pass "$label: the host removed its wire and answered applied" "$(grep -oE 'WorkshopSync: request [0-9]+ \(scrap\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | tail -1)"; else fail "$label: the host removed its wire and answered applied" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|'); host: $(grep -E "WorkshopSync: (player|our $w)" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-300)"; fi
+	if wait_for 5 _sws_gone host "$w"; then pass "$label: the host's wire is gone" "$(host "refinfo $w" | cut -c1-100)"; else fail "$label: the host's wire is gone" "$(host "refinfo $w" | cut -c1-200)"; fi
+	if wait_for 15 _sws_no_copy vm "$w"; then pass "$label: the VM's copy of the wire went with the host's report" "no copy of $w"; else fail "$label: the VM's copy of the wire went with the host's report" "$(vm "refinfo $vw" | cut -c1-160)"; fi
+	if _sws_alive host "$hg" && _sws_alive host "$hl"; then pass "$label: the generator and the light stand (only the wire went)" "ok"; else fail "$label: the generator and the light stand (only the wire went)" "generator $(host "refinfo $hg" | cut -c1-80) light $(host "refinfo $hl" | cut -c1-80)"; fi
+	g=$(host "wsgrid $SANCT_BENCH"); if grep -q "gone named=0" <<<"$g" && ! grep -qE "[/>]$w" <<<"$g"; then pass "$label: the host's grids name no deleted reference and no longer the wire" "$(cut -c1-160 <<<"$g")"; else fail "$label: the host's grids name no deleted reference and no longer the wire" "$(cut -c1-200 <<<"$g")"; fi
+	# a second wire, removed by the store path
+	win_mark sws host; win_mark sws vm
+	out=$(vm "wswire $vg $vl"); case "$out" in wire*|requested*) pass "$label: set-up: a second wire is strung by the VM's request (dev wswire)" "$out";; *) fail "$label: set-up: a second wire is strung by the VM's request (dev wswire)" "$out";; esac
+	sleep 4
+	local w2 vw2
+	w2=$(host "wsinfo $hl" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
+	host "wsreport ${w2:-0} $SANCT_BENCH" >/dev/null; wait_for 40 _sws_has_copy vm "${w2:-0}"; vw2=$(_sws_copy_of vm "${w2:-0}")
+	win_mark sws host; win_mark sws vm
+	if [ -n "$w2" ] && [ -n "$vw2" ]; then
+		out=$(vm "wsstore $vw2")
+		case "$out" in *"store asked of the host"*) pass "$label: the VM's store of its copy of the second wire is asked of the host" "$out";; *) fail "$label: the VM's store of its copy of the second wire is asked of the host" "$out";; esac
+		if wait_for 20 _sws_store_answered vm applied; then pass "$label: the host removed that wire and answered applied" "$(grep -oE 'WorkshopSync: request [0-9]+ \(store\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | tail -1)"; else fail "$label: the host removed that wire and answered applied" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; fi
+		if wait_for 5 _sws_gone host "$w2"; then pass "$label: ... and it is gone from the host" "ok"; else fail "$label: ... and it is gone from the host" "$(host "refinfo $w2" | cut -c1-160)"; fi
+		if wait_for 15 _sws_no_copy vm "$w2"; then pass "$label: ... and from the VM" "ok"; else fail "$label: ... and from the VM" "$(vm "refinfo $vw2" | cut -c1-160)"; fi
+	else warn "$label: the store of a wire was not tried: the VM has no copy of the second wire to ask from (the host's wire was never drawn, the host's log says it added nothing to the budget)" "wire '$w2' copy '$vw2'"; fi
+	_sws_unchanged "$label: the host's workbench holds what it held (a move and a wire's removal yield nothing)" "$c0" "$(_sws_stacks host)" int
+	_sws_grid_clean vm "$label: the VM's grids name no copy and no runtime reference at the end"
+	_sws_audit_clean vm "$label: the VM's audit finds nothing tied in at the end"
+	_sws_cleanup
+}
+
+# ---- a settler's store: what the host's game puts a settler in, the friend's game does too (opt-in: smoke.sh --only sharedws-vendor) ----
+# Sanctuary is the host's, and Codsworth its settler, held west of the workbench (as sharedws-assign: console placement,
+# SetOwnedByPlayer, AddActorToWorkshopPUBLIC). The host places a store (console placement and the engine's finish) and gives
+# Codsworth the job with the workshop's own script (WorkshopParentScript.AssignActorToObjectPUBLIC, by console, as the
+# host's own Assign key does): the scripts put him in the store's vendor faction, in the host's game alone. Each player's barter
+# menu is opened on him by console (Actor.ShowBarterMenu: the menu the dialogue's trade opens) and read through `barterinfo`:
+# the chest it shows. Asserted: with `vendorsync off` in both games (the "before": each game's own scripts alone) the VM's barter
+# shows Codsworth's own things while the host's shows the store's chest (the report: only the settler's inventory); with it on
+# the VM's game puts its Codsworth in the same vendor faction and its barter (opened before, so the engine's cached answer was
+# "none") shows the store's chest; a reassignment to another store, and the store scrapped (unassigned), follow; one store of each
+# kind and level the same; a store given before the VM joined is there when it joins; and a generic settler (a spawn, the VM's
+# copy under another id) follows too. Vendors' chests stay each player's own (docs/DESIGN.md: the stock is each game's).
+SWS_VENDOR_STORES=${SWS_VENDOR_STORES:-"general:00020594 clothing:0006462B weapons:0010C048 armor:0010FCB2 drink:0005C2A1 clinic:0018AF96 general2:001102F3 clothing2:00064643 weapons2:0010C049 armor2:0010FCB3 general3:001102F4 clothing3:00064667 weapons3:0010C04A clinic2:0018AF97 bar:001102F1"}
+SWS_VENDOR_SAVE=${SWS_VENDOR_SAVE:-f4mp_sharedws_vendor}
+# _vend_in <who> <ref>: the vendor factions that game says the actor is in, as "faction>chest" pairs joined by commas, or "none"
+_vend_in() { local o; o=$(dc "$1" "vendorinfo $2" | sed -E 's/.* in=//; s/ synced=.*//' | grep -oE '[0-9A-F]{8}\(chest [0-9A-F]{8}' | sed -E 's/\(chest /\>/' | sort | paste -sd, -); echo "${o:-none}"; }
+_vend_same() { [ "$(_vend_in host "$1")" = "$(_vend_in vm "${2:-$1}")" ] && [ "$(_vend_in host "$1")" != none ]; }
+_vend_both_none() { [ "$(_vend_in host "$1")" = none ] && [ "$(_vend_in vm "${2:-$1}")" = none ]; }
+_vend_host_has() { [ "$(_vend_in host "$1")" != none ]; }
+# _vend_chest <who> <ref>: the chest that game's barter menu shows with the actor (its barter opened by console, read, closed), or ""
+_vend_chest() {
+	local c="" i out
+	dc "$1" "console $2.cf \"Actor.ShowBarterMenu\"" >/dev/null
+	for i in 1 2 3 4 5 6 7 8; do sleep 1; out=$(dc "$1" "barterinfo $2"); case "$out" in "barter open vendor="*) c=$(grep -oE 'chest=[0-9A-F]+' <<<"$out" | head -1 | cut -d= -f2); break;; esac; done
+	dc "$1" "menu BarterMenu hide" >/dev/null
+	for i in 1 2 3 4 5 6; do sleep 1; case "$(dc "$1" "barterinfo $2")" in "barter closed") break;; esac; done
+	echo "$c"
+}
+_vend_assign() { host "console cqf WorkshopParent \"WorkshopParentScript.AssignActorToObjectPUBLIC\" $1 $2" >/dev/null; }
+# _vend_place <label> <base>: a piece of that base placed and finished by the host at Sanctuary (prints its ref, "" when it could not)
+_vend_place() {
+	local out ref
+	out=$(host "wsreport place $2 $SANCT_BENCH"); ref=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	if [ -z "$ref" ]; then setup_fault "$1: set-up: the host placed $2 (console placement)" "$out" >&2; echo ""; return; fi
+	_sws_placed host "$ref"; sleep 2; host "wsfinish $ref $SANCT_BENCH" >/dev/null; sleep 3
+	echo "$ref"
+}
+step_sharedws_vendor() { _sws_vendor_body; _sws_codsworth_free; if [ -n "$SWS_SUPPLY_SETTLER" ]; then host "console $SWS_SUPPLY_SETTLER.setrestrained 0" >/dev/null; host "remove $SWS_SUPPLY_SETTLER" >/dev/null; SWS_SUPPLY_SETTLER=""; fi; }
+_sws_vendor_body() {
+	section "shared workshop: a settler's store is the friend's game's too (console placement, SetOwnedByPlayer, AddActorToWorkshopPUBLIC and Actor.ShowBarterMenu; throwaway state)"
+	local label="sharedws-vendor" r ri ref1 ref2 f1 f2 hc vc kind base item state
+	r=$(dc host rules)
+	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
+	for item in host vm; do
+		case "$(dc $item vendorsync)" in "vendorsync on"|"vendorsync off") ;; *) fail "$label: precondition: $item has the vendorsync dev command" "$(dc $item vendorsync | cut -c1-120)"; return;; esac
+	done
+	enter_both SanctuaryExt 14
+	host "console $SANCT_BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 2
+	if [ "$(field "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)" != true ]; then setup_fault "$label: set-up: Sanctuary is the host's" "$(host "scriptvars $SANCT_BENCH WorkshopScript OwnedByPlayer")"; return; fi
+	ri=$(host "refinfo $CODSWORTH")
+	if [ -z "$(field "$ri" base)" ] || [ "$(field "$ri" dead)" != false ] || [ "$(field "$ri" companion)" != false ]; then setup_fault "$label: set-up: Codsworth stands in the host's Sanctuary and is not its companion" "$(cut -c1-200 <<<"$ri")"; return; fi
+	host "console cqf WorkshopParent \"WorkshopParentScript.AddActorToWorkshopPUBLIC\" $CODSWORTH $SANCT_BENCH" >/dev/null
+	if ! wait_for 10 _sws_settler_of host $CODSWORTH; then setup_fault "$label: set-up: Codsworth is Sanctuary's settler in the host's game (console: AddActorToWorkshopPUBLIC)" "$(host "scriptvars $CODSWORTH WorkshopNPCScript workshopID" | cut -c1-80)"; return; fi
+	_sws_codsworth_hold "$label"
+	walk host "$label: set-up: the host walks to Codsworth" 0.8 250 $CODSWORTH || { pads_off; return; }
+	pads_off
+	if _ws_enter host; then sleep 3; _ws_exit host; else setup_fault "$label: set-up: the host opened Sanctuary's workshop once (its workshop data made)" "$(host workshop)"; return; fi
+	walk vm "$label: set-up: the VM walks to Codsworth" 0.8 250 $CODSWORTH || { pads_off; _sws_cleanup; return; }
+	pads_off
+	crash_snapshot
+	# a faction an older run (or a save made inside a session) left on his base: taken off in each game, its cached answer emptied
+	for item in host vm; do
+		for f1 in $(_vend_in $item $CODSWORTH | tr ',' ' '); do
+			[ "$f1" = none ] && continue
+			warn "$label: set-up: Codsworth was in vendor faction ${f1%%>*} in the $item's game already (left by an older run or in its save): taken out by console" "$f1"
+			dc $item "console $CODSWORTH.removefromfaction ${f1%%>*}" >/dev/null; dc $item "vendorinfo $CODSWORTH reset" >/dev/null
+		done
+	done
+	state="host: $(_vend_in host $CODSWORTH), vm: $(_vend_in vm $CODSWORTH)"
+	if _vend_both_none $CODSWORTH; then pass "$label: set-up: Codsworth is in no store's vendor faction in either game" "$state"; else warn "$label: set-up: Codsworth was in a vendor faction already (an older run's)" "$state"; fi
+	# ---- before: vendorsync off in both games: the report ----
+	dc host "vendorsync off" >/dev/null; dc vm "vendorsync off" >/dev/null
+	ref1=$(_vend_place "$label" 00020594); [ -n "$ref1" ] || { _sws_cleanup; return; }
+	_vend_assign $CODSWORTH $ref1
+	if wait_for 15 _vend_host_has $CODSWORTH; then f1=$(_vend_in host $CODSWORTH); pass "$label: the host's scripts put Codsworth in the general store's vendor faction (in the host's game)" "$f1"
+	else fail "$label: the host's scripts put Codsworth in the general store's vendor faction (in the host's game)" "$(dc host "vendorinfo $CODSWORTH" | cut -c1-200)"; _sws_cleanup; return; fi
+	sleep 8
+	hc=$(_vend_chest host $CODSWORTH); vc=$(_vend_chest vm $CODSWORTH)
+	if [ -n "$hc" ] && [ "$hc" != "$CODSWORTH" ]; then pass "$label: before: the host's barter with Codsworth shows the store's chest" "chest $hc (his own is $CODSWORTH)"; else fail "$label: before: the host's barter with Codsworth shows the store's chest" "chest '$hc' (his own is $CODSWORTH)"; fi
+	if [ "$vc" = "$CODSWORTH" ]; then pass "$label: before (sync off): the VM's barter with Codsworth shows only his own things: the report" "chest $vc, vm factions: $(_vend_in vm $CODSWORTH)"; else fail "$label: before (sync off): the VM's barter with Codsworth shows only his own things: the report" "chest '$vc', want his own $CODSWORTH; vm factions: $(_vend_in vm $CODSWORTH)"; fi
+	# ---- with the sync: the VM's game follows, and its barter (opened before: the engine had cached "none") shows the store ----
+	dc host "vendorsync on" >/dev/null; dc vm "vendorsync on" >/dev/null
+	win_mark sws host; win_mark sws vm
+	if wait_for 30 _vend_same $CODSWORTH; then pass "$label: with the sync on, the VM's game puts its Codsworth in the host's vendor faction" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
+	else fail "$label: with the sync on, the VM's game puts its Codsworth in the host's vendor faction" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH) | $(dc vm "net status" | grep -oE 'rolls=[0-9/]+'); vm log: $(grep -E 'Rolls:|NpcSync: .*(roll|differs)' "$(win_read sws vm)" | tail -3 | tr '\n' '|' | cut -c1-300)"; fi
+	vc=$(_vend_chest vm $CODSWORTH)
+	if [ -n "$vc" ] && [ "$vc" = "$hc" ]; then pass "$label: the VM's barter with Codsworth now shows the store's chest (the vendor faction's own chest, the VM's stock)" "chest $vc"; else fail "$label: the VM's barter with Codsworth now shows the store's chest" "chest '$vc', want $hc"; fi
+	# ---- reassigned to another store ----
+	ref2=$(_vend_place "$label" 0010FCB2); [ -n "$ref2" ] || { _sws_cleanup; return; }
+	_vend_assign $CODSWORTH $ref2
+	if wait_for 15 _vend_host_has $CODSWORTH && wait_for 20 _vend_same $CODSWORTH && [ "$(_vend_in host $CODSWORTH)" != "$f1" ]; then
+		f2=$(_vend_in host $CODSWORTH); pass "$label: reassigned to the armor store, the VM's game follows (the general store's faction out, the armor store's in)" "$f1 -> $f2"
+	else fail "$label: reassigned to the armor store, the VM's game follows" "was $f1; host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; f2=$(_vend_in host $CODSWORTH); fi
+	# (the host's own barter may still show the general store's chest here: the engine keeps the faction it worked out for a while
+	# in the host's game too, as in a solo game; the VM's cache is emptied with each change, so it is the one asserted)
+	vc=$(_vend_chest vm $CODSWORTH); hc=${f2##*>}
+	if [ -n "$vc" ] && [ "$vc" = "$hc" ] && [ "$vc" != "$CODSWORTH" ]; then pass "$label: ... and the VM's barter shows the armor store's chest" "chest $vc (the host's own barter: $(_vend_chest host $CODSWORTH))"; else fail "$label: ... and the VM's barter shows the armor store's chest" "vm chest '$vc', want the armor faction's $hc"; fi
+	# ---- unassigned: the stores scrapped ----
+	host "wsscrap $ref2" >/dev/null; host "wsscrap $ref1" >/dev/null
+	if wait_for 20 _vend_both_none $CODSWORTH; then pass "$label: the stores scrapped (Codsworth unassigned), he is in no vendor faction in either game" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
+	else fail "$label: the stores scrapped (Codsworth unassigned), he is in no vendor faction in either game" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; fi
+	vc=$(_vend_chest vm $CODSWORTH)
+	if [ "$vc" = "$CODSWORTH" ]; then pass "$label: ... and the VM's barter with him shows his own things again" "chest $vc"; else fail "$label: ... and the VM's barter with him shows his own things again" "chest '$vc'"; fi
+	# ---- a store given before the VM joined: it is there when the VM joins (the server keeps the host's report for a joiner) ----
+	dc vm "net leave" >/dev/null; sleep 4
+	ref1=$(_vend_place "$label (before the VM joins)" 0006462B); [ -n "$ref1" ] || { _sws_cleanup; return; }
+	_vend_assign $CODSWORTH $ref1
+	if ! wait_for 15 _vend_host_has $CODSWORTH; then fail "$label: the host's scripts put Codsworth in the clothing store's faction while the VM is away" "$(dc host "vendorinfo $CODSWORTH" | cut -c1-200)"; _sws_cleanup; return; fi
+	f1=$(_vend_in host $CODSWORTH)
+	_sws_rejoin "$label" || { _sws_cleanup; return; }
+	enter_both SanctuaryExt 14
+	if wait_for 40 _vend_same $CODSWORTH; then pass "$label: a store given before the VM joined: the VM's Codsworth is in its vendor faction once it has joined" "host $f1 | vm $(_vend_in vm $CODSWORTH)"
+	else fail "$label: a store given before the VM joined: the VM's Codsworth is in its vendor faction once it has joined" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; fi
+	vc=$(_vend_chest vm $CODSWORTH)
+	if [ -n "$vc" ] && [ "$vc" = "${f1##*>}" ]; then pass "$label: ... and its barter shows the store's chest" "chest $vc"; else fail "$label: ... and its barter shows the store's chest" "vm chest '$vc', want ${f1##*>}"; fi
+	host "wsscrap $ref1" >/dev/null
+	wait_for 20 _vend_both_none $CODSWORTH || fail "$label: the clothing store scrapped, the vendor faction is out of both games" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
+	# ---- a generic settler the host's game recruited (a spawn: the VM's copy has another id): its whole faction list was told already ----
+	local hs spawn c out
+	out=$(host "wsreport place $SWS_SETTLER $SANCT_BENCH quiet"); hs=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
+	case "$hs" in FF*) SWS_SUPPLY_SETTLER=$hs;; *) setup_fault "$label: set-up: the host's game made a settler (console placement)" "$out"; _sws_cleanup; return;; esac
+	win_mark sws host; win_mark sws vm
+	host "console cqf WorkshopParent \"WorkshopParentScript.AddActorToWorkshopPUBLIC\" $hs $SANCT_BENCH" >/dev/null
+	host "console $hs.setrestrained 1" >/dev/null
+	if wait_for 30 _sws_recruit_shared host "$hs"; then spawn=$(sed -nE "s/.*Spawns: sharing $hs \(base [0-9A-F]{8}\) as ([0-9A-F]{8}).*/\1/p" "$A_OUT/windelta-sws-host.txt" | tail -1)
+	else fail "$label: precondition: the host's game shares its generic settler as a settler of Sanctuary's workbench" "$(grep -E "Spawns: .*$hs" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-300)"; _sws_cleanup; return; fi
+	if wait_for 30 _sws_recruit_placed vm "$spawn"; then c=$(_sws_recruit_copy vm "$spawn"); pass "$label: precondition: the VM's game placed its copy of the host's generic settler" "host $hs (spawn $spawn), copy $c"
+	else fail "$label: precondition: the VM's game placed its copy of the host's generic settler" "spawn $spawn"; _sws_cleanup; return; fi
+	ref1=$(_vend_place "$label (generic settler)" 00020594); [ -n "$ref1" ] || { _sws_cleanup; return; }
+	_vend_assign $hs $ref1
+	if wait_for 15 _vend_host_has $hs; then pass "$label: the host's scripts put the generic settler in the general store's faction" "$(_vend_in host $hs)"; else fail "$label: the host's scripts put the generic settler in the general store's faction" "$(dc host "vendorinfo $hs" | cut -c1-200)"; fi
+	if wait_for 30 _vend_same $hs "$c"; then pass "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; else fail "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; fi
+	vc=$(_vend_chest vm "$c"); hc=$(_vend_in host $hs); hc=${hc##*>}
+	if [ -n "$vc" ] && [ "$vc" = "$hc" ]; then pass "$label: ... and the VM's barter with its copy shows the store's chest" "chest $vc"; else fail "$label: ... and the VM's barter with its copy shows the store's chest" "vm chest '$vc', want $hc"; fi
+	host "wsscrap $ref1" >/dev/null
+	if wait_for 20 _vend_both_none $hs "$c"; then pass "$label: the store scrapped, the generic settler is in no vendor faction in either game" "ok"; else fail "$label: the store scrapped, the generic settler is in no vendor faction in either game" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; fi
+	host "console $hs.setrestrained 0" >/dev/null; host "remove $hs" >/dev/null; SWS_SUPPLY_SETTLER=""
+	# ---- every store kind and level ----
+	for item in $SWS_VENDOR_STORES; do
+		kind=${item%%:*}; base=${item##*:}
+		ref1=$(_vend_place "$label ($kind)" "$base"); [ -n "$ref1" ] || continue
+		_vend_assign $CODSWORTH $ref1
+		if ! wait_for 8 _vend_host_has $CODSWORTH; then warn "$label ($kind): the host's scripts put Codsworth in no vendor faction at $base (not a store, or the job was refused): not compared" "host $(_vend_in host $CODSWORTH)"; host "wsscrap $ref1" >/dev/null; wait_for 8 _vend_both_none $CODSWORTH; continue; fi
+		if wait_for 25 _vend_same $CODSWORTH; then pass "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "$(_vend_in host $CODSWORTH)"
+		else fail "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; fi
+		host "wsscrap $ref1" >/dev/null
+		wait_for 20 _vend_both_none $CODSWORTH || fail "$label ($kind): the store scrapped, the vendor faction is out of both games" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
+	done
+	crash_verdict "$label: a store given to a settler crashes neither game"
+	_sws_cleanup
 }

@@ -102,9 +102,16 @@ namespace NpcHold
 	// The friend's whose blow took the last of its health here (a_friend: their player id, 0 for none), else our player's
 	// when the engine names them (a_byUs). The friend's blow comes first: their damage names no attacker, so the engine
 	// names whoever hit the NPC before it, which is our player whenever both fought it. Never both: the wire refuses it.
-	[[nodiscard]] constexpr Credit CreditOf(bool a_byUs, std::uint32_t a_friend)
+	// a_friendsNpc: an NPC a friend's game runs took its last health (their settler, a turret, their ghoul: BlowBy::kNpc),
+	// which is nobody's kill: the game names that NPC (WorldSync's TakeDamage names our copy of it the killer), and never
+	// our player for a blow that wasn't theirs. Up to 0.28 every friend's blow was their player's: an NPC our game runs that
+	// the joiner's ghoul killed was reported as the joiner's kill (rig, 2026-12-02).
+	[[nodiscard]] constexpr Credit CreditOf(bool a_byUs, std::uint32_t a_friend, bool a_friendsNpc = false)
 	{
-		return { a_friend == 0 && a_byUs, a_friend };
+		if (a_friend != 0) {
+			return { false, a_friend };
+		}
+		return { a_byUs && !a_friendsNpc, 0 };
 	}
 
 	// Whether the blow that took an NPC's health from a_before to a_after is the one that felled it: it took the last of
@@ -115,6 +122,16 @@ namespace NpcHold
 		return a_before > 0.0f && a_after <= 0.0f;
 	}
 
+	// Whether a friend's blow that took the last of an NPC's health here can be its kill: their damage names no attacker, and
+	// the engine's kill lets nobody but the player kill a protected NPC and nobody at all an essential one (Actor::KillImpl
+	// asks CanKillMe): such a one is only knocked down, and the death that may follow is another's. Kept as the felling blow,
+	// it stood for KEEP: Scribe Haylen, knocked down in the host's game by the joiner's ghouls (their damage), was finished by
+	// the host's own shot seconds later, and the death was reported as the joiner's kill (rig, 2026-12-02; GitHub 761).
+	[[nodiscard]] constexpr bool FriendsBlowKills(bool a_protected, bool a_essential)
+	{
+		return !a_protected && !a_essential;
+	}
+
 	// The NPCs our game runs whose last health a friend's damage took here (WorldSync's ApplyRemoteDamage), when and
 	// whose, by our game's own id (a spawn's too): the kill is that friend's, and our report of the death names them
 	// (CreditOf, Protocol::ActorDeath::killerId). The first blow that fells an NPC (FellBy) stands for KEEP: a later hit
@@ -123,6 +140,11 @@ namespace NpcHold
 	// script's) is nobody's blow. An entry no fall took (an essential or protected NPC kneels, the NPC unloads) counts
 	// for nothing after KEEP, which is as long as the server takes a player to have been fighting an NPC
 	// (Server::Options::deathGrace): a death later than that is not that blow's.
+	//
+	// A blow is the friend's kill only when their game credits it to them (a_theirKill: their player's own, or their
+	// companion's, as CopyHealth::Credited counts their own kills); one of another NPC their game runs (Protocol::BlowBy::kNpc)
+	// is kept all the same, as no kill of anyone's (Felled, CreditOf's a_friendsNpc): the engine may name our player, who
+	// hit it before, for a death our player never dealt.
 	class FriendsBlows
 	{
 	public:
@@ -131,7 +153,7 @@ namespace NpcHold
 
 		// Damage of player a_from's applied to an NPC we run, its health before and after. True: it is kept as the blow
 		// that felled it.
-		bool Took(std::uint32_t a_local, std::uint32_t a_from, float a_before, float a_after, Clock::time_point a_now)
+		bool Took(std::uint32_t a_local, std::uint32_t a_from, float a_before, float a_after, Clock::time_point a_now, bool a_theirKill = true)
 		{
 			if (a_from == 0 || !FellBy(a_before, a_after)) {
 				return false;
@@ -140,14 +162,27 @@ namespace NpcHold
 			if (blows.size() >= MAX) {
 				return false;  // its death is then the engine's naming, as before
 			}
-			return blows.try_emplace(a_local, Blow{ a_now, a_from }).second;
+			return blows.try_emplace(a_local, Blow{ a_now, a_from, a_theirKill }).second;
 		}
 
-		// The friend whose damage felled this NPC here, if lately (0: none): its death is their kill.
+		// The friend whose damage felled this NPC here, if lately (0: none, or an NPC of theirs dealt it): its death is their kill.
 		[[nodiscard]] std::uint32_t On(std::uint32_t a_local, Clock::time_point a_now) const
 		{
 			const auto it = blows.find(a_local);
-			return it != blows.end() && a_now - it->second.at <= KEEP ? it->second.from : 0;
+			return it != blows.end() && a_now - it->second.at <= KEEP && it->second.theirKill ? it->second.from : 0;
+		}
+
+		// Whether a friend's damage felled this NPC here lately, their player's blow or an NPC's of theirs.
+		[[nodiscard]] bool Felled(std::uint32_t a_local, Clock::time_point a_now) const
+		{
+			const auto it = blows.find(a_local);
+			return it != blows.end() && a_now - it->second.at <= KEEP;
+		}
+
+		// ... by an NPC their game runs (no kill of anyone's).
+		[[nodiscard]] bool FelledByTheirNpc(std::uint32_t a_local, Clock::time_point a_now) const
+		{
+			return Felled(a_local, a_now) && On(a_local, a_now) == 0;
 		}
 
 		void Forget(std::uint32_t a_local) { blows.erase(a_local); }
@@ -159,6 +194,7 @@ namespace NpcHold
 		{
 			Clock::time_point at{};
 			std::uint32_t     from = 0;  // the player whose damage it was
+			bool              theirKill = true;  // their player's blow, or their companion's
 		};
 		std::unordered_map<std::uint32_t, Blow> blows;
 	};

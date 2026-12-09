@@ -266,6 +266,9 @@ namespace Sim
 		// Keeps sending where it stands, as the game does 30 times a second (a few of these, after the
 		// last move, outlast a lost packet).
 		void StandStill(int a_states = 3);
+		// Says where we stand once since the welcome, if no Move has yet: a game in the world does so many times a second, and
+		// the server judges a kill, a hit or a help-up by it (Server.cpp: nearLately).
+		void SayWhere();
 		void Kill(std::uint32_t a_ref, float a_x = 0.0f, float a_y = 0.0f, float a_z = 0.0f);
 		// An NPC died in this game, reported as WorldSync does: a_killed when it was our player's kill (theirs, or our
 		// companion's: CopyHealth::Credited), not when something else of ours or nothing killed it.
@@ -551,6 +554,7 @@ namespace Sim
 
 		std::uint32_t               sequence = 0;
 		Protocol::PlayerState       me;
+		bool                        saidWhere = false;  // a state sent since the welcome (SayWhere)
 		Protocol::PlayerStatus      myStatus;
 		std::optional<std::vector<std::uint32_t>> myGear;  // what this player wears, once they put anything on or off
 		std::uint32_t               nextRef = 0;
@@ -914,6 +918,11 @@ namespace Sim
 		hello.name = name;
 		hello.identity = identity;
 		hello.world = loot.Hello(LootSync::Clock::now());
+		// The host's game shows its own server this run's host token (Session's kConnected).
+		if (host && session.fixture && identity == session.options.hostIdentity) {
+			const auto token = session.fixture->server.HostToken();
+			hello.proof.assign(token.begin(), token.end());
+		}
 		return Protocol::Encode(hello);
 	}
 
@@ -1043,6 +1052,7 @@ namespace Sim
 			session.moved = true;
 		}
 		Send(Protocol::Encode(me), false);
+		saidWhere = saidWhere || welcomed;
 	}
 
 	inline void Client::StandStill(int a_states)
@@ -1052,8 +1062,22 @@ namespace Sim
 		}
 	}
 
+	inline void Client::SayWhere()
+	{
+		if (saidWhere || !welcomed) {
+			return;
+		}
+		if (me.cell == 0 && me.worldspace == 0) {
+			me.worldspace = COMMONWEALTH;
+		}
+		me.sequence = ++sequence;
+		Send(Protocol::Encode(me), true);
+		saidWhere = true;
+	}
+
 	inline void Client::Kill(std::uint32_t a_ref, float a_x, float a_y, float a_z)
 	{
+		SayWhere();
 		world.dead.insert(a_ref);
 		heardDead.insert(a_ref);
 		Send(Protocol::Encode(Protocol::ActorDeath{ a_ref, 0, true, a_x, a_y, a_z }, MT::kReportDeath), true);
@@ -1061,6 +1085,7 @@ namespace Sim
 
 	inline void Client::Died(std::uint32_t a_ref, bool a_killed)
 	{
+		SayWhere();
 		world.dead.insert(a_ref);
 		heardDead.insert(a_ref);
 		Send(Protocol::Encode(Protocol::ActorDeath{ .refId = a_ref, .killed = a_killed }, MT::kReportDeath), true);
@@ -1187,6 +1212,7 @@ namespace Sim
 
 	inline void Client::Status(Protocol::PlayerStatus a_status)
 	{
+		SayWhere();
 		myStatus = a_status;
 		Send(Protocol::Encode(a_status, MT::kReportStatus), true);
 	}
@@ -1203,11 +1229,13 @@ namespace Sim
 
 	inline void Client::Revive(std::uint32_t a_playerId)
 	{
+		SayWhere();
 		Send(Protocol::Encode(Protocol::Revive{ a_playerId }, MT::kRevive), true);
 	}
 
 	inline void Client::HitPlayer(std::uint32_t a_playerId, float a_damage, std::uint32_t a_attacker)
 	{
+		SayWhere();
 		Send(Protocol::Encode(Protocol::PlayerHit{ a_playerId, a_damage, false, a_attacker }, MT::kPlayerHit), true);
 	}
 
@@ -1486,6 +1514,7 @@ namespace Sim
 		case MT::kWelcome:
 			if (const auto msg = Protocol::DecodeWelcome(a_data); msg && !welcomed) {
 				welcomed = true;
+				saidWhere = false;  // a new connection: the server knows nothing of where we are
 				playerId = msg->playerId;
 				sessionId = msg->sessionId;
 				sharedStory = msg->sharedStory;

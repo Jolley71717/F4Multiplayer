@@ -12,7 +12,7 @@ namespace
 	constexpr std::size_t MAX_PACKET_SIZE = 1024 * 1024;
 }
 
-std::unique_ptr<EnetServerTransport> EnetServerTransport::Create(std::uint16_t a_port, std::size_t a_maxPeers, bool a_loopbackOnly, std::string& a_error)
+std::unique_ptr<EnetServerTransport> EnetServerTransport::Create(std::uint16_t a_port, std::size_t a_maxPeers, bool a_loopbackOnly, std::string& a_error, const std::string& a_bindIp)
 {
 	if (a_maxPeers == 0 || a_maxPeers > ENET_PROTOCOL_MAXIMUM_PEER_ID) {
 		a_error = std::format("can't host {} connections", a_maxPeers);
@@ -23,7 +23,13 @@ std::unique_ptr<EnetServerTransport> EnetServerTransport::Create(std::uint16_t a
 		return nullptr;
 	}
 	ENetAddress address{};
-	if (a_loopbackOnly) {
+	if (!a_bindIp.empty()) {
+		if (enet_address_set_host_ip(&address, a_bindIp.c_str()) != 0) {
+			Net::Shutdown();
+			a_error = "not an address of this machine";
+			return nullptr;
+		}
+	} else if (a_loopbackOnly) {
 		enet_address_set_host_ip(&address, "127.0.0.1");
 	} else {
 		address.host = ENET_HOST_ANY;
@@ -50,6 +56,12 @@ EnetServerTransport::~EnetServerTransport()
 	Net::Shutdown();
 }
 
+void EnetServerTransport::SetAllowList(AddressAllowList a_allow, std::function<void(std::string_view)> a_log)
+{
+	allow = std::move(a_allow);
+	log = std::move(a_log);
+}
+
 void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 {
 	ENetEvent event;
@@ -58,7 +70,18 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 		wait = 0;
 		switch (event.type) {
 		case ENET_EVENT_TYPE_CONNECT:
-			{
+			if (const auto ip = ENET_NET_TO_HOST_32(event.peer->address.host); !allow.Allows(ip)) {
+				// Not on the allowed addresses: dropped now, the disconnect saying why (AddressAllowList::REFUSED: a friend
+				// whose address changed reads it at once instead of trying in silence). It never gets an id, so nothing it
+				// sends reaches the server.
+				if (log && refusals.ShouldLog(ip, RefusalLog::Clock::now())) {
+					char text[64]{};
+					enet_address_get_host_ip(&event.peer->address, text, sizeof(text));
+					log(std::format("server: refused udp {}: not on the allowed addresses (said once a minute per address)",
+						Redact::MaskAddress(text, event.peer->address.port)));
+				}
+				enet_peer_disconnect_now(event.peer, AddressAllowList::REFUSED);
+			} else {
 				const auto id = nextId++;
 				peers[id] = event.peer;
 				ids[event.peer] = id;
@@ -119,6 +142,23 @@ bool EnetServerTransport::IsLocal(PeerId a_peer) const
 	char ip[64]{};
 	enet_address_get_host_ip(&it->second->address, ip, sizeof(ip));
 	return std::string_view{ ip } == "127.0.0.1" || std::string_view{ ip } == "::1";
+}
+
+std::uint64_t EnetServerTransport::Source(PeerId a_peer) const
+{
+	const auto it = peers.find(a_peer);
+	if (it == peers.end() || IsLocal(a_peer)) {
+		return 0;
+	}
+	// FNV-1a over the address, keyed with this run's salt: the same for every connection from one address, and nothing
+	// that could be looked up from it.
+	char ip[64]{};
+	enet_address_get_host_ip(&it->second->address, ip, sizeof(ip));
+	std::uint64_t hash = 0xCBF29CE484222325ull ^ Redact::Salt();
+	for (const char c : std::string_view{ ip }) {
+		hash = (hash ^ static_cast<std::uint8_t>(c)) * 0x100000001B3ull;
+	}
+	return hash | 1;  // never 0: that means no source
 }
 
 std::string EnetServerTransport::Describe(PeerId a_peer) const

@@ -113,6 +113,7 @@ namespace
 			blocked.insert(a_copy);
 		}
 		bool                 MadeByUs(Copy a_copy) const { return blocked.contains(a_copy); }
+		bool                 CarriesKeyword(Copy a_copy) const { return blocked.contains(a_copy) || (world.contains(a_copy) && world.at(a_copy).kept); }
 		WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item) const
 		{
 			if (!WorkshopApply::Shared(true, a_item.base == FRAME)) {
@@ -124,10 +125,16 @@ namespace
 		// Pieces of the world itself (the settlement's own beds and crops), by their reference ID in every game.
 		std::map<std::uint32_t, int> own;
 		std::set<std::uint32_t>      unmovable;  // ones no friend may move here (not that workbench's, say)
+		// WorkshopSync's scrap waits while the piece's cell isn't attached (scrapDeferred); off, the stand-in scraps at once.
+		bool scrapNeedsCell = false;
 
 		bool ScrapWorldRef(const Protocol::WorkshopItem& a_item)
 		{
 			if (const auto it = own.find(a_item.refId); it != own.end()) {
+				const auto& at = world.at(it->second).at.position;
+				if (scrapNeedsCell && !loaded.contains(WorkshopCells::Exterior(COMMONWEALTH, at[0], at[1]))) {
+					return false;
+				}
 				world.erase(it->second);
 				own.erase(it);
 			}
@@ -154,7 +161,16 @@ namespace
 			own[a_ref] = nextId++;
 		}
 
+		// Copies whose handle went with their cell, which the look every frame makes doesn't look for under their ID yet (WorkshopSync's
+		// Live: a second after its last miss): StandingOf finds nothing of them, Refind does.
+		std::set<int> unseen;
+
 		std::optional<WorkshopApply::Standing> StandingOf(Copy a_copy) const
+		{
+			return unseen.contains(a_copy) ? std::nullopt : Refind(a_copy);
+		}
+
+		std::optional<WorkshopApply::Standing> Refind(Copy a_copy) const
 		{
 			const auto it = world.find(a_copy);
 			if (it == world.end()) {
@@ -165,6 +181,13 @@ namespace
 
 		void MoveTo(Copy a_copy, const Protocol::WorkshopItem& a_item) { world[a_copy].at = WorkshopMove::Of(a_item); }
 
+		// WorkshopSync::MoveAcross: moved, and handed over to the cell its new spot is in (the engine's MoveRefToNewSpace).
+		void MoveAcross(Copy a_copy, const Protocol::WorkshopItem& a_item)
+		{
+			MoveTo(a_copy, a_item);
+			world[a_copy].cell = { WorkshopCells::Grid(a_item.position[0]), WorkshopCells::Grid(a_item.position[1]) };
+		}
+
 		// WorkshopSync::Delete: what the player kept in it comes to them first, if WorkshopApply says so.
 		void Discard(Copy a_copy)
 		{
@@ -172,7 +195,7 @@ namespace
 			if (it == world.end()) {
 				return;
 			}
-			if (WorkshopApply::Rescues(KindOf(it->second.base), it->second.held > 0)) {
+			if (WorkshopApply::Rescues(KindOf(it->second.base), it->second.held > 0, CarriesKeyword(a_copy))) {
 				inventory += it->second.held;
 			}
 			world.erase(it);
@@ -415,7 +438,7 @@ TEST("workshop session: our own piece where a friend's identical one stands (sav
 	auto bob = GameAt(100.0f);
 	bob.Receive(Received(f, 2));
 	// Both saves come from one: the wall built before they parted stands in both, linked to each one's workbench (and a
-	// settler's job may hang on it). A copy an earlier session left is another matter: taken over, as before.
+	// settler's job may hang on it). A piece with no link and no copy keyword is the player's too (a mod's, a console's): never taken over.
 	const auto mine = bob.Build(100.0f);
 	bob.world[bob.nextId++] = { WALL, { { 200.0f, 1000.0f, 0.0f }, { 0.0f, 0.0f, 1.5f }, 1.0f }, { 0, 0 } };
 
@@ -424,7 +447,7 @@ TEST("workshop session: our own piece where a friend's identical one stands (sav
 	bob.Receive(Received(f, 2));
 	bob.RunUntilIdle();
 	CHECK(bob.counts.oursThere == 1);
-	CHECK(bob.counts.adopted == 1);
+	CHECK(bob.counts.adopted == 0);  // the unlinked piece at 200 carries no copy keyword: it is the player's, never taken over
 	CHECK(bob.At(100.0f) == 1);  // not doubled
 	CHECK(bob.copies.size() == 1);
 	CHECK(std::ranges::none_of(bob.copies, [&](const auto& a_copy) { return a_copy.second == mine; }));
@@ -436,7 +459,7 @@ TEST("workshop session: our own piece where a friend's identical one stands (sav
 	CHECK(bob.world.contains(mine));
 	bob.Leave();
 	CHECK(bob.world.contains(mine));
-	CHECK(bob.At(200.0f) == 0);  // the adopted copy went with the session
+	CHECK(bob.At(200.0f) == 1);  // the copy beside the unlinked piece went with the session; the piece itself stays
 }
 
 TEST("workshop session: a friend's piece sent while you are towns away from its settlement waits for its cell, then takes over the save's copy there, and none goes over yours")
@@ -1289,6 +1312,47 @@ TEST("workshop session: what you keep in a friend's container comes to you when 
 	CHECK(bob.inventory == 7);
 }
 
+TEST("workshop session: what you keep in a friend's container stays in it when its report comes again as you come back to its cell")
+{
+	// specs/tla/CopyStash.tla, finding 2: the session sends the piece again (the host loaded a save, or our game asked for the
+	// world again) while our player is away; it waits for the cell. Back there, the cheap look hasn't found the copy yet.
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.Receive(Received(f, 2));
+
+	auto crate = Wall(0xFF000010, 500.0f);
+	crate.base = CRATE;
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.contains({ alice, crate.refId }));
+	const auto copy = bob.copies.at({ alice, crate.refId });
+	bob.world[copy].held += 9;  // Bob keeps his stash in it
+
+	// He goes away (to bed in another cell); the crate's report comes again and waits for its cell.
+	const auto here = WorkshopCells::Exterior(COMMONWEALTH, 500.0f, 1000.0f);
+	bob.loaded.erase(here);
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.inbox.Pending().Size() == 1);
+
+	// Back: the cell attaches, and the copy's handle went with it.
+	bob.unseen.insert(copy);
+	bob.Attach(here);
+	bob.RunUntilIdle();
+
+	CHECK(bob.copies.at({ alice, crate.refId }) == copy);  // the same copy, not made again
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(copy).held == 9);  // his stash stays in it
+	CHECK(bob.inventory == 0);            // nothing came to his pockets
+	CHECK(bob.counts.refound == 1);
+	CHECK(bob.counts.recreated == 0);
+}
+
 TEST("workshop session: a friend's container that comes stocked is copied empty, as the workshop builds it, and a full one an older version left in your save is replaced")
 {
 	constexpr std::uint32_t VENDOR = 0x0010C3D0;  // a container whose base holds things of its own
@@ -1304,7 +1368,7 @@ TEST("workshop session: a friend's container that comes stocked is copied empty,
 	// A copy an older version made of Alice's vending machine stands in Bob's save, with what he put in it.
 	auto vendor = Wall(0xFF000001, 300.0f);
 	vendor.base = VENDOR;
-	bob.Load({ { 99, { VENDOR, WorkshopMove::Of(vendor), { 0, 0 }, 4 } } });
+	bob.Load({ { 99, { VENDOR, WorkshopMove::Of(vendor), { 0, 0 }, 4, true } } });  // with the keyword Keep gives
 	f.fake->Deliver(1, Report(vendor));
 	auto fresh = Wall(0xFF000002, 600.0f);  // and one she builds now
 	fresh.base = VENDOR;
@@ -1368,6 +1432,267 @@ TEST("workshop session: a piece of the world a friend moves moves in your world,
 	carol.Receive(Received(f, 3));
 	carol.RunUntilIdle();
 	CHECK(carol.world.empty());
+}
+
+// The exterior cells either side of the edge at x = 4096 (grid x, y), for the carries below.
+constexpr std::pair<std::int32_t, std::int32_t> CELL_0{ 0, 0 };
+constexpr std::pair<std::int32_t, std::int32_t> CELL_1{ 1, 0 };
+
+TEST("workshop session: a piece of the world a friend carries into the next cell goes there in your world too, and stays there after a load and for a later joiner")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;  // a crafting station the settlement came with, a few steps from a cell's edge
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // cell 0
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4200.0f, 1000.0f));  // and the next one, cell 1
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	// Alice carries it over the edge (x = 4096) and puts it down: Bob's goes with it, into cell 1, with no copy beside it.
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 0);
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.copies.empty());
+	CHECK(bob.counts.movedOwn == 1);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	CHECK(bob.counts.ownRefused == 0);
+	CHECK(bob.counts.placed == 0);
+	const auto station = bob.own.at(STATION);
+	CHECK(bob.world.at(station).cell == CELL_1);
+
+	// Moved again within its new cell: in place there. And back over the edge: into cell 0 again.
+	f.fake->Deliver(1, Report(Wall(STATION, 4500.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4500.0f) == 1);
+	CHECK(bob.counts.movedOwn == 2);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	f.fake->Deliver(1, Report(Wall(STATION, 3900.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.counts.movedOwnAcross == 2);
+	CHECK(bob.world.at(station).cell == CELL_0);
+
+	// Over the edge once more, then Bob loads the save he made: his station stands where it was saved, in the cell it was
+	// saved in, and the report the server sends again after the load moves nothing.
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	const auto save = bob.world;
+	bob.Load(save);
+	bob.inbox.Arrive({ 1, STATION }, Wall(STATION, 4300.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(station).cell == CELL_1);
+	CHECK(bob.counts.movedOwnAcross == 3);  // its three crossings: the load's report moved nothing
+
+	// Carol joins later with the station where her save has it: the server's book moves hers over the edge too.
+	JoinAs(f, 3, "Carol");
+	auto carol = GameAt(4000.0f);
+	carol.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	carol.Own(STATION, 4000.0f);
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(4000.0f) == 0);
+	CHECK(carol.At(4300.0f) == 1);
+	CHECK(carol.world.size() == 1);
+	CHECK(carol.counts.movedOwnAcross == 1);
+	CHECK(carol.world.at(carol.own.at(STATION)).cell == CELL_1);
+}
+
+TEST("workshop session: a piece of the world carried into a cell yours can't see yet waits for that cell, then goes into it")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);  // nothing done while the spot can't be seen
+	CHECK(bob.counts.movedOwn == 0);
+	CHECK(bob.counts.ownRefused == 0);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 0);
+	CHECK(bob.At(4300.0f) == 1);
+	CHECK(bob.counts.movedOwnAcross == 1);
+	CHECK(bob.world.at(bob.own.at(STATION)).cell == CELL_1);
+}
+
+TEST("workshop session: a piece of the world one friend carries into a cell yours can't see yet, then another friend moves again, stays where the last put it when that cell comes")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Received(f, 1);
+	Received(f, 3);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));  // Alice: into cell 1, which Bob can't see yet
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);
+	CHECK(bob.inbox.Pending().Size() == 1);
+
+	f.fake->Deliver(3, Report(Wall(STATION, 3900.0f)));  // then Carol: back into cell 0, which he can
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);
+	CHECK(bob.inbox.Pending().Size() == 0);  // Alice's move is older: it waits no more
+	CHECK(bob.counts.olderForgotten == 1);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(3900.0f) == 1);  // not back to Alice's spot
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.world.at(bob.own.at(STATION)).cell == CELL_0);
+	CHECK(bob.counts.movedOwn == 1);
+
+	// A later joiner is told Carol's spot alone (the server keeps the last move of it).
+	JoinAs(f, 4, "Dave");
+	auto dave = GameAt(3900.0f);
+	dave.Own(STATION, 4000.0f);
+	dave.Receive(Received(f, 4));
+	dave.RunUntilIdle();
+	CHECK(dave.At(3900.0f) == 1);
+	CHECK(dave.inbox.Pending().Size() == 0);
+}
+
+TEST("workshop session: a friend's move of a piece of the world that waits for its cell goes when your own player moves or scraps that piece")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	constexpr std::uint32_t BED = 0x0001ABCD;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Received(f, 1);
+	Received(f, 3);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4000.0f);
+	bob.Own(BED, 3000.0f);
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Wall(STATION, 4300.0f)));
+	f.fake->Deliver(1, Report(Wall(BED, 4400.0f)));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.inbox.Pending().Size() == 2);
+
+	// Bob's own player moves the station (his report is newer than Alice's): hers waits no more; the bed's still does.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 1);
+	CHECK(bob.inbox.Pending().Size() == 1);
+	// A piece one built is no piece of the world: nothing of it is dropped this way.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, 0xFF000001, std::optional<Key>{}, Protocol::WorkshopOp::kScrapped) == 0);
+
+	// Still in line when Bob's player moves it: in line it came before, so it goes too.
+	f.fake->Deliver(3, Report(Wall(BED, 4500.0f)));  // Carol's, while Alice's still waits
+	bob.Receive(Received(f, 2));
+	CHECK(bob.inbox.Queued() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 2);  // the one waiting and the one in line
+	CHECK(bob.inbox.Queued() == 0);
+	CHECK(bob.inbox.Pending().Size() == 0);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(bob.At(4000.0f) == 1);  // where Bob's own game has it
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.At(3000.0f) == 1);
+}
+
+// Alice scraps the station; Carol, whose game hasn't heard yet, moves it. The server has the scrap first, then the move.
+// In Bob's game, where the station's cell isn't attached, the scrap waits for it: Carol's move, though later, must not
+// drop it, or the station would stand again in Bob's game and save (and a scrap there later would give materials twice).
+TEST("workshop session: a scrap of a piece of the world waiting for its cell stays when a move of it that crossed the scrap comes after")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	Received(f, 1);
+	Received(f, 3);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 4300.0f);   // in cell 1
+	bob.scrapNeedsCell = true;
+	bob.Receive(Received(f, 2));
+
+	f.fake->Deliver(1, Report(Scrapped(Wall(STATION, 4300.0f))));  // Alice's scrap
+	f.fake->Deliver(3, Report(Wall(STATION, 4400.0f)));             // Carol's move, sent before she heard of it
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.counts.olderForgotten == 0);  // the scrap still waits
+	CHECK(bob.inbox.Pending().Size() == 2);
+
+	bob.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.RunUntilIdle();
+	CHECK(!bob.own.contains(STATION));  // scrapped here too
+	CHECK(bob.At(4300.0f) == 0);
+	CHECK(bob.At(4400.0f) == 0);
+
+	// A later joiner's station goes too.
+	JoinAs(f, 4, "Dave");
+	auto dave = GameAt(4000.0f);
+	dave.Attach(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	dave.Own(STATION, 4300.0f);
+	dave.Receive(Received(f, 4));
+	dave.RunUntilIdle();
+	CHECK(!dave.own.contains(STATION));
+	CHECK(dave.At(4400.0f) == 0);
+}
+
+TEST("workshop session: your own player's move of a piece of the world leaves a friend's scrap of it in line, and your own scrap drops a friend's")
+{
+	constexpr std::uint32_t STATION = 0x001AB6B9;
+	constexpr std::uint32_t BED = 0x0001ABCD;
+	Fixture                 f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(4000.0f);  // only cell 0 attached
+	bob.Own(STATION, 3900.0f);
+	bob.Own(BED, 4300.0f);  // in cell 1
+	bob.scrapNeedsCell = true;
+	bob.Receive(Received(f, 2));
+
+	// Alice scraps the station; still in line when Bob's player moves it.
+	f.fake->Deliver(1, Report(Scrapped(Wall(STATION, 3900.0f))));
+	bob.Receive(Received(f, 2));
+	CHECK(bob.inbox.Queued() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, STATION, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 0);
+	CHECK(bob.inbox.Queued() == 1);
+	bob.RunUntilIdle();
+	CHECK(!bob.own.contains(STATION));  // gone, as for everyone
+
+	// Alice scraps the bed, which waits for its cell; Bob's player moves it: the scrap still waits.
+	f.fake->Deliver(1, Report(Scrapped(Wall(BED, 4300.0f))));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	CHECK(bob.inbox.Pending().Size() == 1);
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kPlaced) == 0);
+	CHECK(bob.inbox.Pending().Size() == 1);
+	// Bob's player scraps it himself: hers, older, goes.
+	CHECK(WorkshopApply::ForgetOlderOf(bob.inbox, BED, std::optional<Key>{}, Protocol::WorkshopOp::kScrapped) == 1);
+	CHECK(bob.inbox.Pending().Size() == 0);
 }
 
 TEST("workshop session: a piece of the world moved where yours isn't loaded yet waits, and one you may not move stays put")
@@ -1517,10 +1842,11 @@ TEST("workshop session: a wire's shape goes to the others with it, and to whoeve
 TEST("workshop apply: only a container's contents are handed over when its copy goes, never an actor's")
 {
 	using WorkshopApply::Kind;
-	CHECK(WorkshopApply::Rescues(Kind::kContainer, true));
-	CHECK(!WorkshopApply::Rescues(Kind::kContainer, false));
-	CHECK(!WorkshopApply::Rescues(Kind::kActor, true));  // a turret's ammo, a robot's parts
-	CHECK(!WorkshopApply::Rescues(Kind::kOther, true));
+	CHECK(WorkshopApply::Rescues(Kind::kContainer, true, true));
+	CHECK(!WorkshopApply::Rescues(Kind::kContainer, false, true));
+	CHECK(!WorkshopApply::Rescues(Kind::kContainer, true, false));  // the player's own container: never emptied into their pockets
+	CHECK(!WorkshopApply::Rescues(Kind::kActor, true, true));  // a turret's ammo, a robot's parts
+	CHECK(!WorkshopApply::Rescues(Kind::kOther, true, true));
 }
 
 // ---- WorkshopMove's rules, alone ------------------------------------------------------------
@@ -1563,4 +1889,71 @@ TEST("workshop apply: a copy whose handle names nothing is found again under its
 	CHECK(!WorkshopApply::SameCopy(COPY, 0, WALL, false));      // no reference (or base) under it
 	CHECK(!WorkshopApply::SameCopy(0x0001F2A1, WALL, WALL, false));  // not made at runtime: none of ours
 	CHECK(!WorkshopApply::SameCopy(COPY, 0, 0, false));         // kept without a base: never taken for anything
+}
+
+TEST("workshop session: a container of the player's own that stands where a friend's does is never taken for a copy, nor emptied into their pockets when the session ends")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.loaded.insert(WorkshopCells::Exterior(COMMONWEALTH, 4300.0f, 1000.0f));
+	bob.Receive(Received(f, 2));
+
+	// Bob's own crate, with his things in it, stands at the very spot where Alice builds hers, linked to no workbench of his
+	// (so it passes for neither his piece nor a copy), without the keyword the copies carry.
+	auto crate = Wall(0xFF000010, 500.0f);
+	crate.base = CRATE;
+	bob.world[77] = { CRATE, WorkshopMove::Of(crate), { 0, 0 }, 9 };
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+
+	REQUIRE(bob.copies.contains({ alice, crate.refId }));
+	CHECK(bob.copies.at({ alice, crate.refId }) != 77);  // a copy of its own, beside his crate
+	CHECK(bob.counts.adopted == 0);
+	CHECK(bob.world.at(77).held == 9);
+
+	bob.Leave();
+	CHECK(bob.world.contains(77));  // his crate stays, with what he put in it
+	CHECK(bob.world.at(77).held == 9);
+	CHECK(bob.inventory == 0);  // nothing of his containers came to his pockets
+}
+
+TEST("workshop session: a copy of ours that holds items is still taken over or replaced at its spot, its contents rescued, while a container with no copy keyword is left alone")
+{
+	constexpr std::uint32_t VENDOR = 0x0010C3D0;
+	Fixture                 f;
+	const auto              alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.stocked.insert(VENDOR);
+	bob.kinds[VENDOR] = WorkshopApply::Kind::kContainer;
+	bob.Receive(Received(f, 2));
+
+	// A full stocked copy of ours (keyword) at one spot, a full keyword-less container of Bob's at another, a plain crate copy of
+	// ours that holds his things at a third.
+	auto ours = Wall(0xFF000001, 300.0f);
+	ours.base = VENDOR;
+	auto his = Wall(0xFF000002, 600.0f);
+	his.base = VENDOR;
+	auto kept = Wall(0xFF000003, 900.0f);
+	kept.base = CRATE;
+	bob.Load({ { 91, { VENDOR, WorkshopMove::Of(ours), { 0, 0 }, 4, true } },
+		{ 92, { VENDOR, WorkshopMove::Of(his), { 0, 0 }, 8 } },
+		{ 93, { CRATE, WorkshopMove::Of(kept), { 0, 0 }, 3, true } } });
+	f.fake->Deliver(1, Report(ours));
+	f.fake->Deliver(1, Report(his));
+	f.fake->Deliver(1, Report(kept));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+
+	CHECK(!bob.world.contains(91));  // the old full copy went, its 4 came to him
+	CHECK(bob.world.contains(92));   // his own container stays, full
+	CHECK(bob.world.at(92).held == 8);
+	CHECK(bob.copies.at({ alice, kept.refId }) == 93);  // the crate copy that holds his things is taken over, contents kept in it
+	CHECK(bob.world.at(93).held == 3);
+	CHECK(bob.inventory == 4);
 }

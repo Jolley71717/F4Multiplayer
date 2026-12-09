@@ -4,6 +4,7 @@
 #include "ServerFixture.h"
 #include "FormIds.h"
 #include "SessionFile.h"
+#include "XpBook.h"
 #include "net/ModDiff.h"
 
 #include <algorithm>
@@ -117,6 +118,12 @@ namespace
 		return Protocol::Encode(Protocol::XpGain{ 0, a_xp }, MT::kReportXp);
 	}
 
+	// Our player killed a_ref (an NPC nobody's game runs, no corpse place): a death the session takes from them.
+	std::vector<std::uint8_t> KillReport(std::uint32_t a_ref)
+	{
+		return Protocol::Encode(Protocol::ActorDeath{ a_ref, 0, true }, MT::kReportDeath);
+	}
+
 	std::vector<float> XpOf(const Packets& a_packets)
 	{
 		std::vector<float> out;
@@ -153,17 +160,100 @@ TEST("server session: a truncated hello is rejected")
 	CHECK(f.fake->WaitDisconnected(1));
 }
 
-TEST("server session: a different protocol version is rejected, naming both versions")
+namespace
+{
+	// This build's version with another minor, major or patch: "0.24.1" -> "0.25.1", "1.24.1", "0.24.9".
+	std::string OtherVersion(int a_major, int a_minor, int a_patch)
+	{
+		const auto own = *VersionCheck::Parse(VersionCheck::OWN);
+		return std::format("{}.{}.{}", own.major + a_major, own.minor + a_minor, a_patch < 0 ? own.patch : own.patch + a_patch);
+	}
+}
+
+TEST("server session: a joiner of the same major.minor gets in whatever its patch")
 {
 	Fixture f;
 	auto hello = Fixture::MakeHello("Alice");
-	hello.version = Protocol::VERSION + 7;
-	const auto reject = JoinRejected(f, 1, Protocol::Encode(hello));
-	REQUIRE(reject);
-	CHECK(Contains(reject->reason, "Version mismatch"));
-	CHECK(Contains(reject->reason, std::format("protocol {}", Protocol::VERSION)));
-	CHECK(Contains(reject->reason, std::format("you have {}", Protocol::VERSION + 7)));
-	CHECK(f.fake->WaitDisconnected(1));
+	hello.modVersion = OtherVersion(0, 0, 7);
+	REQUIRE(f.Join(1, hello));
+	auto other = Fixture::MakeHello("Bob");
+	other.modVersion = std::format("{}.{}.0", VersionCheck::Parse(VersionCheck::OWN)->major, VersionCheck::Parse(VersionCheck::OWN)->minor);
+	REQUIRE(f.Join(2, other));
+}
+
+TEST("server session: a joiner of another minor or major is refused, naming both full versions and who updates")
+{
+	const auto ours = VersionCheck::Format(*VersionCheck::Parse(VersionCheck::OWN));
+	struct Case
+	{
+		std::string theirs;
+		bool        hostOlder;
+	};
+	const Case cases[] = {
+		{ OtherVersion(0, 1, -1), true },  // a newer joiner: the host updates
+		{ OtherVersion(1, 0, -1), true },
+		{ OtherVersion(0, 1, 3), true },
+	};
+	for (const auto& c : cases) {
+		Fixture f;
+		auto hello = Fixture::MakeHello("Alice");
+		hello.modVersion = c.theirs;
+		const auto reject = JoinRejected(f, 1, Protocol::Encode(hello));
+		REQUIRE(reject);
+		CHECK(reject->reason == VersionCheck::Refusal(c.hostOlder, ours, c.theirs));
+		CHECK(reject->reason.size() <= Protocol::MAX_REASON_LENGTH);
+		CHECK(f.Logged(std::format("they have F4Multiplayer {}; this server has {}", c.theirs, ours)));
+		CHECK(!Contains(reject->reason, std::to_string(Protocol::HELLO_NUMBER)));
+		CHECK(f.fake->WaitDisconnected(1));
+	}
+	// An older joiner (when this build's minor leaves room for one): the joiner updates.
+	if (const auto own = *VersionCheck::Parse(VersionCheck::OWN); own.minor > 0) {
+		Fixture f;
+		auto hello = Fixture::MakeHello("Alice");
+		hello.modVersion = std::format("{}.{}.5", own.major, own.minor - 1);
+		const auto reject = JoinRejected(f, 1, Protocol::Encode(hello));
+		REQUIRE(reject);
+		CHECK(reject->reason == VersionCheck::Refusal(false, ours, hello.modVersion));
+	}
+}
+
+TEST("server session: a copy at 0.23 or older (the old protocol number) is refused, naming versions and no number")
+{
+	const auto ours = VersionCheck::Format(*VersionCheck::Parse(VersionCheck::OWN));
+	// As 0.23's hello: magic, its number, then its own layout (the server reads no further).
+	for (const std::uint16_t number : { std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
+		Fixture f;
+		Protocol::Writer old{ Protocol::MessageType::kHello };
+		old.U32(Protocol::MAGIC);
+		old.U16(number);
+		old.U32(0x1234);
+		old.Str("Alice", Protocol::MAX_NAME_LENGTH);
+		const auto reject = JoinRejected(f, 1, old.Data());
+		REQUIRE(reject);
+		const std::string theirs = number == 86 ? "0.23" : number == 62 ? "0.13.0 to 0.15.1" : "an older version";
+		CHECK(reject->reason == VersionCheck::Refusal(false, ours, theirs));
+		CHECK(Contains(reject->reason, ours));
+		CHECK(!Contains(reject->reason, "protocol"));
+		CHECK(!Contains(reject->reason, std::format(" {} ", number)));
+		CHECK(reject->reason.size() <= Protocol::MAX_REASON_LENGTH);
+		CHECK(f.Logged(std::format("they have F4Multiplayer {}; this server has {}", theirs, ours)));
+		CHECK(!f.Logged("protocol"));
+		CHECK(f.fake->WaitDisconnected(1));
+	}
+}
+
+TEST("server session: a hello whose mod version is not a version is refused, and the text is not shown")
+{
+	for (const std::string bad : { "", "0.24", "0.24.1.2", "a.b.c", "0.24.1-rc1", "1..2", "0.24.1\nSession: connected", "9999999.0.0" }) {
+		Fixture f;
+		auto hello = Fixture::MakeHello("Alice");
+		hello.modVersion = bad;
+		const auto reject = JoinRejected(f, 1, Protocol::Encode(hello));
+		REQUIRE(reject);
+		CHECK(reject->reason == "Not an F4Multiplayer client");
+		CHECK(f.Logged("their hello's mod version is not a version"));
+		CHECK(f.fake->WaitDisconnected(1));
+	}
 }
 
 TEST("server session: the wrong password is rejected, the right one gets in")
@@ -180,9 +270,16 @@ TEST("server session: the wrong password is rejected, the right one gets in")
 	CHECK(f.fake->WaitDisconnected(1));
 	CHECK(f.Logged("wrong password from fake 1"));
 
-	const auto none = JoinRejected(f, 2, Protocol::Encode(Fixture::MakeHello("Nobody")));
-	REQUIRE(none);
-	CHECK(none->reason == "Wrong password");
+	// No password at all: nothing proves one, so the joiner is asked to (kChallenge) and never gets in.
+	f.fake->Connect(2);
+	f.fake->Deliver(2, Protocol::Encode(Fixture::MakeHello("Nobody")));
+#ifdef _WIN32
+	CHECK(f.fake->WaitFor(2, Type(MT::kChallenge)));
+#else
+	// Off Windows the challenge can't be made (common/JoinProof.cpp): the joiner is refused instead.
+	CHECK(f.fake->WaitFor(2, Type(MT::kReject)));
+#endif
+	CHECK(Count(f.fake->Take(2), MT::kWelcome) == 0u);
 
 	auto right = Fixture::MakeHello("Alice");
 	right.password = "hunter2";
@@ -274,6 +371,7 @@ TEST("server session: a rejected first player doesn't start a session")
 	Fixture f{ options };
 	auto wrong = Fixture::MakeHello("Mallory");
 	wrong.contentHash = 0x9999;
+	wrong.password = "nope";
 	REQUIRE(JoinRejected(f, 1, Protocol::Encode(wrong)));
 
 	// The rejected hello's load order was not taken as the session's.
@@ -566,7 +664,7 @@ TEST("server session: a connection that leaves before its hello is never announc
 	f.fake->Connect(2);
 	f.fake->Drop(2);
 	auto old = Fixture::MakeHello("Mallory");
-	old.version = Protocol::VERSION - 1;
+	old.number = Protocol::LAST_NUMBER;
 	REQUIRE(JoinRejected(f, 3, Protocol::Encode(old)));
 	const auto packets = Settle(f, 1);
 	CHECK(OfType(packets, MT::kPlayerLeft).empty());
@@ -854,7 +952,7 @@ TEST("server session: a rejected hello with a player's identity doesn't drop tha
 	auto wrongMods = aliceHello;
 	wrongMods.contentHash = 0x9999;
 	auto wrongVersion = aliceHello;
-	wrongVersion.version = Protocol::VERSION + 1;
+	wrongVersion.modVersion = OtherVersion(0, 1, -1);
 	REQUIRE(JoinRejected(f, 3, Protocol::Encode(wrongPassword)));
 	REQUIRE(JoinRejected(f, 4, Protocol::Encode(wrongMods)));
 	REQUIRE(JoinRejected(f, 5, Protocol::Encode(wrongVersion)));
@@ -1146,15 +1244,22 @@ TEST("server session: another game on the server's machine, or the host's identi
 	REQUIRE(bot);
 	f.fake->Drop(9);
 	Settle(f, 9);
-	const auto faker = f.Join(3, Fixture::MakeHello("Faker", HOST));  // not on this machine
-	REQUIRE(faker);
-	f.fake->Take(1);
-	f.fake->Take(2);
-	f.fake->Take(3);
+	Clear(f, { 1, 2 });
+	// The host's identity, not on this machine: refused, and nobody hears of a player leaving or joining.
+	f.fake->Connect(3);
+	f.fake->Deliver(3, Protocol::Encode(Fixture::MakeHello("Faker", HOST)));
+	const auto refusal = f.fake->WaitFor(3, Type(MT::kReject));
+	REQUIRE(refusal);
+	CHECK(Protocol::DecodeReject(*refusal)->reason == Server::HOST_IDENTITY_REFUSAL);
+	CHECK(!f.fake->WaitFor(3, Type(MT::kWelcome), 200ms));
+	for (const PeerId peer : { PeerId{ 1 }, PeerId{ 2 } }) {
+		const auto got = Received(f, peer);
+		CHECK(Count(got, MT::kPlayerLeft) == 0);
+		CHECK(Count(got, MT::kPlayerJoined) == 0);
+	}
 
 	// Neither is the host, so Alice, here longest, owns the clock.
 	f.fake->Deliver(2, TimeReport(20.0f));
-	f.fake->Deliver(3, TimeReport(21.0f));
 	CHECK(OfType(Settle(f, 1), MT::kWorldTime).empty());
 	f.fake->Deliver(1, TimeReport(8.0f));
 	const auto packet = f.fake->WaitFor(2, Type(MT::kWorldTime));
@@ -1274,6 +1379,7 @@ TEST("server session: XP is shared with the others under the sender's ID")
 	REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
 	f.fake->Take(1);
 
+	f.fake->Deliver(1, KillReport(0x00031001));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::XpGain{ 999, 40.0f }, MT::kReportXp));
 	for (const PeerId peer : { 2u, 3u }) {
 		const auto packet = f.fake->WaitFor(peer, Type(MT::kPartyXp));
@@ -1286,25 +1392,81 @@ TEST("server session: XP is shared with the others under the sender's ID")
 	CHECK(OfType(Settle(f, 1), MT::kPartyXp).empty());
 }
 
+TEST("server session: kill XP goes only as far as the reporter's kills cover it")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	// No kill of hers: nothing, however long it waits.
+	f.fake->Deliver(1, XpReport(500.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	f.Advance(11s);
+	f.fake->Deliver(1, KillReport(0x00031001));
+	CHECK(XpOf(Settle(f, 2)).empty());  // that kill came after the report's wait was up
+
+	// One kill covers one kill's XP at most (XpBook::KILL_CREDIT).
+	f.Advance(31s);  // the kill above is no longer hers to claim, and the budget is full again
+	f.fake->Deliver(1, KillReport(0x00031002));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT + 500.0f));
+	auto xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0] == XpBook::KILL_CREDIT);
+
+	// A kill already dead in the session is no kill of hers.
+	f.Advance(31s);
+	f.fake->Deliver(1, KillReport(0x00031002));
+	f.fake->Deliver(1, XpReport(100.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	CHECK(f.Logged("kill XP past their kills"));
+}
+
+TEST("server session: kill XP reported before its kill was taken waits for it")
+{
+	Fixture f;
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	REQUIRE(alice);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(1, XpReport(120.0f));
+	CHECK(XpOf(Settle(f, 2)).empty());
+	f.Advance(3s);
+	f.fake->Deliver(1, KillReport(0x00031003));
+	const auto xp = Decoded(Settle(f, 2), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0].xp == 120.0f);
+	CHECK(xp[0].playerId == alice->playerId);
+	CHECK(!f.Logged("kill XP past their kills"));
+}
+
 TEST("server session: shared XP is capped by the player's budget")
 {
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
-	f.fake->Deliver(1, XpReport(6000.0f));
-	f.fake->Deliver(1, XpReport(6000.0f));
-	f.fake->Deliver(1, XpReport(Protocol::MAX_XP_SHARE));
-	const auto xp = XpOf(Settle(f, 2));
-	REQUIRE(xp.size() >= 2);
-	CHECK(xp[0] == 6000.0f);
-	// The rest of the budget (plus what refilled in a moment, 1000 a second).
-	CHECK(xp[1] >= 4000.0f);
-	CHECK(xp[1] < 4500.0f);
-	float total = 0.0f;
-	for (const auto x : xp) {
-		total += x;
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+	for (std::uint32_t i = 0; i < 10; ++i) {
+		f.fake->Deliver(1, KillReport(0x00031100 + i));  // credit for far more than the budget
 	}
-	CHECK(total < Protocol::MAX_XP_SHARE + 500.0f);
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	f.fake->Deliver(1, XpReport(4000.0f));
+	auto xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 2);
+	CHECK(xp[0] == 4000.0f);
+	CHECK(xp[1] == XpBook::BUDGET - 4000.0f);  // the rest of the budget; the clock is held, so nothing refilled
+	// A second later, a tenth of the budget more.
+	f.Advance(1s);
+	f.fake->Deliver(1, XpReport(4000.0f));
+	xp = XpOf(Settle(f, 2));
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0] >= XpBook::BUDGET / 10.0f - 1.0f);
+	CHECK(xp[0] <= XpBook::BUDGET / 10.0f + 1.0f);
 }
 
 TEST("server session: shared XP reports are limited to a burst")
@@ -1312,13 +1474,15 @@ TEST("server session: shared XP reports are limited to a burst")
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, KillReport(0x00031200));
 	for (int i = 0; i < 15; ++i) {
 		f.fake->Deliver(1, XpReport(5.0f));
 	}
 	const auto xp = XpOf(Settle(f, 2));
 	// 10 at once, one more every half second.
-	CHECK(xp.size() >= 10);
-	CHECK(xp.size() <= 11);
+	CHECK(xp.size() == 10);
 }
 
 TEST("server session: XP from a connection without a hello is not shared")
@@ -1972,4 +2136,26 @@ TEST("server session file: a session saved with its plugin table carries on when
 	CHECK(std::ranges::contains(world[0].deadActors, B_NPC));
 	// In the host's game now, that NPC is 07000801.
 	CHECK(FormIds::Mapper(HelloWith("Host", after).plugins, tables[0].plugins).ToLocal(B_NPC) == 0x07000801u);
+}
+
+TEST("server session: the host's own game's kill XP is shared as a friend's is, by its kills")
+{
+	constexpr std::uint64_t HOST = 0x1111;
+	Server::Options         options;
+	options.hostIdentity = HOST;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", HOST));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(1, KillReport(0x00031301));
+	f.fake->Deliver(1, XpReport(XpBook::KILL_CREDIT));
+	f.fake->Deliver(1, XpReport(100.0f));  // no second kill
+	const auto xp = Decoded(Settle(f, 2), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(xp.size() == 1);
+	CHECK(xp[0].playerId == host->playerId);
+	CHECK(xp[0].xp == XpBook::KILL_CREDIT);
 }

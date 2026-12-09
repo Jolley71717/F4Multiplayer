@@ -20,6 +20,7 @@
 #include "game/MoveSync.h"
 #include "game/NetSim.h"
 #include "game/SaveGuard.h"
+#include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
 #include "game/StandInCalm.h"
 #include "game/StandInDraw.h"
@@ -29,7 +30,7 @@
 #include "game/StandInPipboy.h"
 #include "game/StandInSeat.h"
 #include "game/StandInSpace.h"
-#include "game/StandInYield.h"
+#include "game/StandInPass.h"
 #include "game/StateBuffer.h"
 
 #include "game/Face.h"
@@ -39,6 +40,7 @@
 #include "MainThread.h"
 #include "Text.h"
 #include "game/EffectTasks.h"
+#include "game/FriendBot.h"
 #include "game/Equipment.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
@@ -143,7 +145,9 @@ namespace RemotePlayers
 			std::optional<RE::NiPoint3> lastTarget;      // where the stand-in was put last frame
 			StandInHold::Check   hold;                   // frames it stood still somewhere else than put (net status)
 			StandInSpace::Away   away;                   // where their stand-in went as they came onto our very spot (see StandInSpace::Place)
-			StandInYield::State  yield;                  // their stand-in drawn aside while we are pressed against it (see StandInYield::Frame)
+			StandInPass::State   pass;                   // our player let through their stand-in (see StandInPass::Frame and Pass)
+			const RE::bhkCharacterController* passController = nullptr;  // the stand-in's character controller last seen; only compared
+			bool                 passOurs = false;       // we set the flag that lets characters through on it (see Pass)
 			Clock::time_point    holdLoggedAt{};
 			StandInCalm::Track   calm;                   // fights with us or another stand-in ended on it (see KeepCalm)
 			RE::ObjectRefHandle  original;               // our copy of their pre-placed frame, hidden while they wear theirs
@@ -238,7 +242,7 @@ namespace RemotePlayers
 		// is still under its id.
 		void LetGoOfLost(std::uint32_t a_id)
 		{
-			if (const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id); ref && SaveGuard::Placed(ref) && !lostOnWayOut.Has(a_id, ref)) {
+			if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id); ref && SaveGuard::Placed(ref) && !lostOnWayOut.Has(a_id, ref)) {
 				lostOnWayOut.Add(a_id, ref);
 				++lostKept;
 			}
@@ -260,6 +264,7 @@ namespace RemotePlayers
 		void Disable(Grave& a_grave, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
 		{
 			Release(a_grave, a_ref);
+			FriendBot::BeforeRefGoes(a_ref);  // first: the disable frees its AI process, which the player's package may still name
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
 			a_ref->Disable();
 			a_grave.disabledAt = a_now;
@@ -411,9 +416,12 @@ namespace RemotePlayers
 		std::uint32_t                         aheadFrames = 0;
 		// Frames a stand-in was drawn a body's room away from us instead of at its friend's spot, which was ours (StandInSpace).
 		std::uint32_t                         spacedFrames = 0;
-		// Times a stand-in stepped aside for our player pressed against it, and the frames one was drawn off its friend's spot for it (StandInYield).
-		std::uint32_t                         steppedAside = 0;
-		std::uint32_t                         asideFrames = 0;
+		// Times our player was let through a stand-in it pushed at, or one put inside its body, and the frames it was let
+		// through one (StandInPass). The let-through can be switched off for a test (dev `standinpass off`).
+		std::uint32_t                         passedPushed = 0;
+		std::uint32_t                         passedInside = 0;
+		std::uint32_t                         passFrames = 0;
+		std::atomic<bool>                     passOn{ true };
 
 		// The items we can put on a stand-in here (forms another game has but ours doesn't are skipped).
 		// A grenade or mine the owner holds: given to the stand-in (its replayed throw needs one in hand,
@@ -507,9 +515,11 @@ namespace RemotePlayers
 			return tag;
 		}
 
+		// The raw pointer outlives the handle's strong reference: in a save's work (SaveGuard::SaveWork, maybe on the save's own
+		// thread) it is held until the work ends, so DespawnAll's reads of it never meet it freed.
 		RE::Actor* GetActor(const RemotePlayer& a_player)
 		{
-			const auto ref = a_player.actor.get();
+			const auto ref = SaveGuard::HoldForWork(a_player.actor.get());
 			if (!ref || ref->IsDeleted()) {
 				return nullptr;
 			}
@@ -996,7 +1006,7 @@ namespace RemotePlayers
 			// no longer the suit they wear where they got into it.
 			if (a_now >= a_player.originalCheckAt) {
 				a_player.originalCheckAt = a_now + ORIGINAL_CHECK_INTERVAL;
-				const auto ref = original ? original.get() : RE::TESForm::GetFormByID<RE::TESObjectREFR>(namedHere);
+				const auto ref = original ? original.get() : SaveGuard::LookUp<RE::TESObjectREFR>(namedHere);
 				const auto facts = lent ? LentFactsOf(ref) : OriginalFactsOf(a_player, ref, !worn);
 				const auto choice = lent ? ArmorFrames::ChooseLentOriginal(a_player.powerArmorFrame, facts) :
 				                   worn ? ArmorFrames::ChooseOriginal(named, a_player.powerArmorFrame, facts) :
@@ -1403,7 +1413,7 @@ namespace RemotePlayers
 			const auto process = a_actor->currentProcess;
 			auto       switchFacts = SwitchFactsOf(a_player, a_actor, a_now, a_played);
 			// Not while it lies down for its downed friend (DownRules::StandInDown): it is switched in once it is up.
-			switchFacts.ready = has3D && process && process->processLevel <= 1 && !a_actor->IsDead(false) && !a_player.standInDown.Laid();
+			switchFacts.ready = has3D && process && process->processLevel <= 1 && !a_actor->IsDead(false) && !a_player.standInDown.Laid() && Equipment::ReadyForItems(a_actor, "power armor switch-in");
 			switchFacts.held = copy == ArmorFrames::Copy::kHold;
 			switch (ArmorFrames::ChooseSwitch(switchFacts)) {
 			case ArmorFrames::Switch::kIn:
@@ -1427,40 +1437,98 @@ namespace RemotePlayers
 			}
 		}
 
-		// Where a friend's stand-in is put this frame: their spot; a body's room to the side of our way while our player is
-		// pressed against it, until we are clear of their spot (StandInYield; a_follows: it follows their spot and both of us
-		// are on our feet); or a body's room out from us when that is ours
+		// The room a body takes on the ground between our player and this friend's stand-in: wider when either of us is in
+		// power armor (StandInSpace).
+		float ClearOf(const RemotePlayer& a_player, const RE::Actor* a_us)
+		{
+			return a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
+		}
+
+		// Where a friend's stand-in is put this frame: their spot, or a body's room out from us when that is ours
 		// (StandInSpace), wider when either of us is in power armor. Counted for net status while it is moved.
-		RE::NiPoint3 SpotOf(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_us, bool a_follows, Clock::time_point a_now)
+		RE::NiPoint3 SpotOf(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_us)
 		{
 			const RE::NiPoint3 at{ a_state.x, a_state.y, a_state.z };
 			if (!a_us) {
 				return at;
 			}
 			const auto& us = a_us->data.location;
-			const float clear = a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
-			// The movement input the game reads from our player: none while its controls are blocked.
-			const auto  controls = RE::PlayerControls::GetSingleton();
-			const auto  input = controls && !controls->blockPlayerInput ? controls->data.moveInputVec : RE::NiPoint2{};
-			const auto  aside = StandInYield::Frame(a_player.yield, { at.x, at.y, at.z },
-				{ .at = { us.x, us.y, us.z }, .heading = a_us->data.angle.z, .inputX = input.x, .inputY = input.y }, clear, a_follows, a_now);
-			if (a_player.yield.stepped) {
-				++steppedAside;
-				REX::INFO("RemotePlayers: player {}'s stand-in steps aside, {:.0f} units from their spot: our player pushed at it for {} ms without moving ({} so far)", a_player.id,
-					std::hypot(a_player.yield.wantX, a_player.yield.wantY), std::chrono::duration_cast<std::chrono::milliseconds>(StandInYield::WEDGED).count(), steppedAside);
-			} else if (a_player.yield.returned) {
-				REX::INFO("RemotePlayers: player {}'s stand-in goes back to where they stand", a_player.id);
-			}
-			const auto  spot = StandInSpace::Place(a_player.away, aside, a_state.heading, { us.x, us.y, us.z }, a_us->data.angle.z, clear);
+			const auto  spot = StandInSpace::Place(a_player.away, { at.x, at.y, at.z }, a_state.heading, { us.x, us.y, us.z }, a_us->data.angle.z, ClearOf(a_player, a_us));
 			if (spot.x == at.x && spot.y == at.y) {
 				return at;
 			}
-			if (StandInYield::Off(a_player.yield)) {
-				++asideFrames;
-			} else {
-				++spacedFrames;
-			}
+			++spacedFrames;
 			return { spot.x, spot.y, spot.z };
+		}
+
+		// The character controller's flag that lets other characters through it (Downed.cpp's CONTROLLER_BLEEDOUT: the
+		// engine's essential-down start sets it and its end takes it off, and its collision filter reads it, which is how a
+		// player walks through a downed companion).
+		constexpr std::uint32_t CONTROLLER_LETS_THROUGH = 1u << 27;
+
+		RE::bhkCharacterController* ControllerOf(RE::Actor* a_actor)
+		{
+			const auto process = a_actor->currentProcess;
+			return process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+		}
+
+		// Our player walks through a friend's stand-in it has pushed at for a while, or that is put inside its body
+		// (StandInPass): the engine's own way, that flag on the stand-in's character controller. Taken off again once we
+		// are clear of it. a_actor: the stand-in (none: only our side is kept); a_spot: where it is being put this frame.
+		void Pass(RemotePlayer& a_player, RE::Actor* a_actor, RE::PlayerCharacter* a_us, const RE::NiPoint3& a_spot, Clock::time_point a_now)
+		{
+			const auto controller = a_actor ? ControllerOf(a_actor) : nullptr;
+			if (controller != a_player.passController) {
+				a_player.passController = controller;  // a new one (a new 3D, its frame copy): nothing of ours on it
+				a_player.passOurs = false;
+			}
+			bool through = false;
+			if (a_us && passOn.load(std::memory_order_relaxed)) {
+				const auto& us = a_us->data.location;
+				// The nearer us of where it stands and where it is put this frame: either can be in our body.
+				const auto& stands = a_actor ? a_actor->data.location : a_spot;
+				const auto  drawn = stands.GetSquaredDistance(us) < a_spot.GetSquaredDistance(us) ? stands : a_spot;
+				// The movement input the game reads from our player: none while its controls are blocked.
+				const auto  controls = RE::PlayerControls::GetSingleton();
+				const auto  input = controls && !controls->blockPlayerInput ? controls->data.moveInputVec : RE::NiPoint2{};
+				through = StandInPass::Frame(a_player.pass, { drawn.x, drawn.y, drawn.z },
+					{ .at = { us.x, us.y, us.z }, .heading = a_us->data.angle.z, .inputX = input.x, .inputY = input.y }, ClearOf(a_player, a_us), a_now);
+				if (a_player.pass.began && a_player.pass.why == StandInPass::Why::kInside) {
+					++passedInside;
+					REX::INFO("RemotePlayers: player {}'s stand-in was put inside our player's body, {:.0f} units from our feet: our player is let through it, not pushed out ({} so far)", a_player.id,
+						std::hypot(drawn.x - us.x, drawn.y - us.y), passedInside);
+				} else if (a_player.pass.began) {
+					++passedPushed;
+					REX::INFO("RemotePlayers: our player pushed at player {}'s stand-in for {} ms: let through it ({} so far)", a_player.id,
+						std::chrono::duration_cast<std::chrono::milliseconds>(StandInPass::Pushed(a_player.pass, a_now)).count(), passedPushed);
+				} else if (a_player.pass.ended) {
+					REX::INFO("RemotePlayers: player {}'s stand-in is solid to our player again", a_player.id);
+				}
+			} else if (a_player.pass.through) {
+				StandInPass::Reset(a_player.pass);
+				REX::INFO("RemotePlayers: player {}'s stand-in is solid to our player again ({})", a_player.id, a_us ? "let-through switched off" : "no player of ours");
+			}
+			passFrames += through;
+			if (!controller) {
+				return;
+			}
+			const bool has = (controller->flags & CONTROLLER_LETS_THROUGH) != 0;
+			if (!has) {
+				a_player.passOurs = false;  // taken off (the end of a down of its own): nothing of ours on it now
+			}
+			const bool down = a_actor->IsDead(false) || a_player.standInDown.Laid() || a_player.downed;
+			switch (StandInPass::FlagDo(through, has, a_player.passOurs, down)) {
+			case StandInPass::Flag::kSet:
+				controller->flags |= CONTROLLER_LETS_THROUGH;
+				a_player.passOurs = true;
+				break;
+			case StandInPass::Flag::kClear:
+				controller->flags &= ~CONTROLLER_LETS_THROUGH;
+				a_player.passOurs = false;
+				break;
+			case StandInPass::Flag::kLeave:
+				break;
+			}
 		}
 
 		// While the friend stands still, their stand-in should be found each frame where it was put the frame
@@ -1567,7 +1635,7 @@ namespace RemotePlayers
 				candidates.push_back({ .id = a_ref->GetFormID(), .base = base ? base->GetFormID() : 0, .x = at.x, .y = at.y, .z = at.z, .usable = UsableSeat(a_ref, a_actor) });
 			};
 			if (seat.ref != 0) {
-				if (const auto named = RE::TESForm::GetFormByID<RE::TESObjectREFR>(seat.ref)) {
+				if (const auto named = SaveGuard::LookUp<RE::TESObjectREFR>(seat.ref)) {
 					add(named);
 				}
 			}
@@ -1581,7 +1649,7 @@ namespace RemotePlayers
 				});
 			}
 			const auto picked = StandInSeat::Pick(seat, candidates);
-			const auto ref = picked ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*picked) : nullptr;
+			const auto ref = picked ? SaveGuard::LookUp<RE::TESObjectREFR>(*picked) : nullptr;
 			if (!ref) {
 				++a_player.seatLooks;
 				return {};
@@ -1754,6 +1822,120 @@ namespace RemotePlayers
 			a_player.faceWatch = {};  // the next one is watched afresh
 		}
 
+		// Before a save, what stays in the world through it, drawn as it is, and kept out of it all the same (see
+		// SaveGuard::KeepThroughSave, ThroughSave.h): taken out and placed anew, a friend vanished for about two seconds at every
+		// save. Counted (standInsKept=, framesKept=, notKept=, npcCopiesNotKept=).
+		std::uint32_t standInsKept = 0;      // stand-ins kept so, with their frame copies and lights
+		std::uint32_t framesKept = 0;        // parked frame copies kept so
+		std::uint32_t notKept = 0;           // stand-ins taken out all the same: seated, talking, a frame someone else is in, no cell
+		std::uint32_t npcCopiesNotKept = 0;  // living copies of friends' NPCs taken out all the same: in a frame, seated, talking
+
+		ThroughSave::Copy CopyFacts(RE::TESObjectREFR* a_ref)
+		{
+			const bool there = a_ref && !a_ref->IsDeleted();
+			return { .there = there,
+				.disabled = there && a_ref->IsDisabled(),
+				.anchored = there && a_ref->GetParentCell() && SaveGuard::Anchored(a_ref),
+				.ours = there && a_ref->IsCreated() && SaveGuard::Placed(a_ref) };
+		}
+
+		// What decides whether an actor of ours (a stand-in, a copy of a friend's NPC) stays through the save
+		// (ThroughSave::Stays). framesStay is left as true: a stand-in's caller judges its friend's frames.
+		ThroughSave::Actor ActorFacts(RE::Actor* a_actor)
+		{
+			const auto copy = CopyFacts(a_actor);
+			return { .there = copy.there,
+				.disabled = copy.disabled,
+				.anchored = copy.anchored,
+				.ours = copy.ours,
+				.seated = copy.there && static_cast<bool>(Puppets::FurnitureOf(a_actor)),
+				.talking = copy.there && Dialogue::Holds(a_actor),
+				.inFrame = copy.there && (Equipment::InPowerArmor(a_actor) || static_cast<bool>(Equipment::PowerArmorFrameOf(a_actor))) };
+		}
+
+		// A frame copy of the friend's that may stay through the save (ThroughSave::Stays(Frame)): none, or ours to bury
+		// (nobody else in it, nobody sent out of it), in a cell, and switched on unless it is the one a_holder (the stand-in
+		// kept with it) wears: the engine disables a worn frame, and it has no 3D of its own then. a_holder is not counted as
+		// someone in it.
+		ThroughSave::Frame FrameFacts(RE::TESObjectREFR* a_frame, RE::Actor* a_holder)
+		{
+			const auto copy = CopyFacts(a_frame);
+			return { .there = copy.there,
+				.disabled = copy.disabled,
+				.anchored = copy.anchored,
+				.ours = copy.ours,
+				.wornByHolder = copy.there && a_holder && Equipment::PowerArmorFrameOf(a_holder).get() == a_frame,
+				.free = copy.there && LeaveOf(a_frame, a_holder) == FriendFrame::Leave::kBury };
+		}
+
+		bool FrameStays(RE::TESObjectREFR* a_frame, RE::Actor* a_holder)
+		{
+			return !a_frame || ThroughSave::Stays(FrameFacts(a_frame, a_holder));
+		}
+
+		// The friend's stand-in, the frame it is in, their frame copy and their light stay through the save: true when all of
+		// them do (none is taken out then). False when any can't (DeleteActor takes them all out, as before a load).
+		bool KeepThroughSave(RemotePlayer& a_player)
+		{
+			Refresh(a_player.frame, a_player.id, "frame copy");  // one the engine unloaded is forgotten, its record dropped
+			const auto actor = GetActor(a_player);
+			if (!actor) {
+				return false;
+			}
+			const auto worn = Equipment::PowerArmorFrameOf(actor);
+			const auto frame = a_player.frame.get();
+			const auto light = a_player.light.get();
+			auto       standIn = ActorFacts(actor);
+			const bool wornStays = FrameStays(worn.get(), actor);
+			const bool frameStays = FrameStays(frame.get(), actor);
+			const bool lightStays = !light || ThroughSave::Stays(CopyFacts(light.get()));
+			standIn.framesStay = wornStays && frameStays && lightStays;
+			if (!ThroughSave::Stays(ThroughSave::Holder::kStandIn, standIn)) {
+				++notKept;
+				REX::INFO("RemotePlayers: player {}'s stand-in {:08X} is taken out for the save (disabled={} in a cell={} ours={} seated={} talking={} worn frame stays={} frame copy stays={} light stays={})",
+					a_player.id, actor->GetFormID(), standIn.disabled, standIn.anchored, standIn.ours, standIn.seated, standIn.talking, wornStays, frameStays, lightStays);
+				for (const auto& ref : { worn, frame }) {
+					if (ref && !FrameStays(ref.get(), actor)) {
+						const auto facts = FrameFacts(ref.get(), actor);
+						REX::INFO("RemotePlayers: player {}'s frame copy {:08X} can't stay (there={} disabled={} in a cell={} ours={} worn by the stand-in={} nobody else in it={})", a_player.id,
+							ref->GetFormID(), facts.there, facts.disabled, facts.anchored, facts.ours, facts.wornByHolder, facts.free);
+					}
+				}
+				return false;
+			}
+			// The stand-in first: should it not be kept, nothing is, and all of it goes.
+			if (!SaveGuard::KeepThroughSave(actor)) {
+				++notKept;
+				return false;
+			}
+			// One of the rest not kept (the book full) would be saved: everything goes then, as before (the stand-in kept a
+			// moment ago keeps the flag until the save is written, deleted only after it, as a stand-in taken out always is).
+			for (const auto& ref : { worn, frame, light }) {
+				if (ref && !SaveGuard::KeepThroughSave(ref.get())) {
+					++notKept;
+					REX::WARN("RemotePlayers: player {}'s {:08X} could not be kept through the save; their stand-in and its copies are taken out for it", a_player.id, ref->GetFormID());
+					return false;
+				}
+			}
+			++standInsKept;
+			return true;
+		}
+
+		// Their parked frame copy stays through the save, when nobody else is in it: true if it does (or there is none).
+		bool KeepParkedThroughSave(RemotePlayer& a_player)
+		{
+			Refresh(a_player.parkedCopy, a_player.id, "parked frame copy");  // one the engine unloaded is forgotten, its record dropped
+			const auto copy = a_player.parkedCopy.get();
+			if (!copy) {
+				return true;
+			}
+			if (!FrameStays(copy.get(), nullptr) || !SaveGuard::KeepThroughSave(copy.get())) {
+				return false;
+			}
+			++framesKept;
+			return true;
+		}
+
 		// They are out of their armor and the stand-in is still in its frame (ArmorFrames::Switch::kOut): the stand-in goes
 		// with that frame (see ArmorFrames for why it is not switched out), a fresh one is placed out of armor at once, and a
 		// copy of the frame is left where the old one stood, drawn a while (ArmorFrames::ChooseCopy).
@@ -1816,7 +1998,7 @@ namespace RemotePlayers
 			if (a_parked.ref == 0) {
 				return Spawns::FrameCopyAt(a_owner, a_parked, ArmorFrames::ORIGINAL_RADIUS);
 			}
-			const auto ourFrame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_parked.ref);
+			const auto ourFrame = SaveGuard::LookUp<RE::TESObjectREFR>(a_parked.ref);
 			if (!ourFrame || ourFrame->IsDeleted() || ourFrame->IsDisabled() || ourFrame->IsCreated()) {
 				return false;
 			}
@@ -2331,6 +2513,11 @@ namespace RemotePlayers
 		return !players.empty();
 	}
 
+	bool Has(std::uint32_t a_id)
+	{
+		return a_id != 0 && players.contains(a_id);
+	}
+
 	std::string NameOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -2404,16 +2591,28 @@ namespace RemotePlayers
 		return npc && !npc->IsUnique();
 	}
 
-	void DespawnAll()
+	void DespawnAll(bool a_save)
 	{
 		// A frame of ours hidden while a friend wears theirs stays hidden: only its 3D was touched, which no save keeps.
 		// Shown here, it stood in the world again until the next check put it away, and counted as hidden anew.
+		// Before a save, a stand-in that can stays where it is, with its frame copies and light, kept out of the save all the
+		// same (KeepThroughSave); the others go as before a load, and are placed again after the save.
 		despawning = true;
+		std::uint32_t kept = 0;
 		for (auto& [id, player] : players) {
-			DeleteActor(player);
-			DeleteParked(player);  // placed again after the save, where their frame still stands
+			if (a_save && KeepThroughSave(player)) {
+				++kept;
+			} else {
+				DeleteActor(player);
+			}
+			if (!a_save || !KeepParkedThroughSave(player)) {
+				DeleteParked(player);  // placed again after the save, where their frame still stands
+			}
 		}
 		despawning = false;
+		if (a_save && !players.empty()) {
+			REX::INFO("RemotePlayers: {} of {} friend(s)' stand-ins stay in the world through the save, kept out of it", kept, players.size());
+		}
 		// A copy someone was being sent out of: buried now if they are out (an empty one is never saved), else kept as it
 		// is and saved with them, the frame they wear.
 		BuryWaitedOut();
@@ -2498,6 +2697,39 @@ namespace RemotePlayers
 		return std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return is(a_grave.actor, a_grave.id); }) ||
 		       std::ranges::any_of(deleting, [&](const Deleting& a_deleting) { return is(a_deleting.ref, a_deleting.id); }) ||
 		       lostOnWayOut.Has(id, a_ref);
+	}
+
+	bool KeepCopyThroughSave(RE::TESObjectREFR* a_ref)
+	{
+		// An actor is judged as one (KeepNpcCopyThroughSave), never as a plain copy.
+		if (!a_ref || a_ref->As<RE::Actor>() || !ThroughSave::Stays(CopyFacts(a_ref))) {
+			return false;
+		}
+		// A frame copy stays only when nobody else is in it and nobody is being sent out of it, as for a friend's own (see
+		// Discard: the others are left or waited on, never buried).
+		if (Equipment::IsPowerArmorFrame(a_ref->GetObjectReference()) && !FrameStays(a_ref, nullptr)) {
+			return false;
+		}
+		return SaveGuard::KeepThroughSave(a_ref);
+	}
+
+	bool KeepNpcCopyThroughSave(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		const auto facts = ActorFacts(a_actor);
+		if (!ThroughSave::Stays(ThroughSave::Holder::kNpcCopy, facts)) {
+			++npcCopiesNotKept;
+			REX::INFO("RemotePlayers: our copy {:08X} of a friend's NPC is taken out for the save (there={} disabled={} in a cell={} ours={} seated={} talking={} in a frame={})",
+				a_actor->GetFormID(), facts.there, facts.disabled, facts.anchored, facts.ours, facts.seated, facts.talking, facts.inFrame);
+			return false;
+		}
+		if (!SaveGuard::KeepThroughSave(a_actor)) {
+			++npcCopiesNotKept;
+			return false;
+		}
+		return true;
 	}
 
 	void Discard(RE::ObjectRefHandle a_ref, Clock::time_point a_placedAt)
@@ -2786,7 +3018,7 @@ namespace RemotePlayers
 			});
 			// Left as it is until its 3D is back (FriendFrame::Settling).
 			std::erase_if(settling, [&](const auto& a_entry) {
-				const auto frame = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_entry.first);
+				const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(a_entry.first);
 				const bool back = !frame || frame->IsDeleted() || frame->Get3D() != nullptr;
 				return !FriendFrame::Settling(back, a_now - a_entry.second);
 			});
@@ -3075,18 +3307,41 @@ namespace RemotePlayers
 
 	std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id)
 	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return PositionIn(a_id, player ? player->GetParentCell() : nullptr);
+	}
+
+	std::optional<RE::NiPoint3> PositionIn(std::uint32_t a_id, RE::TESObjectCELL* a_cell, std::string* a_why)
+	{
+		const auto say = [&](const char* a_text) {
+			if (a_why) {
+				*a_why = a_text;
+			}
+		};
 		const auto it = players.find(a_id);
-		if (it == players.end() || it->second.states.snapshots.empty() || it->second.place.beyond) {
+		if (it == players.end()) {
+			say("not in the session");
 			return std::nullopt;
 		}
-		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto cell = player ? player->GetParentCell() : nullptr;
-		if (!cell) {
+		if (it->second.states.snapshots.empty()) {
+			say("no state of theirs yet");
+			return std::nullopt;
+		}
+		if (it->second.place.beyond) {
+			say("somewhere our game lacks");
+			return std::nullopt;
+		}
+		if (!a_cell) {
+			say("no cell to compare with");
 			return std::nullopt;
 		}
 		const auto& last = it->second.states.snapshots.back().state;
-		const bool here = cell->IsInterior() ? last.cell == cell->GetFormID() : (cell->worldSpace && last.worldspace == cell->worldSpace->GetFormID());
+		const bool here = a_cell->IsInterior() ? last.cell == a_cell->GetFormID() : (a_cell->worldSpace && last.worldspace == a_cell->worldSpace->GetFormID());
 		if (!here) {
+			if (a_why) {
+				*a_why = a_cell->IsInterior() ? std::format("in cell {:08X}, not {:08X}", last.cell, a_cell->GetFormID()) :
+				                                std::format("in worldspace {:08X} cell {:08X}, not the worldspace's {:08X}", last.worldspace, last.cell, a_cell->worldSpace ? a_cell->worldSpace->GetFormID() : 0);
+			}
 			return std::nullopt;
 		}
 		return RE::NiPoint3{ last.x, last.y, last.z };
@@ -3117,7 +3372,7 @@ namespace RemotePlayers
 		// unless it is waited on again (our player kept out of it, the companion sent out, the copy buried once they are out).
 		// Only what that save's co-save says, and only when the id still names that frame.
 		for (const auto& kept : std::exchange(keptLoaded, {})) {
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(kept.id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(kept.id);
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (!ref || !players.contains(kept.owner) || !FriendFrame::SameCopy(kept.base, base ? base->GetFormID() : 0, ref->IsCreated(), ref->IsDeleted()) ||
 				!Equipment::IsPowerArmorFrame(base)) {
@@ -3419,6 +3674,34 @@ namespace RemotePlayers
 			unseenRebuilds, unseenReplaced, unseenPlain, unseenKept);
 	}
 
+	std::string SetPassTest(std::string_view a_mode)
+	{
+		if (a_mode == "on") {
+			passOn = true;
+		} else if (a_mode == "off") {
+			passOn = false;  // each stand-in's flag of ours comes off on its next frame (Pass)
+		} else if (!a_mode.empty()) {
+			return "usage: standinpass [on|off]";
+		}
+		const auto  us = RE::PlayerCharacter::GetSingleton();
+		const auto  now = Clock::now();
+		std::string out = std::format("standinpass: {} letThrough={} inside={} frames={}", passOn ? "on" : "off", passedPushed, passedInside, passFrames);
+		for (auto& [id, player] : players) {
+			const auto actor = GetActor(player);
+			const auto controller = actor ? ControllerOf(actor) : nullptr;
+			out += std::format("; player {}: through={}{} pushedMs={} flag={} ours={}", id, player.pass.through,
+				player.pass.why == StandInPass::Why::kInside ? "(inside)" : player.pass.why == StandInPass::Why::kPushed ? "(pushed)" : "",
+				std::chrono::duration_cast<std::chrono::milliseconds>(StandInPass::Pushed(player.pass, now)).count(),
+				controller ? ((controller->flags & CONTROLLER_LETS_THROUGH) != 0 ? "on" : "off") : "none", player.passOurs);
+			if (actor && us) {
+				const auto& a = actor->data.location;
+				const auto& b = us->data.location;
+				out += std::format(" apart={:.1f} dz={:.1f}", std::hypot(a.x - b.x, a.y - b.y), a.z - b.z);
+			}
+		}
+		return out;
+	}
+
 	void Update()
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -3613,10 +3896,7 @@ namespace RemotePlayers
 			}
 			// Their spot, unless it is ours: never through our own body (StandInSpace). Placed, followed by its frame copy, checked
 			// for holding still and put there each frame from this.
-			// It steps aside for us only while it follows their spot and both of us are on our feet (StandInYield).
-			const bool follows = actor && player && !loading && !remote.downed && !remote.seat && !remote.seatHeld && !Downed::IsDown() &&
-			                     !StandInSeat::InFurniture(static_cast<std::int32_t>(player->DoGetSitSleepState()));
-			const auto spot = SpotOf(remote, *state, player, follows, now);
+			const auto spot = SpotOf(remote, *state, player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;
@@ -3783,12 +4063,13 @@ namespace RemotePlayers
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
 			}
 
+			// Its switch into its frame still under way: its 3D is being swapped.
+			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
+			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Down in their game: lying where they lie here too, in or out of its frame, and up again when they are
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
 			// frame, then be switched in lying), nor in furniture.
 			{
-				const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
-				                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 				const bool ready = actor->Get3D() != nullptr && !switching && !remote.seatHeld && !Puppets::FurnitureOf(actor);
 				const bool lying = DownRules::IsDownState(LifeState(actor));
 				const auto& down = remote.standInDown;
@@ -3835,7 +4116,7 @@ namespace RemotePlayers
 			const bool inArmor = Equipment::InPowerArmor(actor);
 			const auto dress = ArmorFrames::ChooseDress(inArmor, inArmor && OnArmorSkeleton(remote, actor, playedNow));
 			const auto shown = [&] { return dress == ArmorFrames::Dress::kArmor ? Kept(Equipment::Read(actor), dress) : Equipment::Read(actor); };
-			const auto dressing = StandInGear::Dress(remote.gear, dress, actor->Get3D() != nullptr, now, HandWeapon,
+			const auto dressing = StandInGear::Dress(remote.gear, dress, actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
 				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Kept(a_worn, dress)), HandWeapon); });
 			switch (dressing.put) {
 			case StandInGear::Put::kApply:
@@ -3897,6 +4178,8 @@ namespace RemotePlayers
 			}
 
 			KeepCalm(remote.calm, remote.id, actor, player, now);
+			// Our player let through it while held by it or with it put inside our body (StandInPass).
+			Pass(remote, actor, player, spot, now);
 
 			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
 			auto path = sampled->path;
@@ -3915,6 +4198,7 @@ namespace RemotePlayers
 				.flags = state->flags,
 				.path = path,
 				.rate = RealTime::PlayerRate(remote.id),
+				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
 			});
 		}
 		// Each friend near us, shown or not: after the pass above, whichever way it left them (StandInDraw.h).
@@ -3969,10 +4253,12 @@ namespace RemotePlayers
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {
 				armor += std::format(" menu={} pipboyRaises={} lowers={} raised={}", remote.menu, remote.pipboy.raises, remote.pipboy.lowers, remote.pipboy.raised);
 			}
-			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f}{}]",
+			// Moving, found elsewhere than its last update put it (Puppets::EngineMovesOf): the engine moved it between our updates.
+			const auto moves = actor ? Puppets::EngineMovesOf(actor) : Puppets::EngineMoves{};
+			out += std::format("{}[{} '{}' puppet={:08X} x={:.0f} y={:.0f} cell={:08X} ws={:08X} gapMs={} delayMs={} pa={}/{} frame={:08X} offSpot={}/{} worst={:.1f} engineMoved={}/{} movedWorst={:.1f}{}]",
 				out.empty() ? "" : " ", id, remote.name, actor ? actor->GetFormID() : 0,
 				last.x, last.y, last.cell, last.worldspace, gap, static_cast<int>(remote.states.delay * 1000.0f), remote.powerArmorOn, remote.inPowerArmor, remote.powerArmorFrame,
-				remote.hold.off, remote.hold.frames, remote.hold.worst, armor);
+				remote.hold.off, remote.hold.frames, remote.hold.worst, moves.moved, moves.frames, moves.worst, armor);
 		}
 		if (originalsHidden) {
 			out += std::format(" originalsHidden={}", originalsHidden);
@@ -4003,8 +4289,8 @@ namespace RemotePlayers
 		}
 		if (movingFrames) {
 			out += std::format(" held={}/{} ahead={}", heldFrames, movingFrames, aheadFrames);
-			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
-				graveyard.size(), flushedBeforeSave);
+			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
+				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
 				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
 			}
@@ -4015,8 +4301,8 @@ namespace RemotePlayers
 		if (spacedFrames) {
 			out += std::format(" spaced={}", spacedFrames);
 		}
-		if (steppedAside) {
-			out += std::format(" steppedAside={} asideFrames={}", steppedAside, asideFrames);
+		if (passedPushed || passedInside) {
+			out += std::format(" letThrough={} letThroughInside={} letThroughFrames={}", passedPushed, passedInside, passFrames);
 		}
 		if (equipmentFixesTotal) {
 			out += std::format(" gearFixes={}", equipmentFixesTotal);

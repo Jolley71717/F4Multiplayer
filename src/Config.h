@@ -40,6 +40,10 @@ namespace Config
 		std::size_t   maxPlayers = 4;
 		std::string   password;
 
+		// sAllowedAddresses, hosting: the only addresses that may join over UDP (Server::Options::allowedAddresses, IPv4
+		// addresses and ranges). Empty = every address. Steam friends and this PC are never kept out. Host controls edit it.
+		std::string allowedAddresses;
+
 		// When hosting: players can hurt each other.
 		bool friendlyFire = false;
 
@@ -82,6 +86,11 @@ namespace Config
 		// (game/VatsTargetRules.h). Shooting a friend without VATS is as before. Off: VATS treats a stand-in as any NPC.
 		bool vatsSkipsFriends = true;
 
+		// Your own (not the host's): VATS never targets a friend's companion (Dogmeat, Codsworth, Ada or any other the
+		// server says follows another player), unless it is hostile to you (game/VatsTargetRules.h). Your own companion is
+		// never a VATS target anyway (the game's rule). Off: VATS can pick a friend's companion like any NPC.
+		bool vatsSkipsFriendsCompanions = true;
+
 		// Turn vsync off during loading screens so they finish faster.
 		bool fastLoading = true;
 
@@ -114,12 +123,18 @@ namespace Config
 		// name beside them (bFriendsOnMapNames).
 		bool friendsOnMap = true;
 		bool friendsOnMapNames = true;
+		// The size of a friend's mark and name there, against the map's own markers (fFriendsOnMapScale, 0.25 to 3; 1.6
+		// up to 0.24.0, when they covered our own arrow). Our own arrow is drawn over them whatever the size.
+		float friendsOnMapScale = 1.0f;
 
 		// Follow the first player's (the host's) time of day and weather.
 		bool syncTime = true;
 
 		// When hosting: the shared world is saved to disk and carried on next time (same load order).
 		bool saveSession = true;
+
+		// bDirectJoin: hosting with Steam, friends can also join with this PC's address (UDP iPort). Off: only Steam friends.
+		bool directJoin = false;
 
 		// bSpokenLines: the lines a friend's NPCs and a friend's own character say are heard, in the
 		// speaker's recorded voice, from your copy of the speaker (a plain sound there, never the
@@ -216,6 +231,15 @@ namespace Config
 		// hooks out when something goes wrong (bSharedRolls).
 		bool sharedRolls = true;
 
+		// Not a host's rule: at a settlement the host owns, your own pieces built before the session are put away for the session
+		// (hidden, solid unless bPutAwayWalkThrough, never deleted, moved or disabled: PutAway.h), so the host's version of it is the one in the way
+		// of nothing. Off: both versions stand superimposed, as before (bPutAwayOwnSettlements).
+		bool putAwayOwnSettlements = true;
+		// ...and, with the one above, also walk-through: their collision is switched off too. Off by default: a loose object resting on
+		// one (a mug on a table) then falls, and where it lands is saved in your game (measured on the rig). Off, the pieces are
+		// hidden but stay solid (bPutAwayWalkThrough).
+		bool putAwayWalkThrough = false;
+
 		// Not a host's rule: in a session, the game's tutorial hints (its help messages) stay hidden (bShowTutorials).
 		bool hideTutorials = true;
 
@@ -226,6 +250,16 @@ namespace Config
 		// where they can reach it: they wear your pieces and core, and it comes back to you where they get out, with the
 		// wear they put on it (FrameLoans). Off: your frames are yours alone.
 		bool lendPowerArmor = true;
+
+		// The host's rule (bPerPlayerLoot; Protocol::SessionRules::perPlayerLoot, in the welcome): every player loots on their
+		// own. In a session hosted with it, no game reports its player's moves at a holder shared storage doesn't keep and no
+		// player built (a chest, a corpse, a home's or a settlement's container while shared storage is off: LootSync's
+		// PerPlayerHolder, judged by what every game knows alike) or in the world (loose items and plants), nor applies
+		// friends' moves and emptyings there, so each game keeps its own copy of the loot. Containers players built, shared
+		// storage, gifts (Drops), quests, doors, terminals, locks and kills sync as before. Only the host's
+		// value counts: a friend's own is never read in a session (WorldSync takes the welcome's), so the whole session runs
+		// one loot model; one player's switch would otherwise split everyone's loot.
+		bool perPlayerLoot = false;
 
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
@@ -238,6 +272,11 @@ namespace Config
 		// A crash to desktop is written up before the game closes (CrashReport.h): what the exception was and where,
 		// module+offset only, to F4Multiplayer-crash-<date>_<time>.txt next to the log and to the log (bCrashReport).
 		bool crashReport = true;
+
+		// The mod's calls into Windows' network and timer functions, and Steam's, go through the call guard
+		// (common/CallGuard.h): a register one of them changes and does not put back, which crashed a player's network
+		// thread, is put back and logged (bCallGuard). Off only to rule the guard out.
+		bool callGuard = true;
 
 		// What the log holds (sLogLevel): "info" (the default) or "debug", which adds the friend scans (by
 		// alias) and the lines characters say. HUD messages name players and are never logged. Applied by
@@ -260,4 +299,11 @@ namespace Config
 	// the rest of the file, comments included, stays as the player left it). Main thread only.
 	Settings& Mutable();
 	bool      Write(std::string_view a_key, std::string_view a_value);
+
+	// The addresses joined from the menu, newest first (at most five), kept in a file of their own beside the settings
+	// file (F4Multiplayer_recent.txt), not in it: sharing the ini never shares an address. No password is kept anywhere,
+	// and none is rejoined at the next start. Main thread only. The log says only how many.
+	const std::vector<std::string>& RecentAddresses();
+	void                            RememberAddress(std::string_view a_address);
+	void                            ForgetAddresses();
 }

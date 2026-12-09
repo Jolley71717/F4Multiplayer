@@ -1442,6 +1442,56 @@ public static class MoveScan
     }
 }
 
+// The shared quests' stages that put an image-space effect on the player's screen (-Imods): a stage whose fragment, a
+// script function it calls, a stage it sets or a scene it starts (walked as -Moves walks them, MoveScan.Walk with Scenes)
+// applies an ImageSpaceModifier (Apply, ApplyCrossFade, PopTo) or puts the HUD in memory mode
+// (Game.SetInsideMemoryHUDMode(true)). One that is timed fades by itself; one that holds (Kellogg's memory's PausedImod,
+// which only MQ203Script.PauseMemoryScenes(false) and FinishQuest remove) stays on until a script removes it, and a
+// friend's game that runs the stage but never the memory's way out keeps it for good: StageRules.h's SOLO rows (a
+// memory's way in and its own stages) were checked against this list, and tests/StageRulesTests.cpp holds what it found.
+// One line per stage: file, quest, stage, quest name, the first chain found to an effect. Over-counted where a branch is
+// decided at run time (DLC03:MQ04Script.EnterVR(false) applies its exit effect only where VRActive); what it does not see
+// is as -Moves (a scene started by dialogue or a package, a call through an untyped variable).
+public static class ImodScan
+{
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+
+    static string Direct(List<GearScan.Instr> a_code)
+    {
+        foreach (var i in a_code)
+        {
+            if (i.Op == 23 && i.Args.Count > 1 && (Is(i.Args[0], "Apply") || Is(i.Args[0], "ApplyCrossFade") || Is(i.Args[0], "PopTo")))
+                return i.Args[0] + " " + i.Args[1].Replace("::", "").Replace("_var", "");
+            if (i.Op == 25 && i.Args.Count > 3 && Is(i.Args[0], "game") && Is(i.Args[1], "SetInsideMemoryHUDMode") && Is(i.Args[3], "True"))
+                return "SetInsideMemoryHUDMode(true)";
+        }
+        return null;
+    }
+
+    public static string Run(string data)
+    {
+        MoveScan.Load(data);
+        var walk = new MoveScan.Walk { Direct = Direct, Scenes = true };
+        var lines = new SortedSet<string>();
+        for (int file = 0; file < MoveScan.perFile.Count; file++)
+        {
+            foreach (var quest in MoveScan.perFile[file].Values)
+            {
+                if (QuestScan.Shared(quest, file) == "not shared") continue;
+                foreach (var st in MoveScan.Fragments(file, quest.Id).Keys)
+                {
+                    var why = walk.Stage(file, quest, st);
+                    if (why != null) lines.Add(string.Format("{0} {1:X6} {2,5} {3,-34} {4}", file, quest.Id & 0xFFFFFF, st, quest.Edid, why));
+                }
+            }
+        }
+        var sb = new StringBuilder();
+        foreach (var l in lines) sb.AppendLine(l);
+        sb.AppendLine(string.Format("# {0} shared stages put an image-space effect on the screen", lines.Count));
+        return sb.ToString();
+    }
+}
+
 // The enable parents (a reference some placed reference names in its XESP) that a script of the game's own turns off
 // somewhere: what src/game/DisabledParents.h holds (tools/questscan.ps1 -DisabledParents writes it). Read from the
 // official plugins found (Fallout4.esm and the add-ons) and their script archives. A script turns a reference off when
@@ -2495,6 +2545,26 @@ public static class ParentScan
         h.AppendLine();
         h.AppendLine("\t// How many entries the scan wrote (tests/EnableChainTests.cpp checks PARENTS against it: an entry added or lost by hand shows).");
         h.AppendLine("\tinline constexpr std::size_t SCANNED = " + table.Count + ";");
+        // The parents only their own reset script turns off: every reason found is one of the reset scripts on the parent
+        // itself (EnableChain::Link::resetOnly lets them be switched on: the next reset of the cell turns them off again).
+        var resetScript = new System.Text.RegularExpressions.Regex("^[A-Z]{4} [^:]+: (DefaultDisableRefOnLoadOrReset|defaultDisableOnResetIfLocWasCleared) on itself$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var resets = table.Where(id => why[id].All(w => resetScript.IsMatch(w))).ToList();
+        h.AppendLine();
+        h.AppendLine("\t// The parents of PARENTS that only their own reset script turns off (DefaultDisableRefOnLoadOrReset,");
+        h.AppendLine("\t// defaultDisableOnResetIfLocWasCleared, attached to the parent itself), no quest, scene or other script: a trigger's");
+        h.AppendLine("\t// ambush that is off again at the next reset of its cell (the ghouls of Boston Airport's subway, DN165_GhoulEnableMarker_Subway).");
+        h.AppendLine("\t// Switching one on changes nothing of a story (EnableChain::Link::resetOnly). Sorted as PARENTS.");
+        h.AppendLine("\tinline constexpr Entry RESETS[] = {");
+        foreach (var id in resets)
+        {
+            Ref r; refs.TryGetValue(id, out r);
+            var edid = r != null && r.Edid.Length > 0 ? r.Edid : "(no editor id)";
+            h.AppendLine(string.Format("\t\t{{ {0}, 0x{1:X6} }},  // {2}: {3}, {4} children ({6} actors); {5}", id >> 24, id & 0xFFFFFF, edid, r != null && (r.Flags & 0x800) != 0 ? "off" : "on", children[id], why[id][0], actors.ContainsKey(id) ? actors[id] : 0));
+        }
+        h.AppendLine("\t};");
+        h.AppendLine();
+        h.AppendLine("\t// How many of them the scan wrote.");
+        h.AppendLine("\tinline constexpr std::size_t RESETS_SCANNED = " + resets.Count + ";");
         h.AppendLine();
         h.AppendLine("\t// The index in FILES of a plugin's file name (any case), or FILES.size().");
         h.AppendLine("\tconstexpr std::size_t FileIndex(std::string_view a_file)");
@@ -2526,6 +2596,18 @@ public static class ParentScan
         h.AppendLine("\t\tconst Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };");
         h.AppendLine("\t\tconst auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };");
         h.AppendLine("\t\treturn std::ranges::binary_search(PARENTS, key, less);");
+        h.AppendLine("\t}");
+        h.AppendLine();
+        h.AppendLine("\t// Whether the reference a_id that the plugin a_file made is one only its own reset script turns off (RESETS).");
+        h.AppendLine("\tconstexpr bool OnlyReset(std::string_view a_file, std::uint32_t a_id)");
+        h.AppendLine("\t{");
+        h.AppendLine("\t\tconst auto file = FileIndex(a_file);");
+        h.AppendLine("\t\tif (file == FILES.size()) {");
+        h.AppendLine("\t\t\treturn false;");
+        h.AppendLine("\t\t}");
+        h.AppendLine("\t\tconst Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };");
+        h.AppendLine("\t\tconst auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };");
+        h.AppendLine("\t\treturn std::ranges::binary_search(RESETS, key, less);");
         h.AppendLine("\t}");
         h.AppendLine("}");
         return new Result { Header = h.ToString().Replace("\r\n", "\n").Replace("\n", "\r\n"), Report = report.ToString(), Count = table.Count };
@@ -3420,6 +3502,8 @@ public static class OrderScan
         new Next { Quest = "RR301", From = 210, To = 200, Stages = new int[0], Why = "nothing between" },
         new Next { Quest = "V81_00_Intro", From = 300, To = 55, Stages = new int[0], Why = "100 and 200 (the quest accepted, the cores found) come before 300 or not at all" },
         new Next { Quest = "Inst307", From = 85, To = 36, Stages = new int[0], Why = "37 to 80 (the jammers, the generators, Prime online) all come before 85" },
+        new Next { Quest = "DN123", From = 140, To = 20, Stages = new[] { 50, 60, 61, 110 }, Why = "the plane's raiders dead (140, from the assault's 100) shows \"Investigate Crash Site\" again: then Ness's reward scene (50, from the assault's 110, then 60 and 61, her pay) or the compartment opened (110); 30 and 40, the job taken and the plane secured, come before 140" },
+        new Next { Quest = "DN123", From = 150, To = 20, Stages = new[] { 110, 140 }, Why = "Ness killed (150): the compartment opened (110), and the raiders' death (140) when she died mid-fight; no pay (50, 60, 61: hers) and nothing before the job (30, 40: hers too)" },
         new Next { Quest = "DN070", From = 30, To = 20, Stages = new int[0], Why = "25 (Carl's holotape taken) is a clue found in any order: none" },
         new Next { Quest = "DN070", From = 35, To = 20, Stages = new int[0], Why = "25 and 30 are clues found in any order: none" },
         new Next { Quest = "DN070", From = 35, To = 30, Stages = new int[0], Why = "nothing between" },
@@ -4398,6 +4482,7 @@ public static class SafeScan
         { "DN136_Attack BoSMarshal", "the Institute attack's 2000 sets the repeatable BoSMarshal 240 (the Brotherhood's squads sent on): every game sets it from the story's own MQ302 800, whose fragment sets DN136_Attack 2000" },
         { "DNPrime_BoS304 DN035_EasyCityRadioOverrides", "Liberty Prime's march's 15 starts the repeatable DN035_EasyCityRadioOverrides (Easy City Downs' radio chatter while Prime passes): every game starts it from the story's own BoS304 55, whose fragment sets DNPrime_BoS304 15, and a radio is each game's (DENY_PATTERNS)" },
         { "DNPrime_BoS304 BoSMarshal", "its 15 sets the repeatable BoSMarshal 40 too, from the same BoS304 55 in every game" },
+        { "DN123 REAssaultSC01_DN123SkylanesAssault", "Skylanes Flight 1981's 110 (the plane's compartment opened) sets the plane's assault 150, Ness's theft scene (a random encounter, no objectives; the story manager starts it in each game as its player enters the plane's trigger): set only where the assault runs (an event quest is not started by a stage set on it). The assault and Ness's pointer, the encounters that move DN123, are shared by their run while DN123 is (src/game/EncounterRunBook.h DRIVERS), so a friend near the owner's fight runs the same assault, and its 150 is both games'; a friend far from it has none running, as a game whose player opened the compartment alone" },
     };
 
     // A key ending in * matches by its prefix (a family of quests: the RECheckpoint* encounters).
@@ -4559,6 +4644,7 @@ public static class SafeScan
         { "DN028", "the D.B. Technical High School boss's room: 10 makes its raiders the other raiders' allies, 510 turns them on the player, 500 their scene" },
         { "DN117", "Spectacle Island: 10/11 give the player the manor's workbenches and take them back, 20/21 the exterior workshop (a settlement given or taken), 30/31 the build area" },
         { "DN036", "Egret Tours Marina: 500 turns Phyllis on the player, 550/600/700 (each ending) give the player the marina's workshop" },
+        { "DN053", "Virgil's lab, act III (its repeatable flag read as run once: src/game/QuestFilter.h RUNS_ONCE): 90 turns Virgil on the player (SetEnemy VirgilFaction PlayerFaction) and 91 (Virgil hit) sets it, the chooser's outcome for both as his cure (60) is; 40 and 49 only put Virgil in or out of his own faction; 55 starts each game's own cure timer, and the first game's 60 (Virgil cured) is every game's" },
         { "DN049", "the robot-run shops: each shop's robots turned on the player (x49), made peaceful (x50), shut down (x55) or destroyed (x56) by the player's choices; 711's pre-war money is kPays" },
         { "DLC03FarHarborS01", "Uncle Ken's settlement: 500 adds its two settlers to the workshop (and gives its reward), 425 takes Ken out of it" },
         { "DLC03FarHarborS02", "Echo Lake Lumber: 210 turns Malcolm on the player, 425 gives the player the workshop with its settlers" },
@@ -5220,7 +5306,9 @@ public static class SafeScan
     // (as the scan prints it), with why.
     static readonly Dictionary<string, string> PAYS_CHECKED = new Dictionary<string, string> {
         { "MS13MarowskiRevenge 380 -> 400 -> MS13MarowskiRevenge 400: kPays",
-            "400 takes the caps only when 380 is not done (its GetStageDone(380) branch jumps over the RemoveItem), and it is set from 380" } };
+            "400 takes the caps only when 380 is not done (its GetStageDone(380) branch jumps over the RemoveItem), and it is set from 380" },
+        { "DN019JoinCult 600 -> Fragments:Quests:QF_DN019JoinCult_000C5093.Fragment_Stage_0600_Item_00: takes RemoveAllItems",
+            "a kEach row of a quest with no driver (src/game/StageRules.h): a friend's game marks it done without its script, so only the player who gave everything to the leader loses it" } };
 
     // Payments through a shared stage. A stage that takes caps or ordinary items from the player is never set from a
     // friend's game (StageRules.h kPays), but a shared stage whose fragment sets it, or starts its quest, runs it here
@@ -5572,6 +5660,10 @@ public static class CompanionScan
         { Tuple.Create(0, 0x16454Eu, 400), Tuple.Create("kEach", "its operation scene runs on the aliases 300 changed in the owner's game only") },
         { Tuple.Create(0, 0x16454Eu, 500), Tuple.Create("kEach", "the stimpak keyword on her new body (the owner's); the robot body's death is EACH's") },
         { Tuple.Create(0, 0x16454Eu, 620), Tuple.Create("kStory", "sets the Railroad's RR101 110 (kStory is decided by hand, as -Rules leaves it)") },
+        // The cult (DN019JoinCult, SAFE's, no driver): Thomas paid for the door (the caps are Game.GetCaps(), a variable the
+        // take scan doesn't read), and his threat, which sets 720 and so the office scene (400).
+        { Tuple.Create(0, 0x0C5093u, 700), Tuple.Create("kPays", "RemoveItem(GetCaps(), 500) on the player: the payer's alone; its 720 comes from the payer's game") },
+        { Tuple.Create(0, 0x0C5093u, 710), Tuple.Create("kEach", "sets 720, which sets 400 (StartOfficeScene): the chooser's scene") },
     };
 
     // The quests scanned: QuestFilter.h's COMPANION_QUESTS, every quest with a kEach row in StageRules.h's RULES (the
@@ -6150,6 +6242,182 @@ public static class StoryEventScan
         sb.AppendLine();
         sb.AppendLine("# no handler: " + (none.Count == 0 ? "none" : string.Join(", ", none.Select(kv => kv.Value + " " + kv.Key).ToArray())));
         sb.AppendLine("# scripts not in the masters' archives: " + (missing.Count == 0 ? "none" : string.Join(", ", missing.ToArray())));
+        return sb.ToString();
+    }
+}
+
+// The game's settlement objectives (WorkshopParentScript's WorkshopObjective structs: a quest script's workshopObjectives
+// property), what src/game/WorkshopObjectives.h's KEPT was made from. Each game counts such an objective on its own
+// workbench (WorkshopParentScript.UpdateWorkshopObjectivesSpecific, run by the quest's WorkshopEventsQuestScript on every
+// workshop event): GetValue of the rating's actor value, or GetBaseValue with useBaseValue (Sanctuary's beds), against a
+// global (maxCount) through Quest.ModObjectiveGlobal, which completes the objective at its target and then sets doneStage.
+// With rollbackObjective it goes on counting after doneStage, and ModObjectiveGlobal takes the completion back when this
+// game's own count is short. Listed per row: the quest, the objective, its start and done stages, the rating, base or
+// value, counted (a maxCount global) or not, rollback, and whether the done stage's fragment, or a stage of its own quest
+// it sets, completes the objective itself (else only the counting game's ModObjectiveGlobal did). KEPT rows: counted, done
+// stage not the start stage, and either rollback or a done stage that doesn't complete it, less SKIP_KEPT (by hand, why).
+public static class WorkshopObjectiveScan
+{
+    // Rows the rule would take that are left out, by quest editor ID and objective, with why.
+    static readonly Dictionary<string, string> SKIP_KEPT = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        { "DLC03FarHarborS01Defend 0", "its done stage 120 starts the attack, which its 150 also sets when the attack comes before the defense is built" },
+    };
+
+    class V
+    {
+        public byte[] B; public int P; public int Format = 2;
+        public byte U8() { return B[P++]; }
+        public short S16() { var v = BitConverter.ToInt16(B, P); P += 2; return v; }
+        public ushort U16() { var v = BitConverter.ToUInt16(B, P); P += 2; return v; }
+        public uint U32() { var v = BitConverter.ToUInt32(B, P); P += 4; return v; }
+        public string W() { int n = U16(); var s = Encoding.ASCII.GetString(B, P, n); P += n; return s; }
+    }
+
+    // A property's value as text; a struct as name=value members, a struct array as a list of them.
+    static object Value(V v, int a_type)
+    {
+        switch (a_type)
+        {
+            case 0: return null;
+            case 1: { uint form; if (v.Format == 1) { form = v.U32(); v.S16(); v.U16(); } else { v.U16(); v.S16(); form = v.U32(); } return form.ToString("X8"); }
+            case 2: return v.W();
+            case 3: return ((int)v.U32()).ToString();
+            case 4: { var x = BitConverter.ToSingle(v.B, v.P); v.P += 4; return x.ToString(System.Globalization.CultureInfo.InvariantCulture); }
+            case 5: return v.U8() != 0 ? "True" : "False";
+            case 6: return Value(v, v.U8());
+            case 7: { var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); uint n = v.U32(); for (uint k = 0; k < n; k++) { var name = v.W(); int t = v.U8(); v.U8(); members[name] = Value(v, t) as string; } return members; }
+            case 11: case 12: case 13: case 14: case 15: case 16: { uint n = v.U32(); for (uint k = 0; k < n; k++) Value(v, a_type - 10); return null; }
+            case 17:
+                {
+                    var list = new List<Dictionary<string, string>>(); uint n = v.U32();
+                    for (uint k = 0; k < n; k++) { var members = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); uint m = v.U32(); for (uint j = 0; j < m; j++) { var name = v.W(); int t = v.U8(); v.U8(); members[name] = Value(v, t) as string; } list.Add(members); }
+                    return list;
+                }
+            default: throw new Exception("property type " + a_type);
+        }
+    }
+
+    // The workshopObjectives of a quest's own scripts (its VMAD's first part), with the script that holds them; empty if none.
+    static List<Tuple<string, List<Dictionary<string, string>>>> Objectives(byte[] a_body, int a_at)
+    {
+        var found = new List<Tuple<string, List<Dictionary<string, string>>>>();
+        var v = new V { B = a_body, P = a_at };
+        v.S16(); v.Format = v.S16();
+        int scripts = v.U16();
+        for (int s = 0; s < scripts; s++)
+        {
+            var script = v.W();
+            if (script.Length == 0) continue;
+            v.U8();
+            int props = v.U16();
+            for (int p = 0; p < props; p++)
+            {
+                var name = v.W(); int type = v.U8(); v.U8();
+                var value = Value(v, type);
+                if (name.Equals("workshopObjectives", StringComparison.OrdinalIgnoreCase) && value is List<Dictionary<string, string>>)
+                    found.Add(Tuple.Create(script, (List<Dictionary<string, string>>)value));
+            }
+        }
+        return found;
+    }
+
+    static string Get(Dictionary<string, string> a_row, string a_name, string a_default) { string s; return a_row.TryGetValue(a_name, out s) && s != null ? s : a_default; }
+
+    // Whether the stage's fragment completes the objective, or a stage of its own quest it sets does (a few deep).
+    static bool Completes(Dictionary<int, List<GearScan.Func>> a_stages, int a_stage, int a_objective, int a_depth)
+    {
+        List<GearScan.Func> funcs;
+        if (a_depth > 4 || !a_stages.TryGetValue(a_stage, out funcs)) return false;
+        foreach (var f in funcs)
+            foreach (var i in f.Code)
+            {
+                if (i.Op != 23 || i.Args.Count < 4 || !i.Args[1].Equals("self", StringComparison.OrdinalIgnoreCase)) continue;
+                if (i.Args[0].Equals("SetObjectiveCompleted", StringComparison.OrdinalIgnoreCase) && i.Args[3] == a_objective.ToString()) return true;
+                if (i.Args[0].Equals("CompleteAllObjectives", StringComparison.OrdinalIgnoreCase)) return true;
+                int next;
+                if (i.Args[0].Equals("SetStage", StringComparison.OrdinalIgnoreCase) && int.TryParse(i.Args[3], out next) && next != a_stage && Completes(a_stages, next, a_objective, a_depth + 1)) return true;
+            }
+        return false;
+    }
+
+    public static string Run(string a_data)
+    {
+        var sb = new StringBuilder();
+        var kept = new List<string>();
+        for (int file = 0; file < GearScan.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, GearScan.MASTERS[file].Esm);
+            if (!File.Exists(path)) { sb.AppendLine("# " + GearScan.MASTERS[file].Esm + ": not installed"); continue; }
+            var quests = new Dictionary<uint, GearScan.Quest>();
+            foreach (var q in GearScan.Quests(path, file)) quests[q.Id & 0xFFFFFF] = q;
+            var fragments = new Dictionary<uint, List<GearScan.Func>>();
+            foreach (var kv in GearScan.Ba2(Path.Combine(a_data, GearScan.MASTERS[file].Ba2), n => n.IndexOf(@"\fragments\quests\", StringComparison.OrdinalIgnoreCase) >= 0 && n.EndsWith(".pex", StringComparison.OrdinalIgnoreCase)))
+            {
+                var name = Path.GetFileNameWithoutExtension(kv.Key);
+                uint id;
+                if (!uint.TryParse(name.Substring(name.LastIndexOf('_') + 1), System.Globalization.NumberStyles.HexNumber, null, out id)) continue;
+                try { fragments[id & 0xFFFFFF] = GearScan.Pex(kv.Value); } catch (Exception) { }
+            }
+            var all = File.ReadAllBytes(path);
+            int masters = GearScan.Masters(path);
+            int pos = 24 + (int)BitConverter.ToUInt32(all, 4);
+            while (pos < all.Length)
+            {
+                string type = Encoding.ASCII.GetString(all, pos, 4); uint gsize = BitConverter.ToUInt32(all, pos + 4);
+                if (type != "GRUP" || Encoding.ASCII.GetString(all, pos + 8, 4) != "QUST") { pos += (int)gsize; continue; }
+                int end = pos + (int)gsize, p = pos + 24;
+                while (p < end)
+                {
+                    string rt = Encoding.ASCII.GetString(all, p, 4); uint rsize = BitConverter.ToUInt32(all, p + 4);
+                    if (rt == "GRUP") { p += 24; continue; }
+                    uint flags = BitConverter.ToUInt32(all, p + 8), rid = BitConverter.ToUInt32(all, p + 12);
+                    byte[] body; int bo, bl;
+                    if ((flags & 0x40000) != 0) { int ds = (int)BitConverter.ToUInt32(all, p + 24); body = GearScan.Inflate(all, p + 28, (int)rsize - 4, ds); bo = 0; bl = ds; }
+                    else { body = all; bo = p + 24; bl = (int)rsize; }
+                    GearScan.Quest quest;
+                    if (rt == "QUST" && (rid >> 24) == masters && quests.TryGetValue(rid & 0xFFFFFF, out quest))
+                    {
+                        for (int s = bo, big = -1; s + 6 <= bo + bl;)
+                        {
+                            string st = Encoding.ASCII.GetString(body, s, 4); int ss = BitConverter.ToUInt16(body, s + 4);
+                            if (big >= 0) { ss = big; big = -1; }
+                            if (st == "XXXX") { big = (int)BitConverter.ToUInt32(body, s + 6); s += 10; continue; }
+                            if (st == "VMAD")
+                            {
+                                List<Tuple<string, List<Dictionary<string, string>>>> found;
+                                try { found = Objectives(body, s + 6); }
+                                catch (Exception ex) { sb.AppendLine(string.Format("# {0:X6} {1}: could not read its VMAD: {2}", rid & 0xFFFFFF, quest.Edid, ex.Message)); break; }
+                                var stages = new Dictionary<int, List<GearScan.Func>>();
+                                List<GearScan.Func> funcs;
+                                if (fragments.TryGetValue(rid & 0xFFFFFF, out funcs))
+                                    foreach (var f in funcs) { int stage; if (GearScan.StageOf(quest, f, out stage)) { if (!stages.ContainsKey(stage)) stages[stage] = new List<GearScan.Func>(); stages[stage].Add(f); } }
+                                foreach (var script in found)
+                                    foreach (var row in script.Item2)
+                                    {
+                                        int index = int.Parse(Get(row, "index", "0")), start = int.Parse(Get(row, "startStage", "0")), done = int.Parse(Get(row, "doneStage", "0"));
+                                        bool counted = Get(row, "maxCount", null) != null, rollback = Get(row, "rollbackObjective", "False") == "True", baseValue = Get(row, "useBaseValue", "False") == "True";
+                                        bool completes = Completes(stages, done, index, 0);
+                                        string key = quest.Edid + " " + index, skip;
+                                        bool take = counted && done != start && (rollback || !completes);
+                                        string line = string.Format("{0} {1:X6} {2,-32} {3,-24} objective {4,5} start {5,5} done {6,5} rating {7,2} {8,-5} {9,-7} rollback={10,-5} doneCompletes={11,-5}", file, rid & 0xFFFFFF, quest.Edid, script.Item1, index, start, done,
+                                            Get(row, "ratingIndex", "0"), baseValue ? "base" : "value", counted ? "counted" : "-", rollback, completes);
+                                        if (take && SKIP_KEPT.TryGetValue(key, out skip)) line += " [left out: " + skip + "]";
+                                        else if (take) { line += " KEPT"; kept.Add(string.Format("{{ {0}, 0x{1:X6}, {2}, {3}, {4}, {5}, {6} }},  // {7}", file, rid & 0xFFFFFF, index, start, done, baseValue ? "true" : "false", rollback ? "true" : "false", quest.Edid)); }
+                                        sb.AppendLine(line);
+                                    }
+                                break;
+                            }
+                            s += 6 + ss;
+                        }
+                    }
+                    p += 24 + (int)rsize;
+                }
+                break;
+            }
+        }
+        sb.AppendLine("# KEPT (src/game/WorkshopObjectives.h): file, quest, objective, start stage, done stage, base value, rollback");
+        foreach (var k in kept) sb.AppendLine(k);
         return sb.ToString();
     }
 }

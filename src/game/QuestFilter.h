@@ -78,9 +78,29 @@ namespace QuestFilter
 	// it ran and stopped it is over (see QuestSync). The game's other quests under no type stay its own:
 	// its random encounters, companions' talks, tutorials and dungeons are each game's, or run in the
 	// background with nothing to show for them.
+	// A few of the game's dialogue quests are filed under a shared type instead (DialogueConcordArea, a main quest;
+	// BoSDialoguePoliceStation, a Brotherhood quest: Haylen and Rhys's scenes at the Cambridge Police Station, which
+	// decide what Danse has to say there). The type shares them, but they have no objective that is ever shown, so a game
+	// that only has them running never counted them as started and their stages were never reported: in 0.23.1 the
+	// friend's game played the scene on the host's Haylen and Rhys, stopped at its 30 while the host's reached 40, and
+	// Danse had nothing to say to the friend (GitHub issue 638). Such a quest names Dialogue after an add-on's prefix and
+	// at most a short faction prefix (BoS), and has no objectives.
+	inline bool IsTypedDialogueName(std::string_view a_editorId)
+	{
+		const auto name = WithoutAddOnPrefix(a_editorId);
+		const auto at = name.find("Dialogue");
+		if (at == std::string_view::npos || at > 4) {
+			return false;
+		}
+		return std::ranges::all_of(name.substr(0, at), [](char a_char) { return std::isalpha(static_cast<unsigned char>(a_char)) != 0; });
+	}
+
 	inline bool IsDialogue(const Quest& a_quest)
 	{
-		return a_quest.type == 0 && !a_quest.hasObjectives && IsDialogueName(a_quest.editorId);
+		if (a_quest.hasObjectives) {
+			return false;
+		}
+		return a_quest.type == 0 ? IsDialogueName(a_quest.editorId) : IsSharedType(a_quest.type) && IsTypedDialogueName(a_quest.editorId);
 	}
 
 	// A quest by the file it comes from (StageRules::File: 0 Fallout4.esm, 1 DLCCoast.esm, 2 DLCRobot.esm, 3
@@ -102,34 +122,25 @@ namespace QuestFilter
 	// Four of the quests it once listed are RadiantRules's now, shared by their run (RadiantSync) as the Minutemen's
 	// settlement requests: by their aliases, those filled with the game's own references and locations only (no actor
 	// made at runtime): DN121 and DN151 (Saugus Ironworks and Weston Water Treatment, the settlement that asked from the
-	// event), and DLC03WorkshopRadiantOwned02 and 04. Five it kept: the cache jobs (StealCache, DefendCache) make their
-	// attackers and defenders at runtime and roll the enemy gang in each game, DLC04RaidCoerce takes the raided settlement
-	// from the player, and the gang jobs Kill and Collar Rival Boss wait for a check that the player took the raiders' path
-	// (DLC04_RQ_Manager runs in every save with Nuka-World), tested on a raider save. The others make NPCs at runtime (the
-	// robots' assaults and scenes, Far Harbor's other settlement requests, the raids' raiders and defenders, the
-	// troublemakers), as the attacks RadiantRules leaves alone.
+	// event), and DLC03WorkshopRadiantOwned02 and 04. Nuka-World's gang jobs on one person (Kill and Collar Rival Boss, Kill and
+	// Collar Troublemaker) are RadiantRules's too, a raider's only (RadiantRules::RAIDER_JOBS). Kept: the cache jobs
+	// (StealCache, DefendCache) make their attackers and defenders at runtime, roll the enemy faction in each game (its 11
+	// turns that one on the player) and turn a random encounter's trigger off and on; the raids take the raided settlement
+	// from the player at their 20 (all four, SetOwnedByPlayer(False)) and set their gang up only from the story event's
+	// value (OnStoryScript), which a run started with forced fills never has. Eight more are RadiantRules's since:
+	// Automatron's Rogue Robot jobs, shared by their run with the owner's robots standing in every game (Entry::spawned)
+	// and one run per trigger (RadiantRules::TRIGGERED). The others make NPCs at runtime (the Brotherhood's robot
+	// assault, whose vertibird a scene flies; the raids' raiders and defenders), as the attacks
+	// RadiantRules leaves alone. Far Harbor's other two settlement requests (DLC03WorkshopRadiantOwned01 and 03) are
+	// RadiantRules's since too: settlement attacks, shared from the session's host only (Entry::attack).
 	inline constexpr Local PER_GAME[] = {
-		{ 1, 0x00EB4C },  // DLC03WorkshopRadiantOwned01: event SCPT; aliases 3 by conditions, 1 from the event, 1 made at runtime
-		{ 1, 0x039953 },  // DLC03WorkshopRadiantOwned03: event SCPT; aliases 2 by conditions, 1 from the event, 1 made at runtime
-		{ 2, 0x003E8A },  // DLC01MQPostQuestRadiantAssault01: event SCPT; aliases 21 by conditions, 6 made at runtime
-		{ 2, 0x003E8F },  // DLC01MQPostQuestRadiantScene01: event SCPT; aliases 14 by conditions, 2 made at runtime
-		{ 2, 0x003E90 },  // DLC01MQPostQuestRadiantTravel01: event SCPT; aliases 8 by conditions, 1 made at runtime
-		{ 2, 0x008508 },  // DLC01MQPostQuestRadiantTravel02: event SCPT; aliases 8 by conditions, 3 made at runtime
-		{ 2, 0x00AF4C },  // DLC01MQPostQuestRadiantAssault04_Inst: event SCPT; aliases 21 by conditions, 6 made at runtime
-		{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02: event SCPT; aliases 21 by conditions, 8 made at runtime
-		{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min: event SCPT; aliases 21 by conditions, 7 made at runtime
 		{ 2, 0x00AF51 },  // DLC01MQPostQuestRadiantAssault05_BOS: event SCPT; aliases 22 by conditions, 12 made at runtime
-		{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02: event SCPT; aliases 15 by conditions, 2 made at runtime
 		{ 3, 0x00DB37 },  // DLC04RaidWipeOut: event SCPT; aliases 1 by conditions, 2 from the event, 8 made at runtime
 		{ 3, 0x014352 },  // DLC04RaidChaseOff: event SCPT; aliases 3 by conditions, 2 from the event, 3 made at runtime
 		{ 3, 0x016E18 },  // DLC04RaidSubdue: event SCPT; aliases 2 by conditions, 2 from the event, 8 made at runtime
-		{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss: event SCPT; returns to RadiantRules with a check that the player is on the raiders' path, tested on a raider save (DLC04_RQ_Manager runs in every save with Nuka-World, so it says nothing)
 		{ 3, 0x019088 },  // DLC04RaidCoerce: event SCPT; its 20 takes the raided settlement from the player (SetOwnedByPlayer(False), DLC04MQ04 130): a friend's game must not lose theirs for the host's raid
 		{ 3, 0x01B170 },  // DLC04_RQ_StealCache: event SCPT; its 0 makes the attackers and defenders at runtime and rolls the enemy gang in each game, its 11 SetPlayerEnemy's that gang
 		{ 3, 0x02191C },  // DLC04_RQ_DefendCache: event SCPT; the same: spawns made and the enemy gang rolled in each game
-		{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker: event SCPT; aliases 2 by conditions, 1 from the event, 2 made at runtime
-		{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker: event SCPT; aliases 2 by conditions, 1 from the event, 2 made at runtime
-		{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss: event SCPT; the same as DLC04_RQ_KillRivalBoss
 	};
 
 	inline bool IsPerGame(std::uint8_t a_file, std::uint32_t a_quest)
@@ -139,13 +150,15 @@ namespace QuestFilter
 
 	// Quests SAFE leaves out whatever the rule it is made by (below) says: a backstop. Six are quests the rule passes that
 	// are each player's all the same (tools/questscan.ps1 -Safe prints them as "denied:": HC_Manager, CZ_Arena and the
-	// four DLC04 bookkeeping quests). The other two, MQ101 and DogmeatQuest, the rule leaves out by itself, for a stage
-	// (empties the inventory, AllowCompanion); they stay here in case the rule changes.
+	// four DLC04 bookkeeping quests). The other three the rule leaves out by itself: MQ101 and DogmeatQuest for a stage
+	// (empties the inventory, AllowCompanion), the Last Plank's room for running again with each rent; they stay here in
+	// case the rule changes.
 	inline constexpr Local DENIED[] = {
 		{ 0, 0x00080E },  // HC_Manager: survival mode's, each game's difficulty
 		{ 0, 0x01ED86 },  // MQ101: the opening, War Never Changes (every player's own; StageRules::IsOpening)
 		{ 0, 0x020748 },  // CZ_Arena: the Combat Zone's fight, its fighters filled by its script in each game
 		{ 0, 0x06DFAF },  // DogmeatQuest: each player's own dog (the shared MQ105 410 runs its 1 and 4, his recruit, in each game; its other stages are his dialogue's recruits and dismissals and his bark triggers)
+		{ 1, 0x04DE89 },  // DLC03DiallogueLastPlankRental: the Last Plank's room in Far Harbor, rented and slept in by each player: its 1 shows "sleep in the bed", its 100 (the bed used) hides it and stops it; the room is paid for in the renter's game, and each rent runs it again (repeatable)
 		{ 3, 0x032A4A },  // DLC04MQ04_RaiderOutpostTracker: each game's own raider outposts, their perks, the achievement
 		{ 3, 0x03C5A7 },  // DLC04PowerTracker: Nuka-World's park power, kept by each game's scripts
 		{ 3, 0x0447E8 },  // DLC04ParkPopulationHandler: who stands in the parks, each game's
@@ -161,6 +174,8 @@ namespace QuestFilter
 	inline constexpr Local RUNS_ONCE[] = {
 		{ 0, 0x028657 },  // MS01MiscObj, Wasteland Refrigerator: MS01 10 starts it (or a caravan trader's tip, RETravelKMK08 40 and RETravelKMK12), MS01 100 or 1000 stops it; one objective, no alias made at runtime
 		{ 0, 0x0704F4 },  // MS01MiscObjSold, Save From Bullet: only MS01 70 starts it (MS01 starts with the game and runs once there), its 20 (set by MS01 900) stops it; one objective, no alias made at runtime
+		{ 0, 0x0ADCE7 },  // DN053, Virgil's Lab act III: started by DN053_ChangeLocation (run once: the lab's first entry, in The Glowing Sea) or by MQ206 1200 setting its 20 (the story's, once); a second run (Virgil killed before MQ206 1200, which stopped it at 255) is its own 10 and 20 alone, nothing made at runtime
+		{ 0, 0x0C5093 },  // DN019JoinCult, Join the Cult: only DN019 10 starts it (DN019 starts with the game and runs once), and nothing stops it; nothing made at runtime
 		{ 0, 0x0FCB15 },  // DN143, Vault 75: only the vault's entry trigger starts it (DefaultRefOnTriggerEnter: its 100, then the trigger deletes itself), and nothing stops it (800 completes it); what its aliases make are the four ID cards in its key holders' inventories
 	};
 
@@ -188,9 +203,10 @@ namespace QuestFilter
 	// SetOwnedByPlayer (a settlement's owner); calls RemoveAllItems or UnequipAll on the player; sends a story event
 	// (the story manager starts quests from it with each game's own picks); starts a quest each game runs its own way
 	// (a radiant, PER_GAME, a repeatable quest or one with an alias each game fills), by Start or by setting a stage of
-	// one the game doesn't start itself: a friend's game would start it there, unshared (DN123 and
-	// DLC04DialogueRaiderBossOperators are left out so; tools/questscan.cs ALLOW_STARTS lets one such start through, each
-	// with why: DN054's Atom Cats radio station, each game's own as every radio station is). A fixed, run-once quest it
+	// one the game doesn't start itself: a friend's game would start it there, unshared (DLC04DialogueRaiderBossOperators
+	// is left out so; tools/questscan.cs ALLOW_STARTS lets one such start through, each with why: DN054's Atom Cats radio
+	// station, each game's own as every radio station is; DN123's Skylanes assault, shared by its run while DN123 is,
+	// Encounters::DRIVERS). A fixed, run-once quest it
 	// starts runs in the friend's game as the friend plays it. A stage 0 that is a developer's quickstart is not read
 	// (MS07's, BoSM04Postquest's): no start-up stage, its fragment moves the player to a marker, and nothing in the
 	// game's files sets it (no script that holds the quest, nor one of its own, its aliases' or a fragment whose owning
@@ -234,6 +250,7 @@ namespace QuestFilter
 		{ 0, 0x04ACE8 },  // CZMisc
 		{ 0, 0x04F623 },  // FFDiamondCity01Misc
 		{ 0, 0x0502AC },  // FFDiamondCity08
+		{ 0, 0x0684D0 },  // DN123
 		{ 0, 0x0704F4 },  // MS01MiscObjSold
 		{ 0, 0x0747C9 },  // MS16MiscObj
 		{ 0, 0x084E40 },  // MS13MarowskiRevenge
@@ -244,7 +261,9 @@ namespace QuestFilter
 		{ 0, 0x09F09F },  // FFDiamondCity07FIN
 		{ 0, 0x0A07F3 },  // ReconScopeQuest
 		{ 0, 0x0AD463 },  // Min01Misc
+		{ 0, 0x0ADCE7 },  // DN053
 		{ 0, 0x0C44D7 },  // FFDiamondCity11
+		{ 0, 0x0C5093 },  // DN019JoinCult
 		{ 0, 0x0E9914 },  // DN070
 		{ 0, 0x0EBE71 },  // MQ00MamaMurphy
 		{ 0, 0x0EC4D9 },  // MS09MiscParsons
@@ -374,8 +393,10 @@ namespace QuestFilter
 	// 25, 200 and 300 only the host's game reports and no game takes; its 1000, the shutdown stage, only the host's
 	// game reports and every game takes). The rule's start of a quest each game runs its own way leaves out the
 	// change-location hooks that send a
-	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017 or
-	// DN053. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
+	// Minutemen request's story event (DN121_ChangeLocation, DN151_ChangeLocation) or start the repeatable DN017
+	// (DN053_ChangeLocation is in: DN053 is read as run once, RUNS_ONCE). The cult's DN019, which starts
+	// DN019JoinCult, is left out: its 100 (ResetLocation) turns the cult on the player with no HOSTILE row and disables
+	// its boss, each game's own. ALLOW_OUTCOMES holds here too (2026-11-11): Far Harbor's master quest DLC03MQ00 (its kick-out, 100), the
 	// Nucleus's door DLC03CoA_DialogueNucleusEntrance (its guards, the Children of Atom's kick-out; its 250 stopping it
 	// below its 750 read by hand: STOPS_EARLY_READ), Automatron's master quest DLC01MasterQuest (its name no reason: it
 	// is no bookkeeping), the Mechanist's lair DLC01Lair and DLC01Lair_ChangeLocation, which starts it, and Sierra
@@ -415,6 +436,7 @@ namespace QuestFilter
 		{ 0, 0x0ABF55 },  // DN029FirstWave
 		{ 0, 0x0ADCA6 },  // DN029SecondWaveA
 		{ 0, 0x0AE44C },  // DN029SecondWaveB
+		{ 0, 0x0AEC4E },  // DN053_ChangeLocation
 		{ 0, 0x0BACBC },  // DN119Fight
 		{ 0, 0x0D39B9 },  // DN024
 		{ 0, 0x0D51C1 },  // DN129
@@ -534,8 +556,15 @@ namespace QuestFilter
 	// whatever sQuests says, as sQuests = safe shares them: every game wakes the same wave. Each read by hand: the Castle's
 	// mirelurk waves (DN029FirstWave, DN029SecondWaveA and B), Rotten Landfill's fight (DN119Fight), Far Harbor's fight at
 	// the docks (DLC03MQ02Fight, whose stages the story's DLC03MQ02 follows: shared only with the story, as here) and the
-	// Battlezone's waves (DLC04GZBattlezone). Not a fight whose outcome is a faction's or a settlement's (Acadia's defence,
-	// Sierra Petrovita's attack, the airport and Mass Fusion battles): those stay the chooser's, with sQuests = safe.
+	// Battlezone's waves (DLC04GZBattlezone). And Automatron's caravan under the Mechanist's robots (DLC01MQ01Caravan, whose
+	// stages the story's DLC01MQ01 follows: shared only with the story, as Far Harbor's): its start-up stage enables Ada (her
+	// alias's TryToEnable), the caravan's robots, its dead and the Mechanist's robots, and DLC01MQ01's 2100 starts it only
+	// where the campsite's marker isn't loaded. A friend caught up on 2100 standing at the campsite never started it: the
+	// caravan's actors came on there only through the host's game (their deaths there, Ada while it ran her), and once the
+	// host had gone Ada stayed off, the quest stuck at speaking to her (GitHub #865; the host's start-up stage starts it there
+	// only with Porter and Hurtz alive, which WorldSync's KillWaitsForStart sees to). Not a fight whose outcome is a
+	// faction's or a settlement's (Acadia's defence, Sierra Petrovita's attack, the airport and Mass Fusion battles): those
+	// stay the chooser's, with sQuests = safe.
 	// Sorted by file and form ID; each is in SILENT.
 	inline constexpr Local FIGHTS[] = {
 		{ 0, 0x0ABF55 },  // DN029FirstWave
@@ -543,6 +572,7 @@ namespace QuestFilter
 		{ 0, 0x0AE44C },  // DN029SecondWaveB
 		{ 0, 0x0BACBC },  // DN119Fight
 		{ 1, 0x043822 },  // DLC03MQ02Fight
+		{ 2, 0x00FF87 },  // DLC01MQ01Caravan
 		{ 3, 0x0295C8 },  // DLC04GZBattlezone
 	};
 

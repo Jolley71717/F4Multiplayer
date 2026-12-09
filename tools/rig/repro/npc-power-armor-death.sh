@@ -15,16 +15,15 @@
 #      Actor.SwitchToPowerArmor). The friend's copy is looked for in a frame copy (its log: "MirrorFrames: <id> is in frame copy").
 #   3. The host's NPC killed in the suit (console kill). The friend's copy is looked at for 30 s: dead, in or out of power armor
 #      as the host's NPC is (out: the frame copy gone), and both games answering with no new crash log.
-#   4. The friend saves (console save, a throwaway save named below), leaves the session (net leave) and loads it alone
-#      (console load): no frame near its player, nothing in power armor, no crash.
+#   4. The friend quick saves (a real F5), leaves the session (net leave) and loads it alone
+#      (a real F9: a quick load): no frame near its player, nothing in power armor, no crash.
 # REPRO: YES when a game crashes or stops answering, or the friend's dead copy is not in or out as the host's is, or the copy stays, or the
 # save loaded alone holds either. NO when it comes out, the copy goes, and nothing is left. VOID when the scene could not be made.
-# The throwaway save ($PA_SAVE) stays on the VM: the rig turn moves it aside after (never deleted).
+# The quick save (a real F5) stays on the VM, as the game keeps its quick saves (never deleted).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/crashlib.sh"
 FRAME_BASE=0004A9C1
-PA_SAVE=${PA_SAVE:-f4mp_repro_npc_power_armor_death}
 need_session
 CH0=$(crash_list_host); CV0=$(crash_list_vm)
 crashed() {
@@ -99,13 +98,13 @@ copy_gone() { local ri; ri=$(dc vm "refinfo $1"); case "$ri" in error*|"") retur
 say "death: the friend's log: $(rsince vm death | grep -E 'MirrorFrames|power armor' | tail -4 | cut -c1-200 | paste -sd'|' -)"
 
 # 4. a save, the leave, the save loaded alone
-say "save: the friend saves (console save $PA_SAVE), leaves (net leave) and loads it alone (console load)"
-dc vm "console save $PA_SAVE" >/dev/null; sleep 8; wait_ingame vm 30
+say "save: the friend saves (a real F5: a quick save), leaves (net leave) and loads it alone (a real F9: a quick load)"
+rquicksave vm || { alive_or_yes "save"; verdict VOID "the friend's quick save (a real F5) was not written"; }; wait_ingame vm 30
 alive_or_yes "save"
 dc vm "net leave" >/dev/null; sleep 6
 alive_or_yes "leave"
 rmark vm load
-dc vm "console load $PA_SAVE" >/dev/null; sleep 20; wait_ingame vm 60 || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
+rquickload vm || { alive_or_yes "load"; verdict VOID "the friend's game did not come back from the load"; }
 sleep 10
 alive_or_yes "load"
 F=$(dc vm 'paframes 1500')

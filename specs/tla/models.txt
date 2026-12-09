@@ -1,0 +1,260 @@
+# The TLC models CI runs (.github/workflows/tla.yml), and what each must give. One per line:
+#   <config.cfg> <Spec> <timeout in minutes> pass
+#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
+# pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
+# as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
+# code or the spec changed, and README.md's findings and results table need updating with it.
+ItemPickup.cfg                    ItemPickup   10  violates NoDupeAtRest
+ItemPickup_Calm.cfg               ItemPickup   10  pass
+ItemPickup_TakeOverwriteDupe.cfg  ItemPickup   10  violates NoDupeAtRest
+ItemPickup_TakeOverwrite.cfg      ItemPickup   10  violates NoLossAtRest
+ItemPickup_Unblocked.cfg          ItemPickup   10  violates NoDupeAtRest
+ItemPickup_Late.cfg               ItemPickup   10  violates NoDupeAtRest
+ItemPickup_FixOffers.cfg          ItemPickup   15  pass
+ItemPickup_FixTakeQueue.cfg       ItemPickup   15  pass
+ItemPickup_FixUnblocked.cfg       ItemPickup   15  pass
+ItemPickup_FixLate.cfg            ItemPickup   15  pass
+LoosePickup_Calm.cfg              LoosePickup  5   pass
+LoosePickup_Race.cfg              LoosePickup  5   violates NoDupeAtRest
+LoosePickup_Offline.cfg           LoosePickup  5   violates NoDupeAtRest
+LoosePickup_Budget.cfg            LoosePickup  5   violates NoDupeAtRest
+ItemPickup_Cap.cfg                ItemPickup   5   violates GivenAtRest
+ItemPickup_FixCap.cfg             ItemPickup   5   pass
+ItemPickup_Fixed.cfg              ItemPickup   30  pass
+# JoinSync and ContainerDoor (README.md, their sections)
+JoinSync_Calm.cfg                  JoinSync       2   pass
+JoinSync_Restart.cfg               JoinSync       2   violates NoLossAtRest
+JoinSync_Dropped.cfg               JoinSync       2   violates NoDroppedAtRest
+JoinSync_FixRestart.cfg            JoinSync       2   pass
+JoinSync_FixDropped.cfg            JoinSync       2   pass
+JoinSync_FixReread.cfg             JoinSync       2   pass
+JoinSync_RereadDropped.cfg         JoinSync       2   violates NoLossAtRest
+JoinSync_Fixed.cfg                 JoinSync       5   pass
+ContainerDoor_ContainerCalm.cfg    ContainerDoor  2   pass
+ContainerDoor_Race.cfg             ContainerDoor  2   violates NoDupeAtRest
+ContainerDoor_RaceCopies.cfg       ContainerDoor  2   violates CopiesAgreeAtRest
+ContainerDoor_FixRace.cfg          ContainerDoor  2   pass
+ContainerDoor_FixRaceCopies.cfg    ContainerDoor  2   pass
+ContainerDoor_FixRaceMore.cfg      ContainerDoor  2   pass
+ContainerDoor_DoorCalm.cfg         ContainerDoor  2   pass
+ContainerDoor_DoorRefused.cfg      ContainerDoor  2   violates DoorsAgreeAtRest
+ContainerDoor_FixDoorRefused.cfg   ContainerDoor  2   pass
+# Quest stages, kills and loot, the shared workshop (README.md: QuestStage, KillLoot, Workshop)
+QuestStage_Calm.cfg               QuestStage   1   pass
+QuestStage_Drop.cfg               QuestStage   1   violates AgreeAtRest
+QuestStage_Quick.cfg              QuestStage   1   violates AgreeAtRest
+QuestStage_Ahead.cfg              QuestStage   1   violates NoGapAtRest
+QuestStage_FixResend.cfg          QuestStage   2   pass
+QuestStage_FixReaction.cfg        QuestStage   1   pass
+QuestStage_FixCarry.cfg           QuestStage   1   pass
+QuestStage_Fixed.cfg              QuestStage   3   pass
+KillLoot_Calm.cfg                 KillLoot     1   pass
+KillLoot_LootRace.cfg             KillLoot     1   violates NoDupeAtRest
+KillLoot_LootOffline.cfg          KillLoot     1   violates NoDupeAtRest
+KillLoot_XpTwice.cfg              KillLoot     1   violates XpOnceAtRest
+KillLoot_FixLootCheck.cfg         KillLoot     1   pass
+KillLoot_FixLootKeep.cfg          KillLoot     1   pass
+KillLoot_FixXpOnce.cfg            KillLoot     1   pass
+KillLoot_Fixed.cfg                KillLoot     2   pass
+Workshop_Calm.cfg                 Workshop     1   pass
+Workshop_Slow.cfg                 Workshop     1   violates OnceAtRest
+Workshop_Drop.cfg                 Workshop     1   violates NoLossAtRest
+Workshop_Unnoticed.cfg            Workshop     1   violates AgreeAtRest
+Workshop_FixLate.cfg              Workshop     1   pass
+Workshop_FixResend.cfg            Workshop     1   pass
+Workshop_FixReask.cfg             Workshop     1   pass
+Workshop_Fixed.cfg                Workshop     2   pass
+# A friend's shot replayed on a stand-in or a copy, and the hold of its own fire (README.md: WeaponFire)
+WeaponFire_Calm.cfg               WeaponFire   10  pass
+WeaponFire_Toggle.cfg             WeaponFire   10  pass
+WeaponFire_NoRoom.cfg             WeaponFire   1   violates NoStandInHit
+WeaponFire_Late.cfg               WeaponFire   1   violates NoRealBullet
+WeaponFire_LateNoHook.cfg         WeaponFire   1   violates NoDoubleBlast
+WeaponFire_FixPassNeutral.cfg     WeaponFire   2   pass
+WeaponFire_FixSticky.cfg          WeaponFire   10  pass
+WeaponFire_Fixed.cfg              WeaponFire   20  pass
+WeaponFire_Soak1202.cfg           WeaponFire   2   pass
+# A game's save while friends' stand-ins stand in its world, 1 to 4 players (README.md: SavePath)
+SavePath_Solo.cfg                 SavePath     1   pass
+SavePath_Calm.cfg                 SavePath     1   pass
+SavePath_Quick.cfg                SavePath     1   violates NoDanglingForm
+SavePath_QuickCrash.cfg           SavePath     1   violates NoCrash
+SavePath_QuickThenManual.cfg      SavePath     1   violates NoCrash
+SavePath_FreedWrite.cfg           SavePath     1   violates NoFreedWrite
+SavePath_AllOnMain.cfg            SavePath     1   pass
+SavePath_AllOnMainNoPost.cfg      SavePath     1   violates NoCrash
+SavePath_AllOnMainNoPost764.cfg   SavePath     1   pass
+SavePath_Fix764.cfg               SavePath     5   pass
+SavePath_Door.cfg                 SavePath     1   violates NoCrash
+SavePath_Door3.cfg                SavePath     1   violates NoCrash
+SavePath_Door4.cfg                SavePath     2   violates NoCrash
+SavePath_DespawnRead.cfg          SavePath     1   violates NoCrash
+SavePath_SweepRead.cfg            SavePath     1   violates NoCrash
+SavePath_FixPin.cfg               SavePath     1   pass
+SavePath_OffMain.cfg              SavePath     1   violates FreedOnMain
+SavePath_FixMainRelease.cfg       SavePath     1   pass
+SavePath_MainReleaseLoad.cfg      SavePath     1   violates NoHoldIntoLoad
+SavePath_Late.cfg                 SavePath     1   violates NoOursWritten
+SavePath_FixWait.cfg              SavePath     1   pass
+SavePath_Session.cfg              SavePath     5   pass
+SavePath_SessionLate.cfg          SavePath     1   violates SessionMatchesSave
+SavePath_Fixed3.cfg               SavePath     8   pass
+SavePath_Sim4.cfg                 SavePath     8   pass
+SavePath_Travel.cfg               SavePath     1   violates NoDanglingForm
+SavePath_FixReplay.cfg            SavePath     1   pass
+SavePath_TravelLoad.cfg           SavePath     1   violates NoCrash
+SavePath_FixPrune.cfg             SavePath     1   pass
+SavePath_PruneNoReplay.cfg        SavePath     1   violates NoCrash
+# Random encounters: which game's run holds a spot, 2 to 4 games (README.md: EncounterRuns)
+EncounterRuns_Calm.cfg            EncounterRuns  2   pass
+EncounterRuns_CalmSame.cfg        EncounterRuns  1   pass
+EncounterRuns_Calm4.cfg           EncounterRuns  2   pass
+EncounterRuns_Chain.cfg           EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_Talk.cfg            EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_TalkSame.cfg        EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_TalkDouble.cfg      EncounterRuns  1   violates NoDoubleAtSpotAtRest
+EncounterRuns_Rejoin.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_RejoinSame.cfg      EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Fight.cfg           EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Stall.cfg           EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Border.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Unique.cfg          EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_Order.cfg           EncounterRuns  1   violates OrderAgreeAtRest
+EncounterRuns_RejoinWatch.cfg     EncounterRuns  1   pass
+EncounterRuns_FixRejoin.cfg       EncounterRuns  1   pass
+EncounterRuns_FixRejoinSame.cfg   EncounterRuns  1   pass
+EncounterRuns_FixRejoin2.cfg      EncounterRuns  2   pass
+EncounterRuns_RejoinApart.cfg     EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_RejoinApartSame.cfg EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_RejoinBothOut.cfg   EncounterRuns  2   violates OneRunPerSpotAtRest
+EncounterRuns_RejoinNoContact.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Load.cfg            EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixLoad.cfg         EncounterRuns  1   pass
+EncounterRuns_FixLoad3.cfg        EncounterRuns  2   pass
+EncounterRuns_FixLoad4.cfg        EncounterRuns  2   pass
+EncounterRuns_NoTalk.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixTalk.cfg         EncounterRuns  1   pass
+EncounterRuns_FixTalkSame.cfg     EncounterRuns  1   pass
+EncounterRuns_NoSame.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixFight.cfg        EncounterRuns  1   pass
+EncounterRuns_NoUnique.cfg        EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_FixUnique.cfg       EncounterRuns  1   pass
+EncounterRuns_NoChain.cfg         EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixChain.cfg        EncounterRuns  2   pass
+EncounterRuns_FixChain4.cfg       EncounterRuns  2   pass
+EncounterRuns_FixChainApart4.cfg  EncounterRuns  2   pass
+EncounterRuns_FixRejoinApartSame.cfg EncounterRuns  1   pass
+EncounterRuns_FixRejoinApart.cfg  EncounterRuns  1   pass
+EncounterRuns_RejoinApartFixes.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Save.cfg            EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_NoSettle.cfg        EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixSave.cfg         EncounterRuns  1   pass
+EncounterRuns_SaveApart.cfg       EncounterRuns  1   pass
+EncounterRuns_FixRefuse.cfg       EncounterRuns  1   pass
+EncounterRuns_FixApart.cfg        EncounterRuns  1   pass
+EncounterRuns_Fixed3.cfg          EncounterRuns  2   pass
+EncounterRuns_Fixed3Apart.cfg     EncounterRuns  2   pass
+EncounterRuns_Fixed4.cfg          EncounterRuns  2   pass
+EncounterRuns_SaveSpread.cfg      EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixSaveSpread.cfg   EncounterRuns  1   pass
+EncounterRuns_FixFightSpread.cfg  EncounterRuns  1   pass
+EncounterRuns_Fixed3Spread.cfg    EncounterRuns  2   pass
+# Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
+NpcBlow_Calm.cfg                  NpcBlow      1   pass
+NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest
+NpcBlow_FixGhostKill.cfg          NpcBlow      1   pass
+NpcBlow_Takeover.cfg              NpcBlow      1   pass
+NpcBlow_Release.cfg               NpcBlow      1   pass
+NpcBlow_HandOverDoubles.cfg       NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
+NpcBlow_Fixed3.cfg                NpcBlow      3   pass
+NpcBlow_Sim4.cfg                  NpcBlow      10  pass
+# Power armor frames lent between games, 2 to 4 games (README.md: FrameLoan)
+FrameLoan_Calm.cfg                FrameLoan    1   pass
+FrameLoan_Calm3.cfg               FrameLoan    2   pass
+FrameLoan_Save.cfg                FrameLoan    1   pass
+FrameLoan_Drop.cfg                FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_OwnerDrop.cfg           FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_OwnerLoad.cfg           FrameLoan    1   violates FrameOnceAtRest
+FrameLoan_Late.cfg                FrameLoan    1   violates OneWearerAtRest
+FrameLoan_FixSendOut.cfg          FrameLoan    2   pass
+FrameLoan_FixLate.cfg             FrameLoan    1   pass
+FrameLoan_Stuck.cfg               FrameLoan    1   violates LoanHeldAtRest
+FrameLoan_FixToldAgain.cfg        FrameLoan    1   pass
+FrameLoan_Fixed.cfg               FrameLoan    60  pass
+FrameLoan_Fixed3.cfg              FrameLoan    150 pass
+FrameLoan_Sim4.cfg                FrameLoan    5   pass
+# Moving, scrapping and storing settlement pieces, 2 to 4 games (README.md: WorkshopMoves)
+WorkshopMoves_Calm.cfg            WorkshopMoves  2   pass
+WorkshopMoves_FarCalm.cfg         WorkshopMoves  2   pass
+WorkshopMoves_Calm3.cfg           WorkshopMoves  5   pass
+WorkshopMoves_Load.cfg            WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_LoadWatch.cfg       WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixOwnWorld.cfg     WorkshopMoves  2   pass
+WorkshopMoves_Drop.cfg            WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixResend.cfg       WorkshopMoves  2   pass
+WorkshopMoves_Retry.cfg           WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixRetry.cfg        WorkshopMoves  2   pass
+WorkshopMoves_Reorder.cfg         WorkshopMoves  3   violates SameAtRest
+WorkshopMoves_FixArrive.cfg       WorkshopMoves  3   pass
+WorkshopMoves_Cross.cfg           WorkshopMoves  2   violates NoSettleLoop
+WorkshopMoves_CrossWait.cfg       WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_CrossStall.cfg      WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixCross.cfg        WorkshopMoves  2   pass
+WorkshopMoves_Far.cfg             WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixByRef.cfg        WorkshopMoves  2   pass
+WorkshopMoves_AskLate.cfg         WorkshopMoves  2   violates SameAtRest
+WorkshopMoves_FixSeen.cfg         WorkshopMoves  2   pass
+WorkshopMoves_Fixed.cfg           WorkshopMoves  5   pass
+WorkshopMoves_Fixed3.cfg          WorkshopMoves  15  pass
+WorkshopMoves_Sim4.cfg            WorkshopMoves  5   pass
+# Shared storage: the host's true copy and friends' views, 2 to 4 games (README.md: SharedStorage)
+SharedStorage_Calm.cfg            SharedStorage  2   pass
+SharedStorage_Calm3.cfg           SharedStorage  2   pass
+SharedStorage_Load.cfg            SharedStorage  2   pass
+SharedStorage_Rejoin.cfg          SharedStorage  2   pass
+SharedStorage_Race.cfg            SharedStorage  2   violates NoDupeAtRest
+SharedStorage_RaceHost.cfg        SharedStorage  2   violates NoDupeAtRest
+SharedStorage_RaceCounted.cfg     SharedStorage  10  pass
+SharedStorage_CopyClamp.cfg       SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_BookClamp.cfg       SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_FixClamps.cfg       SharedStorage  2   pass
+SharedStorage_DropShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_LoadShort.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_FixedKeeper.cfg     SharedStorage  10  pass
+SharedStorage_KeeperTwice.cfg     SharedStorage  5   violates NoLossAtRest
+SharedStorage_Fixed3.cfg          SharedStorage  10  pass
+SharedStorage_FixedDrop3.cfg      SharedStorage  5   pass
+SharedStorage_Sim4.cfg            SharedStorage  10  pass
+# Who runs an NPC while it is down (README.md: NpcDown)
+NpcDown_Calm.cfg                  NpcDown      1   pass
+NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest
+NpcDown_TakenDown.cfg             NpcDown      1   violates KeptWhileDown
+NpcDown_FixKeep.cfg               NpcDown      1   violates AgreeAtRest
+NpcDown_LetGo.cfg                 NpcDown      1   violates NoStandOnRunnerChange
+NpcDown_Fixed3.cfg                NpcDown      5   pass
+# An NPC's blows on the players, each from one game's copy of it (README.md: NpcAttack)
+NpcAttack_Calm.cfg                NpcAttack    1   pass
+NpcAttack_Nobody.cfg              NpcAttack    1   violates NoDoubleHit
+NpcAttack_Stall.cfg               NpcAttack    1   violates NoDoubleHit
+NpcAttack_Takeover.cfg            NpcAttack    1   violates NoDoubleHit
+NpcAttack_FixRunsOnly.cfg         NpcAttack    1   violates NoDoubleHit
+NpcAttack_FixCalm.cfg             NpcAttack    1   pass
+NpcAttack_Fixed.cfg               NpcAttack    15  pass
+# An NPC's gear in every game, and power armor frames (README.md: NpcGear)
+NpcGear_Calm.cfg                  NpcGear      1   pass
+NpcGear_OwnFrame.cfg              NpcGear      1   violates SameAtRest
+NpcGear_OwnerFrame.cfg            NpcGear      1   violates SameAtRest
+NpcGear_FixOwnFrame.cfg           NpcGear      1   pass
+NpcGear_FixOwnerFrame.cfg         NpcGear      1   pass
+NpcGear_Fixed.cfg                 NpcGear      2   pass
+NpcGear_Kept.cfg                  NpcGear      1   violates SameAtRest
+NpcGear_FixKept.cfg               NpcGear      1   pass
+# What a friend keeps in our copy of the host's container, as its cell attaches again (README.md: CopyStash)
+CopyStash_Saved.cfg               CopyStash    1   violates StashStays
+CopyStash_Resent.cfg              CopyStash    1   violates StashStays
+CopyStash_ResentClaim.cfg         CopyStash    1   violates StashStays
+CopyStash_FixClaim.cfg            CopyStash    1   pass
+CopyStash_FixRefind.cfg           CopyStash    1   pass
+CopyStash_Fixed.cfg               CopyStash    1   pass

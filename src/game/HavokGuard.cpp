@@ -1,4 +1,5 @@
 #include "game/HavokGuard.h"
+#include "game/OurActs.h"
 
 #include "game/EffectTasks.h"
 
@@ -191,6 +192,7 @@ namespace HavokGuard
 				if (action == HavokNan::Action::kReset) {
 					held[found.refId] = ref->GetHandle();
 					EffectTasks::Retire(ref.get());  // an actor's effects go with its AI process (EffectTask.h)
+					OurActs::Note(found.refId, OurActs::By::kHavokGuard, OurActs::Act::kDisabled);
 					ref->Disable();  // at once (the console's `disable` is queued: a save could come before it, and keep it)
 					++result.reset;
 					++put;
@@ -218,6 +220,7 @@ namespace HavokGuard
 				return;
 			}
 			ref->Enable(false);
+			OurActs::Note(a_id, OurActs::By::kHavokGuard, OurActs::Act::kEnabled);
 			REX::INFO("Havok NaN: {:08X} enabled again: its 3D and physics made again from its place", a_id);
 		}
 
@@ -279,7 +282,7 @@ namespace HavokGuard
 			if (hex.empty() || std::from_chars(hex.data(), hex.data() + hex.size(), id, 16).ec != std::errc{}) {
 				return "error: usage: havoknan poison <refHex> [dynamic]";
 			}
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
 			const auto root = ref ? ref->Get3D() : nullptr;
 			if (!root) {
 				return std::format("error: no loaded reference {:08X} with 3D", id);

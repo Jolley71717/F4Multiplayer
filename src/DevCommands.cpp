@@ -1,6 +1,7 @@
 ﻿#include "DevCommands.h"
 
 #include "Config.h"
+#include "BugReport.h"
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
@@ -10,6 +11,7 @@
 #include <random>
 
 #include "game/EffectTasks.h"
+#include "game/EventTap.h"
 #include "game/CopyWatch.h"
 #include "game/Conversations.h"
 #include "game/Dialogue.h"
@@ -23,6 +25,7 @@
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
+#include "game/FastLoad.h"
 #include "game/FadeWatch.h"
 #include "game/FrameClock.h"
 #include "game/GameStop.h"
@@ -45,6 +48,7 @@
 #include "game/GpuWatch.h"
 #include "game/Perf.h"
 #include "game/GraphInfo.h"
+#include "game/GraphProbe.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/InjectInput.h"
@@ -62,12 +66,15 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/EnableParents.h"
+#include "game/Story.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
 #include "game/SyncAnimMark.h"
 #include "game/Storage.h"
 #include "game/StateBuffer.h"
+#include "game/DeathDrops.h"
 #include "game/Traps.h"
 #include "game/VatsTargets.h"
 #include "game/QuestStageLayout.h"
@@ -78,6 +85,7 @@
 #include "game/Voice.h"
 #include "game/WeaponFire.h"
 #include "game/VirtualPad.h"
+#include "game/FriendBot.h"
 #include "game/WindowFocus.h"
 #include "game/WorkshopResources.h"
 #include "game/WorkshopSync.h"
@@ -85,6 +93,7 @@
 
 #include <numbers>
 #include <set>
+#include <unordered_map>
 #include "steam/Steam.h"
 
 // user32 (windows.h clashes with CommonLibF4's names).
@@ -888,12 +897,24 @@ namespace DevCommands
 		}
 
 		// mouse <dx> <dy>: moves the mouse by that much (relative units), to turn the camera; with the
-		// free camera (tfc) this is the only way to aim it from a script.
+		// free camera (tfc) this is the only way to aim it from a script. mouse wheel <delta>: turns the wheel (120 a notch;
+		// below 0 toward you): the game's view, out of first person into third and back, as a real wheel does on the rig, where
+		// a key sent for the view did not take (tools/rig: `controls` reads the camera back).
 		std::string Mouse(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
+			if (args.size() == 2 && args[0] == "wheel") {
+				const auto delta = std::stoi(std::string{ args[1] });
+				std::thread([delta] {
+					if (SendToGame("mouse")) {
+						WantMouseCapture();
+						mouse_event(0x0800u, 0, 0, static_cast<unsigned long>(delta), 0);  // MOUSEEVENTF_WHEEL
+					}
+				}).detach();
+				return std::format("wheel {} {}", delta, FrontNow());
+			}
 			if (args.size() < 2) {
-				return "error: usage: mouse <dx> <dy>";
+				return "error: usage: mouse <dx> <dy> | mouse wheel <delta>";
 			}
 			const auto dx = std::stoi(std::string{ args[0] });
 			const auto dy = std::stoi(std::string{ args[1] });
@@ -1098,7 +1119,7 @@ namespace DevCommands
 				return MirrorFrames::Describe();
 			}
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			return actor ? MirrorFrames::DescribeOf(actor) : "error: no such actor";
 		}
 
@@ -1269,10 +1290,45 @@ namespace DevCommands
 			return count ? out : "none";
 		}
 
-		// trace start [hz] | trace stop: samples the player and every stand-in (position, heading,
+		// trace start [hz] [probe] | trace stop: samples the player and every stand-in (position, heading,
 		// speed) at a fixed rate into F4Multiplayer_trace.csv next to the dev token. Run in both
 		// games at once and compare the files: the owner's path against the stand-in's copy of it
 		// (lag, error) is what a movement-sync change has to keep or improve.
+		// With probe, every engine update of every puppet with a target is written too (Puppets::ProbeRow), one row each,
+		// as ep<id> for a friend's stand-in (id: the friend's) and en<form id> for a mirrored NPC, stamped with the engine
+		// frame's time; and on each sample a row of our own player as our game moves and animates them (sme). The columns
+		// after the usual seven:
+		//   ep/en: frameMs putOk putX putY putZ foundX foundY foundZ drawnOk drawnX drawnY drawnZ ctrlState ctrlFlags support
+		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
+		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
+		//          legs polls heldPoll chDir chSpeed queued engWay
+		//          (x y z: where the update
+		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
+		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
+		//          2 put on its path while gliding; err: gliding, how far off its path it was before the step; engAsked,
+		//          engApplied, engCalls: the engine's movement of it across the ground since the update before (Actor::ApplyMovementDelta,
+		//          StandInMove.h), asked and applied, units, and how many calls; engHeld: 1 when puppetdrive engine hold or all was on;
+		//          engAskedZ, engAppliedZ: the same up or down, units, below 0 down; moveMode: its friend's moveMode bits as sent,
+		//          hex (0x40 walking, 0x80 running, 0x100 sprinting); gait: the gait its graph was last told, 0 walk, 1 jog, 2 run;
+		//          dirRead, speedRead: the graph's Direction and Speed as the update began, what the engine's channels wrote over
+		//          ours on the animation update before, so what its legs played; feedDir, feedSpeed: what those channels read
+		//          from its process then, the movement direction as a turn and the desired speed, -1 not read: GraphChannels.h;
+		//          frozenCh frozenEv: the process's freezeGraphLocomotionChannels and ...Events, 1 set, as the update began, before
+		//          ours took the channels' holds off; freezeDir freezeSpeed: the graph's bFreezeDirectionUpdate and
+		//          bFreezeSpeedUpdate then; graphDriven: its bGraphDriven; fwdState: its iSyncForwardState; -1 not read;
+		//          legs: the puppetlegs mode (GraphChannels::Legs); polls: its post-channel functor's runs since our update before,
+		//          as the engine's channels had just written its graph; heldPoll: the process's freezeGraphLocomotionChannels then, 1
+		//          set; chDir chSpeed: what the Direction and Speed channels gave its graph then; queued: move actions we queued
+		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
+		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
+		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
+		//          -1 not seen or none)
+		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
+		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
+		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
+		//          (moveMode: our ActorState::moveMode bits, hex; dirGraph: the Direction our graph has, which we send in third person;
+		//          dirReal: the way the player went since the last sample, against their heading; -1 standing)
+		// tools/rig/jitter.awk reads them.
 		// The rows are stamped with the system clock as it read at `trace start`, run on by the steady clock: a step of the
 		// system clock during a trace (a time service setting it; 2026-11-07 the VM's was set 1.9 s ahead and back within
 		// 15 s) moves no row, and `trace stop` says how far the system clock stepped (wallStep=: its reading less the run-on
@@ -1280,6 +1336,8 @@ namespace DevCommands
 		struct Trace
 		{
 			bool                                  active = false;
+			bool                                  probe = false;  // Puppets' probe rows, and our player's (sme)
+			std::optional<RE::NiPoint3>           lastMe;         // our player's place at the last sample (sme's dirReal)
 			std::chrono::milliseconds             gap{ 50 };
 			std::chrono::steady_clock::time_point next{};
 			std::chrono::steady_clock::time_point steady0{};
@@ -1294,6 +1352,35 @@ namespace DevCommands
 		};
 		Trace trace;
 
+		// The probe's rows since the last sample (trace ... probe): see TraceCmd for the columns.
+		void TraceProbe()
+		{
+			const auto rows = Puppets::DrainProbe();
+			if (rows.empty()) {
+				return;
+			}
+			std::unordered_map<std::uint32_t, std::uint32_t> friends;  // a stand-in's form ID: its friend's id
+			for (const auto& info : RemotePlayers::List()) {
+				if (info.actor) {
+					friends[info.actor->GetFormID()] = info.id;
+				}
+			}
+			const auto   steadyNow = std::chrono::steady_clock::now();
+			const double msNow = trace.Stamp(steadyNow);
+			const auto   stamp = [&](std::chrono::steady_clock::time_point a_at) { return msNow - std::chrono::duration<double, std::milli>(steadyNow - a_at).count(); };
+			for (const auto& row : rows) {
+				const auto it = friends.find(row.formId);
+				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
+					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
+					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
+					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
+					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
+					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
+			}
+		}
+
 		double WallMs()
 		{
 			return std::chrono::duration<double, std::milli>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -1304,20 +1391,28 @@ namespace DevCommands
 			const auto args = SplitArgs(a_args);
 			if (!args.empty() && args[0] == "start") {
 				const float hz = args.size() > 1 ? ParseFloat(args[1]).value_or(20.0f) : 20.0f;
+				const bool  probe = std::ranges::find(args, std::string_view{ "probe" }) != args.end();
 				trace = {};
+				trace.probe = probe;
+				Puppets::SetProbe(false);  // rows of an earlier probe dropped
+				Puppets::SetProbe(probe);
 				// Up to every frame (a rate over the frame rate samples each frame once): smoothness is a frame-by-frame thing.
 				trace.gap = std::chrono::milliseconds{ static_cast<int>(1000.0f / std::clamp(hz, 1.0f, 500.0f)) };
 				trace.steady0 = std::chrono::steady_clock::now();
 				trace.wall0 = WallMs();
 				trace.active = true;
 				trace.rows.push_back("ms,who,x,y,z,rz,speed");
-				return std::format("tracing every {} ms", trace.gap.count());
+				return std::format("tracing every {} ms{}", trace.gap.count(), probe ? ", with the puppets' probe" : "");
 			}
 			if (!args.empty() && args[0] == "stop") {
 				// How far the system clock moved from the run-on stamps since the start: 0, give or take a millisecond, when
 				// nothing set it. None unless this trace is running: a stop whose start was lost would otherwise measure from
 				// an earlier trace's start (wall0 outlives a stop).
 				const auto step = trace.active && trace.wall0 > 0.0 ? std::format(" wallStep={:.0f}", WallMs() - trace.Stamp(std::chrono::steady_clock::now())) : std::string{};
+				if (trace.active && trace.probe) {
+					TraceProbe();
+				}
+				Puppets::SetProbe(false);
 				trace.active = false;
 				const auto path = DevChannel::DevFile("F4Multiplayer_trace.csv");
 				if (path.empty()) {
@@ -1403,6 +1498,9 @@ namespace DevCommands
 			if (!trace.active) {
 				return;
 			}
+			if (trace.probe) {
+				TraceProbe();  // every row since the last frame, whatever the sample rate
+			}
 			const auto now = std::chrono::steady_clock::now();
 			if (now < trace.next) {
 				return;
@@ -1424,6 +1522,36 @@ namespace DevCommands
 				trace.rows.push_back(std::format("{},{},{:.1f},{:.1f},{:.1f},{:.1f},{:.1f}", ms, a_who, p.x, p.y, p.z, a_actor->data.angle.z * 57.29578f, speed));
 			};
 			row("me", player);
+			// Our own player as our game moves and animates them (trace ... probe): the Direction their graph has, which is the one
+			// we send, against the way they really went since the last sample; the camera, the weapon and the sneak, which may
+			// change what that Direction means.
+			if (trace.probe) {
+				static const RE::BSFixedString directionVar{ "Direction" };
+				const auto& p = player->data.location;
+				float       dirGraph = -1.0f;
+				static_cast<const RE::IAnimationGraphManagerHolder*>(player)->GetGraphVariableImplFloat(directionVar, dirGraph);
+				float dirReal = -1.0f;
+				if (trace.lastMe) {
+					const float dx = p.x - trace.lastMe->x;
+					const float dy = p.y - trace.lastMe->y;
+					if (dx * dx + dy * dy >= 0.01f) {
+						dirReal = (std::atan2(dx, dy) - player->data.angle.z) / (2.0f * std::numbers::pi_v<float>);
+						dirReal -= std::floor(dirReal);
+						dirReal = dirReal >= 1.0f ? 0.0f : dirReal;
+					}
+				}
+				trace.lastMe = p;
+				const auto  camera = RE::PlayerCamera::GetSingleton();
+				const bool  first = camera && camera->currentState && static_cast<int>(camera->currentState->id.underlying()) == RE::CameraStates::kFirstPerson;
+				const auto  process = player->currentProcess;
+				const float speed = process && process->middleHigh ? process->middleHigh->animationSpeed : 0.0f;
+				// What our last state carried (Session::LastSentFacing): the body friends are shown, in first person not our own.
+				const auto  sent = Session::LastSentFacing();
+				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
+					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
+					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode),
+					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0));
+			}
 			// Stamps from the steady clock on the trace's own clock, to a fraction of a millisecond (the whole one the rows above
 			// are stamped with is 5% of a frame at 48 fps).
 			const auto   steadyNow = std::chrono::steady_clock::now();
@@ -1671,7 +1799,7 @@ namespace DevCommands
 			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
 			if (!a_args.empty()) {
 				const auto id = ParseHex(a_args);
-				actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			}
 			if (!actor) {
 				return "error: no such actor";
@@ -1703,7 +1831,7 @@ namespace DevCommands
 			RE::Actor* actor = RE::PlayerCharacter::GetSingleton();
 			if (!a_args.empty()) {
 				const auto id = ParseHex(a_args);
-				actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+				actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			}
 			if (!actor) {
 				return "error: no such actor";
@@ -1746,6 +1874,17 @@ namespace DevCommands
 
 		// traps [refHex]: the world traps around our player we watch, and what the session holds of them (Traps); with a
 		// reference, what it was taken for and the scripts bound to it now.
+		// deathdrops [<refHex>]: alone, the counters (as in `net status`); with an actor, its dropped-item list: each entry's base,
+		// whether it lies in the world, how far from the body and whether the session puts it back (DeathDropRules.h).
+		std::string DeathDropsCommand(std::string_view a_args)
+		{
+			if (SplitArgs(a_args).empty()) {
+				return DeathDrops::Describe();
+			}
+			const auto id = ParseHex(a_args);
+			return id ? DeathDrops::DescribeBody(*id) : "error: usage: deathdrops [<refHex>]";
+		}
+
 		std::string TrapsList(std::string_view a_args)
 		{
 			if (a_args == "probe on" || a_args == "probe off") {
@@ -1921,7 +2060,7 @@ namespace DevCommands
 		std::string Combat(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
 				return "error: usage: combat <actorHex>";
 			}
@@ -2173,7 +2312,7 @@ namespace DevCommands
 			// No location named with a reference: the reference's own, as the story manager's event gives a settlement attack
 			// its workbench's (the rig starts an add-on's attack so: `radiantstart <quest> <bench> - 1=<bench>`).
 			if (*loc == 0 && *ref != 0) {
-				const auto at = RE::TESForm::GetFormByID<RE::TESObjectREFR>(*ref);
+				const auto at = SaveGuard::LookUp<RE::TESObjectREFR>(*ref);
 				const auto location = at ? at->GetCurrentLocation() : nullptr;
 				loc = location ? location->GetFormID() : 0;
 			}
@@ -2303,6 +2442,56 @@ namespace DevCommands
 				return "error: usage: infaction <actorHex> <factionHex>";
 			}
 			return std::format("{:08X} in {:08X}: {}", actor->GetFormID(), faction->GetFormID(), actor->IsInFaction(faction));
+		}
+
+		// barterinfo <actorHex>: whether the barter menu is open, and the chest it shows for that vendor: the merchant container of
+		// the vendor faction the engine worked out when it opened (Actor::vendorFaction), else the actor's own things. The menu is
+		// not looked up (OpenMenus says it is up); `menu BarterMenu hide` closes it. Read only.
+		std::string BarterInfoCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor) {
+				return "error: usage: barterinfo <actorHex>";
+			}
+			if (!OpenMenus::Open(OpenMenus::Menu::kBarter)) {
+				return "barter closed";
+			}
+			std::uint32_t chest = actor->GetFormID();
+			if (const auto faction = actor->vendorFaction; faction && faction->vendorData.merchantContainer) {
+				const auto raw = reinterpret_cast<std::uintptr_t>(faction->vendorData.merchantContainer);
+				chest = raw <= 0xFFFFFFFFull ? static_cast<std::uint32_t>(raw) : faction->vendorData.merchantContainer->GetFormID();
+			}
+			return std::format("barter open vendor={:08X} chest={:08X} | {}", actor->GetFormID(), chest, Rolls::DescribeVendor(actor));
+		}
+
+		// vendorinfo <actorHex> [reset]: what makes an actor a vendor here: its cached vendor faction, the vendor factions it is in (`told=`, what a report says)
+		// (`told=`: what a report says), every faction with a merchant container it is in now with that container and its stacks
+		// (`in=`), and how many we put it in from a friend's report (`synced=`). reset: its cached vendor faction forgotten first, so the next barter works it out again.
+		std::string VendorInfoCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor) {
+				return "error: usage: vendorinfo <actorHex> [reset]";
+			}
+			if (args.size() > 1 && args[1] == "reset") {
+				Rolls::ForgetVendorCache(actor);
+			}
+			return Rolls::DescribeVendor(actor);
+		}
+
+		// vendorsync [on|off]: whether a settler's store (an NPC's vendor factions) is told to the other games and taken from
+		// theirs (protocol 86). Off, each game's own scripts decide alone, as before; the rig uses it for its "before".
+		std::string VendorSyncCommand(std::string_view a_args)
+		{
+			if (a_args == "on" || a_args == "off") {
+				Rolls::SetVendorSync(a_args == "on");
+			} else if (!a_args.empty()) {
+				return "error: usage: vendorsync [on|off]";
+			}
+			return std::format("vendorsync {}", Rolls::VendorSync() ? "on" : "off");
 		}
 
 		// near <factionHex> [radius]: the faction's members that a held hostile stage counts as near (QuestSync's FactionNear),
@@ -2450,7 +2639,7 @@ namespace DevCommands
 		RE::TESObjectREFR* LookupRef(std::string_view a_hex)
 		{
 			const auto id = ParseHex(a_hex);
-			return id ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*id) : nullptr;
+			return id ? SaveGuard::LookUp<RE::TESObjectREFR>(*id) : nullptr;
 		}
 
 		// refinfo <refHex>
@@ -2473,6 +2662,74 @@ namespace DevCommands
 					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
+		}
+
+		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
+		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches (the first 64):
+		// each as id:on|off, with :npc for an actor and :dead for a dead one, joined by '+'; '?' for a handle that names no
+		// reference here. The plan's text comes last (it has spaces). The ghoul pack's repro (ghoul-pack-marker.sh) reads
+		// which ghouls a marker wakes from it.
+		std::string EnableChainCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			if (!ref) {
+				return "error: usage: enablechain <refHex> (no such reference)";
+			}
+			std::string kids;
+			std::uint32_t count = 0;
+			EnableParents::ForEachChild(ref, [&](const RE::ObjectRefHandle& a_handle) {
+				if (count++ >= 64) {
+					return;
+				}
+				const auto child = a_handle.get();
+				if (!child) {
+					kids += kids.empty() ? "?" : "+?";
+					return;
+				}
+				const auto actor = child->As<RE::Actor>();
+				kids += std::format("{}{:08X}:{}{}{}", kids.empty() ? "" : "+", child->GetFormID(), child->IsDisabled() ? "off" : "on", actor ? ":npc" : "",
+					actor && actor->IsDead(false) ? ":dead" : "");
+			});
+			const auto plan = EnableParents::Plan(ref, Story::Shared());
+			return std::format("ref={:08X} disabled={} kidCount={} kids={} verdict={} switches={} target={:08X} plan={}", ref->GetFormID(), ref->IsDisabled(), count,
+				kids.empty() ? "none" : kids, std::to_underlying(plan.verdict), EnableChain::SwitchesOn(plan), plan.target, EnableParents::Describe(plan));
+		}
+
+		// openstate <refHex>: a reference's open state as the game reads it (none, open, opening, closed, closing; a gear door, an
+		// elevator, a lid), whether its 3D is loaded (an unloaded door doesn't take an open animation), disabled and its cell.
+		std::string OpenState(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			if (!ref) {
+				return "error: usage: openstate <refHex> (no such reference)";
+			}
+			using Open = RE::BGSOpenCloseForm::OPEN_STATE;
+			const auto  state = RE::BGSOpenCloseForm::GetOpenState(ref);
+			const char* name = "none";
+			switch (state) {
+			case Open::kOpen:
+				name = "open";
+				break;
+			case Open::kOpening:
+				name = "opening";
+				break;
+			case Open::kClosed:
+				name = "closed";
+				break;
+			case Open::kClosing:
+				name = "closing";
+				break;
+			default:
+				break;
+			}
+			const auto  cell = ref->GetParentCell();
+			const auto  root = ref->Get3D();
+			// A gear door's open pose isn't in the state the game reads (it stays "closed" after the door's animation): the 3D's
+			// own bound moves, so it is read too. Compare it with the same door's before the stage that opens it.
+			const auto  bound = root ? std::format(" bound=({:.0f},{:.0f},{:.0f}) r={:.0f}", root->worldBound.center.x, root->worldBound.center.y, root->worldBound.center.z, root->worldBound.fRadius) :
+			                           std::string{};
+			return std::format("ref={:08X} open={} ({}) 3d={} disabled={} cell={:08X}", ref->GetFormID(), name, std::to_underlying(state), root != nullptr, ref->IsDisabled(),
+				cell ? cell->GetFormID() : 0) + bound;
 		}
 
 		// standin <refHex>: how an actor is drawn, for a stand-in a friend cannot see: its 3D (loaded, culled, fade, flags, how
@@ -2629,7 +2886,7 @@ namespace DevCommands
 			}
 			std::string out = std::format("{:08X} {} state='{}'", id, args[1], object->currentState.c_str() ? object->currentState.c_str() : "");
 			for (std::size_t i = 2; i < args.size(); ++i) {
-				const RE::BSScript::Variable* var = object->GetProperty(RE::BSFixedString{ args[i] });
+				const RE::BSScript::Variable* var = object->GetProperty(RE::BSFixedString{ std::string{ args[i] }.c_str() });
 				if (!var) {
 					// A script variable (a property with its own getter keeps its value in "::<name>_var"): the object's variables
 					// hold its parents' first, the oldest parent's at the front.
@@ -2744,6 +3001,135 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
+		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
+		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
+		// the default, StandInMove.h). Gliding, each step is taken on the time
+		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
+		// five, and the engine's movement calls on puppets held and let through so far.
+		std::string PuppetDrive(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			for (std::size_t i = 0; i < args.size(); ++i) {
+				if (args[i] == "place") {
+					Puppets::SetDrive(Puppets::Drive::kPlace);
+				} else if (args[i] == "glide") {
+					Puppets::SetDrive(Puppets::Drive::kGlide);
+				} else if (args[i] == "direction" && i + 1 < args.size() && (args[i + 1] == "drawn" || args[i + 1] == "sent")) {
+					Puppets::SetLegsFrom(args[++i] == "drawn" ? Puppets::LegsFrom::kDrawn : Puppets::LegsFrom::kSent);
+				} else if (args[i] == "engine" && i + 1 < args.size() && (args[i + 1] == "let" || args[i + 1] == "hold" || args[i + 1] == "all" || args[i + 1] == "air")) {
+					const auto& mode = args[i + 1];
+					Puppets::SetEngineMove(mode == "all" ? StandInMove::Mode::kAll : mode == "air" ? StandInMove::Mode::kAir : mode == "hold" ? StandInMove::Mode::kHold : StandInMove::Mode::kLet);
+					++i;
+				} else if (args[i] == "clock" && i + 1 < args.size() && (args[i + 1] == "wall" || args[i + 1] == "frame")) {
+					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
+				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
+					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
+				} else {
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
+				}
+			}
+			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",
+				Puppets::GetLegsFrom() == Puppets::LegsFrom::kDrawn ? "drawn" : "sent", Puppets::GetGlideClock() == Puppets::GlideClock::kWall ? "wall" : "frame", Puppets::GetGlideVertical() == Puppets::GlideVertical::kPath ? "path" : "glide",
+				Puppets::DescribeEngineMove());
+		}
+
+		// puppetlegs [process|thaw|channel|post|action|all|events]: how a puppet's legs' Speed and Direction are got to its
+		// graph (GraphChannels::Legs; events by default), so one rig session tries each: the process's fields only (50c448829), and
+		// the holds taken off (thaw: a4c3feb28), the channels' kept values set to ours (channel), the graph's written after the
+		// channels ran (post), the engine's move actions queued (action), channel, post and action together (all), or post with
+		// the graph's Forward or Backward locomotion told by its iSyncDirection and runForwardStart/runbackstart events (events). With
+		// no argument, the mode (and with events, how many move events were sent and taken).
+		std::string PuppetLegs(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() > 1) {
+				return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
+			}
+			if (args.size() == 1) {
+				const auto legs = GraphChannels::LegsNamed(args[0]);
+				if (!legs) {
+					return "error: usage: puppetlegs [process|thaw|channel|post|action|all|events]";
+				}
+				Puppets::SetLegs(*legs);
+			}
+			return Puppets::DescribeLegs();
+		}
+
+		// sneakwalk [owners|reported]: whether a crouched stand-in with its weapon away is fed the Speed its owner's own graph plays
+		// at that pace (the default) or the reported speed as before (Puppets::SetSneakWalk), to compare on the rig. Without an
+		// argument, the setting.
+		std::string SneakWalkCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() == 1 && (args[0] == "owners" || args[0] == "reported")) {
+				Puppets::SetSneakWalk(args[0] == "owners");
+			} else if (!args.empty()) {
+				return "error: usage: sneakwalk [owners|reported]";
+			}
+			return Puppets::DescribeSneakWalk();
+		}
+
+		// legsprobe start [me] [standins] [<formid hex>...] | stop | mark <text> | vars [<name>...]: the dev graph probe
+		// (GraphProbe.h; off until started). start watches our player and every friend's stand-in (or those named, up to four):
+		// every event sent to their graphs and whether it was taken, every event the graphs sent out, and every change of their
+		// locomotion and sync variables. mark puts a row of the rig's own between takes; stop writes the rows to
+		// F4Multiplayer_legs.csv (ms,who,kind,name,value,taken,thread); vars says which variables each graph lacks and which
+		// one has and another lacks. With no argument, whether it runs and its rows.
+		std::string LegsProbe(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return GraphProbe::Status();
+			}
+			if (args[0] == "stop" && args.size() == 1) {
+				return GraphProbe::Stop(DevChannel::DevFile("F4Multiplayer_legs.csv"));
+			}
+			if (args[0] == "mark" && args.size() > 1) {
+				auto text = a_args.substr(a_args.find("mark") + 4);
+				text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+				return GraphProbe::Mark(text);
+			}
+			if (args[0] == "vars") {
+				std::vector<std::string> extra;
+				for (std::size_t i = 1; i < args.size(); ++i) {
+					extra.emplace_back(args[i]);
+				}
+				return GraphProbe::Variables(extra);
+			}
+			if (args[0] != "start") {
+				return "error: usage: legsprobe [start [me] [standins] [<formid hex>...]|stop|mark <text>|vars [<name>...]]";
+			}
+			std::vector<GraphProbe::Who> who;
+			const bool everyone = args.size() == 1;
+			for (std::size_t i = everyone ? 0 : 1; i < (everyone ? 1 : args.size()); ++i) {
+				const auto arg = everyone ? std::string_view{} : args[i];
+				if (everyone || arg == "me") {
+					if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+						who.push_back({ player, "me" });
+					}
+				}
+				if (everyone || arg == "standins") {
+					for (const auto& info : RemotePlayers::List()) {
+						if (info.actor) {
+							who.push_back({ info.actor, std::format("p{}", info.id) });
+						}
+					}
+				}
+				if (!everyone && arg != "me" && arg != "standins") {
+					const auto id = ParseHex(arg);
+					const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
+					if (!actor) {
+						return std::format("error: {} is no actor", arg);
+					}
+					who.push_back({ actor, std::format("{:08X}", *id) });
+				}
+			}
+			return GraphProbe::Start(who);
+		}
+
 		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
 		// friend who is near and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left); with no
 		// argument, the mode and the counts.
@@ -2751,6 +3137,69 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			return RemotePlayers::SetDrawTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// standinpass [on|off]: our player let through a friend's stand-in it is held by or that is put inside its body
+		// (StandInPass.h; on by default), or never (off: as before, for a test); with no argument, the counts and each
+		// friend's state (through and why, how long pushed, the controller's let-through flag, how far apart).
+		std::string StandInPassTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// presspast [on|off]: our player's E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h; on
+		// by default), or does nothing (off: as before, for a test); with no argument, the mode and the counts.
+		std::string PressPastTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Puppets::SetPressPast(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
+		// ccflags <actorHex> [+bit|-bit]: an actor's character controller: its flags (hex), the bits set, its shape's radius
+		// and height, and its body's collision layer and group; +bit or -bit sets or clears that flag bit first (0-31). For
+		// reading what lets characters through one another (the engine's down start sets bit 27).
+		std::string CharacterControllerFlags(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor) {
+				return "error: usage: ccflags <actorHex> [+bit|-bit]";
+			}
+			const auto process = actor->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller) {
+				return std::format("{:08X}: no character controller", actor->GetFormID());
+			}
+			if (args.size() >= 2 && args[1].size() >= 2 && (args[1][0] == '+' || args[1][0] == '-')) {
+				int bit = -1;
+				const auto text = args[1].substr(1);
+				std::from_chars(text.data(), text.data() + text.size(), bit);
+				if (bit < 0 || bit > 31) {
+					return "error: a bit is 0-31";
+				}
+				if (args[1][0] == '+') {
+					controller->flags |= 1u << bit;
+				} else {
+					controller->flags &= ~(1u << bit);
+				}
+			}
+			std::string bits;
+			for (int i = 0; i < 32; ++i) {
+				if (controller->flags & (1u << i)) {
+					bits += std::format("{}{}", bits.empty() ? "" : ",", i);
+				}
+			}
+			std::string out = std::format("{:08X}: flags={:08X} bits={} radius={:.1f} height={:.1f} state={}", actor->GetFormID(), controller->flags, bits.empty() ? "none" : bits,
+				controller->radius * RE::HK_TO_BS_SCALE, controller->height * RE::HK_TO_BS_SCALE, static_cast<std::int32_t>(controller->context.m_currentState));
+			if (const auto body = controller->GetBodyImpl()) {
+				const RE::CFilter filter{ body->m_collisionFilterInfo };
+				out += std::format(" layer={} group={} noCollision={}", static_cast<std::int32_t>(filter.GetCollisionLayer()), filter.GetSystemGroup(), filter.QNoCollision());
+			} else {
+				out += " body=none";
+			}
+			return out;
 		}
 
 		// seat <actorHex> <furnitureHex> [snap|activate] [ai] | seat <actorHex> stand|hold|free: sends a puppet (a stand-in, or an
@@ -2929,7 +3378,7 @@ namespace DevCommands
 			if (a_args.empty() || std::from_chars(a_args.data(), end, player).ptr != end) {
 				return "error: usage: looks <playerId>";
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(RemotePlayers::ActorIdOf(player));
+			const auto actor = SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(player));
 			return actor ? LooksMenu::Look(actor) : std::format("error: player {} has no stand-in here now", player);
 		}
 
@@ -3034,11 +3483,14 @@ namespace DevCommands
 			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
 			addConnection(data, *from, *to, wire.get());
+			// The radiator half of the engine's own wiring (a pylon's receivers in range gathered), as the host's wire for a
+			// friend runs it: so the rig's host-side wire powers what the player's own would.
+			const auto radiators = WorkshopSync::GatherAtRadiatorsForDev(*from, *to, *bench);
 			wire->SetLinkedRef(bench, keyword);
 			if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
 				tasks->QueueRebuildBendableSpline(*wire, false, nullptr);
 			}
-			return std::format("wire {:08X}", wire->GetFormID());
+			return std::format("wire {:08X} (radiators: {})", wire->GetFormID(), radiators);
 		}
 
 		// wsres: a friend's pieces counted in our settlements (WorkshopResources). wsres av <refHex>: the reference's settlement
@@ -3096,6 +3548,21 @@ namespace DevCommands
 				}
 			}
 			return "error: usage: wsnumbers [<benchHex>] | bar on|off";
+		}
+
+		// wsputaway: what is put away of our own pieces at the host's settlements. wsputaway <refHex> cull|collision|both|off: one
+		// reference hidden or shown by hand (the experiment: what a hidden generator, lamp or table does).
+		std::string WsPutAway(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return WorkshopSync::DescribePutAway();
+			}
+			const auto ref = LookupRef(args[0]);
+			if (!ref || args.size() > 2) {
+				return "error: usage: wsputaway [<refHex> [cull|collision|both|off]]";
+			}
+			return WorkshopSync::PutAwayByHand(ref, args.size() == 2 ? args[1] : std::string_view{ "status" });
 		}
 
 		// wsinfo <refHex>: what the reference is to the workshop (see WorkshopSync::DescribeRef).
@@ -3271,6 +3738,16 @@ namespace DevCommands
 			return WorkshopSync::MoveForDev(ref, { *x, *y, *z }, *heading / TO_DEGREES);
 		}
 
+		// wsstack <childHex> <parentHex>: the child linked to the parent as a piece stacked on it (what the engine's placement does for a
+		// floor under a wall); the rig has no placement that stacks.
+		std::string WsStack(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto child = args.size() == 2 ? LookupRef(args[0]) : nullptr;
+			const auto parent = args.size() == 2 ? LookupRef(args[1]) : nullptr;
+			return child && parent ? WorkshopSync::StackForDev(child, parent) : "error: usage: wsstack <childHex> <parentHex>";
+		}
+
 		// wsstored <benchHex> [use <refHex>]: the workbench's stored list (each base and its count); "use <ref>" takes one of that
 		// reference's base off the list as placing a stored piece does (the rig's stand-in for the host placing a stored piece back).
 		std::string WsStored(std::string_view a_args)
@@ -3288,7 +3765,8 @@ namespace DevCommands
 		// (SharedWorkshop.h: requests, answers, pending pieces, the workbenches the answers taught). wsmode hold|serve, on the
 		// host's game: its friends' requests are taken but not made or answered until serve (the rig's save in the pending
 		// window: the friend's piece pending for as long as the check needs; a friend's request unanswered for
-		// SharedWorkshop::ANSWER_WAIT is taken as refused there). Leaving the session serves again. wsmode pick [<refHex>|off]:
+		// SharedWorkshop::ANSWER_WAIT is taken as refused there). wsmode lose: builds and wires made, their answers never sent
+		// (a lost answer) until serve. Leaving the session serves again. wsmode pick [<refHex>|off]:
 		// workshop mode's general pick, its last run (the ray, each hit and what the pick made of it) and where the watched piece
 		// stands from it; with a reference, that piece watched (each change of what the pick hits logged), off to stop.
 		std::string WsMode(std::string_view a_args)
@@ -3313,10 +3791,13 @@ namespace DevCommands
 				WorkshopSync::SetSharedModeForDev(args[0] == "host" ? std::nullopt : std::optional{ args[0] == "on" });
 			} else if (args.size() == 1 && (args[0] == "hold" || args[0] == "serve")) {
 				WorkshopSync::HoldAnswersForDev(args[0] == "hold");
+				WorkshopSync::LoseAnswersForDev(false);  // (serve ends a lose too)
+			} else if (args.size() == 1 && args[0] == "lose") {
+				WorkshopSync::LoseAnswersForDev(true);  // builds and wires made, their answers never sent: a lost answer (until serve)
 			} else if (args.size() == 2 && args[0] == "grab" && (args[1] == "on" || args[1] == "off")) {
 				WorkshopSync::SetGrabForDev(args[1] == "on");  // workshop mode picks the host's copies up here (a move asked of the host)
 			} else if (!args.empty()) {
-				return "error: usage: wsmode [on|off|host|hold|serve|grab on|off|pick [<refHex>|off]|scraptest <refHex>]";
+				return "error: usage: wsmode [on|off|host|hold|lose|serve|grab on|off|pick [<refHex>|off]|scraptest <refHex>]";
 			}
 			return WorkshopSync::DescribeShared() + " | " + WorkshopSync::DescribeSettlers() + " | " + WorkshopSync::DescribeBenchUse();
 		}
@@ -3338,6 +3819,14 @@ namespace DevCommands
 			return std::format("{:08X} ghost={} baseGhost={} questAlias={} hostile={} shareable={} dead={} loaded={} owner={}", actor->GetFormID(), CopyWatch::GhostState(actor),
 				npc && npc->IsGhost(), actor->extraList && actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray), player && actor->GetHostileToActor(player),
 				Protocol::IsShareableRef(actor->GetFormID()), actor->IsDead(false), actor->Get3D() != nullptr, NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())));
+		}
+
+		// gear <refHex>: an NPC's armor and weapons here (worn, carried, the worn items' mods) under the session's id for it, and
+		// its owner's last report: the line two games compare for one NPC (a spawn by its spawn id, sid=, in both).
+		std::string Gear(std::string_view a_args)
+		{
+			const auto id = ParseHex(a_args);
+			return id ? NpcSync::DescribeGear(*id) : "error: usage: gear <refHex>";
 		}
 
 		// mirror <refHex>: why an NPC is or isn't mirrored here.
@@ -3447,7 +3936,8 @@ namespace DevCommands
 			if (args[1] == "get") {
 				std::string out;
 				for (std::size_t i = 2; i < args.size(); ++i) {
-					const RE::BSFixedString name{ args[i] };
+					// A copy: BSFixedString reads a view up to a NUL, which for any name but the last is the rest of the line.
+					const RE::BSFixedString name{ std::string{ args[i] }.c_str() };
 					float                   f = 0.0f;
 					std::int32_t            n = 0;
 					bool                    b = false;
@@ -3478,7 +3968,7 @@ namespace DevCommands
 			if (args.size() < 4) {
 				return "error: missing value";
 			}
-			const RE::BSFixedString name{ args[2] };
+			const RE::BSFixedString name{ std::string{ args[2] }.c_str() };
 			bool                    ok = false;
 			if (args[1] == "setf") {
 				ok = holder->SetGraphVariableFloat(name, ParseFloat(args[3]).value_or(0.0f));
@@ -3536,7 +4026,8 @@ namespace DevCommands
 				return "error: usage: event <refHex> <eventName>";
 			}
 			const auto holder = static_cast<RE::IAnimationGraphManagerHolder*>(ref);
-			return holder->NotifyAnimationGraphImpl(RE::BSFixedString{ args[1] }) ? "ok" : "rejected";
+			// A copy: BSFixedString reads a view up to a NUL, which for a name with more after it is the rest of the line.
+			return holder->NotifyAnimationGraphImpl(RE::BSFixedString{ std::string{ args[1] }.c_str() }) ? "ok" : "rejected";
 		}
 
 		// throw <actorHex>: the actor performs the engine's throw action (ActionThrow 00004E32) with the throwable it holds,
@@ -3564,6 +4055,33 @@ namespace DevCommands
 				CopyWatch::DropPlayerHits(args[0] == "off");
 			}
 			return std::format("our player's hit events reach CopyWatch: {}", CopyWatch::DroppingPlayerHits() ? "no (dropped)" : "yes");
+		}
+
+		// eventtap [handle|front|starve on|off]: the event tap's counters and the sinks on the hit event source (game/EventTap.h). The
+		// rig plays a game whose hits another plugin's sink stops: starve puts a sink of ours first that stops every hit, handle off
+		// leaves the hits our sink never gets unhandled (as before the tap), front off puts our sink last (as a late registration).
+		std::string EventTapCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.size() == 2 && (args[1] == "on" || args[1] == "off")) {
+				const bool on = args[1] == "on";
+				if (args[0] == "handle") {
+					EventTap::SetHandling(on);
+				} else if (args[0] == "front") {
+					if (!EventTap::SetFront(on)) {
+						return "error: the hit sink is not registered";
+					}
+				} else if (args[0] == "starve") {
+					if (!EventTap::SetStarve(on)) {
+						return "error: the hit source is not there";
+					}
+				} else {
+					return "error: usage: eventtap [handle|front|starve on|off]";
+				}
+			} else if (!args.empty()) {
+				return "error: usage: eventtap [handle|front|starve on|off]";
+			}
+			return EventTap::Status();
 		}
 
 		// projoff <end|delete> [shooterHex]: the live projectiles within 3000 of the player that the shooter (our player by
@@ -3936,7 +4454,7 @@ namespace DevCommands
 		std::string WeapSound(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			const auto process = actor ? actor->currentProcess : nullptr;
 			const auto middle = process ? process->middleHigh : nullptr;
 			if (!middle) {
@@ -3984,7 +4502,7 @@ namespace DevCommands
 			const auto sound = soundId ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(*soundId) : nullptr;
 			const auto flags = args.size() > 1 ? ParseHex(args[1]).value_or(0x10) : 0x10;
 			const auto refId = args.size() > 2 ? ParseHex(args[2]) : std::nullopt;
-			RE::TESObjectREFR* ref = refId ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(*refId) : RE::PlayerCharacter::GetSingleton();
+			RE::TESObjectREFR* ref = refId ? SaveGuard::LookUp<RE::TESObjectREFR>(*refId) : RE::PlayerCharacter::GetSingleton();
 			const auto audio = RE::BSAudioManager::GetSingleton();
 			if (!sound || !ref || !audio) {
 				return "error: usage: playsound <soundHex> [flagsHex] [refHex]";
@@ -4214,6 +4732,11 @@ namespace DevCommands
 				Session::StopHosting();
 				return "stopped hosting";
 			}
+			if (args.size() == 2 && args[0] == "direct" && (args[1] == "on" || args[1] == "off")) {
+				// Joins by address on or off at run time (the menu's switch): the rig checks that nobody else is dropped.
+				const auto error = Session::SetDirectJoin(args[1] == "on");
+				return error.empty() ? std::string{ "direct=" } + std::string{ args[1] } : "error: " + error;
+			}
 			if (args.size() == 1 && args[0] == "host") {
 				const auto error = Session::StartHosting();
 				return error.empty() ? "hosting" : "error: " + error;
@@ -4380,7 +4903,7 @@ namespace DevCommands
 		std::string NpcVoice(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor) {
 				return "error: usage: npcvoice <actorHex>";
 			}
@@ -4402,7 +4925,7 @@ namespace DevCommands
 		{
 			const auto args = SplitArgs(a_args);
 			const auto id = args.empty() ? std::nullopt : ParseHex(args[0]);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(*id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
 			if (!actor || (args.size() != 1 && args.size() < 4)) {
 				return "error: usage: voiceline <actorHex> [infoHex response voiceTypeHex [flagsHex [priority]]]";
 			}
@@ -4484,17 +5007,24 @@ namespace DevCommands
 			return RealTime::VatsTimeCommand(a_args);
 		}
 
-		// vatstargets: VATS's potential target list as the engine last gathered it (form ID@distance, "(friend)" for a
-		// stand-in) and how often a stand-in was left out (game/VatsTargets.h). vatstargets skip on|off: bVatsSkipsFriends
-		// for this run.
+		// vatstargets: how often each was left out, the VATS menu's own targets while it is open (form ID@distance, "(friend)"
+		// for a stand-in, "(friend's companion)" for a friend's companion, "(current)"), the potential target list (the
+		// gather's scratch) and the friends' companions the hook knows (game/VatsTargets.h). vatstargets skip on|off:
+		// bVatsSkipsFriends for this run; vatstargets companions on|off: bVatsSkipsFriendsCompanions for this run.
 		std::string VatsTargetsCommand(std::string_view a_args)
 		{
 			if (a_args == "skip on" || a_args == "skip off") {
 				VatsTargets::SetSkipFriends(a_args == "skip on");
+			} else if (a_args == "companions on" || a_args == "companions off") {
+				VatsTargets::SetSkipFriendsCompanions(a_args == "companions on");
 			} else if (!a_args.empty()) {
-				return "usage: vatstargets [skip on|off]";
+				return "usage: vatstargets [skip on|off | companions on|off]";
 			}
-			return VatsTargets::DescribeTargets();
+			// The VATS menu, for its own targets: looked up only while OpenMenus says it is up and the UI is settled (the
+			// one guard on the UI, as the gfx commands), and let go before the command returns.
+			const auto ui = RE::UI::GetSingleton();
+			const auto menu = ui && OpenMenus::Open(OpenMenus::Menu::kVats) && Hud::IsSettled() ? ui->GetMenu("VATSMenu"sv) : nullptr;
+			return VatsTargets::DescribeTargets(menu.get());
 		}
 
 		// menuclock on [seconds] | off: logs the clocks a menu could stop, each frame for a while after any menu opens
@@ -4507,12 +5037,25 @@ namespace DevCommands
 
 		// rules: the session's rules this game plays by (the host's, from the welcome), and the down state they limit.
 		// rules cut on|off: for this run, a get-up's camera goes to its view at once, with no transition (Downed::SetHelpUpCut).
+		// rules set perPlayerLoot|sharedStorage on|off: the host's game only: that rule for the session as it runs, every game
+		// told (Session::DevSetRule, kSessionRules; the ini is left as it is), so the rig tries a rule both ways without hosting
+		// again or restarting. The games play by it once their `rules` say so.
 		std::string Rules(std::string_view a_args)
 		{
+			if (a_args.starts_with("set ")) {
+				const auto words = SplitArgs(a_args.substr(4));
+				if (words.size() != 2 || (words[0] != "perPlayerLoot" && words[0] != "sharedStorage") || (words[1] != "on" && words[1] != "off")) {
+					return "usage: rules set perPlayerLoot|sharedStorage on|off";
+				}
+				if (auto error = Session::DevSetRule(std::string{ words[0] }, words[1] == "on"); !error.empty()) {
+					return "error: " + error;
+				}
+				return std::format("set: {} {} (every game is told; read rules to see it played by)", words[0], words[1]);
+			}
 			if (a_args == "cut on" || a_args == "cut off") {
 				Downed::SetHelpUpCut(a_args == "cut on");
 			} else if (!a_args.empty()) {
-				return "usage: rules [cut on|off]";
+				return "usage: rules [cut on|off | set perPlayerLoot|sharedStorage on|off]";
 			}
 			return std::format("inSession={} {} | {}", HostRules::InSession(), HostRules::Describe(HostRules::Get()), Downed::Describe());
 		}
@@ -5184,6 +5727,14 @@ namespace DevCommands
 			return Gifts::Command(joined);
 		}
 
+		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
+		std::string BugReportCommand(std::string_view)
+		{
+			const auto result = BugReport::Write(BugReport::Why::kDev);
+			return result.written ? "report=" + result.shown : "error: " + result.error;
+		}
+
 		// crashtest <read|write|cpp|stack|abort|terminate> [thread]: crashes the game on purpose, for the crash report's rig test (CrashReport.h).
 		// On the main thread (this handler runs there; the channel then times out waiting for it), or with `thread` on a
 		// plain thread made for it. cpp always takes a thread of its own: the channel's and the frame's guards would catch a
@@ -5304,6 +5855,7 @@ namespace DevCommands
 			Entry{ "focus", Focus },
 			Entry{ "pad", VirtualPad::Command },
 			Entry{ "walkto", VirtualPad::WalkTo },
+			Entry{ "friendbot", FriendBot::Command },
 			Entry{ "mouse", Mouse },
 			Entry{ "click", Click },
 			Entry{ "mousedev", MouseDev },
@@ -5322,6 +5874,9 @@ namespace DevCommands
 			Entry{ "av", ActorValueCommand },
 			Entry{ "factions", FactionsCommand },
 			Entry{ "infaction", InFactionCommand },
+			Entry{ "vendorinfo", VendorInfoCommand },
+			Entry{ "barterinfo", BarterInfoCommand },
+			Entry{ "vendorsync", VendorSyncCommand },
 			Entry{ "near", NearCommand },
 			Entry{ "items", Items },
 			Entry{ "doors", Doors },
@@ -5341,6 +5896,7 @@ namespace DevCommands
 			Entry{ "contents", Contents },
 			Entry{ "drops", DropsList },
 			Entry{ "traps", TrapsList },
+			Entry{ "deathdrops", DeathDropsCommand },
 			Entry{ "dropitem", DropItem },
 			Entry{ "activate", ActivateCommand },
 			Entry{ "itemmods", ItemModsCommand },
@@ -5351,14 +5907,23 @@ namespace DevCommands
 			Entry{ "launchlog", LaunchLogCommand },
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
+			Entry{ "openstate", OpenState },
+			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
 			Entry{ "setpos", SetPos },
 			Entry{ "puppet", Puppet },
 			Entry{ "puppetvoice", PuppetVoice },
+			Entry{ "puppetdrive", PuppetDrive },
+			Entry{ "puppetlegs", PuppetLegs },
+			Entry{ "sneakwalk", SneakWalkCommand },
+			Entry{ "legsprobe", LegsProbe },
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
+			Entry{ "standinpass", StandInPassTest },
+			Entry{ "presspast", PressPastTest },
+			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
 			Entry{ "lounger", Lounger },
 			Entry{ "pathto", PathTo },
@@ -5384,6 +5949,7 @@ namespace DevCommands
 			Entry{ "hotkeys", HotkeysCommand },
 			Entry{ "paused", Paused },
 			Entry{ "timescale", TimeScale },
+			Entry{ "vsync", FastLoad::Command },
 			Entry{ "vatstime", VatsTimeCommand },
 			Entry{ "vatstargets", VatsTargetsCommand },
 			Entry{ "menuclock", MenuClockCommand },
@@ -5415,6 +5981,7 @@ namespace DevCommands
 			Entry{ "throw", Throw },
 			Entry{ "projoff", ProjOff },
 			Entry{ "hitevents", HitEventsCommand },
+			Entry{ "eventtap", EventTapCommand },
 			Entry{ "remove", Remove },
 			Entry{ "facemask", FaceMask },
 			Entry{ "looks", Looks },
@@ -5422,6 +5989,7 @@ namespace DevCommands
 			Entry{ "piplight", PipLight },
 			Entry{ "sneak", Sneak },
 			Entry{ "motion", MotionInfo },
+			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },
@@ -5431,6 +5999,7 @@ namespace DevCommands
 			Entry{ "wsbenches", WsBenches },
 			Entry{ "wslink", WsLink },
 			Entry{ "wsinfo", WsInfo },
+			Entry{ "wsputaway", WsPutAway },
 			Entry{ "wsres", WsRes },
 			Entry{ "wsnumbers", WsNumbers },
 			Entry{ "wswire", WsWire },
@@ -5442,6 +6011,7 @@ namespace DevCommands
 			Entry{ "wsscrap", WsScrap },
 			Entry{ "wsstore", WsStore },
 			Entry{ "wsmove", WsMove },
+			Entry{ "wsstack", WsStack },
 			Entry{ "wsstored", WsStored },
 			Entry{ "menus", Menus },
 			Entry{ "menuicons", MenuIconsCommand },
@@ -5456,16 +6026,19 @@ namespace DevCommands
 			Entry{ "gifts", GiftsCommand },
 			Entry{ "storage", StorageCommand },
 			Entry{ "crashtest", CrashTest },
+			Entry{ "report", BugReportCommand },
 		};
 	}
 
 	void Frame()
 	{
 		TraceFrame();
+		GraphProbe::Frame();
 		InputFrame();
 		MenuClock::Frame();
 		MouseFrame();
 		VirtualPad::Frame();
+		FriendBot::Frame();
 		if (!turn.active) {
 			return;
 		}

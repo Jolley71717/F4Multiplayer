@@ -1,0 +1,270 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 14 and seed -627704673142268342 with 2 workers on 16 cores with 1820MB heap and 64MB offheap memory [pid: 121896] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-enc-4p\specs\tla\EncounterRuns.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module EncounterRuns
+Starting... (2026-12-05 09:09:31)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-05 09:09:31.
+Error: Invariant OrderAgreeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ nDrops = 0
+/\ nRefusals = 0
+/\ ctr = (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0)
+/\ loading = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ nTalks = 0
+/\ talk = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ unsettled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ win = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ own = (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none")
+/\ copy = ( g1 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g2 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g3 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) )
+/\ settled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") @@
+  g2 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") )
+/\ hurt = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ nSaves = 0
+/\ spawns = {}
+/\ sIn = (g1 :> TRUE @@ g2 :> TRUE @@ g3 :> TRUE)
+/\ c2s = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ num = ( g1 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) @@
+  g2 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) )
+/\ cState = (g1 :> "in" @@ g2 :> "in" @@ g3 :> "in")
+/\ nLoads = 0
+/\ s2c = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ held = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+
+State 2: <Roll line 221, col 5 to line 227, col 162 of module EncounterRuns>
+/\ win = (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ own = (g1 :> "seen" @@ g2 :> "none" @@ g3 :> "none")
+
+State 3: <Offer line 241, col 5 to line 245, col 162 of module EncounterRuns>
+/\ own = (g1 :> "offered" @@ g2 :> "none" @@ g3 :> "none")
+/\ c2s = (g1 :> <<[g |-> g1, t |-> "report"]>> @@ g2 :> <<>> @@ g3 :> <<>>)
+
+State 4: <SrvReport line 378, col 5 to line 382, col 154 of module EncounterRuns>
+/\ spawns = {g1}
+/\ c2s = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ s2c = ( g1 :> <<[g |-> g1, t |-> "owner", o |-> g1]>> @@
+  g2 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> @@
+  g3 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> )
+
+State 5: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ ctr = (g1 :> 1 @@ g2 :> 0 @@ g3 :> 0)
+/\ own = (g1 :> "granted" @@ g2 :> "none" @@ g3 :> "none")
+/\ num = ( g1 :> (g1 :> 1 @@ g2 :> 0 @@ g3 :> 0) @@
+  g2 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) )
+/\ s2c = ( g1 :> <<>> @@
+  g2 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> @@
+  g3 :> <<[g |-> g1, t |-> "spawned"], [g |-> g1, t |-> "owner", o |-> g1]>> )
+
+State 6: <Roll line 221, col 5 to line 227, col 162 of module EncounterRuns>
+/\ win = (g1 :> TRUE @@ g2 :> TRUE @@ g3 :> FALSE)
+/\ own = (g1 :> "granted" @@ g2 :> "seen" @@ g3 :> "none")
+
+State 7: <Offer line 241, col 5 to line 245, col 162 of module EncounterRuns>
+/\ own = (g1 :> "granted" @@ g2 :> "offered" @@ g3 :> "none")
+/\ c2s = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "report"]>> @@ g3 :> <<>>)
+
+State 8: <SrvReport line 378, col 5 to line 382, col 154 of module EncounterRuns>
+/\ spawns = {g1, g2}
+/\ c2s = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ s2c = ( g1 :> <<[g |-> g2, t |-> "spawned"], [g |-> g2, t |-> "owner", o |-> g2]>> @@
+  g2 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "owner", o |-> g2] >> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 9: <RecvSpawned line 302, col 5 to line 309, col 145 of module EncounterRuns>
+/\ ctr = (g1 :> 2 @@ g2 :> 0 @@ g3 :> 0)
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "live" @@ g3 :> "none") @@
+  g2 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") )
+/\ num = ( g1 :> (g1 :> 1 @@ g2 :> 2 @@ g3 :> 0) @@
+  g2 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) )
+/\ s2c = ( g1 :> <<[g |-> g2, t |-> "owner", o |-> g2]>> @@
+  g2 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "owner", o |-> g2] >> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 10: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ s2c = ( g1 :> <<>> @@
+  g2 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "owner", o |-> g2] >> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 11: <RecvSpawned line 302, col 5 to line 309, col 145 of module EncounterRuns>
+/\ ctr = (g1 :> 2 @@ g2 :> 1 @@ g3 :> 0)
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "live" @@ g3 :> "none") @@
+  g2 :> (g1 :> "live" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") )
+/\ num = ( g1 :> (g1 :> 1 @@ g2 :> 2 @@ g3 :> 0) @@
+  g2 :> (g1 :> 1 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 0 @@ g2 :> 0 @@ g3 :> 0) )
+/\ s2c = ( g1 :> <<>> @@
+  g2 :>
+      << [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "owner", o |-> g2] >> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 12: <Stop line 233, col 5 to line 236, col 162 of module EncounterRuns>
+/\ own = (g1 :> "granted" @@ g2 :> "stopped" @@ g3 :> "none")
+/\ c2s = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "release"]>> @@ g3 :> <<>>)
+
+State 13: <Place line 293, col 5 to line 296, col 166 of module EncounterRuns>
+/\ copy = ( g1 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g2 :> (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g3 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) )
+
+State 14: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ s2c = ( g1 :> <<>> @@
+  g2 :> <<[g |-> g2, t |-> "owner", o |-> g2]>> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 15: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ s2c = ( g1 :> <<>> @@
+  g2 :> <<>> @@
+  g3 :>
+      << [g |-> g1, t |-> "spawned"],
+         [g |-> g1, t |-> "owner", o |-> g1],
+         [g |-> g2, t |-> "spawned"],
+         [g |-> g2, t |-> "owner", o |-> g2] >> )
+
+State 16: <ServerDrop line 418, col 5 to line 429, col 141 of module EncounterRuns>
+/\ nDrops = 1
+/\ sIn = (g1 :> TRUE @@ g2 :> TRUE @@ g3 :> FALSE)
+
+State 17: <ClientDrop line 436, col 5 to line 451, col 92 of module EncounterRuns>
+/\ unsettled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> TRUE)
+/\ cState = (g1 :> "in" @@ g2 :> "in" @@ g3 :> "out")
+/\ s2c = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+
+State 18: <Rejoin line 454, col 5 to line 457, col 159 of module EncounterRuns>
+/\ c2s = ( g1 :> <<>> @@
+  g2 :> <<[g |-> g2, t |-> "release"]>> @@
+  g3 :> <<[g |-> g3, t |-> "hello"]>> )
+/\ cState = (g1 :> "in" @@ g2 :> "in" @@ g3 :> "joining")
+
+State 19: <SrvHello line 406, col 5 to line 411, col 157 of module EncounterRuns>
+/\ sIn = (g1 :> TRUE @@ g2 :> TRUE @@ g3 :> TRUE)
+/\ c2s = (g1 :> <<>> @@ g2 :> <<[g |-> g2, t |-> "release"]>> @@ g3 :> <<>>)
+/\ s2c = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<[t |-> "welcome", s |-> <<g2, g1>>]>>)
+
+State 20: <SrvRelease line 396, col 5 to line 400, col 154 of module EncounterRuns>
+/\ spawns = {g1}
+/\ c2s = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ s2c = ( g1 :> <<[g |-> g2, t |-> "owner", o |-> 0]>> @@
+  g2 :> <<[g |-> g2, t |-> "owner", o |-> 0]>> @@
+  g3 :>
+      << [t |-> "welcome", s |-> <<g2, g1>>],
+         [g |-> g2, t |-> "owner", o |-> 0] >> )
+
+State 21: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "over" @@ g3 :> "none") @@
+  g2 :> (g1 :> "live" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "none" @@ g2 :> "none" @@ g3 :> "none") )
+/\ s2c = ( g1 :> <<>> @@
+  g2 :> <<[g |-> g2, t |-> "owner", o |-> 0]>> @@
+  g3 :>
+      << [t |-> "welcome", s |-> <<g2, g1>>],
+         [g |-> g2, t |-> "owner", o |-> 0] >> )
+
+State 22: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ s2c = ( g1 :> <<>> @@
+  g2 :> <<>> @@
+  g3 :>
+      << [t |-> "welcome", s |-> <<g2, g1>>],
+         [g |-> g2, t |-> "owner", o |-> 0] >> )
+
+State 23: <WindowClose line 260, col 5 to line 269, col 167 of module EncounterRuns>
+/\ win = (g1 :> FALSE @@ g2 :> TRUE @@ g3 :> FALSE)
+
+State 24: <RecvWelcome line 345, col 5 to line 357, col 117 of module EncounterRuns>
+/\ ctr = (g1 :> 2 @@ g2 :> 1 @@ g3 :> 2)
+/\ unsettled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "over" @@ g3 :> "none") @@
+  g2 :> (g1 :> "live" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "live" @@ g2 :> "live" @@ g3 :> "none") )
+/\ num = ( g1 :> (g1 :> 1 @@ g2 :> 2 @@ g3 :> 0) @@
+  g2 :> (g1 :> 1 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 2 @@ g2 :> 1 @@ g3 :> 0) )
+/\ cState = (g1 :> "in" @@ g2 :> "in" @@ g3 :> "in")
+/\ s2c = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<[g |-> g2, t |-> "owner", o |-> 0]>>)
+
+State 25: <Place line 293, col 5 to line 296, col 166 of module EncounterRuns>
+/\ copy = ( g1 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g2 :> (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g3 :> (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE) )
+
+State 26: <RecvOwner line 314, col 5 to line 330, col 140 of module EncounterRuns>
+/\ nDrops = 1
+/\ nRefusals = 0
+/\ ctr = (g1 :> 2 @@ g2 :> 1 @@ g3 :> 2)
+/\ loading = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ nTalks = 0
+/\ talk = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ unsettled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ win = (g1 :> FALSE @@ g2 :> TRUE @@ g3 :> FALSE)
+/\ own = (g1 :> "granted" @@ g2 :> "stopped" @@ g3 :> "none")
+/\ copy = ( g1 :> (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g2 :> (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE) @@
+  g3 :> (g1 :> TRUE @@ g2 :> FALSE @@ g3 :> FALSE) )
+/\ settled = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ book = ( g1 :> (g1 :> "none" @@ g2 :> "over" @@ g3 :> "none") @@
+  g2 :> (g1 :> "live" @@ g2 :> "none" @@ g3 :> "none") @@
+  g3 :> (g1 :> "live" @@ g2 :> "over" @@ g3 :> "none") )
+/\ hurt = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+/\ nSaves = 0
+/\ spawns = {g1}
+/\ sIn = (g1 :> TRUE @@ g2 :> TRUE @@ g3 :> TRUE)
+/\ c2s = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ num = ( g1 :> (g1 :> 1 @@ g2 :> 2 @@ g3 :> 0) @@
+  g2 :> (g1 :> 1 @@ g2 :> 0 @@ g3 :> 0) @@
+  g3 :> (g1 :> 2 @@ g2 :> 1 @@ g3 :> 0) )
+/\ cState = (g1 :> "in" @@ g2 :> "in" @@ g3 :> "in")
+/\ nLoads = 0
+/\ s2c = (g1 :> <<>> @@ g2 :> <<>> @@ g3 :> <<>>)
+/\ held = (g1 :> FALSE @@ g2 :> FALSE @@ g3 :> FALSE)
+
+185330 states generated, 43007 distinct states found, 890 states left on queue.
+The depth of the complete state graph search is 26.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 02s at (2026-12-05 09:09:34)

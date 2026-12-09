@@ -1,0 +1,165 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 52 and seed 939668635700505187 with 16 workers on 16 cores with 7282MB heap and 64MB offheap memory [pid: 75288] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-world\specs\tla\KillLoot.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module KillLoot
+Starting... (2026-12-01 23:37:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-01 23:37:10.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ sBody = 1
+/\ ap = (p1 :> 0 @@ p2 :> 0)
+/\ nCredit = 0
+/\ shares = (p1 :> 0 @@ p2 :> 0)
+/\ alive = (p1 :> TRUE @@ p2 :> TRUE)
+/\ sDead = FALSE
+/\ sCredit = NoP
+/\ nDisc = 0
+/\ lootPend = (p1 :> 0 @@ p2 :> 0)
+/\ engXp = (p1 :> 0 @@ p2 :> 0)
+/\ inv = (p1 :> 0 @@ p2 :> 0)
+/\ body = (p1 :> 1 @@ p2 :> 1)
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ rHit = FALSE
+/\ xpRep = (p1 :> FALSE @@ p2 :> FALSE)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ sChg = <<>>
+
+State 2: <RunnerKill line 118, col 5 to line 125, col 86 of module KillLoot>
+/\ alive = (p1 :> FALSE @@ p2 :> TRUE)
+/\ engXp = (p1 :> 1 @@ p2 :> 0)
+/\ c2s = (p1 :> <<[t |-> "death", p |-> p1, l |-> <<>>]>> @@ p2 :> <<>>)
+/\ xpRep = (p1 :> TRUE @@ p2 :> FALSE)
+
+State 3: <ReportXp line 142, col 5 to line 145, col 68 of module KillLoot>
+/\ c2s = ( p1 :>
+      << [t |-> "death", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>] >> @@
+  p2 :> <<>> )
+/\ xpRep = (p1 :> FALSE @@ p2 :> FALSE)
+
+State 4: <Loot line 155, col 5 to line 162, col 86 of module KillLoot>
+/\ inv = (p1 :> 1 @@ p2 :> 0)
+/\ body = (p1 :> 0 @@ p2 :> 1)
+/\ c2s = ( p1 :>
+      << [t |-> "death", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "take", p |-> p1, l |-> <<>>] >> @@
+  p2 :> <<>> )
+
+State 5: <SrvDeath line 196, col 5 to line 204, col 59 of module KillLoot>
+/\ nCredit = 1
+/\ sDead = TRUE
+/\ sCredit = p1
+/\ c2s = ( p1 :>
+      << [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "take", p |-> p1, l |-> <<>>] >> @@
+  p2 :> <<>> )
+/\ s2c = ( p1 :> <<[t |-> "died", p |-> p1, l |-> <<>>]>> @@
+  p2 :> <<[t |-> "died", p |-> p1, l |-> <<>>]>> )
+
+State 6: <SrvXp line 208, col 5 to line 211, col 49 of module KillLoot>
+/\ c2s = (p1 :> <<[t |-> "take", p |-> p1, l |-> <<>>]>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "died", p |-> p1, l |-> <<>>]>> @@
+  p2 :>
+      << [t |-> "died", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>] >> )
+
+State 7: <SrvTake line 217, col 5 to line 225, col 71 of module KillLoot>
+/\ sBody = 0
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :>
+      << [t |-> "died", p |-> p1, l |-> <<>>],
+         [t |-> "chg", p |-> NoP, l |-> <<1, p1>>] >> @@
+  p2 :>
+      << [t |-> "died", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "chg", p |-> NoP, l |-> <<1, p1>>] >> )
+/\ sChg = <<p1>>
+
+State 8: <RecvDied line 255, col 5 to line 262, col 86 of module KillLoot>
+/\ s2c = ( p1 :> <<[t |-> "chg", p |-> NoP, l |-> <<1, p1>>]>> @@
+  p2 :>
+      << [t |-> "died", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "chg", p |-> NoP, l |-> <<1, p1>>] >> )
+
+State 9: <RecvChg line 279, col 5 to line 284, col 87 of module KillLoot>
+/\ ap = (p1 :> 1 @@ p2 :> 0)
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "died", p |-> p1, l |-> <<>>],
+         [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "chg", p |-> NoP, l |-> <<1, p1>>] >> )
+
+State 10: <RecvDied line 255, col 5 to line 262, col 86 of module KillLoot>
+/\ alive = (p1 :> FALSE @@ p2 :> FALSE)
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "xp", p |-> p1, l |-> <<>>],
+         [t |-> "chg", p |-> NoP, l |-> <<1, p1>>] >> )
+
+State 11: <RecvXp line 266, col 5 to line 269, col 78 of module KillLoot>
+/\ shares = (p1 :> 0 @@ p2 :> 1)
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "chg", p |-> NoP, l |-> <<1, p1>>]>>)
+
+State 12: <Loot line 155, col 5 to line 162, col 86 of module KillLoot>
+/\ inv = (p1 :> 1 @@ p2 :> 1)
+/\ body = (p1 :> 0 @@ p2 :> 0)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<[t |-> "take", p |-> p2, l |-> <<>>]>>)
+
+State 13: <SrvTake line 217, col 5 to line 225, col 71 of module KillLoot>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "chg", p |-> NoP, l |-> <<2, p2>>]>> @@
+  p2 :>
+      << [t |-> "chg", p |-> NoP, l |-> <<1, p1>>],
+         [t |-> "chg", p |-> NoP, l |-> <<2, p2>>] >> )
+/\ sChg = <<p1, p2>>
+
+State 14: <RecvChg line 279, col 5 to line 284, col 87 of module KillLoot>
+/\ ap = (p1 :> 2 @@ p2 :> 0)
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "chg", p |-> NoP, l |-> <<1, p1>>],
+         [t |-> "chg", p |-> NoP, l |-> <<2, p2>>] >> )
+
+State 15: <RecvChg line 279, col 5 to line 284, col 87 of module KillLoot>
+/\ ap = (p1 :> 2 @@ p2 :> 1)
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "chg", p |-> NoP, l |-> <<2, p2>>]>>)
+
+State 16: <RecvChg line 279, col 5 to line 284, col 87 of module KillLoot>
+/\ sBody = 0
+/\ ap = (p1 :> 2 @@ p2 :> 2)
+/\ nCredit = 1
+/\ shares = (p1 :> 0 @@ p2 :> 1)
+/\ alive = (p1 :> FALSE @@ p2 :> FALSE)
+/\ sDead = TRUE
+/\ sCredit = p1
+/\ nDisc = 0
+/\ lootPend = (p1 :> 0 @@ p2 :> 0)
+/\ engXp = (p1 :> 1 @@ p2 :> 0)
+/\ inv = (p1 :> 1 @@ p2 :> 1)
+/\ body = (p1 :> 0 @@ p2 :> 0)
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ rHit = FALSE
+/\ xpRep = (p1 :> FALSE @@ p2 :> FALSE)
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ sChg = <<p1, p2>>
+
+1416 states generated, 604 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 17.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
+Finished in 00s at (2026-12-01 23:37:10)

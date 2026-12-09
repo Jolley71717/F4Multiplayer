@@ -24,6 +24,9 @@ namespace Companions
 	// friend who left): a Danse at a friend's side, mirrored here, is theirs, not a Brotherhood member about to turn.
 	[[nodiscard]] bool FollowsFriend(std::uint32_t a_refId);
 
+	// Every NPC FollowsFriend says yes for, sorted (VatsTargets: VATS leaves a friend's companion out).
+	[[nodiscard]] std::vector<std::uint32_t> FriendsCompanions();
+
 	// A save was loaded: the aliases are reported again.
 	void OnGameLoaded();
 

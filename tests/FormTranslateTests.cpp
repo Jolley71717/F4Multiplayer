@@ -565,16 +565,18 @@ TEST("form translate: a Far Harbor radiant's start goes between games that load 
 	constexpr std::uint32_t FAR_HARBOR = 0x02001234;  // a location of the add-on
 	constexpr std::uint32_t SESSION_FAR_HARBOR = 0x05001234;
 	constexpr std::uint32_t SANCTUARY = 0x000250FE;  // Fallout4.esm's: the same in every game
-	const RadiantStart start{ 3, QUEST, 7, { RadiantFill{ 4, 1, FAR_HARBOR }, RadiantFill{ 9, 0, SANCTUARY } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
+	// A player (a death's killer: PLAYER_REF_ID) is each game's own, passed as it is.
+	const RadiantStart start{ 3, QUEST, 7, { RadiantFill{ 4, 1, FAR_HARBOR }, RadiantFill{ 9, 0, SANCTUARY }, RadiantFill{ 1, 0, Protocol::PLAYER_REF_ID } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
 
 	const auto toSession = After(Encode(start, MT::kReportRadiantStart), both, Way::kToSession);
 	REQUIRE(toSession);
 	const auto sent = DecodeRadiantStart(*toSession);
 	REQUIRE(sent);
 	CHECK(sent->quest == SESSION_QUEST);
-	REQUIRE(sent->fills.size() == 2);
+	REQUIRE(sent->fills.size() == 3);
 	CHECK(sent->fills[0].form == SESSION_FAR_HARBOR);
 	CHECK(sent->fills[1].form == SANCTUARY);
+	CHECK(sent->fills[2].form == Protocol::PLAYER_REF_ID);
 	CHECK(sent->serial == 7);
 	CHECK((sent->stages == std::vector<std::uint16_t>{ 10 }));
 	CHECK(sent->intro == Protocol::RADIANT_INTRO_PRESTON);  // how the job was given names no form: passed on as it is
@@ -651,6 +653,77 @@ TEST("form translate: an NPC's own mods with one the other side lacks are left o
 	CHECK(heard->actorMods[1].mod == 0x0001A2B3u);
 	CHECK(heard->actorMods[1].index == 2);
 	CHECK(heard->frame == SHARED);
+}
+
+// An NPC's rolled gear (0.25.0, src/game/RolledGear.h) goes whole or not at all: a friend's copy has taken out what the
+// owner's copy has none of, so a list that lost an item the other side lacks would have it lose one it should keep.
+TEST("form translate: an NPC's rolled gear with an item or mod the other side lacks is left out whole")
+{
+	const auto rolled = [](std::vector<std::uint32_t> a_worn, std::vector<std::uint32_t> a_carried, std::vector<ItemMods> a_mods) {
+		NpcEquipment gear{ 0, 0x0001F00D, std::move(a_worn) };
+		gear.rolledRead = true;
+		gear.carried = std::move(a_carried);
+		gear.mods = std::move(a_mods);
+		return gear;
+	};
+	// A carried item of a plugin the session lacks.
+	Result     out;
+	const auto there = After(Encode(rolled({ SHARED }, { MINE, SHARED }, {}), MT::kReportNpcEquipment), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeNpcEquipment(*there);
+	REQUIRE(sent);
+	CHECK((sent->items == std::vector<std::uint32_t>{ SESSION_SHARED }));
+	CHECK(!sent->rolledRead);
+	CHECK(sent->carried.empty());
+	CHECK(out.fields == 1);
+	// A worn one: the worn list keeps the rest, the rolled gear goes.
+	const auto worn = After(Encode(rolled({ SHARED, MINE }, { SHARED }, {}), MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(worn);
+	const auto cut = DecodeNpcEquipment(*worn);
+	REQUIRE(cut);
+	CHECK((cut->items == std::vector<std::uint32_t>{ SESSION_SHARED }));
+	CHECK(!cut->rolledRead);
+	// A mod on a worn item.
+	const auto modded = After(Encode(rolled({ SHARED }, {}, { { SHARED, 2, { { MINE, 0, 0 } } } }), MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(modded);
+	const auto bare = DecodeNpcEquipment(*modded);
+	REQUIRE(bare);
+	CHECK(!bare->rolledRead);
+	CHECK(bare->mods.empty());
+
+	// All of them here: each in the other numbering, in its place.
+	const auto here = After(Encode(rolled({ SESSION_SHARED }, { SESSION_SHARED, 0x0001A2B3 }, { { SESSION_SHARED, 2, { { SESSION_SHARED, 1, 0 } } } }), MT::kNpcEquipment), MISSING,
+		Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeNpcEquipment(*here);
+	REQUIRE(heard);
+	CHECK(heard->rolledRead);
+	CHECK((heard->items == std::vector<std::uint32_t>{ SHARED }));
+	CHECK((heard->carried == std::vector<std::uint32_t>{ SHARED, 0x0001A2B3 }));
+	REQUIRE(heard->mods.size() == 1u);
+	CHECK(heard->mods[0].item == SHARED);
+	CHECK(heard->mods[0].templateIndex == 2);
+	REQUIRE(heard->mods[0].mods.size() == 1u);
+	CHECK(heard->mods[0].mods[0].mod == SHARED);
+
+	// Its throwables' counts go with it, each in the other numbering; a count of one the other side lacks goes with the list
+	// that names it.
+	auto counted = rolled({ SESSION_SHARED }, { 0x0001A2B3 }, {});
+	counted.counts = { { SESSION_SHARED, 3 }, { 0x0001A2B3, 1 } };
+	const auto mapped = After(Encode(counted, MT::kNpcEquipment), MISSING, Way::kToLocal);
+	REQUIRE(mapped);
+	const auto read = DecodeNpcEquipment(*mapped);
+	REQUIRE(read);
+	CHECK(read->rolledRead);
+	CHECK((read->counts == std::vector<ItemCount>{ { SHARED, 3 }, { 0x0001A2B3, 1 } }));
+	auto lacking = rolled({ SHARED }, { MINE }, {});
+	lacking.counts = { { MINE, 2 } };
+	const auto gone = After(Encode(lacking, MT::kReportNpcEquipment), MISSING, Way::kToSession);
+	REQUIRE(gone);
+	const auto none = DecodeNpcEquipment(*gone);
+	REQUIRE(none);
+	CHECK(!none->rolledRead);
+	CHECK(none->counts.empty());
 }
 
 TEST("form translate: a rack's weapon whose base, mod, place or rack the other side lacks is left out, the rest kept")

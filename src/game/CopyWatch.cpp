@@ -1,4 +1,5 @@
 #include "game/CopyWatch.h"
+#include "game/EventTap.h"
 
 #include "game/CopyHealth.h"
 #include "game/GameClock.h"
@@ -9,6 +10,7 @@
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
 #include "game/RollingLog.h"
+#include "game/SaveGuard.h"
 #include "game/SessionDeaths.h"
 #include "game/Spawns.h"
 #include "game/WeaponFire.h"
@@ -322,7 +324,7 @@ namespace CopyWatch
 	// (a_sourceRef) or else the nearest that reached it (WeaponFire::BlastAt).
 	static bool BlastThere(std::uint32_t a_target, std::uint32_t a_sourceRef)
 	{
-		const auto target = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_target);
+		const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_target);
 		const auto seen = WeaponFire::BlastAt(target, a_sourceRef);
 		const bool there = seen && RemoteEdits::DealtThere(*seen);
 		++(there ? blastsThere : blastsOurs);
@@ -476,8 +478,8 @@ namespace CopyWatch
 				missingWarned = true;
 				REX::WARN("CopyWatch: {} drops in a row on friends' NPCs here followed our player's shots and no hit event came for any of them, nor for any other hit of "
 				          "our player's: this game's hit events don't reach the mod (another plugin may stop them first). Until one comes, every friend's NPC a shot points "
-				          "near and every one an explosion of ours reaches here alone takes the drop that follows as ours (hitEvents= in `net status`)",
-					CopyHealth::HitEvents::MISSING_AFTER);
+				          "near and every one an explosion of ours reaches here alone takes the drop that follows as ours (hitEvents= in `net status`).{}",
+					CopyHealth::HitEvents::MISSING_AFTER, EventTap::CauseNote());
 			} else if (eventsLog.Take(a_now)) {
 				REX::INFO("CopyWatch: our player's hit events are missing again ({} times this run)", hitEvents.Spells());
 			}
@@ -516,7 +518,7 @@ namespace CopyWatch
 		++refundsGiven;
 		healthRefunded += give;
 		const auto local = NpcSync::LocalRef(a_wire);  // our copy of a spawn, or of a plugin's NPC our game lacks (Spawns::Absent)
-		const auto actor = local != 0 ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+		const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 		const auto info = HealthInfo();
 		const bool takes = actor && info && actor->Get3D() && !actor->IsDead(false);
 		std::pair<float, float> moved{};
@@ -557,9 +559,10 @@ namespace CopyWatch
 			}
 			const auto owner = OtherOwner(wire);
 			// Our player's hit on anything, as it may become a copy of ours; another actor's matters only on a copy.
-			auto hitter = hit.byPlayer ? CopyHealth::Hitter::kOurPlayer :
-			              owner != 0   ? CopyHealth::Judge(CauseOf(hit.cause), local) :
-			                             CopyHealth::Hitter::kNotOurs;
+			const auto cause = !hit.byPlayer && owner != 0 ? CauseOf(hit.cause) : CopyHealth::Cause{};
+			auto       hitter = hit.byPlayer ? CopyHealth::Hitter::kOurPlayer :
+			                    owner != 0   ? CopyHealth::Judge(cause, local) :
+			                                   CopyHealth::Hitter::kNotOurs;
 			// A throw's blow on a copy: the NPC's own game deals it (the explosion goes off there too), so what it took
 			// here is given back, and that game's health follows (HealthShare).
 			const bool left = owner != 0 && hitter != CopyHealth::Hitter::kNotOurs && OwnersToDeal(hit.blow, hit.target, owner, hit.sourceRef);
@@ -572,7 +575,9 @@ namespace CopyWatch
 				// Our player's figure times the multiplier in effect (the difficulty's, divided by group difficulty): what
 				// the hit took off, so a drop beside the owner's blast puts no more than that down to us.
 				const auto figure = hit.usesHitData && hit.damage > 0.0f ? std::optional{ hit.damage } : std::nullopt;
-				book.OurHit(wire, hit.at, CopyHealth::FigureDealt(figure, hit.byPlayer, hit.byPlayer ? GroupHits::PlayerHitMult() : 1.0f));
+				// Who struck it: the game that runs the NPC credits a felling blow to them (CopyHealth::Striker).
+				const auto by = CopyHealth::StrikerOf(hitter, cause, hitter == CopyHealth::Hitter::kOurs ? WireOf(hit.cause) : 0);
+				book.OurHit(wire, hit.at, CopyHealth::FigureDealt(figure, hit.byPlayer, hit.byPlayer ? GroupHits::PlayerHitMult() : 1.0f), by);
 				// An enchantment's or a spell's hit of ours puts an effect on the copy whose ticks follow with no event:
 				// ours for a while (CopyHealth::EFFECT_WINDOW), not something else's to give back.
 				if (hit.blow.enchantment || hit.blow.spellAlone) {
@@ -599,7 +604,7 @@ namespace CopyWatch
 			const auto what = Describe(hit, hitter != CopyHealth::Hitter::kNotOurs) + (left ? "; ours, but a throw's: its own game deals it" : "");
 			lastHits[wire] = { what, now };
 			if (hitLog.Take(now)) {
-				const auto actor = RE::TESForm::GetFormByID<RE::Actor>(hit.target);
+				const auto actor = SaveGuard::LookUp<RE::Actor>(hit.target);
 				REX::INFO("CopyWatch: hit on our copy {:08X}{} (player {}'s) {}, source {:08X}; health now {:.1f}, ghost {}", hit.target, SpawnNote(hit.target, wire), owner, what, hit.sourceRef,
 					actor ? HealthOf(actor) : -1.0f, GhostState(actor));
 			}
@@ -677,7 +682,7 @@ namespace CopyWatch
 					// Damage that is no number is not sent (its game would refuse it); it stays in flight unanswered, given up
 					// on as any lost one is.
 					if (const auto share = Protocol::HealthFraction(sent->amount, maximum)) {
-						damageOut.push_back({ id, *share, sent->seq });
+						damageOut.push_back({ id, *share, sent->seq, sent->by });
 					}
 					++damageSent;
 					damageTotal += sent->amount;
@@ -787,7 +792,7 @@ namespace CopyWatch
 						if (const auto sent = book.TakeOurs(id, game)) {
 							lastDamageSent[id] = now;
 							if (const auto share = Protocol::HealthFraction(sent->amount, maximum)) {  // none: no number, not sent
-								damageOut.push_back({ id, *share, sent->seq });
+								damageOut.push_back({ id, *share, sent->seq, sent->by });
 							}
 							++damageSent;
 							damageTotal += sent->amount;
@@ -843,7 +848,7 @@ namespace CopyWatch
 			if (owner == 0) {
 				continue;
 			}
-			const auto actor = RE::TESForm::GetFormByID<RE::Actor>(death.id);
+			const auto actor = SaveGuard::LookUp<RE::Actor>(death.id);
 			const auto killer = RE::TESForm::GetFormByID(death.killer);
 			const auto killedBy = KindOf(death.killer, killer && killer->As<RE::Actor>() && killer->As<RE::Actor>()->IsPlayerRef());
 			if (!copiesSeen.contains(wire)) {

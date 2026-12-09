@@ -60,16 +60,16 @@ TEST("session life: a friend whose Join lands before the host's game is turned a
 	CHECK(after->containerChanges.size() == 1);
 }
 
-TEST("session life: a friend sending the host's identity from another machine, or another game on the host's PC, waits like anyone")
+TEST("session life: a friend sending the host's identity from another machine is refused, and another game on the host's PC waits like anyone")
 {
 	TempFile file;
 	REQUIRE(SessionFile::Save(file.path, PlayedSession()));
 	Fixture f{ HostedOptions(file) };
 
-	// The identity isn't a secret: from elsewhere it is no host.
+	// The identity isn't a secret: from elsewhere it is no host, and the host's identity is the host's game's alone.
 	const auto faker = Refused(f, 2, Hello("Faker", HOST, OTHER_HASH));
 	REQUIRE(faker);
-	CHECK(faker->reason == Protocol::REJECT_HOST_NOT_READY);
+	CHECK(faker->reason == Server::HOST_IDENTITY_REFUSAL);
 	// A bot (or a tunnel to another PC) connects from this machine, without the host's identity.
 	f.fake->SetLocal(3);
 	const auto bot = Refused(f, 3, Hello("Bot", 0xB07, OTHER_HASH));
@@ -170,6 +170,7 @@ TEST("session life: a friend whose Join lands before the host's game is told onc
 
 	// Anything else (a wrong password) is said at every try, and isn't tried every few seconds.
 	Game stranger{ machine, 0x57A, FRIEND_SOLO };
+	stranger.password = "wrong";
 	stranger.JoinFriend();
 	CHECK(!stranger.Retry());
 	CHECK(stranger.notices.size() == 2);

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <string_view>
+#include <utility>
 
 #include "Protocol.h"
 #include "game/FrameUse.h"
@@ -13,6 +15,27 @@ namespace Equipment
 	// reference (OwnGear::Judge): never to the local player, whose gear is theirs alone. Every dressing below asks first,
 	// and so do the shared loot and pickups (WorldSync). A refusal is counted and logged.
 	[[nodiscard]] bool MayChange(RE::TESObjectREFR* a_ref, OwnGear::Change a_change);
+
+	// Whether the actor is ready for item work (ItemWork.h): its 3D loaded and unchanged for a moment, its AI process made, its
+	// cell attached. Every change to what an actor carries or wears (Apply, Wear, WearOnStandIn, WearInArmor, PutOnForPick,
+	// HoldThrowable) asks it first and does nothing when not: the engine queues work for the actor on each item change and
+	// runs it a frame or more later, and a 3D that was not there, or was replaced, crashed a joining game in that queue.
+	// A deferral is logged once for each stretch of waiting (a_what names the change). Whoever asked tries again a frame later.
+	// a_waitQuiet false: a one-shot change that is never asked again (a replayed throw's grenade) does not wait out the QUIET
+	// after the last item work; only the actor's readiness and its settled 3D. Any thread (ItemWork::Book).
+	[[nodiscard]] bool ReadyForItems(RE::Actor* a_actor, std::string_view a_what, bool a_waitQuiet = true);
+	[[nodiscard]] std::uint32_t ItemWorkDeferred();  // deferrals this session
+	// Whether the actor's animation graph may be told something now: an action performed on it (Actor::PerformAction), a graph event or a
+	// graph variable set. The same readiness as item work's (ItemWork.h: a 3D, a process, an attached cell, the 3D unchanged for a
+	// moment) without the wait behind earlier item work: the engine makes an actor's graph again whenever it makes its 3D again, and an
+	// event handled by a graph still being built or swapped (hkbStateMachine::getStateIndex through a null array) crashed a host as a
+	// friend joined. A deferral is logged once for each stretch of waiting; whoever asked tries again later. Any thread: Puppets
+	// asks it in the engine's update of the actor, on the engine's job threads (ItemWork::Book keeps the tracks behind a lock).
+	[[nodiscard]] bool ReadyForGraph(RE::Actor* a_actor, std::string_view a_what);
+	[[nodiscard]] std::uint32_t GraphDeferred();  // deferrals this session
+	// Item work on the actor was done just now by a caller outside Equipment (the shared loot's change to a corpse or an NPC):
+	// the next waits ItemWork::QUIET, as it does after Equipment's own.
+	void ItemWorkDone(RE::Actor* a_actor);
 
 	// MayChange in two steps, for a caller that may wait on a refusal rather than take it (a friend's pickup of an item
 	// in no cell, OwnGear::TryAgain): the verdict, read from the engine and neither counted nor logged; then Count, which
@@ -69,6 +92,68 @@ namespace Equipment
 	// it may be given is a grenade or mine to hold for a replayed throw (HoldThrowable), which the throw spends.
 	// Returns how many equip commands it issued.
 	std::uint32_t Wear(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// The armor and weapons the actor carries and doesn't wear (no stack of it flagged equipped), sorted, without
+	// duplicates and forms made at runtime; nullopt when there are more than the wire carries (Protocol::MAX_EQUIPMENT).
+	// With Read and ReadMods, what an NPC's gear report says of what its game rolled (NpcEquipment::rolledRead).
+	[[nodiscard]] std::optional<std::vector<std::uint32_t>> ReadCarried(RE::Actor* a_actor);
+
+	// How many the actor holds of each throwable it has, worn or carried (a grenade, a mine, a molotov), sorted by item, at
+	// most Protocol::MAX_EQUIPMENT of them: NpcEquipment::counts, so a friend's copy holds no more of one than the NPC.
+	[[nodiscard]] std::vector<Protocol::ItemCount> ReadCounts(RE::Actor* a_actor);
+
+	// What one WearRolled did.
+	struct Rolled
+	{
+		bool          ready = false;  // the actor could be dressed now (else nothing was done: try again later)
+		bool          changed = false;  // it took, gave or took off something (RolledGear::Plan::Changes)
+		bool          later = false;    // a gun in its hand was only taken away: dress it again StandInGear::REGIVE_GAP from now
+		std::uint32_t taken = 0;
+		std::uint32_t given = 0;
+		std::uint32_t equipped = 0;
+		std::uint32_t unequipped = 0;
+		bool          cut = false;  // the walk over its lists stopped at RolledGear::MAX_NODES
+	};
+
+	// Dresses a mirrored NPC in the gear its owner's game rolled (a_report with rolledRead; RolledGear.h): its own rolled
+	// items the owner's copy has none of are taken out, the owner's items it lacks given (built with the owner's mods),
+	// when its own leveled lists can give them, a worn item with other mods swapped, and the rest put on as Wear does.
+	// Nothing its lists can't give is ever given or taken. Not on our player, a stand-in or a dead actor (Wear's rules then).
+	// In a power armor frame only what goes in its hands (GearPlan::InHands): its armor is the frame's. Main thread.
+	// a_given: the items an earlier dressing gave this copy (this reference). They are its own from then on: never given
+	// again, taken or swapped, so a friend who pickpockets the knife it was given (a living NPC's pockets are no one's but
+	// theirs) can't have another put in it by the next dressing, and an item the console's additem gives, which lands a
+	// moment later, isn't given twice meanwhile. What this dressing gives is added to it.
+	Rolled WearRolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, std::vector<std::uint32_t>& a_given);
+
+	// A copy given up on (RolledGear::Book: the engine undid each dressing): what it holds that its owner's has none of
+	// taken out, all but its last item marked as its outfit's (RolledGear::Leftovers), so its corpse holds no more than the
+	// owner's. nullopt: it could not be done now (dead, its items not ready: try again later); else how many items went.
+	std::optional<std::uint32_t> TakeRolledLeftovers(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
+	// Whether a copy WearRolled dressed still matches a_report: nullopt when it does (or it can't be dressed now: dead, no
+	// 3D; in a frame only its hands are compared), else what a dressing would do to it, for the log. Read only. The engine undoes a dressing on its own: it
+	// rolls an actor's outfit again when it holds none of its outfit's items (RolledGear.h), and puts its outfit's items back
+	// on; a copy is looked at again every few seconds (NpcSync) and dressed again when this says so.
+	[[nodiscard]] std::optional<std::string> RolledCheck(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
+	// For `gear <ref>`'s match=: RolledCheck's answer, and when a dressing would change nothing, what the copy still wears
+	// otherwise than the owner's NPC with no rule to say why (RolledGear::Unexplain): a copy holding another gun than its
+	// owner's NPC is never read as a match. nullopt: it matches (or can't be dressed now). Read only.
+	[[nodiscard]] std::optional<std::string> RolledMatch(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report, const std::vector<std::uint32_t>& a_given);
+
+	// The items the actor holds that carry the mark of its own outfit (ExtraOutfitItem), sorted: the engine rolls its outfit
+	// again when there are none. And that outfit's ID (its NPC's default outfit), 0 for none. For `gear <ref>`.
+	[[nodiscard]] std::vector<std::uint32_t> ReadOutfitMarked(RE::Actor* a_actor);
+
+	// The owner's items (a_report with rolledRead) that the copy's own lists can't give and it doesn't hold, sorted: what the
+	// owner's NPC came by in play (a gun picked up off a corpse), never given (RolledGear::Unrolled). For `gear <ref>`.
+	[[nodiscard]] std::vector<std::uint32_t> RolledUnrolled(RE::Actor* a_actor, const Protocol::NpcEquipment& a_report);
+
+	// The equips and unequips the dressings of friends' NPCs' copies made (Wear, WearRolled): without the engine's sound, and
+	// with it (the equip manager refused, the console did it). For `net status`.
+	[[nodiscard]] std::pair<std::uint32_t, std::uint32_t> DressingEquips();
+	[[nodiscard]] std::uint32_t              OutfitId(RE::Actor* a_actor);
 
 	// Dresses a friend's stand-in (a puppet of this game, not an NPC of its world) over what it wears: gives it these
 	// items if it doesn't have them and equips those it doesn't wear yet, and takes off any other armor or weapon it
@@ -164,6 +249,11 @@ namespace Equipment
 	// what its animation graph writes each frame it plays something (see ArmorFrames::Stride). False when its 3D or the
 	// bone is not there.
 	bool LegRotation(RE::Actor* a_actor, float (&a_out)[9]);
+
+	// How far apart the actor's feet are as drawn (the world positions of its LLeg_Foot and RLeg_Foot, units): a walk swings
+	// it from about nothing to a stride and back, a pose held while gliding keeps it. False when its 3D or a bone is not there.
+	// For the rig's reads (anim feet=).
+	bool FeetApart(RE::Actor* a_actor, float& a_out);
 
 	// The engine keeps a frame persistent while an actor is in it (BGSDynamicPersistenceManager::PromoteReference, owner
 	// the power armor race) and lets it go as the actor's exit finishes; an actor deleted in its frame never gets out, so

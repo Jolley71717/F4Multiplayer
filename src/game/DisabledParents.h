@@ -716,6 +716,85 @@ namespace DisabledParents
 	// How many entries the scan wrote (tests/EnableChainTests.cpp checks PARENTS against it: an entry added or lost by hand shows).
 	inline constexpr std::size_t SCANNED = 677;
 
+	// The parents of PARENTS that only their own reset script turns off (DefaultDisableRefOnLoadOrReset,
+	// defaultDisableOnResetIfLocWasCleared, attached to the parent itself), no quest, scene or other script: a trigger's
+	// ambush that is off again at the next reset of its cell (the ghouls of Boston Airport's subway, DN165_GhoulEnableMarker_Subway).
+	// Switching one on changes nothing of a story (EnableChain::Link::resetOnly). Sorted as PARENTS.
+	inline constexpr Entry RESETS[] = {
+		{ 0, 0x048BA0 },  // (no editor id): off, 12 children (0 actors); REFR 00048BA0: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BA1 },  // (no editor id): off, 12 children (0 actors); REFR 00048BA1: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BA2 },  // (no editor id): off, 13 children (0 actors); REFR 00048BA2: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BE2 },  // (no editor id): off, 10 children (0 actors); REFR 00048BE2: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BF0 },  // (no editor id): off, 8 children (0 actors); REFR 00048BF0: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BF3 },  // (no editor id): off, 12 children (0 actors); REFR 00048BF3: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BF9 },  // (no editor id): off, 8 children (0 actors); REFR 00048BF9: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048BFB },  // (no editor id): off, 5 children (0 actors); REFR 00048BFB: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C00 },  // (no editor id): off, 7 children (0 actors); REFR 00048C00: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C02 },  // (no editor id): off, 6 children (0 actors); REFR 00048C02: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C03 },  // (no editor id): off, 8 children (0 actors); REFR 00048C03: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C0A },  // (no editor id): off, 10 children (0 actors); REFR 00048C0A: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C0C },  // (no editor id): off, 6 children (0 actors); REFR 00048C0C: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C0E },  // (no editor id): off, 7 children (0 actors); REFR 00048C0E: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C10 },  // (no editor id): off, 11 children (0 actors); REFR 00048C10: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C15 },  // (no editor id): off, 7 children (0 actors); REFR 00048C15: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C17 },  // (no editor id): off, 9 children (0 actors); REFR 00048C17: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C64 },  // (no editor id): off, 3 children (3 actors); REFR 00048C64: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C75 },  // (no editor id): off, 4 children (4 actors); REFR 00048C75: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048C87 },  // (no editor id): off, 2 children (2 actors); REFR 00048C87: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x048CBF },  // (no editor id): off, 3 children (3 actors); REFR 00048CBF: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0535F5 },  // (no editor id): off, 21 children (0 actors); REFR 000535F5: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x053601 },  // (no editor id): off, 15 children (0 actors); REFR 00053601: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x05361C },  // (no editor id): off, 14 children (0 actors); REFR 0005361C: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x069C7B },  // DN080_RaiderEnableMarkerREF: off, 5 children (5 actors); REFR DN080_RaiderEnableMarkerREF: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x07E5F2 },  // DN021_PostLocketEnableMarker: off, 3 children (3 actors); REFR DN021_PostLocketEnableMarker: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0C02EE },  // DN154_RecordsRoomSupermutants: off, 2 children (2 actors); REFR DN154_RecordsRoomSupermutants: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0CA2DA },  // (no editor id): off, 10 children (3 actors); REFR 000CA2DA: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x0D21FD },  // (no editor id): off, 5 children (2 actors); REFR 000D21FD: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0D39D1 },  // DN024_GhoulPipeEnabler: off, 2 children (2 actors); REFR DN024_GhoulPipeEnabler: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0EBDFF },  // DN056BasementEnableMarker: off, 3 children (3 actors); REFR DN056BasementEnableMarker: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0EF108 },  // DN068_GhoulFrontEnabler: off, 3 children (3 actors); REFR DN068_GhoulFrontEnabler: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0EF109 },  // DN068_GhoulBackEnabler: off, 3 children (3 actors); REFR DN068_GhoulBackEnabler: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0EF121 },  // DN068_GhoulLoadingAreaEnabler001: off, 2 children (2 actors); REFR DN068_GhoulLoadingAreaEnabler001: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x0FAE63 },  // DN104SideRoomEnableMarker: off, 3 children (3 actors); REFR DN104SideRoomEnableMarker: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1071D2 },  // (no editor id): off, 5 children (5 actors); REFR 001071D2: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1071D3 },  // (no editor id): off, 4 children (4 actors); REFR 001071D3: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x107BD4 },  // DN104_OutsideEnableMarker: off, 4 children (4 actors); REFR DN104_OutsideEnableMarker: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1095DF },  // (no editor id): off, 3 children (3 actors); REFR 001095DF: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1095F2 },  // (no editor id): off, 5 children (5 actors); REFR 001095F2: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x10E63F },  // (no editor id): off, 2 children (2 actors); REFR 0010E63F: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1152F4 },  // DN165_GhoulEnableMarker_Subway: off, 12 children (12 actors); REFR DN165_GhoulEnableMarker_Subway: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1152F5 },  // DN165_GhoulEnableMarker_Baggage: off, 8 children (7 actors); REFR DN165_GhoulEnableMarker_Baggage: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1152F6 },  // DN165_GhoulEnableMarker_Facilities: off, 5 children (5 actors); REFR DN165_GhoulEnableMarker_Facilities: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x11530E },  // DN165_GhoulEnableMarker_Facilities2: off, 6 children (6 actors); REFR DN165_GhoulEnableMarker_Facilities2: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x147A0E },  // (no editor id): off, 2 children (2 actors); REFR 00147A0E: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x147A44 },  // (no editor id): off, 2 children (2 actors); REFR 00147A44: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x19E0B7 },  // (no editor id): off, 1 children (1 actors); ACHR 0019E0B7: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1A538A },  // (no editor id): off, 4 children (4 actors); REFR 001A538A: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1A6625 },  // DN056BasementEnableMarker001: off, 1 children (1 actors); REFR DN056BasementEnableMarker001: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1A7123 },  // (no editor id): off, 2 children (2 actors); REFR 001A7123: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1A7941 },  // (no editor id): off, 7 children (6 actors); REFR 001A7941: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x1B2DF2 },  // (no editor id): off, 6 children (0 actors); REFR 001B2DF2: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x1B319B },  // (no editor id): off, 2 children (2 actors); REFR 001B319B: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1B319C },  // (no editor id): off, 1 children (0 actors); REFR 001B319C: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1B31A9 },  // DN080_RaiderEnableMarker02REF: off, 3 children (3 actors); REFR DN080_RaiderEnableMarker02REF: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1B5AE7 },  // (no editor id): off, 1 children (0 actors); REFR 001B5AE7: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x1BBCA9 },  // DN165_BoSAirport_PreBoSEncounters_GlowingOneEnableMarker: off, 2 children (2 actors); REFR DN165_BoSAirport_PreBoSEncounters_GlowingOneEnableMarker: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x1FB828 },  // (no editor id): off, 2 children (2 actors); REFR 001FB828: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x21710C },  // (no editor id): off, 6 children (6 actors); REFR 0021710C: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x2196DA },  // (no editor id): on, 15 children (6 actors); REFR 002196DA: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x2196E0 },  // (no editor id): on, 13 children (6 actors); REFR 002196E0: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x21E00C },  // (no editor id): off, 8 children (8 actors); REFR 0021E00C: DefaultDisableRefOnLoadOrReset on itself
+		{ 0, 0x224970 },  // DN061_DisableClearedParent: on, 2 children (2 actors); REFR DN061_DisableClearedParent: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x224992 },  // DN072_DisableClearedParent: on, 13 children (10 actors); REFR DN072_DisableClearedParent: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x224995 },  // DN150_DisableClearedParent: on, 2 children (2 actors); REFR DN150_DisableClearedParent: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x224A3F },  // DN028_DisableClearedParent: on, 1 children (0 actors); REFR DN028_DisableClearedParent: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x225375 },  // DN121_DisableClearedParent001: on, 6 children (6 actors); REFR DN121_DisableClearedParent001: defaultDisableOnResetIfLocWasCleared on itself
+		{ 0, 0x22B6E8 },  // (no editor id): off, 2 children (2 actors); REFR 0022B6E8: defaultDisableOnResetIfLocWasCleared on itself
+	};
+
+	// How many of them the scan wrote.
+	inline constexpr std::size_t RESETS_SCANNED = 69;
+
 	// The index in FILES of a plugin's file name (any case), or FILES.size().
 	constexpr std::size_t FileIndex(std::string_view a_file)
 	{
@@ -746,5 +825,17 @@ namespace DisabledParents
 		const Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };
 		const auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };
 		return std::ranges::binary_search(PARENTS, key, less);
+	}
+
+	// Whether the reference a_id that the plugin a_file made is one only its own reset script turns off (RESETS).
+	constexpr bool OnlyReset(std::string_view a_file, std::uint32_t a_id)
+	{
+		const auto file = FileIndex(a_file);
+		if (file == FILES.size()) {
+			return false;
+		}
+		const Entry key{ static_cast<std::uint8_t>(file), a_id & 0x00FFFFFF };
+		const auto  less = [](const Entry& a, const Entry& b) { return a.file != b.file ? a.file < b.file : a.id < b.id; };
+		return std::ranges::binary_search(RESETS, key, less);
 	}
 }

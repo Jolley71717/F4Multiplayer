@@ -18,5 +18,13 @@ namespace WorldClock
 
 	void Reset();
 
+	// The host's day count (GameDaysPassed) from its last report, while that is recent: it reports every few seconds, and
+	// we keep it whether or not our clock follows it (bSyncTime). Nothing for the clock's owner (the server never sends it
+	// its own) or before a report. Leveled items' respawn epochs are counted on the session's days (ItemRollHook::Frame).
+	[[nodiscard]] std::optional<double> HostDays();
+
+	// Our own game's day count; nothing out of the world.
+	[[nodiscard]] std::optional<double> OwnDays();
+
 	[[nodiscard]] std::string Describe();
 }

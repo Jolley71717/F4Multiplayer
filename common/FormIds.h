@@ -236,15 +236,16 @@ namespace FormIds
 
 	// Adds the plugins of a_order (a hello's list) that a session's table (the same layout) lacks, each after the rest
 	// of its kind, so the IDs the table gave before stay what they were. As far as places last (MAX_FULL, MAX_LIGHT, and
-	// Protocol::MAX_PLUGINS names in all, the mark included). How many were added.
-	inline std::size_t Extend(std::vector<std::string>& a_table, const std::vector<std::string>& a_order)
+	// Protocol::MAX_PLUGINS names in all, the mark included), and at most a_maxAdded of them (the first in a_order's full,
+	// then light, plugins). How many were added.
+	inline std::size_t Extend(std::vector<std::string>& a_table, const std::vector<std::string>& a_order, std::size_t a_maxAdded = Protocol::MAX_PLUGINS)
 	{
 		auto       table = Table::Of(a_table);
 		const auto theirs = Table::Of(a_order);
 		std::size_t added = 0;
 		const auto  add = [&](const std::vector<std::string>& a_names, std::vector<std::string>& a_kind, std::size_t a_max) {
 			for (const auto& name : a_names) {
-				if (!table.Find(name) && a_kind.size() < a_max && table.Size() + 2 < Protocol::MAX_PLUGINS) {
+				if (added < a_maxAdded && !table.Find(name) && a_kind.size() < a_max && table.Size() + 2 < Protocol::MAX_PLUGINS) {
 					a_kind.push_back(name);
 					++added;
 				}

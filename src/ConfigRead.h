@@ -77,6 +77,21 @@ namespace Config
 		}
 	}
 
+	// What the log says of a line the menu wrote: a password and an address are never in it (players share their logs).
+	[[nodiscard]] inline std::string_view ShownValue(std::string_view a_key, std::string_view a_value)
+	{
+		if (a_key == "sPassword") {
+			return a_value.empty() ? "(none)" : "(a password)";
+		}
+		if (a_key == "sAllowedAddresses") {
+			return a_value.empty() ? "(every address)" : "(a list of addresses)";
+		}
+		if (a_key == "sServerAddress") {
+			return a_value.empty() ? "(none)" : "(an address)";
+		}
+		return a_value;
+	}
+
 	// Reads a_text ("key = value" lines; '#' or ';' start a comment) into a_settings: a key it has sets its setting,
 	// the last line of a key counting; a key it lacks leaves the setting as a_settings has it. A leading UTF-8 byte
 	// order mark (Notepad's, or the shipped file's of old) is ignored.
@@ -118,6 +133,8 @@ namespace Config
 				detail::ParseInt(value, a_settings.maxPlayers);
 			} else if (key == "sPassword") {
 				a_settings.password = value;
+			} else if (key == "sAllowedAddresses") {
+				a_settings.allowedAddresses = value;
 			} else if (key == "bFriendlyFire") {
 				a_settings.friendlyFire = detail::ParseBool(value);
 			} else if (key == "sStory") {
@@ -223,6 +240,10 @@ namespace Config
 				a_settings.catchUpXp = detail::ParsePercent(a_say, key, value, Protocol::SessionRules::MAX_CATCH_UP_XP, a_settings.catchUpXp);
 			} else if (key == "iGroupDifficulty") {
 				a_settings.groupDifficulty = detail::ParsePercent(a_say, key, value, Protocol::SessionRules::MAX_GROUP_DIFFICULTY, a_settings.groupDifficulty);
+			} else if (key == "bPutAwayOwnSettlements") {
+				a_settings.putAwayOwnSettlements = detail::ParseBool(value);
+			} else if (key == "bPutAwayWalkThrough") {
+				a_settings.putAwayWalkThrough = detail::ParseBool(value);
 			} else if (key == "bSharedRolls") {
 				a_settings.sharedRolls = detail::ParseBool(value);
 			} else if (key == "bHideTutorials") {
@@ -231,8 +252,12 @@ namespace Config
 				a_settings.shareMap = detail::ParseBool(value);
 			} else if (key == "bVatsSkipsFriends") {
 				a_settings.vatsSkipsFriends = detail::ParseBool(value);
+			} else if (key == "bVatsSkipsFriendsCompanions") {
+				a_settings.vatsSkipsFriendsCompanions = detail::ParseBool(value);
 			} else if (key == "bLendPowerArmor") {
 				a_settings.lendPowerArmor = detail::ParseBool(value);
+			} else if (key == "bPerPlayerLoot") {
+				a_settings.perPlayerLoot = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {
@@ -249,8 +274,16 @@ namespace Config
 				a_settings.friendsOnMap = detail::ParseBool(value);
 			} else if (key == "bFriendsOnMapNames") {
 				a_settings.friendsOnMapNames = detail::ParseBool(value);
+			} else if (key == "fFriendsOnMapScale") {
+				float scale = a_settings.friendsOnMapScale;
+				const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), scale);
+				if (ec == std::errc{} && std::isfinite(scale)) {
+					a_settings.friendsOnMapScale = std::clamp(scale, 0.25f, 3.0f);
+				}
 			} else if (key == "bSyncTime") {
 				a_settings.syncTime = detail::ParseBool(value);
+			} else if (key == "bDirectJoin") {
+				a_settings.directJoin = detail::ParseBool(value);
 			} else if (key == "bSaveSession") {
 				a_settings.saveSession = detail::ParseBool(value);
 			} else if (key == "bSpokenLines") {
@@ -301,6 +334,8 @@ namespace Config
 				a_settings.hangDump = detail::ParseBool(value);
 			} else if (key == "bCrashReport") {
 				a_settings.crashReport = detail::ParseBool(value);
+			} else if (key == "bCallGuard") {
+				a_settings.callGuard = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
 				a_settings.logLevel = value;
 			} else if (key == "bDevChannel") {

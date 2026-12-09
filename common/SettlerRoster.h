@@ -115,6 +115,25 @@ namespace SettlerRoster
 		}
 
 		[[nodiscard]] bool Has(std::uint32_t a_bench, std::uint32_t a_settler) const { return std::ranges::binary_search(Of(a_bench), a_settler); }
+
+		// Whether the host's game named the settler at any of its settlements: the host's settler, wherever our player meets it
+		// (SettlerTransfers: our game never sends it to a settlement).
+		[[nodiscard]] bool Names(std::uint32_t a_settler) const
+		{
+			return a_settler != 0 && std::ranges::any_of(lists, [&](const auto& a_list) { return std::ranges::binary_search(a_list.second, a_settler); });
+		}
+
+		// Every settler the host's game named, each once, ascending.
+		[[nodiscard]] std::vector<std::uint32_t> Named() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [bench, settlers] : lists) {
+				out.insert(out.end(), settlers.begin(), settlers.end());
+			}
+			std::ranges::sort(out);
+			out.erase(std::unique(out.begin(), out.end()), out.end());
+			return out;
+		}
 		[[nodiscard]] bool Any(std::uint32_t a_bench) const { return lists.contains(a_bench); }
 		[[nodiscard]] std::size_t Benches() const { return lists.size(); }
 

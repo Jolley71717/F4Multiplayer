@@ -7,13 +7,17 @@
 #   set up      Corvega's own raiders (the same form ID in both games). Who runs them is whoever entered the cell first, so
 #               the check runs twice: the host enters first and the VM shoots, then the VM enters first and the host shoots.
 #               Four raiders that both games say the runner runs are moved near the shooter (NPCs are moved, never the
-#               players: they turn with turnto and fire real clicks) and held still, each at a spot neither player stands in
-#               the other's line of fire to (spot_for). Each player has a gun AND its ammo (counted before shooting).
-#               Before the first phase both games reset Corvega's interior (console pcb and resetinterior, set-up), and the raiders
+#               players: they turn with turnto and fire real clicks) and held still in BOTH games, with their throwables taken
+#               away in both (hold_both), each at a spot neither player stands in the other's line of fire to (spot_for). A
+#               legendary raider is never a target (it mutates, heals, when hurt). Each player has a gun AND its ammo (counted
+#               before shooting).
+#               Both games leave Corvega before the preflight (leave_early), so the cell has been out of memory for at least
+#               HITS_RESET_AWAY s when the first phase resets its interior (console pcb and resetinterior, set-up); the raiders
 #               both phases can use are counted (pool_check). Too few for spares (the raiders earlier runs killed stay dead for the
-#               session: its dead list is kept in the session file): the host's game raises the dead ones (console resurrect)
-#               and both enter again, the host first, so the session takes them as alive again (HEAL). Still too few stops
-#               the run (RIG).
+#               session: its dead list is kept in the session file): both leave again, wait, reset again and enter with the host
+#               first (pool_reset_again; a HEAL when that brought some back). Still too few stops the run (RIG). Raiders are never
+#               raised by the console (resurrect): one raised in place crashed the host's game as it entered again (2026-12-03,
+#               the engine's movement set-up of the raised raider).
 #   what a hit does (HEALTH-SYNC.md, NpcClaims.h, Server.cpp handleHealth): a hit on a raider another game runs asks to take it
 #               over (a claim, ahead of the damage on the same ordered connection). The server grants it unless the runner hit
 #               it within its takeover cooldown (5 s); granted, the damage that follows is answered by the SERVER "you run it"
@@ -109,6 +113,36 @@ rinfo() { dc "$1" "refinfo $2"; }
 hpv() { field "$(rinfo "$1" "$2")" hp; }
 runner() { field "$(rinfo "$1" "$2")" owner; }
 deadv() { field "$(rinfo "$1" "$2")" dead; }
+# legendary <runner> <ref>: either game's roll for the raider (dev `rolls show`) made it legendary. A legendary raider mutates
+# (heals to full) when hurt, so a step's health numbers and a kill's shot count are not what the step meant: never a target.
+# Corvega's raiders are leveled (LvlRaider_Male, LvlRaiderAuto, LvlRaiderBoltAction), so which one rolls legendary changes.
+legendary() { local g; for g in "$1" "$(other_of "$1")"; do [ "$(field "$(dc "$g" "rolls show $2")" legendary)" = true ] && return 0; done; return 1; }
+# hold_both <ref>: a placed raider held still in BOTH games (setrestrained 1) and its throwables taken in both (console
+# removeitem of what it holds at the grenade slot, equip index 2: dev `equipped` held:, read up to 3 times as the next stack is
+# equipped). Up to 2026-12-03 only its runner's game held it: a copy hit hands the raider to the shooter's game, where nothing
+# held it, and in the 6 s before the step's own hold there it threw a grenade twice in one run (02:49:02, 02:50:37), which
+# killed that phase's kill and pause targets and a round target before their steps (rig faults, the steps not run). Each game's
+# hold and throwables are its own (a console setting, an item taken): what a step reads of the raider is unchanged. put_back
+# lets it go in both; the throwables come back with the cell's reset. HITS_DISARM=0 leaves the throwables.
+HITS_DISARM=${HITS_DISARM:-1}
+declare -A DISARMED HELD_BOTH
+hold_both() {
+	local a=$1 g k f x out=""
+	for g in host vm; do dc $g "console $a.setrestrained 1" >/dev/null; done
+	case " ${HELD[*]} " in *" $a "*) ;; *) HELD+=("$a");; esac; HELD_BOTH[$a]=1
+	[ "$HITS_DISARM" = 0 ] || [ -n "${DISARMED[$a]}" ] && return 0
+	DISARMED[$a]=1
+	for g in host vm; do
+		for k in 1 2 3; do
+			f=$(dc $g "equipped $a" | grep -oE '[0-9A-F]{8}@2([( ]|$)' | cut -c1-8 | sort -u)
+			[ -z "$f" ] && break
+			for x in $f; do dc $g "console $a.removeitem $x 100" >/dev/null; out="$out $g:$x"; done
+			sleep 0.5
+		done
+		[ -n "$f" ] && out="$out $g:still-held($(tr '\n' ' ' <<<"$f"))"
+	done
+	echo "raider $a held in both games${out:+; throwables taken:$out}" >> "$A_OUT/targets.txt"
+}
 ammo_of() {   # rounds of the 10mm the pistol uses; asked up to 3 times (2026-11-10: a VM hitching under the host's load gave no number once)
 	local n i; for i in 1 2 3; do n=$(dc "$1" "count 00000014 0001F276" | grep -oE -- '-?[0-9]+' | tail -1); [ -n "$n" ] && break; sleep 1; done; echo "$n"
 }
@@ -117,11 +151,33 @@ ammo_of() {   # rounds of the 10mm the pistol uses; asked up to 3 times (2026-11
 # per step: a takeover or a kill uses it up.
 ROLES=(kill pause round round2)   # placed in this order: the two both players shoot get the clearest spots
 # enter_with_runner <runner>: both games leave to Sanctuary, then the runner enters Corvega, and 25 s later the other. With
-# RESET_POOL set (the first phase), Corvega's interior is reset in both games while they are out of it (reset_pool).
+# RESET_POOL set (the first phase), Corvega's interior is reset in both games while they are out of it (reset_pool), once it
+# has been out of memory HITS_RESET_AWAY s (counted from LEFT_AT, the leave before the preflight: leave_early).
+HITS_AWAY_CELL=${HITS_AWAY_CELL:-SanctuaryExt}
+HITS_RESET_AWAY=${HITS_RESET_AWAY:-60}
+LEFT_AT=0
+leave_corvega() {   # both games coc to HITS_AWAY_CELL; LEFT_AT is when
+	bash "$RIG/dcfast.sh" both "console coc $HITS_AWAY_CELL" >/dev/null 2>&1; LEFT_AT=$(date +%s); sleep 15; wait_ingame host 30; wait_ingame vm 30
+}
+away_long_enough() {   # waits until both games have been out of Corvega HITS_RESET_AWAY s (since LEFT_AT)
+	local w=$(( LEFT_AT + HITS_RESET_AWAY - $(date +%s) ))
+	[ "$w" -gt 0 ] && { echo "set-up: Corvega has been out of memory $(( $(date +%s) - LEFT_AT )) s; waiting $w s more before its reset (HITS_RESET_AWAY=$HITS_RESET_AWAY)" >> "$A_OUT/targets.txt"; sleep "$w"; }
+	return 0
+}
+# leave_early: before the preflight both games leave Corvega (a run before this one ended in it), so the preflight's minute counts
+# towards HITS_RESET_AWAY. 2026-12-03: the second of two runs reset the cell 16 s after leaving it and brought none of the first
+# run's 5 dead back; the first, 30 min after the cell was last loaded, brought back 3.
+leave_early() { [ -n "$RESET_POOL" ] || return 0; leave_corvega; }
 enter_with_runner() {
 	local r=$1 o; o=$(other_of "$r")
-	bash "$RIG/dcfast.sh" both "console coc SanctuaryExt" >/dev/null 2>&1; sleep 15; wait_ingame host 30; wait_ingame vm 30
-	if [ -n "$RESET_POOL" ]; then RESET_POOL=""; reset_pool; fi
+	if [ -n "$RESET_POOL" ]; then
+		RESET_POOL=""
+		# both still at HITS_AWAY_CELL since leave_early (a preflight that restarted the host's game left again after its rejoin)
+		bash "$RIG/dcfast.sh" both "console coc $HITS_AWAY_CELL" >/dev/null 2>&1; sleep 15; wait_ingame host 30; wait_ingame vm 30
+		away_long_enough; reset_pool
+	else
+		leave_corvega
+	fi
 	dc "$r" "console coc CorvegaAssemblyPlant01" >/dev/null; sleep 25; wait_ingame "$r" 30
 	dc "$o" "console coc CorvegaAssemblyPlant01" >/dev/null; sleep 25; wait_ingame "$o" 30
 }
@@ -132,15 +188,21 @@ enter_with_runner() {
 #   reset_pool  before the first phase both games purge their cell buffers and reset Corvega's interior (console pcb, then
 #               resetinterior, while both are at Sanctuary). resetinterior alone answered ok and brought nobody back in three
 #               runs of 2026-11-14 (dead in both games 3, 6, 8): the cell left a moment ago is still in the game's buffer.
-#               HITS_PCB=0 leaves the purge out; HITS_RESET=0 skips the reset, the count and the raise.
-#   pool_raise  when pool_check still finds fewer than HITS_POOL_WANT: the host's console resurrects each raider dead in its game, both leave
-#               and enter again, the host first. docs/DESIGN.md "Deaths that end (cell resets)": the host's game loading a
-#               session-dead NPC alive is the revival ("WorldSync: <ref> is alive again here (its cell reset)", then the
-#               server's "<ref> is alive again in the host's world (its cell reset); no longer dead in the session"), and the
-#               VM's game raises its corpse copies of what the host's game now runs (CopyRevive). A joiner's game that
-#               offered first would be told they are dead again: so the host enters first here and in phase 1.
-# HITS_POOL_MIN: below it after the raise the run stops as a rig fault (two phases take 4 each); still under HITS_POOL_WANT
-# (with spares) a WARN.
+#               HITS_PCB=0 leaves the purge out; HITS_RESET=0 skips the early leave, the reset and the count. The reset is made
+#               once the cell has been out of memory HITS_RESET_AWAY s (leave_early, away_long_enough).
+#   pool_reset_again  when pool_check still finds fewer than HITS_POOL_WANT with raiders dead in both games: both leave again,
+#               wait HITS_RESET_AWAY2 s, purge and reset again, and enter with the host first. docs/DESIGN.md "Deaths that end
+#               (cell resets)": the host's game loading a session-dead NPC alive is the revival ("WorldSync: <ref> is alive again
+#               here (its cell reset)", then the server's "<ref> is alive again in the host's world (its cell reset); no longer
+#               dead in the session"), and the VM's game raises its corpse copies of what the host's game now runs (CopyRevive).
+#               A joiner's game that offered first would be told they are dead again: so the host enters first here and in phase 1.
+#               Up to 2026-12-03 this was pool_raise, a console resurrect of each dead raider in the host's game and both entering
+#               again: in 1 of its 3 runs on record the host's game crashed on that entry (Fallout4.exe+1E8FE85, the engine's
+#               movement set-up of an actor as the cell loads, MovementControllerNPC::Init; a raised raider among the stack's
+#               objects), and the pool could not be read after it. No raider is raised in place any more.
+# HITS_POOL_MIN: below it after the second reset the run stops as a rig fault (two phases take 4 each); still under
+# HITS_POOL_WANT (with spares) a WARN. Each run kills 2 (one per phase): with the targets held and disarmed in both games
+# (hold_both) no others die of the fight.
 HITS_RESET=${HITS_RESET:-1}
 HITS_PCB=${HITS_PCB:-1}
 HITS_POOL_MIN=${HITS_POOL_MIN:-8}
@@ -164,7 +226,9 @@ pool_count() {
 	for a in $ids; do
 		ih=$(rinfo host "$a"); iv=$(rinfo vm "$a"); dh=$(field "$ih" dead); dv=$(field "$iv" dead); oh=$(field "$ih" owner); ov=$(field "$iv" owner)
 		if [ "$dh" = false ] && [ "$dv" = false ]; then
-			if [ "$oh" = "${MYID[$r]}" ] && [ "$ov" = "${MYID[$r]}" ]; then POOL=$((POOL + 1)); else other="$other $a(runner: host says '$oh', vm '$ov')"; fi
+			if [ "$oh" = "${MYID[$r]}" ] && [ "$ov" = "${MYID[$r]}" ]; then
+				if legendary "$r" "$a"; then other="$other $a(legendary)"; else POOL=$((POOL + 1)); fi
+			else other="$other $a(runner: host says '$oh', vm '$ov')"; fi
 		elif [ "$dh" = true ] && [ "$dv" = true ]; then P_DEADB="$P_DEADB $a"
 		elif [ "$dh" = true ] && [ "$dv" = false ]; then P_DEADH="$P_DEADH $a"
 		elif [ "$dh" = false ] && [ "$dv" = true ]; then P_DEADV="$P_DEADV $a"
@@ -176,38 +240,41 @@ pool_count() {
 	[ -n "$other" ] && P_WHY="$P_WHY; not usable:$other"
 	echo "pool ($r runs${2:+, $2}): $POOL usable of $(wc -w <<<"$ids") raiders${P_WHY}" >> "$A_OUT/targets.txt"
 }
-# pool_raise: the host's game brings back the raiders dead in it (see above). Set-up, by the console, of NPCs only; what the
-# two games then say of them is the mod's own revival, counted again by pool_check.
-POOL_RAISE_WAIT=${POOL_RAISE_WAIT:-15}
-pool_raise() {
-	local a n=0 out=""
-	for a in $P_DEADB $P_DEADH; do out="$out $a:'$(dc host "console $a.resurrect")'"; n=$((n + 1)); done
-	echo "set-up: the host's game raises its $n dead raiders (console <ref>.resurrect):$out; both leave and enter again, the host first" | tee -a "$A_OUT/targets.txt"
-	sleep 3
-	enter_with_runner host
-	sleep "$POOL_RAISE_WAIT"   # the VM's copies: raised once they have lain dead 3 s with their runner's states heard (CopyRevive)
+# pool_reset_again: both games leave Corvega again, wait HITS_RESET_AWAY2 s, purge and reset it again, and enter with the host
+# first (see above). Set-up by the console, of the cell only (no NPC is raised by hand); what the two games then say of the
+# raiders is the engine's own reset and the mod's own revival, counted again by pool_check.
+HITS_RESET_AWAY2=${HITS_RESET_AWAY2:-90}
+POOL_REVIVE_WAIT=${POOL_REVIVE_WAIT:-15}
+pool_reset_again() {
+	echo "set-up: the pool is short with raiders dead in both games ($P_DEADB): both leave Corvega, wait ${HITS_RESET_AWAY2} s, reset it again and enter with the host first" | tee -a "$A_OUT/targets.txt"
+	leave_corvega
+	HITS_RESET_AWAY=$HITS_RESET_AWAY2 away_long_enough
+	reset_pool
+	dc host "console coc CorvegaAssemblyPlant01" >/dev/null; sleep 25; wait_ingame host 30
+	dc vm "console coc CorvegaAssemblyPlant01" >/dev/null; sleep 25; wait_ingame vm 30
+	sleep "$POOL_REVIVE_WAIT"   # the VM's copies: raised once they have lain dead 3 s with their runner's states heard (CopyRevive)
 }
-# pool_check <runner>: counts the pool (pool_count). Fewer than HITS_POOL_WANT, with raiders dead in the host's game and the
-# host the runner (the first phase): raised once (pool_raise) and counted again (a HEAL line if that brought any back). One alive in the host's game and dead in the
-# VM's after that is a session revival the copy did not follow (DESIGN.md: the host's game brings it back for everyone): a
-# WARN naming them, to be looked into as the mod's. 0: enough for both phases; 1: the run is stopped (a rig fault: neither
-# the reset nor the raise brought them back).
+# pool_check <runner>: counts the pool (pool_count). Fewer than HITS_POOL_WANT, with raiders dead in both games or the host's and
+# the host the runner (the first phase): the cell is reset once more (pool_reset_again) and the pool counted again (a HEAL line
+# if that brought any back). One alive in the host's game and dead in the VM's after that is a session revival the copy did not
+# follow (DESIGN.md: the host's game brings it back for everyone): a WARN naming them, to be looked into as the mod's. 0: enough
+# for both phases; 1: the run is stopped (a rig fault: neither reset brought them back).
 pool_check() {
-	local r=$1 raised="" was="" was_n=0 rw="" rf=""
+	local r=$1 again="" was="" was_n=0 rw="" rf=""
 	pool_count "$r"
 	if [ "$POOL" -lt "$HITS_POOL_WANT" ] && [ "$r" = host ] && [ -n "$P_DEADB$P_DEADH" ]; then
-		[ -n "$P_DEADH" ] && warn "set-up: Corvega's raiders alive in the VM's game are alive in the host's too (before the host's game raises its dead)" "dead in the host's game only:$P_DEADH (the two games disagreed on them before the host's console raised them: look into it as the mod's)"
-		was="$POOL usable${P_WHY}"; was_n=$POOL; pool_raise; raised=1; pool_count "$r" "after the raise"
-		rw="the host's game raised them and "; rf="the host's game raised its dead raiders and both entered again, and "
+		[ -n "$P_DEADH" ] && warn "set-up: Corvega's raiders alive in the VM's game are alive in the host's too (after the first reset)" "dead in the host's game only:$P_DEADH (the two games disagree on them: look into it as the mod's)"
+		was="$POOL usable${P_WHY}"; was_n=$POOL; pool_reset_again; again=1; pool_count "$r" "after the second reset"
+		rw="a second reset and "; rf="the cell was reset a second time after ${HITS_RESET_AWAY2} s away and both entered again, and "
 	fi
 	[ -n "$P_DEADH" ] && warn "set-up: Corvega's raiders alive in the VM's game are alive in the host's too (after ${rw}both reset the cell)" "dead in the host's game only:$P_DEADH (the two games disagree on them: look into it as the mod's)"
 	[ -n "$P_DEADV" ] && warn "set-up: Corvega's raiders alive in the host's game are alive in the VM's too (after ${rw}both reset the cell)" "dead in the VM's game only:$P_DEADV (the host's game revived them for the session; the VM's copies stayed corpses: look into it as the mod's)"
 	if [ "$POOL" -lt "$HITS_POOL_MIN" ]; then
-		rig_unhealed state "set up: Corvega's raider pool ($r runs): alive in both games and $r's" "$POOL, want $HITS_POOL_MIN (4 per phase)${P_WHY} (${rf}the reset did not bring enough back. A restart of the games does not either: the session file keeps the dead list. Read both plugin logs and the server's for 'alive again' lines, or run with a fresh session)"
+		rig_unhealed state "set up: Corvega's raider pool ($r runs): alive in both games and $r's" "$POOL, want $HITS_POOL_MIN (4 per phase)${P_WHY} (${rf}the reset did not bring enough back. A restart of the games does not either: the session file keeps the dead list. Read both plugin logs and the server's for 'alive again' lines, run again after a while away from Corvega, or run with a fresh session)"
 		[ -z "$A_RIG_STOPPED" ] && _rig_stop state
 		return 1
 	fi
-	[ -n "$raised" ] && [ "$POOL" -gt "$was_n" ] && healed "set-up: Corvega's raider pool ($r runs)" "it was short ($was; want $HITS_POOL_WANT): the host's game raised its dead raiders (console resurrect), both entered again with the host first, and the pool is $POOL"
+	[ -n "$again" ] && [ "$POOL" -gt "$was_n" ] && healed "set-up: Corvega's raider pool ($r runs)" "it was short ($was; want $HITS_POOL_WANT): the cell was reset again after ${HITS_RESET_AWAY2} s away, both entered again with the host first, and the pool is $POOL"
 	if [ "$POOL" -lt "$HITS_POOL_WANT" ]; then warn "set-up: Corvega's raider pool ($r runs): spares for both phases" "$POOL alive in both games and $r's, want $HITS_POOL_WANT (4 per phase and spares)${P_WHY}"
 	else pass "set-up: Corvega's raider pool ($r runs): alive in both games and $r's" "$POOL"; fi
 	return 0
@@ -217,6 +284,8 @@ pool_check() {
 put_at() {
 	case " ${HELD[*]} " in *" $2 "*) ;; *) HELD+=("$2");; esac
 	dc "$1" "console $2.setrestrained 1" >/dev/null
+	# its copy, held by an earlier spot's hold_both, let go while it follows the move (held again once placed_ok)
+	[ -n "${HELD_BOTH[$2]}" ] && dc "$(other_of "$1")" "console $2.setrestrained 0" >/dev/null
 	dc "$1" "console $2.setpos x $3" >/dev/null; dc "$1" "console $2.setpos y $4" >/dev/null; dc "$1" "console $2.setpos z $5" >/dev/null
 }
 # placed_ok <ref> <x> <y> <z>: the raider stands where it was put, in both games (within 30 u across and 30 u up or down: the
@@ -253,7 +322,7 @@ place_raider() {
 		read -r x y z off <<<"$sp"; put_at "$r" "$a" "$x" "$y" "$z"; sleep 1.5
 		# a spot can be inside something that kills it (2026-10-31: one placed raider died there at once)
 		if ! unhurt host "$a" || ! unhurt vm "$a"; then echo "raider $a died or was hurt at $x $y: spot avoided" >> "$A_OUT/targets.txt"; AVOID="$AVOID $x,$y"; return 2; fi
-		if got=$(placed_ok "$a" "$x" "$y" "$z"); then SPOT[$a]="$x,$y"; PLACED="$x $y $z $off"; return 0; fi
+		if got=$(placed_ok "$a" "$x" "$y" "$z"); then SPOT[$a]="$x,$y"; PLACED="$x $y $z $off"; hold_both "$a"; return 0; fi
 		echo "raider $a put at $x $y $z ($off degrees) stood elsewhere:$got (on or in a prop): spot avoided" >> "$A_OUT/targets.txt"; AVOID="$AVOID $x,$y"
 		# at its spot in its runner's game and elsewhere in the other's: the copy did not follow (pick_targets says so)
 		o=$(other_of "$r"); [[ $got =~ $o=\([^\)]*\)\[off\] ]] && ! [[ $got =~ $r=\([^\)]*\)\[off\] ]] && PICK_DIS="$PICK_DIS $a(put at $x,$y by $r's console: there in $r's game, elsewhere in $o's)"
@@ -278,6 +347,23 @@ swap_spare() {
 		sleep 1; sample "$SWAPPED" start; return 0
 	done
 	return 1
+}
+# alive_or_spare <label> <target>: before a step, its raider is alive in both games, or a spare takes its role (swap_spare: placed,
+# held and, for kill and pause, made tough). A raider dead in both games before its step tests nothing (2026-12-03: a grenade of
+# a raider just taken over killed that phase's kill and pause targets, and both steps were set-up faults); a WARN says it, since
+# with the targets held and disarmed in both games (hold_both) none should die. Dead in one game only is the games disagreeing,
+# left to the step's own checks. With no spare the step's own set-up check says it (fresh_target). ALIVE_T: the target to go on with.
+alive_or_spare() {
+	local t=$2 ro dh dv; ALIVE_T=$t; ro=$(tg_ro "$t")
+	dh=$(deadv host "$ro"); dv=$(deadv vm "$ro")
+	{ [ "$dh" = true ] && [ "$dv" = true ]; } || return 0
+	if swap_spare "$t"; then
+		ALIVE_T=$SWAPPED
+		warn "$1: set-up: the target is alive in both games as the step starts" "$(tg_role "$t") $ro died before its step (dead in both games); spare $(tg_ro "$SWAPPED") took its role (targets.txt)"
+	else
+		echo "$1: $(tg_role "$t") $ro is dead in both games before its step, and no spare could take its role" >> "$A_OUT/targets.txt"
+	fi
+	return 0
 }
 # re_place <target> <why>: its raider moved to another good spot (after a shot that did not reach it there). 1: none left.
 re_place() {
@@ -319,6 +405,8 @@ pick_targets() {
 			[ -n "$ro" ] && [ -n "$rv" ] && [ "$ro" != "$rv" ] && PICK_DIS="$PICK_DIS $a(runner: host says player '$ro', vm player '$rv')"
 			continue
 		fi
+		# never a legendary one (legendary: it heals to full when hurt), as target or spare
+		if legendary "$r" "$a"; then echo "raider $a: legendary in its roll: not used" >> "$A_OUT/targets.txt"; continue; fi
 		# A hurt one can die of one hit. Earlier runs' hits leave raiders hurt, and the pool shrank with each run (2026-11-01: one
 		# raider left for a phase): its runner heals it (a console restoreav, as top_up does; the copy follows).
 		if ! unhurt host "$a" || ! unhurt vm "$a"; then
@@ -340,6 +428,9 @@ pick_targets() {
 		# them T_TOUGH_HP (health syncs as a fraction of the most, so both must agree on the most).
 		if [ $k -lt 2 ]; then make_tough "$a" || continue; fi
 		TG+=("$r:$a:$a:${ROLES[$k]}"); echo "target $r:$a role ${ROLES[$k]} at $x $y ($off degrees off the shooter's heading)" >> "$A_OUT/targets.txt"; k=$((k + 1))
+		# Corvega's raiders are leveled (LvlRaider_Male, LvlRaiderAuto, LvlRaiderBoltAction): each run's level, gear and legendary
+		# roll can differ, and a legendary one mutates (heals) when hurt. Written down so a run shows what it shot (dev `rolls show`).
+		echo "  rolled $a: host $(dc host "rolls show $a" | cut -c10-260); vm $(dc vm "rolls show $a" | cut -c10-260)" >> "$A_OUT/targets.txt"
 	done
 	sleep 3
 	# fewer than 4: the roles without a raider (the last of kill, pause, round, round2) are not run. With every raider left out
@@ -559,6 +650,7 @@ reached() {
 declare -A OWN_MISS
 prove_lines() {
 	local l=$1 t=$2 o p ro k m c0 c1 why="" own max=3 swapped=""
+	alive_or_spare "$l" "$t"; t=$ALIVE_T
 	o=$(tg_o "$t"); p=$(other_of "$o"); ro=$(tg_ro "$t"); PROVED=$t
 	fresh_target "$l" "$t" || return 1
 	for ((k = 1; k <= max; k++)); do
@@ -674,6 +766,7 @@ run_phase() {
 	section "$o runs the NPCs, $p shoots: copy hits take the raider over"
 	for rl in round round2; do
 		t=$(tg_by $o $rl); [ -z "$t" ] && continue
+		alive_or_spare "$rl ($o runs the NPC)" "$t"; t=$ALIVE_T
 		# The copy hit's own shot proves the shooter's line: one that meets something else changes nothing in either game, so
 		# the raider is moved (re_place) or, the third time, another raider is put in (swap_spare), and it is shot again. Nothing
 		# is counted until a shot reaches it; at none of 3 tries it is a set-up fault and the step is not run. Each miss is
@@ -702,8 +795,9 @@ run_phase() {
 		# the claim went ahead of the damage: granted (nobody hit it lately), the shooter runs it now, in both games
 		ow=$(runner "$o" "$ro"); op=$(runner "$p" "$ro")
 		if [ "$ow" = "${MYID[$p]}" ] && [ "$op" = "${MYID[$p]}" ]; then pass "$rl, $o's $ro: the hit took it over (the shooter runs it in both games)" "player ${MYID[$p]}"
-			# its new runner's game holds it still too: the old runner's hold does not go with it, and a round raider let loose
-			# threw a grenade that killed the pause raider before its step (2026-11-01). put_back lets it go in both games.
+			# its new runner's game holds it still: hold_both held it there from its placing (a round raider let loose threw a
+			# grenade that killed the pause raider before its step: 2026-11-01, and twice on 2026-12-03 in the 6 s before this
+			# hold, when it was the only one). Said again here in case that game's hold did not take. put_back lets it go in both.
 			dc "$p" "console $(tg_rp "$t").setrestrained 1" >/dev/null
 		else fail "$rl, $o's $ro: the hit took it over (the shooter runs it in both games)" "runner says player '$ow', shooter says '$op', shooter is ${MYID[$p]}"; fi
 		answered "$rl, $o's $ro" "$o" "$p" "${rl}0" "${rl}1"
@@ -824,7 +918,7 @@ put_back() {
 	sender() { case " $up " in *" $1 "*) dc "$@";; esac; }
 	for g in host vm; do case " $up " in *" $g "*) ;; *) echo "put_back: $g did not answer: what this run held or raised there is left (restart that game)";; esac; done
 	if [ -n "$PAUSE_WHO" ]; then [ "$(field "$(sender "$PAUSE_WHO" paused)" pauseMenu)" = true ] && sender "$PAUSE_WHO" "key 0x1B 100" >/dev/null; PAUSE_WHO=""; fi
-	for r in "${HELD[@]}"; do sender host "console $r.setrestrained 0" >/dev/null; sender vm "console $r.setrestrained 0" >/dev/null; done; HELD=()
+	for r in "${HELD[@]}"; do sender host "console $r.setrestrained 0" >/dev/null; sender vm "console $r.setrestrained 0" >/dev/null; done; HELD=(); HELD_BOTH=()
 	[ "${#TOUGH_BASE[@]}" -gt 0 ] || return 0
 	for k in "${!TOUGH_BASE[@]}"; do sender "${k%%:*}" "console ${k#*:}.restoreav health 1000" >/dev/null; done
 	sleep 1
@@ -842,9 +936,18 @@ rig_up "both games up"
 rig_host_load "preflight: the host is not building or testing"
 crash_snapshot; log_mark host; log_mark vm
 dll_preflight
-# arm: each player gets the pistol and its ammo, drawn; the baseline counters (snap A) and each game's session id read after
+# the first phase resets Corvega in both games and counts its raiders (reset_pool, pool_check); both leave it now, so it has been
+# out of memory the preflight's minute when it is reset (leave_early)
+[ "$HITS_RESET" = 0 ] || { RESET_POOL=1; POOL_CHECK=1; }
+[ -z "$A_RIG_STOPPED" ] && leave_early
+# arm: each player gets the pistol and its ammo, drawn; the baseline counters (snap A) and each game's session id read after.
+# The pistol is the plain 10mm every run, one round a click (steps.sh _plain_10mm: every 10mm copy out, then rolled until it has
+# the plain mods, which are printed). It used to be a fresh `additem` copy, its receiver rolled from the gun's object templates
+# (automatic and two-round among them: this check's own equipped read showed the automatic receiver 00100E2E once), and
+# `equipitem` took any of the copies every run had added: a pair_shot's "one click" was one to three rounds, and the damage
+# that kills a T_TOUGH_HP raider changed with it.
 arm() {
-	for g in host vm; do dc $g "console player.additem 00004822 1" >/dev/null; dc $g "console player.additem 0001F276 400" >/dev/null; dc $g "console player.equipitem 00004822" >/dev/null; dc $g "draw on" >/dev/null; done
+	for g in host vm; do _plain_10mm $g hits 400; dc $g "draw on" >/dev/null; done
 	sleep 2; snap A
 	for g in host vm; do ns $g; MYID[$g]=$(nsf $g id); done
 }
@@ -873,6 +976,7 @@ if [ -z "$A_RIG_STOPPED" ] && ! _click_fires_ok host; then
 	if [ "$CLICK_DEAD" = dead ]; then
 		echo "preflight: the host's click fired nothing, twice, with its window in front and nothing over the click spot (a dead mouse): restarting the host's game once and rejoining (logs: $A_OUT/preflight-host-restart-*.log)"
 		_host_restart_rejoin preflight-host-restart || echo "preflight: the host's restart or the rejoin failed (above): the click is tried once more anyway"
+		leave_early   # the rejoined game loads its save's cell, which may be Corvega
 		arm
 		if _click_fires_ok host; then healed "preflight: host's click fires its gun" "its click fired nothing, twice, with its window in front and nothing over the click spot (a dead mouse); the host's game was restarted and both rejoined, and its click fires again (shots $CLICK_S0 -> $CLICK_S1)"
 		else click_dead_why host; echo "preflight: after the restart the host's click still fails ($CLICK_DEAD): not restarting it again"; fi
@@ -882,8 +986,6 @@ dead=""; for g in host vm; do rig_click_fires $g "preflight: $g's click fires it
 for g in host vm; do rig_keys_move $g "preflight: $g's keys move its player"; done
 [ -n "$dead" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop input
 
-# the first phase resets Corvega in both games and counts its raiders (reset_pool, pool_check)
-[ "$HITS_RESET" = 0 ] || { RESET_POOL=1; POOL_CHECK=1; }
 run_phase host
 run_phase vm
 

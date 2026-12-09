@@ -1,0 +1,25 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 96 and seed -4368625931729365157 with 2 workers on 16 cores with 3641MB heap and 64MB offheap memory [pid: 75208] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-wsmoves\specs\tla\WorkshopMoves.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module WorkshopMoves
+Starting... (2026-12-04 04:06:54)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-04 04:06:54.
+Progress(13) at 2026-12-04 04:06:57: 159,200 states generated (159,200 s/min), 48,533 distinct states found (48,533 ds/min), 15,479 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 3.3E-9
+  based on the actual fingerprints:  val = 1.1E-9
+575031 states generated, 138618 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 22.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 07s at (2026-12-04 04:07:02)

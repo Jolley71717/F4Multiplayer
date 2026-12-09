@@ -42,10 +42,18 @@ namespace NpcRoll
 	// companion) and the player's own (SaveStrays: the stand-ins' mark, and it would make the copy one of ours).
 	inline constexpr std::uint32_t CURRENT_COMPANION_FACTION = 0x00023C01;
 	inline constexpr std::uint32_t PLAYER_FACTION = 0x0001C21C;
+	// And a rescued settler's mark (REDialogueRescued: a random encounter's or a Rogue Robot assault's end puts its
+	// settlers in it, in the game whose player rescued them). REParent's offer to join a settlement is conditioned on it
+	// (INFOs 0002F123-25: GetInFaction REDialogueRescued and REOfferToJoinWorkshop 0); their script makes the speaker the
+	// quest's WorkshopAssignableNPC and the next line sends it to a settlement of the player's choice
+	// (AddPermanentActorToWorkshopPlayerChoice). On a copy, the friend's game would make the owner's settler a settler of
+	// its own: a copy that walks off, or the settler twice (the rig, 2026-11-28: the friend's copy said the offer and its
+	// REOfferToJoinWorkshop went to 1 there, the owner's settler's stayed 0). Only the owner's game offers it.
+	inline constexpr std::uint32_t RESCUED_FACTION = 0x0002F126;
 
 	[[nodiscard]] constexpr bool Shared(std::uint32_t a_faction)
 	{
-		return a_faction != 0 && a_faction != CURRENT_COMPANION_FACTION && a_faction != PLAYER_FACTION;
+		return a_faction != 0 && a_faction != CURRENT_COMPANION_FACTION && a_faction != PLAYER_FACTION && a_faction != RESCUED_FACTION;
 	}
 
 	// What an actor is in: its base's factions (a rank below 0 is none), with its reference's changes over them (a rank
@@ -83,6 +91,45 @@ namespace NpcRoll
 	inline void SetFactions(Protocol::NpcIdentity& a_identity, std::vector<FactionRank> a_factions)
 	{
 		a_identity.flags |= Protocol::NpcIdentity::kFactions;
+		if (a_factions.size() > Protocol::MAX_IDENTITY_FACTIONS) {
+			a_factions.resize(Protocol::MAX_IDENTITY_FACTIONS);
+			a_identity.flags |= Protocol::NpcIdentity::kFactionsCut;
+		}
+		a_identity.factions = std::move(a_factions);
+	}
+
+	// What a faction is to a friend's vendor list: a store's (a merchant container), and whether it would set whoever is put in
+	// it fighting (an enemy in its reactions, what Faction.SetEnemy writes, or its player-is-enemy flag). A list keeps only a
+	// store's faction that fights nobody (KeepVendorFactions through Rolls::IsVendorFaction): a store faction a script or a
+	// mod made hostile would still turn a companion or a settler on us.
+	struct VendorLook
+	{
+		bool merchant = false;
+		bool fights = false;
+	};
+
+	[[nodiscard]] constexpr bool KeptFromFriend(const VendorLook& a_look)
+	{
+		return a_look.merchant && !a_look.fights;
+	}
+
+	// A vendor list from another game (kVendorFactions) names only vendor factions, the ones with a merchant container
+	// (Rolls::IsVendorFaction), as our own does (Rolls::OwnVendorFactions): anything else it names (a raider faction, which
+	// would turn a companion or a settler on us) comes only from a modified game and is left out. How many were.
+	template <class IsVendor>
+	std::size_t KeepVendorFactions(Protocol::NpcIdentity& a_identity, IsVendor&& a_isVendor)
+	{
+		if (a_identity.mask != 0 || !(a_identity.flags & Protocol::NpcIdentity::kVendorFactions)) {
+			return 0;
+		}
+		return static_cast<std::size_t>(std::erase_if(a_identity.factions, [&](const FactionRank& a_entry) { return !Shared(a_entry.faction) || !a_isVendor(a_entry.faction); }));
+	}
+
+	// The vendor factions in a report of a plugin's NPC (an empty list says it has none now).
+	inline void SetVendorFactions(Protocol::NpcIdentity& a_identity, std::vector<FactionRank> a_factions)
+	{
+		a_identity.flags = static_cast<std::uint8_t>(a_identity.flags & ~Protocol::NpcIdentity::kFactions);
+		a_identity.flags |= Protocol::NpcIdentity::kVendorFactions;
 		if (a_factions.size() > Protocol::MAX_IDENTITY_FACTIONS) {
 			a_factions.resize(Protocol::MAX_IDENTITY_FACTIONS);
 			a_identity.flags |= Protocol::NpcIdentity::kFactionsCut;
@@ -186,6 +233,10 @@ namespace NpcRoll
 		std::uint16_t            level = 0;
 		bool                     copy = false;      // our copy of a friend's spawn: its factions are ours to set
 		std::vector<FactionRank> factions;          // Effective
+		// A plugin's NPC (a settler): the vendor factions it is in now (Rolls::VendorFactionsIn), and the ones we put it
+		// in from a friend's report, which a later report may take it out of again. Never one it was in already.
+		std::vector<FactionRank>   vendor;
+		std::vector<std::uint32_t> vendorGiven;
 	};
 
 	enum class Roll
@@ -205,6 +256,7 @@ namespace NpcRoll
 		std::optional<std::uint16_t> level;            // and give it their level
 		std::vector<FactionRank>   add;                // factions to put ours in (or at another rank)
 		std::vector<std::uint32_t> remove;             // and to take it out of
+		bool                       vendor = false;     // add and remove are a plugin NPC's vendor factions (Apply keeps what it gave)
 
 		[[nodiscard]] bool Any() const { return templates || level || !add.empty() || !remove.empty(); }
 	};
@@ -262,6 +314,28 @@ namespace NpcRoll
 				for (const auto& entry : a_ours.factions) {
 					if (Shared(entry.faction) && std::ranges::find(a_theirs.factions, entry.faction, &FactionRank::faction) == a_theirs.factions.end()) {
 						plan.remove.push_back(entry.faction);
+					}
+				}
+			}
+		}
+		// A plugin's NPC (a settler) in a store: its owner's game put it in the store's vendor faction, which no other game's
+		// scripts do, so its barter menu showed the settler's own things. Ours is put in what theirs is in (at their rank),
+		// and taken out of what we put it in once theirs no longer is. Whatever vendor faction our own game gave it stays.
+		if (!a_ours.copy && (a_theirs.flags & Protocol::NpcIdentity::kVendorFactions)) {
+			plan.vendor = true;
+			for (const auto& entry : a_theirs.factions) {
+				if (!Shared(entry.faction) || entry.rank < 0) {
+					continue;
+				}
+				const auto it = std::ranges::find(a_ours.vendor, entry.faction, &FactionRank::faction);
+				if (it == a_ours.vendor.end() || it->rank != entry.rank) {
+					plan.add.push_back(entry);
+				}
+			}
+			if (!(a_theirs.flags & Protocol::NpcIdentity::kFactionsCut)) {
+				for (const auto given : a_ours.vendorGiven) {
+					if (std::ranges::find(a_theirs.factions, given, &FactionRank::faction) == a_theirs.factions.end()) {
+						plan.remove.push_back(given);
 					}
 				}
 			}
@@ -336,6 +410,42 @@ namespace NpcRoll
 
 	private:
 		std::unordered_map<std::uint32_t, std::optional<Protocol::NpcIdentity>> sent;
+	};
+
+	// The owner's, for a plugin NPC's vendor factions (protocol 86): what our game's own scripts put each NPC in, as last told, so
+	// a change is told once, and so is "none now" for one that had some told. Both players tell it, whoever runs the NPC: the
+	// server tells each the union of what the others say.
+	class VendorSent
+	{
+	public:
+		// Whether a_factions (sorted by faction) is news for a_id, and from now on what was told.
+		bool Changed(std::uint32_t a_id, const std::vector<FactionRank>& a_factions)
+		{
+			const auto it = told.find(a_id);
+			if (it == told.end()) {
+				if (a_factions.empty()) {
+					return false;
+				}
+				told.emplace(a_id, a_factions);
+				return true;
+			}
+			if (it->second == a_factions) {
+				return false;
+			}
+			if (a_factions.empty()) {
+				told.erase(it);
+			} else {
+				it->second = a_factions;
+			}
+			return true;
+		}
+
+		void Forget(std::uint32_t a_id) { told.erase(a_id); }
+		void Clear() { told.clear(); }
+		[[nodiscard]] std::size_t Size() const { return told.size(); }
+
+	private:
+		std::unordered_map<std::uint32_t, std::vector<FactionRank>> told;
 	};
 
 	// The others': each friend's report, and which of our copies are still to be checked against it. Making a roll

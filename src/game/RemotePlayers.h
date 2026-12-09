@@ -73,9 +73,15 @@ namespace RemotePlayers
 	[[nodiscard]] std::vector<Info> List();
 	// Whether anyone else is in the session (List copies them all; this is for every frame).
 	[[nodiscard]] bool Any();
+	// Whether player a_id is in the session (the server told us they joined, and not yet that they left).
+	[[nodiscard]] bool Has(std::uint32_t a_id);
 
 	// Where a player last said they were, if they are in our cell or worldspace; nothing otherwise.
 	[[nodiscard]] std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id);
+	// Where a player last said they were, if that is in a_cell's own place (the same interior cell, or the same worldspace
+	// for an exterior one), whatever cell our own player is in: the position a report about something in that cell is
+	// judged against. Nothing otherwise; a_why, when given, says which it was (for the log).
+	[[nodiscard]] std::optional<RE::NiPoint3> PositionIn(std::uint32_t a_id, RE::TESObjectCELL* a_cell, std::string* a_why = nullptr);
 
 	// The last state a player sent, wherever they are (nothing if none yet, they are gone, or they are somewhere our game lacks).
 	[[nodiscard]] std::optional<Protocol::PlayerState> LastStateOf(std::uint32_t a_id);
@@ -106,7 +112,22 @@ namespace RemotePlayers
 	// disabled now and marked for deletion a second later (DeferredDelete::MayDelete), its record kept out of every save
 	// meanwhile (one whose cell a teleport unloads too: see Update). Never both in one frame, a teleport's neither: a
 	// physics job of the frames after still handles a collision with the stand-in.
-	void DespawnAll();
+	// a_save: before a save, a stand-in that can stays in the world through it with its frame copies, light and parked
+	// frame copy, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): not seated, not in the
+	// player's conversation, in a cell, and with no frame of theirs that someone else is in. The rest go as before.
+	void DespawnAll(bool a_save = false);
+
+	// Before a save: a copy of ours that is no actor (a friend's item, a rack weapon, a copy of a friend's frame) stays in the
+	// world through it, drawn as it is and kept out of the save all the same (SaveGuard::KeepThroughSave): ours, switched on,
+	// in a cell, and for a frame, with nobody else in it and nobody being sent out of it. False when it doesn't (and always for
+	// an actor): the caller lets it go (Discard) as before.
+	bool KeepCopyThroughSave(RE::TESObjectREFR* a_ref);
+
+	// Before a save: a living copy of a friend's NPC stays in the world through it by the stand-ins' rules
+	// (ThroughSave::Stays, Holder::kNpcCopy): ours, switched on, in a cell, not seated, not in the player's conversation, and
+	// never in a frame (the frame copy it wears would be let go of as the game's, and saved). False when it doesn't: the caller
+	// takes it out as before, with its copies.
+	bool KeepNpcCopyThroughSave(RE::Actor* a_actor);
 	// Deletes another reference the session placed (Spawns' copies of friends' NPCs) the way stand-ins go: disabled
 	// once that is safe, then deleted, and never written into a save (DespawnAll deletes what still waits).
 	void Discard(RE::ObjectRefHandle a_ref, std::chrono::steady_clock::time_point a_placedAt);
@@ -156,4 +177,7 @@ namespace RemotePlayers
 	// The dev's `standindraw [off|once|hold]`: every stand-in's 3D culled once, or every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
+	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
+	// (StandInPass.h; on by default), or never, for a test against how it was; the counts and each friend's state.
+	[[nodiscard]] std::string SetPassTest(std::string_view a_mode);
 }

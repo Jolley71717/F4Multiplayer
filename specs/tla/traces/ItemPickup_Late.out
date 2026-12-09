@@ -1,0 +1,182 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 82 and seed -2412888445847018534 with 2 workers on 16 cores with 14546MB heap and 64MB offheap memory [pid: 7416] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-joiner-drops\specs\tla\ItemPickup.tla
+Parsing file ~\AppData\Local\Temp\Naturals.tla
+Parsing file ~\AppData\Local\Temp\Sequences.tla
+Parsing file ~\AppData\Local\Temp\FiniteSets.tla
+Parsing file ~\AppData\Local\Temp\TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module ItemPickup
+Starting... (2026-12-05 00:29:21)
+Computing initial states...
+Computed 2 initial states...
+Finished computing initial states: 4 states generated, with 2 of them distinct at 2026-12-05 00:29:21.
+Error: Invariant NoDupeAtRest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ lyingV = (p1 :> {} @@ p2 :> {})
+/\ made = (p1 :> {} @@ p2 :> {})
+/\ dOwner = <<NoP>>
+/\ picked = (p1 :> {} @@ p2 :> {})
+/\ nClaims = 0
+/\ nDisc = 0
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ limbo = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ copies = (p1 :> {} @@ p2 :> {})
+/\ claims = (p1 :> {} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ took = (p1 :> {} @@ p2 :> {})
+/\ inv = (p1 :> (i1 :> 1 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ takeSt = (p1 :> "none" @@ p2 :> "none")
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ nextD = 1
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ dItem = <<NoItem>>
+/\ taking = (p1 :> 0 @@ p2 :> 0)
+/\ sBook = <<"none">>
+/\ sTaker = <<NoP>>
+
+State 2: <DropItem line 148, col 5 to line 160, col 132 of module ItemPickup>
+/\ dOwner = <<p1>>
+/\ pend = (p1 :> {1} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ inv = (p1 :> (i1 :> 0 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ nextD = 2
+/\ dItem = <<i1>>
+
+State 3: <ReportDrop line 164, col 5 to line 172, col 136 of module ItemPickup>
+/\ pendRep = (p1 :> {1} @@ p2 :> {})
+/\ c2s = ( p1 :> <<[t |-> "report", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+
+State 4: <SrvReport line 434, col 5 to line 462, col 62 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+/\ sBook = <<"offer">>
+
+State 5: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {1} @@ p2 :> {})
+/\ lyingV = (p1 :> {1} @@ p2 :> {})
+/\ made = (p1 :> {1} @@ p2 :> {})
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ c2s = ( p1 :> <<[t |-> "placed", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+
+State 6: <PlaceCopy line 185, col 5 to line 190, col 137 of module ItemPickup>
+/\ copies = (p1 :> {1} @@ p2 :> {})
+
+State 7: <SrvPlaced line 466, col 5 to line 475, col 62 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+/\ sBook = <<"lying">>
+
+State 8: <Claim line 194, col 5 to line 201, col 136 of module ItemPickup>
+/\ nClaims = 1
+/\ claims = (p1 :> {1} @@ p2 :> {})
+/\ c2s = (p1 :> <<[t |-> "take", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@ p2 :> <<>>)
+
+State 9: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ s2c = ( p1 :> <<>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+
+State 10: <SrvClaim line 489, col 5 to line 500, col 54 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}]>> @@
+  p2 :>
+      << [t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}],
+         [t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}] >> )
+/\ sBook = <<"taken">>
+/\ sTaker = <<p1>>
+
+State 11: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ lyingV = (p1 :> {1} @@ p2 :> {1})
+/\ s2c = ( p1 :> <<[t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}]>> @@
+  p2 :> <<[t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}]>> )
+
+State 12: <RecvGone line 333, col 5 to line 386, col 76 of module ItemPickup>
+/\ lyingV = (p1 :> {} @@ p2 :> {1})
+/\ copies = (p1 :> {} @@ p2 :> {})
+/\ claims = (p1 :> {} @@ p2 :> {})
+/\ takeSt = (p1 :> "activated" @@ p2 :> "none")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<[t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}]>>)
+/\ taking = (p1 :> 1 @@ p2 :> 0)
+
+State 13: <EngineLate line 239, col 5 to line 242, col 137 of module ItemPickup>
+/\ takeSt = (p1 :> "late" @@ p2 :> "none")
+
+State 14: <FailTake line 270, col 5 to line 276, col 132 of module ItemPickup>
+/\ limbo = (p1 :> (i1 :> 1 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ takeSt = (p1 :> "none" @@ p2 :> "none")
+/\ c2s = ( p1 :> <<[t |-> "giveback", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :> <<>> )
+/\ taking = (p1 :> 0 @@ p2 :> 0)
+
+State 15: <LimboArrive line 252, col 5 to line 255, col 60 of module ItemPickup>
+/\ limbo = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ inv = (p1 :> (i1 :> 1 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+
+State 16: <SrvGiveBack line 504, col 5 to line 514, col 54 of module ItemPickup>
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ s2c = ( p1 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> @@
+  p2 :>
+      << [t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}],
+         [t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}] >> )
+/\ sBook = <<"lying">>
+/\ sTaker = <<NoP>>
+
+State 17: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ lyingV = (p1 :> {1} @@ p2 :> {1})
+/\ s2c = ( p1 :> <<>> @@
+  p2 :>
+      << [t |-> "gone", n |-> 1, p |-> p1, a |-> {}, b |-> {}],
+         [t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}] >> )
+
+State 18: <RecvGone line 333, col 5 to line 386, col 76 of module ItemPickup>
+/\ lyingV = (p1 :> {1} @@ p2 :> {})
+/\ s2c = ( p1 :> <<>> @@
+  p2 :> <<[t |-> "dplaced", n |-> 1, p |-> NoP, a |-> {}, b |-> {}]>> )
+
+State 19: <RecvPlaced line 297, col 5 to line 317, col 108 of module ItemPickup>
+/\ pendRep = (p1 :> {} @@ p2 :> {})
+/\ unconf = (p1 :> {} @@ p2 :> {})
+/\ lyingV = (p1 :> {1} @@ p2 :> {1})
+/\ made = (p1 :> {1} @@ p2 :> {})
+/\ dOwner = <<p1>>
+/\ picked = (p1 :> {} @@ p2 :> {})
+/\ nClaims = 1
+/\ nDisc = 0
+/\ pend = (p1 :> {} @@ p2 :> {})
+/\ limbo = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ copies = (p1 :> {} @@ p2 :> {})
+/\ claims = (p1 :> {} @@ p2 :> {})
+/\ gnd = (p1 :> (i1 :> 0 @@ i2 :> 0) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ took = (p1 :> {} @@ p2 :> {})
+/\ inv = (p1 :> (i1 :> 1 @@ i2 :> 1) @@ p2 :> (i1 :> 0 @@ i2 :> 0))
+/\ takeSt = (p1 :> "none" @@ p2 :> "none")
+/\ sIn = (p1 :> TRUE @@ p2 :> TRUE)
+/\ c2s = (p1 :> <<>> @@ p2 :> <<>>)
+/\ nextD = 2
+/\ cState = (p1 :> "in" @@ p2 :> "in")
+/\ s2c = (p1 :> <<>> @@ p2 :> <<>>)
+/\ dItem = <<i1>>
+/\ taking = (p1 :> 0 @@ p2 :> 0)
+/\ sBook = <<"lying">>
+/\ sTaker = <<NoP>>
+
+7406 states generated, 2999 distinct states found, 792 states left on queue.
+The depth of the complete state graph search is 19.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
+Finished in 01s at (2026-12-05 00:29:22)

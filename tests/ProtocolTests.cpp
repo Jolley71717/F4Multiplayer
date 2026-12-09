@@ -97,7 +97,9 @@ TEST("protocol: values are little-endian after the type byte")
 	REQUIRE(hello.size() > 7);
 	CHECK(hello[0] == 1);
 	CHECK(hello[1] == 'F' && hello[2] == '4' && hello[3] == 'M' && hello[4] == 'P');
-	CHECK(hello[5] == VERSION && hello[6] == 0);
+	CHECK(hello[5] == HELLO_NUMBER && hello[6] == 0);
+	CHECK(hello[7] == VersionCheck::OWN.size());  // the mod version follows the number, for good
+	CHECK(std::string(hello.begin() + 8, hello.begin() + 8 + hello[7]) == VersionCheck::OWN);
 }
 
 TEST("protocol: every strict prefix of a packet is rejected")
@@ -150,7 +152,8 @@ TEST("protocol: Hello round trips, including identity")
 	const auto out = DecodeHello(Encode(in));
 	REQUIRE(out);
 	CHECK(out->magic == MAGIC);
-	CHECK(out->version == VERSION);
+	CHECK(out->number == HELLO_NUMBER);
+	CHECK(out->modVersion == VersionCheck::OWN);
 	CHECK(out->contentHash == in.contentHash);
 	CHECK(out->name == in.name);
 	CHECK(out->password == in.password);
@@ -161,13 +164,43 @@ TEST("protocol: Hello round trips, including identity")
 
 	Hello other;
 	other.magic = 0x12345678;
-	other.version = 7;
+	other.number = 7;
 	const auto old = DecodeHello(Encode(other));
 	REQUIRE(old);
 	CHECK(old->magic == 0x12345678);
-	CHECK(old->version == 7);
+	CHECK(old->number == 7);
+	CHECK(old->modVersion.empty());
 	CHECK(old->name.empty());
 	CHECK(old->identity == 0);
+}
+
+TEST("protocol: a hello of another major.minor is read up to its mod version; one of ours whatever the patch")
+{
+	const auto own = *VersionCheck::Parse(VersionCheck::OWN);
+	auto hello = MakeHello();
+	hello.modVersion = std::format("{}.{}.{}", own.major, own.minor + 1, 0);
+	const auto newer = DecodeHello(Encode(hello));
+	REQUIRE(newer);
+	CHECK(newer->number == HELLO_NUMBER);
+	CHECK(newer->modVersion == hello.modVersion);
+	CHECK(newer->name.empty());  // the rest may be laid out otherwise: not read
+
+	hello.modVersion = std::format("{}.{}.{}", own.major, own.minor, own.patch + 5);
+	const auto patch = DecodeHello(Encode(hello));
+	REQUIRE(patch);
+	CHECK(patch->modVersion == hello.modVersion);
+	CHECK(patch->name == "Alice");
+	CHECK(patch->identity == hello.identity);
+
+	// One too long for the field is not a hello.
+	Writer w{ MT::kHello };
+	w.U32(MAGIC);
+	w.U16(HELLO_NUMBER);
+	w.U8(static_cast<std::uint8_t>(VersionCheck::MAX_LENGTH + 1));
+	for (std::size_t i = 0; i <= VersionCheck::MAX_LENGTH; ++i) {
+		w.U8('1');
+	}
+	CHECK(!DecodeHello(w.Data()));
 }
 
 TEST("protocol: WorldRequest round trips")
@@ -337,7 +370,7 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		const bool numbered = DamageNumbered(type);
 		const auto packet = Encode(ActorHealth{ REF_A, 0.625f, 41, 2, 185.5f }, type);
 		CHECK(PeekType(packet) == type);
-		CHECK(packet.size() == (numbered ? 17u : 13u));
+		CHECK(packet.size() == (numbered ? 22u : 13u));
 		const auto out = DecodeActorHealth(packet);
 		REQUIRE(out);
 		CHECK(out->refId == REF_A);
@@ -345,6 +378,33 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		CHECK(out->seq == (numbered ? 41u : 0u));
 		CHECK(out->playerId == (numbered ? 2u : 0u));
 		CHECK(out->maximum == (numbered ? 0.0f : 185.5f));
+		CHECK(out->byKind == BlowBy::kPlayer);
+		CHECK(out->by == 0u);
+	}
+	// A damage says whose blow it was (0.29.0): the sender's player's, their companion's or another NPC's of theirs, and
+	// which NPC (a plugin's reference or a spawn id; none when it can't be named). A health report carries none of it.
+	for (const auto type : { MT::kReportDamage, MT::kActorDamaged }) {
+		for (const auto& [kind, by] : { std::pair{ BlowBy::kCompanion, REF_B }, std::pair{ BlowBy::kNpc, RUNTIME_REF }, std::pair{ BlowBy::kNpc, 0u } }) {
+			const auto out = DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .playerId = 3, .byKind = kind, .by = by }, type));
+			REQUIRE(out);
+			CHECK(out->byKind == kind);
+			CHECK(out->by == by);
+			CHECK(out->seq == 7u);
+		}
+		// The player's blow names no NPC; a striker no sender makes, or one that is no actor reference, is no damage.
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = BlowBy::kPlayer, .by = REF_B }, type)));
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = static_cast<BlowBy>(3), .by = 0 }, type)));
+		CHECK(!DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7, .byKind = BlowBy::kNpc, .by = 0xFF000000u }, type)));
+		// A 0.28 damage (no striker: 17 bytes) is none.
+		auto old = Encode(ActorHealth{ .refId = REF_A, .health = 0.25f, .seq = 7 }, type);
+		old.resize(17);
+		CHECK(!DecodeActorHealth(old));
+	}
+	for (const auto type : { MT::kReportHealth, MT::kActorHealth }) {
+		const auto out = DecodeActorHealth(Encode(ActorHealth{ .refId = REF_A, .health = 0.5f, .byKind = BlowBy::kNpc, .by = REF_B }, type));
+		REQUIRE(out);
+		CHECK(out->byKind == BlowBy::kPlayer);
+		CHECK(out->by == 0u);
 	}
 	// A health report that says no maximum (0) is one. So is one whose maximum is under nothing or no number: the
 	// maximum is read as not said, and the health it carries is kept. A fraction that is no number is no report. One
@@ -903,11 +963,11 @@ TEST("protocol: an NPC state carries its owner's graph's gait and clip rate, a p
 		REQUIRE(out->size() == 1);
 		CHECK(SameActorState(out->front(), in));
 	}
-	// The layout is unchanged by what the gait means: one state is 43 bytes after the type and count (39 before the
-	// owner's clock, sentMs, came).
+	// The layout is unchanged by what the gait means: one state is 44 bytes after the type and count (39 before the
+	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29).
 	const auto one = Encode(std::vector<ActorState>{ MakeActorState(0) }, MT::kActorStates);
 	const auto two = Encode(std::vector<ActorState>{ MakeActorState(0), MakeActorState(1) }, MT::kActorStates);
-	CHECK(two.size() - one.size() == 43);
+	CHECK(two.size() - one.size() == 44);
 }
 
 TEST("protocol: ActorStates round trip with both message types")
@@ -1050,7 +1110,7 @@ TEST("protocol: PlayerStatus round trips the downed, opening, light and power ar
 				const auto         packet = Encode(in, type);
 				// downed is bit 0, opening bit 1, the Pip-Boy light bit 2 and power armor bit 3 of the flags byte, then the
 				// frame base, the frame reference, the menu (protocol 48), and the difficulty and its multiplier (protocol 57).
-				CHECK(packet[packet.size() - 13] == ((downed ? 1 : 0) | (opening ? 2 : 0) | (light ? 4 : 0) | (armor ? 8 : 0)));
+				CHECK(packet[packet.size() - 17] == ((downed ? 1 : 0) | (opening ? 2 : 0) | (light ? 4 : 0) | (armor ? 8 : 0)));
 				const auto out = DecodePlayerStatus(packet);
 				REQUIRE(out);
 				CHECK(*out == in);
@@ -1073,6 +1133,7 @@ TEST("protocol: PlayerStatus reads only the flag bits it knows")
 	w.U8(MenuKind::kNone);
 	w.U8(NO_DIFFICULTY);  // protocol 57: the game's difficulty and its legendary chance multiplier
 	w.U16(0);
+	w.U32(0);  // protocol 86: no talk partner
 	const auto out = DecodePlayerStatus(w.Data());
 	REQUIRE(out);
 	CHECK(!out->downed);
@@ -1088,7 +1149,7 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 			in.light = true;
 			in.menu = menu;
 			const auto packet = Encode(in, type);
-			CHECK(packet[packet.size() - 4] == menu);  // after the seat, before the difficulty and its multiplier (protocol 57)
+			CHECK(packet[packet.size() - 8] == menu);  // after the seat, before the difficulty, its multiplier (protocol 57) and the talk partner (86)
 			const auto out = DecodePlayerStatus(packet);
 			REQUIRE(out);
 			CHECK(*out == in);
@@ -1437,7 +1498,8 @@ TEST("protocol: strings longer than their maximum on the wire are rejected")
 {
 	Writer hello{ MT::kHello };
 	hello.U32(MAGIC);
-	hello.U16(VERSION);
+	hello.U16(HELLO_NUMBER);
+	hello.Str(VersionCheck::OWN, VersionCheck::MAX_LENGTH);
 	hello.U32(0);
 	hello.U8(static_cast<std::uint8_t>(MAX_NAME_LENGTH + 1));
 	for (std::size_t i = 0; i <= MAX_NAME_LENGTH; ++i) {
@@ -2217,10 +2279,11 @@ TEST("protocol: Hello carries the load order, capped, and refuses too many plugi
 	CHECK(capped->plugins.size() == MAX_PLUGINS);
 
 	hello.plugins.clear();
+	hello.proof.clear();
 	auto packet = Encode(hello);
-	// The count's two bytes are last when the list is empty.
-	packet[packet.size() - 2] = static_cast<std::uint8_t>((MAX_PLUGINS + 1) & 0xFF);
-	packet[packet.size() - 1] = static_cast<std::uint8_t>((MAX_PLUGINS + 1) >> 8);
+	// The count's two bytes are last but the proof's two (its length, 0) when the list is empty.
+	packet[packet.size() - 4] = static_cast<std::uint8_t>((MAX_PLUGINS + 1) & 0xFF);
+	packet[packet.size() - 3] = static_cast<std::uint8_t>((MAX_PLUGINS + 1) >> 8);
 	CHECK(!DecodeHello(packet));
 }
 
@@ -2281,15 +2344,18 @@ TEST("protocol: a hello of another version is read up to its version, so an olde
 	old.Str("Mod.esp", 80);
 	const auto h = DecodeHello(old.Data());
 	REQUIRE(h);
-	CHECK(h->version == 34);
+	CHECK(h->number == 34);
+	CHECK(h->modVersion.empty());
 	CHECK(h->magic == MAGIC);
 
-	// Version 35's, as version 34's decoder read a hello: every field up to the list, then a byte's count, which is 0.
+	// This version's: the number every old decoder reads and stops at (not its own), then the mod version, then the
+	// fields as from 35: every field up to the list, then a byte's count, which is 0.
 	const auto packet = Encode(MakeHello());
 	Reader r{ packet };
 	r.U8();
 	CHECK(r.U32() == MAGIC);
-	CHECK(r.U16() == VERSION);
+	CHECK(r.U16() == HELLO_NUMBER);
+	CHECK(r.Str(VersionCheck::MAX_LENGTH) == VersionCheck::OWN);
 	r.U32();
 	CHECK(r.Str(MAX_NAME_LENGTH) == "Alice");
 	r.Str(MAX_PASSWORD_LENGTH);
@@ -2303,8 +2369,9 @@ TEST("protocol: a hello of another version is read up to its version, so an olde
 	// A hello of this version with something in the old list's place is not one this version wrote.
 	auto none = MakeHello();
 	none.plugins.clear();
+	none.proof.clear();
 	auto broken = Encode(none);
-	broken[broken.size() - 3] = 1;  // the byte before the list's two-byte count
+	broken[broken.size() - 5] = 1;  // the byte before the list's two-byte count, which the proof's two-byte length follows
 	CHECK(DecodeHello(Encode(none)));
 	CHECK(!DecodeHello(broken));
 }
@@ -2839,7 +2906,7 @@ TEST("protocol: the save on down rule is the welcome's flag bit 128, apart from 
 
 TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule this build doesn't know shares the story's quests only")
 {
-	static_assert(VERSION >= 58);  // sQuests came in 58
+	static_assert(LAST_NUMBER >= 58);  // sQuests came in 58
 	for (const auto quests : { QuestRule::kStory, QuestRule::kSafe }) {
 		const auto out = DecodeWelcome(Encode(Welcome{ 3, 4, false, true, SessionRules{ .quests = quests } }));
 		REQUIRE(out);
@@ -2847,9 +2914,10 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 		CHECK(out->rules.npcLevel == SessionRules{}.npcLevel);
 		CHECK(out->rules.legendary == SessionRules{}.legendary);
 	}
-	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes and the host's id).
+	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes), 0.25.0's per-player loot
+	// byte and the host's id.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .legendary = LegendaryRule::kHost, .quests = QuestRule::kSafe } });
-	auto& questsByte = bytes[bytes.size() - 9];
+	auto& questsByte = bytes[bytes.size() - 10];
 	CHECK(questsByte == static_cast<std::uint8_t>(QuestRule::kSafe));
 	questsByte = QUEST_RULES;
 	const auto odd = DecodeWelcome(bytes);
@@ -2858,14 +2926,14 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	CHECK(odd->rules.legendary == LegendaryRule::kHost);
 	CHECK(odd->rules.sharedWorkshop);
 	CHECK(SessionRules{ .quests = static_cast<QuestRule>(9) }.Clamped().quests == QuestRule::kStory);
-	// A welcome of 57's, without it (nor 64's and 67's bytes), is short.
-	bytes.resize(bytes.size() - 8);
+	// A welcome of 57's, without it (nor 64's, 67's and 0.25.0's bytes), is short.
+	bytes.resize(bytes.size() - 9);
 	CHECK(!DecodeWelcome(bytes));
 }
 
 TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (protocol 64), each within its limit; a welcome without them is short")
 {
-	static_assert(VERSION >= 64);  // both came in 64
+	static_assert(LAST_NUMBER >= 64);  // both came in 64
 	CHECK(SessionRules{}.catchUpXp == 10);     // on, modestly, unless the host says otherwise
 	CHECK(SessionRules{}.groupDifficulty == 0);  // off unless the host says
 	for (const std::uint8_t percent : std::array<std::uint8_t, 3>{ 0, 10, 100 }) {
@@ -2875,11 +2943,11 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 		CHECK(out->rules.groupDifficulty == percent * 2);
 		CHECK(out->rules.quests == QuestRule::kSafe);
 	}
-	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes and the host's four); past their limits they
+	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes), 0.25.0's and the host's four; past their limits they
 	// are their limits (a level behind doubles the XP already; two players thrice as tough is enough).
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .catchUpXp = 10, .groupDifficulty = 50 } });
-	auto& catchUpByte = bytes[bytes.size() - 8];
-	auto& difficultyByte = bytes[bytes.size() - 7];
+	auto& catchUpByte = bytes[bytes.size() - 9];
+	auto& difficultyByte = bytes[bytes.size() - 8];
 	CHECK(catchUpByte == 10);
 	CHECK(difficultyByte == 50);
 	catchUpByte = 250;
@@ -2890,8 +2958,8 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	CHECK(wild->rules.groupDifficulty == SessionRules::MAX_GROUP_DIFFICULTY);
 	CHECK(SessionRules{ .catchUpXp = 101 }.Clamped().catchUpXp == 100);
 	CHECK(SessionRules{ .groupDifficulty = 201 }.Clamped().groupDifficulty == 200);
-	// A welcome of 63's, without them (nor 67's and 68's bytes), is short; so is one cut between them.
-	bytes.resize(bytes.size() - 6);
+	// A welcome of 63's, without them (nor 67's, 68's and 0.25.0's bytes), is short; so is one cut between them.
+	bytes.resize(bytes.size() - 7);
 	bytes.pop_back();
 	CHECK(!DecodeWelcome(bytes));
 	bytes.pop_back();
@@ -2900,7 +2968,7 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 
 TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's own game's id (protocol 67), last; a welcome without them is short")
 {
-	static_assert(VERSION >= 67);  // both came in 67
+	static_assert(LAST_NUMBER >= 67);  // both came in 67
 	CHECK(SessionRules{}.sharedWorkshop);  // on unless the host says otherwise
 	// The host's own game's id: 0 on a dedicated server.
 	for (const std::uint32_t hostId : { 0u, 1u, 7u, 0xA1B2C3D4u }) {
@@ -2917,19 +2985,46 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 		REQUIRE(out);
 		CHECK(out->rules.sharedWorkshop == on);
 	}
-	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, then the host's id,
-	// little-endian, the welcome's last four.
+	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, the per-player loot
+	// byte (0.25.0), then the host's id, little-endian, the welcome's last four.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .groupDifficulty = 50, .sharedWorkshop = true, .sharedWorkshopEdit = false }, 0x01020304u });
-	CHECK(bytes[bytes.size() - 7] == 50);
-	CHECK(bytes[bytes.size() - 6] == 1);
-	CHECK(bytes[bytes.size() - 5] == 0);
+	CHECK(bytes[bytes.size() - 8] == 50);
+	CHECK(bytes[bytes.size() - 7] == 1);
+	CHECK(bytes[bytes.size() - 6] == 0);
+	CHECK(bytes[bytes.size() - 5] == 0);  // per-player loot: off
 	CHECK(bytes[bytes.size() - 4] == 0x04);
 	CHECK(bytes.back() == 0x01);
 	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
-	for (int i = 0; i < 6; ++i) {
+	for (int i = 0; i < 7; ++i) {
 		bytes.pop_back();
 		CHECK(!DecodeWelcome(bytes));
 	}
+}
+
+TEST("protocol: the welcome carries the host's bPerPlayerLoot (0.25.0), off unless the host says, its own byte before the host's id")
+{
+	CHECK(!SessionRules{}.perPlayerLoot);  // the loot is the session's unless the host says otherwise
+	for (const bool on : { false, true }) {
+		const Welcome welcome{ 3, 4, false, true, SessionRules{ .sharedWorkshopEdit = false, .perPlayerLoot = on }, 0x01020304u };
+		const auto    out = DecodeWelcome(Encode(welcome));
+		REQUIRE(out);
+		CHECK(out->rules.perPlayerLoot == on);
+		CHECK(out->rules == welcome.rules);  // no other rule moves with it
+		CHECK(out->hostId == 0x01020304u);
+	}
+	// The byte after bSharedWorkshopEdit's, and nothing else differs; any value but 0 is on.
+	auto       bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .perPlayerLoot = true }, 7 });
+	const auto plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
+	REQUIRE(bytes.size() == plain.size());
+	for (std::size_t i = 0; i < bytes.size(); ++i) {
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));
+	}
+	bytes[bytes.size() - 5] = 9;
+	const auto odd = DecodeWelcome(bytes);
+	REQUIRE(odd);
+	CHECK(odd->rules.perPlayerLoot);
+	CHECK(odd->rules.sharedWorkshopEdit);
+	CHECK(odd->hostId == 7);
 }
 
 TEST("protocol: a quest reward round trips, and a bad one is refused")
@@ -2981,5 +3076,24 @@ TEST("protocol: a quest reward round trips, and a bad one is refused")
 			w.U32(1);
 		}
 		CHECK(!DecodeQuestReward(w.Data()));
+	}
+}
+
+TEST("protocol: PlayerStatus carries the NPC the player talks to, and refuses one that is no actor reference")
+{
+	for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
+		PlayerStatus in{ 5, 0x0001D5E0, 0x0001A2B3, 60, 12 };
+		in.menu = MenuKind::kTalking;
+		in.talkingTo = REF_A;
+		const auto out = DecodePlayerStatus(Encode(in, type));
+		REQUIRE(out);
+		CHECK(out->talkingTo == REF_A);
+		CHECK(*out == in);
+		in.talkingTo = PLAYER_REF_ID;  // the player is no NPC to talk to
+		CHECK(!DecodePlayerStatus(Encode(in, type)));
+		// A status from before protocol 86 (no talk partner) is cut short: refused, not read past its end.
+		auto old = Encode(PlayerStatus{ 5 }, type);
+		old.resize(old.size() - 4);
+		CHECK(!DecodePlayerStatus(old));
 	}
 }

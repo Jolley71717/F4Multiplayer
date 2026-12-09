@@ -598,6 +598,20 @@ if ($null -ne $vatsCheck) {
 # VATS's potential target list (VatsTargets::DescribeTargets, dev only): a BSTArray whose capacity (+8) and size (+10)
 # have IDs of their own.
 Report ((Resolve 4804507) -eq 0x328FE00 -and (Resolve 4804508) -eq 0x328FE08 -and (Resolve 4804509) -eq 0x328FE10) 'VATS''s potential target list 4804507 is +328FE00, its capacity and size at +8 and +10'
+# The VATS menu's own targets (VatsTargets::DescribeTargets, dev only; src/game/VatsTargetRules.h): VATSMenu+E8 holds its
+# VatsMenuObj, which the menu's AdvanceMovie reads, and the rebuild from the potential list keeps its targets at +220, their
+# order at +238 and the current target's index into that order at +1230.
+$vatsMenuUpdate = Resolve 2224723
+$vatsMenuRebuild = Resolve 2224764
+Report ($vatsMenuUpdate -eq 0xB15C70 -and (Resolve 853256) -eq 0x25418C0 -and (Resolve 1269934) -eq 0x2541A80) 'VATSMenu''s AdvanceMovie 2224723 is +B15C70, its vtable 853256 +25418C0, VatsMenuObj''s 1269934 +2541A80'
+if ($null -ne $vatsMenuUpdate) {
+	Report (HexMatches (BytesAt ($vatsMenuUpdate + 0x16) 7) '48 8B 9B E8 00 00 00') 'VATSMenu''s AdvanceMovie reads its VatsMenuObj at +E8 (+0x16)'
+}
+Report ($vatsMenuRebuild -eq 0xB1BAE0) ('the VATS menu''s targets'' rebuild 2224764 is +{0:X}' -f $vatsMenuRebuild)
+if ($null -ne $vatsMenuRebuild) {
+	Report (HexMatches (BytesAt ($vatsMenuRebuild + 0x4F) 43) '8B 81 30 12 00 00 4C 89 7C 24 30 3B 81 48 02 00 00 73 39 8B D0 48 8B 81 38 02 00 00 44 8B 04 D0 48 8B 81 20 02 00 00 4A 8B 14 C0') 'the VATS menu''s current target: +1230 indexes the order at +238, whose index picks a target of +220 (+0x4F)'
+	Report (HexMatches (BytesAt ($vatsMenuRebuild + 0x38D) 7) '41 8B 9D 30 02 00 00') 'the VATS menu''s targets'' size is at +230 (+0x38D)'
+}
 
 # A notice's sound (Hud.cpp): the menu sound's lookup by name returns at once for a null name, before any hash.
 $soundByName = Resolve 2214760
@@ -642,6 +656,37 @@ Report ($null -ne $allWorkshops -and $null -ne $workshopList) 'Workshop::QAllWor
 if ($null -ne $allWorkshops -and $null -ne $workshopList) {
 	$lea = BytesAt $allWorkshops 8
 	Report ((HexMatches $lea '48 8D 05 ?? ?? ?? ?? C3') -and ($allWorkshops + 7 + [BitConverter]::ToInt32($lea, 3)) -eq $workshopList) ('Workshop::QAllWorkshopsArray 2194992 (+{0:X}) returns the list of workshops 4797403 (+{1:X})' -f $allWorkshops, $workshopList)
+}
+
+# A friend's explosion and the fire it leaves (src/game/FriendBlasts.cpp, FriendBlast.h): the explosion's update calls
+# Explosion::ProcessTargets at +0x15E8, which passes by a target whose processed bit (ExplosionTarget +4, 0x4) is set
+# (+0x10B) and sets it after its blow (+0x97A); a hazard's update (+0x2EB, +0x2FC) and its apply-now (+0x135, +0x146)
+# hand the same few words to the high-process actors' function (which reads ProcessLists' list at +40 and its count at
+# +50) and to our player's. The plugin checks the calls and these reads itself before it patches any.
+$explosionUpdate = Resolve 2236666
+$processTargets = Resolve 2236664
+$hazardUpdate = Resolve 2236802
+$hazardApply = Resolve 2236821
+$hazardNpcs = Resolve 2236825
+$hazardPlayer = Resolve 2236830
+Report ($explosionUpdate -eq 0xE287D0 -and $processTargets -eq 0xE27B70) ('the explosion''s update 2236666 is +{0:X}, Explosion::ProcessTargets 2236664 +{1:X}' -f $explosionUpdate, $processTargets)
+Report ($hazardUpdate -eq 0xE34960 -and $hazardApply -eq 0xE35890 -and $hazardNpcs -eq 0xE35BD0 -and $hazardPlayer -eq 0xE35F40) ('the hazard''s update 2236802 is +{0:X}, its apply-now 2236821 +{1:X}, its NPCs'' 2236825 +{2:X}, its player''s 2236830 +{3:X}' -f $hazardUpdate, $hazardApply, $hazardNpcs, $hazardPlayer)
+if ($null -ne $explosionUpdate -and $null -ne $processTargets) {
+	$at = $explosionUpdate + 0x15E8
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $processTargets) ('2236666+0x15E8 (+{0:X}): the explosion''s update calls ProcessTargets' -f $at)
+	Report (HexMatches (BytesAt ($processTargets + 0x10B) 12) '41 8B 44 24 04 C1 E8 02 A8 01 0F 85') 'ProcessTargets passes by a target whose processed bit (+4, 0x4) is set'
+	Report (HexMatches (BytesAt ($processTargets + 0x97A) 6) '41 83 4C 24 04 04') 'ProcessTargets sets the processed bit after the blow'
+}
+if ($null -ne $hazardUpdate -and $null -ne $hazardApply -and $null -ne $hazardNpcs -and $null -ne $hazardPlayer) {
+	foreach ($site in @(@($hazardUpdate, 0x2EB, $hazardNpcs, '2236802', 'the NPCs'''), @($hazardUpdate, 0x2FC, $hazardPlayer, '2236802', 'our player''s'),
+			@($hazardApply, 0x135, $hazardNpcs, '2236821', 'the NPCs'''), @($hazardApply, 0x146, $hazardPlayer, '2236821', 'our player''s'))) {
+		$at = $site[0] + $site[1]
+		$call = BytesAt $at 5
+		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[2]) ('{0}+0x{1:X} (+{2:X}) calls the hazard''s spell on {3}' -f $site[3], $site[1], $at, $site[4])
+	}
+	Report ((HexMatches (BytesAt ($hazardNpcs + 0x1C) 4) '44 39 61 50') -and (HexMatches (BytesAt ($hazardNpcs + 0x60) 4) '49 8B 47 40') -and
+		(HexMatches (BytesAt ($hazardNpcs + 0x247) 4) '41 3B 6F 50')) 'the hazard''s NPCs'' function reads ProcessLists'' high-process list (+40) and its count (+50)'
 }
 
 if ($failed) {

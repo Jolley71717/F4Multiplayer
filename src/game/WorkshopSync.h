@@ -110,6 +110,10 @@ namespace WorkshopSync
 	// Dev: a wire between two of our copies of one friend's pieces asked of the host, as workshop mode's wiring is under the rule
 	// (wswire takes this path first); what was asked, or none when the rule doesn't apply or the ends aren't such copies.
 	[[nodiscard]] std::optional<std::string> RequestWireForDev(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to);
+	// Dev (wswire, after its connection): the radiator half of the engine's wiring on a new wire's ends, as the host's wire for
+	// a friend runs it (SharedWorkshop::WireStep::kRadiatorWireless): an end that radiates and takes no power gathers the
+	// receivers in its range. What was done.
+	[[nodiscard]] std::string GatherAtRadiatorsForDev(RE::TESObjectREFR& a_from, RE::TESObjectREFR& a_to, RE::TESObjectREFR& a_bench);
 	// Dev: a piece of ours scrapped as the engine's scrap does, short of the yield (wsscrap: the rig's cleanup, so no grid names a
 	// deleted reference): told to the workbench's scripts, off the grids, links, budget and workbench, reported, deleted. With
 	// a_engine, the engine's own scrap instead, as a friend's request runs it (wsscrap <ref> engine: the yield into the workbench).
@@ -123,8 +127,10 @@ namespace WorkshopSync
 	// another cell. On a piece of ours (the host's game): moved there with the steps a friend's request runs, its refusals
 	// too; what ran, and whether it arrived.
 	[[nodiscard]] std::string MoveForDev(RE::TESObjectREFR* a_ref, const std::array<float, 3>& a_position, float a_heading);
-	// Dev: whether workshop mode picks the host's copies up in this game (wsmode grab on|off; off until the rig has proven the
-	// engine's grab on a copy: with it off the grab key on a copy is refused).
+	// Dev: wsstack <child> <parent>: the child linked to the parent as a piece stacked on it (the rig has no workshop placement that stacks).
+	[[nodiscard]] std::string StackForDev(RE::TESObjectREFR* a_child, RE::TESObjectREFR* a_parent);
+	// Dev: whether workshop mode picks the host's copies up in this game (wsmode grab on|off; on by default since the rig proved
+	// the engine's grab on a copy: with it off the grab key on a copy is refused).
 	void                      SetGrabForDev(bool a_on);
 	// Dev: a workbench's stored list (wsstored <bench>: each base and its count); with a_use, one of that reference's base taken off
 	// it as placing a stored piece does (wsstored <bench> use <ref>: the dev stand-in for placing it back from the store).
@@ -135,6 +141,7 @@ namespace WorkshopSync
 	void                      SetSharedModeForDev(std::optional<bool> a_on);
 	// Dev, the host's game: friends' requests taken but not made or answered while held (wsmode hold), then served (wsmode serve).
 	void                      HoldAnswersForDev(bool a_hold);
+	void                      LoseAnswersForDev(bool a_lose);  // wsmode lose (dev): builds and wires made, their answers not sent
 	// Dev: what workshop mode holds and highlights, for the workshop dev command: "held=<ref> heldBase=<base> newItem=<bool>
 	// selected=<ref> editing=<bool> canPlace=<bool> placeStatus=<n> [wireStatus=<name> wireFrom=<ref> wireTarget=<ref>]
 	// scrapGate=<n>". held is a new piece's ghost or a grabbed piece (00000000: nothing held); selected is the placement item
@@ -175,8 +182,8 @@ namespace WorkshopSync
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeFromWorldBefore(bool a_sameWorld);
 
 	// Another player built, moved or scrapped something: in line behind what came before, and placed a
-	// few a frame (Frame).
-	void Apply(const Protocol::WorkshopItem& a_item);
+	// few a frame (Frame). a_live: as it happened (kWorkshopItem), not the session's catch-up (kWorkshopItems).
+	void Apply(const Protocol::WorkshopItem& a_item, bool a_live = false);
 
 	// One packet of what the session keeps as built by us (after the welcome and each load): each piece is looked for in
 	// our world, and what it lacks is reported gone, for the server to take out for everyone (WorkshopAudit).
@@ -211,6 +218,10 @@ namespace WorkshopSync
 
 	// Removes every copy (leaving the session). One whose cell isn't loaded then is deleted when it is (Sweep).
 	void Reset();
+
+	// The session is left for good (after Reset: a switch of server, or leaving), not a link failure the game rejoins after:
+	// nothing asked of the host is asked again, and our pieces still waiting for its answer go.
+	void OnSessionLeft();
 
 	// Out of a session, every frame: the copies left to delete (their cell wasn't loaded, or their 3D was still loading) go
 	// once they may.
@@ -335,8 +346,24 @@ namespace WorkshopSync
 	// Dev: the reference shown powered (or not) as a friend's copy is; false if the game didn't take it.
 	bool                      ShowPoweredForDev(RE::TESObjectREFR* a_ref, bool a_on);
 	[[nodiscard]] std::string DescribePower();
+	// Dev: what is put away of ours at the host's settlements (PutAway.h); and one reference by hand, for the experiment of
+	// putting a piece away: 'cull', 'collision' or 'both' hide it, 'off' shows it. Said back: its 3D, culled, position.
+	[[nodiscard]] std::string DescribePutAway();
+	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();
+
+	// ---- Built containers' loot (game/BuiltHolders.h) ------------------------------------------------
+	//
+	// A container a player built is named in the session's loot by its piece's key: (builder, their reference ID), the key
+	// of our copy book. Main thread.
+
+	// The piece a container our game made at runtime is: our own built container ({0, its ID}: one of a workbench's pieces,
+	// no copy), or our copy of another player's ({builder, their ID}); none for anything else (no container, a workbench, a
+	// copy on its way out).
+	[[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltContainerKey(RE::TESObjectREFR& a_ref);
+	// Our copy of that player's piece while it is here (in memory, in a cell) and a container: its reference ID, 0 when none.
+	[[nodiscard]] std::uint32_t LiveCopyOf(std::uint32_t a_builder, std::uint32_t a_ref);
 	// Dev: the power grids of this workbench (or of every one seen), with any copy or deleted reference they name.
 	[[nodiscard]] std::string DescribeGrids(RE::TESObjectREFR* a_bench = nullptr);
 }

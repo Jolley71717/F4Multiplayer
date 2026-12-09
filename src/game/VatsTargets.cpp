@@ -1,13 +1,21 @@
 #include "game/VatsTargets.h"
 
 #include "Config.h"
+#include "game/Companions.h"
 #include "game/Puppets.h"
+#include "game/SaveGuard.h"
 #include "game/VatsTargetRules.h"
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <format>
+#include <mutex>
+#include <optional>
+#include <utility>
+#include <vector>
 
 namespace VatsTargets
 {
@@ -45,6 +53,81 @@ namespace VatsTargets
 			std::uint32_t    size;      // 10
 		};
 
+		// Whether a_object is the game's object of that vtable.
+		bool IsVtable(const void* a_object, const REL::ID& a_vtable)
+		{
+			return a_object && *static_cast<const std::uintptr_t*>(a_object) == a_vtable.address();
+		}
+
+		// The menu's targets, copied as plain data: the menu's update (on another thread) rebuilds them while a dev
+		// command reads, so a read that faults ends the copy instead of the game. Forms are looked up after, outside it.
+		struct MenuSnapshot
+		{
+			std::uint32_t                                       size = 0;
+			std::uint32_t                                       read = 0;
+			std::uint32_t                                       current = 0xFFFFFFFF;  // an index into ids
+			std::array<std::uint32_t, VatsTargetRules::LISTED> ids{};
+			std::array<std::uint32_t, VatsTargetRules::LISTED> order{};
+		};
+
+		struct GameArray
+		{
+			const void*   data;      // 00
+			std::uint32_t capacity;  // 08
+			std::uint32_t pad0C;     // 0C
+			std::uint32_t size;      // 10
+		};
+
+		bool SnapshotMenu(const std::byte* a_object, MenuSnapshot* a_out)
+		{
+			__try {
+				const auto targets = reinterpret_cast<const GameArray*>(a_object + VatsTargetRules::MENU_TARGETS);
+				const auto refs = static_cast<RE::TESObjectREFR* const*>(targets->data);
+				a_out->size = targets->size;
+				a_out->read = VatsTargetRules::Readable(refs != nullptr, targets->size, targets->capacity, VatsTargetRules::LISTED);
+				for (std::uint32_t i = 0; i < a_out->read; ++i) {
+					a_out->ids[i] = refs[i] ? refs[i]->formID : 0;
+				}
+				const auto order = reinterpret_cast<const GameArray*>(a_object + VatsTargetRules::MENU_ORDER);
+				const auto pairs = static_cast<const std::uint32_t*>(order->data);  // { index, distance } each
+				const auto orderRead = VatsTargetRules::Readable(pairs != nullptr, order->size, order->capacity, VatsTargetRules::LISTED);
+				for (std::uint32_t i = 0; i < orderRead; ++i) {
+					a_out->order[i] = pairs[i * 2];
+				}
+				a_out->current = VatsTargetRules::CurrentTarget(*reinterpret_cast<const std::uint32_t*>(a_object + VatsTargetRules::MENU_CURRENT),
+					std::span<const std::uint32_t>(a_out->order.data(), orderRead), a_out->read);
+				return true;
+			} __except (1) {
+				a_out->read = 0;
+				return false;
+			}
+		}
+
+		// The potential target list, copied the same way (its handles are resolved after).
+		struct PotentialSnapshot
+		{
+			std::uint32_t                                       size = 0;
+			std::uint32_t                                       read = 0;
+			std::array<std::uint32_t, VatsTargetRules::LISTED> handles{};
+			std::array<float, VatsTargetRules::LISTED>         distances{};
+		};
+
+		bool SnapshotPotential(const PotentialList* a_list, PotentialSnapshot* a_out)
+		{
+			__try {
+				a_out->size = a_list->size;
+				a_out->read = VatsTargetRules::Readable(a_list->data != nullptr, a_list->size, a_list->capacity, VatsTargetRules::LISTED);
+				for (std::uint32_t i = 0; i < a_out->read; ++i) {
+					a_out->handles[i] = a_list->data[i].handle;
+					a_out->distances[i] = a_list->data[i].distance;
+				}
+				return true;
+			} __except (1) {
+				a_out->read = 0;
+				return false;
+			}
+		}
+
 		using IsValidTargetFn = bool (*)(const RE::ActorHandle*, bool);
 		IsValidTargetFn originalIsValidTarget = nullptr;
 
@@ -52,29 +135,54 @@ namespace VatsTargets
 		// is taken (InertShots asks it from the engine's threads too).
 		std::atomic<bool>          installed{ false };
 		std::atomic<bool>          skipFriends{ true };
+		std::atomic<bool>          skipCompanions{ true };
 		std::atomic<std::uint32_t> skipped{ 0 };
+		std::atomic<std::uint32_t> skippedCompanions{ 0 };
 		std::atomic<std::uint32_t> logged{ 0 };
-		constexpr std::uint32_t    LOGGED = 3;  // the first few skips are logged, the rest only counted
+		std::atomic<std::uint32_t> loggedCompanions{ 0 };
+		constexpr std::uint32_t    LOGGED = 3;  // the first few skips of each kind are logged, the rest only counted
 
-		bool IsStandIn(const RE::ActorHandle* a_handle)
+		// The friends' companions as the main thread last found them (Frame), for the hook on any thread.
+		std::mutex                                 companionsLock;
+		std::vector<VatsTargetRules::Companion>    companions;
+		std::chrono::steady_clock::time_point      lastLook{};        // main thread only (Frame)
+		std::atomic<bool>                          lookNow{ false };  // the setting changed: Frame looks again at once
+
+		// What the rules need of the actor VATS asks about: whether it is a stand-in, or a friend's companion, and hostile.
+		VatsTargetRules::Target TargetOf(RE::Actor* a_actor, const VatsTargetRules::Skips& a_skips)
 		{
-			if (!a_handle || !*a_handle) {
-				return false;
+			VatsTargetRules::Target target;
+			target.standIn = Puppets::IsPuppet(a_actor);
+			if (!target.standIn && a_skips.friendsCompanions) {
+				std::scoped_lock l{ companionsLock };
+				if (const auto companion = VatsTargetRules::Find(companions, a_actor->GetFormID())) {
+					target.friendsCompanion = true;
+					target.hostile = companion->hostile;
+				}
 			}
-			const auto actor = a_handle->get();
-			return actor && Puppets::IsPuppet(actor.get());
+			return target;
 		}
 
 		bool IsValidTargetHook(const RE::ActorHandle* a_handle, bool a_drawn)
 		{
-			const bool skip = skipFriends.load(std::memory_order_relaxed);
-			if (VatsTargetRules::Judge(skip, skip && IsStandIn(a_handle)) == VatsTargetRules::Verdict::kSkip) {
-				skipped.fetch_add(1, std::memory_order_relaxed);
-				if (logged.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
-					const auto actor = a_handle->get();
-					REX::INFO("VatsTargets: {:08X}, a friend's stand-in, is no VATS target (bVatsSkipsFriends)", actor ? actor->GetFormID() : 0);
+			const VatsTargetRules::Skips skips{ skipFriends.load(std::memory_order_relaxed), skipCompanions.load(std::memory_order_relaxed) };
+			if ((skips.friends || skips.friendsCompanions) && a_handle && *a_handle) {
+				const auto actor = a_handle->get();
+				const auto target = actor ? TargetOf(actor.get(), skips) : VatsTargetRules::Target{};
+				if (actor && VatsTargetRules::Judge(skips, target) == VatsTargetRules::Verdict::kSkip) {
+					if (target.standIn) {
+						skipped.fetch_add(1, std::memory_order_relaxed);
+						if (logged.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
+							REX::INFO("VatsTargets: {:08X}, a friend's stand-in, is no VATS target (bVatsSkipsFriends)", actor->GetFormID());
+						}
+					} else {
+						skippedCompanions.fetch_add(1, std::memory_order_relaxed);
+						if (loggedCompanions.fetch_add(1, std::memory_order_relaxed) < LOGGED) {
+							REX::INFO("VatsTargets: {:08X}, a friend's companion, is no VATS target (bVatsSkipsFriendsCompanions)", actor->GetFormID());
+						}
+					}
+					return false;
 				}
-				return false;
 			}
 			return originalIsValidTarget(a_handle, a_drawn);
 		}
@@ -86,6 +194,7 @@ namespace VatsTargets
 			return true;
 		}
 		skipFriends = Config::Get().vatsSkipsFriends;
+		skipCompanions = Config::Get().vatsSkipsFriendsCompanions;
 		auto& trampoline = REL::GetTrampoline();
 		if (trampoline.free_size() < CALL_STUB) {
 			REX::WARN("VatsTargets: no room for the hook ({} bytes free); VATS can pick friends' stand-ins", trampoline.free_size());
@@ -112,9 +221,42 @@ namespace VatsTargets
 			}
 		}
 		installed = true;
-		REX::INFO("VatsTargets: VATS's target check (+{:X}, {} calls) leaves friends' stand-ins out while bVatsSkipsFriends is on (now {})", IS_VALID_TARGET.offset(), count,
-			skipFriends.load() ? "on" : "off");
+		REX::INFO("VatsTargets: VATS's target check (+{:X}, {} calls) leaves friends' stand-ins out while bVatsSkipsFriends is on (now {}) and friends' companions while bVatsSkipsFriendsCompanions is (now {})",
+			IS_VALID_TARGET.offset(), count, skipFriends.load() ? "on" : "off", skipCompanions.load() ? "on" : "off");
 		return true;
+	}
+
+	void Frame(bool a_inSession)
+	{
+		if (!installed) {
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (!a_inSession) {
+			// The session ended: nobody's companion is a friend's. Each frame, not only the first out of one: a list left
+			// behind would keep those NPCs out of VATS in a game played alone.
+			lastLook = {};
+			std::scoped_lock l{ companionsLock };
+			companions.clear();
+			return;
+		}
+		if (!lookNow.exchange(false, std::memory_order_relaxed) && now - lastLook < std::chrono::milliseconds(VatsTargetRules::COMPANION_LOOK_MS)) {
+			return;
+		}
+		lastLook = now;
+		std::vector<VatsTargetRules::Companion> found;
+		if (skipCompanions.load(std::memory_order_relaxed)) {
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			for (const auto id : Companions::FriendsCompanions()) {
+				// The engine is asked only of one that is here (deleted, disabled or with no 3D, VATS can't list it anyway): a
+				// friend's companion held while they are away can be in any cell, unloaded.
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
+				const bool here = actor && !actor->IsDeleted() && !actor->IsDisabled() && actor->Get3D();
+				found.push_back({ id, here && player && actor->GetHostileToActor(player) });
+			}
+		}
+		std::scoped_lock l{ companionsLock };
+		companions = std::move(found);
 	}
 
 	void SetSkipFriends(bool a_skip)
@@ -122,25 +264,71 @@ namespace VatsTargets
 		skipFriends = a_skip;
 	}
 
-	std::string Describe()
+	void SetSkipFriendsCompanions(bool a_skip)
 	{
-		return std::format("vatsSkip={} vatsFriendsSkipped={}", installed ? (skipFriends ? "on" : "off") : "unhooked", skipped.load(std::memory_order_relaxed));
+		skipCompanions = a_skip;
+		lookNow = true;  // looked again next frame (Frame owns lastLook)
 	}
 
-	std::string DescribeTargets()
+	std::string Describe()
 	{
-		const auto list = reinterpret_cast<const PotentialList*>(POTENTIAL_TARGETS.address());
-		std::string out = std::format("{} | potential targets {}:", Describe(), list->size);
-		if (!list->data) {
-			return out;
+		std::size_t known = 0;
+		{
+			std::scoped_lock l{ companionsLock };
+			known = companions.size();
 		}
-		for (std::uint32_t i = 0; i < list->size && i < list->capacity && i < 64; ++i) {
-			const auto& entry = list->data[i];
-			const auto  handle = reinterpret_cast<const RE::ObjectRefHandle*>(&entry.handle);
-			const auto  ref = handle->get();
-			const auto  actor = ref ? ref->As<RE::Actor>() : nullptr;
-			out += std::format(" {:08X}@{:.0f}{}", ref ? ref->GetFormID() : 0, entry.distance, actor && Puppets::IsPuppet(actor) ? "(friend)" : "");
+		return std::format("vatsSkip={} vatsFriendsSkipped={} vatsSkipCompanions={} vatsCompanionsSkipped={} vatsFriendsCompanions={}", installed ? (skipFriends ? "on" : "off") : "unhooked",
+			skipped.load(std::memory_order_relaxed), installed ? (skipCompanions ? "on" : "off") : "unhooked", skippedCompanions.load(std::memory_order_relaxed), known);
+	}
+
+	std::string DescribeTargets(const RE::IMenu* a_vatsMenu)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto rowOf = [&](RE::TESObjectREFR* a_ref, std::uint32_t a_id, float a_distance) {
+			VatsTargetRules::Row row{ .id = a_ref ? a_ref->GetFormID() : a_id, .distance = a_distance };
+			if (const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr) {
+				if (Puppets::IsPuppet(actor)) {
+					row.kind = VatsTargetRules::Kind::kFriend;
+				} else if (Companions::FollowsFriend(actor->GetFormID())) {
+					row.kind = VatsTargetRules::Kind::kFriendsCompanion;
+				}
+			}
+			return row;
+		};
+
+		// The menu's own targets, while VATS is open (what it shows and cycles through; the hook's word is already in it).
+		std::optional<std::uint32_t>       menuCount;
+		std::vector<VatsTargetRules::Row> menuRows;
+		if (IsVtable(a_vatsMenu, RE::VTABLE::VATSMenu[0])) {
+			const auto object = *reinterpret_cast<const std::byte* const*>(reinterpret_cast<const std::byte*>(a_vatsMenu) + VatsTargetRules::MENU_OBJECT);
+			MenuSnapshot snapshot;
+			if (IsVtable(object, RE::VTABLE::VATSMenuPrivate__VatsMenuObj[0]) && SnapshotMenu(object, &snapshot)) {
+				menuCount = snapshot.size;
+				for (std::uint32_t i = 0; i < snapshot.read; ++i) {
+					const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(snapshot.ids[i]);
+					auto       row = rowOf(ref, snapshot.ids[i], ref && player ? ref->data.location.GetDistance(player->data.location) : 0.0f);
+					row.current = i == snapshot.current;
+					menuRows.push_back(row);
+				}
+			}
 		}
-		return out;
+
+		// The potential target list: the gather's scratch, empty between frames (VatsTargetRules.h), kept for what it shows.
+		PotentialSnapshot potential;
+		SnapshotPotential(reinterpret_cast<const PotentialList*>(POTENTIAL_TARGETS.address()), &potential);
+		std::vector<VatsTargetRules::Row> potentialRows;
+		for (std::uint32_t i = 0; i < potential.read; ++i) {
+			const auto handle = reinterpret_cast<const RE::ObjectRefHandle*>(&potential.handles[i]);
+			const auto ref = handle->get();
+			potentialRows.push_back(rowOf(ref.get(), 0, potential.distances[i]));
+		}
+
+		std::vector<VatsTargetRules::Companion> known;
+		{
+			std::scoped_lock l{ companionsLock };
+			known = companions;
+		}
+		return std::format("{} | {} | {} | {}", Describe(), VatsTargetRules::ListText("menu targets", menuCount, menuRows),
+			VatsTargetRules::ListText("potential targets", potential.size, potentialRows), VatsTargetRules::CompanionsText(known));
 	}
 }

@@ -32,7 +32,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Dying | Your own | Dying loads your own last save. The host can have everyone autosave as they go down (`bSaveOnDown`). |
 | Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
-| VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`). |
+| VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
 | Ping (F8) | Synced | An enemy, an item, a friend or a spot, on everyone's compass for 15 seconds. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
@@ -105,8 +105,9 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves, the Mechanist's lair doors and Pulowski shelters aren't shared either. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
-| Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. Each game rolls a chest's loot on its own, so two copies can hold different extras. |
+| Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
 | Weapons and armor in containers and on bodies | Your own | Each game keeps its own. A friend's looted gun stays on your copy of the body. |
+| The weapon a dying NPC drops | Synced | It goes back into the body in every game (from 0.27.0), so it is on the body for each of you, not on the ground in one game only, and the body holds the same rounds as before. |
 | Keys, notes, holotapes, bobbleheads, magazines | Your own | Each of you collects your own. |
 | Items lying about | Synced | Picked up by one of you, gone for all. |
 | Things you pick up, carry and throw | Synced | Junk, bottles, tires and the like, and what players knock about. What a blast throws lands differently in each game. |
@@ -147,7 +148,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Building | Partly | What a friend builds shows in your game as a plain copy: you can't scrap, store, move or wire it, and your settlers can't work it. |
 | Power | Partly | Shown, not shared: a friend's lights and machines light up as their game powers them, but their generator never powers your lamp. |
-| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count. Happiness, population and supply lines are each game's own. |
+| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count in your settlement, but a quest goal for beds (Sanctuary's) is met for everyone once one of you meets it. Happiness, population and supply lines are each game's own. |
 | Attacks | Your own | Each game runs its own. |
 | Crafting stations | Partly | A chemistry, cooking, armor or weapons station uses the junk of the settlement it stands in, in your game. |
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |

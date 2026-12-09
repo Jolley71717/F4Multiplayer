@@ -13,6 +13,7 @@
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
 #include "game/QuestRewards.h"
+#include "game/Rolls.h"
 #include "game/RadiantSync.h"
 #include "game/ExitMusic.h"
 #include "game/Face.h"
@@ -26,6 +27,7 @@
 #include "game/Hud.h"
 #include "game/InputGate.h"
 #include "game/VirtualPad.h"
+#include "game/FriendBot.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "game/FrameStats.h"
@@ -35,7 +37,10 @@
 #include "game/OpenMenus.h"
 #include "game/RealTime.h"
 #include "game/RemotePlayers.h"
+#include "game/ItemRollHook.h"
 #include "game/RollHook.h"
+#include "BugReport.h"
+#include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "HangWatch.h"
 #include "Background.h"
@@ -43,6 +48,7 @@
 #include "MainThread.h"
 #include "Platform.h"
 #include "NestedPump.h"
+#include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
 #include "game/SyncAnimMark.h"
@@ -51,16 +57,19 @@
 #include "game/Storage.h"
 #include "game/CombatReactions.h"
 #include "game/EffectTasks.h"
+#include "game/EventTap.h"
 #include "game/ExitInventory.h"
 #include "game/VatsTargets.h"
 #include "game/HavokGuard.h"
 #include "game/InertShots.h"
+#include "game/FriendBlasts.h"
 #include "game/KillBlasts.h"
 #include "game/TextureWait.h"
 #include "game/ResourceMirror.h"
 #include "game/SavedCopies.h"
 #include "game/WorkshopSync.h"
 #include "game/QuestSync.h"
+#include "game/QuestWatch.h"
 #include "net/Session.h"
 #include "Text.h"
 
@@ -290,6 +299,10 @@ namespace
 	constexpr std::uint32_t STORAGE_MAX_LENGTH = 12 + 12 * static_cast<std::uint32_t>(StorageView::MAX_IN_FLIGHT) + 8 + 4 * static_cast<std::uint32_t>(Protocol::MAX_STORAGE_LACKING);
 	// The friends' rewards judged here, by the server run's id (RewardBook::Receiver::SaveRecord): a reward sent again after a
 	// leave the server wasn't sure of is had by a game that saved it.
+	// What we put NPCs in from a friend's report (Rolls::SaveVendorRecord): taken off after a load of this save.
+	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
+	constexpr std::uint32_t VENDOR_VERSION = 1;
+	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -337,6 +350,10 @@ namespace
 		// each copy loads after a load of this save.
 		if (const auto ghosts = WeaponFire::SaveGhostRecord(); !ghosts.empty() && a_intfc->OpenRecord(GHOST_RECORD, GHOST_VERSION)) {
 			a_intfc->WriteRecordData(ghosts.data(), static_cast<std::uint32_t>(ghosts.size()));
+		}
+		// What we put NPCs in from a friend's report (a settler's store), taken off again after a load of this save (Rolls).
+		if (const auto vendors = Rolls::SaveVendorRecord(); !vendors.empty() && a_intfc->OpenRecord(VENDOR_RECORD, VENDOR_VERSION)) {
+			a_intfc->WriteRecordData(vendors.data(), static_cast<std::uint32_t>(vendors.size()));
 		}
 		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
 		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
@@ -407,6 +424,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					WeaponFire::LoadGhostRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
+			} else if (type == VENDOR_RECORD && version == VENDOR_VERSION && length <= VENDOR_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					Rolls::LoadVendorRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			} else if (type == REWARD_RECORD && version == REWARD_VERSION && length <= REWARD_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -434,6 +456,7 @@ namespace
 		WorkshopSync::RevertResourceRecord();
 		WorkshopSync::RevertCopiesRecord();
 		QuestRewards::RevertRecord();
+		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
 	}
 
@@ -572,12 +595,14 @@ namespace
 				}
 			});
 			CrashWatch::OnDataReady();  // every plugin is in now: which crash logger is loaded, and whether one took the filter
+			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
 			Session::Initialize();
 			gameDataReady = true;
 			REX::INFO("Game data ready");
 			HangWatch::Start();
+			BugReport::OnDataReady();  // a crash or hang of the launch before gets its bug report once Steam is up (Frame)
 			StartFrameWatch();
 			break;
 		case F4SE::MessagingInterface::kPreLoadGame:
@@ -598,10 +623,12 @@ namespace
 								REX::ERROR("Frame: before the load, {}: an unknown exception", a_what);
 							}
 						};
+						step("the kept ones", [] { SaveGuard::TakeLeftFlagsOff(); });  // first: a flag a save left must be off before DespawnAll hands anything to the load
+						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // the player let go of: no load runs with it AI-driven
 						step("the shields", [] { WeaponFire::BeforeLoad(); });  // first: the shields Session ends below would send setghost 0 into the load
 						step("the waived prices", [] { QuestSync::BeforeLoad(); });  // a waived price is put back before the load can run frames that would set it to 0
 						step("the binding", [] { Session::OnBeforeLoad(); });
-						step("the session", [] { Session::OnBeforeSaveOrLoad(); });
+						step("the session", [] { Session::OnBeforeSaveOrLoad(true); });
 						step("the lent frames", [] { FrameLoans::BeforeLoad(); });  // the extra data of the pieces we lent is let go while the old world is still there
 						step("Havok", [] { HavokGuard::BeforeSaveOrLoad(); });  // a reset under way is ended (enabled) before the load
 						step("the faces", [] { Face::ForgetCopies(); });  // the load sets runtime form IDs back: a mark could name another NPC
@@ -630,6 +657,10 @@ namespace
 			try {
 				RunBeforeSaveOrLoad(
 					[] {
+						// Every reference the work reads by id or handle (SaveGuard::LookUp, HoldForWork) is held until it ends: run on the
+						// save's own thread (the main thread did not come in 2 s), the main thread unloading cells beside it frees none of them
+						// under a reader. Let go of at the end on the main thread, or handed to it.
+						const SaveGuard::SaveWork work;
 						const auto step = [](std::string_view a_what, auto&& a_work) {
 							try {
 								a_work();
@@ -640,9 +671,11 @@ namespace
 							}
 						};
 						step("the settlements' numbers", [] { WorkshopSync::BeforeSaveResources(); });  // first, on its own: no friend's piece's worth is saved on our workbenches
+						step("the kept ones", [] { SaveGuard::SaveBegins(); });  // before the session's: a flag an earlier save left (its end never told) comes off
+						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
-						step("the session", [] { Session::OnBeforeSaveOrLoad(); });
+						step("the session", [] { Session::OnBeforeSaveOrLoad(false); });
 						step("the loans", [] { FrameLoans::BeforeSave(); });  // after Spawns kept the frame our player wears on loan: what this save's LOAN record holds
 						step("the ghosts", [] { WeaponFire::HideGhostsFromSave(); });  // after the shields end there: a ghost against a friend's explosion is never saved
 						step("Havok", [] { HavokGuard::BeforeSaveOrLoad(); });  // a reference reset a moment ago is saved on, as it was
@@ -661,6 +694,18 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostSaveGame:
 			AutoSave::OnPostSave(MessageText(a_msg));
+			// What stayed in the world through the save (friends' stand-ins and their copies) loses the engine's temporary flag
+			// before anything else runs: it is written. (A save's messages come on the main thread; posted otherwise, and the next
+			// frame's SaveGuard::Frame would take it off in any case.)
+			try {
+				if (OnMainThread()) {
+					SaveGuard::AfterSave();
+				} else {
+					MainThread::Post([] { SaveGuard::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the kept ones: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
@@ -764,6 +809,13 @@ namespace
 			return FrameWatch::Outcome::kHeld;  // a save or load is under way (counted, and logged after it)
 		}
 		workedAt = std::chrono::steady_clock::now();
+		// Before any of our frame work (Drops, Gifts, RackDisplays...): the temporary flag a save left on what stayed in the world
+		// through it, its end never told, comes off (none is left, normally).
+		try {
+			SaveGuard::TakeLeftFlagsOff();
+		} catch (...) {
+			REX::ERROR("Frame: the kept ones' flags: an exception");
+		}
 		CountFrameThread();
 		// Our work's cost per frame, part by part (the dev channel's `perf`): on the main thread only, as a frame there is one
 		// of the game's.
@@ -806,9 +858,14 @@ namespace
 				PERF_SCOPE("HavokGuard");
 				HavokGuard::Frame();
 			}
+			{
+				PERF_SCOPE("QuestWatch");
+				QuestWatch::Frame();  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
+			}
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");
 			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
+			BugReport::Frame();  // once, after start-up: an earlier launch's crash or hang that has no bug report yet
 		}
 		return FrameWatch::Outcome::kWorked;
 	}
@@ -1087,7 +1144,7 @@ namespace
 				// Fast loading's vsync comes back once a loading screen has been up for its limit, or at once when
 				// the game is stuck under one (a stop past its limit while the game draws): from this thread, which
 				// runs whatever holds the main thread (FastLoadCap.h).
-				FastLoad::Tick(result.past);
+				FastLoad::Tick(result.past, sample.loading);
 				// The graphics driver taking the game's device away: logged once, before the crash with no plugin frame
 				// that follows (GpuDevice.h).
 				GpuWatch::Tick(Quitting);
@@ -1192,23 +1249,32 @@ namespace MainThread
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	// A game the mod is not built for gets no further: it is told so in a log and a box of our own, and nothing touches
+	// the game or the Address Library (Startup.h; the query, which an old-gen F4SE calls first, does the same).
+	if (!Startup::GameAllowed(a_f4se)) {
+		return false;
+	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 822 of 832 bytes used: forty-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1004 of 1024 bytes used: sixty-two 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// TextureWait::Install's one call, Face::Install's six share one,
-	// Equipment::InstallFrameUse's two, RollHook::Install's one, WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// Equipment::InstallFrameUse's two, RollHook::Install's one, ItemRollHook::Install's forty-one calls share eight (the
+	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list and the two
+	// levels), WorkshopSync::InstallCrafting's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
 	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
+	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
+	// FriendBot::Install's two share one (dev channel only),
 	// Storage::InstallGather's two share one,
-	// VatsTargets::Install's four share one, Downed::Install's ten share one), HavokGuard::Install's
+	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
-	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 832 });
+	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 1024 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
 	if (notKept) {
@@ -1219,11 +1285,21 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	if constexpr (sizeof(F4MP_BUILD_LABEL) > 1) {
 		REX::INFO("F4Multiplayer build {}", F4MP_BUILD_LABEL);  // a release candidate names itself
 	}
+	// The game, F4SE, the Address Library file and Steam first: what a player's log is asked about first.
+	const auto setup = Startup::LogFacts(a_f4se);
 	Platform::LogStartup();  // Windows or Wine, and how the game was started (Steam, its overlay)
 
 	Config::Load();
-	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
 	Text::Load();
+	// A missing or broken Address Library file turns the mod off with a box that names the file, before the first
+	// REL::ID would close the game with CommonLib's own. Nothing of ours is installed yet (no handler, task or hook),
+	// so F4SE may unload the plugin once the load says no.
+	if (!Startup::Allowed(setup)) {
+		return false;
+	}
+	CrashWatch::Install();  // a crash to desktop is written up before the game closes (CrashReport.h; bCrashReport)
+	CallGuardSetup::Install();  // the mod's calls into Windows' network and timer functions are checked as they come back (CallGuard.h; bCallGuard)
+	BugReport::Install();   // what of this PC the bug report takes out, read now (BugReport.h)
 	Perf::StartTracy();  // a developer build with Tracy only (Perf.h)
 
 	if (!F4SE::GetMessagingInterface()->RegisterListener(OnF4SEMessage)) {
@@ -1236,8 +1312,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
+	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
+	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
+	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
@@ -1248,6 +1327,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
+	ItemRollHook::Install();  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)
 	WorkshopSync::InstallLights();    // a friend's light bulb shown powered here casts its light
 	WorkshopSync::InstallNumbers();   // a friend's workshop bar at the host's settlement shows the host's figures (WorkshopNumbers.h)

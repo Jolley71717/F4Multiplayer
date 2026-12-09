@@ -1,4 +1,5 @@
 #include "game/MovedObjects.h"
+#include "game/OurActs.h"
 
 #include "game/EffectTasks.h"
 
@@ -148,7 +149,7 @@ namespace MovedObjects
 
 		RE::NiPointer<RE::TESObjectREFR> Lookup(std::uint32_t a_id)
 		{
-			return RE::NiPointer<RE::TESObjectREFR>{ RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id) };
+			return RE::NiPointer<RE::TESObjectREFR>{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
 		}
 
 		std::pair<std::uint32_t, std::uint32_t> SpaceOf(const RE::TESObjectREFR* a_ref)
@@ -347,6 +348,7 @@ namespace MovedObjects
 			released.emplace(id, std::pair{ a_ref->GetHandle(), a_now + RELEASE_AGAIN });
 			EffectTasks::Retire(a_ref);  // a body grabbed: an actor's effects go with its AI process (EffectTask.h)
 			a_ref->Disable();
+			OurActs::Note(id, OurActs::By::kMovedObjects, OurActs::Act::kDisabled);
 			++counts.releases;
 			REX::INFO("MovedObjects: a friend holds {:08X}, which our player grabbed after them: our player lets go", id);
 		}
@@ -378,7 +380,7 @@ namespace MovedObjects
 				if (!entry || !ref || !Movable(ref.get()) || released.contains(id)) {
 					continue;  // not loaded here (it may be soon), or not a loose object of ours
 				}
-				const auto standIn = RE::TESForm::GetFormByID<RE::Actor>(RemotePlayers::ActorIdOf(entry->holder));
+				const auto standIn = SaveGuard::LookUp<RE::Actor>(RemotePlayers::ActorIdOf(entry->holder));
 				if (!standIn || !standIn->Get3D()) {
 					continue;
 				}
@@ -402,6 +404,8 @@ namespace MovedObjects
 				if (!relative) {
 					continue;
 				}
+				// In its heading, which is the one its friend's states sent: their yaw while they hold it (BodyFacing's FacesLook),
+				// the frame their game measured it in (Frame).
 				const ObjectShare::Holder holder{ .position = Position(standIn), .heading = standIn->data.angle.z };
 				const auto [position, angles] = ObjectShare::FromHolderFrame(*relative, holder);
 				HoldStill(ref.get());
@@ -625,6 +629,9 @@ namespace MovedObjects
 		const auto heldRef = ourHeld ? Lookup(ourHeld) : RE::NiPointer<RE::TESObjectREFR>{};
 		const bool workshop = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
 		const auto shared = !workshop && heldRef && Movable(heldRef.get()) ? ourHeld : 0;
+		// In our yaw's frame (the camera's in first person). The friend's game draws it in its stand-in's heading (DrawHeld),
+		// which is the heading our states send: our yaw itself while we hold something, in either camera (BodyFacing's
+		// FacesLook), so the two frames are one.
 		const ObjectShare::Holder holder{ .position = Position(player), .heading = player->data.angle.z };
 		carry.Frame(shared, holder, PoseOfId, now);
 		for (const auto& hold : carry.TakeHolds()) {

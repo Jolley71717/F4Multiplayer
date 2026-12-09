@@ -2,7 +2,9 @@
 
 #include "Config.h"
 #include "SessionLevel.h"
+#include "game/ItemRollHook.h"
 #include "game/NpcRoll.h"
+#include "game/LeveledEntries.h"
 #include "game/NpcSync.h"
 #include "game/RollPairing.h"
 #include "game/Rolls.h"
@@ -58,7 +60,6 @@ namespace RollHook
 		constexpr std::size_t ZONE_MIN = 0x31, ZONE_FLAGS = 0x32, ZONE_MAX = 0x33;
 		constexpr std::uint8_t ZONE_MATCH_BELOW_MIN = 1 << 1;
 		constexpr std::uint32_t EACH_SLOT_FLAG = 1u << 9;  // ACTOR_BASE_DATA: each slot rolls its list on its own
-		constexpr std::uint8_t  LIST_ALL_LEVELS = 1 << 0;  // TESLeveledList::llFlags: from all levels up to the player's
 		constexpr std::uint32_t DELETED_FLAG = 1u << 5;    // TESForm::formFlags
 
 		constexpr std::size_t PREWRITE_PER_FRAME = 8;
@@ -279,16 +280,15 @@ namespace RollHook
 			}
 			if (const auto list = form->As<RE::TESLevCharacter>()) {
 				out.kind = SharedRoll::Form::Kind::kList;
-				out.listFlags = (list->llFlags & LIST_ALL_LEVELS) ? SharedRoll::ALL_LEVELS : 0;
-				for (std::int8_t i = 0; list->leveledLists && i < list->baseListCount; ++i) {
-					const auto& entry = list->leveledLists[i];
+				out.listFlags = list->llFlags.any(RE::TESLeveledList::Flag::kCalculateFromAllLevels) ? SharedRoll::ALL_LEVELS : 0;
+				LeveledEntries::Each(list->leveledLists, list->baseListCount, [&](const auto& entry) {
 					out.entries.push_back({ entry.form ? entry.form->GetFormID() : 0, entry.level });
-				}
-				for (std::int8_t i = 0; list->scriptAddedLists && i < list->scriptListCount; ++i) {
-					if (const auto entry = list->scriptAddedLists[i]) {
+				});
+				LeveledEntries::Each(list->scriptAddedLists, list->scriptListCount, [&](const auto entry) {
+					if (entry) {
 						out.entries.push_back({ entry->form ? entry->form->GetFormID() : 0, entry->level });
 					}
-				}
+				});
 				return out;
 			}
 			return out;  // kOther
@@ -920,7 +920,7 @@ namespace RollHook
 			std::scoped_lock lock{ storeLock };
 			kept = store.size();
 		}
-		return std::format("rollHook={} sessionRolls={} rollsForced={} rollsPlaced={} rollsPicked={} rollsMissed={} rollsNoZone={} rollsCellZone={} rollsNotWhole={} rollsUnconsumed={} rollsStray={} rollLevels={} rollsPrewritten={} rollsDiffer={} rollFaults={} rollsByGlobals={} rollsRenewed={} npcLevel={} npcLevelRule={} legendaryMult={}",
+		return ItemRollHook::Describe() + " " + std::format("rollHook={} sessionRolls={} rollsForced={} rollsPlaced={} rollsPicked={} rollsMissed={} rollsNoZone={} rollsCellZone={} rollsNotWhole={} rollsUnconsumed={} rollsStray={} rollLevels={} rollsPrewritten={} rollsDiffer={} rollFaults={} rollsByGlobals={} rollsRenewed={} npcLevel={} npcLevelRule={} legendaryMult={}",
 			!installed ? "unhooked" : enabled ? "hooked" : "off", kept, forced.load(), placedN.load(), picked.load(), missed.load(), pickedNoZone.load(), cellZone.load(), notWhole.load(), unconsumed.load(), strays.load(), levelsSet.load(),
 			prewritten.load(), differ.load(), faults.load(), byGlobals.load(), renewed.load(), sessionLevel.load(), SessionLevel::Name(static_cast<Protocol::NpcLevelRule>(rule.load())),
 			sessionLegendary.load() ? std::format("{:.3f}", sessionLegendary.load() / 1000.0) : std::string{ "own" });
@@ -982,5 +982,35 @@ namespace RollHook
 	void NoteDiffer()
 	{
 		++differ;
+	}
+
+	ItemSession ForItems()
+	{
+		ItemSession out;
+		out.id = sessionId.load(std::memory_order_relaxed);
+		out.own = static_cast<Protocol::NpcLevelRule>(rule.load(std::memory_order_relaxed)) == Protocol::NpcLevelRule::kOwn;
+		out.level = sessionLevel.load(std::memory_order_relaxed);
+		return out;
+	}
+
+	std::optional<std::uint64_t> StableKeyOf(std::uint32_t a_formId)
+	{
+		return KeyOf(a_formId);
+	}
+
+	std::optional<std::uint16_t> ZoneListLevel(RE::TESObjectREFR* a_ref, std::uint16_t a_session)
+	{
+		if (!a_ref || a_session == 0) {
+			return std::nullopt;
+		}
+		Facts facts;
+		if (!ReadFacts(a_ref, &facts)) {
+			return std::nullopt;
+		}
+		std::optional<SharedRoll::Zone> zone;
+		if (facts.zone) {
+			zone = SharedRoll::Zone{ facts.zoneMin, facts.zoneMax, (facts.zoneFlags & ZONE_MATCH_BELOW_MIN) != 0, facts.zoneScaleValue };
+		}
+		return SharedRoll::ListLevel(a_session, 1.0f, zone);
 	}
 }

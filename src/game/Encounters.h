@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -52,8 +53,13 @@
 // friend's encounter beside it runs too (WorldSync's hit watch tells Spawns, OursHurt). The encounter quests already running on the first in-world frame of a session, or
 // after a load, are settled (Settle): the book can't tell when they began, and a long-running encounter must never be
 // stopped partway for a friend's that came to stand beside it; every run first seen after that is fresh. Two
-// encounters both met so run side by side until one ends on its own. Kept free of the game so it can be tested
-// (tests/EncounterTests.cpp).
+// encounters both met so run side by side until one ends on its own. A link failure is no load: our world and its runs
+// go on, so the book keeps what it knows of them (LeftSession), a run's window counts only the time in a session, and a
+// run it meets as we come back is fresh: each is judged against the spawns the welcome lists, none settled for having
+// been rolled just before the failure or while out. (Such a run was settled on the rejoin and never gave way, while the
+// friend's run had lost ours as its rival when the server let our spawn go: both stayed. specs/tla/README.md,
+// EncounterRuns finding 3; the rig, 2026-12-04.)
+// Kept free of the game so it can be tested (tests/EncounterTests.cpp).
 namespace Encounters
 {
 	using Clock = std::chrono::steady_clock;
@@ -72,6 +78,75 @@ namespace Encounters
 	// The same for a fight (an actor of the run seen fighting, or hostile to our player): a fight is under way at once,
 	// and raiders vanishing from a player's sights twenty seconds in is worse than two fights side by side.
 	inline constexpr auto FIGHT_STOP_WINDOW = std::chrono::seconds(10);
+	// Back in a session this soon after we last heard the one we left, it was a link failure and its rejoin: our runs are
+	// judged as they were, a window counting only the time in contact (Book::Settle). A failure is noticed after 20 s
+	// of silence (STEAM_TIMEOUT), the reconnect is tried every 5 s and a connection may take some seconds more: about
+	// half a minute in all. Away longer, a session was left and another joined: what runs is settled.
+	inline constexpr auto AWAY_LIMIT = std::chrono::minutes(2);
+	// A run's window counts only the time in contact with the session: up to this long past the last packet heard
+	// (Book::Heard; in a session one comes every second at least, Party's heartbeat answered). Past that the link may be
+	// dead, which is noticed only after STEAM_TIMEOUT, as long as the longest window: a run whose window ran on through that
+	// silence would stand on the rejoin, its rival the friend's run the server kept, and both would stay.
+	inline constexpr auto CONTACT_GRACE = std::chrono::seconds(2);
+	// Back from a link failure, no run of ours gives way for this long. A friend's run that gave way to ours before the
+	// failure is still in the welcome while its release is on its way (its stop waits for its start, its actors go,
+	// then the release), and ours, granted afresh after it, would give way to it in turn: both stopped, nothing at the
+	// spot (the TLA+ model found it, specs/tla/README.md, EncounterRuns finding 3). The windows don't count it.
+	inline constexpr auto REJOIN_HOLD = std::chrono::seconds(5);
+	// A gap this long between two of our world's frames (a loading screen, a stall) is not counted by the windows
+	// (Book::Ran). While one is up the game does none of our frame work, the session's poll included, so a friend's spawn
+	// sent meanwhile is read only as the frames come back, and our run must still be able to give way to it then.
+	inline constexpr auto FRAME_GAP = std::chrono::seconds(1);
+	// A friend's earlier run of the same encounter quest this close to where one of our run's actors first stood was
+	// rolled at the same trigger: its actors stand at the same markers as ours, so each game withholds the other's copies
+	// (OwnMadeNpcAt) and each player would see only their own NPCs. Ours gives way to it whatever its window (the order
+	// alone decides: every game numbers the two alike), settled, hurt or not: findings 4 and 9 of the TLA+ model
+	// (specs/tla/README.md, EncounterRuns), a fight whose actors hurt each player first, and a run that stood before a
+	// link failure while a friend rolled at its spot, and a save loaded with the run under way. An encounter's markers lie
+	// within about a thousand units of its trigger.
+	// "At the same spot" is told by our run's own references once the game gave them (Book::OursMarked): its trigger
+	// (the story event's reference) and the markers its aliases hold near it, which are the same references in every
+	// game's run at that trigger, and the friend's actors were made at them. Where our actors stand is no measure: two
+	// groups of an assault come from opposite sides, our actors first seen after a load stand where they had walked to,
+	// and the friend's actor nearest ours may have died (the rig, 2026-12-05: REAssaultSC02 at Corvega, the host's live
+	// actors 1300 to 1600 units from the VM's, both runs stayed). Only a run whose references the game could not read is
+	// judged by where its actors first stood, as before.
+	inline constexpr float SAME_SPOT = 1000.0f;
+	// A run's references kept (Book::OursMarked): its trigger and the markers near it (an assault has 21).
+	inline constexpr std::size_t MAX_MARKS = 32;
+
+	// Our run's references as the book keeps them (Book::OursMarked): a_trigger first (none: none kept, the run is judged
+	// by its actors), then each of a_markers in the trigger's place within COLLIDE_RANGE of it (an encounter's markers lie
+	// within about a thousand units of it; an alias that holds something far off, the player's home or a container in
+	// another cell, says nothing of the spot), up to MAX_MARKS in all.
+	inline std::vector<RemoteEdits::Spot> MarksOf(const std::optional<RemoteEdits::Spot>& a_trigger, std::span<const RemoteEdits::Spot> a_markers)
+	{
+		std::vector<RemoteEdits::Spot> out;
+		if (!a_trigger) {
+			return out;
+		}
+		out.push_back(*a_trigger);
+		for (const auto& marker : a_markers) {
+			if (out.size() >= MAX_MARKS) {
+				break;
+			}
+			if (RemoteEdits::Within(RemoteEdits::Distance(*a_trigger, marker), COLLIDE_RANGE)) {
+				out.push_back(marker);
+			}
+		}
+		return out;
+	}
+	// Our player's time in a conversation or a scene is not counted by a window (Book::Talking), up to this long a run:
+	// a stop held by the talk is carried out as it ends. Without it a talk that lasted the window out kept both runs (the
+	// model's finding 2): with the same encounter each player saw only their own.
+	inline constexpr auto TALK_LIMIT = std::chrono::minutes(2);
+	// A friend's spawn is a rival only once it has been heard this long: a release already on its way (their game loaded a
+	// save, or stopped that run) lands first, and our run doesn't give way to a run that is gone (the model's finding 10).
+	inline constexpr auto RIVAL_SETTLE = std::chrono::seconds(1);
+	// A friend's run that is itself later than another friend's run near it (three triggers in a chain) will give way to
+	// that one: ours waits this long for it to go before it counts (Book::RivalOf). Without the wait the third run gave way
+	// to the second, which then gave way to the first: nothing was left at the third trigger (the model's finding 1).
+	inline constexpr auto CHAIN_WAIT = std::chrono::seconds(5);
 	// A quest we stopped is left alone this long: the engine winds it down meanwhile, and its actors still seen are
 	// removed, not offered.
 	inline constexpr auto STOPPED_FOR = std::chrono::seconds(60);
@@ -261,6 +336,9 @@ namespace Encounters
 		bool          over = false;  // it died, or their game let it go (its encounter over, it is shared on plain: not an encounter spawn any more)
 		std::optional<Spot> now;   // where it stands now (its states), if known: a travelling group counts where it is as well as where it began
 		Kind          kind = Kind::kUnknown;  // its quest's kind in our game's files (KindOf)
+		bool          unique = false;          // its actor is a named character (TESNPC::IsUnique): one of it in the world
+		Clock::time_point heard{};             // when its spawn came (none: long ago): a rival only RIVAL_SETTLE after
+		bool          dead = false;  // over because it died (not let go of): its run still ran where it was shared
 	};
 
 	// Friends' encounter spawns as the book judges them, from our records of friends' spawns (Spawns' SpawnBook::Theirs)
@@ -280,7 +358,7 @@ namespace Encounters
 			const auto& spawn = copy->spawn;
 			const auto  seq = a_seq.find(id);
 			out.push_back({ id, spawn.quest, spawn.playerId, Spot{ spawn.cell, spawn.worldspace, spawn.x, spawn.y, spawn.z }, seq != a_seq.end() ? seq->second : 0, copy->dead || copy->gone, copy->at,
-				a_kindOf(spawn.quest) });
+				a_kindOf(spawn.quest), false, {}, copy->dead && !copy->gone });
 		}
 		return out;
 	}
@@ -298,6 +376,7 @@ namespace Encounters
 		std::uint32_t quest = 0;
 		std::uint32_t player = 0;
 		float         distance = 0.0f;  // from the nearest of ours
+		bool          same = false;     // the same encounter quest at our spot, or a named character's anywhere: whatever our window
 	};
 
 	// What holds every stop of ours for the moment, whichever run it is: the world's runs are not settled yet (Settle is
@@ -316,14 +395,156 @@ namespace Encounters
 		// The next number in the server's order: given to every spawn message as it arrives, a friend's spawn or our grant.
 		std::uint64_t Next() { return ++seq; }
 
+		// What Settle made of the quests running as the world came up: settled, or (back after a link failure, LeftSession)
+		// fresh: begun while we were out, as far as the book can tell. A quest whose run the book knows already is in neither.
+		// rejoin: it was a rejoin (back within AWAY_LIMIT), not a session's start.
+		struct Met
+		{
+			std::vector<std::uint32_t> settled;
+			std::vector<std::uint32_t> fresh;
+			bool                       rejoin = false;
+		};
+
 		// The encounter quests running already as the book first looks (the first in-world frame of a session, or after a
 		// load): settled, never stopped, whatever comes to stand beside them. A run the book knows of one is settled too.
-		void Settle(std::span<const std::uint32_t> a_quests, Clock::time_point a_now)
+		// Back in a session within AWAY_LIMIT of leaving one (LeftSession: a link failure and its rejoin to the same server),
+		// the book watched our world until then: the runs it knows stay as they were (settled or not, hurt or not), and a
+		// run it doesn't know is fresh (begun while we were out, as far as it can tell). Each is judged against the spawns
+		// the welcome lists, which all come before its grant, once the hold is over (Held). A run's window counts only the
+		// time in contact (Contact): what it had of it as contact was lost is what it has left past the hold (one first
+		// seen after that, in the silence before the failure was noticed, has all of it, as a fresh run does). One whose
+		// window ran out in contact stood (and may have been shared as standing): it stands still. Away longer (a session
+		// left and another joined), what runs is settled, as at a session's start.
+		Met Settle(std::span<const std::uint32_t> a_quests, Clock::time_point a_now)
 		{
+			Met        met;
+			const bool back = left && a_now - *left <= AWAY_LIMIT;
+			met.rejoin = back;
+			if (back) {
+				const auto resume = a_now + REJOIN_HOLD;  // where the windows go on
+				for (auto& [quest, run] : ours) {
+					if (!run.settled && !run.hurt && *left - run.firstSeen < WindowOf(run)) {
+						run.firstSeen = resume - std::max(Clock::duration::zero(), *left - run.firstSeen);
+					}
+				}
+				holdUntil = resume;
+			}
 			for (const auto quest : a_quests) {
+				if (back) {
+					if (!IsStopped(quest, a_now) && ours.try_emplace(quest, Run{ .firstSeen = a_now + REJOIN_HOLD }).second) {
+						met.fresh.push_back(quest);
+					}
+					continue;
+				}
 				ours.try_emplace(quest, Run{ .firstSeen = a_now }).first->second.settled = true;
+				met.settled.push_back(quest);
+			}
+			left.reset();
+			watching = true;
+			ran = a_now;
+			return met;
+		}
+
+		// Our game left the session at a_now (its link failed, or it was dropped), having last heard the server at
+		// a_lastHeard: contact was lost CONTACT_GRACE after that, or at a_now if sooner. Our world goes on, and so do its runs: the book keeps each (its start, settled, hurt, a fight, its
+		// kind, where its actors first stood) and the stops it made, so a run rolled a moment before is judged as one as we
+		// come back, not settled (Settle). A run's grant goes: the server let our spawns go as it lost us, and the run's
+		// actors are offered afresh as we come back, granted after every spawn the welcome lists (each numbered by Next as
+		// it comes). The stops booked and not carried out yet (a_unstopped: the game drops them as the session ends) are
+		// undone: their runs run on, met afresh as we come back. Only a book that watched a session's world (Settle) has
+		// left one: a connection that failed before the world came up in a session, or again before it came up after a
+		// rejoin, changes nothing.
+		void LeftSession(Clock::time_point a_now, Clock::time_point a_lastHeard, std::span<const std::uint32_t> a_unstopped = {})
+		{
+			for (auto& [quest, run] : ours) {
+				run.grant.reset();
+			}
+			for (const auto quest : a_unstopped) {
+				stopped.erase(quest);
+				std::erase_if(doomed, [&](const Doomed& a_doomed) { return a_doomed.quest == quest; });
+			}
+			if (watching) {
+				left = (std::min)(a_lastHeard + CONTACT_GRACE, a_now);
+				watching = false;
+			}
+			holdUntil.reset();
+			heard.reset();
+			ran.reset();
+			talkAt.reset();
+		}
+
+		// We left for another server (or for none: the player left the session): no rejoin follows, and the next session's
+		// world is met as at a session's start, what runs then settled (Settle). The runs and stops are kept as they are.
+		void ServerChanged()
+		{
+			left.reset();
+			watching = false;
+			holdUntil.reset();
+			heard.reset();
+			ran.reset();
+			talkAt.reset();
+		}
+
+		// A frame of our world in a session ran at a_now. A gap since the last one past FRAME_GAP (a loading screen, a stall:
+		// no frame work and no packets read meanwhile) is taken out of every window still open: each run has as much of it
+		// left as when the gap began. Without it a window ran out through a loading screen of 20 s, and the friend's earlier
+		// spawn read as it ended found our run past giving way: both stayed (the TLA+ model's EncounterRuns finding 5). A
+		// window that had run out before the gap stays out. Settle starts the count afresh (the time away is its own).
+		void Ran(Clock::time_point a_now)
+		{
+			if (ran && a_now - *ran > FRAME_GAP) {
+				const auto gap = a_now - *ran;
+				for (auto& [quest, run] : ours) {
+					if (!run.settled && !run.hurt) {
+						run.firstSeen += gap;
+					}
+				}
+			}
+			ran = a_now;
+		}
+
+		// A frame of our world in a session ran at a_now with our player in a conversation or a scene (a_talking), or not.
+		// The time talking is taken out of every window still open, up to TALK_LIMIT a run: our run is not stopped while
+		// its player talks (Holds::talking), and is judged again as the talk ends, with the window it had as the talk
+		// began. A window that ran out before stays out; a gap between frames is Ran's.
+		void Talking(bool a_talking, Clock::time_point a_now)
+		{
+			if (a_talking && talkAt && a_now > *talkAt && a_now - *talkAt <= FRAME_GAP) {
+				const auto gap = a_now - *talkAt;
+				for (auto& [quest, run] : ours) {
+					if (run.settled || run.hurt || run.talked >= TALK_LIMIT || Contact(*talkAt) - run.firstSeen >= WindowOf(run)) {
+						continue;
+					}
+					const auto taken = (std::min)(Clock::duration{ gap }, Clock::duration{ TALK_LIMIT } - run.talked);
+					run.firstSeen += taken;
+					run.talked += taken;
+				}
+			}
+			if (a_talking) {
+				talkAt = a_now;
+			} else {
+				talkAt.reset();
 			}
 		}
+
+		// A packet of the session came at a_at: the windows run on (Contact), and the hold after a rejoin ends only once
+		// one has come past it (Held).
+		void Heard(Clock::time_point a_at) { heard = a_at; }
+
+		// The time the windows have counted to at a_now: a_now in contact, or CONTACT_GRACE past the last packet heard in a
+		// silence (a link that may be dead: noticed only after STEAM_TIMEOUT). Nothing heard yet (out of a session, or
+		// the book not told of packets), a_now.
+		[[nodiscard]] Clock::time_point Contact(Clock::time_point a_now) const { return heard ? (std::min)(a_now, *heard + CONTACT_GRACE) : a_now; }
+
+		// Whether no run of ours gives way yet: back from a link failure, REJOIN_HOLD is not over, or nothing has been
+		// heard from the server since it ran out (the link failing again inside the hold: what the book holds of friends'
+		// runs may be stale, a release among what never came). A held run is not past giving way (MayGiveWay).
+		[[nodiscard]] bool Held(Clock::time_point a_now) const { return holdUntil && (a_now < *holdUntil || !heard || *heard < *holdUntil); }
+
+		// Whether we left a session's world (LeftSession) and have not come back to one yet (Settle).
+		[[nodiscard]] bool Away() const { return left.has_value(); }
+		// When we last heard the session we left, while Away.
+		[[nodiscard]] std::optional<Clock::time_point> LeftAt() const { return left; }
 
 		// One of our encounter actors (a_local, of quest a_quest) was seen in the scan, standing at a_at. The first sighting
 		// of a quest's actor is when our run of it started, as far as the book can tell (one running before the book looked
@@ -347,6 +568,29 @@ namespace Encounters
 				run.actors.push_back({ a_local, a_at });
 			}
 			return true;
+		}
+
+		// Where our run of a_quest is, by the references its start filled its aliases with (MarksOf: its trigger, then its
+		// markers near it), the same in every game's run at that trigger: what tells a friend's run of the same encounter
+		// at our trigger (RivalOf). Taken once a run (the first look that reads them), and kept through a link failure; a
+		// run with none kept is judged by where its actors first stood. False when the book doesn't know the run or has its
+		// references already.
+		bool OursMarked(std::uint32_t a_quest, std::span<const Spot> a_marks)
+		{
+			const auto it = ours.find(a_quest);
+			if (it == ours.end() || it->second.marked) {
+				return false;
+			}
+			it->second.marked = true;
+			it->second.marks.assign(a_marks.begin(), a_marks.begin() + static_cast<std::ptrdiff_t>((std::min)(a_marks.size(), MAX_MARKS)));
+			return true;
+		}
+
+		// Whether the game has looked for our run of a_quest's references (OursMarked), found or not.
+		[[nodiscard]] bool Marked(std::uint32_t a_quest) const
+		{
+			const auto it = ours.find(a_quest);
+			return it != ours.end() && it->second.marked;
 		}
 
 		// The server granted one of our encounter actors of a_quest its spawn id, the a_seq-th spawn message to arrive. The
@@ -418,6 +662,18 @@ namespace Encounters
 			return out;
 		}
 
+		// Whether a stop of our run of a_quest leaves its actor a_local standing (a_doomed: TakeDoomed's, the run's actors the
+		// scan met, every one of them met alive): a corpse of one of them died in the run, our player's kill or a friend's.
+		// Removed, it took its loot with it, and a death of a shared one not reported yet went as a release (the friends'
+		// copies vanished instead of dying, the kill counted in one game only). A run that hurt our player, or is past its
+		// window, gives way to an earlier run of the same encounter at its spot (RivalOf), so a stop can come after a fight
+		// began. A corpse never met alive (one an encounter places dead) is removed as before, and so is every living actor:
+		// a corpse withholds no copy of a friend's (Spawns' OwnMadeNpcAt looks for the living), and is no run.
+		[[nodiscard]] static bool KeepsCorpse(std::span<const Doomed> a_doomed, std::uint32_t a_quest, std::uint32_t a_local, bool a_dead)
+		{
+			return a_dead && std::ranges::any_of(a_doomed, [&](const Doomed& a_one) { return a_one.local == a_local && a_one.quest == a_quest; });
+		}
+
 		[[nodiscard]] bool IsStopped(std::uint32_t a_quest, Clock::time_point a_now) const
 		{
 			const auto it = stopped.find(a_quest);
@@ -426,65 +682,194 @@ namespace Encounters
 
 		// Whether our run of a_quest could give way to a friend's now: known, not settled, none of its actors has hurt our
 		// player (OursHurt), within its window of its start (STOP_WINDOW, a fight's FIGHT_STOP_WINDOW), not stopped
-		// already, and nothing holding every stop (a_holds). RivalOf says to which, if any; what it needs of theirs is
-		// gathered only when this holds.
+		// already, and nothing holding every stop (a_holds, and REJOIN_HOLD back from a link failure: Held). RivalOf says
+		// to which, if any; what it needs of theirs is gathered only when this holds.
 		[[nodiscard]] bool MayStop(std::uint32_t a_quest, Clock::time_point a_now, Holds a_holds = {}) const
 		{
-			if (a_holds.unsettled || a_holds.talking) {
-				return false;
-			}
+			return !a_holds.unsettled && !a_holds.talking && !Held(a_now) && MayGiveWay(a_quest, a_now);
+		}
+
+		// The same, the holds aside: our run of a_quest may yet give way, now or once what holds it is over (the hold after
+		// a rejoin among them). EncounterRuns asks it before it drops a friend's shared run of the same encounter as one our
+		// game runs as its own: a held run of ours is still to be judged, so theirs waits (RunBook::Judge).
+		[[nodiscard]] bool MayGiveWay(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
 			const auto it = ours.find(a_quest);
-			return it != ours.end() && !it->second.settled && !it->second.hurt && !IsStopped(a_quest, a_now) && a_now - it->second.firstSeen < WindowOf(it->second);
+			return it != ours.end() && !it->second.settled && !it->second.hurt && !IsStopped(a_quest, a_now) && Contact(a_now) - it->second.firstSeen < WindowOf(it->second);
 		}
 
 		// Whether our run of a_quest stands for good: known, not stopped, and past giving way to anyone's (settled, an actor
 		// of it hurt our player, or its window over). Only such a run is shared as a run (EncounterRuns.h): a friend's game
 		// never follows one of ours that may yet be stopped. Holds don't count: they put a stop off, they don't make a run stand.
+		// Nor does a silence: the window counts only the time in contact (Contact), as Settle does on a rejoin.
 		[[nodiscard]] bool Stands(std::uint32_t a_quest, Clock::time_point a_now) const
 		{
 			const auto it = ours.find(a_quest);
-			return it != ours.end() && !IsStopped(a_quest, a_now) && (it->second.settled || it->second.hurt || a_now - it->second.firstSeen >= WindowOf(it->second));
+			return it != ours.end() && !IsStopped(a_quest, a_now) && (it->second.settled || it->second.hurt || Contact(a_now) - it->second.firstSeen >= WindowOf(it->second));
 		}
 
-		// The friend's encounter our run of a_quest gives way to, if any (MayStop): a live spawn of theirs of our run's kind
-		// (MayCollide: a friend's camp beside our checkpoint came from another trigger, and in one game both would run;
-		// rig run 4, 2026-11-12, stopped a checkpoint for a camp 2309 units off) whose spot, or
-		// the place it stands now, is within COLLIDE_RANGE of where one of our run's actors first stood, whose number in the
+		// The friend's encounter our run of a_quest gives way to, if any. Within our run's window (MayStop): a live spawn of
+		// theirs of our run's kind (MayCollide: a friend's camp beside our checkpoint came from another trigger, and in one
+		// game both would run; rig run 4, 2026-11-12, stopped a checkpoint for a camp 2309 units off) whose spot, or the
+		// place it stands now, is within COLLIDE_RANGE of where one of our run's actors first stood, whose number in the
 		// server's order is below our run's first grant (or our run has none yet). The nearest when several. Where theirs
 		// stands now counts too: a travelling merchant two cells on holds his trigger and the road he is on, so a second
 		// merchant is not rolled beside him (the rig, PR 337). Only the later run ever gives way, whatever each game sees of
 		// the other's positions, so the two games never both stop.
-		[[nodiscard]] std::optional<Rival> RivalOf(std::uint32_t a_quest, std::span<const Theirs> a_theirs, Clock::time_point a_now, Holds a_holds = {}) const
+		// Whatever our run's window, settled or hurt: an earlier run of the same encounter quest at our trigger (each game
+		// would withhold the other's copies): a spawn of that run, live or dead, shared within SAME_SPOT of our run's
+		// trigger or one of its markers (OursMarked), or, for a run whose references the game could not read, within
+		// SAME_SPOT of where one of our actors first stood; or anywhere in the same place when its actor is a named
+		// character (BaseOk places no copy of one while our game runs that encounter). Only the holds (a_holds, the hold
+		// after a rejoin) put it off.
+		// A friend's spawn counts only RIVAL_SETTLE after it came (a release on its way lands first), and a friend's run
+		// that is itself later than another friend's near it (Kept) only once it has stood CHAIN_WAIT more: it is to give
+		// way to that one, and ours to stay.
+		std::optional<Rival> RivalOf(std::uint32_t a_quest, std::span<const Theirs> a_theirs, Clock::time_point a_now, Holds a_holds = {})
 		{
-			if (!MayStop(a_quest, a_now, a_holds)) {
+			const auto it = ours.find(a_quest);
+			if (it == ours.end() || a_holds.unsettled || a_holds.talking || Held(a_now) || IsStopped(a_quest, a_now)) {
 				return std::nullopt;
 			}
-			const auto&          run = ours.at(a_quest);
+			const auto&          run = it->second;
+			const bool           open = MayGiveWay(a_quest, a_now);
 			std::optional<Rival> best;
-			for (const auto& theirs : a_theirs) {
-				if (theirs.over || theirs.quest == 0 || (run.grant && theirs.seq >= *run.grant) || !MayCollide(run.kind, theirs.kind)) {
+			std::vector<bool>    kept;  // Kept, worked out once a candidate needs it
+			for (std::size_t i = 0; i < a_theirs.size(); ++i) {
+				const auto& theirs = a_theirs[i];
+				if (theirs.over || theirs.quest == 0 || (run.grant && theirs.seq >= *run.grant) || !MayCollide(run.kind, theirs.kind) || a_now - theirs.heard < RIVAL_SETTLE) {
 					continue;
 				}
-				const auto consider = [&](const Spot& a_ours, const Spot& a_theirs) {
+				const bool same = theirs.quest == a_quest;
+				if (!open && !same) {
+					continue;
+				}
+				std::optional<Rival> found;
+				const auto consider = [&](const Spot& a_ours, const Spot& a_theirs, float a_range, bool a_same) {
 					const float distance = RemoteEdits::Distance(a_ours, a_theirs);  // NaN in another place
-					if (RemoteEdits::Within(distance, COLLIDE_RANGE) && (!best || distance < best->distance)) {
-						best = Rival{ theirs.spawnId, theirs.quest, theirs.player, distance };
+					if (RemoteEdits::Within(distance, a_range) && (!found || distance < found->distance)) {
+						found = Rival{ theirs.spawnId, theirs.quest, theirs.player, distance, a_same };
 					}
 				};
 				for (const auto& actor : run.actors) {
-					consider(actor.at, theirs.at);
-					if (theirs.now) {
-						consider(actor.at, *theirs.now);
+					if (open) {
+						consider(actor.at, theirs.at, COLLIDE_RANGE, same && theirs.unique);
+						if (theirs.now) {
+							consider(actor.at, *theirs.now, COLLIDE_RANGE, same && theirs.unique);
+						}
+					}
+					if (same && (theirs.unique || run.marks.empty())) {
+						consider(actor.at, theirs.at, theirs.unique ? (std::numeric_limits<float>::max)() : SAME_SPOT, true);
+					}
+				}
+				if (same && !theirs.unique && !run.marks.empty()) {
+					// The same trigger, by our run's references (SAME_SPOT): any spawn of their run of it, the dead among them, was
+					// made at its markers, which are ours too when the trigger is. A dead one counts only shared within
+					// COLLIDE_RANGE of theirs (a run's actors are made at markers about a thousand units from its trigger): an
+					// earlier run of the same quest that ended leaves its dead on the book (only those standing are shared on
+					// plain), and its corpses at our trigger say nothing of their run now at another.
+					for (const auto& one : a_theirs) {
+						if (one.player != theirs.player || one.quest != theirs.quest || (one.over && !one.dead)) {
+							continue;
+						}
+						if (one.dead && !RemoteEdits::Within(RemoteEdits::Distance(one.at, theirs.at), COLLIDE_RANGE)) {
+							continue;
+						}
+						for (const auto& mark : run.marks) {
+							consider(mark, one.at, SAME_SPOT, true);
+						}
+					}
+				}
+				if (!found || (best && found->distance >= best->distance)) {
+					continue;
+				}
+				if (kept.empty()) {
+					kept = Kept(a_theirs);
+				}
+				if (!kept[i]) {
+					const auto wait = chainWaits.try_emplace(theirs.spawnId, a_now).first;
+					if (a_now - wait->second < CHAIN_WAIT) {
+						continue;
+					}
+				}
+				best = found;
+			}
+			return best;
+		}
+
+		// Which friends' encounter spawns belong to a run that is kept, as our book has them (true by index): the runs (a
+		// player's spawns of one quest) taken in the server's order, each kept unless an earlier kept run of another
+		// player's collides with it (of a kind that collides, within COLLIDE_RANGE where each was shared or stands now, or a
+		// named character's of the same quest anywhere in the place). A run not kept is to give way to that one in its own
+		// game. Over spawns and those of no known number hold nothing.
+		[[nodiscard]] static std::vector<bool> Kept(std::span<const Theirs> a_theirs)
+		{
+			struct FriendRun
+			{
+				std::uint32_t            player = 0, quest = 0;
+				std::uint64_t            seq = 0;
+				std::vector<std::size_t> spawns;
+			};
+			std::vector<FriendRun> runs;
+			std::vector<std::size_t> runOf(a_theirs.size(), SIZE_MAX);
+			for (std::size_t i = 0; i < a_theirs.size(); ++i) {
+				const auto& theirs = a_theirs[i];
+				if (theirs.over || theirs.quest == 0 || theirs.seq == 0) {
+					continue;
+				}
+				auto found = std::ranges::find_if(runs, [&](const FriendRun& a_run) { return a_run.player == theirs.player && a_run.quest == theirs.quest; });
+				if (found == runs.end()) {
+					runs.push_back({ theirs.player, theirs.quest, theirs.seq, {} });
+					found = runs.end() - 1;
+				}
+				found->seq = (std::min)(found->seq, theirs.seq);
+				found->spawns.push_back(i);
+				runOf[i] = static_cast<std::size_t>(found - runs.begin());
+			}
+			std::vector<std::size_t> order(runs.size());
+			for (std::size_t r = 0; r < runs.size(); ++r) {
+				order[r] = r;
+			}
+			std::ranges::sort(order, [&](std::size_t a_l, std::size_t a_r) { return runs[a_l].seq < runs[a_r].seq; });
+			const auto collide = [&](const Theirs& a_one, const Theirs& a_other) {
+				if (!MayCollide(a_one.kind, a_other.kind)) {
+					return false;
+				}
+				const float range = a_one.quest == a_other.quest && (a_one.unique || a_other.unique) ? (std::numeric_limits<float>::max)() : COLLIDE_RANGE;
+				const auto  within = [&](const Spot& a_l, const Spot& a_r) { return RemoteEdits::Within(RemoteEdits::Distance(a_l, a_r), range); };
+				return within(a_one.at, a_other.at) || (a_one.now && within(*a_one.now, a_other.at)) || (a_other.now && within(a_one.at, *a_other.now)) ||
+				       (a_one.now && a_other.now && within(*a_one.now, *a_other.now));
+			};
+			std::vector<bool> keptRun(runs.size(), true);
+			for (std::size_t n = 0; n < order.size(); ++n) {
+				const auto& later = runs[order[n]];
+				for (std::size_t m = 0; m < n && keptRun[order[n]]; ++m) {
+					const auto& earlier = runs[order[m]];
+					if (!keptRun[order[m]] || earlier.player == later.player || earlier.seq == later.seq) {
+						continue;
+					}
+					for (const auto l : later.spawns) {
+						if (std::ranges::any_of(earlier.spawns, [&](std::size_t e) { return collide(a_theirs[l], a_theirs[e]); })) {
+							keptRun[order[n]] = false;
+							break;
+						}
 					}
 				}
 			}
-			return best;
+			std::vector<bool> out(a_theirs.size(), true);
+			for (std::size_t i = 0; i < a_theirs.size(); ++i) {
+				if (runOf[i] != SIZE_MAX) {
+					out[i] = keptRun[runOf[i]];
+				}
+			}
+			return out;
 		}
 
 		// Stops past STOPPED_FOR are forgotten. Runs are kept until OursOver (the quest stopped running) or Clear.
 		void Expire(Clock::time_point a_now)
 		{
 			std::erase_if(stopped, [&](const auto& a_entry) { return a_now - a_entry.second >= STOPPED_FOR; });
+			std::erase_if(chainWaits, [&](const auto& a_entry) { return a_now - a_entry.second >= STOPPED_FOR; });
 		}
 
 		// Whether the book knows our run of a_quest.
@@ -530,12 +915,20 @@ namespace Encounters
 
 		[[nodiscard]] std::size_t Size() const { return ours.size(); }
 
-		// A load, a session's end: what the book knew is of another world (Spawns settles what runs as it next looks).
+		// A load: what the book knew is of another world (Spawns settles what runs as it next looks). A session's end or a
+		// link failure is none: LeftSession.
 		void Clear()
 		{
 			ours.clear();
 			stopped.clear();
 			doomed.clear();
+			left.reset();
+			watching = false;
+			holdUntil.reset();
+			heard.reset();
+			ran.reset();
+			talkAt.reset();
+			chainWaits.clear();
 		}
 
 	private:
@@ -560,6 +953,9 @@ namespace Encounters
 			std::optional<std::uint64_t> grant;            // the number of the first grant of one of its actors
 			Kind                         kind = Kind::kUnknown;  // its quest's kind (KindOf)
 			std::vector<Actor>           actors;
+			std::vector<Spot>            marks;            // its trigger and markers (OursMarked): its spot
+			bool                         marked = false;   // the game looked for them (OursMarked)
+			Clock::duration              talked{};  // the time our player talked that the window didn't count (Talking), up to TALK_LIMIT
 		};
 		static Clock::duration WindowOf(const Run& a_run)
 		{
@@ -569,5 +965,12 @@ namespace Encounters
 		std::unordered_map<std::uint32_t, Clock::time_point> stopped;  // quests we stopped, and when
 		std::vector<Doomed>                                  doomed;   // actors of stopped runs for the game to remove (TakeDoomed)
 		std::uint64_t                                        seq = 0;
+		std::optional<Clock::time_point>                     left;     // when contact with the session we left was lost (LeftSession), until we are back (Settle)
+		std::optional<Clock::time_point>                     heard;      // the last packet of a session (Heard)
+		bool                                                 watching = false;  // a session's world came up since the last load or leaving (Settle)
+		std::optional<Clock::time_point>                     holdUntil;         // back from a link failure: no run gives way before (REJOIN_HOLD)
+		std::optional<Clock::time_point>                     ran;               // our world's last frame in a session (Ran)
+		std::optional<Clock::time_point>                     talkAt;            // our world's last frame with our player talking (Talking)
+		std::unordered_map<std::uint32_t, Clock::time_point> chainWaits;        // friends' spawns of runs not kept, and since when our runs wait on them (RivalOf)
 	};
 }

@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "VersionCheck.h"
+
 // Wire protocol shared by the game plugin, the server and test tools.
 // All values are little-endian. Every packet starts with a one-byte MessageType.
 namespace Protocol
@@ -175,7 +177,37 @@ namespace Protocol
 	// 84: each rack weapon says which rack holds it in its owner's game (RackWeapon::rackBase and rackX, rackY, rackZ, new
 	// fields at the end of each entry): its base and its place, so a game shows it only where a rack of that base stands at
 	// that spot, not wherever any rack stands near. No new message ids, no welcome bytes. 83 is refused at the hello.
-	inline constexpr std::uint16_t VERSION = 84;
+	// 85: a join over UDP no longer sends the password as typed. A server holding a password answers a hello that doesn't
+	// prove it with kChallenge (a salt and a nonce, Challenge); the joiner says hello again with Hello::proof, an HMAC of
+	// the nonce under a key made from the password (common/JoinProof.h). Steam joins still send the password in the hello
+	// (Steam's connection is private). And the host lets each joiner who comes by address in by hand: kJoinWait tells the
+	// joiner it waits, HostInfo::waiting lists them for the host's game, HostAction::kAdmit and kRefuse answer, a refusal
+	// or a wait too long is a Reject (REJECT_JOIN_REFUSED, REJECT_JOIN_TIMEOUT). The hello has the new field at its end.
+	// No welcome bytes, no session layout change. 84 is refused at the hello.
+	// 86: a plugin NPC's vendor factions, `NpcIdentity::kVendorFactions` (a new flag in kReportNpcIdentity and kNpcIdentity,
+	// the factions list holding only the vendor factions its game's own scripts put it in, told by whichever game says so and kept by
+	// the server as the union): a settler assigned to a store in the game whose scripts ran the job is put in the store's vendor faction in the
+	// other games too, so their barter menu shows the store's stock (their own).
+	// And in the same number:
+	// a player's status names the NPC they are in a conversation with (PlayerStatus::talkingTo, an id as a claim names
+	// it, 0: none; the new field is last): one conversation per NPC, whoever starts first owns it, and a friend who presses E
+	// on an NPC another player talks to is told so instead of getting a conversation of their own (src/game/TalkOwner.h).
+	// And in the same number: an invisible wall (a CollisionMarker, base 00000021, src/game/BlockerShare.h) that a game's script
+	// took down is a RefState too: open = kYes says the marker is disabled (the way is open), kNo that it stands, locked is never said,
+	// and only a wall coming down is reported and applied; the server keeps it in its ref-state table as any door's, and replays it to a joiner.
+	// No new message ids, no welcome bytes, no session layout change. 85 is refused at the hello.
+	// 86 is the last of these numbers: 0.23's (LAST_NUMBER).
+	//
+	// From 0.24.0 on the mod's version names the protocol (common/VersionCheck.h): the hello carries it as a string
+	// (Hello::modVersion, "0.24.1"), and the server lets in a joiner of its own major.minor whatever the patch. A change
+	// to what goes over the wire, or to the session file's layout, is a new minor version (docs/RELEASING.md); a patch
+	// release never makes one. The hello's old number slot holds HELLO_NUMBER, for good, so a copy at 0.23 or older
+	// reads a number other than its own and refuses a new one; a new server reads it to tell such a copy from a new one.
+	// Neither number is ever shown to anyone: refusals, logs and docs name versions.
+	inline constexpr std::uint16_t LAST_NUMBER = 86;
+	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
+	// of an older release takes a new hello for its own, and it never changes again.
+	inline constexpr std::uint16_t HELLO_NUMBER = 87;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7779;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t   MAX_NAME_LENGTH = 128;
@@ -188,6 +220,10 @@ namespace Protocol
 	// The plugins a host lets differ (sIgnoredPlugins) that kLoadOrder carries: far more than a host lists.
 	inline constexpr std::size_t   MAX_IGNORED_PLUGINS = 64;
 	inline constexpr std::size_t   MAX_PASSWORD_LENGTH = 64;
+	// The password challenge (common/JoinProof.h): the server's salt and nonce, and the joiner's answer.
+	inline constexpr std::size_t   CHALLENGE_SALT_SIZE = 16;
+	inline constexpr std::size_t   CHALLENGE_NONCE_SIZE = 32;
+	inline constexpr std::size_t   PROOF_SIZE = 32;
 	inline constexpr std::size_t   MAX_LINE_LENGTH = 200;  // a spoken line (subtitle text)
 
 	// How a Reject's reason for the load order starts (LoadOrderDifference). The joiner's game names the plugins that
@@ -203,6 +239,13 @@ namespace Protocol
 	// the session. The joining game knows both: a banned one stops trying, a locked-out one tries again in a minute.
 	inline constexpr std::string_view REJECT_BANNED = "The host has banned you from this session";
 	inline constexpr std::string_view REJECT_LOCKED = "The session is locked: the host isn't letting anyone new in";
+
+	// A Reject's reason for a joiner by address the host turned away, one the host didn't answer in time (or couldn't ask:
+	// too many wait already), and one whose address gave too many wrong passwords. Text only: older clients show them as
+	// they come. The joining game stops trying after the first two (the player joins again from the menu).
+	inline constexpr std::string_view REJECT_JOIN_REFUSED = "The host didn't let you in";
+	inline constexpr std::string_view REJECT_JOIN_TIMEOUT = "The host didn't answer in time. Try again later.";
+	inline constexpr std::string_view REJECT_TOO_MANY = "Too many wrong passwords from your address. Try again in a few minutes.";
 
 	// The local player's reference. Never shared: each game has its own.
 	inline constexpr std::uint32_t PLAYER_REF_ID = 0x14;
@@ -306,7 +349,7 @@ namespace Protocol
 		kPlayerState = 2,
 		kReportDeath = 3,  // an actor died in the sender's world
 		kReportHealth = 4,  // the sender damaged an actor; this is its health now
-		kReportContainer = 5,  // the sender took items from / put items into a container
+		kReportContainer = 5,  // the sender took items from / put items into a container (one a player built: by its piece's key, ContainerChange::builder)
 		kReportPickup = 6,     // the sender picked up an item lying in the world
 		kReportRefState = 7,   // a door/container the sender used is now open/closed, locked/unlocked
 		kEquipment = 8,        // what the sender is wearing and holding
@@ -378,6 +421,8 @@ namespace Protocol
 
 		// server -> client
 		kWelcome = 101,
+		kChallenge = 157,  // the password's challenge: a salt and a nonce to answer in a hello again (Challenge)
+		kJoinWait = 161,   // the host is deciding whether to let you in (the type alone); a reject or the welcome follows
 		kReject = 102,
 		kPlayerJoined = 103,
 		kPlayerLeft = 104,
@@ -385,7 +430,7 @@ namespace Protocol
 		kActorDied = 106,     // an actor died in another player's world
 		kWorldState = 107,    // sent on join: everything that already happened this session
 		kActorHealth = 108,   // an actor's health changed in another player's world
-		kContainerChanged = 109,  // a player changed a container's contents (also echoed to that player)
+		kContainerChanged = 109,  // a player changed a container's contents (also echoed to that player; a built one's key as it is to the receiver)
 		kRefPickedUp = 110,       // another player picked up this world item
 		kRefStateChanged = 111,   // a door/container's open or lock state changed in another player's world
 		kPlayerEquipment = 112,   // what another player is wearing and holding
@@ -456,6 +501,7 @@ namespace Protocol
 		kSettlers = 195,          // the settlers of one of the host's settlements, as the host's game said (BenchSettlers; a joiner gets them all); workbench 0: forget them all
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
+		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -541,7 +587,11 @@ namespace Protocol
 	struct Hello
 	{
 		std::uint32_t magic = MAGIC;
-		std::uint16_t version = VERSION;
+		// The old protocol number's slot: HELLO_NUMBER from 0.24.0 on; a copy at 0.23 or older has its own number here.
+		std::uint16_t number = HELLO_NUMBER;
+		// The joiner's mod version, "0.24.1" (VersionCheck::OWN). Right after the number, for good: whatever else a later
+		// version changes in the hello, every version reads this much of it.
+		std::string   modVersion{ VersionCheck::OWN };
 		std::uint32_t contentHash = 0;  // hash of the client's load order; all players must match
 		std::string   name;
 		std::string   password;
@@ -553,6 +603,20 @@ namespace Protocol
 		// The load order (plugin file names, in order: ComparedLoadOrder), so a refusal can say which plugins differ
 		// and a joiner can be sent the session's to compare with its own (kLoadOrder). At most MAX_PLUGINS.
 		std::vector<std::string> plugins;
+		// The answer to a server's kChallenge (protocol 85), PROOF_SIZE bytes; empty in a hello that answers none. With it the
+		// password field is empty (a join over UDP never sends the password).
+		std::vector<std::uint8_t> proof;
+	};
+
+	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
+	// PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h). The salt is the server's for its run; the nonce is new for
+	// each connection and good for one answer.
+	struct Challenge
+	{
+		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
+		std::vector<std::uint8_t> nonce;  // CHALLENGE_NONCE_SIZE bytes
+
+		bool operator==(const Challenge&) const = default;
 	};
 
 	// The session's load order as the server has it (the host's hello's, or a dedicated server's first arrival's), for a
@@ -673,6 +737,13 @@ namespace Protocol
 		// 71). Off: a friend's workshop mode refuses the key on the host's piece, as phase 1 did, and the host's game refuses
 		// the request too.
 		bool sharedWorkshopEdit = true;
+		// Loot (src/game/LootSync.h PerPlayerHolder): each player loots on their own at every holder shared storage doesn't
+		// keep and no player built (chests, corpses, and homes' and settlements' containers while shared storage is off), and
+		// the loose items and plants in the world; no game reports its player's moves there or applies a friend's
+		// (bPerPlayerLoot; off by default; 0.25.0, the byte after sharedWorkshopEdit, before the host's id). The host's rule,
+		// never a player's own: with one game keeping its loot and another sharing it, what one player took would stay in a
+		// friend's copy, and the session's loot would split. Shared storage, built containers, gifts and the rest sync as ever.
+		bool perPlayerLoot = false;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -718,10 +789,12 @@ namespace Protocol
 		kLock = 4,         // nobody new may join (those in the session stay)
 		kUnlock = 5,
 		kSetPassword = 6,  // password; "" = none
+		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
+		kRefuse = 8,       // playerId: the same, turned away
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
 	{
-		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kSetPassword);
+		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kRefuse);
 	}
 
 	struct HostCommand
@@ -766,6 +839,8 @@ namespace Protocol
 	// Bans kHostInfo carries (the list on disk may hold more; the menu pages through these).
 	inline constexpr std::size_t MAX_BANS_SENT = 64;
 	inline constexpr std::size_t MAX_ALIAS_LENGTH = 16;
+	// Joiners by address kHostInfo says wait for the host, and the most the server lets wait at once.
+	inline constexpr std::size_t MAX_WAITING_SENT = 8;
 
 	// kHostInfo: the host controls' state, sent to the host's own game when it joins, after each change and when asked.
 	struct HostInfo
@@ -779,12 +854,21 @@ namespace Protocol
 
 			bool operator==(const Ban&) const = default;
 		};
+		// A joiner by address the host has to decide on.
+		struct Waiting
+		{
+			std::uint32_t id = 0;  // what kAdmit and kRefuse name; not a player id
+			std::string   name;
+
+			bool operator==(const Waiting&) const = default;
+		};
 		bool             locked = false;
 		bool             password = false;  // a password is set (not which: the host's game has it)
 		HostResult       result = HostResult::kNone;
 		HostAction       action = HostAction::kKick;  // the command result answers (when it isn't kNone)
 		std::uint32_t    bans = 0;  // how many there are (at most MAX_BANS_SENT of them in list)
 		std::vector<Ban> list;
+		std::vector<Waiting> waiting;  // at most MAX_WAITING_SENT, the oldest first
 
 		bool operator==(const HostInfo&) const = default;
 	};
@@ -812,6 +896,14 @@ namespace Protocol
 		// shared workshop wires, and whose game takes its requests. 0: none in the session (a dedicated server), so no game
 		// hands over.
 		std::uint32_t hostId = 0;
+	};
+
+	// kSessionRules: the session's rules, changed while it runs (the dev channel's `rules set` on the host, for the rig: a
+	// rule tried both ways without hosting again). The same bytes as the welcome's rules. Each game plays by them from here,
+	// as it would have from a welcome that carried them.
+	struct SessionRulesChanged
+	{
+		SessionRules rules;
 	};
 
 	struct Reject
@@ -898,6 +990,24 @@ namespace Protocol
 	// a mod's script that changed the NPC's health in one game only): the same fraction is then a different amount of
 	// health in each game, and a hit on the copy takes more or less off the NPC than it took off the copy
 	// (CopyHealth::Maxima). A damage carries none.
+	//
+	// A damage says whose blow it was in the sender's game (since 0.29.0): their player's own, or an NPC their game runs
+	// (their companion, a settler, a turret, an enemy of ours their game runs), and which (by: a plugin's reference or a
+	// spawn id, IsActorRef; 0 for one the sender can't name on the wire, a robot companion only its game has, or one of a
+	// plugin the receiver lacks: FormTranslate). Up to 0.28 every relayed blow was booked as the player's: an NPC our game
+	// runs that a friend's ghoul killed was reported as that friend's kill (NpcHold::FriendsBlows), where the game names the
+	// ghoul (no player's kill, no quest's akKiller == player). The game that runs the NPC names its copy of that NPC as the
+	// killer of a blow that takes the last of its health (WorldSync's TakeDamage), and credits the sender's player with
+	// the kill only for their own blow or their companion's, as the sender's own game credits its kills
+	// (CopyHealth::Credited).
+	enum class BlowBy : std::uint8_t
+	{
+		kPlayer = 0,     // the sender's player (by is 0)
+		kCompanion = 1,  // an NPC that follows the sender's player: their kill, as their own game counts it
+		kNpc = 2,        // any other NPC the sender's game runs: nobody's kill
+	};
+	inline constexpr BlowBy LAST_BLOW_BY = BlowBy::kNpc;
+
 	struct ActorHealth
 	{
 		std::uint32_t refId = 0;
@@ -905,7 +1015,31 @@ namespace Protocol
 		std::uint32_t seq = 0;        // damage: the sender's number for this hit (0: none)
 		std::uint32_t playerId = 0;   // kActorDamaged: whose hit it is (the server sets it; 0 otherwise)
 		float         maximum = 0.0f;  // a health report: the sender's health maximum for the NPC, in points (0: not said)
+		BlowBy        byKind = BlowBy::kPlayer;  // damage: whose blow it was (a health report carries none)
+		std::uint32_t by = 0;                    // damage: the NPC whose blow it was (0: the player's, or one not named)
 	};
+
+	// A damage's striker as it can be: the player's names no NPC; an NPC's names one an actor reference may be (or none).
+	[[nodiscard]] constexpr bool ValidBlowBy(BlowBy a_kind, std::uint32_t a_by)
+	{
+		if (std::to_underlying(a_kind) > std::to_underlying(LAST_BLOW_BY)) {
+			return false;
+		}
+		return a_kind == BlowBy::kPlayer ? a_by == 0 : a_by == 0 || IsActorRef(a_by);
+	}
+
+	constexpr const char* Name(BlowBy a_kind)
+	{
+		switch (a_kind) {
+		case BlowBy::kPlayer:
+			return "player";
+		case BlowBy::kCompanion:
+			return "companion";
+		case BlowBy::kNpc:
+			return "NPC";
+		}
+		return "?";
+	}
 
 	// The answer to a numbered damage report (ActorHealth::seq): the game that runs the NPC took it off (kApplied),
 	// or it was refused, by that game or by the server, and why. The player whose hit it was gives their copy the health
@@ -968,14 +1102,43 @@ namespace Protocol
 	}
 
 	// Items added to (count > 0) or removed from (count < 0) a container or corpse.
+	//
+	// The container is a plugin's reference (IsShareableRef: every game has it under that ID), or a container a player built
+	// in workshop mode (a built holder: builder not 0). A built piece's reference is one its builder's game made at runtime
+	// (FF......), which no other game has, so the change names the piece as the workshop's copies are keyed (WorkshopSync's
+	// copy book, WorkshopStore::Key): the builder (the player id, or the builder id of pieces kept apart, that the server
+	// relays the piece's kWorkshopItem under) and the builder's own reference ID. The receiving game maps that key to its copy
+	// of the piece, or, when the piece is its own, to the piece itself. On the wire the builder follows the container only
+	// when the container is in the runtime range (WriteHolder), so a change at a plugin's reference is the bytes it always was.
+	// A sender names its own piece with its own player id; the server keeps and relays the key the piece is kept under, and
+	// tells each game a key of one of its own pieces as its own player id when the piece is of the world it plays now, as
+	// BUILT_ELSEWHERE when it is of another of its characters' worlds (WorkshopStore::BuilderFor).
 	struct ContainerChange
 	{
 		std::uint32_t container = 0;
 		std::uint32_t item = 0;  // base object form ID
 		std::int32_t  count = 0;
+		std::uint32_t builder = 0;  // 0: the container is a plugin's reference; else whose game built it (see above)
 
 		bool operator==(const ContainerChange&) const = default;
 	};
+
+	// The builder of a built holder that is of another world of the receiver's own (see ContainerChange): it names nothing
+	// in the receiving game, which counts the change and puts it nowhere. No player has this id, and no builder id is it in
+	// practice (it would be the 32768th character's of player 0xFFFF: WorkshopStore::BUILDER_BASE).
+	inline constexpr std::uint32_t BUILT_ELSEWHERE = 0xFFFF'FFFF;
+
+	// A reference a game made at runtime: what a built holder's container is (its builder's own ID for the piece).
+	[[nodiscard]] constexpr bool IsBuiltHolderRef(std::uint32_t a_id)
+	{
+		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
+	}
+
+	// Whether the change names a container a player built (ContainerChange::builder).
+	[[nodiscard]] constexpr bool IsBuiltHolder(const ContainerChange& a_change)
+	{
+		return a_change.builder != 0;
+	}
 
 	// A container change as the server relays it: numbered in session order, with who made it.
 	struct IndexedContainerChange
@@ -1146,6 +1309,12 @@ namespace Protocol
 	// `count` of a numbered take (index). item 0: the sender's view of the container closed (reason kClosed). Container 0
 	// with item 0: storage others keep is closed to the sender altogether, as their settle after a load could not be made
 	// (past their share of the log, or a full one), until a later load's settle can.
+	//
+	// A move of the sender's at a container a player built (a built holder: ContainerChange::builder) that the session
+	// didn't number is answered the same way (kClosed: no such piece kept now; kCantHold: past a budget, a share or the
+	// session's table), with the builder as the sender named it, so their game undoes it (LootSync::Loot::BuiltRefused). On
+	// the wire the builder follows the container only when the container is in the runtime range, as in a ContainerChange:
+	// a storage refusal is the bytes it always was.
 	struct StorageRefusal
 	{
 		std::uint32_t container = 0;
@@ -1153,6 +1322,7 @@ namespace Protocol
 		std::int32_t  count = 0;
 		std::uint32_t index = STORAGE_NOT_NUMBERED;
 		StorageReason reason = StorageReason::kClosed;
+		std::uint32_t builder = 0;  // a built holder's (ContainerChange::builder); 0 for storage
 
 		bool operator==(const StorageRefusal&) const = default;
 	};
@@ -1210,6 +1380,15 @@ namespace Protocol
 		std::vector<ItemMod> mods;
 
 		bool operator==(const ItemMods&) const = default;
+	};
+
+	// How many of an item an NPC holds (0.25.0, NpcEquipment::counts): its throwables, the gear it spends.
+	struct ItemCount
+	{
+		std::uint32_t item = 0;
+		std::uint16_t count = 0;
+
+		bool operator==(const ItemCount&) const = default;
 	};
 
 	// ---- items given between players (protocol 37) ---------------------------------------------------
@@ -2006,6 +2185,20 @@ namespace Protocol
 		// workbench), not as its copy took a friend's build: they replace the session's (common/SessionBuilds.h), which
 		// another runner's different report doesn't.
 		bool                       modsChanged = false;
+		// 0.25.0. The rest of the NPC's armor and weapons, so a friend's copy is made to carry and wear what its owner's game
+		// rolled (src/game/RolledGear.h): each game rolls an NPC's outfit and weapon from its leveled lists on its own, and a
+		// raider had a knife and no goggles in one game, a pool cue and goggles in the other. rolledRead: carried and mods are
+		// said, and with items they are everything it has of armor and weapons. carried: what it carries and doesn't wear;
+		// mods: the mods on its worn items that carry any (as a player's Equipment says them). Off when the NPC has more than
+		// the wire carries, or when an item or mod has no ID in the receiving game (FormTranslate): its copy is then dressed
+		// from its own inventory only (GearPlan), as before.
+		bool                       rolledRead = false;
+		std::vector<std::uint32_t> carried;
+		std::vector<ItemMods>      mods;
+		// With rolledRead: how many it holds of each throwable it has, worn or carried (a grenade, a mine, a molotov), the
+		// one gear an NPC spends. A friend's copy holds no more of one than this (RolledGear::Plan::trim): a raider that threw
+		// its molotovs in its owner's game left a friend's copy with its own two, on a corpse whose loot is the owner's.
+		std::vector<ItemCount>     counts;
 
 		bool operator==(const NpcEquipment&) const = default;
 	};
@@ -2041,8 +2234,9 @@ namespace Protocol
 			kLegendary = 1 << 0,    // its owner's game rolled it legendary (logged and shown; the templates make it so)
 			kFactions = 1 << 1,     // factions lists what it is in (else they were not sent)
 			kFactionsCut = 1 << 2,  // ... and it is in more than MAX_IDENTITY_FACTIONS: the list is the first of them
+			kVendorFactions = 1 << 3,  // factions lists only the vendor factions it is in at its owner's (a settler's store); never with kFactions
 		};
-		static constexpr std::uint8_t ALL_FLAGS = kLegendary | kFactions | kFactionsCut;
+		static constexpr std::uint8_t ALL_FLAGS = kLegendary | kFactions | kFactionsCut | kVendorFactions;
 
 		std::uint32_t playerId = 0;
 		std::uint32_t refId = 0;         // a plugin's reference or a spawn id
@@ -2161,12 +2355,26 @@ namespace Protocol
 		// When the owner's game sampled it, on the owner's clock (SentMs; 0: not said), as PlayerState::sentMs: the copies
 		// draw the states as far apart as they were sampled, however they arrive (MirrorClock.h).
 		std::uint32_t sentMs = 0;
+		// ActorLife: down in its owner's game (since 0.29.0), and the copies go down with it (NpcSync, CopyDown.h).
+		std::uint8_t life = 0;
 
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) && std::isfinite(heading) && std::isfinite(speed);
 		}
 	};
+
+	// ActorState::life. An NPC down and getting up again in the game that runs it (essential-down: a protected or essential
+	// NPC at the end of its health, a companion downed; bleeding out) was sent no states up to 0.28 (the engine's IsDead
+	// answers true for it), and the friends' copies stood on, fighting, while it lay there: Scribe Haylen, knocked down in
+	// the host's game by the joiner's ghouls, stood and fought in the joiner's (rig, 2026-12-02). Its runner sends its
+	// states while it is down, saying so, and the copies lie down with it and get up with it. A value no sender makes is
+	// read as kUp.
+	namespace ActorLife
+	{
+		inline constexpr std::uint8_t kUp = 0;
+		inline constexpr std::uint8_t kDown = 1;
+	}
 
 	// ActorState::aimPitch from the pitch an NPC aims at in degrees (held to a quarter turn either way), or from none.
 	inline std::int8_t PackAimPitch(std::optional<float> a_degrees)
@@ -2339,6 +2547,9 @@ namespace Protocol
 		// these (sLegendaryDifficulty, common/SessionLevel.h).
 		std::uint8_t  difficulty = NO_DIFFICULTY;
 		std::uint16_t legendaryMult = 0;
+		// The NPC they are in a conversation with, as a claim names it (0: none; protocol 86). Only while the conversation
+		// is theirs: one a friend owns first is ended in their game and never named (TalkOwner).
+		std::uint32_t talkingTo = 0;
 
 		bool operator==(const PlayerStatus&) const = default;
 	};
@@ -2563,8 +2774,9 @@ namespace Protocol
 	};
 
 	// A radiant quest's alias and what fills it in the sender's game (RadiantRules): a reference (a plugin's, or a
-	// spawn id for an NPC a game made at runtime that the session shares, RADIANT_UNSHARED_REF for one it doesn't) or a
-	// location; 0 when it is empty.
+	// spawn id for an NPC a game made at runtime that the session shares, RADIANT_UNSHARED_REF for one it doesn't, or
+	// PLAYER_REF_ID for a player, the sender's or a friend's stand-in there, which each game reads as its own player: a
+	// death's killer) or a location; 0 when it is empty.
 	struct RadiantFill
 	{
 		std::uint32_t alias = 0;  // BGSBaseAlias::aliasID
@@ -2871,7 +3083,8 @@ namespace Protocol
 	{
 		Writer w{ MessageType::kHello };
 		w.U32(a_msg.magic);
-		w.U16(a_msg.version);
+		w.U16(a_msg.number);
+		w.Str(a_msg.modVersion, VersionCheck::MAX_LENGTH);
 		w.U32(a_msg.contentHash);
 		w.Str(a_msg.name, MAX_NAME_LENGTH);
 		w.Str(a_msg.password, MAX_PASSWORD_LENGTH);
@@ -2883,22 +3096,72 @@ namespace Protocol
 		// one of those still reads the hello whole and says the version differs. The list follows.
 		w.U8(0);
 		WritePlugins(w, a_msg.plugins);
+		w.Bytes(a_msg.proof);
 		return w.Data();
 	}
 
+	inline std::vector<std::uint8_t> Encode(const Challenge& a_msg)
+	{
+		Writer w{ MessageType::kChallenge };
+		w.Bytes(a_msg.salt);
+		w.Bytes(a_msg.nonce);
+		return w.Data();
+	}
+
+	inline std::optional<Challenge> DecodeChallenge(std::span<const std::uint8_t> a_data)
+	{
+		Reader    r{ a_data };
+		Challenge msg;
+		r.U8();
+		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
+		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
+		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kJoinWait: the type alone.
+	struct JoinWait
+	{};
+
+	inline std::vector<std::uint8_t> Encode(JoinWait)
+	{
+		return Writer{ MessageType::kJoinWait }.Data();
+	}
+
+	inline std::optional<JoinWait> DecodeJoinWait(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return JoinWait{};
+	}
+
 	// A hello of another version (or with another magic) is read up to its version only: the rest may be laid out
-	// otherwise, and the server needs no more to say the versions differ.
+	// otherwise, and the server needs no more to say the versions differ. A copy at 0.23 or older is read up to its
+	// number (modVersion stays empty); a newer one up to its modVersion, and on only when that is of our major.minor.
 	inline std::optional<Hello> DecodeHello(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
 		r.U8();
 		Hello msg;
+		msg.modVersion.clear();
 		msg.magic = r.U32();
-		msg.version = r.U16();
+		msg.number = r.U16();
 		if (!r.Ok()) {
 			return std::nullopt;
 		}
-		if (msg.magic != MAGIC || msg.version != VERSION) {
+		if (msg.magic != MAGIC || msg.number != HELLO_NUMBER) {
+			return msg;
+		}
+		msg.modVersion = r.Str(VersionCheck::MAX_LENGTH);
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		if (VersionCheck::Compare(VersionCheck::OWN, msg.modVersion) != VersionCheck::Verdict::kJoins) {
 			return msg;
 		}
 		msg.contentHash = r.U32();
@@ -2912,7 +3175,8 @@ namespace Protocol
 			return std::nullopt;  // the old list's place, empty since version 35
 		}
 		auto plugins = ReadPlugins(r);
-		if (!plugins || !r.Ok()) {
+		msg.proof = r.Bytes(PROOF_SIZE);
+		if (!plugins || !r.Ok() || (!msg.proof.empty() && msg.proof.size() != PROOF_SIZE)) {
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
@@ -3047,6 +3311,12 @@ namespace Protocol
 			w.Str(ban.name, MAX_NAME_LENGTH);
 			w.U64(ban.bannedAt);
 		}
+		const auto waiting = (std::min)(a_msg.waiting.size(), MAX_WAITING_SENT);
+		w.U8(static_cast<std::uint8_t>(waiting));
+		for (std::size_t i = 0; i < waiting; ++i) {
+			w.U32(a_msg.waiting[i].id);
+			w.Str(a_msg.waiting[i].name, MAX_NAME_LENGTH);
+		}
 		return w.Data();
 	}
 
@@ -3074,6 +3344,16 @@ namespace Protocol
 			ban.name = r.Str(MAX_NAME_LENGTH);
 			ban.bannedAt = r.U64();
 			msg.list.push_back(std::move(ban));
+		}
+		const auto waiting = r.U8();
+		if (!r.Ok() || waiting > MAX_WAITING_SENT) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < waiting && r.Ok(); ++i) {
+			HostInfo::Waiting one;
+			one.id = r.U32();
+			one.name = r.Str(MAX_NAME_LENGTH);
+			msg.waiting.push_back(std::move(one));
 		}
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
@@ -3122,6 +3402,60 @@ namespace Protocol
 		return state;
 	}
 
+	// The session's rules on the wire, as the welcome and kSessionRules carry them.
+	inline void WriteRules(Writer& a_w, const SessionRules& a_rules)
+	{
+		const auto& rules = a_rules;
+		const std::uint8_t flags = (rules.revive ? 1 : 0) | (rules.reviveOutsideCombat ? 2 : 0) | (rules.realTimeVats ? 4 : 0) | (rules.shareGuestBuilds ? 8 : 0) | (rules.downedCrawl ? 16 : 0) |
+		                           (rules.sharedStorage ? 32 : 0) | (rules.containerGifts ? 64 : 0) | (rules.saveOnDown ? 128 : 0);
+		a_w.U8(flags);
+		a_w.U16(rules.bleedOutSeconds);
+		a_w.U16(rules.helpTenths);
+		a_w.U8(rules.reviveHealth);
+		a_w.U8(rules.maxRevives);
+		a_w.U16(rules.reviveWindowMinutes);
+		a_w.U16(rules.downCooldownSeconds);
+		a_w.U8(static_cast<std::uint8_t>(rules.npcLevel));  // protocol 57
+		a_w.U8(static_cast<std::uint8_t>(rules.legendary));
+		a_w.U8(static_cast<std::uint8_t>(rules.quests));  // protocol 58
+		a_w.U8(rules.catchUpXp);  // protocol 64
+		a_w.U8(rules.groupDifficulty);
+		a_w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
+		a_w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
+		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
+	}
+
+	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
+	// value); a_r says whether they were all there.
+	inline SessionRules ReadRules(Reader& a_r)
+	{
+		SessionRules rules;
+		const auto   flags = a_r.U8();
+		rules.revive = (flags & 1) != 0;
+		rules.reviveOutsideCombat = (flags & 2) != 0;
+		rules.realTimeVats = (flags & 4) != 0;
+		rules.shareGuestBuilds = (flags & 8) != 0;  // an older host never sets it: off, as it was
+		rules.downedCrawl = (flags & 16) != 0;
+		rules.sharedStorage = (flags & 32) != 0;  // a host without it never sets it: each game keeps its own copy, as in 0.9.2
+		rules.containerGifts = (flags & 64) != 0;  // a host without it never sets it: a weapon put in a chest stays its player's own
+		rules.saveOnDown = (flags & 128) != 0;  // likewise: no autosave on going down, as in 0.9.2
+		rules.bleedOutSeconds = a_r.U16();
+		rules.helpTenths = a_r.U16();
+		rules.reviveHealth = a_r.U8();
+		rules.maxRevives = a_r.U8();
+		rules.reviveWindowMinutes = a_r.U16();
+		rules.downCooldownSeconds = a_r.U16();
+		rules.npcLevel = static_cast<NpcLevelRule>(a_r.U8());  // protocol 57
+		rules.legendary = static_cast<LegendaryRule>(a_r.U8());
+		rules.quests = static_cast<QuestRule>(a_r.U8());  // protocol 58
+		rules.catchUpXp = a_r.U8();  // protocol 64
+		rules.groupDifficulty = a_r.U8();
+		rules.sharedWorkshop = a_r.U8() != 0;  // protocol 67
+		rules.sharedWorkshopEdit = a_r.U8() != 0;  // protocol 68
+		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
+		return rules.Clamped();
+	}
+
 	inline std::vector<std::uint8_t> Encode(const Welcome& a_msg)
 	{
 		Writer w{ MessageType::kWelcome };
@@ -3129,23 +3463,7 @@ namespace Protocol
 		w.U64(a_msg.sessionId);
 		w.U8(a_msg.friendlyFire ? 1 : 0);
 		w.U8(a_msg.sharedStory ? 1 : 0);
-		const auto& rules = a_msg.rules;
-		const std::uint8_t flags = (rules.revive ? 1 : 0) | (rules.reviveOutsideCombat ? 2 : 0) | (rules.realTimeVats ? 4 : 0) | (rules.shareGuestBuilds ? 8 : 0) | (rules.downedCrawl ? 16 : 0) |
-		                           (rules.sharedStorage ? 32 : 0) | (rules.containerGifts ? 64 : 0) | (rules.saveOnDown ? 128 : 0);
-		w.U8(flags);
-		w.U16(rules.bleedOutSeconds);
-		w.U16(rules.helpTenths);
-		w.U8(rules.reviveHealth);
-		w.U8(rules.maxRevives);
-		w.U16(rules.reviveWindowMinutes);
-		w.U16(rules.downCooldownSeconds);
-		w.U8(static_cast<std::uint8_t>(rules.npcLevel));  // protocol 57
-		w.U8(static_cast<std::uint8_t>(rules.legendary));
-		w.U8(static_cast<std::uint8_t>(rules.quests));  // protocol 58
-		w.U8(rules.catchUpXp);  // protocol 64
-		w.U8(rules.groupDifficulty);
-		w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
-		w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
+		WriteRules(w, a_msg.rules);
 		w.U32(a_msg.hostId);
 		return w.Data();
 	}
@@ -3161,42 +3479,28 @@ namespace Protocol
 		msg.sharedStory = r.U8() != 0;
 		// The rules (protocol 49; a welcome only answers a hello of the same version). Trailing bytes after them are
 		// left for a later version, as for the rest of the handshake.
-		{
-			SessionRules rules;
-			const auto   flags = r.U8();
-			rules.revive = (flags & 1) != 0;
-			rules.reviveOutsideCombat = (flags & 2) != 0;
-			rules.realTimeVats = (flags & 4) != 0;
-			rules.shareGuestBuilds = (flags & 8) != 0;  // an older host never sets it: off, as it was
-			rules.downedCrawl = (flags & 16) != 0;
-			rules.sharedStorage = (flags & 32) != 0;  // a host without it never sets it: each game keeps its own copy, as in 0.9.2
-			rules.containerGifts = (flags & 64) != 0;  // a host without it never sets it: a weapon put in a chest stays its player's own
-			rules.saveOnDown = (flags & 128) != 0;  // likewise: no autosave on going down, as in 0.9.2
-			rules.bleedOutSeconds = r.U16();
-			rules.helpTenths = r.U16();
-			rules.reviveHealth = r.U8();
-			rules.maxRevives = r.U8();
-			rules.reviveWindowMinutes = r.U16();
-			rules.downCooldownSeconds = r.U16();
-			const auto npcLevel = r.U8();  // protocol 57
-			const auto legendary = r.U8();
-			const auto quests = r.U8();  // protocol 58
-			const auto catchUpXp = r.U8();  // protocol 64
-			const auto groupDifficulty = r.U8();
-			const auto sharedWorkshop = r.U8();  // protocol 67
-			const auto sharedWorkshopEdit = r.U8();  // protocol 68
-			msg.hostId = r.U32();
-			if (!r.Ok()) {
-				return std::nullopt;
-			}
-			rules.npcLevel = static_cast<NpcLevelRule>(npcLevel);
-			rules.legendary = static_cast<LegendaryRule>(legendary);
-			rules.quests = static_cast<QuestRule>(quests);
-			rules.catchUpXp = catchUpXp;
-			rules.groupDifficulty = groupDifficulty;
-			rules.sharedWorkshop = sharedWorkshop != 0;
-			rules.sharedWorkshopEdit = sharedWorkshopEdit != 0;
-			msg.rules = rules.Clamped();  // a rule the wire names past the known ones becomes its default, as any other out-of-range value
+		msg.rules = ReadRules(r);
+		msg.hostId = r.U32();
+		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SessionRulesChanged& a_msg)
+	{
+		Writer w{ MessageType::kSessionRules };
+		WriteRules(w, a_msg.rules);
+		return w.Data();
+	}
+
+	inline std::optional<SessionRulesChanged> DecodeSessionRules(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SessionRulesChanged msg{ ReadRules(r) };
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
 		}
 		return msg;
 	}
@@ -3802,6 +4106,8 @@ namespace Protocol
 		if (DamageNumbered(a_type)) {
 			w.U32(a_msg.seq);
 			w.U32(a_msg.playerId);
+			w.U8(std::to_underlying(a_msg.byKind));
+			w.U32(a_msg.by);
 		} else {
 			w.F32(a_msg.maximum);
 		}
@@ -3818,10 +4124,12 @@ namespace Protocol
 		if (DamageNumbered(type)) {
 			msg.seq = r.U32();
 			msg.playerId = r.U32();
+			msg.byKind = static_cast<BlowBy>(r.U8());
+			msg.by = r.U32();
 		} else {
 			msg.maximum = r.F32();
 		}
-		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.health)) {
+		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.health) || !ValidBlowBy(msg.byKind, msg.by)) {
 			return std::nullopt;
 		}
 		// A maximum that is no number, or less than nothing, is one not said (0). The report is still the fraction's:
@@ -3861,12 +4169,33 @@ namespace Protocol
 		return msg;
 	}
 
+	// A container change's holder, item and count on the wire (kReportContainer, kContainerChanged, a WorldState's changes):
+	// the container, then its builder only when the container is in the runtime range (a built holder: ContainerChange),
+	// then the item and the count. A change at a plugin's reference is the bytes it always was.
+	inline void WriteHolder(Writer& a_w, const ContainerChange& a_change)
+	{
+		a_w.U32(a_change.container);
+		if ((a_change.container >> 24) == 0xFF) {
+			a_w.U32(a_change.builder);
+		}
+		a_w.U32(a_change.item);
+		a_w.U32(static_cast<std::uint32_t>(a_change.count));
+	}
+
+	inline void ReadHolder(Reader& a_r, ContainerChange& a_change)
+	{
+		a_change.container = a_r.U32();
+		if ((a_change.container >> 24) == 0xFF) {
+			a_change.builder = a_r.U32();
+		}
+		a_change.item = a_r.U32();
+		a_change.count = static_cast<std::int32_t>(a_r.U32());
+	}
+
 	inline std::vector<std::uint8_t> Encode(const ContainerChange& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
-		w.U32(a_msg.container);
-		w.U32(a_msg.item);
-		w.U32(static_cast<std::uint32_t>(a_msg.count));
+		WriteHolder(w, a_msg);
 		return w.Data();
 	}
 
@@ -3875,19 +4204,18 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		ContainerChange msg;
-		msg.container = r.U32();
-		msg.item = r.U32();
-		msg.count = static_cast<std::int32_t>(r.U32());
+		ReadHolder(r, msg);
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
 	}
 
+	// A plugin's reference with no builder, or a reference made at runtime with one (a built holder).
 	[[nodiscard]] inline bool IsValid(const ContainerChange& a_change)
 	{
-		return IsShareableRef(a_change.container) && a_change.item != 0 && a_change.count != 0 &&
-		       a_change.count >= -MAX_ITEM_COUNT && a_change.count <= MAX_ITEM_COUNT;
+		const bool holder = a_change.builder == 0 ? IsShareableRef(a_change.container) : IsBuiltHolderRef(a_change.container);
+		return holder && a_change.item != 0 && a_change.count != 0 && a_change.count >= -MAX_ITEM_COUNT && a_change.count <= MAX_ITEM_COUNT;
 	}
 
 	// A numbered change our game can't hold (protocol 36): its container or its item is of a plugin we don't have, so
@@ -3895,7 +4223,7 @@ namespace Protocol
 	// numbers it and applies nothing: it isn't IsValid). Never on the wire from the server.
 	[[nodiscard]] inline bool IsEmpty(const ContainerChange& a_change)
 	{
-		return a_change.container == 0 && a_change.item == 0 && a_change.count == 0;
+		return a_change.container == 0 && a_change.item == 0 && a_change.count == 0 && a_change.builder == 0;
 	}
 
 	// kContainerChanged
@@ -3904,9 +4232,7 @@ namespace Protocol
 		Writer w{ MessageType::kContainerChanged };
 		w.U32(a_msg.index);
 		w.U32(a_msg.playerId);
-		w.U32(a_msg.change.container);
-		w.U32(a_msg.change.item);
-		w.U32(static_cast<std::uint32_t>(a_msg.change.count));
+		WriteHolder(w, a_msg.change);
 		return w.Data();
 	}
 
@@ -3917,9 +4243,7 @@ namespace Protocol
 		IndexedContainerChange msg;
 		msg.index = r.U32();
 		msg.playerId = r.U32();
-		msg.change.container = r.U32();
-		msg.change.item = r.U32();
-		msg.change.count = static_cast<std::int32_t>(r.U32());
+		ReadHolder(r, msg.change);
 		if (!r.Ok() || !r.AtEnd() || (!IsValid(msg.change) && !IsEmpty(msg.change))) {
 			return std::nullopt;
 		}
@@ -4226,6 +4550,9 @@ namespace Protocol
 	{
 		Writer w{ MessageType::kStorageRefused };
 		w.U32(a_msg.container);
+		if ((a_msg.container >> 24) == 0xFF) {
+			w.U32(a_msg.builder);  // a built holder's (see StorageRefusal)
+		}
 		w.U32(a_msg.item);
 		w.U32(static_cast<std::uint32_t>(a_msg.count));
 		w.U32(a_msg.index);
@@ -4239,12 +4566,18 @@ namespace Protocol
 		r.U8();
 		StorageRefusal msg;
 		msg.container = r.U32();
+		if ((msg.container >> 24) == 0xFF) {
+			msg.builder = r.U32();
+		}
 		msg.item = r.U32();
 		msg.count = static_cast<std::int32_t>(r.U32());
 		msg.index = r.U32();
 		const auto reason = r.U8();
 		const bool closedToAll = msg.container == 0 && msg.item == 0 && msg.index == STORAGE_NOT_NUMBERED && reason == static_cast<std::uint8_t>(StorageReason::kClosed);
-		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
+		// A built holder's: one move of the sender's that was never numbered (never a view's end, nor an emptying).
+		const bool built = msg.builder != 0 && IsValid(ContainerChange{ msg.container, msg.item, msg.count, msg.builder }) && msg.item != CONTAINER_EMPTIED &&
+		                   msg.index == STORAGE_NOT_NUMBERED;
+		if (!r.Ok() || !r.AtEnd() || !(IsShareableRef(msg.container) || closedToAll || built) || reason < 1 || reason > static_cast<std::uint8_t>(StorageReason::kNotViewing) ||
 			msg.count < -MAX_ITEM_COUNT || msg.count > MAX_ITEM_COUNT || ((msg.item == 0) != (msg.count == 0))) {
 			return std::nullopt;
 		}
@@ -5215,6 +5548,51 @@ namespace Protocol
 			}
 		}
 		w.U32(a_msg.frame);
+		// 0.25.0: a byte (bit 0: the rolled gear follows), then what it carries (a count, the items), the mods of its worn
+		// items (a count, then each item, its template index and its mods) and how many it holds of each throwable (a count,
+		// then each item and a u16). Not said when a list is longer than the wire
+		// carries (items cut above would make a list that is not everything it has).
+		const bool rolled = a_msg.rolledRead && a_msg.items.size() <= MAX_EQUIPMENT && a_msg.carried.size() <= MAX_EQUIPMENT;
+		w.U8(static_cast<std::uint8_t>(rolled ? 1 : 0));
+		if (rolled) {
+			w.U8(static_cast<std::uint8_t>(a_msg.carried.size()));
+			for (const auto item : a_msg.carried) {
+				w.U32(item);
+			}
+			// One entry for each worn item that has mods (one for an item not worn, or a second for the same item, is not).
+			std::vector<const ItemMods*> mods;
+			for (const auto& entry : a_msg.mods) {
+				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(a_msg.items, entry.item) &&
+					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					mods.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(mods.size()));
+			for (const auto entry : mods) {
+				w.U32(entry->item);
+				w.U16(entry->templateIndex);
+				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
+				w.U8(static_cast<std::uint8_t>(modCount));
+				for (std::size_t i = 0; i < modCount; ++i) {
+					w.U32(entry->mods[i].mod);
+					w.U8(entry->mods[i].index);
+					w.U8(entry->mods[i].rank);
+				}
+			}
+			// How many of each throwable (an item of the lists above, once, at least one; the rest are not sent).
+			std::vector<const ItemCount*> counts;
+			for (const auto& entry : a_msg.counts) {
+				if (counts.size() < MAX_EQUIPMENT && entry.count != 0 && (std::ranges::contains(a_msg.items, entry.item) || std::ranges::contains(a_msg.carried, entry.item)) &&
+					std::ranges::none_of(counts, [&](const ItemCount* a_other) { return a_other->item == entry.item; })) {
+					counts.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(counts.size()));
+			for (const auto entry : counts) {
+				w.U32(entry->item);
+				w.U16(entry->count);
+			}
+		}
 		return w.Data();
 	}
 
@@ -5255,6 +5633,61 @@ namespace Protocol
 			}
 		}
 		msg.frame = r.U32();
+		const auto rolled = r.U8();
+		if (!r.Ok() || rolled > 1) {
+			return std::nullopt;
+		}
+		msg.rolledRead = rolled == 1;
+		if (msg.rolledRead) {
+			const auto carried = r.U8();
+			if (carried > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < carried && r.Ok(); ++i) {
+				msg.carried.push_back(r.U32());
+			}
+			const auto modded = r.U8();
+			if (modded > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
+				ItemMods entry;
+				entry.item = r.U32();
+				entry.templateIndex = r.U16();
+				const auto modCount = r.U8();
+				// Only for a worn item, once.
+				if (modCount > MAX_ITEM_MODS || !std::ranges::contains(msg.items, entry.item) ||
+					std::ranges::any_of(msg.mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+					return std::nullopt;
+				}
+				for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
+					ItemMod mod;
+					mod.mod = r.U32();
+					mod.index = r.U8();
+					mod.rank = r.U8();
+					if (!IsShareableRef(mod.mod)) {
+						return std::nullopt;
+					}
+					entry.mods.push_back(mod);
+				}
+				msg.mods.push_back(std::move(entry));
+			}
+			const auto counted = r.U8();
+			if (counted > MAX_EQUIPMENT) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < counted && r.Ok(); ++i) {
+				ItemCount entry;
+				entry.item = r.U32();
+				entry.count = r.U16();
+				// An item it has (worn or carried), once, at least one of it.
+				if (entry.count == 0 || (!std::ranges::contains(msg.items, entry.item) && !std::ranges::contains(msg.carried, entry.item)) ||
+					std::ranges::any_of(msg.counts, [&](const ItemCount& a_other) { return a_other.item == entry.item; })) {
+					return std::nullopt;
+				}
+				msg.counts.push_back(entry);
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.refId) || (msg.frame != 0 && !IsShareableRef(msg.frame))) {
 			return std::nullopt;
 		}
@@ -5320,7 +5753,10 @@ namespace Protocol
 			}
 			msg.factions.push_back(entry);
 		}
-		const bool listed = (msg.flags & NpcIdentity::kFactions) != 0;
+		const bool listed = (msg.flags & (NpcIdentity::kFactions | NpcIdentity::kVendorFactions)) != 0;
+		if ((msg.flags & NpcIdentity::kFactions) != 0 && (msg.flags & NpcIdentity::kVendorFactions) != 0) {
+			return std::nullopt;
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.refId) || msg.level > MAX_IDENTITY_LEVEL || (msg.mask != 0 && msg.originalBase == 0) ||
 			(!listed && (!msg.factions.empty() || (msg.flags & NpcIdentity::kFactionsCut) != 0))) {
 			return std::nullopt;
@@ -6148,6 +6584,7 @@ namespace Protocol
 			w.U8(a.gaitRate);
 			w.U8(static_cast<std::uint8_t>(a.aimPitch));
 			w.U32(a.sentMs);
+			w.U8(a.life);
 		});
 	}
 
@@ -6170,6 +6607,7 @@ namespace Protocol
 			a.gaitRate = r.U8();
 			a.aimPitch = static_cast<std::int8_t>(r.U8());
 			a.sentMs = r.U32();
+			a.life = r.U8() == ActorLife::kDown ? ActorLife::kDown : ActorLife::kUp;
 			return a;
 		});
 		if (states && !std::ranges::all_of(*states, [](const ActorState& a) { return a.IsFinite(); })) {
@@ -6277,6 +6715,7 @@ namespace Protocol
 		w.U8(a_msg.menu);
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
+		w.U32(a_msg.talkingTo);  // protocol 86
 		return w.Data();
 	}
 
@@ -6322,13 +6761,14 @@ namespace Protocol
 		msg.menu = r.U8();
 		msg.difficulty = r.U8();
 		msg.legendaryMult = r.U16();
+		msg.talkingTo = r.U32();
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
 			return std::nullopt;
 		}
 		// A frame is parked, and a seat is told, only while they are out of power armor (a frame is furniture too, but
 		// a frame's own path handles that).
 		if (!r.Ok() || !r.AtEnd() || msg.health > 100 || msg.menu > MenuKind::kMax || (msg.powerArmorFrameRef != 0 && !IsActorRef(msg.powerArmorFrameRef)) ||
-			(msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid()))) {
+			(msg.talkingTo != 0 && !IsActorRef(msg.talkingTo)) || (msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid()))) {
 			return std::nullopt;
 		}
 		return msg;
@@ -7021,8 +7461,9 @@ namespace Protocol
 			fill.alias = r.U32();
 			fill.kind = r.U8();
 			fill.form = r.U32();
-			// A location is a plugin's form; a reference a plugin's or a spawn; nothing else names the same thing in two games.
-			const bool known = fill.form == 0 || (fill.kind == 0 ? IsActorRef(fill.form) || fill.form == RADIANT_UNSHARED_REF : fill.kind == 1 && IsShareableRef(fill.form));
+			// A location is a plugin's form; a reference a plugin's or a spawn, or a player (PLAYER_REF_ID: each game's own); nothing else names
+			// the same thing in two games.
+			const bool known = fill.form == 0 || (fill.kind == 0 ? IsActorRef(fill.form) || fill.form == RADIANT_UNSHARED_REF || fill.form == PLAYER_REF_ID : fill.kind == 1 && IsShareableRef(fill.form));
 			if (fill.kind > 1 || !known) {
 				return std::nullopt;
 			}
@@ -7117,9 +7558,7 @@ namespace Protocol
 		w.U32(static_cast<std::uint32_t>(changes));
 		for (std::size_t i = 0; i < changes; ++i) {
 			const auto& change = a_msg.containerChanges[i];
-			w.U32(change.change.container);
-			w.U32(change.change.item);
-			w.U32(static_cast<std::uint32_t>(change.change.count));
+			WriteHolder(w, change.change);  // a built holder's builder too
 			w.U32(change.playerId);
 		}
 		writeIds(a_msg.pickedUp);
@@ -7187,9 +7626,7 @@ namespace Protocol
 		for (std::uint32_t i = 0; i < changes && r.Ok(); ++i) {
 			IndexedContainerChange change;
 			change.index = msg.containerFirstIndex + i;
-			change.change.container = r.U32();
-			change.change.item = r.U32();
-			change.change.count = static_cast<std::int32_t>(r.U32());
+			ReadHolder(r, change.change);  // a built holder's builder too (WriteHolder)
 			change.playerId = r.U32();
 			msg.containerChanges.push_back(change);
 		}

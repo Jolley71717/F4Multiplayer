@@ -172,6 +172,8 @@ namespace DamageHold
 		Clock::time_point since{};                 // held since (restarted when the world comes back: BackInWorld)
 		std::uint32_t     seq = 0;                 // the hit's number (ActorHealth::seq; 0: unnumbered, nothing to answer)
 		std::uint32_t     from = 0;                // whose hit it is
+		Protocol::BlowBy  byKind = Protocol::BlowBy::kPlayer;  // ... their player's, or an NPC's their game runs (ActorHealth::byKind)
+		std::uint32_t     by = 0;                               // ... that NPC (session id; 0: their player's, or not named)
 	};
 
 	class Book

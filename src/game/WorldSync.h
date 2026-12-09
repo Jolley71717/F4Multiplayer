@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 
 namespace LootSync
 {
@@ -26,8 +27,17 @@ namespace WorldSync
 	// Registers game event sinks. Call once game data is loaded.
 	void Install();
 
-	// The server welcomed us (the session's side of it goes through SessionSteps).
-	void OnWelcome(bool a_friendlyFire);
+	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
+	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId);
+	// The host changed the session's per-player loot rule as it runs (kSessionRules): played by from the next move.
+	void OnRules(bool a_perPlayerLoot);
+	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment
+	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
+	// loading into another host's) isn't judged by it (LootSync::SessionRule).
+	void OnSessionLeft();
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
 	// it (kept in the save). Session moves it through loads, hellos and welcomes with SessionSteps.
@@ -52,6 +62,10 @@ namespace WorldSync
 
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
+	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
+	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
+	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
+	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
@@ -63,7 +77,8 @@ namespace WorldSync
 	// Player a_from took a_damage (a fraction of the maximum) off their copy of an NPC, their hit numbered a_seq: taken off
 	// here if our game runs it (its health then goes to everyone, HealthShare), held until it can be, or refused; each
 	// numbered one is answered (Protocol::DamageAnswer, DamageHold).
-	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq = 0, std::uint32_t a_from = 0);
+	// a_byKind and a_by: whose blow it was in the sender's game (Protocol::ActorHealth::byKind): their player's, or an NPC's their game runs.
+	void ApplyRemoteDamage(std::uint32_t a_refId, float a_damage, std::uint32_t a_seq = 0, std::uint32_t a_from = 0, Protocol::BlowBy a_byKind = Protocol::BlowBy::kPlayer, std::uint32_t a_by = 0);
 	// The answer to a damage of ours on a copy (CopyWatch): applied, or refused and given back.
 	void OnDamageAnswer(const Protocol::DamageAnswer& a_answer);
 	// Who runs these NPCs (as NpcSync is told). When we host, one another player's game runs that is dead
@@ -99,6 +114,9 @@ namespace WorldSync
 	// waiting for it go in on the main thread's next frame, as when it loads (LootSync::Loot::Opened), not at the slow
 	// sweep's turn: a chest our game held without its inventory makes its roll as it is opened.
 	void OnMenuShown(RE::ObjectRefHandle a_container);
+	// Whether our player's container menu is open on a_refId, or on one whose handle isn't read yet (a frame after it shows).
+	// Main thread. DeathDrops holds a body's put-back while it is looted: the menu lists its drop as an entry of its own.
+	[[nodiscard]] bool ContainerMenuOn(std::uint32_t a_refId);
 	void ApplyRemotePickup(std::uint32_t a_refId);
 	void ApplyRemoteRefState(const Protocol::RefState& a_state);
 
@@ -110,6 +128,19 @@ namespace WorldSync
 	// now, while the world they were made in stands, and what is the session's joins what TakeOutgoing
 	// returns (ahead of a load's request, so the server numbers it before answering).
 	void FlushLoot();
+
+	// WorkshopSync is about to remove our copy of a container someone built: what it shows of the session's loot of the piece
+	// comes out of it first (that is in the piece, in its builder's game), so only our player's own things go to their pockets.
+	// False when what in it is our player's can't be known (BuiltHolders::Book::Unsure): nothing in it is to go to them.
+	[[nodiscard]] bool CopyGoing(std::uint32_t a_local);
+
+	// The server refused a move of ours at a container a player built (a StorageRefusal naming its builder: the piece is
+	// gone, or the move was past a limit): it is undone, in the book of a copy and in our player's inventory, or in our own
+	// piece (LootSync's BuiltRefused). Main thread.
+	void OnBuiltRefused(const Protocol::StorageRefusal& a_refusal);
+	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
+	// container a player built among them is undone the same way, as it never went. Main thread.
+	void Unsent(std::span<const std::uint8_t> a_packet);
 
 	// A put (a_count > 0) or a take (< 0) of ours at a workbench shared storage watches that the container watcher didn't
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out

@@ -1,0 +1,8 @@
+F4SE runtime: initialize (version = 0.7.9 010B0F00 01DD839C52C9D910, os = 6.2 (9200))
+imagebase = 00007FF6151D0000
+reloc mgr imagebase = 00007FF6151D0000
+plugin directory = C:\Games\Fallout 4\Data\F4SE\Plugins\
+scanning plugin directory C:\Games\Fallout 4\Data\F4SE\Plugins\
+checking plugin F4Multiplayer.dll
+plugin F4Multiplayer.dll (00000000  00000000) couldn't load plugin 126 (handle 0)
+init complete

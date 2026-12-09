@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "Protocol.h"
+#include "ModVersions.h"
 #include "SourceTree.h"
 #include "Text.h"
 
@@ -290,8 +291,44 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "session.kicked", {}, "Multiplayer: the host removed you from the session" },
 		{ "session.banned", {}, "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", {}, "Multiplayer: disconnected" },
-		{ "session.hosting_cant_join", {}, "Multiplayer: you're hosting. Set bHost = false to join friends." },
-		{ "session.host_waits_for_world", {}, "Multiplayer: this game hosts once you're in the world (bHost). Stop hosting in the menu to join friends." },
+		{ "session.direct_failed", {}, "Multiplayer: joining by address could not be opened. Friends can still join through Steam." },
+		{ "menu.direct", { { "state", "On" } }, "Join by address: On" },
+		{ "menu.direct_confirm", { { "port", 7779 } }, "Friends will also be able to join with your address, on your network or over the internet if you forward UDP port 7779. Anyone who can reach that port can try to join, so a password is set. The password is never sent as typed, and you let each friend in by hand. Windows may ask to let Fallout 4 through its firewall: allow it. Friends already in your game stay." },
+		{ "menu.direct_turn_on", {}, "Turn on" },
+		{ "menu.direct_off_confirm", {}, "Friends who joined by address are dropped. Friends who joined through Steam stay." },
+		{ "menu.direct_turn_off", {}, "Turn off" },
+		{ "menu.hosting_direct", { { "address", "192.0.2.10" }, { "port", 7779 } }, "Friends on your network join at 192.0.2.10:7779. Over the internet they need your public address (your router shows it) and UDP port 7779 forwarded." },
+		{ "menu.hosting_direct_noaddr", { { "port", 7779 } }, "Joining by address is on (UDP port 7779), but this PC's network address was not found." },
+		{ "menu.direct_no_password", {}, "No password: anyone who can reach this port can join." },
+		{ "reject.join_refused", {}, "The host didn't let you in" },
+		{ "reject.join_timeout", {}, "The host didn't answer in time. Try again later." },
+		{ "reject.too_many", {}, "Too many wrong passwords from your address. Try again in a few minutes." },
+		{ "session.join_waiting", {}, "Multiplayer: waiting for the host to let you in" },
+		{ "session.join_asks", { { "name", "Bob" } }, "Multiplayer: Bob wants to join by address. Open Host controls to let them in or turn them away." },
+		{ "menu.join_asks", { { "n", 2 } }, "Waiting to join: 2" },
+		{ "menu.join_ask", { { "name", "Bob" } }, "Bob wants to join by address." },
+		{ "menu.join_let_in", { { "name", "Bob" } }, "Let Bob in" },
+		{ "menu.join_refuse", { { "name", "Bob" } }, "Turn Bob away" },
+		{ "menu.join_pick", {}, "Someone is waiting for you to let them in. Choose who:" },
+		{ "menu.join_nobody", {}, "Nobody is waiting to join." },
+		{ "menu.allow_row_all", {}, "Allowed addresses: every address" },
+		{ "menu.allow_row_n", { { "n", 2 } }, "Allowed addresses: 2" },
+		{ "menu.allow_hint", {}, "Which addresses can join by address. Steam friends and this PC can always join." },
+		{ "menu.allow_page_all", {}, "Every address can join by address. Add one to let only the addresses on the list join." },
+		{ "menu.allow_page_n", { { "n", 2 } }, "Only the addresses on this list (2) can join by address; this PC always can. Players already in stay. A home address can change: if a friend can't join, ask for their address again." },
+		{ "menu.allow_add", {}, "Add an address" },
+		{ "menu.allow_add_hint", {}, "An IPv4 address like 203.0.113.7, or a range like 198.51.100.0/24. The first one turns the list on: then only the addresses on it can join by address." },
+		{ "menu.allow_add_button", {}, "Add to the list" },
+		{ "menu.allow_bad", {}, "That is not an IPv4 address or range. Type one like 203.0.113.7 or 198.51.100.0/24." },
+		{ "menu.allow_remove", { { "address", "203.0.113.x" } }, "Remove 203.0.113.x" },
+		{ "menu.allow_off", {}, "Let every address join" },
+		{ "menu.allow_off_confirm", {}, "Turn the list off? Then every address can join by address again. Players already in stay." },
+		{ "menu.allow_off_button", {}, "Turn the list off" },
+		{ "session.hosting_cant_join", { { "key", "F1" } }, "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the F1 menu first." },
+		{ "session.host_waits_for_world", { { "key", "F1" } }, "Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the F1 menu, or set bHost = false." },
+		{ "session.host_off_unfinished", { { "key", "F1" } }, "Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the F1 menu to host." },
+		{ "session.call_guard", { { "call", "ws2_32.dll!select (r13)" } }, "Multiplayer: something loaded in the game broke a call into Windows or Steam (ws2_32.dll!select (r13)); the mod repaired it. If the game crashes when hosting or joining, the mod's log names what hooks that call." },
+		{ "session.host_off_after_crash", { { "key", "F1" } }, "Multiplayer: the game crashed last time while hosting with nobody else in, so this game won't host on its own. Pick Host a session in the F1 menu to host." },
 		{ "session.joining_friend", {}, "Multiplayer: joining your friend's game" },
 		{ "session.no_steam", {}, "Multiplayer: Steam isn't available" },
 		{ "session.host_other_session", {}, "Multiplayer: the host is in another session now (another character, or a fresh start); join again from the menu to play in it" },
@@ -303,9 +340,12 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "host.err_opening", {}, "you can host once you're out of Vault 111" },
 		{ "host.err_opening_unnamed", {}, "you can host once your new character has a name" },
 		{ "host.err_port", { { "port", 7779 } }, "could not host on port 7779" },
+		{ "host.err_allowed", {}, "none of the allowed addresses (sAllowedAddresses in F4Multiplayer.ini) can be read: correct them, or leave the setting empty to let every address join" },
 		{ "world.history_full", { { "percent", 85 } }, "Multiplayer: the session's shared history is 85% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)" },
 		{ "reject.not_client", {}, "Not an F4Multiplayer client" },
-		{ "reject.version", { { "server", 31 }, { "you", 30 } }, "Version mismatch: server uses protocol 31, you have 30. Install the same mod version." },
+		{ "reject.version_older", { { "host", "0.22" }, { "you", "0.23.1" } }, "The host has F4Multiplayer 0.22 and you have 0.23.1. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
+		{ "reject.version_older_unknown", { { "you", "0.23.1" } }, "The host has an older F4Multiplayer than your 0.23.1. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
+		{ "reject.version_newer", { { "host", "0.24.0" }, { "you", "0.23.1" } }, "The host has F4Multiplayer 0.24.0 and you have 0.23.1. Both players need the same version: update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
 		{ "reject.password", {}, "Wrong password" },
 		{ "reject.host_not_ready", {}, "The host isn't in the game yet" },
 		{ "reject.full", {}, "Server is full" },
@@ -349,6 +389,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "party.ping_here", {}, "over here!" },
 		{ "party.ping_you", {}, "you" },
 		{ "party.ping_something", {}, "something" },
+		{ "talk.busy", { { "npc", "Codsworth" }, { "player", "Sam" } }, "Codsworth is talking to Sam" },
 		{ "party.where", { { "player", "Sam" }, { "where", "240 m NE" } }, "Sam: 240 m NE" },
 		{ "party.no_emote_armor", {}, "No emotes in power armor" },
 		{ "party.friends_frame", { { "player", "Sam" } }, "This is Sam's power armor. Once it is parked you can get in to borrow it, but its pieces stay theirs." },
@@ -430,6 +471,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "rules.cooldown", { { "n", 5 } }, "a lethal hit within 5 s of a revive kills" },
 		{ "rules.out_of_combat", {}, "no helping up during a fight" },
 		{ "rules.save_on_down", {}, "an autosave when you go down" },
+		{ "rules.per_player_loot", {}, "each player finds their own loot" },
 		{ "map.discovered", { { "player", "Sam" }, { "place", "Diamond City" } }, "Sam discovered Diamond City" },
 		{ "quest.caught_up", { { "names", "Out of Time, When Freedom Calls" } }, "Caught up with your friends: Out of Time, When Freedom Calls" },
 		{ "quest.and_more", { { "n", 2 } }, "and 2 more" },
@@ -449,10 +491,12 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "quest.hostile_waiting", { { "quest", "Reunions" }, { "faction", "Children of Atom" } }, "Reunions is waiting: Children of Atom nearby" },
 		{ "quest.hostile_waiting_quest", { { "quest", "Reunions" } }, "Reunions is waiting: its people are nearby" },
 		{ "quest.a_friend", {}, "a friend" },
+		{ "quest.board_waiting", { { "quest", "Shadow of Steel" }, { "player", "Sam" } }, "Shadow of Steel is waiting for you to board, as Sam did" },
 		{ "quest.hostile_companion", { { "player", "Sam" }, { "faction", "Brotherhood of Steel" }, { "companion", "Paladin Danse" } }, "Sam's choice turns Brotherhood of Steel on you: Paladin Danse leaves you, as the game's kick-out has it" },
 		{ "quest.hostile_companion_unnamed", { { "player", "Sam" }, { "companion", "Paladin Danse" } }, "Sam's choice turns a faction on you: Paladin Danse leaves you, as the game's kick-out has it" },
 		{ "quest.a_companion", {}, "your companion" },
 		{ "workshop.rescued", {}, "What you kept in a friend's container is in your inventory" },
+		{ "workshop.putaway", {}, "Your own pieces that the host's settlement already shows are hidden for this session. They come back when it ends." },
 		{ "workshop.shared.built", {}, "Built as the host's piece: on their grid, in their settlement" },
 		{ "workshop.shared.wired", {}, "Wired on the host's grid" },
 		{ "workshop.shared.not_owned", {}, "This isn't a settlement the host owns: the piece is your own" },
@@ -463,6 +507,8 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "workshop.shared.wire_refused", {}, "That wire couldn't be strung on the host's grid" },
 		{ "workshop.shared.wire_no_piece", {}, "The host's game has no such piece to wire: string it again once the host is near" },
 		{ "workshop.shared.wire_mixed", {}, "A wire from the host's piece can only go to another of the host's pieces here" },
+		{ "workshop.shared.wire_already", {}, "Those two are wired already on the host's grid" },
+		{ "workshop.shared.wire_no_end", {}, "One end of that wire takes no wire in the host's game" },
 		{ "workshop.shared.no_grab", {}, "That's the host's piece: you can wire it here, not move it" },
 		{ "workshop.shared.no_answer", {}, "The host's game didn't answer in time: the piece is your own" },
 		{ "workshop.shared.pending", {}, "The host's game is building this: wait a moment" },
@@ -521,6 +567,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "workshop.shared.transfer_not_hosts", {}, "That settler isn't one of the host's: it can't be sent to the host's settlements" },
 		{ "workshop.shared.transfer_off", {}, "The host doesn't let friends send its settlers" },
 		{ "workshop.shared.transfer_host_away", {}, "The host's game isn't at this settlement: its settlers can't be sent now" },
+		{ "workshop.shared.send_theirs", {}, "That NPC is another player's: only their game can send it to a settlement" },
 		{ "drops.container_hint", {}, "Weapons and armor you put in a container stay in your game only. To give one to a friend, drop it near them" },
 		{ "drops.not_given", {}, "Friends can't pick this item up: it stays on the ground in your game only" },
 		{ "drops.taken_first", {}, "A friend picked it up first" },
@@ -594,6 +641,13 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.about", {}, "About" },
 		{ "menu.release_notes", {}, "Release notes" },
 		{ "menu.about_missing", {}, "The about text is missing: about.txt isn't in Data/F4SE/Plugins/F4Multiplayer." },
+		{ "menu.bug_report", {}, "Write a bug report" },
+		{ "menu.bug_report_hint", {}, "One file to attach to a bug report on GitHub: your logs and crash reports, with names, Steam IDs, addresses and your Windows user name taken out." },
+		{ "report.written", { { "file", "F4Multiplayer-report-2026-11-29_10-15-00.txt" } },
+			"Multiplayer: bug report written: F4Multiplayer-report-2026-11-29_10-15-00.txt, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE). Attach that one file to your bug report." },
+		{ "report.after_problem", { { "file", "F4Multiplayer-report-2026-11-29_10-15-00.txt" } },
+			"Multiplayer: the game crashed or froze, so a bug report is ready to attach: F4Multiplayer-report-2026-11-29_10-15-00.txt, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE)." },
+		{ "report.failed", {}, "Multiplayer: the bug report couldn't be written (F4Multiplayer.log says why)" },
 		{ "mpmenu.back", {}, "BACK" },
 		{ "menu.host", {}, "Host a session" },
 		{ "menu.join", {}, "Join a friend" },
@@ -623,6 +677,18 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 			"No Steam friends are hosting now (3/12 online, 1 in Fallout 4).\nA host shows up here only when Steam shows them playing Fallout 4 (their profile must say so): start the game through Steam with F4SE as the launcher, and set the profile's Game details to Friends Only or Public.\nOtherwise the host can invite you from the Steam overlay (Shift+Tab), or pick Join Game on them in your friends list." },
 		{ "menu.ini_address", { { "address", "1.2.3.4" } }, "Address from the ini: 1.2.3.4" },
 		{ "menu.connecting_hud", { { "address", "1.2.3.4" } }, "Multiplayer: connecting to 1.2.3.4" },
+		{ "session.no_answer", { { "port", 7779 } }, "Multiplayer: no answer from that address. Check the address, that the host is hosting, and that their firewall and router let UDP port 7779 in. Trying again." },
+		{ "session.bad_name", {}, "Multiplayer: the name could not be found. Check the spelling." },
+		{ "menu.join_by_address", {}, "Join by address" },
+		{ "menu.addr_page", {}, "Join a host on your network, or one who gave you their address. Friends on Steam are easier: use the list before this. Addresses show with their last part hidden, until you hold the show button." },
+		{ "menu.addr_type", {}, "Type an address" },
+		{ "menu.addr_hint", {}, "Type the host's address, or press Ctrl+V to paste it. Add :port only if the host changed it." },
+		{ "menu.addr_join", {}, "Join" },
+		{ "menu.addr_bad", {}, "That is not an address. Use numbers like 192.0.2.10 or a name, and :port only if the host changed it." },
+		{ "menu.addr_pasted_bad", {}, "The clipboard does not hold an address." },
+		{ "menu.addr_forget", {}, "Forget these addresses" },
+		{ "menu.addr_show", {}, "Show the addresses (hold)" },
+		{ "menu.type_password", {}, "Type the host's password" },
 		{ "menu.setting_button", { { "name", "Voice chat" }, { "state", "On" } }, "Voice chat: On" },
 		{ "menu.setting_line", { { "name", "Voice chat" }, { "state", "On" }, { "what", "hold the voice key to talk to friends" } }, "Voice chat: On (hold the voice key to talk to friends)" },
 		{ "menu.settings_saved", {}, "Changes are saved to F4Multiplayer.ini." },
@@ -642,6 +708,12 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.fast_loading_what", {}, "vsync off during loading screens" },
 		{ "menu.lend_power_armor", {}, "Lend power armor" },
 		{ "menu.lend_power_armor_what", {}, "friends may borrow your parked power armor" },
+		{ "menu.per_player_loot", {}, "Per-player loot" },
+		{ "menu.per_player_loot_what", {}, "everyone loots chests, corpses and loose items on their own; quests, doors, kills and drops still sync (host's setting, from the next session hosted)" },
+		{ "menu.vats_skips_friends", {}, "VATS skips friends" },
+		{ "menu.vats_skips_friends_what", {}, "VATS never targets a friend's character" },
+		{ "menu.vats_skips_companions", {}, "VATS skips friends' companions" },
+		{ "menu.vats_skips_companions_what", {}, "VATS never targets a friend's companion, unless it is hostile to you" },
 		{ "menu.session_options", {}, "Session options" },
 		{ "menu.session_options_what", {}, "The rules of a session you host. Everyone in it plays by them, from the next session you host." },
 		{ "menu.mods", { { "n", 3 } }, "Compare mods (3)" },
@@ -700,6 +772,134 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "mods.order", {}, "In another place in your load order (no need to change these):" },
 		{ "mods.light_here", { { "name", "A.esp" } }, "A.esp (light in your game, full in the host's)" },
 		{ "mods.full_here", { { "name", "A.esp" } }, "A.esp (full in your game, light in the host's)" },
+		{ "startup.title", {}, "F4Multiplayer is off" },
+		{ "startup.old_gen", { { "need", "1.11.240" }, { "have", "1.10.163" } },
+			"F4Multiplayer needs Fallout 4 1.11.240 (the next-gen update), and this game is 1.10.163, the old-gen version (a downgraded game?). The mod is off for this launch. Update Fallout 4 in Steam, with the F4SE and the Address Library file made for 1.11.240, or remove F4Multiplayer." },
+		{ "startup.older_game", { { "need", "1.11.240" }, { "have", "1.11.191" } },
+			"F4Multiplayer needs Fallout 4 1.11.240, and this game is 1.11.191. The mod is off for this launch. Update Fallout 4 in Steam to 1.11.240, with the F4SE and the Address Library file made for it." },
+		{ "startup.newer_game", { { "need", "1.11.240" }, { "have", "1.11.250" } },
+			"F4Multiplayer needs Fallout 4 1.11.240, and this game is 1.11.250, newer than this F4Multiplayer knows. The mod is off for this launch. Look for an F4Multiplayer update on the Nexus Files tab." },
+		{ "startup.no_library", { { "need", "1.11.240" }, { "file", "version-1-11-240-0.bin" } },
+			"F4Multiplayer needs the Address Library for F4SE Plugins, its file for Fallout 4 1.11.240: version-1-11-240-0.bin is not in Data\\F4SE\\Plugins. The mod is off for this launch. Install the Address Library's file for 1.11.240 (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_other", { { "need", "1.11.240" }, { "file", "version-1-11-240-0.bin" }, { "have", "1.11.191" } },
+			"F4Multiplayer needs the Address Library's file for Fallout 4 1.11.240 (version-1-11-240-0.bin), but Data\\F4SE\\Plugins has it only for 1.11.191. The mod is off for this launch. Install the Address Library's file for 1.11.240 (enable and deploy it in your mod manager), then start the game again." },
+		{ "startup.library_damaged", { { "need", "1.11.240" }, { "file", "version-1-11-240-0.bin" } },
+			"The Address Library file version-1-11-240-0.bin in Data\\F4SE\\Plugins is cut off or empty. F4Multiplayer is off for this launch. Download the Address Library's file for 1.11.240 again, then start the game again." },
+		{ "startup.see_log", {}, "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
+		{ "menu.session_options_joined", {}, "You are in a friend's session: their rules are the ones in play. These are yours, for a session you host." },
+		{ "menu.group_seeing", {}, "Friends you see" },
+		{ "menu.group_voice", {}, "Voice" },
+		{ "menu.group_together", {}, "Playing together" },
+		{ "menu.group_sharing", {}, "Sharing" },
+		{ "menu.group_game", {}, "Game" },
+		{ "menu.group_session", {}, "Session and story" },
+		{ "menu.group_combat", {}, "Combat and enemies" },
+		{ "menu.group_down", {}, "Down and revive" },
+		{ "menu.group_loot", {}, "Loot and settlements" },
+		{ "menu.no_limit", {}, "No limit" },
+		{ "menu.per_fight", {}, "Per fight" },
+		{ "menu.everywhere", {}, "Everywhere" },
+		{ "menu.level_average", {}, "Average" },
+		{ "menu.level_highest", {}, "Highest" },
+		{ "menu.level_host", {}, "Host's" },
+		{ "menu.level_own", {}, "Each their own" },
+		{ "menu.name_character", {}, "Character's name" },
+		{ "menu.name_steam", {}, "Steam name" },
+		{ "menu.lang_game", {}, "The game's language" },
+		{ "menu.friend_faces", {}, "Friends' faces" },
+		{ "menu.friend_faces_what", {}, "friends' characters wear their own face (from your next session)" },
+		{ "menu.grenade_in_hand", {}, "Grenades in hand" },
+		{ "menu.grenade_in_hand_what", {}, "a friend's grenade is seen in their hand as they throw it" },
+		{ "menu.shot_trails", {}, "Friends' shot trails" },
+		{ "menu.shot_trails_what", {}, "a friend's bullets and laser beams are seen in flight; they do no damage" },
+		{ "menu.friends_on_map", {}, "Friends on the map" },
+		{ "menu.friends_on_map_what", {}, "friends on the Pip-Boy's maps" },
+		{ "menu.friends_on_map_names", {}, "Names on the map" },
+		{ "menu.friends_on_map_names_what", {}, "friends' names beside them on the Pip-Boy's maps" },
+		{ "menu.map_scale", {}, "Scale on the map" },
+		{ "menu.map_scale_what", {}, "how big friends' marks and names are on the Pip-Boy's maps" },
+		{ "menu.open_mic", {}, "Open mic" },
+		{ "menu.open_mic_what", {}, "send your voice whenever you speak, without holding the key" },
+		{ "menu.voice_range", {}, "Hearing range" },
+		{ "menu.voice_range_what", {}, "how far away you still hear a friend's voice" },
+		{ "menu.put_away", {}, "Put away my pieces" },
+		{ "menu.put_away_what", {}, "at the host's settlements, your own pieces built before the session are hidden while it lasts" },
+		{ "menu.put_away_walk", {}, "Walk through put-away pieces" },
+		{ "menu.put_away_walk_what", {}, "put-away pieces lose their collision too, so loose items on them may fall (from your next session)" },
+		{ "menu.hide_tutorials", {}, "Hide tutorial hints" },
+		{ "menu.hide_tutorials_what", {}, "the game's help messages stay hidden in a session" },
+		{ "menu.sync_quests", {}, "Share quests" },
+		{ "menu.sync_quests_what", {}, "quest progress is shared with friends; everyone in the session needs this on" },
+		{ "menu.shared_radiants", {}, "Share radiant quests" },
+		{ "menu.shared_radiants_what", {}, "the factions' repeatable jobs are shared too; everyone in the session needs this on" },
+		{ "menu.share_map", {}, "Share map locations" },
+		{ "menu.share_map_what", {}, "places a friend discovers show on your map, ready for fast travel" },
+		{ "menu.sync_time", {}, "Host's time and weather" },
+		{ "menu.sync_time_what", {}, "your game follows the host's time of day and weather" },
+		{ "menu.xp_share", {}, "Share of friends' XP" },
+		{ "menu.xp_share_what", {}, "how much of a friend's kill XP you also get" },
+		{ "menu.run_in_background", {}, "Run in background" },
+		{ "menu.run_in_background_what", {}, "in a session, your game keeps running when you alt-tab" },
+		{ "menu.player_name", {}, "Your name" },
+		{ "menu.player_name_what", {}, "the name friends see; a name of your own is written in the ini" },
+		{ "menu.language", {}, "Language" },
+		{ "menu.language_what", {}, "the language of the mod's texts (from the next start of the game)" },
+		{ "menu.max_players", {}, "Players" },
+		{ "menu.max_players_what", {}, "how many can be in the session, you included (host's setting, from the next session hosted)" },
+		{ "menu.save_session", {}, "Keep the session" },
+		{ "menu.save_session_what", {}, "the shared world is saved and carried on the next time you host this character (host's setting, from the next session hosted)" },
+		{ "menu.real_time_vats", {}, "Real-time VATS" },
+		{ "menu.real_time_vats_what", {}, "VATS doesn't slow the world down in a session (host's setting, from the next session hosted)" },
+		{ "menu.group_vats", {}, "Group VATS slowdown" },
+		{ "menu.group_vats_what", {}, "while anyone is in VATS, everyone's game slows down together (host's setting, from the next session hosted)" },
+		{ "menu.group_vats_speed", {}, "Group VATS speed" },
+		{ "menu.group_vats_speed_what", {}, "how fast the world runs then, in percent of normal (host's setting, from the next session hosted)" },
+		{ "menu.npc_level", {}, "Enemy level" },
+		{ "menu.npc_level_what", {}, "whose level leveled enemies are rolled at (host's setting, from the next session hosted)" },
+		{ "menu.legendary", {}, "Legendary chance" },
+		{ "menu.legendary_what", {}, "whose difficulty sets the chance of a legendary enemy (host's setting, from the next session hosted)" },
+		{ "menu.group_difficulty", {}, "Group difficulty" },
+		{ "menu.group_difficulty_what", {}, "enemies are this much tougher for each player beyond the first (host's setting, from the next session hosted)" },
+		{ "menu.catch_up_xp", {}, "Catch-up XP" },
+		{ "menu.catch_up_xp_what", {}, "a player below the group's average level earns this much more XP for each level behind (host's setting, from the next session hosted)" },
+		{ "menu.revive", {}, "Revive" },
+		{ "menu.revive_what", {}, "a lethal hit knocks you down and a friend can help you up (host's setting, from the next session hosted)" },
+		{ "menu.bleed_out", {}, "Bleed-out time" },
+		{ "menu.bleed_out_what", {}, "how long a downed player waits for help (host's setting, from the next session hosted)" },
+		{ "menu.help_seconds", {}, "Time to help up" },
+		{ "menu.help_seconds_what", {}, "how long a friend must stay next to a downed player (host's setting, from the next session hosted)" },
+		{ "menu.revive_health", {}, "Health when helped up" },
+		{ "menu.revive_health_what", {}, "in percent of the player's maximum (host's setting, from the next session hosted)" },
+		{ "menu.max_revives", {}, "Revive limit" },
+		{ "menu.max_revives_what", {}, "how many times one player can be helped up per fight, or per limit window (host's setting, from the next session hosted)" },
+		{ "menu.revive_window", {}, "Limit window" },
+		{ "menu.revive_window_what", {}, "the time the revive limit counts over (host's setting, from the next session hosted)" },
+		{ "menu.revive_cooldown", {}, "Revive cooldown" },
+		{ "menu.revive_cooldown_what", {}, "just helped up, a lethal hit within this time kills (host's setting, from the next session hosted)" },
+		{ "menu.revive_out_of_combat", {}, "Help only out of combat" },
+		{ "menu.revive_out_of_combat_what", {}, "friends can help you up only while they are not fighting (host's setting, from the next session hosted)" },
+		{ "menu.downed_crawl", {}, "Crawl while down" },
+		{ "menu.downed_crawl_what", {}, "experimental: a downed player crawls slowly with the movement keys (host's setting, from the next session hosted)" },
+		{ "menu.save_on_down", {}, "Save when downed" },
+		{ "menu.save_on_down_what", {}, "everyone's game autosaves as they go down, so a death loads that moment (host's setting, from the next session hosted)" },
+		{ "menu.container_gifts", {}, "Gifts in containers" },
+		{ "menu.container_gifts_what", {}, "experimental: a weapon or armor put in a container can be taken once by any friend (host's setting, from the next session hosted)" },
+		{ "menu.shared_storage", {}, "Shared storage" },
+		{ "menu.shared_storage_what", {}, "experimental: containers in homes and settlements have one copy for everyone, the host's (host's setting, from the next session hosted)" },
+		{ "menu.shared_workshop", {}, "Shared workshop" },
+		{ "menu.shared_workshop_what", {}, "at the host's settlements, what friends build becomes the host's piece, on the host's power grid (host's setting, from the next session hosted)" },
+		{ "menu.shared_workshop_edit", {}, "Friends scrap and store" },
+		{ "menu.shared_workshop_edit_what", {}, "with the shared workshop, friends may also scrap, store and repair the host's pieces (host's setting, from the next session hosted)" },
+		{ "menu.share_guest_builds", {}, "Friends' earlier building" },
+		{ "menu.share_guest_builds_what", {}, "what friends built in their own saves before joining shows up too (host's setting, from the next session hosted)" },
+		{ "menu.shared_attacks", {}, "Shared settlement attacks" },
+		{ "menu.shared_attacks_what", {}, "an attack on one of the host's settlements is the host's alone, seen by friends (host's setting, at once)" },
+		{ "menu.option_now", { { "option", "45 s" } }, "45 s (now)" },
+		{ "menu.unit_seconds", { { "n", 45 } }, "45 s" },
+		{ "menu.unit_minutes", { { "n", 15 } }, "15 min" },
+		{ "menu.unit_percent", { { "n", 30 } }, "30%" },
+		{ "menu.unit_meters", { { "n", 60 } }, "60 m" },
+		{ "menu.unit_times", { { "n", "1.5" } }, "x1.5" },
 	};
 
 	English english;
@@ -727,7 +927,7 @@ TEST("text: a server's refusals read in the player's language, and a changed ser
 		"Wrong password",
 		"The host isn't in the game yet",
 		"Server is full",
-		"Version mismatch: server uses protocol 31, you have 30. Install the same mod version.",
+		std::string{ Protocol::REJECT_JOIN_REFUSED },
 		Protocol::LoadOrderDifference({ "Fallout4.esm", "Evil.esp", "Mine.esp" }, { "Fallout4.esm", "Theirs.esp" }),
 		Protocol::LoadOrderDifference({ "Fallout4.esm", "A.esp", "B.esp" }, { "Fallout4.esm", "B.esp", "A.esp" }),
 		Protocol::LoadOrderDifference({ "Fallout4.esm", "ccbgsfo4044-hellfirepowerarmor.esl" }, {}),
@@ -736,21 +936,17 @@ TEST("text: a server's refusals read in the player's language, and a changed ser
 		std::string{ Protocol::REJECT_BANNED },
 		std::string{ Protocol::REJECT_LOCKED },
 	};
-	// In English nothing changes: the text is the server's, byte for byte.
+	// In English nothing changes: the text is the server's, byte for byte (a version mismatch is the next test's).
 	for (const auto& reason : sent) {
-		CHECK(Text::Reject(reason) == reason);
+		CHECK(Text::Reject(reason, "") == reason);
 	}
 	// In another language the parts this client knows are translated, the plugin names and numbers stay.
 	Text::Use("de", Text::Parse(
 		"reject.password = Falsches Passwort\n"
-		"reject.version = Versionskonflikt: Server {server}, du {you}.\n"
 		"reject.order = Deine Ladereihenfolge ist anders.\n"
 		"reject.order_all = Alle brauchen dieselben Mods.\n"));
 	CHECK(Text::Reject("Wrong password") == "Falsches Passwort");
 	CHECK(Text::Reject("Server is full") == "Server is full");  // no German text: the English
-	CHECK(Text::Reject(sent[4]) == "Versionskonflikt: Server 31, du 30.");
-	CHECK(Text::Reject("Version mismatch: server uses protocol x, you have 30. Install the same mod version.") ==
-		  "Version mismatch: server uses protocol x, you have 30. Install the same mod version.");
 	CHECK(Text::Reject(sent[5]) == "Deine Ladereihenfolge ist anders.");
 	CHECK(Text::Reject(sent[7]) == "Deine Ladereihenfolge ist anders. Alle brauchen dieselben Mods.");
 	// No German text for the texture sentence: it stays English.
@@ -814,7 +1010,8 @@ TEST("text: every language file holds only the mod's keys, with the placeholders
 		// Pip-Boy and the "Multiplayer:" of a server's notice.
 		if (file.stem() != "en" && file.stem() != "en-gb") {
 			for (const auto& [key, translated] : table) {
-				static const std::set<std::string_view> KEPT = { "mainmenu.entry", "menu.hc_password_button", "menu.kb_ping", "party.ping_info", "party.tag_pipboy", "session.notice" };
+				static const std::set<std::string_view> KEPT = { "mainmenu.entry", "menu.hc_password_button", "menu.kb_ping", "party.ping_info", "party.tag_pipboy", "session.notice",
+					"talk.busy" /* English in every file until translated (0.23.0) */ };
 				if (key.starts_with("key.") || KEPT.contains(key)) {
 					continue;
 				}
@@ -1046,4 +1243,73 @@ TEST("text: the package script ships no settings file, and the install guide nam
 	CHECK(package.find("-Filter 'F4Multiplayer.ini'") != std::string::npos);  // and it refuses a package that holds one
 	const auto guide = SourceTree::Read(*root / "dist" / "INSTALL.md");
 	CHECK(guide.find("F4Multiplayer_lang_") != std::string::npos);
+}
+
+TEST("text: a version mismatch names mod versions, never a number, and says who updates")
+{
+	English english;
+	const std::string hostUpdates = "Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins.";
+	const std::string youUpdate = "Both players need the same version: update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins.";
+	// A server from 0.24.0 on names both versions; the client shows its own text for them.
+	CHECK(Text::Reject(VersionCheck::Refusal(true, "0.24.1", "0.25.0"), "0.25.0") == "The host has F4Multiplayer 0.24.1 and you have 0.25.0. " + hostUpdates);
+	CHECK(Text::Reject(VersionCheck::Refusal(false, "1.0.2", "0.24.3"), "0.24.3") == "The host has F4Multiplayer 1.0.2 and you have 0.24.3. " + youUpdate);
+	// The English of the same, for the log.
+	CHECK(Text::Reject(VersionCheck::Refusal(false, "1.0.2", "0.24.3"), "0.24.3", true) == "The host has F4Multiplayer 1.0.2 and you have 0.24.3. " + youUpdate);
+
+	// A server at 0.23 or older says numbers: the host has the older version (ours is above all of them), named by the table.
+	const auto refusal = [](int a_server, int a_you) {
+		return std::format("Version mismatch: server uses protocol {}, you have {}. Install the same mod version.", a_server, a_you);
+	};
+	CHECK(Text::Reject(refusal(86, Protocol::HELLO_NUMBER), "0.24.0") == "The host has F4Multiplayer 0.23 and you have 0.24.0. " + hostUpdates);
+	CHECK(Text::Reject(refusal(62, Protocol::HELLO_NUMBER), "0.24.0") == "The host has F4Multiplayer 0.13.0 to 0.15.1 and you have 0.24.0. " + hostUpdates);
+	// A number older than the table's first line, or one no release used: the host's is just "older".
+	CHECK(Text::Reject(refusal(30, Protocol::HELLO_NUMBER), "0.24.0") == "The host has an older F4Multiplayer than your 0.24.0. " + hostUpdates);
+	CHECK(Text::Reject(refusal(80, Protocol::HELLO_NUMBER), "0.24.0") == "The host has an older F4Multiplayer than your 0.24.0. " + hostUpdates);
+	// Whatever the text, no number of the protocol's reaches the player.
+	for (const auto& reason : { refusal(86, 87), refusal(30, 87), std::string{ "Version mismatch: server uses protocol x, you have 87. Install the same mod version." } }) {
+		const auto shown = Text::Reject(reason, "0.24.0");
+		CHECK(shown.find("87") == std::string::npos);
+		CHECK(shown.find("protocol") == std::string::npos);
+	}
+
+	// A language file's own text for a key goes over the English, with the same placeholders.
+	Text::Use("de", Text::Parse(
+		"reject.version_older = Der Host hat {host}, du {you}.\n"
+		"reject.version_newer = Der Host hat {host}, du {you}; aktualisiere.\n"));
+	CHECK(Text::Reject(refusal(85, Protocol::HELLO_NUMBER), "0.24.0") == "Der Host hat 0.22, du 0.24.0.");
+	CHECK(Text::Reject(VersionCheck::Refusal(true, "0.24.1", "0.25.0"), "0.25.0") == "Der Host hat 0.24.1, du 0.25.0.");
+	CHECK(Text::Reject(VersionCheck::Refusal(false, "0.25.0", "0.24.1"), "0.24.1") == "Der Host hat 0.25.0, du 0.24.1; aktualisiere.");
+	// ... and the log keeps the English.
+	CHECK(Text::Reject(VersionCheck::Refusal(true, "0.24.1", "0.25.0"), "0.25.0", true) == "The host has F4Multiplayer 0.24.1 and you have 0.25.0. " + hostUpdates);
+	// No German text for the unknown-host case: the English.
+	CHECK(Text::Reject(refusal(30, Protocol::HELLO_NUMBER), "0.24.0") == "The host has an older F4Multiplayer than your 0.24.0. " + hostUpdates);
+}
+
+TEST("text: the protocol numbers are frozen, every one a release used is named, and this build's version parses")
+{
+	// Since 0.24.0 the mod's version names the protocol: the table of numbers ends at the last one, 0.23's.
+	CHECK(ModVersions::NamesOf(Protocol::LAST_NUMBER) == "0.23");
+	CHECK(std::ranges::rbegin(ModVersions::TABLE)->protocol == Protocol::LAST_NUMBER);
+	CHECK(ModVersions::NamesOf(Protocol::HELLO_NUMBER).empty());
+	static_assert(Protocol::HELLO_NUMBER > Protocol::LAST_NUMBER);
+	CHECK(VersionCheck::Parse(Text::OwnVersion()).has_value());
+	CHECK(Text::OwnVersion() == VersionCheck::OWN);
+	std::uint32_t last = 0;
+	for (const auto& entry : ModVersions::TABLE) {
+		CHECK(entry.protocol > last);  // ascending, none twice
+		CHECK(!entry.versions.empty());
+		CHECK(entry.versions.size() <= VersionCheck::MAX_NAMED_LENGTH);  // fits a refusal
+		last = entry.protocol;
+	}
+}
+
+TEST("text: the version a refusal names as the player's own is the one xmake.lua sets")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root.has_value());
+	const auto lua = FileOf(*root / "xmake.lua");
+	const std::regex setVersion{ R"re(set_version\("([0-9.]+)"\))re" };
+	std::smatch match;
+	REQUIRE(std::regex_search(lua, match, setVersion));
+	CHECK(match[1].str() == std::string{ Text::OwnVersion() });
 }

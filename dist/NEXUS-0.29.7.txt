@@ -1,0 +1,3 @@
+Ghoul packs and other groups that wake up when someone walks in now show up in both games, not only the one that woke them.
+Sanctuary's beds, water, food and defense objectives stay done for both players once either game meets them, and Preston wraps the quest up in both games.
+If Ada or her caravan's robots are missing at the start of Automatron, the plugin log now says what happened to them. Please post your F4Multiplayer.log on our GitHub bug page if you see it.

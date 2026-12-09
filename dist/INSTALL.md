@@ -1,8 +1,8 @@
-﻿# F4Multiplayer: install and play
+# F4Multiplayer: install and play
 
 Four players by default; the host can allow more (`iMaxPlayers`, see [Settings](#settings)). Everyone needs:
 
-- Fallout 4 **1.11.240** on Steam
+- Fallout 4 **1.11.240**. The mod checks the game's version at start-up, not the store it came from. It is built and tested on the Steam version, and Steam brings invites, *Join Game*, the friends list and voice chat; without Steam you can still host and join by address (see [Playing without Steam](#playing-without-steam))
 - Windows, or Linux / Steam Deck through Proton (see [Linux and Steam Deck](#linux-and-steam-deck): start the game through Steam there)
 - [F4SE 0.7.9](https://www.nexusmods.com/fallout4/mods/42147?tab=files): copy `f4se_loader.exe` and `f4se_1_11_240.dll` next to `Fallout4.exe`
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327?tab=files) (1.11.240 file)
@@ -14,13 +14,15 @@ before playing; this is an alpha.
 
 Always start the game with F4SE (`f4se_loader.exe`, or your mod manager's F4SE launcher).
 
+The mod checks this at start-up. With another game version (the old-gen 1.10.163, a downgraded game, or a newer patch), or with a cut-off Address Library file, a box says what is wrong and the mod is off for that launch. Without the Address Library's file for 1.11.240 (`version-1-11-240-0.bin` in `Data\F4SE\Plugins`, deployed by your mod manager), F4SE itself says so before the mod loads ("address library needs to be updated") and turns the mod off. Either way F4SE may then ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. When the mod loads, the first lines of `F4Multiplayer.log` always name the game version, the F4SE version, the Address Library file and whether Steam is running.
+
 ## Linux and Steam Deck
 
-F4SE and this mod run under Proton, and a Linux player can play with Windows players (same mods, same load order).
+F4SE and this mod run under Proton, and a Linux player can play with Windows players (the same mods, in any order, as above).
 What matters is that **Steam starts the game**: Steam puts its overlay into a game only when Steam itself launches it.
 Started any other way (a mod manager running `f4se_loader.exe` straight in the Proton prefix, a "non-Steam game"
 shortcut), Shift+Tab, *Invite to Game* and the F1 menu's invite do nothing, and the game may not reach Steam at all
-(then nobody can join you, and you can't join anyone).
+(then only joining by address works: see [Playing without Steam](#playing-without-steam)).
 
 1. Install F4SE, the Address Library and this mod into the game folder as on Windows
    (`steamapps/common/Fallout 4`, with `Data/F4SE/Plugins/F4Multiplayer.dll`, the
@@ -61,9 +63,10 @@ Edit `Data\F4SE\Plugins\F4Multiplayer.ini`. The mod writes the file the first ti
 every setting at its default and a note on each (so it is not in the zip, and updating the mod never replaces it:
 your settings stay, and settings a new version adds are appended at the end at their defaults). In Vortex or Mod
 Organizer 2 the file is where the game's `Data\F4SE\Plugins` folder is for them (Vortex: the game's own folder; MO2:
-its `overwrite` folder). The file is read when the game starts: change it, then restart the game. The one exception
-is the F1 menu's *Settings* page: a switch there applies to your game at once and is saved to the file (for the host's
-rules, see below).
+its `overwrite` folder). The file is read when the game starts: change it, then restart the game. Most settings can
+instead be changed in the game, in the F1 menu's *Settings*: a change there is saved to the file and applies at once,
+unless the menu says it waits for your next session, the next start of the game or (the host's rules) the next
+session you host. See [In the F1 menu](#in-the-f1-menu) for which are there.
 
 If the mod can't write in `Data\F4SE\Plugins` (the folder or the file is read-only, or Windows keeps the game's
 folder from being written to), it still runs: every setting the file lacks, or all of them when there is no file, is
@@ -109,9 +112,11 @@ Russian and Ukrainian show on a game in any
 language: the game's fonts have Cyrillic letters, Ukrainian's і, ї, є and ґ included. Japanese and Chinese need the game itself in that language: an
 English game has no font for them and shows boxes instead (a friend's name written in them shows as boxes too). Arabic is not shipped: the game has no Arabic font and does not shape right-to-left text, so it waits for a font mod to be proven (a reviewed file is ready in the repository).
 
-Friends join through Steam: no ports, IP addresses or VPNs. Traffic goes through Steam's relays,
+Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Traffic goes through Steam's relays,
 so nobody sees anyone's IP address. Only Steam friends of the host (or players the host invites)
 can join. Optionally set the same `sPassword` for everyone.
+
+Without Steam, the host's game hosts on a UDP port instead and friends join by its address: see [Playing without Steam](#playing-without-steam).
 
 Friends may have other mods than you, or the same ones in another order: the mod matches what you
 share by plugin file name, so a reorder changes nothing. What comes from a mod only one of you has (an
@@ -120,22 +125,59 @@ mods differ (F1, *Compare mods*). To share a mod's content, everyone needs that 
 mod count as the same mod, so keep those the same. The host can list cosmetic plugins (textures, sounds,
 UI) in `sIgnoredPlugins` (comma-separated) so the joiner is not told about them.
 
+### In the F1 menu
+
+F1, *Settings* has a page for each group of your own settings, and *Session options* (a row of it) a page for each
+group of the host's rules. Each row shows its value: a row with two values flips when you choose it, one with more
+opens the list of its values. A value written in the ini by hand that the menu doesn't offer is shown as it is, until
+you pick another.
+
+- *Friends you see*: `bFriendFaces` (from your next session), `bGrenadeInHand`, `bFriendShotTrails`,
+  `bCompassMarkers`, `bFriendsOnMap`, `bFriendsOnMapNames`, `fFriendsOnMapScale`.
+- *Voice*: `bVoiceChat`, `bVoiceOpenMic`, `fVoiceRange`, `bSpokenLines`.
+- *Playing together*: `bVatsSkipsFriends`, `bVatsSkipsFriendsCompanions`, `bLendPowerArmor`,
+  `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`.
+- *Sharing*: `bSyncQuests`, `bSharedRadiants`, `bShareMap`, `bSyncTime`, `fXpShare`.
+- *Game*: `bFastLoading`, `bRunInBackground`, `sPlayerName` (your character's name or your Steam name, from your
+  next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
+- *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
+- *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
+  `sQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`), *Down and revive* (`bRevive`,
+  `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
+  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
+  (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
+  `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  a friend's session the page says the friend's are the ones in play.
+- *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
+  clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
+
+Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
+`sIgnoredPlugins`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
+`iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`bSharedRolls`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
+
 ### Host settings
 
 These count only in the host's `F4Multiplayer.ini`. A guest's own value of them is not used: the game takes the
-host's when it joins, so there is nothing for a guest to set. The two exceptions are `sPassword` (a guest sends their
-own as the password to join) and `iPort` (a guest joining without Steam connects on their own `iPort`, unless
+host's when it joins, so there is nothing for a guest to set. The two exceptions are `sPassword` (a guest joining a Steam friend proves
+theirs as the password to join) and `iPort` (a guest joining without Steam connects on their own `iPort`, unless
 `sServerAddress` names a port). The ini is read once, when the game starts: after editing it by hand, restart the
-game before you host. A switch in the F1 menu (friendly fire, story) is saved at once but counts from the
-next time you host: choose *Stop hosting*, then *Host a session* again.
+game before you host. A change in the F1 menu's *Session options* is saved at once but counts from the next time you
+host: choose *Stop hosting*, then *Host a session* again.
 
 - `iMaxPlayers` (4): how many players can be in the session at once, the host included. More is allowed, but each
   extra player adds traffic and NPC work for the host, and sessions of more than two players have been tested
   less. A guest who comes when it is full is turned away.
-- `sPassword` (empty): if set, a guest must have the same password in their own `sPassword` to join. The F1 menu
-  sets it too: a guest types theirs under Settings > Password, and the host can type, make up or remove it while
-  hosting.
+- `sPassword` (empty): if set, a guest must know it to join. A Steam friend has the same password in their own
+  `sPassword` (the F1 menu's Settings > Password sets it too); a friend joining by address types it when the menu asks.
+  The host can type, make up or remove it while hosting. It is never sent as typed: a guest's game proves it.
 - `iPort` (7779): the UDP port the host's game listens on. Guests only need it when they join without Steam.
+- `sAllowedAddresses` (empty): the only addresses that can join by address (over UDP: a LAN, a VPN or a forwarded
+  port), IPv4 addresses or ranges split by commas, like `203.0.113.7, 198.51.100.0/24`. Empty, every address can.
+  Steam friends and the host's own PC are never kept out. Home internet addresses can change, so a friend who suddenly
+  can't join may need their new one added. The F1 menu's *Host controls*, *Allowed addresses* edits it while you host,
+  for the next connection at once (players already in stay).
 - `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
   them in their own game. Side quests are shared either way. See [What is shared](#what-is-shared).
@@ -222,6 +264,18 @@ next time you host: choose *Stop hosting*, then *Host a session* again.
     the item is given finds it given once they rejoin (until then nobody can take it), or still in the container if
     it never reached the session. The dedicated server takes it as `--container-gifts`. Once a gift has been
     given in a session, an older version of the mod can't open that session any more, even after the gift is taken.
+- `bPerPlayerLoot` (false): on, every player loots on their own, so each finds the full loot (the same loot: a chest
+  or a body starts with the same things in every game). What anyone takes from or
+  puts into a chest or a corpse, and the loose items and plants they pick up, stays in their own game, and friends'
+  moves there don't reach it. Containers a player built always stay shared. Homes' and settlements' containers stay
+  shared only with `bSharedStorage` on (the host's game keeps them for everyone, from when it has loaded them); with it
+  off they are each player's own too. Gifts, quests, doors, terminals, locks and kills still sync. It is the host's
+  rule for the whole session: a guest's own setting is not used, so everyone plays by one loot model and nobody's loot
+  drifts from the rest. The F1 menu's Session options switch sets it, and joiners are told when it is on. Switched on
+  for a session you played without it, anything already put into a chest or a corpse and shared then stays in every
+  player's copy, and each of you can take it, so those items can be had twice. Turned off again later, what was left
+  out meanwhile isn't brought back: each game keeps the loot it has. The dedicated server takes it as
+  `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
   `bReviveOutOfCombat` (false), `bDownedCrawl` (false) and `bSaveOnDown` (false). Guests play by the host's. See
@@ -271,6 +325,9 @@ These change only your own game. Set them as you like; friends don't need the sa
   stand-in. They do no damage. Off, you see only the muzzle flash and hear the shot, as before.
 - `bVatsSkipsFriends` (true): VATS never targets a friend's stand-in, so it locks on to the enemies around them.
   Off, a friend standing in front can be picked like anyone else.
+- `bVatsSkipsFriendsCompanions` (true): VATS never targets a friend's companion (Dogmeat, Codsworth, Ada or any other
+  that follows a friend), unless it is hostile to you. Off, VATS can pick one like any other character. Your own
+  companion is never a VATS target either way.
 - `iMyAppearance` (0) and `iPuppetBaseForm` (the female settler): which character friends see for you, and which one
   you see for friends who haven't picked one. Friends see only the two settlers.
 - `bShareMap` (true): locations friends discover show on your map, and yours show on theirs.
@@ -286,8 +343,8 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `bRunInBackground` (true): your game keeps running when you alt-tab, while you are in a session or from the moment
   you start hosting or accept a join (so the main menu and the load before it go on too).
 - `bFastLoading` (true) and `iFastLoadingSeconds` (20): faster loading screens.
-- `sTransport` (auto), `sServerAddress` (empty) and `bHost`: how you join or host. See
-  [Without Steam](#without-steam-lan-or-vpn).
+- `sTransport` (auto), `sServerAddress` (empty), `bDirectJoin` (false) and `bHost`: how you join or host. See
+  [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn).
 
 The rest (`bMenuIcons`, `iHangSeconds`, `bHangDump`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`) is for the
 mod's developers and bug reports: leave them alone unless you are asked to change one.
@@ -317,18 +374,45 @@ them; they can join again), ban one (kicked, and refused every later join with "
 you from this session"), lift bans, lock the session (nobody new can join; those in it stay, and a player
 whose game crashes or whose connection drops can rejoin, but not one who was kicked or banned) and unlock it, and make up or remove the
 password. A new password is shown on the page and saved to your `sPassword`; friends put the same
-in theirs. Bans are kept by Steam account in `Documents\My Games\Fallout4\F4SE\F4Multiplayer.bans`,
+in theirs. Bans are kept by Steam account and by the game's own player id in `Documents\My Games\Fallout4\F4SE\F4Multiplayer.bans`,
 so they survive restarts; the file holds salted hashes, never names or Steam IDs, and the log calls a
 banned player by a short alias (`~3fa2c1`). Deleting the file lifts every ban. Only the host can do
 any of this: the server refuses the commands from anyone else.
 
-### Without Steam (LAN or VPN)
+*Allowed addresses* shows how many addresses may join by address ("every address" when there is no list), and opens a page that lists them masked (*Show the addresses (hold)* shows them whole), adds one (*Add an address*, typed like `203.0.113.7` or a range like `198.51.100.0/24`), takes one off when you choose it, and turns the list off. The first address you add turns the list on: from then on only the addresses on it, this PC and Steam friends can join, and anyone else is dropped as they connect, before the password or your OK. It is saved to `sAllowedAddresses` and holds for the next connection at once; players already in stay.
 
-Everyone sets `sTransport = enet`. Friends set `sServerAddress` to the host's IP address. The
-host's game listens on UDP port 7779; allow it when Windows Firewall asks. Over the internet the
-host also forwards UDP 7779 on their router.
+### Joining by address (without Steam friends, on a LAN or over a VPN)
+
+Steam is still the easy way. Joining by address is for friends who can't use Steam's friends list, who are on the same network, or who play without Steam (see [Playing without Steam](#playing-without-steam)).
+
+**A host with Steam** hosts as usual, then opens the F1 menu, *Host controls*, and turns on *Join by address*. The mod makes up a password if you have none, and shows the address friends type (for example `192.168.1.20:7779`). Turn it off the same way: friends who joined through Steam stay, friends who joined by address are dropped.
+
+**A host without Steam** has nothing to turn on: *Host a session* opens the UDP port at once, and the menu says "Hosting on UDP port 7779 (no Steam: friends join by address)". No password is made up for you, so set one (F1, *Settings*, *Password*, or *Host controls*, *Password* while hosting). The menu doesn't show your address here: on Windows, `ipconfig` in a command prompt shows it (the *IPv4 Address* line), and Tailscale shows its own.
+
+**A friend** opens the F1 menu, *Join a friend*, *Join by address*, types or pastes the host's address (`:7779` is only needed if the host changed `iPort`) and chooses *Join*. The first try is refused for the password, and the menu offers *Type the host's password*: what the friend types there is kept only for that address until the game closes. Their own *Password* setting is theirs for hosting and for Steam friends' sessions, and is never offered to a server joined by address. The password is never sent as typed. Addresses are hidden on screen except while you type them, and the menu keeps the last few you joined.
+
+**The host lets each friend in by hand.** When a friend joins, the host's menu shows *Waiting to join* under *Host controls*. Choose *Let in* or *Turn away*. The friend waits up to a minute. After a wrong password the same address has to wait before it can try again, a little longer each time, and up to ten minutes after ten wrong ones in a row. The first try with nothing typed yet doesn't count, and a wrong password is never tried again on its own: the menu asks for it again. A friend joining by address whom the host bans is also refused from that address until the server stops (the host quits, or F4MPServer.exe is closed), whatever their game calls itself.
+
+**Firewall and router.** The host's PC must accept UDP port 7779 coming in; Windows asks the first time, allow it. On the same network the host's local address (like `192.168.1.20`) is all a friend needs. Over the internet the host has to forward UDP 7779 on their router and give out their public address, which also tells friends where they live: a VPN such as Tailscale is simpler and safer (everyone installs it, and the host gives out their Tailscale address). Free web tunnels such as Cloudflare's don't carry UDP, so they don't work. A tunnel service that hands friends to the host's PC from the PC itself (some game tunnels do) makes them all look like one address: they still prove the password and wait for the host, but a ban or too many wrong passwords from one of them holds for all of them.
+
+**Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect, and their game says the host lets in only the addresses on its list. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
+
+Everyone in the session needs the same version of the mod.
+
+**By hand in the ini.** A friend can put the host's address in `sServerAddress` in their `F4Multiplayer.ini` instead of typing it: their game joins it once a save is loaded, and *Join a friend* offers it too. The plain message-box menu (without `MPMenu.swf`) can't type, so there this or a recent address is the way. A host who has Steam but wants to host on the UDP port alone, with no Steam lobby, sets `sTransport = enet`. A dedicated server is joined the same way, by address.
 
 Each player keeps their own save, character and inventory.
+
+### Playing without Steam
+
+The mod runs without Steam. When the game can't reach Steam (the Steam client isn't running, or the game has no `steam_api64.dll`), the mod hosts and joins over UDP by address instead, with no setting to change: `sTransport = auto`, the default, picks Steam when the game has it and UDP otherwise. The log says which ("Session: transport 'auto' -> udp").
+
+- **Hosting:** F1, *Host a session*, as with Steam. The game listens on UDP port 7779 (`iPort`) on all of the PC's network addresses, so Windows may ask to let Fallout 4 through its firewall: allow it. See *A host without Steam* above for the password and the address.
+- **Joining:** F1, *Join a friend*, *Join by address*, then the host's address. The page says Steam isn't available, so it lists no friends.
+- **The same as with Steam:** the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
+- **Off without Steam:** invites and *Join Game*, the friends list on *Join a friend*, Steam's relays (friends reach the host's address directly, so the network rules under *Firewall and router* above apply), voice chat (it is Steam's), and the Steam name: players are named after their character or `sPlayerName`, and "Vault Dweller" stands in where the Steam name would.
+
+At start-up the mod checks the game's version (it needs exactly 1.11.240) and the Address Library file for it, not the store the game came from; a game without Steam only gets a line in the log saying Steam's features are off. The mod is built and tested on the Steam version; a copy from another store at 1.11.240 is not refused by the mod, but we have not tested one.
 
 ### Hotkeys
 
@@ -348,7 +432,7 @@ work while a menu or the console is open.
 
 Hold the mouse's back side button to talk (`iKeyVoice`; set `bVoiceOpenMic = true` to talk without
 a key). You hear a friend at full volume within 8 meters, fading out by 60 meters (`fVoiceRange`;
-0 = you hear everyone, wherever they are). It uses the microphone chosen in Steam > Settings > Voice.
+0 = you hear everyone, wherever they are). It is Steam's voice chat, with the microphone chosen in Steam > Settings > Voice, so it is off in a game without Steam.
 
 ### Going down
 
@@ -400,7 +484,8 @@ character your game places where your friend is, and moves as they move.
   list says where every friend is, and your compass marks friends in the same interior as you, or outside in the
   same land (the Commonwealth, Far Harbor, Nuka-World), however far. The Pip-Boy's world map shows each friend in
   that land with their name, in their compass color and shape (a friend indoors at the door out, faded), and the
-  local map shows friends on it.
+  local map shows friends on it. Your own arrow is drawn over friends' marks, so you can still tell which way you
+  face with a friend beside you; `fFriendsOnMapScale` (1.0) sets how big their marks and names are.
 - **How they look:** their own face, hair, skin, face paint and sculpting, their sex and body shape (and their
   LooksMenu body sliders if you both have LooksMenu). If another mod has changed the part of the game that builds
   faces, friends keep a settler's face instead (the log says so).
@@ -616,15 +701,21 @@ welcome.
 ## Dedicated server (optional)
 
 `F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
-without playing (over UDP only). Everyone, including you, then joins with `sTransport = enet` and
-`sServerAddress`.
+without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
+`sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
 
 Its console takes commands while it runs: `players` lists who is in (by number), `kick <n>` and
 `ban <n>` remove one, `bans` lists the bans and `unban <n>`, `unban ~alias` or `unban all` lifts
 them, `lock` and `unlock` close and open the session to new players, `password <text>` sets the
 password (`password -` removes it, `password` says whether one is set) and `help` lists them;
 Ctrl+C stops the server. `--ban-file PATH` keeps the bans in a file so they outlive the server;
-without it they last until it stops.
+without it they last until it stops. `--allowed-addresses 203.0.113.7,198.51.100.0/24` lets only those addresses join
+(IPv4 addresses and ranges; this PC always can), and at the console `allowed` lists them masked, `allow <address or range>`
+adds one, `disallow <n>` (or the address) takes one off and `allow all` lets every address join again. The session's
+clock is the lowest-numbered player's; `clock <n>` gives it to player n while they are in, `clock auto` gives it back. The
+others' clocks follow its sleeps and waits at once up to a week of game time; past that they catch up a day every ten
+real minutes, so their sky runs fast for a while. Changes at the console last until the
+server stops.
 
 ## Known limitations (early version)
 
@@ -648,22 +739,47 @@ without it they last until it stops.
   usually recovers ("connection restored"); after 20 seconds you're disconnected and the mod keeps
   trying to reconnect.
 
+- Bug reports: attach one file, `F4Multiplayer-report-<date>_<time>.txt`, from
+  `Documents\My Games\Fallout4\F4SE`. It holds this launch's log and the one before, the mod's newest
+  crash and hang reports, a crash logger's newest crash log and F4SE's log, with Steam names, Steam IDs, IP
+  addresses and your Windows user name and folder taken out (never a `.dmp`). The F1 menu's *About*
+  page has *Write a bug report*; after a crash the mod writes one at the next start by itself, and
+  after a hang right away (a note on screen names the file). For a game that won't start, or never
+  reaches the menu: right-click `F4Multiplayer-report.ps1` in the mod's `F4Multiplayer` folder >
+  *Run with PowerShell*. If Windows says the file is blocked, right-click it > *Properties* > tick
+  *Unblock* > *OK*, and run it again. The script can't know the Steam names of the players and friends
+  your game saw: look for them in the file before you post it. It is plain text: read it in Notepad
+  first. When F4SE couldn't load the mod, the script also says so and why.
+- F4SE says "F4Multiplayer.dll couldn't load plugin" when the game starts (or `f4se.log` in
+  `Documents\My Games\Fallout4\F4SE` has that line): Windows refused to load the mod's file, so the mod
+  never ran and wrote no log of its own. The usual causes, most likely first:
+  - An antivirus blocked or quarantined the file. Look in its quarantine or protection history, restore
+    `F4Multiplayer.dll` and allow it, then reinstall the mod.
+  - A mod manager left a broken or missing file. Reinstall the mod. With Vortex, keep its staging folder
+    on the same drive as the game (Vortex > Settings > Mods).
+  - With older versions of the mod (0.28 and before): the PC has no recent Microsoft Visual C++ runtime.
+    Update the mod (newer versions need none), or install Microsoft's latest "Visual C++ Redistributable
+    for Visual Studio 2015-2022" (x64).
+
+  The bug report script (above) reads `f4se.log` and says which of these it looks like.
 - Logs: `Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, and the last three launches' as
   `F4Multiplayer.1.log` (the one before) to `.3.log`. They name other players as `player N`, Steam
-  accounts by a short alias such as `~3fa2c1`, and mask IP addresses, so they are fine to attach to a
-  public bug report. Crash logs, hang `.dmp` files, screenshots and logs from older versions can still
-  hold names: check those first. `sLogLevel = debug` adds more detail when you are asked for it.
+  accounts by a short alias such as `~3fa2c1`, and mask IP addresses. Crash logs, hang `.dmp` files,
+  screenshots and logs from older versions can still hold names: the bug report file (above) takes
+  them out of the logs and crash logs. `sLogLevel = debug` adds more detail when you are asked for it.
 - "Your mods differ from the host's (N): see F1" (joined and told so): the multiplayer menu's *Compare mods* page lists every plugin you are missing and every one only you have (the log has them too); you can play, but what comes from those is left out in the other game. Plugins in another place in your load order are listed as nothing to change. Plugins the host lets differ (`sIgnoredPlugins`) are listed only where they move another plugin. To share a mod's content, install or disable yours to match, then restart the game: it loads mods only when it starts. "You just asked the host; try again in a few seconds": *Ask the host again* works once in five seconds.
-- "Version mismatch": everyone needs the same version of this mod.
+- "The host has F4Multiplayer 0.22 and you have 0.23.1" (or "a newer / an older F4Multiplayer than your ..."): everyone needs the same version of this mod. The message says who is behind: that player updates to the latest from the Nexus Files tab and removes or disables the old copy (in the mod manager, or in `Data\F4SE\Plugins`).
 - No "Invite to Game" or "Join Game" in Steam: the host must have started the game with F4SE and
   `bHost = true`; check the host's log for a "Steam: hosting lobby" line.
 - An invite arrives but accepting it (or Join Game) does nothing, and F1 and the hotkeys do nothing
   in your game: the mod didn't load there. Start the game with F4SE (see [Playing](#playing)), then
   look in `Documents\My Games\Fallout4\F4SE\f4se.log`: it says whether `F4Multiplayer.dll` loaded and,
-  if not, why (most often a game version other than 1.11.240, or a missing Address Library). If F1
+  if not, why (most often a game version other than 1.11.240, or a missing Address Library, which F4SE names as
+  "address library needs to be updated"). If F1
   works but accepting the invite still does nothing, close any other Bethesda game that is running
   (Fallout 76, even minimized, can take the join), then restart Steam and try again.
-- "you're hosting": only the host sets `bHost = true`.
+- "you're hosting, so you can't join friends": pick *Stop hosting* in the F1 menu first; only the host
+  sets `bHost = true`.
 - "The host isn't in the game yet": the host's game is at the main menu, loading, or in Vault 111's
   opening. Your game keeps trying and joins once the host is in.
 - "you loaded another character": the session belongs to the character you played it with. Load
@@ -671,5 +787,13 @@ without it they last until it stops.
 - "the host is in another session now": your game lost its connection and, trying again, found the
   host playing another character (or a fresh session). It leaves rather than mix that session into
   your save; join again from the menu if you want to play in it.
-- "this game hosts once you're in the world": `bHost` is on, so this game can't join friends. Pick
-  Stop hosting in the menu (or set `bHost = false`) first.
+- "this game is set to host ... so it can't join friends": `bHost` is on, so this game can't join
+  friends. Pick *Stop hosting* in the F1 menu (or set `bHost = false` in `F4Multiplayer.ini`) first.
+- "hosting didn't finish starting last time" or "the game crashed last time while hosting": the
+  game closed while hosting was starting (or crashed while you hosted alone, with an older version),
+  so the mod turned `bHost` off rather than host again at every start. Pick *Host a session* in the
+  F1 menu to host; it is remembered for the next start once your own game is in the session.
+
+---
+
+Fallout 4 is a trademark of Bethesda Softworks LLC. F4Multiplayer is a free fan-made mod, not affiliated with or endorsed by Bethesda Softworks or ZeniMax Media.

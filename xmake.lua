@@ -1,4 +1,11 @@
-﻿-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
+-- the C/C++ runtime is linked statically (/MT, /MTd in debug) into every target and every package (enet, spdlog,
+-- CommonLibF4): a player's PC then needs no Visual C++ Redistributable. The game itself only needs the 2015 one, and
+-- with the runtime linked dynamically our DLL needed a newer one (VCRUNTIME140_1, MSVCP140_2), so F4SE could not load
+-- it on PCs without it. Set before the includes so CommonLibF4's targets get it too; xmake passes the same default to
+-- the packages. tools/package.ps1 refuses a binary that imports the runtime DLLs.
+set_policy("build.c++.msvc.runtime", "MT")
+
+-- include subprojects. Only the plugin needs CommonLibF4 (and MSVC); on Linux (.oss-scanner/Dockerfile)
 -- the game-free targets below are built with gcc and the plugin is skipped.
 if is_plat("windows") then
     includes("lib/commonlibf4")
@@ -11,7 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.21.2")
+set_version("0.29.10")
+add_defines('F4MP_VERSION="0.29.10"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -96,7 +104,15 @@ target("F4MPCommon")
     analyze()
     add_packages("enet", { public = true })
     if is_plat("windows") then
-        add_syslinks("ws2_32", "winmm", { public = true })
+        add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
+        if get_config("toolchain") ~= "xwin" then
+            add_cxflags("/bigobj")  -- Server.cpp with the four hardening PRs merged passes the object file's section limit
+        end
+        -- the call guard's thunk (common/CallGuard.h), assembled by MSVC's ml64; a build without it (xwin) has no guard
+        if get_config("toolchain") ~= "xwin" then
+            add_files("common/CallGuardThunk.asm")
+            add_defines("F4MP_CALL_GUARD", { public = true })
+        end
     end
 
 -- client plugin, loaded into the game by F4SE (Windows and MSVC only: it needs CommonLibF4 and the game)
@@ -122,7 +138,7 @@ target("F4Multiplayer")
     -- never replaces a player's settings.
     add_rules("utils.bin2c", { extensions = { ".ini" } })
     add_files("dist/F4Multiplayer.ini")
-    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32", "advapi32")  -- advapi32: GetUserNameW (BugReport.cpp)
     if tracy then
         add_deps("TracyClient")
         add_defines("F4MP_TRACY")
@@ -150,6 +166,9 @@ target("F4MPTests")
     add_deps("F4MPCommon")
     analyze()
     add_files("tests/**.cpp")
+    if is_plat("windows") and get_config("toolchain") ~= "xwin" then
+        add_files("tests/CallGuardTestHelpers.asm")  -- functions that break the calling convention, for CallGuardTests
+    end
     -- The test files (over 230) took three quarters of a clean build (17 of 23 minutes on a hosted runner), most of it
     -- optimising test bodies that run once. Unoptimised, and with the standard headers every file re-read
     -- precompiled, they build in under a quarter of the time and the run takes as long as before (it waits on

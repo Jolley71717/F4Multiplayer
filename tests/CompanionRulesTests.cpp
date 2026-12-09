@@ -6,6 +6,9 @@
 #include "game/CompanionRules.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
+#include <vector>
 
 using namespace std::chrono_literals;
 using CompanionRules::Book;
@@ -454,4 +457,114 @@ TEST("companion rules: an alias is found by name with its id, 0 among them; one 
 	CHECK(!found.dogmeat.has_value());
 	CHECK(!found.Any());
 	CHECK(CompanionRules::AliasText(found.companion) == "none");
+}
+
+TEST("companion rules: the NPCs another player's are listed for VATS, ours and freed ones not")
+{
+	Book book;
+	CHECK(book.OthersOf(US).empty());
+	(void)book.OnOwner(Owner(DOGMEAT, THEM), US, T0);
+	(void)book.OnOwner(Owner(PIPER, US), US, T0);
+	(void)book.OnOwner({ CURIE, THEM, State::kHeld }, US, T0);  // held for a friend who left: still theirs
+	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ DOGMEAT, CURIE }));
+	// What the other player's game sees: our Piper is theirs to leave out.
+	CHECK(book.OthersOf(THEM) == (std::vector<std::uint32_t>{ PIPER }));
+	(void)book.OnOwner({ DOGMEAT, 0, State::kFree }, US, T0 + 1s);
+	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ CURIE }));
+	book.Reset();
+	CHECK(book.OthersOf(US).empty());
+}
+
+TEST("companion rules: a refused copy waits for its owner's stand-in while they are here, and waiting costs no try")
+{
+	using CompanionRules::OwnerAt;
+	Book book;
+	(void)book.Look({ { DOGMEAT, Slot::kDogmeat }, { PIPER, Slot::kCompanion } }, T0);
+	CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+	CHECK(book.OnOwner(Owner(PIPER, THEM), US, T0).verdict == Verdict::kRefused);
+	const auto due = T0 + CompanionRules::DISMISS_DELAY;
+	// The owner the server named is asked about; with both copies away from them, none goes.
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> asked;
+	CHECK(!book.DueDismissal(due, [&](std::uint32_t a_id, std::uint32_t a_owner) { asked.emplace_back(a_id, a_owner); return OwnerAt::kAway; }));
+	CHECK(asked.size() == 2);
+	CHECK(std::ranges::all_of(asked, [](const auto& a_entry) { return a_entry.second == THEM; }));
+	// One waiting keeps no other from going first.
+	auto next = book.DueDismissal(due, [](std::uint32_t a_id, std::uint32_t) { return a_id == PIPER ? OwnerAt::kBeside : OwnerAt::kAway; });
+	REQUIRE(next);
+	CHECK(next->id == PIPER);
+	// Dogmeat waited a while and has every try left; beside them at last, it goes.
+	CHECK(!book.DueDismissal(due + 4min, [](std::uint32_t, std::uint32_t) { return OwnerAt::kAway; }));
+	CHECK(book.GivenUp(due + 4min).empty());
+	next = book.DueDismissal(due + 4min, [](std::uint32_t a_id, std::uint32_t) { return a_id == DOGMEAT ? OwnerAt::kBeside : OwnerAt::kAway; });
+	REQUIRE(next);
+	CHECK(next->id == DOGMEAT && next->attempt == 1);
+}
+
+TEST("companion rules: a refused copy goes as before once its owner has left, or after the wait")
+{
+	using CompanionRules::OwnerAt;
+	const auto away = [](std::uint32_t, std::uint32_t) { return OwnerAt::kAway; };
+	const auto due = T0 + CompanionRules::DISMISS_DELAY;
+	{
+		// Not in the session as our game knows it: no wait.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		const auto next = book.DueDismissal(due, [](std::uint32_t, std::uint32_t) { return OwnerAt::kGone; });
+		REQUIRE(next);
+		CHECK(next->attempt == 1);
+	}
+	{
+		// Held for them by the server (they left): no wait, whatever our game still has of their stand-in.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		const auto word = book.OnOwner(Protocol::CompanionOwner{ DOGMEAT, THEM, State::kHeld }, US, T0);
+		CHECK(word.verdict == Verdict::kRefused);
+		CHECK(word.held);
+		CHECK(book.DueDismissal(due, away));
+	}
+	{
+		// The owner leaves while we wait: their word that it is held lets it go at once.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		CHECK(!book.DueDismissal(due + 1min, away));
+		CHECK(book.OnOwner(Protocol::CompanionOwner{ DOGMEAT, THEM, State::kHeld }, US, due + 1min).verdict == Verdict::kHeld);
+		CHECK(book.DueDismissal(due + 1min, away));
+	}
+	{
+		// Here but never beside it: it goes after OWNER_WAIT, and its later tries don't wait again.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		CHECK(!book.DueDismissal(due + CompanionRules::OWNER_WAIT - 1s, away));
+		auto next = book.DueDismissal(due + CompanionRules::OWNER_WAIT, away);
+		REQUIRE(next);
+		CHECK(next->attempt == 1);
+		book.Dismissing(DOGMEAT, due + CompanionRules::OWNER_WAIT);
+		next = book.DueDismissal(due + CompanionRules::OWNER_WAIT + CompanionRules::DISMISS_RETRY, away);
+		REQUIRE(next);
+		CHECK(next->attempt == 2);
+	}
+	CHECK(CompanionRules::DismissNow(OwnerAt::kBeside, false, {}));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kGone, false, {}));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kAway, true, {}));
+	CHECK(!CompanionRules::DismissNow(OwnerAt::kAway, false, CompanionRules::OWNER_WAIT - 1s));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kAway, false, CompanionRules::OWNER_WAIT));
+}
+
+TEST("companion rules: an owner is beside our copy only in the same space and within reach")
+{
+	using CompanionRules::OwnerBesideCopy;
+	using CompanionRules::Place;
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t VAULT = 0x0001F8A6;
+	const Place copy{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f };
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1500.0f, 2000.0f, 100.0f }, copy));
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY, 2000.0f, 100.0f }, copy));
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY + 10.0f, 2000.0f, 100.0f }, copy));  // across the map
+	CHECK(!OwnerBesideCopy(Place{ VAULT, 0, 1000.0f, 2000.0f, 100.0f }, copy));  // the same numbers in an interior
+	CHECK(!OwnerBesideCopy(std::nullopt, copy));  // never heard from, or gone
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f }, std::nullopt));  // our copy is in no cell
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 100.0f }, copy));
 }

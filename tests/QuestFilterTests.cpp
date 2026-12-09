@@ -47,14 +47,16 @@ TEST("quest filter: the main story, the factions, side quests and the add-ons' q
 	CHECK(!QuestFilter::Watched(Filed(OTHER, 0, false, "Followers")));
 }
 
-TEST("quest filter: the quests whose stages empty the player's inventory are never shared: the opening, the cult")
+TEST("quest filter: the quests whose stages empty the player's inventory are never shared by their type: the opening, the cult")
 {
 	// Fallout4.esm, as the game files them (tools/questscan.ps1): MQ101 "War Never Changes", the opening, empties the
 	// player's inventory (RemoveAllItems at its 0 and 900; MQ102 7 gives the Pip-Boy in Vault 111); DN019JoinCult
-	// (the Children of Atom's initiation) takes everything at its 600. Both are misc quests (type 6): a friend's stage of
-	// either is never set here, so a host's Pip-Boy and weapons never go for a joiner's opening.
+	// (the cult's initiation) takes everything at its 600. Both are misc quests (type 6), never shared by their type, so a
+	// host's Pip-Boy and weapons never go for a joiner's opening. The cult is SAFE's (sQuests = safe), its 600 the
+	// chooser's alone: a friend's game marks it done without its script (StageRules kEach).
 	CHECK(!QuestFilter::Watched(Filed(0x0001ED86, 6, true, "MQ101")));
 	CHECK(!QuestFilter::Watched(Filed(0x000C5093, 6, true, "DN019JoinCult")));
+	CHECK(QuestFilter::IsSafe(0, 0x0C5093));
 	// Out of Time, which gives the Pip-Boy, is the story's (set only on a player before its 7, and only beside the friend).
 	CHECK(QuestFilter::Watched(Filed(0x0001CC2A, 1, true, "MQ102")));
 }
@@ -91,9 +93,9 @@ TEST("quest filter: a dialogue quest with objectives, or one of the game's other
 	// With objectives it is started by having one shown, like any quest; the type decides whether it is shared.
 	CHECK(!QuestFilter::IsDialogue(Filed(DC_GATE, 0, true, "DialogueDiamondCityEntrance")));
 	CHECK(!QuestFilter::Watched(Filed(DC_GATE, 0, true, "DialogueDiamondCityEntrance")));
-	// A typed quest is shared by its type, not as a dialogue quest (it is started by an objective).
-	CHECK(!QuestFilter::IsDialogue(Filed(DC_GATE, 7, false, "DialogueDiamondCityEntrance")));
-	CHECK(QuestFilter::Watched(Filed(DC_GATE, 7, false, "DialogueDiamondCityEntrance")));
+	// A typed quest with objectives is shared by its type and started by an objective, not as a dialogue quest.
+	CHECK(!QuestFilter::IsDialogue(Filed(DC_GATE, 7, true, "DialogueDiamondCityEntrance")));
+	CHECK(QuestFilter::Watched(Filed(DC_GATE, 7, true, "DialogueDiamondCityEntrance")));
 	// The game's other quests under no type are each game's own, or run in the background.
 	for (const auto name : { "REChokepointCT01", "RESceneKMK01", "COMPiper", "TutorialQuest", "WorkshopParent", "DN015", "Followers", "MQ101", "DLC03", "DLC03_", "" }) {
 		CHECK(!QuestFilter::IsDialogueName(name));
@@ -111,15 +113,24 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 21);
-	// Far Harbor's settlement requests that make a settler at runtime, Automatron's robot assaults, Nuka-World's raids and
-	// the gangs' troublemakers.
-	CHECK(QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
-	CHECK(QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
-	CHECK(QuestFilter::IsPerGame(2, 0x003E8A));  // DLC01MQPostQuestRadiantAssault01
-	CHECK(QuestFilter::IsPerGame(2, 0x00D5FC));  // DLC01MQPostQuestRadiantScene02
+	CHECK(std::size(QuestFilter::PER_GAME) == 7);
+	// Automatron's Brotherhood assault (its vertibird), Nuka-World's raids and its cache jobs. Far Harbor's two settlement
+	// attacks are RadiantRules's (the host's run, Entry::attack), and so are the gang jobs on one person (a raider's run).
+	CHECK(QuestFilter::IsPerGame(3, 0x00DB37));   // DLC04RaidWipeOut
+	CHECK(QuestFilter::IsPerGame(3, 0x01B170));   // DLC04_RQ_StealCache
+	for (const auto& job : RadiantRules::RAIDER_JOBS) {
+		CHECK(!QuestFilter::IsPerGame(job.file, job.quest));
+	}
+	CHECK(!QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
+	CHECK(!QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
+	CHECK(QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS
+	// Automatron's other Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
+	for (const auto quest : RadiantRules::TRIGGERED) {
+		CHECK(!QuestFilter::IsPerGame(2, quest));
+		CHECK(RadiantRules::ShareOf(2, quest) == RadiantRules::Share::kShared);
+	}
 	CHECK(QuestFilter::IsPerGame(3, 0x014352));  // DLC04RaidChaseOff
-	CHECK(QuestFilter::IsPerGame(3, 0x0322DA));  // DLC04_RQ_KillTroubleMaker
+	CHECK(!QuestFilter::IsPerGame(3, 0x0322DA));  // DLC04_RQ_KillTroubleMaker: RadiantRules's (a raider's run, the owner's troublemaker)
 	// The four whose aliases are the game's own are RadiantRules's now (shared by their run), not listed here.
 	CHECK(!QuestFilter::IsPerGame(0, 0x026340));  // DN121
 	CHECK(!QuestFilter::IsPerGame(0, 0x0482CD));  // DN151
@@ -129,8 +140,8 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 	CHECK(QuestFilter::IsPerGame(3, 0x019088));  // DLC04RaidCoerce: its 20 takes the raided settlement from the player
 	CHECK(QuestFilter::IsPerGame(3, 0x01B170));  // DLC04_RQ_StealCache: attackers made and the enemy gang rolled in each game
 	CHECK(QuestFilter::IsPerGame(3, 0x02191C));  // DLC04_RQ_DefendCache: the same
-	CHECK(QuestFilter::IsPerGame(3, 0x017F46));  // DLC04_RQ_KillRivalBoss: waits for a raider-path check, tested on a raider save
-	CHECK(QuestFilter::IsPerGame(3, 0x04BD3C));  // DLC04_RQ_CollarRivalBoss: the same
+	CHECK(!QuestFilter::IsPerGame(3, 0x017F46));  // DLC04_RQ_KillRivalBoss: RadiantRules's, a raider's only (RAIDER_JOBS)
+	CHECK(!QuestFilter::IsPerGame(3, 0x04BD3C));  // DLC04_RQ_CollarRivalBoss: the same
 	// The add-ons' own stories and side quests are shared by their type as before.
 	CHECK(!QuestFilter::IsPerGame(2, 0x000806));  // DLC01MQ01
 	CHECK(!QuestFilter::IsPerGame(3, 0x000801));  // DLC04MQ01
@@ -158,17 +169,17 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	for (auto it = std::next(std::begin(QuestFilter::DENIED)); it != std::end(QuestFilter::DENIED); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
-	// 114: Fallout4.esm's 56, Far Harbor's 38, Automatron's 1, Nuka-World's 19 (seventeen of them shared for their outcomes, below,
+	// 117: Fallout4.esm's 59, Far Harbor's 38, Automatron's 1, Nuka-World's 19 (seventeen of them shared for their outcomes, below,
 	// and Power Play's clean-up, whose alias fills by the enemy gang Power Play's stages carry). Fallout4.esm's
 	// hold Nick's quest after the Memory Den and Sheffield's Nuka-Cola (their companion stages kEach or kPays).
-	CHECK(std::size(QuestFilter::SAFE) == 114);
+	CHECK(std::size(QuestFilter::SAFE) == 117);
 	std::size_t perFile[4]{};
 	for (const auto& safe : QuestFilter::SAFE) {
 		REQUIRE(safe.file <= 3);
 		CHECK(safe.quest <= 0x00FFFFFF);
 		++perFile[safe.file];
 	}
-	CHECK(perFile[0] == 56);  // with Nick's quest after the Memory Den and Sheffield's Nuka-Cola
+	CHECK(perFile[0] == 59);  // with Nick's quest after the Memory Den, Sheffield's Nuka-Cola, the cult, Virgil's lab and Skylanes Flight 1981
 	CHECK(perFile[1] == 38);
 	CHECK(perFile[2] == 1);
 	CHECK(perFile[3] == 19);
@@ -185,10 +196,12 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	CHECK(QuestFilter::IsSafe(0, 0x0EBE71));  // MQ00MamaMurphy
 	// A stage that starts or sets a quest each game runs its own way (a repeatable one, PER_GAME) leaves its quest out:
 	// a friend's game would start that one there, unshared.
-	CHECK(!QuestFilter::IsSafe(0, 0x0684D0));  // DN123: sets the repeatable Skylanes assault
 	CHECK(!QuestFilter::IsSafe(3, 0x010D91));  // DLC04DialogueRaiderBossOperators: sets DLC04RaidCoerce (PER_GAME)
 	// ... but for one tools/questscan.cs ALLOW_STARTS lets through: Atom Cats Garage's radio station, each game's own.
 	CHECK(QuestFilter::IsSafe(0, 0x048516));  // DN054: starts the repeatable DN054Radio
+	// And Skylanes Flight 1981: its 110 sets the plane's assault (a random encounter), shared by its run while DN123 is
+	// (Encounters::DRIVERS).
+	CHECK(QuestFilter::IsSafe(0, 0x0684D0));  // DN123
 	// A developer's quickstart stage 0 (no start-up stage, nothing in the game's files sets it) is not read: what it does
 	// only a console does (StageRules' kDebug row never sets it from a friend's game).
 	CHECK(QuestFilter::IsSafe(0, 0x0229FC));  // MS07, Detective Case Files: its 0 changes companions
@@ -222,19 +235,20 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 	for (const auto& denied : QuestFilter::DENIED) {
 		CHECK(!QuestFilter::IsSafe(denied.file, denied.quest));
 	}
-	CHECK(std::size(QuestFilter::DENIED) == 8);
+	CHECK(std::size(QuestFilter::DENIED) == 9);
+	CHECK(!QuestFilter::IsSafe(1, 0x04DE89));  // DLC03DiallogueLastPlankRental: each player's own room
 	CHECK(!QuestFilter::IsSafe(3, 0x032A4A));  // DLC04MQ04_RaiderOutpostTracker: each game's own outposts
 	CHECK(!QuestFilter::IsSafe(0, 0x01ED86));  // MQ101
 	CHECK(!QuestFilter::IsSafe(0, 0x06DFAF));  // DogmeatQuest
 	CHECK(!QuestFilter::IsSafe(0, 0x00080E));  // HC_Manager
 	CHECK(!QuestFilter::IsSafe(3, 0x03C5A7));  // DLC04PowerTracker
-	// DENIED is a backstop: the rule leaves MQ101 (empties the inventory) and DogmeatQuest (AllowCompanion) out by
-	// itself, and -Safe prints "denied:" for the other six only.
+	// DENIED is a backstop: the rule leaves MQ101 (empties the inventory), DogmeatQuest (AllowCompanion) and the Last
+	// Plank's room (repeatable) out by itself, and -Safe prints "denied:" for the other six only.
 	std::size_t backstop = 0;
 	for (const auto& denied : QuestFilter::DENIED) {
-		backstop += denied.file == 0 && (denied.quest == 0x01ED86 || denied.quest == 0x06DFAF);
+		backstop += (denied.file == 0 && (denied.quest == 0x01ED86 || denied.quest == 0x06DFAF)) || (denied.file == 1 && denied.quest == 0x04DE89);
 	}
-	CHECK(backstop == 2);
+	CHECK(backstop == 3);
 	// A call through a variable typed with a quest's script is followed (DN036_Post 15 and 25: DN036QuestScript's endings
 	// set DN036 1000, which keeps nothing for each game): DN036_Post stays in (DN036 itself is in for its outcomes).
 	CHECK(QuestFilter::IsSafe(0, 0x10E695));   // DN036_Post
@@ -257,7 +271,7 @@ TEST("quest filter: the quests sQuests = safe shares are the rule's, sorted, of 
 TEST("quest filter: the repeatable quests read as running once are few, sorted, SAFE's, and only those (QuestFilter::RUNS_ONCE)")
 {
 	const auto key = [](const QuestFilter::Local& a_local) { return std::pair{ a_local.file, a_local.quest }; };
-	CHECK(std::size(QuestFilter::RUNS_ONCE) == 3);
+	CHECK(std::size(QuestFilter::RUNS_ONCE) == 5);
 	for (auto it = std::next(std::begin(QuestFilter::RUNS_ONCE)); it != std::end(QuestFilter::RUNS_ONCE); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
@@ -270,6 +284,9 @@ TEST("quest filter: the repeatable quests read as running once are few, sorted, 
 	CHECK(QuestFilter::IsRunsOnce(0, 0x028657));   // MS01MiscObj
 	CHECK(QuestFilter::IsRunsOnce(0, 0x0704F4));   // MS01MiscObjSold
 	CHECK(QuestFilter::IsRunsOnce(0, 0x0FCB15));   // DN143, Vault 75
+	CHECK(QuestFilter::IsRunsOnce(0, 0x0ADCE7));   // DN053, Virgil's lab: its start-up hook runs once, and so does the story's MQ206 1200
+	CHECK(QuestFilter::IsRunsOnce(0, 0x0C5093));   // DN019JoinCult: only DN019 10 starts it
+	CHECK(!QuestFilter::IsRunsOnce(0, 0x0BDB0E));  // DN019: run once and started with the game by its flags
 	CHECK(!QuestFilter::IsRunsOnce(1, 0x0FCB15));  // a form ID is the quest's only in its own file
 	CHECK(!QuestFilter::IsRunsOnce(0, 0x048516));  // DN054: it starts with the game (its flags say so)
 	CHECK(!QuestFilter::IsRunsOnce(0, 0x0229FC));  // MS07: run once by its flags
@@ -282,6 +299,7 @@ TEST("quest filter: the quests shared for their faction or settlement outcomes a
 		{ 0, 0x02074B },  // CZ: the Combat Zone (the arena's raiders, Cait made available)
 		{ 0, 0x04542B },  // DN049: the robot-run shops
 		{ 0, 0x08FCED },  // DN036: Egret Tours Marina
+		{ 0, 0x0ADCE7 },  // DN053: Virgil turned on the player (90; the cult's 500 needs no entry: it is kEach, the chooser's)
 		{ 0, 0x1323AB },  // FFGoodneighbor07: Bobbi (Hancock made available)
 		{ 1, 0x004C8E },  // DLC03CoA_DialogueNucleus
 		{ 1, 0x00A991 },  // DLC03FarHarborS01
@@ -350,8 +368,8 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 	for (auto it = std::next(std::begin(QuestFilter::SILENT)); it != std::end(QuestFilter::SILENT); ++it) {
 		CHECK(key(*std::prev(it)) < key(*it));
 	}
-	// 134: Fallout4.esm's 87, Far Harbor's 26, Automatron's 8, Nuka-World's 13 (22 of them shared for their outcomes).
-	CHECK(std::size(QuestFilter::SILENT) == 134);
+	// 135: Fallout4.esm's 88, Far Harbor's 26, Automatron's 8, Nuka-World's 13 (22 of them shared for their outcomes).
+	CHECK(std::size(QuestFilter::SILENT) == 135);
 	std::size_t perFile[4]{};
 	for (const auto& silent : QuestFilter::SILENT) {
 		REQUIRE(silent.file <= 3);
@@ -366,7 +384,7 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 		}
 		CHECK(std::ranges::find_if(RadiantRules::RADIANTS, [&](const auto& a_radiant) { return a_radiant.file == silent.file && a_radiant.quest == silent.quest; }) == std::end(RadiantRules::RADIANTS));
 	}
-	CHECK(perFile[0] == 87);
+	CHECK(perFile[0] == 88);
 	CHECK(perFile[1] == 26);
 	CHECK(perFile[2] == 8);
 	CHECK(perFile[3] == 13);
@@ -393,11 +411,15 @@ TEST("quest filter: the objective-less quests sQuests = safe shares are the rule
 	CHECK(!QuestFilter::IsSilent(0, 0x07921A));  // COMCait
 	// A change-location hook whose stage starts a quest each game runs its own way: a story event for a Minutemen
 	// request (the story manager starts DN121 or DN151 with that game's own picks, PER_GAME), or the repeatable DN017
-	// or DN053 started outright.
+	// started outright. DN053's is SILENT's since DN053 is read as run once (RUNS_ONCE), and a friend's stage never
+	// starts it here (QuestStartRules::NOT_FROM_FRIEND), as DN123's.
 	CHECK(!QuestFilter::IsSilent(0, 0x1310AB));  // DN121_ChangeLocation
 	CHECK(!QuestFilter::IsSilent(0, 0x0E6AB0));  // DN151_ChangeLocation
 	CHECK(!QuestFilter::IsSilent(0, 0x0DEDDD));  // DN017_ChangeLocation
-	CHECK(!QuestFilter::IsSilent(0, 0x0AEC4E));  // DN053_ChangeLocation
+	CHECK(QuestFilter::IsSilent(0, 0x0AEC4E));   // DN053_ChangeLocation
+	// DN019 (Charles View Amphitheater) starts the cult's quest but is no SILENT's: its 100 (ResetLocation) turns the
+	// cult on the player with no HOSTILE row and disables its boss, each game's own.
+	CHECK(!QuestFilter::IsSilent(0, 0x0BDB0E));
 	// DN084_BoS303Battle's 200 sets DN084, whose 10 starts the repeatable DN084_Overrides (the followers' descent packages): that
 	// start is let through (tools/questscan.cs ALLOW_STARTS), so both are SILENT's now, with the base game's kick-outs.
 	CHECK(QuestFilter::IsSilent(0, 0x0F8D39));
@@ -461,7 +483,31 @@ TEST("quest filter: the place fights shared whatever sQuests says are few, sorte
 	}
 	CHECK(QuestFilter::IsFight(3, 0x0295C8));   // DLC04GZBattlezone, the RobCo Battlezone's waves
 	CHECK(QuestFilter::IsFight(0, 0x0ABF55));   // DN029FirstWave, the Castle's first mirelurk wave
+	CHECK(QuestFilter::IsFight(2, 0x00FF87));   // DLC01MQ01Caravan, Automatron's caravan: its start-up stage enables Ada (GitHub #865)
+	CHECK(!QuestFilter::IsFight(2, 0x000805));  // DLC01MQ00, the distress signal's start: SILENT, shared with sQuests = safe alone
 	CHECK(!QuestFilter::IsFight(1, 0x032C24));  // DLC03AcadiaDefense: Acadia's defence, a settlement's outcome, stays sQuests = safe's
 	CHECK(!QuestFilter::IsFight(3, 0x035790));  // DLC04MS01SierraAttacks: the same
 	CHECK(!QuestFilter::IsFight(0, 0x0295C8));  // the Battlezone's id in another file
+}
+
+TEST("quest filter: a dialogue quest the game files under a shared type, with no objectives, counts as a dialogue quest (issue 638)")
+{
+	constexpr std::uint32_t POLICE_STATION = 0x0006F5BB;  // BoSDialoguePoliceStation: Brotherhood (type 2), no objectives
+	constexpr std::uint32_t CONCORD_AREA = 0x000179F3;    // DialogueConcordArea: main quest (type 1), no objectives
+	for (const auto& quest : { Filed(POLICE_STATION, 2, false, "BoSDialoguePoliceStation"), Filed(CONCORD_AREA, 1, false, "DialogueConcordArea"),
+			 Filed(OTHER, 8, false, "DLC03DialogueFarHarbor"), Filed(OTHER, 5, false, "DLC04_DialogueNukaTown") }) {
+		CHECK(QuestFilter::IsDialogue(quest));
+		CHECK(QuestFilter::Watched(quest));
+	}
+	CHECK(QuestFilter::IsTypedDialogueName("BoSDialoguePoliceStation"));
+	CHECK(QuestFilter::IsTypedDialogueName("DialogueConcordArea"));
+	// With an objective it is started by having one shown; an untyped or misc quest is the old rule's.
+	CHECK(!QuestFilter::IsDialogue(Filed(POLICE_STATION, 2, true, "BoSDialoguePoliceStation")));
+	CHECK(!QuestFilter::IsDialogue(Filed(OTHER, 6, false, "DLC04DialogueHubologists")));  // misc: the radiants' and ambient quests
+	CHECK(!QuestFilter::IsDialogue(Filed(OTHER, 0, false, "BoSDialoguePrydwen")));          // untyped: not Dialogue<Place>
+	// The word must stand near the start: a quest that merely mentions it is no dialogue quest.
+	for (const auto name : { "MQ101PrewarDialogue", "BoSPrydwenDialogue", "Dialog", "BoS_Dialogue1", "" }) {
+		CHECK(!QuestFilter::IsTypedDialogueName(name));
+		CHECK(!QuestFilter::IsDialogue(Filed(OTHER, 2, false, name)));
+	}
 }

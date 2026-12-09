@@ -28,6 +28,12 @@ namespace QuestSync
 	// A friend's stage of a radiant's run shared here (RadiantSync), to set like theirs of any quest.
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live);
 
+	// The run's owner's stage of a radiant this game follows (StageRules kEach), held here (marked done ahead by RadiantSync,
+	// so this game's own script never set it), now come from the owner: set without its script, its EACH acts and its log
+	// entries alone, known as a friend's (never reported back). The queue would drop it as done. Main thread only. False
+	// when it is no such stage.
+	bool SetHeldStage(RE::TESQuest* a_quest, std::uint16_t a_stage, std::uint32_t a_from);
+
 	// The stages from other players still waiting for this quest, ascending.
 	[[nodiscard]] std::vector<std::uint16_t> Waiting(std::uint32_t a_quest);
 
@@ -68,6 +74,10 @@ namespace QuestSync
 	// The server address changed (a friend's invite accepted, hosting started or stopped, leaving):
 	// nothing kept for the last session is sent to the next.
 	void OnServerChanged();
+
+	// A welcome into another session at the same address (the host started a new one while our link was down): the
+	// stages kept for the last session aren't sent to this one (LinkOutbox::Sessions).
+	void OnSessionChanged();
 
 	// The session ended: the stages still waiting from it are dropped, not set in the player's own
 	// game, except those that give the player their controls back after a stage set here took them

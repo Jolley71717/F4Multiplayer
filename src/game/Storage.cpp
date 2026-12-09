@@ -4,9 +4,11 @@
 #include "Text.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
+#include "game/SaveGuard.h"
 #include "game/SupplyLines.h"
 #include "game/TextureFlush.h"
 #include "game/WorkshopSync.h"
@@ -177,7 +179,7 @@ namespace Storage
 
 		void NoteBench(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			if (ref && WorkshopSync::IsWorkbenchAnchor(ref)) {
 				std::scoped_lock l{ benchesLock };
 				benches.insert(a_id);
@@ -190,10 +192,10 @@ namespace Storage
 			benches.clear();
 		}
 
+		// An item an inventory holds (ItemCopies::InventoryObject): a friend's move names nothing else.
 		RE::TESBoundObject* Object(std::uint32_t a_item)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_item);
-			return form ? form->As<RE::TESBoundObject>() : nullptr;
+			return ItemCopies::InventoryObject(a_item);
 		}
 
 		std::int64_t CountIn(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_object)
@@ -203,7 +205,7 @@ namespace Storage
 
 		RE::TESObjectREFR* Ref(std::uint32_t a_id)
 		{
-			const auto ref = RE::TESForm::GetFormByID<RE::TESObjectREFR>(a_id);
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 
@@ -242,6 +244,10 @@ namespace Storage
 			return bench.menu != BenchMenu::kNone && a_container != 0 && (a_container == bench.id || std::ranges::contains(bench.supply, a_container));
 		}
 
+		// The containers whose copies changed since the last frame, for the open container menu to draw again (Frame). Every
+		// one, not the last: a catch-up fills the workbench and the containers its supply lines link to in the same frame.
+		std::vector<std::uint32_t> copiesChanged;
+
 		// Our copy of a container (never our player: OwnGear refuses).
 		std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
 		{
@@ -253,6 +259,9 @@ namespace Storage
 			const auto done = Move(ref, a_item, a_count);
 			if (done != 0 && ReadByBench(a_container)) {
 				bench.refresh = true;
+			}
+			if (done != 0 && !std::ranges::contains(copiesChanged, a_container)) {
+				copiesChanged.push_back(a_container);
 			}
 			return done;
 		}
@@ -972,6 +981,18 @@ namespace Storage
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
+	void OnRuleChanged(bool a_rule)
+	{
+		if (live == 0 || a_rule == ruleOn) {
+			return;
+		}
+		const auto session = live;
+		const auto host = hosting;
+		REX::INFO("Storage: the host turned shared storage {} as the session runs: our side as at a rejoin", a_rule ? "on" : "off");
+		OnDisconnected();
+		OnWelcome(a_rule, host, session);
+	}
+
 	void OnDisconnected()
 	{
 		const auto unanswered = side.InFlight();
@@ -1091,6 +1112,12 @@ namespace Storage
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
 		client.Frame();
+		// The true copy's contents came into our copy (or a friend's change did) while our container menu shows it: the menu drew its
+		// lists before, so they are drawn again, or a take names a stack of the copy the menu no longer holds.
+		const auto changed = std::exchange(copiesChanged, {});
+		if (StorageView::RedrawDue(menuOn, menuOn && std::ranges::contains(changed, *menuOn) ? *menuOn : 0)) {
+			Equipment::RedrawContainerMenu();
+		}
 		// A catch-up that left the ledger waiting settles once the wait is over (a gap given up on asks for nothing more).
 		const auto& loot = WorldSync::Loot();
 		if (client.RetryCaughtUp(loot.Asked(), loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0)) {
@@ -1167,7 +1194,7 @@ namespace Storage
 		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
 			return;
 		}
-		if (const auto change = Protocol::DecodeContainerChange(a_packet)) {
+		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && !Protocol::IsBuiltHolder(*change)) {  // (a built one's: WorldSync::Unsent)
 			++counts.unsentSeen;
 			client.Unsent(*change);
 		}
@@ -1357,6 +1384,12 @@ namespace Storage
 	{
 		MainThread::Assert("Storage::OwnScrap");
 		client.OwnScrap();
+	}
+
+	std::int64_t UndoOnPlayer(const StorageView::PlayerChange& a_change)
+	{
+		MainThread::Assert("Storage::UndoOnPlayer");
+		return ChangePlayer(a_change);
 	}
 
 	bool ApplyAtBench(const Protocol::ContainerChange& a_change)
@@ -1577,18 +1610,21 @@ namespace Storage
 		if (args[0] == "take") {
 			RE::TESObjectREFR::RemoveItemData data{ object, (std::min)(count, static_cast<std::int32_t>(CountIn(ref, object))) };
 			data.otherContainer = player;
-			if (data.count > 0) {
+			// What moved, read before the call: the engine writes the request's count back (it said 0 for every move).
+			const auto moved = data.count;
+			if (moved > 0) {
 				ref->RemoveItem(data);
 			}
-			return std::format("took {}", data.count);
+			return std::format("took {}", moved);
 		}
 		if (args[0] == "put") {
 			RE::TESObjectREFR::RemoveItemData data{ object, (std::min)(count, static_cast<std::int32_t>(CountIn(player, object))) };
 			data.otherContainer = ref;
-			if (data.count > 0) {
+			const auto moved = data.count;
+			if (moved > 0) {
 				player->RemoveItem(data);
 			}
-			return std::format("put {}", data.count);
+			return std::format("put {}", moved);
 		}
 		return "error: unknown storage command";
 	}

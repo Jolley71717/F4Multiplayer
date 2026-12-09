@@ -1,0 +1,539 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 44 and seed 505988732624281085 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3103] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/SavePath.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SavePath
+Starting... (2026-12-05 07:30:58)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-05 07:30:58.
+Error: Invariant NoCrash is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ handed = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ srv = 0
+/\ inMap = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ loading = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ loads = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ saveRev = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ written = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ ph = (h :> "play" @@ j1 :> "play" @@ j2 :> "play" @@ j3 :> "play")
+/\ orphan = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ file = 0
+/\ applied = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ kind = (h :> "none" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ hello = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ rec = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ offMain = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ atRestart = 0
+/\ req = FALSE
+/\ life = ( <<h, j1>> :> "live" @@
+  <<h, j2>> :> "live" @@
+  <<h, j3>> :> "live" @@
+  <<j1, h>> :> "live" @@
+  <<j1, j2>> :> "live" @@
+  <<j1, j3>> :> "live" @@
+  <<j2, h>> :> "live" @@
+  <<j2, j1>> :> "live" @@
+  <<j2, j3>> :> "live" @@
+  <<j3, h>> :> "live" @@
+  <<j3, j1>> :> "live" @@
+  <<j3, j2>> :> "live" )
+/\ missed = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ kept = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ step = (h :> "none" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ dying = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ sw = ( <<h, j1>> :> "none" @@
+  <<h, j2>> :> "none" @@
+  <<h, j3>> :> "none" @@
+  <<j1, h>> :> "none" @@
+  <<j1, j2>> :> "none" @@
+  <<j1, j3>> :> "none" @@
+  <<j2, h>> :> "none" @@
+  <<j2, j1>> :> "none" @@
+  <<j2, j3>> :> "none" @@
+  <<j3, h>> :> "none" @@
+  <<j3, j1>> :> "none" @@
+  <<j3, j2>> :> "none" )
+/\ due = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ crashed = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ stale = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ uaf = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ bit = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ got = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ mod = ( <<h, j1>> :> "in" @@
+  <<h, j2>> :> "in" @@
+  <<h, j3>> :> "in" @@
+  <<j1, h>> :> "in" @@
+  <<j1, j2>> :> "in" @@
+  <<j1, j3>> :> "in" @@
+  <<j2, h>> :> "in" @@
+  <<j2, j1>> :> "in" @@
+  <<j2, j3>> :> "in" @@
+  <<j3, h>> :> "in" @@
+  <<j3, j1>> :> "in" @@
+  <<j3, j2>> :> "in" )
+/\ restarts = 0
+/\ todo = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ junk = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ pin = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ worker = (h :> "none" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ writtenDel = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ held = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ busy = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ saves = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ cell = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+
+State 2: <CellDrop line 228, col 5 to line 232, col 38 of module SavePath>
+/\ dying = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ cell = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+
+State 3: <Begin line 322, col 5 to line 333, col 99 of module SavePath>
+/\ loading = (h :> TRUE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ ph = (h :> "pre" @@ j1 :> "play" @@ j2 :> "play" @@ j3 :> "play")
+/\ kind = (h :> "door" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ step = (h :> "posted" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ todo = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ saves = (h :> 1 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+
+State 4: <Timeout line 345, col 5 to line 348, col 140 of module SavePath>
+/\ step = (h :> "begin" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ worker = (h :> "save" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+
+State 5: <SaveBegins line 352, col 5 to line 356, col 143 of module SavePath>
+/\ step = (h :> "keep" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+
+State 6: <Resolve line 370, col 5 to line 374, col 115 of module SavePath>
+/\ got = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+
+State 7: <Release line 238, col 5 to line 245, col 38 of module SavePath>
+/\ inMap = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ life = ( <<h, j1>> :> "freed" @@
+  <<h, j2>> :> "live" @@
+  <<h, j3>> :> "live" @@
+  <<j1, h>> :> "live" @@
+  <<j1, j2>> :> "live" @@
+  <<j1, j3>> :> "live" @@
+  <<j2, h>> :> "live" @@
+  <<j2, j1>> :> "live" @@
+  <<j2, j3>> :> "live" @@
+  <<j3, h>> :> "live" @@
+  <<j3, j1>> :> "live" @@
+  <<j3, j2>> :> "live" )
+/\ dying = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+
+State 8: <Keep line 380, col 5 to line 407, col 123 of module SavePath>
+/\ handed = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ srv = 0
+/\ inMap = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ loading = (h :> TRUE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ loads = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ saveRev = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ written = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ ph = (h :> "off" @@ j1 :> "play" @@ j2 :> "play" @@ j3 :> "play")
+/\ orphan = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ file = 0
+/\ applied = (h :> 0 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ kind = (h :> "door" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ hello = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ rec = ( <<h, j1>> :> TRUE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+/\ offMain = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ atRestart = 0
+/\ req = FALSE
+/\ life = ( <<h, j1>> :> "freed" @@
+  <<h, j2>> :> "live" @@
+  <<h, j3>> :> "live" @@
+  <<j1, h>> :> "live" @@
+  <<j1, j2>> :> "live" @@
+  <<j1, j3>> :> "live" @@
+  <<j2, h>> :> "live" @@
+  <<j2, j1>> :> "live" @@
+  <<j2, j3>> :> "live" @@
+  <<j3, h>> :> "live" @@
+  <<j3, j1>> :> "live" @@
+  <<j3, j2>> :> "live" )
+/\ missed = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ kept = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ step = (h :> "keep" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ dying = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ sw = ( <<h, j1>> :> "none" @@
+  <<h, j2>> :> "none" @@
+  <<h, j3>> :> "none" @@
+  <<j1, h>> :> "none" @@
+  <<j1, j2>> :> "none" @@
+  <<j1, j3>> :> "none" @@
+  <<j2, h>> :> "none" @@
+  <<j2, j1>> :> "none" @@
+  <<j2, j3>> :> "none" @@
+  <<j3, h>> :> "none" @@
+  <<j3, j1>> :> "none" @@
+  <<j3, j2>> :> "none" )
+/\ due = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ crashed = (h :> TRUE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ stale = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ uaf = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ bit = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ got = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ mod = ( <<h, j1>> :> "in" @@
+  <<h, j2>> :> "in" @@
+  <<h, j3>> :> "in" @@
+  <<j1, h>> :> "in" @@
+  <<j1, j2>> :> "in" @@
+  <<j1, j3>> :> "in" @@
+  <<j2, h>> :> "in" @@
+  <<j2, j1>> :> "in" @@
+  <<j2, j3>> :> "in" @@
+  <<j3, h>> :> "in" @@
+  <<j3, j1>> :> "in" @@
+  <<j3, j2>> :> "in" )
+/\ restarts = 0
+/\ todo = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ junk = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ pin = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ worker = (h :> "save" @@ j1 :> "none" @@ j2 :> "none" @@ j3 :> "none")
+/\ writtenDel = (h :> {} @@ j1 :> {} @@ j2 :> {} @@ j3 :> {})
+/\ held = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> FALSE @@
+  <<h, j3>> :> FALSE @@
+  <<j1, h>> :> FALSE @@
+  <<j1, j2>> :> FALSE @@
+  <<j1, j3>> :> FALSE @@
+  <<j2, h>> :> FALSE @@
+  <<j2, j1>> :> FALSE @@
+  <<j2, j3>> :> FALSE @@
+  <<j3, h>> :> FALSE @@
+  <<j3, j1>> :> FALSE @@
+  <<j3, j2>> :> FALSE )
+/\ busy = (h :> FALSE @@ j1 :> FALSE @@ j2 :> FALSE @@ j3 :> FALSE)
+/\ saves = (h :> 1 @@ j1 :> 0 @@ j2 :> 0 @@ j3 :> 0)
+/\ cell = ( <<h, j1>> :> FALSE @@
+  <<h, j2>> :> TRUE @@
+  <<h, j3>> :> TRUE @@
+  <<j1, h>> :> TRUE @@
+  <<j1, j2>> :> TRUE @@
+  <<j1, j3>> :> TRUE @@
+  <<j2, h>> :> TRUE @@
+  <<j2, j1>> :> TRUE @@
+  <<j2, j3>> :> TRUE @@
+  <<j3, h>> :> TRUE @@
+  <<j3, j1>> :> TRUE @@
+  <<j3, j2>> :> TRUE )
+
+31651 states generated, 6904 distinct states found, 3497 states left on queue.
+The depth of the complete state graph search is 10.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 11 and the 95th percentile is 6).
+Finished in 02s at (2026-12-05 07:31:00)

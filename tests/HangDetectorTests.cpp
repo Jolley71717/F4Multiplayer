@@ -444,3 +444,61 @@ TEST("hang watch: file names sort by time, and only the newest three of each kin
 	CHECK(HangWatch::HangFilesToRemove(files, 10).size() == 2);  // only the half-written ones
 	CHECK(HangWatch::HangFilesToRemove({}, 3).empty());
 }
+
+TEST("hang watch: the plugin's own code is looked for on the whole stack, not only in the addresses the log lists")
+{
+	using HangWatch::DescribeModFrames;
+	using HangWatch::FindModFrames;
+	constexpr std::uintptr_t BEGIN = 0x7FF600000000, END = 0x7FF600100000;
+	const auto               other = [](std::size_t a_count) { return std::vector<std::uintptr_t>(a_count, 0x7FF700000000); };
+
+	// None: counted, no depth.
+	auto none = FindModFrames(other(5), BEGIN, END);
+	CHECK(none.scanned == 5);
+	CHECK(!none.firstDepth);
+	CHECK(DescribeModFrames(none, true) == "mod frames: none in 5 return addresses (whole stack)");
+	CHECK(DescribeModFrames(none, false) == "mod frames: none in 5 return addresses (top of the stack only)");
+
+	// The first one, at the nearest place.
+	auto addresses = other(4);
+	addresses[0] = BEGIN + 0x1234;
+	auto first = FindModFrames(addresses, BEGIN, END);
+	CHECK(first.firstDepth && *first.firstDepth == 0);
+	CHECK(first.firstAddress == BEGIN + 0x1234);
+	CHECK(DescribeModFrames(first, true) == "mod frame: #0 of 4");
+
+	// Past the 16 the log lists, and only the first is named.
+	addresses = other(40);
+	addresses[20] = BEGIN + 0x10;
+	addresses[30] = BEGIN + 0x20;
+	auto deep = FindModFrames(addresses, BEGIN, END);
+	CHECK(deep.firstDepth && *deep.firstDepth == 20);
+	CHECK(deep.firstAddress == BEGIN + 0x10);
+	CHECK(DescribeModFrames(deep, false) == "mod frame: #20 of 40");
+
+	// Nothing on the stack at all.
+	auto empty = FindModFrames({}, BEGIN, END);
+	CHECK(empty.scanned == 0);
+	CHECK(!empty.firstDepth);
+	CHECK(DescribeModFrames(empty, true) == "mod frames: none in 0 return addresses (whole stack)");
+
+	// The image's first byte is in it, its end is not.
+	const std::vector<std::uintptr_t> edges{ BEGIN - 1, END };
+	CHECK(!FindModFrames(edges, BEGIN, END).firstDepth);
+	const std::vector<std::uintptr_t> inside{ END - 1 };
+	CHECK(FindModFrames(inside, BEGIN, END).firstDepth);
+	const std::vector<std::uintptr_t> atBegin{ BEGIN };
+	CHECK(FindModFrames(atBegin, BEGIN, END).firstDepth);
+
+	// In the report, for the main thread and for a busy one.
+	HangWatch::Report report;
+	report.where = "win32u.dll+0x8C44";
+	report.mods = DescribeModFrames(deep, true);
+	report.timed = true;
+	report.busy.push_back({ .id = 7, .percent = 100, .where = "Fallout4.exe+0x2000", .mods = DescribeModFrames(none, true) });
+	const auto text = HangWatch::ReportText(report);
+	CHECK(text.find("The plugin's own code on it: mod frame: #20 of 40.") != std::string::npos);
+	CHECK(text.find("thread 7 (100%) at Fallout4.exe+0x2000; mod frames: none in 5 return addresses (whole stack); return addresses") != std::string::npos);
+	report.mods.clear();
+	CHECK(HangWatch::ReportText(report).find("The plugin's own code") == std::string::npos);
+}

@@ -1,17 +1,23 @@
 #include "game/UiPages.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "game/Downed.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/UiKeyNames.h"
+#include "AddressAllowList.h"
+#include "game/UiAddressEntry.h"
 #include "game/UiPasswordEntry.h"
 #include "game/UiSettingsRows.h"
 #include "game/UiPanel.h"
+#include "game/VatsTargets.h"
+#include "game/WeaponFire.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
+#include "LocalAddress.h"
 #include "net/Session.h"
 #include "Platform.h"
 #include "steam/Steam.h"
@@ -21,7 +27,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <random>
+
+// user32/kernel32 (windows.h clashes with CommonLibF4's names): the clipboard, for a pasted address or password.
+extern "C" {
+__declspec(dllimport) int __stdcall OpenClipboard(void* a_owner);
+__declspec(dllimport) int __stdcall CloseClipboard();
+__declspec(dllimport) void* __stdcall GetClipboardData(unsigned int a_format);
+__declspec(dllimport) void* __stdcall GlobalLock(void* a_memory);
+__declspec(dllimport) int __stdcall GlobalUnlock(void* a_memory);
+__declspec(dllimport) int __stdcall WideCharToMultiByte(unsigned int a_page, unsigned long a_flags, const wchar_t* a_wide, int a_wideLength, char* a_out, int a_outLength, const char* a_default, int* a_usedDefault);
+}
 
 namespace UiPages
 {
@@ -82,7 +99,23 @@ namespace UiPages
 		bool                keyWaiting = false;  // the same for the panel, asked for with the menu key
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
 		std::string         typedPassword;           // the password page's text so far
-		bool                typingPassword = false;  // that page is showing, with the keys going to it
+		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
+		enum class Typing
+		{
+			kNone,
+			kPassword,
+			kAddress,
+			kAllow
+		};
+		Typing              typing = Typing::kNone;
+		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
+		std::string         typedAllow;    // the same for an address or range to allow (host controls)
+		// The join-by-address page shows the recent addresses whole while its button is held (and for a moment, so a tap shows
+		// too), and the allowed addresses' page its list.
+		bool                onAddressPage = false;
+		bool                onAllowPage = false;
+		bool                addressesShown = false;
+		std::chrono::steady_clock::time_point addressesShownAt{};
 		UiPanel::Page        nextPage;         // what the next page has besides its text and rows, in the panel: Show takes it, panel or not
 
 		// "Join a friend" first asks Steam for the friends' rich presence (a host's names their lobby,
@@ -179,7 +212,10 @@ namespace UiPages
 				UiPanel::SetPage(std::move(page));
 				UiPanel::CaptureKey(false);
 				UiPanel::CaptureText(false);
-				typingPassword = false;
+				typing = Typing::kNone;
+				onAddressPage = false;
+				onAllowPage = false;
+				addressesShown = false;
 				return;
 			}
 			const auto manager = RE::MessageMenuManager::GetSingleton();
@@ -293,7 +329,7 @@ namespace UiPages
 				const auto name = Steam::NameOf(id);
 				return name.empty() ? Text::Format("menu.address_steam_unnamed", { { "id", id } }) : Text::Format("menu.address_steam_named", { { "player", name } });
 			}
-			return a_address;
+			return UiAddressEntry::Masked(a_address, Config::Get().port);  // an address is never shown whole outside its own box
 		}
 
 		std::string StatusBody()
@@ -321,6 +357,11 @@ namespace UiPages
 					body += Text::Format(status.inWorld ? "menu.connecting" : "menu.join_waiting", { { "address", DescribeAddress(status.address) } });
 					if (!status.rejectReason.empty()) {
 						body += "\n" + Text::Format(status.retrySoon ? "menu.refused_soon" : "menu.refused_later", { { "reason", Text::Reject(status.rejectReason) } });
+					} else if (status.failure != Session::Status::Failure::kNone) {
+						std::string_view host;
+						std::uint16_t    port = settings.port;
+						static_cast<void>(UiAddressEntry::Split(status.address, host, port, settings.port));
+						body += "\n" + Text::Format(status.failure == Session::Status::Failure::kBadName ? "session.bad_name" : "session.no_answer", { { "port", port } });
 					}
 					break;
 				case Session::Status::Link::kConnected:
@@ -379,15 +420,15 @@ namespace UiPages
 		void Host()
 		{
 			std::string failed;
-			if (const auto error = Session::StartHosting(); !error.empty()) {
+			// Remembered (bHost = true in the ini, so the next launch hosts again) only once our own game is in the session:
+			// a start that crashes must not host again at every launch (Session::StartHosting).
+			if (const auto error = Session::StartHosting(true); !error.empty()) {
 				failed = Text::Format("menu.host_failed", { { "error", error } });
 				if (!inPanel) {
 					notice = failed;
 				}
 			} else {
-				// As bHost would at startup, and remembered: next time the game starts, it hosts again.
-				Config::Mutable().host = true;
-				Config::Write("bHost", "true");
+				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
 			}
 			nextPage.keepRow = inPanel;
 			ShowMain();
@@ -443,6 +484,7 @@ namespace UiPages
 		void ShowPasswordPage();
 		void ShowHostPlayers(std::size_t a_page);
 		void ShowBans(std::size_t a_page);
+		void ShowJoinWaiting(std::size_t a_page);
 
 		// Sends a_command, then shows a_show once the server has answered (a_done hears the answer first), or after a
 		// moment without one. Not hosting any more: the main page.
@@ -517,6 +559,51 @@ namespace UiPages
 			});
 		}
 
+		// What the host controls say of joining by address, when the port is open: where, and that there is no password.
+		std::string DirectLine(const Protocol::HostInfo& a_info)
+		{
+			const auto& settings = Config::Get();
+			const auto  address = LocalAddress::Default();
+			auto        line = address.empty() ? Text::Format("menu.hosting_direct_noaddr", { { "port", settings.port } }) :
+			                                     Text::Format("menu.hosting_direct", { { "address", address }, { "port", settings.port } });
+			if (!a_info.password) {
+				line += " " + Text::Get("menu.direct_no_password");
+			}
+			return line;
+		}
+
+		// Joins by address on or off from the host controls, after a word on what it means. With no password, one is made up
+		// and the server has it before the port opens, so nobody gets in without one. Going off drops only those who came in
+		// by address.
+		void ShowDirectConfirm(bool a_on)
+		{
+			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
+			if (!a_on) {
+				Show(Text::Get("menu.direct_off_confirm"), { back, { Text::Get("menu.direct_turn_off"), [] {
+																	  Session::SetDirectJoin(false);
+																	  ShowHostControls(0);
+																  } } });
+				return;
+			}
+			const auto open = [] {
+				if (!Session::SetDirectJoin(true).empty()) {
+					Show(Text::Get("session.direct_failed"), { { Text::Get("menu.back"), [] { ShowHostControls(0); } } });
+					return;
+				}
+				ShowHostControls(0);
+			};
+			Show(Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }), { back, { Text::Get("menu.direct_turn_on"), [open] {
+																								 if (!Config::Get().password.empty()) {
+																									 open();
+																									 return;
+																								 }
+																								 const auto made = NewPassword();
+																								 Config::Mutable().password = made;
+																								 Config::Write("sPassword", made);
+																								 HostDo({ Protocol::HostAction::kSetPassword, 0, 0, made }, open);
+																							 } } });
+		}
+
 		// Back to where the password page was opened from.
 		void LeavePasswordPage()
 		{
@@ -533,8 +620,18 @@ namespace UiPages
 			if (Session::GetStatus().hosting) {
 				SetPassword(a_password);
 			} else {
-				Config::Mutable().password = a_password;
-				Config::Write("sPassword", a_password);
+				// A join by address the host refused for the password: the typed one is that join's alone, kept in memory (our own
+				// host password, sPassword, is never answered to a server someone else runs). Otherwise it is sPassword, ours for
+				// hosting and for Steam friends' sessions.
+				const bool joining = Session::GetStatus().link == Session::Status::Link::kConnecting;
+				if (!joining || !Session::SetJoinPassword(a_password)) {
+					Config::Mutable().password = a_password;
+					Config::Write("sPassword", a_password);
+				}
+				// A join the host refused for the password tries again with the new one at once.
+				if (joining) {
+					Session::RetryNow();
+				}
 				ShowPasswordPage();
 			}
 		}
@@ -559,7 +656,7 @@ namespace UiPages
 			nextPage.input = true;
 			nextPage.inputText = typedPassword;
 			ShowDialog(Text::Get("menu.hc_password_button"), Text::Get("menu.pw_save_hint"), std::move(rows));
-			typingPassword = true;
+			typing = Typing::kPassword;
 			UiPanel::CaptureText(true);
 		}
 
@@ -725,6 +822,151 @@ namespace UiPages
 			ShowPaged(body, std::move(entries), a_page, ShowBans, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
 		}
 
+		// One joiner by address who waits for the host: let in, or turned away (the server tells them).
+		void ShowJoinAsk(std::uint32_t a_id, const std::string& a_name)
+		{
+			const auto answer = [a_id](Protocol::HostAction a_action) {
+				return [a_id, a_action] { HostDo({ a_action, a_id }, [] { ShowJoinWaiting(0); }); };
+			};
+			Show(Text::Format("menu.join_ask", { { "name", a_name } }),
+				{ { Text::Get("menu.back"), [] { ShowJoinWaiting(0); } }, { Text::Format("menu.join_let_in", { { "name", a_name } }), answer(Protocol::HostAction::kAdmit) },
+					{ Text::Format("menu.join_refuse", { { "name", a_name } }), answer(Protocol::HostAction::kRefuse) } });
+		}
+
+		// The joiners by address who wait for the host's word, a button each.
+		void ShowJoinWaiting(std::size_t a_page)
+		{
+			const auto info = Session::HostControls();
+			if (!info || info->waiting.empty()) {
+				Show(Text::Get("menu.join_nobody"), { { Text::Get("menu.back"), [] { ShowHostControls(0); } } });
+				return;
+			}
+			std::vector<Button> entries;
+			std::string         body = Text::Get("menu.join_pick");
+			for (const auto& waiting : info->waiting) {
+				if (!inPanel) {
+					body += "\n" + waiting.name;
+				}
+				entries.push_back({ waiting.name, [id = waiting.id, name = waiting.name] { ShowJoinAsk(id, name); } });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowJoinWaiting, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+		}
+
+		// --- The allowed addresses (sAllowedAddresses, common/AddressAllowList.h): who may join by address. Kept in the ini,
+		// and our server takes each change for its next connection (Session::SetAllowedAddresses), with nothing sent to it
+		// over the network. Shown masked except while the show button is held, as the recent addresses to join are; typed
+		// in a dialog of their own (digits, dots and one /).
+
+		AddressAllowList AllowList()
+		{
+			return AddressAllowList::Parse(Config::Get().allowedAddresses);
+		}
+
+		// "255.255.255.255/32" at most.
+		constexpr std::size_t MAX_ALLOW_TYPED = 18;
+
+		bool AddAllowTyped(std::string& a_typed, std::uint32_t a_character)
+		{
+			if (!((a_character >= '0' && a_character <= '9') || a_character == '.' || a_character == '/') || a_typed.size() >= MAX_ALLOW_TYPED) {
+				return false;
+			}
+			a_typed.push_back(static_cast<char>(a_character));
+			return true;
+		}
+
+		void ShowAllowPage(std::size_t a_page, bool a_reveal);
+
+		void ShowAllowList(std::size_t a_page)
+		{
+			ShowAllowPage(a_page, false);
+		}
+
+		// The list off, or its last entry taken off (the same): every address can join again, so it is asked first.
+		void ShowAllowOffConfirm()
+		{
+			Show(Text::Get("menu.allow_off_confirm"), { { Text::Get("menu.back"), [] { ShowAllowList(0); } }, { Text::Get("menu.allow_off_button"), [] {
+																						Session::SetAllowedAddresses({});
+																						ShowAllowList(0);
+																					} } });
+		}
+
+		// The dialog to type an address or a range in: the whole of it shows, as it comes.
+		void ShowAllowInput(std::string a_hint)
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] {
+										   typedAllow.clear();
+										   ShowAllowList(0);
+									   } } };
+			rows.push_back({ Text::Get("menu.allow_add_button"), [] {
+								std::string reason;
+								const auto  range = AddressAllowList::ParseOne(typedAllow, reason);
+								if (!range) {
+									nextPage.keepRow = true;
+									ShowAllowInput(Text::Get("menu.allow_bad"));
+									return;
+								}
+								auto list = AllowList();
+								list.Add(*range);  // one on the list already changes nothing
+								typedAllow.clear();
+								Session::SetAllowedAddresses(list.ToText());
+								ShowAllowList(0);
+							} });
+			nextPage.input = true;
+			nextPage.inputText = typedAllow;
+			ShowDialog(Text::Get("menu.allow_add"), a_hint.empty() ? Text::Get("menu.allow_add_hint") : a_hint, std::move(rows));
+			typing = Typing::kAllow;
+			UiPanel::CaptureText(true);
+		}
+
+		// The list: add one (the panel only: the box can't type), take one off, show them whole, or turn the list off.
+		void ShowAllowPage(std::size_t a_page, bool a_reveal)
+		{
+			if (!Session::GetStatus().hosting) {
+				ShowMain();
+				return;
+			}
+			const auto  list = AllowList();
+			const auto& ranges = list.Ranges();
+			std::string body = ranges.empty() ? Text::Get("menu.allow_page_all") : Text::Format("menu.allow_page_n", { { "n", ranges.size() } });
+			std::vector<Button> entries;
+			if (inPanel) {
+				entries.push_back({ Text::Get("menu.allow_add"), [] {
+									   typedAllow.clear();
+									   ShowAllowInput({});
+								   },
+					Text::Get("menu.allow_add_hint") });
+			}
+			for (const auto& range : ranges) {
+				const auto shown = a_reveal ? AddressAllowList::Text(range) : AddressAllowList::Masked(range);
+				if (!inPanel) {
+					body += "\n" + shown;  // the panel has room for them on its rows alone
+				}
+				entries.push_back({ Text::Format("menu.allow_remove", { { "address", shown } }), [range] {
+									   auto now = AllowList();
+									   if (now.Ranges().size() <= 1) {
+										   ShowAllowOffConfirm();  // the last one: the list goes off
+										   return;
+									   }
+									   now.Remove(range);
+									   Session::SetAllowedAddresses(now.ToText());
+									   ShowAllowList(0);
+								   } });
+			}
+			if (!ranges.empty()) {
+				if (inPanel) {
+					entries.push_back({ Text::Get("menu.addr_show"), [] {
+										   addressesShownAt = std::chrono::steady_clock::now();
+										   nextPage.keepRow = true;
+										   ShowAllowPage(0, true);
+									   } });
+				}
+				entries.push_back({ Text::Get("menu.allow_off"), ShowAllowOffConfirm });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowAllowList, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+			onAllowPage = true;  // after Show, which clears them
+			addressesShown = a_reveal;
+		}
+
 		// The host controls' first page: the session's lock, password and bans, and a button for each.
 		void ShowHostControls(std::size_t a_page)
 		{
@@ -746,8 +988,17 @@ namespace UiPages
 			// In the panel, what each row is about shows beside it when chosen.
 			const auto lockLine = Text::Get(info->locked ? "menu.hc_locked" : "menu.hc_open");
 			const auto bansLine = Text::Format("menu.hc_banned", { { "n", info->bans } });
-			const auto body = inPanel ? std::string{} : lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine;
+			const auto status = Session::GetStatus();
+			const auto directLine = status.direct && status.steam ? DirectLine(*info) : std::string{};
+			const auto allowed = AllowList().Ranges().size();
+			const auto allowLine = allowed == 0 ? Text::Get("menu.allow_row_all") : Text::Format("menu.allow_row_n", { { "n", allowed } });
+			const auto body = inPanel ? std::string{} :
+			                            lockLine + "\n" + PasswordLine(*info) + "\n" + bansLine + "\n" + allowLine + (directLine.empty() ? "" : "\n" + directLine);
 			std::vector<Button> entries;
+			if (!info->waiting.empty()) {
+				// First, so the host sees it: someone by address waits to be let in.
+				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get("menu.join_pick") });
+			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
 			entries.push_back({ Text::Get(info->locked ? "menu.hc_unlock" : "menu.hc_lock"), [locked = info->locked, a_page] {
 								   HostDo({ locked ? Protocol::HostAction::kUnlock : Protocol::HostAction::kLock }, [a_page] {
@@ -758,6 +1009,13 @@ namespace UiPages
 				lockLine });
 			entries.push_back({ Text::Get("menu.hc_password_button"), ShowHostPassword, PasswordLine(*info) });
 			entries.push_back({ Text::Format("menu.hc_bans", { { "n", info->bans } }), [] { ShowBans(0); }, bansLine });
+			entries.push_back({ allowLine, [] { ShowAllowList(0); }, Text::Get("menu.allow_hint") });
+			if (status.steam) {
+				// Without Steam the port is open already, and the page says so in the status line.
+				const bool on = status.direct;
+				entries.push_back({ Text::Format("menu.direct", { { "state", OnOff(on) } }), [on] { ShowDirectConfirm(!on); },
+					on ? directLine : Text::Format("menu.direct_confirm", { { "port", Config::Get().port } }) });
+			}
 			ShowPaged(body, std::move(entries), a_page, ShowHostControls, { Text::Get("menu.back"), ShowMain });
 		}
 
@@ -785,6 +1043,19 @@ namespace UiPages
 			Show(ReleaseNotes(), { { Text::Get("menu.back"), ShowAbout } });
 		}
 
+		// The About page's "Write a bug report": written now (a few files, scrubbed: quick) and said in a dialog over the
+		// page, with the HUD's note for after the menu closes.
+		void WriteBugReport()
+		{
+			const auto result = BugReport::Write(BugReport::Why::kAsked);
+			const auto back = [] {
+				nextPage.keepRow = true;
+				ShowAbout();
+			};
+			ShowDialog(Text::Get("menu.bug_report"), result.written ? Text::Format("report.written", { { "file", result.file } }) : Text::Get("report.failed"),
+				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
+		}
+
 		void ShowAbout()
 		{
 			std::ifstream in{ Platform::GamePath("Data/F4SE/Plugins/F4Multiplayer/about.txt"), std::ios::binary };
@@ -797,6 +1068,7 @@ namespace UiPages
 			if (inPanel && !ReleaseNotes().empty()) {
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
+			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
 			Show(body, std::move(rows));
 		}
 
@@ -826,6 +1098,12 @@ namespace UiPages
 			} else if (status.hostWaiting) {
 				entries.push_back({ Text::Get("menu.stop_hosting"), StopHosting });  // bHost off: it won't start
 			} else if (status.link != Session::Status::Link::kNone) {
+				if (status.link == Session::Status::Link::kConnecting && status.rejectReason == "Wrong password") {
+					entries.push_back({ Text::Get("menu.type_password"), [] {
+										   typedPassword.clear();
+										   ShowPasswordInput();
+									   } });
+				}
 				entries.push_back({ Text::Get("menu.leave"), [] { Session::Leave(); ShowMain(); } });
 				entries.push_back({ Text::Get("menu.join_other"), [] { RequestJoin(0); } });
 			} else {
@@ -858,6 +1136,99 @@ namespace UiPages
 			mainShowing = true;
 			mainPage = a_page;
 			mainStatus = MainPageNow();
+		}
+
+		// Joins an address (a typed one, or a recent one). The HUD and the menu say it masked.
+		void JoinByAddress(const std::string& a_address)
+		{
+			switch (Session::JoinAddress(a_address)) {
+			case Session::JoinError::kHosting:
+				Popup(Text::Format("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }));
+				return;
+			case Session::JoinError::kHostWaits:
+				Popup(Text::Format("session.host_waits_for_world", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }));
+				return;
+			case Session::JoinError::kNone:
+				break;
+			}
+			Hud::Notify(Text::Format("menu.connecting_hud", { { "address", UiAddressEntry::Masked(a_address, Config::Get().port) } }));
+			ShowMain();
+		}
+
+		// --- Join by address. The address is never logged and shows masked everywhere but the box it is typed in (and the
+		// recent list while its button is held).
+
+		// What the clipboard holds as text, at most a few hundred characters; "" for anything else. Nothing of it is logged.
+		std::string ReadClipboard()
+		{
+			std::string text;
+			if (!OpenClipboard(nullptr)) {  // 13 is CF_UNICODETEXT, 65001 CP_UTF8
+				return text;
+			}
+			if (const auto data = GetClipboardData(13)) {
+				if (const auto wide = static_cast<const wchar_t*>(GlobalLock(data))) {
+					const auto length = std::min<std::size_t>(wcsnlen(wide, 512), 512);
+					if (length > 0) {
+						text.resize(static_cast<std::size_t>(WideCharToMultiByte(65001, 0, wide, static_cast<int>(length), nullptr, 0, nullptr, nullptr)));
+						WideCharToMultiByte(65001, 0, wide, static_cast<int>(length), text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+					}
+					GlobalUnlock(data);
+				}
+			}
+			CloseClipboard();
+			return text;
+		}
+
+		void ShowJoinByAddress(bool a_reveal);
+
+		// The dialog to type an address in: the whole address shows, as it comes.
+		void ShowAddressInput(std::string a_hint)
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] {
+										   typedAddress.clear();
+										   ShowJoinByAddress(false);
+									   } } };
+			rows.push_back({ Text::Get("menu.addr_join"), [] {
+								if (!UiAddressEntry::Valid(typedAddress)) {
+									nextPage.keepRow = true;
+									ShowAddressInput(Text::Get("menu.addr_bad"));
+									return;
+								}
+								JoinByAddress(std::exchange(typedAddress, {}));
+							} });
+			nextPage.input = true;
+			nextPage.inputText = UiAddressEntry::ShownTail(typedAddress);
+			ShowDialog(Text::Get("menu.join_by_address"), a_hint.empty() ? Text::Get("menu.addr_hint") : a_hint, std::move(rows));
+			typing = Typing::kAddress;
+			UiPanel::CaptureText(true);
+		}
+
+		void ShowJoinByAddress(bool a_reveal)
+		{
+			const auto&         recent = Config::RecentAddresses();
+			const auto          port = Config::Get().port;
+			std::vector<Button> entries;
+			entries.push_back({ Text::Get("menu.addr_type"), [] {
+								   typedAddress.clear();
+								   ShowAddressInput({});
+							   } });
+			for (const auto& address : recent) {
+				entries.push_back({ a_reveal ? address : UiAddressEntry::Masked(address, port), [address] { JoinByAddress(address); } });
+			}
+			if (!recent.empty()) {
+				entries.push_back({ Text::Get("menu.addr_show"), [] {
+									   addressesShownAt = std::chrono::steady_clock::now();
+									   nextPage.keepRow = true;
+									   ShowJoinByAddress(true);
+								   } });
+				entries.push_back({ Text::Get("menu.addr_forget"), [] {
+									   Config::ForgetAddresses();
+									   ShowJoinByAddress(false);
+								   } });
+			}
+			ShowPaged(Text::Get("menu.addr_page"), std::move(entries), 0, [](std::size_t) { ShowJoinByAddress(false); }, { Text::Get("menu.back"), [] { ShowJoin(0); } });
+			onAddressPage = true;  // after Show, which clears them
+			addressesShown = a_reveal;
 		}
 
 		void ShowJoin(std::size_t a_page)
@@ -893,13 +1264,23 @@ namespace UiPages
 				}
 			}
 			if (!settings.serverAddress.empty()) {
+				const auto shown = DescribeAddress(settings.serverAddress);
 				if (!inPanel) {
-					body += "\n" + Text::Format("menu.ini_address", { { "address", settings.serverAddress } });
+					body += "\n" + Text::Format("menu.ini_address", { { "address", shown } });
 				}
-				entries.push_back({ Text::Format("menu.join_address", { { "address", settings.serverAddress } }), [address = settings.serverAddress] {
+				entries.push_back({ Text::Format("menu.join_address", { { "address", shown } }), [address = settings.serverAddress, shown] {
 									   Session::ConnectTo(address);
-									   Hud::Notify(Text::Format("menu.connecting_hud", { { "address", address } }));
+									   Hud::Notify(Text::Format("menu.connecting_hud", { { "address", shown } }));
 								   } });
+			}
+			if (inPanel) {
+				entries.push_back({ Text::Get("menu.join_by_address"), [] { ShowJoinByAddress(false); } });
+			} else {
+				// The message box can't type: it takes the two most recent addresses.
+				const auto& recent = Config::RecentAddresses();
+				for (std::size_t i = 0; i < recent.size() && i < 2; ++i) {
+					entries.push_back({ Text::Format("menu.join_address", { { "address", UiAddressEntry::Masked(recent[i], settings.port) } }), [address = recent[i]] { JoinByAddress(address); } });
+				}
 			}
 			if (inPanel) {
 				entries.push_back({ Text::Get("menu.look_again"), [] { RequestJoin(0); } });
@@ -915,24 +1296,9 @@ namespace UiPages
 		}
 
 		// --- Keybinds (the panel only: it can hear a key). Hotkeys and Voice read the settings as they go, so a change is
-		// live at once, and it goes to the ini as the rest of the settings do.
-		struct Keybind
-		{
-			const char* name;  // the key of its name
-			std::uint32_t Config::Settings::*value;
-			const char* key;
-		};
-		constexpr std::array<Keybind, 9> KEYBINDS{ {
-			{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
-			{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
-			{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
-			{ "menu.kb_ping", &Config::Settings::keyPing, "iKeyPing" },
-			{ "menu.kb_where", &Config::Settings::keyWhere, "iKeyWhere" },
-			{ "menu.kb_point", &Config::Settings::keyEmotePoint, "iKeyEmotePoint" },
-			{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
-			{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
-			{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
-		} };
+		// live at once, and it goes to the ini as the rest of the settings do. The table is UiSettingsRows's.
+		using UiSettingsRows::Keybind;
+		using UiSettingsRows::KEYBINDS;
 		std::string KeyText(std::uint32_t a_vk)
 		{
 			return a_vk == 0 ? Text::Get("menu.key_off") : UiKeyNames::Display(a_vk) + ")";  // W), as the game's Controls page has it
@@ -978,53 +1344,148 @@ namespace UiPages
 		}
 
 		void ShowSessionOptions(std::size_t a_page);
+		void ShowGroupPage(std::size_t a_page);
+		void ShowChoicePage(std::size_t a_page);
 
-		// One of the two pages of switches (UiSettingsRows): the player's own, or the rules of a session they host.
-		void ShowToggles(bool a_host, std::size_t a_page)
+		UiSettingsRows::Page       shownGroup = UiSettingsRows::Page::kSeeing;  // the page of settings showing (ShowGroupPage)
+		const UiSettingsRows::Row* choosing = nullptr;                          // the setting whose values are showing (ShowChoicePage)
+
+		// What the pages of the host's rules say of them: whose they are, and in a friend's session, that the friend's are in play.
+		std::string RulesBody()
 		{
-			const auto          again = a_host ? ShowSessionOptions : ShowSettings;
+			auto       body = Text::Get("menu.session_options_what");
+			const auto status = Session::GetStatus();
+			if (!status.hosting && status.link == Session::Status::Link::kJoined) {
+				body += "\n" + Text::Get("menu.session_options_joined");
+			}
+			return body;
+		}
+
+		// A setting set to one of its values: in the running game at once (read as the ini's line is read, its limits
+		// included), in the ini for next time, and in the hooks that keep a copy of their own (they ask from any thread).
+		void ChooseValue(const UiSettingsRows::Row& a_row, std::string_view a_value)
+		{
+			auto& settings = Config::Mutable();
+			bool  warned = false;
+			UiSettingsRows::ApplyValue(a_row, a_value, settings, &warned);
+			if (warned) {
+				REX::WARN("Menu: {} = {} did not read as a value of its own", a_row.key, a_value);
+			}
+			Config::Write(a_row.key, a_value);
+			const std::string_view key = a_row.key;
+			if (key == "bVatsSkipsFriends") {
+				VatsTargets::SetSkipFriends(settings.vatsSkipsFriends);
+			} else if (key == "bVatsSkipsFriendsCompanions") {
+				VatsTargets::SetSkipFriendsCompanions(settings.vatsSkipsFriendsCompanions);
+			} else if (key == "bGrenadeInHand") {
+				WeaponFire::SetHandThrowables(settings.grenadeInHand);
+			} else if (key == "bFriendShotTrails") {
+				WeaponFire::SetShotTrails(settings.friendShotTrails);
+			}
+		}
+
+		void Choose(const UiSettingsRows::Row& a_row, std::size_t a_option)
+		{
+			ChooseValue(a_row, a_row.options[a_option].value);
+		}
+
+		// A value of a row's own that the ini held (a name typed by hand), kept as one more stop of its flip until the menu
+		// is left for good: pressing past it reaches it again, so one press does not lose it.
+		std::map<std::string, std::string> customValues;
+
+		// A page of settings (UiSettingsRows): each shows its value; a press flips one of two values, or opens the choice of more.
+		void ShowGroup(UiSettingsRows::Page a_group, std::size_t a_page)
+		{
+			shownGroup = a_group;
+			const bool          host = UiSettingsRows::IsHost(a_group);
 			const auto&         settings = Config::Get();
-			std::string         body = a_host && inPanel ? Text::Get("menu.session_options_what") : std::string{};
+			std::string         body = host && inPanel ? RulesBody() : std::string{};
 			std::vector<Button> entries;
-			for (const auto& toggle : UiSettingsRows::TOGGLES) {
-				if (toggle.host != a_host) {
+			for (const auto& row : UiSettingsRows::ROWS) {
+				if (row.page != a_group) {
 					continue;
 				}
-				const bool on = settings.*toggle.value;
-				const auto name = Text::Get(toggle.name);
+				const auto name = Text::Get(row.name);
+				const auto state = UiSettingsRows::Shown(row, settings);
 				if (!inPanel) {
-					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", OnOff(on) }, { "what", Text::Get(toggle.what) } });
+					body += (body.empty() ? "" : "\n") + Text::Format("menu.setting_line", { { "name", name }, { "state", state }, { "what", Text::Get(row.what) } });
 				}
-				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", OnOff(on) } }), [&toggle, a_page, again] {
-									   auto&      s = Config::Mutable();
-									   const bool now = !(s.*toggle.value);
-									   s.*toggle.value = now;
-									   Config::Write(toggle.key, now ? toggle.onValue : toggle.offValue);
-									   nextPage.keepRow = true;
-									   again(a_page);
+				entries.push_back({ Text::Format("menu.setting_button", { { "name", name }, { "state", state } }), [&row, a_page] {
+									   if (row.options.size() == 2) {
+										   auto& custom = customValues[row.key];
+										   if (const auto own = UiSettingsRows::CustomValue(row, Config::Get()); !own.empty()) {
+											   custom = own;
+										   }
+										   const auto stop = UiSettingsRows::Next(row, Config::Get(), custom);
+										   ChooseValue(row, UiSettingsRows::ValueOf(row, stop, custom));
+										   nextPage.keepRow = true;
+										   ShowGroupPage(a_page);
+									   } else {
+										   choosing = &row;
+										   ShowChoicePage(0);
+									   }
 								   },
-					inPanel ? Text::Get(toggle.what) : std::string{} });
-			}
-			if (!a_host) {
-				if (inPanel) {
-					entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
-				}
-				entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
+					inPanel ? Text::Get(row.what) : std::string{} });
 			}
 			body += (body.empty() ? "" : "\n") + Text::Get("menu.settings_saved");
-			ShowPaged(body, std::move(entries), a_page, again, a_host ? Button{ Text::Get("menu.back"), [] { ShowSettings(0); } } : Button{ Text::Get("menu.back"), ShowMain });
+			Button back{ Text::Get("menu.back"), host ? std::function<void()>{ [] { ShowSessionOptions(0); } } : std::function<void()>{ [] { ShowSettings(0); } } };
+			ShowPaged(body, std::move(entries), a_page, ShowGroupPage, std::move(back));
 		}
 
-		// Settings: the player's own switches, the password, and the way to Session options.
+		void ShowGroupPage(std::size_t a_page)
+		{
+			ShowGroup(shownGroup, a_page);
+		}
+
+		// The values of a setting with more than two: the one it has marked; a press sets it and the page stays, showing so.
+		void ShowChoicePage(std::size_t a_page)
+		{
+			if (!choosing) {
+				ShowGroupPage(0);
+				return;
+			}
+			const auto&         row = *choosing;
+			const auto&         settings = Config::Get();
+			const auto          current = UiSettingsRows::Current(row, settings);
+			const auto          body = Text::Format("menu.setting_line", { { "name", Text::Get(row.name) }, { "state", UiSettingsRows::Shown(row, settings) }, { "what", Text::Get(row.what) } }) + "\n" +
+			                  Text::Get("menu.settings_saved");
+			std::vector<Button> entries;
+			for (std::size_t i = 0; i < row.options.size(); ++i) {
+				auto label = UiSettingsRows::Label(row, row.options[i]);
+				if (current == i) {
+					label = Text::Format("menu.option_now", { { "option", label } });
+				}
+				entries.push_back({ std::move(label), [&row, i, a_page] {
+									   Choose(row, i);
+									   nextPage.keepRow = true;
+									   ShowChoicePage(a_page);
+								   } });
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowChoicePage, { Text::Get("menu.back"), [] { ShowGroupPage(0); } });
+		}
+
+		// Settings: the pages of the player's own settings, the password, and the way to Session options.
 		void ShowSettings(std::size_t a_page)
 		{
-			ShowToggles(false, a_page);
+			std::vector<Button> entries;
+			for (const auto group : UiSettingsRows::OWN_PAGES) {
+				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
+			}
+			if (inPanel) {
+				entries.push_back({ Text::Get("menu.hc_password_button"), ShowPasswordPage, Text::Get("menu.pw_setting_hint") });
+			}
+			entries.push_back({ Text::Get("menu.session_options"), [] { ShowSessionOptions(0); }, inPanel ? Text::Get("menu.session_options_what") : std::string{} });
+			ShowPaged(Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSettings, { Text::Get("menu.back"), ShowMain });
 		}
 
-		// Session options: the rules of a session the player hosts, which everyone in it plays by.
+		// Session options: the pages of the rules of a session the player hosts, which everyone in it plays by.
 		void ShowSessionOptions(std::size_t a_page)
 		{
-			ShowToggles(true, a_page);
+			std::vector<Button> entries;
+			for (const auto group : UiSettingsRows::HOST_PAGES) {
+				entries.push_back({ Text::Get(UiSettingsRows::PageName(group)), [group] { ShowGroup(group, 0); } });
+			}
+			ShowPaged(RulesBody() + "\n" + Text::Get("menu.settings_saved"), std::move(entries), a_page, ShowSessionOptions, { Text::Get("menu.back"), [] { ShowSettings(0); } });
 		}
 	}
 
@@ -1105,16 +1566,84 @@ namespace UiPages
 
 	void PanelTyped(std::uint32_t a_key, std::uint32_t a_character)
 	{
-		if (!inPanel || !typingPassword) {
+		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
-		if (a_key == UiKeyNames::BACKSPACE) {
-			if (typedPassword.empty()) {
+		if (typing == Typing::kAllow) {
+			if (a_key == UiKeyNames::BACKSPACE) {
+				if (typedAllow.empty()) {
+					return;
+				}
+				typedAllow.pop_back();
+			} else if (!AddAllowTyped(typedAllow, a_character)) {
 				return;
 			}
-			typedPassword.pop_back();
-		} else if (!UiPasswordEntry::Add(typedPassword, a_character, Protocol::MAX_PASSWORD_LENGTH)) {
+			nextPage.keepRow = true;
+			ShowAllowInput({});
 			return;
+		}
+		const bool address = typing == Typing::kAddress;
+		auto&      typed = address ? typedAddress : typedPassword;
+		if (a_key == UiKeyNames::BACKSPACE) {
+			if (typed.empty()) {
+				return;
+			}
+			typed.pop_back();
+		} else if (address ? !UiAddressEntry::Add(typed, a_character) : !UiPasswordEntry::Add(typed, a_character, Protocol::MAX_PASSWORD_LENGTH)) {
+			return;
+		}
+		nextPage.keepRow = true;
+		if (address) {
+			ShowAddressInput({});
+		} else {
+			ShowPasswordInput();
+		}
+	}
+
+	void PanelPasted()
+	{
+		if (!inPanel || typing == Typing::kNone) {
+			return;
+		}
+		const auto text = ReadClipboard();  // nothing of it is logged
+		if (typing == Typing::kAddress) {
+			const auto address = UiAddressEntry::FromClipboard(text);
+			nextPage.keepRow = true;
+			if (address.empty()) {
+				ShowAddressInput(Text::Get("menu.addr_pasted_bad"));
+			} else {
+				typedAddress = address;  // a paste replaces what was typed
+				ShowAddressInput({});
+			}
+			return;
+		}
+		if (typing == Typing::kAllow) {
+			// The first line without the spaces around it, whole or not at all (nothing half-pasted).
+			auto line = std::string_view{ text }.substr(0, text.find_first_of("\r\n"));
+			const auto first = line.find_first_not_of(" \t");
+			line = first == std::string_view::npos ? std::string_view{} : line.substr(first, line.find_last_not_of(" \t") - first + 1);
+			std::string pasted;
+			bool        whole = !line.empty();
+			for (const unsigned char c : line) {
+				whole = whole && AddAllowTyped(pasted, c);
+			}
+			nextPage.keepRow = true;
+			if (!whole) {
+				ShowAllowInput(Text::Get("menu.allow_bad"));
+			} else {
+				typedAllow = std::move(pasted);  // a paste replaces what was typed
+				ShowAllowInput({});
+			}
+			return;
+		}
+		// A password: the first line, the same characters a typed one may hold, as many as fit.
+		const auto line = text.substr(0, text.find_first_of("\r\n"));
+		if (line.empty()) {
+			return;
+		}
+		typedPassword.clear();
+		for (const unsigned char c : line) {
+			UiPasswordEntry::Add(typedPassword, c, Protocol::MAX_PASSWORD_LENGTH);
 		}
 		nextPage.keepRow = true;
 		ShowPasswordInput();
@@ -1190,6 +1719,18 @@ namespace UiPages
 			const auto page = pendingJoin->page;
 			pendingJoin.reset();
 			ShowJoin(page);
+		}
+		// The recent addresses show whole while the show button is held (Enter, or the left mouse button: its row was pressed
+		// with one of them), and for three seconds at least so a tap shows them too; then they are masked again. The allowed
+		// addresses the same.
+		if (addressesShown && (onAddressPage || onAllowPage) && inPanel && std::chrono::steady_clock::now() - addressesShownAt >= 3s && !Hotkeys::Held(UiKeyNames::ENTER) &&
+			!Hotkeys::Held(0x01)) {
+			nextPage.keepRow = true;
+			if (onAllowPage) {
+				ShowAllowList(0);
+			} else {
+				ShowJoinByAddress(false);
+			}
 		}
 		if (pendingHost) {
 			const auto info = Session::HostControls();
