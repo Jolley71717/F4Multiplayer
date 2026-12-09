@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T17:46:37+00:00",
+ "updated": "2026-12-09T17:54:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5873,6 +5873,14 @@
    "stage": 7,
    "note": "",
    "pr": 219
+  },
+  {
+   "id": "v6h7u",
+   "title": "Host's game finds no voice file for Codsworth's lines said in a joiner's conversation (0005687B, voice 00019FE3)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in a game test with sound: the host hears nothing for some of Codsworth's lines in a friend's conversation"
   },
   {
    "id": "v7mg",
