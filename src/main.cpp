@@ -1320,6 +1320,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
+	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
