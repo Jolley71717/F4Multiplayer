@@ -58,6 +58,7 @@ namespace Party
 		constexpr auto UNSTABLE_AFTER = 4s;  // no heartbeat answer for this long
 		constexpr auto KILL_XP_WINDOW = 2s;  // XP gained this soon after a kill counts as kill XP
 		constexpr auto UNCLAIMED_XP_WINDOW = 5s;  // ... or this soon before its death event arrives
+		constexpr auto KILL_MOVE_XP_WINDOW = 6s;  // ... or this soon after our own kill move began (its pair kills within it)
 		// Kill XP waits this long before it's reported: a quest stage or a discovery seen in the
 		// meantime means some of it was quest or discovery XP, which isn't shared (the quest
 		// reaches the others by itself).
@@ -1270,6 +1271,11 @@ namespace Party
 			REX::INFO("Party: high ping to the host ({} ms)", roundTripMs);
 			Hud::Notify(Text::Format("party.high_ping", { { "ms", roundTripMs } }));
 		}
+	}
+
+	void OnOwnKillMove()
+	{
+		killWindowEnd = (std::max)(killWindowEnd, Clock::now() + KILL_MOVE_XP_WINDOW);
 	}
 
 	void OnActorDied(const Protocol::ActorDeath& a_death)

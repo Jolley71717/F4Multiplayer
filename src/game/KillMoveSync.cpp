@@ -2,6 +2,7 @@
 
 #include "game/KillMoves.h"
 #include "game/NpcSync.h"
+#include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
@@ -245,6 +246,9 @@ namespace KillMoveSync
 			case KillMoves::Report::kPlayer:
 			case KillMoves::Report::kNpc:
 				out.push_back({ 0, facts.attackerIsPlayer ? 0 : attackerSession, victimSession, start.idle });
+				if (facts.attackerIsPlayer) {
+					Party::OnOwnKillMove();  // its kill's XP is ours to share, whether or not a death event names us
+				}
 				if (++reported <= 20) {
 					REX::INFO("KillMoveSync: a kill move of ours: {:08X} on {:08X} (idle {:08X}), shared", start.first, start.second, start.idle);
 				}

@@ -23,6 +23,11 @@ namespace Party
 	void GiveQuestXp(std::uint32_t a_xp);
 	void ApplyHeartbeatAck(const Protocol::Heartbeat& a_beat);
 
+	// Our player's own kill move began (KillMoveSync): the XP the pair's kill gives counts as kill XP, shared. A machete
+	// pair kills a friend's NPC's copy midway with no death event naming our player, so its XP was never claimed (round 6
+	// of the kill-move test). Main thread.
+	void OnOwnKillMove();
+
 	// Another player's game reported a death (for the kill feed).
 	void OnActorDied(const Protocol::ActorDeath& a_death);
 
