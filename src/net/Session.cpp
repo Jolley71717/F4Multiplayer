@@ -1413,6 +1413,7 @@ namespace Session
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
 			MovedObjects::Reset();
 			Destructibles::Reset();
+			KillMoveSync::BeforeSaveOrLoad();  // replays let go and spared victims put back: none stays essential in a solo game
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
