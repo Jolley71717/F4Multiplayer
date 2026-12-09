@@ -4305,6 +4305,11 @@ namespace WorldSync
 		return playerKills.exchange(0);
 	}
 
+	void NoteKillXp()
+	{
+		++playerKills;
+	}
+
 	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill)
 	{
 		friendsBlows.KillMove(a_local, a_playerId, Clock::now(), a_theirKill);

@@ -84,6 +84,12 @@ namespace KillMoveSync
 					return;
 				}
 			}
+			// The engine's own word that this XP is a kill's: Party claims it as kill XP (shared) whatever the death event names,
+			// as for a kill move's pair, which kills a copy midway with no death event naming our player (round 6). Told
+			// before the grant, so the claim's window is open when the XP lands.
+			if (a_actor && a_actor->IsPlayerRef()) {
+				WorldSync::NoteKillXp();
+			}
 			originalReward(a_actor, a_xp, a_direct, a_target, a_weapon);
 		}
 

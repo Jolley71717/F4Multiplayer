@@ -150,6 +150,10 @@ namespace WorldSync
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
 
+	// The engine's kill just gave our player XP (KillMoveSync's hook on the kill's reward): a kill of ours, for Party's
+	// kill-XP claim, whatever the death event names. Any thread.
+	void NoteKillXp();
+
 	// A friend's kill move (player a_playerId's) began on our copy or NPC a_local: if our game runs it, its death is their
 	// kill (NpcHold::FriendsBlows::KillMove; a_theirKill false for one by an NPC their game runs). Main thread.
 	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill);
