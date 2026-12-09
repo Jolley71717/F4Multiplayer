@@ -10,6 +10,7 @@
 #include "game/Gait.h"
 #include "game/GraphChannels.h"
 #include "game/IdleRelease.h"
+#include "game/JumpTell.h"
 #include "game/MotionDrive.h"
 #include "game/MoveSync.h"
 #include "game/PackageRelease.h"
@@ -194,7 +195,8 @@ namespace Puppets
 			std::int32_t                          creatureState = -1;  // the locomotion state another creature's graph was last told (MirrorGait.h), -1 none
 			GaitGraph                             graph;      // which locomotion graph it has (GaitGraphOf), asked again while it had none
 			std::chrono::steady_clock::time_point gaitAt{};
-			std::uint8_t                          appliedFlags = 0;  // flags whose animation events were sent
+			std::uint8_t                          appliedFlags = 0;  // flags whose animation events were sent (kInAir: a jump or fall told, not landed)
+			JumpTell::Air                         jumpAir;           // its friend's time off the ground by their states (JumpTell.h)
 			std::chrono::steady_clock::time_point aiUntil{};        // the engine's own update (with AI) runs until then: furniture use (power armor) needs it
 			std::chrono::steady_clock::time_point nextIdleRefresh{};
 			std::chrono::steady_clock::time_point nextDrawAttempt{};
@@ -818,13 +820,26 @@ namespace Puppets
 				graph->NotifyAnimationGraphImpl(sneaking ? sneakStart : sneakStop);
 			}
 
-			const bool inAir = (motion.flags & Protocol::kInAir) != 0;
-			const bool wasInAir = (a_puppet.appliedFlags & Protocol::kInAir) != 0;
-			if (inAir && !wasInAir) {
-				graph->NotifyAnimationGraphImpl((motion.flags & Protocol::kJumping) ? jumpStart : jumpFall);
-			} else if (!inAir && wasInAir) {
+			// Off the ground or landed: told only once its friend is truly in the air, not on every flicker of their
+			// state (JumpTell.h). appliedFlags' kInAir is whether a jump or fall was told and not landed.
+			auto       jumpAir = a_puppet.jumpAir;
+			const bool airTold = (a_puppet.appliedFlags & Protocol::kInAir) != 0;
+			const auto tell = JumpTell::Next(jumpAir, airTold, (motion.flags & Protocol::kInAir) != 0, (motion.flags & Protocol::kJumping) != 0, motion.position.z, now);
+			switch (tell) {
+			case JumpTell::Tell::kStart:
+				graph->NotifyAnimationGraphImpl(jumpStart);
+				break;
+			case JumpTell::Tell::kFall:
+				graph->NotifyAnimationGraphImpl(jumpFall);
+				break;
+			case JumpTell::Tell::kLand:
 				graph->NotifyAnimationGraphImpl(jumpLand);
+				break;
+			default:
+				break;
 			}
+			const bool airToldNow = tell == JumpTell::Tell::kStart || tell == JumpTell::Tell::kFall || (airTold && tell != JumpTell::Tell::kLand);
+			const auto applied = static_cast<std::uint8_t>((motion.flags & ~Protocol::kInAir) | (airToldNow ? Protocol::kInAir : 0));
 
 			// The animation runs at the speed the owner reported (the speed their own legs play), and only while the
 			// graph is in its moving state; it goes the way they go. Crouched with the weapon away, at the Speed the owner's
@@ -862,7 +877,8 @@ namespace Puppets
 						entry->creatureState = creatureState;
 						entry->graph = kind;
 						entry->gaitAt = now;
-						entry->appliedFlags = motion.flags;
+						entry->appliedFlags = applied;
+						entry->jumpAir = jumpAir;
 						entry->wayBackward = backward;
 						entry->wayRetell = wayRetell;
 						entry->sneakWeaponAway = sneakAway;
