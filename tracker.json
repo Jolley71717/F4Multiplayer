@@ -1,7 +1,7 @@
 {
  "release": "0.29.9",
  "known_issues": [],
- "updated": "2026-12-09T02:45:49+00:00",
+ "updated": "2026-12-09T03:44:17+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5965,6 +5965,14 @@
    "pr": 853
   },
   {
+   "id": "w8ch7",
+   "title": "Enemies from spawn mods (War of the Commonwealth, FCOM) sometimes shown to one player only",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "w8d75",
    "title": "Encounters: in a chain of three triggers, the third run gives way to the middle one that itself just gave way, leaving the third spot empty",
    "kind": "bug",
@@ -6533,6 +6541,14 @@
    "stage": 2,
    "note": "In a game: a friend's crippled limbs go on their character in your game; whether it visibly limps is not settled yet",
    "pr": 871
+  },
+  {
+   "id": "z2v35",
+   "title": "Multi-follower mods (more than one companion, Guns for Hire style hires): untested; only the Followers quest's Companion and Dogmeat slots are in the companion book",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "z3vl",
