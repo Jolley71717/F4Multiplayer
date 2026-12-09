@@ -1,7 +1,7 @@
 {
  "release": "0.29.9",
  "known_issues": [],
- "updated": "2026-12-09T03:44:17+00:00",
+ "updated": "2026-12-09T03:45:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3542,9 +3542,9 @@
    "id": "iwz4h",
    "title": "No NPC voices at all on a fresh save with only F4SE, Address Library and the mod (Nexus, 2026-12-07)",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 0,
-   "note": "Reported on Nexus 2026-12-07; waiting on the player's details and a repro on the new PC"
+   "note": "Second Nexus report 2026-12-08 (joiner hears no conversation audio, own talk shows no text); rig repro asked"
   },
   {
    "id": "ix39",
