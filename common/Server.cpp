@@ -13,6 +13,7 @@
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
+#include "BuiltStock.h"
 #include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
@@ -702,6 +703,9 @@ void Server::Run()
 	// game's book of it (BuiltHolders::Book) starts again should its builder's game give the same ID to a new piece. Made
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
+	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
+	// can be. Made again from the table when a session is read.
+	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
 	bool                                                  builtRefusedLogged = false;
@@ -926,6 +930,7 @@ void Server::Run()
 			changesReadBack = containerChanges.size();
 			containersAuthored.clear();
 			builtHolders.clear();
+			builtStock.Rebuild(containerChanges);
 			for (const auto& change : containerChanges) {
 				++containersAuthored[change.playerId];
 				if (!Protocol::IsBuiltHolder(change.change)) {
@@ -1106,6 +1111,7 @@ void Server::Run()
 		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
+		builtStock.Clear();
 		deathPositions.clear();
 		restFrom.clear();
 		diedAt.clear();
@@ -3191,6 +3197,21 @@ void Server::Run()
 			refuse(Protocol::StorageReason::kClosed);  // no such piece kept: nobody's to change
 			return;
 		}
+		// A built piece is emptied by the session alone, as it leaves the building (builtGone); no game reports one (a
+		// player's container is storage, never told bare). And a take at a piece someone else built is made at their copy,
+		// which holds what the session has in the piece (BuiltStock) and nothing of what its builder keeps there: one of more
+		// is refused, so their game undoes it and the builder's own things stay. The host's own game is not judged so.
+		if (built && change->item == Protocol::CONTAINER_EMPTIED) {
+			refusedOnce(a_player, "emptying of a built container", std::format("{:08X}", change->container));
+			return;
+		}
+		if (built && !a_player.local && sent->builder != a_player.id && !builtStock.TakeFits(*change)) {
+			refusedOnce(a_player, "take at a built container past what the session put there",
+				std::format("{} of {:08X} at {:08X}, the session has {}", -change->count, change->item, change->container,
+					builtStock.Of({ change->builder, change->container }, change->item)));
+			refuse(Protocol::StorageReason::kNotHeld);
+			return;
+		}
 		if (a_late && !atFriends) {
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
@@ -3283,6 +3304,7 @@ void Server::Run()
 		touched();
 		if (built) {
 			builtHolders.insert({ change->builder, change->container });  // a scrap of the piece empties it (handleWorkshopItem)
+			builtStock.Numbered(containerChanges.back().change);
 		}
 		// Not to a player owed the world state: it carries this change, in order after the ones before it.
 		// Nor to one whose hello waits for their budget: their game restarted, and the hello's world state
@@ -3313,6 +3335,7 @@ void Server::Run()
 		}
 		const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 		containerChanges.push_back({ numbered, 0, { a_key.second, Protocol::CONTAINER_EMPTIED, -1, a_key.first } });
+		builtStock.Numbered(containerChanges.back().change);
 		noteFill(kContainers, containerChanges.size());
 		touched();
 		for (const auto& [key, other] : players) {
