@@ -2,7 +2,6 @@
 
 #include "game/KillMoves.h"
 #include "game/NpcSync.h"
-#include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
@@ -84,6 +83,12 @@ namespace KillMoveSync
 					}
 					return;
 				}
+			}
+			// The engine's own word that this XP is a kill's: Party claims it as kill XP (shared) whatever the death event names,
+			// as for a kill move's pair, which kills a copy midway with no death event naming our player (round 6). Told
+			// before the grant, so the claim's window is open when the XP lands.
+			if (a_actor && a_actor->IsPlayerRef()) {
+				WorldSync::NoteKillXp();
 			}
 			originalReward(a_actor, a_xp, a_direct, a_target, a_weapon);
 		}
@@ -246,9 +251,6 @@ namespace KillMoveSync
 			case KillMoves::Report::kPlayer:
 			case KillMoves::Report::kNpc:
 				out.push_back({ 0, facts.attackerIsPlayer ? 0 : attackerSession, victimSession, start.idle });
-				if (facts.attackerIsPlayer) {
-					Party::OnOwnKillMove();  // its kill's XP is ours to share, whether or not a death event names us
-				}
 				if (++reported <= 20) {
 					REX::INFO("KillMoveSync: a kill move of ours: {:08X} on {:08X} (idle {:08X}), shared", start.first, start.second, start.idle);
 				}
