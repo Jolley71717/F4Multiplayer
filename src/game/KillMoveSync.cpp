@@ -8,7 +8,6 @@
 #include "game/SyncAnimProbe.h"
 
 #include <format>
-#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -27,20 +26,10 @@ namespace KillMoveSync
 			bool              heldAttacker = false;
 			bool              heldVictim = false;
 			bool              deathNoted = false;  // a death of the victim waited (counted once)
-			std::optional<std::uint8_t> spared;  // the victim's essential override before the replay (Puppets::SpareFromKill)
 		};
 		std::unordered_map<std::uint32_t, Playing> playing;
 
-		// Victims whose replay ended, still kept from dying here until their runner's death comes (HoldsDeath) or
-		// KillMoves::AFTER_WAIT passes (Frame): by form id, the override before and when the replay ended.
-		struct Spared
-		{
-			std::uint8_t      before = 0;
-			Clock::time_point ended{};
-		};
-		std::unordered_map<std::uint32_t, Spared> spared;
-
-		std::uint32_t reported = 0, played = 0, notPlayed = 0, noStart = 0, tooLong = 0, deathsHeld = 0, stoodUp = 0;
+		std::uint32_t reported = 0, played = 0, notPlayed = 0, noStart = 0, tooLong = 0, deathsHeld = 0;
 
 		RE::Actor* ActorOf(std::uint32_t a_formId)
 		{
@@ -66,16 +55,6 @@ namespace KillMoveSync
 				Puppets::Hold(ActorOf(a_playing.victim), false);
 			}
 			a_playing.heldAttacker = a_playing.heldVictim = false;
-		}
-
-		// A spared victim made killable again: its runner's death lands now, or (a_standUp) none came and it gets up.
-		void Unspare(std::uint32_t a_victim, std::uint8_t a_before, bool a_standUp)
-		{
-			const auto victim = ActorOf(a_victim);
-			if (a_standUp && victim && !victim->IsDead(false) && ++stoodUp <= 20) {
-				REX::INFO("KillMoveSync: no death came for {:08X} after the kill move played on it; it is put back as it was", a_victim);
-			}
-			Puppets::EndSpare(victim, a_before, a_standUp);
 		}
 
 		void Refuse(std::string_view a_why, const Protocol::KillMove& a_move)
@@ -162,15 +141,6 @@ namespace KillMoveSync
 			Puppets::Hold(victim, true);
 			entry.heldVictim = true;
 		}
-		// The engine kills the victim at the pair's end, here as ours (our player's kill XP, and a death of a copy we would
-		// report): kept from dying for it, its runner's death is the one that lands (HoldsDeath). One still spared from an
-		// earlier replay keeps the override it had before that one.
-		if (const auto earlier = spared.find(victimId); earlier != spared.end()) {
-			entry.spared = earlier->second.before;
-			spared.erase(earlier);
-		} else {
-			entry.spared = Puppets::SpareFromKill(victim);
-		}
 		process->PlayIdle(*attacker, idle, victim);  // its answer isn't what tells a start (KillMoves.h): the mark is
 		playing[victimId] = entry;
 		if (++played <= 20) {
@@ -195,63 +165,33 @@ namespace KillMoveSync
 				REX::WARN("KillMoveSync: the kill move played on {:08X} ran past {} s; let go", entry.victim, std::chrono::duration_cast<std::chrono::seconds>(KillMoves::MAX_RUN).count());
 			}
 			Let(entry);
-			if (entry.spared) {
-				spared[entry.victim] = { *entry.spared, now };  // still kept from dying, until its runner's death comes
-			}
 			it = playing.erase(it);
-		}
-		for (auto it = spared.begin(); it != spared.end();) {
-			if (!KillMoves::GetsUp(now - it->second.ended)) {
-				++it;
-				continue;
-			}
-			Unspare(it->first, it->second.before, true);
-			it = spared.erase(it);
 		}
 	}
 
 	bool HoldsDeath(std::uint32_t a_formId, std::chrono::steady_clock::duration a_sinceHeard)
 	{
-		if (const auto it = playing.find(a_formId); it != playing.end()) {
-			if (KillMoves::HoldsDeath(true, a_sinceHeard)) {
-				if (!std::exchange(it->second.deathNoted, true) && ++deathsHeld <= 20) {
-					REX::INFO("KillMoveSync: {:08X}'s death waits for the kill move played on it to end", a_formId);
-				}
-				return true;
-			}
-			// Held as long as a death may be: let go, made killable, and the kill lands now.
-			Let(it->second);
-			if (it->second.spared) {
-				Unspare(a_formId, *it->second.spared, false);
-			}
-			playing.erase(it);
+		const auto it = playing.find(a_formId);
+		if (!KillMoves::HoldsDeath(it != playing.end(), a_sinceHeard)) {
 			return false;
 		}
-		if (const auto it = spared.find(a_formId); it != spared.end()) {
-			Unspare(a_formId, it->second.before, false);  // its runner's death: killable again, for the caller's kill
-			spared.erase(it);
+		if (!std::exchange(it->second.deathNoted, true) && ++deathsHeld <= 20) {
+			REX::INFO("KillMoveSync: {:08X}'s death waits for the kill move played on it to end", a_formId);
 		}
-		return false;
+		return true;
 	}
 
 	void BeforeSaveOrLoad()
 	{
 		for (auto& [victim, entry] : playing) {
 			Let(entry);
-			if (entry.spared) {
-				Unspare(victim, *entry.spared, true);
-			}
 		}
 		playing.clear();
-		for (const auto& [victim, entry] : spared) {
-			Unspare(victim, entry.before, true);
-		}
-		spared.clear();
 	}
 
 	std::string Describe()
 	{
-		return std::format("killMoves: reported={} played={} notPlayed={} noStart={} tooLong={} deathsHeld={} stoodUp={} playing={} spared={}", reported, played,
-			notPlayed, noStart, tooLong, deathsHeld, stoodUp, playing.size(), spared.size());
+		return std::format("killMoves: reported={} played={} notPlayed={} noStart={} tooLong={} deathsHeld={} playing={}", reported, played, notPlayed, noStart,
+			tooLong, deathsHeld, playing.size());
 	}
 }

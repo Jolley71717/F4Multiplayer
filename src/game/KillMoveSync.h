@@ -23,12 +23,10 @@ namespace KillMoveSync
 	void Frame();
 
 	// Whether a death of our NPC (its form id here) that came a_sinceHeard ago waits for the kill move played on it to
-	// end (WorldSync's kill, a spawn copy's). False once it may land: the victim, kept from the replay's own kill, is
-	// made killable again then (Puppets::EndSpare), so the caller's kill must follow. Main thread.
+	// end (WorldSync's kill). Main thread.
 	[[nodiscard]] bool HoldsDeath(std::uint32_t a_formId, std::chrono::steady_clock::duration a_sinceHeard);
 
-	// A save or a load is coming, or the session ended: every replay is let go and every spared victim put back, so none
-	// is saved, or left, essential.
+	// A save or a load is coming, or the session ended: every replay is let go (its copies' holds released).
 	void BeforeSaveOrLoad();
 
 	// For net status: reported, played, not played (copies missing or apart), let go without a start, deaths held.

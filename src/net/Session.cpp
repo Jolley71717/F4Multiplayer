@@ -1413,7 +1413,7 @@ namespace Session
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
 			MovedObjects::Reset();
 			Destructibles::Reset();
-			KillMoveSync::BeforeSaveOrLoad();  // replays let go and spared victims put back: none stays essential in a solo game
+			KillMoveSync::BeforeSaveOrLoad();  // replays let go: no copy stays held in a solo game
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
@@ -2375,7 +2375,7 @@ namespace Session
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
-		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // no victim of a friend's kill move is saved kept from dying
+		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy is saved held for one
 		step("the waived prices", [] { QuestSync::BeforeSaveOrLoad(); });  // no save holds a friend's purchase's price at 0
 		// The session file is never older than our save. (A load asks too; it costs a write.)
 		step("the session file", [] {

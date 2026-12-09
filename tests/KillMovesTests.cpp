@@ -84,10 +84,3 @@ TEST("kill moves: a victim's death waits only while its replay plays, and not fo
 	CHECK(!KillMoves::HoldsDeath(true, KillMoves::DEATH_HOLD));
 	CHECK(!KillMoves::HoldsDeath(false, 0s));
 }
-
-TEST("kill moves: a victim spared for a replay gets up only when no death came for it a while after it ended")
-{
-	CHECK(!KillMoves::GetsUp(0s));
-	CHECK(!KillMoves::GetsUp(KillMoves::AFTER_WAIT));
-	CHECK(KillMoves::GetsUp(KillMoves::AFTER_WAIT + 1ms));
-}

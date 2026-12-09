@@ -26,9 +26,6 @@ namespace KillMoves
 	inline constexpr auto MAX_RUN = std::chrono::seconds(10);
 	// A victim's death that comes while its replay runs waits at most this long after it came.
 	inline constexpr auto DEATH_HOLD = std::chrono::seconds(8);
-	// A victim kept from the replay's own kill (Puppets::SpareFromKill) waits this long after its replay for its runner's
-	// death; none by then (refused, or the kill missed there), it gets up.
-	inline constexpr auto AFTER_WAIT = std::chrono::seconds(5);
 	// The copies are put side by side by the engine's own alignment; further apart than this, one of them is out of step
 	// with its runner (or not where the kill happened), and nothing is played.
 	inline constexpr float MAX_APART = 1024.0f;
@@ -65,12 +62,6 @@ namespace KillMoves
 	[[nodiscard]] constexpr bool HoldsDeath(bool a_replaying, Clock::duration a_sinceHeard)
 	{
 		return a_replaying && a_sinceHeard < DEATH_HOLD;
-	}
-
-	// Whether a victim spared for a replay that ended a_sinceEnded ago, with no death come for it, gets up now.
-	[[nodiscard]] constexpr bool GetsUp(Clock::duration a_sinceEnded)
-	{
-		return a_sinceEnded > AFTER_WAIT;
 	}
 
 	// Who a start our game saw is reported for. A start whose attacker is our player or an NPC our game runs is ours to

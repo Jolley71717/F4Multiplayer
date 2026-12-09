@@ -135,18 +135,6 @@ namespace Puppets
 	};
 	[[nodiscard]] std::optional<OwnerAim> AimOf(const RE::Actor* a_actor);
 
-	// A friend's kill move played on our copy (KillMoveSync): the engine's own kill at its end would kill the copy here, as
-	// ours, with our player's kill XP, ahead of its runner's death (the rig, 2026-12-09). Made essential through its
-	// reference's override for the replay (as a stand-in is: MakeEssential), so that kill only puts it down; its runner's
-	// death lands once the override is back (EndSpare). The override byte it had, or none when there is nothing to do: it is
-	// essential through its own override already, or a mirror laid down with its runner's (SetNpcDown keeps its own). Main
-	// thread.
-	[[nodiscard]] std::optional<std::uint8_t> SpareFromKill(RE::Actor* a_actor);
-	// The override SpareFromKill changed put back as it was (a_before), and, with a_standUp (no death came for it), the copy
-	// stood up with its health if the replay's kill left it down. Never left in a save (KillMoveSync::BeforeSaveOrLoad).
-	// Main thread.
-	void EndSpare(RE::Actor* a_actor, std::uint8_t a_before, bool a_standUp);
-
 	// Unregisters a mirrored NPC and gives it back to its own AI: drops the do-nothing package it was given (evp alone keeps
 	// it) and has its own package picked again. Main thread.
 	void ReleaseNpc(RE::Actor* a_actor);

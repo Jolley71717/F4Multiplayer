@@ -2325,11 +2325,12 @@ the hook's dev logging).
   10 s (`KillMoves::Next`).
 - The victim's death (its runner's report) waits while the replay plays, never more than 8 s after it came
   (`KillMoves::HoldsDeath`, in WorldSync's kill and a spawn copy's), so the kill lands at the end of the animation
-  instead of cutting it. The engine kills the victim at a pair's end itself, in the replaying game as that game's own kill:
-  its player got the kill XP and its copy died ahead of the runner's death, then reported it (the rig, 2026-12-09). So the
-  victim is made essential through its reference's override for the replay (`Puppets::SpareFromKill`, as a stand-in is),
-  that kill only puts it down, and the override goes back as the runner's death lands (`Puppets::EndSpare`). With no death
-  5 s after the replay (`KillMoves::AFTER_WAIT`), it gets up with its health; before a save every override goes back.
+  instead of cutting it. The engine kills the victim in the replaying game too, at the point in the pair its idle kills
+  (the end for a gun bash, midway for a machete), naming the attacker's copy: the runner's death and this one agree, and
+  a copy's death reported from it is dropped by the server (its reporter wasn't fighting it). Not yet: that kill gives the
+  replaying game's player the kill's XP besides their share, straight from the engine. Keeping the victim from dying for the
+  replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
+  midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
 - `net status`: `killMoves: reported= played= notPlayed= noStart= tooLong= deathsHeld= playing=`; the log names each one
   not played and why.
 - Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
