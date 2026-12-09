@@ -1069,3 +1069,13 @@ TEST("door share: a friend's refused door isn't offered again over our player's 
 	pending.pending = true;
 	CHECK(!DoorShare::OursSupersedes(DoorShare::OnLook(pending)));
 }
+
+TEST("door share: another player's lock is taken only on a lock our player can still open")
+{
+	CHECK(DoorShare::TakesFriendsLock(0, false));    // Novice
+	CHECK(DoorShare::TakesFriendsLock(75, false));   // Master: a pick still opens it
+	CHECK(DoorShare::TakesFriendsLock(100, false));  // a leveled lock at its highest
+	CHECK(!DoorShare::TakesFriendsLock(255, false));  // a key's: no pick opens it
+	CHECK(!DoorShare::TakesFriendsLock(253, false));  // a terminal's, barred, chained or inaccessible
+	CHECK(DoorShare::TakesFriendsLock(255, true));    // ... unless our player carries its key
+}

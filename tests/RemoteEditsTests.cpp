@@ -578,3 +578,17 @@ TEST("remote edits: a hit on a friend's stand-in is passed on only when their ga
 	CHECK(PassedToStandIn(Blow{ .spellAlone = true, .enchantment = true, .threwLately = true }));  // a legendary's burn rides on a shot
 	CHECK(PassedToStandIn(Blow{ .spellAlone = true }));  // a spell with no throw of the hitter's behind it
 }
+
+TEST("remote edits: an NPC's explosion goes off only near our copy of that NPC")
+{
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t NPC = 0x0001F00D;
+	const Spot at{ 0, COMMONWEALTH, 10000.0f, 10000.0f, 0.0f };
+	CHECK(SourceNear(0, std::nullopt, at));  // a player's own: judged by where they stand, not here
+	CHECK(SourceNear(NPC, Spot{ 0, COMMONWEALTH, 11500.0f, 10000.0f, 0.0f }, at));  // a grenade's throw
+	CHECK(SourceNear(NPC, Spot{ 0, COMMONWEALTH, 10000.0f + SOURCE_REACH, 10000.0f, 0.0f }, at));  // a missile's flight
+	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, 10000.0f + SOURCE_REACH + 100.0f, 10000.0f, 0.0f }, at));  // across the map from it
+	CHECK(!SourceNear(NPC, Spot{ 0x0001F8A6, 0, 10000.0f, 10000.0f, 0.0f }, at));  // our copy is in an interior
+	CHECK(!SourceNear(NPC, std::nullopt, at));  // our copy is in no cell
+	CHECK(!SourceNear(NPC, Spot{ 0, COMMONWEALTH, NaN, 10000.0f, 0.0f }, at));
+}

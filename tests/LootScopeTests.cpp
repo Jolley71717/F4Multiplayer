@@ -1283,3 +1283,14 @@ TEST("loot sync: the session's per-player loot holds through a moment disconnect
 	CHECK(!alice.loot.Report(after, alice).empty());  // loot as out of any rule, not kept by the old session's
 	CHECK(alice.loot.KeptSent(Scope::kPerPlayer) == 1);
 }
+
+TEST("loot scope: a catch-up's pickups take loose loot out of our world, but not a weapon or armor")
+{
+	CHECK(!CatchUpTakes(Item::kWeapon));
+	CHECK(!CatchUpTakes(Item::kArmor));
+	for (const auto kind : { Item::kMisc, Item::kAmmo, Item::kAid, Item::kIngredient, Item::kComponent }) {
+		CHECK(CatchUpTakes(kind));
+		CHECK(OfPickup(ItemFacts{ .kind = kind }) == Scope::kShared);  // still shared, live and in a catch-up
+	}
+	CHECK(OfPickup(ItemFacts{ .kind = Item::kArmor }) == Scope::kShared);  // a live pickup still takes it
+}

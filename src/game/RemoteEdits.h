@@ -245,6 +245,19 @@ namespace RemoteEdits
 		return a_source == 0 || a_local != 0;
 	}
 
+	// An NPC's blast hurts everyone where it goes off (a player's own passes friends by), so one an NPC set off is set off
+	// here only within this of where our copy of that NPC stands: a grenade's throw, a missile's flight, with room for our
+	// copy trailing its runner's. Where the reporter says it went off is their word; where the NPC is here is ours.
+	constexpr float SOURCE_REACH = 12000.0f;
+
+	// Whether a friend's explosion is near enough to the one that set it off as our game has it: their player's (a_source
+	// 0) is judged by where they stand (the server's range, and SetOff); an NPC's only by our copy of it (a_copy: where it
+	// stands here, nothing when our copy is in no cell), in the same space and within SOURCE_REACH.
+	inline bool SourceNear(std::uint32_t a_source, const std::optional<Spot>& a_copy, const Spot& a_at)
+	{
+		return a_source == 0 || (a_copy && Within(Distance(*a_copy, a_at), SOURCE_REACH));
+	}
+
 	// Whether our game sends an explosion our player (or an NPC we run) set off: only when the server is sure to pass it
 	// on, so that the blows it leaves to the NPCs' own games are dealt there. The server's numbers (Protocol's
 	// REPORTED_EXPLOSION_*) less a margin: our position as the server has it is a state or two old, and a burst of

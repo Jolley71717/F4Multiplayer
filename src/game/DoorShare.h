@@ -411,6 +411,19 @@ namespace DoorShare
 		return a_state.open != RefState::kUnknown || a_state.locked != RefState::kUnknown;
 	}
 
+	// The highest lock level a player can pick (REFR_LOCK::baseLevel: Novice 0 to Master 75, a leveled lock's own up to
+	// 100). Above it are the levels no pick opens: a key's, a terminal's, barred, chained, inaccessible.
+	inline constexpr std::uint8_t MAX_PICKABLE_LEVEL = 100;
+
+	// Whether another player's word that a lock is locked is taken here (live or in a catch-up): only for a lock our player
+	// can still open, by a pick (a_level, REFR_LOCK::baseLevel) or with its key in their pockets (a_haveKey). A lock no pick
+	// opens, locked from another game while we lack its key, could shut our player out of their own way on (a door a quest
+	// needs) for good: our own scripts lock what our story locks. An unlock is always taken.
+	constexpr bool TakesFriendsLock(std::uint8_t a_level, bool a_haveKey)
+	{
+		return a_haveKey || a_level <= MAX_PICKABLE_LEVEL;
+	}
+
 	// What the session last said of each reference, as far as this game knows: what it reported itself
 	// and what it took from the others. A world state repeats every door the session knows each time it
 	// is sent, which is more than once: a game that misses a container change asks again every minute and
