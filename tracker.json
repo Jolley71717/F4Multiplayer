@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T19:29:44+00:00",
+ "updated": "2026-12-09T19:51:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2615,8 +2615,9 @@
    "title": "Host never replays the joiner's kill moves: its stand-in is already marked in a pair when the replay arrives",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found in a game test"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 896
   },
   {
    "id": "dmxn",
@@ -6169,8 +6170,8 @@
    "title": "Enemies from spawn mods (War of the Commonwealth, FCOM) sometimes shown to one player only",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "The first fix failed its game test (the enemy never reached the new code); it is being reworked",
+   "stage": 3,
+   "note": "Reworked fix reviewed; a game test on the saved ash case is next",
    "pr": 895
   },
   {
