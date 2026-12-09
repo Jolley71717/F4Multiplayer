@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-09T21:48:31+00:00",
+ "updated": "2026-12-09T22:44:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -6058,8 +6058,9 @@
    "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found in a game test"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 898
   },
   {
    "id": "vqk3",
