@@ -61,16 +61,13 @@ namespace KillMoves
 		return age > START_WAIT ? Step::kNoStart : Step::kWait;
 	}
 
-	// What a friend's kill move that reaches us does, by the synced-animation mark on our copies as it comes. The engine's
-	// synchronized-animation manager sets that mark on more paths than the two-actor start SyncAnimProbe hooks (its scene
-	// begin and its add-an-actor, +80CB73 and +81017A): in the rig's round 3 our copies carried it when a friend's kill
-	// move came with no start of ours seen, and the move was refused. Both marked: they play a pair here already, taken
-	// as the replay (held, the death waits). Two marks only say each copy is in some synchronized scene, not the same one;
-	// beside each other (MAX_APART) as a friend's kill move begins, they are taken to be. One marked: it may be ending
-	// something else, so the move waits for it a little, as long as a replay waits for its start, and the victim's death
-	// waits with it. Still marked after that, the mark is stale (round 4: a victim copy placed 2.5 s before carried it
-	// with no start seen, and kept it) and the move is dropped: played past it, the engine refused it and nothing started
-	// (round 5), so the death lands at once instead of after a replay that never comes.
+	// What a friend's kill move that reaches us does, by the synced-animation mark on our copies as it comes. Both marked:
+	// they play a pair here already, taken as the replay (held, the death waits). Two marks only say each copy is in some
+	// synchronized scene, not the same one; beside each other (MAX_APART) as a friend's kill move begins, they are taken to
+	// be. One marked: it may be ending something else, so the move waits for it a little, as long as a replay waits for its
+	// start, and the victim's death waits with it. Still marked after that, the move is dropped: the start refuses an
+	// actor already marked (+811939), so played past it nothing started (round 5), and the death lands at once instead of
+	// after a replay that never comes. A copy's mark no start of this run explains is cleared before this (StaleMark).
 	enum class Arrival
 	{
 		kPlay,    // neither marked: play it
@@ -88,6 +85,19 @@ namespace KillMoves
 			return Arrival::kPlay;
 		}
 		return a_waited < START_WAIT ? Arrival::kWait : Arrival::kRefuse;
+	}
+
+	// Whether a copy's synced-animation mark is a leftover, cleared before a friend's kill move is judged (Arrive). In
+	// 1.11.240 the mark is set only by the two-actor start (+811977, +811986: its two callers are SyncAnimProbe's hooks)
+	// and by a save's load restoring its synchronized scenes (+80CB73, reached only from the load's global data); the
+	// add-an-actor setter (+81017A) has no caller. A start clears it again when it fails (+811B1B) and the scene's end
+	// does when it ends. So a mark on a copy with no start of ours on it in the last MAX_RUN came with a save, from a
+	// scene that never runs again, and stays for good: round 9 (2026-12-09) found the joiner's stand-in marked from its
+	// first kill move on, with no start seen all session, and all four of the joiner's moves were dropped or adopted to no
+	// end. Copies only: a stand-in or a mirrored NPC, which a friend's game drives, not one of ours.
+	[[nodiscard]] constexpr bool StaleMark(bool a_marked, bool a_startedLately, bool a_copy)
+	{
+		return a_marked && a_copy && !a_startedLately;
 	}
 
 	// Whether a death of the victim that came a_sinceHeard ago waits: only while its replay runs, and never past DEATH_HOLD.

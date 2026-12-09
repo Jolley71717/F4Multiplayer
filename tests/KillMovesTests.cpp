@@ -105,3 +105,13 @@ TEST("kill moves: a victim's death waits only while its replay plays, and not fo
 	CHECK(!KillMoves::HoldsDeath(true, KillMoves::DEATH_HOLD));
 	CHECK(!KillMoves::HoldsDeath(false, 0s));
 }
+
+TEST("kill moves: a copy's mark no start of ours explains is a leftover, cleared; ours and a fresh one's are not")
+{
+	using KillMoves::StaleMark;
+	// Round 9: the joiner's stand-in marked all session with no start seen on it.
+	CHECK(StaleMark(true, false, true));
+	CHECK(!StaleMark(true, true, true));    // a start of ours on it lately: a real pair
+	CHECK(!StaleMark(true, false, false));  // not a copy: our game's own, left be
+	CHECK(!StaleMark(false, false, true));  // no mark
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -48,6 +49,10 @@ namespace SyncAnimProbe
 	// from the start until the pair is over.
 	[[nodiscard]] bool InPair(RE::Actor* a_actor);
 
+	// Whether a start we saw named the actor (either of its two) within a_within. Any thread.
+	[[nodiscard]] bool StartedLately(std::uint32_t a_actor, std::chrono::steady_clock::duration a_within);
+	// Clears the actor's synced-animation mark (KillMoves::StaleMark: a leftover no start of this run set). Main thread.
+	void ClearMark(RE::Actor* a_actor);
 	// The counts and the last few starts, for the syncanims dev command.
 	[[nodiscard]] std::string Describe();
 

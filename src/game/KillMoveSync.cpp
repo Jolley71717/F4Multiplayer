@@ -149,7 +149,41 @@ namespace KillMoveSync
 		std::vector<Waiting> waiting;
 		constexpr std::size_t WAITING_MAX = 8;
 
-		std::uint32_t adopted = 0, waited = 0;
+		std::uint32_t adopted = 0, waited = 0, staleCleared = 0;
+
+		// Each stand-in's synced-animation mark as last read (WatchMarks), and the lines that said a change, at most MARKS_LOGGED.
+		std::unordered_map<std::uint32_t, bool> standInMarks;
+		std::uint32_t                           marksLogged = 0;
+		constexpr std::uint32_t                 MARKS_LOGGED = 40;
+		Clock::time_point                       nextMarkLook{};
+
+		// Once a second: each friend's stand-in's mark, logged as it changes (and as first read, when on), with whether a
+		// start we saw explains it, so a rig run tells when a leftover mark comes (round 9 found one there all session).
+		void WatchMarks(Clock::time_point a_now)
+		{
+			if (a_now < nextMarkLook) {
+				return;
+			}
+			nextMarkLook = a_now + std::chrono::seconds(1);
+			std::unordered_map<std::uint32_t, bool> now;
+			for (const auto& player : RemotePlayers::List()) {
+				if (!player.actor) {
+					continue;
+				}
+				const auto id = player.actor->GetFormID();
+				const bool marked = SyncAnimProbe::InPair(player.actor);
+				now.emplace(id, marked);
+				const auto before = standInMarks.find(id);
+				const bool changed = before == standInMarks.end() ? marked : before->second != marked;
+				if (changed && marksLogged < MARKS_LOGGED) {
+					++marksLogged;
+					REX::INFO("KillMoveSync: player {}'s stand-in {:08X} {} a synced-animation mark{}{}", player.id, id, marked ? "carries" : "no longer carries",
+						marked ? (SyncAnimProbe::StartedLately(id, KillMoves::MAX_RUN) ? " (a start of ours on it lately)" : " (no start of ours on it: a leftover)") : "",
+						marksLogged == MARKS_LOGGED ? " (the last such line)" : "");
+				}
+			}
+			standInMarks = std::move(now);
+		}
 
 		// One try at a friend's kill move; false while it waits.
 		bool Try(const Protocol::KillMove& a_move, Clock::time_point a_since, Clock::time_point a_now)
@@ -184,8 +218,22 @@ namespace KillMoveSync
 				Refuse(std::format("a copy is held in furniture ({})", Copies(attacker, victim)), a_move);
 				return true;
 			}
-			const bool attackerMarked = SyncAnimProbe::InPair(attacker);
-			const bool victimMarked = SyncAnimProbe::InPair(victim);
+			bool       attackerMarked = SyncAnimProbe::InPair(attacker);
+			bool       victimMarked = SyncAnimProbe::InPair(victim);
+			// A copy's mark no start of ours explains came with a save and stays (KillMoves::StaleMark): cleared, or the
+			// engine's start refuses the copy and every friend's move on it is dropped.
+			const auto clearStale = [&](RE::Actor* a_actor, bool& a_marked) {
+				if (KillMoves::StaleMark(a_marked, SyncAnimProbe::StartedLately(a_actor->GetFormID(), KillMoves::MAX_RUN), IsCopy(a_actor))) {
+					SyncAnimProbe::ClearMark(a_actor);
+					a_marked = SyncAnimProbe::InPair(a_actor);
+					if (++staleCleared <= 20) {
+						REX::INFO("KillMoveSync: our copy {:08X} carried a synced-animation mark no start of this run set (a saved scene's); cleared{} for player {}'s kill move",
+							a_actor->GetFormID(), a_marked ? ", yet it reads marked still" : "", a_move.playerId);
+					}
+				}
+			};
+			clearStale(attacker, attackerMarked);
+			clearStale(victim, victimMarked);
 			const auto arrival = KillMoves::Arrive(attackerMarked, victimMarked, a_now - a_since);
 			if (arrival == KillMoves::Arrival::kWait) {
 				return false;
@@ -310,6 +358,7 @@ namespace KillMoveSync
 	void Frame()
 	{
 		const auto now = Clock::now();
+		WatchMarks(now);
 		{
 			const std::scoped_lock l{ victimsLock };
 			std::erase_if(replayVictims, [now](const auto& a_victim) { return a_victim.second <= now; });
@@ -369,7 +418,7 @@ namespace KillMoveSync
 
 	std::string Describe()
 	{
-		return std::format("killMoves: reported={} played={} adopted={} waited={} notPlayed={} noStart={} tooLong={} deathsHeld={} xpKept={} playing={} waiting={}",
-			reported, played, adopted, waited, notPlayed, noStart, tooLong, deathsHeld, xpKept.load(), playing.size(), waiting.size());
+		return std::format("killMoves: reported={} played={} adopted={} waited={} staleCleared={} notPlayed={} noStart={} tooLong={} deathsHeld={} xpKept={} playing={} waiting={}",
+			reported, played, adopted, waited, staleCleared, notPlayed, noStart, tooLong, deathsHeld, xpKept.load(), playing.size(), waiting.size());
 	}
 }

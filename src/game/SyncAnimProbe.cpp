@@ -12,6 +12,7 @@
 #include <excpt.h>
 #include <format>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,9 @@ namespace SyncAnimProbe
 		constexpr std::size_t STARTS_MAX = 16;
 		std::mutex            startsLock;
 		std::vector<Start>    starts;
+		// When each actor was last in a start we saw (StartedLately), a few hundred at most.
+		constexpr std::size_t                                         STARTED_ON_MAX = 256;
+		std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> startedOn;
 
 		using StartFn = bool (*)(void*, std::byte*, bool*);
 		StartFn originalStart = nullptr;
@@ -173,6 +177,17 @@ namespace SyncAnimProbe
 			const auto first = Read<RE::TESObjectREFR*>(a_request + FIRST_ACTOR);
 			const auto second = Read<RE::TESObjectREFR*>(a_request + SECOND_ACTOR);
 			const auto idle = IdleAt(Read<std::uintptr_t>(a_request + IDLE));
+			if (first && second) {
+				const std::scoped_lock s{ startsLock };
+				const auto             now = std::chrono::steady_clock::now();
+				if (startedOn.size() >= STARTED_ON_MAX) {
+					std::erase_if(startedOn, [now](const auto& a_entry) { return now - a_entry.second > std::chrono::minutes(1); });
+				}
+				if (startedOn.size() < STARTED_ON_MAX) {
+					startedOn.insert_or_assign(first->GetFormID(), now);
+					startedOn.insert_or_assign(second->GetFormID(), now);
+				}
+			}
 			if (first && second && idle) {
 				const std::scoped_lock s{ startsLock };
 				if (starts.size() < STARTS_MAX) {
@@ -291,6 +306,24 @@ namespace SyncAnimProbe
 		}
 		const auto state = reinterpret_cast<const std::byte*>(&static_cast<RE::ActorState&>(*a_actor));
 		return (Read<std::uint32_t>(state + 0x0C) & IN_PAIR_BIT) != 0;
+	}
+
+	bool StartedLately(std::uint32_t a_actor, std::chrono::steady_clock::duration a_within)
+	{
+		const std::scoped_lock s{ startsLock };
+		const auto             it = startedOn.find(a_actor);
+		return it != startedOn.end() && std::chrono::steady_clock::now() - it->second <= a_within;
+	}
+
+	void ClearMark(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+		// The word other ActorState setters change with a locked compare-exchange (+6166EC): cleared the same way, so no
+		// other bit of it is lost to a write between our read and ours.
+		auto& word = *reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::byte*>(&static_cast<RE::ActorState&>(*a_actor)) + 0x0C);
+		std::atomic_ref<std::uint32_t>{ word }.fetch_and(~IN_PAIR_BIT);
 	}
 
 	std::vector<Start> TakeStarts()

@@ -2334,9 +2334,15 @@ the hook's dev logging).
   dead, with the reporter within 4096 units of where another game that ran the victim last had it (`KILL_MOVE_REACH`, as
   a death is judged), so a modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
 - The others play it on their copies: the idle on the attacker (`AIProcess::PlayIdle`, the victim its target), only
-  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The mark comes on more paths
-  than the hooked start (the synchronized-animation manager's scene begin and add-an-actor, +80CB73 and +81017A): in the
-  rig's round 3 our copies had it when a friend's move came, with no start of ours seen. Both copies marked: the pair
+  with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). In 1.11.240 the mark is set
+  only by that start (its two callers are the hooks) and by a save's load restoring its synchronized scenes (+80CB73,
+  reached only from the load's global data; the add-an-actor setter +81017A has no caller), and cleared when a start
+  fails or its scene ends. A copy's mark no start of ours explains in the last 10 s is therefore a leftover from a save's
+  scene that never runs again, and stays: it is cleared before the move is judged (`KillMoves::StaleMark`,
+  `staleCleared=`), since the start refuses an actor already marked (round 9, 2026-12-09: the joiner's stand-in carried
+  one all session, with no start seen, and all four of the joiner's moves were dropped or adopted to no end; rounds 3 and
+  4 found the same on copies). Each stand-in's mark is logged as it changes, with whether a start explains it. Both
+  copies marked: the pair
   plays here already and is taken as the replay (two marks only say each copy is in some synchronized scene; beside
   each other as a friend's kill move begins, they are taken to be in this one). One marked: the move waits up to 1.5 s
   for it to end, holding the victim's death meanwhile, then is dropped (round 4: a victim copy placed 2.5 s before kept
@@ -2361,7 +2367,7 @@ the hook's dev logging).
   5: the host got none for a joiner's kill move on an NPC the host ran). Keeping the victim from dying for the
   replay (essential through its override) stopped that for a gun bash, but broke a machete's pair, whose kill comes
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
-- `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
+- `net status`: `killMoves: reported= played= adopted= waited= staleCleared= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
   not played and why, with both copies' marks, holds and distance.
 - Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
