@@ -4904,3 +4904,37 @@ TEST("server world: a kill move is relayed from the attacker's runner only, besi
 	f.fake->Deliver(2, Protocol::Encode(Protocol::KillMove{ 0, 0, NPC2, IDLE }, MT::kReportKillMove));
 	CHECK(Count(Received(f, 1), MT::kKillMove) == 0);
 }
+
+TEST("server world: a player's kill move is their fight with the victim, so its runner's game may name them its killer")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, 300.0f, 0.0f));
+	f.fake->Deliver(1, Claim({ { NPC, Reason::kUnowned }, { NPC2, Reason::kUnowned } }));
+	Together(f, { 1, 2 });
+	Clear(f, { 1, 2 });
+
+	// Bob kills Alice's raider with a kill move: no damage of his ever reaches her game, where the engine's pair kills it.
+	// Her game's report names him, and it is his kill.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::KillMove{ 999, 0, NPC, 0x001EF20D }, MT::kReportKillMove));
+	f.fake->Deliver(1, FriendsKillAt(NPC, bob, 250.0f));
+	const auto deaths = Decoded(Received(f, 2), MT::kActorDied, Protocol::DecodeActorDeath);
+	REQUIRE(deaths.size() == 1);
+	CHECK(deaths[0].playerId == alice);
+	CHECK(Protocol::KillerOf(deaths[0]) == bob);
+	// So his kill XP, reported by his game, is shared.
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Protocol::Encode(Protocol::XpGain{ 0, 6.0f }, MT::kReportXp));
+	const auto shared = Decoded(Received(f, 1), MT::kPartyXp, Protocol::DecodeXpGain);
+	REQUIRE(shared.size() == 1);
+	CHECK(shared[0].playerId == bob);
+
+	// Without his kill move (nor any damage of his), her game can't hand him the other one.
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, FriendsKillAt(NPC2, bob, 250.0f));
+	const auto other = Decoded(Received(f, 2), MT::kActorDied, Protocol::DecodeActorDeath);
+	REQUIRE(other.size() == 1);
+	CHECK(Protocol::KillerOf(other[0]) == 0);
+}

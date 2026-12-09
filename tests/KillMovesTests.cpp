@@ -81,22 +81,21 @@ TEST("kill moves: a friend's move is played on free copies, taken over on a pair
 {
 	using KillMoves::Arrival;
 	using KillMoves::Arrive;
-	CHECK(Arrive(false, false, false, 0s) == Arrival::kPlay);
-	CHECK(Arrive(false, true, true, 0s) == Arrival::kAdopt);  // the engine paired our copies before the message came
-	CHECK(Arrive(false, true, true, KillMoves::START_WAIT + 1s) == Arrival::kAdopt);
-	// A replay of ours on the victim already: never a second one.
-	CHECK(Arrive(true, false, false, 0s) == Arrival::kRefuse);
-	CHECK(Arrive(true, true, true, 0s) == Arrival::kRefuse);
+	CHECK(Arrive(false, false, 0s) == Arrival::kPlay);
+	CHECK(Arrive(true, true, 0s) == Arrival::kAdopt);  // the engine paired our copies before the message came
+	CHECK(Arrive(true, true, KillMoves::START_WAIT + 1s) == Arrival::kAdopt);
 }
 
-TEST("kill moves: a friend's move waits a little for one copy's synced animation to end")
+TEST("kill moves: a friend's move waits a little for one copy's synced animation to end, then is dropped")
 {
 	using KillMoves::Arrival;
 	using KillMoves::Arrive;
-	CHECK(Arrive(false, true, false, 0s) == Arrival::kWait);
-	CHECK(Arrive(false, false, true, KillMoves::START_WAIT - 1ms) == Arrival::kWait);
-	CHECK(Arrive(false, false, false, KillMoves::START_WAIT - 1ms) == Arrival::kPlay);  // it ended: played late
-	CHECK(Arrive(false, true, false, KillMoves::START_WAIT) == Arrival::kRefuse);
+	CHECK(Arrive(true, false, 0s) == Arrival::kWait);
+	CHECK(Arrive(false, true, KillMoves::START_WAIT - 1ms) == Arrival::kWait);
+	CHECK(Arrive(false, false, KillMoves::START_WAIT - 1ms) == Arrival::kPlay);  // it ended: played late
+	// Round 4: a victim copy kept a mark no start of ours set; round 5: played past it, nothing started.
+	CHECK(Arrive(false, true, KillMoves::START_WAIT) == Arrival::kRefuse);
+	CHECK(Arrive(true, false, KillMoves::START_WAIT + 1s) == Arrival::kRefuse);
 }
 
 TEST("kill moves: a victim's death waits only while its replay plays, and not for long")

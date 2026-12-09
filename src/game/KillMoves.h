@@ -29,6 +29,9 @@ namespace KillMoves
 	// The copies are put side by side by the engine's own alignment; further apart than this, one of them is out of step
 	// with its runner (or not where the kill happened), and nothing is played.
 	inline constexpr float MAX_APART = 1024.0f;
+	// The engine's kill of a replay's victim can come as the replay is let go (a gun bash kills at its very end): its XP
+	// is held back this long after (KillMoveSync's XP hook).
+	inline constexpr auto XP_GRACE = std::chrono::seconds(3);
 
 	enum class Step
 	{
@@ -62,21 +65,22 @@ namespace KillMoves
 	// synchronized-animation manager sets that mark on more paths than the two-actor start SyncAnimProbe hooks (its scene
 	// begin and its add-an-actor, +80CB73 and +81017A): in the rig's round 3 our copies carried it when a friend's kill
 	// move came with no start of ours seen, and the move was refused. Both marked: they play a pair here already, taken
-	// as the replay (held, the death waits). One marked: it may be ending something else, so the move waits for it a
-	// little, as long as a replay waits for its start.
+	// as the replay (held, the death waits). Two marks only say each copy is in some synchronized scene, not the same one;
+	// beside each other (MAX_APART) as a friend's kill move begins, they are taken to be. One marked: it may be ending
+	// something else, so the move waits for it a little, as long as a replay waits for its start, and the victim's death
+	// waits with it. Still marked after that, the mark is stale (round 4: a victim copy placed 2.5 s before carried it
+	// with no start seen, and kept it) and the move is dropped: played past it, the engine refused it and nothing started
+	// (round 5), so the death lands at once instead of after a replay that never comes.
 	enum class Arrival
 	{
 		kPlay,    // neither marked: play it
 		kAdopt,   // both marked: playing together here already
 		kWait,    // one marked: try again next frame
-		kRefuse,  // one still marked after START_WAIT, or a replay plays on the victim already
+		kRefuse,  // one still marked after START_WAIT: a stale mark, dropped
 	};
 
-	[[nodiscard]] constexpr Arrival Arrive(bool a_replaying, bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
+	[[nodiscard]] constexpr Arrival Arrive(bool a_attackerMarked, bool a_victimMarked, Clock::duration a_waited)
 	{
-		if (a_replaying) {
-			return Arrival::kRefuse;
-		}
 		if (a_attackerMarked && a_victimMarked) {
 			return Arrival::kAdopt;
 		}

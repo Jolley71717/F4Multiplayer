@@ -29,6 +29,10 @@ namespace KillMoveSync
 	// A save or a load is coming, or the session ended: every replay is let go (its copies' holds released).
 	void BeforeSaveOrLoad();
 
+	// The engine's kill XP for the victim of a friend's kill move replayed here is not given (the friend's kill: the party
+	// shares its XP). Once, at load, before any session; false when the call isn't where 1.11.240 has it.
+	bool InstallXpHook();
+
 	// For net status: reported, played, not played (copies missing or apart), let go without a start, deaths held.
 	[[nodiscard]] std::string Describe();
 }
