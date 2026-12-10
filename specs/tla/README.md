@@ -24,6 +24,8 @@ for the rig.
 | `BuiltGift.tla` | A gift (a weapon or armor put in a container) in a container a player built, and the piece going while the gift is in it: the put, the offer and the swap, the copies shown while a menu is open, takes of the copy and of the loose drop, the builder's scrap relayed to the friends' copies, the server laying the gift loose where the piece stood (`src/game/GiftBook.h`, `src/game/Gifts.cpp`, `src/net/Session.cpp`, `src/game/WorkshopSync.cpp`, `common/DropStore.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 | `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
+| `AutoSave.tla` | The mod's own autosaves in one game, and the game's: the travel autosave after a teleport's landing (the player's own bSaveOnTravel, read from the game's settings), the one on going down with the host's bSaveOnDown, Survival, MIN_GAP, the engine's one queued autosave that a fight puts off, its take-back on going down, bleeding out and while dead, the game's own autosaves and the player's saves, deaths and the load they make (`src/game/AutoSaveRules.h`, `src/game/AutoSave.cpp`, `src/game/Party.cpp`, `src/game/TeleportRules.h`, `src/game/Downed.cpp`, `src/game/DownRules.h`). |
+| `RigSaves.tla` | The rig's guard of both games' saves through a run, before and after pull request 914: the host's and the VM's Saves folders, the backup, the game's own autosaves turned off by setini as a run starts and after each restart, stray autosaves, crashes and an abort at any step, the restore and the check (`tools/rig/backup.sh`, `env.sh`, `guard.sh`, `repro/lib.sh`, `steps.sh`). |
 
 Line numbers below are those of `main` at cda7f8c7b9.
 
@@ -4067,3 +4069,413 @@ Results (a local run, one TLC worker; the traces in `traces/` are those runs'):
 | `CopyStash_FixClaim` | trigger `saved`, the host may have scrapped the piece, fix `claim` | pass | pass | 50 | 6 | 0 s |
 | `CopyStash_FixRefind` | trigger `resent`, fix `refind` | pass | pass | 40 | 7 | 0 s |
 | `CopyStash_Fixed` | both triggers, the host may have scrapped the piece, both fixes | pass | pass | 90 | 7 | 0 s |
+
+## AutoSave: what is modelled
+
+One game and its player, the mod's two autosaves, and everything else that saves. A death loads the newest save, so an
+autosave is only as good as the moment it was made in. The mod asks the game for one (`AutoSave.cpp` `Ask`:
+`QueueSaveLoadTask(kAutoSave)`) when the player lands after a teleport that is travel, if the player's own bSaveOnTravel is
+on. It also asks on going down, if the host's bSaveOnDown asks for it. Never in Survival, never of a dead player, no travel
+autosave of a downed one, and none within `MIN_GAP` (60 s) of the last save of any kind (`AutoSaveRules::Wanted`,
+`Book::Ask`). The engine keeps one bit for a queued autosave (`BGSSaveLoadManager::queuedTasks`), shared with the game's
+own autosaves, and makes it at its next chance, which a fight can put off. The mod takes that bit back when the player
+goes down, when they bleed out, and every frame while they are dead (`TakeBack`).
+
+A host and a joiner follow the same rules: AutoSave reads no role, and the host's bSaveOnDown reaches both through the
+session's rules. So one game is modelled. Time is in ticks (`Gap` stands for `MIN_GAP`, `Answer` for `ANSWER_TIME`, 10 s;
+the properties need only `Answer < Gap`). SaveGuard doesn't come in: every save, the mod's autosaves too, goes through the
+same `kPreSaveGame` work, where SaveGuard keeps the stand-ins out of it (`SavePath.tla`).
+
+### Variables
+
+- `now`: the clock. `life` (`"up"`, `"down"` as `Downed::IsDown`, `"dead"`), `combat` (anything that makes the engine hold
+  its queued autosave), `survival`, `rule` (`DownRules::AsksForDownSave`: bSaveOnDown, revives left, no cooldown).
+- `travelMem` and `travelFile`: the player's bSaveOnTravel as the game holds it in memory (what its own fast travel follows)
+  and as `Fallout4Prefs.ini` has it.
+- `landing`: a teleport being landed (`TeleportRules::Landing`): `"travel"` or `"hop"`.
+- `asked`, `askedAt`, `lastSave`: `Book`'s fields. `lastOurs`: when the last of the mod's autosaves began (the model's).
+- `bit`: the engine's queued autosave. `bitFrom`: who asked for it, the mod (`"teleport"`, `"down"`) or the game
+  (`"game"`) (the model's).
+- `lastBegun`: the save that just began: an autosave or the player's own, who asked for it, the player's state, whose
+  `Book::Began` took it for (what the log says), and how long after the last save and the last of the mod's it began.
+- `askBad`: the mod asked for an autosave that the settings or the rules (as they are in the game) forbid.
+
+### Actions
+
+| Action | Code |
+| --- | --- |
+| `Tick`, `CombatOn`, `CombatOff` | time; a fight starting and ending |
+| `SettingsMenu` | Settings > Gameplay: the game follows the new value and writes it to its Prefs ini |
+| `RigSetIni` | a console `setini` (the rig's `rig_autosave_off`): memory only, the file unchanged. This assumes the bare-name `setini` reaches the value the plugin reads (the Prefs collection's); nobody has read it back, the same root as RigSaves finding 4 |
+| `WentDown` | `Downed.cpp` 728, `AutoSave::OnWentDown`: `TakeBack`, then with the rule `Ask(kDown)` |
+| `HelpedUp` | a friend's revive |
+| `BleedOut` | `Downed.cpp` 795, `AutoSave::OnDying`: `TakeBack`, then the kill |
+| `KilledOutright` | revives off, or a lethal hit in the cooldown: nothing of the mod's runs at the death |
+| `DeathLoad` | the death's load of the newest save; the landing called off (`Party::OnGameLoaded`) |
+| `Teleport`, `Land` | `Party.cpp` 1515-1531 and `FinishTeleport`; `Land` (1006-1046) asks for the travel autosave (`AutoSave::AfterTeleport`) when the player is up and the teleport is travel, with the setting as `SaveOnTravel` reads it (`ResolveTravel`) |
+| `Frame` | `AutoSave::Frame`: `TakeBack` while dead, then `Book::Unanswered` (forgets a request after `ANSWER_TIME`; the engine's bit stays) |
+| `GameAuto` | the game's own autosave: the timed one as the Pip-Boy or the pause menu opens, sleep and wait, a load door, fast travel (the same bit) |
+| `PlayerSave` | a quicksave or the menu's Save, the player up or down (nothing stops a save while down: `Downed::OnBeforeSave` expects one): begins at once (`OnPreSave`, `Book::Began`) |
+| `EngineSave` | the engine makes the autosave it holds, out of a fight: `OnPreSave`, `Book::Began` |
+
+Invariants:
+
+- `NoForbiddenAsk`: no autosave asked for that the player's setting, Survival or the rules forbid.
+- `NoSaveOfDead` and `NoTravelSaveDown`.
+- `DownSaveByRule`: the only save of a downed player is the rule's own autosave. Any other, the game's autosave or the
+  player's own quicksave, would be a free revive when the bleed-out loads it, since `Downed` stands a player loaded down
+  back up (`Downed.cpp` 1199-1204).
+- `OursApart`: the mod's autosaves are `MIN_GAP` apart.
+- `GapAfterAny`: one of the mod's comes `MIN_GAP` after any save, as `AutoSaveRules.h` promises.
+- `Attributed`: the log tells each save rightly.
+
+"A deferred autosave fires once or is dropped, never twice" holds by construction: the engine has one bit, and a save
+clears it. "No save while SaveGuard holds copies" doesn't apply (above).
+
+### Left out
+
+- Which autosave slot the engine writes, and its rotation (`RigSaves.tla` has that).
+- The load itself, beyond the player standing.
+- The times inside a landing (`TeleportRules::Landing`'s settle and ground checks: `tests/TeleportRulesTests.cpp`).
+- The host's rule changing mid-session.
+- More than one game (games don't share saves).
+
+## AutoSave: findings
+
+`AutoSave_Calm.cfg` passes every safety invariant. It models the code, with no player saves, the setting in the game's
+collection, and a setini possible. No autosave the settings forbid is asked for, no travel autosave is made of a downed
+player, none of a downed player but the rule's, and the mod's own come `MIN_GAP` apart. `NoSaveOfDead` passes there only
+because the engine makes no autosave of a dead player in it (`EngineSavesDead` FALSE: `EngineSave` needs a living player
+then): it says nothing of the take-back on a death, which only `AutoSave_DeadFrame` and `AutoSave_FixDeathEvent` test.
+`AutoSave_CalmSaves.cfg` is Calm with a player's save: `NoForbiddenAsk`, `NoSaveOfDead` (on the same terms),
+`NoTravelSaveDown` and `OursApart` still pass. What fails is the log and the gap after the player's own saves (finding 1),
+a save of a downed player that isn't the rule's (finding 2), and the engine's save in the frame of a death (finding 3).
+
+### 1. A late autosave is logged as the game's, and the mod's can come right after the player's quicksave (proven by trace and code)
+
+`AutoSave_Late.cfg`, `Attributed`, 4 steps:
+
+1. `WentDown`: the player goes down with the rule on, and the mod asks for the autosave.
+2. `Tick`: `ANSWER_TIME` passes before the engine makes it (in the game, a fight holds it; a downed player is nearly
+   always in one).
+3. `EngineSave`: the engine makes it, and `Book::Began` answers `kNone`, since the request is older than `ANSWER_TIME`.
+
+The log then says "Save: Autosave… begins (the player's or the game's)" for the mod's own save. `OnPreSave`'s check, which
+writes an error line for an autosave of ours made with the player dead (or a travel one with the player down), is skipped
+for it. In the game a `Frame` comes between: it logs "made no autosave in 10 s" and `Book::Unanswered` forgets the request,
+the engine's bit left set, and `Began` gives the same `kNone` (TLC finds the shorter trace first; the unit test
+`AutoSave_Late's trace` replays the one with `Unanswered`). The same holds for the travel autosave.
+
+`AutoSave_Quick.cfg`, `GapAfterAny`, 4 steps: the mod's autosave is held, and the player quicksaves within 10 s. `Began`
+takes the quicksave for the mod's autosave ("Quicksave0 begins (on going down)"). Seconds later the engine makes the held
+one, which the log calls the game's. That breaks "none within `MIN_GAP` of the last save of any kind". Nothing is lost:
+there are two saves a moment apart, and the log is wrong about both.
+
+Fixes:
+
+- `"attribute"`: `Began` reads the save's kind from its name (`AutoSaveRules::Label` already does) and takes only an
+  autosave for the mod's, and `Unanswered` keeps the request while the engine's bit is still set.
+  `AutoSave_FixAttribute.cfg` passes.
+- `"settled"`: any save that begins takes back an autosave the engine still holds, since the save just made is the newest
+  anyway. `AutoSave_FixSettled.cfg` passes.
+
+Rig recipe for Late: turn the host's bSaveOnDown on, and have the joiner go down in a fight that lasts 15 s more. The log
+should show "asking the game for an autosave on going down", then "made no autosave in 10 s", then "Autosave… begins (the
+player's or the game's)". With the fix it says "(on going down)". For Quick: teleport (travel) into a fight and press F5
+within 10 s.
+
+### 2. Any save of a downed player but the rule's is a free revive: the player's own quicksave, or the game's autosave (quicksave from code; autosave a hypothesis)
+
+The rule is off (no bSaveOnDown, or no revives left), so the host's rules give no revive. A save made while the player is
+down loads fine: `Downed` stands a player loaded down back up (`Downed.cpp` 1199-1204). So any save made while down is a
+revive the rules didn't give, as soon as the bleed-out loads it. There are two ways in.
+
+`AutoSave_DownQuick.cfg`, `DownSaveByRule`, 3 steps: the player goes down and quicksaves (F5, or the pause menu's Save).
+Nothing stops it: `Downed::OnBeforeSave` clears its flags for a save made while down and `OnAfterSave` sets them again, so
+the plugin expects such saves. The player bleeds out, the game loads that quicksave, and they stand up. This one needs no
+help from the engine and is the likelier: a player who knows it can do it every time they go down.
+
+`AutoSave_DownMenu.cfg`, `DownSaveByRule`, 4 steps: the player goes down and opens the pause menu or the Pip-Boy (a downed
+player can: `Downed.cpp` 100) after `fAutosaveEveryXMins`. The game queues its timed autosave, and the engine makes it of
+the downed player. The bleed-out loads it, and they stand up. A load door or a wait can't happen while down, so the menus
+are the way in. Whether the engine makes an autosave of a player in the essential-down state is not known, which is why
+this part is a hypothesis.
+
+Fix `"downhold"`: saving is off while the player is down, but for the rule's own autosave, which is asked for as they go
+down. For example, the plugin turns the game's save switch off on going down (the one character creation uses, Papyrus
+`Game.SetInChargen`'s `abDisableSaving`, or its engine flag) once the rule's autosave is made or taken back, and on again
+as they get up or die; and `TakeBack` in `Frame` while down for any autosave that isn't the rule's. The fix is for the
+maintainer to choose: a player may want to save while down. `AutoSave_FixDownHold.cfg` (the game's autosave while down
+and a player's save) passes.
+
+Rig recipe: turn the host's bSaveOnDown off. On the joiner, go down and press F5: a "Quicksave0 begins" line comes with
+the player down. Bleed out: the bug is the player standing up after the load (the "Downed: loaded a save with the player
+down; getting them up" line). For the autosave, run `setini "fAutosaveEveryXMins:SaveGame" 1` on the joiner and wait a
+minute, then go down and open the pause menu; if an "Autosave… begins" line comes while down, bleed out the same way.
+
+### 3. Killed outright with an autosave held, the engine may make it before the plugin's next frame (hypothesis)
+
+`AutoSave_DeadFrame.cfg`, `NoSaveOfDead`, 4 steps: an autosave is held (the game's own here, or the mod's). The player is
+killed outright (revives off, or a lethal hit in the cooldown), so nothing of the mod's runs at the death. `Frame` takes
+the bit back at the plugin's next frame. If the engine makes the save in the frame the player died, before that, the
+death's load takes it for the newest save: the player loads dead, or a moment before death. The plugin's comments assume
+the engine may do this; nobody knows that it does.
+
+Fix `"deathevent"`: take the bit back on the player's death event (`TESDeathEvent` for the player, or the graph event the
+bleed-out already reads), not a frame later. `AutoSave_FixDeathEvent.cfg` passes.
+
+Rig recipe: turn revives off. Teleport (travel) into a fight, so the travel autosave is held, and be killed in it. The log
+should say "the autosave the game held (asked for after the teleport) is taken back: the player is dead", with no
+"begins" line between the death and it.
+
+### 4. Read from Fallout4Prefs.ini, the travel setting would miss the rig's setini (corner)
+
+`AutoSave_FileOnly.cfg`, `NoForbiddenAsk`, 4 steps: if the game's collections didn't hold bSaveOnTravel, `SaveOnTravel`
+would read `Fallout4Prefs.ini`, which a console `setini` doesn't change. With the rig's guard on, the plugin would then
+ask for travel autosaves that the game itself no longer makes.
+
+Today the Prefs collection holds the setting under its bare name, and the log says so once ("Save: the game's travel
+autosave setting is … (bSaveOnTravel, in its Prefs ini)"). So this is only the fallback's corner, kept as a model so that
+a change to the lookup is caught. With the collection (`AutoSave_Calm.cfg`) it passes.
+
+### Seen in reading, left as they are
+
+- `MIN_GAP` counts from the last save that began, so a held autosave that comes late also pushes the next one back. That
+  is by design.
+- The mod's travel autosave and the game's own fast-travel autosave share the bit: with bSaveOnTravel on, a fast travel
+  into a friend's cell may give one save, not two.
+
+### Log events needed (AutoSave)
+
+| Action | Line needed | Logged today |
+| --- | --- | --- |
+| `Ask` | `Save: asking the game for an autosave <why>` / `no autosave …` | yes (`AutoSave.cpp` 189-203) |
+| `Frame` (unanswered) | `Save: the game made no autosave in 10 s for the one asked for <why> (…; queued tasks …)` | yes (291) |
+| `EngineSave`, `PlayerSave` | `Save: <label> begins (<whose>)`, the label telling an autosave from a quicksave | yes (303) |
+| `EngineSave` of a dead or downed player, whoever asked | `Save: an autosave begins with the player dead/down` | only for one `Began` took for ours (306) |
+| `TakeBack` | `Save: the autosave the game held … is taken back: <why>` | yes (225) |
+| `GameAuto` | the game's own request | no (the queue bit is set inside the engine); the "begins" line is the first sign |
+
+### Replay-testable code (AutoSave)
+
+`AutoSaveRules.h` has no game code in it. `tests/AutoSaveModelTests.cpp` walks the spec's actions at random (20,000
+behaviours of 40 steps, fixed seed) over the real `Book`, `Wanted` and `ResolveTravel`, joined as `AutoSave.cpp` joins
+them. At every step it compares the code's answers (`Ask`, `Began`, `Unanswered`, `Withdraw`) with the spec's formulas.
+It checks that `AutoSave_CalmSaves`'s invariants hold (player saves on; no engine save of a dead player, as there), and
+that each of findings 1-4 is reachable under its switch alone, the quicksave while down among them. Three trace tests
+replay `Late` (with the `Frame` between), `Quick` and `FileOnly` step by step. They pin today's behaviour, so a fix of
+finding 1 will change them. `AutoSave.cpp`'s glue (`Ask`, `TakeBack`, `Frame`, `OnWentDown`, `OnDying`, `OnPreSave`) calls
+the engine and can't run in a test, so the test writes it again around the real `Book`; a comment there says it must be
+kept in step.
+
+Results (a CI run on GitHub's ubuntu-24.04 runner; the traces in `traces/` are that run's):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `AutoSave_Calm` | the code, 5 ticks, 2 teleports, 1 down, 1 death, 1 game autosave, no player save, a setini possible, no engine save of a dead player | pass | pass | 367,002 | 20 | 10 s |
+| `AutoSave_CalmSaves` | as `Calm` with 1 player save; `DownSaveByRule`, `GapAfterAny`, `Attributed` left out | pass | pass | 1,840,650 | 21 | 17 s |
+| `AutoSave_Late` | the code, no player save | violates `Attributed` | violates `Attributed` | 798 | 4 steps | 1 s |
+| `AutoSave_Quick` | the code, 1 player save | violates `GapAfterAny` | violates `GapAfterAny` | 935 | 4 steps | 1 s |
+| `AutoSave_DownMenu` | the code, the game's autosave while down | violates `DownSaveByRule` | violates `DownSaveByRule` | 527 | 4 steps | 1 s |
+| `AutoSave_DownQuick` | the code, 1 player save | violates `DownSaveByRule` | violates `DownSaveByRule` | 143 | 3 steps | 1 s |
+| `AutoSave_DeadFrame` | the code, the engine saving in the frame of a death | violates `NoSaveOfDead` | violates `NoSaveOfDead` | 668 | 4 steps | 1 s |
+| `AutoSave_FileOnly` | the setting not in the collections, a setini | violates `NoForbiddenAsk` | violates `NoForbiddenAsk` | 603 | 4 steps | 1 s |
+| `AutoSave_FixAttribute` | as `Late` and `Quick`, fix `attribute` | pass | pass | 1,160,616 | 21 | 12 s |
+| `AutoSave_FixSettled` | as `Quick`, fix `settled` | pass | pass | 953,084 | 21 | 11 s |
+| `AutoSave_FixDownHold` | as `DownMenu` and `DownQuick`, fix `downhold` | pass | pass | 977,516 | 21 | 10 s |
+| `AutoSave_FixDeathEvent` | as `DeadFrame`, fix `deathevent` | pass | pass | 220,788 | 20 | 5 s |
+| `AutoSave_Fixed` | 6 ticks, a player save, a setini, the game's autosave while down, the engine saving at a death, every fix | pass | pass | 1,625,400 | 21 | 17 s |
+
+## RigSaves: what is modelled
+
+The rig's guard of both games' saves through one run: the host PC's game and the VM's, each with its Saves folder; the
+operator's steps from taking the rig to the check at the end; and the games making saves of their own the whole time.
+There are two procedures. `"old"` is `backup.sh` before pull request 914, which backs up the plugin's ini and the session
+files only. `"pr914"` is the procedure after it:
+
+- The backup lists every save in both folders, and copies each Autosave and Quicksave file with its sha256.
+- The game's own autosaves are turned off in both games' memory (console `setini`) as each run starts and after each
+  restart.
+- At the end, the restore moves a new or changed VM slot file aside into `C:\F4MP\rig-<name>-saves`, and puts a missing
+  or changed one back from the backup.
+- The check compares both folders with the lists. The host's folder is only read.
+
+Before the run, each folder holds its oldest Autosave (`auto0`, the file a new autosave's rotation deletes first) and the
+rig's own named save of an earlier run (`rig0`: `steps.sh`'s `console save f4mpchurn`, `f4mp_sharedws` and the like). A
+game may make up to two new autosaves (`auto1`, `auto2`). A file's content is a version: none, as before the run, or
+written again.
+
+### Variables
+
+| Variable | Scripts |
+| --- | --- |
+| `pc` | the operator's step: lock, backup, start, run, stop, restore (list, move, put back), check; `aborted`, `refused` |
+| `running`, `autoOn` | each game is up; its own autosaves are on in its memory |
+| `saidOff` | `rig_autosave_off`'s "autosaves off in the … game's memory" line for that game's process |
+| `pendingOff` | a game a helper started whose autosaves are still to be turned off (`_autosave_off_after`, `repro_autosave_off`) |
+| `saves`, `listed`, `copy`, `bk` | each Saves folder; `saves_save`'s list (`host_saves_list`, `vm_saves_now`) and copies; its progress |
+| `aside`, `seen`, `moved` | `C:\F4MP\rig-<name>-saves`; `saves_restore_vm`'s listing and what it moved |
+| `made`, `gone` | each game's new autosaves; the files its own rotation deleted |
+| `ini`, `bkIni`, `prefs`, `bkPrefs` | `F4Multiplayer.ini` and `Fallout4Prefs.ini`, and their copies in the backup |
+| `rigWroteHost`, `checkLie` | a rig step wrote into the host's Saves folder; the check passed while a save that was there before the run is not as it was |
+
+### Actions
+
+| Action | Scripts |
+| --- | --- |
+| `Lock` | `rigq.sh take` (fix `coldbackup`: both games stopped first) |
+| `BkIni`, `BkList`, `BkCopy`, `BkDone` | `backup.sh save`: the ini and session files, then `saves_save` for each machine (list, copy, hashes; "NOT usable" on a mismatch) |
+| `Start` | `rig_start` (`guard.sh`): the lock, the tunnel, `rig_autosave_off both` |
+| `OffAfter` | `_autosave_off_after` (`steps.sh`), `repro_autosave_off` (`repro/lib.sh`) after a game a step started |
+| `RunSave` | `steps.sh`'s `step_churn` (`dc $hopper "console save f4mpchurn"`, 3023 on next-1.0; the hopper is the host half the time), the shared workshop's `console save ${SWS_SAVE}_host` (3422), and the VM's named saves |
+| `RunRemove` | `steps.sh`'s encounter-fight, `_e_save_rm` (6867 on next-1.0): the save `f4mpencf` it wrote deleted with its co-save, `rm -f` in the host's Saves folder or `Remove-Item` on the VM |
+| `RunIni`, `Restart`, `RunEnd` | a step's rule change in the ini; a restart helper or `rig.sh join`; the run's end |
+| `Stop` | "stop both games before restore", done or forgotten (`StopFirst`) |
+| `RsIni`, `RsList`, `RsMove`, `RsPut` | `backup.sh restore`: the files, then `saves_restore_vm` (with `RestoreDeletes`, a restore that deletes what PR 914's moves aside: not the script, a check of `NewKept`) |
+| `Check` | `saves_check` and the ini's hashes |
+| `Abort`, `Recover` | the script stopping part-way (a shell crash, Ctrl-C, a lost connection), and a restore run later |
+| `GameSave` | a game's own autosave: a stray Tab or Pip-Boy after the timed interval, a load door, fast travel, a wait, the plugin's travel autosave; the rotation may delete the oldest |
+| `Crash` | a game crashing or being stopped |
+| `PrefsWritten` | a game writing its settings, the guard's setini among them, to `Fallout4Prefs.ini` (hypothesis) |
+
+Invariants:
+
+- `NoLossWithoutCopy`: no save that was there before the run is lost or written over without a byte-identical copy in
+  the backup, or a copy moved aside on the VM.
+- `NewKept`: a new VM autosave is moved aside, never deleted. No action of PR 914's deletes a new autosave, so under it
+  this holds by construction and its pass says little. `RigSaves_RestoreDeletes.cfg` gives the restore the obvious other
+  way (delete where PR 914 moves aside) to show the invariant catches it.
+- `HostUntouchedByRig`: nothing of the rig's writes to or deletes from the host's Saves folder.
+- `IniSafe` and `IniBack`: the plugin's ini has a copy whenever it differs, and is back byte for byte at the end.
+- `PrefsSafe`: the same for `Fallout4Prefs.ini`.
+- `GuardTruthful`: the guard says a game's autosaves are off only when they are.
+- `CheckHonest`: the check never passes over a lost save.
+
+### Left out
+
+- Steam Cloud. It syncs the Saves folder and could bring a file back or take one away; the rig's games use the same
+  account, so a VM save could reach the host through the cloud.
+- The session files beyond the ini (they are handled as the ini is).
+- What is inside a save.
+- Two runs at once (`rig.lock` keeps those out).
+- A host slot file written again under the same name between the listing and its copy. The host's hash is taken as the
+  file is copied (`backup.sh` 142-146 in PR 914), not as it is listed: such a file would be kept as copied, with the list's
+  size and time older than the copy's. The model's games only make new files (an autosave's name holds the play time) and
+  `BkDone` refuses a copy that isn't the listed version, which is stricter than the script on the host. Only Quicksave0
+  is rewritten in place, and only by the player's own F5.
+
+## RigSaves: findings
+
+`RigSaves_PR914.cfg` passes. It has stray autosaves through the run, a restart whose autosaves the guard may fail to turn
+off, a crash or an abort at any step, and the games maybe still up at the restore. No save is lost without a copy, the ini
+comes back, and the check never passes over a lost save (`NewKept` passes too, by construction: above). The pass assumes
+no game is up with its own autosaves on as the rig is taken (`UpWithAutosaves` FALSE); finding 2 is that case. So a
+`setini` that fails (`SetIniWorks` FALSE) matters there only in a game a step started again. Pull request 914 does what it says; the findings below are about what it doesn't cover.
+
+### 1. The old procedure loses the VM's oldest autosave (proven: the case that lost a VM save)
+
+`RigSaves_Old.cfg`, `NoLossWithoutCopy`, 3 steps: the rig is taken, and the VM's game makes an autosave of its own (a fast
+travel, or the timed one as the Pip-Boy opens). Its rotation deletes the oldest Autosave, and the old backup never held a
+copy of it. `RigSaves_OldCheck.cfg`, `CheckHonest`, 9 steps: the run goes on, and the old check passes, since it compares
+only the ini and the session files. This is how the VM's Autosave3 was lost twice in a week. Under `RigSaves_PR914.cfg`,
+the same behaviours keep a copy and the check sees the change.
+
+### 2. A game left up with its autosaves on can lose a save before the backup copies it
+
+`RigSaves_Early.cfg`, `NoLossWithoutCopy`, 3 steps: a game is up as the rig is taken (left by an earlier run, or started
+by hand), with its own autosaves on, since nothing has turned them off yet. Between taking the rig and `saves_save`
+copying the folder, a stray autosave rotates the oldest out. The window is short (the backup takes seconds), but the loss
+is the same as in finding 1.
+
+Fix `"coldbackup"`: stop both games before the backup (or run `rig_autosave_off both` before it).
+`RigSaves_FixEarly.cfg` passes with every fault on.
+
+### 3. The rig's own console saves write into the host's Saves folder, and overwrite the last run's with no copy (proven by code)
+
+`RigSaves_HostWrite.cfg`, `HostUntouchedByRig`, 10 steps: `steps.sh`'s churn saves the hopping game with `console save
+f4mpchurn`, and the hopper is the host for the second half. The shared workshop's budget cases save `${SWS_SAVE}_host` on
+the host. Both write into the user's own Saves folder. The encounter-fight step goes further: after its `console save
+f4mpencf` in the other game, `_e_save_rm` deletes that save and its co-save, `rm -f` in the host's Saves folder when the
+host was the one saved (`RunRemove`). It deletes only the name it wrote, but it is a delete in the user's folder.
+
+`RigSaves_RigOverwrite.cfg`, `NoLossWithoutCopy`, 10 steps: on either machine, a named save is written again in each run.
+It is not a slot file, so the backup holds no copy of the last run's, and `saves_check` says CHANGED and fails every run
+after the first one that made it. Nothing of the user's is lost by name (the rig chose the names). But the host's folder is
+written to, and the check's failure can hide a real one.
+
+Fix `"rignames"`: make the rig's named saves on the VM only, and count `f4mp*` saves as slots (`is_slot`), so they are
+copied, moved aside and put back like autosaves (`_e_save_rm` then has nothing to do: the restore takes the new one aside
+and puts the old one back). `RigSaves_FixRigNames.cfg` passes.
+
+### 4. The guard says "off" whether its setini found the setting or not (proven by code)
+
+`RigSaves_Guard.cfg`, `GuardTruthful`, 12 steps: a game is restarted in the run, and `_autosave_off_after` sends its
+`setini` lines. The dev channel answers "ok" for any console command it ran (`DevCommands.cpp` `Console`), so a setting the
+game doesn't know by that name is still reported as off. PR 914 sends each setting by section and by bare name, which
+makes a miss unlikely, but nothing reads the value back. `AutoSave.tla`'s `RigSetIni` rests on the same unread step: that
+the bare-name `setini` reaches the in-memory value the plugin reads.
+
+Fix `"readback"`: after the `setini`, `getini` each setting (or have the dev channel return the console's output), and
+refuse the run while one is still on. `RigSaves_FixGuard.cfg` passes. The checker below also catches this after the fact,
+for the travel setting: in a plugin log, the "travel autosave setting is on" line after the guard's `setini` of it.
+
+### 5. A game may write the guard's setini into Fallout4Prefs.ini, which isn't backed up (hypothesis)
+
+`RigSaves_Prefs.cfg`, `PrefsSafe`, 11 steps: if a game writes its settings from memory to `Fallout4Prefs.ini` (the Settings
+menu closing is the likely moment), the guard's "autosaves off" becomes the user's setting for good, and nothing puts it
+back. Fix `"prefs"`: back up and restore `Fallout4Prefs.ini` along with the plugin's ini. `RigSaves_FixPrefs.cfg` passes.
+Rig check: compare the hash of the VM's `Fallout4Prefs.ini` before and after a run that opened the Settings menu.
+
+`RigSaves_Fixed.cfg` passes with every fix. It has a game up with its autosaves on, setini failing, console saves on both
+machines, the games maybe up at the restore, Prefs written, and faults.
+
+### Seen in reading, left as they are
+
+- `repro_autosave_off up` skips a game that doesn't answer, and returns success. A repro that starts its game later relies
+  on its own `repro_autosave_off` after the start, which `check-files.sh` checks is there.
+- The restore moves a changed VM slot aside before putting its copy back, so the run's version is kept, as `NewKept`
+  wants.
+
+### RigSaves: checking a real run
+
+`tools/rig/savescheck.sh <backup folder> [run output] [plugin logs]` reads what a run left behind and checks the model's
+invariants on it. A check only reads and writes nothing; its self-test (`savescheck.sh selftest`, which `check-files.sh`
+runs) makes a temp folder of made-up backups, removed as it exits.
+
+- `NoLossWithoutCopy`: each slot file that `host-saves.list` and `vm-saves.list` name has its copy in the backup, with the
+  listed sha256. Each save the last listing (`*-saves.check`) finds missing or changed has a copy. A save that is not a
+  slot (the rig's own named saves among them) has none, and fails.
+- `HostUntouchedByRig`: each save that is new, changed or missing in the host's folder is reported, and so is each save
+  that a host plugin log says began and each a step says it deleted there ("the host's save f4mpencf removed").
+- `NewKept`: each "saves vm: moved" line names a slot file; a line that deleted a save fails.
+- `GuardTruthful`: in one plugin log, in order: the guard's `DevCommands: console setini "bSaveOnTravel…" 0`, then
+  "Save: the game's travel autosave setting is on" with no `setini` of it to 1 between. That fails: the setini didn't reach
+  the setting. The setting read on before the guard's line is only reported.
+
+It exits 0 when every listed save is as it was or has its copy, 1 on a loss, a delete by the restore or a failed guard,
+and 2 when the folder has no saves lists (a backup made before pull request 914).
+
+For the check to be complete, the scripts should log:
+
+- `*-saves.check` written after the restore, not only before it (it is, when `backup.sh check` runs after `restore`).
+- Each setting `rig_autosave_off` read back (fix `readback`).
+- Each step's `console save`, with its machine and save name (the churn, the shared workshop's, the VM's).
+
+Results (a CI run on GitHub's ubuntu-24.04 runner; the traces in `traces/` are that run's):
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `RigSaves_Old` | the old backup, a game up with its autosaves on | violates `NoLossWithoutCopy` | violates `NoLossWithoutCopy` | 21 | 3 steps | 2 s |
+| `RigSaves_OldCheck` | the old backup and check, only `CheckHonest` checked | violates `CheckHonest` | violates `CheckHonest` | 803 | 9 steps | 1 s |
+| `RigSaves_PR914` | PR 914, setini may fail, the games maybe up at the restore, a crash or abort; no game up with its autosaves on as the rig is taken | pass | pass | 3,683 | 27 | 1 s |
+| `RigSaves_Early` | PR 914, a game up with its autosaves on | violates `NoLossWithoutCopy` | violates `NoLossWithoutCopy` | 21 | 3 steps | 1 s |
+| `RigSaves_RigOverwrite` | PR 914, console saves on the VM | violates `NoLossWithoutCopy` | violates `NoLossWithoutCopy` | 21 | 10 steps | 1 s |
+| `RigSaves_HostWrite` | PR 914, console saves (and their delete) on the host | violates `HostUntouchedByRig` | violates `HostUntouchedByRig` | 21 | 10 steps | 1 s |
+| `RigSaves_Guard` | PR 914, setini may fail | violates `GuardTruthful` | violates `GuardTruthful` | 41 | 12 steps | 0 s |
+| `RigSaves_Prefs` | PR 914, the game writes its Prefs ini | violates `PrefsSafe` | violates `PrefsSafe` | 25 | 11 steps | 1 s |
+| `RigSaves_RestoreDeletes` | PR 914 with a restore that deletes; only `NewKept` checked | violates `NewKept` | violates `NewKept` | 571 | 17 steps | 1 s |
+| `RigSaves_FixEarly` | as `Early` with faults and setini failing, fix `coldbackup` | pass | pass | 53,780 | 31 | 2 s |
+| `RigSaves_FixRigNames` | console saves and their delete on both, faults, fix `rignames` | pass | pass | 3,949 | 28 | 1 s |
+| `RigSaves_FixGuard` | setini failing, faults, fix `readback` | pass | pass | 1,965 | 27 | 1 s |
+| `RigSaves_FixPrefs` | Prefs written, faults, fix `prefs` | pass | pass | 4,169 | 27 | 1 s |
+| `RigSaves_Fixed` | everything at once, every fix | pass | pass | 232,304 | 34 | 4 s |

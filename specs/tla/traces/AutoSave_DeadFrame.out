@@ -1,0 +1,90 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 17 and seed -4484266657530337694 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3115] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module AutoSave
+Starting... (2026-12-10 06:16:41)
+Computing initial states...
+Computed 2 initial states...
+Computed 4 initial states...
+Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:42.
+Error: Invariant NoSaveOfDead is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ lastSave = -1
+/\ lastBegun = [ life |-> "up",
+  kind |-> "none",
+  from |-> {},
+  why |-> "none",
+  sincePrev |-> 3,
+  sinceOurs |-> 3 ]
+/\ combat = FALSE
+/\ now = 0
+/\ askedAt = 0
+/\ asked = "none"
+/\ landing = "none"
+/\ survival = FALSE
+/\ travelMem = TRUE
+/\ deaths = 0
+/\ playerSaves = 0
+/\ teleports = 0
+/\ travelFile = TRUE
+/\ life = "up"
+/\ gameSaves = 0
+/\ bit = FALSE
+/\ lastOurs = -1
+/\ rule = FALSE
+/\ downs = 0
+/\ bitFrom = {}
+/\ askBad = FALSE
+
+State 2: <GameAuto line 286, col 5 to line 292, col 102 of module AutoSave>
+/\ gameSaves = 1
+/\ bit = TRUE
+/\ bitFrom = {"game"}
+
+State 3: <KilledOutright line 226, col 5 to line 232, col 141 of module AutoSave>
+/\ deaths = 1
+/\ life = "dead"
+
+State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
+/\ lastSave = 0
+/\ lastBegun = [ life |-> "dead",
+  kind |-> "auto",
+  from |-> {"game"},
+  why |-> "none",
+  sincePrev |-> 3,
+  sinceOurs |-> 3 ]
+/\ combat = FALSE
+/\ now = 0
+/\ askedAt = 0
+/\ asked = "none"
+/\ landing = "none"
+/\ survival = FALSE
+/\ travelMem = TRUE
+/\ deaths = 1
+/\ playerSaves = 0
+/\ teleports = 0
+/\ travelFile = TRUE
+/\ life = "dead"
+/\ gameSaves = 1
+/\ bit = FALSE
+/\ lastOurs = -1
+/\ rule = FALSE
+/\ downs = 0
+/\ bitFrom = {}
+/\ askBad = FALSE
+
+1447 states generated, 668 distinct states found, 488 states left on queue.
+The depth of the complete state graph search is 4.
+The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 7 and the 95th percentile is 7).
+Finished in 00s at (2026-12-10 06:16:42)
