@@ -89,6 +89,115 @@ namespace DropBook
 		return a_sinceDrop >= SETTLE_MAX || (a_sinceDrop >= SETTLE_MIN && a_sinceMoved >= SETTLE_STILL);
 	}
 
+	// ---- as our player leaves it ------------------------------------------------------------------------------
+
+	// A move of our player (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
+	// with its cell: the engine keeps its record under the cell and brings it back when the cell loads again, but nothing
+	// of ours resolves to it until then. A drop the move caught still settling was found gone and never shared (the rig: a
+	// fast travel 166 ms after the drop), and one reported but not answered yet was kept by the answer, its item gone from
+	// under us. So as our player leaves (a_leaving: a move about to start, a loading screen up, or the item's cell no longer
+	// attached), a drop still waiting is reported at once where it lies, and its item makes way at once, while its cell is
+	// still there to take it out of. The server's answer then finds it gone already (Answer).
+	//
+	// A fresh drop's cell doesn't read as attached in its first frames (the rig: every drop with no move took this path in
+	// the frame of the drop, before its 3D was in). So a cell counts as gone only once the drop was seen in it attached
+	// (a_cellSeenAttached, at an earlier look); the move itself (a_moving, right before it starts) is the main path.
+	enum class LeaveWhy : std::uint8_t
+	{
+		kNone,           // staying
+		kMove,           // a move of our player is about to start (MoveStarting)
+		kLoadingScreen,  // a frame sees a loading screen
+		kCellGone,       // the drop's cell no longer attached, after it was seen attached
+	};
+
+	constexpr LeaveWhy LeaveTrigger(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
+	{
+		if (a_moving) {
+			return LeaveWhy::kMove;
+		}
+		if (a_loadingScreen) {
+			return LeaveWhy::kLoadingScreen;
+		}
+		return a_cellSeenAttached && !a_cellAttached ? LeaveWhy::kCellGone : LeaveWhy::kNone;
+	}
+
+	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
+	{
+		return LeaveTrigger(a_moving, a_loadingScreen, a_cellAttached, a_cellSeenAttached) != LeaveWhy::kNone;
+	}
+
+	constexpr const char* LeaveName(LeaveWhy a_why)
+	{
+		switch (a_why) {
+		case LeaveWhy::kMove:
+			return "a move starts";
+		case LeaveWhy::kLoadingScreen:
+			return "a loading screen";
+		case LeaveWhy::kCellGone:
+			return "its cell went";
+		case LeaveWhy::kNone:
+			break;
+		}
+		return "staying";
+	}
+
+	// Whether a move of our player starts in the engine's call that TextureWait's hook runs in front of. Main::OnIdle calls
+	// PositionPlayerJob::Run every frame (the rig: our hook ran every 10 to 25 ms with nobody moving), and its job calls
+	// PlayerCharacter::HandlePositionPlayerRequest, which moves the player only when one of the two queued targets is set:
+	// queuedTargetLoc (a door, a fast travel, a coc or MoveTo) or queuedFlightLoc (a flight), each read by its isValid
+	// (player +940 and +9A0 in 1.11.240: HandlePositionPlayerRequest reads +940 at +E1, and at +124 to +12F goes on to the
+	// move's work at +135 only if +940 or +9A0 is set, else jumps past it to +419). Read so before the job starts, a move
+	// is about to start only when one is set.
+	constexpr bool MoveStarting(bool a_targetQueued, bool a_flightQueued)
+	{
+		return a_targetQueued || a_flightQueued;
+	}
+
+	enum class Settle : std::uint8_t
+	{
+		kWait,        // still falling or rolling
+		kReport,      // at rest: reported, and it makes way on the server's answer
+		kReportLeft,  // our player leaves it: reported where it lies, and it makes way now
+		kMakeWay,     // reported already, and our player leaves it before the answer: it makes way now
+		kAnswer,      // reported (and made way, if our player left it): waiting for the answer
+	};
+
+	// A drop of ours that still lies where it was dropped (one found gone before it made way is forgotten: picked up
+	// again, scrapped, or unloaded with a cell this missed). a_mayMakeWay: the swap may take its item out of our world
+	// (OwnGear's kOwnDrop); if not, a leaving one waits as before, never reported without making way.
+	constexpr Settle SettleOf(bool a_reported, bool a_madeWay, bool a_leaving, bool a_mayMakeWay, Clock::duration a_sinceDrop, Clock::duration a_sinceMoved)
+	{
+		if (a_madeWay || (a_reported && !(a_leaving && a_mayMakeWay))) {
+			return Settle::kAnswer;
+		}
+		if (a_leaving && a_mayMakeWay) {
+			return a_reported ? Settle::kMakeWay : Settle::kReportLeft;
+		}
+		return Settled(a_sinceDrop, a_sinceMoved) ? Settle::kReport : Settle::kWait;
+	}
+
+	// The server's answer to our drop's report (kDropPlaced, to us alone at first).
+	enum class Answer : std::uint8_t
+	{
+		kSwap,      // kept: the item lying here makes way for a copy (kPlaced)
+		kPlaced,    // kept, and the item made way already as our player left it (kPlaced)
+		kKept,      // kept, but the item is gone (picked up again, scrapped): it never lay there for anyone (kKept)
+		kRefused,   // not kept (too many lying about): the item stays on our ground, ours alone
+		kGiveBack,  // not kept, and the item made way already: it comes back to our world (as an unconfirmed one does)
+	};
+
+	// a_lies: the item still lies here and the swap may take it out of our world.
+	constexpr Answer AnswerOf(bool a_kept, bool a_madeWay, bool a_lies)
+	{
+		if (!a_kept) {
+			return a_madeWay ? Answer::kGiveBack : Answer::kRefused;
+		}
+		if (a_madeWay) {
+			return Answer::kPlaced;
+		}
+		return a_lies ? Answer::kSwap : Answer::kKept;
+	}
+
 	// ---- which reference our player's item became ----------------------------------------------------------------
 
 	// The engine's event names no reference for some drops, so the item is looked for near our player (Drops' scan). Only

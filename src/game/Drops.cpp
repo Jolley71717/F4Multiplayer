@@ -129,6 +129,11 @@ namespace Drops
 			RE::NiPoint3        last{};
 			bool                reported = false;
 			bool                pickedUp = false;  // a plugin's reference our player picked up this session (PlacedPickups): it makes way by OwnGear kOwnDrop
+			// Made way already, before the server's answer, as our player left it (DropBook::SettleOf): `item` is what was
+			// reported, given back to our world if the server refuses it or the session ends first.
+			bool                   madeWay = false;
+			Protocol::DroppedItem  item{};
+			bool                   cellSeenAttached = false;  // its cell read as attached at some look (DropBook::Leaving)
 		};
 		std::vector<Pending> pending;
 
@@ -214,6 +219,7 @@ namespace Drops
 		std::uint32_t scrapTakenBack = 0, scrapShort = 0;  // lost scraps whose yield was taken out of the workbench / with none seen
 		std::uint32_t scrapRefused = 0;  // items of lost scraps left in the workbench: stored whole, not to be told from our player's own
 		std::uint32_t droppedPlaced = 0;  // drops that put a plugin's reference back into the world (picked up from it before)
+		std::uint32_t madeWayLeaving = 0, givenBackLeft = 0;  // drops that made way as our player left them / came back to our world after (refused, or the session ended)
 		std::uint32_t standInPresses = 0, takesViaStandIn = 0;  // our player's presses on a friend's stand-in / of them, claims of the copy at its feet
 		std::uint32_t logged = 0;
 
@@ -725,6 +731,23 @@ namespace Drops
 			return true;
 		}
 
+		// Our drop that made way as our player left it (Pending::madeWay), and that the session won't have after all (the
+		// server refused it, or the session ended before its answer): the item comes back to our world as it was.
+		void GiveBackLeft(const Pending& a_pending, std::string_view a_why)
+		{
+			if (!GiveBackOwn(a_pending.item)) {
+				++restoreFailed;
+				REX::WARN("Drops: our drop ({:08X} x{}) made way as our player left it, and {}; it couldn't be given back", a_pending.item.base, a_pending.item.count, a_why);
+				return;
+			}
+			{
+				std::scoped_lock l{ recordLock };
+				record.Unmade(a_pending.nonce);
+			}
+			++givenBackLeft;
+			REX::INFO("Drops: our drop ({:08X} x{}) made way as our player left it, and {}; it is ours again", a_pending.item.base, a_pending.item.count, a_why);
+		}
+
 		// We are leaving the session: each of our drops the server never said lies there is given back to our world.
 		void GiveBackUnconfirmed()
 		{
@@ -829,45 +852,119 @@ namespace Drops
 			}
 		}
 
-		void SettleDrops(Clock::time_point a_now)
+		// Our drop's item makes way for the session's copy (on the server's answer, or as our player leaves it): one made at
+		// runtime is deleted, a plugin's (an item picked up from where the plugin placed it) only disabled, as a friend's
+		// pickup does it, so no load puts it back where the plugin placed it (DropBook::HowItMakesWay). Our record says it
+		// left our world.
+		void MakeWay(const Pending& a_pending, RE::TESObjectREFR* a_ref)
 		{
+			if (DropBook::HowItMakesWay(a_ref->IsCreated()) == DropBook::MakeWay::kDelete) {
+				RemotePlayers::Discard(a_pending.ref, a_pending.droppedAt);
+			} else {
+				a_ref->Disable();
+			}
+			std::scoped_lock l{ recordLock };
+			record.Made(a_pending.nonce);
+		}
+
+		// Our player leaves the drop before the server's answer (DropBook::SettleOf): it makes way now, while its cell is
+		// still there. Its reference is forgotten (the game deletes it: its id may name the next item our player drops).
+		// Which trigger it was is always said (the rig reads it), not capped as the single drops' lines are.
+		void MakeWayLeaving(Pending& a_pending, RE::TESObjectREFR* a_ref, DropBook::LeaveWhy a_why)
+		{
+			MakeWay(a_pending, a_ref);
+			++madeWayLeaving;
+			const auto refId = std::exchange(a_pending.refId, 0);
+			const bool out = a_ref->IsDisabled();
+			a_pending.ref = {};
+			a_pending.madeWay = true;
+			if (!out) {
+				REX::WARN("Drops: {:08X} ({:08X} x{}) made way as our player left it ({}), but it isn't switched off yet (its 3D not in?)", refId, a_pending.base,
+					a_pending.count, DropBook::LeaveName(a_why));
+			} else {
+				REX::INFO("Drops: {:08X} ({:08X} x{}) makes way as our player leaves it ({}), before the server's answer", refId, a_pending.base, a_pending.count,
+					DropBook::LeaveName(a_why));
+			}
+		}
+
+		// The item as it is reported, or none (it is not given, and forgotten).
+		std::optional<Protocol::DroppedItem> Reportable(const Pending& a_pending, RE::TESObjectREFR* a_ref)
+		{
+			const auto item = ItemOf(a_ref, a_pending.count, a_pending.nonce);
+			if (!item) {
+				++notGiven;
+				REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
+				return std::nullopt;
+			}
+			// A copy of a friend's lent piece (FrameLoans): never given, as it is not ours. Left lying in our world, and
+			// its owner takes theirs out at the return, as for one sold or stored.
+			if (FrameLoans::IsLentItem(item->base, item->name)) {
+				++notGiven;
+				REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
+				if (Log()) {
+					REX::INFO("Drops: {:08X} ({:08X}) dropped is a copy of a friend's lent piece; not given", a_ref->GetFormID(), item->base);
+				}
+				return std::nullopt;
+			}
+			return item;
+		}
+
+		// Our drops, each frame and right before a move of our player starts (a_moving: Drops::BeforeMove, its gate passed). Reported once
+		// at rest; reported and made way at once as our player leaves them (DropBook::SettleOf).
+		void SettleDrops(Clock::time_point a_now, bool a_moving)
+		{
+			const bool loading = Hud::LoadingScreenUp();
 			std::erase_if(pending, [&](Pending& a_pending) {
-				if (a_pending.reported) {
+				if (a_pending.madeWay) {
 					return false;  // waiting for the server
 				}
 				const auto ref = a_pending.ref.get();
 				if (!ref || !Lies(ref.get())) {
+					if (a_pending.reported) {
+						return false;  // waiting for the server, whose answer finds it gone
+					}
 					REX::INFO("[tla] g unreported nonce={} why=gone", TlaNonce(a_pending.nonce));
 					return true;  // picked up again, or scrapped, before it was reported: nothing to tell anyone
 				}
-				const auto& at = ref->data.location;
-				if (at.GetDistance(a_pending.last) > DropBook::SETTLE_MOVE) {
-					a_pending.last = at;
-					a_pending.movedAt = a_now;
-				}
-				if (!DropBook::Settled(a_now - a_pending.droppedAt, a_now - a_pending.movedAt)) {
-					return false;
-				}
-				const auto item = ItemOf(ref.get(), a_pending.count, a_pending.nonce);
-				if (!item) {
-					++notGiven;
-					REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
-					return true;
-				}
-				// A copy of a friend's lent piece (FrameLoans): never given, as it is not ours. Left lying in our world, and
-				// its owner takes theirs out at the return, as for one sold or stored.
-				if (FrameLoans::IsLentItem(item->base, item->name)) {
-					++notGiven;
-					REX::INFO("[tla] g unreported nonce={} why=notgiven", TlaNonce(a_pending.nonce));
-					if (Log()) {
-						REX::INFO("Drops: {:08X} ({:08X}) dropped is a copy of a friend's lent piece; not given", ref->GetFormID(), item->base);
+				if (!a_pending.reported) {
+					const auto& at = ref->data.location;
+					if (at.GetDistance(a_pending.last) > DropBook::SETTLE_MOVE) {
+						a_pending.last = at;
+						a_pending.movedAt = a_now;
 					}
+				}
+				const auto cell = ref->GetParentCell();
+				const bool attached = cell && cell->IsAttached();
+				// A fresh drop's cell doesn't read as attached at first: gone only once it was seen attached.
+				const auto why = DropBook::LeaveTrigger(a_moving, loading, attached, a_pending.cellSeenAttached);
+				const bool leaving = why != DropBook::LeaveWhy::kNone;
+				a_pending.cellSeenAttached = a_pending.cellSeenAttached || attached;
+				// Asked only of one our player leaves (OwnGear counts its judgements).
+				const bool mayMakeWay = leaving && Equipment::MayMakeWay(ref.get(), a_pending.pickedUp);
+				const auto step = DropBook::SettleOf(a_pending.reported, false, leaving, mayMakeWay, a_now - a_pending.droppedAt, a_now - a_pending.movedAt);
+				switch (step) {
+				case DropBook::Settle::kWait:
+				case DropBook::Settle::kAnswer:
+					return false;
+				case DropBook::Settle::kMakeWay:
+					MakeWayLeaving(a_pending, ref.get(), why);
+					return false;
+				case DropBook::Settle::kReport:
+				case DropBook::Settle::kReportLeft:
+					break;
+				}
+				const auto item = Reportable(a_pending, ref.get());
+				if (!item) {
 					return true;
 				}
 				Send(Protocol::Encode(*item, Protocol::MessageType::kReportDrop));
 				a_pending.reported = true;
+				a_pending.item = *item;
 				++reported;
 				REX::INFO("[tla] g report nonce={}", TlaNonce(a_pending.nonce));
+				if (step == DropBook::Settle::kReportLeft) {
+					MakeWayLeaving(a_pending, ref.get(), why);
+				}
 				return false;
 			});
 		}
@@ -1486,6 +1583,10 @@ namespace Drops
 			// Not kept by the server (the session has too many lying about): the item stays on our ground, ours alone.
 			if (it != pending.end()) {
 				REX::INFO("[tla] g placed drop=0 nonce={} owner={} result=refused", TlaNonce(a_drop.nonce), a_drop.ownerId);
+				if (DropBook::AnswerOf(false, it->madeWay, false) == DropBook::Answer::kGiveBack) {
+					// It made way as our player left it: back to our world, where it lay if our player is near it, else into their inventory.
+					GiveBackLeft(*it, "the server didn't keep it");
+				}
 				pending.erase(it);
 				++refused;
 				SayRefused();
@@ -1501,20 +1602,14 @@ namespace Drops
 		}
 		// Our drop, offered to us alone: the item we dropped makes way for a copy like everyone's, and only once it has
 		// does the server tell the others (kPlaced), so nobody can take it while it is still in our world.
-		const auto ref = it->ref.get();
+		const auto ref = it->madeWay ? RE::NiPointer<RE::TESObjectREFR>{} : it->ref.get();
 		// Our player's own item, not a copy: OwnGear kOwnDrop, which also lets through a plugin's reference they picked up this
-		// session (it->pickedUp), never any other (the copies' kDropCopy stays limited to references this game made).
-		if (ref && Lies(ref.get()) && Equipment::MayMakeWay(ref.get(), it->pickedUp)) {
-			// One made at runtime is deleted; a plugin's (an item picked up from where the plugin placed it) only disabled, as
-			// a friend's pickup does it, so no load puts it back where the plugin placed it (DropBook::HowItMakesWay).
-			if (DropBook::HowItMakesWay(ref->IsCreated()) == DropBook::MakeWay::kDelete) {
-				RemotePlayers::Discard(it->ref, it->droppedAt);
-			} else {
-				ref->Disable();
-			}
-			{
-				std::scoped_lock l{ recordLock };
-				record.Made(a_drop.nonce);
+		// session (it->pickedUp), never any other (the copies' kDropCopy stays limited to references this game made). One
+		// that made way as our player left it is out of our world already (DropBook::AnswerOf).
+		const auto answer = DropBook::AnswerOf(true, it->madeWay, ref && Lies(ref.get()) && Equipment::MayMakeWay(ref.get(), it->pickedUp));
+		if (answer != DropBook::Answer::kKept) {
+			if (answer == DropBook::Answer::kSwap) {
+				MakeWay(*it, ref.get());
 			}
 			if (!std::exchange(devLosePlaced, false)) {
 				Claim(a_drop.dropId, Protocol::DropClaim::kPlaced);
@@ -1525,7 +1620,11 @@ namespace Drops
 			++swapped;
 			REX::INFO("[tla] g placed drop={} nonce={} owner={} result=swapped", a_drop.dropId, TlaNonce(a_drop.nonce), a_drop.ownerId);
 			if (Log()) {
-				REX::INFO("Drops: drop {} is the session's: {:08X} makes way for a copy", a_drop.dropId, it->refId);
+				if (answer == DropBook::Answer::kSwap) {
+					REX::INFO("Drops: drop {} is the session's: {:08X} makes way for a copy", a_drop.dropId, it->refId);
+				} else {
+					REX::INFO("Drops: drop {} is the session's: it made way already, as our player left it", a_drop.dropId);
+				}
 			}
 		} else {
 			// Our player picked it up again before the offer came (or scrapped it, or it is gone): it never lay there for anyone.
@@ -1675,7 +1774,7 @@ namespace Drops
 		std::vector<Added>         added;
 		TakeInbox(left, activated, blocked, scrappedNow, destroyed, added);
 		NoticeDrops(left, now);
-		SettleDrops(now);
+		SettleDrops(now, false);
 		NoticeActivations(activated, now);
 		FinishTake(now);
 		NoticeScraps(scrappedNow, destroyed, added, now);
@@ -1686,6 +1785,30 @@ namespace Drops
 		if (keptInContainer.exchange(false) && !std::exchange(hinted, true)) {
 			Hud::Notify(Text::Get("drops.container_hint"));
 		}
+	}
+
+	// The flags HandlePositionPlayerRequest tests (1.11.240: player +940 and +9A0; DropBook::MoveStarting).
+	static_assert(offsetof(RE::PlayerCharacter, queuedTargetLoc) + offsetof(RE::PLAYER_TARGET_LOC, isValid) == 0x940);
+	static_assert(offsetof(RE::PlayerCharacter, queuedFlightLoc) + offsetof(RE::PLAYER_TARGET_LOC, isValid) == 0x9A0);
+
+	void BeforeMove()
+	{
+		if (!listening || pending.empty()) {
+			return;
+		}
+		// The hook runs every frame: only a frame whose call will move the player is a move (DropBook::MoveStarting).
+		const auto player = Player();
+		if (!player) {
+			return;
+		}
+		const bool target = player->queuedTargetLoc.isValid;
+		const bool flight = player->queuedFlightLoc.isValid;
+		if (!DropBook::MoveStarting(target, flight)) {
+			return;
+		}
+		const auto waiting = std::ranges::count_if(pending, [](const Pending& a_pending) { return !a_pending.madeWay; });
+		REX::INFO("Drops: a move of our player starts ({} queued); {} drop(s) of ours waiting for the server make way now", target ? "a target" : "a flight", waiting);
+		SettleDrops(Clock::now(), true);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -1851,6 +1974,11 @@ namespace Drops
 		runtimeSaid.clear();
 		tlaResetting = true;
 		GiveBackUnconfirmed();  // before our copies go: the session may never have heard those left our world
+		for (const auto& drop : pending) {
+			if (drop.madeWay) {
+				GiveBackLeft(drop, "the session ended before the server's answer");  // the server lets its offer go as we leave
+			}
+		}
 		DiscardCopies();
 		tlaResetting = false;
 		REX::INFO("[tla] g reset take={} result={} restored={}", tlaTake, tlaTake == 0 ? "none" : taken != tlaTaken ? "took" : "failed", restored - tlaRestored);
@@ -1873,7 +2001,7 @@ namespace Drops
 				drop.templateIndex, drop.ownerId, drop.cell, drop.worldspace, drop.x, drop.y, drop.z, copy != copies.end() ? std::format("{:08X}", copy->second.refId) : "none");
 		}
 		for (const auto& entry : pending) {
-			out += std::format("; pending {:08X} base={:08X} x{} {}", entry.refId, entry.base, entry.count, entry.reported ? "reported" : "settling");
+			out += std::format("; pending {:08X} base={:08X} x{} {}", entry.refId, entry.base, entry.count, entry.madeWay ? "made way" : entry.reported ? "reported" : "settling");
 		}
 		const auto ours = RecordForServer(false);
 		out += std::format("; record: session={:016X} made={} taken={} character={:016X}", ours.sessionId, ours.made.size(), ours.taken.size(), ours.character);
@@ -1922,9 +2050,9 @@ namespace Drops
 	{
 		return std::format("drops: lying={} copies={} dropped={} notGiven={} reported={} refused={} swapped={} received={} placed={} placeFailed={} removed={} claimed={} taken={} "
 		                   "takeFailed={} givenBack={} takenFirst={} reclaimed={} unblocked={} takenBack={} dupRisk={} lost={} byScan={} notScanned={} blockLate={} unconfirmed={} restored={} restoreFailed={} "
-		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={} grantsWaited={} takenShort={}",
+		                   "scrapped={} scrapLost={} scrapWaiting={} scrapTakenBack={} scrapShort={} scrapRefused={} droppedPlaced={} placedPickups={} standInPresses={} takesViaStandIn={} grantsWaited={} takenShort={} madeWayLeaving={} givenBackLeft={}",
 			lying.size(), copies.size(), dropped, notGiven, reported, refused, swapped, received, placed, placeFailed, removed, claimed, taken, takeFailed, givenBack, takenFirst,
 			reclaimed, unblocked, takenBack, dupRisk, lost, foundByScan, notScanned, blockLate, unconfirmed.Size(), restored, restoreFailed, scrapped, scrapLost, scraps.Size(), scrapTakenBack, scrapShort, scrapRefused,
-			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn, grantsWaited, takenShort);
+			droppedPlaced, placedPickups.Size(), standInPresses, takesViaStandIn, grantsWaited, takenShort, madeWayLeaving, givenBackLeft);
 	}
 }

@@ -81,6 +81,13 @@ namespace Drops
 	// Every frame while welcomed.
 	void Frame();
 
+	// Main thread, every frame from TextureWait's hook in front of PositionPlayerJob::Run; it acts only when that call will
+	// move our player (a fast travel, a load door, a coc: a queued target, DropBook::MoveStarting), before the move clears
+	// the cells around them. Each drop of ours the server hasn't answered yet is reported where it lies, if
+	// it wasn't already, and makes way for the session's copy now, while its cell is still there (DropBook::SettleOf): the
+	// friends get it where it was dropped. Frame does the same for a loading screen it sees, or a drop's cell gone.
+	void BeforeMove();
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	// We were welcomed into a_session as a_playerId: the record of that session goes to the server.
