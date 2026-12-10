@@ -1886,7 +1886,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   while our copy was paid (`ReloadMarks`): their load from before the run, its trigger rolling it again under a new
   number without the 150 when they next come to a giver, however much later, whose later 150 would pay this player again.
   An event, not a time. The owner's load marks the copy (`OnPlayerReloaded`); their sending the same run again under its
-  own number clears the mark, since their save kept the record and no re-roll of it can come (the usual death and
+  own number clears the mark as it arrives (not when its turn in the queue comes), since their save kept the record and no re-roll of it can come (the usual death and
   reload), as does a send of it in the grace just before the word of the load; the copy's end drops it. All of that is
   decided in `ReloadMarks`, which the tests drive. Without such a load (the rig's race, or a reload that kept the run) it
   restarts. The price, accepted: an owner who loads a save without the run (one from after its 255) and rolls a really

@@ -3491,6 +3491,16 @@ TEST("radiants: a paid copy its owner's load let go, never sent again, is stoppe
 	unmarked.Followed(QUEST, older);
 	CHECK(!unmarked.OrphanDue(QUEST, false, true, t0 + 10s, GRACE));
 
+	// Their re-send comes in time while this player is in a menu: taken as it arrives (RadiantSync's OnStart), its turn to
+	// be followed again come only later. The window runs out meanwhile with the copy followed no more: never an orphan.
+	ReloadMarks menu;
+	menu.Followed(QUEST, older);
+	menu.Reloaded(1, t0, GRACE);
+	menu.Sent(QUEST, older, t0 + 1s);                              // received, waiting in the queue
+	CHECK(!menu.OrphanDue(QUEST, false, true, t0 + 30s, GRACE));  // not followed yet, the window long past
+	menu.Followed(QUEST, older);                                   // its turn come (kTake)
+	CHECK(!menu.ReloadedSince(QUEST, 1, std::vector<Run>{ older }));
+	CHECK(menu.Tombs() == 0);
 	// Their late re-send of the old run (the save had it) clears the tomb: their next run starts.
 	ReloadMarks late;
 	late.Followed(QUEST, older);

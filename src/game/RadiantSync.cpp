@@ -2718,7 +2718,6 @@ namespace RadiantSync
 			if (!quest || !Official::IsOfficialForm(quest)) {
 				return;
 			}
-			reloadMarks.Sent(a_start.quest, run, Clock::now());  // the same run sent again: their save kept it (RadiantRules::ReloadMarks)
 			const auto entry = RadiantSync::EntryOf(quest);
 			if (entry && !RadiantRules::Joins(*entry, hosting)) {
 				Decline(a_start.quest, run, "a settlement attack is the host's to share, and this game hosts");
@@ -3595,6 +3594,10 @@ namespace RadiantSync
 			return;
 		}
 		const Run run{ a_start.playerId, a_start.serial };
+		// The same run sent again: their save kept it (RadiantRules::ReloadMarks). Taken as it arrives, not as its turn comes
+		// (Process waits while another start runs, or the player is paused or in a menu), so the re-send window (OrphanDue)
+		// never runs out on a send that came in time.
+		reloadMarks.Sent(a_start.quest, run, Clock::now());
 		NoteFaction(a_start);  // a cache job's enemy faction, written here while the run is shared (FactionFrame)
 		// The run sent again while its first send is being started here, or waits its turn: the newer fills are kept (an
 		// actor of theirs shared since, to force our copy in once it runs) and its stages join those that came meanwhile.
