@@ -3513,7 +3513,14 @@ too. `dupRisk=` counts it (our skipped deposit, then a friend's take of the same
 container) until own changes are replayed as moves. A player who reconnects gets their old player ID back: Hello carries `identity`, a random
 number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and the server remembers
 which ID each identity had during its run (not while the old connection is still open; the client
-also remembers every ID it had in the session).
+also remembers every ID it had in the session). Over Steam an identity is kept for the Steam account that first used it
+in the session (`common/IdentityBinding.h`, saved with the identities as a salted hash, session file layout 48): the same
+identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`) before anything is changed for it, rather
+than given a new ID, since a held companion, the reward ledger and a locked session's members go by the identity too. An
+identity first used by address, or saved before layout 48, is bound by the first Steam account that uses it. A join by
+address has no account to go by and is decided as before: the identity is 64 random bits (`std::random_device`), not
+to be guessed, and is kept off the wire by the address connection's encryption; a host's game hosting over Steam takes
+address joins only from its own machine.
 
 Our player's pickups and container moves made while the link is down in a session (the 20 s before our game notices a
 failure, and the reconnect) are seen only once, so they are kept and sent after the next welcome into the same session
