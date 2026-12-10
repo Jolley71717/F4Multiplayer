@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T09:23:22+00:00",
+ "updated": "2026-12-10T09:38:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2457,8 +2457,8 @@
    "title": "Nuka-World cache job: when the host's roll has no enemy faction, the friend's game uses its own roll (here the Brotherhood) and may turn that faction hostile",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Found on the rig; fix in progress",
+   "stage": 2,
+   "note": "Fix in review",
    "pr": 915
   },
   {
@@ -6210,6 +6210,14 @@
    "title": "Nick's talk after the memory (000FAC86): the host's start stage 10 never reaches a joiner with sQuests = safe",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "vnxq9",
+   "title": "Dev channel: the papyrus command fails with 'dispatch failed' on runtime-made actors",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
