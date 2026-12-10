@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T04:24:30+00:00",
+ "updated": "2026-12-10T04:33:45+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -401,8 +401,8 @@
    "title": "Settlers a beacon recruits aren't shared: they don't show or count in the other player's game",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "An agent is sharing settlers made on the spot (beacon recruits)"
   },
   {
    "id": "1vf3",
@@ -1993,8 +1993,8 @@
    "title": "A friend riding a vertibird shows walking in the air beside it, not seated in it",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "reworked as PR 691 (683+687 restacked): alias naming + free seat; CI then rig",
+   "stage": 1,
+   "note": "PR 691 being moved onto the 1.0 branch",
    "pr": 691
   },
   {
@@ -4340,8 +4340,8 @@
    "title": "Share Nuka-World's raids (WipeOut, ChaseOff, Subdue, Coerce) by their run, settlement outcome behind a host setting",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "An agent is sharing Nuka-World raids by their run"
   },
   {
    "id": "m0y6",
@@ -6049,8 +6049,8 @@
    "title": "Share Nuka-World's cache gang jobs (StealCache, DefendCache) by their run",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "An agent is sharing Nuka-World cache jobs by their run"
   },
   {
    "id": "vkshm",
@@ -6143,7 +6143,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 1,
-   "note": "Measured on the rig 12-08"
+   "note": "An agent is tracing what pulls a jumping stand-in down between updates"
   },
   {
    "id": "vwa1",
@@ -6273,8 +6273,8 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "An agent is sharing settlers made on the spot (one set of Castle defenders)"
   },
   {
    "id": "w98i",
