@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T07:29:44+00:00",
+ "updated": "2026-12-10T07:31:25+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3711,6 +3711,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 483
+  },
+  {
+   "id": "irjev",
+   "title": "ClickWatch: shotSounds counts every shooter together, so an ordinary town brawl trips the repeating-sound warning",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "irpcg",
