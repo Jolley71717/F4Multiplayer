@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T04:44:48+00:00",
+ "updated": "2026-12-10T04:57:01+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -401,8 +401,9 @@
    "title": "Settlers a beacon recruits aren't shared: they don't show or count in the other player's game",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "An agent is sharing settlers made on the spot (beacon recruits)"
+   "stage": 2,
+   "note": "PR open: one set of settlers, the host's, shown in both games",
+   "pr": 910
   },
   {
    "id": "1vf3",
@@ -5363,6 +5364,14 @@
    "pr": 788
   },
   {
+   "id": "ryg1e",
+   "title": "Settlements a friend owns don't share their runtime settlers: the host never sees the friend's recruits there",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "rzd3",
    "title": "Share the other factions' radiant quests and settlement attacks",
    "kind": "feature",
@@ -6166,8 +6175,9 @@
    "title": "Stand-in jump height drawn further off the friend's real height with glide + engine air (V metric worse than place/let)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "An agent is tracing what pulls a jumping stand-in down between updates"
+   "stage": 2,
+   "note": "PR open: the cause is the stand-in's own controller pulling it down between updates",
+   "pr": 911
   },
   {
    "id": "vwa1",
@@ -6297,8 +6307,9 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "An agent is sharing settlers made on the spot (one set of Castle defenders)"
+   "stage": 2,
+   "note": "PR open: the friend's game puts away the settlers it made itself at the host's settlements",
+   "pr": 910
   },
   {
    "id": "w98i",
@@ -6376,6 +6387,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "wxfud",
+   "title": "A stand-in on a rim can start its own fall animation from its local controller (move-finish/state sink)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "wyzqe",
@@ -6646,6 +6665,14 @@
    "title": "A pre-placed crop or bed the host stored or scrapped before the session still stands in a friend's game",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ye3y0",
+   "title": "A friend's own runtime turrets, robots and brahmin still stand at the host's settlements beside the host's",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
