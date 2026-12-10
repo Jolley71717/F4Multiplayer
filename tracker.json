@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T05:10:02+00:00",
+ "updated": "2026-12-10T05:50:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2751,6 +2751,14 @@
    "desc": "Sometimes a friend put their weapon away but it stayed in their hand on your screen. The game's 'putting away' state was being read as 'already away', so when the friend's figure missed the holster (mid-throw or mid-reload) it was never asked again. Now it waits for the holster to finish and asks again if it stalls."
   },
   {
+   "id": "e4ri1",
+   "title": "Mod autosave misattributed in the log after 10 s, and a quicksave can be counted as the mod's autosave",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Proven from the code by the spec; nothing lost, the log is wrong"
+  },
+  {
    "id": "e5a6f",
    "title": "Host crash after a save in a session (fast-travel autosave, exit save then load): spawn copies kept through the save freed with their cell, then used",
    "kind": "bug",
@@ -5268,6 +5276,14 @@
    "pr": 324
   },
   {
+   "id": "rbofu",
+   "title": "The engine may save a dead player while the mod's autosave is held",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Hypothesis from the spec; needs a rig test"
+  },
+  {
    "id": "rf47",
    "title": "Mass Fusion after a console quickstart: a friend's game takes the wrong side at DN084's later stages (DN084 11/12 not shared)",
    "kind": "bug",
@@ -5564,6 +5580,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "stty9",
+   "title": "A downed player may get a free revive from the game's own timed autosave",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Hypothesis from the spec; needs a rig test"
   },
   {
    "id": "svbw",
