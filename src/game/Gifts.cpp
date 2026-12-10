@@ -10,6 +10,7 @@
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/StandInGear.h"
+#include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
 
 #include <atomic>
@@ -193,6 +194,13 @@ namespace Gifts
 			}
 
 			LootScope::HolderFacts Holder(std::uint32_t a_ref) override { return WorldSync::HolderFactsOf(a_ref); }
+
+			std::optional<BuiltHolders::Key> BuiltKeyOf(std::uint32_t a_ref) override
+			{
+				const auto ref = Protocol::IsBuiltHolderRef(a_ref) ? Ref(a_ref) : nullptr;
+				const auto key = ref ? WorkshopSync::BuiltContainerKey(*ref) : std::nullopt;
+				return key ? std::optional{ BuiltHolders::Key{ key->first, key->second } } : std::nullopt;
+			}
 
 			std::optional<GiftBook::Place> PlaceOf(std::uint32_t a_ref) override
 			{
@@ -424,7 +432,15 @@ namespace Gifts
 
 	bool GivesIn(std::uint32_t a_holder)
 	{
-		return client.Rule() && Protocol::IsShareableRef(a_holder) && GiftBook::GiftPlace(WorldSync::HolderFactsOf(a_holder));
+		return client.Rule() && client.SessionKey(a_holder) && GiftBook::GiftPlace(WorldSync::HolderFactsOf(a_holder));
+	}
+
+	void CopyGoing(std::uint32_t a_ref)
+	{
+		if (client.Viewing() == a_ref) {
+			Close();
+			REX::INFO("Gifts: copy {:08X} goes while its menu is open: the gifts' copies left it first", a_ref);
+		}
 	}
 
 	std::string Describe()
@@ -433,11 +449,11 @@ namespace Gifts
 		const auto  viewing = client.Viewing();
 		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
 						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
-						   "dupRisk={} inboxDropped={} ownRefused={} {}",
+						   "dupRisk={} loosened={} inboxDropped={} ownRefused={} {}",
 			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}", *viewing) : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views,
 			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken,
 			s.unsignaled, s.unheld, s.received,
-			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
+			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
 	}
 
 	std::string Command(std::string_view a_args)
@@ -460,8 +476,8 @@ namespace Gifts
 		if (args[0] == "list") {
 			std::string out = std::format("lying={}", client.Lying().size());
 			for (const auto& [id, drop] : client.Lying()) {
-				out += std::format("; gift {} base={:08X} mods={} health={:.2f} name='{}' in {:08X} owner={} shown={} claiming={}", id, drop.base, drop.mods.size(), drop.health,
-					drop.name, drop.holder, drop.ownerId, client.Shows(id) ? "yes" : "no", client.Claiming(id) ? "yes" : "no");
+				out += std::format("; gift {} base={:08X} mods={} health={:.2f} name='{}' in {:08X} builder={:08X} owner={} shown={} claiming={}", id, drop.base, drop.mods.size(),
+					drop.health, drop.name, drop.holder, drop.builder, drop.ownerId, client.Shows(id) ? "yes" : "no", client.Claiming(id) ? "yes" : "no");
 			}
 			return out;
 		}

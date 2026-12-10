@@ -1046,9 +1046,8 @@ namespace Session
 				break;
 			case MessageType::kDropPlaced:
 				if (const auto msg = Protocol::DecodeDroppedItem(a_data)) {
-					if (msg->holder != 0) {
-						Gifts::OnPlaced(*msg);  // a gift, in a container
-					} else {
+					Gifts::OnPlaced(*msg);  // a gift, in a container (and a gift we knew that lies loose now: no gift any more)
+					if (msg->holder == 0) {
 						Drops::OnPlaced(*msg);
 					}
 				}

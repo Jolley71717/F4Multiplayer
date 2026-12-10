@@ -242,8 +242,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
 - `bContainerGifts` (false, experimental): on, a weapon or a piece of armor a player puts in a container gives it to
-  the others. Any container works except a workbench, a vendor's and a companion's, and a container built in a
+  the others. Any container works except a workbench, a vendor's and a companion's, including one built in a
   settlement. The item then shows in that container for every player who opens it, and the first who takes it has it.
+  A gift still in a built container when it is scrapped lies on the ground where the container stood.
   Off, what a player puts in a container stays in their own copy of it, as in 0.9.x: drop an item to give it instead.
   - Taking a gift: it goes into your inventory a moment after you press Take, once the session says you were first.
     If a friend was first, you get nothing and a notice says so. Until someone takes it, its giver can take it back

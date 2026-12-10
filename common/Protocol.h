@@ -1426,10 +1426,13 @@ namespace Protocol
 		std::uint32_t        worldspace = 0;     // worldspace form ID, or 0 when inside
 		float                x = 0, y = 0, z = 0;
 		std::uint32_t        takerId = 0;
-		// The container it was put in, a plugin's reference every game has (a gift: src/game/GiftBook.h); 0: it lies loose
-		// in the world. A gift's place is its container's. The server takes a gift's report only under the host's
-		// bContainerGifts (SessionRules::containerGifts).
+		// The container it was put in (a gift: src/game/GiftBook.h); 0: it lies loose in the world. A gift's place is its
+		// container's. The server takes a gift's report only under the host's bContainerGifts (SessionRules::containerGifts).
+		// A plugin's reference every game has (builder 0), or a container a player built (a built holder, as
+		// ContainerChange names one): its builder's own reference ID, made at runtime, with builder the key the piece is kept
+		// under, told to each game as WorkshopStore::BuilderFor names it to them (their own piece as their own player id).
 		std::uint32_t        holder = 0;
+		std::uint32_t        builder = 0;
 		// The character whose world it left and the one whose world took it in (DropRecord::character), set only in the
 		// server's own book and its session file, like takerId (never sent): a record of another character's world neither
 		// takes it back nor lays it down again. 0: not known (an older build's record or file), which any character matches.
@@ -7109,6 +7112,9 @@ namespace Protocol
 			w.U32(a_drop.takerId);
 			if (a_holders) {
 				w.U32(a_drop.holder);
+				if ((a_drop.holder >> 24) == 0xFF) {
+					w.U32(a_drop.builder);  // a built holder's (as WriteHolder writes a container change's)
+				}
 			}
 			if (a_holders && a_characters) {
 				w.U64(a_drop.ownerCharacter);
@@ -7118,7 +7124,8 @@ namespace Protocol
 
 		// An item every game has, a count a dropped reference can hold, mods from plugin files, a condition in 0..1 (or
 		// none), and one place: an interior or a worldspace, at a coordinate the world holds. A gift's holder is a plugin's
-		// reference, and a gift is one item (each item put in is given on its own).
+		// reference, or a built holder's runtime reference with its builder (written after it, only for a reference in the
+		// runtime range, so a plugin's gift is the bytes it always was), and a gift is one item (each put in is given on its own).
 		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false)
 		{
 			DroppedItem drop;
@@ -7151,12 +7158,16 @@ namespace Protocol
 			drop.z = r.F32();
 			drop.takerId = r.U32();
 			drop.holder = a_holders ? r.U32() : 0;
+			if ((drop.holder >> 24) == 0xFF) {
+				drop.builder = r.U32();
+			}
 			if (a_holders && a_characters) {
 				drop.ownerCharacter = r.U64();
 				drop.takerCharacter = r.U64();
 			}
 			const bool healthOk = drop.health == -1.0f || (std::isfinite(drop.health) && drop.health >= 0.0f && drop.health <= 1.0f);
-			const bool holderOk = drop.holder == 0 || (IsShareableRef(drop.holder) && drop.count == 1);
+			const bool placeOk = drop.builder == 0 ? IsShareableRef(drop.holder) : IsBuiltHolderRef(drop.holder);
+			const bool holderOk = drop.holder == 0 || (placeOk && drop.count == 1);
 			if (!r.Ok() || !IsShareableRef(drop.base) || drop.count < 1 || drop.count > MAX_DROP_COUNT || !healthOk || (drop.cell == 0) == (drop.worldspace == 0) ||
 				!InWorld(drop.x) || !InWorld(drop.y) || !InWorld(drop.z) || !holderOk) {
 				return std::nullopt;

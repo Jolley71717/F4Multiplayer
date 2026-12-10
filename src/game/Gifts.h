@@ -22,8 +22,9 @@ namespace Gifts
 	// We were welcomed as a_playerId; a_rule: the host's bContainerGifts.
 	void OnWelcome(std::uint32_t a_playerId, bool a_rule);
 
-	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops'). OnGone: false when the drop is no
-	// gift we know of (Drops' to handle).
+	// The server's messages about gifts (a drop with a holder; a loose drop's are Drops', though OnPlaced hears those too: a
+	// gift we know of that comes again loose is no gift any more). OnGone: false when the drop is no gift we know of (Drops'
+	// to handle).
 	void OnPlaced(const Protocol::DroppedItem& a_drop);
 	bool OnGone(const Protocol::DropGone& a_gone);
 	void OnList(const Protocol::DropList& a_list);
@@ -54,6 +55,10 @@ namespace Gifts
 	// Main thread: a weapon or armor our player puts in a_holder is given (the host's rule on, and a gift's place): WorldSync
 	// says no "stays in your game only" hint for it.
 	[[nodiscard]] bool GivesIn(std::uint32_t a_holder);
+
+	// Main thread: our copy of a friend's built container a_ref is about to be deleted (WorldSync::CopyGoing). Our view of it,
+	// if its menu is open, closes first, so the gifts' copies leave it and never go into our player's pockets with its things.
+	void CopyGoing(std::uint32_t a_ref);
 
 	// For `net status`.
 	[[nodiscard]] std::string Describe();

@@ -265,6 +265,42 @@ public:
 		return out;
 	}
 
+	// A container a player built (a built holder: DroppedItem::builder, the key it is kept under) left the session's
+	// building, scrapped or lost: what was given in it lies loose where it stood, as a dropped item does, so nothing given
+	// is lost with the piece and nothing shows in a new piece its builder's game gives the same ID. Its gifts lying there
+	// and taken ones (laid again later, they lie loose) are loosened alike; an offer stays a gift (only a gift's offer
+	// outlives its giver's link: DropOffers), and is loosened as it is laid (the server asks again then).
+	struct Loosened
+	{
+		std::vector<Protocol::DroppedItem> lying;  // lying there now: told to everyone again (a game drops a gift it knew that comes again with no holder, and lays it down)
+		std::size_t                        taken = 0;
+		[[nodiscard]] bool                 Changed() const { return !lying.empty() || taken != 0; }
+	};
+
+	Loosened Loosen(std::uint32_t a_builder, std::uint32_t a_holder)
+	{
+		Loosened out;
+		if (a_builder == 0 || a_holder == 0) {
+			return out;
+		}
+		const auto at = [&](const Protocol::DroppedItem& a_drop) { return a_drop.builder == a_builder && a_drop.holder == a_holder; };
+		for (auto* book : { &lying, &taken }) {
+			for (auto& [id, drop] : *book) {
+				if (!at(drop)) {
+					continue;
+				}
+				drop.holder = 0;
+				drop.builder = 0;
+				if (book == &lying) {
+					out.lying.push_back(drop);
+				} else {
+					++out.taken;
+				}
+			}
+		}
+		return out;
+	}
+
 	// What lies in the session now, in the order it was dropped.
 	[[nodiscard]] std::vector<Protocol::DroppedItem> Lying() const
 	{

@@ -90,6 +90,8 @@ namespace GiftTest
 		std::map<std::uint32_t, LootScope::HolderFacts>           holderFacts;  // unknown: a plain container
 		std::set<std::uint32_t>                                   away;         // containers not loaded here
 		std::set<std::uint32_t>                                   lacking;      // forms this game lacks (a plugin it hasn't)
+		std::map<std::uint32_t, BuiltHolders::Key>                built;        // containers players built (WorkshopSync's key: builder 0, our own)
+		std::map<std::uint32_t, Protocol::DroppedItem>           loose;        // drops lying loose as we heard (Drops', which this game has none of)
 		DropBook::Record                                          record;       // Drops' co-save record
 		CharacterBinding::World                                   world;        // whose world it is (Drops', co-save 'CHAR')
 		std::uint64_t                                             character = 0;  // the engine's character ID (the saves')
@@ -326,10 +328,15 @@ namespace GiftTest
 				if (IsType(packet, MT::kDropPlaced)) {
 					if (const auto msg = Protocol::DecodeDroppedItem(packet)) {
 						gifts.Placed(*msg);
+						if (msg->holder == 0 && msg->dropId != 0) {
+							loose[msg->dropId] = *msg;  // Drops' (it lies on the ground)
+						}
 					}
 				} else if (IsType(packet, MT::kDropGone)) {
 					if (const auto msg = Protocol::DecodeDropGone(packet)) {
-						gifts.Gone(*msg);
+						if (!gifts.Gone(*msg)) {
+							loose.erase(msg->dropId);
+						}
 					}
 				} else if (IsType(packet, MT::kDropList)) {
 					if (const auto msg = Protocol::DecodeDropList(packet)) {
@@ -499,6 +506,12 @@ namespace GiftTest
 		{
 			const auto it = holderFacts.find(a_ref);
 			return it != holderFacts.end() ? it->second : LootScope::HolderFacts{ .kind = LootScope::Holder::kContainer };
+		}
+
+		std::optional<BuiltHolders::Key> BuiltKeyOf(std::uint32_t a_ref) override
+		{
+			const auto it = built.find(a_ref);
+			return it != built.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
 		std::optional<GiftBook::Place> PlaceOf(std::uint32_t a_ref) override

@@ -444,6 +444,20 @@ TEST("form translate: a gift in a container the other game lacks is not passed t
 	CHECK(listed->drops[0].holder == SHARED);
 	CHECK(listed->drops[1].holder == 0);
 	CHECK(listed->last);
+
+	// A container a player built is named by its builder's runtime reference and the builder: neither is a plugin's, so
+	// both stay as they are either way (only the item is translated).
+	DroppedItem built = gift;
+	built.base = SHARED;
+	built.holder = 0xFF000800;
+	built.builder = 1;
+	const auto toSession = After(Encode(built, MT::kReportDrop), MISSING, Way::kToSession);
+	REQUIRE(toSession);
+	const auto sent = DecodeDroppedItem(*toSession);
+	REQUIRE(sent);
+	CHECK(sent->holder == 0xFF000800u);
+	CHECK(sent->builder == 1u);
+	CHECK(sent->base == SESSION_SHARED);
 }
 
 TEST("form translate: a job for a settler names the settler in the other numbering; a settler the other side lacks drops the request")

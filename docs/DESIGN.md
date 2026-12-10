@@ -2610,9 +2610,9 @@ it moved (nothing once the piece's emptying came) and the player's inventory by 
 copy is brought to the book again; at its own piece, a take goes back in and a put comes back out (what is still there),
 now or as the piece next loads. `builtRefused=` counts them, `builtRefusedOld=` the answers for a move a load has since
 undone. Past the refusals' own budget a move gets no answer and stays done in that game alone. A refused take of things
-the player has used since is taken back only as far as they still have them. Shared storage keeps plugin references only: a built container is never anybody's true copy, and container
-gifts (`bContainerGifts`) still go through plugin containers only. Weapons, armor and personal items stay per player as
-anywhere else.
+the player has used since is taken back only as far as they still have them. Shared storage keeps plugin references only: a built container is never anybody's true copy.
+Weapons, armor and personal items stay per player as anywhere else; with the host's `bContainerGifts`, a weapon or armor
+put in a built container is given as in a plugin's (see Giving through a container: the gift's holder is the piece's key).
 
 - *The builder's game* puts a friend's change into the piece itself, as at a plugin's chest: it waits while the piece's
   cell isn't loaded, and is dropped (`builtGone=`) when the id names no piece of its own any more. A built container has no
@@ -3348,7 +3348,8 @@ welcome and load making the session agree). Each game shows the gifts lying in a
 container's menu open, and only then.
 
 - **Where, and what.** A gift's place is a container (`LootScope::Holder::kContainer`, a session reference): not a
-  settlement's workbench (each player's own), a merchant's chest or a companion, an actor or a power armor frame.
+  settlement's workbench (each player's own), a merchant's chest or a companion, an actor or a power armor frame. A
+  plugin's container, or one a player built (below).
   Only weapons and armor, each given on its own, and never a quest item or one with a mod made at runtime
   (`DropBook::Judge`, with the drops' other refusals), nor one with more mods than the wire carries: those stay in
   the giver's copy of the container, said once a session (`gifts.not_given`). Items of one class (base, mods sorted,
@@ -3356,6 +3357,27 @@ container's menu open, and only then.
   player's own item of its class are told apart by count. Shared storage never carries weapons or armor (LootScope's
   `kWeaponArmor`), and the container loot never shares them, so a gift never meets their copies: with
   `bSharedStorage` on, a gun put in the host's chest is given just the same as with it off.
+- **Built containers (1.0).** A container a player built in workshop mode is a gift's place too. Its reference is one
+  its builder's game made at runtime and every other game has a copy under another id, so a gift names it as a container
+  change at a built holder does (Built containers, above): `DroppedItem::holder` is the builder's own reference and
+  `DroppedItem::builder` the key the piece is kept under, written after the holder only when the holder is in the
+  runtime range, so a plugin's gift is the bytes it was. Each game names the container its menu shows by that key
+  (`GiftBook::KeyFor`: a plugin's reference as it is; its own piece as its own player id and the piece's id; a copy by
+  its piece's key, `WorkshopSync::BuiltContainerKey`), and matches the gifts to it by the key, not by its own reference,
+  so a copy made again (a load, another cell) still shows them. The server keeps a gift's report at a built container
+  only for its sender's own piece or a copy of one that stands in the session (`builtHolderKey`, then
+  `WorkshopStore::Built`), under the key the piece is kept under, and tells each game the key as it is to them
+  (`WorkshopStore::BuilderFor`, as `containerChangeFor` does). Weapons and armor never go into the built holders' loot
+  (`kWeaponArmor`), so a gift never meets a copy's book. When the piece leaves the session (its builder's scrap, or its
+  builder's world lacking it: the paths that number its emptying), what was given in it lies loose where it stood
+  (`DropStore::Loosen`: those lying there, told to everyone again with no holder, and the taken ones, laid loose should
+  they come back); a gift's offer stays a gift (only that outlives its giver's link) and is loosened as it is laid, as
+  is any gift laid in a piece no longer standing. A game drops a gift it knew that comes again with no holder (as if
+  it went with no taker: `loosened=`), and its drops lay it down. A copy deleted while its menu is open closes the view
+  first (`Gifts::CopyGoing`), so the gifts' copies never go to the player's pockets with the copy's things. The session
+  file holds such a gift as layout 48 (`SessionFile::BUILT_GIFTS`), written only when there is one; a file of an older
+  layout that holds one is damaged. Tested without the game (`tests/GiftTests.cpp`, both ways through the real server;
+  `tests/DropStoreTests.cpp`); not yet tested in a game.
 - **Giving.** WorldSync's event watch posts the player's moves between their inventory and a container
   (`Gifts::OnMoved`, ahead of the barter filter, so a take in a trade's last second isn't lost): only those at the
   container the view watches are kept, summed by container and item (`GiftBook::Inbox`), so a Take All of any number

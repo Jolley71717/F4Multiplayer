@@ -2783,7 +2783,7 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(loose, Protocol::MessageType::kReportDrop)) == loose);
 
 	auto runtime = gift;
-	runtime.holder = 0xFF001234;  // a container built in a settlement: no other game has it
+	runtime.holder = 0xFF001234;  // a container built in a settlement, with no builder to name it by: no other game has it
 	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(runtime, Protocol::MessageType::kReportDrop)));
 	auto player = gift;
 	player.holder = Protocol::PLAYER_REF_ID;
@@ -2797,6 +2797,39 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	const auto               listed = Protocol::DecodeDropList(Protocol::Encode(list));
 	REQUIRE(listed);
 	CHECK(*listed == list);
+}
+
+// A gift in a container a player built names it as a container change does (a built holder): the builder's own runtime
+// reference, then the builder, written only after a reference in the runtime range, so a plugin's gift is the bytes it
+// always was.
+TEST("protocol: a gift in a built container carries its builder; a plugin's gift is the same bytes as before")
+{
+	Protocol::DroppedItem gift{ .nonce = 7, .base = 0x0004F46A, .count = 1, .templateIndex = 2, .worldspace = 0x3C, .holder = 0x0001D9F6 };
+	const auto            plugin = Protocol::Encode(gift, Protocol::MessageType::kDropPlaced);
+	auto                  forged = gift;
+	forged.builder = 5;  // a builder on a plugin's reference isn't written
+	CHECK(Protocol::Encode(forged, Protocol::MessageType::kDropPlaced) == plugin);
+
+	auto built = gift;
+	built.holder = 0xFF000800;
+	built.builder = 2;
+	const auto bytes = Protocol::Encode(built, Protocol::MessageType::kDropPlaced);
+	CHECK(bytes.size() == plugin.size() + 4);
+	const auto read = Protocol::DecodeDroppedItem(bytes);
+	REQUIRE(read);
+	CHECK(*read == built);
+	const Protocol::DropList list{ true, { gift, built } };
+	CHECK(Protocol::DecodeDropList(Protocol::Encode(list)) == list);
+	const auto file = Protocol::DecodeDropListWithCharacters(Protocol::EncodeWithCharacters(list));
+	REQUIRE(file);
+	CHECK(file->drops[1].builder == 2);
+
+	auto noRef = built;
+	noRef.holder = 0xFF000000;  // no reference at all
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(noRef, Protocol::MessageType::kReportDrop)));
+	auto stack = built;
+	stack.count = 2;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(stack, Protocol::MessageType::kReportDrop)));
 }
 
 // The session files from before gifts held their drops without a holder (SessionFile::GIFTS): their codec stays, and

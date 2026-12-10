@@ -1437,3 +1437,199 @@ TEST("gifts: an item whose class the engine changes, as it makes the copy or as 
 	CHECK(TotalBase(GUN, { &alice, &bob, &carol }, alice) == 4);  // three given, one counted twice
 	NoFailures({ &alice, &carol });
 }
+
+// ---- containers players built ----------------------------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t CRATE_BASE = 0x0010C3C3;
+	constexpr std::uint32_t CRATE_BENCH = 0x000250FE;      // Sanctuary's workbench
+	constexpr std::uint32_t HOST_CRATE = 0xFF000800;       // Alice's crate, in her game
+	constexpr std::uint32_t HOST_COPY = 0xFF000A01;        // Bob's copy of it
+	constexpr std::uint32_t HOST_COPY_AGAIN = 0xFF000A02;  // ...made again (a load, a move to another cell)
+	constexpr std::uint32_t BOB_CRATE = 0xFF000900;        // Bob's crate, in his game
+	constexpr std::uint32_t BOB_COPY = 0xFF000B01;         // Alice's copy of it
+
+	Protocol::WorkshopItem Crate(std::uint32_t a_ref, std::uint8_t a_op = Protocol::WorkshopOp::kPlaced)
+	{
+		Protocol::WorkshopItem item;
+		item.refId = a_ref;
+		item.base = CRATE_BASE;
+		item.workshop = CRATE_BENCH;
+		item.position[0] = 100.0f;
+		item.op = a_op;
+		return item;
+	}
+
+	// a_builder's game builds a crate (its own reference a_ref) and the other's game makes its copy (a_copy).
+	void BuildCrate(Fixture& a_f, Game& a_builder, std::uint32_t a_ref, Game& a_other, std::uint32_t a_copy)
+	{
+		Send(a_f, a_builder, Protocol::Encode(Crate(a_ref), MT::kReportWorkshopItem));
+		a_builder.built[a_ref] = { 0, a_ref };
+		a_other.built[a_copy] = { a_builder.localId, a_ref };
+		SettleAll(a_f, { &a_builder, &a_other });
+	}
+
+	// a_giver puts a_stack in a_holder (their own crate or their copy of a friend's) and the offer comes; the menu closes.
+	void PutIn(Fixture& a_f, Game& a_giver, std::uint32_t a_holder, const GiftBook::Stack& a_stack, std::initializer_list<Game*> a_all)
+	{
+		a_giver.Give(PLAYER, a_stack);
+		a_giver.Open(a_f, a_holder);
+		REQUIRE(a_giver.Put(a_f, a_holder, ClassOf(a_stack)));
+		a_giver.Receive(a_f);
+		a_giver.Close(a_f);
+		SettleAll(a_f, a_all);
+	}
+
+	// a_taker opens a_holder, takes a copy of each class shown there and reads the answers; the menu closes.
+	void TakeAll(Fixture& a_f, Game& a_taker, std::uint32_t a_holder, std::initializer_list<GiftBook::Class> a_classes, std::initializer_list<Game*> a_all)
+	{
+		a_taker.Open(a_f, a_holder);
+		REQUIRE(a_taker.gifts.Copies() == a_classes.size());
+		for (const auto& cls : a_classes) {
+			REQUIRE(a_taker.Take(a_f, a_holder, cls));
+		}
+		SettleAll(a_f, a_all);
+		a_taker.Close(a_f);
+	}
+}
+
+TEST("gifts: a gun and armor put in a crate a player built reach the friend through their copy, both ways, each once")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	const auto aliceId = alice.Join(f, "Alice");
+	const auto bobId = bob.Join(f, "Bob");
+	BuildCrate(f, alice, HOST_CRATE, bob, HOST_COPY);
+	BuildCrate(f, bob, BOB_CRATE, alice, BOB_COPY);
+	const auto gun = ClassOf(Gun());
+	const auto armor = ClassOf(Armor(0.5f));
+
+	// Alice's crate: given, and each game hears the piece as its own name for it (hers as her own, Bob's by its key).
+	PutIn(f, alice, HOST_CRATE, Gun(), { &alice, &bob });
+	PutIn(f, alice, HOST_CRATE, Armor(0.5f), { &alice, &bob });
+	CHECK(alice.Holds(gun) == 0);
+	CHECK(alice.Holds(armor) == 0);
+	REQUIRE(bob.gifts.Lying().size() == 2);
+	for (const auto* game : { &alice, &bob }) {
+		for (const auto& [id, drop] : game->gifts.Lying()) {
+			CHECK(drop.holder == HOST_CRATE);
+			CHECK(drop.builder == aliceId);
+			CHECK(drop.mods == (drop.base == GUN ? Gun().mods : std::vector<Protocol::ItemMod>{}));
+		}
+	}
+	TakeAll(f, bob, HOST_COPY, { gun, armor }, { &alice, &bob });
+	CHECK(bob.Carried(gun) == 1);  // its mods and name kept: the class is the giver's
+	CHECK(bob.Carried(armor) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	CHECK(Total(armor, { &alice, &bob }, alice) == 1);
+
+	// Bob gives them back through his copy; Alice takes them from her crate.
+	bob.Open(f, HOST_COPY);
+	REQUIRE(bob.Put(f, HOST_COPY, gun));
+	REQUIRE(bob.Put(f, HOST_COPY, armor));
+	bob.Receive(f);
+	bob.Close(f);
+	SettleAll(f, { &alice, &bob });
+	CHECK(bob.Holds(gun) == 0);
+	CHECK(bob.Holds(armor) == 0);
+	TakeAll(f, alice, HOST_CRATE, { gun, armor }, { &alice, &bob });
+	CHECK(alice.Carried(gun) == 1);
+	CHECK(alice.Carried(armor) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	CHECK(Total(armor, { &alice, &bob }, alice) == 1);
+
+	// Bob's crate: Alice's copy of it names his piece, which his game hears as its own.
+	const auto spare = ClassOf(Gun("Spare"));
+	PutIn(f, alice, BOB_COPY, Gun("Spare"), { &alice, &bob });
+	REQUIRE(bob.gifts.Lying().size() == 1);
+	CHECK(bob.gifts.Lying().begin()->second.holder == BOB_CRATE);
+	CHECK(bob.gifts.Lying().begin()->second.builder == bobId);
+	TakeAll(f, bob, BOB_CRATE, { spare }, { &alice, &bob });
+	CHECK(bob.Carried(spare) == 1);
+	CHECK(Total(spare, { &alice, &bob }, alice) == 1);
+
+	// A copy made again (a load, another cell) shows the gift still lying in the crate.
+	const auto third = ClassOf(Gun("Third"));
+	PutIn(f, alice, HOST_CRATE, Gun("Third"), { &alice, &bob });
+	bob.built.erase(HOST_COPY);
+	bob.built[HOST_COPY_AGAIN] = { aliceId, HOST_CRATE };
+	TakeAll(f, bob, HOST_COPY_AGAIN, { third }, { &alice, &bob });
+	CHECK(bob.Carried(third) == 1);
+	CHECK(Total(third, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a gift in a crate the host scraps lies loose where the crate stood, and a new crate under its ID holds none")
+{
+	Fixture f{ Gifts() };
+	Game    alice{ 1, ALICE_ID };
+	Game    bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	BuildCrate(f, alice, HOST_CRATE, bob, HOST_COPY);
+	const auto gun = ClassOf(Gun());
+	PutIn(f, alice, HOST_CRATE, Gun(), { &alice, &bob });
+	REQUIRE(bob.Lying(gun) == 1);
+	const auto id = bob.gifts.Lying().begin()->first;
+
+	Send(f, alice, Protocol::Encode(Crate(HOST_CRATE, Protocol::WorkshopOp::kScrapped), MT::kReportWorkshopItem));
+	SettleAll(f, { &alice, &bob });
+	for (const auto* game : { &alice, &bob }) {
+		CHECK(game->gifts.Lying().empty());
+		CHECK(game->gifts.Counters().loosened == 1);
+		REQUIRE(game->loose.contains(id));
+		CHECK(game->loose.at(id).holder == 0);
+		CHECK(game->loose.at(id).builder == 0);
+		CHECK(game->loose.at(id).mods == Gun().mods);
+	}
+	CHECK(alice.Holds(gun) + bob.Holds(gun) + static_cast<std::int64_t>(bob.loose.size()) == 1);
+
+	// Alice's game gives a new crate the same ID: nothing of the old one's lies in it, in either game.
+	BuildCrate(f, alice, HOST_CRATE, bob, HOST_COPY_AGAIN);
+	alice.Open(f, HOST_CRATE);
+	CHECK(alice.gifts.Copies() == 0);
+	alice.Close(f);
+	bob.Open(f, HOST_COPY_AGAIN);
+	CHECK(bob.gifts.Copies() == 0);
+	bob.Close(f);
+	CHECK(bob.gifts.Lying().empty());
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: a gun put in a built crate the session doesn't keep stays in the giver's crate, and a runtime chest is no gift's place")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	const auto aliceId = alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+
+	// Bob's game takes it for a copy of Alice's crate, which the session never kept: refused, it stays his.
+	bob.built[HOST_COPY] = { aliceId, HOST_CRATE };
+	PutIn(f, bob, HOST_COPY, Gun(), { &alice, &bob });
+	CHECK(bob.gifts.Counters().refused == 1);
+	CHECK(bob.In(HOST_COPY, gun) == 1);
+	CHECK(alice.gifts.Lying().empty());
+
+	// A container made at runtime that is no built piece isn't watched at all.
+	bob.Open(f, 0xFF000C01);
+	CHECK(!bob.gifts.Viewing());
+	bob.Close(f);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+}
+
+TEST("gifts: a container's name for a gift is the plugin's reference, or a built piece's key with our own pieces under our id")
+{
+	using GiftBook::Key;
+	using GiftBook::KeyFor;
+	CHECK((KeyFor(0x0001D9F6, std::nullopt, 2) == Key{ 0x0001D9F6, 0 }));
+	CHECK((KeyFor(HOST_CRATE, BuiltHolders::Key{ 0, HOST_CRATE }, 2) == Key{ HOST_CRATE, 2 }));  // our own piece
+	CHECK((KeyFor(HOST_COPY, BuiltHolders::Key{ 1, HOST_CRATE }, 2) == Key{ HOST_CRATE, 1 }));   // our copy of player 1's
+	CHECK(!KeyFor(HOST_COPY, std::nullopt, 2));                                                // made at runtime, no piece
+	CHECK(!KeyFor(HOST_CRATE, BuiltHolders::Key{ 0, HOST_CRATE }, 0));                         // no player id yet
+	CHECK(!KeyFor(Protocol::PLAYER_REF_ID, std::nullopt, 2));
+	CHECK(!KeyFor(0, std::nullopt, 2));
+}

@@ -752,3 +752,72 @@ TEST("session file: a loose drop's characters go into the session file, so a new
 	unknown.drops[0].takerCharacter = 0;
 	CHECK(LayoutOf(SessionFile::Encode(unknown)) == SessionFile::OBJECT_PLACES);
 }
+
+namespace
+{
+	constexpr std::uint32_t PIECE = 0xFF000800;  // a crate the host (player 1) built
+
+	// A gun put in that crate: a gift in a built container (DroppedItem::builder).
+	Protocol::DroppedItem BuiltGift(std::uint64_t a_nonce, std::uint32_t a_piece = PIECE)
+	{
+		auto item = Gun(a_nonce);
+		item.holder = a_piece;
+		item.builder = ALICE;
+		return item;
+	}
+}
+
+// A built container that leaves the session (scrapped, or lost) takes nothing given in it along: its gifts lying there
+// lie loose where it stood, and so do taken ones laid again later. An offer stays a gift (only a gift's offer outlives its
+// giver's link), and a gift in another piece or a plugin's chest stays where it is.
+TEST("drop store: the gifts in a built container that leaves the session lie loose, an offer stays a gift until it is laid")
+{
+	DropStore  store;
+	const auto lying = Laid(store, BOB, BuiltGift(1));
+	const auto taken = Laid(store, BOB, BuiltGift(2));
+	REQUIRE(store.Take(ALICE, taken));
+	const auto other = Laid(store, BOB, BuiltGift(3, 0xFF000801));
+	const auto chest = Laid(store, BOB, Gift(4));
+	const auto offer = store.Add(BOB, BuiltGift(5));
+	REQUIRE(offer.drop);
+
+	const auto loose = store.Loosen(ALICE, PIECE);
+	REQUIRE(loose.lying.size() == 1);
+	CHECK(loose.lying[0].dropId == lying);
+	CHECK(loose.lying[0].holder == 0);
+	CHECK(loose.lying[0].builder == 0);
+	CHECK(loose.taken == 1);
+	CHECK(loose.Changed());
+	CHECK(store.Find(lying)->holder == 0);
+	CHECK(store.Find(other)->holder == 0xFF000801);
+	CHECK(store.Find(chest)->holder == CHEST);
+	CHECK(!store.Loosen(ALICE, PIECE).Changed());  // once
+	CHECK(!store.Loosen(BOB, PIECE).Changed());    // another builder's piece under the same ID
+
+	// The taken one, given back, lies loose; the offer is laid as the gift it was (the server loosens it as it lays it).
+	const auto back = store.GiveBack(ALICE, taken);
+	REQUIRE(back);
+	CHECK(back->holder == 0);
+	const auto laid = store.Confirm(BOB, offer.drop->dropId);
+	REQUIRE(laid);
+	CHECK(laid->holder == PIECE);
+	CHECK(laid->builder == ALICE);
+	CHECK(store.LyingCount() == 5);
+
+	// Its builder kept in the session file, in the layout that holds it alone.
+	const auto all = store.All();
+	SessionFile::Snapshot snapshot;
+	snapshot.contentHash = 1;
+	snapshot.drops = all;
+	auto bytes = SessionFile::Encode(snapshot);
+	CHECK(LayoutOf(bytes) == SessionFile::BUILT_GIFTS);
+	const auto read = SessionFile::Decode(bytes);
+	REQUIRE(read);
+	CHECK(read->drops == all);
+	const std::uint16_t old = SessionFile::BUILT_GIFTS - 1;
+	std::memcpy(bytes.data() + 4, &old, sizeof(old));
+	CHECK(!SessionFile::Decode(bytes));  // an older layout never holds one: damage
+
+	snapshot.drops = { Gift(6) };
+	CHECK(LayoutOf(SessionFile::Encode(snapshot)) < SessionFile::BUILT_GIFTS);
+}
