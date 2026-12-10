@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T03:06:38+00:00",
+ "updated": "2026-12-10T04:24:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -238,6 +238,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.9",
    "pr": 876
+  },
+  {
+   "id": "12xr4",
+   "title": "Built-container gifts: an item stored in a container's menu after the friend scrapped that container is lost (the menu stays open on the deleted copy)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "13e5",
@@ -2541,6 +2549,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "d19d5",
+   "title": "An NPC taken over mid-fight regenerates out of combat in the new runner's game until its AI enters the fight (209 to 329 in 7 s)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 1,
+   "note": "Cause found: the engine's out-of-combat regen in the new runner's game, not our health reports"
   },
   {
    "id": "d5ix",
