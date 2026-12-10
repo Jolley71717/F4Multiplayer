@@ -344,7 +344,8 @@ namespace RemotePlayers
 			if (DeferredDelete::See(watched, reinterpret_cast<std::uintptr_t>(root), a_now)) {
 				SayRebuildIn(a_grave.player, a_ref, watched, a_now, " (on its way out)");
 			}
-			switch (DeferredDelete::Settled(watched, a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
+			const auto cell = a_ref->GetParentCell();
+			switch (DeferredDelete::Settled(watched, cell && cell->IsAttached(), a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
 			case DeferredDelete::Settle::kSettled:
 				return true;
 			case DeferredDelete::Settle::kCapped:
@@ -456,8 +457,10 @@ namespace RemotePlayers
 		std::uint32_t   unseenPlain = 0;     // ... placed again plain after that
 		std::uint32_t   unseenKept = 0;      // ... left unseen, no try left
 		std::uint32_t   seenAgain = 0;       // ... shown again after any of those
-		std::uint32_t   unseenRetried = 0;   // ... left, and one more fresh stand-in placed StandInDraw::RETRY_AFTER later
-		std::uint32_t   unseenApart = 0;     // ... what was tried forgotten as they moved well apart
+		std::uint32_t   unseenRetried = 0;      // ... left, and a fresh stand-in placed again StandInDraw::RETRY_AFTER after the last try
+		std::uint32_t   unseenCapped = 0;       // ... a fresh one due, none: StandInDraw::FRESH_MOST placed in the last hour
+		std::uint32_t   unseenMovedOn = 0;      // ... what was tried forgotten as they moved on from where it began
+		std::uint32_t   unseenApart = 0;        // ... what was tried forgotten as they moved well apart
 		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame, to see the steps above on the rig.
 		enum class DrawTest { kOff, kHold };
 		DrawTest        drawTest = DrawTest::kOff;
@@ -3681,8 +3684,10 @@ namespace RemotePlayers
 			}
 			// Well apart from us by their newest state (in another space, or farther than APART): what was tried is forgotten.
 			if (newest && a_player && a_localCell && !a_loading) {
-				facts.apart = StandInDraw::Apart(SameSpace(*newest, a_localCell),
-					RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
+				const bool sameSpace = SameSpace(*newest, a_localCell);
+				facts.apart = StandInDraw::Apart(sameSpace, RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
+				facts.located = sameSpace;
+				facts.at = { newest->x, newest->y, newest->z };
 			}
 			const auto before = a_remote.draw;
 			const auto then = StandInDraw::Frame(a_remote.draw, facts, a_now);
@@ -3690,6 +3695,8 @@ namespace RemotePlayers
 				return;
 			}
 			const auto why = StandInDraw::Name(StandInDraw::WhyNot(facts));
+			// This friend's budget of fresh stand-ins, as it stands after this frame's.
+			const auto fresh = std::format("fresh stand-ins this hour {}/{}", StandInDraw::FreshInWindow(a_remote.draw, a_now), StandInDraw::FRESH_MOST);
 			switch (then) {
 			case StandInDraw::Then::kSay:
 				++unseenSaid;
@@ -3702,13 +3709,13 @@ namespace RemotePlayers
 				break;
 			case StandInDraw::Then::kReplace:
 				++unseenReplaced;
-				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again, {} ({})", a_remote.id, why, fresh, DescribeDrawn(a_remote, actor, facts, a_now));
 				DeleteActor(a_remote);
 				break;
 			case StandInDraw::Then::kPlain:
 				++unseenPlain;
-				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again plain, as the default settler without their face and body ({})", a_remote.id, why,
-					DescribeDrawn(a_remote, actor, facts, a_now));
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again plain, as the default settler without their face and body, {} ({})", a_remote.id,
+					why, fresh, DescribeDrawn(a_remote, actor, facts, a_now));
 				if (actor) {
 					DeleteActor(a_remote);
 				}
@@ -3720,10 +3727,22 @@ namespace RemotePlayers
 				break;
 			case StandInDraw::Then::kRetry:
 				++unseenRetried;
-				REX::WARN("RemotePlayers: player {} is near us and still not shown {} s after it was left as it is: {}; one more fresh stand-in, the last until they are "
-						  "seen or move well apart ({})",
-					a_remote.id, std::chrono::duration_cast<std::chrono::seconds>(StandInDraw::RETRY_AFTER).count(), why, DescribeDrawn(a_remote, actor, facts, a_now));
+				REX::WARN("RemotePlayers: player {} is near us and still not shown {} s after the last try: {}; a fresh stand-in again, retry {} since it was left, {} ({})",
+					a_remote.id, std::chrono::duration_cast<std::chrono::seconds>(StandInDraw::RETRY_AFTER).count(), why, a_remote.draw.retries, fresh,
+					DescribeDrawn(a_remote, actor, facts, a_now));
 				DeleteActor(a_remote);
+				break;
+			case StandInDraw::Then::kCapped:
+				++unseenCapped;
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; a fresh stand-in is due, but {} were placed for them in the last hour, the most: none "
+						  "until the oldest is an hour old, a load, or a new look from them; not said again until then ({})",
+					a_remote.id, why, StandInDraw::FRESH_MOST, DescribeDrawn(a_remote, actor, facts, a_now));
+				break;
+			case StandInDraw::Then::kMovedOn:
+				++unseenMovedOn;
+				REX::WARN("RemotePlayers: player {} moved on {:.0f} units (more than {:.0f}) from where they were as they stopped being shown, after fresh stand-ins were "
+						  "tried for them; that is forgotten and they are watched afresh from here, {}",
+					a_remote.id, std::sqrt(StandInDraw::Distance2(facts.at, before.spot)), StandInDraw::MOVED_ON, fresh);
 				break;
 			case StandInDraw::Then::kApart:
 				++unseenApart;
@@ -3734,7 +3753,7 @@ namespace RemotePlayers
 			case StandInDraw::Then::kSeenAgain:
 				++seenAgain;
 				REX::WARN("RemotePlayers: player {} is shown again, after {} ({})", a_remote.id,
-					before.retried                                                ? "one more fresh stand-in was placed a while after it was left" :
+					before.retries > 0                                            ? "a fresh stand-in was placed again after it was left" :
 					before.gaveUp                                                 ? "it was left as it is" :
 					before.plain && before.replaces >= StandInDraw::MAX_REPLACES ? "a plain stand-in was placed: what was wrong came with their face or body data" :
 					before.replaces                                               ? "a fresh stand-in was placed" :
@@ -4398,8 +4417,8 @@ namespace RemotePlayers
 			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
-				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain,
-					unseenRetried, unseenApart);
+				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
+					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
 			}
 			if (settleCapped || rebuildsIn) {
 				out += std::format(" rebuildsIn={} settleCapped={}", rebuildsIn, settleCapped);

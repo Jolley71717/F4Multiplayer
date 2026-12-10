@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 
 // A friend who stands near us and is not shown (game/RemotePlayers.cpp). Kept free of the game so it can be tested.
 //
@@ -21,10 +23,11 @@
 // is said once, with the way; then, when a stand-in stands, it is asked to build its 3D again
 // (Actor::Reset3D, what LooksMenu does after editing a face), once; still not seen that wait later it is placed again; then placed
 // again plain: the default settler, without the copy of the base that wears their face and without their LooksMenu data, the two
-// things a fresh stand-in takes over from the one before; then it is left as it is and said so, once, and RETRY_AFTER later, still
-// unseen, one more fresh one is placed, once. When none stands and placing one has failed, the next is placed plain at once. Seen
-// again for SEEN_HOLD without a break, or once they are well apart from us (APART), it all starts over (a plain one stays plain for
-// that friend until the next load or a new look from them).
+// things a fresh stand-in takes over from the one before; then it is left as it is and said so, once, and while they stay near that
+// spot and unseen a fresh one is placed again every RETRY_AFTER. When none stands and placing one has failed, the next is placed
+// plain at once. Seen again for SEEN_HOLD without a break, moved on MOVED_ON from where it began, or well apart from us (APART),
+// it all starts over (a plain one stays plain for that friend until the next load or a new look). Every fresh stand-in placed
+// here comes from one budget per friend, FRESH_MOST an hour, that only a load or a new look refills.
 namespace StandInDraw
 {
 	using Clock = std::chrono::steady_clock;
@@ -43,9 +46,38 @@ namespace StandInDraw
 	// each fresh stand-in, the spell started over each time, and a fresh one was placed every 12 s for as long as they stood
 	// there (six in the minute before a crash, 0.29.10). Now that place takes two fresh stand-ins, the last plain, then is left.
 	constexpr auto SEEN_HOLD = std::chrono::seconds(3);
-	// Left as it is, the friend could stay unseen for as long as both stood near (players took that for a broken mod): one more
-	// fresh stand-in is placed this long after it was left, once; and everything tried is forgotten once they are APART.
-	constexpr auto RETRY_AFTER = std::chrono::seconds(60);
+	// Left as it is, the friend could stay unseen for as long as both stood near (players took that for a broken mod), so it is
+	// not left for good:
+	//   - while they stay near the spot, a fresh stand-in is placed again every RETRY_AFTER (not rebuilt first: each retry is one
+	//     placement);
+	//   - once their own position (newest state, our space) is more than MOVED_ON from where it was as the spell began, all that
+	//     was tried is forgotten: the engine fades actors out at spots, so a friend who walks on gets a clean slate;
+	//   - and so once they are APART from us.
+	// Every fresh stand-in this watch places (placed again, placed again plain, a retry) is drawn from one budget per friend:
+	// FRESH_MOST in any FRESH_WINDOW. Nothing that forgets a spell refills it (seen again, moved on, apart), only a load or a new
+	// look from them (Afresh): a friend pacing across the MOVED_ON line, or between two fade spots, would otherwise get a rebuild
+	// and a fresh stand-in or two on every pass, the old loop again. Over budget, it is said once, then nothing until a fresh
+	// one may be placed again.
+	constexpr auto  RETRY_AFTER = std::chrono::seconds(60);
+	constexpr int   FRESH_MOST = 10;
+	constexpr auto  FRESH_WINDOW = std::chrono::hours(1);
+	constexpr float MOVED_ON = 600.0f;
+
+	// A position: the friend's own, by their newest state.
+	struct Spot
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float z = 0.0f;
+	};
+
+	constexpr float Distance2(const Spot& a_one, const Spot& a_other)
+	{
+		const float dx = a_one.x - a_other.x;
+		const float dy = a_one.y - a_other.y;
+		const float dz = a_one.z - a_other.z;
+		return dx * dx + dy * dy + dz * dz;
+	}
 	// Well apart: farther than this from us, or in another space. Beyond NEAR, where nothing is looked at: one this watch acts
 	// on is never apart, so forgetting can never feed a loop of fresh stand-ins.
 	constexpr float APART = 3000.0f;
@@ -81,6 +113,8 @@ namespace StandInDraw
 		float off = 0.0f;           // ... how far it is from where they are
 		float away = 0.0f;          // how far they are from us
 		bool  apart = false;        // they are well apart from us by their newest state (Apart), whether wanted or not
+		bool  located = false;      // where they are is known (their newest state, in our space)
+		Spot  at{};                 // ... and is this
 	};
 
 	enum class Why
@@ -164,9 +198,11 @@ namespace StandInDraw
 		kReplace,  // place a fresh stand-in
 		kPlain,    // place a fresh one, plain (or, none standing, the next one)
 		kGiveUp,   // left as it is, said once
-		kRetry,    // left RETRY_AFTER ago and still unseen: one more fresh stand-in, once
-		kApart,    // they moved well apart (APART) after something was tried: all of it forgotten, said
-		kSeenAgain // seen after any of the above: said once
+		kRetry,        // left, and still unseen RETRY_AFTER after the last try: a fresh stand-in again
+		kCapped,       // a fresh stand-in is due, but FRESH_MOST were placed in the last FRESH_WINDOW: none, said once
+		kMovedOn,      // they moved more than MOVED_ON from where the spell began after something was tried: forgotten, said
+		kApart,        // they moved well apart (APART) after something was tried: all of it forgotten, said
+		kSeenAgain     // seen after any of the above: said once
 	};
 
 	// What is kept of one friend from frame to frame.
@@ -184,30 +220,72 @@ namespace StandInDraw
 		bool              hadCell = false;  // ... and stood in a cell the engine draws
 		bool              seeing = false;   // seen since seenSince, without a break
 		Clock::time_point seenSince{};
-		Clock::time_point gaveUpAt{};       // when it was left as it is
-		bool              retried = false;  // ... and one more fresh one placed RETRY_AFTER later
+		Clock::time_point lastTryAt{};      // when it was left as it is, or last retried
+		int               retries = 0;      // fresh stand-ins placed again after it was left, in this spell
+		bool              spotSet = false;  // where they were as the spell began (their own position, our space)
+		Spot              spot{};
+		// The fresh stand-ins this watch placed, the newest FRESH_MOST, over every spell: the budget. Only Afresh empties it.
+		std::array<Clock::time_point, FRESH_MOST> freshTimes{};
+		std::uint32_t                             freshCount = 0;  // ever: freshTimes[freshCount % FRESH_MOST] is the oldest once full
+		bool                                      capSaid = false;  // over budget was said: not again until one is placed
 	};
 
-	// What was tried in this spell is forgotten (seen again, or apart): fresh stand-ins may be placed for them again.
+	// Fresh stand-ins placed by this watch in the FRESH_WINDOW up to a_now.
+	constexpr int FreshInWindow(const Track& a_track, Clock::time_point a_now)
+	{
+		const auto kept = a_track.freshCount < static_cast<std::uint32_t>(FRESH_MOST) ? a_track.freshCount : static_cast<std::uint32_t>(FRESH_MOST);
+		int        in = 0;
+		for (std::uint32_t i = 0; i < kept; ++i) {
+			in += a_now - a_track.freshTimes[i] < FRESH_WINDOW ? 1 : 0;
+		}
+		return in;
+	}
+
+	// One fresh stand-in from the budget, if there is one left.
+	constexpr bool Spend(Track& a_track, Clock::time_point a_now)
+	{
+		if (FreshInWindow(a_track, a_now) >= FRESH_MOST) {
+			return false;
+		}
+		a_track.freshTimes[a_track.freshCount % FRESH_MOST] = a_now;
+		++a_track.freshCount;
+		a_track.capSaid = false;
+		return true;
+	}
+
+	// A fresh stand-in was due and the budget has none: said once, then nothing until one is placed again.
+	constexpr Then OverBudget(Track& a_track)
+	{
+		if (a_track.capSaid) {
+			return Then::kNothing;
+		}
+		a_track.capSaid = true;
+		return Then::kCapped;
+	}
+
+	// What was tried in this spell is forgotten (seen again, moved on, apart): the steps may be taken again. The budget is not
+	// refilled.
 	constexpr void Forget(Track& a_track)
 	{
 		a_track.said = false;
 		a_track.replaces = 0;
 		a_track.gaveUp = false;
-		a_track.retried = false;
+		a_track.retries = 0;
+		a_track.spotSet = false;
 	}
 
-	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD.
+	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD. One
+	// placed after the spell was left (a retry) is not asked to rebuild first: the next retry replaces it.
 	constexpr void Placed(Track& a_track)
 	{
 		a_track.seeing = false;
 		a_track.unseen = false;
-		a_track.rebuilt = false;
+		a_track.rebuilt = a_track.gaveUp;
 		a_track.had3D = false;
 		a_track.hadCell = false;
 	}
 
-	// A load, or a new look from them: their own face and data get their chance again.
+	// A load, or a new look from them: their own face and data get their chance again, and the budget is full again.
 	constexpr void Afresh(Track& a_track)
 	{
 		a_track = {};
@@ -228,6 +306,16 @@ namespace StandInDraw
 			a_track.unseen = false;
 			a_track.seeing = false;
 			return Then::kApart;
+		}
+		// Moved on from where the spell began: forgotten (said only when fresh stand-ins were tried), and the next spell begins
+		// where they are then.
+		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
+			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
+			Forget(a_track);
+			a_track.acted = false;
+			a_track.unseen = false;
+			a_track.seeing = false;
+			return tried ? Then::kMovedOn : Then::kNothing;
 		}
 		if (!a_facts.wanted || (a_facts.placed && a_facts.busy)) {
 			a_track.unseen = false;  // not looked at: looked at afresh when they should be seen again
@@ -251,6 +339,10 @@ namespace StandInDraw
 			return Then::kNothing;
 		}
 		a_track.seeing = false;
+		if (a_facts.located && !a_track.spotSet) {
+			a_track.spotSet = true;
+			a_track.spot = a_facts.at;
+		}
 		if (!a_track.unseen || changed) {
 			a_track.unseen = true;
 			a_track.unseenSince = a_now;
@@ -262,6 +354,9 @@ namespace StandInDraw
 		if (!a_facts.placed) {
 			// Nothing to rebuild or replace. Placing failed: the next is tried plain. Else it is said, once.
 			if (a_facts.spawnFailed && !a_track.plain) {
+				if (!Spend(a_track, a_now)) {
+					return OverBudget(a_track);
+				}
 				a_track.plain = true;
 				a_track.unseenSince = a_now;
 				a_track.acted = true;
@@ -281,6 +376,9 @@ namespace StandInDraw
 			return Then::kRebuild;
 		}
 		if (a_track.replaces < MAX_REPLACES) {
+			if (!Spend(a_track, a_now)) {
+				return OverBudget(a_track);
+			}
 			++a_track.replaces;
 			if (a_track.replaces == MAX_REPLACES && !a_track.plain) {
 				a_track.plain = true;
@@ -291,16 +389,20 @@ namespace StandInDraw
 			return Then::kReplace;
 		}
 		if (a_track.gaveUp) {
-			if (a_track.retried || a_now - a_track.gaveUpAt < RETRY_AFTER) {
+			if (a_now - a_track.lastTryAt < RETRY_AFTER) {
 				return Then::kNothing;
 			}
-			a_track.retried = true;
+			if (!Spend(a_track, a_now)) {
+				return OverBudget(a_track);
+			}
+			++a_track.retries;
+			a_track.lastTryAt = a_now;
 			a_track.unseenSince = a_now;
 			a_track.acted = true;
 			return Then::kRetry;
 		}
 		a_track.gaveUp = true;
-		a_track.gaveUpAt = a_now;
+		a_track.lastTryAt = a_now;
 		return Then::kGiveUp;
 	}
 }
