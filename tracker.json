@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T11:06:53+00:00",
+ "updated": "2026-12-10T11:40:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -125,6 +125,14 @@
    "note": "Fixed for the next release, but not yet tried with a real alternate-start mod; waiting for the long test.",
    "pr": 176,
    "desc": "New characters normally play Vault 111 alone and then join, and alternate-start mods were untested with that. A character from an alternate start has the wrong identity until it is named, so it could not reliably host or join. The next release treats such a character like a Vault 111 one: it can host or join once it has a name. We have not been able to try it with a real alternate-start mod yet, so reports are welcome."
+  },
+  {
+   "id": "0ew94",
+   "title": "Nuka-World cache jobs: a real enemy faction is never handed over (crime factions never match the RQ manager's associations)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "0fxux",
@@ -417,8 +425,8 @@
    "title": "Settlers a beacon recruits aren't shared: they don't show or count in the other player's game",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; waits for the rig",
+   "stage": 5,
+   "note": "Merged; ships in the next release",
    "pr": 910
   },
   {
@@ -880,6 +888,14 @@
    "stage": 7,
    "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 647
+  },
+  {
+   "id": "4bzbk",
+   "title": "Stand-in replaced 2 s before a coc never gets its disable: only a SaveGuard 'record dropped' line follows",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "4c0",
@@ -3112,6 +3128,14 @@
    "note": ""
   },
   {
+   "id": "fgj5b",
+   "title": "Nuka-World cache jobs: after stage 150 and 255 both games keep the job running, blocking the next one",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
+  },
+  {
    "id": "fh6x",
    "title": "Client game crashed joining the host's session during quest catch-up (null function call in a game task queue, QueueInventoryItemStackUpdated -> AttachEnchantmentVisuals), main 8754e7e, rig 2026-11-25 19:57",
    "kind": "bug",
@@ -3337,6 +3361,14 @@
    "priority": 2,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "gzjo8",
+   "title": "Stand-in rebuild: the engine rebuilds only part of the tree under the same root, so the rebuilt 3D is never detected",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "h10c",
@@ -4504,6 +4536,14 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "mbfil",
+   "title": "Stand-in keeps the plain default look: a new unseen spell after 'moved on' starts with rebuilt=true and skips the rebuild",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "mc0s",
@@ -5689,8 +5729,8 @@
    "title": "A downed player gets a free revive from any save made while down (quicksave, manual or the game's autosave)",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Maintainer chose: refuse every save while downed except the save-on-down rule's own autosave; fix in progress",
+   "stage": 5,
+   "note": "Merged; ships in the next release",
    "pr": 918
   },
   {
@@ -6453,8 +6493,8 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; waits for the rig",
+   "stage": 5,
+   "note": "Merged; ships in the next release",
    "pr": 910
   },
   {
