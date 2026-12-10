@@ -538,16 +538,21 @@ namespace FrameLoans
 			return count;
 		}
 
-		// Our player's own fusion cores as they get in (Borrowed::ownCores): the ordinary and the no-steal core and each lent core's base.
+		// Our player's own fusion cores before they get in (Borrowed::ownCores): the ordinary and the no-steal core and each
+		// lent core's base, the most seen of each while the frame is lent and they are not in it (FrameLoan::CoresGotInWith).
+		// The engine's entry may move one of theirs into the frame, so it is never counted as they are found in it.
 		void NoteOwnCores(RE::PlayerCharacter* a_player)
 		{
-			borrowed.ownCores.clear();
+			const auto note = [&](std::uint32_t a_base) {
+				auto& noted = borrowed.ownCores[a_base];
+				noted = FrameLoan::CoresGotInWith(noted, CountOf(a_player, a_base));
+			};
 			for (const auto core : { FrameLoan::FUSION_CORE, FrameLoan::FUSION_CORE_NO_STEAL }) {
-				borrowed.ownCores[core] = CountOf(a_player, core);
+				note(core);
 			}
 			for (const auto& tag : borrowed.tags) {
 				if (tag.core) {
-					borrowed.ownCores[tag.base] = CountOf(a_player, tag.base);
+					note(tag.base);
 				}
 			}
 		}
@@ -624,9 +629,12 @@ namespace FrameLoans
 				return;
 			}
 			for (const auto& [base, before] : borrowed.ownCores) {
-				const auto lost = before - CountOf(a_player, base);
+				const auto now = CountOf(a_player, base);
 				const auto there = CountOf(a_copy, base);
-				const auto give = (std::min)(lost, there);
+				const auto give = FrameLoan::CoresToGiveBack(before, now, there);
+				if (before > 0 || there > 0) {
+					REX::INFO("FrameLoans: our player's own cores of {:08X}: {} as they got in, {} on them now, {} in the borrowed frame; {} go back to them", base, before, now, there, give);
+				}
 				const auto form = RE::TESForm::GetFormByID(base);
 				const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
 				if (give <= 0 || !object) {
@@ -1687,6 +1695,10 @@ namespace FrameLoans
 			const auto copy = CopyRef();
 			const FrameLoan::WearFacts facts{ .copyThere = copy && !copy->IsDeleted(), .in = PlayerIn(borrowed.copy), .inArmor = Equipment::InPowerArmor(Player()) };
 			const auto                 live = facts.copyThere ? copy.get() : nullptr;  // looked into only while not deleted
+			// Our player's own cores counted every frame it stands lent and they are not in it: the count they get in with.
+			if (borrowed.stage == Stage::kLent && !facts.in && Player()) {
+				NoteOwnCores(Player());
+			}
 			switch (FrameLoan::NextStep(borrowed.stage, now - borrowed.since, facts)) {
 			case FrameLoan::Step::kGiveUp:
 				{
@@ -1704,7 +1716,10 @@ namespace FrameLoans
 					++worn;
 					REX::INFO("FrameLoans: our player got into {:08X}, player {}'s frame lent to us; it holds {} of {} lent items by name, our player {}", borrowed.copy, borrowed.owner,
 						SeenIn(live, borrowed.tags).slots.size(), borrowed.tags.size(), SeenIn(Player(), borrowed.tags).slots.size());
-					NoteOwnCores(Player());
+					// Not counted again here: the entry may have moved one of theirs into the frame by now (noted while it stood lent).
+					if (borrowed.ownCores.empty()) {
+						NoteOwnCores(Player());
+					}
 				}
 				borrowed.stage = Stage::kWorn;
 				borrowed.since = now;

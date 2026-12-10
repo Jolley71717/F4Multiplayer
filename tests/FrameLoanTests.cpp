@@ -615,6 +615,35 @@ TEST("frame loan: both fusion cores are cores, by their ids, and no other ammuni
 	CHECK(!IsCoreId(0));
 }
 
+TEST("frame loan: the borrower's own cores are counted before they get in, and the ones the entry moved into the frame go back")
+{
+	using FrameLoan::CoresGotInWith;
+	using FrameLoan::CoresToGiveBack;
+	// The count is the most seen while the frame stood lent: a count after the entry moved one (1 -> 0) never lowers it.
+	std::int32_t noted = 0;
+	for (const auto seen : { 1, 1, 0 }) {
+		noted = CoresGotInWith(noted, seen);
+	}
+	CHECK(noted == 1);
+	// A borrower with one core, the entry took it into the frame: it goes back (ordinary or no-steal, each base on its own).
+	CHECK(CoresToGiveBack(noted, 0, 1) == 1);
+	// None on them to begin with: nothing is taken, nothing given, even if the frame holds a core (the owner's, gathered
+	// first, is never counted here, and one the frame holds is never theirs).
+	CHECK(CoresToGiveBack(0, 0, 1) == 0);
+	CHECK(CoresToGiveBack(0, 0, 0) == 0);
+	// The entry took none: they have as many as they got in with, nothing is given.
+	CHECK(CoresToGiveBack(2, 2, 0) == 0);
+	CHECK(CoresToGiveBack(2, 2, 1) == 0);
+	// Two cores, one moved: one goes back, never more than the frame holds.
+	CHECK(CoresToGiveBack(2, 1, 5) == 1);
+	CHECK(CoresToGiveBack(2, 0, 1) == 1);
+	// More on them now (one picked up while worn): nothing is made from nowhere.
+	CHECK(CoresToGiveBack(1, 3, 1) == 0);
+	// One more picked up before entry raises the count they got in with.
+	CHECK(CoresGotInWith(1, 2) == 2);
+	CHECK(CoresToGiveBack(2, 1, 1) == 1);
+}
+
 TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")
 {
 	using FrameLoan::KitStack;

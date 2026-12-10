@@ -1263,7 +1263,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (no `oursThere` while lent). As they get out (2 s settled, and out of power armor) the copies are gathered from the
   frame and the player and removed (one whose name did not hold is taken from the frame by its base, never a core of the
   player's own; each not found by its name is logged with what the frame and the player hold of its base), what else of the player's own the
-  frame holds goes back to them (their cores, as many as they lost to it; their own pieces, put on from the Pip-Boy),
+  frame holds goes back to them (their cores, as many as they have fewer of than they got in with, and no more than the frame holds: the count is the most seen of each base while the frame stood lent and they were not in it (`FrameLoan::CoresGotInWith`, `CoresToGiveBack`), never one made as they are found in it, as the engine's entry may have moved a core of theirs into the frame by then and the return would have given nothing back; their own pieces, put on from the Pip-Boy),
   their copy goes (found by its handle or, the engine having made it anew with its cell, by its id; one not found is put
   back under the save guard by its id and forgotten), and `kReturnFrame` says where it stands and each piece's condition:
   the owner's game wears its pieces down to that (never up), keeps a piece the borrower's game did not find as it is

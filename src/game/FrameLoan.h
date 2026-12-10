@@ -462,6 +462,25 @@ namespace FrameLoan
 		return a_formID == FUSION_CORE || a_formID == FUSION_CORE_NO_STEAL;
 	}
 
+	// Our player's own fusion cores of a base are counted before they get into a borrowed frame, as often as the frame stands
+	// lent and they are not in it: the engine's entry may move one into the frame as they get in, so a count made as they
+	// are found in it is already short by it, and the return would give nothing back. The most seen is the count they got in
+	// with: one more picked up meanwhile only raises it, and what is given back is capped by what the frame holds.
+	constexpr std::int32_t CoresGotInWith(std::int32_t a_noted, std::int32_t a_now)
+	{
+		return a_now > a_noted ? a_now : a_noted;
+	}
+
+	// How many of their own cores of one base go from the borrowed frame back to our player at the return: as many as they
+	// have fewer of than they got in with, and no more than the frame holds of it (the owner's core lent with the frame is
+	// gathered first and is never counted here). None if they have as many or more: nothing is made from nowhere.
+	constexpr std::int32_t CoresToGiveBack(std::int32_t a_gotInWith, std::int32_t a_onPlayerNow, std::int32_t a_inFrame)
+	{
+		const auto lost = a_gotInWith - a_onPlayerNow;
+		const auto give = lost < a_inFrame ? lost : a_inFrame;
+		return give > 0 ? give : 0;
+	}
+
 	// A stack in the frame's inventory, as the kit is picked from it.
 	struct KitStack
 	{
