@@ -1963,6 +1963,14 @@ namespace Equipment
 		return preload && !ready(preload);
 	}
 
+	namespace
+	{
+		// The engine's own exit run to its end at once (SwitchOutOfPowerArmor, ForceOutOfPowerArmor): the steps its update runs
+		// for an actor whose process is not high, from wherever the exit stands. a_placeIsOwners: a mirror's place is its
+		// owner's, set each frame, so the finish's mark to put it right goes again.
+		ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners);
+	}
+
 	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait)
 	{
 		if (!a_actor || !a_frame || !InPowerArmor(a_actor) || PowerArmorFrameOf(a_actor).get() != a_frame) {
@@ -1973,6 +1981,26 @@ namespace Equipment
 			!MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
 			return ExitResult::kRefused;
 		}
+		return RunPowerArmorExit(a_actor, a_wait, true);
+	}
+
+	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
+	{
+		if (!a_player || !a_frame || !InPowerArmor(a_player) || PowerArmorFrameOf(a_player).get() != a_frame) {
+			return ExitResult::kRefused;
+		}
+		// The engine's transfer moves what our player wears of the frame back into it, as their own exit does: a loan's (the
+		// copies of the lent pieces among it) is gathered from there as they get out (FrameLoans).
+		if (!MayChange(a_player, OwnGear::Change::kLoan)) {
+			return ExitResult::kRefused;
+		}
+		return RunPowerArmorExit(a_player, std::chrono::milliseconds(0), false);
+	}
+
+	namespace
+	{
+	ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners)
+	{
 		// Never a body: the engine leaves a dead, dying or ragdolled actor in its frame (MirrorFrames::Down).
 		if (const auto& life = static_cast<RE::ActorState&>(*a_actor);
 			MirrorFrames::Down(a_actor->IsDead(false), static_cast<std::int32_t>(life.lifeState), static_cast<std::uint32_t>(life.knockState))) {
@@ -2031,8 +2059,9 @@ namespace Equipment
 			finish(a_actor, level);
 		}
 		// The finish marks the actor's place as one to be put right (ExtraBadPosition), for an actor set down in the frame's
-		// spot: a mirror's place is its owner's, set each frame.
-		if (!InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
+		// spot: a mirror's place is its owner's, set each frame. Our player's is left to the engine to put right: set down
+		// in the frame's spot, it steps them clear of it.
+		if (a_placeIsOwners && !InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
 			static REL::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
 			removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kBadPosition));
 		}
@@ -2044,6 +2073,7 @@ namespace Equipment
 			update3d(process, a_actor, true);
 		}
 		return ExitResult::kOut;
+	}
 	}
 
 	bool HasPowerArmorSkeleton(RE::Actor* a_actor)
@@ -2097,6 +2127,26 @@ namespace Equipment
 		if (a_frame && manager && race) {
 			manager->DemoteReference(a_frame, race, false);
 		}
+	}
+
+	bool HoldFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && IsPowerArmorFrame(base) && manager->PromoteReference(a_frame, base);
+	}
+
+	bool LetGoOfFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && manager->DemoteReference(a_frame, base, false);
+	}
+
+	bool IsPersistent(const RE::TESObjectREFR* a_ref)
+	{
+		constexpr std::uint32_t PERSISTENT_FLAG = 1u << 10;
+		return a_ref && (a_ref->GetFormFlags() & PERSISTENT_FLAG) != 0;
 	}
 
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
