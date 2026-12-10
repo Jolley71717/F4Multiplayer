@@ -274,6 +274,7 @@ namespace Puppets
 			StandInVoice::Track                   voice;  // a stand-in's own lines, found and ended (Quiet)
 			StandInMove::Tally                    engineTally;  // the engine's movement calls since our last update (ApplyMovementDeltaHook)
 			StandInMove::Finish                   finish;       // the controller's step ends since our last update (MoveFinishHook; the probe's)
+			Seen3D                                seen;         // its 3D since our last update (the probe's: Seen3D)
 			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
@@ -1427,6 +1428,7 @@ namespace Puppets
 			if (const auto root = a_actor->Get3D()) {
 				row.hasDrawn = true;
 				row.drawn = root->world.translate;
+				row.drawnLocalZ = root->local.translate.z;
 			}
 			const auto process = a_actor->currentProcess;
 			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
@@ -1490,6 +1492,7 @@ namespace Puppets
 			row.moveMode = a_puppet.target.moveMode;
 			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
 			row.finish = a_puppet.finish;
+			row.seen = a_puppet.seen;
 			row.height = heightMode.load(std::memory_order_relaxed);
 			return row;
 		}
@@ -1890,6 +1893,7 @@ namespace Puppets
 					puppet = it->second;
 					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
 					it->second.finish = {};       // ... and its controller's step ends (MoveFinishHook)
+					it->second.seen = {};         // ... and its 3D (the probe's)
 					it->second.polls = 0;         // ... and what its post-channel functor saw (PostChannelsHook)
 					it->second.heldAtPoll = -1;
 					it->second.channelDirection = -1.0f;
@@ -2199,6 +2203,18 @@ namespace Puppets
 			// The no-AI update only places the actor's 3D (Actor::UpdateActor3DPosition): it writes neither
 			// the desired speed above nor the graph's variables, which DriveAnimation sets below.
 			a_this->UpdateNoAI(a_delta);
+			// Dev: where its 3D is as our update leaves it (Seen3D).
+			if (probeOn.load(std::memory_order_relaxed) && puppet->hasTarget) {
+				if (const auto root = a_this->Get3D()) {
+					const float world = root->world.translate.z;
+					const float local = root->local.translate.z;
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_this)) {
+						entry->seen.endWorld = world;
+						entry->seen.endLocal = local;
+					}
+				}
+			}
 			if (!graphReady) {
 				return;
 			}
@@ -2236,7 +2252,35 @@ namespace Puppets
 		// (Motion::rate) while any friend's differs, the rate friends' games run at else; every other actor, a dead mirrored NPC
 		// (it ragdolls) and a puppet the AI drives for a while (AllowAI: getting into power armor) get the engine's step.
 		// Puppets::UpdateHook's UpdateNoAI never stepped the graph: slot 0xD0 is Actor::UpdateActor3DPosition, the float unused.
+		void StepAnimation(RE::Actor* a_this, float a_delta);
+
+		// With the probe on, a puppet's 3D is read around its step (Seen3D): the animation step is the engine's last work on its
+		// 3D in a frame that could move it apart from where our update put it.
 		void UpdateAnimationHook(RE::Actor* a_this, float a_delta)
+		{
+			if (!probeOn.load(std::memory_order_relaxed) || puppetCount.load(std::memory_order_relaxed) == 0 || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(a_this))) {
+				StepAnimation(a_this, a_delta);
+				return;
+			}
+			const auto root = a_this->Get3D();
+			const float before = root ? root->world.translate.z : std::numeric_limits<float>::quiet_NaN();
+			StepAnimation(a_this, a_delta);
+			const auto  rootAfter = a_this->Get3D();
+			const float after = rootAfter ? rootAfter->world.translate.z : std::numeric_limits<float>::quiet_NaN();
+			const float local = rootAfter ? rootAfter->local.translate.z : std::numeric_limits<float>::quiet_NaN();
+			const float place = a_this->data.location.z;
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_this)) {
+				auto& seen = entry->seen;
+				++seen.anims;
+				seen.animBefore = before;
+				seen.animAfter = after;
+				seen.animLocal = local;
+				seen.animPlace = place;
+			}
+		}
+
+		void StepAnimation(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
 				originalUpdateAnimation(a_this, a_delta);
@@ -2500,9 +2544,19 @@ namespace Puppets
 				if (state == -1) {
 					state = ControllerState(actor);
 				}
+				// Where its 3D is as the write is done (the sink itself has just read the same 3D): the write moves only the
+				// actor's place, so this says whether what is drawn follows it here or is placed apart from it.
+				float drawnZ = std::numeric_limits<float>::quiet_NaN();
+				float localZ = std::numeric_limits<float>::quiet_NaN();
+				if (const auto root = actor->Get3D()) {
+					drawnZ = root->world.translate.z;
+					localZ = root->local.translate.z;
+				}
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(actor)) {
 					entry->finish.Add(was, step, after, keep, state, rise);
+					entry->finish.drawnZ = drawnZ;
+					entry->finish.localZ = localZ;
 				}
 			}
 			return result;

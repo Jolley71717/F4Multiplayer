@@ -218,6 +218,9 @@ TEST("stand-in move: the step ends' tally counts the steps up and those against 
 	CHECK(std::abs(finish.lift - 3.0f) < 0.001f);
 	CHECK(std::abs(finish.drop - 3.0f) < 0.001f);
 	CHECK(finish.rise == 10.0f);
+	// The 3D's heights are the probe's to fill in (Puppets::MoveFinishHook): not seen until then, which the trace writes -99999.
+	CHECK(std::isnan(finish.drawnZ));
+	CHECK(std::isnan(finish.localZ));
 }
 
 TEST("stand-in move: while its friend's path goes up or down, the controller's footing is not let move the height either way")
