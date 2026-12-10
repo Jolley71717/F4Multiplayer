@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T09:38:34+00:00",
+ "updated": "2026-12-10T09:40:11+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1114,8 +1114,9 @@
    "title": "Weather not shared: both joiners show a radiation storm while the host has a clear dusk at the same spot",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Fix in progress"
+   "stage": 2,
+   "note": "Fix in review",
+   "pr": 921
   },
   {
    "id": "5gasf",
