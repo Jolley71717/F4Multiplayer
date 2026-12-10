@@ -172,6 +172,7 @@ NpcBlow_TakeoverWear.cfg          NpcBlow      2   violates BlowOnceAtRest
 NpcBlow_ReleaseWear.cfg           NpcBlow      2   violates BlowOnceAtRest
 NpcBlow_FixTakeoverWear.cfg       NpcBlow      5   pass
 NpcBlow_FixReleaseWear.cfg        NpcBlow      5   pass
+NpcBlow_LateBlast.cfg             NpcBlow      2   violates BlowOnceAtRest
 NpcBlow_Fixed3.cfg                NpcBlow      3   pass
 NpcBlow_Sim4.cfg                  NpcBlow      10  pass
 NpcBlow_SimWear3.cfg              NpcBlow      10  pass

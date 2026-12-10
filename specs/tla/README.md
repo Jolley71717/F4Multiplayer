@@ -2661,7 +2661,7 @@ cooldown having passed at the start or not, and once a grant or the runner's own
 every invariant. `NpcBlow_Fixed3.cfg` (three games: a thrower, the runner, a watcher with a loading screen, a hit, offers
 from all) and `NpcBlow_Sim4.cfg` (four games, simulated) pass with the fixes taken (`ghostwait`, `handoffhit`,
 `lastword`); `NpcBlow_SimWear3.cfg` (three games, simulated: a takeover, the runner's loading screen and its own blow)
-passes with them too. Every finding below needs only two games.
+passes with them and finding 5's suggested `lateblast`. Every finding below needs only two games.
 
 ### 1. A death that comes while the watcher's copy is a ghost only knocks it down (PR 795)
 
@@ -2769,7 +2769,7 @@ always unshared).
 - Release: r's player goes through a door before r shares the blow; out of the loading screen r releases the NPC, and the
   next runner runs it at its copy's health. r never shares it: after the release it no longer runs it.
 
-The fix (`"lastword"`, `NpcBlow_FixTakeoverWear.cfg`, `NpcBlow_FixReleaseWear.cfg`, pass):
+The fix (`"lastword"`, `NpcBlow_FixReleaseWear.cfg` and, with finding 5's suggested `"lateblast"`, `NpcBlow_FixTakeoverWear.cfg`, pass):
 
 - The game that stops running an NPC reports its last reading at once, whatever the throttle says, when it is not what it
   last shared (`HealthShare::Book::Final`): as the owners message names another game (`WorldSync::BeforeOwners`, before
@@ -2807,6 +2807,27 @@ above that. A burst whose first shot left within a round trip before the blast i
 VM's `oldRunnerWords=` in `net status` counts it, and the same YES holds. The release: the VM's player throws at the host's raider and the host's player walks through a door as it goes
 off; YES when the host's log has `stands at <n>% here, not yet reported, as our game lets it go` or the raider stands at
 its health after the blast in the next runner's game.
+
+### 5. A grenade that goes off at the thrower's copy after its shot's claim, given back by the runner's report (open)
+
+`NpcBlow_LateBlast.cfg`, `BlowOnceAtRest` (CI's run of an earlier `NpcBlow_FixTakeoverWear`, 19 steps; found with the
+runner's own blow modelled, as finding 4). t's hit claims r's NPC, and t's grenade goes off at t's copy before the owners
+come back: the copy keeps the blast's drop (r's to deal). The claim reaches the server ahead of the blast's report, so r
+hears of the takeover first, and the blast comes to a copy there (a ghost for it): r never deals it. Meanwhile r's health
+report of its own blow, from before the takeover, lands on t's copy and sets it (`HealthToSet`: the runner's word less
+our hits on their way), giving the blast's drop back. t runs the NPC without the blast in either game. It is lost with or
+without `"lastword"`: nothing of r's is unshared here, and it is the copy's following of r's report that loses it.
+
+Suggested fix (`"lateblast"`, modelled, not in the code: `NpcBlow_FixTakeoverWear` and `NpcBlow_SimWear3` pass with it):
+a throw's blow of ours that came to the copy after a hit of ours on its way (`CopyHealth::Book::WordBeforeLateBlow`'s
+test) stays off the copy through the runner's reports until the owners answer our claim: granted, it is ours to have
+dealt; refused, the runner deals it (the server relays the blast after the refusal) and its later reports have it. The
+code would need the kept drop's size (the copy's reading below the runner's last word less our hits on their way) and the
+owners' answer in `CopyHealth`; it changes how every copy follows its runner, so it was left out of finding 4's fix.
+
+Rig recipe: as finding 4's takeover with the burst's first shot within a round trip before the grenade goes off, and the
+host's companion hitting the raider in that moment. YES when the raider stands a second later in both games above the
+host's `hp=` after the companion's blows less the burst and the blast.
 
 ### The known limit, and the loading screen
 
@@ -2850,11 +2871,12 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 174 | 16 | 0 s |
 | `NpcBlow_TakeoverWear` | as `Takeover`, MaxHp 4, `Wear` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
 | `NpcBlow_ReleaseWear` | as `Release`, MaxHp 3, `Wear` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
-| `NpcBlow_FixTakeoverWear` | as `TakeoverWear`, fix `lastword` | pass | not run here (CI) | - | - | - |
+| `NpcBlow_FixTakeoverWear` | as `TakeoverWear`, fixes `lastword` and `lateblast` | pass | not run here (CI) | - | - | - |
 | `NpcBlow_FixReleaseWear` | as `ReleaseWear`, fix `lastword` | pass | not run here (CI) | - | - | - |
+| `NpcBlow_LateBlast` | as `FixTakeoverWear` without `lateblast` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
 | `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 93,251 | 33 | 7 s |
 | `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
-| `NpcBlow_SimWear3` | 3 games, a thrower, the runner (may load, its own blow), a watcher, hits from two, a takeover, every taken fix; simulated, 200,000 runs of depth 60 | pass | not run here (CI) | - | - | - |
+| `NpcBlow_SimWear3` | 3 games, a thrower, the runner (may load, its own blow), a watcher, hits from two, a takeover, every taken fix and `lateblast`; simulated, 200,000 runs of depth 60 | pass | not run here (CI) | - | - | - |
 
 ## NpcAttack: what is modelled
 

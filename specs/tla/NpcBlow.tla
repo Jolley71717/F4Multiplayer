@@ -33,7 +33,7 @@ CONSTANTS
     GrenadeDmg,    \* what the grenade takes off, in the same blows
     Takeover,      \* TRUE: a hit's claim may take the NPC over (the 5 s cooldown since its grant has passed at the start)
     Wear,          \* TRUE: the runner's own world may take a blow off the NPC once (an NPC's or a companion's blow, a burn)
-    Fixes          \* suggested fixes (README): a subset of {"ghostwait", "handoffhit", "handover", "lastword"} ("ghostwait": PR 795); {} is main
+    Fixes          \* suggested fixes (README): a subset of {"ghostwait", "handoffhit", "handover", "lastword", "lateblast"} ("ghostwait": PR 795); {} is main
 
 NoHp == MaxHp + 1   \* "no health shared yet" (HealthShare's first report)
 
@@ -582,8 +582,10 @@ RecvOwners(g) ==
                   /\ wBase' = [wBase EXCEPT ![g] = IF late[g] /\ flight[g] /\ heard[g] > own THEN heard[g] ELSE own]
              ELSE /\ wFrom' = [wFrom EXCEPT ![g] = NoP]
                   /\ UNCHANGED wBase
+    \* Our claim is answered (granted, or refused with the owners): a blast of ours after it is late no longer.
+    /\ late' = [late EXCEPT ![g] = FALSE]
     /\ UNCHANGED <<inWorld, near, letGo, hp, dead, mine, dHeld, flight, hitBy, thrown, struck, refused, excused, leftTo, answers,
-                   dmgSent, loads, srv, worn, sFrom>>
+                   dmgSent, loads, srv, worn, sFrom, heard>>
 
 \* kActorDamaged not numbered (fixes "handoffhit", "handover"): taken off the NPC we run (WorldSync TakeDamage with seq
 \* 0: no answer), and its death reported; anywhere else it is lost.
@@ -644,11 +646,13 @@ RecvWord(g) ==
     /\ UNCHANGED <<inWorld, near, view, letGo, ghost, held, shared, flight, dHeld, offered, blows, srv, worn, wFrom, sFrom>>
 
 \* kActorHealth on a copy (WorldSync's health apply, CopyWatch::HealthToSet): the runner's word less our hits in flight
-\* (CopyHealth.h:36-38). Dropped for one we know dead (DropHealth) and for one we run.
+\* (CopyHealth.h:36-38). Dropped for one we know dead (DropHealth) and for one we run. Suggested fix "lateblast" (not in
+\* the code; README finding 5): our grenade's drop, kept on the copy after our hit's claim went out, stays off until the
+\* owners answer the claim (the runner deals the blast only if it refused it, and its reports after that have it).
 RecvHealth(g) ==
     /\ Hears(g, "health")
     /\ Pop(g)
-    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0)
+    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0) - (IF "lateblast" \in Fixes /\ late[g] THEN GrenadeDmg ELSE 0)
            takes == Copy(g) /\ near[g] /\ ~dead[g] /\ ~known[g] IN
        /\ hp' = IF takes THEN [hp EXCEPT ![g] = IF h >= 1 THEN h ELSE 1] ELSE hp
        /\ heard' = IF takes THEN [heard EXCEPT ![g] = Got(g).h] ELSE heard
@@ -699,8 +703,9 @@ Next ==
               \/ SrvRelease(g) \/ SrvDamage(g) \/ SrvDamageU(g) \/ RecvDamagedU(g) \/ SrvAnswer(g) \/ SrvHealth(g) \/ SrvDeath(g) \/ SrvBlast(g)
               \/ RecvDamaged(g) \/ RecvDied(g) \/ RecvBlast(g)
            /\ UNCHANGED <<lw, cw>>
-        \/ /\ \/ WearBlow(g) \/ SrvClaim(g) \/ RecvOwners(g) \/ RecvAnswer(g) \/ RecvWord(g)
+        \/ /\ \/ WearBlow(g) \/ SrvClaim(g) \/ RecvAnswer(g) \/ RecvWord(g)
            /\ UNCHANGED cw
+        \/ RecvOwners(g)
         \/ /\ \/ Throw(g) \/ RecvHealth(g)
            /\ UNCHANGED lw
 
