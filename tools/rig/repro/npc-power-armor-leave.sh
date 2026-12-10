@@ -50,6 +50,7 @@ for round in $(seq 1 "$ROUNDS"); do
 		say "round $round: joining again ($REJOIN)"
 		$REJOIN >/dev/null 2>&1
 		joined || verdict VOID "round $round: the friend's game did not join again"
+		repro_autosave_off both   # rig.sh join can restart a game: its own autosaves off again (lib.sh)
 	fi
 	alive_or_yes "round $round start"
 	rmark vm r$round; rmark host r$round

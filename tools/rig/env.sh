@@ -16,6 +16,8 @@ STAGE=${F4MP_STAGE:-$HOME/F4MP-VM/stage}
 HOST_F4SE=${HOST_F4SE:-$HOME/Documents/My Games/Fallout4/F4SE}       # the host game's F4SE folder: logs, ini, sessions
 HOST_GAME=${HOST_GAME:-F:/SteamLibrary/steamapps/common/Fallout 4}   # the host game's install folder
 VM_F4SE=${VM_F4SE:-Documents/My Games/Fallout4/F4SE}                 # the same folder on the VM, relative to its user profile (scp form)
+HOST_SAVES=${HOST_SAVES:-$(dirname "$HOST_F4SE")/Saves}              # the host game's Saves folder: the user's own saves (backup.sh only copies from it)
+VM_SAVES=${VM_SAVES:-$(dirname "$VM_F4SE")/Saves}                    # the VM game's Saves folder (scp form, as VM_F4SE)
 VM_KEY=${VM_KEY:-$STAGE/vm_ssh_key}
 CHECKS=${F4MP_CHECKS:-$STAGE/checks}                                 # where runs write their logs and results
 INPUT_PS1=$REPO/tools/input.ps1                                      # real mouse and keyboard on the host game's window
@@ -102,4 +104,36 @@ alive() { local t h v; for t in 1 2 3 4; do h=$(host status | grep -o 'ingame=[a
 wait_ingame() { local i; for i in $(seq 1 "${2:-60}"); do dc "$1" status | grep -q 'ingame=true' && return 0; sleep 2; done; return 1; }
 # enter_both <cell>: both games load the cell (console coc) and wait for it
 enter_both() { bash "$RIG/dcfast.sh" both "console coc $1" >/dev/null 2>&1; sleep "${2:-14}"; wait_ingame host 30; wait_ingame vm 30; }
+
+# The game's own autosaves, off for a run. A rig run lost a VM save twice in a week: a fast-travel autosave, then the timed one
+# (the game makes it when the Pip-Boy opens once fAutosaveEveryXMins has passed) took the Autosave slot of an older save, and no
+# copy existed (backup.sh now copies the Autosave and Quicksave slots). AUTOSAVE_OFF: what rig_autosave_off sets, "setting=value".
+# Each is also sent by its bare name (no ":Section"): the plugin found that the game's Prefs collection keys bSaveOnTravel with no
+# section at all (src/game/AutoSaveRules.h), and a console setini of "bSaveOnTravel:MAIN" did not stop the fast-travel autosave on
+# the VM. Whichever name the console finds is set; the other is a no-op ("not found" in the console).
+AUTOSAVE_OFF="fAutosaveEveryXMins:SaveGame=99999 bSaveOnTravel:MAIN=0 bSaveOnWait:MAIN=0 bSaveOnRest:MAIN=0 bSaveOnPause:MAIN=0"
+# rig_autosave_off <host|vm|both|up>: AUTOSAVE_OFF by console setini (dev `console`) in that game, or both (up: each game that
+# answers `status`; one that doesn't is said and left). In the game's memory only: setini writes no ini file, and a setting lasts
+# as long as the game's process, so a game started again needs it again (the start helpers call it: guard.sh rig_start, steps.sh
+# _autosave_off_after, repro/lib.sh repro_autosave_off). Call it right after a game is up, before any menu opens. Says what it set
+# in each game; a setting the dev channel refused (any answer but "ok", or none) is a "RIG: autosaves" line, and returns 1.
+# Nothing reads an ini setting back over the dev channel: the plugin logs what it reads for bSaveOnTravel at each teleport ("Save:
+# the game's travel autosave setting is off, from ..."), and backup.sh check is the proof that no save changed.
+rig_autosave_off() {
+	local ws w kv k v n r set bad=0
+	case "${1:-both}" in both|up) ws="host vm" ;; host|vm) ws=$1 ;; *) echo "rig_autosave_off: host, vm, both or up, not '$1'"; return 2 ;; esac
+	for w in $ws; do
+		if [ "$1" = up ] && [ -z "$(dc "$w" status)" ]; then echo "autosaves: the $w game gives no answer (not running?): nothing set in it"; continue; fi
+		set=""
+		for kv in $AUTOSAVE_OFF; do
+			k=${kv%=*}; v=${kv#*=}
+			for n in "$k" "${k%%:*}"; do
+				r=$(dc "$w" "console setini \"$n\" $v")
+				if [ "$r" = ok ]; then set="$set $n=$v"; else echo "RIG: autosaves: the $w game's dev channel refused 'console setini \"$n\" $v' (its answer: '${r:-none}')"; bad=1; fi
+			done
+		done
+		[ -n "$set" ] && echo "autosaves off in the $w game's memory (console setini, no ini file written):$set"
+	done
+	return $bad
+}
 VM_GAME=${VM_GAME:-C:/Program Files (x86)/Steam/steamapps/common/Fallout 4}   # the VM game's install folder (scp form)
