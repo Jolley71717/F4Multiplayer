@@ -4327,8 +4327,8 @@ written again.
 | `BkIni`, `BkList`, `BkCopy`, `BkDone` | `backup.sh save`: the ini and session files, then `saves_save` for each machine (list, copy, hashes; "NOT usable" on a mismatch) |
 | `Start` | `rig_start` (`guard.sh`): the lock, the tunnel, `rig_autosave_off both` |
 | `OffAfter` | `_autosave_off_after` (`steps.sh`), `repro_autosave_off` (`repro/lib.sh`) after a game a step started |
-| `RunSave` | `steps.sh`'s `step_churn` (`dc $hopper "console save f4mpchurn"`, 3023 on next-1.0; the hopper is the host half the time), the shared workshop's `console save ${SWS_SAVE}_host` (3422), and the VM's named saves |
-| `RunRemove` | `steps.sh`'s encounter-fight, `_e_save_rm` (6867 on next-1.0): the save `f4mpencf` it wrote deleted with its co-save, `rm -f` in the host's Saves folder or `Remove-Item` on the VM |
+| `RunSave` | `steps.sh`'s `step_churn` (`dc $hopper "console save f4mpchurn"`, 3034 on next-1.0; the hopper is the host half the time), the shared workshop's `console save ${SWS_SAVE}_host` (3433), and the VM's named saves |
+| `RunRemove` | `steps.sh`'s encounter-fight, `_e_save_rm` (6878 on next-1.0): the save `f4mpencf` it wrote deleted with its co-save, `rm -f` in the host's Saves folder or `Remove-Item` on the VM |
 | `RunIni`, `Restart`, `RunEnd` | a step's rule change in the ini; a restart helper or `rig.sh join`; the run's end |
 | `Stop` | "stop both games before restore", done or forgotten (`StopFirst`) |
 | `RsIni`, `RsList`, `RsMove`, `RsPut` | `backup.sh restore`: the files, then `saves_restore_vm` (with `RestoreDeletes`, a restore that deletes what PR 914's moves aside: not the script, a check of `NewKept`) |
