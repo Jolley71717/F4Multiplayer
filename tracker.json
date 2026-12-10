@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T00:03:28+00:00",
+ "updated": "2026-12-10T00:07:19+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2011,8 +2011,8 @@
    "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "PR 907: weapons and armor put in a chest players built now reach the friend when container gifts are on. Waiting for review and a game test.",
+   "stage": 3,
+   "note": "Done in a PR and reviewed; a game test is next",
    "pr": 907
   },
   {
