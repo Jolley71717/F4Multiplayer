@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T02:53:23+00:00",
+ "updated": "2026-12-10T03:06:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2222,6 +2222,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 835
+  },
+  {
+   "id": "bj4jf",
+   "title": "GitHub: the review-label and vet-label workflows fail to start (startup_failure) on every PR event since about 2026-12-02 22:00",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "blbnw",
@@ -6084,7 +6092,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "PR 901: the hook it used runs every frame, so normal drops were treated as leaving; being reworked.",
+   "note": "Reworked: acts only when a move is really queued; reviewed, waits for the rig",
    "pr": 901
   },
   {
