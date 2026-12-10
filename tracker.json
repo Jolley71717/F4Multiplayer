@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T01:29:32+00:00",
+ "updated": "2026-12-10T01:37:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1201,8 +1201,9 @@
    "title": "NPC takeover undoes the old runner's unshared blows (grenade then shot, or runner through a door)",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Model corrected to the code: not a bug as modelled; narrow case left"
+   "stage": 3,
+   "note": "Fixed in a PR and reviewed; a game test is next",
+   "pr": 908
   },
   {
    "id": "66v4",
@@ -5897,6 +5898,14 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 789
+  },
+  {
+   "id": "uvzd9",
+   "title": "A grenade's blast can be lost in both games when the shooter's shot takes the NPC over first and the old runner's health report arrives before the takeover answer",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found by a model check: in a rare timing, a grenade's damage can be lost when another player takes over the enemy."
   },
   {
    "id": "uyru",
