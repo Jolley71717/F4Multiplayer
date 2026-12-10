@@ -254,6 +254,17 @@ namespace ProtocolSamples
 			talking.menu = MenuKind::kTalking;
 			talking.talkingTo = REF_A;
 			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
+			// Riding a vertibird every game has (a plugin's), and one their game shares as a spawn while in power armor.
+			PlayerStatus riding{ 3, 0x0001D5E0, 0, 87, 42 };
+			riding.ride = Ride{ .vehicle = REF_A, .race = 0x000D77E3, .x = 61.0f, .y = -12.0f, .z = 140.0f };
+			s.push_back({ "PlayerStatus(ride)", Encode(riding, type), D(DecodePlayerStatus) });
+			PlayerStatus ridingInArmor{ 3, 0x0001D5E0, 0, 87, 42, false, false, false, true, 0x0017F6E4 };
+			ridingInArmor.ride = Ride{ .vehicle = RUNTIME_REF, .race = 0x000D77E3, .x = -61.0f, .y = 0.0f, .z = 140.0f };
+			s.push_back({ "PlayerStatus(ride, armor)", Encode(ridingInArmor, type), D(DecodePlayerStatus) });
+			// Riding a bird a quest's alias made in each game's run.
+			PlayerStatus ridingFlight{ 3, 0x0001D5E0, 0, 87, 42 };
+			ridingFlight.ride = Ride{ .race = 0x000D77E3, .x = 61.0f, .y = -12.0f, .z = 140.0f, .quest = REF_A, .alias = 7 };
+			s.push_back({ "PlayerStatus(ride, quest alias)", Encode(ridingFlight, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
 			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3 }, type), D(DecodeWorldTime) });

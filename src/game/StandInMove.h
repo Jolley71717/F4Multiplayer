@@ -97,6 +97,17 @@ namespace StandInMove
 		return a_mode != Mode::kLet && a_placedByUs && !a_aiAllowed;
 	}
 
+	// The mode a puppet is held in: a_mode, or all held (kAll) while it rides an actor for its friend (StandInRide.h: a
+	// vertibird). A rider is put at its spot in the vehicle every update, and that spot's height is its height: there is no
+	// ground of ours under a flying bird for the engine's vertical part to keep it on, and its friend's states never say they
+	// are in the air (a seated player is not), so held in the air (kAir) let the character controller's fall drop it under
+	// its seat between two of our updates on every frame of the flight, the jump's flicker above. Let through (kLet, the dev
+	// switch) stays let through.
+	[[nodiscard]] inline Mode ModeFor(Mode a_mode, bool a_riding)
+	{
+		return a_riding && a_mode != Mode::kLet ? Mode::kAll : a_mode;
+	}
+
 	// The delta the engine is let apply to a puppet it is held from (Holds) in a_mode: all of it (kLet), only its vertical part
 	// (kHold, and kAir on the ground), or none (kAll, and kAir with a_airborne: Air::Airborne). One it is not held from gets all
 	// of it: Kept(asked, Mode::kLet).

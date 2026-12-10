@@ -5,6 +5,7 @@
 #include "game/MotionDrive.h"
 #include "game/MotionPath.h"
 #include "game/StandInMove.h"
+#include "game/StandInRide.h"
 
 // Puppets are actors driven entirely by us: remote players' stand-ins, and NPCs whose AI runs in
 // another player's game. Their AI update is replaced with the engine's no-AI update, and their
@@ -39,6 +40,29 @@ namespace Puppets
 		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
 		// (into or out of its power armor frame) is not blended across the swap.
 		bool place = false;
+		// A stand-in whose friend rides an actor (a vertibird; StandInRide.h): put at its spot every update with its legs
+		// still, never in the air, jumping or swimming, whatever speed and flags this motion carries.
+		bool riding = false;
+		// ... in our own copy of that actor: at a_local in its frame, the frame's place taken from the copy's own placing at
+		// the same moment when it is a puppet too (our copy of a friend's vertibird, mirrored), so the two go together.
+		// RemotePlayers' position above stands for a vehicle that is no puppet. The vehicle's address is only a key.
+		struct Mount
+		{
+			const RE::Actor*   vehicle = nullptr;
+			std::uint32_t      vehicleId = 0;
+			RE::ObjectRefHandle handle;  // ... to read one that is no puppet (our own game's bird) where it is now
+			StandInRide::Frame frame;  // its 3D's, as RemotePlayers last read it: the rotation and scale are used
+			StandInRide::Vec   local;
+			// Seated in a seat of it (StandInRideSeat.h): a_local is that seat's own spot in it, and the stand-in is kept there,
+			// turned seatYaw from the vehicle's heading, while it is held in that seat. Not seated: a_local is its friend's spot,
+			// where it is kept while it is held on its way in.
+			bool  seated = false;
+			float seatYaw = 0.0f;
+			// ... and its seat does not carry it there itself (RemotePlayers found it off that spot: StandInRideSeat::Carry), so
+			// it is put there each update. Left to the engine's seat until then.
+			bool carry = false;
+		};
+		std::optional<Mount> mount;
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
@@ -338,11 +362,20 @@ namespace Puppets
 		kActivate,  // the furniture activated by it (the console's activate, no OnActivate script), as an NPC uses one
 	};
 	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It takes a frame or more: see FurnitureOf.
-	// False if it could not be asked.
+	// False if it could not be asked. An actor (a vertibird: StandInRideSeat) is snapped into only, as the game's own scripts
+	// put passengers in one; it is never activated by the puppet.
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way);
 
+	// What the engine answered the puppet's last SnapIntoInteraction (Enter, kSnap: true when it took the actor into the
+	// furniture or onto the mount), once the VM has run it; nothing until then, or once taken. Each answer is taken once.
+	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor);
+
+	// Drops any answer kept for the puppet of that form ID (it goes: a new one may be given the same ID).
+	void ForgetSnapAnswer(std::uint32_t a_actor);
+
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's
-	// copy walks off), and lets go of it (Hold). False if it was in none.
+	// copy walks off), and lets go of it (Hold). False if it was in none. A seat on an actor (a vertibird's) is left only by
+	// a stand-in, which only StandInRideSeat puts there; a mirrored NPC in one is its owner's game's.
 	bool StandUp(RE::Actor* a_actor);
 
 	// The furniture an actor uses (sits or lies on, works at, or still holds getting off it), or null.

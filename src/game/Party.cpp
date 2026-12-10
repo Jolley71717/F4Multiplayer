@@ -32,10 +32,14 @@
 #include "game/OpenMenus.h"
 #include "game/PingRules.h"
 #include "game/QuestRewards.h"
+#include "game/OwnAction.h"
+#include "game/QuestActors.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
 #include "game/StageRules.h"
+#include "game/Spawns.h"
+#include "game/StandInRide.h"
 #include "game/StandInSeat.h"
 #include "game/Story.h"
 #include "game/WorldSync.h"
@@ -612,6 +616,118 @@ namespace Party
 			return own;
 		}
 
+		static_assert(StandInRide::FILL_CREATED == QuestActors::FILL_CREATED && StandInRide::FILL_EXTERNAL == QuestActors::FILL_EXTERNAL);
+
+		// The actor our player rides in a seat on (a vertibird), as StandInRide::Tell takes it.
+		StandInRide::Own OwnRideOf(RE::PlayerCharacter* a_player)
+		{
+			StandInRide::Own own{ .sitState = static_cast<std::int32_t>(a_player->DoGetSitSleepState()) };
+			const auto       middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			const auto       seat = middle ? middle->occupiedFurniture.get() : nullptr;
+			const auto       vehicle = seat && !seat->IsDeleted() ? seat->As<RE::Actor>() : nullptr;
+			if (!vehicle) {
+				return own;
+			}
+			own.found = true;
+			own.actor = true;
+			own.ref = vehicle->GetFormID();
+			// One our game made: the spawn id it is shared under, or that our copy of a friend's is of (none while ours is
+			// shared with nobody).
+			own.spawnId = Protocol::IsShareableRef(own.ref) ? 0 : Spawns::IdOf(own.ref);
+			own.race = vehicle->race ? vehicle->race->GetFormID() : 0;
+			// One our game made: the quest alias that names it to friends whose own run of that quest made theirs (a quest
+			// flight's, as Shadow of Steel's alias 7), whether or not our game also shares it as a spawn (a quest's bird that
+			// fights is shared as one, and a friend's game then has our copy of it beside its own). Picked by rank, never the
+			// first the engine lists: the list changes as scripts fill other quests' aliases with the bird mid-flight
+			// (Automatron's LastPlayerVertibird, an external alias, once it is airborne), and the name must not.
+			if (!Protocol::IsShareableRef(own.ref) && vehicle->extraList) {
+				if (const auto aliases = vehicle->extraList->GetByType<RE::ExtraAliasInstanceArray>()) {
+					// Read under the list's lock; the quests are asked about after it (QuestSync's own reads).
+					std::vector<std::pair<const RE::TESQuest*, StandInRide::AliasHold>> read;
+					{
+						const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+						read.reserve(aliases->aliasArray.size());
+						for (const auto& entry : aliases->aliasArray) {
+							if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest) {
+								read.emplace_back(entry.quest, StandInRide::AliasHold{ .quest = entry.quest->GetFormID(), .alias = entry.alias->aliasID, .fill = entry.alias->fillType });
+							}
+						}
+					}
+					std::vector<StandInRide::AliasHold> holds;
+					holds.reserve(read.size());
+					for (auto& [quest, hold] : read) {
+						hold.running = (quest->data.flags & QuestActors::QUEST_RUNNING) != 0;
+						hold.shared = QuestSync::SharesHere(quest);
+						hold.ride = std::ranges::any_of(OwnAction::ROWS, [&](const OwnAction::Row& a_row) {
+							return a_row.file == StageRules::File::kFallout4 && a_row.quest == hold.quest && a_row.ride == hold.alias;
+						});
+						holds.push_back(hold);
+					}
+					if (const auto pick = StandInRide::PickAlias(holds)) {
+						own.quest = pick->quest;
+						own.alias = static_cast<std::uint16_t>(pick->alias);
+					}
+				}
+			}
+			// Its frame: its 3D's turn and scale about its own position (which friends' copies are placed by).
+			if (const auto root = vehicle->Get3D()) {
+				own.vehicle = StandInRide::FrameOf(root->world);
+				own.vehicle->translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+			}
+			own.at = { a_player->data.location.x, a_player->data.location.y, a_player->data.location.z };
+			return own;
+		}
+
+		// Said once each time our ride starts, ends or changes vehicle: what friends are told, and the sit state it was read in.
+		std::optional<Protocol::Ride> loggedRide;
+
+		void LogRide(const std::optional<Protocol::Ride>& a_ride, const StandInRide::Own& a_own)
+		{
+			const bool same = a_ride.has_value() == loggedRide.has_value() && (!a_ride || (a_ride->vehicle == loggedRide->vehicle && a_ride->quest == loggedRide->quest && a_ride->alias == loggedRide->alias));
+			if (same) {
+				return;
+			}
+			loggedRide = a_ride;
+			if (a_ride) {
+				REX::INFO("Party: we ride {:08X} (race {:08X}, sit state {}, spawn {:08X}, quest {:08X} alias {}, 3D {}); friends are told vehicle {:08X} quest {:08X} alias {} at ({:.0f},{:.0f},{:.0f}) in it{}", a_own.ref, a_own.race, a_own.sitState,
+					a_own.spawnId, a_own.quest, a_own.alias, a_own.vehicle.has_value(), a_ride->vehicle, a_ride->quest, a_ride->alias, a_ride->x, a_ride->y, a_ride->z,
+					!a_ride->Named() ? " (nothing they can have: they see us ride at our own spot)" : "");
+			} else {
+				REX::INFO("Party: we ride nothing now (sit state {})", a_own.sitState);
+			}
+		}
+
+		// What the engine plays on our player while it rides, said once for each sit state it reaches on the ride: the seat
+		// (the vehicle's furniture marker) and the idles. A rider's pose comes from the vehicle's own furniture graph, which
+		// the engine swaps in only for an actor in that vehicle's seat; this is what a stand-in would need to show the same.
+		std::int32_t loggedRideSit = -1;
+
+		void LogRidePose(RE::PlayerCharacter* a_player, bool a_rides, std::int32_t a_sitState)
+		{
+			if (!a_rides) {
+				loggedRideSit = -1;
+				return;
+			}
+			if (a_sitState == loggedRideSit) {
+				return;
+			}
+			loggedRideSit = a_sitState;
+			const auto middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			if (!middle) {
+				return;
+			}
+			const auto idleText = [](const RE::TESIdleForm* a_idle) {
+				if (!a_idle) {
+					return std::string{ "none" };
+				}
+				const char* name = a_idle->formEditorID.c_str();
+				const char* event = a_idle->animEventName.c_str();
+				return std::format("{:08X} {} ev={}", a_idle->GetFormID(), name ? name : "", event ? event : "");
+			};
+			REX::INFO("Party: riding at sit state {}: marker {} (occupied {}), idle {}, last idle {}", a_sitState, middle->currentFurnitureMarkerID, middle->occupiedFurnitureMarkerID,
+				idleText(middle->currentIdle), idleText(middle->lastIdlePlayed));
+		}
+
 		std::optional<Protocol::PlayerStatus> SampleStatus()
 		{
 			const auto player = Player();
@@ -684,6 +800,14 @@ namespace Party
 			status.lends = Config::Get().lendPowerArmor;
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
 			status.seat = StandInSeat::Tell(OwnSeatOf(player, status.powerArmor));
+			// The vertibird we ride (a seat on an actor, which is never a seat above), in power armor or out of it: friends
+			// show our stand-in riding with us instead of walking through the air beside it.
+			if (!status.seat) {
+				const auto rideOwn = OwnRideOf(player);
+				status.ride = StandInRide::Tell(rideOwn);
+				LogRide(status.ride, rideOwn);
+				LogRidePose(player, status.ride.has_value(), rideOwn.sitState);
+			}
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);
 			}
@@ -1260,6 +1384,7 @@ namespace Party
 		RemotePlayers::SetMenu(a_status.playerId, a_status.menu);
 		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
 		RemotePlayers::SetSeat(a_status.playerId, a_status.seat);
+		RemotePlayers::SetRide(a_status.playerId, a_status.ride);
 		RemotePlayers::SetHealth(a_status.playerId, a_status.health, a_status.downed);
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
 	}

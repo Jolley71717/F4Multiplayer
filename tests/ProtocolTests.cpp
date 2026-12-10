@@ -1176,7 +1176,7 @@ TEST("protocol: PlayerStatus reads only the flag bits it knows")
 	w.U32(3);
 	w.U8(50);
 	w.U16(10);
-	w.U8(0xCE);  // opening set, downed clear, unknown bits set (bit 4, a parked frame, and bit 5, a seat, would have their fields follow)
+	w.U8(0x4E);  // opening set, downed clear, the others set whose fields need no bytes (bit 4, a parked frame, bit 5, a seat, and bit 7, a ride (1.0), would have theirs follow)
 	w.U32(0);  // no frame
 	w.U32(0);  // no frame reference
 	w.U8(MenuKind::kNone);
@@ -1188,6 +1188,8 @@ TEST("protocol: PlayerStatus reads only the flag bits it knows")
 	CHECK(!out->downed);
 	CHECK(out->opening);
 	CHECK(out->powerArmor);  // bit 3 is power armor now
+	CHECK(out->lends);  // bit 6
+	CHECK(!out->ride);
 }
 
 TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refuses a kind it doesn't know")
