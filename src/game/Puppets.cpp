@@ -1698,8 +1698,10 @@ namespace Puppets
 					mirror = entry->kind == Kind::kNpc;
 					const auto now = std::chrono::steady_clock::now();
 					const bool aiAllowed = now < entry->aiUntil;
-					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
-					kept = StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet, entry->air.Airborne(now));
+					// A rider (Motion::riding) is held whole: its height is its spot in the vehicle (StandInMove::ModeFor).
+					const auto heldIn = StandInMove::ModeFor(mode, entry->target.riding);
+					hold = StandInMove::Holds(heldIn, entry->putLast, aiAllowed);
+					kept = StandInMove::Kept(asked, hold ? heldIn : StandInMove::Mode::kLet, entry->air.Airborne(now));
 					entry->engineTally.Add(asked, kept);
 					if (StandInMove::FeedsBack(entry->fed.has_value(), aiAllowed, entry->held, false)) {
 						fed = entry->fed;

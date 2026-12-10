@@ -309,7 +309,10 @@
   holds the vertical part only while the friend is off the ground by their states (`kInAir`, sent by every build: a jump,
   a fall) and for 150 ms after (`StandInMove::Air`: the flags are read from the state after the drawn moment, up to 50 ms
   ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
-  footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
+  footing ours. A stand-in riding an actor (a vertibird: `StandInRide.h`) is held whole in every mode but `let`
+  (`StandInMove::ModeFor`): its height is its spot in the vehicle, there is no ground of ours under a flying bird, and a
+  seated friend is never in the air by their states, so `air` let the controller drop it under its seat every frame.
+  A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
@@ -5227,7 +5230,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai] [passenger|slot1|slot2|copilot]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask; a seat's name, on a vertibird, gives the puppet that seat's keyword
   first), `seat <puppet> stand|hold|free`.
-- Riding an actor (`StandInRide.h`; 0.25.0): a player the engine seats on an actor (a vertibird, as a passenger or on
+- Riding an actor (`StandInRide.h`; 1.0): a player the engine seats on an actor (a vertibird, as a passenger or on
   its door gun; the furniture it names is that actor) is no seat above, so their stand-in used to follow their spot as
   any other: its legs walked at the bird's speed and it fell between frames, in mid-air beside the bird (GitHub #677).
   Their status now names the ride (`PlayerStatus::ride`, last on the wire, a flag bit of its own; in power armor too,
@@ -5236,7 +5239,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   3D's rotation and scale about its position, to the unit, so a rider sitting still sends no new status however the
   bird turns). Getting off (want-to-stand) ends it. While it lasts the stand-in rides: put at its spot every update
   with no locomotion (speed and direction 0), never in the air, jumping or swimming (`StandInRide::RideFlags`), aimed
-  and drawn as ever (a rider shoots from the door), no stride check for its frame's legs and no hold check. Where our
+  and drawn as ever (a rider shoots from the door), no stride check for its frame's legs and no hold check, and none of the
+  engine's own movement of it between our updates, its fall included (`StandInMove::ModeFor`). Where our
   game has that actor too (our copy of their spawn, or the plugin's reference), loaded, in the stand-in's cell or
   worldspace, of the race they named, and their spot in its frame within 1024 units of the spot their states give
   (kept while within 2048), the stand-in rides at that spot in our actor's frame (`Puppets::Motion::Mount`): the
@@ -5265,7 +5269,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Riding standing, the stand-in shows its own standing pose with its legs still, not the engine's passenger pose: that
   comes from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps
   in only for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs
-  the seat's marker and idles at each sit state of a ride (`Party: riding at sit state`).
+  the seat's marker and idles at each sit state of a ride (`Party: riding at sit state`). A player rides a vertibird at
+  its door gun (every player carries `p-AttachGunner`, below), standing at the gun, so at the rider's own spot a still,
+  standing stand-in is their pose but for the gun in its hands; a seated pose there would be wrong. No chair or other
+  furniture is put in the bird to sit a stand-in in: a passenger seat is only shown by the bird's own seat (below).
 - Seated in our copy (`StandInRideSeat.h`; no wire change): while our own player rides the very actor the friend's
   stand-in rides in (`StandInRide::Why::kInOurCopy`), the stand-in is put in a seat of it through the engine's own
   furniture path, so it takes the passenger pose. The way in is Papyrus `Actor.SnapIntoInteraction` on the actor, the
@@ -5293,7 +5300,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   holds is taken back and another chosen. Never from under a seated rider (`StandInRideSeat::SeatKeys`): taken back
   while the stand-in is still in a bird (seated, or being let out a frame or more after it was told to stand), the
   keyword is owed and stays on it, its seat given to nobody else, until the engine has it out; a stand-in deleted keeps
-  it (it goes with the reference). With none free it is not
+  it (it goes with the reference). The next rig run (2026-11-29) still saw the engine answer every snap false (`no seat
+  for it`), for the passenger seat, slot 1, slot 2 and the copilot's alike, keyword and all: why is not known yet, and
+  until it is, the stand-in rides standing beside us after its 3 snaps (below). With none free it is not
   sent in (`every seat of it is somebody's`) and rides standing beside us. The log names the seat given and the seats
   aboard (`given seat p-AttachPassenger and sent into it ...; aboard hold: p-AttachGunner p-AttachSlot1 p-AttachPilot`),
   and what the engine answered the snap (`the engine answered its SnapIntoInteraction true|false`). Never our player's

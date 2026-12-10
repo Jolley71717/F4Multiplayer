@@ -2524,7 +2524,7 @@ namespace Protocol
 		}
 	};
 
-	// The actor a player rides in a seat on (0.25.0): a vertibird, as a passenger or on its door gun, or anything else the
+	// The actor a player rides in a seat on (1.0): a vertibird, as a passenger or on its door gun, or anything else the
 	// engine seats a player on an actor for. Their stand-in rides there in friends' games, its legs still and never falling,
 	// instead of walking through the air beside it (src/game/StandInRide.h): in the friend's own copy of that actor when
 	// there is one where theirs flies, else at the rider's own spot.
@@ -2600,7 +2600,7 @@ namespace Protocol
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
 		std::optional<Seat> seat;
-		// The actor they ride in a seat on (a vertibird; 0.25.0), in power armor or out of it; never with a seat. Last on the
+		// The actor they ride in a seat on (a vertibird; 1.0), in power armor or out of it; never with a seat. Last on the
 		// wire, after talkingTo.
 		std::optional<Ride> ride;
 		// The menu they are in (MenuKind; protocol 48).
@@ -6838,7 +6838,7 @@ namespace Protocol
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
 		w.U32(a_msg.talkingTo);  // protocol 86
-		if (a_msg.ride) {        // 0.25.0
+		if (a_msg.ride) {        // 1.0
 			const auto& ride = *a_msg.ride;
 			w.U32(ride.vehicle);
 			w.U32(ride.race);

@@ -1176,7 +1176,7 @@ TEST("protocol: PlayerStatus reads only the flag bits it knows")
 	w.U32(3);
 	w.U8(50);
 	w.U16(10);
-	w.U8(0x4E);  // opening set, downed clear, the others set whose fields need no bytes (bit 4, a parked frame, bit 5, a seat, and bit 7, a ride (0.25.0), would have theirs follow)
+	w.U8(0x4E);  // opening set, downed clear, the others set whose fields need no bytes (bit 4, a parked frame, bit 5, a seat, and bit 7, a ride (1.0), would have theirs follow)
 	w.U32(0);  // no frame
 	w.U32(0);  // no frame reference
 	w.U8(MenuKind::kNone);
