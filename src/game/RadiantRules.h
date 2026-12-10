@@ -554,8 +554,12 @@ namespace RadiantRules
 	// Its own 0 rolls again as the run starts there (the start-up stage, queued by the start, writes the variable more than
 	// once as it places its enemies), so a friend's 11 (FACTION_STAGES) is held until the variable has held the owner's
 	// faction for FACTION_SETTLE with its 0 done (FactionReady), or FACTION_LIMIT at most (then set all the same, warned): a
-	// run joined after its 11 comes with its 0 and 11 at once. A run sent with no faction (one this game can't name, or an
-	// owner's game whose variable is empty) leaves the friend's own as it is.
+	// run joined after its 11 comes with its 0 and 11 at once. The friend's own roll never wins in a run it follows: a run
+	// sent with no faction (the owner's variable empty: plain raiders, whose crime faction is none; or one this game can't
+	// name, left out on the way), or with one this game doesn't take (TakesFaction), writes None into the friend's variable
+	// (FactionTarget), so its 11 turns nobody on its player, as the owner's 11 turned nobody on theirs. The rig saw it
+	// (2026-12-10): the host's raiders with no faction, the friend's own roll the Brotherhood, its attackers removed, and
+	// its 11 would have turned the Brotherhood on the friend's player for good.
 	inline constexpr std::string_view FACTION_SCRIPT = "DLC04:DLC04_RQ_QuestScript";
 	inline constexpr std::string_view FACTION_VARIABLE = "EnemyCrimeFaction";
 	inline constexpr std::uint16_t    FACTION_ROLLED = 0;  // the cache jobs' start-up stage, which rolls it
@@ -614,10 +618,17 @@ namespace RadiantRules
 	// file (a_local: its file and form ID there; none for a mod's, or no faction), never one of FACTION_REFUSED, and one
 	// of the RQ manager's enemy associations in this game (a_allowed: the AssociatedFaction of each of
 	// DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang; empty when it couldn't be read, and then
-	// none is taken: this game's own roll stands, as before 1.0).
+	// none is taken). One not taken is written as None (FactionTarget), never left to this game's own roll.
 	inline bool TakesFaction(std::optional<Filed> a_local, std::uint32_t a_faction, std::span<const std::uint32_t> a_allowed)
 	{
 		return a_faction != 0 && a_local && !std::ranges::contains(FACTION_REFUSED, *a_local) && std::ranges::contains(a_allowed, a_faction);
+	}
+
+	// What a friend's game writes into its script for the owner's faction it follows (a_sent: the run's, 0 for none): the
+	// owner's where this game takes it (a_taken: TakesFaction), else None (0). Never this game's own roll.
+	inline std::uint32_t FactionTarget(std::uint32_t a_sent, bool a_taken)
+	{
+		return a_sent != 0 && a_taken ? a_sent : 0u;
 	}
 
 	// A stage done here is reported as the run's owner's (a_ours: the run is this game's) only while this game doesn't
@@ -2032,10 +2043,11 @@ namespace RadiantRules
 		{
 			std::uint32_t quest = 0;
 			Run           run;
-			std::uint32_t faction = 0;
-			Time          since{};  // heard, or last found otherwise here and written
-			bool          checked = false;     // TakesFaction asked (once, as it is first to be written)
-			bool          unwritable = false;  // refused, or no variable here: this game's own roll stands
+			std::uint32_t faction = 0;  // the owner's, as their start sent it: 0 for none
+			Time          since{};      // heard, or last found otherwise here and written
+			bool          checked = false;     // TakesFaction asked (once, as it is first to be written): target set
+			std::uint32_t target = 0;          // what is written here (FactionTarget): the owner's, or None
+			bool          unwritable = false;  // no such variable here: nothing to write, nothing of it read here either
 			bool          logged = false;
 		};
 
@@ -2048,13 +2060,11 @@ namespace RadiantRules
 			std::vector<std::pair<std::uint16_t, bool>> stages;  // in the order they came, each with whether it came live
 		};
 
-		// A friend's start of the quest heard with a faction (0: none, nothing kept). Kept for that run alone: another run's
-		// of the quest (the one this game follows) is never touched. The same faction heard again keeps its time.
+		// A friend's start of a quest that carries its faction (SendsFaction) heard, with the faction it names (0: none, which
+		// is kept too: written as None). Kept for that run alone: another run's of the quest (the one this game follows) is
+		// never touched. The same faction heard again keeps its time; another is checked and written afresh.
 		void Heard(std::uint32_t a_quest, const Run& a_run, std::uint32_t a_faction, Time a_now)
 		{
-			if (a_faction == 0) {
-				return;
-			}
 			if (const auto want = Find(a_quest, a_run)) {
 				if (want->faction != a_faction) {
 					*want = Want{ a_quest, a_run, a_faction, a_now };
@@ -2062,6 +2072,16 @@ namespace RadiantRules
 				return;
 			}
 			wants.push_back(Want{ a_quest, a_run, a_faction, a_now });
+		}
+
+		// The want of a run this game follows, made as none (written as None) where its start was never heard with one (a
+		// save's run taken back before its start came again): the friend's own roll never stands in a run it follows.
+		Want& Ensure(std::uint32_t a_quest, const Run& a_run, Time a_now)
+		{
+			if (const auto want = Find(a_quest, a_run)) {
+				return *want;
+			}
+			return wants.emplace_back(Want{ a_quest, a_run, 0, a_now });
 		}
 
 		// The want written into this game's script of the quest: that of the run this game follows (a_followed: none when
@@ -2077,7 +2097,9 @@ namespace RadiantRules
 		// Whether a friend's stage of a run shared here is held (and held now: set later, in order, by Release): behind a
 		// hold of the same quest whose run the book shares with this one (a_sameInstance: Book::RunsOf, the run sent again
 		// under a new number among them), or, as a stage that reads the faction (a_readsFaction) of the run this game
-		// follows (a_followed), held for that run's want while it may still be written.
+		// follows (a_followed), held for that run's want (made as none if its start named none: Ensure) until what it writes
+		// holds here: the owner's faction or None, never this game's own roll. Not where the variable can't be written here
+		// (unwritable: the script has none, so its stage reads none either).
 		bool HoldStage(std::uint32_t a_quest, const Run& a_run, std::uint16_t a_stage, bool a_live, std::uint32_t a_from, bool a_readsFaction,
 			bool a_followed, std::span<const Run> a_sameInstance, Time a_now)
 		{
@@ -2087,8 +2109,7 @@ namespace RadiantRules
 					return true;
 				}
 			}
-			const auto want = Find(a_quest, a_run);
-			if (!a_readsFaction || !a_followed || !want || want->unwritable) {
+			if (!a_readsFaction || !a_followed || Ensure(a_quest, a_run, a_now).unwritable) {
 				return false;
 			}
 			holds.push_back(Hold{ a_quest, a_run, a_from, a_now, { { a_stage, a_live } } });

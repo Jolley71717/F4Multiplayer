@@ -3352,11 +3352,63 @@ TEST("radiants: a cache job's enemy faction is written only for the friend's run
 		book.Heard(QUEST, two, TWO_FACTION, t0);
 		CHECK(book.Writes(QUEST, two, {}) == nullptr);
 	}
-	// A start with no faction keeps nothing.
+	// A start with no faction (the owner's raiders have none) is kept too: None is what the run followed writes.
 	{
 		FactionBook book;
 		book.Heard(QUEST, two, 0, t0);
-		CHECK(book.Wants().empty());
+		REQUIRE(book.Wants().size() == 1);
+		const auto written = book.Writes(QUEST, two, std::vector<Run>{ two });
+		REQUIRE(written != nullptr);
+		CHECK(written->faction == 0u);
+		// Its 11 is held until None holds here, as any faction's.
+		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
+	}
+}
+
+TEST("radiants: a friend's game following a cache job never lets its own roll stand: the owner's faction where taken, else None")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	const Time              t0{};
+	const Run               two{ 2, 7 };
+	// What is written: the owner's faction where this game takes it; None where the owner's had none, or this game doesn't
+	// take it (refused, not among the manager's, a mod's): never a roll of this game's own.
+	CHECK(FactionTarget(GUNNERS, true) == GUNNERS);
+	CHECK(FactionTarget(GUNNERS, false) == 0u);
+	CHECK(FactionTarget(0, false) == 0u);
+	CHECK(FactionTarget(0, true) == 0u);
+	// The rig's case: the host's raiders with no crime faction, the friend's own roll the Brotherhood: None is written.
+	CHECK(FactionTarget(0, TakesFaction(std::nullopt, 0, std::vector<std::uint32_t>{ 0x0005DE41 })) == 0u);
+	// A faction refused (the Brotherhood is a main faction, FACTION_REFUSED) is written as None, not left to the roll.
+	CHECK(FactionTarget(0x0005DE41, TakesFaction(Filed{ 0, 0x05DE41 }, 0x0005DE41, std::vector<std::uint32_t>{ 0x0005DE41 })) == 0u);
+	CHECK(FactionTarget(GUNNERS, TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, std::vector<std::uint32_t>{ GUNNERS })) == GUNNERS);
+
+	// A run followed whose start was never heard here (a save's run taken back first): a none want is made for it.
+	{
+		FactionBook book;
+		auto&       made = book.Ensure(QUEST, two, t0);
+		CHECK(made.faction == 0u);
+		CHECK(!made.checked);
+		CHECK(book.Writes(QUEST, two, std::vector<Run>{ two }) == &made);
+		// Heard later with the owner's faction: that one, checked afresh.
+		book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 1 });
+		CHECK(book.Find(QUEST, two)->faction == GUNNERS);
+		// Ensure never overwrites what was heard.
+		book.Find(QUEST, two)->checked = true;
+		CHECK(book.Ensure(QUEST, two, t0 + std::chrono::seconds{ 2 }).faction == GUNNERS);
+		CHECK(book.Find(QUEST, two)->checked);
+		CHECK(book.Wants().size() == 1);
+	}
+	// The 11 of a run followed is held even with nothing heard: a want for None is made on the way.
+	{
+		FactionBook book;
+		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
+		REQUIRE(book.Find(QUEST, two) != nullptr);
+		CHECK(book.Find(QUEST, two)->faction == 0u);
+		// Not for a run not followed: nothing made, nothing held.
+		CHECK(!book.HoldStage(QUEST, Run{ 3, 9 }, 11, true, 3, true, false, std::vector<Run>{ Run{ 3, 9 } }, t0));
+		CHECK(book.Find(QUEST, Run{ 3, 9 }) == nullptr);
 	}
 }
 
@@ -3387,7 +3439,7 @@ TEST("radiants: a friend's cache job stages held for the faction are kept by run
 	CHECK(book.HoldCount() == 0);
 	// A stage that reads no faction, with no hold waiting: set as it comes.
 	CHECK(!book.HoldStage(QUEST, again, 100, false, 2, false, true, both, t0));
-	// A faction refused here (unwritable): its 11 isn't held.
+	// No variable here to write (unwritable: the script has none, so its 11 reads none either): its 11 isn't held.
 	book.Find(QUEST, first)->unwritable = true;
 	CHECK(!book.HoldStage(QUEST, first, 11, false, 2, true, true, both, t0));
 	// A run heard no more takes its hold with it, given back to say so.
