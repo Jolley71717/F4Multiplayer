@@ -22,14 +22,41 @@
 //
 // And a kill made when it can't land (a loading screen, the copy not loaded yet) was lost for good: the report marks the
 // spawn dead at once (SpawnBook::Theirs::Died), so nothing tried again. Each death waits here until our reference lies
-// dead or is gone, tried again every RETRY_AFTER while it stands loaded in the world, at most TRIES times.
+// dead or is gone, tried again every RETRY_AFTER while it stands loaded in the world, until its budget is spent (GivesUp).
 namespace CopyKill
 {
 	using Clock = std::chrono::steady_clock;
 
-	constexpr auto          RETRY_AFTER = std::chrono::seconds(2);
+	constexpr auto        RETRY_AFTER = std::chrono::seconds(2);
+	constexpr std::size_t MAX = 256;
+
+	// The budget of a death that waits, in tries, wall time and frames all three. It was TRIES tries alone, RETRY_AFTER
+	// apart: 8 s. What the kill waits on is the game's own (a copy knocked down gets up, a fall plays out), which takes
+	// more wall time in a game that runs slow: the host killed its Railroad courser, and the VM's copy (36 ms frames) was
+	// given up after its 4 kills while it lay down, and stood up alive after (rig, 2026-12-08; on 12-03, at full speed,
+	// the 4th try had landed). Now given up only once TRIES tries were made, GIVE_UP_AFTER has passed since the first, and
+	// GIVE_UP_FRAMES frames have looked at it since (only those it could be tried in: in the world, loaded): 20 s in a
+	// game at 30 frames a second or faster, longer in a slower one (21.6 s at 36 ms, 60 s at 100 ms).
 	constexpr std::uint32_t TRIES = 4;
-	constexpr std::size_t   MAX = 256;
+	constexpr auto          GIVE_UP_AFTER = std::chrono::seconds(20);
+	constexpr std::uint32_t GIVE_UP_FRAMES = 600;
+
+	// a_tries: the tries made; a_sinceFirst: the time since the first; a_frames: the frames that looked at it since.
+	constexpr bool GivesUp(std::uint32_t a_tries, Clock::duration a_sinceFirst, std::uint32_t a_frames)
+	{
+		return a_tries >= TRIES && a_sinceFirst >= GIVE_UP_AFTER && a_frames >= GIVE_UP_FRAMES;
+	}
+
+	// A copy that lies down (essential-down or bleeding out: a protected one at the end of its health, which LiesDead
+	// counts as standing) is stood up before its kill (Puppets::StandUpOwnDown), then killed. The console's kill made on
+	// one lying down left it so, as the rig reads (not yet the engine's code): the courser's copy above read dead (down) at
+	// its 4th kill (4 protections lifted in that game), and got up alive later; Wolfgang's copy, knocked down by its first
+	// kill, died to the one made once it had got up (WorldSync, 2026-12-03). Not an essential one (LiesDead: as dead as the
+	// game lets it be).
+	constexpr bool StandsUpForKill(bool a_down, bool a_essential)
+	{
+		return a_down && !a_essential;
+	}
 
 	// A ghost of ours (BlastShield: a friend's explosion went off beside our copy a moment ago) is no actor a kill lands on.
 	// The owner's own grenade killed Wolfgang at Drumlin Diner in their game and reported him dead as he began to fall, 80 ms
@@ -126,7 +153,7 @@ namespace CopyKill
 		kDone,    // dead here, or gone: forgotten
 		kWait,    // not now (out of the world, not loaded, or a try made less than RETRY_AFTER ago)
 		kKill,    // kill it now (a try is counted)
-		kGiveUp,  // TRIES tries left it standing: forgotten (said once, by the caller)
+		kGiveUp,  // its budget (GivesUp) spent, it still stands: forgotten (said once, by the caller)
 	};
 
 	class Book
@@ -168,12 +195,18 @@ namespace CopyKill
 				return Verdict::kWait;
 			}
 			auto& entry = it->second;
-			if (entry.tries > 0 && a_now - entry.triedAt < RETRY_AFTER) {
-				return Verdict::kWait;
+			if (entry.tries > 0) {
+				++entry.frames;
+				if (a_now - entry.triedAt < RETRY_AFTER) {
+					return Verdict::kWait;
+				}
 			}
-			if (entry.tries >= TRIES) {
+			if (GivesUp(entry.tries, a_now - entry.firstAt, entry.frames)) {
 				waiting.erase(it);
 				return Verdict::kGiveUp;
+			}
+			if (entry.tries == 0) {
+				entry.firstAt = a_now;
 			}
 			++entry.tries;
 			entry.triedAt = a_now;
@@ -204,7 +237,9 @@ namespace CopyKill
 		struct Entry
 		{
 			std::uint32_t     tries = 0;
-			Clock::time_point triedAt{};
+			std::uint32_t     frames = 0;  // looked at since the first try, in the world and loaded (GivesUp)
+			Clock::time_point firstAt{};   // the first try
+			Clock::time_point triedAt{};   // the last
 			Whose             whose = Whose::kCopy;
 		};
 		std::unordered_map<std::uint32_t, Entry> waiting;

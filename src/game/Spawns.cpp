@@ -473,6 +473,7 @@ namespace Spawns
 		// own one a friend killed first. Kills made, protections lifted for them, and deaths that never landed.
 		CopyKill::Book pendingKills;
 		std::uint32_t  killsTried = 0, protectionsLifted = 0, killsGivenUp = 0;
+		std::uint32_t  killsStoodUp = 0;  // kills of one lying down, stood up first (CopyKill::StandsUpForKill)
 		std::uint32_t  endlessKept = 0;  // deaths of friends' copies of ours, whose health has no end here: it stands (ApplyDeath)
 		std::uint32_t  ownKept = 0;      // ... and of ours a player didn't kill there, protected or essential here (CopyKill::ForOwnDeath)
 
@@ -503,8 +504,9 @@ namespace Spawns
 			const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);
 			const bool there = actor && !actor->IsDeleted();
 			const bool essential = there && WorldSync::IsEssential(actor);
-			// Knocked down is not dead (CopyKill::LiesDead): it is killed all the same.
-			const bool down = there && SessionDeaths::GetsUp(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState), essential);
+			// Knocked down is not dead (CopyKill::LiesDead): it is stood up and killed (CopyKill::StandsUpForKill).
+			const auto life = there ? static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState) : 0;
+			const bool down = there && SessionDeaths::GetsUp(life, essential);
 			const CopyKill::Facts facts{ .there = there, .deadHere = there && CopyKill::LiesDead(actor->IsDead(false), down, essential), .inWorld = WorldSync::InWorld(),
 				.loaded = there && actor->Get3D() != nullptr };
 			const auto tries = pendingKills.Tries(a_local);
@@ -523,15 +525,21 @@ namespace Spawns
 						}
 						break;
 					}
+					// Lying down (a protected one at the end of its health): the kill left one so as it was. Stood up first.
+					const bool stood = CopyKill::StandsUpForKill(down, essential) && Puppets::StandUpOwnDown(actor);
+					if (stood) {
+						++killsStoodUp;
+						NpcSync::CountCommands(1);
+					}
 					const bool lifted = Kill(actor, rule == CopyKill::Protection::kLift);
-					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
-						tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
+					REX::INFO("Spawns: killed {:08X}: spawn {:08X} died in another player's game{}{}{}", a_local, id, lifted ? " (protected here: lifted for the kill, which names no killer)" : "",
+						stood ? std::format(" (it lay down here, life state {}: stood up for the kill)", life) : "", tries > 0 ? std::format(" (try {}: it stood after the last)", tries + 1) : "");
 					break;
 				}
 			case CopyKill::Verdict::kGiveUp:
 				++killsGivenUp;
-				REX::WARN("Spawns: {:08X} still stands after {} kills for its death in another player's game; left as it is (protected {}, essential {}, dead {})", a_local, CopyKill::TRIES,
-					actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), WorldSync::IsEssential(actor), actor->IsDead(false));
+				REX::WARN("Spawns: {:08X} still stands after {} kills for its death in another player's game; left as it is (protected {}, essential {}, dead {}, life state {})", a_local, tries,
+					actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential, actor->IsDead(false), life);
 				break;
 			default:
 				break;
@@ -2687,8 +2695,13 @@ namespace Spawns
 			}
 			++oursKilled;  // a friend killed their copy of ours: it dies here too
 		}
-		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame).
+		// Killed now if it can be, else once it stands loaded in the world (TryKills, every frame). A copy lying down with its
+		// runner's (Puppets::SetNpcDown) is essential through an override of ours while it does: the death is its runner's,
+		// so its own override is back first, as WorldSync's TryKill has it (essential, it would be taken as dead as it gets).
 		if (local != 0) {
+			if (const auto actor = SaveGuard::LookUp<RE::Actor>(local); actor && !actor->IsDeleted()) {
+				Puppets::EndNpcHold(actor);
+			}
 			pendingKills.Add(local, whose);
 			TryKill(local, Clock::now());
 		}
@@ -3186,8 +3199,8 @@ namespace Spawns
 
 	std::string Describe()
 	{
-		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} keptThroughSaves={}/{} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
-			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, keptThroughSaves, framesKeptThroughSaves, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, ownFrames.size(), framesReported,
+		return std::format("spawns: ours={} theirs={} copies={} reported={} granted={} refused={} received={} placed={} placeFailed={} discarded={} keptThroughSaves={}/{} lost={} killed={}/{} kills: killsTried={} killsLifted={} killsWaiting={} killsGivenUp={} killsStoodUp={} frames: ours={} reported={} placed={} moved={} taken={} unloaded={} back={} oursThere={}/{} keptClear={}/{} npcOursThere={} copiesRolled={}/{} absent={}/{} unrunKept={} unrunEnded={} questActors: paired={} pairs={} unpairs={} keyed={} twinsHeld={} restored={} spotPairs={} yields={} keyTakenPlain={}", ours.Size(),
+			theirs.Size(), theirs.PlacedCount(), reported, granted, refused, received, copiesPlaced, placeFailed, copiesDiscarded, keptThroughSaves, framesKeptThroughSaves, copiesLost, copiesKilled, oursKilled, killsTried, protectionsLifted, pendingKills.Size(), killsGivenUp, killsStoodUp, ownFrames.size(), framesReported,
 			frameCopiesPlaced, frameCopiesMoved, frameCopiesTaken, copiesUnloaded, copiesBack, oursThere.size(), frameCopiesWithheld, keptClear.size(), frameCopiesKeptClear, npcCopiesWithheld, copiesRolled, copiesNotRolled, absentBooked, absentNoBase.size(), unrunKept, unrunEnded,
 			paired.size(), pairs, unpairs, keyedReported, twinsHeld, rollsRestored, spotPairs, yields, keyTakenPlain) +
 		       std::format(" encounters: runs={} shared={} calm={} calmHeld={} received={} stopped={} stopsWaited={} removed={} over={} sharedOn={} theirsOver={} kindsVetoed={} hurt={} followRemoved={} followKept={} followWaited={} followDisabled={} radiantActors={} settle={}/{}/{}", encounters.Size(), encountersShared, calmOffered.size(), calmHeld,
