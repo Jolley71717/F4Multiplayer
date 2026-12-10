@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T06:19:11+00:00",
+ "updated": "2026-12-10T06:40:41+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -702,8 +702,9 @@
    "title": "Crash: freed stand-in 3D walked by a worker thread after a faded stand-in is placed again (Fallout4.exe+0x4E5EBA)",
    "kind": "bug",
    "priority": 0,
-   "stage": 1,
-   "note": "Crash in a 3-player session; being looked into on the AMD PC"
+   "stage": 2,
+   "note": "Crash in a 3-player session; being looked into on the AMD PC",
+   "pr": 917
   },
   {
    "id": "3i76r",
@@ -1107,6 +1108,14 @@
    "stage": 7,
    "note": "",
    "pr": 302
+  },
+  {
+   "id": "5f7d7",
+   "title": "Weather not shared: both joiners show a radiation storm while the host has a clear dusk at the same spot",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Seen in the 3-player photo tour"
   },
   {
    "id": "5gasf",
@@ -5592,11 +5601,11 @@
   },
   {
    "id": "stty9",
-   "title": "A downed player may get a free revive from the game's own timed autosave",
+   "title": "A downed player gets a free revive from any save made while down (quicksave, manual or the game's autosave)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Hypothesis from the spec; needs a rig test"
+   "stage": 1,
+   "note": "Maintainer chose: refuse every save while downed except the save-on-down rule's own autosave; fix in progress"
   },
   {
    "id": "svbw",
