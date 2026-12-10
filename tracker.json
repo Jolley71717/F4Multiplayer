@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T09:01:59+00:00",
+ "updated": "2026-12-10T09:03:50+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1114,8 +1114,8 @@
    "title": "Weather not shared: both joiners show a radiation storm while the host has a clear dusk at the same spot",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Seen in the 3-player photo tour"
+   "stage": 1,
+   "note": "Fix in progress"
   },
   {
    "id": "5gasf",
@@ -2432,8 +2432,8 @@
    "title": "A power armor loan ends, and the borrower is sent out, when the lender walks away from where the frame was parked",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found in the 3-player photo tour"
+   "stage": 1,
+   "note": "Fix in progress"
   },
   {
    "id": "celo",
@@ -6261,8 +6261,8 @@
    "title": "Stuck in power armor: a borrower's copy of the frame is disabled under them when the loan ends, and they can't get out",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Found in the 3-player photo tour; player soft-locked in PA"
+   "stage": 1,
+   "note": "Fix in progress"
   },
   {
    "id": "vxfv",
