@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T04:57:01+00:00",
+ "updated": "2026-12-10T05:01:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1994,9 +1994,9 @@
    "title": "A friend riding a vertibird shows walking in the air beside it, not seated in it",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "PR 691 being moved onto the 1.0 branch",
-   "pr": 691
+   "stage": 2,
+   "note": "PR 913: moved onto the 1.0 branch, and a riding stand-in is held still",
+   "pr": 913
   },
   {
    "id": "a9t8",
