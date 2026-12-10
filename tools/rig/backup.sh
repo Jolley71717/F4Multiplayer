@@ -20,6 +20,8 @@
 #            new Autosave or Quicksave of the VM into C:\F4MP\rig-<name>-saves on the VM. It never deletes a save.
 # The host's Saves folder is the user's own: nothing here writes, moves or deletes anything in it. It is copied from and
 # compared, and check and restore only say what differs there, for the user to sort out.
+# Each save file backed up, moved or put back is also a line "SAVEFILE <host|vm> <backup|move|restore> <name> <bytes>", for a
+# checker of the run's log (one line a file; the game's save names have no spaces).
 # The game's own autosaves are also turned off for every run (env.sh rig_autosave_off), so a run should change no save at all.
 # `bash backup.sh selftest` checks the comparison on made-up lists, with no game and no VM.
 [ "$1" = selftest ] && : "${VM_SSH:=selftest-no-vm}"
@@ -145,6 +147,7 @@ saves_save() {
 				h=$c
 			else echo "backup $name: copying the host's $n failed (above)"; bad=1; continue; fi
 			printf '%s  %s\n' "$h" "$n" >> "$B/host-saves.sha256"
+			echo "SAVEFILE host backup $n $s"
 		done < "$B/host-saves.list"
 		echo "host saves: $(wc -l < "$B/host-saves.list") listed; $((copied + linked)) slot files kept ($copied copied, $linked hard links to the identical copies in backup $(basename "$(dirname "${prev:-none/x}")"))"
 	else echo "backup $name: the host's Saves folder is not there ($HOST_SAVES; env.sh HOST_SAVES)"; bad=1; fi
@@ -159,6 +162,7 @@ saves_save() {
 			c=$(sha256sum < "$B/vm-saves/$n" 2>/dev/null | cut -c1-64)
 			[ -n "$c" ] && [ "$c" = "$h" ] || { echo "backup $name: the VM's $n was not copied whole (sha256 ${c:-none}, on the VM $h)"; bad=1; continue; }
 			printf '%s  %s\n' "$c" "$n" >> "$B/vm-saves.sha256"; nv=$((nv + 1))
+			echo "SAVEFILE vm backup $n $s"
 		done < "$B/vm-saves.now"
 		rm -f "$B/vm-saves.now"
 		echo "vm saves: $(wc -l < "$B/vm-saves.list") listed; $nv slot files copied"
@@ -204,14 +208,15 @@ saves_restore_vm() {
 		names=$(printf '%s\n' "${list[@]}" | sed "s/'/''/g; s/.*/'&'/" | paste -sd, -)
 		ps=${ps//VMSAVES/"$VM_SAVES"}; ps=${ps//DST/"$dst"}; ps=${ps//TAG/"$(date +%m%d-%H%M%S)"}; ps=${ps//NAMES/"$names"}
 		while IFS= read -r l; do
-			case "$l" in moved\|*) moved="$moved|${l#moved|}|"; echo "saves vm: moved ${l#moved|} into $dst (made by the run, or changed by it)" ;; failed\|*) echo "saves vm: could not move ${l#failed|} (left as it is, not put back)" ;; esac
+			case "$l" in moved\|*) moved="$moved|${l#moved|}|"; echo "saves vm: moved ${l#moved|} into $dst (made by the run, or changed by it)"
+				echo "SAVEFILE vm move ${l#moved|} $(awk -F'\t' -v n="${l#moved|}" '$1 == n { print $2 }' "$B/vm-saves.check")" ;; failed\|*) echo "saves vm: could not move ${l#failed|} (left as it is, not put back)" ;; esac
 		done < <(vmssh "$ps")
 	fi
 	# put back: each slot file of the backup that is missing now, or was changed and has been moved aside
 	while IFS=$'\t' read -r k n f; do
 		[ -f "$B/vm-saves/$n" ] || continue
 		case "$k" in MISSING) ;; CHANGED) [[ $moved == *"|$n|"* ]] || continue ;; *) continue ;; esac
-		if scp_vm "$B/vm-saves/$n" "$VM_SSH:$VM_SAVES/$n"; then put=$((put + 1)); echo "saves vm: put back $n from the backup"; else echo "saves vm: putting back $n failed (above)"; fi
+		if scp_vm "$B/vm-saves/$n" "$VM_SSH:$VM_SAVES/$n"; then put=$((put + 1)); echo "saves vm: put back $n from the backup"; echo "SAVEFILE vm restore $n $(stat -c %s "$B/vm-saves/$n")"; else echo "saves vm: putting back $n failed (above)"; fi
 	done <<<"$d"
 	[ ${#list[@]} -gt 0 ] || [ $put -gt 0 ] || echo "saves vm: nothing to restore"
 	return 0
