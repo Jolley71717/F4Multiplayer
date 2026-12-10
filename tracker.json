@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T10:08:11+00:00",
+ "updated": "2026-12-10T10:11:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -822,6 +822,14 @@
    "priority": 3,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "41sa3",
+   "title": "CI: TLC SharedStorage_Race can fail by which invariant breaks first, since TLC runs with -workers auto",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "43s2",
