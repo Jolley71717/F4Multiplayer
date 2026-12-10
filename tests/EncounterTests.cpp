@@ -1041,6 +1041,138 @@ TEST("encounters: a game whose link fails as it rolls, fed the real server's mes
 	CHECK(!a.book.RivalOf(LC01, a.theirs, now + 3s));
 }
 
+TEST("encounters: our runs kept through a link failure are listed for the game to judge by their record, whatever their actors")
+{
+	// The rig, 2026-12-05 (encounter-same-spot rejoin): the VM's run was first and hurt its player, its actors died, its
+	// link dropped, the host rolled the same encounter at the trigger while it was out, and it came back. Its dead actors
+	// were offered nothing afresh, nothing of its run was granted in the new session, and no look of the scan (which
+	// judges a run as it meets one of its living actors) judged it: both runs stood. The book lists the runs it kept
+	// through the failure (Rejoined), which the game judges by their record once a second.
+	const auto     now = Encounters::Clock::now();
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	Book           book;
+	book.Settle(std::array{ DN083 }, now - 1min);  // met under way at the session's start: settled
+	book.OursSeen(LC01, OURS, At(1050.0f), now, true);
+	CHECK(book.OursMarked(LC01, std::array{ At(1000.0f), At(1100.0f) }));  // its trigger and a marker
+	book.OursGranted(LC01, book.Next());
+	CHECK(book.OursHurt(LC01));
+	CHECK(book.Rejoined(now + 1s).empty());  // never away: the scan's looks judge our runs
+	book.LeftSession(now + 20s, now + 20s);
+	CHECK(book.Rejoined(now + 21s).empty());  // out: nothing is judged
+	const auto back = now + 24s;
+	const auto met = book.Settle(std::array{ DN083, LC01, KMK01 }, back);
+	REQUIRE(met.rejoin);
+	CHECK(met.fresh == std::vector<std::uint32_t>{ KMK01 });
+	// Every run the book kept, and the one met running as we came back (KMK01: no actor of it seen yet), in one order.
+	CHECK((book.Rejoined(back) == std::vector<std::uint32_t>{ KMK01, DN083, LC01 }));
+
+	// The welcome lists the friend's run of the same encounter, rolled at our trigger while we were out. Our run's actor
+	// is dead: offered nothing, our run has no grant in this session. Held a moment, then its record gives way to theirs,
+	// hurt and past its window as it is; the settled run and the one with no actor seen have no rival.
+	const std::array welcome{ Friends(SPAWN, LC01, At(1300.0f), book.Next()) };
+	CHECK(!book.RivalOf(LC01, welcome, back + 1s));  // the hold after the rejoin
+	book.Heard(back + hold);
+	const auto rival = book.RivalOf(LC01, welcome, back + hold);
+	REQUIRE(rival);
+	CHECK(rival->same && rival->spawnId == SPAWN);
+	CHECK(!book.RivalOf(DN083, welcome, back + hold));
+	CHECK(!book.RivalOf(KMK01, welcome, back + hold));
+	// Stopped, it is judged no more, and its dead actor's corpse stays (it died in the run).
+	book.Stopped(LC01, back + hold);
+	CHECK((book.Rejoined(back + hold) == std::vector<std::uint32_t>{ KMK01, DN083 }));
+	const auto doomed = book.TakeDoomed();
+	CHECK(Book::KeepsCorpse(doomed, LC01, OURS, true));
+	// A run met after the rejoin (one first seen now) is the scan's to judge, as at any time; one over is forgotten.
+	book.OursSeen(0x0002DFEE, OURS2, At(1200.0f), back + hold + 1s);
+	book.OursOver(KMK01);
+	CHECK(book.Rejoined(back + hold + 1s) == std::vector<std::uint32_t>{ DN083 });
+
+	// Back past AWAY_LIMIT (another session), or after a load: nothing is kept through a failure, nothing listed.
+	Book away;
+	away.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	away.OursSeen(LC01, OURS, At(1050.0f), now);
+	away.LeftSession(now + 1s, now + 1s);
+	away.Settle(std::array{ LC01 }, now + 1s + Encounters::AWAY_LIMIT + 1s);
+	CHECK(away.Rejoined(now + 1s + Encounters::AWAY_LIMIT + 1s).empty());
+	Book loaded;
+	loaded.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	loaded.OursSeen(LC01, OURS, At(1050.0f), now);
+	loaded.LeftSession(now + 1s, now + 1s);
+	loaded.Settle(std::array{ LC01 }, now + 2s);
+	CHECK(loaded.Rejoined(now + 2s) == std::vector<std::uint32_t>{ LC01 });
+	loaded.Clear();
+	loaded.Settle(std::array{ LC01 }, now + 3s);
+	CHECK(loaded.Rejoined(now + 3s).empty());
+}
+
+TEST("encounters: a run whose actors died before its link failed gives way on the rejoin to the friend's run granted while it was out, fed the real server's messages")
+{
+	// The rig's repro (encounter-same-spot rejoin, 2026-12-05), through the server: the friend's run is shared first and
+	// hurts its player; its link drops and the server lets its spawn go; the host rolls the same encounter at the trigger,
+	// and the server grants it; the friend comes back on a new connection. Its actor is dead and offered nothing: its run
+	// is judged by its record (Book::Rejoined) and gives way to the host's; the host's game, which never hears of it again,
+	// keeps its run. One run at the spot. With a living actor, offered afresh under its old id, the server grants it after
+	// the host's spawn, and the verdict is the same.
+	Fixture    f;
+	const auto host = JoinAs(f, 1, "Player One");
+	const auto friendId = JoinAs(f, 2, "Player Two");
+	Clear(f, { 1, 2 });
+	const auto     now = Encounters::Clock::now();
+	constexpr auto hold = Encounters::REJOIN_HOLD;
+	const std::array marks{ At(1000.0f), At(1100.0f) };  // the trigger and a marker: the same in both games
+	Game a{ .id = host };
+	a.book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+	Game b{ .id = friendId };
+	b.book.Settle(std::array<std::uint32_t, 0>{}, now - 1min);
+
+	// The friend's run first: its actor offered fighting, granted; the host hears it.
+	b.book.OursSeen(LC01, OURS2, At(1050.0f), now, true);
+	b.book.OursMarked(LC01, marks);
+	f.fake->Deliver(2, Report(Actor(SPAWN2, LC01, 3, SpawnKind::kEncounter, ACTOR_BASE, 1050.0f)));
+	b.Take(Received(f, 2), { { SPAWN2, LC01 } });
+	CHECK(b.book.OursHurt(LC01));
+	a.Take(Received(f, 1), {});
+	REQUIRE(a.theirs.size() == 1);
+	CHECK(a.theirs[0].spawnId == SPAWN2);
+
+	// Its link drops: the server lets its spawn go, and the host's game hears it is nobody's (Theirs::Gone: over).
+	f.fake->Drop(2);
+	b.book.LeftSession(now + 20s, now + 20s);
+	CHECK(HasOwner(Owners(Received(f, 1)), SPAWN2, 0));
+	a.theirs[0].over = true;
+
+	// The host's run of the same encounter at the trigger, while the friend is out: nothing to give way to; granted.
+	a.book.OursSeen(LC01, OURS, At(1000.0f), now + 21s);
+	a.book.OursMarked(LC01, marks);
+	f.fake->Deliver(1, Report(Actor(SPAWN, LC01, 3, SpawnKind::kEncounter, ACTOR_BASE, 1000.0f)));
+	a.Take(Received(f, 1), { { SPAWN, LC01 } });
+	CHECK(!a.book.RivalOf(LC01, a.theirs, now + 23s));
+
+	// The friend is back: its world's first frame keeps its run (hurt, as it was), and the welcome lists the host's spawn.
+	b.id = JoinAs(f, 3, "Player Two");
+	const auto back = now + 24s;
+	REQUIRE(b.book.Settle(std::array{ LC01 }, back).rejoin);
+	b.Take(Received(f, 3), {});
+	REQUIRE(b.theirs.size() == 1);
+	CHECK(b.theirs[0].spawnId == SPAWN && b.theirs[0].player == host);
+	CHECK(b.book.Rejoined(back) == std::vector<std::uint32_t>{ LC01 });
+	b.book.Heard(back + hold);
+	const auto rival = b.book.RivalOf(LC01, b.theirs, back + hold);
+	REQUIRE(rival);
+	CHECK(rival->same && rival->spawnId == SPAWN && rival->player == host);
+	a.Take(Received(f, 1), { { SPAWN, LC01 } });
+	CHECK(!a.book.RivalOf(LC01, a.theirs, back + hold));
+
+	// The same with its actor alive: offered afresh under its old id, granted after the host's spawn in every game's order.
+	f.fake->Deliver(3, Report(Actor(SPAWN2, LC01, 3, SpawnKind::kEncounter, ACTOR_BASE, 1050.0f)));
+	b.Take(Received(f, 3), { { SPAWN2, LC01 } });
+	CHECK(b.book.RivalOf(LC01, b.theirs, back + hold + 1s));
+	a.Take(Received(f, 1), { { SPAWN, LC01 } });
+	REQUIRE(a.theirs.size() == 2);
+	CHECK(a.theirs[1].spawnId == SPAWN2 && a.theirs[1].seq > a.theirs[0].seq);
+	CHECK(!a.book.RivalOf(LC01, a.theirs, back + hold + 1s));
+}
+
 TEST("encounters: a stopped run's actors are the game's to remove, the ones seen before the stop and the ones seen after")
 {
 	using Encounters::Book;

@@ -1473,7 +1473,12 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   out in contact stays out (the run stood, and may have been shared as standing). A held run still counts as one that may give way, so a friend's shared run of it waits meanwhile. The
   hits on our player by our encounter actors are taken as they come, out of a session too. Another server, or leaving
   the session (`Session::SwitchServer`), is no rejoin: the next session's world is met as at a session's start. A run rolled just before the failure, or while out, used to be settled on the rejoin and stay beside the
-  friend's run that had lost ours as its rival (the rig, 2026-12-04; specs/tla EncounterRuns finding 3). A run is kept until its
+  friend's run that had lost ours as its rival (the rig, 2026-12-04; specs/tla EncounterRuns finding 3). A run kept through
+  the failure, or met running as we come back, is judged once a second by the book's record of it too (`Book::Rejoined`,
+  from `Spawns::CheckRuns`), not only as the scan looks at one of its living actors: one whose actors had all died before
+  the failure offered nothing afresh, nothing of it was granted in the new session, and it stood beside the friend's run of
+  the same encounter rolled at its spot while we were out (the rig, 2026-12-05); it gives way to that run now, its corpses
+  kept, and `net status` counts it (`rejoinStops=`). A run is kept until its
   quest stops running here (checked once a second, `OursOver`), not for a time, and its actors still standing and
   shared are then shared on plain: reported again under their ids with no quest, which the server takes and sends
   again to the others (`kSpawned`), whose copies stay as they are (`Theirs::Rekind`); so no game counts an encounter
