@@ -604,3 +604,265 @@ TEST("frame loan: a worn loan that ends with its owner still in the session send
 		CHECK(!SendsOut(facts, std::nullopt));
 	}
 }
+
+TEST("frame loan: both fusion cores are cores, by their ids, and no other ammunition is")
+{
+	using FrameLoan::IsCoreId;
+	CHECK(IsCoreId(0x00075FE4));  // AmmoFusionCore
+	CHECK(IsCoreId(0x001BBFCA));  // AmmoFusionCoreNoSteal: what a frame found in the world holds
+	CHECK(!IsCoreId(0x0001F66B));  // 10mm rounds
+	CHECK(!IsCoreId(0x001BBFC9));
+	CHECK(!IsCoreId(0));
+}
+
+namespace
+{
+	using FrameLoan::CoreStack;
+	using Cores = std::vector<CoreStack>;
+	constexpr std::uint32_t ORDINARY = FrameLoan::FUSION_CORE;
+	constexpr std::uint32_t NO_STEAL = FrameLoan::FUSION_CORE_NO_STEAL;
+
+	std::int32_t Total(const Cores& a_stacks)
+	{
+		std::int32_t n = 0;
+		for (const auto& stack : a_stacks) {
+			n += stack.count;
+		}
+		return n;
+	}
+}
+
+TEST("frame loan: a borrower with no cores has none written down and none given back, even if the frame holds a core")
+{
+	// Nothing on them before or after, a core (the frame's own, say) in the frame: nothing moved, nothing returned.
+	const auto moved = FrameLoan::CoresMoved({}, {}, { { ORDINARY, 1, 1.0f } });
+	CHECK(moved.empty());
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } });
+	CHECK(back.give.empty());
+	CHECK(back.missing == 0);
+}
+
+TEST("frame loan: one ordinary core the activate moved goes back, and one it left on them does not")
+{
+	// Moved: 1 before, 0 after, 1 in the frame.
+	const auto moved = FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].count == 1);
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(back.give.size() == 1);
+	CHECK(back.give[0].base == ORDINARY);
+	CHECK(back.give[0].count == 1);
+	CHECK(back.missing == 0);
+	// Not moved: still on them after the entry, the frame holds none of theirs.
+	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } }, {}).empty());
+	// Two of them, one moved.
+	const auto one = FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, { { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(one) == 1);
+}
+
+TEST("frame loan: a half-used core the activate moved goes back at its charge, not another stack of its base")
+{
+	// They hold a full core and a half-used one; the entry moved the half-used one.
+	const Cores before{ { ORDINARY, 1, 1.0f }, { ORDINARY, 1, 0.5f } };
+	const Cores after{ { ORDINARY, 1, 1.0f } };
+	const Cores frame{ { ORDINARY, 1, 0.5f } };
+	const auto  moved = FrameLoan::CoresMoved(before, after, frame);
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].charge == 0.5f);
+	// The frame holds, besides, a full core of its own base (an unnamed one, more than was moved): only the half-used goes.
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f }, { ORDINARY, 1, 0.5f } });
+	REQUIRE(back.give.size() == 1);
+	CHECK(back.give[0].charge == 0.5f);
+	CHECK(back.give[0].count == 1);
+}
+
+TEST("frame loan: a no-steal core, and both kinds, go back each as its own base")
+{
+	const auto none = FrameLoan::CoresMoved({ { NO_STEAL, 1, 1.0f } }, {}, { { NO_STEAL, 1, 1.0f } });
+	REQUIRE(none.size() == 1);
+	CHECK(none[0].base == NO_STEAL);
+	const auto backNone = FrameLoan::CoresToGiveBack(none, { { NO_STEAL, 1, 1.0f } });
+	REQUIRE(backNone.give.size() == 1);
+	CHECK(backNone.give[0].base == NO_STEAL);
+	// Both kinds on them, the entry moved the ordinary one: the no-steal one is not touched, and an ordinary core in the
+	// frame is not handed back for a no-steal one.
+	const Cores both{ { ORDINARY, 1, 1.0f }, { NO_STEAL, 1, 1.0f } };
+	const auto  moved = FrameLoan::CoresMoved(both, { { NO_STEAL, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].base == ORDINARY);
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { NO_STEAL, 1, 1.0f } });
+	CHECK(back.give.empty());
+	CHECK(back.missing == 1);
+}
+
+TEST("frame loan: a core the borrower dropped or sold after they activated the copy was never moved, and none extra comes back")
+{
+	// They had 1, dropped it (0 after), and the frame holds none: nothing moved.
+	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, {}).empty());
+	// They had 2, one moved and one dropped: 2 gone, but the frame holds one: one written down.
+	CHECK(Total(FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, {}, { { ORDINARY, 1, 1.0f } })) == 1);
+	// After the entry, whatever they do with the cores on them changes nothing: what is written down is all that comes back,
+	// and never more than the frame holds.
+	const Cores moved{ { ORDINARY, 1, 1.0f } };
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 5, 1.0f } }).give) == 1);
+}
+
+TEST("frame loan: a core the activate moved and used up in the copy is not made again")
+{
+	const Cores moved{ { ORDINARY, 1, 1.0f } };
+	// Gone from the frame: nothing comes back, it is told as missing.
+	const auto gone = FrameLoan::CoresToGiveBack(moved, {});
+	CHECK(gone.give.empty());
+	CHECK(gone.missing == 1);
+	// Used down in the frame (its charge changed): the one of its base that is there goes back, as it is.
+	const auto worn = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 0.25f } });
+	REQUIRE(worn.give.size() == 1);
+	CHECK(worn.give[0].charge == 0.25f);
+	CHECK(worn.missing == 0);
+	// Never a core of another base for it.
+	const auto other = FrameLoan::CoresToGiveBack(moved, { { NO_STEAL, 1, 1.0f } });
+	CHECK(other.give.empty());
+	CHECK(other.missing == 1);
+}
+
+TEST("frame loan: a core with no charge noted is a full one, and matches one at 1.0")
+{
+	using FrameLoan::SameCharge;
+	CHECK(SameCharge(-1.0f, 1.0f));
+	CHECK(SameCharge(1.0f, -1.0f));
+	CHECK(SameCharge(-1.0f, -1.0f));
+	CHECK(!SameCharge(-1.0f, 0.5f));
+	CHECK(!SameCharge(0.5f, 0.75f));
+	CHECK(SameCharge(0.5f, 0.5004f));
+	// A core written down with no charge is found, and given back, as the full one it is.
+	const auto moved = FrameLoan::CoresMoved({ { ORDINARY, 1, -1.0f } }, {}, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
+}
+
+TEST("frame loan: a core is the borrower's own only by its id and with no name, and a stack is found by that")
+{
+	using FrameLoan::IsOwnCore;
+	using FrameLoan::IsStackOf;
+	CHECK(IsOwnCore(ORDINARY, false));
+	CHECK(IsOwnCore(NO_STEAL, false));
+	CHECK(!IsOwnCore(ORDINARY, true));  // the owner's lent core is named
+	CHECK(!IsOwnCore(NO_STEAL, true));
+	CHECK(!IsOwnCore(0x0001F66B, false));  // other ammunition
+	const CoreStack want{ ORDINARY, 1, 0.5f };
+	CHECK(IsStackOf(want, ORDINARY, false, 0.5f));
+	CHECK(!IsStackOf(want, ORDINARY, true, 0.5f));  // named: the owner's
+	CHECK(!IsStackOf(want, ORDINARY, false, 1.0f));  // another charge
+	CHECK(!IsStackOf(want, NO_STEAL, false, 0.5f));  // the other base
+	CHECK(IsStackOf({ ORDINARY, 1, -1.0f }, ORDINARY, false, 1.0f));  // a full core, with or without a charge noted
+}
+
+namespace
+{
+	// One activate of a friend's frame copy that holds no core, as the game plays it: it moves our player's first core (a
+	// full one before a used one) into the copy; then our rule runs (the cores read before it, what is gone and stands in the
+	// copy, given back); then the lend empties the copy of whatever unnamed cores it holds.
+	Cores Activate(Cores a_player, bool a_ruleRuns, std::int32_t& a_lost)
+	{
+		const Cores before = a_player;
+		Cores       copy;
+		if (!a_player.empty()) {
+			auto first = std::ranges::max_element(a_player, {}, [](const CoreStack& a_stack) { return a_stack.charge < 0.0f ? 1.0f : a_stack.charge; });
+			copy.push_back({ first->base, 1, first->charge });
+			if (--first->count == 0) {
+				a_player.erase(first);
+			}
+		}
+		if (a_ruleRuns) {
+			const auto moved = FrameLoan::CoresMoved(before, a_player, copy);
+			for (const auto& stack : FrameLoan::CoresToGiveBack(moved, copy).give) {
+				a_player.push_back(stack);
+				for (auto& there : copy) {
+					if (there.base == stack.base && FrameLoan::SameCharge(there.charge, stack.charge)) {
+						there.count -= stack.count;
+					}
+				}
+			}
+		}
+		a_lost = 0;  // what the lend's emptying then destroys
+		for (const auto& there : copy) {
+			a_lost += there.count;
+		}
+		return a_player;
+	}
+
+	bool Same(const Cores& a_a, const Cores& a_b)
+	{
+		for (const auto& stack : a_a) {
+			if (FrameLoan::CoresOf(a_a, stack.base, stack.charge) != FrameLoan::CoresOf(a_b, stack.base, stack.charge)) {
+				return false;
+			}
+		}
+		for (const auto& stack : a_b) {
+			if (FrameLoan::CoresOf(a_a, stack.base, stack.charge) != FrameLoan::CoresOf(a_b, stack.base, stack.charge)) {
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+TEST("frame loan: an activate of a coreless friend's frame never costs our player a core, asked twice, for every kind of borrower")
+{
+	const std::vector<Cores> borrowers{
+		{},                                                       // none
+		{ { ORDINARY, 1, 1.0f } },                                // one ordinary
+		{ { ORDINARY, 1, 1.0f }, { ORDINARY, 1, 0.5f } },         // two, one half used
+		{ { ORDINARY, 1, -1.0f }, { ORDINARY, 1, 0.5f } },        // the same, the full one with no charge noted
+		{ { NO_STEAL, 2, 1.0f } },                                // two no-steal
+		{ { ORDINARY, 1, 1.0f }, { NO_STEAL, 1, 0.25f } },        // both kinds
+	};
+	for (const auto& borrower : borrowers) {
+		auto         player = borrower;
+		std::int32_t lost = 0;
+		for (int ask = 0; ask < 2; ++ask) {  // asked twice, counts unchanged at every stage
+			player = Activate(player, true, lost);
+			CHECK(lost == 0);  // nothing left in the copy for the lend to destroy
+			CHECK(Same(player, borrower));
+		}
+	}
+	// Without the rule the lend destroyed it: one every ask, as the rig saw (2 -> 1 -> 0).
+	auto         player = borrowers[2];
+	std::int32_t lost = 0;
+	player = Activate(player, false, lost);
+	CHECK(lost == 1);
+	CHECK(Total(player) == 1);
+	player = Activate(player, false, lost);
+	CHECK(Total(player) == 0);
+}
+
+TEST("frame loan: a core in the copy that no activate put there is never given to our player")
+{
+	// They activated with one core and it stayed on them: the copy's own core (never theirs) is not given back.
+	const Cores before{ { ORDINARY, 1, 1.0f } };
+	CHECK(FrameLoan::CoresMoved(before, before, { { ORDINARY, 1, 1.0f } }).empty());
+	// They had none: a core in the copy is nobody's but the copy's.
+	CHECK(FrameLoan::CoresMoved({}, {}, { { NO_STEAL, 1, 1.0f } }).empty());
+	// One went from them and a core of another base stands in the copy: none given back for it.
+	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, { { NO_STEAL, 1, 1.0f } }).empty());
+	// The owner's lent core is named, so it is never read as theirs, and the stack match refuses it.
+	CHECK(!FrameLoan::IsOwnCore(NO_STEAL, true));
+	CHECK(!FrameLoan::IsStackOf({ NO_STEAL, 1, 1.0f }, NO_STEAL, true, 1.0f));
+}
+
+TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")
+{
+	using FrameLoan::KitStack;
+	// Five pieces and the no-steal core: all six go (the report was 5 pieces and the core lent as "5 items").
+	std::vector<KitStack> stacks;
+	for (int i = 0; i < 5; ++i) {
+		stacks.push_back({ .piece = true, .fits = true });
+	}
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x001BBFCA), .fits = true });
+	CHECK(FrameLoan::PickKit(stacks).size() == 6);
+	// Ammunition that is no core stays in the frame; of two cores only the first goes.
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x0001F66B), .fits = true });
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x00075FE4), .fits = true });
+	CHECK(FrameLoan::PickKit(stacks).size() == 6);
+}

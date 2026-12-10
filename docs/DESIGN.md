@@ -1265,7 +1265,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (no `oursThere` while lent). As they get out (2 s settled, and out of power armor) the copies are gathered from the
   frame and the player and removed (one whose name did not hold is taken from the frame by its base, never a core of the
   player's own; each not found by its name is logged with what the frame and the player hold of its base), what else of the player's own the
-  frame holds goes back to them (their cores, as many as they lost to it; their own pieces, put on from the Pip-Boy),
+  frame holds goes back to them (their own pieces, put on from the Pip-Boy; their cores never reach it, see below),
   their copy goes (found by its handle or, the engine having made it anew with its cell, by its id; one not found is put
   back under the save guard by its id and forgotten), and `kReturnFrame` says where it stands and each piece's condition:
   the owner's game wears its pieces down to that (never up), keeps a piece the borrower's game did not find as it is
@@ -1273,8 +1273,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   lost at its return), and moves its frame there once the spot is in sight (`NpcSync::MoveOwnFrame`; the server keeps the
   spot within 1024 units of the borrower's last state, or it is that state). What came back waits for as long as the
   frame has no inventory here or the owner's player is in it. Every change to an inventory goes through `OwnGear`
-  (`kLoan`), and Drops never gives a lent copy away. The core is the vanilla fusion core by its id, never other ammunition
-  stored in the frame. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
+  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core by its id, the ordinary one (00075FE4) or the no-steal one (001BBFCA) that a frame found in the world holds, each lent and given back as its own base and never turned into the other, and never other ammunition
+  stored in the frame. A copy of a friend's frame holds no core until its kit is lent, and the game's own "put a fusion core in" on activating one moves one of our player's own into it (a rig run: at the first E, before any loan; the lend then emptied the copy and the core went with it, one every ask). So as our player activates such a copy their own cores are read, each stack with its charge (the activate event, `FrameLoans::OnPlayerActivated`), and what is gone from them a moment later and stands in the copy (`FrameLoan::CoresMoved`, never more than the copy holds, never a named core: the owner's lent core is named) goes back to them at its charge (`CoresToGiveBack`), tried every frame for 3 s and again just before a lend empties the copy; a core in the copy that no activate put there is never given to them, and one left as the lend empties it is reported in the log. The log carries one line for each ask, lend, entry and exit (the cores of our player and of the copy, with the power armor battery value) and, with the dev channel only, every core our own code moves with its file and line. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
   confirms is the owner's again after 15 s, and a confirmation that comes later is taken up all the same (the kit as the
   server kept it, each piece found again by base and condition). A loan ends without a return when
   either player leaves, the spawn ends, or the borrower loads a save (`kFrameReturned` with `ended`; an ask not yet

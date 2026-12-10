@@ -49,6 +49,11 @@ namespace FrameLoans
 	// of ours to share or to lend (FrameShare::Ours::borrowed).
 	[[nodiscard]] bool BorrowedCopy(std::uint32_t a_local);
 
+	// Our player activated a_target (the activate event, before the game goes on with it). On a copy of a friend's frame it
+	// notes their own fusion cores: the game's own "put a core in" on a frame with none moves one of theirs into the copy, and
+	// what is gone from them and stands in the copy is given back to them a moment later, and before a lend empties the copy.
+	void OnPlayerActivated(const RE::TESObjectREFR* a_target);
+
 	// Our player pressed E on a_frame, our copy of a_owner's frame shared as a_spawnId (RemotePlayers' frame gate): false
 	// lets them in (lent to us, the kit in it); true keeps them out, and the HUD says why or that we asked.
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner);
