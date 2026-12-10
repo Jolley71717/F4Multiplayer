@@ -351,7 +351,8 @@ namespace TextureWait
 			} catch (...) {
 				REX::ERROR("Texture wait: the hand-over before a move failed");
 			}
-			// Our drops the server hasn't answered make way while the cells the move clears are still there.
+			// Our drops the server hasn't answered make way while the cells a move clears are still there (it checks that this call
+			// moves the player: it runs every frame).
 			try {
 				Drops::BeforeMove();
 			} catch (...) {

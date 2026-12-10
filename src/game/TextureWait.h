@@ -12,8 +12,8 @@ namespace TextureWait
 	// are checked to be that call (TextureFlush::CallTarget). From then on, right before every move of the player
 	// starts, when the texture walk owes the streamer requests it has counted with `pending` set, the main thread hands
 	// them over (the engine's SubmitBatch, under the texture update's lock) and logs it. Our drops not answered yet make way
-	// there too (Drops::BeforeMove), while the cells the move clears are still there. False (logged) when the call isn't
-	// there: the game is then left as it is.
+	// there too when the call will move the player (Drops::BeforeMove checks: it is called every frame), while the cells
+	// the move clears are still there. False (logged) when the call isn't there: the game is then left as it is.
 	bool Install();
 
 	// For the frame watch's report, from its thread (the main thread is stopped for a look): empty unless the main

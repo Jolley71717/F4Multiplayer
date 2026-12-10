@@ -102,9 +102,55 @@ namespace DropBook
 	// A fresh drop's cell doesn't read as attached in its first frames (the rig: every drop with no move took this path in
 	// the frame of the drop, before its 3D was in). So a cell counts as gone only once the drop was seen in it attached
 	// (a_cellSeenAttached, at an earlier look); the move itself (a_moving, right before it starts) is the main path.
+	enum class LeaveWhy : std::uint8_t
+	{
+		kNone,           // staying
+		kMove,           // a move of our player is about to start (MoveStarting)
+		kLoadingScreen,  // a frame sees a loading screen
+		kCellGone,       // the drop's cell no longer attached, after it was seen attached
+	};
+
+	constexpr LeaveWhy LeaveTrigger(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
+	{
+		if (a_moving) {
+			return LeaveWhy::kMove;
+		}
+		if (a_loadingScreen) {
+			return LeaveWhy::kLoadingScreen;
+		}
+		return a_cellSeenAttached && !a_cellAttached ? LeaveWhy::kCellGone : LeaveWhy::kNone;
+	}
+
 	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
 	{
-		return a_moving || a_loadingScreen || (a_cellSeenAttached && !a_cellAttached);
+		return LeaveTrigger(a_moving, a_loadingScreen, a_cellAttached, a_cellSeenAttached) != LeaveWhy::kNone;
+	}
+
+	constexpr const char* LeaveName(LeaveWhy a_why)
+	{
+		switch (a_why) {
+		case LeaveWhy::kMove:
+			return "a move starts";
+		case LeaveWhy::kLoadingScreen:
+			return "a loading screen";
+		case LeaveWhy::kCellGone:
+			return "its cell went";
+		case LeaveWhy::kNone:
+			break;
+		}
+		return "staying";
+	}
+
+	// Whether a move of our player starts in the engine's call that TextureWait's hook runs in front of. Main::OnIdle calls
+	// PositionPlayerJob::Run every frame (the rig: our hook ran every 10 to 25 ms with nobody moving), and its job calls
+	// PlayerCharacter::HandlePositionPlayerRequest, which moves the player only when one of the two queued targets is set:
+	// queuedTargetLoc (a door, a fast travel, a coc or MoveTo) or queuedFlightLoc (a flight), each read by its isValid
+	// (player +940 and +9A0 in 1.11.240: HandlePositionPlayerRequest reads +940 at +E1, and at +124 to +12F goes on to the
+	// move's work at +135 only if +940 or +9A0 is set, else jumps past it to +419). Read so before the job starts, a move
+	// is about to start only when one is set.
+	constexpr bool MoveStarting(bool a_targetQueued, bool a_flightQueued)
+	{
+		return a_targetQueued || a_flightQueued;
 	}
 
 	enum class Settle : std::uint8_t

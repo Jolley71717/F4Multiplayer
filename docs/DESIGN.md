@@ -3196,14 +3196,18 @@ So players give each other items by dropping them, and the server decides who ha
   condition, a name the player gave it, and where it lies.
   A move of the giver (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
   with its cell, out of reach until the cell loads again: a drop followed by a fast travel 166 ms later was found gone
-  and never shared. So right before every move starts (the hook in front of `PositionPlayerJob::Run` that
-  `TextureWait` installs), and in a frame that sees a loading screen or the drop's cell no longer attached (only after it
-was seen attached: a fresh drop's cell doesn't read so in its first frames), each drop
+  and never shared. So right before every move starts, and in a frame that sees a loading screen or the drop's cell no
+  longer attached (only after it was seen attached: a fresh drop's cell doesn't read so in its first frames), each drop
   the server hasn't answered is reported where it lies, if it wasn't already, and its item makes way at once, while its
   cell is still there (`DropBook::SettleOf`). The server's offer then finds it gone already and confirms it
   (`DropBook::AnswerOf`); a refusal, or the session ending before the answer, gives the item back to the giver's world
   (where it lay if they are near it, else into their inventory). A drop whose reference was already gone when looked at
   stays forgotten: it can't be told from one picked up again.
+  "Right before every move" is the hook `TextureWait` installs in front of `Main::OnIdle`'s call to
+  `PositionPlayerJob::Run`. That call runs every frame; its job calls `PlayerCharacter::HandlePositionPlayerRequest`,
+  which moves the player only when `queuedTargetLoc` or `queuedFlightLoc` is set (their `isValid`, read in 1.11.240's
+  code), so the drops act only in a frame where one of them is (`DropBook::MoveStarting`). Each drop that makes way so
+  logs which trigger it was: a move, a loading screen, or its cell going.
 - Not given, staying on the giver's ground in their game only (said once a session): keys, notes,
   holotapes, books, bobbleheads, magazines (everyone collects their own), quest items, an item whose base
   or a mod was made at runtime (no other game has it: `DropBook::Judge`), more than one reference holds.

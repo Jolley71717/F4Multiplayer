@@ -75,6 +75,34 @@ TEST("drop book: our player leaves a drop on a move, a loading screen, or its ce
 	CHECK(DropBook::Leaving(false, false, false, true));   // its cell no longer attached, after it was seen attached
 }
 
+TEST("drop book: the hook in front of the position job is a move only when a target or a flight is queued")
+{
+	// The rig's second control: the hook runs every frame, and with nothing queued no drop is left.
+	CHECK(!DropBook::MoveStarting(false, false));
+	CHECK(DropBook::MoveStarting(true, false));   // a door, a fast travel, a coc
+	CHECK(DropBook::MoveStarting(false, true));   // a flight
+	CHECK(DropBook::MoveStarting(true, true));
+	// A plain drop, a frame of the hook with nothing queued: it waits to rest.
+	const bool moving = DropBook::MoveStarting(false, false);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(moving, false, true, true), false, 16ms, 0ms) == DropBook::Settle::kWait);
+	// A drop and a fast travel queued in that frame: reported and made way now.
+	const bool travel = DropBook::MoveStarting(true, false);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(travel, false, true, true), true, 166ms, 0ms) == DropBook::Settle::kReportLeft);
+}
+
+TEST("drop book: each way of leaving a drop is told apart, for the log")
+{
+	using DropBook::LeaveWhy;
+	CHECK(DropBook::LeaveTrigger(false, false, true, true) == LeaveWhy::kNone);
+	CHECK(DropBook::LeaveTrigger(true, true, false, true) == LeaveWhy::kMove);  // the move comes first
+	CHECK(DropBook::LeaveTrigger(false, true, false, true) == LeaveWhy::kLoadingScreen);
+	CHECK(DropBook::LeaveTrigger(false, false, false, true) == LeaveWhy::kCellGone);
+	CHECK(DropBook::LeaveTrigger(false, false, false, false) == LeaveWhy::kNone);  // a fresh drop's cell, never seen attached
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kMove) } == "a move starts");
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kLoadingScreen) } == "a loading screen");
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kCellGone) } == "its cell went");
+}
+
 TEST("drop book: a fresh drop whose cell doesn't read as attached yet is not left")
 {
 	// The rig's control: a drop and no move. Its cell isn't attached in its first frames, and it was never seen attached:

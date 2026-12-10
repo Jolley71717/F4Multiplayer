@@ -869,7 +869,8 @@ namespace Drops
 
 		// Our player leaves the drop before the server's answer (DropBook::SettleOf): it makes way now, while its cell is
 		// still there. Its reference is forgotten (the game deletes it: its id may name the next item our player drops).
-		void MakeWayLeaving(Pending& a_pending, RE::TESObjectREFR* a_ref, bool a_moving)
+		// Which trigger it was is always said (the rig reads it), not capped as the single drops' lines are.
+		void MakeWayLeaving(Pending& a_pending, RE::TESObjectREFR* a_ref, DropBook::LeaveWhy a_why)
 		{
 			MakeWay(a_pending, a_ref);
 			++madeWayLeaving;
@@ -878,10 +879,11 @@ namespace Drops
 			a_pending.ref = {};
 			a_pending.madeWay = true;
 			if (!out) {
-				REX::WARN("Drops: {:08X} ({:08X} x{}) made way as our player left it, but it isn't switched off yet (its 3D not in?)", refId, a_pending.base, a_pending.count);
-			} else if (Log()) {
+				REX::WARN("Drops: {:08X} ({:08X} x{}) made way as our player left it ({}), but it isn't switched off yet (its 3D not in?)", refId, a_pending.base,
+					a_pending.count, DropBook::LeaveName(a_why));
+			} else {
 				REX::INFO("Drops: {:08X} ({:08X} x{}) makes way as our player leaves it ({}), before the server's answer", refId, a_pending.base, a_pending.count,
-					a_moving ? "a move starts" : "a loading screen, or its cell went");
+					DropBook::LeaveName(a_why));
 			}
 		}
 
@@ -907,7 +909,7 @@ namespace Drops
 			return item;
 		}
 
-		// Our drops, each frame and right before a move of our player starts (a_moving: Drops::BeforeMove). Reported once
+		// Our drops, each frame and right before a move of our player starts (a_moving: Drops::BeforeMove, its gate passed). Reported once
 		// at rest; reported and made way at once as our player leaves them (DropBook::SettleOf).
 		void SettleDrops(Clock::time_point a_now, bool a_moving)
 		{
@@ -934,7 +936,8 @@ namespace Drops
 				const auto cell = ref->GetParentCell();
 				const bool attached = cell && cell->IsAttached();
 				// A fresh drop's cell doesn't read as attached at first: gone only once it was seen attached.
-				const bool leaving = DropBook::Leaving(a_moving, loading, attached, a_pending.cellSeenAttached);
+				const auto why = DropBook::LeaveTrigger(a_moving, loading, attached, a_pending.cellSeenAttached);
+				const bool leaving = why != DropBook::LeaveWhy::kNone;
 				a_pending.cellSeenAttached = a_pending.cellSeenAttached || attached;
 				// Asked only of one our player leaves (OwnGear counts its judgements).
 				const bool mayMakeWay = leaving && Equipment::MayMakeWay(ref.get(), a_pending.pickedUp);
@@ -944,7 +947,7 @@ namespace Drops
 				case DropBook::Settle::kAnswer:
 					return false;
 				case DropBook::Settle::kMakeWay:
-					MakeWayLeaving(a_pending, ref.get(), a_moving);
+					MakeWayLeaving(a_pending, ref.get(), why);
 					return false;
 				case DropBook::Settle::kReport:
 				case DropBook::Settle::kReportLeft:
@@ -960,7 +963,7 @@ namespace Drops
 				++reported;
 				REX::INFO("[tla] g report nonce={}", TlaNonce(a_pending.nonce));
 				if (step == DropBook::Settle::kReportLeft) {
-					MakeWayLeaving(a_pending, ref.get(), a_moving);
+					MakeWayLeaving(a_pending, ref.get(), why);
 				}
 				return false;
 			});
@@ -1784,11 +1787,27 @@ namespace Drops
 		}
 	}
 
+	// The flags HandlePositionPlayerRequest tests (1.11.240: player +940 and +9A0; DropBook::MoveStarting).
+	static_assert(offsetof(RE::PlayerCharacter, queuedTargetLoc) + offsetof(RE::PLAYER_TARGET_LOC, isValid) == 0x940);
+	static_assert(offsetof(RE::PlayerCharacter, queuedFlightLoc) + offsetof(RE::PLAYER_TARGET_LOC, isValid) == 0x9A0);
+
 	void BeforeMove()
 	{
 		if (!listening || pending.empty()) {
 			return;
 		}
+		// The hook runs every frame: only a frame whose call will move the player is a move (DropBook::MoveStarting).
+		const auto player = Player();
+		if (!player) {
+			return;
+		}
+		const bool target = player->queuedTargetLoc.isValid;
+		const bool flight = player->queuedFlightLoc.isValid;
+		if (!DropBook::MoveStarting(target, flight)) {
+			return;
+		}
+		const auto waiting = std::ranges::count_if(pending, [](const Pending& a_pending) { return !a_pending.madeWay; });
+		REX::INFO("Drops: a move of our player starts ({} queued); {} drop(s) of ours waiting for the server make way now", target ? "a target" : "a flight", waiting);
 		SettleDrops(Clock::now(), true);
 	}
 
