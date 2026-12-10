@@ -467,7 +467,12 @@ namespace RemotePlayers
 			look.ours = ref && SaveGuard::Placed(ref);
 			look.deleted = ref && ref->IsDeleted();
 			look.disabled = ref && ref->IsDisabled();
-			const bool buriedOne = look.formThere && look.sameAddress && look.ours;
+			look.current = ref && std::ranges::any_of(players, [&](const auto& a_entry) {
+				const auto& remote = a_entry.second;
+				return remote.actor.get().get() == ref || remote.light.get().get() == ref || remote.frame.handle.get().get() == ref ||
+				       remote.parkedCopy.handle.get().get() == ref;
+			});
+			const bool buriedOne = look.formThere && look.sameAddress && look.ours && !look.current;
 			if (buriedOne && look.disabled && !look.deleted && !a_grave.disabledAt) {
 				a_grave.disabledAt = a_now;  // disabled, not by us: its deletion waits from now, as after ours
 			}
@@ -496,8 +501,17 @@ namespace RemotePlayers
 				++lostOther;
 				REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried; the reference under its id now is another ({}): left alone "
 						  "(lostOther={})",
-					tag, a_grave.player, kind, a_grave.id, buried, !look.sameAddress ? "at another address" : "not one of ours", lostOther);
-				Release(a_grave, nullptr);  // its id's record is the other one's now: not forgotten
+					tag, a_grave.player, kind, a_grave.id, buried,
+					look.current      ? "a friend's current stand-in, light or frame copy" :
+					!look.sameAddress ? "at another address" :
+					                    "not one of ours",
+					lostOther);
+				Release(a_grave, nullptr);  // the entry's puppet; an id that is ours again keeps its record (it is the other one's now)
+				if (!look.ours) {
+					// The game's now: off our books, or a later reference of the game's on that base given this id (a frame
+					// copy, a light) would pass for ours until the next load.
+					SaveGuard::Release(a_grave.id);
+				}
 				return true;
 			case DeferredDelete::Lost::kDeleted:
 				++lostButThere;

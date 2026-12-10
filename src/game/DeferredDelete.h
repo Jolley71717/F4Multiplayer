@@ -281,6 +281,9 @@ namespace DeferredDelete
 		bool ours = false;         // ... and one the session placed (SaveGuard::Placed)
 		bool deleted = false;
 		bool disabled = false;
+		// ... and is a friend's current stand-in, light or frame copy: the next one placed may get the freed id at the freed
+		// address, on the same base, and would pass for the one buried. Never so taken, whatever the order of the frame's work.
+		bool current = false;
 	};
 
 	enum class Lost
@@ -300,7 +303,7 @@ namespace DeferredDelete
 		if (!a_look.formThere) {
 			return Lost::kGone;
 		}
-		if (!a_look.sameAddress || !a_look.ours) {
+		if (!a_look.sameAddress || !a_look.ours || a_look.current) {
 			return Lost::kOther;
 		}
 		if (a_look.deleted) {

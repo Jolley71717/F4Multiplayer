@@ -435,6 +435,14 @@ TEST("deferred delete: a lost handle's id given to another reference is never to
 	auto theirs = BuriedOne();
 	theirs.ours = false;
 	CHECK(DeferredDelete::WhenLost(theirs, true, std::nullopt) == Lost::kOther);
+	// ABA: the friend's next stand-in given the freed id at the freed address, on the same base: everything matches but that
+	// it is a friend's current one. Never taken for the buried one, whichever runs first in the frame
+	auto aba = BuriedOne();
+	aba.current = true;
+	CHECK(DeferredDelete::WhenLost(aba, true, std::nullopt) == Lost::kOther);
+	CHECK(DeferredDelete::WhenLost(aba, false, std::nullopt) == Lost::kOther);
+	aba.disabled = true;  // (one the engine disabled under it: still not ours to delete)
+	CHECK(DeferredDelete::WhenLost(aba, true, 5s) == Lost::kOther);
 	// even disabled or deleted, another's is left alone
 	next.disabled = true;
 	next.deleted = true;

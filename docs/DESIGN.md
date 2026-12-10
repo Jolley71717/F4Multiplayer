@@ -515,7 +515,9 @@
   resolving, in play or in the flush before a save, has its id looked up (`DeferredDelete::WhenLost`, tested). It is taken
   for the one buried only when the reference there is at the address it had then and is ours, since created ids are given
   out again (the friend's next stand-in, a light of ours on the same base), and another reference under the id is never
-  touched (`lostOther=`). If nothing is there, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D with
+  touched (`lostOther=`). Any friend's current stand-in, light or frame copy is another, even at the freed address on the
+  same base, whatever order the frame's work runs in. An id that is the game's now comes off our books (`SaveGuard::Release`),
+  so a later reference of the game's on that base given it does not pass for ours. If nothing is there, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D with
   it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`). If the one buried is still there, it goes
   the graveyard's way by its id (`lostButThere=`): disabled only once `SafeToDisable` says so, so never with a rebuild of
   ours on its way, its record dropped first if it has no cell, then marked for deletion `DELETE_AFTER_DISABLE` later, so it
