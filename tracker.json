@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T05:01:28+00:00",
+ "updated": "2026-12-10T05:05:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -401,8 +401,8 @@
    "title": "Settlers a beacon recruits aren't shared: they don't show or count in the other player's game",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "PR open: one set of settlers, the host's, shown in both games",
+   "stage": 3,
+   "note": "Reviewed; waits for the rig",
    "pr": 910
   },
   {
@@ -6175,8 +6175,8 @@
    "title": "Stand-in jump height drawn further off the friend's real height with glide + engine air (V metric worse than place/let)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "PR open: the cause is the stand-in's own controller pulling it down between updates",
+   "stage": 3,
+   "note": "Reviewed; a small follow-up is being made, then the rig",
    "pr": 911
   },
   {
@@ -6307,8 +6307,8 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "PR open: the friend's game puts away the settlers it made itself at the host's settlements",
+   "stage": 3,
+   "note": "Reviewed; waits for the rig",
    "pr": 910
   },
   {
