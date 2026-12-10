@@ -83,6 +83,43 @@ namespace WeatherFollow
 		return std::isfinite(moved) ? static_cast<float>(moved) : a_since;
 	}
 
+	// Saves. The sky's forced weather is written into a save (and read back with it), so a lock of ours would follow the
+	// player into a load of that save alone, forced until the game lets it go. So it never goes into one: just before a save
+	// is written it is unforced (the sky keeps showing the same weather, only not forced: nothing to see), and right after,
+	// still following, forced again. Should that fail, the save's co-save says so, and its load lets the lock go
+	// (LoadedLock). A forced weather a save holds without that record is the player's game's own (a quest, the console):
+	// builds before this one never forced the host's weather over the region's at all.
+
+	// The weather to unforce for the save about to be written: ours, while our sky has it forced (0: none of ours).
+	[[nodiscard]] inline std::uint32_t UnforceForSave(std::uint32_t a_asked, std::uint32_t a_forced)
+	{
+		return a_asked != 0 && a_forced == a_asked ? a_asked : 0;
+	}
+
+	// The save is written: whether to force a_unforced (UnforceForSave's) again. Only while we still follow it and nothing
+	// else forced a weather meanwhile.
+	[[nodiscard]] inline bool ForceAfterSave(std::uint32_t a_unforced, std::uint32_t a_asked, std::uint32_t a_forced)
+	{
+		return a_unforced != 0 && a_asked == a_unforced && a_forced == 0;
+	}
+
+	enum class Loaded
+	{
+		kNone,     // no lock of ours in the save: its forced weather, if any, is its own
+		kKeep,     // ours, and the session we are in wants that very weather: kept (the follower holds it on)
+		kRelease,  // ours: let go, our game's own weather comes back (in a session, the host's follows at once)
+	};
+
+	// A save was loaded whose co-save says it was written with our lock on a_recorded (0: no such record); our sky's forced
+	// weather is a_forced, and a_place and a_host say what the session wants now.
+	[[nodiscard]] inline Loaded LoadedLock(std::uint32_t a_recorded, std::uint32_t a_forced, Place a_place, std::uint32_t a_host)
+	{
+		if (a_recorded == 0 || a_forced != a_recorded) {
+			return Loaded::kNone;
+		}
+		return a_place == Place::kWith && a_host == a_recorded ? Loaded::kKeep : Loaded::kRelease;
+	}
+
 	class Follower
 	{
 	public:

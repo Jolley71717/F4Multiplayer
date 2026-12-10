@@ -51,6 +51,11 @@ namespace WorldClock
 		Clock::time_point                  lastSentAt{};
 		LogPace::Pace                      sentLog, setLog;
 		std::uint32_t                      snaps = 0, changes = 0, locks = 0, releases = 0;
+		// Saves (WeatherFollow.h, "Saves"): our weather unforced for the save being written (BeforeSave), and the lock of ours
+		// the loaded save's co-save names (LoadRecord), for AfterLoad.
+		std::uint32_t                      unforcedForSave = 0;
+		std::uint32_t                      loadedLock = 0;
+		std::uint32_t                      saveUnforces = 0, loadReleases = 0;
 		LogPace::Pace                      unknownLog;  // the host's weather is no weather form in this game
 
 		// Sky::SetWeather(weather, override, accelerate) (1.11.240: +6BFB60). With override, the weather is forced over
@@ -383,6 +388,98 @@ namespace WorldClock
 		Rebaseline();
 	}
 
+	void BeforeSave()
+	{
+		const auto sky = RE::Sky::GetSingleton();
+		if (!sky) {
+			return;
+		}
+		const auto forced = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
+		unforcedForSave = WeatherFollow::UnforceForSave(follower.Asked(), forced);
+		if (unforcedForSave == 0) {
+			return;
+		}
+		// The same weather, only not forced, for the save: no engine call (ReleaseWeatherOverride would mark the region's
+		// weather to be looked at again), and its time starts now, so a sky update before AfterSave keeps it all the same.
+		sky->overrideWeather = nullptr;
+		if (!sky->lastWeather) {
+			sky->lastWeatherUpdate = sky->currentGameHour;
+		}
+		++saveUnforces;
+	}
+
+	void AfterSave()
+	{
+		const auto unforced = std::exchange(unforcedForSave, 0u);
+		const auto sky = RE::Sky::GetSingleton();
+		if (!sky || unforced == 0) {
+			return;
+		}
+		const auto forced = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
+		if (!WeatherFollow::ForceAfterSave(unforced, follower.Asked(), forced)) {
+			return;  // the session is over, or something else forced a weather meanwhile: the next look puts it right
+		}
+		// Forced again as it was: the weather itself never changed.
+		if (const auto weather = RE::TESForm::GetFormByID<RE::TESWeather>(unforced)) {
+			sky->overrideWeather = weather;
+		}
+	}
+
+	std::vector<std::uint8_t> SaveRecord()
+	{
+		const auto sky = RE::Sky::GetSingleton();
+		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
+		const auto ours = WeatherFollow::UnforceForSave(follower.Asked(), forced);  // BeforeSave failed or didn't run
+		if (ours == 0) {
+			return {};
+		}
+		REX::WARN("WorldClock: this save holds the host's weather {:08X} forced; its load lets it go", ours);
+		std::vector<std::uint8_t> bytes(sizeof(ours));
+		std::memcpy(bytes.data(), &ours, sizeof(ours));
+		return bytes;
+	}
+
+	void LoadRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	{
+		loadedLock = 0;
+		std::uint32_t id = 0;
+		if (a_bytes.size() != sizeof(id)) {
+			return;
+		}
+		std::memcpy(&id, a_bytes.data(), sizeof(id));
+		loadedLock = a_resolve(id).value_or(0u);
+	}
+
+	void RevertRecord()
+	{
+		loadedLock = 0;
+	}
+
+	void AfterLoad()
+	{
+		const auto recorded = std::exchange(loadedLock, 0u);
+		const auto sky = RE::Sky::GetSingleton();
+		if (!sky || recorded == 0) {
+			return;
+		}
+		const auto forced = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
+		const bool ready = Ready();
+		const auto place = ready ? Place() : WeatherFollow::Place::kApart;
+		const auto hostWeather = HostFresh() ? host->weather : 0u;
+		switch (WeatherFollow::LoadedLock(recorded, forced, place, hostWeather)) {
+		case WeatherFollow::Loaded::kRelease:
+			sky->ReleaseWeatherOverride();
+			++loadReleases;
+			REX::INFO("WorldClock: the loaded save held the host's weather {:08X} forced: let go", recorded);
+			break;
+		case WeatherFollow::Loaded::kKeep:
+			REX::INFO("WorldClock: the loaded save held the host's weather {:08X} forced: kept, the session's is the same", recorded);
+			break;
+		default:
+			break;
+		}
+	}
+
 	std::optional<double> HostDays()
 	{
 		if (hostDays && Clock::now() - hostDaysAt <= HOST_DAYS_FRESH) {
@@ -410,9 +507,9 @@ namespace WorldClock
 		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
 		const auto hostWeather = HostFresh() ? WeatherText(WeatherFollow::Shown{ host->weather, host->outgoing, host->transition }) : "none"s;
 		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} weatherSets={} "
-						   "weather={} forced={:08X} hostWeather={} following={:08X} snaps={} changes={} locks={} releases={}",
+						   "weather={} forced={:08X} hostWeather={} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={}",
 			c->gameHour->value, c->gameDaysPassed->value, c->gameMonth ? c->gameMonth->value + 1 : 0.0f, c->gameDay->value,
 			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather,
-			follower.Asked(), snaps, changes, locks, releases);
+			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases);
 	}
 }

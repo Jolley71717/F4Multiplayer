@@ -174,3 +174,44 @@ TEST("weather follow: the weather's time moves with the clock, so a clock moved 
 	CHECK(near(WeatherTimeMoved(1.0f, 12.0f, 3.0f), 16.0f));      // back across: wrapped
 	CHECK(near(WeatherTimeMoved(10.0f, 12.0f, std::nanf("")), 10.0f));  // no number: as it was
 }
+
+TEST("weather follow: a save never holds our lock: unforced for it, forced again after only while still ours")
+{
+	using WeatherFollow::ForceAfterSave;
+	using WeatherFollow::UnforceForSave;
+	CHECK(UnforceForSave(CLEAR, CLEAR) == CLEAR);
+	CHECK(UnforceForSave(0, QUEST) == 0);      // not following: a forced weather is our game's own, saved as it is
+	CHECK(UnforceForSave(CLEAR, QUEST) == 0);  // something else forced its own: not ours to touch
+	CHECK(UnforceForSave(CLEAR, 0) == 0);      // ours isn't forced now (the game let it go): nothing to do
+	// After the save.
+	CHECK(ForceAfterSave(CLEAR, CLEAR, 0));
+	CHECK(!ForceAfterSave(0, CLEAR, 0));          // nothing was unforced
+	CHECK(!ForceAfterSave(CLEAR, 0, 0));          // the session ended meanwhile
+	CHECK(!ForceAfterSave(CLEAR, OVERCAST, 0));   // the host's changed meanwhile: the next look makes the change
+	CHECK(!ForceAfterSave(CLEAR, CLEAR, QUEST));  // something else forced a weather meanwhile
+}
+
+TEST("weather follow: a loaded save's lock of ours goes unless the session wants that very weather")
+{
+	using WeatherFollow::Loaded;
+	using WeatherFollow::LoadedLock;
+	// No record (every save BeforeSave unforced, and every save of a build before this one): its forced weather is its own.
+	CHECK(LoadedLock(0, QUEST, Place::kApart, 0) == Loaded::kNone);
+	CHECK(LoadedLock(0, CLEAR, Place::kWith, CLEAR) == Loaded::kNone);
+	// The record names another weather than the one forced: not ours.
+	CHECK(LoadedLock(CLEAR, QUEST, Place::kApart, 0) == Loaded::kNone);
+	CHECK(LoadedLock(CLEAR, 0, Place::kApart, 0) == Loaded::kNone);
+	// Ours: loaded alone, inside, or in another land: let go.
+	CHECK(LoadedLock(CLEAR, CLEAR, Place::kApart, 0) == Loaded::kRelease);
+	CHECK(LoadedLock(CLEAR, CLEAR, Place::kPaused, CLEAR) == Loaded::kRelease);
+	// In the session, outside with the host: kept when it is the host's weather, else let go (the host's comes at once).
+	CHECK(LoadedLock(CLEAR, CLEAR, Place::kWith, CLEAR) == Loaded::kKeep);
+	CHECK(LoadedLock(CLEAR, CLEAR, Place::kWith, RADSTORM) == Loaded::kRelease);
+}
+
+TEST("weather follow: a lock kept through a load is held on, not set again")
+{
+	auto f = SettledOnClear();
+	f.Fresh();
+	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(CLEAR), CLEAR), T0 + 10s) == (Action{ Step::kHold, CLEAR }));
+}

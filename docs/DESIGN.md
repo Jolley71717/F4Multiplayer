@@ -5357,11 +5357,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   end of it, then the rest by the same transition. A change it asked for that waits on one of its own more than 20 s is
   made at once. Inside, or while the host is, it does nothing (what it forced stays until its game lets it go, as
   before); outside in another land, with no report for 30 s, or at the session's end, it lets its forced weather go and
-  its game's own comes back. A follower's save made during a session keeps the forced weather, which the game lets go
-  once it has run its time. Logged (rate-limited): the keeper's `our weather sent to the session` (the form ID, a
+  its game's own comes back. The sky's forced weather is written into saves (`overrideWeather`, read back on load), and a
+  lock of ours would follow the player into a load of that save alone. So no save holds it: just before one is written
+  (kPreSaveGame, after the session's other steps) `overrideWeather` is cleared by hand, the same weather left showing and
+  its time started again (no `ReleaseWeatherOverride`, which would have the region look again), and right after
+  (kPostSaveGame) it is set back, while the follower still follows that weather and nothing else forced one meanwhile.
+  Should a save hold it all the same (the step failed or didn't run), its co-save's `WTHR` record names the weather, and
+  after its load the lock is let go unless the session in progress wants that very weather. A forced weather in a save
+  without the record is the player's game's own (a quest, the console) and stays: builds before this one never forced
+  the host's weather over the region's. Logged (rate-limited): the keeper's `our weather sent to the session` (the form ID, a
   transition or not) and each follower's `weather ...: the host's is ..., ours had ...` (what it set, forced). `net
   status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= following=
-  snaps= changes= locks= releases=` (`weatherSets=` counts the first three). Not tested in a game yet.
+  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
