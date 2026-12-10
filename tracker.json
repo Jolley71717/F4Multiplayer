@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T09:49:36+00:00",
+ "updated": "2026-12-10T10:02:40+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2459,8 +2459,8 @@
    "title": "Nuka-World cache job: when the host's roll has no enemy faction, the friend's game uses its own roll (here the Brotherhood) and may turn that faction hostile",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "Fix in review",
+   "stage": 3,
+   "note": "Fix reviewed; rig test next",
    "pr": 915
   },
   {
