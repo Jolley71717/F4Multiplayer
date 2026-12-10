@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T07:35:38+00:00",
+ "updated": "2026-12-10T09:01:59+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5629,7 +5629,7 @@
    "title": "A downed player gets a free revive from any save made while down (quicksave, manual or the game's autosave)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
+   "stage": 3,
    "note": "Maintainer chose: refuse every save while downed except the save-on-down rule's own autosave; fix in progress",
    "pr": 918
   },
