@@ -70,6 +70,7 @@
 #include "game/ResourceMirror.h"
 #include "game/SavedCopies.h"
 #include "game/WorkshopSync.h"
+#include "game/WorldClock.h"
 #include "game/QuestSync.h"
 #include "game/QuestWatch.h"
 #include "net/Session.h"
@@ -285,6 +286,11 @@ namespace
 	constexpr std::uint32_t BODY_RECORD = 'BODY';
 	constexpr std::uint32_t BODY_VERSION = 1;
 	constexpr std::uint32_t BODY_MAX_LENGTH = static_cast<std::uint32_t>(BodySave::MAX_LENGTH);
+	// The host's weather a save holds forced (WorldClock::SaveRecord: none, unless unforcing it before the save failed), let
+	// go after its load unless the session wants it.
+	constexpr std::uint32_t WEATHER_RECORD = 'WTHR';
+	constexpr std::uint32_t WEATHER_VERSION = 1;
+	constexpr std::uint32_t WEATHER_LENGTH = 4;
 	// What a save holds of friends' pieces on our workbenches (WorkshopSync::ResourceSaveRecord: nothing, unless the hush
 	// before the save failed), taken off as it loads.
 	constexpr std::uint32_t RESOURCE_RECORD = 'RSRC';
@@ -366,6 +372,10 @@ namespace
 		if (const auto body = QuestSync::SaveBodyRecord(); !body.empty() && a_intfc->OpenRecord(BODY_RECORD, BODY_VERSION)) {
 			a_intfc->WriteRecordData(body.data(), static_cast<std::uint32_t>(body.size()));
 		}
+		// The host's weather, should this save hold it forced after all (WorldClock::BeforeSave unforces it): let go after its load.
+		if (const auto weather = WorldClock::SaveRecord(); !weather.empty() && a_intfc->OpenRecord(WEATHER_RECORD, WEATHER_VERSION)) {
+			a_intfc->WriteRecordData(weather.data(), static_cast<std::uint32_t>(weather.size()));
+		}
 	}
 
 	void OnGameLoaded(const F4SE::SerializationInterface* a_intfc)
@@ -441,6 +451,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestSync::LoadBodyRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
+			} else if (type == WEATHER_RECORD && version == WEATHER_VERSION && length == WEATHER_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					WorldClock::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			}
 		}
 	}
@@ -460,6 +475,7 @@ namespace
 		QuestRewards::RevertRecord();
 		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
+		WorldClock::RevertRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -685,6 +701,7 @@ namespace
 						step("the strays", [] { SaveGuard::BeforeSave(); });
 						step("the frame copies", [] { RemotePlayers::BeforeSave(); });  // after DespawnAll: the copies kept with their wearers are what a load of this save waits on
 						step("the workshops", [] { WorkshopSync::BeforeSave(); });  // no power grid saved names a friend's piece
+						step("the weather", [] { WorldClock::BeforeSave(); });  // the host's weather is saved shown but not forced
 					},
 					"save");
 			} catch (const std::exception& e) {
@@ -717,6 +734,16 @@ namespace
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
+			// The host's weather, unforced for the save, forced again before the sky's next update can change it.
+			try {
+				if (OnMainThread()) {
+					WorldClock::AfterSave();
+				} else {
+					MainThread::Post([] { WorldClock::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the weather: an exception");
+			}
 			if (gameDataReady) {
 				// A downed player's flags, cleared for the save, go back on before the engine's next update can stand them up.
 				// (WeaponFire::AfterSave waits for the next frame: no console command is sent from the save's own message.)
@@ -740,6 +767,7 @@ namespace
 							SaveGuard::NewGame();
 						}
 						Session::OnGameLoaded(!loaded);
+						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck

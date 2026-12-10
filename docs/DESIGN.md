@@ -5354,10 +5354,58 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. Weather is forced only outside in the same worldspace. With no host's game here (a dedicated
+  within the same day. With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
   a report past it is passed on moved only as far as that goes).
+- Weather (src/game/WeatherFollow.h, WorldClock.cpp): followed only outside in the host's worldspace, and there only in
+  the host's weather region (below). The sky's
+  `currentWeather` is the incoming weather from the first frame of a change, which then fades in over that weather's own
+  transition time in game hours (`currentWeatherPct`; a radiation storm builds up over minutes), and the sky's region
+  picks a new weather whenever the current one has run its time, or at once when it isn't one of the region's. Followers
+  used to take the host's `currentWeather` at once with `Sky::ForceWeather(w, false)`: at the start of the host's slow
+  change into a radiation storm they had the whole storm under the host's clear dusk, and between reports their own
+  regions went on picking weathers. Now the report carries the change under way too (`lastWeather`, the fraction, protocol
+  `WorldTime::outgoing`/`transition`; the session file keeps the old layout without them), and the clock's keeper
+  reports a change of its weather at once (at most once a second). A follower looks at its sky every second: it forces the
+  host's weather over its region's (`Sky::SetWeather(w, override = true, ...)`, ID 2208859, +6BFB60), makes the host's
+  changes the way its game makes its own (the same transition, as long as the host's; a change of its own under way is
+  hurried), and keeps the forced weather from running out (the game lets even a forced weather go once it has run its
+  time, so `lastWeatherUpdate` is started again once a second, and moved along with the clock when the clock follows
+  the host's). What the host didn't do is put right at once (`ForceWeather(w, true)`): arriving (a join, a load, outside
+  again), a weather its own game picked, the console's `fw`. Arriving partway through a change of the host's: under
+  halfway, the weather the host's is changing from, then the whole change from its start (so it finishes up to half a
+  change after the host's); from halfway on, the host's new weather at once (up to half a change before it). A change it
+  asked for that waits on one of its own more than 20 s is made at once. Inside, or while the host is, it does nothing
+  (what it forced stays until its game lets it go, as before); outside in another land, with no report for 30 s, or at
+  the session's end (whatever the game is doing then: not only in the world), it lets its forced weather go and its
+  game's own comes back; with no sky to let it go in at the session's end, the next save out of a session does.
+  Weather regions: a worldspace's weather comes from its regions (REGN records with weather data), each over its own
+  cells, so following by worldspace alone gave a player at Sanctuary the host's Glowing Sea radiation storm (radiation
+  included), one at the Glowing Sea the host's clear Sanctuary sky, and the same for the coast's fog. The report now
+  carries the sender's weather region and where it stands (`WorldTime::region`, `x`, `y`). A cell's weather region is
+  read from its region list (`TESObjectCELL::GetRegionList`, ID 2200265): of the regions over it with weather data, an
+  override region first, then the highest priority, then the lowest form ID. A follower follows only in the host's
+  region; with none read on either side, only within 3 exterior cells (12288 units) of the host, and it lets go only
+  past 4. A move in or out counts once it has held 5 s, so walking along a region's edge doesn't switch weathers back
+  and forth. Out of the host's region its forced weather is let go and its own region's runs (the game's own change, as
+  at any region's edge); walking back in, its sky changes to the host's by a transition, as at a region's edge, not at
+  once (a load, join or trip through another land is still an arrival: at once). Limits: a weather a quest of the
+  player's forces is overwritten by the host's while it follows (as before this change), and the region is taken as
+  the engine's region lists say, not tested against every DLC worldspace. The sky's forced weather is written into saves (`overrideWeather`, read back on load), and a
+  lock of ours would follow the player into a load of that save alone. So no save holds it: just before one is written
+  (kPreSaveGame, after the session's other steps) `overrideWeather` is cleared by hand, the same weather left showing and
+  its time started again (no `ReleaseWeatherOverride`, which would have the region look again), and right after
+  (kPostSaveGame) it is set back, while the follower still follows that weather and nothing else forced one meanwhile.
+  Should a save hold it all the same (the step failed or didn't run), its co-save's `WTHR` record names the weather, and
+  after its load the lock is let go unless the session in progress wants that very weather. A forced weather in a save
+  without the record is the player's game's own (a quest, the console) and stays: builds before this one never forced
+  the host's weather over the region's. Logged (rate-limited): the keeper's `our weather sent to the session` (the form ID, a
+  transition or not), each follower's `weather ...: the host's is ..., ours had ...` (what it set, forced) and, each
+  time, `weather in|out of the host's weather region (ours ..., the host's ..., N units apart)`. `net
+  status`: `weather=` (ours, `current<-outgoing@fraction` while a change runs) `forced= hostWeather= region= hostRegion=
+  following=
+  snaps= changes= locks= releases= saveUnforces= loadReleases=` (`weatherSets=` counts snaps, changes and locks). Not tested in a game yet.
 - Teleport: same interior, or a friend outside in the cells next to ours (the 3 x 3 around us): `SetPosition`.
   Elsewhere, or farther across our worldspace: `coc <cell editor ID>` or `cow <worldspace editor ID> x y`
   (cells and worldspaces keep their editor IDs at runtime), then `SetPosition` once loaded (for a cow within our
