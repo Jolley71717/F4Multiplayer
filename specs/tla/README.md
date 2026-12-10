@@ -2619,7 +2619,7 @@ a blow off the NPC once: an NPC's or a companion's blow, a burn), `Fixes`.
 | --- | --- |
 | `Hit` | `HitWatcher` -> `CopyWatch` (`CopyWatch.cpp:550-580`: our player's hit booked on anything), `NpcSync::OnLocalInteraction` (`NpcSync.cpp:2811-2845`); on a copy, the damage after the claim (`CopyHealth.h:33-40`), a lethal blow not given back (`CopyHealth.h:25`) |
 | `Throw` | `WeaponFire`'s throw watch, the report; on a copy left to its runner (`CopyHealth::OwnersToDeal`) |
-| `Wear` | a blow in the runner's world no player struck (an NPC's, a companion's, a burn): only `ShareHealth` tells the copies |
+| `WearBlow` (when `Wear`) | a blow in the runner's world no player struck (an NPC's, a companion's, a burn): only `ShareHealth` tells the copies |
 | `Load`, `EndLoad` | a loading screen (`CanApply` false), out of it away from the NPC |
 | `Release` | `NpcSync.cpp:873-896` (owned NPCs not loaded) |
 | `Offer` | `NpcClaims::Book::Offer`, not while the ledger has it dead (`SessionDeaths::MayClaim`, `SessionDeaths.h:225-228`) |

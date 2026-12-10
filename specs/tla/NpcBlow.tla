@@ -203,7 +203,7 @@ Throw(g) ==
 \* A blow in the runner's own world that no player struck (Wear): an NPC's or a companion's, a burn. Only the runner's
 \* game deals it; the copies follow its health reports (ShareHealth, at most every HealthShare::THROTTLE: here, any time
 \* later or never, as the owners message may come first). One that kills is reported as any death there.
-Wear(g) ==
+WearBlow(g) ==
     /\ Wear /\ ~worn
     /\ view[g] = g /\ inWorld[g] /\ near[g] /\ ~dead[g] /\ ~known[g] /\ ghost[g] = "off"
     /\ worn' = TRUE
@@ -685,7 +685,7 @@ Next ==
               \/ SrvRelease(g) \/ SrvDamage(g) \/ SrvDamageU(g) \/ RecvDamagedU(g) \/ SrvAnswer(g) \/ SrvHealth(g) \/ SrvDeath(g) \/ SrvBlast(g)
               \/ RecvDamaged(g) \/ RecvHealth(g) \/ RecvDied(g) \/ RecvBlast(g)
            /\ UNCHANGED lw
-        \/ Wear(g) \/ SrvClaim(g) \/ RecvOwners(g) \/ RecvAnswer(g) \/ RecvWord(g)
+        \/ WearBlow(g) \/ SrvClaim(g) \/ RecvOwners(g) \/ RecvAnswer(g) \/ RecvWord(g)
 
 Spec == Init /\ [][Next]_vars
 
