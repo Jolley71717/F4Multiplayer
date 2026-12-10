@@ -3993,12 +3993,15 @@ namespace WorldSync
 				}
 			} else if (owner.playerId == local && was != 0) {
 				// Ours from now, taken over from player `was`'s game: its last word on it is taken (TakeOldRunnersWord) against
-				// our health now and our hits it never took off (on their way: CopyWatch).
+				// our health now and our hits it never took off (on their way: CopyWatch). A throw's blow of ours that came
+				// after our hit's claim went out never reached that game: then its last report here is the base, if higher.
 				const auto actor = LoadedActor(owner.refId);
 				const auto health = actor && !actor->IsDead(false) && !dead.Contains(owner.refId) ? HealthFractionOf(actor) : std::nullopt;
 				const float maximum = actor ? MaximumOf(actor) : 0.0f;
 				if (health && maximum > 0.0f) {
-					handOverWords.TookOver(owner.refId, was, *health, CopyWatch::OnWay(owner.refId) / maximum, now);
+					const auto heard = CopyWatch::WordBeforeLateBlow(owner.refId);
+					handOverWords.TookOver(owner.refId, was, *health, CopyWatch::OnWay(owner.refId) / maximum, now,
+						heard ? std::optional<float>{ *heard / maximum } : std::nullopt);
 				}
 			} else {
 				handOverWords.Forget(owner.refId);
@@ -4696,7 +4699,7 @@ namespace WorldSync
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
-		       std::format(" lastWords={} oldRunnerWords={}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
+		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}

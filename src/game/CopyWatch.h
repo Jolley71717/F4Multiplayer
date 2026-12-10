@@ -58,6 +58,10 @@ namespace CopyWatch
 	// flight, or booked and not sent yet (CopyHealth::Book::OnWay), in points. 0: none.
 	[[nodiscard]] float OnWay(std::uint32_t a_wire);
 
+	// The runner's last report on our copy, in points, when a throw's blow of ours came to it after a hit of ours on its
+	// way: the runner never dealt that blow if the hit's claim took the NPC over (CopyHealth::Book::WordBeforeLateBlow).
+	[[nodiscard]] std::optional<float> WordBeforeLateBlow(std::uint32_t a_wire);
+
 	// The game that runs the NPC (a_wire its session id) said, with a health report, that its health maximum there is
 	// a_maximum points (0: it said none). Kept beside our copy's own, so Frame can say when the two differ: health and
 	// damage cross as shares of the sender's maximum (CopyHealth::Maxima). Nothing is set from it. Main thread.

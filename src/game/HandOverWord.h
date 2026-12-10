@@ -43,10 +43,14 @@ namespace HandOverWord
 	public:
 		// Our game runs the NPC (by its session id) from now, taken over from player a_from's game. a_health: its health
 		// fraction here; a_onWay: what our hits took off our copy that its old runner had not answered as applied (in
-		// flight, or booked and not yet sent), as a fraction of the maximum.
-		void TookOver(std::uint32_t a_id, std::uint32_t a_from, float a_health, float a_onWay, Clock::time_point a_now)
+		// flight, or booked and not yet sent), as a fraction of the maximum. a_heard: the old runner's last report our copy
+		// took, when a blow of ours left to its game (a throw's) came after our hit's claim had gone out
+		// (CopyHealth::Book::WordBeforeLateBlow): that game heard of the takeover before the blow's report and never dealt
+		// it, so our copy's drop for it is no drop of its, and the base is the report it last made if that is higher.
+		void TookOver(std::uint32_t a_id, std::uint32_t a_from, float a_health, float a_onWay, Clock::time_point a_now,
+			std::optional<float> a_heard = std::nullopt)
 		{
-			if (!std::isfinite(a_health) || !std::isfinite(a_onWay)) {
+			if (!std::isfinite(a_health) || !std::isfinite(a_onWay) || (a_heard && !std::isfinite(*a_heard))) {
 				return;
 			}
 			if (!entries.contains(a_id) && entries.size() >= MAX_TRACKED) {
@@ -55,7 +59,12 @@ namespace HandOverWord
 					return;
 				}
 			}
-			entries.insert_or_assign(a_id, Entry{ .from = a_from, .base = std::clamp(a_health, 0.0f, 1.0f) + (std::max)(a_onWay, 0.0f), .at = a_now });
+			float base = std::clamp(a_health, 0.0f, 1.0f) + (std::max)(a_onWay, 0.0f);
+			if (a_heard && std::clamp(*a_heard, 0.0f, 1.0f) > base) {
+				base = std::clamp(*a_heard, 0.0f, 1.0f);
+				++lateBlows;
+			}
+			entries.insert_or_assign(a_id, Entry{ .from = a_from, .base = base, .at = a_now });
 			++tookOver;
 		}
 
@@ -116,6 +125,8 @@ namespace HandOverWord
 		[[nodiscard]] std::uint32_t TookOvers() const { return tookOver; }
 		// Words that lowered our NPC.
 		[[nodiscard]] std::uint32_t Lowered() const { return lowered; }
+		// Takeovers whose base was the old runner's last report, above our copy's (a throw's blow it never dealt).
+		[[nodiscard]] std::uint32_t LateBlows() const { return lateBlows; }
 
 	private:
 		struct Entry
@@ -128,5 +139,6 @@ namespace HandOverWord
 		std::unordered_map<std::uint32_t, Entry> entries;
 		std::uint32_t                            tookOver = 0;
 		std::uint32_t                            lowered = 0;
+		std::uint32_t                            lateBlows = 0;
 	};
 }

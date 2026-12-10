@@ -50,6 +50,31 @@ TEST("hand-over word: a blast Bob's copy already had is not taken off again (Npc
 	CHECK(book.Lowered() == 0);
 }
 
+TEST("hand-over word: a grenade of Bob's that went off at his copy after his shot's claim, which the host's game never dealt, does not hide the fire it did (NpcBlow_FixTakeoverWear)")
+{
+	// The host's game last reported 0.95 to Bob's copy, then a fire took 0.05 more there. Bob's shot (0.3) took the raider
+	// over, and his grenade went off at his copy after the claim left (0.2 kept on the copy): 0.45 here. The host's game
+	// heard of the takeover before the blast and says 0.9. Against our own reading (0.75 with the shot) nothing would be
+	// taken: the blast hid the fire.
+	HandOverWord::Book book;
+	const auto         now = HandOverWord::Clock::now();
+	book.TookOver(RAIDER, HOST, 0.45f, 0.3f, now, 0.95f);
+	CHECK(book.LateBlows() == 1);
+	CHECK(Near(book.Word(RAIDER, 0.9f, now + 100ms), 0.05f));
+
+	// A last report below our own reading (it came after the blast's drop was given back, or the blow was small) changes
+	// nothing.
+	HandOverWord::Book other;
+	other.TookOver(RAIDER, HOST, 0.7f, 0.2f, now, 0.8f);
+	CHECK(other.LateBlows() == 0);
+	CHECK(!other.Word(RAIDER, 0.9f, now + 100ms));
+	CHECK(Near(other.Word(RAIDER, 0.6f, now + 100ms), 0.3f));
+	// Not a number: no record.
+	HandOverWord::Book bad;
+	bad.TookOver(RAIDER, HOST, 0.5f, 0.1f, now, std::numeric_limits<float>::quiet_NaN());
+	CHECK(!bad.Waits(RAIDER, now));
+}
+
 TEST("hand-over word: a hit of ours the old runner took off before it let go is in its word, and not ours to add")
 {
 	// Bob's first shot (0.1) was taken off in the host's game (answered applied after the takeover's owners came); his

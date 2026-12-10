@@ -2608,6 +2608,7 @@ margin 2: `BlastShield.h:53-67`), as the model has it (`RecvBlast`). Links are r
 | `hitBy`, `thrown`, `struck`, `refused`, `excused`, `leftTo`, `answers`, `dmgSent`, `worn` | bookkeeping for the invariants | - |
 | `wFrom[g]`, `wBase[g]` | the game `g`'s hit took the NPC over from, whose last word `g` waits for; `g`'s health then, plus `g`'s hit that game never took off (fix `lastword`) | `HandOverWord::Book` (`src/game/HandOverWord.h`) |
 | `sFrom` | the game the last takeover took it from: its report goes to the new runner alone (fix `lastword`) | `TakeoverWord::Book` (`common/TakeoverWord.h`) |
+| `late[g]`, `heard[g]` | `g`'s grenade went off at its copy while its hit (and the hit's claim) was on its way; the runner's last report `g`'s copy took | `CopyHealth::Book` `ownersBlow` against `inFlight`/`ourHit`, `lastReport` (`WordBeforeLateBlow`) |
 
 Constants: `Games`, `Runner` (`NoP`: nobody runs it at the start), `Host`, `Throwers`, `Hitters`, `Claimers`, `Loaders`,
 `MaxHp`, `GrenadeDmg`, `Takeover` (the takeover cooldown has passed at the start), `Wear` (the runner's own world may take
@@ -2782,9 +2783,17 @@ The fix (`"lastword"`, `NpcBlow_FixTakeoverWear.cfg`, `NpcBlow_FixReleaseWear.cf
   figure is taken off the new runner's NPC (`WorldSync::TakeOldRunnersWord`), never set, never raised. A blast the new
   runner's copy already had is not dealt again (`NpcBlow_HandOverDoubles`' case, which the server-side conversion of
   finding 2 got wrong: the server can't know what the new runner's copy had).
+- A grenade of the new runner's that went off at its copy after its hit's claim went out (CI's first run of
+  `NpcBlow_FixTakeoverWear` found it, 18 steps): the claim reaches the server before the blast's report, so the old runner
+  hears of the takeover first and never deals the blast, while the copy keeps its drop. Booked against the copy's reading,
+  that drop hid as much of the old runner's own blows. Then the base is the old runner's last report the copy took, if
+  higher (`CopyHealth::Book::WordBeforeLateBlow`: our throw's blow later than a hit of ours still on its way, by when the
+  hit's damage was sent; a claim in the at most `SEND_EVERY` between a hit and its sending is missed, which loses the blow
+  as before rather than deal a blast twice).
 
 Unit tests: `tests/HandOverWordTests.cpp` (both books), `HealthShareTests.cpp` (`Final`, and the takeover through the real
-server: the blast lost before the fix, taken off once after it; the blast the copy had, not taken twice).
+server: the blast lost before the fix, taken off once after it; the blast the copy had, not taken twice; a grenade after
+the shot's claim, which hides no fire of the runner's), `WordBeforeLateBlow`.
 
 Rig recipe (the takeover): the host's game runs a raider near both players (the dev command `refinfo <id>` names the
 host's player as `owner=` in both games), the host's player keeps out of the fight, and the host's companion fights the
@@ -2794,7 +2803,8 @@ from 0.3 s before the fuse ends). YES (fixed) when the server log has `health of
 it was taken over, sent to player <VM> alone` within a second of the takeover and the VM's log has `which ran <id> until our
 hit took it over, has it at ...` with health taken off, or nothing beyond its own reading; the raider's `hp=` in both
 games a second later agree and are at most the host's `hp=` after the blast less the burst. NO when the VM's `hp=` stands
-above that. The release: the VM's player throws at the host's raider and the host's player walks through a door as it goes
+above that. A burst whose first shot left within a round trip before the blast is the late case: the second figure of the
+VM's `oldRunnerWords=` in `net status` counts it, and the same YES holds. The release: the VM's player throws at the host's raider and the host's player walks through a door as it goes
 off; YES when the host's log has `stands at <n>% here, not yet reported, as our game lets it go` or the raider stands at
 its health after the blast in the next runner's game.
 

@@ -80,6 +80,9 @@ VARIABLES
     wFrom,    \* wFrom[g]: the game g's hit took the NPC over from, whose last word g waits for (HandOverWord), NoP: none
     wBase,    \* wBase[g]: g's health as it took it over, plus g's hit that old runner never took off
     sFrom,    \* the game the last takeover took it from: its report goes to the new runner alone (TakeoverWord), NoP: none
+    late,     \* late[g]: g's grenade went off at its copy while g's hit (and its claim) was on its way: the old runner
+              \* hears the owners before the blast's report and never deals it (CopyHealth's ownersBlow after a hit sent)
+    heard,    \* heard[g]: the runner's last health report g's copy took (CopyHealth's lastReport)
     \* ---- links (reliable, in order, one each way per game)
     c2s, s2c
 
@@ -87,7 +90,8 @@ game  == <<inWorld, near, view, letGo, hp, dead, ghost, known, mine, held, share
 blows == <<hitBy, thrown, struck, refused, excused, leftTo, answers, dmgSent, loads, booked>>
 srv   == <<sOwner, sDead, sFight, routed, hops, cool, sHp, sTally, hoFrom, hoHp>>
 lw    == <<worn, wFrom, wBase, sFrom>>
-vars  == <<game, blows, srv, lw, c2s, s2c>>
+cw    == <<late, heard>>
+vars  == <<game, blows, srv, lw, cw, c2s, s2c>>
 
 -----------------------------------------------------------------------------
 \* t: the type; p: a player; w: a reason or answer; h: a health
@@ -137,6 +141,7 @@ Init ==
     /\ sOwner = Runner /\ sDead = FALSE /\ sFight = {} /\ routed = NoP /\ hops = 0 /\ cool = ~Takeover
     /\ sHp = (IF Runner = NoP THEN NoHp ELSE MaxHp) /\ sTally = FALSE /\ hoFrom = NoP /\ hoHp = MaxHp
     /\ worn = FALSE /\ wFrom = [g \in Games |-> NoP] /\ wBase = [g \in Games |-> 0] /\ sFrom = NoP
+    /\ late = [g \in Games |-> FALSE] /\ heard = [g \in Games |-> MaxHp]
     /\ c2s = [g \in Games |-> << >>]
     /\ s2c = [g \in Games |-> << >>]
 
@@ -196,6 +201,9 @@ Throw(g) ==
        IN /\ hp' = IF kept THEN [hp EXCEPT ![g] = Max0(@ - GrenadeDmg)] ELSE hp
           /\ c2s' = Send(g, <<MBlast>> \o (IF dies THEN <<MClaim("hit"), MDeath>> ELSE IF real THEN <<MClaim("hit")>> ELSE << >>))
           /\ IF dies THEN DiesHere(g) ELSE UNCHANGED <<dead, known, mine>>
+          \* The drop kept on a copy after our hit's claim went out (CopyHealth: ownersBlow later than a hit in flight).
+          /\ late' = IF Copy(g) /\ kept /\ flight[g] THEN [late EXCEPT ![g] = TRUE] ELSE late
+          /\ UNCHANGED heard
     /\ leftTo' = IF Copy(g) THEN view[g] ELSE NoP
     /\ UNCHANGED <<inWorld, near, view, letGo, ghost, held, shared, flight, dHeld, offered, hitBy, refused, excused,
                    answers, dmgSent, loads, booked, srv, s2c>>
@@ -566,9 +574,12 @@ RecvOwners(g) ==
           /\ c2s' = Send(g, (IF final THEN <<MHealth(hp[g])>> ELSE << >>) \o (IF sendHit THEN <<MDamageU(1)>> ELSE << >>))
        \* Fix "lastword" (WorldSync::BeforeOwners, HandOverWord::Book::TookOver): ours now, taken over from the game our
        \* table named: our health now and our hit's damage still unanswered (CopyWatch::OnWay), for that game's last word.
+       \* A grenade's drop our copy kept after our claim went out (late) is none that game dealt: then its last report
+       \* here, if higher (CopyWatch::WordBeforeLateBlow).
        /\ IF "lastword" \in Fixes /\ p = g /\ view[g] \notin {g, NoP} /\ near[g] /\ ~dead[g] /\ ~known[g]
-             THEN /\ wFrom' = [wFrom EXCEPT ![g] = view[g]]
-                  /\ wBase' = [wBase EXCEPT ![g] = hp[g] + (IF flight[g] THEN 1 ELSE 0)]
+             THEN LET own == hp[g] + (IF flight[g] THEN 1 ELSE 0) IN
+                  /\ wFrom' = [wFrom EXCEPT ![g] = view[g]]
+                  /\ wBase' = [wBase EXCEPT ![g] = IF late[g] /\ flight[g] /\ heard[g] > own THEN heard[g] ELSE own]
              ELSE /\ wFrom' = [wFrom EXCEPT ![g] = NoP]
                   /\ UNCHANGED wBase
     /\ UNCHANGED <<inWorld, near, letGo, hp, dead, mine, dHeld, flight, hitBy, thrown, struck, refused, excused, leftTo, answers,
@@ -637,8 +648,11 @@ RecvWord(g) ==
 RecvHealth(g) ==
     /\ Hears(g, "health")
     /\ Pop(g)
-    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0) IN
-       hp' = IF Copy(g) /\ near[g] /\ ~dead[g] /\ ~known[g] THEN [hp EXCEPT ![g] = IF h >= 1 THEN h ELSE 1] ELSE hp
+    /\ LET h == Got(g).h - (IF flight[g] THEN 1 ELSE 0)
+           takes == Copy(g) /\ near[g] /\ ~dead[g] /\ ~known[g] IN
+       /\ hp' = IF takes THEN [hp EXCEPT ![g] = IF h >= 1 THEN h ELSE 1] ELSE hp
+       /\ heard' = IF takes THEN [heard EXCEPT ![g] = Got(g).h] ELSE heard
+       /\ UNCHANGED late
     /\ UNCHANGED <<inWorld, near, view, letGo, dead, ghost, known, mine, held, shared, flight, dHeld, offered, blows, srv, c2s>>
 
 \* kActorDied (Session.cpp:772-781 -> WorldSync::ApplyRemoteDeath 3162, TakeDeath 580-610): news: known dead, and the
@@ -679,13 +693,16 @@ RecvBlast(g) ==
 -----------------------------------------------------------------------------
 Next ==
     \E g \in Games :
-        \/ /\ \/ Hit(g) \/ Throw(g) \/ Load(g) \/ EndLoad(g)
+        \/ /\ \/ Hit(g) \/ Load(g) \/ EndLoad(g)
               \/ Release(g) \/ Offer(g) \/ ShareHealth(g) \/ GhostEnds(g) \/ GhostLands(g)
               \/ RetryDeath(g) \/ RetryDamage(g) \/ ExpireDamage(g) \/ StillRun(g) \/ Raise(g)
               \/ SrvRelease(g) \/ SrvDamage(g) \/ SrvDamageU(g) \/ RecvDamagedU(g) \/ SrvAnswer(g) \/ SrvHealth(g) \/ SrvDeath(g) \/ SrvBlast(g)
-              \/ RecvDamaged(g) \/ RecvHealth(g) \/ RecvDied(g) \/ RecvBlast(g)
+              \/ RecvDamaged(g) \/ RecvDied(g) \/ RecvBlast(g)
+           /\ UNCHANGED <<lw, cw>>
+        \/ /\ \/ WearBlow(g) \/ SrvClaim(g) \/ RecvOwners(g) \/ RecvAnswer(g) \/ RecvWord(g)
+           /\ UNCHANGED cw
+        \/ /\ \/ Throw(g) \/ RecvHealth(g)
            /\ UNCHANGED lw
-        \/ WearBlow(g) \/ SrvClaim(g) \/ RecvOwners(g) \/ RecvAnswer(g) \/ RecvWord(g)
 
 Spec == Init /\ [][Next]_vars
 
@@ -701,6 +718,7 @@ TypeOK ==
     /\ struck \subseteq {"hit", "grenade", "wear"} /\ answers \in 0..2
     /\ \A g \in Games : wFrom[g] \in Games \cup {NoP} /\ wBase[g] \in 0..NoHp
     /\ sFrom \in Games \cup {NoP} /\ worn \in BOOLEAN
+    /\ \A g \in Games : late[g] \in BOOLEAN /\ heard[g] \in 0..NoHp
 
 \* Nothing is left to happen but the players' own moves: every message handled, no loading screen, no ghost, nothing held
 \* that could go on, no game with something to release, offer, share, forget or raise.
