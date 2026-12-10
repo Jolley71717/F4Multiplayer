@@ -3320,6 +3320,35 @@ TEST("radiants: a friend's new cache job run replaces our copy of their older ru
 	CHECK(!SupersedesOld(nullptr, std::vector<Run>{ older }, false, newer));
 }
 
+TEST("radiants: the owner's next cache job run with the same fills is never joined onto the old copy, and a finished run sent again is never paid twice")
+{
+	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[1]);
+	const Run                        older{ 1, 4 };
+	const Run                        newer{ 1, 5 };
+	const std::vector<Run>           here{ older };
+	// The review's race: run 4 finished here (150) and stopped there, run 5 rolled at once at the same trigger with the same
+	// fills (asked before the targets are compared, so the same fills never lead to a join). Its own start has 0 and 10.
+	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10 }) == Superseded::kRestart);
+	// Run 4 not finished here yet, the same.
+	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, std::vector<std::uint16_t>{ 0, 10 }) == Superseded::kRestart);
+	// The same run sent again under a new number after the owner's load, finished there and here: stopped, turned down.
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10, 11, 150 }) == Superseded::kPaid);
+	// ... loaded from before its 150: started again, its 150 to come from them.
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10, 11 }) == Superseded::kRestart);
+	// Not paid here, paid there: started (its 150 pays here once).
+	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10 }, std::vector<std::uint16_t>{ 0, 10, 150 }) == Superseded::kRestart);
+	// Not superseding (the same run, another player's, our own): compared by targets as before.
+	CHECK(SupersededBy(cache, std::vector<Run>{ newer }, false, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(cache, std::vector<Run>{ Run{ 3, 4 } }, false, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(cache, here, true, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(nullptr, here, false, newer, paidHere, paidHere) == Superseded::kNo);
+	// The paying stage is the cache jobs' 150; Automatron's family has none.
+	CHECK(cache->paid == 150);
+	CHECK(FamilyOf(TRIGGERED_FILE, TRIGGERED[0])->paid == NO_STAGE);
+	CHECK(!PaidAlready(*FamilyOf(TRIGGERED_FILE, TRIGGERED[0]), paidHere, paidHere));
+}
+
 TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a next run started between two looks gets its own")
 {
 	using Time = ShutStops::Time;

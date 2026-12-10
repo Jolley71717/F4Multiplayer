@@ -829,6 +829,7 @@ namespace RadiantRules
 	inline constexpr std::array<std::uint16_t, 5> CACHE_ENGAGED{ 11, 40, 50, 100, 150 };
 	inline constexpr std::uint16_t                CACHE_OFF = 10;
 	inline constexpr std::uint16_t                CACHE_REARM = 255;
+	inline constexpr std::uint16_t                CACHE_PAID = 150;  // RewardPlayer
 
 	// A family of radiants a trigger rolls: its quests, the stages that say its player is in a run (ENGAGED), the stage
 	// that cleans a run up and arms its trigger again (STOP_REARM), the stage that turns the trigger off (0: it is off from
@@ -844,10 +845,11 @@ namespace RadiantRules
 		std::uint16_t                  off = NO_STAGE;
 		bool                           onRadiant = false;
 		bool                           rearmShutsDown = false;  // the rearm stage is the quest's shutdown stage (StopsAtShutdown)
+		std::uint16_t                  paid = NO_STAGE;        // the stage that pays the reward (PaidAlready)
 	};
 	inline constexpr std::array TRIGGER_FAMILIES{
 		TriggerFamily{ TRIGGERED_FILE, TRIGGERED, ENGAGED, STOP_REARM, NO_STAGE, true, false },  // Automatron's Rogue Robot jobs: 10 is their start-up stage
-		TriggerFamily{ CACHE_FILE, CACHE_JOBS, CACHE_ENGAGED, CACHE_REARM, CACHE_OFF, false, true },
+		TriggerFamily{ CACHE_FILE, CACHE_JOBS, CACHE_ENGAGED, CACHE_REARM, CACHE_OFF, false, true, CACHE_PAID },
 	};
 
 	// The family of a quest (its file and form ID there), or null.
@@ -2112,6 +2114,33 @@ namespace RadiantRules
 		});
 	}
 
+	// Whether a friend's new run that supersedes our copy (SupersedesOld) is turned down rather than started: the copy here
+	// has its family's paying stage done (a_doneHere: the cache jobs' 150, RewardPlayer) and the new start has it done too
+	// (a_theirs: the same run sent again under a new number after their load, finished there). Started, its stages would
+	// pay the reward here a second time. A new run not yet paid there starts as any.
+	inline bool PaidAlready(const TriggerFamily& a_family, std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs)
+	{
+		return a_family.paid != NO_STAGE && std::ranges::contains(a_doneHere, a_family.paid) && std::ranges::contains(a_theirs, a_family.paid);
+	}
+	// What a friend's start meeting a running copy of the quest here (Book's kCompare) is, before its targets are compared:
+	// a new run superseding our copy of their older one (SupersedesOld), started after the copy stops, or turned down where
+	// paid already (PaidAlready); else compared by its targets as any (kCompare). Asked first, so a next run with the same
+	// fills (the same trigger, the same cache) is never joined onto the old copy.
+	enum class Superseded : std::uint8_t
+	{
+		kNo,
+		kRestart,  // the copy stopped (its 255 first, where due), theirs started after
+		kPaid,     // the copy stopped, theirs turned down: its reward paid here already
+	};
+
+	inline Superseded SupersededBy(const TriggerFamily* a_family, std::span<const Run> a_runsHere, bool a_ours, const Run& a_incoming,
+		std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs)
+	{
+		if (!SupersedesOld(a_family, a_runsHere, a_ours, a_incoming)) {
+			return Superseded::kNo;
+		}
+		return PaidAlready(*a_family, a_doneHere, a_theirs) ? Superseded::kPaid : Superseded::kRestart;
+	}
 	// The stops of followed runs at their owner's shutdown stage (StopsAtShutdown), by quest AND run: a next run of the
 	// quest, started here between two looks, has its own (its 255 is stopped for too), never taken for the last one's.
 	class ShutStops

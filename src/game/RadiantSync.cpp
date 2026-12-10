@@ -2509,13 +2509,6 @@ namespace RadiantSync
 			if (StartWaitsHere(a_quest, a_start)) {
 				// Nothing is forced while it waits: the definitions are the game's own until the start itself.
 				next.stopping = true;
-				// What it waits for may be our copy of their older run, which their game stopped before its 255 was applied here:
-				// stopped now (its 255 first, where due), never left to run until the wait times out.
-				if ((a_quest->data.flags & QUEST_RUNNING) && StopsByTrigger(a_start.quest) &&
-					RadiantRules::SupersedesOld(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), a_run)) {
-					++supersededStopped;
-					StopTriggered(a_quest, std::format("our copy of player {}'s older run of it, over in their game, before their run {}", a_run.origin, a_run.serial));
-				}
 				book.Starting(a_start.quest, a_run, a_start.fills);
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' waits for {} to be over ({})", a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest),
 					StopUnderWay(a_quest) ? "the last run of it here" : "our stop of a Rogue Robot job at its trigger",
@@ -2760,6 +2753,25 @@ namespace RadiantSync
 				return;
 			case Answer::kCompare:
 				{
+					// Our copy of their older run, which their game stopped before its 255 was applied here (their next run came
+					// first, at the same trigger with the same fills too, or the run sent again under a new number after their
+					// load): never joined (the new run's stages shared with the old would count as done, its 150 never set here,
+					// and the old run's 255 would stop the copy standing for the new one). Stopped (its 255 first, where due)
+					// and theirs started after; or, where the copy here was paid already and the new start was paid too (the same
+					// run under a new number, finished), stopped and theirs turned down, never paid twice.
+					if (const auto superseded = RadiantRules::SupersededBy(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run,
+							QuestStageLayout::Done(quest), a_start.stages);
+						superseded != RadiantRules::Superseded::kNo) {
+						++supersededStopped;
+						const auto why = std::format("our copy of player {}'s older run of it, over in their game", run.origin);
+						if (superseded == RadiantRules::Superseded::kPaid) {
+							StopTriggered(quest, why);
+							Decline(a_start.quest, run, "a run with its targets is finished here already (its reward paid)");
+						} else {
+							Replace(quest, a_start, run, why, StopsByTrigger(a_start.quest), false);
+						}
+						return;
+					}
 					const auto aliases = AliasesOf(quest);  // the mismatches name its aliases: kept while they are
 					const auto mismatches = CompareHere(quest, aliases, a_start.fills);
 					if (RadiantRules::SameTargets(mismatches) && entry && !RadiantRules::JoinsRunning(*entry, QuestStageLayout::Done(quest))) {
@@ -2774,11 +2786,7 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
-					} else if (RadiantRules::SupersedesOld(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run)) {
-						// Our copy of their older run, which their game stopped before its 255 was applied here (their new start came
-						// first): stopped (its 255 first, where due) and the new one started after, never turned down for it.
-						++supersededStopped;
-						Replace(quest, a_start, run, std::format("our copy of player {}'s older run of it, over in their game", run.origin), StopsByTrigger(a_start.quest), false);
+
 					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
 						// trigger, never turned off, left as it is), not by the console's stop alone, which would leave its actors.

@@ -1878,7 +1878,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`; kept by quest and run, `ShutStops`, so a next run started between two
   looks has its own). A new start of the quest from the same owner says their older run is over even where its 255
   hasn't come yet (their game stopped it and rolled the next at once): our copy of the older run is stopped (its 255
-  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). Our own run is left to the game: by the jobs' scripts, one finished at its
+  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). It is asked
+  before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
+  onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
+  The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. Our own run is left to the game: by the jobs' scripts, one finished at its
   150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
   console stops nothing (rig, at the second test).
   Known limits:
