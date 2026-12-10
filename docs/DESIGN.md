@@ -6545,7 +6545,16 @@ bulbs in a host pylon's range, one before the pylon and one after, and assert bo
 for the VM's wire to the pylon (a request) and once for the host's own (`wswire`). The answer to a friend's wire the host's grid
 already joins says so (`workshop.shared.wire_already`), as does one to an end that takes no wire (`wire_no_end`): a friend's
 game can't see the host's grid, so its workshop mode lets a second wire be strung, and "couldn't be strung" sent a player back
-to string the same wire seven times.
+to string the same wire seven times. Why that player strung it again is not known yet (#590: a generator wired to a raider
+radio beacon; the first wire was strung and the beacon's copy showed powered), so each wire the host refuses or fails to string
+is said in both games for the first 32: the host's `SayWireRefused` (each end as the host's game holds it: base, workbench, copy
+or not, takes a wire, 3D; for one wired already, each connector joining the two on the host's grids, `SharedWorkshop::Joining`
+and `WhatJoins`: a snap, gone (a stale edge), no wire, a copy, our wire not drawn yet, or our wire) and the friend's
+`SayWireAnswer` (its copies of the two ends, and how many copies of the host's wires it holds, the nearest to the ends with its
+distances and whether it is drawn). A standing, drawn wire of the host's between the two is reported again with that refusal
+(`ReportsAgain`, `wiresReportedAgain`): a friend's game that lost its copy of it, or never drew one, gets it back; one that
+holds it keeps it as it is. The two beacons wire as any receiver: the recruitment beacon (0002A193) and Nuka-World's raider radio
+beacon (DLCNukaWorld 01015AA0) have the WorkshopPowerConnection keyword, so `TakesWire` passes both.
 
 **A scrap (phase 2a).** A friend's Scrap on a copy of the host's piece goes the vanilla way up to the engine's own
 confirmation, and the confirmation's Yes asks the host instead of scrapping. The gates: with the host's `bSharedWorkshopEdit`
