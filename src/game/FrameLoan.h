@@ -218,6 +218,37 @@ namespace FrameLoan
 		return !a_taken && a_sinceFirst && *a_sinceFirst >= SEND_OUT_LIMIT;
 	}
 
+	// The last resort. Sent out for SEND_OUT_LIMIT and still in (a 3-player session on 0.29.10: eight send-outs over 21 s,
+	// then a real hold of E, did nothing, and the player stayed in the suit until a load), our player is taken out by the
+	// steps of the engine's own exit, run to their end at once, as a friend's NPC is taken out of a frame copy
+	// (Equipment::ForceOutOfPowerArmor: no exit animation, set down where they stand). Every FORCE_EVERY, at most MAX_FORCES
+	// times (a_forced so far; a_sinceForced since the last, none before the first); still in after those, they are told,
+	// once (a_told), that a save and its load gets them out (the clean-up after a load sends them out, and the LOAN record
+	// holds what goes). Both the send-out of a worn loan ended with its owner here and the clean-up after a load.
+	constexpr auto          FORCE_EVERY = std::chrono::seconds(5);
+	constexpr std::uint32_t MAX_FORCES = 3;
+
+	enum class Force
+	{
+		kNone,
+		kForce,      // the engine's exit, run to its end now
+		kTellStuck,  // nothing got them out: they are told to save and load
+	};
+
+	constexpr Force ForcesOut(std::optional<Clock::duration> a_sinceFirst, std::uint32_t a_forced, std::optional<Clock::duration> a_sinceForced, bool a_told)
+	{
+		if (!a_sinceFirst || *a_sinceFirst < SEND_OUT_LIMIT) {
+			return Force::kNone;
+		}
+		if (a_sinceForced && *a_sinceForced < FORCE_EVERY) {
+			return Force::kNone;
+		}
+		if (a_forced < MAX_FORCES) {
+			return Force::kForce;
+		}
+		return a_told ? Force::kNone : Force::kTellStuck;
+	}
+
 	// Whether the spawn a_id is the one lent to us (a_ours, with a_stage): from the kit coming until the loan ends. Spawn id 0
 	// is none, so a loan worn on past its session (which lets go of its id) holds no spawn of the next session.
 	constexpr bool HoldsSpawn(Stage a_stage, std::uint32_t a_ours, std::uint32_t a_id)
@@ -448,6 +479,40 @@ namespace FrameLoan
 		}
 		return Protocol::LoanRefusal::kNone;
 	}
+
+	// Our frame held in memory while it is lent. A frame our game made at runtime (placed by a script or the console, or one
+	// an encounter left standing) is not persistent: the engine frees it as its cell unloads, as our player walks or travels
+	// away, and makes it anew from its record as the cell loads again. Freed, our frame walk found it no more (FrameShare::
+	// SharesMade: found), its spawn was let go and the server ended its loan, so the friend wearing it, walking on with us,
+	// was sent out of the suit (a 3-player session on 0.29.10: two frames placed with placeatme at Bunker Hill, the lender
+	// moved away). One something else holds persistent (a quest alias, the engine's own while it is worn) stayed; any other
+	// went. So our game holds the frame itself (Equipment::HoldFrame) from the offer on: it stays in memory wherever our
+	// player goes, and stays shared, its loan with it. It is let go once the loan is over and nothing waits for it (a move
+	// to where it was given back, what came back to be put on it), and only with its 3D in, its cell loaded: let go so, it is
+	// again what every frame of a loaded cell is, and it unloads with its cell as one does. Never let go of in a cell that
+	// is not loaded (what the engine does with a reference demoted there is not known). a_held: held now. a_lent: lent or
+	// offered. a_loaded: its 3D is in.
+	enum class FrameHold
+	{
+		kNone,
+		kKeep,   // held from now on
+		kLetGo,  // let go of now
+	};
+
+	constexpr FrameHold ChooseHold(bool a_held, bool a_lent, bool a_waiting, bool a_loaded)
+	{
+		if (!a_held) {
+			return a_lent ? FrameHold::kKeep : FrameHold::kNone;
+		}
+		if (a_lent || a_waiting || !a_loaded) {
+			return FrameHold::kNone;
+		}
+		return FrameHold::kLetGo;
+	}
+
+	// Frames held so at once, at most: as many as our game shares (FrameShare::MAX_MADE), and the ones given back and not yet
+	// let go of.
+	constexpr std::size_t MAX_HELD = 32;
 
 	// A stack in the frame's inventory, as the kit is picked from it.
 	struct KitStack

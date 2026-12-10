@@ -100,6 +100,7 @@ party.frame_borrowed = {player} a emprunté votre armure assistée
 party.frame_given_back = {player} vous a rendu votre armure assistée
 party.frame_owner_left = {player} est parti : son armure assistée disparaîtra quand vous en sortirez
 party.frame_loan_over = L'armure assistée empruntée est retournée à son propriétaire
+party.frame_stuck = Impossible de vous faire sortir de l'armure assistée empruntée : sauvegardez puis chargez pour en sortir
 party.lent_item = {item} de {player}
 party.frame_is_lent = Votre armure assistée est prêtée à {player}
 party.tag_pipboy = {name} [Pip-Boy]

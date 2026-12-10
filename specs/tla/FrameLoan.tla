@@ -40,12 +40,13 @@ CONSTANTS
     Droppers,        \* the games whose link may fail (and rejoin)
     Loaders,         \* the games that may save and load a save
     Slow,            \* TRUE: a link or the server may stall past ASK_TIMEOUT (10 s) and LEND_WAIT (15 s)
-    Fixes,           \* suggested fixes (README): a subset of {"sendout", "toldagain"}; {} is main
+    Fixes,           \* suggested fixes (README): a subset of {"sendout", "toldagain", "keeplent"}; {} is main
     MaxAsks,         \* presses that ask, in all
     MaxUses,         \* times the owner's player gets into their own frame
     MaxDrops,        \* link failures in all
     MaxLoads,        \* loads in all (and as many saves)
-    MaxLoadings      \* loading screens in all (a door: no message read, no frame run)
+    MaxLoadings,     \* loading screens in all (a door: no message read, no frame run)
+    MaxWalks         \* times the owner's player goes far enough from their frame that its cell unloads
 
 Owner == O
 Games == {O} \cup Others
@@ -81,14 +82,18 @@ VARIABLES
                 \* spawn id, s > 0 wearing it named by spawn id s (g hides its own of s)
     loading,    \* loading[g]: g is on a loading screen
     saved,      \* saved[g]: g's save: [worn, kit, held, stash, forfeit] (worn: made in the frame)
+    \* ---- what went wrong
+    lostToWalk, \* the server ended a granted loan because the owner's player walked away from the frame (OwnerWalk)
     \* ---- bounds
-    nAsks, nUses, nDrops, nLoads, nSaves, nLoadings
+    nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, nWalks
 
 srv == <<sIn, spawn, nextSid, loan>>
 own == <<oShare, oIn, oLent>>
 bor == <<stage, bSid, ownerless, kit, held, stash, forfeit, cleanup>>
+walk == <<lostToWalk, nWalks>>
 vars == <<sIn, spawn, nextSid, loan, cState, c2s, s2c, oShare, oIn, oLent, stage, bSid, ownerless, kit, held, stash,
-          forfeit, cleanup, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+          forfeit, cleanup, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings,
+          lostToWalk, nWalks>>
 
 NoLoan == [st |-> "none", b |-> NoGame, s |-> 0]
 NoLent == [b |-> NoGame, s |-> 0]
@@ -99,7 +104,8 @@ MBorrow(s)      == [t |-> "borrow", s |-> s]                          \* kBorrow
 MLend(b, s, ok) == [t |-> "lend", b |-> b, s |-> s, ok |-> ok]        \* kLendFrame (ok: no refusal)
 MReturn(s, e)   == [t |-> "return", s |-> s, e |-> e]                 \* kReturnFrame (e: ended, unworn)
 MReport         == [t |-> "report"]                                   \* kReportSpawn
-MRelease(s)     == [t |-> "release", s |-> s]                         \* kReleaseActors
+MRelease(s)     == [t |-> "release", s |-> s, w |-> FALSE]            \* kReleaseActors
+MWalkRelease(s) == [t |-> "release", s |-> s, w |-> TRUE]             \* the same, the frame freed with its cell
 MWorld          == [t |-> "world"]                                    \* the world asked for after a load
 MHello          == [t |-> "hello"]
 \* ---- server to game
@@ -193,6 +199,7 @@ Init ==
     /\ loading = [g \in Games |-> FALSE]
     /\ saved = [g \in Games |-> Snap0]
     /\ nAsks = 0 /\ nUses = 0 /\ nDrops = 0 /\ nLoads = 0 /\ nSaves = 0 /\ nLoadings = 0
+    /\ lostToWalk = FALSE /\ nWalks = 0
 
 -----------------------------------------------------------------------------
 (* ---- the borrower's loan ends (FrameLoans.cpp Finish, 686-808) ---- *)
@@ -225,7 +232,7 @@ Press(b) ==
     /\ c2s' = [c2s EXCEPT ![b] = Send(b, <<MBorrow(know[b])>>)]
     /\ nAsks' = nAsks + 1
     /\ UNCHANGED <<srv, cState, s2c, own, ownerless, kit, held, stash, forfeit, cleanup, know, lentTo, seen, loading,
-                   saved, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   saved, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* ASK_TIMEOUT (FrameLoan.h:78; FrameLoans.cpp Frame 1638-1648): the ask is given up and the server told (kReturnFrame,
 \* ended). Ten seconds: every word sent before it has been read (Quick): the owner's game is on a loading screen, or the
@@ -237,7 +244,7 @@ AskGiveUp(b) ==
     /\ stage' = [stage EXCEPT ![b] = "none"]
     /\ bSid' = [bSid EXCEPT ![b] = 0]
     /\ UNCHANGED <<srv, cState, s2c, own, ownerless, kit, held, stash, forfeit, cleanup, know, lentTo, seen, loading,
-                   saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* Our player gets into the copy lent to us (the frame gate lets them: FrameLoans::KeepOut 1334-1347), or back into it
 \* within EXIT_SETTLE. FrameLoan::NextStep kWorn (FrameLoan.h:122-124, 133-134; FrameLoans.cpp 1649-1665): the lent
@@ -251,7 +258,7 @@ GetIn(b) ==
     /\ held' = [held EXCEPT ![b] = @ \/ kit[b] \in {"copy", "player"}]
     /\ kit' = [kit EXCEPT ![b] = IF @ = "copy" THEN "player" ELSE @]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, bSid, ownerless, stash, forfeit, cleanup, know, lentTo, seen, loading,
-                   saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* Out of it (NextStep kOut, FrameLoan.h:130-131): the engine moves the pieces back into the frame.
 GetOut(b) ==
@@ -259,7 +266,7 @@ GetOut(b) ==
     /\ stage' = [stage EXCEPT ![b] = "out"]
     /\ kit' = [kit EXCEPT ![b] = IF @ = "player" THEN "copy" ELSE @]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, bSid, ownerless, held, stash, forfeit, cleanup, know, lentTo, seen,
-                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* Out for EXIT_SETTLE (NextStep kReturn, FrameLoan.h:132-139): Finish(true, false) (FrameLoans.cpp:1670-1672): the return
 \* with where the frame stands and what came back.
@@ -268,7 +275,7 @@ Return(b) ==
     /\ c2s' = [c2s EXCEPT ![b] = Send(b, FinishMsg(b, TRUE, FALSE))]
     /\ FinishVars(b)
     /\ UNCHANGED <<srv, cState, s2c, own, stash, cleanup, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* Lent and never got into within ENTER_TIMEOUT, or our copy went (NextStep kReturn from kLent, FrameLoan.h:122-129):
 \* given back unworn, Finish(true, true).
@@ -277,7 +284,7 @@ EnterTimeout(b) ==
     /\ c2s' = [c2s EXCEPT ![b] = Send(b, FinishMsg(b, TRUE, TRUE))]
     /\ FinishVars(b)
     /\ UNCHANGED <<srv, cState, s2c, own, stash, cleanup, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* Our player puts the lent piece somewhere while in the frame or just out of it (a power armor station, a chest, a
 \* vendor; a core used up): our game no longer finds it at the return.
@@ -287,7 +294,7 @@ Stash(b) ==
     /\ kit' = [kit EXCEPT ![b] = "gone"]
     /\ stash' = [stash EXCEPT ![b] = @ + 1]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, stage, bSid, ownerless, held, forfeit, cleanup, know, lentTo, seen,
-                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* After the load of a save made in the frame (FrameLoans::OnGameLoaded 1821-1859, RunCleanup 1066-1143): our player is
 \* sent out of that copy, which goes with the lent piece; one not found is forfeit (1132-1135).
@@ -298,7 +305,7 @@ Cleanup(b) ==
     /\ held' = [held EXCEPT ![b] = FALSE]
     /\ cleanup' = [cleanup EXCEPT ![b] = "none"]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, stage, bSid, ownerless, stash, know, lentTo, seen, loading, saved,
-                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* Fix "sendout": a game in a session wearing an ownerless suit whose owner is in that session sends its player out of it
 \* (as the clean-up after a load does: SendOut, FrameLoans.cpp:1089), and the suit and the kit copy go as they get out.
@@ -309,7 +316,7 @@ SendOut(b) ==
     /\ stage' = [stage EXCEPT ![b] = "out"]
     /\ kit' = [kit EXCEPT ![b] = IF @ = "player" THEN "copy" ELSE @]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, bSid, ownerless, held, stash, forfeit, cleanup, know, lentTo, seen,
-                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 (* ---- the owner's game ---- *)
@@ -322,7 +329,7 @@ OwnerShare ==
     /\ oShare' = -1
     /\ c2s' = [c2s EXCEPT ![Owner] = Send(Owner, <<MReport>>)]
     /\ UNCHANGED <<srv, cState, s2c, oIn, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, walk>>
 
 \* Our player in our frame: it is shared no more (SharesMade: wornHere, FrameShare.h:204); its spawn is released at
 \* the next scan (kReleaseActors), its copies go.
@@ -331,7 +338,7 @@ OwnerUnshare ==
     /\ oShare' = 0
     /\ c2s' = [c2s EXCEPT ![Owner] = Send(Owner, <<MRelease(oShare)>>)]
     /\ UNCHANGED <<srv, cState, s2c, oIn, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, walk>>
 
 \* Our player gets into our frame: not while it is lent or offered (RemotePlayers::KeepOutOfFrame, RemotePlayers.cpp
 \* 3204-3221, LentOutTo at 3215; the gate's word, FriendFrame::Kept), nor while it is hidden (a friend wears it).
@@ -341,13 +348,30 @@ OwnerGetIn ==
     /\ oIn' = TRUE
     /\ nUses' = nUses + 1
     /\ UNCHANGED <<srv, cState, c2s, s2c, oShare, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, walk>>
 
 OwnerGetOut ==
     /\ oIn /\ ~loading[Owner]
     /\ oIn' = FALSE
     /\ UNCHANGED <<srv, cState, c2s, s2c, oShare, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
+
+\* Our player goes far enough away (on foot, or a fast travel) that the cell our frame stands in unloads. A frame our game
+\* made at runtime is not persistent: the engine frees it with its cell, so the frame walk finds it no more (NpcSync's
+\* ShareMade: MadeFrameRef finds nothing, FrameShare::SharesMade's found), its spawn is let go (kReleaseActors) and the
+\* server ends its loan (endLoansOfGoneSpawns): the friend wearing it is sent out (the lender at Bunker Hill, 0.29.10).
+\* Coming back, the cell loads again and the frame is shared afresh (OwnerShare). Fix "keeplent": our game holds a frame
+\* it lends persistent (FrameLoan::ChooseHold, Equipment::HoldFrame) from the offer until the loan is over, so its cell
+\* unloading frees it no more and nothing is let go while it is offered or lent.
+OwnerWalk ==
+    /\ nWalks < MaxWalks /\ InSess(Owner) /\ ~loading[Owner]
+    /\ oShare > 0 /\ ~oIn
+    /\ ~("keeplent" \in Fixes /\ oLent.st # "none")
+    /\ oShare' = 0
+    /\ c2s' = [c2s EXCEPT ![Owner] = Send(Owner, <<MWalkRelease(oShare)>>)]
+    /\ nWalks' = nWalks + 1
+    /\ UNCHANGED <<srv, cState, s2c, oIn, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
+                   nSaves, nLoadings, lostToWalk>>
 
 \* LEND_WAIT (FrameLoans.cpp:118, 1698-1705): our offer never confirmed is forgotten; our frame is ours again. Fifteen
 \* seconds (Quick).
@@ -356,7 +380,7 @@ LendExpire ==
     /\ Quick
     /\ oLent' = NoLoan
     /\ UNCHANGED <<srv, cState, c2s, s2c, oShare, oIn, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 (* ---- every game: what it hears (Session.cpp:694, 876-888, and Spawns) ---- *)
@@ -366,7 +390,7 @@ RecvWelcome(g) ==
     /\ cState' = [cState EXCEPT ![g] = "in"]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, c2s, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* kSpawned: a copy of the frame is placed (Spawns::Add; SpawnBook::Theirs::DecideFrame).
 RecvSpawned(g) ==
@@ -374,7 +398,7 @@ RecvSpawned(g) ==
     /\ know' = [know EXCEPT ![g] = Head(s2c[g]).s]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, c2s, own, bor, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* kActorOwners, nobody: the spawn is over, its copy goes (Spawns::OnOwners). The copy our player wears is held
 \* (FrameLoans::LentToUs, Spawns.cpp:1688): it is no copy of the spawn's from now on.
@@ -383,7 +407,7 @@ RecvGone(g) ==
     /\ know' = [know EXCEPT ![g] = IF @ = Head(s2c[g]).s THEN 0 ELSE @]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, c2s, own, bor, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* kActorOwners, ours: our frame's spawn id.
 RecvGrant(g) ==
@@ -391,7 +415,7 @@ RecvGrant(g) ==
     /\ oShare' = IF oShare = -1 THEN Head(s2c[g]).s ELSE oShare
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, c2s, oIn, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, walk>>
 
 \* kLoanAsked (FrameLoans::OnLoanAsked, FrameLoans.cpp:1412-1436): lent (offered, with the kit) when the spawn is our frame,
 \* here, nobody in it, and not lent or offered already (FrameLoan::ChooseLend, FrameLoan.h:396-408); else refused.
@@ -403,7 +427,7 @@ RecvAsked(g) ==
           /\ c2s' = [c2s EXCEPT ![g] = Send(g, <<MLend(m.b, m.s, ok)>>)]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, oShare, oIn, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, walk>>
 
 \* kFrameLent (FrameLoans::OnFrameLent, FrameLoans.cpp:1438-1585). Everyone notes who holds it (1442-1444). The owner's
 \* offer is confirmed (1473-1478); one forgotten after LEND_WAIT is taken up all the same while the frame is still ours
@@ -448,7 +472,7 @@ RecvLent(g) ==
                ELSE UNCHANGED <<c2s, oLent, stage, bSid, kit>>
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, oShare, oIn, ownerless, held, stash, forfeit, cleanup, know, seen, loading, saved,
-                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings>>
+                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
 
 \* kFrameReturned (FrameLoans::OnFrameReturned, FrameLoans.cpp:1587-1624). Everyone forgets who held it (1590). The owner's
 \* loan of that spawn is over (OnReturnedToUs 962-999: found by spawn id alone). The borrower, on an ended loan of its
@@ -475,7 +499,7 @@ RecvReturned(g) ==
                /\ UNCHANGED <<stash, cleanup>>
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, c2s, oShare, oIn, know, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* kPlayerLeft: their stand-in goes, and with it any hide of theirs (RemotePlayers' ShowOriginal).
 RecvLeft(g) ==
@@ -483,7 +507,7 @@ RecvLeft(g) ==
     /\ seen' = [seen EXCEPT ![g][Head(s2c[g]).p] = 0]
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, c2s, own, bor, know, lentTo, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* A status (sent several times a second, the latest kept): every friend's view of p is p's now.
 Status(p) ==
@@ -493,7 +517,7 @@ Status(p) ==
        IN /\ \E g \in to : seen[g][p] # v
           /\ seen' = [g \in Games |-> IF g \in to THEN [seen[g] EXCEPT ![p] = v] ELSE seen[g]]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, bor, know, lentTo, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 (* ---- saves, loads and loading screens ---- *)
@@ -517,7 +541,7 @@ Save(g) ==
                                                    kit |-> kit[g], held |-> held[g], stash |-> stash[g],
                                                    forfeit |-> forfeit[g]]]
                  /\ UNCHANGED <<c2s, bor>>
-    /\ UNCHANGED <<srv, cState, s2c, own, know, lentTo, seen, loading, nAsks, nUses, nDrops, nLoads, nLoadings>>
+    /\ UNCHANGED <<srv, cState, s2c, own, know, lentTo, seen, loading, nAsks, nUses, nDrops, nLoads, nLoadings, walk>>
 
 \* A load (Session::OnGameLoaded, Session.cpp:2213-2230): the world is the save's. The owner's game lets its spawns go
 \* (Spawns::OnGameLoaded, Spawns.cpp:2918-2971) and forgets its loans (FrameLoans::OnGameLoaded 1821-1832); the
@@ -543,19 +567,19 @@ Load(g) ==
             /\ cleanup' = [cleanup EXCEPT ![g] = IF saved[g].worn THEN "in" ELSE "none"]
             /\ c2s' = [c2s EXCEPT ![g] = Send(g, <<MWorld>>)]
             /\ UNCHANGED own
-    /\ UNCHANGED <<srv, cState, s2c, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nSaves, nLoadings>>
+    /\ UNCHANGED <<srv, cState, s2c, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nSaves, nLoadings, walk>>
 
 \* A loading screen (a door): nothing is read, no frame runs, the player does nothing, until it ends.
 LoadingStart(g) ==
     /\ ~loading[g] /\ nLoadings < MaxLoadings
     /\ loading' = [loading EXCEPT ![g] = TRUE]
     /\ nLoadings' = nLoadings + 1
-    /\ UNCHANGED <<srv, cState, c2s, s2c, own, bor, know, lentTo, seen, saved, nAsks, nUses, nDrops, nLoads, nSaves>>
+    /\ UNCHANGED <<srv, cState, c2s, s2c, own, bor, know, lentTo, seen, saved, nAsks, nUses, nDrops, nLoads, nSaves, walk>>
 LoadingEnd(g) ==
     /\ loading[g]
     /\ loading' = [loading EXCEPT ![g] = FALSE]
     /\ UNCHANGED <<srv, cState, c2s, s2c, own, bor, know, lentTo, seen, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 (* ---- the server ---- *)
@@ -587,7 +611,7 @@ SrvBorrow(b) ==
                  /\ s2c' = Deliver(Only(Owner, <<MAsked(b, s)>>), NoGame)
     /\ c2s' = [c2s EXCEPT ![b] = Tail(@)]
     /\ UNCHANGED <<sIn, spawn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* kLendFrame (handleLend 4461-4494): only an answer to the ask passed on, for a spawn still the owner's. A refusal goes
 \* to the asker; a lend to an asker gone ends at once; else granted, kFrameLent to everyone.
@@ -607,7 +631,7 @@ SrvLend(g) ==
                  /\ s2c' = Deliver(All(<<MLent(m.b, m.s, TRUE)>>), NoGame)
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<sIn, spawn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* kReturnFrame (handleReturn 4500-4546): only the holder's (or asker's) word; an ask taken back is told to the owner
 \* alone (tellAskOver), a loan's end to everyone.
@@ -623,7 +647,7 @@ SrvReturn(b) ==
               /\ s2c' = Deliver(All(<<MReturned(b, m.s, m.e)>>), NoGame)
     /\ c2s' = [c2s EXCEPT ![b] = Tail(@)]
     /\ UNCHANGED <<sIn, spawn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* kReportSpawn (handleSpawn 4344-4413): a new spawn id, kSpawned to the others, kActorOwners to all.
 SrvReport(g) ==
@@ -633,21 +657,24 @@ SrvReport(g) ==
     /\ s2c' = Deliver([k \in Games |-> IF k = g THEN <<MGrant(nextSid)>> ELSE <<MSpawned(nextSid)>>], NoGame)
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<sIn, loan, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* kReleaseActors (handleRelease 4132-4157): the spawn erased, kActorOwners nobody, and its loans end
-\* (endLoansOfGoneSpawns 1692-1694, at 4156).
+\* (endLoansOfGoneSpawns 1692-1694, at 4156). One let go because the frame was freed with its cell (OwnerWalk) that ends
+\* a granted loan is noted (lostToWalk).
 SrvRelease(g) ==
     /\ Reads(g, "release")
-    /\ LET s == Head(c2s[g]).s
+    /\ LET m == Head(c2s[g])
+           s == m.s
            gone == spawn = s /\ s # 0
            ends == gone /\ loan.s = s
        IN /\ spawn' = IF gone THEN 0 ELSE spawn
           /\ loan' = LoanAfter(ends)
           /\ s2c' = Deliver(Cat(IF gone THEN AllBut(g, <<MGone(s)>>) ELSE None, EndF(ends)), NoGame)
+          /\ lostToWalk' = (lostToWalk \/ (ends /\ loan.st = "granted" /\ m.w))
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<sIn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings>>
+                   nSaves, nLoadings, nWalks>>
 
 \* The world asked for after a load (handleActorStates, Server.cpp:5250-5252): a frame lent to the loader goes back.
 SrvWorld(g) ==
@@ -657,7 +684,7 @@ SrvWorld(g) ==
        /\ s2c' = Deliver(EndF(ends), NoGame)
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<sIn, spawn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 \* kHello: the welcome, the spawns held now (Server.cpp:2142-2147) and the frames lent out now (2148-2153). Read once the
 \* server has let the old connection go.
@@ -671,7 +698,7 @@ SrvHello(g) ==
                                          \o (IF loan.st = "granted" THEN <<MLent(loan.b, loan.s, TRUE)>> ELSE << >>)]
               ELSE s2c
     /\ UNCHANGED <<spawn, nextSid, loan, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops,
-                   nLoads, nSaves, nLoadings>>
+                   nLoads, nSaves, nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 (* ---- links ---- *)
@@ -692,7 +719,7 @@ ServerDrop(g) ==
     /\ sIn' = [sIn EXCEPT ![g] = FALSE]
     /\ c2s' = [c2s EXCEPT ![g] = SelectSeq(@, LAMBDA m : m.t = "hello")]
     /\ UNCHANGED <<nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 \* g notices its link gone (Session.cpp:1261-1262): FrameLoans::Reset (FrameLoans.cpp:1861-1892): every game's word on
 \* loans and lenders goes, our frames' offers and loans too; a loan worn goes on, ownerless, its spawn id let go; an
@@ -723,18 +750,18 @@ ClientDrop(g) ==
                       /\ UNCHANGED <<ownerless, kit, held, forfeit>>
                  [] OTHER -> UNCHANGED <<stage, bSid, ownerless, kit, held, forfeit>>
             /\ UNCHANGED <<stash, cleanup>>
-    /\ UNCHANGED <<srv, loading, saved, nAsks, nUses, nLoads, nSaves, nLoadings>>
+    /\ UNCHANGED <<srv, loading, saved, nAsks, nUses, nLoads, nSaves, nLoadings, walk>>
 
 Rejoin(g) ==
     /\ cState[g] = "out"
     /\ cState' = [cState EXCEPT ![g] = "joining"]
     /\ c2s' = [c2s EXCEPT ![g] = @ \o <<MHello>>]
     /\ UNCHANGED <<srv, s2c, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves,
-                   nLoadings>>
+                   nLoadings, walk>>
 
 -----------------------------------------------------------------------------
 Next ==
-    \/ OwnerShare \/ OwnerUnshare \/ OwnerGetIn \/ OwnerGetOut \/ LendExpire
+    \/ OwnerShare \/ OwnerUnshare \/ OwnerGetIn \/ OwnerGetOut \/ LendExpire \/ OwnerWalk
     \/ \E b \in Others :
           \/ Press(b) \/ AskGiveUp(b) \/ GetIn(b) \/ GetOut(b) \/ Return(b) \/ EnterTimeout(b) \/ Stash(b)
           \/ Cleanup(b) \/ SendOut(b) \/ SrvBorrow(b) \/ SrvReturn(b)
@@ -756,6 +783,7 @@ TypeOK ==
     /\ \A g \in Games : stage[g] \in {"none", "asked", "lent", "worn", "out"}
     /\ \A g \in Games : kit[g] \in {"none", "copy", "player", "gone"}
     /\ \A g \in Games : cState[g] \in {"in", "joining", "out"}
+    /\ lostToWalk \in BOOLEAN
     \* one frame: a loan is always of its live spawn (endLoansOfGoneSpawns), so one entry stands for the server's map
     /\ loan.st # "none" => (loan.s = spawn /\ spawn # 0)
 
@@ -771,6 +799,10 @@ Quiescent ==
     /\ oLent.st # "offered"
     /\ (oIn => oShare = 0) /\ (~oIn => oShare > 0)
     /\ ("sendout" \in Fixes => \A b \in Others : ~(stage[b] = "worn" /\ ownerless[b]))
+
+\* A loan is never ended because its owner's player walked away from the frame: only the borrower, a load, a player
+\* leaving or the owner's own use of it end one. Checked at every state, not only at rest.
+NoLoanLostToWalk == ~lostToWalk
 
 \* At most one player is in a suit of the frame.
 OneWearerAtRest == Quiescent => Cardinality({p \in Games : OwnIn(p)}) <= 1

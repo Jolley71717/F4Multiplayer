@@ -98,6 +98,7 @@ party.frame_borrowed = Gracz {player} pożyczył twój pancerz wspomagany
 party.frame_given_back = Gracz {player} oddał twój pancerz wspomagany
 party.frame_owner_left = Gracz {player} wyszedł: jego pancerz wspomagany zniknie, gdy z niego wysiądziesz
 party.frame_loan_over = Pożyczony pancerz wspomagany wrócił do właściciela
+party.frame_stuck = Nie da się wysiąść z pożyczonego pancerza wspomaganego: zapisz i wczytaj grę, aby wysiąść
 party.lent_item = {item} ({player})
 party.frame_is_lent = Twój pancerz wspomagany jest pożyczony graczowi {player}
 party.tag_pipboy = {name} [Pip-Boy]

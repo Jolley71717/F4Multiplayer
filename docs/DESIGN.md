@@ -1285,7 +1285,28 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   of a friend's frame kept near them meanwhile) and tells them the loan is over; only a borrower whose owner is gone as
   the end comes is told the owner left (`FrameLoan::SendsOut`, `SaysOwnerLeft`; the TLA+ model's fix `sendout`). A save made in a borrowed frame keeps it and notes it in the co-save's `LOAN` record;
   loaded again, the player is sent out (again until they are), the copies go, and their own pieces and cores in the
-  frame go back to them. Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
+  frame go back to them. A send-out (Papyrus `SwitchToPowerArmor(None)`) only begins the engine's exit, which the
+  player's own update carries on; one left half done, or never begun, leaves the player in the suit, and their hold of E
+  does nothing either (a 3-player session on 0.29.10: eight send-outs and a hold of E over 21 s). Still in 20 s after the
+  first send-out (`SEND_OUT_LIMIT`), the borrower's game runs the engine's own exit steps to their end at once, as it does
+  for a friend's NPC getting out of a copy (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`: no exit
+  animation, set down where they stand, never over an anim graph preload still loading, never on a body), every 5 s,
+  three times at most; still in after that, the player is told to save and load (`party.frame_stuck`: the clean-up after
+  the load sends them out). Each try logs the player's power armor state, the exit's preload, what is drawn within
+  256 units of them and which input layers have Activate off. The engine disables every worn frame and drops its 3D
+  (`disabled=true 3d=false` in those lines is the frame being worn, not a cause), and the frame gate (`KeptOutHere`,
+  Equipment's furniture hook) is only on the way in: E held to get out activates no furniture and passes no gate of
+  ours. The owner's game holds a frame it lends persistent from the offer until the loan is over
+  (`FrameLoan::ChooseHold`, `Equipment::HoldFrame`: a promotion with the frame's own base as its owner, which the
+  engine's own promotion of a worn frame, owned by the power armor race, never meets). A frame made at runtime is not
+  persistent, and the engine frees it with its cell: as the lender walked or travelled away with the borrower beside
+  them, the frame walk found it no more, its spawn was let go and the server ended the loan, and the borrower was sent
+  out (the TLA+ model's finding 3, fix `keeplent`). Held, it stays in memory (its 3D unloaded) and shared wherever the
+  lender goes; it is let go once the loan is over, no move or put-back waits for it, and its 3D is in again, so it
+  unloads with its cell as before. A load forgets what is held without letting go (that world is gone); a save made while
+  one is lent keeps that frame persistent in the save, which is harmless (it stays in memory, as a frame once worn does).
+  An offer forgotten after 15 s that the server then grants late is not held until its word comes (the model's
+  finding 4). Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
   chest, a workbench, a vendor, the floor), on neither them nor the frame as the loan ended (by name, or from the frame
   by base and mods), is forfeit, one forfeit for each copy left behind, whether the loan ended with a return, without
   one, or with the clean-up after loading a save made in the frame (`FrameLoan::MAX_FORFEITS`: at most 64, the oldest

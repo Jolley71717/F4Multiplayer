@@ -128,6 +128,7 @@ namespace Text
 		// The loan ended without our player giving it back; and the name each lent piece carries while we hold it.
 		{ "party.frame_owner_left", "{player} left: their power armor goes when you get out" },
 		{ "party.frame_loan_over", "The power armor you borrowed went back to its owner" },
+		{ "party.frame_stuck", "Can't get you out of the borrowed power armor: save and load to get out" },
 		{ "party.lent_item", "{player}'s {item}" },
 		// A friend's name tag (their name, with their health when hurt) while they are in their Pip-Boy, or another menu.
 		{ "party.tag_pipboy", "{name} [Pip-Boy]" },

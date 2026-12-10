@@ -182,6 +182,9 @@ FrameLoan_FixSendOut.cfg          FrameLoan    2   pass
 FrameLoan_FixLate.cfg             FrameLoan    1   pass
 FrameLoan_Stuck.cfg               FrameLoan    1   violates LoanHeldAtRest
 FrameLoan_FixToldAgain.cfg        FrameLoan    1   pass
+FrameLoan_Walk.cfg                FrameLoan    1   violates NoLoanLostToWalk
+FrameLoan_FixKeepLent.cfg         FrameLoan    2   pass
+FrameLoan_KeepLentSlow.cfg        FrameLoan    1   violates NoLoanLostToWalk
 FrameLoan_Fixed.cfg               FrameLoan    60  pass
 FrameLoan_Fixed3.cfg              FrameLoan    150 pass
 FrameLoan_Sim4.cfg                FrameLoan    5   pass

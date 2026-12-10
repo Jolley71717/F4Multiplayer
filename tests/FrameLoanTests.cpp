@@ -604,3 +604,50 @@ TEST("frame loan: a worn loan that ends with its owner still in the session send
 		CHECK(!SendsOut(facts, std::nullopt));
 	}
 }
+
+TEST("frame loan: a send-out that never gets our player out runs the engine's exit a few times, spaced, then tells them to save and load, once")
+{
+	using FrameLoan::Force;
+	using FrameLoan::ForcesOut;
+	// Not sent out yet, or not for long: the send-outs have it.
+	CHECK(ForcesOut(std::nullopt, 0, std::nullopt, false) == Force::kNone);
+	CHECK(ForcesOut(1s, 0, std::nullopt, false) == Force::kNone);
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT - 1s, 0, std::nullopt, false) == Force::kNone);
+	// Still in SEND_OUT_LIMIT after the first: the engine's exit, at once.
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT, 0, std::nullopt, false) == Force::kForce);
+	// Not again until FORCE_EVERY after the last.
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1s, 1, 1s, false) == Force::kNone);
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + FrameLoan::FORCE_EVERY, 1, FrameLoan::FORCE_EVERY, false) == Force::kForce);
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES - 1, 1min, false) == Force::kForce);
+	// MAX_FORCES of them and still in: told to save and load, once, and nothing after.
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES, FrameLoan::FORCE_EVERY, false) == Force::kTellStuck);
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES, 1s, false) == Force::kNone);
+	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1h, FrameLoan::MAX_FORCES, 1h, true) == Force::kNone);
+	// Spaced wider than the send-outs, so a send-out's exit begun has its frames to go on before the next forced one.
+	static_assert(FrameLoan::FORCE_EVERY >= FrameLoan::SEND_OUT_EVERY);
+}
+
+TEST("frame loan: our frame is held in memory from the offer until its loan is over and nothing waits for it, and let go of only with its 3D in")
+{
+	using FrameLoan::ChooseHold;
+	using FrameLoan::FrameHold;
+	// Offered or lent and not held: held now, loaded or not (one already in an unloaded cell is held as found).
+	CHECK(ChooseHold(false, true, false, true) == FrameHold::kKeep);
+	CHECK(ChooseHold(false, true, false, false) == FrameHold::kKeep);
+	CHECK(ChooseHold(false, true, true, true) == FrameHold::kKeep);
+	// Never lent: nothing.
+	CHECK(ChooseHold(false, false, false, true) == FrameHold::kNone);
+	CHECK(ChooseHold(false, false, true, false) == FrameHold::kNone);
+	// Held and lent still (the borrower walked on with our player far away): kept, whatever its 3D.
+	CHECK(ChooseHold(true, true, false, false) == FrameHold::kNone);
+	CHECK(ChooseHold(true, true, false, true) == FrameHold::kNone);
+	// The loan over: kept while a move to where it was given back, or what came back to be put on it, waits for it.
+	CHECK(ChooseHold(true, false, true, true) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, true, false) == FrameHold::kNone);
+	// And while its cell is not loaded: never let go of where the engine would free it unmoved.
+	CHECK(ChooseHold(true, false, false, false) == FrameHold::kNone);
+	// Over, nothing waiting, its 3D in: let go of.
+	CHECK(ChooseHold(true, false, false, true) == FrameHold::kLetGo);
+	// Room for every frame our game shares.
+	static_assert(FrameLoan::MAX_HELD >= 12);
+}

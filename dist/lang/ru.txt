@@ -111,6 +111,7 @@ party.frame_borrowed = Игрок {player} взял вашу силовую бр
 party.frame_given_back = Игрок {player} вернул вашу силовую броню
 party.frame_owner_left = Игрок {player} вышел: его силовая броня исчезнет, когда вы из неё выйдете
 party.frame_loan_over = Одолженная силовая броня вернулась к владельцу
+party.frame_stuck = Не удаётся вывести вас из одолженной силовой брони: сохранитесь и загрузитесь, чтобы выйти
 party.lent_item = {item} ({player})
 party.frame_is_lent = Ваша силовая броня одолжена игроку {player}
 party.tag_pipboy = {name} [Пип-Бой]

@@ -107,6 +107,7 @@ party.frame_borrowed = {player}がパワーアーマーを借りました
 party.frame_given_back = {player}がパワーアーマーを返却しました
 party.frame_owner_left = {player}が退出：降りるとパワーアーマーは消えます
 party.frame_loan_over = 借りたパワーアーマーは持ち主に返却されました
+party.frame_stuck = 借りたパワーアーマーから降りられません：セーブしてロードすると降りられます
 party.lent_item = {player}の{item}
 party.frame_is_lent = パワーアーマーを{player}に貸し出し中
 party.tag_pipboy = {name} [Pip-Boy]
