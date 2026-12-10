@@ -116,6 +116,20 @@ namespace MotionDrive
 		return (Of(*to) - Of(*from)) * (1.0f / a_window);
 	}
 
+	// How fast its path goes up (below 0 down) around a_at, units a second: over a_window centred on it, so at a jump's top or
+	// a landing it says the way the friend is going then, not the way they will be (PathVelocity looks ahead). 0 for an empty
+	// path or no window.
+	inline float VerticalSpeed(const MotionPath::Path& a_path, Clock::time_point a_at, float a_window)
+	{
+		const auto half = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_window * 0.5f));
+		const auto from = a_path.At(a_at - half);
+		const auto to = a_path.At(a_at + half);
+		if (!from || !to || !(a_window > 0.0f)) {
+			return 0.0f;
+		}
+		return (to->z - from->z) / a_window;
+	}
+
 	// One engine frame of a puppet: a_frameAt is the time of the update (Puppets::GlideClock), a_path its target's path (at least one
 	// point), a_found where the actor is now. A drive not started (a first frame, after a hold, the AI's own update, a
 	// placement of the caller's) starts from where it is found when that is within SNAP of its path, else is placed.

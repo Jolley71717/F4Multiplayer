@@ -200,6 +200,21 @@ if ($null -ne $hudVtable) {
 	$slot = [BitConverter]::ToUInt64((BytesAt ($hudVtable + 4 * 8) 8), 0) - $imageBase
 	Report (IsFunctionStart $slot) ('HUDMenu vtable slot 4 (AdvanceMovie, hooked by Compass) is a function, +{0:X}' -f $slot)
 }
+# Actor's bhkCharacterMoveFinishEvent sink (Puppets' MoveFinishHook, game/StandInMove.h FinishCode; the plugin checks the
+# same bytes as it hooks, and leaves the sink alone when they differ): slot 1 of its vtable, its head, its one use of the
+# event (a call to the write-back) and the write-back's reads of the event.
+$finishVtable = Resolve 193789
+$finishSink = Resolve 2230474
+$finishWrite = Resolve 2236495
+if ($null -ne $finishVtable -and $null -ne $finishSink -and $null -ne $finishWrite) {
+	$slot = [BitConverter]::ToUInt64((BytesAt ($finishVtable + 8) 8), 0) - $imageBase
+	Report ($slot -eq $finishSink) ('Actor move-finish sink vtable +{0:X} slot 1 is the sink +{1:X}' -f $finishVtable, $finishSink)
+	Report (HexMatches (BytesAt $finishSink 31) '40 53 57 41 56 48 81 EC B0 00 00 00 48 8D B9 B0 FE FF FF 48 8B D9 48 8B 07 48 8B CF 4C 8B F2') ('the move-finish sink +{0:X} keeps the event in r14' -f $finishSink)
+	$call = BytesAt ($finishSink + 0x19C) 11
+	$target = $finishSink + 0x19C + 11 + [BitConverter]::ToInt32($call, 7)
+	Report ((HexMatches $call '49 8B D6 48 8B CF E8') -and $target -eq $finishWrite) ('the move-finish sink hands the event to +{0:X} at +0x19C' -f $finishWrite)
+	Report (HexMatches (BytesAt $finishWrite 29) '40 53 48 83 EC 30 F3 0F 10 02 48 8B D9 F3 0F 10 4A 04 F3 0F 11 44 24 20 F3 0F 10 42 08') ('the move-finish write-back +{0:X} reads the event''s x, y and z' -f $finishWrite)
+}
 # The power armor HUD's vtable (RE::VTABLE::PowerArmorHUDMenu[0], hooked by Compass): its class's primary one (the
 # RTTI locator before it names PowerArmorHUDMenu at offset 0), and slot 4 a function.
 $armorHudVtable = Resolve 1009779
