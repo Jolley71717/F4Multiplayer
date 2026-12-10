@@ -453,5 +453,24 @@ if [ -f "$tla/models.txt" ]; then
 	fi
 fi
 
+# The rig's saves. backup.sh's comparison of the saves (new, changed, missing; a slot file by its hash) on made-up lists, and the
+# game's own autosaves turned off wherever a rig run starts a game: a run lost a VM save twice in a week to the game's autosaves.
+# Each script that drives the games starts with rig_start (guard.sh: the lock, then the autosaves off), the repros' lib.sh turns
+# them off as it is sourced, and every line that starts a game or runs rig.sh join has the autosaves turned off within 5 lines.
+out=$(bash tools/rig/backup.sh selftest 2>&1)
+grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/backup.sh "the saves comparison's self-test failed: ${out//$'\n'/ | }"
+for f in tools/rig/smoke.sh tools/rig/hits.sh tools/rig/trace.sh tools/rig/cleanup.sh; do
+	grep -qE '^[^#]*rig_start \|\| exit 2' "$f" || fail "$f" "does not start with rig_start (guard.sh: the rig held, the game's own autosaves off)"
+	! grep -qE '^[^#]*rig_guard \|\| exit' "$f" || fail "$f" "calls rig_guard alone: rig_start also turns the game's own autosaves off"
+done
+grep -qE '^\[ "\$VM_SSH" = selftest-no-vm \] \|\| repro_autosave_off up' tools/rig/repro/lib.sh ||
+	fail tools/rig/repro/lib.sh "does not turn the game's own autosaves off as it is sourced (repro_autosave_off up)"
+for f in tools/rig/*.sh tools/rig/repro/*.sh; do
+	while IFS=: read -r line _; do
+		sed -n "${line},$((line + 5))p" "$f" | grep -qE '(_autosave_off_after|repro_autosave_off|rig_autosave_off) ' ||
+			fail "$f" "line $line starts a game or runs rig.sh join without turning the game's own autosaves off in the 5 lines after it"
+	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#')
+done
+
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad
