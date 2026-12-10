@@ -267,9 +267,11 @@ CopyStash_FixRefind.cfg           CopyStash    1   pass
 CopyStash_Fixed.cfg               CopyStash    1   pass
 # The mod's own autosaves and the game's, in one game (README.md: AutoSave)
 AutoSave_Calm.cfg                 AutoSave     5   pass
+AutoSave_CalmSaves.cfg            AutoSave     5   pass
 AutoSave_Late.cfg                 AutoSave     2   violates Attributed
 AutoSave_Quick.cfg                AutoSave     2   violates GapAfterAny
 AutoSave_DownMenu.cfg             AutoSave     2   violates DownSaveByRule
+AutoSave_DownQuick.cfg            AutoSave     2   violates DownSaveByRule
 AutoSave_DeadFrame.cfg            AutoSave     2   violates NoSaveOfDead
 AutoSave_FileOnly.cfg             AutoSave     2   violates NoForbiddenAsk
 AutoSave_FixAttribute.cfg         AutoSave     5   pass
@@ -286,6 +288,7 @@ RigSaves_RigOverwrite.cfg         RigSaves     2   violates NoLossWithoutCopy
 RigSaves_HostWrite.cfg            RigSaves     2   violates HostUntouchedByRig
 RigSaves_Guard.cfg                RigSaves     2   violates GuardTruthful
 RigSaves_Prefs.cfg                RigSaves     2   violates PrefsSafe
+RigSaves_RestoreDeletes.cfg       RigSaves     2   violates NewKept
 RigSaves_FixEarly.cfg             RigSaves     10  pass
 RigSaves_FixRigNames.cfg          RigSaves     10  pass
 RigSaves_FixGuard.cfg             RigSaves     10  pass

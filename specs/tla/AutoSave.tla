@@ -186,7 +186,9 @@ SettingsMenu ==
     /\ travelFile' = ~travelMem
     /\ UNCHANGED <<now, life, combat, survival, rule, landing, Book, Engine, Counters>>
 
-\* A console setini turns it off in the game's memory only (the rig's rig_autosave_off): the file still says on.
+\* A console setini turns it off in the game's memory only (the rig's rig_autosave_off): the file still says on. This assumes
+\* the setini of the bare name reaches the value the Prefs collection holds, which the plugin reads; nothing has read it back
+\* yet (README, RigSaves finding 4: the same root).
 RigSetIni ==
     /\ SetIni /\ travelMem
     /\ travelMem' = FALSE
@@ -279,7 +281,7 @@ Frame ==
 
 \* The game asks for an autosave of its own (the timed one as the Pip-Boy or the pause menu opens, sleep or wait, a load door
 \* or fast travel): the same bit. Of a player who is down only through a menu (MenuWhileDown); with fix "downhold" the
-\* plugin keeps the game's own menu autosaves off while the player is down.
+\* plugin keeps saving off while the player is down, but for the rule's own autosave.
 GameAuto ==
     /\ gameSaves < MaxGameSaves
     /\ \/ life = "up"
@@ -291,9 +293,11 @@ GameAuto ==
 
 \* The player saves (a quicksave, or the menu's Save): it begins at once, beside the autosave the engine holds. Book::Began
 \* forgets the request (with fix "attribute" a player's save leaves it). With fix "settled" an autosave the engine still
-\* holds is taken back as any save begins: the save just made is the newest.
+\* holds is taken back as any save begins: the save just made is the newest. A player who is down can save (F5, the pause
+\* menu); with fix "downhold" saving is off while down.
 PlayerSave ==
     /\ playerSaves < MaxPlayerSaves /\ life # "dead"
+    /\ life = "down" => "downhold" \notin Fixes
     /\ playerSaves' = playerSaves + 1
     /\ Begin("player", {})
     /\ IF "settled" \in Fixes /\ bit
@@ -335,9 +339,10 @@ NoSaveOfDead == lastBegun.kind = "auto" => lastBegun.life # "dead"
 \* No travel autosave of a player who is down.
 NoTravelSaveDown == "teleport" \in lastBegun.from => lastBegun.life = "up"
 
-\* An autosave of a player who is down is the rule's own (bSaveOnDown with revives left): any other would stand them up when
-\* a bleed-out loads it (Downed::OnGameLoaded), the free revive the rule's limits keep out.
-DownSaveByRule == lastBegun.kind = "auto" /\ lastBegun.life = "down" => "down" \in lastBegun.from
+\* The only save of a player who is down is the rule's own autosave (bSaveOnDown with revives left): any other, the game's
+\* autosave or the player's own quicksave, would stand them up when a bleed-out loads it (Downed::OnGameLoaded), the free
+\* revive the rule's limits keep out.
+DownSaveByRule == lastBegun.kind # "none" /\ lastBegun.life = "down" => lastBegun.kind = "auto" /\ "down" \in lastBegun.from
 
 \* The mod's autosaves begin at least MIN_GAP apart.
 OursApart == lastBegun.from \cap Mod # {} => lastBegun.sinceOurs >= Gap

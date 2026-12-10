@@ -38,7 +38,9 @@ CONSTANTS
     PrefsWrite,       \* TRUE: a game may write its settings in memory to its Fallout4Prefs.ini (hypothesis: its Settings menu)
     MaxNew,           \* new autosaves each game may make (at most 2)
     Faults,           \* TRUE: a game may crash (and a step start it again), and the run may abort at any step, once
-    Fixes             \* suggested fixes (README): a subset of {"coldbackup", "readback", "rignames", "prefs"}; {} is PR 914
+    RestoreDeletes,   \* TRUE: the restore deletes a new or changed VM slot file where PR 914 moves it aside (the obvious
+                      \* alternative; it is here so that NewKept, which nothing of PR 914's breaks, is seen to catch one that would)
+    Fixes            \* suggested fixes (README): a subset of {"coldbackup", "readback", "rignames", "prefs"}; {} is PR 914
 
 ASSUME MaxNew \in 0..2
 
@@ -226,6 +228,16 @@ RunSave(m) ==
     /\ rigWroteHost' = (rigWroteHost \/ m = "host")
     /\ UNCHANGED <<pc, Games, made, gone, Backup, Restore, Files, faults, restarts>>
 
+\* A step deletes the named save it wrote in game m, its co-save too (steps.sh's encounter-fight, _e_save_rm: rm -f of
+\* "$ENC_SAVE".* in the host's Saves folder, Remove-Item on the VM), so that the restore, which doesn't know it, leaves
+\* nothing behind. On the host, a delete in the user's folder. With fix "rignames" the steps save on the VM alone.
+RunRemove(m) ==
+    /\ pc = "run" /\ m \in RigNamed /\ saves[m]["rig0"] = 2
+    /\ m = "vm" \/ "rignames" \notin Fixes
+    /\ saves' = [saves EXCEPT ![m]["rig0"] = 0]
+    /\ rigWroteHost' = (rigWroteHost \/ m = "host")
+    /\ UNCHANGED <<pc, Games, made, gone, Backup, Restore, Files, faults, restarts>>
+
 \* A step changes the plugin's ini (a rule for a test).
 RunIni(m) ==
     /\ pc = "run" /\ ini[m] = 1
@@ -281,7 +293,7 @@ RsMove ==
     /\ pc = "rsMove"
     /\ LET mv(n) == (NewSlot(n) \/ ChangedSlot(n)) /\ saves["vm"][n] # 0 IN
        /\ moved' = [n \in Names |-> mv(n)]
-       /\ aside' = [n \in Names |-> IF mv(n) THEN saves["vm"][n] ELSE aside[n]]
+       /\ aside' = [n \in Names |-> IF mv(n) /\ ~RestoreDeletes THEN saves["vm"][n] ELSE aside[n]]
        /\ saves' = [saves EXCEPT !["vm"] = [n \in Names |-> IF mv(n) THEN 0 ELSE saves["vm"][n]]]
     /\ pc' = "rsPut"
     /\ UNCHANGED <<Games, made, gone, Backup, seen, checkLie, Files, rigWroteHost, faults, restarts>>
@@ -366,7 +378,7 @@ PrefsWritten(m) ==
 Next ==
     \/ Lock \/ BkIni \/ BkDone \/ Start \/ RunEnd \/ Stop \/ RsIni \/ RsList \/ RsMove \/ RsPut \/ Check \/ Abort \/ Recover
     \/ \E m \in Machines :
-         \/ BkList(m) \/ BkCopy(m) \/ OffAfter(m) \/ RunSave(m) \/ RunIni(m) \/ Restart(m)
+         \/ BkList(m) \/ BkCopy(m) \/ OffAfter(m) \/ RunSave(m) \/ RunRemove(m) \/ RunIni(m) \/ Restart(m)
          \/ GameSave(m) \/ Crash(m) \/ PrefsWritten(m)
 
 Spec == Init /\ [][Next]_vars
@@ -380,7 +392,8 @@ NoLossWithoutCopy ==
     \A m \in Machines, n \in Pre : saves[m][n] # 1 => (copy[m][n] = 1 \/ (m = "vm" /\ aside[n] = 1))
 
 \* A new VM autosave the run made is moved aside, never deleted: unless the game's own rotation took it, it is in the folder
-\* or aside.
+\* or aside. Nothing of PR 914's deletes a save, so under it this holds by construction; RigSaves_RestoreDeletes shows it
+\* catches a restore that deletes.
 NewKept ==
     \A n \in New : made["vm"] >= (IF n = "auto1" THEN 1 ELSE 2) /\ ~gone["vm"][n] => saves["vm"][n] # 0 \/ aside[n] # 0
 
