@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T10:06:35+00:00",
+ "updated": "2026-12-10T10:08:11+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3328,8 +3328,9 @@
    "title": "Power armor loan: the borrower loses one of its own fusion cores on every borrow",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Found on the rig"
+   "stage": 1,
+   "note": "Fix in progress",
+   "pr": 919
   },
   {
    "id": "h5jc",
