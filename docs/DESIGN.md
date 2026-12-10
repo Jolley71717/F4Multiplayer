@@ -3515,7 +3515,8 @@ number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and t
 which ID each identity had during its run (not while the old connection is still open; the client
 also remembers every ID it had in the session). Over Steam an identity is kept for the Steam account that first used it
 in the session (`common/IdentityBinding.h`, saved with the identities as a salted hash, session file layout 48): the same
-identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`) before anything is changed for it, rather
+identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`; after the bans, the lock and the password, so
+a joiner without the password hears only about that) before anything is changed for it, rather
 than given a new ID, since a held companion, the reward ledger and a locked session's members go by the identity too. An
 identity first used by address, or saved before layout 48, is bound by the first Steam account that uses it. A join by
 address has no account to go by and is decided as before: the identity is 64 random bits (`std::random_device`), not

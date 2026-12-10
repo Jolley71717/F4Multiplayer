@@ -2135,19 +2135,6 @@ void Server::Run()
 				reject(a_player, Protocol::REJECT_LOCKED);
 				return;
 			}
-			// A returning player's identity is kept for the Steam account that first used it in this session: the same
-			// identity from another account is refused here, before the password and before anything is looked up or
-			// changed for it (the player who has it keeps their connection, nothing is booked). A join by address has no
-			// account to go by (IdentityBinding::Decide).
-			if (hello->identity != 0 && a_player.transportId != 0) {
-				const auto bound = boundAccounts.find(hello->identity);
-				if (IdentityBinding::Decide(identities.contains(hello->identity), bound != boundAccounts.end() ? bound->second : 0,
-						IdentityBinding::Hash(accountSalt, a_player.transportId)) == IdentityBinding::Verdict::kRefused) {
-					log(std::format("server: refused {}: its game's identity is kept for another Steam account in this session", describe(a_player.key)));
-					reject(a_player, ACCOUNT_IDENTITY_REFUSAL);
-					return;
-				}
-			}
 		}
 		// The host's own game holds the password: it is never asked for it.
 		if (local) {
@@ -2194,6 +2181,20 @@ void Server::Run()
 			}
 			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
+		}
+		// A returning player's identity is kept for the Steam account that first used it in this session: the same identity
+		// from another account is refused here, before anything is looked up or changed for it (the player who has it keeps
+		// their connection, nothing is booked). After the password, so a joiner without it only ever hears about the
+		// password, never whether the session knows an identity. A join by address has no account to go by
+		// (IdentityBinding::Decide).
+		if (!local && hello->identity != 0 && a_player.transportId != 0) {
+			const auto bound = boundAccounts.find(hello->identity);
+			if (IdentityBinding::Decide(identities.contains(hello->identity), bound != boundAccounts.end() ? bound->second : 0,
+					IdentityBinding::Hash(accountSalt, a_player.transportId)) == IdentityBinding::Verdict::kRefused) {
+				log(std::format("server: refused {}: its game's identity is kept for another Steam account in this session", describe(a_player.key)));
+				reject(a_player, ACCOUNT_IDENTITY_REFUSAL);
+				return;
+			}
 		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
 		// this run (and wasn't kicked) is let back in without asking again.

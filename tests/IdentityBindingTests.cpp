@@ -113,6 +113,69 @@ TEST("identity binding: over Steam the same account gets its player ID back, ano
 	LogNamesNobody(f);
 }
 
+TEST("identity binding: a joiner without the password hears only about the password, never about the identity")
+{
+	Server::Options options;
+	options.password = "letmein";
+	Fixture f{ options };
+	f.fake->SetIdentity(1, ALICE_STEAM);
+	auto hello = Fixture::MakeHello("Alice", ALICE);
+	hello.password = "letmein";
+	const auto welcome = f.Join(1, hello);
+	REQUIRE(welcome);
+
+	// Another account with her identity and a wrong password: the password's refusal, not the identity's.
+	f.fake->SetIdentity(2, MALLORY_STEAM);
+	auto wrong = Fixture::MakeHello("Mallory", ALICE);
+	wrong.password = "guess";
+	const auto reject = Refused(f, 2, wrong);
+	REQUIRE(reject);
+	CHECK(reject->reason == "Wrong password");
+	CHECK(f.fake->WaitDisconnected(2));
+
+	// With none typed: asked for it, nothing more.
+	f.fake->SetIdentity(3, MALLORY_STEAM);
+	f.fake->Connect(3);
+	f.fake->Deliver(3, Protocol::Encode(Fixture::MakeHello("Mallory", ALICE)));
+	CHECK(f.fake->WaitFor(3, Type(MT::kChallenge)));
+	REQUIRE(f.fake->Settle());
+	const auto rest = f.fake->Take(3);
+	CHECK(Count(rest, MT::kReject) == 0);
+	CHECK(Count(rest, MT::kWelcome) == 0);
+	CHECK(!f.Logged("kept for another Steam account"));
+
+	// With the password: the identity's refusal, and hers stays.
+	f.fake->SetIdentity(4, MALLORY_STEAM);
+	auto right = Fixture::MakeHello("Mallory", ALICE);
+	right.password = "letmein";
+	const auto refused = Refused(f, 4, right);
+	REQUIRE(refused);
+	CHECK(refused->reason == Server::ACCOUNT_IDENTITY_REFUSAL);
+	CHECK(!f.fake->Disconnected(1));
+	LogNamesNobody(f);
+}
+
+TEST("identity binding: a locked session answers another account with a bound identity as locked")
+{
+	Server::Options options;
+	options.hostIdentity = 0x40570000C0FFEE11ull;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, f.HostHello("Host")));
+	JoinOverSteam(f, 2, ALICE_STEAM, ALICE);
+	f.fake->Take(1);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kLock }));
+	REQUIRE(f.fake->WaitFor(1, Type(MT::kHostInfo)));
+	REQUIRE(f.fake->Settle());
+
+	f.fake->SetIdentity(3, MALLORY_STEAM);
+	const auto reject = Refused(f, 3, Fixture::MakeHello("Mallory", ALICE));
+	REQUIRE(reject);
+	CHECK(reject->reason == Protocol::REJECT_LOCKED);
+	CHECK(!f.Logged("kept for another Steam account"));
+	CHECK(!f.fake->Disconnected(2));
+}
+
 TEST("identity binding: a join by address is decided as before")
 {
 	Fixture f;
