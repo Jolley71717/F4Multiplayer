@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 120 and seed 7677187921025313584 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3366] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 58 and seed 4448865360956251807 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3143] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,18 +12,18 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 06:17:06)
+Starting... (2026-12-10 07:24:19)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 06:17:06.
-Progress(11) at 2026-12-10 06:17:10: 920,041 states generated (920,041 s/min), 234,496 distinct states found (234,496 ds/min), 98,591 states left on queue.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 07:24:19.
+Progress(13) at 2026-12-10 07:24:22: 2,351,071 states generated (2,351,071 s/min), 528,507 distinct states found (528,507 ds/min), 173,107 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 2.4E-7
-  based on the actual fingerprints:  val = 3.4E-8
-5541458 states generated, 977516 distinct states found, 0 states left on queue.
+  calculated (optimistic):  val = 3.5E-7
+  based on the actual fingerprints:  val = 1.2E-7
+6741972 states generated, 1169320 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 21.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
-Finished in 09s at (2026-12-10 06:17:16)
+Finished in 07s at (2026-12-10 07:24:26)

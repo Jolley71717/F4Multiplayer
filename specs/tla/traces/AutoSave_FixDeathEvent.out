@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 38 and seed 6845797937580987975 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3429] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 62 and seed 510437395647081821 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3206] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,18 +12,17 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 06:17:17)
+Starting... (2026-12-10 07:24:26)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 06:17:17.
-Progress(13) at 2026-12-10 06:17:20: 802,215 states generated (802,215 s/min), 163,996 distinct states found (163,996 ds/min), 36,982 states left on queue.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 07:24:26.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 1.3E-8
-  based on the actual fingerprints:  val = 1.3E-9
+  based on the actual fingerprints:  val = 2.1E-9
 1283206 states generated, 220788 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 20.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 9 and the 95th percentile is 3).
-Finished in 04s at (2026-12-10 06:17:20)
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
+Finished in 02s at (2026-12-10 07:24:29)

@@ -4167,8 +4167,9 @@ for it. In the game a `Frame` comes between: it logs "made no autosave in 10 s" 
 the engine's bit left set, and `Began` gives the same `kNone` (TLC finds the shorter trace first; the unit test
 `AutoSave_Late's trace` replays the one with `Unanswered`). The same holds for the travel autosave.
 
-`AutoSave_Quick.cfg`, `GapAfterAny`, 4 steps: the mod's autosave is held, and the player quicksaves within 10 s. `Began`
-takes the quicksave for the mod's autosave ("Quicksave0 begins (on going down)"). Seconds later the engine makes the held
+`AutoSave_Quick.cfg`, `GapAfterAny`, 5 steps: the mod's travel autosave is held after a teleport, and the player
+quicksaves within 10 s. `Began` takes the quicksave for the mod's autosave ("Quicksave0 begins (the mod's autosave after a
+teleport)"). Before the save gate TLC found it with the down autosave and a quicksave while down, now refused. Seconds later the engine makes the held
 one, which the log calls the game's. That breaks "none within `MIN_GAP` of the last save of any kind". Nothing is lost:
 there are two saves a moment apart, and the log is wrong about both.
 
@@ -4277,19 +4278,19 @@ Results (a CI run on GitHub's ubuntu-24.04 runner; the traces in `traces/` are t
 
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| `AutoSave_Calm` | the code, 5 ticks, 2 teleports, 1 down, 1 death, 1 game autosave, no player save, a setini possible, no engine save of a dead player | pass | pass | 367,002 | 20 | 10 s |
-| `AutoSave_CalmSaves` | as `Calm` with 1 player save; `GapAfterAny`, `Attributed` left out | pass | pass | @CalmSaves@ |
-| `AutoSave_Late` | the code, no player save | violates `Attributed` | violates `Attributed` | 798 | 4 steps | 1 s |
-| `AutoSave_Quick` | the code, 1 player save | violates `GapAfterAny` | violates `GapAfterAny` | 935 | 4 steps | 1 s |
-| `AutoSave_DownMenu` | the code, the game's autosave while down (finding 2, fixed by the save gate) | pass | pass | @DownMenu@ |
-| `AutoSave_DownQuick` | the code, 1 player save (finding 2, fixed by the save gate) | pass | pass | @DownQuick@ |
-| `AutoSave_DeadFrame` | the code, the engine saving in the frame of a death | violates `NoSaveOfDead` | violates `NoSaveOfDead` | 668 | 4 steps | 1 s |
-| `AutoSave_FileOnly` | the setting not in the collections, a setini | violates `NoForbiddenAsk` | violates `NoForbiddenAsk` | 603 | 4 steps | 1 s |
-| `AutoSave_FixAttribute` | as `Late` and `Quick`, fix `attribute` | pass | pass | 1,160,616 | 21 | 12 s |
-| `AutoSave_FixSettled` | as `Quick`, fix `settled` | pass | pass | 953,084 | 21 | 11 s |
-| `AutoSave_FixDownHold` | as `DownMenu` and `DownQuick` together, the code (the old fix `downhold` is the save gate) | pass | pass | @FixDownHold@ |
-| `AutoSave_FixDeathEvent` | as `DeadFrame`, fix `deathevent` | pass | pass | 220,788 | 20 | 5 s |
-| `AutoSave_Fixed` | 6 ticks, a player save, a setini, the game's autosave while down, the engine saving at a death, every fix | pass | pass | @Fixed@ |
+| `AutoSave_Calm` | the code, 5 ticks, 2 teleports, 1 down, 1 death, 1 game autosave, no player save, a setini possible, no engine save of a dead player | pass | pass | 367,002 | 20 | 3 s |
+| `AutoSave_CalmSaves` | as `Calm` with 1 player save; `GapAfterAny`, `Attributed` left out | pass | pass | 1,653,876 | 21 | 9 s |
+| `AutoSave_Late` | the code, no player save | violates `Attributed` | violates `Attributed` | 505 | 4 steps | 0 s |
+| `AutoSave_Quick` | the code, 1 player save | violates `GapAfterAny` | violates `GapAfterAny` | 2,370 | 5 steps | 0 s |
+| `AutoSave_DownMenu` | the code, the game's autosave while down (finding 2, fixed by the save gate) | pass | pass | 264,812 | 20 | 2 s |
+| `AutoSave_DownQuick` | the code, 1 player save (finding 2, fixed by the save gate) | pass | pass | 1,102,584 | 21 | 6 s |
+| `AutoSave_DeadFrame` | the code, the engine saving in the frame of a death | violates `NoSaveOfDead` | violates `NoSaveOfDead` | 778 | 4 steps | 0 s |
+| `AutoSave_FileOnly` | the setting not in the collections, a setini | violates `NoForbiddenAsk` | violates `NoForbiddenAsk` | 594 | 4 steps | 0 s |
+| `AutoSave_FixAttribute` | as `Late` and `Quick`, fix `attribute` | pass | pass | 1,021,872 | 20 | 6 s |
+| `AutoSave_FixSettled` | as `Quick`, fix `settled` | pass | pass | 898,252 | 21 | 5 s |
+| `AutoSave_FixDownHold` | as `DownMenu` and `DownQuick` together, the code (the old fix `downhold` is the save gate) | pass | pass | 1,169,320 | 21 | 7 s |
+| `AutoSave_FixDeathEvent` | as `DeadFrame`, fix `deathevent` | pass | pass | 220,788 | 20 | 2 s |
+| `AutoSave_Fixed` | 6 ticks, a player save, a setini, the game's autosave while down, the engine saving at a death, every fix | pass | pass | 1,972,908 | 21 | 11 s |
 
 ## RigSaves: what is modelled
 
