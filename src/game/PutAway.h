@@ -262,7 +262,8 @@ namespace PutAway
 	}
 
 	// The references a link chain names after a_start (DisableLinkChain's: a_next(ref) is ref's link by the keyword), in order,
-	// each once, a_start never: stops at the chain's end, at a reference seen already (a loop) or after a_most.
+	// each once: stops at the chain's end, at a reference noted already or after a_most. As the engine's worker (+11548A0),
+	// which never notes the start: a loop back to it disables the start too, so it is noted then.
 	template <class Ref, class Next>
 	[[nodiscard]] std::vector<Ref> LinkChainAfter(Ref a_start, Next a_next, std::size_t a_most)
 	{
@@ -270,7 +271,7 @@ namespace PutAway
 		if (!a_start) {
 			return out;
 		}
-		for (auto next = a_next(a_start); next && out.size() < a_most && next != a_start && std::ranges::find(out, next) == out.end(); next = a_next(next)) {
+		for (auto next = a_next(a_start); next && out.size() < a_most && std::ranges::find(out, next) == out.end(); next = a_next(next)) {
 			out.push_back(next);
 		}
 		return out;

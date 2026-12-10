@@ -9705,7 +9705,11 @@ namespace WorkshopSync
 			SettlersGuardFrame();
 			if (!PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
 				if (settlersAway.Size() > 0) {
-					SettlersShowAll(Config::Get().putAwayOwnSettlements ? "no longer the host's settlements" : "bPutAwayOwnSettlements is off");
+					const char* why = !Config::Get().putAwayOwnSettlements ? "bPutAwayOwnSettlements is off" :
+					                  !PutAwayActive()                     ? "no longer the host's settlements" :
+					                  !settlersAwayReady                   ? "Actor's Disable is not hooked" :
+					                                                         "the script disable watch was lost";
+					SettlersShowAll(why);
 				}
 				return;
 			}

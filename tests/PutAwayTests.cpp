@@ -407,16 +407,17 @@ TEST("put away settlers: the script natives are found by name in any case the st
 
 TEST("put away settlers: DisableLinkChain's settlers are those down the chain from where it starts, each once")
 {
-	// A chain 1 -> 2 -> 3 -> 4 by the keyword; the call starts at 1 (not disabled itself).
+	// A chain 1 -> 2 -> 3 -> 4 by the keyword; the call starts at 1 (not disabled itself, unless the chain loops back to it).
 	std::map<std::uint32_t, std::uint32_t> links{ { 1, 2 }, { 2, 3 }, { 3, 4 } };
 	const auto next = [&](std::uint32_t a_ref) { return links.contains(a_ref) ? links.at(a_ref) : 0u; };
 	CHECK((PutAway::LinkChainAfter(1u, next, 256) == std::vector<std::uint32_t>{ 2, 3, 4 }));
 	CHECK((PutAway::LinkChainAfter(3u, next, 256) == std::vector<std::uint32_t>{ 4 }));
 	CHECK(PutAway::LinkChainAfter(4u, next, 256).empty());  // no link: nothing
 	CHECK(PutAway::LinkChainAfter(0u, next, 256).empty());
-	// A loop back to the start, or to one met before, ends the walk.
+	// A loop back to the start notes the start too (the engine's worker disables it), then ends; one back to a reference met
+	// before ends the walk.
 	links[4] = 1;
-	CHECK((PutAway::LinkChainAfter(1u, next, 256) == std::vector<std::uint32_t>{ 2, 3, 4 }));
+	CHECK((PutAway::LinkChainAfter(1u, next, 256) == std::vector<std::uint32_t>{ 2, 3, 4, 1 }));
 	links[4] = 2;
 	CHECK((PutAway::LinkChainAfter(1u, next, 256) == std::vector<std::uint32_t>{ 2, 3, 4 }));
 	// At most a_most.
