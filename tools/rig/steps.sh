@@ -130,6 +130,15 @@ _keys_move_ok() {
 }
 # _wants_step <step>: smoke.sh will run that step (its --only and --skip; outside smoke.sh, every step is wanted)
 _wants_step() { case " ${skip:-} " in *" $1 "*) return 1;; esac; [ -z "${steps:-}" ] && return 0; case " $steps " in *" $1 "*) return 0;; esac; return 1; }
+# _autosave_off_after <host|vm|both> <label>: the game's own autosaves off again in a game just started (env.sh rig_autosave_off:
+# a console setini lasts only as long as the game's process). Every helper here that starts a game or runs rig.sh join calls it,
+# so a step that restarts a game never has to. Says what it set; a setting the dev channel refused is a set-up fault (said).
+_autosave_off_after() {
+	local o rc; o=$(rig_autosave_off "$1"); rc=$?
+	[ -n "$o" ] && echo "$o"
+	[ $rc = 0 ] || setup_fault "$2: the game's own autosaves turned off after its start" "$(grep '^RIG' <<<"$o" | head -2 | tr '\n' ' ')"
+	return $rc
+}
 # _vm_restart_rejoin <log name>: the VM's game is stopped, started again by its own start script and rejoins the host's session
 # (the reconnect step's sequence; logs in $A_OUT/<name>-vm.log and <name>-join.log). 0 once the VM's game says joined. With no
 # name, each call's logs get their own (rejoin-1, rejoin-2...): unnamed calls once wrote one "-join.log" over the other.
@@ -141,6 +150,7 @@ _vm_restart_rejoin() {
 	vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue; Start-Sleep 4; powershell -NoProfile -ExecutionPolicy Bypass -File C:\F4MP\in-vm-3-game.ps1 -WaitSeconds 150' > "$A_OUT/$n-vm.log" 2>&1
 	vmssh 'Get-Content "$env:USERPROFILE\Documents\My Games\Fallout4\F4SE\F4Multiplayer_dev.token" -Raw' | tr -d '[:space:]' > "$STAGE/vm-dev.token"
 	bash "$STAGE/rig.sh" join > "$A_OUT/$n-join.log" 2>&1
+	_autosave_off_after both "the VM restart ($n)"
 	local i; for i in 1 2 3 4 5; do sleep 3; dc vm 'net status' | grep -q 'status=joined' && return 0; done   # rig.sh join waits 60 s for it; 15 s more
 	return 1
 }
@@ -166,6 +176,7 @@ _host_restart_rejoin() {
 	grep -q 'Main menu reached' "$A_OUT/$1-host.log" || menu=no
 	[ $rc = 0 ] && [ $menu = yes ] || echo "$1: the host's game restart failed (restart-game.ps1 exit $rc, main menu reached: $menu; $1-host.log): $(_log_tail "$A_OUT/$1-host.log")"
 	bash "$STAGE/rig.sh" join > "$A_OUT/$1-join.log" 2>&1; jrc=$?
+	_autosave_off_after both "the host restart ($1)"
 	[ $jrc = 0 ] || echo "$1: rig.sh join after the host's restart failed (exit $jrc; $1-join.log): $(_log_tail "$A_OUT/$1-join.log")"
 	sleep 3
 	[ $rc = 0 ] && [ $menu = yes ] && [ $jrc = 0 ]
@@ -6955,6 +6966,7 @@ _vm_restart_rejoin_only() {
 	_ck "the VM restart"
 	vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue; Start-Sleep 4; powershell -NoProfile -ExecutionPolicy Bypass -File C:\F4MP\in-vm-3-game.ps1 -WaitSeconds 150' > "$A_OUT/$1-vm.log" 2>&1
 	vm_token_fetch >> "$A_OUT/$1-vm.log" 2>&1
+	_autosave_off_after vm "the VM restart ($1)"
 	for i in 1 2 3 4 5; do vm focus >/dev/null; sleep 1; grep -q '^front=yes' <<<"$(vm focus)" && break; done   # in front for its first load (rig.sh's front)
 	vm "console coc $COMPANION_CELL" >/dev/null
 	wait_ingame vm 90 || { echo "the VM's game is not in the game after its coc" >> "$A_OUT/$1-vm.log"; return 1; }
@@ -9994,6 +10006,7 @@ _direct_leave() {
 	_mp_fresh host; _mp_go host "^Settings$" "^Password$" "^Remove password$" "^Remove password$" >/dev/null; dc host "mpmenu close" >/dev/null   # the typed passwords go: the VM joins with its own
 	_mp_fresh host; _mp_go host "^Host a session$" >/dev/null; dc host "mpmenu close" >/dev/null; sleep 3
 	bash "$STAGE/rig.sh" join > "$A_OUT/direct-join.log" 2>&1
+	_autosave_off_after both "direct"
 	wait_for 40 _vm_status_joined
 	expect_eq "direct: the VM is in the host PC's Steam session again" "$(field "$(dc vm 'net status')" status)" joined
 }
