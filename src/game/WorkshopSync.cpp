@@ -9855,57 +9855,93 @@ namespace WorkshopSync
 		}
 
 		// A script's Disable and the console's never reach Actor's Disable on a reference that is disabled already: both read the
-		// flag first and stop (seen on the rig: a put-away settler's script Disable was lost). So the two entry points are watched
-		// too, before their check: Papyrus ObjectReference.Disable and DisableNoWait (each native's object given a copy of its
-		// vtable with MarshallAndDispatch, slot 0x16, wrapped), and the console's and scripts' compiled `disable` (the command's
-		// execute function in the script functions' table). Each notes the call (SettlerGameDisabled) and passes it on unchanged.
-		constexpr std::size_t MARSHALL_SLOT = 0x16;     // NativeFunctionBase::MarshallAndDispatch
-		constexpr std::size_t NATIVE_VTABLE_COPY = 0x20;  // slots copied (the class declares 0x17)
+		// flag first and stop (seen on the rig: a put-away settler's script Disable was lost). So their entry points are watched
+		// too, before that check: the Papyrus natives into the same flag-checking worker, ObjectReference.Disable, DisableNoWait
+		// and DisableLinkChain (each native's object given its own copy of its vtable with MarshallAndDispatch, slot 0x16,
+		// wrapped), and the console's and scripts' compiled `disable` (the command's execute function in the script functions'
+		// table). Each notes the call on the reference it disables (SettlerGameDisabled; DisableLinkChain: each reference down the
+		// chain its keyword names, as the worker walks it) and passes it on unchanged. Not watched: the debug console's
+		// DisableAllActors. Checked again every 10 s: a plugin that binds one of the natives anew, or patches the command, after
+		// our first look drops our wrapper, and the watch then fails closed (nothing put away from then on).
+		constexpr std::size_t MARSHALL_SLOT = 0x16;       // NativeFunctionBase::MarshallAndDispatch
+		constexpr std::size_t NATIVE_VTABLE_SLOTS = 0x17;  // the slots NativeFunctionBase declares (0x00 to 0x16)
+		constexpr std::size_t LINK_CHAIN_MOST = 256;       // references followed down a link chain at most
+		constexpr auto        SCRIPT_WATCH_EVERY = std::chrono::seconds(10);
+
+		enum ScriptDisableKind : std::size_t
+		{
+			kDisable,
+			kDisableNoWait,
+			kDisableLinkChain,
+			kScriptDisableKinds
+		};
+		constexpr std::array<std::string_view, kScriptDisableKinds> SCRIPT_DISABLE_NAMES{ "Disable", "DisableNoWait", "DisableLinkChain" };
 
 		using MarshallFn = bool (*)(const RE::BSScript::NF_util::NativeFunctionBase*, RE::BSScript::Variable&, RE::BSScript::Internal::VirtualMachine&, std::uint32_t,
 			RE::BSScript::Variable&, const RE::BSScript::StackFrame&);
 
 		struct ScriptDisableWatch
 		{
-			const RE::BSScript::IFunction*             function = nullptr;
-			MarshallFn                                 original = nullptr;
-			std::array<std::uintptr_t, NATIVE_VTABLE_COPY + 1> vtable{};  // [0]: the RTTI locator, then the slots
+			const RE::BSScript::IFunction*                      function = nullptr;
+			MarshallFn                                          original = nullptr;
+			std::array<std::uintptr_t, NATIVE_VTABLE_SLOTS + 1> vtable{};  // [0]: the RTTI locator, then the slots
 		};
-		std::array<ScriptDisableWatch, 2>                 scriptDisables;  // Disable, DisableNoWait
-		RE::SCRIPT_FUNCTION::ExecuteFunction_t*           originalDisableCommand = nullptr;
-		bool                                              scriptDisablesWatched = false;
-		bool                                              scriptDisablesTried = false;
+		std::array<ScriptDisableWatch, kScriptDisableKinds> scriptDisables;
+		RE::SCRIPT_FUNCTION*                                disableCommand = nullptr;
+		RE::SCRIPT_FUNCTION::ExecuteFunction_t*             originalDisableCommand = nullptr;
+		bool                                                scriptDisablesWatched = false;
+		bool                                                scriptDisablesTried = false;
+		Clock::time_point                                   nextScriptWatchCheck{};
 
-		// The form id of a Papyrus self that is a reference (its handle's object), or 0.
-		std::uint32_t ScriptSelfRef(const RE::BSScript::Variable& a_self)
+		bool SameName(const RE::BSFixedString& a_name, std::string_view a_want)
 		{
-			if (!a_self.is<RE::BSScript::Object>()) {
-				return 0;
+			const auto name = a_name.c_str();
+			return name && PutAway::SameNameAnyCase(name, a_want);  // the string pool may hold another case
+		}
+
+		// The form a Papyrus object variable stands for (its handle's object, of a_type), or none.
+		void* ScriptForm(const RE::BSScript::Variable& a_var, std::uint32_t a_type)
+		{
+			if (!a_var.is<RE::BSScript::Object>()) {
+				return nullptr;
 			}
-			const auto object = RE::BSScript::get<RE::BSScript::Object>(a_self);
+			const auto object = RE::BSScript::get<RE::BSScript::Object>(a_var);
 			const auto game = RE::GameVM::GetSingleton();
 			const auto vm = game ? game->GetVM() : nullptr;
 			if (!object || !vm) {
-				return 0;
+				return nullptr;
 			}
 			const auto& handles = vm->GetObjectHandlePolicy();
 			const auto  handle = object->GetHandle();
-			if (!handles.IsHandleLoaded(handle)) {
-				return 0;
-			}
-			const auto ref = static_cast<RE::TESObjectREFR*>(handles.GetObjectForHandle(RE::BSScript::GetVMTypeID<RE::TESObjectREFR>(), handle));
-			return ref ? ref->GetFormID() : 0;
+			return handles.IsHandleLoaded(handle) ? handles.GetObjectForHandle(a_type, handle) : nullptr;
 		}
 
 		template <std::size_t I>
 		bool ScriptDisableHook(const RE::BSScript::NF_util::NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm,
 			std::uint32_t a_stackID, RE::BSScript::Variable& a_ret, const RE::BSScript::StackFrame& a_frame)
 		{
-			if (const auto id = ScriptSelfRef(a_self); id != 0) {
-				SettlerGameDisabled(id);
+			const auto self = static_cast<RE::TESObjectREFR*>(ScriptForm(a_self, RE::BSScript::GetVMTypeID<RE::TESObjectREFR>()));
+			if constexpr (I == kDisableLinkChain) {
+				// The references linked down the chain from self by the keyword (the first argument, None: the plain link).
+				if (self) {
+					RE::BGSKeyword* keyword = nullptr;
+					if (a_frame.size > 0) {
+						const auto& arg = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
+						keyword = static_cast<RE::BGSKeyword*>(ScriptForm(arg, RE::BSScript::GetVMTypeID<RE::BGSKeyword>()));
+					}
+					const auto chain = PutAway::LinkChainAfter(self, [&](RE::TESObjectREFR* a_ref) { return a_ref->GetLinkedRef(keyword); }, LINK_CHAIN_MOST);
+					for (const auto ref : chain) {
+						SettlerGameDisabled(ref->GetFormID());
+					}
+				}
+			} else if (self) {
+				SettlerGameDisabled(self->GetFormID());
 			}
 			return scriptDisables[I].original(a_this, a_self, a_vm, a_stackID, a_ret, a_frame);
 		}
+
+		constexpr std::array<MarshallFn, kScriptDisableKinds> SCRIPT_DISABLE_HOOKS{ &ScriptDisableHook<kDisable>, &ScriptDisableHook<kDisableNoWait>,
+			&ScriptDisableHook<kDisableLinkChain> };
 
 		bool DisableCommandHook(const RE::SCRIPT_PARAMETER* a_parameters, const char* a_compiledParams, RE::TESObjectREFR* a_refObject, RE::TESObjectREFR* a_container,
 			RE::Script* a_script, RE::ScriptLocals* a_scriptLocals, float& a_returnValue, std::uint32_t& a_offset)
@@ -9916,64 +9952,96 @@ namespace WorkshopSync
 			return originalDisableCommand(a_parameters, a_compiledParams, a_refObject, a_container, a_script, a_scriptLocals, a_returnValue, a_offset);
 		}
 
-		template <std::size_t I>
-		bool WatchScriptDisable(RE::BSScript::ObjectTypeInfo& a_type, std::string_view a_name)
+		// ObjectReference's script type, linked (its functions' table is only read once it is), or none.
+		RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> LinkedReferenceType()
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
+			if (!vm || !vm->GetScriptObjectType(RE::BSFixedString{ "ObjectReference" }, type) || !type || !type->IsLinked()) {
+				return {};
+			}
+			return type;
+		}
+
+		// The type's native member function of that name (any case), or none.
+		RE::BSScript::IFunction* NativeOf(RE::BSScript::ObjectTypeInfo& a_type, std::string_view a_name)
 		{
 			const auto funcs = a_type.GetMemberFuncIter();
 			for (std::uint32_t i = 0; funcs && i < a_type.GetNumMemberFuncs(); ++i) {
 				const auto function = funcs[i].func.get();
-				if (!function || !function->GetIsNative() || std::string_view{ function->GetName().c_str() } != a_name) {
-					continue;
+				if (function && function->GetIsNative() && SameName(function->GetName(), a_name)) {
+					return function;
 				}
-				auto&      watch = scriptDisables[I];
-				const auto object = const_cast<RE::BSScript::IFunction*>(function);
-				const auto vptr = *reinterpret_cast<std::uintptr_t**>(object);
-				watch.vtable[0] = vptr[-1];
-				std::memcpy(&watch.vtable[1], vptr, sizeof(std::uintptr_t) * NATIVE_VTABLE_COPY);
-				watch.original = reinterpret_cast<MarshallFn>(vptr[MARSHALL_SLOT]);
-				watch.vtable[1 + MARSHALL_SLOT] = reinterpret_cast<std::uintptr_t>(&ScriptDisableHook<I>);
-				watch.function = function;
-				*reinterpret_cast<std::uintptr_t**>(object) = &watch.vtable[1];
-				return true;
 			}
-			return false;
+			return nullptr;
 		}
 
-		// Main thread, once the game's scripts are loaded (the first look in a session): both entry points, or nothing put away.
+		// Whether every wrapper is still in place: each native still the type's (not bound anew) and still on our vtable, and the
+		// command still ours.
+		bool ScriptWatchesInPlace()
+		{
+			const auto type = LinkedReferenceType();
+			if (!type || !disableCommand || disableCommand->executeFunction != &DisableCommandHook) {
+				return false;
+			}
+			for (std::size_t i = 0; i < kScriptDisableKinds; ++i) {
+				const auto function = NativeOf(*type, SCRIPT_DISABLE_NAMES[i]);
+				if (!function || function != scriptDisables[i].function ||
+					std::atomic_ref<std::uintptr_t*>{ *reinterpret_cast<std::uintptr_t**>(function) }.load() != &scriptDisables[i].vtable[1]) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// Main thread, once the game's scripts are loaded (the first look in a session): every entry point, or nothing put away;
+		// checked again every 10 s, and given up (failing closed) once one is no longer ours.
 		bool WatchScriptDisables()
 		{
 			if (scriptDisablesTried) {
+				if (scriptDisablesWatched && Clock::now() >= nextScriptWatchCheck) {
+					nextScriptWatchCheck = Clock::now() + SCRIPT_WATCH_EVERY;
+					if (!ScriptWatchesInPlace()) {
+						scriptDisablesWatched = false;
+						REX::WARN("WorkshopSync: a script's Disable or the disable command is no longer watched (another plugin bound or patched it since); our own runtime settlers at the host's settlements are left standing from now on");
+					}
+				}
 				return scriptDisablesWatched;
 			}
 			scriptDisablesTried = true;
-			const auto game = RE::GameVM::GetSingleton();
-			const auto vm = game ? game->GetVM() : nullptr;
-			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
+			const auto type = LinkedReferenceType();
 			const auto command = RE::SCRIPT_FUNCTION::LocateScriptCommand("Disable");
-			if (!vm || !vm->GetScriptObjectType(RE::BSFixedString{ "ObjectReference" }, type) || !type || !command || !command->executeFunction) {
-				REX::WARN("WorkshopSync: ObjectReference's script type or the disable command not found; our own runtime settlers at the host's settlements are left standing");
+			if (!type || !command || !command->executeFunction) {
+				REX::WARN("WorkshopSync: ObjectReference's script type (linked) or the disable command not found; our own runtime settlers at the host's settlements are left standing");
 				return false;
 			}
-			// Both natives found before either is touched.
-			const auto funcs = type->GetMemberFuncIter();
-			int        found = 0;
-			for (std::uint32_t i = 0; funcs && i < type->GetNumMemberFuncs(); ++i) {
-				const auto function = funcs[i].func.get();
-				if (function && function->GetIsNative()) {
-					const std::string_view name{ function->GetName().c_str() };
-					found += name == "Disable" || name == "DisableNoWait";
+			// Every native found before any is touched.
+			std::array<RE::BSScript::IFunction*, kScriptDisableKinds> natives{};
+			for (std::size_t i = 0; i < kScriptDisableKinds; ++i) {
+				natives[i] = NativeOf(*type, SCRIPT_DISABLE_NAMES[i]);
+				if (!natives[i]) {
+					REX::WARN("WorkshopSync: ObjectReference's native {} not found; our own runtime settlers at the host's settlements are left standing", SCRIPT_DISABLE_NAMES[i]);
+					return false;
 				}
 			}
-			if (found != 2) {
-				REX::WARN("WorkshopSync: ObjectReference's native Disable and DisableNoWait not both found ({}); our own runtime settlers at the host's settlements are left standing", found);
-				return false;
+			for (std::size_t i = 0; i < kScriptDisableKinds; ++i) {
+				auto&      watch = scriptDisables[i];
+				auto&      vptrSlot = *reinterpret_cast<std::uintptr_t**>(natives[i]);
+				const auto vptr = std::atomic_ref<std::uintptr_t*>{ vptrSlot }.load();
+				watch.vtable[0] = vptr[-1];
+				std::memcpy(&watch.vtable[1], vptr, sizeof(std::uintptr_t) * NATIVE_VTABLE_SLOTS);
+				watch.original = reinterpret_cast<MarshallFn>(vptr[MARSHALL_SLOT]);
+				watch.vtable[1 + MARSHALL_SLOT] = reinterpret_cast<std::uintptr_t>(SCRIPT_DISABLE_HOOKS[i]);
+				watch.function = natives[i];
+				std::atomic_ref<std::uintptr_t*>{ vptrSlot }.store(&watch.vtable[1]);
 			}
-			WatchScriptDisable<0>(*type, "Disable");
-			WatchScriptDisable<1>(*type, "DisableNoWait");
+			disableCommand = command;
 			originalDisableCommand = command->executeFunction;
 			REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(&command->executeFunction), reinterpret_cast<std::uintptr_t>(&DisableCommandHook));
 			scriptDisablesWatched = true;
-			REX::INFO("WorkshopSync: Papyrus ObjectReference.Disable and DisableNoWait and the disable command watched: a script's disable of a settler we put away is the game's, even on one disabled already");
+			nextScriptWatchCheck = Clock::now() + SCRIPT_WATCH_EVERY;
+			REX::INFO("WorkshopSync: Papyrus ObjectReference.Disable, DisableNoWait and DisableLinkChain and the disable command watched: a script's disable of a settler we put away is the game's, even on one disabled already");
 			return true;
 		}
 

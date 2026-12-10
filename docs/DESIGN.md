@@ -7187,8 +7187,12 @@ it on). For one we hold, a Disable call by anyone but us is watched where it sta
 1.11.240's +C5D0D0, hooked: the engine's calls, and a script's or the console's on an actor not disabled yet), and, since a
 script's and the console's disable read the flag first and never call it on one disabled already (seen on the rig: a script's
 Disable of a put-away settler was lost and the settler stood again when the friend left), their own entry points too: the
-Papyrus natives `ObjectReference.Disable` and `DisableNoWait` (each native's object given a copy of its vtable with
-`MarshallAndDispatch` wrapped, set up at the first look in a session) and the `disable` command's execute function. A
+Papyrus natives into the same flag-checking worker, `ObjectReference.Disable`, `DisableNoWait` and `DisableLinkChain`
+(found by name in any case, on the type once it is linked; each native's object given its own copy of its vtable, its 0x17
+slots, with `MarshallAndDispatch` wrapped, the pointer swapped atomically; set up at the first look in a session;
+`DisableLinkChain` notes each reference down the chain its keyword names, as the worker walks it) and the `disable`
+command's execute function. Checked again every 10 s: if another plugin has bound one of them anew or patched the command
+since, the watch fails closed (`settlersScriptWatched=false`, nothing put away from then on). A
 Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
 and never cleared for a save; let go, it stays as the game left it (`settlersLeftGames=`). A script of its own that enables it
 again hands it back: put away again, ours (`settlersAgain=`). If the slot does not hold what 1.11.240 holds (another plugin's
@@ -7228,7 +7232,8 @@ that are persistent. MinRecruit09's refugees made settlers at the friend's own 4
 the follow.
 
 **Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
-A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
+Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
+A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
 look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
 still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
@@ -7259,8 +7264,9 @@ the VM's `settlersReady=true`):
    save alone, then goes back to Sanctuary: the recruit stands.
 5. Two of the VM's recruits put away (`settlersScriptWatched=true`), then one disabled by a script (`console
    <ref>.cf "ObjectReference.Disable" 0`) and the other by the console (`console <ref>.disable`): `settlersGameDisabled=` up
-   by at least 2, a `disabled by its own game too` line for each; the VM leaves the session: both stay disabled
-   (`settlersLeftGames=2`), and a save then loaded alone holds both disabled.
+   by 2, a `disabled by its own game too` line for each (each entry is watched on its own: `cf` reaches only the script
+   natives' wrapper, `disable` only the command's hook); the VM leaves the session: both stay disabled
+   (`settlersLeftGames=2`), and a save then loaded alone holds both disabled. `settlersGameDisabled=0` in every other step.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

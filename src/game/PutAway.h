@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -251,6 +252,30 @@ namespace PutAway
 	// Which one counts is the same test the host's game shares one by (SettlerSpawns::BenchToName), read on our own: linked as
 	// a workshop's own to the workbench, alive, commandable, no robot, not our player's companion. A plugin's settler is the
 	// same in every game (NpcSync runs it); our copies of a friend's spawns and pieces are theirs.
+	// Whether a name the engine's string pool gave back is a_want, in any case (the pool keeps the first spelling it saw).
+	[[nodiscard]] inline bool SameNameAnyCase(std::string_view a_name, std::string_view a_want)
+	{
+		return a_name.size() == a_want.size() && std::ranges::equal(a_name, a_want, [](char a_left, char a_right) {
+			const auto lower = [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; };
+			return lower(a_left) == lower(a_right);
+		});
+	}
+
+	// The references a link chain names after a_start (DisableLinkChain's: a_next(ref) is ref's link by the keyword), in order,
+	// each once, a_start never: stops at the chain's end, at a reference seen already (a loop) or after a_most.
+	template <class Ref, class Next>
+	[[nodiscard]] std::vector<Ref> LinkChainAfter(Ref a_start, Next a_next, std::size_t a_most)
+	{
+		std::vector<Ref> out;
+		if (!a_start) {
+			return out;
+		}
+		for (auto next = a_next(a_start); next && out.size() < a_most && next != a_start && std::ranges::find(out, next) == out.end(); next = a_next(next)) {
+			out.push_back(next);
+		}
+		return out;
+	}
+
 	struct SettlerFacts
 	{
 		bool          runtime = false;      // made at run time (0xFF......): a plugin's settler is every game's (NpcSync)
