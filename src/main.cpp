@@ -708,6 +708,12 @@ namespace
 			} catch (...) {
 				REX::ERROR("Frame: after the save, the kept ones: an exception");
 			}
+			// Our own settlers put away at the host's settlements, saved standing, are put away again: at once, as the kept ones.
+			try {
+				WorkshopSync::AfterSaveSettlers();
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the settlers put away: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });

@@ -206,6 +206,8 @@ namespace WorkshopSync
 		// pieces of ours are, and all of them shown again.
 		bool PutsAwayAt(std::uint32_t a_bench);
 		void PutAwayShowAll(const char* a_why);
+		void SettlersShowAll(const char* a_why);  // ...and our own runtime settlers there (PutAway::Settlers)
+		void SettlersForgetWorld();
 		const char* PendingNoticeOf(std::uint32_t a_id);  // the notice for a key on a copy something is asked of already (a scrap or a store)
 		// A move (SharedMove, defined with the shared workshop): a report of the host's piece whose copy our player holds in
 		// workshop mode is kept until the copy is let go (true: kept, not applied now).
@@ -1213,6 +1215,14 @@ namespace WorkshopSync
 		Clock::time_point         nextPutAway{};
 		std::uint64_t             putAwayShown = 0;  // pieces shown again (leaving, a workbench the host lost)
 		std::uint64_t             putAwayDone = 0;   // calls to cull and switch a piece's collision off
+
+		// ...and our own settlers made at run time there (PutAway::Settlers): disabled for the session, each with its handle.
+		PutAway::Settlers                                      settlersAway;
+		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> settlersAwayHandles;
+		std::vector<RE::ObjectRefHandle>                       settlersSavedShown;  // their disabled flag cleared for the save being written
+		std::mutex                                             settlersAwayLock;    // the two above: a save's work may run off the main thread
+		Clock::time_point                                      nextSettlersAway{};
+		std::uint64_t settlersPutAway = 0, settlersAgain = 0, settlersShownAgain = 0, settlersWaits = 0, settlersSaved = 0;
 
 		RE::BGSKeyword* WorkshopItemKeyword()
 		{
@@ -8119,6 +8129,7 @@ namespace WorkshopSync
 		void ResetShared()
 		{
 			PutAwayShowAll("leaving the session");
+			SettlersShowAll("leaving the session");
 			putAwayNoted = false;
 			// The link failed (leaving for good goes on to LeaveShared). What we asked may have been lost on the way, or the
 			// answer to it: a build or a wire that was sent stays open, its piece standing, and is asked again after the welcome
@@ -8187,6 +8198,7 @@ namespace WorkshopSync
 		void ForgetShared()
 		{
 			PutAwayShowAll("the world is gone");
+			SettlersForgetWorld();
 			putAwayNoted = false;
 			keptOwnPieces.clear();
 			requests.Clear();
@@ -9414,11 +9426,190 @@ namespace WorkshopSync
 			}
 		}
 
+		// ---- Our own settlers made at run time at the host's settlements, put away for the session (PutAway::Settlers) ----
+		//
+		// In a friend's game while the pieces are put away (PutAwayActive): every settler our game made at run time and linked
+		// to one of the host's settlements (a beacon's recruit of our own save, the Castle siege's Defenders our own run of it
+		// made at its 10) is disabled, so the host's settlers (plugin NPCs mirrored, its runtime ones as settler spawns) are the
+		// settlement's only ones here. Looked for twice a second in the workbench's linked children (loaded or not: a settler
+		// made while the place is unloaded is put away too) and among the actors in high process linked there. Shown again
+		// (enabled) as the session ends, the host's game goes, the workbench stops being the host's or the switch goes off;
+		// forgotten (not touched) when the world goes, since no save holds one put away (BeforeSave clears the flag for the save,
+		// AfterSaveSettlers sets it again).
+
+		constexpr std::uint32_t DISABLED_FLAG = 1u << 11;  // TESForm::formFlags: the reference is disabled (TESForm::IsDisabled)
+
+		void SettlersShowThese(const std::vector<PutAway::SettlerRelease>& a_these, const char* a_why)
+		{
+			std::size_t shown = 0;
+			for (const auto& one : a_these) {
+				RE::ObjectRefHandle handle;
+				bool                inSave = false;  // its flag cleared by a save still being written: set back first, so Enable sees it off
+				{
+					std::scoped_lock l{ settlersAwayLock };
+					if (const auto it = settlersAwayHandles.find(one.ref); it != settlersAwayHandles.end()) {
+						handle = it->second;
+						settlersAwayHandles.erase(it);
+						inSave = std::erase(settlersSavedShown, handle) > 0;
+					}
+				}
+				const auto ref = handle.get();
+				if (ref && inSave) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
+				}
+				if (ref && ref->GetFormID() == one.ref && !ref->IsDeleted() && ref->IsDisabled()) {
+					ref->Enable(false);
+					++shown;
+				}
+			}
+			if (!a_these.empty()) {
+				settlersShownAgain += shown;
+				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are back ({}; {} shown again)", a_these.size(), a_why, shown);
+			}
+		}
+
+		void SettlersShowAll(const char* a_why)
+		{
+			SettlersShowThese(settlersAway.All(), a_why);
+		}
+
+		// The world they stood in is gone: what our book names is the old world's, and the loaded save holds them standing.
+		void SettlersForgetWorld()
+		{
+			settlersAway.Forget();
+			std::scoped_lock l{ settlersAwayLock };
+			settlersAwayHandles.clear();
+			settlersSavedShown.clear();
+		}
+
+		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench.
+		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench)
+		{
+			PutAway::SettlerFacts facts;
+			const auto            id = a_actor.GetFormID();
+			facts.runtime = Protocol::IsSpawnRef(id);
+			if (!facts.runtime) {
+				return facts;
+			}
+			facts.theirs = Spawns::CopyIdOf(id) != 0 || Puppets::IsPuppet(&a_actor) || Puppets::IsRegistered(&a_actor) || PieceActor(a_actor) != BuiltWalk::ActorPiece::kNo;
+			facts.bench = a_bench;
+			facts.hostOwns = hostSettlements.Owns(a_bench);
+			facts.alive = !a_actor.IsDead(false) && !a_actor.IsDeleted();
+			facts.companion = NpcSync::IsOurCompanion(&a_actor);
+			const auto keyword = CommandKeyword();
+			facts.commandable = keyword && static_cast<const RE::IKeywordFormBase&>(a_actor).HasKeyword(keyword);
+			const auto race = a_actor.race;
+			facts.built = race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot");
+			return facts;
+		}
+
+		void SettlersAwayFrame(Clock::time_point a_now)
+		{
+			if (!PutAwayActive()) {
+				if (settlersAway.Size() > 0) {
+					SettlersShowAll(Config::Get().putAwayOwnSettlements ? "no longer the host's settlements" : "bPutAwayOwnSettlements is off");
+				}
+				return;
+			}
+			if (a_now < nextSettlersAway) {
+				return;
+			}
+			nextSettlersAway = a_now + PUT_AWAY_EVERY;
+			const auto& hosted = hostSettlements.Owned();
+			// Our actors linked to each of the host's workbenches: the workbench's own list (loaded or not), and the actors in high
+			// process (one linked by a script the list may miss).
+			std::map<std::uint32_t, std::vector<RE::NiPointer<RE::TESObjectREFR>>> found;
+			std::vector<std::uint32_t>                                            looked;
+			for (const auto id : hosted) {
+				const RE::NiPointer<RE::TESObjectREFR> bench{ SaveGuard::LookUp<RE::TESObjectREFR>(id) };
+				if (!bench || !IsWorkbenchAnchor(bench.get())) {
+					continue;
+				}
+				looked.push_back(id);
+				auto&      list = found[id];
+				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					continue;
+				}
+				for (const auto& child : children->linkedChildren) {
+					if (child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD) {
+						if (auto ref = child.REFR.get(); ref && Protocol::IsSpawnRef(ref->GetFormID()) && ref->As<RE::Actor>()) {
+							list.push_back(std::move(ref));
+						}
+					}
+				}
+			}
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					auto ptr = handle.get();
+					const auto actor = ptr.get();
+					if (!actor || !Protocol::IsSpawnRef(actor->GetFormID())) {
+						continue;
+					}
+					const auto bench = BenchOf(*actor);
+					const auto it = bench ? found.find(bench->GetFormID()) : found.end();
+					if (it != found.end() && std::ranges::none_of(it->second, [&](const auto& a_ref) { return a_ref.get() == actor; })) {
+						it->second.push_back(RE::NiPointer<RE::TESObjectREFR>{ actor });
+					}
+				}
+			}
+			const auto    player = RE::PlayerCharacter::GetSingleton();
+			std::uint32_t commanded = 0;
+			if (player) {
+				if (const auto actor = player->actorDoingPlayerCommand.get()) {
+					commanded = actor->GetFormID();
+				}
+			}
+			const auto talking = NpcSync::TalkingTo();
+			settlersAway.Begin();
+			for (const auto& [bench, refs] : found) {
+				for (const auto& ref : refs) {
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+					const auto linked = actor ? BenchOf(*actor) : nullptr;
+					if (!linked || linked->GetFormID() != bench || !PutAway::SettlerEligible(SettlerAwayFacts(*actor, bench))) {
+						continue;
+					}
+					const auto id = actor->GetFormID();
+					const bool busy = (talking != 0 && talking == id) || commanded == id || actor->IsInCombat();
+					switch (settlersAway.Judge(id, bench, actor->IsDisabled(), busy)) {
+					case PutAway::SettlerDo::kNone:
+						break;
+					case PutAway::SettlerDo::kWait:
+						++settlersWaits;
+						break;
+					case PutAway::SettlerDo::kPutAway:
+						{
+							std::scoped_lock l{ settlersAwayLock };
+							settlersAwayHandles[id] = actor->GetHandle();
+						}
+						actor->Disable();
+						if (++settlersPutAway <= 16) {
+							const auto name = actor->GetDisplayFullName();
+							REX::INFO("WorkshopSync: our settler {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
+								id, name ? name : "", BaseIdOf(*actor), bench);
+						}
+						break;
+					case PutAway::SettlerDo::kAgain:
+						actor->Disable();
+						if (++settlersAgain <= 16) {
+							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X}, put away, was enabled by its own game's script: put away again", id, bench);
+						}
+						break;
+					}
+				}
+			}
+			SettlersShowThese(settlersAway.End(looked, hosted), "no longer linked there, or no longer the host's");
+			for (const auto& [bench, count] : settlersAway.Changed()) {
+				REX::INFO("WorkshopSync: {} of our own settlers made at run time put away at workbench {:08X} while the host's settlement stands in the session", count, bench);
+			}
+		}
+
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={}", PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone,
-				keptOwnPieces.size(), hostSettlements.Owned().size());
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={}",
+				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
+				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
@@ -10978,6 +11169,7 @@ namespace WorkshopSync
 		DrawShapedWires(now);
 		SharedFrame(now, a_host);
 		PutAwayFrame(now);
+		SettlersAwayFrame(now);
 		PowerFrame(now);
 		DamageFrame(now);
 		ResourceFrame(now);
@@ -11464,6 +11656,24 @@ namespace WorkshopSync
 
 	void BeforeSave()
 	{
+		// Our own settlers put away at the host's settlements (PutAway::Settlers) are saved standing: their disabled flag is
+		// cleared for the save, the flag a save writes, and set again as it is written (AfterSaveSettlers), as SaveGuard does
+		// with the temporary flag. Only the flag: nothing else of the actor changes, and the save's work may be off the main thread.
+		{
+			std::scoped_lock l{ settlersAwayLock };
+			settlersSavedShown.clear();
+			for (const auto& [id, handle] : settlersAwayHandles) {
+				const auto ref = handle.get();
+				if (ref && ref->GetFormID() == id && !ref->IsDeleted() && ref->IsDisabled()) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_and(~DISABLED_FLAG);
+					settlersSavedShown.push_back(handle);
+				}
+			}
+			settlersSaved += settlersSavedShown.size();
+			if (!settlersSavedShown.empty()) {
+				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are saved standing", settlersSavedShown.size());
+			}
+		}
 		// The copies this save may hold, named in its co-save record (first: whatever happens after, the record is this save's):
 		// a load of it removes them out of a session. One removed below before the save is written is found gone at the load.
 		{
@@ -11538,6 +11748,18 @@ namespace WorkshopSync
 		if (!onBenches.On().empty()) {
 			REX::WARN("WorkshopSync: {} workbenches kept friends' pieces' worth through the hush; the save's record names them", onBenches.On().size());
 		}
+	}
+
+	void AfterSaveSettlers()
+	{
+		std::scoped_lock l{ settlersAwayLock };
+		for (const auto& handle : settlersSavedShown) {
+			const auto ref = handle.get();
+			if (ref && !ref->IsDeleted() && settlersAwayHandles.contains(ref->GetFormID())) {
+				std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
+			}
+		}
+		settlersSavedShown.clear();
 	}
 
 	void AfterSave()

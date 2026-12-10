@@ -677,7 +677,9 @@
     `WorkshopItemKeyword`; four a round, every 2 s, each at most every 5 s) and claims again the ones they run, which
     are not handed off meanwhile (`commanding=`, `settlerTakeovers=`). Giving a settler a job runs on the settler's
     own AI in the commanding player's game, and a mirrored settler has none. Settlers made at runtime (most
-    recruits) are not shared, so every game runs its own. A job is the commanding game's own state (the crop's or
+    recruits) are no plugin NPC: at a settlement the host owns, the host's are shared as settler spawns and a friend's own
+    are put away for the session (Shared workshop: "Settlers the host's game recruited" and "Our own runtime settlers at
+    the host's settlements"); anywhere else every game runs its own. A job is the commanding game's own state (the crop's or
     post's owner, the settler's worker flags in Papyrus) and is not sent: the friend's game sees the settler move, not
     its job, and keeps the jobs its own player gave. On the rig (2026-11-01, Sanctuary, Codsworth as the shared settler)
     the host and the joiner each gave him a crop through workshop mode, the joiner's game taking him over first
@@ -1705,7 +1707,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   by Preston's story event, it is never started again here (NOT_RESTARTED). Not seen in a game: whether a friend's 400
   adds its removed refugees as settlers all the same is for the rig. The Castle's siege (MinDefendCastle) is no run
   shared here: the session's host decides it as its settlement attacks (below, "Settlement attacks"); its starter and
-  its waves' helper run in each game for its own run.
+  its waves' helper run in each game for its own run, and the Defenders a friend's own run makes are put away at the
+  host's Castle as any settler a friend's game made at run time at the host's settlements ("Our own runtime settlers at
+  the host's settlements", under Shared workshop): the class MinRecruit09's removal was one case of.
   *What the jobs' story event sets.* A settlement job's script (`MinRecruitQuestScript` and those extending it)
   keeps in its `OnStoryScript` whether the settlement was the player's as the job began (`startsOwned`: the
   workbench in its `Workshop` alias is owned by the player's NPC). The handler does nothing else with it and no
@@ -2067,7 +2071,8 @@ the Castle is loaded. 200 is the waves dead (DoBattleEnd, 98% of them): it compl
 whose scenes set 300 and 400 (the reward, MinRecruitQuestScript.FinishQuest), and 500 stops it. It never rolls damage.
 The host's game reports it as an attack (kReportSettlementAttack, no new message or field): rolled while the quest runs,
 underway at its 150, defended at its 200, over as it stops. A friend's game never starts the quest for the host's and
-never stops its own (its Defenders are the Castle's settlers): its own run, if it has one (the same point of the
+never stops its own (its Defenders are the Castle's settlers; at the host's Castle they are put away for the session, so the
+host's Defenders' copies are the only ones: "Our own runtime settlers at the host's settlements" under Shared workshop): its own run, if it has one (the same point of the
 story), is held while the host's run is on or the host's game has said the Castle is the host's (that holds for the
 session, as a siege waits for its fight far longer than a word or a live run is kept, until the host's game says otherwise
 or leaves). Held: its 150 is marked
@@ -6835,7 +6840,8 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own settlers, turrets and robots (actors) stand around the host's settlement in the friend's game; a loose object
+Not covered: our own turrets and robots (actors) stand around the host's settlement in the friend's game (our own settlers made
+at run time are put away, below; a plugin's settler is every game's); a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
 
@@ -7122,6 +7128,80 @@ for a beacon's arrival). It asserts that nothing is shared before the NPC is the
 settler and the VM hears of it as one, places a living copy where the host's settler stands and takes the settlement as one
 the host's game runs and offers Command on the copy, that the VM's save loaded alone holds no copy, that the VM has it again after a rejoin, and that the
 copy goes when the host's settler is removed.
+
+### Our own runtime settlers at the host's settlements are put away too (src/game/PutAway.h `Settlers`, WorkshopSync.cpp)
+
+**What went wrong.** The section above shares the host's runtime settlers, but each friend's game still made its own at the
+same settlement, and those stood beside the host's copies. Two reports, one cause: the Castle's siege held in the friend's game
+(the host's run the shared one) still ran its own stage 10, which makes its Defenders at run time and makes them the Castle's
+settlers, so the friend saw two sets (seen on the rig); and a recruit of the friend's own world (its own save's radio beacon at a
+settlement both own) stood in the friend's game only, which the host's game never had and the host's figures never counted
+(a 0.29.4 player's report: recruits of the other player's beacon not shown, not counted). MinRecruit09's refugees were the one
+class done right already: the job is shared by its run and the friend's own refugees are removed as the owner's come
+(`Spawns::FollowedRadiantOf`, "The Minutemen's" under Spawns).
+
+**The decisions.**
+- *Who makes the recruit*: at a settlement the host owns, the host's game, alone. Its world is the session's: its beacon, its
+  daily update, its quests' stages. Each of its runtime settlers is one shared settler everywhere: a settler spawn (the section
+  above) in every friend's game, named among its settlers so a friend's workshop mode commands it by request, and counted in the
+  host's figures, which a friend's workshop bar shows ("The host's settlement figures").
+- *A friend's game's own recruit there* (its own save's beacon, its own run of a quest stage that recruits, from before the
+  session or during it): **put away for the session**, not handed to the host. It is of the friend's own world, which the
+  session does not play; handed over, every friend's beacon would add recruits to the host's world on top of the host's own
+  roll. The other choice is the maintainer's to make (a friend's own recruit asks the host's game for one of its own, a new
+  request op): not built.
+- *While the host is away*: away from the settlement (in the session, elsewhere), the host's game still runs it: its runtime
+  settlers stand there in its world, unloaded, and a friend's game shows them as the host's game has them loaded (a spawn's
+  limit, above); the friend's own stay put away. Out of the session (the host left or never came), nothing is put away: the
+  friend's world is its own, and a recruit its beacon brings there stays the friend's.
+- *Leave and rejoin*: leaving shows every one of them again, standing where it was, its job and its home as its own world
+  had them; back in a session they are put away again once the host's game names its settlements (every 5 s after a
+  welcome). A save, in or out of a session, holds them standing (below).
+
+**Which actor.** In a friend's game while its pieces are put away (`PutAwayActive`: the local `bPutAwayOwnSettlements`, a
+friend's game in a session whose host is there and whose shared workshop is the rule), every actor our game made at run time
+(0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
+alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
+a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
+friend's spawn or piece and no stand-in (`PutAway::SettlerEligible`). A plugin's settler is the same in every game (NpcSync
+runs it) and stays. They are looked for twice a second in each host workbench's linked children, loaded or not (a recruit
+made while the place is unloaded goes too), and among the actors in high process linked there.
+
+**How.** Disabled (`TESObjectREFR::Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
+moved, unlinked or unassigned: its job, home and workshop link are its own world's and come back with it. One our player talks
+to or commands, or one in a fight, waits for a later look (never taken out of a fight). One its own game's scripts switched
+off is never ours (we never switch it on); one a script of its own switches on again is put away again (`settlersAgain=`).
+Shown again (`Enable`) when its workbench stops being the host's, when it is no longer listed there as such a settler (moved,
+dead, a companion now), when the session ends or the host's game goes, and when the switch is turned off. The world gone (a
+load) forgets them untouched.
+
+**No save holds one put away.** A save writes a reference's form flags, the disabled flag among them; before every save (the
+workshop's pre-save step) the flag of each one put away is cleared, so the save holds it standing, and set again at the
+post-save message, before anything else runs (`AfterSaveSettlers`), as SaveGuard clears and sets the temporary flag of what
+stands through a save. Only the flag: nothing of the actor runs meanwhile. A crash, or a save loaded without the plugin, has
+the friend's own settlers as its own world had them.
+
+**What it fixes.** The Castle's siege: the friend's own Defenders (made at its 10, the Castle's settlers) are put away as they
+are made, so the host's Defenders' copies are the Castle's only ones, as the host's waves are the only ones (the siege's hold,
+"Settlement attacks"). A friend's own beacon recruits at the host's settlement no longer stand there. MinRecruit09's refugees
+made settlers at the friend's own 400 are put away by the same rule if any outlived the follow.
+
+**Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
+The friend's own world's count of that settlement (its Pip-Boy list, its own daily update) still counts its own settlers; the
+workshop bar shows the host's figures. A copy of the host's runtime settler stands only while the host's game has it loaded
+(the spawn rule). The disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being linked
+and commandable as the host's are, are read from the scripts and the engine's data, not seen; the friend's own siege's Post
+scenes after the host's 200 (Ronnie Shaw's) run with its Defenders put away, also unseen.
+
+**Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved`; the
+log says `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per
+workbench as it changes, and how many came back and why. Rig recipes (not run): the Castle's siege with both players there
+(console placement to the Castle, said so): each game has one set of Defenders (the host's own, the VM's copies; the VM's own
+put away, `settlersPutAway=` the count its 10 made), then the VM leaves and its own Defenders stand again; and a recruit at the
+host's Sanctuary with the VM there: the host's game makes one (the `sharedws-recruit` stand-in: a settler's base placed and
+`AddActorToWorkshopPUBLIC`), and a recruit of the VM's own made the same way in the VM's game is put away within a second, one
+settler in both games, counted in the host's figures the VM's bar shows; a save in the VM's game loaded alone holds its own
+recruit standing.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

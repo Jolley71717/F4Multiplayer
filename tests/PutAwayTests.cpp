@@ -147,3 +147,151 @@ TEST("put away: the count at each workbench is said once, and again when it chan
 	away.All();
 	CHECK(away.Changed().empty());
 }
+
+// ---- Our own settlers made at run time at the host's settlements (PutAway::Settlers) ----
+
+namespace
+{
+	using PutAway::SettlerDo;
+	using PutAway::SettlerFacts;
+	using PutAway::Settlers;
+
+	constexpr std::uint32_t CASTLE = 0x0009B1A3;
+
+	// A recruit our own beacon brought to the host's Sanctuary (WorkshopParentScript.CreateActor, AddActorToWorkshop).
+	SettlerFacts Recruit(std::uint32_t a_bench = SANCTUARY)
+	{
+		return { .runtime = true, .bench = a_bench, .hostOwns = true, .alive = true, .commandable = true };
+	}
+}
+
+TEST("put away settlers: our own runtime settler at the host's settlement goes; the host's, a plugin's and the rest stand")
+{
+	CHECK(PutAway::SettlerEligible(Recruit()));
+	CHECK(PutAway::SettlerEligible(Recruit(CASTLE)));  // the Castle siege's Defenders our own run of it made at its 10
+	auto plugin = Recruit();
+	plugin.runtime = false;  // Sturges, Codsworth: the same in every game, NpcSync runs them
+	CHECK(!PutAway::SettlerEligible(plugin));
+	auto copy = Recruit();
+	copy.theirs = true;  // our copy of the host's recruit (a settler spawn), a stand-in, our copy of a friend's piece
+	CHECK(!PutAway::SettlerEligible(copy));
+	auto ownSettlement = Recruit();
+	ownSettlement.hostOwns = false;  // a settlement the host doesn't own: ours, as before
+	CHECK(!PutAway::SettlerEligible(ownSettlement));
+	auto unlinked = Recruit(0);
+	CHECK(!PutAway::SettlerEligible(unlinked));
+	auto dead = Recruit();
+	dead.alive = false;
+	CHECK(!PutAway::SettlerEligible(dead));
+	auto companion = Recruit();
+	companion.companion = true;
+	CHECK(!PutAway::SettlerEligible(companion));
+	auto brahmin = Recruit();
+	brahmin.commandable = false;  // a brahmin, a turret: no settler (the host's game shares none of them either)
+	CHECK(!PutAway::SettlerEligible(brahmin));
+	auto robot = Recruit();
+	robot.built = true;  // a robot: a piece, the pieces' rule
+	CHECK(!PutAway::SettlerEligible(robot));
+}
+
+TEST("put away settlers: put away once, again when its own script enables it, never one its own game switched off")
+{
+	Settlers away;
+	away.Begin();
+	CHECK(away.Judge(0xFF000101, CASTLE, false, false) == SettlerDo::kPutAway);
+	CHECK(away.Judge(0xFF000102, CASTLE, true, false) == SettlerDo::kNone);  // disabled by its own quest: not ours to switch on
+	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
+	CHECK(away.Has(0xFF000101));
+	CHECK(!away.Has(0xFF000102));
+	away.Begin();
+	CHECK(away.Judge(0xFF000101, CASTLE, true, false) == SettlerDo::kNone);   // still put away
+	CHECK(away.Judge(0xFF000102, CASTLE, false, false) == SettlerDo::kPutAway);  // its quest enabled it since: ours now
+	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
+	away.Begin();
+	CHECK(away.Judge(0xFF000101, CASTLE, false, false) == SettlerDo::kAgain);  // a script of its own enabled it
+	CHECK(away.Judge(0xFF000102, CASTLE, false, true) == SettlerDo::kWait);    // ...and this one fights now: after the fight
+	CHECK(away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE }).empty());
+	CHECK(away.Size() == 2);
+}
+
+TEST("put away settlers: one our player talks to, commands or sees fighting waits; it is put away at a later look")
+{
+	Settlers away;
+	away.Begin();
+	CHECK(away.Judge(0xFF000201, SANCTUARY, false, true) == SettlerDo::kWait);
+	away.End(std::vector<std::uint32_t>{ SANCTUARY }, { SANCTUARY });
+	CHECK(!away.Has(0xFF000201));
+	away.Begin();
+	CHECK(away.Judge(0xFF000201, SANCTUARY, false, false) == SettlerDo::kPutAway);
+}
+
+TEST("put away settlers: shown again when the host loses the settlement, when it leaves the list, and all of them as the session ends")
+{
+	Settlers away;
+	away.Begin();
+	away.Judge(0xFF000301, SANCTUARY, false, false);
+	away.Judge(0xFF000302, RED_ROCKET, false, false);
+	away.Judge(0xFF000303, SANCTUARY, false, false);
+	away.End(std::vector<std::uint32_t>{ SANCTUARY, RED_ROCKET }, { RED_ROCKET, SANCTUARY });
+	// Sanctuary is the host's no more; Red Rocket's workbench was read and no longer lists 302 (moved on, or dead)
+	away.Begin();
+	away.Judge(0xFF000303, SANCTUARY, true, false);
+	auto shown = away.End(std::vector<std::uint32_t>{ SANCTUARY, RED_ROCKET }, { RED_ROCKET });
+	REQUIRE(shown.size() == 3);
+	CHECK(shown[0].ref == 0xFF000301);
+	CHECK(shown[1].ref == 0xFF000302);
+	CHECK(shown[1].bench == RED_ROCKET);
+	CHECK(away.Size() == 0);
+	// A workbench not in memory this round keeps its own as they are
+	away.Begin();
+	away.Judge(0xFF000304, RED_ROCKET, false, false);
+	away.End(std::vector<std::uint32_t>{ RED_ROCKET }, { RED_ROCKET });
+	away.Begin();
+	CHECK(away.End(std::vector<std::uint32_t>{}, { RED_ROCKET }).empty());
+	CHECK(away.Has(0xFF000304));
+	const auto all = away.All();
+	REQUIRE(all.size() == 1);
+	CHECK(all[0].ref == 0xFF000304);
+	CHECK(away.Size() == 0);
+}
+
+TEST("put away settlers: a save holds every one standing; a load forgets them without touching the new world")
+{
+	Settlers away;
+	away.Begin();
+	away.Judge(0xFF000402, CASTLE, false, false);
+	away.Judge(0xFF000401, CASTLE, false, false);
+	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
+	const auto held = away.Held();
+	REQUIRE(held.size() == 2);
+	CHECK(held[0] == 0xFF000401);
+	CHECK(held[1] == 0xFF000402);
+	CHECK(away.Size() == 2);  // the save takes nothing out of the book
+	away.Forget();
+	CHECK(away.Size() == 0);
+	CHECK(away.All().empty());  // nothing to show again: the loaded save holds them as it was written
+}
+
+TEST("put away settlers: the count at each workbench is said when it changes; past the cap a settler waits")
+{
+	Settlers away;
+	away.Begin();
+	away.Judge(0xFF000501, CASTLE, false, false);
+	away.Judge(0xFF000502, CASTLE, false, false);
+	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
+	auto said = away.Changed();
+	REQUIRE(said.size() == 1);
+	CHECK(said[0].first == CASTLE);
+	CHECK(said[0].second == 2);
+	CHECK(away.At(CASTLE) == 2);
+	CHECK(away.Changed().empty());
+	away.All();
+	said = away.Changed();
+	CHECK(said.empty());
+	Settlers full;
+	full.Begin();
+	for (std::uint32_t i = 0; i < Settlers::MAX; ++i) {
+		CHECK(full.Judge(0xFF100000 + i, SANCTUARY, false, false) == SettlerDo::kPutAway);
+	}
+	CHECK(full.Judge(0xFF200000, SANCTUARY, false, false) == SettlerDo::kWait);
+}
