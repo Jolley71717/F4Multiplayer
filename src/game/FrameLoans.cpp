@@ -15,8 +15,12 @@
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
+#include "game/TextureFlush.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstring>
 #include <atomic>
 #include <format>
 #include <limits>
@@ -379,7 +383,9 @@ namespace FrameLoans
 		{
 			const auto match = CoreMatch(a_object);
 			if (*match) {
-				REX::INFO("FrameLoans: core {}: {} of {:08X} ({}), by {} line {}", a_what, a_count, a_object->GetFormID(), match, a_at.function_name(), a_at.line());
+				const std::string_view file = a_at.file_name();
+				const auto             slash = file.find_last_of("/\\");
+				REX::INFO("FrameLoans: core {}: {} of {:08X} ({}), by {}:{}", a_what, a_count, a_object->GetFormID(), match, slash == std::string_view::npos ? file : file.substr(slash + 1), a_at.line());
 			}
 		}
 
@@ -636,12 +642,130 @@ namespace FrameLoans
 			return text.empty() ? "none" : text;
 		}
 
+		float BatteryValue(RE::PlayerCharacter* a_player)
+		{
+			const auto info = RE::ActorValue::GetSingleton() ? RE::ActorValue::GetSingleton()->powerArmorBattery : nullptr;
+			return info && a_player ? static_cast<RE::ActorValueOwner*>(a_player)->GetActorValue(*info) : -1.0f;
+		}
+
 		// The rig's view of the cores: our player's and our copy's, and the power armor battery value, at one moment.
 		void LogCores(const char* a_when, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy)
 		{
-			const auto  info = RE::ActorValue::GetSingleton() ? RE::ActorValue::GetSingleton()->powerArmorBattery : nullptr;
-			const float battery = info && a_player ? static_cast<RE::ActorValueOwner*>(a_player)->GetActorValue(*info) : -1.0f;
-			REX::INFO("FrameLoans: cores {}: battery value {:.2f}; our player holds {}; our copy {:08X} holds {}", a_when, battery, CoreLines(a_player), borrowed.copy, CoreLines(a_copy));
+			REX::INFO("FrameLoans: cores {}: battery value {:.2f}; our player holds {}; our copy {:08X} holds {}", a_when, BatteryValue(a_player), CoreLines(a_player), borrowed.copy, CoreLines(a_copy));
+		}
+
+		// ---- Log-only detours on the engine's two takers of a core ----------------------------------------------------
+		// Neither changes what the engine does: each logs, calls the original with what it was given, and logs again.
+		// 1. The add at no power (+988A10), called from AddInventoryItem (+502C70, at +AF7): an item added to an actor whose
+		//    power armor battery value is 0 or less, when it is a core (the engine's own battery keyword test), goes into the
+		//    frame if it has no core, else is destroyed. (actor, item, a pointer to the extra data's handle): no count or charge
+		//    is given to it, so they are read off our player's cores after it returns.
+		// 2. The battery value's change callback (+98C920): as the value runs out the engine takes the actor's first core and
+		//    destroys it. (actor, the value's info, two floats), no return.
+		constexpr REL::ID ADD_HOST{ 2200949 };       // AddInventoryItem (+502C70)
+		constexpr std::size_t ADD_CALL = 0xAF7;      // its call of the add at no power
+		constexpr REL::ID ADD_AT_NO_POWER{ 2219432 };  // +988A10
+		constexpr REL::ID BATTERY_CALLBACK{ 2219455 };  // +98C920
+		// The callback's first 9 bytes: test rcx,rcx; je +3E7 (its ret). Read before anything is written there.
+		constexpr std::array<std::uint8_t, 9> BATTERY_PROLOGUE{ 0x48, 0x85, 0xC9, 0x0F, 0x84, 0xE7, 0x03, 0x00, 0x00 };
+		constexpr std::uintptr_t              BATTERY_RET_AT = 0x3E7 + 9;  // its ret, from its start
+		static_assert(sizeof(BATTERY_PROLOGUE) == 9);
+
+		using AddFn = void (*)(RE::Actor*, RE::TESBoundObject*, void*);
+		using BatteryFn = void (*)(RE::Actor*, void*, float, float);
+		AddFn     originalAdd = nullptr;
+		BatteryFn originalBattery = nullptr;
+		std::optional<Clock::time_point> batteryLoggedAt;
+
+		bool OursNow(RE::Actor* a_actor)
+		{
+			return a_actor && a_actor == RE::PlayerCharacter::GetSingleton() && borrowed.stage != Stage::kNone;
+		}
+
+		void AddHook(RE::Actor* a_actor, RE::TESBoundObject* a_item, void* a_extra)
+		{
+			const bool logged = OursNow(a_actor) && *CoreMatch(a_item);
+			if (logged) {
+				REX::INFO("FrameLoans: engine add at no power: our player gets {:08X} ({}), battery value {:.2f}", a_item->GetFormID(), CoreMatch(a_item), BatteryValue(RE::PlayerCharacter::GetSingleton()));
+				LogCores("before the engine's add at no power", RE::PlayerCharacter::GetSingleton(), nullptr);
+			}
+			originalAdd(a_actor, a_item, a_extra);
+			if (logged) {
+				LogCores("after the engine's add at no power", RE::PlayerCharacter::GetSingleton(), CopyRef().get());
+			}
+		}
+
+		void BatteryHook(RE::Actor* a_actor, void* a_info, float a_first, float a_second)
+		{
+			// Only while our player has a loan and the value has run out, at most four times a second: the callback runs for every
+			// change of the value.
+			const auto  now = Clock::now();
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			const bool  logged = OursNow(a_actor) && BatteryValue(player) <= 0.001f && (!batteryLoggedAt || now - *batteryLoggedAt >= std::chrono::milliseconds(250));
+			if (logged) {
+				batteryLoggedAt = now;
+				REX::INFO("FrameLoans: battery value callback with the value run out: floats {:.3f} and {:.3f}", a_first, a_second);
+				LogCores("before the engine's battery callback", player, CopyRef().get());
+			}
+			originalBattery(a_actor, a_info, a_first, a_second);
+			if (logged) {
+				LogCores("after the engine's battery callback", player, CopyRef().get());
+			}
+		}
+
+		// The first 9 bytes of the callback: a jump to a stub that jumps to the hook, and nops to the next instruction. The
+		// original is a copy of those 9 bytes (the test, and the je to the ret, made absolute) that goes on at the 10th.
+		bool HookBattery()
+		{
+			const auto function = BATTERY_CALLBACK.address();
+			if (!std::equal(BATTERY_PROLOGUE.begin(), BATTERY_PROLOGUE.end(), reinterpret_cast<const std::uint8_t*>(function))) {
+				REX::WARN("FrameLoans: the battery value callback doesn't begin as 1.11.240 has it (another plugin's patch?); its takes of a core are not logged");
+				return false;
+			}
+			auto&             trampoline = REL::GetTrampoline();
+			constexpr std::size_t ORIGINAL = 32;  // test; jne +12; mov rax, ret; jmp rax; mov rax, next; jmp rax (29 bytes)
+			constexpr std::size_t STUB = 14;      // jmp [rip+0]; the hook's address
+			if (trampoline.free_size() < ORIGINAL + STUB + 16) {
+				REX::WARN("FrameLoans: no room for the battery callback's detour ({} bytes free); its takes of a core are not logged", trampoline.free_size());
+				return false;
+			}
+			const auto memory = reinterpret_cast<std::uintptr_t>(trampoline.allocate(ORIGINAL + STUB + 16));
+			const auto original = (memory + 15) & ~std::uintptr_t{ 15 };
+			const auto stub = original + ORIGINAL;
+			std::array<std::uint8_t, ORIGINAL> code{};
+			std::size_t                        n = 0;
+			const auto                         put = [&](std::initializer_list<std::uint8_t> a_bytes) {
+                for (const auto byte : a_bytes) {
+                    code[n++] = byte;
+                }
+			};
+			const auto absolute = [&](std::uintptr_t a_target) {
+				put({ 0x48, 0xB8 });  // mov rax, imm64
+				for (int i = 0; i < 8; ++i) {
+					put({ static_cast<std::uint8_t>((a_target >> (8 * i)) & 0xFF) });
+				}
+				put({ 0xFF, 0xE0 });  // jmp rax
+			};
+			put({ 0x48, 0x85, 0xC9, 0x75, 0x0C });  // test rcx,rcx; jne +12 (over the jump to the ret)
+			absolute(function + BATTERY_RET_AT - 0);  // its ret, as the je went
+			absolute(function + 9);                   // the rest of it
+			std::memcpy(reinterpret_cast<void*>(original), code.data(), code.size());
+			std::array<std::uint8_t, STUB> jump{ 0xFF, 0x25, 0, 0, 0, 0 };
+			const auto                     hook = reinterpret_cast<std::uintptr_t>(&BatteryHook);
+			std::memcpy(jump.data() + 6, &hook, sizeof(hook));
+			std::memcpy(reinterpret_cast<void*>(stub), jump.data(), jump.size());
+			REX::W32::FlushInstructionCache(REX::W32::GetCurrentProcess(), reinterpret_cast<const void*>(original), ORIGINAL + STUB);
+			const auto rel = static_cast<std::int64_t>(stub) - static_cast<std::int64_t>(function + 5);
+			if (rel > (std::numeric_limits<std::int32_t>::max)() || rel < (std::numeric_limits<std::int32_t>::min)()) {
+				REX::WARN("FrameLoans: the battery callback's detour is out of a jump's reach; its takes of a core are not logged");
+				return false;
+			}
+			const auto                    disp = static_cast<std::int32_t>(rel);
+			std::array<std::uint8_t, 9>   patch{ 0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90 };
+			std::memcpy(patch.data() + 1, &disp, sizeof(disp));
+			originalBattery = reinterpret_cast<BatteryFn>(original);
+			REL::WriteSafe(function, patch.data(), patch.size());
+			return true;
 		}
 
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
@@ -1479,6 +1603,34 @@ namespace FrameLoans
 		}
 	}
 
+	bool InstallCoreWatch()
+	{
+		static bool done = false;
+		if (done) {
+			return true;
+		}
+		done = true;
+		bool any = false;
+		auto& trampoline = REL::GetTrampoline();
+		const auto site = ADD_HOST.address() + ADD_CALL;
+		std::array<std::uint8_t, 5> bytes{};
+		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
+		if (TextureFlush::CallTarget(bytes, site) != ADD_AT_NO_POWER.address()) {
+			REX::WARN("FrameLoans: AddInventoryItem doesn't call the add at no power as 1.11.240 does (another plugin's patch?); the engine's adds of a core are not logged");
+		} else if (trampoline.free_size() < 14) {
+			REX::WARN("FrameLoans: no room for the add at no power's hook ({} bytes free); the engine's adds of a core are not logged", trampoline.free_size());
+		} else {
+			originalAdd = reinterpret_cast<AddFn>(trampoline.write_call<5>(site, &AddHook));
+			any = true;
+			REX::INFO("FrameLoans: the engine's adds of a core at no power are logged (+{:X}+{:X})", ADD_HOST.offset(), ADD_CALL);
+		}
+		if (HookBattery()) {
+			any = true;
+			REX::INFO("FrameLoans: the engine's takes of a core as the power armor battery value runs out are logged (+{:X})", BATTERY_CALLBACK.offset());
+		}
+		return any;
+	}
+
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner)
 	{
 		// Asked on the thread the engine seats our player on (not the main one): it reads only the gate's word, and the
@@ -1668,6 +1820,7 @@ namespace FrameLoans
 		// goes in, should it go again. Our copy was emptied as it was placed (RemotePlayers' PlaceCopy), long before a press
 		// could ask for it; this takes what got in since.
 		const bool hadList = copy->inventoryList != nullptr;
+		LogCores("our copy before the lend empties it", Player(), copy.get());
 		const auto emptied = InventoryStacks::RemoveAllBut(copy.get(), [](RE::TESBoundObject*, RE::ExtraDataList*) { return false; });
 		const auto owner = RemotePlayers::NameOf(a_lending.ownerId);
 		bool       coreMade = false;
@@ -1711,6 +1864,7 @@ namespace FrameLoans
 				return FrameLoan::IsTagged(a_tag, a_object->GetFormID(), NameOf(a_extra)) ? std::optional<Hit>{ Hit{} } : std::nullopt;
 			}).has_value();
 		});
+		LogCores("our copy before the lend drops the strays (what is not the kit)", Player(), copy.get());
 		const auto strays = InventoryStacks::RemoveAllBut(copy.get(), [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) {
 			return FrameLoan::KeepsAfterLend(borrowed.tags, a_object->GetFormID(), NameOf(a_extra), allNamed);
 		});

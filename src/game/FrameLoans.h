@@ -49,6 +49,11 @@ namespace FrameLoans
 	// of ours to share or to lend (FrameShare::Ours::borrowed).
 	[[nodiscard]] bool BorrowedCopy(std::uint32_t a_local);
 
+	// Log-only detours on the engine's two takers of a fusion core (the add at no power in AddInventoryItem, and the power armor
+	// battery value's change callback): each logs and calls the original unchanged, and is not hooked if the code it patches
+	// does not read as 1.11.240 has it. True if either is in.
+	bool InstallCoreWatch();
+
 	// Our player pressed E on a_frame, our copy of a_owner's frame shared as a_spawnId (RemotePlayers' frame gate): false
 	// lets them in (lent to us, the kit in it); true keeps them out, and the HUD says why or that we asked.
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner);
