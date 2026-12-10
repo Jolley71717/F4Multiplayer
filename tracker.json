@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T02:51:12+00:00",
+ "updated": "2026-12-10T02:53:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5578,8 +5578,8 @@
    "title": "Shared workshop: a guest can't wire a generator to a raider radio beacon (error), the host can",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Rig: the guest's wire works and refusals log; the host's re-report never fired because the beacon wire got no geometry (new bug). Held.",
+   "stage": 5,
+   "note": "Merged into next-1.0 with refusal logging; the guest still doesn't see the wire, waiting on the beacon-wire bug",
    "pr": 905
   },
   {
@@ -6084,7 +6084,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "Rig control failed again: every drop takes the leaving path. Back to the PR.",
+   "note": "PR 901: the hook it used runs every frame, so normal drops were treated as leaving; being reworked.",
    "pr": 901
   },
   {
