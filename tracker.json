@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T07:31:25+00:00",
+ "updated": "2026-12-10T07:35:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -702,7 +702,7 @@
    "title": "Crash: freed stand-in 3D walked by a worker thread after a faded stand-in is placed again (Fallout4.exe+0x4E5EBA)",
    "kind": "bug",
    "priority": 0,
-   "stage": 2,
+   "stage": 3,
    "note": "Crash in a 3-player session; being looked into on the AMD PC",
    "pr": 917
   },
