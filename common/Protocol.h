@@ -2687,6 +2687,12 @@ namespace Protocol
 		// (EncodeKeptWorldTime): a saved session starts with none.
 		std::uint32_t outgoing = 0;
 		float         transition = 1.0f;  // 0..1
+		// Where the weather applies within the worldspace: the weather region of the sender's cell (TESRegion form ID, 0 =
+		// none could be read) and where it stands (x, y), for a follower to tell whether its own weather region is the
+		// sender's (WeatherFollow::Range). Not in the session file either.
+		std::uint32_t region = 0;
+		float         x = 0.0f;
+		float         y = 0.0f;
 	};
 
 	// What a ping points at (Ping::kind).
@@ -6886,6 +6892,9 @@ namespace Protocol
 			if (a_change) {
 				w.U32(a_msg.outgoing);
 				w.F32(a_msg.transition);
+				w.U32(a_msg.region);
+				w.F32(a_msg.x);
+				w.F32(a_msg.y);
 			}
 			return w.Data();
 		}
@@ -6903,10 +6912,13 @@ namespace Protocol
 			if (a_change) {
 				msg.outgoing = r.U32();
 				msg.transition = r.F32();
+				msg.region = r.U32();
+				msg.x = r.F32();
+				msg.y = r.F32();
 			}
 			if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f ||
 				!std::isfinite(msg.daysPassed) || msg.daysPassed < 0.0f || msg.daysPassed > 1.0e6f || !std::isfinite(msg.transition) ||
-				msg.transition < 0.0f || msg.transition > 1.0f) {
+				msg.transition < 0.0f || msg.transition > 1.0f || !std::isfinite(msg.x) || !std::isfinite(msg.y)) {
 				return std::nullopt;
 			}
 			return msg;

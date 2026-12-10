@@ -7,6 +7,8 @@
 #include "game/WeatherFollow.h"
 
 #include <cmath>
+#include <limits>
+#include <vector>
 
 using namespace std::chrono_literals;
 using WeatherFollow::Action;
@@ -49,7 +51,7 @@ TEST("weather follow: arriving, the host's weather comes at once, forced")
 	CHECK(f.Asked() == RADSTORM);
 }
 
-TEST("weather follow: arriving partway through the host's change, from its nearer end and the rest the same way")
+TEST("weather follow: arriving partway through the host's change: under halfway the whole change from its start, else its end")
 {
 	// The bug: the host's sky had only begun to turn into a radiation storm (its current weather is the storm from the
 	// first frame) and the followers had the whole storm.
@@ -214,4 +216,121 @@ TEST("weather follow: a lock kept through a load is held on, not set again")
 	auto f = SettledOnClear();
 	f.Fresh();
 	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(CLEAR), CLEAR), T0 + 10s) == (Action{ Step::kHold, CLEAR }));
+}
+TEST("weather follow: arriving at exactly halfway through the host's change takes its new weather")
+{
+	Follower f;
+	CHECK(f.Decide(Place::kWith, Changing(RADSTORM, CLEAR, 0.5f), Ours(Settled(OVERCAST)), T0) == (Action{ Step::kSnap, RADSTORM }));
+	Follower under;
+	CHECK(under.Decide(Place::kWith, Changing(RADSTORM, CLEAR, 0.49f), Ours(Settled(OVERCAST)), T0) == (Action{ Step::kSnap, CLEAR, RADSTORM }));
+}
+
+TEST("weather follow: a host's change with no outgoing weather is taken at once, arriving or not")
+{
+	// A sky with no weather before (a fresh game's first) reports no outgoing one: nothing to change from.
+	Follower arriving;
+	CHECK(arriving.Decide(Place::kWith, Changing(RADSTORM, 0, 0.3f), Ours(Settled(CLEAR)), T0) == (Action{ Step::kSnap, RADSTORM }));
+	auto f = SettledOnClear();
+	CHECK(f.Decide(Place::kWith, Changing(RADSTORM, 0, 0.3f), Ours(Settled(CLEAR), CLEAR), T0 + 5s) == (Action{ Step::kSnap, RADSTORM }));
+	// An outgoing weather the same as the new one is no change either.
+	auto g = SettledOnClear();
+	CHECK(g.Decide(Place::kWith, Changing(RADSTORM, RADSTORM, 0.3f), Ours(Settled(CLEAR), CLEAR), T0 + 5s) == (Action{ Step::kSnap, RADSTORM }));
+}
+
+TEST("weather follow: out of the host's weather region ours is let go, and walking back in changes to the host's slowly")
+{
+	auto f = SettledOnClear();
+	// Out of the host's region: our forced clear goes, our region's weather runs.
+	CHECK(f.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(CLEAR), CLEAR), T0 + 10s) == (Action{ Step::kRelease, CLEAR }));
+	CHECK(f.Asked() == 0);
+	// Our region's storm: left alone, however long.
+	CHECK(f.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(RADSTORM)), T0 + 20s) == Action{});
+	CHECK(f.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(RADSTORM)), T0 + 600s) == Action{});
+	// Back in: a change to the host's, as at any region's edge, not at once.
+	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(RADSTORM)), T0 + 601s) == (Action{ Step::kChange, CLEAR }));
+	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Changing(CLEAR, RADSTORM, 0.2f), CLEAR), T0 + 602s) == Action{});
+	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(CLEAR), CLEAR), T0 + 700s) == (Action{ Step::kHold, CLEAR }));
+}
+
+TEST("weather follow: joining or loading out of the host's region, walking in later is still a slow change")
+{
+	Follower f;  // fresh, as on a join
+	CHECK(f.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(RADSTORM)), T0) == Action{});
+	CHECK(f.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(RADSTORM)), T0 + 30s) == (Action{ Step::kChange, CLEAR }));
+	// But a load (or a trip through another land) in between makes it arriving again: at once.
+	Follower g;
+	CHECK(g.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(RADSTORM)), T0) == Action{});
+	g.Fresh();
+	CHECK(g.Decide(Place::kWith, Settled(CLEAR), Ours(Settled(RADSTORM)), T0 + 30s) == (Action{ Step::kSnap, CLEAR }));
+}
+
+TEST("weather follow: out of the host's region a weather something else forced stays")
+{
+	auto f = SettledOnClear();
+	CHECK(f.Decide(Place::kOutOfRange, Settled(CLEAR), Ours(Settled(QUEST), QUEST), T0 + 10s) == Action{});
+	CHECK(f.Asked() == 0);
+}
+
+TEST("weather follow: the session's end forgets our weather for the caller to let go")
+{
+	auto f = SettledOnClear();
+	CHECK(f.Forget() == CLEAR);
+	CHECK(f.Asked() == 0);
+	CHECK(f.Forget() == 0);
+	// Next session: arriving again.
+	CHECK(f.Decide(Place::kWith, Settled(OVERCAST), Ours(Settled(CLEAR)), T0 + 1h) == (Action{ Step::kSnap, OVERCAST }));
+}
+
+TEST("weather region: an override region first, then the highest priority, then the lowest id")
+{
+	using WeatherFollow::RegionCandidate;
+	using WeatherFollow::WeatherRegion;
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{}) == 0);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0, 90, true } }) == 0);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false } }) == 0x100);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x200, 60, false } }) == 0x200);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 90, false }, { 0x200, 10, true } }) == 0x200);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x300, 50, false }, { 0x100, 50, false } }) == 0x100);
+	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x300, 50, false } }) == 0x100);
+}
+
+TEST("weather range: same region in, another out; a move holds EDGE_HOLD first")
+{
+	WeatherFollow::Range r;
+	const auto far = 100.0f * WeatherFollow::CELL_UNITS;
+	// The first answer at once.
+	CHECK(r.Update(0x100, 0x200, 0.0f, T0) == false);  // regions decide over distance
+	CHECK(r.Update(0x100, 0x100, 0.0f, T0 + 1s) == false);
+	CHECK(r.Update(0x100, 0x100, far, T0 + 3s) == false);
+	CHECK(r.Update(0x100, 0x100, far, T0 + 6s) == true);  // held 5 s
+	// Along the edge: out for a moment, back in, never switched.
+	CHECK(r.Update(0x200, 0x100, far, T0 + 7s) == true);
+	CHECK(r.Update(0x100, 0x100, far, T0 + 10s) == true);
+	CHECK(r.Update(0x200, 0x100, far, T0 + 13s) == true);
+	CHECK(r.Update(0x200, 0x100, far, T0 + 17s) == true);
+	CHECK(r.Update(0x200, 0x100, far, T0 + 18s) == false);
+	// Forgotten (a load): the next answer at once.
+	r.Forget();
+	CHECK(r.Update(0x100, 0x100, far, T0 + 19s) == true);
+}
+
+TEST("weather range: with no region on a side, by distance, entered within 3 cells and left past 4")
+{
+	using WeatherFollow::CELL_UNITS;
+	WeatherFollow::Range r;
+	CHECK(r.Update(0, 0x100, 3.5f * CELL_UNITS, T0) == false);
+	CHECK(r.Update(0x100, 0, 2.9f * CELL_UNITS, T0 + 1s) == false);
+	CHECK(r.Update(0x100, 0, 2.9f * CELL_UNITS, T0 + 6s) == true);
+	// Between 3 and 4 cells: still in.
+	CHECK(r.Update(0, 0, 3.9f * CELL_UNITS, T0 + 20s) == true);
+	CHECK(r.Update(0, 0, 3.9f * CELL_UNITS, T0 + 40s) == true);
+	// Past 4, held: out; back to 3.5, still out.
+	CHECK(r.Update(0, 0, 4.1f * CELL_UNITS, T0 + 41s) == true);
+	CHECK(r.Update(0, 0, 4.1f * CELL_UNITS, T0 + 46s) == false);
+	CHECK(r.Update(0, 0, 3.5f * CELL_UNITS, T0 + 60s) == false);
+	CHECK(r.Update(0, 0, 3.5f * CELL_UNITS, T0 + 70s) == false);
+	// No number at all: out.
+	WeatherFollow::Range n;
+	CHECK(n.Update(0, 0, std::nanf(""), T0) == false);
+	CHECK(n.Update(0, 0, std::numeric_limits<float>::infinity(), T0) == false);
 }

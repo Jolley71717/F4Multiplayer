@@ -1223,7 +1223,7 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 TEST("protocol: WorldTime, Ping, Heartbeat, XpGain round trip")
 {
 	for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3, 0x001C3D5E, 0.375f }, type));
+		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3, 0x001C3D5E, 0.375f, 0x0002A1B2, -81234.5f, 90876.25f }, type));
 		REQUIRE(t);
 		CHECK(t->playerId == 3);
 		CHECK(t->gameHour == 23.5f);
@@ -1232,6 +1232,9 @@ TEST("protocol: WorldTime, Ping, Heartbeat, XpGain round trip")
 		CHECK(t->weather == 0x0001F2A3);
 		CHECK(t->outgoing == 0x001C3D5E);
 		CHECK(t->transition == 0.375f);
+		CHECK(t->region == 0x0002A1B2);
+		CHECK(t->x == -81234.5f);
+		CHECK(t->y == 90876.25f);
 	}
 	for (const auto type : { MT::kPing, MT::kPinged }) {
 		const auto p = DecodePing(Encode(Ping{ 6, 0x0001A2B3, 0, -1.5f, 2.5f, -3.5f }, type));
@@ -1769,11 +1772,17 @@ TEST("protocol: WorldTime carries the weather change under way, and rejects one 
 	REQUIRE(none);
 	CHECK(none->outgoing == 0);
 	CHECK(none->transition == 1.0f);
+	CHECK(none->region == 0);
+	// The sender's place: a position that is no number is refused.
+	for (const float bad : { NaN, Inf, -Inf }) {
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, bad, 0.0f }, MT::kReportTime)));
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, 0.0f, bad }, MT::kWorldTime)));
+	}
 }
 
 TEST("protocol: the session file's WorldTime keeps its old layout, without the weather change")
 {
-	const WorldTime time{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f };
+	const WorldTime time{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, 100.0f, -200.0f };
 	const auto      kept = EncodeKeptWorldTime(time);
 	CHECK(kept.size() == 1 + 4 * 5);  // the type, then the player, hour, days, worldspace and weather, as before
 	CHECK(kept[0] == static_cast<std::uint8_t>(MT::kWorldTime));
@@ -1784,6 +1793,7 @@ TEST("protocol: the session file's WorldTime keeps its old layout, without the w
 	CHECK(read->weather == 0x0001F2A3);
 	CHECK(read->outgoing == 0);
 	CHECK(read->transition == 1.0f);
+	CHECK(read->region == 0);
 	// Neither reads the other's.
 	CHECK(!DecodeWorldTime(kept));
 	CHECK(!DecodeKeptWorldTime(Encode(time, MT::kWorldTime)));

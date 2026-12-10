@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 // How a follower's sky takes the host's weather (src/game/WorldClock.cpp), kept free of the game so it is unit tested
@@ -65,13 +66,100 @@ namespace WeatherFollow
 	// Where we are next to the host's weather.
 	enum class Place
 	{
-		kWith,    // outside in the host's land, the host outside too: its weather is ours
-		kPaused,  // we or the host are inside: nothing to follow now; what we forced stays until our game lets it go
-		kApart,   // outside in another land, no recent report of the host's, the setting off, the session over: our own
+		kWith,        // outside in the host's weather region (Range), the host outside too: its weather is ours
+		kPaused,      // we or the host are inside: nothing to follow now; what we forced stays until our game lets it go
+		kOutOfRange,  // outside in the host's land but out of its weather region: our own, until we are in it again
+		kApart,       // outside in another land, no recent report of the host's, the setting off, the session over: our own
 	};
 
 	// A change asked of our sky while one of its own runs waits for that one (hurried) to end; past this, at once.
 	inline constexpr Clock::duration PENDING = std::chrono::seconds{ 20 };
+
+	// Weather regions. A worldspace's weather comes from regions (REGN records with weather data: the Commonwealth's, the
+	// Glowing Sea's, the coast's fog), each over its own cells, so the host's weather is followed only by a player in the
+	// same one: a player at Sanctuary never gets the Glowing Sea's storm (and its radiation), nor one at the Glowing Sea the
+	// host's clear sky. A cell's weather region is the one of the regions over it that has weather data, picked the way
+	// the data says: an override region over any other, then the highest priority (then the lowest form ID, so every
+	// game picks the same one).
+	struct RegionCandidate
+	{
+		std::uint32_t id = 0;
+		std::uint8_t  priority = 0;
+		bool          override = false;
+	};
+
+	template <class List>
+	[[nodiscard]] std::uint32_t WeatherRegion(const List& a_candidates)
+	{
+		const auto better = [](const RegionCandidate& a_a, const RegionCandidate& a_b) {
+			if (a_a.override != a_b.override) {
+				return a_a.override;
+			}
+			if (a_a.priority != a_b.priority) {
+				return a_a.priority > a_b.priority;
+			}
+			return a_a.id < a_b.id;
+		};
+		const RegionCandidate* best = nullptr;
+		for (const RegionCandidate& candidate : a_candidates) {
+			if (candidate.id != 0 && (!best || better(candidate, *best))) {
+				best = &candidate;
+			}
+		}
+		return best ? best->id : 0;
+	}
+
+	// Where a weather region can't be read on either side (a cell with none), the host's weather is followed within this of
+	// it instead: three exterior cells (4096 units each), about a region's edge to its middle in the Commonwealth's smaller
+	// ones; let go again only past four, so a player at the edge doesn't go in and out.
+	inline constexpr float CELL_UNITS = 4096.0f;
+	inline constexpr float FOLLOW_DISTANCE = 3.0f * CELL_UNITS;
+	inline constexpr float LEAVE_DISTANCE = 4.0f * CELL_UNITS;
+	// A move in or out of the host's weather region counts once it has held this long, so a player walking along the
+	// edge (a cell of one region, a cell of the other) doesn't switch the weather back and forth.
+	inline constexpr Clock::duration EDGE_HOLD = std::chrono::seconds{ 5 };
+
+	// Whether we are in the host's weather region (in its land, both outside: WorldClock checks that first).
+	class Range
+	{
+	public:
+		// a_ours and a_host: the weather regions of our cell and the host's (0: none could be read); a_distance: from us to
+		// the host, in units. The first answer after Forget is taken at once; a change after that once it has held EDGE_HOLD.
+		bool Update(std::uint32_t a_ours, std::uint32_t a_host, float a_distance, Clock::time_point a_now)
+		{
+			bool in = false;
+			if (a_ours != 0 && a_host != 0) {
+				in = a_ours == a_host;
+			} else {
+				in = a_distance <= (known && with ? LEAVE_DISTANCE : FOLLOW_DISTANCE);  // no number: out
+			}
+			if (!known) {
+				known = true;
+				with = in;
+				since.reset();
+			} else if (in == with) {
+				since.reset();
+			} else if (!since) {
+				since = a_now;
+			} else if (a_now - *since >= EDGE_HOLD) {
+				with = in;
+				since.reset();
+			}
+			return with;
+		}
+
+		// Another land, no report of the host's, a load, the session's end: the next answer is taken at once.
+		void Forget()
+		{
+			known = false;
+			since.reset();
+		}
+
+	private:
+		bool                             known = false;
+		bool                             with = false;
+		std::optional<Clock::time_point> since;
+	};
 
 	// Where the sky's weather time (Sky::lastWeatherUpdate, an hour of the day) goes when the clock is moved from a_from to
 	// a_to (WorldClock's following of the host's time): along with it, so the time the weather has run stays as it was. A
@@ -128,8 +216,16 @@ namespace WeatherFollow
 		[[nodiscard]] Action Decide(Place a_place, const Shown& a_host, const Sky& a_sky, Clock::time_point a_now)
 		{
 			if (a_place != Place::kWith || a_host.weather == 0) {
-				fresh = true;  // back with the host, its weather comes at once
-				if (a_place != Place::kApart) {
+				// Back with the host (a join, a load, outside again, from another land), its weather comes at once. Out of
+				// its weather region, our sky is our region's, so walking back into the host's is a change of weather like
+				// any crossing of regions: ours changes to the host's as slowly as it changes weather itself.
+				if (a_place == Place::kOutOfRange) {
+					fresh = false;
+					walkedIn = true;
+				} else {
+					fresh = true;
+				}
+				if (a_place == Place::kPaused || (a_place == Place::kWith && a_host.weather == 0)) {
 					return {};
 				}
 				// Our game's own weather. Only one we forced is let go; one something else forced (a quest, the console)
@@ -140,10 +236,15 @@ namespace WeatherFollow
 			const auto host = a_host.weather;
 			if (fresh || host != asked) {
 				const bool arriving = std::exchange(fresh, false);
+				const bool entering = std::exchange(walkedIn, false);
 				asked = host;
 				askedAt = a_now;
 				if (a_sky.shown.weather == host) {
 					return Settled(host, a_sky);
+				}
+				if (!arriving && entering) {
+					// Into the host's weather region on foot: ours changes to the host's, as slowly as at any region's edge.
+					return { Step::kChange, host };
 				}
 				const bool hostChanging = a_host.outgoing != 0 && a_host.outgoing != host;
 				if (!arriving && hostChanging) {
@@ -151,7 +252,9 @@ namespace WeatherFollow
 					return { Step::kChange, host };
 				}
 				// At once: on arriving (a join, a load, outside again), or when the host's changed at once (the console, its
-				// own arrival). Partway through a change of the host's, from the nearer end of it, and the rest the same way.
+				// own arrival). Arriving partway through a change of the host's: under halfway, ours takes the weather the
+				// host's is changing from, then makes the whole change from its start (ending up to half a change after the
+				// host's); from halfway on, the host's new weather at once (up to half a change before it).
 				if (arriving && hostChanging && a_host.transition < 0.5f) {
 					return { Step::kSnap, a_host.outgoing, host };
 				}
@@ -168,8 +271,19 @@ namespace WeatherFollow
 			return { Step::kSnap, host };
 		}
 
-		// A load, a join, a session's end: the next weather is taken at once.
-		void Fresh() { fresh = true; }
+		// A load, a join: the next weather is taken at once.
+		void Fresh()
+		{
+			fresh = true;
+			walkedIn = false;
+		}
+
+		// The session's end: forgets the weather we asked for (returned, for the caller to let go) and starts afresh.
+		std::uint32_t Forget()
+		{
+			Fresh();
+			return std::exchange(asked, 0u);
+		}
 
 		// The host's weather we last asked our sky for (0: none: our game's own).
 		[[nodiscard]] std::uint32_t Asked() const { return asked; }
@@ -185,6 +299,7 @@ namespace WeatherFollow
 		}
 
 		bool              fresh = true;
+		bool              walkedIn = false;  // out of the host's weather region since we last asked for its weather
 		std::uint32_t     asked = 0;
 		Clock::time_point askedAt{};
 	};

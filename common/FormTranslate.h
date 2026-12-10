@@ -623,6 +623,7 @@ namespace FormTranslate
 				ctx.Detail(m.worldspace);
 				ctx.Detail(m.weather);
 				ctx.Detail(m.outgoing);
+				ctx.Detail(m.region);
 				return true;
 			}, typed);
 			break;

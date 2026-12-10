@@ -24,6 +24,9 @@ namespace
 		time.weather = 0x1234;
 		time.outgoing = 0x5678;
 		time.transition = 0.25f;
+		time.region = 0x9ABC;
+		time.x = 1024.0f;
+		time.y = -2048.0f;
 		return time;
 	}
 
@@ -79,6 +82,9 @@ TEST("clock pace: days ahead are passed on only as far as the budget goes, then 
 	CHECK(next.weather == 0x1234);
 	CHECK(next.outgoing == 0x5678);  // and the change of it under way
 	CHECK(next.transition == 0.25f);
+	CHECK(next.region == 0x9ABC);  // and where the sender stood
+	CHECK(next.x == 1024.0f);
+	CHECK(next.y == -2048.0f);
 	CHECK(pace.Clamped() == 1);
 	// Five minutes on: half a day of it.
 	next = pace.Take(1, At(11.25), T0 + 5min);

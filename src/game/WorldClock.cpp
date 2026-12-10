@@ -57,6 +57,22 @@ namespace WorldClock
 		std::uint32_t                      loadedLock = 0;
 		std::uint32_t                      saveUnforces = 0, loadReleases = 0;
 		LogPace::Pace                      unknownLog;  // the host's weather is no weather form in this game
+		// Frame runs (and Apply comes) only in a session; Reset ends it. A lock of ours the session's end found no sky to let
+		// go in: let go at the next save out of a session (BeforeSave).
+		bool                               inSession = false;
+		std::uint32_t                      strayLock = 0;
+
+		// Lets our forced weather a_weather go, should the sky still have it forced: our game's own weather comes back.
+		void ReleaseOurs(RE::Sky* a_sky, std::uint32_t a_weather, std::string_view a_why)
+		{
+			const auto forced = a_sky->overrideWeather ? a_sky->overrideWeather->GetFormID() : 0u;
+			if (WeatherFollow::UnforceForSave(a_weather, forced) == 0) {
+				return;
+			}
+			a_sky->ReleaseWeatherOverride();
+			++releases;
+			REX::INFO("WorldClock: weather let our forced {:08X} go ({}): our game's own from here", a_weather, a_why);
+		}
 
 		// Sky::SetWeather(weather, override, accelerate) (1.11.240: +6BFB60). With override, the weather is forced over
 		// the region's and the sky changes to it the way it changes weather itself, as soon as a change under way is over
@@ -116,16 +132,72 @@ namespace WorldClock
 			return std::format("{:08X}<-{:08X}@{:.2f}", a_shown.weather, a_shown.outgoing, a_shown.transition);
 		}
 
+		// The weather region of an exterior cell (WeatherFollow::WeatherRegion), from the regions over it (its region list)
+		// that have weather data; 0 when none can be read.
+		std::uint32_t WeatherRegionOf(RE::TESObjectCELL* a_cell)
+		{
+			if (!a_cell || a_cell->IsInterior()) {
+				return 0;
+			}
+			const auto list = a_cell->GetRegionList(false);
+			if (!list) {
+				return 0;
+			}
+			// A region's data list is a chain of nodes (the data, the next node), walked as Sky::UpdateWeather walks it.
+			struct DataNode
+			{
+				RE::TESRegionData* data;
+				const DataNode*    next;
+			};
+			std::vector<WeatherFollow::RegionCandidate> candidates;
+			for (const auto region : *list) {
+				if (!region) {
+					continue;
+				}
+				for (auto node = reinterpret_cast<const DataNode*>(region->dataList); node && candidates.size() < 64; node = node->next) {
+					if (node->data && node->data->GetID() == RE::REGION_DATA_ID::kWeatherID) {
+						candidates.push_back({ region->GetFormID(), node->data->priority, node->data->override });
+						break;
+					}
+				}
+			}
+			return WeatherFollow::WeatherRegion(candidates);
+		}
+
+		std::uint32_t OwnRegion()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return player ? WeatherRegionOf(player->GetParentCell()) : 0;
+		}
+
+		float DistanceToHost()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !host) {
+				return std::numeric_limits<float>::infinity();
+			}
+			return std::hypot(player->data.location.x - host->x, player->data.location.y - host->y);
+		}
+
+		WeatherFollow::Range range;  // whether we are in the host's weather region
+		WeatherFollow::Place lastPlace = WeatherFollow::Place::kApart;
+
 		WeatherFollow::Place Place()
 		{
 			if (!Config::Get().syncTime || !HostFresh()) {
+				range.Forget();
 				return WeatherFollow::Place::kApart;
 			}
 			const auto ours = Worldspace(RE::PlayerCharacter::GetSingleton());
 			if (ours == 0 || host->worldspace == 0) {
 				return WeatherFollow::Place::kPaused;
 			}
-			return ours == host->worldspace ? WeatherFollow::Place::kWith : WeatherFollow::Place::kApart;
+			if (ours != host->worldspace) {
+				range.Forget();
+				return WeatherFollow::Place::kApart;
+			}
+			return range.Update(OwnRegion(), host->region, DistanceToHost(), Clock::now()) ? WeatherFollow::Place::kWith :
+			                                                                               WeatherFollow::Place::kOutOfRange;
 		}
 
 		// Our clock was moved from a_from to a_to: the weather we hold for the host keeps the time it has run (else a jump
@@ -160,7 +232,14 @@ namespace WorldClock
 			}
 			const auto had = Shown(sky);
 			const auto forced = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
-			const auto action = follower.Decide(Place(), hostShown, { had, forced }, now);
+			const auto place = Place();
+			if ((place == WeatherFollow::Place::kWith || place == WeatherFollow::Place::kOutOfRange) && place != lastPlace) {
+				// Rare (EDGE_HOLD apart at the least): always logged.
+				REX::INFO("WorldClock: weather {} the host's weather region (ours {:08X}, the host's {:08X}, {:.0f} units apart)",
+					place == WeatherFollow::Place::kWith ? "in" : "out of", OwnRegion(), host ? host->region : 0u, DistanceToHost());
+			}
+			lastPlace = place;
+			const auto action = follower.Decide(place, hostShown, { had, forced }, now);
 			using WeatherFollow::Step;
 			if (action.step == Step::kNone) {
 				return;
@@ -180,7 +259,8 @@ namespace WorldClock
 			if (action.step == Step::kRelease) {
 				sky->ReleaseWeatherOverride();
 				++releases;
-				log(std::format("let our forced {:08X} go (our game's own from here)", action.weather));
+				log(std::format("let our forced {:08X} go ({}: our game's own from here)", action.weather,
+					place == WeatherFollow::Place::kOutOfRange ? "out of the host's weather region" : "apart from the host"));
 				return;
 			}
 			const auto weather = RE::TESForm::GetFormByID<RE::TESWeather>(action.weather);
@@ -302,6 +382,7 @@ namespace WorldClock
 
 	void Frame()
 	{
+		inSession = true;
 		if (Ready()) {
 			Advance();
 		}
@@ -335,6 +416,11 @@ namespace WorldClock
 		time.weather = weather.weather;
 		time.outgoing = weather.outgoing;
 		time.transition = weather.transition;
+		if (worldspace != 0 && Protocol::Finite(player->data.location.x, player->data.location.y)) {
+			time.region = OwnRegion();
+			time.x = player->data.location.x;
+			time.y = player->data.location.y;
+		}
 		outgoing.push_back(Protocol::Encode(time, Protocol::MessageType::kReportTime));
 		if (keeper && weatherMoved && sentLog.Due(now, WEATHER_LOG)) {
 			REX::INFO("WorldClock: our weather sent to the session: {} ({}; {} changes since the last line)", WeatherText(weather),
@@ -371,6 +457,7 @@ namespace WorldClock
 		advanceLeft = 0.0f;
 		atMidnight = false;
 		follower.Fresh();  // the save's sky is the save's: the host's weather comes at once
+		range.Forget();    // and where the save stands, in the host's weather region or not, is taken at once
 	}
 
 	void Reset()
@@ -379,11 +466,19 @@ namespace WorldClock
 		target.reset();
 		hostDays.reset();
 		host.reset();
-		// The session is over: a weather we forced for the host is let go, and our game's own comes back.
-		if (Ready()) {
-			FollowWeather();
+		inSession = false;
+		range.Forget();
+		// The session is over: a weather we forced for the host is let go, and our game's own comes back. Whatever the game
+		// is doing (a load screen, the main menu): Frame doesn't run out of a session, so nothing later would. With no sky
+		// to let it go in, the next save out of a session does (BeforeSave).
+		const auto ours = follower.Forget();
+		if (ours != 0) {
+			if (const auto sky = RE::Sky::GetSingleton()) {
+				ReleaseOurs(sky, ours, "the session is over");
+			} else {
+				strayLock = ours;
+			}
 		}
-		follower.Fresh();
 		lastSent = {};
 		Rebaseline();
 	}
@@ -395,6 +490,16 @@ namespace WorldClock
 			return;
 		}
 		const auto forced = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
+		if (!inSession) {
+			// Out of a session nothing forces it again after the save: a lock of ours still on is let go for good.
+			unforcedForSave = 0;
+			const auto stray = std::exchange(strayLock, 0u);
+			const auto ours = WeatherFollow::UnforceForSave(stray != 0 ? stray : follower.Forget(), forced);
+			if (ours != 0) {
+				ReleaseOurs(sky, ours, "a save out of a session");
+			}
+			return;
+		}
 		unforcedForSave = WeatherFollow::UnforceForSave(follower.Asked(), forced);
 		if (unforcedForSave == 0) {
 			return;
@@ -457,6 +562,7 @@ namespace WorldClock
 
 	void AfterLoad()
 	{
+		strayLock = 0;  // the load's sky is the save's
 		const auto recorded = std::exchange(loadedLock, 0u);
 		const auto sky = RE::Sky::GetSingleton();
 		if (!sky || recorded == 0) {
@@ -507,9 +613,9 @@ namespace WorldClock
 		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
 		const auto hostWeather = HostFresh() ? WeatherText(WeatherFollow::Shown{ host->weather, host->outgoing, host->transition }) : "none"s;
 		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} weatherSets={} "
-						   "weather={} forced={:08X} hostWeather={} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={}",
+						   "weather={} forced={:08X} hostWeather={} region={:08X} hostRegion={:08X} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={}",
 			c->gameHour->value, c->gameDaysPassed->value, c->gameMonth ? c->gameMonth->value + 1 : 0.0f, c->gameDay->value,
-			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather,
+			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
 			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases);
 	}
 }
