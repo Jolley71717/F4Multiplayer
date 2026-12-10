@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T11:59:17+00:00",
+ "updated": "2026-12-10T14:57:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1155,8 +1155,8 @@
    "title": "Weather not shared: both joiners show a radiation storm while the host has a clear dusk at the same spot",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fix reviewed; rig test next",
+   "stage": 5,
+   "note": "Merged; ships in the next release",
    "pr": 921
   },
   {
@@ -2482,8 +2482,8 @@
    "title": "A power armor loan ends, and the borrower is sent out, when the lender walks away from where the frame was parked",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fix reviewed; rig test next",
+   "stage": 2,
+   "note": "Rig found a freeze after the forced exit; being fixed",
    "pr": 922
   },
   {
@@ -3396,7 +3396,7 @@
    "kind": "bug",
    "priority": 1,
    "stage": 1,
-   "note": "Fix in progress",
+   "note": "Cause found on the rig: the core goes at the first press, before the loan",
    "pr": 919
   },
   {
@@ -6356,8 +6356,8 @@
    "title": "Stand-in jump height drawn further off the friend's real height with glide + engine air (V metric worse than place/let)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reviewed; a small follow-up is being made, then the rig",
+   "stage": 2,
+   "note": "Rig: not better yet; the engine moves the body between our updates",
    "pr": 911
   },
   {
@@ -6373,8 +6373,8 @@
    "title": "Stuck in power armor: a borrower's copy of the frame is disabled under them when the loan ends, and they can't get out",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "Fix reviewed; rig test next",
+   "stage": 2,
+   "note": "Rig found a freeze after the forced exit; being fixed",
    "pr": 922
   },
   {
