@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T10:20:13+00:00",
+ "updated": "2026-12-10T10:24:34+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2912,6 +2912,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Player report: Colter stays alive for the host"
+  },
+  {
+   "id": "egg5d",
+   "title": "A rebuilt stand-in's new 3D is never detected, so every rebuild waits the 15 s cap and logs a WARN",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ehqp",
