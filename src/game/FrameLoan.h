@@ -222,21 +222,32 @@ namespace FrameLoan
 	// then a real hold of E, did nothing, and the player stayed in the suit until a load), our player is taken out by the
 	// steps of the engine's own exit, run to their end at once, as a friend's NPC is taken out of a frame copy
 	// (Equipment::ForceOutOfPowerArmor: no exit animation, set down where they stand). Every FORCE_EVERY, at most MAX_FORCES
-	// times; still in after those, they are told so, once (the send-out of a loan ended: to save and load, and the clean-up
-	// after that load sends them out; the clean-up after a load: to load a save made before they borrowed it, as loading
-	// that one again comes back round here). Both the send-out of a worn loan ended with its owner here and the clean-up
-	// after a load. Once forcing has begun the send-outs stop (FrameLoans), so no forced run lands on an exit a send-out
-	// just began.
+	// times. The send-outs stop as the first is due (SendsAgain), so no forced run lands on an exit a send-out just began,
+	// and none keeps the power armor state from settling.
 	// Never while anything else has the player: the vanilla exit refuses there, and the 20 s run out, most likely on a
 	// vertibird ride in a suit (the vertibird's seat is their furniture then); forced there, the begin puts the frame at
 	// them in the air and the finish sets them down out of the suit while still in the seat. So it waits while they sit
-	// in other furniture than the frame (a_facts.otherSeat; the game has no mount for the player, a vertibird is furniture), are off the ground (jumping, falling, flying,
-	// swimming, climbing), a menu is up (any of OpenMenus', a loading screen too: dialogue, VATS, a terminal, a lock, the
-	// wait and sleep menus, a message box and the inventory ones), or the engine's power armor state changed within
-	// STATE_STEADY (an exit going on by itself, or a send-out's: never run over). A try put off so is no try (MAX_FORCES).
+	// in other furniture than the frame (a_facts.otherSeat; the game has no mount for the player, a vertibird is
+	// furniture), are off the ground (jumping, falling, flying, swimming, climbing), a menu is up (any of OpenMenus', a
+	// loading screen too: dialogue, VATS, a terminal, a lock, the wait and sleep menus, a message box and the inventory
+	// ones), or the engine's power armor state changed within STATE_STEADY (an exit going on by itself: never run over).
+	// A try put off so is no try (MAX_FORCES).
+	// Still in after MAX_FORCES runs, or TELL_STUCK_AFTER since the first send-out however many runs there were (a state
+	// that never settles), they are told so, once, as soon as nothing else has them (the send-out of a loan ended: to save
+	// and load, and the clean-up after that load sends them out; the clean-up after a load: to load a save made before they
+	// borrowed it, as loading that one again comes back round here). Both the send-out of a worn loan ended with its owner
+	// here and the clean-up after a load.
 	constexpr auto          FORCE_EVERY = std::chrono::seconds(5);
 	constexpr std::uint32_t MAX_FORCES = 3;
 	constexpr auto          STATE_STEADY = std::chrono::seconds(3);
+	constexpr auto          TELL_STUCK_AFTER = std::chrono::seconds(60);
+
+	// Whether our player, still in, is sent out (again): only until the forced exit is due (SEND_OUT_LIMIT after the first
+	// send-out, a_sinceFirst; none before it).
+	constexpr bool SendsAgain(std::optional<Clock::duration> a_sinceFirst)
+	{
+		return !a_sinceFirst || *a_sinceFirst < SEND_OUT_LIMIT;
+	}
 
 	enum class Force
 	{
@@ -274,10 +285,14 @@ namespace FrameLoan
 		if (!ClearToForce(a_facts)) {
 			return Force::kNone;
 		}
-		if (a_facts.forced < MAX_FORCES) {
-			return a_facts.steady >= STATE_STEADY ? Force::kForce : Force::kNone;
+		if (a_facts.forced < MAX_FORCES && a_facts.steady >= STATE_STEADY) {
+			return Force::kForce;
 		}
-		return a_facts.told ? Force::kNone : Force::kTellStuck;
+		// The word has its own deadline: a state that never settles never runs the exit, and must not keep it back.
+		if (!a_facts.told && (a_facts.forced >= MAX_FORCES || *a_facts.sinceFirst >= TELL_STUCK_AFTER)) {
+			return Force::kTellStuck;
+		}
+		return Force::kNone;
 	}
 
 	// Whether the spawn a_id is the one lent to us (a_ours, with a_stage): from the kit coming until the loan ends. Spawn id 0

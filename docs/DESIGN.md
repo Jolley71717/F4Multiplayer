@@ -1291,12 +1291,14 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   first send-out (`SEND_OUT_LIMIT`), the borrower's game runs the engine's own exit steps to their end at once, as it does
   for a friend's NPC getting out of a copy (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`: no exit
   animation, set down where they stand, never over an anim graph preload still loading, never on a body), every 5 s,
-  three times at most, and the send-outs stop once it has begun. It waits while anything else has the player: seated in
+  three times at most; the send-outs stop as the first is due, so none lands on it and none keeps the power armor state
+  from settling (`FrameLoan::SendsAgain`). It waits while anything else has the player: seated in
   other furniture than the frame (a vertibird ride in the suit, where the vanilla exit refuses: forced there, the frame
   would be put at them in the air and they set down in the seat out of it), off the ground, any menu up (dialogue, VATS,
   a terminal, a lock, waiting, sleeping, a message box, the inventory ones) or a loading screen, or the power armor
   state changed in the last 3 s (an exit going on by itself); a try put off so is no try (`FrameLoan::ClearToForce`).
-  Still in after that, the player is told so: after a loan ended, to save and load (`party.frame_stuck`: the clean-up
+  Still in after the three, or 60 s after the first send-out however many ran (`TELL_STUCK_AFTER`: a state that never
+  settles runs none), the player is told so once nothing else has them: after a loan ended, to save and load (`party.frame_stuck`: the clean-up
   after the load sends them out); in the clean-up after a load, to load a save made before they borrowed it
   (`party.frame_stuck_save`: loading the same save again comes back round). Each try logs the player's power armor state, the exit's preload, what is drawn within
   256 units of them and which input layers have Activate off. The engine disables every worn frame and drops its 3D

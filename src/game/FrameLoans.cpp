@@ -865,11 +865,18 @@ namespace FrameLoans
 					return;  // out: the next frame goes on as for any exit (Frame: kOut, then Finish)
 				}
 			}
-			// No more send-outs once forcing has begun: a forced run never lands on an exit a send-out just began.
-			if (!FrameLoan::SendsOut(facts, sinceSent) || borrowed.forcing.forced > 0) {
+			if (!FrameLoan::SendsOut(facts, sinceSent) || !player) {
 				return;
 			}
-			if (!player) {
+			// No more send-outs once the forced exit is due (FrameLoan::SendsAgain): none lands on an exit a send-out just
+			// began, and none keeps the power armor state from settling for it.
+			if (borrowed.firstSentOutAt && !FrameLoan::SendsAgain(a_now - *borrowed.firstSentOutAt)) {
+				if (!borrowed.stuckSaid) {
+					borrowed.stuckSaid = true;
+					REX::WARN("FrameLoans: our player is still in {:08X}, player {}'s frame lent to us no more, {} s after the first of {} send-outs; no more send-outs, the engine's exit is next ({})",
+						borrowed.copy, borrowed.owner, std::chrono::duration_cast<std::chrono::seconds>(a_now - *borrowed.firstSentOutAt).count(), borrowed.sendOuts,
+						DescribeAround(player, CopyRef().get()));
+				}
 				return;
 			}
 			const bool first = !borrowed.firstSentOutAt;
@@ -884,10 +891,6 @@ namespace FrameLoans
 				REX::INFO("FrameLoans: player {} is in the session and their frame (spawn {:08X}, none after our own link failed; our copy {:08X}), which our player wears, is lent to us no more; our player is sent out of it{} ({})",
 					borrowed.owner, borrowed.spawnId, borrowed.copy, sent ? "" : " (the call could not be made)", DescribeAround(player, CopyRef().get()));
 				Say(Text::Get("party.frame_loan_over"));
-			} else if (!borrowed.stuckSaid && a_now - *borrowed.firstSentOutAt >= FrameLoan::SEND_OUT_LIMIT) {
-				borrowed.stuckSaid = true;
-				REX::WARN("FrameLoans: our player is still in {:08X}, player {}'s frame lent to us no more, {} s after the first of {} send-outs ({})", borrowed.copy, borrowed.owner,
-					std::chrono::duration_cast<std::chrono::seconds>(a_now - *borrowed.firstSentOutAt).count(), borrowed.sendOuts, DescribeAround(player, CopyRef().get()));
 			}
 		}
 
@@ -1179,10 +1182,10 @@ namespace FrameLoans
 		}
 
 		// The last resort (FrameLoan::ForcesOut) of a send-out that has not got our player out of a_copy since a_firstSentOut:
-		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those, word of
-		// what to do (a_stuckText). Called every frame while they are being sent out: it follows the engine's power armor
-		// state, and puts a try off while anything else has them (FrameLoan::ClearToForce: a try put off is no try). a_what:
-		// which frame, for the log. True: out.
+		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those or
+		// TELL_STUCK_AFTER since the first send-out, word of what to do (a_stuckText). Called every frame while they are being
+		// sent out: it follows the engine's power armor state, and puts a try off while anything else has them
+		// (FrameLoan::ClearToForce: a try put off is no try). a_what: which frame, for the log. True: out.
 		bool ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what,
 			std::string_view a_stuckText)
 		{
@@ -1244,8 +1247,9 @@ namespace FrameLoans
 			case FrameLoan::Force::kTellStuck:
 				a_forcing.told = true;
 				++toldStuck;
-				REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out and {} runs of the engine's exit; they are told so ({}) ({})", a_copy->GetFormID(), a_what, since,
-					a_forcing.forced, a_stuckText, DescribeAround(a_player, a_copy));
+				REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out and {} runs of the engine's exit (power armor state {}, unchanged {} ms); they are told so ({}) ({})",
+					a_copy->GetFormID(), a_what, since, a_forcing.forced, state, std::chrono::duration_cast<std::chrono::milliseconds>(facts.steady).count(), a_stuckText,
+					DescribeAround(a_player, a_copy));
 				Say(Text::Get(a_stuckText));
 				return false;
 			}
@@ -1356,8 +1360,9 @@ namespace FrameLoans
 				if (job.asked && ForceOut(job.forcing, job.firstAskedAt, player, copy, a_now, "the frame a loaded save had them in", "party.frame_stuck_save")) {
 					return;  // out: the next frame goes on as for any exit
 				}
-				// No more send-outs once forcing has begun: a forced run never lands on an exit a send-out just began.
-				if (!job.asked || (job.forcing.forced == 0 && a_now - job.askedAt >= SEND_OUT_AGAIN)) {
+				// No more send-outs once the forced exit is due (FrameLoan::SendsAgain): none lands on an exit a send-out just
+				// began, and none keeps the power armor state from settling for it (TakeWornBack logs the moment they stop).
+				if (!job.asked || (FrameLoan::SendsAgain(a_now - job.firstAskedAt) && a_now - job.askedAt >= SEND_OUT_AGAIN)) {
 					const bool first = !job.asked;
 					job.asked = true;
 					job.askedAt = a_now;

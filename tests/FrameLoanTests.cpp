@@ -721,3 +721,50 @@ TEST("frame loan: the forced exit waits while anything else has our player: a ve
 	facts.otherSeat = false;
 	CHECK(ForcesOut(facts) == Force::kTellStuck);
 }
+
+TEST("frame loan: the send-outs stop as the forced exit is due, and a power armor state that never settles is told of all the same")
+{
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	using FrameLoan::SendsAgain;
+	// Sent out (the first, and again) until SEND_OUT_LIMIT after the first, and not from then on: no send-out keeps the
+	// state from settling for the forced exit, nor lands on one.
+	CHECK(SendsAgain(std::nullopt));
+	CHECK(SendsAgain(0s));
+	CHECK(SendsAgain(FrameLoan::SEND_OUT_LIMIT - 1s));
+	CHECK(!SendsAgain(FrameLoan::SEND_OUT_LIMIT));
+	CHECK(!SendsAgain(FrameLoan::SEND_OUT_LIMIT + 1h));
+	// The state moves all the time (never STATE_STEADY): no run, at any time after SEND_OUT_LIMIT, until the word's own
+	// deadline, when they are told once, with no run made.
+	ForceFacts facts{ .steady = FrameLoan::STATE_STEADY - 1s };
+	for (auto since = FrameLoan::SEND_OUT_LIMIT; since < FrameLoan::TELL_STUCK_AFTER; since += 1s) {
+		facts.sinceFirst = since;
+		CHECK(ForcesOut(facts) == Force::kNone);
+	}
+	facts.sinceFirst = FrameLoan::TELL_STUCK_AFTER;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	facts.told = true;
+	facts.sinceFirst = FrameLoan::TELL_STUCK_AFTER + 1h;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// The same with a run or two made before it stopped settling.
+	facts = ForceFacts{ .sinceFirst = FrameLoan::TELL_STUCK_AFTER, .forced = 1, .sinceForced = FrameLoan::FORCE_EVERY, .steady = 0s };
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	// Settled after the word: the runs left are still made.
+	facts.told = true;
+	facts.steady = FrameLoan::STATE_STEADY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// The deadline waits on a seat, the ground and a menu as the runs do.
+	facts = ForceFacts{ .sinceFirst = FrameLoan::TELL_STUCK_AFTER, .otherSeat = true };
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.otherSeat = false;
+	facts.menu = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.menu = false;
+	facts.offGround = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.offGround = false;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	// Later than the runs' own word would come if they settled (MAX_FORCES spaced FORCE_EVERY after SEND_OUT_LIMIT).
+	static_assert(FrameLoan::TELL_STUCK_AFTER >= FrameLoan::SEND_OUT_LIMIT + FrameLoan::FORCE_EVERY * FrameLoan::MAX_FORCES);
+}
