@@ -321,6 +321,7 @@ namespace RemotePlayers
 
 		std::uint32_t settleCapped = 0;  // stand-ins disabled at DeferredDelete's cap, the engine not done with their 3D
 		std::uint32_t rebuildsIn = 0;    // rebuilds we asked for whose new 3D came
+		std::uint32_t goneWithCell = 0;  // graveyard entries the engine unloaded with their cell before we were done with them
 
 		// A rebuild we asked for came in: its new root, how long it took (compare root= on the Drop3D lines).
 		void SayRebuildIn(std::uint32_t a_player, RE::TESObjectREFR* a_ref, const DeferredDelete::Root& a_root, Clock::time_point a_now, std::string_view a_where)
@@ -328,6 +329,25 @@ namespace RemotePlayers
 			++rebuildsIn;
 			REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D came in{}: root={:X}, {} ms after it was asked for", a_player, a_ref->GetFormID(), a_where,
 				a_root.root, a_root.rebuildAt ? std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *a_root.rebuildAt).count() : -1);
+		}
+
+		// A stand-in's 3D this frame: its root (DeferredDelete::See), and its tree while a rebuild of ours is on its way or
+		// settling (SeeTree: the engine rebuilds part of the tree under the same root). The tree is walked on the main thread
+		// only (the flush before a save may run on the load's thread: there the root alone, and the cap). Says the rebuild's
+		// coming in.
+		void See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
+		{
+			const auto root = a_ref->Get3D();
+			bool       came = DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now);
+			if (!came && root && MainThread::IsMain() && DeferredDelete::WatchTree(a_root, a_now)) {
+				std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
+				bool                                             capped = false;
+				const auto                                       count = Drop3D::Nodes(root, nodes, capped);
+				came = DeferredDelete::SeeTree(a_root, std::span<const std::uintptr_t>(nodes.data(), count), a_now);
+			}
+			if (came) {
+				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where);
+			}
 		}
 
 		// Whether the engine is done with the reference's 3D, so it may be disabled now: a stand-in's watched on from when it
@@ -341,9 +361,7 @@ namespace RemotePlayers
 				return DeferredDelete::Safe(root != nullptr, a_now - a_grave.spawnedAt);
 			}
 			auto& watched = *a_grave.root3D;
-			if (DeferredDelete::See(watched, reinterpret_cast<std::uintptr_t>(root), a_now)) {
-				SayRebuildIn(a_grave.player, a_ref, watched, a_now, " (on its way out)");
-			}
+			See3D(watched, a_grave.player, a_ref, a_now, " (on its way out)");
 			// Its cell gone or going (not one on its way in): its state byte, read as the stand-in range check reads it.
 			const auto cell = a_ref->GetParentCell();
 			const bool cellLetGo = !cell || StandInRange::LetGo(static_cast<StandInRange::CellState>(std::to_underlying(cell->cellState)));
@@ -1905,7 +1923,11 @@ namespace RemotePlayers
 			}
 			Drop3D::Note(Drop3DJournal::What::kRebuild, a_actor, a_player.id,
 				a_player.root3D.rebuildAt ? std::optional{ a_now - *a_player.root3D.rebuildAt } : std::nullopt);
-			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now);
+			// Its nodes as we ask, so its rebuild is seen when it comes under the same root (DeferredDelete::SeeTree).
+			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
+			bool                                             capped = false;
+			const auto                                       count = Drop3D::Nodes(a_actor->Get3D(), nodes, capped);
+			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now, std::span<const std::uintptr_t>(nodes.data(), count));
 			Face::Rebuild(a_actor);
 		}
 
@@ -3864,6 +3886,15 @@ namespace RemotePlayers
 		std::erase_if(graveyard, [&](Grave& a_grave) {
 			const auto actor = a_grave.actor.get();
 			if (!actor) {
+				// The engine took it out with its cell (a door, a coc, a fast travel) while it waited: unloaded the engine's own
+				// way, its 3D with it, as any reference in a cell that goes; nothing is left for us to disable or delete. Said,
+				// and counted: a rebuild of ours still on its way then went with the engine's unload too.
+				++goneWithCell;
+				REX::INFO("RemotePlayers: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); the engine unloaded it its own way, "
+						  "nothing left to do",
+					a_grave.player, a_grave.root3D ? "stand-in" : "frame copy or light", a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it",
+					std::chrono::duration_cast<std::chrono::milliseconds>(now - a_grave.buriedAt).count(),
+					a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, now) ? ", a rebuild we asked for still on its way" : "");
 				LetGoOfLost(a_grave.id);
 				Release(a_grave, nullptr);
 				return true;
@@ -4156,9 +4187,7 @@ namespace RemotePlayers
 				remote.root3D = {};
 			}
 			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
-			if (DeferredDelete::See(remote.root3D, reinterpret_cast<std::uintptr_t>(actor->Get3D()), now)) {
-				SayRebuildIn(remote.id, actor, remote.root3D, now, "");
-			}
+			See3D(remote.root3D, remote.id, actor, now, "");
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a
@@ -4435,8 +4464,8 @@ namespace RemotePlayers
 				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
 					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
 			}
-			if (settleCapped || rebuildsIn) {
-				out += std::format(" rebuildsIn={} settleCapped={}", rebuildsIn, settleCapped);
+			if (settleCapped || rebuildsIn || goneWithCell) {
+				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={}", rebuildsIn, settleCapped, goneWithCell);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {

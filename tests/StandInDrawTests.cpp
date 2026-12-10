@@ -412,6 +412,7 @@ namespace
 		std::vector<Clock::time_point> retries;
 		std::vector<Clock::time_point> capped;
 		int                            rebuilds = 0;
+		std::vector<Clock::time_point> rebuildTimes;
 		int                            movedOn = 0;
 		int                            gaveUp = 0;
 		int                            other = 0;  // said, seen again, apart
@@ -437,6 +438,7 @@ namespace
 				break;
 			case Then::kRebuild:
 				++a_run.rebuilds;
+				a_run.rebuildTimes.push_back(t);
 				break;
 			case Then::kMovedOn:
 				++a_run.movedOn;
@@ -585,6 +587,51 @@ TEST("StandInDraw: walked more than MOVED_ON from where it began, what was tried
 	CHECK(Frame(other, elsewhere, t0 + 40s) == Then::kApart);
 }
 
+TEST("StandInDraw: a new spell after moving on begins with a rebuild, their own look again, not plain (rig batch 2)")
+{
+	// Live: left at a fade spot (the last stand-in plain, the retries' stand-ins plain and not rebuilt), moved on: the new
+	// spell began "fresh=1/2 rebuilt=true", placed a fresh one at once, and the friend stayed the plain default settler.
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 100s, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(run.gaveUp == 1);
+	CHECK(run.retries.size() == 1u);  // the stand-in standing was placed by a retry: not rebuilt
+	CHECK(track.plain);
+	CHECK(track.rebuilt);
+	CHECK(Frame(track, FadedAt(Off(SPOT_A, 650.0f)), t0 + 100s) == Then::kMovedOn);
+	CHECK(!track.plain);    // their own look again
+	CHECK(!track.rebuilt);  // the new spell's first step is the rebuild
+	Run next;
+	RunFor(next, track, t0 + 101s, 30s, [](auto) { return FadedAt(Off(SPOT_A, 650.0f)); });
+	CHECK(next.rebuilds >= 1);
+	CHECK(!next.rebuildTimes.empty() && (next.fresh.empty() || next.rebuildTimes.front() < next.fresh.front()));
+	// plain kept when a plain stand-in was what was seen where the spell began
+	Track seenPlain;
+	Placed(seenPlain);
+	Run first;
+	RunFor(first, seenPlain, t0, 25s, [](auto) { return FadedAt(SPOT_A); });  // placed again, then plain
+	CHECK(seenPlain.plain);
+	auto seen = Seen();
+	seen.located = true;
+	seen.at = SPOT_A;
+	RunFor(first, seenPlain, t0 + 25s, 5s, [&](auto) { return seen; });
+	CHECK(first.other == 1);  // shown again
+	CHECK(seenPlain.plain);
+}
+
+TEST("StandInDraw: rebuilds have their own hourly budget; out of it, the step goes straight to a fresh stand-in")
+{
+	Track track;
+	for (int i = 0; i < FRESH_MOST; ++i) {
+		CHECK(Spend(track.rebuilds, t0 + std::chrono::seconds(i)));
+	}
+	Placed(track);
+	CHECK(Frame(track, FadedAt(SPOT_A), t0 + 1min) == Then::kNothing);
+	CHECK(Frame(track, FadedAt(SPOT_A), t0 + 1min + DRAW_WAIT) == Then::kReplace);  // no rebuild: none left this hour
+	CHECK(Spend(track.rebuilds, t0 + 1h));                                          // the oldest aged out
+}
+
 TEST("StandInDraw: moving on keeps the unseen wait running and a rebuild's \"shown again\"")
 {
 	// running while unseen, 200 units a second: across the MOVED_ON line every few seconds, still rebuilt after DRAW_WAIT
@@ -625,7 +672,7 @@ TEST("StandInDraw: a friend pacing across the MOVED_ON line, or between two fade
 		CHECK(WithinBudget(run.fresh));
 		CHECK(run.fresh.size() <= static_cast<std::size_t>(3 * FRESH_MOST));
 		CHECK(Within(run.capped, t0, FRESH_WINDOW) == 1);
-		CHECK(run.rebuilds <= static_cast<int>(run.fresh.size()) + 1);  // one for each stand-in at most
+		CHECK(WithinBudget(run.rebuildTimes));  // rebuilds on a budget of their own: each spell begins with one
 	}
 	// two spots 700 apart, five minutes at each, for three hours
 	{
@@ -638,7 +685,7 @@ TEST("StandInDraw: a friend pacing across the MOVED_ON line, or between two fade
 		CHECK(WithinBudget(run.fresh));
 		CHECK(run.fresh.size() <= static_cast<std::size_t>(3 * FRESH_MOST));
 		CHECK(Within(run.capped, t0, FRESH_WINDOW) == 1);
-		CHECK(run.rebuilds <= static_cast<int>(run.fresh.size()) + 1);
+		CHECK(WithinBudget(run.rebuildTimes));
 	}
 }
 

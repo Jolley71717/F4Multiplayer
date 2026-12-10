@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <vector>
 
 // When a stand-in may be deleted. Deleting a reference whose 3D is still being loaded crashes the
 // game when the loader thread finishes (it builds the animation graph of a freed actor), so a
@@ -32,9 +35,58 @@ namespace DeferredDelete
 		Clock::time_point                since{};   // ... since when
 		std::optional<Clock::time_point> rebuildAt;      // when we last asked the engine to build its 3D again
 		std::uintptr_t                   rootAtRebuild = 0;  // ... and the root it had then
-		bool                             rebuildIn = false;  // a new root came since that rebuild was asked
+		bool                             rebuildIn = false;  // a new root came since that rebuild was asked, or its tree was replaced under it
 		bool                             had3D = false;      // it has had a 3D: none now is one dropped, not one still to come
+		std::vector<std::uintptr_t>      treeAtRebuild;      // its nodes as that rebuild was asked, sorted
+		std::uint64_t                    tree = 0;           // its nodes as last watched (TreeSign), while WatchTree
 	};
+
+	// The rebuild under the same root. On the rig (rig batch 2) every Reset3D we asked for kept the root and rebuilt part of the
+	// tree under it, 22-29 of 67-69 nodes new, so a watch on the root never saw it come and each stand-in waited the full cap.
+	// Its tree is watched instead while a rebuild is on its way, and a little after: a rebuild came once at least REPLACED of
+	// the nodes it had are gone and REPLACED of those it has are new (both: one put on or taken off is not a rebuild), and is
+	// settled once the tree has stood SETTLE unchanged.
+	constexpr double REPLACED = 0.1;
+	constexpr auto   WATCH_AFTER = 3 * SETTLE;  // the tree is watched this long after its last change once the rebuild came
+	// A rebuild not seen this long after it was asked is taken as one that will not come (four caps; the rig's loads took
+	// 1-6.6 s): no longer waited for nor watched, so a stand-in rebuilt long before it goes is not held to the cap and said so.
+	constexpr auto STALE = 4 * MAX_WAIT;
+
+	// A tree's nodes in one number: any change of them changes it (as near as matters).
+	constexpr std::uint64_t TreeSign(std::span<const std::uintptr_t> a_nodes)
+	{
+		std::uint64_t sign = 0xCBF29CE484222325ull ^ a_nodes.size();
+		for (const auto node : a_nodes) {
+			sign = (sign ^ node) * 0x100000001B3ull;
+		}
+		return sign;
+	}
+
+	// Whether a_now replaced a_then (sorted): REPLACED of a_then's nodes gone and REPLACED of a_now's new.
+	inline bool Replaced(const std::vector<std::uintptr_t>& a_then, std::span<const std::uintptr_t> a_now)
+	{
+		if (a_then.empty() || a_now.empty()) {
+			return false;
+		}
+		std::vector<std::uintptr_t> now(a_now.begin(), a_now.end());
+		std::ranges::sort(now);
+		std::size_t common = 0;
+		for (std::size_t i = 0, j = 0; i < a_then.size() && j < now.size();) {
+			if (a_then[i] == now[j]) {
+				++common;
+				++i;
+				++j;
+			} else if (a_then[i] < now[j]) {
+				++i;
+			} else {
+				++j;
+			}
+		}
+		const auto gone = a_then.size() - common;
+		const auto added = now.size() - common;
+		return static_cast<double>(gone) >= REPLACED * static_cast<double>(a_then.size()) && static_cast<double>(added) >= REPLACED * static_cast<double>(now.size()) &&
+		       gone > 0 && added > 0;
+	}
 
 	// Its root this frame (0: none). True when this is the frame a rebuild we asked for came in (its new root seen first).
 	constexpr bool See(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
@@ -59,20 +111,50 @@ namespace DeferredDelete
 		return false;
 	}
 
-	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask).
-	constexpr void AskedRebuild(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
+	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask; a_tree: its nodes, Drop3D::Nodes).
+	inline void AskedRebuild(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now, std::span<const std::uintptr_t> a_tree = {})
 	{
 		See(a_root, a_now3D, a_now);
 		a_root.rebuildAt = a_now;
 		a_root.rootAtRebuild = a_now3D;
 		a_root.rebuildIn = false;
+		a_root.treeAtRebuild.assign(a_tree.begin(), a_tree.end());
+		std::ranges::sort(a_root.treeAtRebuild);
+		a_root.tree = TreeSign(a_tree);
 	}
 
-	// Whether a rebuild we asked for is still on its way: no new root since. Not bounded here (once, MAX_WAIT after it was
-	// asked, and a stand-in buried then went at once, unsaid): Settled's cap, from the burial, bounds the wait and says so.
-	constexpr bool RebuildPending(const Root& a_root, [[maybe_unused]] Root::Clock::time_point a_now)
+	// Whether its tree is to be watched this frame (SeeTree): a rebuild of ours on its way, or come and not yet WATCH_AFTER
+	// unchanged.
+	constexpr bool WatchTree(const Root& a_root, Root::Clock::time_point a_now)
 	{
-		return a_root.rebuildAt && !a_root.rebuildIn;
+		if (!a_root.rebuildAt || a_root.root == 0) {
+			return false;
+		}
+		return a_root.rebuildIn ? a_now - a_root.since < WATCH_AFTER : a_now - *a_root.rebuildAt < STALE;
+	}
+
+	// Its tree this frame (a_nodes, under the root See was given), while WatchTree. True when this is the frame a rebuild we
+	// asked for came in under the same root (Replaced). A change of the tree is a change of the 3D: SETTLE starts again.
+	inline bool SeeTree(Root& a_root, std::span<const std::uintptr_t> a_nodes, Root::Clock::time_point a_now)
+	{
+		const auto sign = TreeSign(a_nodes);
+		if (sign != a_root.tree) {
+			a_root.tree = sign;
+			a_root.since = a_now;
+		}
+		if (!a_root.rebuildAt || a_root.rebuildIn || !Replaced(a_root.treeAtRebuild, a_nodes)) {
+			return false;
+		}
+		a_root.rebuildIn = true;
+		a_root.treeAtRebuild.clear();
+		return true;
+	}
+
+	// Whether a rebuild we asked for is still on its way: no new root or replaced tree since, and asked less than STALE ago.
+	// Settled's cap, from the burial, bounds the wait on one and says so.
+	constexpr bool RebuildPending(const Root& a_root, Root::Clock::time_point a_now)
+	{
+		return a_root.rebuildAt && !a_root.rebuildIn && a_now - *a_root.rebuildAt < STALE;
 	}
 
 	enum class Settle

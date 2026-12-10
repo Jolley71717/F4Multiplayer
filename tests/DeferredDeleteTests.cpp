@@ -2,6 +2,8 @@
 #include "game/DeferredDelete.h"
 #include "game/StandInRange.h"
 
+#include <vector>
+
 using namespace std::chrono_literals;
 
 TEST("deferred delete: a stand-in with its 3D loaded can go at once")
@@ -211,4 +213,98 @@ TEST("deferred delete: only a cell gone or going is let go of; one on its way in
 	const bool attaching = StandInRange::LetGo(CellState::kAttaching);
 	CHECK(DeferredDelete::Settled(root, attaching, r0, r0 + 6s, r0 + 7s) == Settle::kWait);
 	CHECK(DeferredDelete::Settled(root, attaching, r0, r0 + 6s, r0 + 6s + DeferredDelete::MAX_WAIT) == Settle::kCapped);
+}
+
+namespace
+{
+	// A stand-in's tree: the root, then a_count nodes from a_first on (0x200 apart, as a NiNode's size would have them).
+	std::vector<std::uintptr_t> TreeOf(std::uintptr_t a_root, std::uintptr_t a_first, std::size_t a_count)
+	{
+		std::vector<std::uintptr_t> tree{ a_root };
+		for (std::size_t i = 0; i < a_count; ++i) {
+			tree.push_back(a_first + i * 0x200);
+		}
+		return tree;
+	}
+
+	// a_tree with its last a_replaced nodes put at new addresses.
+	std::vector<std::uintptr_t> Rebuilt(std::vector<std::uintptr_t> a_tree, std::size_t a_replaced)
+	{
+		for (std::size_t i = a_tree.size() - a_replaced; i < a_tree.size(); ++i) {
+			a_tree[i] = 0x1A7F0000000 + i * 0x200;
+		}
+		return a_tree;
+	}
+}
+
+TEST("deferred delete: a rebuild that replaces part of the tree under the same root is seen, and settles (rig batch 2)")
+{
+	// Live: every Reset3D kept the root and built 22-29 of 67-69 nodes anew; watching the root alone, each waited the cap.
+	using DeferredDelete::Settle;
+	const auto before = TreeOf(OLD_ROOT, 0x1A7E9F00000, 67);
+	DeferredDelete::Root root;
+	DeferredDelete::See(root, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0 + 5s, before);
+	CHECK(DeferredDelete::WatchTree(root, r0 + 5s));
+	CHECK(!DeferredDelete::SeeTree(root, before, r0 + 6s));  // not yet
+	CHECK(DeferredDelete::RebuildPending(root, r0 + 6s));
+	const auto after = Rebuilt(before, 25);
+	CHECK(!DeferredDelete::See(root, OLD_ROOT, r0 + 7s));  // the root is the same
+	CHECK(DeferredDelete::SeeTree(root, after, r0 + 7s));   // ... the tree is not: it came in
+	CHECK(!DeferredDelete::RebuildPending(root, r0 + 7s));
+	CHECK(!DeferredDelete::SeeTree(root, after, r0 + 7s + 100ms));  // said once
+	const auto buried = r0 + 7s;
+	CHECK(DeferredDelete::Settled(root, false, r0, buried, r0 + 7s + 500ms) == Settle::kWait);
+	// a part still coming (its head, say): the settle starts again from it
+	auto head = after;
+	head.push_back(0x1A7F1000000);
+	CHECK(DeferredDelete::WatchTree(root, r0 + 7s + 800ms));
+	CHECK(!DeferredDelete::SeeTree(root, head, r0 + 7s + 800ms));
+	CHECK(DeferredDelete::Settled(root, false, r0, buried, r0 + 8s + 500ms) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(root, false, r0, buried, r0 + 7s + 800ms + DeferredDelete::SETTLE) == Settle::kSettled);
+	// watched a while after, then not
+	CHECK(!DeferredDelete::WatchTree(root, r0 + 7s + 800ms + DeferredDelete::WATCH_AFTER));
+}
+
+TEST("deferred delete: a small change of the tree is not a rebuild; a rebuild seen for none settles at the cap")
+{
+	using DeferredDelete::Settle;
+	const auto before = TreeOf(OLD_ROOT, 0x1A7E9F00000, 67);
+	DeferredDelete::Root root;
+	DeferredDelete::See(root, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0, before);
+	auto worn = before;
+	worn.push_back(0x1A7F2000000);  // something put on: new nodes, none gone
+	worn.push_back(0x1A7F2000200);
+	CHECK(!DeferredDelete::SeeTree(root, worn, r0 + 1s));
+	CHECK(!DeferredDelete::SeeTree(root, Rebuilt(before, 4), r0 + 2s));  // 4 of 68 swapped: under REPLACED
+	CHECK(DeferredDelete::RebuildPending(root, r0 + 2s));
+	CHECK(DeferredDelete::Settled(root, false, r0 - 1min, r0 + 2s, r0 + 2s + DeferredDelete::MAX_WAIT) == Settle::kCapped);
+	// the walk capped at the journal's 160: 24 of 160 new still counts
+	const auto big = TreeOf(OLD_ROOT, 0x1A7E9F00000, 159);
+	DeferredDelete::Root large;
+	DeferredDelete::See(large, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(large, OLD_ROOT, r0, big);
+	CHECK(DeferredDelete::SeeTree(large, Rebuilt(big, 24), r0 + 3s));
+}
+
+TEST("deferred delete: a rebuild not seen STALE after it was asked is no longer waited for, nor its tree watched")
+{
+	using DeferredDelete::Settle;
+	const auto before = TreeOf(OLD_ROOT, 0x1A7E9F00000, 67);
+	DeferredDelete::Root root;
+	DeferredDelete::See(root, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0, before);
+	CHECK(DeferredDelete::WatchTree(root, r0 + DeferredDelete::STALE - 1s));
+	CHECK(!DeferredDelete::WatchTree(root, r0 + DeferredDelete::STALE));
+	CHECK(!DeferredDelete::RebuildPending(root, r0 + DeferredDelete::STALE));
+	// buried long after: settled as any 3D standing unchanged, no cap
+	CHECK(DeferredDelete::Settled(root, false, r0, r0 + 2min, r0 + 2min) == Settle::kSettled);
+	// and none is watched without a rebuild of ours, or without a 3D
+	DeferredDelete::Root plain;
+	DeferredDelete::See(plain, OLD_ROOT, r0);
+	CHECK(!DeferredDelete::WatchTree(plain, r0));
+	DeferredDelete::Root gone;
+	DeferredDelete::AskedRebuild(gone, 0, r0, {});
+	CHECK(!DeferredDelete::WatchTree(gone, r0));
 }

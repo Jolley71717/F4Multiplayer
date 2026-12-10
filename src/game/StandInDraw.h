@@ -26,8 +26,9 @@
 // things a fresh stand-in takes over from the one before; then it is left as it is and said so, once, and while they stay near that
 // spot and unseen a fresh one is placed again every RETRY_AFTER. When none stands and placing one has failed, the next is placed
 // plain at once. Seen again for SEEN_HOLD without a break, moved on MOVED_ON from where it began, or well apart from us (APART),
-// it all starts over (a plain one stays plain for that friend until the next load or a new look). Every fresh stand-in placed
-// here comes from one budget per friend, FRESH_MOST an hour, that only a load or a new look refills.
+// it all starts over, from a rebuild (a plain one stays plain for that friend until the next load or a new look, or until they
+// move on or apart). Every fresh stand-in placed here comes from one budget per friend, FRESH_MOST an hour, that only a load or
+// a new look refills; the rebuilds from another like it.
 namespace StandInDraw
 {
 	using Clock = std::chrono::steady_clock;
@@ -205,6 +206,33 @@ namespace StandInDraw
 		kSeenAgain     // seen after any of the above: said once
 	};
 
+	// The newest FRESH_MOST times something was done, over every spell: at most that many in any FRESH_WINDOW.
+	struct Budget
+	{
+		std::array<Clock::time_point, FRESH_MOST> times{};
+		std::uint32_t                             count = 0;  // ever: times[count % FRESH_MOST] is the oldest once full
+	};
+
+	constexpr int InWindow(const Budget& a_budget, Clock::time_point a_now)
+	{
+		const auto kept = a_budget.count < static_cast<std::uint32_t>(FRESH_MOST) ? a_budget.count : static_cast<std::uint32_t>(FRESH_MOST);
+		int        in = 0;
+		for (std::uint32_t i = 0; i < kept; ++i) {
+			in += a_now - a_budget.times[i] < FRESH_WINDOW ? 1 : 0;
+		}
+		return in;
+	}
+
+	constexpr bool Spend(Budget& a_budget, Clock::time_point a_now)
+	{
+		if (InWindow(a_budget, a_now) >= FRESH_MOST) {
+			return false;
+		}
+		a_budget.times[a_budget.count % FRESH_MOST] = a_now;
+		++a_budget.count;
+		return true;
+	}
+
 	// What is kept of one friend from frame to frame.
 	struct Track
 	{
@@ -225,30 +253,26 @@ namespace StandInDraw
 		bool              spotSet = false;  // where they were as the spell began (their own position, our space)
 		Spot              spot{};
 		// The fresh stand-ins this watch placed, the newest FRESH_MOST, over every spell: the budget. Only Afresh empties it.
-		std::array<Clock::time_point, FRESH_MOST> freshTimes{};
-		std::uint32_t                             freshCount = 0;  // ever: freshTimes[freshCount % FRESH_MOST] is the oldest once full
+		Budget                                    fresh;
 		bool                                      capSaid = false;  // over budget was said: not again until one is placed
+		// The rebuilds this watch asked for, on a budget of their own like it: each new spell (seen again, moved on, apart)
+		// begins with one, and a friend pacing between fade spots would otherwise have one asked on every pass. Out of it,
+		// the step is skipped.
+		Budget rebuilds;
 	};
 
 	// Fresh stand-ins placed by this watch in the FRESH_WINDOW up to a_now.
 	constexpr int FreshInWindow(const Track& a_track, Clock::time_point a_now)
 	{
-		const auto kept = a_track.freshCount < static_cast<std::uint32_t>(FRESH_MOST) ? a_track.freshCount : static_cast<std::uint32_t>(FRESH_MOST);
-		int        in = 0;
-		for (std::uint32_t i = 0; i < kept; ++i) {
-			in += a_now - a_track.freshTimes[i] < FRESH_WINDOW ? 1 : 0;
-		}
-		return in;
+		return InWindow(a_track.fresh, a_now);
 	}
 
 	// One fresh stand-in from the budget, if there is one left.
 	constexpr bool Spend(Track& a_track, Clock::time_point a_now)
 	{
-		if (FreshInWindow(a_track, a_now) >= FRESH_MOST) {
+		if (!Spend(a_track.fresh, a_now)) {
 			return false;
 		}
-		a_track.freshTimes[a_track.freshCount % FRESH_MOST] = a_now;
-		++a_track.freshCount;
 		a_track.capSaid = false;
 		return true;
 	}
@@ -263,8 +287,8 @@ namespace StandInDraw
 		return Then::kCapped;
 	}
 
-	// What was tried in this spell is forgotten (seen again, moved on, apart): the steps may be taken again. The budget is not
-	// refilled.
+	// What was tried in this spell is forgotten (seen again, moved on, apart): the steps may be taken again, from the rebuild
+	// (the stand-in standing was asked once, or placed by a retry, in a spell that is over). The budgets are not refilled.
 	constexpr void Forget(Track& a_track)
 	{
 		a_track.said = false;
@@ -272,6 +296,7 @@ namespace StandInDraw
 		a_track.gaveUp = false;
 		a_track.retries = 0;
 		a_track.spotSet = false;
+		a_track.rebuilt = false;
 	}
 
 	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD. One
@@ -295,12 +320,12 @@ namespace StandInDraw
 	// load or a new look from them refills it.
 	constexpr void Restart(Track& a_track)
 	{
-		const auto times = a_track.freshTimes;
-		const auto count = a_track.freshCount;
+		const auto fresh = a_track.fresh;
+		const auto rebuilds = a_track.rebuilds;
 		const auto capSaid = a_track.capSaid;
 		a_track = {};
-		a_track.freshTimes = times;
-		a_track.freshCount = count;
+		a_track.fresh = fresh;
+		a_track.rebuilds = rebuilds;
 		a_track.capSaid = capSaid;
 	}
 
@@ -315,6 +340,7 @@ namespace StandInDraw
 		// Well apart after fresh stand-ins were tried: forgotten, so a friend left unseen at one spot is tried afresh elsewhere.
 		if (a_facts.apart && (a_track.replaces > 0 || a_track.gaveUp)) {
 			Forget(a_track);
+			a_track.plain = false;  // not shown at a spot says nothing of their face or body: theirs again
 			a_track.acted = false;
 			a_track.unseen = false;
 			a_track.seeing = false;
@@ -322,10 +348,17 @@ namespace StandInDraw
 		}
 		// Moved on from where the spell began: forgotten (said only when fresh stand-ins were tried), and the next spell begins
 		// where they are now. The unseen wait runs on (a friend running while unseen is not given a new wait every MOVED_ON),
-		// and what was done is still owed its "shown again" (a rebuild, say).
+		// and what was done is still owed its "shown again" (a rebuild, say). Plain goes too: a plain stand-in placed at a spot
+		// where every stand-in fades proved nothing about their face or body data, and they stayed the default settler for the
+		// rest of the session (rig batch 2). Plain is kept only when it was seen where the spell began (seen again).
 		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
 			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
+			const bool rebuilt = a_track.rebuilt;
 			Forget(a_track);
+			a_track.plain = false;
+			if (!tried) {
+				a_track.rebuilt = rebuilt;  // nothing but a rebuild in it: the spell runs on, its next step the fresh stand-in
+			}
 			a_track.spotSet = true;
 			a_track.spot = a_facts.at;
 			return tried ? Then::kMovedOn : Then::kNothing;
@@ -384,9 +417,11 @@ namespace StandInDraw
 		}
 		if (!a_track.rebuilt) {
 			a_track.rebuilt = true;
-			a_track.unseenSince = a_now;  // the rebuild gets its own wait (LOAD_WAIT while the new 3D loads)
-			a_track.acted = true;
-			return Then::kRebuild;
+			if (Spend(a_track.rebuilds, a_now)) {  // out of the rebuilds' budget: straight on to a fresh one
+				a_track.unseenSince = a_now;        // the rebuild gets its own wait (LOAD_WAIT while the new 3D loads)
+				a_track.acted = true;
+				return Then::kRebuild;
+			}
 		}
 		if (a_track.replaces < MAX_REPLACES) {
 			if (!Spend(a_track, a_now)) {

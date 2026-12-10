@@ -20,37 +20,48 @@ namespace Drop3D
 		std::uint32_t rebuiltSameRoot = 0;  // ... with all of it new but the root at the old address
 		constexpr std::uint32_t LOG_MOST = 300;
 
-		// a_root's nodes, depth first, into a_entry (at most its capacity). Main thread: the engine changes the tree only there
-		// or in its jobs, which do not run while a frame of ours does.
 		template <std::size_t N>
 		void Walk(RE::NiAVObject* a_root, Drop3DJournal::Entry<N>& a_entry)
 		{
-			std::array<RE::NiAVObject*, 64> stack{};
-			std::size_t                     depth = 0;
-			stack[depth++] = a_root;
-			while (depth > 0) {
-				const auto object = stack[--depth];
-				if (a_entry.count >= N) {
-					a_entry.capped = true;
-					return;
-				}
-				a_entry.nodes[a_entry.count++] = reinterpret_cast<std::uintptr_t>(object);
-				const auto node = object->IsNode();
-				if (!node) {
+			bool capped = false;
+			a_entry.count = static_cast<std::uint16_t>(Nodes(a_root, a_entry.nodes, capped));
+			a_entry.capped = capped;
+		}
+	}
+
+	std::size_t Nodes(RE::NiAVObject* a_root, std::span<std::uintptr_t> a_out, bool& a_capped)
+	{
+		a_capped = false;
+		std::size_t count = 0;
+		if (!a_root) {
+			return 0;
+		}
+		std::array<RE::NiAVObject*, 64> stack{};
+		std::size_t                     depth = 0;
+		stack[depth++] = a_root;
+		while (depth > 0) {
+			const auto object = stack[--depth];
+			if (count >= a_out.size()) {
+				a_capped = true;
+				return count;
+			}
+			a_out[count++] = reinterpret_cast<std::uintptr_t>(object);
+			const auto node = object->IsNode();
+			if (!node) {
+				continue;
+			}
+			for (const auto& child : node->children) {  // the array runs to its capacity: empty slots are null
+				if (!child) {
 					continue;
 				}
-				for (const auto& child : node->children) {  // the array runs to its capacity: empty slots are null
-					if (!child) {
-						continue;
-					}
-					if (depth >= stack.size()) {
-						a_entry.capped = true;
-						continue;
-					}
-					stack[depth++] = child.get();
+				if (depth >= stack.size()) {
+					a_capped = true;
+					continue;
 				}
+				stack[depth++] = child.get();
 			}
 		}
+		return count;
 	}
 
 	void Note(Drop3DJournal::What a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_player, std::optional<std::chrono::steady_clock::duration> a_sinceRebuild)

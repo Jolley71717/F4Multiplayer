@@ -462,7 +462,9 @@
   stand-in standing there is nothing to rebuild: it is logged once with the reason, and when placing one failed the next is
   tried plain. Every step is a WARN line naming the way and what the engine shows (cell, 3D, cull, fade, scale, parts, distance,
   face copy), and so is "shown again", with the step that did it: the next report's log names the member. A plain stand-in
-  stays plain for that friend until a load, a new look from them, or a reconnect. Seen ends a spell only once seen
+  stays plain for that friend until a load, a new look from them, or a reconnect, unless they move on or apart from the spot
+  first: a plain one placed where every stand-in fades proved nothing of their data, and one rig run left a friend the default
+  settler for the rest of the session that way. Seen ends a spell only once seen
   `SEEN_HOLD` (3 s) without a break: a fresh stand-in fades in as it comes, and a friend standing where every stand-in then
   faded out again was seen for under a second each time, so the spell started over and a fresh one was placed every 12 s for as
   long as they stood there (six in the minute before a crash, 0.29.10, 3 players); now that takes two fresh ones, the last
@@ -476,7 +478,9 @@
   budget per friend, `FRESH_MOST` (10) in any hour, that nothing forgetting a spell refills, only a load or a new look from
   them: a friend pacing across the 600 line, or between two fade spots, would otherwise get a rebuild and a fresh stand-in or
   two on every pass, the old loop again. Over budget it is said once, then nothing until one may be placed again. Each step
-  is a WARN line, those placing one with the hour's count (`fresh stand-ins this hour n/10`). An
+  is a WARN line, those placing one with the hour's count (`fresh stand-ins this hour n/10`). Each new spell (seen again,
+  moved on after something was tried, apart) begins with a rebuild of the stand-in standing, even one placed by a retry;
+  rebuilds have an hourly budget of their own, the same 10, and out of it the step goes straight to a fresh stand-in. An
   invisibility effect on the friend (a
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
   `unseen=said/rebuilt/placed again/plain/left/seen again unseenRetried= unseenCapped= unseenMovedOn= unseenApart=`; dev `standin <actor>` shows how any actor is drawn, and
@@ -492,8 +496,15 @@
   travel) is not waited for, unless a rebuild of ours is on its way (nothing shows a detach cancels a queued load). A cell on
   its way in (loading, attach queued, attaching) keeps the wait. It is hidden meanwhile, and the whole wait is capped at
   `MAX_WAIT` from when it was buried (a rebuild that never comes, a 3D that keeps changing): a stand-in that goes at the cap
-  with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's new root is logged as
-  it comes (`rebuilt 3D came in: root=`, `rebuildsIn=`), to set against the `Drop3D:` lines. In 0.29.10 a stand-in asked
+  with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's coming in is logged
+  (`rebuilt 3D came in`, `rebuildsIn=`). The rebuild keeps the root: on the rig every `Reset3D` we asked for built 22-29 of
+  67-69 nodes anew under the old root, so the root alone never showed it and each such stand-in waited the cap. While a
+  rebuild is on its way (and `WATCH_AFTER`, 3 s, after its last change once it came) the stand-in's tree is walked each frame,
+  on the main thread: the rebuild came once `REPLACED` (10%) of the nodes it had are gone and 10% of those it has are new
+  (both: a piece put on or taken off is not a rebuild), and is settled once the tree has stood `SETTLE` unchanged. One not
+  seen `STALE` (60 s) after it was asked is no longer waited for. A stand-in still waiting when the engine unloads its cell
+  (a door, a coc, a fast travel) goes with the cell, the engine's own way: there is nothing left to disable, and it is said
+  (`went with its cell before we disabled it`, `goneWithCell=`). In 0.29.10 a stand-in asked
   to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
   an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
   submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine
@@ -504,7 +515,8 @@
   crash points at one of them, which, how long before and on which thread, or that none does (`drop3d:` in `net status`).
   A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
   rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
-  `rebuiltSameRoot=`). The rig saw every rebuilt stand-in wait the full 15 s, its new root never seen: this says which.
+  `rebuiltSameRoot=`); the rig's verdicts (`partly built again`, 40-47 of 67-69 the same) are what the tree watch above is
+  built on.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
