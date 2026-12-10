@@ -1421,6 +1421,7 @@ namespace RadiantSync
 		std::optional<Run> FollowedRunOf(std::uint32_t a_quest);           // below
 
 		RadiantRules::ShutStops shutStops;
+		std::map<std::uint32_t, Clock::time_point> reloadedAt;  // each friend's last load seen here (OnPlayerReloaded)
 		std::uint32_t           shutStopped = 0, shutStoppedDirect = 0, supersededStopped = 0;
 
 		// The runs our copy of the quest stands for (RadiantRules::SupersedesOld): the book's, and the one followed here
@@ -2759,14 +2760,16 @@ namespace RadiantSync
 					// and the old run's 255 would stop the copy standing for the new one). Stopped (its 255 first, where due)
 					// and theirs started after; or, where the copy here was paid already and the new start was paid too (the same
 					// run under a new number, finished), stopped and theirs turned down, never paid twice.
+					const auto reloaded = reloadedAt.find(run.origin);
+					const bool ownerReloaded = RadiantRules::OwnerReloadedLately(reloaded != reloadedAt.end() ? std::optional{ reloaded->second } : std::nullopt, Clock::now());
 					if (const auto superseded = RadiantRules::SupersededBy(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run,
-							QuestStageLayout::Done(quest), a_start.stages);
+							QuestStageLayout::Done(quest), a_start.stages, ownerReloaded);
 						superseded != RadiantRules::Superseded::kNo) {
 						++supersededStopped;
 						const auto why = std::format("our copy of player {}'s older run of it, over in their game", run.origin);
 						if (superseded == RadiantRules::Superseded::kPaid) {
 							StopTriggered(quest, why);
-							Decline(a_start.quest, run, "a run with its targets is finished here already (its reward paid)");
+							Decline(a_start.quest, run, ownerReloaded ? "a run with its targets is finished here already (its reward paid), and their game loaded a save just before this start" : "a run with its targets is finished here already (its reward paid)");
 						} else {
 							Replace(quest, a_start, run, why, StopsByTrigger(a_start.quest), false);
 						}
@@ -2786,7 +2789,6 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
-
 					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
 						// trigger, never turned off, left as it is), not by the console's stop alone, which would leave its actors.
@@ -3636,6 +3638,7 @@ namespace RadiantSync
 			return;
 		}
 		OwnerGone(a_playerId, "loaded a save", RadiantRules::RELOAD_GRACE);
+		reloadedAt[a_playerId] = Clock::now();  // a superseding cache job start within the grace may have lost its record (RadiantRules::PaidAlready)
 		if (const auto shared = book.Shared(); !shared.empty()) {
 			REX::INFO("RadiantSync: player {} loaded a save; our runs going and the stages done here of the {} run(s) shared are sent again", a_playerId, shared.size());
 		}
@@ -4051,6 +4054,7 @@ namespace RadiantSync
 		gaveWay.clear();
 		factions.Clear();
 		shutStops.Clear();
+		reloadedAt.clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -4064,7 +4068,8 @@ namespace RadiantSync
 		owed.clear();
 		fromOwner.clear();
 		factions.Clear();
-		shutStops.Clear();  // a friend's run the save shares again is sent again with its faction
+		shutStops.Clear();
+		reloadedAt.clear();  // a friend's run the save shares again is sent again with its faction
 		gaveWay.clear();
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();

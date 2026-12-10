@@ -1882,7 +1882,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
   onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
   The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
-  (its 150: `PaidAlready`), stopped and turned down, never paid twice. Our own run is left to the game: by the jobs' scripts, one finished at its
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one that comes within `RELOAD_GRACE` of the
+  owner's load while our copy was paid (`OwnerReloadedLately`): their load from before the 150 with no record of the run,
+  its trigger rolling it again under a new number without the 150, whose later 150 would pay this player again. Without a
+  load of theirs (the rig's race) it restarts. Our own run is left to the game: by the jobs' scripts, one finished at its
   150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
   console stops nothing (rig, at the second test).
   Known limits:

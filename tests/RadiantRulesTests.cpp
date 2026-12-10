@@ -3349,6 +3349,36 @@ TEST("radiants: the owner's next cache job run with the same fills is never join
 	CHECK(!PaidAlready(*FamilyOf(TRIGGERED_FILE, TRIGGERED[0]), paidHere, paidHere));
 }
 
+TEST("radiants: a superseding cache job start just after the owner's load is turned down where our copy was paid; without a load it restarts")
+{
+	using namespace std::chrono_literals;
+	using Time = std::chrono::steady_clock::time_point;
+	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	const Run                        older{ 1, 4 };
+	const Run                        newer{ 1, 5 };
+	const std::vector<Run>           here{ older };
+	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
+	const std::vector<std::uint16_t> rolledAgain{ 0, 10 };  // their trigger's roll after the load: no 150
+	const Time                       loaded{ 100s };
+	// The review's dupe: the owner loaded a save from before 150 with no record of run 4, and their trigger rolled it again
+	// as run 5 without its 150. Our copy was paid: turned down, never started for their later 150 to pay again.
+	CHECK(OwnerReloadedLately(loaded, loaded + 1s));
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(loaded, loaded + 1s)) == Superseded::kPaid);
+	CHECK(OwnerReloadedLately(loaded, loaded + RELOAD_GRACE));
+	// The rig's race, by the same stages but with no load of theirs: restarted.
+	CHECK(!OwnerReloadedLately(std::nullopt, loaded));
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(std::nullopt, loaded)) == Superseded::kRestart);
+	// A load long before (past the grace): restarted, as the race.
+	CHECK(!OwnerReloadedLately(loaded, loaded + RELOAD_GRACE + 1s));
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(loaded, loaded + RELOAD_GRACE + 1s)) == Superseded::kRestart);
+	// A time before the load (none such: steady clock) never counts.
+	CHECK(!OwnerReloadedLately(loaded, loaded - 1s));
+	// Just after a load, our copy not paid yet: restarted (nothing paid here twice).
+	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, rolledAgain, true) == Superseded::kRestart);
+	// Not superseding at all: the load changes nothing.
+	CHECK(SupersededBy(cache, here, true, newer, paidHere, rolledAgain, true) == Superseded::kNo);
+}
+
 TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a next run started between two looks gets its own")
 {
 	using Time = ShutStops::Time;

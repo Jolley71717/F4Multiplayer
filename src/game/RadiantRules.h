@@ -2115,13 +2115,17 @@ namespace RadiantRules
 	}
 
 	// Whether a friend's new run that supersedes our copy (SupersedesOld) is turned down rather than started: the copy here
-	// has its family's paying stage done (a_doneHere: the cache jobs' 150, RewardPlayer) and the new start has it done too
-	// (a_theirs: the same run sent again under a new number after their load, finished there). Started, its stages would
-	// pay the reward here a second time. A new run not yet paid there starts as any.
-	inline bool PaidAlready(const TriggerFamily& a_family, std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs)
+	// has its family's paying stage done (a_doneHere: the cache jobs' 150, RewardPlayer), and either the new start has it
+	// done too (a_theirs: the same run sent again under a new number after their load, finished there) or it comes within
+	// RELOAD_GRACE of the owner's load (a_ownerReloaded: OwnerReloadedLately). That second one is their load from before
+	// the 150 with no record of the run: their trigger rolls it again under a new number without its 150, and started here
+	// their later 150 would pay this player a second time. With no load of theirs (the rig's race: their run stopped and
+	// the next rolled at once) a new run not yet paid there starts as any.
+	inline bool PaidAlready(const TriggerFamily& a_family, std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs, bool a_ownerReloaded = false)
 	{
-		return a_family.paid != NO_STAGE && std::ranges::contains(a_doneHere, a_family.paid) && std::ranges::contains(a_theirs, a_family.paid);
+		return a_family.paid != NO_STAGE && std::ranges::contains(a_doneHere, a_family.paid) && (std::ranges::contains(a_theirs, a_family.paid) || a_ownerReloaded);
 	}
+
 	// What a friend's start meeting a running copy of the quest here (Book's kCompare) is, before its targets are compared:
 	// a new run superseding our copy of their older one (SupersedesOld), started after the copy stops, or turned down where
 	// paid already (PaidAlready); else compared by its targets as any (kCompare). Asked first, so a next run with the same
@@ -2134,12 +2138,12 @@ namespace RadiantRules
 	};
 
 	inline Superseded SupersededBy(const TriggerFamily* a_family, std::span<const Run> a_runsHere, bool a_ours, const Run& a_incoming,
-		std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs)
+		std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs, bool a_ownerReloaded = false)
 	{
 		if (!SupersedesOld(a_family, a_runsHere, a_ours, a_incoming)) {
 			return Superseded::kNo;
 		}
-		return PaidAlready(*a_family, a_doneHere, a_theirs) ? Superseded::kPaid : Superseded::kRestart;
+		return PaidAlready(*a_family, a_doneHere, a_theirs, a_ownerReloaded) ? Superseded::kPaid : Superseded::kRestart;
 	}
 	// The stops of followed runs at their owner's shutdown stage (StopsAtShutdown), by quest AND run: a next run of the
 	// quest, started here between two looks, has its own (its 255 is stopped for too), never taken for the last one's.
@@ -3312,6 +3316,13 @@ namespace RadiantRules
 	// A run its owner sent again within this of the word of their load is one they still have (Followed::OwnerGone).
 	inline constexpr auto RELOAD_GRACE = RELOAD_TOLD_EVERY + std::chrono::seconds(1);
 
+	// Whether a friend's start comes within RELOAD_GRACE of their last load seen here (a_reloadedAt: RadiantSync's
+	// OnPlayerReloaded; none if never): a cache job's superseding run then may be one their load took the record of away
+	// (PaidAlready).
+	inline bool OwnerReloadedLately(std::optional<std::chrono::steady_clock::time_point> a_reloadedAt, std::chrono::steady_clock::time_point a_now)
+	{
+		return a_reloadedAt && a_now >= *a_reloadedAt && a_now - *a_reloadedAt <= RELOAD_GRACE;
+	}
 	// A run's start sent again (its fills changed: an actor of the owner's shared since names itself by its spawn id)
 	// while an earlier send of it waits its turn here, or is being started: the newer fills replace the older, and the
 	// stages it brings join those that came meanwhile (each is set once anyway, Book::Accept). True when it is the same
