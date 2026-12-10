@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T05:50:30+00:00",
+ "updated": "2026-12-10T06:04:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4871,6 +4871,14 @@
    "stage": 7,
    "note": "",
    "pr": 286
+  },
+  {
+   "id": "ooafu",
+   "title": "Two bodies float above the Diamond City market boardwalk in all three games, unlisted by actors",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Seen once in the 3-player screenshot session; not yet looked into"
   },
   {
    "id": "otu0",
