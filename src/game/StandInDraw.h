@@ -22,7 +22,7 @@
 // (Actor::Reset3D, what LooksMenu does after editing a face), once; still not seen that wait later it is placed again; then placed
 // again plain: the default settler, without the copy of the base that wears their face and without their LooksMenu data, the two
 // things a fresh stand-in takes over from the one before; then it is left as it is and said so, once. When none stands and placing
-// one has failed, the next is placed plain at once. Seen again, it all starts over (a plain one stays plain for that friend until
+// one has failed, the next is placed plain at once. Seen again for SEEN_HOLD without a break, it all starts over (a plain one stays plain for that friend until
 // the next load or a new look from them).
 namespace StandInDraw
 {
@@ -37,6 +37,11 @@ namespace StandInDraw
 	constexpr auto LOAD_WAIT = std::chrono::seconds(15);
 	// Fresh stand-ins placed for one that stayed unseen, the last of them plain, before it is left alone.
 	constexpr int MAX_REPLACES = 2;
+	// Seen this long without a break, the spell is over (its replaces forgotten, "shown again" said). A fresh stand-in fades in
+	// as it comes, which is seen: a friend standing where the engine fades every actor out was seen for under a second after
+	// each fresh stand-in, the spell started over each time, and a fresh one was placed every 12 s for as long as they stood
+	// there (six in the minute before a crash, 0.29.10). Now that place takes two fresh stand-ins, the last plain, then is left.
+	constexpr auto SEEN_HOLD = std::chrono::seconds(3);
 	// Only a friend this near (by their newest state) is looked at: well inside the cells the engine draws and the distance it
 	// fades actors out at.
 	constexpr float NEAR = 2500.0f;
@@ -161,11 +166,14 @@ namespace StandInDraw
 		bool              acted = false;    // something was said or done in this spell
 		bool              had3D = false;    // last frame, the stand-in standing had its 3D
 		bool              hadCell = false;  // ... and stood in a cell the engine draws
+		bool              seeing = false;   // seen since seenSince, without a break
+		Clock::time_point seenSince{};
 	};
 
-	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen.
+	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD.
 	constexpr void Placed(Track& a_track)
 	{
+		a_track.seeing = false;
 		a_track.unseen = false;
 		a_track.rebuilt = false;
 		a_track.had3D = false;
@@ -188,10 +196,18 @@ namespace StandInDraw
 		a_track.hadCell = a_facts.placed && a_facts.cellDrawn;
 		if (!a_facts.wanted || (a_facts.placed && a_facts.busy)) {
 			a_track.unseen = false;  // not looked at: looked at afresh when they should be seen again
+			a_track.seeing = false;
 			return Then::kNothing;
 		}
 		if (WhyNot(a_facts) == Why::kSeen) {
 			a_track.unseen = false;
+			if (!a_track.seeing) {
+				a_track.seeing = true;
+				a_track.seenSince = a_now;
+			}
+			if (a_now - a_track.seenSince < SEEN_HOLD) {
+				return Then::kNothing;
+			}
 			a_track.said = false;
 			a_track.replaces = 0;
 			a_track.gaveUp = false;
@@ -201,6 +217,7 @@ namespace StandInDraw
 			}
 			return Then::kNothing;
 		}
+		a_track.seeing = false;
 		if (!a_track.unseen || changed) {
 			a_track.unseen = true;
 			a_track.unseenSince = a_now;

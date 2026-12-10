@@ -199,7 +199,8 @@ TEST("StandInDraw: a culled 3D is rebuilt after DRAW_WAIT; the new 3D loads in i
 	CHECK(Frame(once, Culled(), t0) == Then::kNothing);
 	CHECK(Frame(once, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
 	CHECK(Frame(once, No3D(), t0 + DRAW_WAIT + 100ms) == Then::kNothing);
-	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s) == Then::kSeenAgain);
+	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s) == Then::kNothing);  // seen: said once it has been for SEEN_HOLD
+	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s + SEEN_HOLD) == Then::kSeenAgain);
 }
 
 TEST("StandInDraw: every way of not being seen goes down the same steps")
@@ -238,8 +239,9 @@ TEST("StandInDraw: seen again, the spell is over; not wanted or in power armor, 
 	CHECK(Frame(track, No3D(), t0 + 2 * LOAD_WAIT) == Then::kReplace);
 	Placed(track);
 	// the fresh one is seen: replaces forgotten
-	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s) == Then::kSeenAgain);
-	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 2s) == Then::kNothing);  // said once
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 2s + SEEN_HOLD) == Then::kNothing);  // said once
 	CHECK(track.replaces == 0);
 	// seen, then not wanted a while (a load, far away), then unseen: the wait starts from when they are wanted again
 	auto t = t0 + 3 * LOAD_WAIT;
@@ -270,7 +272,8 @@ TEST("StandInDraw: none standing is said once; placing failed, the next is place
 	CHECK(!track.plain);
 	// one is placed and seen, then none again: said again
 	Placed(track);
-	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT) == Then::kSeenAgain);
+	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT + SEEN_HOLD) == Then::kSeenAgain);
 	CHECK(Frame(track, NoneStanding(), t0 + 22 * DRAW_WAIT) == Then::kNothing);
 	CHECK(Frame(track, NoneStanding(), t0 + 23 * DRAW_WAIT) == Then::kSay);
 
@@ -303,4 +306,76 @@ TEST("StandInDraw: a plain stand-in stays plain until a load or a new look")
 	Afresh(track);
 	CHECK(!track.plain);
 	CHECK(track.replaces == 0);
+}
+
+TEST("StandInDraw: a friend where every stand-in fades out after fading in gets two fresh ones, the last plain, then is left (0.29.10's loop)")
+{
+	// Live (0.29.10, 3 players): each fresh stand-in faded in (seen for under a second), then faded out where it stood; the
+	// spell started over each time it was seen, and a fresh one was placed every 12 s, six in the minute before a crash.
+	auto faded = Seen();
+	faded.fade = 0.0f;
+	auto fadingIn = Seen();
+	fadingIn.fade = 0.09f;
+	Track track;
+	Placed(track);
+	auto t = t0;
+	int  fresh = 0;
+	int  plain = 0;
+	int  gaveUp = 0;
+	int  seenAgain = 0;
+	for (int cycle = 0; cycle < 10; ++cycle) {
+		// faded in for 800 ms, then faded out for good
+		for (auto in = t; in < t + 800ms; in += 100ms) {
+			CHECK(Frame(track, fadingIn, in) == Then::kNothing);
+		}
+		auto out = t + 800ms;
+		bool placed = false;
+		for (; out < t + 800ms + 3 * DRAW_WAIT && !placed; out += 100ms) {
+			switch (Frame(track, faded, out)) {
+			case Then::kReplace:
+				++fresh;
+				placed = true;
+				break;
+			case Then::kPlain:
+				++plain;
+				placed = true;
+				break;
+			case Then::kGiveUp:
+				++gaveUp;
+				break;
+			case Then::kSeenAgain:
+				++seenAgain;
+				break;
+			default:
+				break;
+			}
+		}
+		if (placed) {
+			Placed(track);
+		}
+		t = out + 1s;  // a fresh one's 3D comes a second later
+	}
+	CHECK(fresh == 1);
+	CHECK(plain == 1);
+	CHECK(gaveUp == 1);
+	CHECK(seenAgain == 0);  // never seen long enough to be said seen again
+	CHECK(track.replaces == MAX_REPLACES);
+
+	// seen without a break for SEEN_HOLD, it is over: a later spell may place fresh ones again
+	CHECK(Frame(track, Seen(), t) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t + SEEN_HOLD - 1ms) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(track.replaces == 0);
+	// a break in the seeing starts the hold over
+	Track broken;
+	Placed(broken);
+	broken.replaces = 1;
+	broken.acted = true;
+	CHECK(Frame(broken, Seen(), t0) == Then::kNothing);
+	CHECK(Frame(broken, faded, t0 + 2s) == Then::kNothing);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms) == Then::kNothing);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms + SEEN_HOLD - 1ms) == Then::kNothing);
+	CHECK(broken.replaces == 1);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(broken.replaces == 0);
 }

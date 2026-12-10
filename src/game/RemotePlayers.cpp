@@ -2,6 +2,7 @@
 #include "game/ArmorFrames.h"
 #include "game/ClickWatch.h"
 #include "game/DeferredDelete.h"
+#include "game/Drop3D.h"
 #include "game/DownRules.h"
 #include "game/Downed.h"
 #include "game/Dialogue.h"
@@ -102,6 +103,7 @@ namespace RemotePlayers
 			bool                 faceFallback = false;  // their own head was given up here this session: the settler's face with their body shape
 			FaceWatch::StandIn   faceWatch;             // the stand-in's head, while it has their own
 			StandInDraw::Track   draw;                  // near us and shown or not, and what was tried (StandInDraw.h)
+			DeferredDelete::Root root3D;                // the stand-in's 3D as our frames see it, and a rebuild we asked for (DeferredDelete::Settled)
 			bool                 spawnFailed = false;   // placing a stand-in for them failed since one last stood
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
@@ -220,6 +222,9 @@ namespace RemotePlayers
 			// A frame whose stand-in is kept for the player's conversation while in it: it waits for the stand-in (hidden
 			// with it), instead of being disabled from under the actor held in it.
 			RE::ObjectRefHandle              wearer;
+			// A stand-in's 3D as it was watched while it stood (RemotePlayer::root3D), watched on here: it is disabled only once
+			// the engine is done with it (DeferredDelete::Settled). None for a light or frame (DeferredDelete::Safe).
+			std::optional<DeferredDelete::Root> root3D;
 		};
 		std::vector<Grave> graveyard;
 		std::uint32_t      flushedBeforeSave = 0;
@@ -263,6 +268,10 @@ namespace RemotePlayers
 
 		void Disable(Grave& a_grave, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
 		{
+			// Said and kept for the crash report first, with its nodes as they are (Drop3D.h).
+			const auto& root3D = a_grave.root3D;
+			Drop3D::Note(a_grave.puppet || root3D ? Drop3DJournal::What::kStandIn : Drop3DJournal::What::kFrame, a_ref, a_grave.player,
+				root3D && root3D->rebuildAt ? std::optional{ a_now - *root3D->rebuildAt } : std::nullopt);
 			Release(a_grave, a_ref);
 			FriendBot::BeforeRefGoes(a_ref);  // first: the disable frees its AI process, which the player's package may still name
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
@@ -309,6 +318,24 @@ namespace RemotePlayers
 			return true;
 		}
 
+		// Whether the engine is done with the reference's 3D, so it may be disabled now: a stand-in's watched on from when it
+		// stood (DeferredDelete::Settled: no rebuild of ours on its way, its root a second unchanged), a light's or frame's by
+		// whether its 3D is in (DeferredDelete::Safe). One a stand-in waits for is hidden meanwhile: it is not who they are any
+		// more, and a fresh one may stand beside it.
+		bool SafeToDisable(Grave& a_grave, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
+		{
+			const auto root = a_ref->Get3D();
+			if (!a_grave.root3D) {
+				return DeferredDelete::Safe(root != nullptr, a_now - a_grave.spawnedAt);
+			}
+			DeferredDelete::See(*a_grave.root3D, reinterpret_cast<std::uintptr_t>(root), a_now);
+			if (DeferredDelete::Settled(*a_grave.root3D, a_grave.spawnedAt, a_now)) {
+				return true;
+			}
+			Hide(a_ref);
+			return false;
+		}
+
 		// Disables the reference now if it is safe to, and leaves it to the graveyard to delete. One that has lost its
 		// cell already (the cells were cleared under it: a door, a coc, a fast travel) has its record dropped at once
 		// (see SaveGuard::ExcludeOurs), and again each frame while it waits (see Update).
@@ -325,7 +352,7 @@ namespace RemotePlayers
 			if (!ref->GetParentCell()) {
 				SaveGuard::ExcludeOurs(ref.get());
 			}
-			if (DeferredDelete::Safe(ref->Get3D() != nullptr, now - a_grave.spawnedAt) && !HeldForConversation(a_grave, ref.get(), now) &&
+			if (SafeToDisable(a_grave, ref.get(), now) && !HeldForConversation(a_grave, ref.get(), now) &&
 				!WaitsForWearer(a_grave, ref.get())) {
 				Disable(a_grave, ref.get(), now);
 			}
@@ -1812,7 +1839,12 @@ namespace RemotePlayers
 				// moves it any more.
 				Puppets::AllowAI(actor, 0ms);
 				Puppets::SetTarget(actor, { .position = actor->data.location, .heading = actor->data.angle.z });
-				Bury({ .actor = a_player.actor, .spawnedAt = a_player.range.spawnedAt, .puppet = a_player.registered, .puppetId = a_player.registeredId, .player = a_player.id });
+				Bury({ .actor = a_player.actor,
+					.spawnedAt = a_player.range.spawnedAt,
+					.puppet = a_player.registered,
+					.puppetId = a_player.registeredId,
+					.player = a_player.id,
+					.root3D = a_player.root3D });
 			} else if (a_player.registered) {
 				Puppets::Unregister(a_player.registered, a_player.registeredId);  // gone already
 			}
@@ -1820,6 +1852,21 @@ namespace RemotePlayers
 			a_player.registeredId = 0;
 			a_player.actor = {};
 			a_player.faceWatch = {};  // the next one is watched afresh
+			a_player.root3D = {};
+		}
+
+		// The stand-in is asked to build its 3D again (queued: the engine loads the new one in the background). Said and kept
+		// for the crash report with its old nodes (Drop3D.h), and remembered, so that it is not disabled while that load is on
+		// its way (DeferredDelete::Settled).
+		void AskRebuild(RemotePlayer& a_player, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (!a_actor) {
+				return;
+			}
+			Drop3D::Note(Drop3DJournal::What::kRebuild, a_actor, a_player.id,
+				a_player.root3D.rebuildAt ? std::optional{ a_now - *a_player.root3D.rebuildAt } : std::nullopt);
+			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now);
+			Face::Rebuild(a_actor);
 		}
 
 		// Before a save, what stays in the world through it, drawn as it is, and kept out of it all the same (see
@@ -2663,8 +2710,8 @@ namespace RemotePlayers
 				Release(a_grave, nullptr);
 				return true;
 			}
-			if (!a_grave.disabledAt && !DeferredDelete::Safe(ref->Get3D() != nullptr, now - a_grave.spawnedAt)) {
-				REX::INFO("SaveFlush: {} left alone, its 3D is still loading", RefTag::Of(ref.get()));
+			if (!a_grave.disabledAt && !SafeToDisable(a_grave, ref.get(), now)) {
+				REX::INFO("SaveFlush: {} left alone, its 3D is still loading or settling", RefTag::Of(ref.get()));
 				SaveGuard::Exclude(ref.get());
 				return false;
 			}
@@ -3555,9 +3602,9 @@ namespace RemotePlayers
 			}
 			const auto cell = a_actor->GetParentCell();
 			const auto root = a_actor->Get3D();
-			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={}", a_actor->GetFormID(),
+			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={}", a_actor->GetFormID(),
 				a_remote.draw.plain ? " plain" : "", cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? "" : " (not drawn)", root != nullptr, a_facts.culled, a_facts.fade, a_facts.scale,
-				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
+				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_facts.away, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
 				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu);
 		}
 
@@ -3612,7 +3659,7 @@ namespace RemotePlayers
 			case StandInDraw::Then::kRebuild:
 				++unseenRebuilds;
 				REX::WARN("RemotePlayers: player {} is near us and not shown: {}; asked the engine to build its 3D again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
-				Face::Rebuild(actor);
+				AskRebuild(a_remote, actor, a_now);
 				break;
 			case StandInDraw::Then::kReplace:
 				++unseenReplaced;
@@ -3737,7 +3784,7 @@ namespace RemotePlayers
 				SaveGuard::ExcludeOurs(actor.get());
 			}
 			if (!a_grave.disabledAt) {
-				if (!DeferredDelete::Safe(actor->Get3D() != nullptr, now - a_grave.spawnedAt) || HeldForConversation(a_grave, actor.get(), now) ||
+				if (!SafeToDisable(a_grave, actor.get(), now) || HeldForConversation(a_grave, actor.get(), now) ||
 					WaitsForWearer(a_grave, actor.get())) {
 					// A stand-in still standing (kept for the player's conversation, mostly) is kept calm like one in use:
 					// with its AI off, a fight on it would never end, and would keep us in combat while it waits.
@@ -4018,7 +4065,10 @@ namespace RemotePlayers
 				remote.spawnFailed = false;
 				remote.noStandIn = "";
 				StandInDraw::Placed(remote.draw);
+				remote.root3D = {};
 			}
+			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
+			DeferredDelete::See(remote.root3D, reinterpret_cast<std::uintptr_t>(actor->Get3D()), now);
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a
@@ -4033,7 +4083,7 @@ namespace RemotePlayers
 				switch (outcome.then) {
 				case FaceWatch::Then::kRebuild:
 					REX::INFO("RemotePlayers: player {} stand-in {:08X} loaded with no head on it; asked the engine to build its 3D again", remote.id, actor->GetFormID());
-					Face::Rebuild(actor);
+					AskRebuild(remote, actor, now);
 					break;
 				case FaceWatch::Then::kGiveUp:
 					Face::GaveUp(remote.id, outcome.why == FaceWatch::Why::kOurs);

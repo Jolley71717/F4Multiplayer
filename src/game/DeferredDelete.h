@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 
 // When a stand-in may be deleted. Deleting a reference whose 3D is still being loaded crashes the
@@ -13,6 +14,71 @@ namespace DeferredDelete
 	constexpr bool Safe(bool a_has3D, std::chrono::steady_clock::duration a_sinceSpawn)
 	{
 		return a_has3D || a_sinceSpawn >= MAX_WAIT;
+	}
+
+	// A stand-in's 3D as our frames see it, so that it is disabled only once the engine is done with it (Settled). Having a 3D
+	// is not enough: a rebuild we asked for (Actor::Reset3D, queued) loads its new 3D in the background while the old one is
+	// still there, and a 3D that has only just come is still being finished (its head built, its graph set up). The stand-in
+	// asked to rebuild a faded-out 3D and replaced five seconds later (StandInDraw.h) was disabled with that load possibly
+	// still on its way, six times in the minute before a crash on a job thread that walked a freed node of an actor's 3D
+	// (0.29.10, Fallout4.exe+0x4E5EBA). Addresses only: nothing here is ever dereferenced.
+	constexpr auto SETTLE = std::chrono::seconds(1);  // a root this long unchanged is settled
+
+	struct Root
+	{
+		using Clock = std::chrono::steady_clock;
+
+		std::uintptr_t                   root = 0;  // its root as last seen (0: none)
+		Clock::time_point                since{};   // ... since when
+		std::optional<Clock::time_point> rebuildAt;      // when we last asked the engine to build its 3D again
+		std::uintptr_t                   rootAtRebuild = 0;  // ... and the root it had then
+		bool                             rebuildIn = false;  // a new root came since that rebuild was asked
+	};
+
+	// Its root this frame (0: none).
+	constexpr void See(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
+	{
+		if (a_now3D == a_root.root) {
+			return;
+		}
+		a_root.root = a_now3D;
+		a_root.since = a_now;
+		if (!a_root.rebuildAt) {
+			return;
+		}
+		if (a_now3D == 0) {
+			a_root.rootAtRebuild = 0;  // the old 3D went: whatever comes next is the rebuild's, even at the old address
+		} else if (a_now3D != a_root.rootAtRebuild) {
+			a_root.rebuildIn = true;
+		}
+	}
+
+	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask).
+	constexpr void AskedRebuild(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
+	{
+		See(a_root, a_now3D, a_now);
+		a_root.rebuildAt = a_now;
+		a_root.rootAtRebuild = a_now3D;
+		a_root.rebuildIn = false;
+	}
+
+	// Whether a rebuild we asked for is still on its way: no new root since, and not yet MAX_WAIT ago.
+	constexpr bool RebuildPending(const Root& a_root, Root::Clock::time_point a_now)
+	{
+		return a_root.rebuildAt && !a_root.rebuildIn && a_now - *a_root.rebuildAt < MAX_WAIT;
+	}
+
+	// Whether a stand-in placed at a_spawnedAt may be disabled now: no rebuild of ours on its way, and its 3D in and unchanged
+	// for SETTLE (or, as Safe, none came in MAX_WAIT).
+	constexpr bool Settled(const Root& a_root, Root::Clock::time_point a_spawnedAt, Root::Clock::time_point a_now)
+	{
+		if (RebuildPending(a_root, a_now)) {
+			return false;
+		}
+		if (a_root.root == 0) {
+			return a_now - a_spawnedAt >= MAX_WAIT;
+		}
+		return a_now - a_root.since >= SETTLE;
 	}
 
 	// A reference of ours goes in two steps: disabled, so the engine takes its 3D and collision out at its own safe
