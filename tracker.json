@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T00:07:19+00:00",
+ "updated": "2026-12-10T01:18:41+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1949,8 +1949,8 @@
    "title": "A friend's copy of a spawned NPC can stay standing after it died in its owner's game (4 kills tried, given up) when the friend's game runs slow",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Fixed, tested in a game and merged; ships in the next release",
    "pr": 900
   },
   {
@@ -6058,8 +6058,8 @@
    "title": "A drop right before a fast travel is never shared (the item is reported only once it comes to rest)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 2,
+   "note": "The fix works for a drop right before travel, but a game test found it also kicks in for a drop with no travel; being reworked",
    "pr": 901
   },
   {
@@ -6347,6 +6347,14 @@
    "stage": 7,
    "note": "",
    "pr": 243
+  },
+  {
+   "id": "xej9z",
+   "title": "A copy of a friend's NPC is dressed to its owner's roll 6 times in a row and still differs (NpcSync gives up)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": "Found in a game test; queued"
   },
   {
    "id": "xevyg",
@@ -6960,8 +6968,8 @@
    "title": "Encounters: both runs stand when a friend rejoins within seconds of the host starting the same encounter",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Fixed, tested in a game and merged; ships in the next release",
    "pr": 899
   },
   {
