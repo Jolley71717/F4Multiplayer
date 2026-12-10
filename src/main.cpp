@@ -1258,7 +1258,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1032 of 2048 bytes used: sixty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1088 of 2048 bytes used: sixty-eight 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
@@ -1272,7 +1272,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one,
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
-	// FriendBot::Install's two share one (dev channel only),
+	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's five share four (the save gate, and its kinds),
 	// Storage::InstallGather's two share one,
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
@@ -1318,6 +1318,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
+	AutoSave::Install();         // no save while down in a session but the host's bSaveOnDown autosave (AutoSaveRules::SaveGate)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation

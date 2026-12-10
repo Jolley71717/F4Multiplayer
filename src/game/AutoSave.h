@@ -8,6 +8,11 @@
 // Main thread, except the load's line, which may come on the load's own thread.
 namespace AutoSave
 {
+	// At the plugin's load: the save gate. While the player is down in a session the game makes no save but the host's
+	// bSaveOnDown autosave as they go down; the player is told on the HUD (AutoSaveRules::SaveGate). False when the
+	// game's code is not where 1.11.240 has it: saves are then left as they are.
+	bool Install();
+
 	// The player landed after the teleport key's coc or cow (Party): travel, as a load door or fast travel would be.
 	void AfterTeleport();
 

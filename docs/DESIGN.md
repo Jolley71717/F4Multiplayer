@@ -5510,6 +5510,31 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   "Save: <kind> (<location>, <date>) begins (the mod's autosave after a teleport | ... | the player's or the
   game's)" and "written (N ms)", and each load "Save: loading ..." (F4SE's message data; the character's
   name, hex in the file name, is left out); a request with no save within 10 s logs a warning.
+- No save while down (`AutoSaveRules::SaveGate` and `SaveHold`, tested; `AutoSave::Install`). A save made while the
+  player is down loads with them down, and `Downed::OnGameLoaded` stands them up on the spot as if helped, so before
+  this a quicksave, a pause-menu save, a console save or the game's own autosave (opening the Pip-Boy or pausing can
+  make one) turned the bleed-out into a free revive (found with the TLA+ model of saves).
+  Now, from going down until the player stands (down, helped and getting up, or bled out until the death's load:
+  `DownRules::Self::HoldsSaves`, tested, published by `Downed` as an atomic for any thread) the game makes no save at
+  all, except the autosave the host's `bSaveOnDown` asks for as they go down, once (`SaveHold::Grant` when it is asked
+  for, used by the first autosave let through, revoked when it is taken back before a bleed-out's kill or once the
+  player is up). Up again, in the cooldown too, saves are as ever; out of a session there is no down. One gate covers
+  every save: `BGSSaveLoadManager::SaveGame` (+BF9330, id 2228036) asks `IsSavingAllowed` (id 2228045) at +0x25 before
+  anything else (before F4SE's pre-save message), and the hook there answers no on top of the engine's own answer; on
+  a no, SaveGame makes nothing, as when the engine refuses. Which save it is comes from SaveGame's caller in the save
+  manager's update (id 2228083): the autosave's commit (task 0x200, which every autosave becomes three frames after
+  its `kAutoSave`, ours, the game's or a script's) at +0x154, the quicksave's (0x400) at +0x219, save and quit's two at
+  +0x2B3 and +0x335; each of those calls is hooked to name its kind on the thread for the gate, and any other caller
+  (the pause menu's save, the console's, a forced save) is "another". Only an autosave can be the rule's: a game
+  autosave asked for at the same moment merges into the same commit, the one save of the down. A refused save the
+  player asked for (F5, the pause menu's, the console's, save and quit) says "You can't save while you're down" on the
+  HUD (at most every 3 s); a refused autosave only logs. Save and quit while down quits without the exit save, so the
+  next game goes on from the last save before the down, as a bleed-out would. Each refusal logs "Save: <kind> refused:
+  the player is down", the rule's save "Save: an autosave while down goes ahead"; `Describe` counts both. A save that
+  began before the player went down is a save of them standing and is kept (the down is seen on the main thread
+  between frames, the save is made whole within one); one queued before and made after goes through the gate then.
+  All five code sites are checked at load and by `tools/addrcheck.ps1`: if any differs (another plugin's patch), no
+  hook goes in and saves are as before, with a warning in the log.
 - Session rules (`Protocol::SessionRules`, protocol 49): the host's ini (src/game/HostRules.h; F4MPServer's
   options) sets them and the server sends them with every `Welcome`, the host's own game included, so every
   game plays by the same ones until the session ends (`sQuests`, the quests shared with the story, is one since protocol

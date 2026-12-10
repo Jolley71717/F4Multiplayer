@@ -161,6 +161,7 @@ down.cooldown = 助け起こされた直後です。{n}秒間は致命傷を受�
 down.cant_help_fighting = 戦闘中は{player}を助け起こせません
 down.bleed_out_loads_save = {n}秒以内に助け起こされないと死亡し、最後のセーブデータがロードされます
 down.death_loads_save = 死亡すると最後のセーブデータがロードされます
+down.no_save = ダウン中はセーブできません
 
 rules.host = ホストのルール：{rules}
 rules.revive_off = 助け起こしなし、致命傷で死亡

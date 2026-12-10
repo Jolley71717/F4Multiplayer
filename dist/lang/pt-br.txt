@@ -146,6 +146,7 @@ down.cooldown = Você acabou de ser levantado: por {n} s, um golpe fatal mata vo
 down.cant_help_fighting = Não dá para levantar {player} durante um combate
 down.bleed_out_loads_save = Se ninguém levantar você em {n} s, você morre e o jogo carrega o seu último jogo salvo
 down.death_loads_save = Se você morrer, o jogo carrega o seu último jogo salvo
+down.no_save = Você não pode salvar enquanto está caído
 
 rules.host = Regras do anfitrião: {rules}
 rules.revive_off = ninguém é levantado, um golpe fatal mata

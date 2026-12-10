@@ -461,6 +461,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "down.cant_help_fighting", { { "player", "Sam" } }, "Can't help Sam up during a fight" },
 		{ "down.bleed_out_loads_save", { { "n", 45 } }, "If nobody helps you up in 45 seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", {}, "If you die, the game loads your last save" },
+		{ "down.no_save", {}, "You can't save while you're down" },
 		{ "rules.host", { { "rules", "revive limit 3 per fight" } }, "Host's rules: revive limit 3 per fight" },
 		{ "rules.revive_off", {}, "no revives, a lethal hit kills" },
 		{ "rules.revives_fight", { { "n", 3 } }, "revive limit 3 per fight" },

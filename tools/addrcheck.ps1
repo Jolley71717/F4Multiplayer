@@ -689,6 +689,27 @@ if ($null -ne $hazardUpdate -and $null -ne $hazardApply -and $null -ne $hazardNp
 		(HexMatches (BytesAt ($hazardNpcs + 0x247) 4) '41 3B 6F 50')) 'the hazard''s NPCs'' function reads ProcessLists'' high-process list (+40) and its count (+50)'
 }
 
+# The save gate (AutoSave::Install, src/game/AutoSaveRules.h SaveGate): BGSSaveLoadManager::SaveGame (2228036) asks
+# IsSavingAllowed (2228045) at +0x25 before anything else; the save manager's update (2228083) makes the autosave's,
+# the quicksave's and save and quit's two saves by calling SaveGame at +0x154, +0x219, +0x2B3 and +0x335, after testing
+# their task bits 0x200, 0x400, 0x4000 and 0x10000.
+$saveGame = Resolve 2228036
+$savingAllowed = Resolve 2228045
+$saveTasks = Resolve 2228083
+if ($null -eq $saveGame -or $null -eq $savingAllowed -or $null -eq $saveTasks) {
+	Report $false 'the save gate''s IDs (2228036, 2228045, 2228083): not all in the Address Library'
+} else {
+	foreach ($site in @(@($saveGame, 0x25, $savingAllowed, '2228036', 'SaveGame asks IsSavingAllowed first'), @($saveTasks, 0x154, $saveGame, '2228083', 'the autosave''s commit calls SaveGame'),
+			@($saveTasks, 0x219, $saveGame, '2228083', 'the quicksave''s commit calls SaveGame'), @($saveTasks, 0x2B3, $saveGame, '2228083', 'save and quit calls SaveGame'),
+			@($saveTasks, 0x335, $saveGame, '2228083', 'save and quit to the desktop calls SaveGame'))) {
+		$at = $site[0] + $site[1]
+		$call = BytesAt $at 5
+		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[2]) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[3], $site[1], $at, $site[4])
+	}
+	Report ((HexMatches (BytesAt ($saveTasks + 0x66) 7) 'F7 47 40 00 02 00 00') -and (HexMatches (BytesAt ($saveTasks + 0x1C3) 7) 'F7 47 40 00 04 00 00') -and
+		(HexMatches (BytesAt ($saveTasks + 0x270) 4) '0F BA E0 0E') -and (HexMatches (BytesAt ($saveTasks + 0x2F2) 4) '0F BA E0 10')) 'the save manager''s update tests the autosave''s, quicksave''s and two save and quit task bits before those calls'
+}
+
 if ($failed) {
 	"$failed check(s) failed"
 	exit 1

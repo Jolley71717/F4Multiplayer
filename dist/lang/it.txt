@@ -147,6 +147,7 @@ down.cooldown = Appena rialzato: per {n} secondi un colpo letale ti uccide
 down.cant_help_fighting = Non puoi rialzare {player} durante un combattimento
 down.bleed_out_loads_save = Se nessuno ti rialza entro {n} secondi, muori e il gioco carica il tuo ultimo salvataggio
 down.death_loads_save = Se muori, il gioco carica il tuo ultimo salvataggio
+down.no_save = Non puoi salvare mentre sei a terra
 
 rules.host = Regole dell'host: {rules}
 rules.revive_off = nessun rialzo, un colpo letale uccide

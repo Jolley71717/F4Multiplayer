@@ -1529,6 +1529,51 @@ TEST("downed rules: going down asks for the autosave only while the player has r
 	CHECK(!off.self.AsksForDownSave(start));
 }
 
+TEST("downed rules: no save is made from going down until the player stands or the death's load; in the cooldown, saves as ever")
+{
+	// A save made on the ground loads with the player down, and they are stood up as if helped: a bleed-out with such a
+	// save is a free revive (AutoSaveRules::SaveGate refuses every save while this holds).
+	Protocol::SessionRules session;
+	session.downCooldownSeconds = 30;
+	Game game;
+	auto now = Start();
+	game.self.SetRules(DownRules::Rules::From(session));
+	game.Run(now, 1s);
+	CHECK(!game.self.HoldsSaves());
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	REQUIRE(game.self.Now() == Phase::kDown);
+	CHECK(game.self.HoldsSaves());
+	REQUIRE(game.Revived(now));
+	CHECK(game.self.Now() == Phase::kGettingUp);
+	CHECK(game.self.HoldsSaves());  // helped, but not standing yet
+	game.Run(now, 5s);
+	REQUIRE(game.self.Now() == Phase::kUp);
+	CHECK(game.self.InCooldown(now));
+	CHECK(!game.self.HoldsSaves());  // up: the cooldown is no down
+
+	// Bled out: no save until the death's load, which starts over up.
+	Game dying;
+	now = Start();
+	dying.Run(now, 1s);
+	dying.body.LethalHit();
+	dying.Run(now, DownRules::BLEEDOUT_TIME + 1s);
+	REQUIRE(dying.self.Now() == Phase::kBledOut);
+	CHECK(dying.self.HoldsSaves());
+	CHECK(!dying.self.Loaded(false, now));
+	CHECK(!dying.self.HoldsSaves());
+
+	// Alone (no friends: no down), a lethal hit is the game's own death, and nothing of ours holds saves.
+	Game alone;
+	alone.withFriends = false;
+	now = Start();
+	alone.Run(now, 1s);
+	alone.body.LethalHit();
+	alone.Run(now, 1s);
+	CHECK(alone.body.dead);
+	CHECK(!alone.self.HoldsSaves());
+}
+
 TEST("downed rules: just helped up, a lethal hit kills until the cooldown is over")
 {
 	Protocol::SessionRules session;

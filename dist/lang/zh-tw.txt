@@ -146,6 +146,7 @@ down.cooldown = 剛被扶起：{n} 秒內致命攻擊會殺死你
 down.cant_help_fighting = 戰鬥中無法扶起 {player}
 down.bleed_out_loads_save = 如果 {n} 秒內沒人扶起你，你會死亡，遊戲會讀取你最近的存檔
 down.death_loads_save = 如果你死亡，遊戲會讀取你最近的存檔
+down.no_save = 倒下時無法存檔
 
 rules.host = 主機的規則：{rules}
 rules.revive_off = 不能被扶起，致命攻擊會殺死你
