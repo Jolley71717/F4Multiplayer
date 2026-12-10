@@ -1851,9 +1851,15 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy). The owner's
   enemies stand in every game, so the faction is the owner's: the owner's game sends it with the run
   (`Protocol::RadiantStart::enemyFaction`, since 1.0; FormTranslate leaves one the other side lacks out), and a friend's
-  game writes it into its own script while it shares the run (`RadiantSync::FactionFrame`); its 11, and any later stage
-  of the run that comes meanwhile, wait until the variable has held the owner's faction for `FACTION_SETTLE` with its 0
-  done, or `FACTION_LIMIT` at most (then set with a warning). The 150 pays `RewardPlayer` in each game, the chooser's
+  game writes it into its own script (`RadiantSync::FactionFrame`), kept by quest and run (`RadiantRules::FactionBook`):
+  only the faction of the friend's run this game follows and shares is written, never one of a run merely heard, turned
+  down (two raiders each with their own job), or another friend's start of the same quest meanwhile. It is taken only
+  when it is one of the RQ manager's enemy associations in this game (`DLC04_RQ_ManagerScript.FactionAssociations`, no
+  Nuka-World gang) and never the player's, a companion's, a main faction's or a gang's (`FACTION_REFUSED`,
+  `TakesFaction`): SetPlayerEnemy is for good in the save. Its 11, and any later stage of the run that comes meanwhile
+  (under a new number too), wait until the variable has held the owner's faction for `FACTION_SETTLE` with its 0 done,
+  or `FACTION_LIMIT` at most (then set with a warning). A run of ours that gave way to a friend's reports none of the
+  owner's stages (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's
   outcome for both. Known limits: a friend's 255 (its own clean-up) deletes its copies of the owner's actors there; the
   friendly side's copies keep their own factions; the cache's item is put in each game's container by its own 10.
   Not tested in a game.

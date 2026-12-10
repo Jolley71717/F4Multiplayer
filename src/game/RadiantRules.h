@@ -481,7 +481,9 @@ namespace RadiantRules
 	struct Filed
 	{
 		std::uint8_t  file;
-		std::uint32_t quest;
+		std::uint32_t quest;  // a form ID there (FACTION_REFUSED's are factions)
+
+		bool operator==(const Filed&) const = default;
 	};
 	inline constexpr std::array NOT_RESTARTED{
 		Filed{ 0, 0x02C59B },  // FFDiamondCity05: runs once, started by its giver's line alone
@@ -588,6 +590,50 @@ namespace RadiantRules
 	inline bool FactionStageDue(bool a_ready, std::chrono::steady_clock::duration a_waited)
 	{
 		return a_ready || a_waited >= FACTION_LIMIT;
+	}
+
+	// The factions a friend's run never names here, whatever it sends: SetPlayerEnemy on one is for good in this player's
+	// save. The player's own and its companions', the four factions of the main story, and Nuka-World's three gangs (the
+	// enemy side is rolled with ShouldIgnoreGangs; the gang a raider sides with is the friendly side). By file and form ID
+	// there (Fallout4.esm 1.11.240, DLCNukaWorld.esm).
+	inline constexpr std::array FACTION_REFUSED{
+		Filed{ 0, 0x01C21C },  // PlayerFaction
+		Filed{ 0, 0x023C01 },  // CurrentCompanionFaction
+		Filed{ 0, 0x0A1B85 },  // HasBeenCompanionFaction
+		Filed{ 0, 0x106C30 },  // PlayerAllyFaction (the friendly side's: SpawnAliasesIfNeeded adds it)
+		Filed{ 0, 0x068043 },  // MinutemenFaction
+		Filed{ 0, 0x0994F6 },  // RailroadFaction
+		Filed{ 0, 0x05DE41 },  // BrotherhoodofSteelFaction
+		Filed{ 0, 0x05E558 },  // InstituteFaction
+		Filed{ 3, 0x00F438 },  // DLC04GangDisciplesFaction
+		Filed{ 3, 0x00F439 },  // DLC04GangOperatorsFaction
+		Filed{ 3, 0x00F43A },  // DLC04GangPackFaction
+	};
+
+	// Whether a friend's enemy faction (a_faction, this game's runtime form ID) is written here: a faction of an official
+	// file (a_local: its file and form ID there; none for a mod's, or no faction), never one of FACTION_REFUSED, and one
+	// of the RQ manager's enemy associations in this game (a_allowed: the AssociatedFaction of each of
+	// DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang; empty when it couldn't be read, and then
+	// none is taken: this game's own roll stands, as before 1.0).
+	inline bool TakesFaction(std::optional<Filed> a_local, std::uint32_t a_faction, std::span<const std::uint32_t> a_allowed)
+	{
+		return a_faction != 0 && a_local && !std::ranges::contains(FACTION_REFUSED, *a_local) && std::ranges::contains(a_allowed, a_faction);
+	}
+
+	// A stage done here is reported as the run's owner's (a_ours: the run is this game's) only while this game doesn't
+	// follow a friend's run of it (a_followsTheirs: ours gave way to theirs, RadiantSync::FollowsRun): a run of ours that
+	// gave way reports none of the owner's stages (OWNER_STAGES: a cache job's clean-up), which would end the owner's job.
+	inline bool ReportsAsOwner(bool a_ours, bool a_followsTheirs)
+	{
+		return a_ours && !a_followsTheirs;
+	}
+
+	// Whether the quest made the actor an alias of it holds: an alias that creates its reference (a_createdAlias), or any
+	// alias of a quest whose script places its actors (Entry::placed: a_placed) holding one made at runtime (a_spawnRef).
+	// Spawns (ForCreators, GatherRunActors) and RadiantSync (CreatedStanding) alike.
+	inline bool MadeByQuest(bool a_createdAlias, bool a_placed, bool a_spawnRef)
+	{
+		return a_createdAlias || (a_placed && a_spawnRef);
 	}
 
 	// The radiants this game starts again itself (RestartOwn: Entry::replace or Entry::spawned, and Restarts), each read
@@ -1971,6 +2017,134 @@ namespace RadiantRules
 		facts.theirs = a_theirs.origin;
 		return facts;
 	}
+
+	// A cache job's enemy faction in a friend's game (FACTION_*), by quest AND run: what each friend's start said (Heard),
+	// which of them is written into this game's script (Writes: only the run this game follows, shared here; never a run
+	// merely heard, started, turned down or our own, nor another friend's start of the same quest that comes meanwhile),
+	// and the friend's stages held until it holds there (Hold). RadiantSync keeps one and asks it every frame.
+	class FactionBook
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		using Time = Clock::time_point;
+
+		struct Want
+		{
+			std::uint32_t quest = 0;
+			Run           run;
+			std::uint32_t faction = 0;
+			Time          since{};  // heard, or last found otherwise here and written
+			bool          checked = false;     // TakesFaction asked (once, as it is first to be written)
+			bool          unwritable = false;  // refused, or no variable here: this game's own roll stands
+			bool          logged = false;
+		};
+
+		struct Hold
+		{
+			std::uint32_t                               quest = 0;
+			Run                                         run;
+			std::uint32_t                               from = 0;
+			Time                                        since{};
+			std::vector<std::pair<std::uint16_t, bool>> stages;  // in the order they came, each with whether it came live
+		};
+
+		// A friend's start of the quest heard with a faction (0: none, nothing kept). Kept for that run alone: another run's
+		// of the quest (the one this game follows) is never touched. The same faction heard again keeps its time.
+		void Heard(std::uint32_t a_quest, const Run& a_run, std::uint32_t a_faction, Time a_now)
+		{
+			if (a_faction == 0) {
+				return;
+			}
+			if (const auto want = Find(a_quest, a_run)) {
+				if (want->faction != a_faction) {
+					*want = Want{ a_quest, a_run, a_faction, a_now };
+				}
+				return;
+			}
+			wants.push_back(Want{ a_quest, a_run, a_faction, a_now });
+		}
+
+		// The want written into this game's script of the quest: that of the run this game follows (a_followed: none when
+		// it follows no friend's run of the quest), and only while the book shares that run here (a_shared: Book::RunsOf).
+		[[nodiscard]] Want* Writes(std::uint32_t a_quest, const std::optional<Run>& a_followed, std::span<const Run> a_shared)
+		{
+			if (!a_followed || !std::ranges::contains(a_shared, *a_followed)) {
+				return nullptr;
+			}
+			return Find(a_quest, *a_followed);
+		}
+
+		// Whether a friend's stage of a run shared here is held (and held now: set later, in order, by Release): behind a
+		// hold of the same quest whose run the book shares with this one (a_sameInstance: Book::RunsOf, the run sent again
+		// under a new number among them), or, as a stage that reads the faction (a_readsFaction) of the run this game
+		// follows (a_followed), held for that run's want while it may still be written.
+		bool HoldStage(std::uint32_t a_quest, const Run& a_run, std::uint16_t a_stage, bool a_live, std::uint32_t a_from, bool a_readsFaction,
+			bool a_followed, std::span<const Run> a_sameInstance, Time a_now)
+		{
+			for (auto& hold : holds) {
+				if (hold.quest == a_quest && (hold.run == a_run || std::ranges::contains(a_sameInstance, hold.run))) {
+					hold.stages.emplace_back(a_stage, a_live);
+					return true;
+				}
+			}
+			const auto want = Find(a_quest, a_run);
+			if (!a_readsFaction || !a_followed || !want || want->unwritable) {
+				return false;
+			}
+			holds.push_back(Hold{ a_quest, a_run, a_from, a_now, { { a_stage, a_live } } });
+			return true;
+		}
+
+		// Wants and holds of runs no longer heard here (a_heard(quest, run): shared, starting or waiting to start) go.
+		template <class Heard>
+		std::vector<Hold> Forget(Heard&& a_heard)
+		{
+			std::erase_if(wants, [&](const Want& a_want) { return !a_heard(a_want.quest, a_want.run); });
+			std::vector<Hold> dropped;
+			std::erase_if(holds, [&](const Hold& a_hold) {
+				if (a_heard(a_hold.quest, a_hold.run)) {
+					return false;
+				}
+				dropped.push_back(a_hold);
+				return true;
+			});
+			return dropped;
+		}
+
+		// The holds due now (a_due(hold)), taken out in the order they were made, to set their stages.
+		template <class Due>
+		std::vector<Hold> Release(Due&& a_due)
+		{
+			std::vector<Hold> out;
+			std::erase_if(holds, [&](const Hold& a_hold) {
+				if (!a_due(a_hold)) {
+					return false;
+				}
+				out.push_back(a_hold);
+				return true;
+			});
+			return out;
+		}
+
+		[[nodiscard]] Want* Find(std::uint32_t a_quest, const Run& a_run)
+		{
+			const auto it = std::ranges::find_if(wants, [&](const Want& a_want) { return a_want.quest == a_quest && a_want.run == a_run; });
+			return it != wants.end() ? &*it : nullptr;
+		}
+
+		[[nodiscard]] std::span<Want> Wants() { return wants; }
+		[[nodiscard]] std::size_t      HoldCount() const { return holds.size(); }
+
+		void Clear()
+		{
+			wants.clear();
+			holds.clear();
+		}
+
+	private:
+		std::vector<Want> wants;
+		std::vector<Hold> holds;
+	};
 
 	// What becomes of a friend's start here.
 	enum class Answer : std::uint8_t

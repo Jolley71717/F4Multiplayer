@@ -3280,6 +3280,170 @@ TEST("radiants: a cache job is engaged from its assault on, and one stopped unta
 	}
 }
 
+TEST("radiants: a cache job's enemy faction is written only for the friend's run this game follows, never for a run heard, turned down or another friend's")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t OURS_FACTION = 0x0001A001;
+	constexpr std::uint32_t TWO_FACTION = 0x0001A002;
+	constexpr std::uint32_t THREE_FACTION = 0x0001A003;
+	const Time              t0{};
+	const Run               ours{ 1, 4 };   // this game's own run (player 1)
+	const Run               two{ 2, 7 };    // player 2's run
+	const Run               three{ 3, 9 };  // player 3's run
+
+	// Two owners, each with their own job taken: player 2's start is heard here and turned down (its targets aren't ours).
+	// It is kept for its run, but never written: this game follows no friend's run of the quest, and shares only its own.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		REQUIRE(book.Find(QUEST, two) != nullptr);
+		const std::vector<Run> shared{ ours };
+		CHECK(book.Writes(QUEST, std::nullopt, shared) == nullptr);
+		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours, two }) == nullptr);  // even were it in the book: not followed
+		// Its stage 11 is never held here (it isn't set here at all: the run isn't shared).
+		CHECK(!book.HoldStage(QUEST, two, 11, true, 2, true, false, shared, t0));
+		CHECK(book.HoldCount() == 0);
+		// The turned-down run is heard no more: forgotten.
+		CHECK(book.Forget([&](std::uint32_t, const Run& a_run) { return std::ranges::contains(shared, a_run); }).empty());
+		CHECK(book.Find(QUEST, two) == nullptr);
+		// And player 2's game is told of ours the same way: its book never writes ours over its own.
+	}
+
+	// A turned-down run sent again on a join (Resend): heard again, kept for that run alone, and still never written.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		book.Heard(QUEST, two, TWO_FACTION, t0 + std::chrono::seconds{ 60 });
+		CHECK(book.Find(QUEST, two)->since == t0);  // the same faction again: its time kept
+		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours }) == nullptr);
+		CHECK(book.Wants().size() == 1);
+	}
+
+	// Three players: this game follows player 2's run; player 3's start of the same quest comes and waits. Player 2's
+	// faction stays the one written; player 3's is kept apart for player 3's run.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		const std::vector<Run> shared{ two };
+		const auto             written = book.Writes(QUEST, two, shared);
+		REQUIRE(written != nullptr);
+		CHECK(written->faction == TWO_FACTION);
+		book.Heard(QUEST, three, THREE_FACTION, t0 + std::chrono::seconds{ 1 });
+		CHECK(book.Wants().size() == 2);
+		const auto still = book.Writes(QUEST, two, shared);
+		REQUIRE(still != nullptr);
+		CHECK(still->faction == TWO_FACTION);
+		CHECK(still->run == two);
+		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
+		// Player 3's never written while it isn't the run followed and shared here.
+		CHECK(book.Writes(QUEST, three, shared) == nullptr);
+		// A player 3 stage 11 (were it ever taken) is not held for player 2's run.
+		CHECK(!book.HoldStage(QUEST, three, 11, true, 3, true, false, std::vector<Run>{ three }, t0));
+		// Player 2 sends a new faction for the same run: it replaces that run's alone.
+		book.Heard(QUEST, two, OURS_FACTION, t0 + std::chrono::seconds{ 2 });
+		CHECK(book.Writes(QUEST, two, shared)->faction == OURS_FACTION);
+		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
+	}
+
+	// A run followed but not shared (yet): nothing written.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		CHECK(book.Writes(QUEST, two, {}) == nullptr);
+	}
+	// A start with no faction keeps nothing.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, 0, t0);
+		CHECK(book.Wants().empty());
+	}
+}
+
+TEST("radiants: a friend's cache job stages held for the faction are kept by run, and a later stage of the run sent again under a new number waits behind them")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	const Time              t0{};
+	const Run               first{ 2, 7 };
+	const Run               again{ 2, 8 };  // the same run, sent again under a new number (its game loaded a save inside it)
+	FactionBook             book;
+	book.Heard(QUEST, first, 0x0001A002, t0);
+	// The 11 of the run followed: held.
+	CHECK(book.HoldStage(QUEST, first, 11, true, 2, true, true, std::vector<Run>{ first }, t0));
+	CHECK(book.HoldCount() == 1);
+	// The run comes again under a new number: the book shares both numbers as one run. Its 40 and 50 wait behind the 11.
+	const std::vector<Run> both{ first, again };
+	CHECK(book.HoldStage(QUEST, again, 40, false, 2, false, true, both, t0));
+	CHECK(book.HoldStage(QUEST, again, 50, false, 2, false, true, both, t0));
+	CHECK(book.HoldCount() == 1);
+	// Another quest's stage is not held by it.
+	CHECK(!book.HoldStage(0x0402191C, again, 40, false, 2, false, true, both, t0));
+	// Released whole, in order.
+	const auto released = book.Release([](const FactionBook::Hold&) { return true; });
+	REQUIRE(released.size() == 1);
+	CHECK((released[0].stages == std::vector<std::pair<std::uint16_t, bool>>{ { 11, true }, { 40, false }, { 50, false } }));
+	CHECK(released[0].run == first);
+	CHECK(book.HoldCount() == 0);
+	// A stage that reads no faction, with no hold waiting: set as it comes.
+	CHECK(!book.HoldStage(QUEST, again, 100, false, 2, false, true, both, t0));
+	// A faction refused here (unwritable): its 11 isn't held.
+	book.Find(QUEST, first)->unwritable = true;
+	CHECK(!book.HoldStage(QUEST, first, 11, false, 2, true, true, both, t0));
+	// A run heard no more takes its hold with it, given back to say so.
+	FactionBook other;
+	other.Heard(QUEST, first, 0x0001A002, t0);
+	CHECK(other.HoldStage(QUEST, first, 11, false, 2, true, true, std::vector<Run>{ first }, t0));
+	const auto dropped = other.Forget([](std::uint32_t, const Run&) { return false; });
+	CHECK(dropped.size() == 1);
+	CHECK(other.HoldCount() == 0);
+	CHECK(other.Wants().empty());
+}
+
+TEST("radiants: a friend's enemy faction is taken only from the RQ manager's enemy associations, never the player's, a companion's, a main faction's or a gang's")
+{
+	constexpr std::uint32_t GUNNERS = 0x0001A001;  // an association's faction (made up: what this game's manager lists)
+	const std::vector<std::uint32_t> allowed{ GUNNERS, 0x0001A005 };
+	CHECK(TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, allowed));
+	CHECK(!TakesFaction(Filed{ 0, 0x0001A009 }, 0x0001A009, allowed));  // a real faction, but no association here
+	CHECK(!TakesFaction(std::nullopt, 0x0A001234, allowed));             // a mod's, or no faction by that id
+	CHECK(!TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, {}));               // the manager's list unread: none taken
+	CHECK(!TakesFaction(Filed{ 0, 0 }, 0, allowed));
+	// The refused ones, even should a manager list one.
+	for (const auto refused : FACTION_REFUSED) {
+		const std::uint32_t runtime = refused.file == 0 ? refused.quest : (0x04000000u | refused.quest);
+		CHECK(!TakesFaction(refused, runtime, std::vector<std::uint32_t>{ runtime }));
+	}
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x01C21C }));  // PlayerFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x023C01 }));  // CurrentCompanionFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x068043 }));  // MinutemenFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x0994F6 }));  // RailroadFaction
+	for (const std::uint32_t gang : { 0x00F438u, 0x00F439u, 0x00F43Au }) {  // Nuka-World's three gangs
+		CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 3, gang }));
+	}
+	CHECK(!std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x00F438 }));  // by file: Fallout4.esm's form by that id is another
+}
+
+TEST("radiants: a run of ours that gave way reports none of the owner's stages, a cache job's 255 among them; the placed actors count as the quest's for hollow too")
+{
+	CHECK(ReportsAsOwner(true, false));
+	CHECK(!ReportsAsOwner(true, true));   // ours gave way and follows theirs
+	CHECK(!ReportsAsOwner(false, true));
+	CHECK(!ReportsAsOwner(false, false));
+	for (const auto quest : CACHE_JOBS) {
+		// Our own job: its clean-up is ours to report. Ours that gave way: never (it would end the owner's job).
+		CHECK(Reports(CACHE_FILE, quest, CACHE_REARM, ReportsAsOwner(true, false)));
+		CHECK(!Reports(CACHE_FILE, quest, CACHE_REARM, ReportsAsOwner(true, true)));
+		CHECK(Reports(CACHE_FILE, quest, 150, ReportsAsOwner(true, true)));  // its other stages as a friend's game reports them
+	}
+	// What the quest made: a creating alias's actor, or a placed-by-script quest's runtime actor in any alias.
+	CHECK(MadeByQuest(true, false, true));
+	CHECK(MadeByQuest(true, false, false));
+	CHECK(MadeByQuest(false, true, true));
+	CHECK(!MadeByQuest(false, true, false));   // a placed reference (a marker, the giver) in a placed-by-script quest's alias
+	CHECK(!MadeByQuest(false, false, true));   // a runtime actor some other quest's script forced in
+}
+
 TEST("radiants: a friend's cache job's 11 waits until the owner's enemy faction has held here steadily after its 0, or the limit")
 {
 	using namespace std::chrono_literals;

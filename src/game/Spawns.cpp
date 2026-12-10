@@ -1006,7 +1006,8 @@ namespace Spawns
 		// script places its actors (RadiantSync::PlacesByScript: Nuka-World's cache jobs) holding an actor made at runtime.
 		bool MadeByAlias(std::uint16_t a_fillType, std::uint32_t a_quest, std::uint32_t a_ref)
 		{
-			return a_fillType == QuestActors::FILL_CREATED || (Protocol::IsSpawnRef(a_ref) && RadiantSync::PlacesByScript(a_quest));
+			const bool created = a_fillType == QuestActors::FILL_CREATED;
+			return RadiantRules::MadeByQuest(created, !created && RadiantSync::PlacesByScript(a_quest), Protocol::IsSpawnRef(a_ref));
 		}
 
 		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it, or a radiant's
