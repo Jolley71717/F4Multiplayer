@@ -35,19 +35,30 @@ namespace DeferredDelete
 		Clock::time_point                since{};   // ... since when
 		std::optional<Clock::time_point> rebuildAt;      // when we last asked the engine to build its 3D again
 		std::uintptr_t                   rootAtRebuild = 0;  // ... and the root it had then
-		bool                             rebuildIn = false;  // a new root came since that rebuild was asked, or its tree was replaced under it
+		bool                             rebuildIn = false;  // a new root came since that rebuild was asked, or its tree was rebuilt under it
 		bool                             had3D = false;      // it has had a 3D: none now is one dropped, not one still to come
-		std::vector<std::uintptr_t>      treeAtRebuild;      // its nodes as that rebuild was asked, sorted
-		std::uint64_t                    tree = 0;           // its nodes as last watched (TreeSign), while WatchTree
+		// The tree watch (SeeTree), while a rebuild of ours is on its way: the tree and face node it is set against, taken as
+		// the rebuild was asked and again after any gear work of ours (GearChanged).
+		std::vector<std::uintptr_t>      treeAtRebuild;      // sorted
+		std::uintptr_t                   faceAtRebuild = 0;  // its face node then (0: none)
+		bool                             treeCapped = false;  // the walk then stopped at its limit: not set against, the cap waited for
+		bool                             countOnly = false;   // a change past REPLACED was seen with the face node kept (not taken as the rebuild)
+		std::optional<Clock::time_point> gearAt;              // when gear work of ours on it was last done
+		std::uint64_t                    tree = 0;            // its nodes as last watched (TreeSign), while WatchTree
 	};
 
 	// The rebuild under the same root. On the rig (rig batch 2) every Reset3D we asked for kept the root and rebuilt part of the
 	// tree under it, 22-29 of 67-69 nodes new, so a watch on the root never saw it come and each stand-in waited the full cap.
-	// Its tree is watched instead while a rebuild is on its way, and a little after: a rebuild came once at least REPLACED of
-	// the nodes it had are gone and REPLACED of those it has are new (both: one put on or taken off is not a rebuild), and is
-	// settled once the tree has stood SETTLE unchanged.
+	// Its tree is watched instead while a rebuild is on its way, and a little after. Counts alone cannot tell a rebuild from
+	// gear: on 67 nodes REPLACED is 7 gone and 7 new, which an outfit swap can reach, and a rebuild taken as come too soon
+	// disables a buried stand-in a second later with the real one maybe still queued (0.29.10's pattern). So a rebuild came
+	// only once its face node is new too (Face::Rebuild's Reset3D builds the head again; no gear of ours does), REPLACED of the
+	// nodes it had are gone and REPLACED of those it has are new; and what our own gear work changes is taken into what it is
+	// set against (GearChanged). Anything short of that (a new face at the old address, a tree past the walk's limit) is not
+	// taken: the stand-in waits Settled's cap, as before. Settled once the tree has stood SETTLE unchanged.
 	constexpr double REPLACED = 0.1;
-	constexpr auto   WATCH_AFTER = 3 * SETTLE;  // the tree is watched this long after its last change once the rebuild came
+	constexpr auto   WATCH_AFTER = 5 * SETTLE;  // the tree is watched this long after its last change once the rebuild came
+	constexpr auto   GEAR_QUIET = std::chrono::seconds(5);  // gear work of ours is taken in for this long (its pieces load in the background)
 	// A rebuild not seen this long after it was asked is taken as one that will not come (four caps; the rig's loads took
 	// 1-6.6 s): no longer waited for nor watched, so a stand-in rebuilt long before it goes is not held to the cap and said so.
 	constexpr auto STALE = 4 * MAX_WAIT;
@@ -61,6 +72,15 @@ namespace DeferredDelete
 		}
 		return sign;
 	}
+
+	// A stand-in's 3D as one frame walks it (Drop3D::Nodes): its nodes, its face node (0: none), whether the walk stopped at
+	// its limit.
+	struct Tree
+	{
+		std::span<const std::uintptr_t> nodes;
+		std::uintptr_t                  face = 0;
+		bool                            capped = false;
+	};
 
 	// Whether a_now replaced a_then (sorted): REPLACED of a_then's nodes gone and REPLACED of a_now's new.
 	inline bool Replaced(const std::vector<std::uintptr_t>& a_then, std::span<const std::uintptr_t> a_now)
@@ -88,6 +108,15 @@ namespace DeferredDelete
 		       gone > 0 && added > 0;
 	}
 
+	// Whether its face node is new: one now, not the one it had (none then, or another, that one gone from the tree).
+	inline bool FaceNew(std::uintptr_t a_then, const Tree& a_now)
+	{
+		if (a_now.face == 0 || a_now.face == a_then) {
+			return false;
+		}
+		return a_then == 0 || std::ranges::find(a_now.nodes, a_then) == a_now.nodes.end();
+	}
+
 	// Its root this frame (0: none). True when this is the frame a rebuild we asked for came in (its new root seen first).
 	constexpr bool See(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
 	{
@@ -111,16 +140,33 @@ namespace DeferredDelete
 		return false;
 	}
 
-	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask; a_tree: its nodes, Drop3D::Nodes).
-	inline void AskedRebuild(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now, std::span<const std::uintptr_t> a_tree = {})
+	// What the tree watch sets against: the tree as it is now.
+	inline void TakeTree(Root& a_root, const Tree& a_tree)
+	{
+		a_root.treeAtRebuild.assign(a_tree.nodes.begin(), a_tree.nodes.end());
+		std::ranges::sort(a_root.treeAtRebuild);
+		a_root.faceAtRebuild = a_tree.face;
+		a_root.treeCapped = a_root.treeCapped || a_tree.capped;
+		a_root.tree = TreeSign(a_tree.nodes);
+	}
+
+	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask; a_tree: its tree then).
+	inline void AskedRebuild(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now, const Tree& a_tree = {})
 	{
 		See(a_root, a_now3D, a_now);
 		a_root.rebuildAt = a_now;
 		a_root.rootAtRebuild = a_now3D;
 		a_root.rebuildIn = false;
-		a_root.treeAtRebuild.assign(a_tree.begin(), a_tree.end());
-		std::ranges::sort(a_root.treeAtRebuild);
-		a_root.tree = TreeSign(a_tree);
+		a_root.treeCapped = false;
+		a_root.countOnly = false;
+		TakeTree(a_root, a_tree);
+	}
+
+	// Gear work of ours on it (put on, taken off, a weapon drawn again): for GEAR_QUIET, what its tree becomes is taken into
+	// what the tree watch sets against, not seen as the rebuild. A rebuild that comes meanwhile is missed: the cap waits for it.
+	constexpr void GearChanged(Root& a_root, Root::Clock::time_point a_now)
+	{
+		a_root.gearAt = a_now;
 	}
 
 	// Whether its tree is to be watched this frame (SeeTree): a rebuild of ours on its way, or come and not yet WATCH_AFTER
@@ -133,21 +179,44 @@ namespace DeferredDelete
 		return a_root.rebuildIn ? a_now - a_root.since < WATCH_AFTER : a_now - *a_root.rebuildAt < STALE;
 	}
 
-	// Its tree this frame (a_nodes, under the root See was given), while WatchTree. True when this is the frame a rebuild we
-	// asked for came in under the same root (Replaced). A change of the tree is a change of the 3D: SETTLE starts again.
-	inline bool SeeTree(Root& a_root, std::span<const std::uintptr_t> a_nodes, Root::Clock::time_point a_now)
+	enum class TreeSaw
 	{
-		const auto sign = TreeSign(a_nodes);
+		kNothing,
+		kRebuildIn,     // the rebuild we asked for came in under the same root (this frame)
+		kChangedAgain,  // its tree changed after it had stood SETTLE since the rebuild came: a rebuild in stages (said, to measure)
+	};
+
+	// Its tree this frame (under the root See was given), while WatchTree. A change of the tree is a change of the 3D: SETTLE
+	// starts again.
+	inline TreeSaw SeeTree(Root& a_root, const Tree& a_tree, Root::Clock::time_point a_now)
+	{
+		const bool gear = a_root.gearAt && a_now - *a_root.gearAt < GEAR_QUIET;
+		const auto sign = TreeSign(a_tree.nodes);
 		if (sign != a_root.tree) {
+			const bool again = a_root.rebuildIn && !gear && a_now - a_root.since >= SETTLE;
 			a_root.tree = sign;
 			a_root.since = a_now;
+			if (again) {
+				return TreeSaw::kChangedAgain;
+			}
 		}
-		if (!a_root.rebuildAt || a_root.rebuildIn || !Replaced(a_root.treeAtRebuild, a_nodes)) {
-			return false;
+		if (!a_root.rebuildAt || a_root.rebuildIn) {
+			return TreeSaw::kNothing;
+		}
+		if (gear) {
+			TakeTree(a_root, a_tree);
+			return TreeSaw::kNothing;
+		}
+		if (a_root.treeCapped || a_tree.capped || !Replaced(a_root.treeAtRebuild, a_tree.nodes)) {
+			return TreeSaw::kNothing;
+		}
+		if (!FaceNew(a_root.faceAtRebuild, a_tree)) {
+			a_root.countOnly = true;
+			return TreeSaw::kNothing;
 		}
 		a_root.rebuildIn = true;
 		a_root.treeAtRebuild.clear();
-		return true;
+		return TreeSaw::kRebuildIn;
 	}
 
 	// Whether a rebuild we asked for is still on its way: no new root or replaced tree since, and asked less than STALE ago.
@@ -186,6 +255,24 @@ namespace DeferredDelete
 			return Settle::kSettled;
 		}
 		return a_now - a_buriedAt >= MAX_WAIT ? Settle::kCapped : Settle::kWait;
+	}
+
+	// A graveyard entry whose handle stopped resolving. The engine unloading its cell (a door, a coc, a fast travel) takes the
+	// form with it: gone, nothing left to do. But a handle can fail with the form still there (SaveStrays::LostOnWayOut): one
+	// never disabled would come back shown, its AI on, when its cell loads again. So the form under its id is looked at.
+	enum class Lost
+	{
+		kGone,  // no form of ours under its id: the engine took it, its 3D with it
+		kOff,   // still there, already disabled or deleted: nothing more to do
+		kOn,    // still there and enabled: disabled now, and said
+	};
+
+	constexpr Lost WhenLost(bool a_oursThere, bool a_disabledOrDeleted)
+	{
+		if (!a_oursThere) {
+			return Lost::kGone;
+		}
+		return a_disabledOrDeleted ? Lost::kOff : Lost::kOn;
 	}
 
 	// A reference of ours goes in two steps: disabled, so the engine takes its 3D and collision out at its own safe

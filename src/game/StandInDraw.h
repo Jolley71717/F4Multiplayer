@@ -348,15 +348,17 @@ namespace StandInDraw
 		}
 		// Moved on from where the spell began: forgotten (said only when fresh stand-ins were tried), and the next spell begins
 		// where they are now. The unseen wait runs on (a friend running while unseen is not given a new wait every MOVED_ON),
-		// and what was done is still owed its "shown again" (a rebuild, say). Plain goes too: a plain stand-in placed at a spot
-		// where every stand-in fades proved nothing about their face or body data, and they stayed the default settler for the
-		// rest of the session (rig batch 2). Plain is kept only when it was seen where the spell began (seen again).
+		// and what was done is still owed its "shown again" (a rebuild, say). When fresh stand-ins were tried, plain goes too:
+		// a plain stand-in placed at a spot where every stand-in fades proved nothing about their face or body data, and they
+		// stayed the default settler for the rest of the session (rig batch 2). Plain from a spell that ended seen (a plain one
+		// shown where theirs was not) is kept through a move on with nothing tried since.
 		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
 			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
 			const bool rebuilt = a_track.rebuilt;
 			Forget(a_track);
-			a_track.plain = false;
-			if (!tried) {
+			if (tried) {
+				a_track.plain = false;
+			} else {
 				a_track.rebuilt = rebuilt;  // nothing but a rebuild in it: the spell runs on, its next step the fresh stand-in
 			}
 			a_track.spotSet = true;

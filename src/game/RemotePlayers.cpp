@@ -322,31 +322,65 @@ namespace RemotePlayers
 		std::uint32_t settleCapped = 0;  // stand-ins disabled at DeferredDelete's cap, the engine not done with their 3D
 		std::uint32_t rebuildsIn = 0;    // rebuilds we asked for whose new 3D came
 		std::uint32_t goneWithCell = 0;  // graveyard entries the engine unloaded with their cell before we were done with them
+		std::uint32_t lostButThere = 0;  // ... whose handle failed with their form still there (disabled then, if they were not)
+		std::uint32_t treeAgain = 0;     // rebuilt 3D that changed again after standing a second (a rebuild in stages)
 
-		// A rebuild we asked for came in: its new root, how long it took (compare root= on the Drop3D lines).
-		void SayRebuildIn(std::uint32_t a_player, RE::TESObjectREFR* a_ref, const DeferredDelete::Root& a_root, Clock::time_point a_now, std::string_view a_where)
+		// A stand-in's tree as this frame walks it (Drop3D::Nodes, main thread only), with its face node.
+		struct WalkedTree
+		{
+			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
+			DeferredDelete::Tree                             tree;
+
+			explicit WalkedTree(RE::TESObjectREFR* a_ref)
+			{
+				const auto root = a_ref ? a_ref->Get3D() : nullptr;
+				if (!root) {
+					return;
+				}
+				bool       capped = false;
+				const auto count = Drop3D::Nodes(root, nodes, capped);
+				tree.nodes = std::span<const std::uintptr_t>(nodes.data(), count);
+				tree.face = reinterpret_cast<std::uintptr_t>(a_ref->GetFaceNodeSkinned());
+				tree.capped = capped;
+			}
+		};
+
+		// A rebuild we asked for came in: how it was seen, its root, how long it took (compare root= on the Drop3D lines).
+		void SayRebuildIn(std::uint32_t a_player, RE::TESObjectREFR* a_ref, const DeferredDelete::Root& a_root, Clock::time_point a_now, std::string_view a_where,
+			std::string_view a_how)
 		{
 			++rebuildsIn;
-			REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D came in{}: root={:X}, {} ms after it was asked for", a_player, a_ref->GetFormID(), a_where,
-				a_root.root, a_root.rebuildAt ? std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *a_root.rebuildAt).count() : -1);
+			REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D came in{} ({}): root={:X}, {} ms after it was asked for", a_player, a_ref->GetFormID(), a_where,
+				a_how, a_root.root, a_root.rebuildAt ? std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *a_root.rebuildAt).count() : -1);
 		}
 
 		// A stand-in's 3D this frame: its root (DeferredDelete::See), and its tree while a rebuild of ours is on its way or
 		// settling (SeeTree: the engine rebuilds part of the tree under the same root). The tree is walked on the main thread
 		// only (the flush before a save may run on the load's thread: there the root alone, and the cap). Says the rebuild's
-		// coming in.
+		// coming in, and a rebuilt tree that changed again after it had stood SETTLE (to measure rebuilds in stages).
 		void See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
 		{
 			const auto root = a_ref->Get3D();
-			bool       came = DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now);
-			if (!came && root && MainThread::IsMain() && DeferredDelete::WatchTree(a_root, a_now)) {
-				std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
-				bool                                             capped = false;
-				const auto                                       count = Drop3D::Nodes(root, nodes, capped);
-				came = DeferredDelete::SeeTree(a_root, std::span<const std::uintptr_t>(nodes.data(), count), a_now);
+			if (DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now)) {
+				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "a new root");
+				return;
 			}
-			if (came) {
-				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where);
+			if (!root || !MainThread::IsMain() || !DeferredDelete::WatchTree(a_root, a_now)) {
+				return;
+			}
+			const auto       since = a_root.since;
+			const WalkedTree walked(a_ref);
+			switch (DeferredDelete::SeeTree(a_root, walked.tree, a_now)) {
+			case DeferredDelete::TreeSaw::kRebuildIn:
+				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "its tree and face node built again under the same root");
+				break;
+			case DeferredDelete::TreeSaw::kChangedAgain:
+				++treeAgain;
+				REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D changed again{} after standing {} ms unchanged ({} nodes; treeAgain={})", a_player,
+					a_ref->GetFormID(), a_where, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - since).count(), walked.tree.nodes.size(), treeAgain);
+				break;
+			case DeferredDelete::TreeSaw::kNothing:
+				break;
 			}
 		}
 
@@ -376,9 +410,10 @@ namespace RemotePlayers
 				REX::WARN("RemotePlayers: player {} stand-in {:08X} disabled after waiting {} s for the engine to be done with its 3D, which it was not ({}; root={:X}, "
 						  "unchanged {} ms){}",
 					a_grave.player, a_ref->GetFormID(), std::chrono::duration_cast<std::chrono::seconds>(DeferredDelete::MAX_WAIT).count(),
-					DeferredDelete::RebuildPending(watched, a_now) ? "a rebuild we asked for still on its way" :
-					watched.root == 0                              ? "its 3D gone and none back" :
-					                                                 "its 3D still changing",
+					!DeferredDelete::RebuildPending(watched, a_now) ? (watched.root == 0 ? "its 3D gone and none back" : "its 3D still changing") :
+					watched.treeCapped                              ? "a rebuild we asked for still on its way, its tree past the walk's limit and not watched" :
+					watched.countOnly                               ? "a rebuild we asked for still on its way: its tree changed, its face node did not" :
+					                                                  "a rebuild we asked for still on its way",
 					watched.root, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - watched.since).count(),
 					settleCapped == 1 ? "" : std::format(" ({} so far)", settleCapped));
 				return true;
@@ -1923,11 +1958,9 @@ namespace RemotePlayers
 			}
 			Drop3D::Note(Drop3DJournal::What::kRebuild, a_actor, a_player.id,
 				a_player.root3D.rebuildAt ? std::optional{ a_now - *a_player.root3D.rebuildAt } : std::nullopt);
-			// Its nodes as we ask, so its rebuild is seen when it comes under the same root (DeferredDelete::SeeTree).
-			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
-			bool                                             capped = false;
-			const auto                                       count = Drop3D::Nodes(a_actor->Get3D(), nodes, capped);
-			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now, std::span<const std::uintptr_t>(nodes.data(), count));
+			// Its tree and face node as we ask, so its rebuild is seen when it comes under the same root (DeferredDelete::SeeTree).
+			const WalkedTree walked(a_actor);
+			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now, walked.tree);
 			Face::Rebuild(a_actor);
 		}
 
@@ -3886,17 +3919,41 @@ namespace RemotePlayers
 		std::erase_if(graveyard, [&](Grave& a_grave) {
 			const auto actor = a_grave.actor.get();
 			if (!actor) {
-				// The engine took it out with its cell (a door, a coc, a fast travel) while it waited: unloaded the engine's own
-				// way, its 3D with it, as any reference in a cell that goes; nothing is left for us to disable or delete. Said,
-				// and counted: a rebuild of ours still on its way then went with the engine's unload too.
-				++goneWithCell;
-				REX::INFO("RemotePlayers: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); the engine unloaded it its own way, "
-						  "nothing left to do",
-					a_grave.player, a_grave.root3D ? "stand-in" : "frame copy or light", a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it",
-					std::chrono::duration_cast<std::chrono::milliseconds>(now - a_grave.buriedAt).count(),
-					a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, now) ? ", a rebuild we asked for still on its way" : "");
+				// Its handle no longer resolves: the engine took it out with its cell (a door, a coc, a fast travel) while it
+				// waited, or the handle failed with the form still there (DeferredDelete::Lost). Which it was is said, and
+				// counted; one still there and never disabled is disabled now, or it would come back shown, its AI on, with
+				// its cell.
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_grave.id);
+				const bool oursThere = ref && SaveGuard::Placed(ref);
+				const auto what = DeferredDelete::WhenLost(oursThere, oursThere && (ref->IsDisabled() || ref->IsDeleted()));
+				const auto kind = a_grave.root3D ? "stand-in" : "frame copy or light";
+				const auto buried = std::chrono::duration_cast<std::chrono::milliseconds>(now - a_grave.buriedAt).count();
+				const bool pending = a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, now);
+				switch (what) {
+				case DeferredDelete::Lost::kGone:
+					++goneWithCell;
+					REX::INFO("RemotePlayers: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); its form is gone, the engine "
+							  "unloaded it its own way, nothing left to do (goneWithCell={})",
+						a_grave.player, kind, a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it", buried,
+						pending ? ", a rebuild we asked for still on its way" : "", goneWithCell);
+					Release(a_grave, nullptr);
+					break;
+				case DeferredDelete::Lost::kOff:
+					++lostButThere;
+					REX::INFO("RemotePlayers: player {}'s {} {:08X} lost its handle {} ms after it was buried, its form still there and already {} (lostButThere={})",
+						a_grave.player, kind, a_grave.id, buried, ref->IsDeleted() ? "deleted" : "disabled", lostButThere);
+					Release(a_grave, ref);
+					break;
+				case DeferredDelete::Lost::kOn:
+					++lostButThere;
+					REX::WARN("RemotePlayers: player {}'s {} {:08X} lost its handle {} ms after it was buried, its form still there and not disabled; disabling it "
+							  "now ({}, {}{}; lostButThere={})",
+						a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell",
+						pending ? ", a rebuild we asked for still on its way" : "", lostButThere);
+					Disable(a_grave, ref, now);
+					break;
+				}
 				LetGoOfLost(a_grave.id);
-				Release(a_grave, nullptr);
 				return true;
 			}
 			if (!actor->GetParentCell()) {
@@ -4307,6 +4364,11 @@ namespace RemotePlayers
 				break;
 			}
 			gearChanges += dressing.change;
+			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
+			// outfit can replace as many nodes as one), so the tree watch takes it in (DeferredDelete::GearChanged).
+			if (dressing.put != StandInGear::Put::kNone || dressing.redraw) {
+				DeferredDelete::GearChanged(remote.root3D, now);
+			}
 			// The grenade it carries for their throws shows in its hand only while it plays one.
 			WeaponFire::SweepHand(actor);
 			if (dressing.redraw) {
@@ -4464,8 +4526,9 @@ namespace RemotePlayers
 				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
 					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
 			}
-			if (settleCapped || rebuildsIn || goneWithCell) {
-				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={}", rebuildsIn, settleCapped, goneWithCell);
+			if (settleCapped || rebuildsIn || goneWithCell || lostButThere || treeAgain) {
+				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={} lostButThere={} treeAgain={}", rebuildsIn, settleCapped, goneWithCell, lostButThere,
+					treeAgain);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {

@@ -462,9 +462,10 @@
   stand-in standing there is nothing to rebuild: it is logged once with the reason, and when placing one failed the next is
   tried plain. Every step is a WARN line naming the way and what the engine shows (cell, 3D, cull, fade, scale, parts, distance,
   face copy), and so is "shown again", with the step that did it: the next report's log names the member. A plain stand-in
-  stays plain for that friend until a load, a new look from them, or a reconnect, unless they move on or apart from the spot
-  first: a plain one placed where every stand-in fades proved nothing of their data, and one rig run left a friend the default
-  settler for the rest of the session that way. Seen ends a spell only once seen
+  stays plain for that friend until a load, a new look from them, or a reconnect, unless they move on or apart from a spot
+  where fresh stand-ins were tried: a plain one placed where every stand-in fades proved nothing of their data, and one rig
+  run left a friend the default settler for the rest of the session that way. Plain from a spell that ended with a plain one
+  seen is kept through a move on with nothing tried since. Seen ends a spell only once seen
   `SEEN_HOLD` (3 s) without a break: a fresh stand-in fades in as it comes, and a friend standing where every stand-in then
   faded out again was seen for under a second each time, so the spell started over and a fresh one was placed every 12 s for as
   long as they stood there (six in the minute before a crash, 0.29.10, 3 players); now that takes two fresh ones, the last
@@ -499,12 +500,22 @@
   with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's coming in is logged
   (`rebuilt 3D came in`, `rebuildsIn=`). The rebuild keeps the root: on the rig every `Reset3D` we asked for built 22-29 of
   67-69 nodes anew under the old root, so the root alone never showed it and each such stand-in waited the cap. While a
-  rebuild is on its way (and `WATCH_AFTER`, 3 s, after its last change once it came) the stand-in's tree is walked each frame,
-  on the main thread: the rebuild came once `REPLACED` (10%) of the nodes it had are gone and 10% of those it has are new
-  (both: a piece put on or taken off is not a rebuild), and is settled once the tree has stood `SETTLE` unchanged. One not
-  seen `STALE` (60 s) after it was asked is no longer waited for. A stand-in still waiting when the engine unloads its cell
-  (a door, a coc, a fast travel) goes with the cell, the engine's own way: there is nothing left to disable, and it is said
-  (`went with its cell before we disabled it`, `goneWithCell=`). In 0.29.10 a stand-in asked
+  rebuild is on its way (and `WATCH_AFTER`, 5 s, after its last change once it came) the stand-in's tree and face node are
+  read each frame, on the main thread. The rebuild came once `REPLACED` (10%) of the nodes it had are gone, 10% of those it
+  has are new, and its face node is new (none before and one now, or another one, the old one gone from the tree), and it
+  is settled once the tree has stood `SETTLE` unchanged. Counts alone are not enough: on 67 nodes 10% is 7 gone and 7 new,
+  which an outfit swap can reach, and a rebuild taken as come too soon would disable a buried stand-in with the real one
+  maybe still queued, 0.29.10's pattern. The face node is the head the rebuild builds again; no gear of ours touches it. Gear
+  work of ours on the stand-in (put on, taken off, a gun drawn again) is taken into what the tree is set against for
+  `GEAR_QUIET` (5 s) after. Anything short of the evidence waits the cap, as before: a walk that stopped at the journal's 160
+  nodes (an early addition pushes nodes off its end, which reads as nodes gone), a new face node at the old address, or a
+  rebuild that came during gear work; the capped WARN says when the tree changed but the face node did not. A rebuilt tree
+  that changes again after standing `SETTLE` is said (`changed again after standing`, `treeAgain=`), to measure rebuilds in
+  stages. One not seen `STALE` (60 s) after it was asked is no longer waited for. A graveyard entry whose handle stops
+  resolving has its form looked up by id: gone, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D
+  with it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`); still there and already disabled or
+  deleted, said; still there and enabled, a WARN and it is disabled then, or it would come back shown with its AI on when
+  its cell loads again (`lostButThere=`). In 0.29.10 a stand-in asked
   to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
   an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
   submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine

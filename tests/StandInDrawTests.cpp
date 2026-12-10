@@ -618,6 +618,17 @@ TEST("StandInDraw: a new spell after moving on begins with a rebuild, their own 
 	RunFor(first, seenPlain, t0 + 25s, 5s, [&](auto) { return seen; });
 	CHECK(first.other == 1);  // shown again
 	CHECK(seenPlain.plain);
+	// ... and through a move on after that with nothing tried: unseen at a new spot for a moment, then 650 on
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 100.0f)), t0 + 31s) == Then::kNothing);  // the new spell's spot
+	CHECK(seenPlain.spotSet);
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 750.0f)), t0 + 32s) == Then::kNothing);  // moved on, nothing tried: unsaid
+	CHECK(seenPlain.plain);
+	// a move on after something was tried in the new spell does drop it
+	Run later;
+	RunFor(later, seenPlain, t0 + 33s, 40s, [](auto) { return FadedAt(Off(SPOT_A, 750.0f)); });
+	CHECK(!later.fresh.empty());
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 1400.0f)), t0 + 73s) == Then::kMovedOn);
+	CHECK(!seenPlain.plain);
 }
 
 TEST("StandInDraw: rebuilds have their own hourly budget; out of it, the step goes straight to a fresh stand-in")
