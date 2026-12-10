@@ -5647,7 +5647,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (1 = on the map, 2 = can fast travel). We list the markers once, poll their flags every 2 s and
   report new bits. Receivers run `showmap <ref> 1` (the console records the change for the save;
   writing the byte wouldn't). The server keeps the session's markers and sends them with the world
-  state (on join and after loading a save).
+  state (on join and after loading a save). It has no game data, so it can't tell a map marker from another
+  reference (each game applies only references that are map markers there); it takes a report only from a game
+  that said where it is, of references of plugins in the session's table, and a joiner's new places and flags at
+  play's pace (a burst of 64, then one every 4 s, their own and all joiners' together) and at most 2048 new places a
+  server run (a quarter of the session's 8192). One the session has costs nothing; the host's game has no budget.
 - Friends on the Pip-Boy's maps (src/game/FriendMap.cpp, `FriendMapPlace.h`; `bFriendsOnMap`, `bFriendsOnMapNames`): no
   plugin, no quest, no reference, nothing in a save. Each friend's mark (their compass color and shape, from Compass)
   and name are drawn into the map page's own marker layer from inside the Pip-Boy menu's own update (`AdvanceMovie`,
