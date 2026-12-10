@@ -46,7 +46,13 @@
 #                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
 #                     The back-steps are split: the put's own (the update's put went back against the friend too: the path or
 #                     the drive) and the engine's between updates (the put went their way, what was drawn did not); and how
-#                     often the put went back at all.
+#                     often the put went back at all. Of the engine's: whether the actor's own place (found, col 15) went back
+#                     too, by the last step end's write (finAfter) or by another writer after it, or only its 3D apart from its
+#                     place; and how far the 3D and the place are off the put as each update begins.
+#   W  (builds with the Seen3D columns, 68-77) the engine's vertical back-steps by the first point on the way from the put
+#             to what is drawn where the 3D's root height went back too: as our update ended, as the step end's write was
+#             done, before and after its animation step, as the next update began, or only in the drawn world height; and
+#             how far each point is off the put. The point it first shows at is what moves the body apart from our put.
 #   Z  step ends  (builds with the fin columns, 57-64; 65-67 for the steps up) over all its rows: its character controller's
 #             physics step ends (bhkCharacterMoveFinishEvent: the controller's place handed to the actor), how many kept the
 #             height it was at (game/StandInMove.h KeepsHeight, puppetdrive height ours or fall), on how many rows a step would
@@ -160,6 +166,17 @@ who == "sme" {
 	# V's split: the put of the update before this one (put col 12) and the drawn place (col 19): a frame's drawn step less the
 	# put's own step is what the engine did between our updates
 	Pz[n] = $9 == 1 ? $12 : ""
+	# ... and where the engine's share was: the actor's own place as this update began (found, col 15), and where the last
+	# controller step end left it (finAfter, col 61, builds with the fin columns)
+	Qz[n] = $15; Az[n] = NF >= 64 && $57 > 0 ? $61 : ""
+	# W: its 3D's root on the way from the put to what is drawn (builds with the Seen3D columns, 68-77): local as our update
+	# ended, local as the last step end's write was done, world before and after its last animation step, local as this
+	# update began; -99999 not seen
+	if (NF >= 77) {
+		Wx = 1
+		W[n, 1] = $70; W[n, 2] = $72; W[n, 3] = $74; W[n, 4] = $75; W[n, 5] = $68
+		Wpl[n] = $77; Wan[n] = $73
+	}
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
 	# (the heading our update gave) turns frame to frame
 	if (NF >= 41 && $7 > 25) {
@@ -356,7 +373,7 @@ function legs(   D, i, j, k, x0, y0, tv, ty, rel, ly, off, cam, judged, offn, ba
 	printf "  L legs against the friend's way (%s; the friend's trace %d ms earlier):%s %s (bars: off 5%%, going back shown back 90%%, sliding 1%%)\n", src, D, line, pass ? "PASS" : "FAIL"
 }
 # V: the drawn vertical against the friend's (see the top)
-function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we, sh, bs, bsc, e, er, ne, esum, se, ses, nse, sz, fdz, psz, pfdz, back, flips, na, lsnap, lastcore, spans, shs, pass, ez, ezp, en, fz1, fz0, pst, pback, bput, beng) {
+function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we, sh, bs, bsc, e, er, ne, esum, se, ses, nse, sz, fdz, psz, pfdz, back, flips, na, lsnap, lastcore, spans, shs, pass, ez, ezp, en, fz1, fz0, pst, pback, bput, beng, qst, bsink, bwriter, b3d, gap, g3, gl, ng, gsum3, gsuml, ws1, wst, wo, Wb, Wsum, Wk, Wanim, Wrows, Wname, line) {
 	if (!nfr) { printf "  V drawn vertical: no friend trace (give the mover's trace as a second file)\n"; return }
 	D = lineup()
 	if (D == "") { printf "  V drawn vertical: the two traces do not overlap\n"; return }
@@ -388,7 +405,36 @@ function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we,
 			# shares is the path's or the drive's (the put went back too), one it does not is the engine's between our updates
 			pst = Pz[e] != "" && Pz[e - 1] != "" ? Pz[e] - Pz[e - 1] : 0
 			if ((fdz > 0.5 || fdz < -0.5) && (pst > 0.5 || pst < -0.5) && pst * fdz < 0) pback++
-			if ((fdz > 0.5 || fdz < -0.5) && (sz > 0.5 || sz < -0.5) && sz * fdz < 0) { back++; if ((pst > 0.5 || pst < -0.5) && pst * fdz < 0) bput++; else beng++ }
+			if ((fdz > 0.5 || fdz < -0.5) && (sz > 0.5 || sz < -0.5) && sz * fdz < 0) {
+				back++
+				if ((pst > 0.5 || pst < -0.5) && pst * fdz < 0) bput++
+				else {
+					beng++
+					# the engine's: did the actor's own place go back too (and was that the step end's write or something after
+					# it), or only its 3D, apart from its place?
+					qst = Qz[e] - Qz[e - 1]
+					if ((qst > 0.5 || qst < -0.5) && qst * fdz < 0) { if (Az[e] != "" && (Az[e] - Qz[e] < 0.1 && Qz[e] - Az[e] < 0.1)) bsink++; else bwriter++ }
+					else b3d++
+					# W: the first point on the way from the put to what is drawn where its height went back too
+					if (Wx) {
+						ws1 = 6
+						for (s = 1; s <= 5; s++) {
+							if (W[e, s] == -99999 || W[e - 1, s] == -99999 || W[e, s] == "" || W[e - 1, s] == "") continue
+							wst = W[e, s] - W[e - 1, s]
+							if ((wst > 0.5 || wst < -0.5) && wst * fdz < 0) { ws1 = s; break }
+						}
+						Wb[ws1]++
+					}
+				}
+			}
+			# W: how far each point is off the put, over the spans
+			if (Wx && Pz[e] != "") {
+				for (s = 1; s <= 5; s++) if (W[e, s] != -99999 && W[e, s] != "") { wo = W[e, s] - Pz[e]; Wsum[s] += wo < 0 ? -wo : wo; Wk[s]++ }
+				if (Wpl[e] != -99999 && Wpl[e] != "") { wo = Wpl[e] - Pz[e]; Wsum[6] += wo < 0 ? -wo : wo; Wk[6]++ }
+				Wanim += Wan[e]; Wrows++
+			}
+			# how far apart the 3D, the actor's place and the put are as each update begins, over the spans
+			if (Pz[e] != "") { gap = Dz[e] - Qz[e]; g3[++ng] = gap < 0 ? -gap : gap; gsum3 += g3[ng]; gap = Qz[e] - Pz[e]; gl[ng] = gap < 0 ? -gap : gap; gsuml += gl[ng] }
 			if ((sz > 0.5 || sz < -0.5) && (psz > 0.5 || psz < -0.5) && sz * psz < 0 && fdz * pfdz > 0 && (fdz > 0.5 || fdz < -0.5) && (pfdz > 0.5 || pfdz < -0.5)) flips++  # against a friend going steadily one way
 			psz = sz; pfdz = fdz
 			if (engz) { ez += Ez[e]; ezp += Ezp[e]; en++ }
@@ -401,7 +447,18 @@ function vertical(   s, c, best, bc, D, has, fz, fv, core, arc, last, i, ws, we,
 		na, spans, D, spans ? shs / spans : 0, esum / ne, pct(er, ne, 0.95), pct(ses, nse, 0.95), ses[nse], lsnap, back * 100 / na, flips * 100 / na
 	if (en) printf "engine vertical a frame: asked %.2f, applied %.2f u | ", ez / en, ezp / en
 	printf "of the back-steps, the put's own %d and the engine's between updates %d; the put went back on %.1f%% | ", bput, beng, pback * 100 / na
+	if (ng) { asort(g3); asort(gl) }
+	printf "the engine's: its place went back too %d (the step end's write %d, another writer after it %d), only its 3D apart from its place %d; as each update began, 3D off its place mean %.2f p95 %.2f u, its place off the put mean %.2f p95 %.2f u | ", \
+		bsink + bwriter, bsink, bwriter, b3d, ng ? gsum3 / ng : 0, pct(g3, ng, 0.95), ng ? gsuml / ng : 0, pct(gl, ng, 0.95)
 	printf "%s (bars: z back-steps 2%%, reversals 1%%, z off 1.5 u mean, 5 u p95, landing snap 6 u)\n", pass ? "PASS" : "FAIL"
+	if (Wx) {
+		split("our update's end (local)|the step end's write (local)|before its animation step (world)|after its animation step (world)|this update's start (local)|only the drawn world height", Wname, "|")
+		line = "  W the engine's back-steps by where on the way from the put to what is drawn the 3D first went back:"
+		for (s = 1; s <= 6; s++) line = line sprintf(" %s %d;", Wname[s], Wb[s])
+		line = line " | off the put, mean:"
+		for (s = 1; s <= 5; s++) line = line sprintf(" %s %.2f u;", Wname[s], Wk[s] ? Wsum[s] / Wk[s] : 0)
+		printf "%s the actor's own height after its animation step %.2f u | animation steps an update %.2f\n", line, Wk[6] ? Wsum[6] / Wk[6] : 0, Wrows ? Wanim / Wrows : 0
+	}
 }
 # G and F (see the top)
 function gaitfacing(   k, line, ftmp, i) {

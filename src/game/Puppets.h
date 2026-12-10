@@ -173,6 +173,20 @@ namespace Puppets
 	// the last put), which of the two was drawn (the 3D's world place), what its character controller thinks it is doing,
 	// and who else writes its graph's Direction and Speed (read back before ours are written), against the way the body
 	// really went. Off by default: one relaxed atomic read an update while off.
+	//
+	// Its 3D's root (world and local heights) at the points of a frame where something could move it after our update put it:
+	// as our update ended (after its UpdateNoAI placed the 3D), and around the engine's animation step of it (the last one
+	// since, and how many there were), with the actor's own height then. NaN: not seen.
+	struct Seen3D
+	{
+		float         endWorld = std::numeric_limits<float>::quiet_NaN();
+		float         endLocal = std::numeric_limits<float>::quiet_NaN();
+		std::uint32_t anims = 0;
+		float         animBefore = std::numeric_limits<float>::quiet_NaN();
+		float         animAfter = std::numeric_limits<float>::quiet_NaN();
+		float         animLocal = std::numeric_limits<float>::quiet_NaN();
+		float         animPlace = std::numeric_limits<float>::quiet_NaN();
+	};
 	struct ProbeRow
 	{
 		std::chrono::steady_clock::time_point at;       // the wall clock as the update ran
@@ -239,6 +253,11 @@ namespace Puppets
 		// and how many went against the way that path went. height: puppetdrive height then.
 		StandInMove::Finish finish;
 		StandInMove::Height height = StandInMove::Height::kEngine;
+		// Where its 3D's root was between the update before and this one, to tell what moves what is drawn apart from where
+		// it was put (the rig, PR 911: most drawn back-steps were between our updates, whatever became of the step ends' write):
+		// its local height as this update began (drawn is the world one), and the 3D's seen (Seen3D).
+		float         drawnLocalZ = std::numeric_limits<float>::quiet_NaN();
+		Seen3D        seen;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

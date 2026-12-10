@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 
 // The engine's own movement of a puppet between our updates (public issue #679). Our update puts a puppet on its path
@@ -242,6 +243,10 @@ namespace StandInMove
 		float         lift = 0.0f;     // the most a step would have taken it up over where it was (units, 0 none)
 		float         rise = 0.0f;     // the last one's path rise (units a second: KeepsHeight's a_pathRise)
 		std::uint32_t against = 0;     // the steps against the way its friend's path went (Against), kept or not
+		// Where its 3D's root was as the last one's write was done: its world and local heights (NaN: no 3D, or not read). The
+		// write moves only the actor's place (SetLocationOnReference), not its 3D: these say whether the 3D follows it there.
+		float         drawnZ = std::numeric_limits<float>::quiet_NaN();
+		float         localZ = std::numeric_limits<float>::quiet_NaN();
 
 		void Add(float a_was, float a_step, float a_after, bool a_kept, std::int32_t a_state, float a_pathRise = 0.0f)
 		{

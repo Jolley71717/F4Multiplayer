@@ -92,6 +92,7 @@
 #include "game/WorkshopSync.h"
 #include "net/Session.h"
 
+#include <cmath>
 #include <numbers>
 #include <set>
 #include <unordered_map>
@@ -1304,6 +1305,7 @@ namespace DevCommands
 		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
 		//          legs polls heldPoll chDir chSpeed queued engWay
 		//          finCalls finKept finWas finStep finAfter finDrop finState height finLift finRise finAgainst
+		//          drawnLocalZ endWorldZ endLocalZ finDrawnZ finLocalZ anims animBeforeZ animAfterZ animLocalZ animPlaceZ
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
@@ -1333,7 +1335,11 @@ namespace DevCommands
 		//          0 engine, 1 ours, 2 fall (StandInMove::Height); finLift: the most a step would have taken it up over where it
 		//          was, units, 0 none; finRise: how fast its friend's path went up at the last step, units a second, below 0 down
 		//          (StandInMove::KeepsHeight's a_pathRise); finAgainst: how many steps went against the way that path went
-		//          (StandInMove::Against), kept or not)
+		//          (StandInMove::Against), kept or not; the 3D's root heights, world then local (Puppets::Seen3D), -99999 not
+		//          seen: drawnLocalZ as this update began (drawnZ is the world one); endWorldZ endLocalZ as the update before
+		//          ended; finDrawnZ finLocalZ as the last step end's write was done; anims: the engine's animation steps of it
+		//          since the update before, animBeforeZ animAfterZ animLocalZ around the last one and animPlaceZ the actor's
+		//          own height after it)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1379,10 +1385,12 @@ namespace DevCommands
 			const auto   steadyNow = std::chrono::steady_clock::now();
 			const double msNow = trace.Stamp(steadyNow);
 			const auto   stamp = [&](std::chrono::steady_clock::time_point a_at) { return msNow - std::chrono::duration<double, std::milli>(steadyNow - a_at).count(); };
+			// A height the probe did not see (NaN) is written -99999.
+			const auto   seen = [](float a_z) { return std::isnan(a_z) ? -99999.0f : a_z; };
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f},{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{:.2f},{:.1f},{}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f},{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{},{:.2f},{:.1f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{:.2f}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
@@ -1390,7 +1398,9 @@ namespace DevCommands
 					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
 					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay,
 					row.finish.calls, row.finish.kept, row.finish.was, row.finish.step, row.finish.after, row.finish.drop, row.finish.state,
-					row.height == StandInMove::Height::kOurs ? 1 : row.height == StandInMove::Height::kFall ? 2 : 0, row.finish.lift, row.finish.rise, row.finish.against));
+					row.height == StandInMove::Height::kOurs ? 1 : row.height == StandInMove::Height::kFall ? 2 : 0, row.finish.lift, row.finish.rise, row.finish.against,
+					seen(row.drawnLocalZ), seen(row.seen.endWorld), seen(row.seen.endLocal), seen(row.finish.drawnZ), seen(row.finish.localZ), row.seen.anims,
+					seen(row.seen.animBefore), seen(row.seen.animAfter), seen(row.seen.animLocal), seen(row.seen.animPlace)));
 			}
 		}
 
