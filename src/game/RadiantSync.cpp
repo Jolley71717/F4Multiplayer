@@ -1415,24 +1415,33 @@ namespace RadiantSync
 		}
 
 		// Followed runs of a family whose rearm stage is its shutdown stage, stopped here as the owner's stopped
-		// (RadiantRules::StopsAtShutdown): when each was first booked. Booked with Spawns in a session (its 255 already
-		// removed the copies), stopped by the console out of one or once STOP_DIRECT_WAIT has passed.
-		bool FollowsRun(std::uint32_t a_quest);  // below
+		// (RadiantRules::StopsAtShutdown), by quest and run (RadiantRules::ShutStops). Booked with Spawns in a session (its
+		// 255 already removed the copies), stopped by the console out of one or once STOP_DIRECT_WAIT has passed.
+		bool               FollowsRun(std::uint32_t a_quest);              // below
+		std::optional<Run> FollowedRunOf(std::uint32_t a_quest);           // below
 
-		struct ShutStop
+		RadiantRules::ShutStops shutStops;
+		std::uint32_t           shutStopped = 0, shutStoppedDirect = 0, supersededStopped = 0;
+
+		// The runs our copy of the quest stands for (RadiantRules::SupersedesOld): the book's, and the one followed here
+		// (kept by the follower when the book no longer shares it).
+		std::vector<Run> RunsHere(std::uint32_t a_quest)
 		{
-			Clock::time_point since{};
-			bool              direct = false;  // the console's stop given
-		};
-		std::map<std::uint32_t, ShutStop> shutStops;
-		std::uint32_t                     shutStopped = 0, shutStoppedDirect = 0;
+			const auto       runs = book.RunsOf(a_quest);
+			std::vector<Run> out(runs.begin(), runs.end());
+			const auto&      entries = followed.Entries();
+			if (const auto it = entries.find(a_quest); it != entries.end() && !std::ranges::contains(out, it->second.run)) {
+				out.push_back(it->second.run);
+			}
+			return out;
+		}
 
 		void ShutdownFrame(Clock::time_point a_now, bool a_booksHere)
 		{
-			for (auto it = shutStops.begin(); it != shutStops.end();) {
-				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(it->first);
-				it = quest && (quest->data.flags & QUEST_RUNNING) ? std::next(it) : shutStops.erase(it);
-			}
+			shutStops.Prune([&](const RadiantRules::ShutStops::Stop& a_stop) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stop.quest);
+				return quest && (quest->data.flags & QUEST_RUNNING) && FollowedRunOf(a_stop.quest) == a_stop.run;
+			});
 			std::vector<std::uint32_t> ids;
 			for (const auto& [id, entry] : followed.Entries()) {
 				ids.push_back(id);
@@ -1440,22 +1449,23 @@ namespace RadiantSync
 			for (const auto id : ids) {
 				const auto family = FamilyOf(id);
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (!family || !quest) {
+				const auto run = FollowedRunOf(id);
+				if (!family || !quest || !run) {
 					continue;
 				}
 				const bool running = quest->data.flags & QUEST_RUNNING;
 				if (!RadiantRules::StopsAtShutdown(*family, FollowsRun(id), QuestStageLayout::Done(quest), running)) {
 					continue;
 				}
-				auto [at, first] = shutStops.try_emplace(id, ShutStop{ a_now });
+				const auto [stop, first] = shutStops.Mark(id, *run, a_now);
 				if (first) {
 					++shutStopped;
-					REX::INFO("RadiantSync: {:08X} '{}': the owner's {} (its shutdown stage: their quest stopped) is done here: stopped here too", id, QuestName(quest),
-						family->rearm);
+					REX::INFO("RadiantSync: {:08X} '{}': player {}'s {} of run {} (its shutdown stage: their quest stopped) is done here: stopped here too", id, QuestName(quest),
+						run->origin, family->rearm, run->serial);
 				}
-				if (a_booksHere && a_now - at->second.since < RadiantRules::STOP_DIRECT_WAIT) {
+				if (a_booksHere && a_now - stop->since < RadiantRules::STOP_DIRECT_WAIT) {
 					Spawns::StopQuestRun(id);  // one booking a quest (Spawns keeps it), booked again after a load or a session's end
-				} else if (!std::exchange(at->second.direct, true)) {
+				} else if (!std::exchange(stop->direct, true)) {
 					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
 					++shutStoppedDirect;
 					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", id, a_booksHere ? "its booked stop never came" : "out of a session");
@@ -2499,6 +2509,13 @@ namespace RadiantSync
 			if (StartWaitsHere(a_quest, a_start)) {
 				// Nothing is forced while it waits: the definitions are the game's own until the start itself.
 				next.stopping = true;
+				// What it waits for may be our copy of their older run, which their game stopped before its 255 was applied here:
+				// stopped now (its 255 first, where due), never left to run until the wait times out.
+				if ((a_quest->data.flags & QUEST_RUNNING) && StopsByTrigger(a_start.quest) &&
+					RadiantRules::SupersedesOld(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), a_run)) {
+					++supersededStopped;
+					StopTriggered(a_quest, std::format("our copy of player {}'s older run of it, over in their game, before their run {}", a_run.origin, a_run.serial));
+				}
 				book.Starting(a_start.quest, a_run, a_start.fills);
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' waits for {} to be over ({})", a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest),
 					StopUnderWay(a_quest) ? "the last run of it here" : "our stop of a Rogue Robot job at its trigger",
@@ -2757,6 +2774,11 @@ namespace RadiantSync
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
+					} else if (RadiantRules::SupersedesOld(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run)) {
+						// Our copy of their older run, which their game stopped before its 255 was applied here (their new start came
+						// first): stopped (its 255 first, where due) and the new one started after, never turned down for it.
+						++supersededStopped;
+						Replace(quest, a_start, run, std::format("our copy of player {}'s older run of it, over in their game", run.origin), StopsByTrigger(a_start.quest), false);
 					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
 						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
 						// trigger, never turned off, left as it is), not by the console's stop alone, which would leave its actors.
@@ -4020,7 +4042,7 @@ namespace RadiantSync
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
 		gaveWay.clear();
 		factions.Clear();
-		shutStops.clear();
+		shutStops.Clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -4034,7 +4056,7 @@ namespace RadiantSync
 		owed.clear();
 		fromOwner.clear();
 		factions.Clear();
-		shutStops.clear();  // a friend's run the save shares again is sent again with its faction
+		shutStops.Clear();  // a friend's run the save shares again is sent again with its faction
 		gaveWay.clear();
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
@@ -4129,7 +4151,7 @@ namespace RadiantSync
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
 				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
 		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionsRefused={} factionsMisread={} factionHolds={}; ", factionsWritten, factionStagesHeld,
-				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={}; ", shutStopped, shutStoppedDirect) +
+				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={} supersededStopped={}; ", shutStopped, shutStoppedDirect, supersededStopped) +
 		       QuestStart::Describe();
 	}
 

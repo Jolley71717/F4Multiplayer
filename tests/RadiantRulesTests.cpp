@@ -3299,6 +3299,57 @@ TEST("radiants: a friend's copy of a cache job stops once the owner's 255, its s
 	CHECK(!StopsAtShutdown(robots, true, std::vector<std::uint16_t>{ 10, robots.rearm }, true));
 }
 
+TEST("radiants: a friend's new cache job run replaces our copy of their older run that their game stopped before its 255 came here")
+{
+	const auto  cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	const auto  robots = FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	const Run   older{ 1, 4 };
+	const Run   newer{ 1, 5 };
+	// The race: the host's next start of the quest came before its 255: our copy of run 4 still runs (followed or not).
+	CHECK(SupersedesOld(cache, std::vector<Run>{ older }, false, newer));
+	// The same run sent again: no.
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ newer }, false, newer));
+	// Another friend's run (player 3's start of the quest): no, as before (one run per trigger, or turned down).
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ Run{ 3, 4 } }, false, newer));
+	// Our own run of it: never stopped for this.
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ older }, true, newer));
+	// Nothing known of the copy: no.
+	CHECK(!SupersedesOld(cache, {}, false, newer));
+	// Automatron's, or a quest of no family: as before.
+	CHECK(!SupersedesOld(robots, std::vector<Run>{ older }, false, newer));
+	CHECK(!SupersedesOld(nullptr, std::vector<Run>{ older }, false, newer));
+}
+
+TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a next run started between two looks gets its own")
+{
+	using Time = ShutStops::Time;
+	constexpr std::uint32_t QUEST = 0x0402191C;
+	const Time              t0{};
+	const Run               older{ 1, 4 };
+	const Run               newer{ 1, 5 };
+	ShutStops               stops;
+	auto [first, isNew] = stops.Mark(QUEST, older, t0);
+	CHECK(isNew);
+	CHECK(first->since == t0);
+	// The same run looked at again: the same stop, its time kept.
+	auto [again, againNew] = stops.Mark(QUEST, older, t0 + std::chrono::seconds{ 1 });
+	CHECK(!againNew);
+	CHECK(again->since == t0);
+	// The next run of the quest started before a look saw the quest stopped (it runs again, for the new run): its 255 is
+	// a stop of its own, new, with its own time, never taken for the older one's.
+	auto [next, nextNew] = stops.Mark(QUEST, newer, t0 + std::chrono::seconds{ 2 });
+	CHECK(nextNew);
+	CHECK(next->since == t0 + std::chrono::seconds{ 2 });
+	CHECK(!next->direct);
+	// Pruned by the run the quest runs for here now: the older one's goes though the quest still runs.
+	stops.Prune([&](const ShutStops::Stop& a_stop) { return a_stop.run == newer; });
+	CHECK(stops.Size() == 1);
+	CHECK(!stops.Mark(QUEST, newer, t0 + std::chrono::seconds{ 3 }).second);
+	// The quest stopped: all go.
+	stops.Prune([](const ShutStops::Stop&) { return false; });
+	CHECK(stops.Size() == 0);
+}
+
 TEST("radiants: a cache job's enemy faction is written only for the friend's run this game follows, never for a run heard, turned down or another friend's")
 {
 	using Time = FactionBook::Time;

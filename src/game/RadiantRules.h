@@ -2098,6 +2098,59 @@ namespace RadiantRules
 		auto operator<=>(const Run&) const = default;
 	};
 
+	// Whether a friend's new run of a quest (a_incoming) replaces this game's copy of an older run of theirs still running
+	// here. In a family whose runs end at their shutdown stage (StopsAtShutdown), a game runs one run of a quest at a time,
+	// so a new run from the same game says their older one stopped there, even where its 255 hasn't been applied here yet
+	// (the new start came first, as the owner's game stopped the old run and rolled the next at once). The copy here is
+	// stopped (its 255 first, where due: RadiantSync's StopTriggered) and theirs started after, never turned down for
+	// running here already. a_runsHere: the runs the copy here stands for (Book::RunsOf, the one followed); a_ours: this
+	// game's own run of it, which is never stopped for this.
+	inline bool SupersedesOld(const TriggerFamily* a_family, std::span<const Run> a_runsHere, bool a_ours, const Run& a_incoming)
+	{
+		return a_family && a_family->rearmShutsDown && !a_ours && std::ranges::any_of(a_runsHere, [&](const Run& a_run) {
+			return a_run.origin == a_incoming.origin && a_run.serial != a_incoming.serial;
+		});
+	}
+
+	// The stops of followed runs at their owner's shutdown stage (StopsAtShutdown), by quest AND run: a next run of the
+	// quest, started here between two looks, has its own (its 255 is stopped for too), never taken for the last one's.
+	class ShutStops
+	{
+	public:
+		using Time = std::chrono::steady_clock::time_point;
+
+		struct Stop
+		{
+			std::uint32_t quest = 0;
+			Run           run;
+			Time          since{};
+			bool          direct = false;  // the console's stop given
+		};
+
+		// The stop of the quest's run, and whether it is new (booked now for the first time).
+		std::pair<Stop*, bool> Mark(std::uint32_t a_quest, const Run& a_run, Time a_now)
+		{
+			const auto it = std::ranges::find_if(stops, [&](const Stop& a_stop) { return a_stop.quest == a_quest && a_stop.run == a_run; });
+			if (it != stops.end()) {
+				return { &*it, false };
+			}
+			return { &stops.emplace_back(Stop{ a_quest, a_run, a_now }), true };
+		}
+
+		// Stops kept while a_keep(stop): its quest still runs here for that run.
+		template <class Keep>
+		void Prune(Keep&& a_keep)
+		{
+			std::erase_if(stops, [&](const Stop& a_stop) { return !a_keep(a_stop); });
+		}
+
+		[[nodiscard]] std::size_t Size() const { return stops.size(); }
+		void                      Clear() { stops.clear(); }
+
+	private:
+		std::vector<Stop> stops;
+	};
+
 	// What this game knows of a run of the family at the trigger of a friend's new run (RadiantSync's TriggerClash), read
 	// from its Book and Followed.
 	struct RunAt

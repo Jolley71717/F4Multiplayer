@@ -1875,7 +1875,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
   giver counted busy (`DLC04_RQ_CountActiveQuests`, so the RQ manager rolls no more jobs there) and the next run of the
   quest turned down in a friend's game. So the owner's 255 (their quest stopped) stops a friend's copy too
-  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`). Our own run is left to the game: by the jobs' scripts, one finished at its
+  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`; kept by quest and run, `ShutStops`, so a next run started between two
+  looks has its own). A new start of the quest from the same owner says their older run is over even where its 255
+  hasn't come yet (their game stopped it and rolled the next at once): our copy of the older run is stopped (its 255
+  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). Our own run is left to the game: by the jobs' scripts, one finished at its
   150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
   console stops nothing (rig, at the second test).
   Known limits:
