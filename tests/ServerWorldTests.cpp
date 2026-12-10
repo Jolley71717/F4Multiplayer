@@ -1326,6 +1326,124 @@ TEST("server world: fighting another player's NPC takes it over after the cooldo
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
 }
 
+namespace
+{
+	// The runner's state of an NPC it runs, outdoors in the Commonwealth at (a_x, 0, 0).
+	auto PlacedState(std::uint32_t a_ref, float a_x)
+	{
+		Protocol::ActorState state;
+		state.refId = a_ref;
+		state.worldspace = 0x0000003C;
+		state.x = a_x;
+		return Protocol::Encode(std::vector<Protocol::ActorState>{ state }, MT::kActorStates);
+	}
+}
+
+TEST("server world: a claim from far from where another game runs the NPC is refused, and the claimer told who runs it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	const auto mallory = JoinAs(f, 3, "Mallory");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, 300.0f, 0.0f));
+	f.fake->Deliver(3, StateAt(1, -90000.0f, 40000.0f));  // across the map
+	f.fake->Deliver(1, Claim(NPC));
+	f.fake->Deliver(1, PlacedState(NPC, 500.0f));  // Alice's game runs it beside her
+	Clear(f, { 1, 2, 3 });
+	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
+
+	// Mallory says she fights it, and then that it follows her: neither takes it over, and she is told it is Alice's.
+	f.fake->Deliver(3, Claim(NPC, Reason::kInteract));
+	f.fake->Deliver(3, Claim(NPC, Reason::kCompanion));
+	const auto toMallory = Owners(Received(f, 3));
+	REQUIRE(toMallory.size() == 2);
+	CHECK(std::ranges::all_of(toMallory, [&](const auto& a_owner) { return a_owner.refId == NPC && a_owner.playerId == alice; }));
+	CHECK(Owners(Received(f, 1)).empty());
+	CHECK(Owners(Received(f, 2)).empty());
+	CHECK(f.LoggedSoon(std::format("server: player {}'s claim on {:08X} refused: far from where player {}'s game has it", mallory, NPC, alice)));
+
+	// Alice's game lets it go: for a while yet, where her game had it still judges a claim, so Mallory's offer to run it
+	// is not granted either.
+	f.fake->Deliver(1, Release(NPC));
+	Clear(f, { 1, 2, 3 });
+	f.fake->Deliver(3, Claim(NPC));
+	CHECK(Owners(Received(f, 3)).empty());
+	CHECK(Owners(Received(f, 1)).empty());
+}
+
+TEST("server world: a claim from near where another game runs the NPC is granted as before")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, 300.0f, 0.0f));
+	f.fake->Deliver(1, Claim(NPC));
+	f.fake->Deliver(1, PlacedState(NPC, 500.0f));
+	Clear(f, { 1, 2 });
+	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
+
+	// Bob, beside Alice, fights it and takes it over.
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+
+	// Bob's game runs it at 600 and lets it go; Alice, a few cells off for a while by now (it is near the edge of what her
+	// game has loaded), offers to run it: granted.
+	f.fake->Deliver(2, PlacedState(NPC, 600.0f));
+	f.fake->Deliver(1, StateAt(2, 20000.0f, 0.0f));
+	f.fake->Deliver(2, Release(NPC));
+	Clear(f, { 1, 2 });
+	f.Advance(31s);  // LEFT_GRACE: she is no longer where she was either
+	f.fake->Deliver(1, Claim(NPC));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+}
+
+TEST("server world: a claim on an NPC no other game has said where it is, or let go long ago, is granted from anywhere")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	const auto mallory = JoinAs(f, 2, "Mallory");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, -90000.0f, 40000.0f));
+	Clear(f, { 1, 2 });
+
+	// First sight: nobody has run it, so there is nothing to judge the claim by.
+	f.fake->Deliver(2, Claim(NPC));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, mallory));
+
+	// Alice's game ran another one beside her and let it go long ago: it may have walked on unloaded (a caravan), and
+	// Mallory's game, which has it loaded now, runs it.
+	f.fake->Deliver(1, Claim(NPC2));
+	f.fake->Deliver(1, PlacedState(NPC2, 500.0f));
+	f.fake->Deliver(1, Release(NPC2));
+	Clear(f, { 1, 2 });
+	f.Advance(61s);  // CLAIM_SPOT_FRESH
+	f.fake->Deliver(2, Claim(NPC2));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC2, mallory));
+}
+
+TEST("server world: a player's own companion is theirs to run from wherever another game has it")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 0.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, 300.0f, 0.0f));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::CompanionReport{ NPC, true }));  // Bob recruits it
+	f.fake->Deliver(1, Claim(NPC));
+	f.fake->Deliver(1, PlacedState(NPC, 500.0f));  // Alice's game runs it, where it stood
+	Clear(f, { 1, 2 });
+
+	// It followed Bob through a door Alice's copy didn't take, or fast travel: his game claims it from far away.
+	f.fake->Deliver(2, StateAt(2, 0.0f, 0.0f, 0.0f, 0x000ABCDE));
+	Clear(f, { 2 });
+	f.Advance(31s);  // LEFT_GRACE: he is no longer where he was either
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+}
+
 TEST("server world: an NPC down in its runner's game is taken over by nobody, a hit's claim or a companion claim, till its runner's states say it is up")
 {
 	Fixture    f;
@@ -2028,8 +2146,10 @@ TEST("server world: a death another player reports is believed only near them, a
 	f.fake->Deliver(1, Protocol::Encode(states, MT::kActorStates));
 	Clear(f, { 1, 2, 3 });
 
-	// Mallory says she fights the vendor and killed it, where she stands and then where it stands: neither is believed.
+	// Mallory says she fights the vendor (her claim is refused, far from where Alice's game has it, but her damage report
+	// notes her fighting it) and killed it, where she stands and then where it stands: neither is believed.
 	f.fake->Deliver(3, Claim(NPC, Reason::kInteract));
+	f.fake->Deliver(3, Damage(NPC, 0.2f));
 	f.fake->Deliver(3, DeathAt(NPC, true, -90000.0f));
 	f.fake->Deliver(3, DeathAt(NPC, true, 500.0f));
 	f.fake->Deliver(3, Death(NPC));

@@ -152,6 +152,14 @@ namespace
 	// Where the game that runs an NPC last had it (its kActorStates), for a death reported with no place: kept for at most
 	// this many NPCs, those nobody runs any longer making room first.
 	constexpr std::size_t MAX_NPC_SPOTS = 8192;
+	// A game offers to run, fights and talks to only NPCs it has loaded around its player: a claim on one (handleClaims) is
+	// granted only with the claimer within this of where another game that runs it, or ran it lately, has it (the same
+	// reach as a death's: a loaded area of uGridsToLoad 7 with room for both games' lag).
+	constexpr float CLAIM_REACH = 32768.0f;
+	// How long the spot a game last sent of an NPC still judges claims once that game no longer runs it (it unloaded the
+	// NPC there, or left): a game near it takes it over in that time, and an NPC that walks on unloaded (a caravan) is
+	// claimed wherever it is after it.
+	constexpr auto CLAIM_SPOT_FRESH = std::chrono::seconds(60);
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -861,12 +869,14 @@ void Server::Run()
 	// lies where the killer saw it. Not saved: after a restart the list alone is what there is.
 	std::unordered_map<std::uint32_t, std::array<float, 3>> deathPositions;
 	// Where the game that runs each NPC last had it, and whose game that was (its kActorStates, up to MAX_NPC_SPOTS): a death
-	// another player reports of an NPC a game other than theirs ran is judged by it (handleDeath). Not saved.
+	// another player reports of an NPC a game other than theirs ran is judged by it (handleDeath), as is a claim on it
+	// (handleClaims). Not saved.
 	struct NpcSpot
 	{
-		std::uint32_t from = 0;
-		std::uint32_t cell = 0, worldspace = 0;
-		float         x = 0.0f, y = 0.0f, z = 0.0f;
+		std::uint32_t     from = 0;
+		std::uint32_t     cell = 0, worldspace = 0;
+		float             x = 0.0f, y = 0.0f, z = 0.0f;
+		Clock::time_point at{};  // when that game said so
 	};
 	std::unordered_map<std::uint32_t, NpcSpot> npcSpots;
 	// Who reported each death this run, and when: that player alone may say once where its corpse came to rest
@@ -2590,6 +2600,8 @@ void Server::Run()
 	std::size_t       notRunnersHitsDropped = 0;  // hits on stand-ins by an NPC the reporter doesn't run, since the last line
 	Clock::time_point downTakeoverLogged{};
 	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
+	Clock::time_point farClaimLogged{};
+	std::size_t       farClaimsRefused = 0;  // claims from far from where another game has the NPC refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
 	std::size_t       hitBudgetDropped = 0;  // hits on stand-ins past the reporter's damage a second, since the last line
 	std::size_t       deadReminders = 0;     // deaths told again to a game that had the NPC alive (remindDead)
@@ -3849,6 +3861,32 @@ void Server::Run()
 				touched();
 				log(std::format("server: {:08X} is alive again in the host's world (its cell reset); no longer dead in the session", claim.refId));
 			}
+			const auto holder = companionBook.HolderOf(claim.refId);
+			const bool owns = holder && holder->playerId == a_player.id && !holder->gone;
+			const auto it = actorOwners.find(claim.refId);
+			// A game has loaded, fights and talks to only what is around its player, so a claim is judged by where another game
+			// that runs the NPC (or ran it within CLAIM_SPOT_FRESH) last had it: refused with the claimer past CLAIM_REACH of
+			// that, and the claimer told who runs it, as for any refusal. Passed with nothing to judge it by: an NPC no other
+			// game has sent a place for (first sight), or one long let go (it may have walked on unloaded). Not judged: a
+			// runner's claim on its own NPC, an owner's on their companion (the book's word: it follows them through a door the
+			// other game's copy has not taken), and the host's own game's, whose world is the session's.
+			if (!a_player.local && !owns && (it == actorOwners.end() || it->second.playerId != a_player.id)) {
+				const auto spot = npcSpots.find(claim.refId);
+				if (spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+					((it != actorOwners.end() && it->second.playerId == spot->second.from) || now - spot->second.at <= CLAIM_SPOT_FRESH) &&
+					!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, CLAIM_REACH)) {
+					++farClaimsRefused;
+					if (now - farClaimLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+						farClaimLogged = now;
+						log(std::format("server: player {}'s claim on {:08X} refused: far from where player {}'s game has it ({} refused since the last such line)",
+							a_player.id, claim.refId, spot->second.from, std::exchange(farClaimsRefused, 0)));
+					}
+					if (it != actorOwners.end()) {
+						current.push_back({ claim.refId, it->second.playerId });
+					}
+					continue;
+				}
+			}
 			if (claim.reason != Reason::kInteract) {
 				noteHostHadAlive(a_player, claim.refId);  // offered because it is loaded and alive (a hit or a press can be on a corpse)
 			} else {
@@ -3858,10 +3896,7 @@ void Server::Run()
 			// takes it over, as a companion claim takes over a plain runner), and another game's "it follows me" is a plain
 			// offer to run it (a save of theirs from before their copy was dismissed, or their copy's scripts still
 			// marking it): it runs their AI only while nobody else does, and never keeps the owner from it.
-			const auto holder = companionBook.HolderOf(claim.refId);
-			const bool owns = holder && holder->playerId == a_player.id && !holder->gone;
 			const auto reason = claim.reason == Reason::kCompanion && holder && !owns ? Reason::kUnowned : claim.reason;
-			const auto it = actorOwners.find(claim.refId);
 			bool       grant = false;
 			if (it == actorOwners.end()) {
 				grant = roomFor(reason);
@@ -4976,7 +5011,8 @@ void Server::Run()
 		if (!a_player.welcomed) {
 			return;
 		}
-		a_player.rate.Roll(Clock::now());
+		const auto now = Clock::now();
+		a_player.rate.Roll(now);
 		// Owners send one batch per 64 NPCs up to 20 times a second.
 		if (++a_player.rate.actorStates > MAX_ACTOR_BATCHES_PER_SECOND) {
 			return;
@@ -4998,7 +5034,7 @@ void Server::Run()
 				std::erase_if(npcSpots, [&](const auto& a_entry) { return !actorOwners.contains(a_entry.first); });
 			}
 			if (npcSpots.size() < MAX_NPC_SPOTS || npcSpots.contains(a_state.refId)) {
-				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z };
+				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z, now };
 			}
 			return false;
 		});
