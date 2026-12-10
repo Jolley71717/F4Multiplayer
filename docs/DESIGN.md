@@ -3197,7 +3197,8 @@ So players give each other items by dropping them, and the server decides who ha
   A move of the giver (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
   with its cell, out of reach until the cell loads again: a drop followed by a fast travel 166 ms later was found gone
   and never shared. So right before every move starts (the hook in front of `PositionPlayerJob::Run` that
-  `TextureWait` installs), and in a frame that sees a loading screen or the drop's cell no longer attached, each drop
+  `TextureWait` installs), and in a frame that sees a loading screen or the drop's cell no longer attached (only after it
+was seen attached: a fresh drop's cell doesn't read so in its first frames), each drop
   the server hasn't answered is reported where it lies, if it wasn't already, and its item makes way at once, while its
   cell is still there (`DropBook::SettleOf`). The server's offer then finds it gone already and confirms it
   (`DropBook::AnswerOf`); a refusal, or the session ending before the answer, gives the item back to the giver's world

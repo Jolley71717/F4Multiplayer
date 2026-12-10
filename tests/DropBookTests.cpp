@@ -66,10 +66,22 @@ TEST("drop book: a dropped item is reported once it has rested, never sooner tha
 
 TEST("drop book: our player leaves a drop on a move, a loading screen, or its cell going")
 {
-	CHECK(!DropBook::Leaving(false, false, true));  // staying where it lies
-	CHECK(DropBook::Leaving(true, false, true));    // a fast travel or a load door about to start: the cells are still there
-	CHECK(DropBook::Leaving(false, true, true));    // a loading screen this frame sees
-	CHECK(DropBook::Leaving(false, false, false));  // its cell no longer attached
+	CHECK(!DropBook::Leaving(false, false, true, false));  // staying where it lies (its first look)
+	CHECK(!DropBook::Leaving(false, false, true, true));   // staying where it lies
+	CHECK(DropBook::Leaving(true, false, true, true));     // a fast travel or a load door about to start: the cells are still there
+	CHECK(DropBook::Leaving(true, false, false, false));   // ... even for a drop made a moment before it
+	CHECK(DropBook::Leaving(false, true, true, true));     // a loading screen this frame sees
+	CHECK(DropBook::Leaving(false, true, false, false));
+	CHECK(DropBook::Leaving(false, false, false, true));   // its cell no longer attached, after it was seen attached
+}
+
+TEST("drop book: a fresh drop whose cell doesn't read as attached yet is not left")
+{
+	// The rig's control: a drop and no move. Its cell isn't attached in its first frames, and it was never seen attached:
+	// it waits to rest as before.
+	CHECK(!DropBook::Leaving(false, false, false, false));
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(false, false, false, false), true, 16ms, 0ms) == DropBook::Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(false, false, false, false), false, 2s, 600ms) == DropBook::Settle::kReport);
 }
 
 TEST("drop book: a drop still waiting as our player leaves it is reported at once and makes way; otherwise it rests first")

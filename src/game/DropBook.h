@@ -98,9 +98,13 @@ namespace DropBook
 	// under us. So as our player leaves (a_leaving: a move about to start, a loading screen up, or the item's cell no longer
 	// attached), a drop still waiting is reported at once where it lies, and its item makes way at once, while its cell is
 	// still there to take it out of. The server's answer then finds it gone already (Answer).
-	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached)
+	//
+	// A fresh drop's cell doesn't read as attached in its first frames (the rig: every drop with no move took this path in
+	// the frame of the drop, before its 3D was in). So a cell counts as gone only once the drop was seen in it attached
+	// (a_cellSeenAttached, at an earlier look); the move itself (a_moving, right before it starts) is the main path.
+	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
 	{
-		return a_moving || a_loadingScreen || !a_cellAttached;
+		return a_moving || a_loadingScreen || (a_cellSeenAttached && !a_cellAttached);
 	}
 
 	enum class Settle : std::uint8_t

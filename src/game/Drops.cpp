@@ -133,6 +133,7 @@ namespace Drops
 			// reported, given back to our world if the server refuses it or the session ends first.
 			bool                   madeWay = false;
 			Protocol::DroppedItem  item{};
+			bool                   cellSeenAttached = false;  // its cell read as attached at some look (DropBook::Leaving)
 		};
 		std::vector<Pending> pending;
 
@@ -931,7 +932,10 @@ namespace Drops
 					}
 				}
 				const auto cell = ref->GetParentCell();
-				const bool leaving = DropBook::Leaving(a_moving, loading, cell && cell->IsAttached());
+				const bool attached = cell && cell->IsAttached();
+				// A fresh drop's cell doesn't read as attached at first: gone only once it was seen attached.
+				const bool leaving = DropBook::Leaving(a_moving, loading, attached, a_pending.cellSeenAttached);
+				a_pending.cellSeenAttached = a_pending.cellSeenAttached || attached;
 				// Asked only of one our player leaves (OwnGear counts its judgements).
 				const bool mayMakeWay = leaving && Equipment::MayMakeWay(ref.get(), a_pending.pickedUp);
 				const auto step = DropBook::SettleOf(a_pending.reported, false, leaving, mayMakeWay, a_now - a_pending.droppedAt, a_now - a_pending.movedAt);
