@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T01:42:26+00:00",
+ "updated": "2026-12-10T02:51:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5579,7 +5579,7 @@
    "kind": "bug",
    "priority": 2,
    "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "note": "Rig: the guest's wire works and refusals log; the host's re-report never fired because the beacon wire got no geometry (new bug). Held.",
    "pr": 905
   },
   {
@@ -6029,6 +6029,14 @@
    "note": ""
   },
   {
+   "id": "vkshm",
+   "title": "A wire to a recruitment beacon strung outside workshop mode gets no geometry in the host's game, so it is never sent to the guest",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vkx8x",
    "title": "Drops: a take judged not done is given back while the item is in the inventory (TLA+ finding)",
    "kind": "bug",
@@ -6075,8 +6083,8 @@
    "title": "A drop right before a fast travel is never shared (the item is reported only once it comes to rest)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "PR 901: fast-travel drops now work, but a normal drop was wrongly treated as leaving in the game test; being fixed.",
+   "stage": 3,
+   "note": "Rig control failed again: every drop takes the leaving path. Back to the PR.",
    "pr": 901
   },
   {
@@ -6386,8 +6394,8 @@
    "title": "A quest reward from a line an NPC speaks is never shared with friends (QuestRewards reads the wrong topic manager)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fixed in a PR and reviewed; a game test is next",
+   "stage": 5,
+   "note": "Rig-tested near and far; merged into next-1.0",
    "pr": 906
   },
   {
@@ -6892,6 +6900,14 @@
    "stage": 7,
    "note": "Fix reviewed at 50c44882; rig before/after film next",
    "pr": 697
+  },
+  {
+   "id": "zdzqc",
+   "title": "Joiner's activate on Codsworth was granted (holding the NPC as runner 2) but no dialogue menu opened",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zeyl",
