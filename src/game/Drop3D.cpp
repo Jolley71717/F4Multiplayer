@@ -1,0 +1,136 @@
+#include "game/Drop3D.h"
+
+#include "MainThread.h"
+
+#include <array>
+#include <format>
+
+namespace Drop3D
+{
+	namespace
+	{
+		Journal journal;
+		std::uint32_t noted = 0;
+		std::uint32_t offMain = 0;
+		// Lines a session, each kind its own (a session's many lights and frame copies never use up the stand-ins' lines); the
+		// rest only counted.
+		std::uint32_t loggedStandIns = 0;  // stand-ins disabled or rebuilt
+		std::uint32_t loggedOthers = 0;    // frame copies and lights
+		std::uint32_t rebuildsNotRun = 0;   // stand-ins disabled with the very tree they had when asked to rebuild it
+		std::uint32_t rebuiltSameRoot = 0;  // ... with all of it new but the root at the old address
+		constexpr std::uint32_t LOG_MOST = 300;
+
+		template <std::size_t N>
+		void Walk(RE::NiAVObject* a_root, Drop3DJournal::Entry<N>& a_entry)
+		{
+			bool capped = false;
+			a_entry.count = static_cast<std::uint16_t>(Nodes(a_root, a_entry.nodes, capped));
+			a_entry.capped = capped;
+		}
+	}
+
+	std::size_t Nodes(RE::NiAVObject* a_root, std::span<std::uintptr_t> a_out, bool& a_capped)
+	{
+		a_capped = false;
+		std::size_t count = 0;
+		if (!a_root) {
+			return 0;
+		}
+		std::array<RE::NiAVObject*, 64> stack{};
+		std::size_t                     depth = 0;
+		stack[depth++] = a_root;
+		while (depth > 0) {
+			const auto object = stack[--depth];
+			if (count >= a_out.size()) {
+				a_capped = true;
+				return count;
+			}
+			a_out[count++] = reinterpret_cast<std::uintptr_t>(object);
+			const auto node = object->IsNode();
+			if (!node) {
+				continue;
+			}
+			for (const auto& child : node->children) {  // the array runs to its capacity: empty slots are null
+				if (!child) {
+					continue;
+				}
+				if (depth >= stack.size()) {
+					a_capped = true;
+					continue;
+				}
+				stack[depth++] = child.get();
+			}
+		}
+		return count;
+	}
+
+	void Note(Drop3DJournal::What a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_player, std::optional<std::chrono::steady_clock::duration> a_sinceRebuild)
+	{
+		if (!a_ref) {
+			return;
+		}
+		const bool main = MainThread::IsMain();
+		if (!main) {
+			++offMain;  // the flush before a save or load, on the load's thread when the main thread is late (RunBeforeSaveOrLoad)
+		}
+		++noted;
+		const auto root = a_ref->Get3D();
+		auto&      entry = journal.Begin();
+		entry.atMs = Drop3DJournal::NowMs();
+		entry.formId = a_ref->GetFormID();
+		entry.player = a_player;
+		entry.what = a_what;
+		entry.mainThread = main;
+		entry.parent = root && main ? reinterpret_cast<std::uintptr_t>(root->parent) : 0;
+		if (root && main) {
+			Walk(root, entry);
+		} else if (root) {
+			// Off the main thread (the late flush before a save or load) the tree is not walked: the engine's jobs may be changing
+			// it. The root alone, read from the reference (nor its parent).
+			entry.nodes[entry.count++] = reinterpret_cast<std::uintptr_t>(root);
+			entry.capped = true;
+		}
+		journal.Commit();
+		// A stand-in asked to rebuild its 3D, disabled: did the rebuild run? Its tree now against the one it had as it was asked
+		// (the journal's), node by node. The root's address alone cannot tell: the allocator may give a rebuilt root the old one.
+		std::string sinceRebuilt;
+		if (a_what == Drop3DJournal::What::kStandIn && main && entry.count > 0) {
+			if (const auto asked = journal.FindRef(entry.formId, Drop3DJournal::What::kRebuild, 1); asked && journal.At(*asked).mainThread) {
+				const auto& then = journal.At(*asked);
+				const auto  shared = Drop3DJournal::SharedNodes(then, entry);
+				const bool  sameRoot = then.count > 0 && then.nodes[0] == entry.nodes[0];
+				std::string_view verdict = "partly built again";
+				if (shared == entry.count) {
+					++rebuildsNotRun;
+					verdict = "the same tree: the rebuild did not run";
+				} else if (shared == 1 && sameRoot) {  // the root alone
+					++rebuiltSameRoot;
+					verdict = "all of it built again, at the same root address";
+				} else if (shared == 0) {
+					verdict = "all of it built again";
+				}
+				sinceRebuilt = std::format("; against its rebuild {} ms before, {} of its {} nodes the same: {}", entry.atMs - then.atMs, shared, entry.count, verdict);
+			}
+		}
+		auto& logged = a_what == Drop3DJournal::What::kFrame ? loggedOthers : loggedStandIns;
+		if (logged < LOG_MOST) {
+			++logged;
+			const auto cell = a_ref->GetParentCell();
+			REX::INFO("Drop3D: {} {:08X} of player {} {} on {}: root={:X} parent={:X} nodes={}{} cell={:08X}{}{}{}", Drop3DJournal::Name(a_what), entry.formId, a_player,
+				a_what == Drop3DJournal::What::kRebuild ? "asked to build its 3D again" : "disabled", main ? "the main thread" : "ANOTHER THREAD (root only)",
+				reinterpret_cast<std::uintptr_t>(root), entry.parent, entry.count, entry.capped ? "+" : "", cell ? cell->GetFormID() : 0,
+				a_sinceRebuild ? std::format(", a rebuild asked {} ms before", std::chrono::duration_cast<std::chrono::milliseconds>(*a_sinceRebuild).count()) : std::string{},
+				sinceRebuilt, logged == LOG_MOST ? " (the last such line of its kind this session; net status counts the rest)" : "");
+		}
+	}
+
+	const Journal& ForCrash()
+	{
+		return journal;
+	}
+
+	std::string Describe()
+	{
+		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot);
+	}
+}

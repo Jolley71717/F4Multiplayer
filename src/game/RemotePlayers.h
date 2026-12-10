@@ -174,7 +174,7 @@ namespace RemotePlayers
 
 
 	[[nodiscard]] std::string Describe();
-	// The dev's `standindraw [off|once|hold]`: every stand-in's 3D culled once, or every frame, so the steps for a friend near us
+	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body

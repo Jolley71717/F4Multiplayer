@@ -1,7 +1,7 @@
 // A friend who stands near us and is not shown (game/StandInDraw.h): every way a stand-in can fail to be seen is named; unseen for
 // DRAW_WAIT (LOAD_WAIT while its 3D or cell is on the way) it is asked to build its 3D again, then placed again, then placed again
-// plain, then left alone and said once; none standing is said once, or, when placing failed, the next is placed plain; seen again,
-// it starts over. A stand-in that is only loading (after a placement, a travel, its cell coming drawn) is never acted on.
+// plain, then left alone and said once, and one more placed RETRY_AFTER later; none standing is said once, or, when placing failed,
+// the next is placed plain; seen again, or well apart from us, it starts over. A stand-in that is only loading (after a placement, a travel, its cell coming drawn) is never acted on.
 
 #include "Test.h"
 
@@ -199,7 +199,8 @@ TEST("StandInDraw: a culled 3D is rebuilt after DRAW_WAIT; the new 3D loads in i
 	CHECK(Frame(once, Culled(), t0) == Then::kNothing);
 	CHECK(Frame(once, Culled(), t0 + DRAW_WAIT) == Then::kRebuild);
 	CHECK(Frame(once, No3D(), t0 + DRAW_WAIT + 100ms) == Then::kNothing);
-	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s) == Then::kSeenAgain);
+	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s) == Then::kNothing);  // seen: said once it has been for SEEN_HOLD
+	CHECK(Frame(once, Seen(), t0 + DRAW_WAIT + 2s + SEEN_HOLD) == Then::kSeenAgain);
 }
 
 TEST("StandInDraw: every way of not being seen goes down the same steps")
@@ -238,8 +239,9 @@ TEST("StandInDraw: seen again, the spell is over; not wanted or in power armor, 
 	CHECK(Frame(track, No3D(), t0 + 2 * LOAD_WAIT) == Then::kReplace);
 	Placed(track);
 	// the fresh one is seen: replaces forgotten
-	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s) == Then::kSeenAgain);
-	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 2s) == Then::kNothing);  // said once
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 1s + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(Frame(track, Seen(), t0 + 2 * LOAD_WAIT + 2s + SEEN_HOLD) == Then::kNothing);  // said once
 	CHECK(track.replaces == 0);
 	// seen, then not wanted a while (a load, far away), then unseen: the wait starts from when they are wanted again
 	auto t = t0 + 3 * LOAD_WAIT;
@@ -270,7 +272,8 @@ TEST("StandInDraw: none standing is said once; placing failed, the next is place
 	CHECK(!track.plain);
 	// one is placed and seen, then none again: said again
 	Placed(track);
-	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT) == Then::kSeenAgain);
+	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t0 + 21 * DRAW_WAIT + SEEN_HOLD) == Then::kSeenAgain);
 	CHECK(Frame(track, NoneStanding(), t0 + 22 * DRAW_WAIT) == Then::kNothing);
 	CHECK(Frame(track, NoneStanding(), t0 + 23 * DRAW_WAIT) == Then::kSay);
 
@@ -303,4 +306,431 @@ TEST("StandInDraw: a plain stand-in stays plain until a load or a new look")
 	Afresh(track);
 	CHECK(!track.plain);
 	CHECK(track.replaces == 0);
+}
+
+TEST("StandInDraw: a friend where every stand-in fades out after fading in gets two fresh ones, the last plain, then is left (0.29.10's loop)")
+{
+	// Live (0.29.10, 3 players): each fresh stand-in faded in (seen for under a second), then faded out where it stood; the
+	// spell started over each time it was seen, and a fresh one was placed every 12 s, six in the minute before a crash.
+	auto faded = Seen();
+	faded.fade = 0.0f;
+	auto fadingIn = Seen();
+	fadingIn.fade = 0.09f;
+	Track track;
+	Placed(track);
+	auto t = t0;
+	int  fresh = 0;
+	int  plain = 0;
+	int  gaveUp = 0;
+	int  retried = 0;
+	int  seenAgain = 0;
+	for (int cycle = 0; cycle < 10; ++cycle) {
+		// faded in for 800 ms, then faded out for good
+		for (auto in = t; in < t + 800ms; in += 100ms) {
+			CHECK(Frame(track, fadingIn, in) == Then::kNothing);
+		}
+		auto out = t + 800ms;
+		bool placed = false;
+		for (; out < t + 800ms + 3 * DRAW_WAIT && !placed; out += 100ms) {
+			switch (Frame(track, faded, out)) {
+			case Then::kReplace:
+				++fresh;
+				placed = true;
+				break;
+			case Then::kPlain:
+				++plain;
+				placed = true;
+				break;
+			case Then::kGiveUp:
+				++gaveUp;
+				break;
+			case Then::kRetry:
+				++retried;
+				placed = true;
+				break;
+			case Then::kSeenAgain:
+				++seenAgain;
+				break;
+			default:
+				break;
+			}
+		}
+		if (placed) {
+			Placed(track);
+		}
+		t = out + 1s;  // a fresh one's 3D comes a second later
+	}
+	CHECK(fresh == 1);
+	CHECK(plain == 1);
+	CHECK(gaveUp == 1);
+	CHECK(retried == 1);  // one more a minute after it was left, over the ~2.5 minutes this runs
+	CHECK(seenAgain == 0);  // never seen long enough to be said seen again
+	CHECK(track.replaces == MAX_REPLACES);
+
+	// seen without a break for SEEN_HOLD, it is over: a later spell may place fresh ones again
+	CHECK(Frame(track, Seen(), t) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t + SEEN_HOLD - 1ms) == Then::kNothing);
+	CHECK(Frame(track, Seen(), t + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(track.replaces == 0);
+	// a break in the seeing starts the hold over
+	Track broken;
+	Placed(broken);
+	broken.replaces = 1;
+	broken.acted = true;
+	CHECK(Frame(broken, Seen(), t0) == Then::kNothing);
+	CHECK(Frame(broken, faded, t0 + 2s) == Then::kNothing);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms) == Then::kNothing);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms + SEEN_HOLD - 1ms) == Then::kNothing);
+	CHECK(broken.replaces == 1);
+	CHECK(Frame(broken, Seen(), t0 + 2500ms + SEEN_HOLD) == Then::kSeenAgain);
+	CHECK(broken.replaces == 0);
+}
+
+namespace
+{
+	constexpr Spot SPOT_A{ 1560.0f, 1580.0f, 0.0f };
+
+	constexpr Spot Off(Spot a_spot, float a_dx)
+	{
+		return { a_spot.x + a_dx, a_spot.y, a_spot.z };
+	}
+
+	// A friend near us whose stand-in is faded out, they standing at a_at.
+	Facts FadedAt(Spot a_at)
+	{
+		auto facts = Seen();
+		facts.fade = 0.0f;
+		facts.located = true;
+		facts.at = a_at;
+		return facts;
+	}
+
+	// What a run of frames, one a second, did; a fresh stand-in is placed whenever one is asked for.
+	struct Run
+	{
+		std::vector<Clock::time_point> fresh;   // every fresh stand-in placed (placed again, plain, retries)
+		std::vector<Clock::time_point> retries;
+		std::vector<Clock::time_point> capped;
+		int                            rebuilds = 0;
+		std::vector<Clock::time_point> rebuildTimes;
+		int                            movedOn = 0;
+		int                            gaveUp = 0;
+		int                            other = 0;  // said, seen again, apart
+	};
+
+	template <class F>
+	void RunFor(Run& a_run, Track& a_track, Clock::time_point a_from, Clock::duration a_for, F a_facts)
+	{
+		for (auto t = a_from; t < a_from + a_for; t += 1s) {
+			switch (Frame(a_track, a_facts(t), t)) {
+			case Then::kReplace:
+			case Then::kPlain:
+				a_run.fresh.push_back(t);
+				Placed(a_track);
+				break;
+			case Then::kRetry:
+				a_run.fresh.push_back(t);
+				a_run.retries.push_back(t);
+				Placed(a_track);
+				break;
+			case Then::kCapped:
+				a_run.capped.push_back(t);
+				break;
+			case Then::kRebuild:
+				++a_run.rebuilds;
+				a_run.rebuildTimes.push_back(t);
+				break;
+			case Then::kMovedOn:
+				++a_run.movedOn;
+				break;
+			case Then::kGiveUp:
+				++a_run.gaveUp;
+				break;
+			case Then::kNothing:
+				break;
+			default:
+				++a_run.other;
+				break;
+			}
+		}
+	}
+
+	// Never more than FRESH_MOST fresh stand-ins in any FRESH_WINDOW.
+	bool WithinBudget(const std::vector<Clock::time_point>& a_fresh)
+	{
+		for (std::size_t i = 0; i + FRESH_MOST < a_fresh.size(); ++i) {
+			if (a_fresh[i + FRESH_MOST] - a_fresh[i] < FRESH_WINDOW) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	int Within(const std::vector<Clock::time_point>& a_times, Clock::time_point a_from, Clock::duration a_for)
+	{
+		int in = 0;
+		for (const auto t : a_times) {
+			in += t >= a_from && t < a_from + a_for ? 1 : 0;
+		}
+		return in;
+	}
+}
+
+TEST("StandInDraw: left at one spot, a fresh stand-in every RETRY_AFTER, each one placement (no rebuild first), FRESH_MOST an hour in all")
+{
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 20min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(run.gaveUp == 1);
+	CHECK(run.fresh.size() == static_cast<std::size_t>(FRESH_MOST));  // placed again, plain, then eight retries
+	CHECK(run.retries.size() == static_cast<std::size_t>(FRESH_MOST - MAX_REPLACES));
+	for (std::size_t i = 1; i < run.retries.size(); ++i) {
+		CHECK(run.retries[i] - run.retries[i - 1] == RETRY_AFTER);
+	}
+	CHECK(run.rebuilds == 3);  // the first stand-in and the two placed again; none for the retries'
+	CHECK(run.capped.size() == 1u);  // said once, then nothing
+	CHECK(run.capped.front() == run.retries.back() + RETRY_AFTER);
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	CHECK(run.other == 0);
+
+	// the budget comes back as the oldest ages out: a retry an hour after the first fresh one
+	Run later;
+	RunFor(later, track, t0 + 20min, 100min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(!later.retries.empty());
+	CHECK(later.retries.front() == run.fresh.front() + FRESH_WINDOW);
+	auto all = run.fresh;
+	all.insert(all.end(), later.fresh.begin(), later.fresh.end());
+	CHECK(WithinBudget(all));
+}
+
+TEST("StandInDraw: only a load or a new look refills the budget; seen again, moved on and apart do not")
+{
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 20min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	auto t = t0 + 20min;
+	// seen again: the spell is over, the budget is not
+	auto seen = Seen();
+	seen.located = true;
+	seen.at = SPOT_A;
+	RunFor(run, track, t, 10s, [&](auto) { return seen; });
+	CHECK(run.other == 1);  // shown again
+	CHECK(FreshInWindow(track, t + 10s) == FRESH_MOST);
+	t += 10s;
+	RunFor(run, track, t, 2min, [](auto) { return FadedAt(SPOT_A); });
+	t += 2min;
+	// moved on, at a new spot: the steps again, but no fresh stand-in
+	RunFor(run, track, t, 2min, [](auto) { return FadedAt(Off(SPOT_A, 700.0f)); });
+	t += 2min;
+	// well apart and back
+	auto far = FadedAt(Off(SPOT_A, 5000.0f));
+	far.wanted = false;
+	far.apart = true;
+	RunFor(run, track, t, 30s, [&](auto) { return far; });
+	t += 30s;
+	RunFor(run, track, t, 2min, [](auto) { return FadedAt(SPOT_A); });
+	t += 2min;
+	CHECK(run.fresh.size() == static_cast<std::size_t>(FRESH_MOST));  // none more in all that
+	CHECK(run.capped.size() == 1u);  // and the cap was said once, not again on each new spell
+	CHECK(FreshInWindow(track, t) == FRESH_MOST);
+
+	// a load: full again, and the steps place fresh ones at once
+	Afresh(track);
+	CHECK(FreshInWindow(track, t) == 0);
+	Placed(track);
+	Run after;
+	RunFor(after, track, t, 1min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(after.fresh.size() == 2u);
+	CHECK(after.capped.empty());
+}
+
+TEST("StandInDraw: walked more than MOVED_ON from where it began, what was tried is forgotten, once per move out")
+{
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 40s, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(run.gaveUp == 1);
+	CHECK(track.gaveUp);
+	auto t = t0 + 40s;
+	// 599 units on: the same spot
+	CHECK(Frame(track, FadedAt(Off(SPOT_A, 599.0f)), t) == Then::kNothing);
+	CHECK(track.gaveUp);
+	// 601: forgotten, said once, the budget kept
+	CHECK(Frame(track, FadedAt(Off(SPOT_A, 601.0f)), t + 1s) == Then::kMovedOn);
+	CHECK(!track.gaveUp);
+	CHECK(track.replaces == 0);
+	CHECK(FreshInWindow(track, t + 1s) == 2);
+	// standing there: not again; the steps start over from there, anchored at the new spot
+	Run there;
+	RunFor(there, track, t + 2s, 30s, [](auto) { return FadedAt(Off(SPOT_A, 601.0f)); });
+	CHECK(there.movedOn == 0);
+	CHECK(there.fresh.size() == 2u);  // placed again twice (the one standing was rebuilt already), then left
+	CHECK(there.gaveUp == 1);
+	CHECK(FreshInWindow(track, t + 32s) == 4);
+	CHECK(track.spotSet);
+	CHECK(Distance2(track.spot, Off(SPOT_A, 601.0f)) < 1.0f);
+	// back to the first spot, 601 from the new one: forgotten again
+	CHECK(Frame(track, FadedAt(SPOT_A), t + 40s) == Then::kMovedOn);
+	// moved on in another space is apart, not this
+	auto elsewhere = FadedAt(Off(SPOT_A, 100.0f));
+	elsewhere.located = false;
+	elsewhere.wanted = false;
+	elsewhere.apart = true;
+	Track other;
+	Placed(other);
+	Run run2;
+	RunFor(run2, other, t0, 40s, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(Frame(other, elsewhere, t0 + 40s) == Then::kApart);
+}
+
+TEST("StandInDraw: a new spell after moving on begins with a rebuild, their own look again, not plain (rig batch 2)")
+{
+	// Live: left at a fade spot (the last stand-in plain, the retries' stand-ins plain and not rebuilt), moved on: the new
+	// spell began "fresh=1/2 rebuilt=true", placed a fresh one at once, and the friend stayed the plain default settler.
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 100s, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(run.gaveUp == 1);
+	CHECK(run.retries.size() == 1u);  // the stand-in standing was placed by a retry: not rebuilt
+	CHECK(track.plain);
+	CHECK(track.rebuilt);
+	CHECK(Frame(track, FadedAt(Off(SPOT_A, 650.0f)), t0 + 100s) == Then::kMovedOn);
+	CHECK(!track.plain);    // their own look again
+	CHECK(!track.rebuilt);  // the new spell's first step is the rebuild
+	Run next;
+	RunFor(next, track, t0 + 101s, 30s, [](auto) { return FadedAt(Off(SPOT_A, 650.0f)); });
+	CHECK(next.rebuilds >= 1);
+	CHECK(!next.rebuildTimes.empty() && (next.fresh.empty() || next.rebuildTimes.front() < next.fresh.front()));
+	// plain kept when a plain stand-in was what was seen where the spell began
+	Track seenPlain;
+	Placed(seenPlain);
+	Run first;
+	RunFor(first, seenPlain, t0, 25s, [](auto) { return FadedAt(SPOT_A); });  // placed again, then plain
+	CHECK(seenPlain.plain);
+	auto seen = Seen();
+	seen.located = true;
+	seen.at = SPOT_A;
+	RunFor(first, seenPlain, t0 + 25s, 5s, [&](auto) { return seen; });
+	CHECK(first.other == 1);  // shown again
+	CHECK(seenPlain.plain);
+	// ... and through a move on after that with nothing tried: unseen at a new spot for a moment, then 650 on
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 100.0f)), t0 + 31s) == Then::kNothing);  // the new spell's spot
+	CHECK(seenPlain.spotSet);
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 750.0f)), t0 + 32s) == Then::kNothing);  // moved on, nothing tried: unsaid
+	CHECK(seenPlain.plain);
+	// a move on after something was tried in the new spell does drop it
+	Run later;
+	RunFor(later, seenPlain, t0 + 33s, 40s, [](auto) { return FadedAt(Off(SPOT_A, 750.0f)); });
+	CHECK(!later.fresh.empty());
+	CHECK(Frame(seenPlain, FadedAt(Off(SPOT_A, 1400.0f)), t0 + 73s) == Then::kMovedOn);
+	CHECK(!seenPlain.plain);
+}
+
+TEST("StandInDraw: rebuilds have their own hourly budget; out of it, the step goes straight to a fresh stand-in")
+{
+	Track track;
+	for (int i = 0; i < FRESH_MOST; ++i) {
+		CHECK(Spend(track.rebuilds, t0 + std::chrono::seconds(i)));
+	}
+	Placed(track);
+	CHECK(Frame(track, FadedAt(SPOT_A), t0 + 1min) == Then::kNothing);
+	CHECK(Frame(track, FadedAt(SPOT_A), t0 + 1min + DRAW_WAIT) == Then::kReplace);  // no rebuild: none left this hour
+	CHECK(Spend(track.rebuilds, t0 + 1h));                                          // the oldest aged out
+}
+
+TEST("StandInDraw: moving on keeps the unseen wait running and a rebuild's \"shown again\"")
+{
+	// running while unseen, 200 units a second: across the MOVED_ON line every few seconds, still rebuilt after DRAW_WAIT
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 30s, [](auto a_t) { return FadedAt(Off(SPOT_A, 200.0f * static_cast<float>((a_t - t0) / 1s))); });
+		CHECK(run.rebuilds >= 1);
+		CHECK(!run.fresh.empty());
+	}
+	// only a rebuild in this spell, then moved on (said nothing), then seen: shown again, after the rebuild
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 7s, [](auto) { return FadedAt(SPOT_A); });
+		CHECK(run.rebuilds == 1);
+		CHECK(run.fresh.empty());
+		CHECK(Frame(track, FadedAt(Off(SPOT_A, 700.0f)), t0 + 7s) == Then::kNothing);  // nothing tried to forget: not said
+		auto seen = Seen();
+		seen.located = true;
+		seen.at = Off(SPOT_A, 700.0f);
+		CHECK(Frame(track, seen, t0 + 8s) == Then::kNothing);
+		CHECK(Frame(track, seen, t0 + 8s + SEEN_HOLD) == Then::kSeenAgain);
+	}
+}
+
+TEST("StandInDraw: a friend pacing across the MOVED_ON line, or between two fade spots, gets FRESH_MOST an hour, the cap said once an hour")
+{
+	// across the line: 650 units apart, 20 s each way, for three hours
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 3h, [](auto a_t) { return ((a_t - t0) / 20s) % 2 ? FadedAt(Off(SPOT_A, 650.0f)) : FadedAt(SPOT_A); });
+		CHECK(run.movedOn > 0);
+		CHECK(WithinBudget(run.fresh));
+		CHECK(run.fresh.size() <= static_cast<std::size_t>(3 * FRESH_MOST));
+		CHECK(Within(run.capped, t0, FRESH_WINDOW) == 1);
+		CHECK(WithinBudget(run.rebuildTimes));  // rebuilds on a budget of their own: each spell begins with one
+	}
+	// two spots 700 apart, five minutes at each, for three hours
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 3h, [](auto a_t) { return ((a_t - t0) / 5min) % 2 ? FadedAt(Off(SPOT_A, 700.0f)) : FadedAt(SPOT_A); });
+		CHECK(run.movedOn > 0);
+		CHECK(!run.retries.empty());
+		CHECK(WithinBudget(run.fresh));
+		CHECK(run.fresh.size() <= static_cast<std::size_t>(3 * FRESH_MOST));
+		CHECK(Within(run.capped, t0, FRESH_WINDOW) == 1);
+		CHECK(WithinBudget(run.rebuildTimes));
+	}
+}
+
+TEST("StandInDraw: apart is farther than APART or another space; nothing tried, nothing to forget")
+{
+	CHECK(!Apart(true, APART));
+	CHECK(Apart(true, APART + 1.0f));
+	CHECK(Apart(false, 10.0f));
+	static_assert(APART > NEAR);  // one this watch acts on is never apart: forgetting cannot feed a loop
+	CHECK(!Apart(true, NEAR));
+	Track track;
+	auto  far = Seen();
+	far.wanted = false;
+	far.apart = true;
+	CHECK(Frame(track, far, t0) == Then::kNothing);
+}
+
+TEST("StandInDraw: the dev's restart (standindraw off) forgets what was tried but keeps the budget; a load refills it")
+{
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 20min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	Restart(track);
+	CHECK(!track.gaveUp);
+	CHECK(!track.plain);
+	CHECK(track.replaces == 0);
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	Placed(track);
+	Run after;
+	RunFor(after, track, t0 + 20min, 1min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(after.fresh.empty());
+	CHECK(after.rebuilds == 1);
+	Afresh(track);
+	CHECK(FreshInWindow(track, t0 + 21min) == 0);
 }
