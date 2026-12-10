@@ -300,14 +300,11 @@ namespace FrameLoans
 			return text && !text->displayName.empty() ? std::string{ text->displayName.c_str() } : std::string{};
 		}
 
-		// The fusion core a frame runs on (Fallout4.esm's AmmoFusionCore; the console's `player.additem 75FE4`). The engine
-		// strips editor ids at runtime, so it is known by its id. Never any other ammunition: a frame holds whatever its owner
-		// stored in it (the Transfer menu), and a stack of rounds is not a core.
-		constexpr std::uint32_t FUSION_CORE = 0x00075FE4;
-
+		// The fusion cores a frame runs on (FrameLoan::IsCoreId: the ordinary one and the no-steal one a frame found in the
+		// world holds). Never any other ammunition: a frame holds whatever its owner stored in it (the Transfer menu).
 		bool IsCore(const RE::TESBoundObject* a_object)
 		{
-			return a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && a_object->GetFormID() == FUSION_CORE;
+			return a_object && a_object->GetFormType() == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
 		}
 
 		// A frame's power armor piece, or a fusion core.
@@ -541,11 +538,13 @@ namespace FrameLoans
 			return count;
 		}
 
-		// Our player's own fusion cores as they get in (Borrowed::ownCores): the vanilla core and each lent core's base.
+		// Our player's own fusion cores as they get in (Borrowed::ownCores): the ordinary and the no-steal core and each lent core's base.
 		void NoteOwnCores(RE::PlayerCharacter* a_player)
 		{
 			borrowed.ownCores.clear();
-			borrowed.ownCores[FUSION_CORE] = CountOf(a_player, FUSION_CORE);
+			for (const auto core : { FrameLoan::FUSION_CORE, FrameLoan::FUSION_CORE_NO_STEAL }) {
+				borrowed.ownCores[core] = CountOf(a_player, core);
+			}
 			for (const auto& tag : borrowed.tags) {
 				if (tag.core) {
 					borrowed.ownCores[tag.base] = CountOf(a_player, tag.base);

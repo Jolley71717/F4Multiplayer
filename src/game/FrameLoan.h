@@ -449,6 +449,19 @@ namespace FrameLoan
 		return Protocol::LoanRefusal::kNone;
 	}
 
+	// The fusion cores a frame runs on, both Fallout4.esm ammunition: AmmoFusionCore (the console's `player.additem 75FE4`)
+	// and AmmoFusionCoreNoSteal (001BBFCA), the one the game puts into a frame found in the world. The engine strips editor
+	// ids at runtime, so they are known by their ids. Never any other ammunition: a frame holds whatever its owner stored
+	// in it, and a stack of rounds is not a core. Each is kept as its own base all the way (lent, taken back, given back),
+	// never turned into the other.
+	constexpr std::uint32_t FUSION_CORE = 0x00075FE4;
+	constexpr std::uint32_t FUSION_CORE_NO_STEAL = 0x001BBFCA;
+
+	constexpr bool IsCoreId(std::uint32_t a_formID)
+	{
+		return a_formID == FUSION_CORE || a_formID == FUSION_CORE_NO_STEAL;
+	}
+
 	// A stack in the frame's inventory, as the kit is picked from it.
 	struct KitStack
 	{

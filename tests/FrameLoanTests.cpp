@@ -604,3 +604,29 @@ TEST("frame loan: a worn loan that ends with its owner still in the session send
 		CHECK(!SendsOut(facts, std::nullopt));
 	}
 }
+
+TEST("frame loan: both fusion cores are cores, by their ids, and no other ammunition is")
+{
+	using FrameLoan::IsCoreId;
+	CHECK(IsCoreId(0x00075FE4));  // AmmoFusionCore
+	CHECK(IsCoreId(0x001BBFCA));  // AmmoFusionCoreNoSteal: what a frame found in the world holds
+	CHECK(!IsCoreId(0x0001F66B));  // 10mm rounds
+	CHECK(!IsCoreId(0x001BBFC9));
+	CHECK(!IsCoreId(0));
+}
+
+TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")
+{
+	using FrameLoan::KitStack;
+	// Five pieces and the no-steal core: all six go (the report was 5 pieces and the core lent as "5 items").
+	std::vector<KitStack> stacks;
+	for (int i = 0; i < 5; ++i) {
+		stacks.push_back({ .piece = true, .fits = true });
+	}
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x001BBFCA), .fits = true });
+	CHECK(FrameLoan::PickKit(stacks).size() == 6);
+	// Ammunition that is no core stays in the frame; of two cores only the first goes.
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x0001F66B), .fits = true });
+	stacks.push_back({ .core = FrameLoan::IsCoreId(0x00075FE4), .fits = true });
+	CHECK(FrameLoan::PickKit(stacks).size() == 6);
+}

@@ -1271,7 +1271,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   lost at its return), and moves its frame there once the spot is in sight (`NpcSync::MoveOwnFrame`; the server keeps the
   spot within 1024 units of the borrower's last state, or it is that state). What came back waits for as long as the
   frame has no inventory here or the owner's player is in it. Every change to an inventory goes through `OwnGear`
-  (`kLoan`), and Drops never gives a lent copy away. The core is the vanilla fusion core by its id, never other ammunition
+  (`kLoan`), and Drops never gives a lent copy away. The core is a fusion core by its id, the ordinary one (00075FE4) or the no-steal one (001BBFCA) that a frame found in the world holds, each lent and given back as its own base and never turned into the other, and never other ammunition
   stored in the frame. A frame not got into within 60 s, or before a save, goes back unworn; an offer the server never
   confirms is the owner's again after 15 s, and a confirmation that comes later is taken up all the same (the kit as the
   server kept it, each piece found again by base and condition). A loan ends without a return when
