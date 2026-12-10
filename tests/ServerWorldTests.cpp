@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 #include "SessionFile.h"
+#include "TakeoverWord.h"
 #include "WorkshopPace.h"
 
 #include "game/DeathReports.h"
@@ -1446,10 +1447,20 @@ TEST("server world: an NPC's health is said by the game that runs it; the last w
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 1);
 
 	// Bob's shot takes it over. Alice's game had a report on its way, sent before it heard: in Bob's game, now the one
-	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood).
+	// that runs it, it set the NPC back to 0.9, undoing the shot (and his game then shared that as where it stood). Now
+	// it goes to Bob's game alone, for TakeoverWord::WINDOW, as her game's last word: his game takes off only what it says
+	// beyond his own reading (HandOverWord), never sets the NPC by it. Nobody else hears it.
 	f.Advance(5100ms);  // TAKEOVER_COOLDOWN
 	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	Clear(f, { 2 });
+	f.fake->Deliver(1, Health(NPC, 0.9f));
+	const auto word = Decoded(Received(f, 2), MT::kActorHealth, Protocol::DecodeActorHealth);
+	REQUIRE(word.size() == 1);
+	CHECK(word[0].health == 0.9f);
+	CHECK(f.Logged(std::format("health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone", NPC, alice, bob)));
+	// After the window her report is stale only: dropped.
+	f.Advance(std::chrono::duration_cast<std::chrono::milliseconds>(TakeoverWord::WINDOW));
 	Clear(f, { 2 });
 	f.fake->Deliver(1, Health(NPC, 0.9f));
 	CHECK(Count(Received(f, 2), MT::kActorHealth) == 0);

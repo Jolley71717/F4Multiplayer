@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 // The health of the NPCs our game runs, shared with the friends' copies of them whenever it changes, not only when our
@@ -36,6 +37,11 @@
 // that raises an unhurt NPC's health) is a change to report too: with the fraction alone deciding, the friends heard
 // the new maximum only once the NPC was next hurt. So one that moved by more than rounding (CopyHealth::MaximaApart)
 // from the one last reported is reported, under the same THROTTLE.
+//
+// When our game stops running an NPC (another game's hit took it over, or we let it go: unloaded, handed to a nearer
+// player), what it lost since its last report waited for the THROTTLE and then never went: only the runner shares. A
+// friend's grenade dealt here just before was lost so (specs/tla/NpcBlow.tla, NpcBlow_TakeoverWear and
+// NpcBlow_ReleaseWear). So the last reading is kept, and Final gives it at once when it is not what the friends have.
 // Pure, so it can be tested without the game.
 namespace HealthShare
 {
@@ -69,13 +75,17 @@ namespace HealthShare
 					return false;
 				}
 				++firstInWindow;
-				entries[a_id] = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = maximum };
+				entries[a_id] = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = maximum, .read = a_fraction, .readMaximum = maximum };
 				++shared;
 				++firsts;
 				return true;
 			}
 			auto& entry = it->second;
 			entry.seen = a_now;
+			entry.read = a_fraction;
+			if (maximum > 0.0f) {
+				entry.readMaximum = maximum;
+			}
 			// Another maximum than the friends have (none yet, or one that moved by more than rounding), the fraction as it was.
 			const bool maximumMoved = maximum > 0.0f && (entry.maximum <= 0.0f || CopyHealth::MaximaApart(entry.maximum, maximum));
 			if ((std::abs(a_fraction - entry.sent) < STEP && !maximumMoved) || a_now - entry.at < THROTTLE) {
@@ -99,10 +109,40 @@ namespace HealthShare
 		{
 			const float maximum = Known(a_maximum);
 			if (auto it = entries.find(a_id); it != entries.end()) {
-				it->second = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = maximum > 0.0f ? maximum : it->second.maximum };
+				const float kept = maximum > 0.0f ? maximum : it->second.maximum;
+				it->second = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = kept, .read = a_fraction, .readMaximum = kept };
 			} else if (entries.size() < MAX_TRACKED) {
-				entries[a_id] = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = maximum };
+				entries[a_id] = Entry{ .sent = a_fraction, .at = a_now, .seen = a_now, .maximum = maximum, .read = a_fraction, .readMaximum = maximum };
 			}
+		}
+
+		// A health to report: a fraction of the maximum, and that maximum in points (0: not known).
+		struct Reading
+		{
+			float fraction = 0.0f;
+			float maximum = 0.0f;
+		};
+
+		// Our game stops running the NPC now (see above): the health to report at once, THROTTLE or not, when it is not
+		// what the friends have (a STEP or more from the fraction last reported, or another maximum); none when they have
+		// it, or the NPC was never read. a_now: its health now (it stands loaded here); without one, the last reading Due
+		// had (it unloaded: a loading screen, the player went elsewhere). The NPC is forgotten either way: whoever runs it
+		// next reports its own.
+		std::optional<Reading> Final(std::uint32_t a_id, std::optional<Reading> a_now = std::nullopt)
+		{
+			const auto it = entries.find(a_id);
+			if (it == entries.end()) {
+				return std::nullopt;
+			}
+			const Entry entry = it->second;
+			entries.erase(it);
+			const Reading reading = a_now ? Reading{ a_now->fraction, Known(a_now->maximum) } : Reading{ entry.read, entry.readMaximum };
+			const bool    maximumMoved = reading.maximum > 0.0f && (entry.maximum <= 0.0f || CopyHealth::MaximaApart(entry.maximum, reading.maximum));
+			if (!std::isfinite(reading.fraction) || (std::abs(reading.fraction - entry.sent) < STEP && !maximumMoved)) {
+				return std::nullopt;
+			}
+			++finals;
+			return reading;
 		}
 
 		void Forget(std::uint32_t a_id) { entries.erase(a_id); }
@@ -121,6 +161,8 @@ namespace HealthShare
 		[[nodiscard]] std::uint32_t Firsts() const { return firsts; }
 		// Reports Due sent for a maximum that had moved (the fraction may have moved with it).
 		[[nodiscard]] std::uint32_t Maxima() const { return maxima; }
+		// Reports Final gave as our game stopped running an NPC.
+		[[nodiscard]] std::uint32_t Finals() const { return finals; }
 
 	private:
 		struct Entry
@@ -129,6 +171,8 @@ namespace HealthShare
 			Clock::time_point at{};         // when
 			Clock::time_point seen{};       // when last read (Due) or reported (Sent)
 			float             maximum = 0.0f;  // the maximum last reported, in points (0: none)
+			float             read = 0.0f;     // the fraction last read (Due) or reported, sent or not
+			float             readMaximum = 0.0f;  // ... and the maximum then, in points (0: none known)
 		};
 
 		// A maximum that is one: a number over nothing (else 0, "not known").
@@ -138,6 +182,7 @@ namespace HealthShare
 		std::uint32_t                            shared = 0;  // reports Due sent
 		std::uint32_t                            firsts = 0;  // ... of them first readings
 		std::uint32_t                            maxima = 0;  // ... of them for a maximum that moved
+		std::uint32_t                            finals = 0;  // reports Final gave
 		Clock::time_point                        firstWindow{};
 		std::uint32_t                            firstInWindow = 0;
 	};

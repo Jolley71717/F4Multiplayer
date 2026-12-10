@@ -12,6 +12,7 @@
 #include "sim/Sim.h"
 
 #include "game/CopyHealth.h"
+#include "game/HandOverWord.h"
 #include "game/HealthShare.h"
 
 #include <algorithm>
@@ -68,6 +69,13 @@ namespace
 		std::optional<Protocol::DamageAnswer::Why>  refuseDamage;
 		std::vector<Protocol::ActorHealth>          damageWaiting;
 		std::vector<Protocol::DamageAnswer>         answersHeard;  // every answer this game got, for the tests to look at
+		// The old runner's last word (fix "lastword", specs/tla/NpcBlow.tla): the game that stops running the raider reports
+		// its last reading at once (HealthShare::Book::Final), and the game whose hit took it over takes off what that word
+		// says beyond its own reading (HandOverWord). Off: as before, the last reading waited for the throttle and never went,
+		// and a report on the raider we run set it (TrySetHealth), which the server never sent then.
+		bool                                        lastWord = true;
+		HandOverWord::Book                          words;
+		float                                       wordTook = 0.0f;  // health the old runner's word took off here
 
 		bool Runs() const { return client.OwnerOf(RAIDER) == client.Id(); }
 
@@ -168,6 +176,12 @@ namespace
 		// on first).
 		void Apply(bool a_copy)
 		{
+			// We ran the raider until this delivery's owners: our last reading goes at once (WorldSync::BeforeOwners).
+			if (lastWord && !a_copy && !Runs()) {
+				if (const auto last = share.Final(RAIDER, HealthShare::Book::Reading{ health / 100.0f, 0.0f })) {
+					Report(last->fraction);
+				}
+			}
 			const auto answers = [&] {
 				for (const auto& answer : client.TakeAnswers()) {
 					if (answer.refId != RAIDER) {
@@ -175,6 +189,9 @@ namespace
 					}
 					answersHeard.push_back(answer);
 					using Why = Protocol::DamageAnswer::Why;
+					if (answer.why == Why::kApplied) {
+						words.Applied(RAIDER, answer.health, now);
+					}
 					const auto kind = answer.why == Why::kApplied ? CopyHealth::Answer::kApplied : answer.why == Why::kYouRunIt ? CopyHealth::Answer::kOurs : CopyHealth::Answer::kRefused;
 					if (const float back = copy.Answered(RAIDER, answer.seq, kind); back > 0.0f) {
 						health += back;
@@ -188,6 +205,15 @@ namespace
 				if (heard && applied != heard) {
 					applied = heard;
 					const float before = health;
+					// On the raider we ran before this delivery: the word of the game our hit took it over from
+					// (WorldSync::TakeOldRunnersWord).
+					if (lastWord && !a_copy && Runs()) {
+						if (const auto drop = words.Word(RAIDER, *heard, now)) {
+							health -= *drop * 100.0f;
+							wordTook += *drop * 100.0f;
+						}
+						return;
+					}
 					health = copy.Heard(RAIDER, before, *heard * 100.0f, now, a_copy && !v092);
 				}
 			};
@@ -196,6 +222,10 @@ namespace
 			// the answer finds no copy. Any other delivery has the runner's answer ahead of the report that has the hit.
 			if (a_copy && Runs()) {
 				report();
+				// The owners: our health as we took it over, and our hits its old runner never took off (BeforeOwners).
+				if (lastWord) {
+					words.TookOver(RAIDER, 0, health / 100.0f, copy.OnWay(RAIDER) / 100.0f, now);
+				}
 				answers();
 			} else {
 				answers();
@@ -488,6 +518,49 @@ TEST("health share: a load's crowd of NPCs newly ours is reported a few at a tim
 	CHECK(reported == NPCS);
 	CHECK(mostInAThrottle == HealthShare::FIRST_PER_THROTTLE);
 	CHECK(book.Firsts() == NPCS);
+}
+
+TEST("health share: as our game stops running the raider, what it lost since the last report goes at once, throttle or not (specs/tla NpcBlow_ReleaseWear)")
+{
+	// A friend's grenade dealt here a frame after a report, and our player goes through a door: the throttle held the
+	// blast back, and after the release nothing of ours would ever say it.
+	HealthShare::Book book;
+	const Clock::time_point t0{ std::chrono::hours{ 1 } };
+	CHECK(book.Due(RAIDER, 0.9f, t0, 100.0f));
+	CHECK(!book.Due(RAIDER, 0.6f, t0 + FRAME, 100.0f));  // the blast, under the throttle
+	// Unloaded now: the last reading is the one taken.
+	const auto last = book.Final(RAIDER);
+	REQUIRE(last);
+	CHECK(last->fraction == 0.6f);
+	CHECK(last->maximum == 100.0f);
+	CHECK(book.Finals() == 1);
+	CHECK(book.Size() == 0);  // forgotten: whoever runs it next reports its own
+	CHECK(!book.Final(RAIDER));
+
+	// Still loaded (another game's hit took it over): read now, a burn's tick after the last reading.
+	CHECK(book.Due(RAIDER2, 0.9f, t0, 100.0f));
+	CHECK(!book.Due(RAIDER2, 0.8f, t0 + FRAME, 100.0f));
+	const auto now = book.Final(RAIDER2, HealthShare::Book::Reading{ 0.75f, 100.0f });
+	REQUIRE(now);
+	CHECK(now->fraction == 0.75f);
+}
+
+TEST("health share: as our game stops running the raider, nothing goes when the friends have its health, or it was never read")
+{
+	HealthShare::Book book;
+	const Clock::time_point t0{ std::chrono::hours{ 1 } };
+	CHECK(!book.Final(RAIDER));  // never read
+	CHECK(book.Due(RAIDER, 0.9f, t0, 100.0f));
+	CHECK(!book.Due(RAIDER, 0.9f - HealthShare::STEP / 2.0f, t0 + FRAME, 100.0f));
+	CHECK(!book.Final(RAIDER));  // under a step from what they have
+	// A hit's report (Sent) has it already.
+	CHECK(book.Due(RAIDER2, 0.9f, t0, 100.0f));
+	book.Sent(RAIDER2, 0.7f, t0 + FRAME, 100.0f);
+	CHECK(!book.Final(RAIDER2));
+	// A maximum that moved with the fraction as it was (setav health) is news.
+	CHECK(book.Due(RAIDER, 1.0f, t0, 100.0f));
+	CHECK(book.Final(RAIDER, HealthShare::Book::Reading{ 1.0f, 400.0f }));
+	CHECK(book.Finals() == 1);
 }
 
 TEST("copy health: what our hits take off a copy is booked once as ours to send; what nothing of ours took is given back, not sent")
@@ -1148,6 +1221,62 @@ TEST("copy health: through a burst of our hits a raise holds back exactly what i
 	now += FRAME;
 	CHECK(book.Answered(RAIDER, last->seq, CopyHealth::Answer::kApplied) == 0.0f);
 	CHECK(Near(book.Heard(RAIDER, health, 100.0f, now), 90.0f, 0.01f));
+}
+
+TEST("health share: Bob's grenade on the host's raider and then his shot that takes it over: the blast the host's game dealt is not lost (specs/tla NpcBlow_TakeoverWear)")
+{
+	Fight fixed;
+	Fight before;
+	before.hostGame.lastWord = before.bobGame.lastWord = false;
+	for (auto* f : { &fixed, &before }) {
+		f->s.Advance(std::chrono::milliseconds{ 5100 });  // the server's TAKEOVER_COOLDOWN
+		// A fire takes 5 off the host's raider, and the host's report of 95 goes out.
+		f->hostGame.Burn(5.0f);
+		// Bob's grenade goes off at his copy (the host's game's to deal), and the host's report of 95, from before the
+		// blast reached the host's game, lands on his copy after it: his copy stands at 95, the blast not on it.
+		f->bobGame.Strike(20.0f, BLAST);
+		f->Deliver();
+		REQUIRE(Near(f->bobGame.health, 95.0f));
+		// The blast in the host's game: 75 there, not reported yet (the throttle, a frame after the last report).
+		f->hostGame.Burn(20.0f);
+		REQUIRE(Near(f->hostGame.health, 75.0f));
+		// Bob's shot right after: its claim takes the raider over before the host's game shares the blast.
+		f->bobGame.Strike(30.0f, GUN);
+		f->Deliver();
+		REQUIRE(f->bob.OwnerOf(RAIDER) == f->bob.Id());
+		f->Pass();
+		f->Pass();
+	}
+	// The host's game reported its last reading (75) as it heard of the takeover; the server sent it to Bob's game alone,
+	// which took off what it said beyond its own reading: the blast. Fire 5, blast 20, shot 30.
+	CHECK(Near(fixed.bobGame.health, 45.0f));
+	CHECK(Near(fixed.hostGame.health, 45.0f));
+	CHECK(Near(fixed.bobGame.wordTook, 20.0f));
+	// Before: nothing of the host's game's went after the takeover (its throttled share never went, and the server
+	// dropped any report from it as stale), and the blast was lost in both games.
+	CHECK(Near(before.bobGame.health, 65.0f));
+	CHECK(Near(before.hostGame.health, 65.0f));
+}
+
+TEST("health share: a blast Bob's copy had when his shot took the raider over is not taken off it twice by the old runner's word (NpcBlow_HandOverDoubles)")
+{
+	// The case the server-side fix once suggested got wrong: Bob's copy had the blast when his shot took the raider over,
+	// and turning the host's stale report into damage dealt it a second time. Bob's game only takes off what the word says
+	// beyond its own reading, which had the blast: here the fire the host's game had not shared yet.
+	Fight f;
+	f.s.Advance(std::chrono::milliseconds{ 5100 });  // the server's TAKEOVER_COOLDOWN
+	f.hostGame.Burn(20.0f);  // the host's game dealt the blast and shared it (80): Bob's copy has it
+	f.Deliver();
+	REQUIRE(Near(f.bobGame.health, 80.0f));
+	f.hostGame.Burn(5.0f);   // its fire, a frame on: not shared yet
+	f.bobGame.Strike(30.0f, GUN);
+	f.Deliver();
+	REQUIRE(f.bob.OwnerOf(RAIDER) == f.bob.Id());
+	f.Pass();
+	f.Pass();
+	CHECK(Near(f.bobGame.health, 45.0f));  // blast 20, fire 5, shot 30: each once
+	CHECK(Near(f.hostGame.health, 45.0f));
+	CHECK(Near(f.bobGame.wordTook, 5.0f));
 }
 
 TEST("health share: a heal in the host's game while Bob keeps shooting the raider reaches his copy, and his takeover keeps it")

@@ -72,7 +72,9 @@ namespace WorldSync
 	// caught up: set here once the door is loaded. False for any other stage, which is QuestSync's.
 	[[nodiscard]] bool ApplyScriptDoor(const Protocol::QuestStage& a_stage);
 	// The game that runs the NPC said its health is a_health of its maximum, and that the maximum is a_maximum points
-	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum).
+	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum). On one our game runs, it is the word of the
+	// game our hit took it over from (the server sends no other): only what it lost there beyond our reading is taken
+	// off (HandOverWord), never set.
 	void ApplyRemoteHealth(std::uint32_t a_refId, float a_health, float a_maximum = 0.0f);
 	// Player a_from took a_damage (a fraction of the maximum) off their copy of an NPC, their hit numbered a_seq: taken off
 	// here if our game runs it (its health then goes to everyone, HealthShare), held until it can be, or refused; each
@@ -86,6 +88,13 @@ namespace WorldSync
 	// character: FoundDead::Shared). The server gives nobody a dead NPC, so a death we hold for one that now has
 	// an owner was undone (an older build's mistake, undone by the host's game): it is forgotten, our copy alive.
 	void OnActorOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The same owners message, before NpcSync takes it (its table still names who ran each NPC): one our game ran that
+	// another's hit took over gets our last reading reported at once (HealthShare::Book::Final), and one our hit took over
+	// from another game is booked so that game's last word on it is taken (HandOverWord).
+	void BeforeOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The NPCs (session ids) our game lets go of now (NpcSync: unloaded, handed to a nearer player): each one's last
+	// reading, where the friends don't have it, as health reports to go ahead of the release (HealthShare::Book::Final).
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> LastWords(const std::vector<std::uint32_t>& a_ids);
 	// Whether our game may offer to run this NPC (NpcSync): not one the session has dead, nor any until the session's
 	// world state has come after a load or a welcome (our game may have it alive from a save older than its death).
 	// One whose cell reset since our game killed it is ours to offer again (SessionDeaths). a_essential: our game

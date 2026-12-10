@@ -23,6 +23,7 @@
 #include "game/FloraShare.h"
 #include "game/FoundDead.h"
 #include "game/GameStop.h"
+#include "game/HandOverWord.h"
 #include "game/HealthShare.h"
 #include "game/Hud.h"
 #include "game/ItemCopies.h"
@@ -1382,6 +1383,11 @@ namespace WorldSync
 		UnrunBlows::Book unrunBlows;
 		std::uint32_t    unrunBlowsSent = 0;
 
+		// NPCs our player's hit took over a moment ago, until their old runner's last word on them comes (HandOverWord).
+		HandOverWord::Book handOverWords;
+		std::uint32_t      lastWordsSent = 0;  // our last readings reported as our game stopped running an NPC (HealthShare::Book::Final)
+		LogPace::Pace      lastWordLog, wordsNotTakenLog;
+
 		// An actor's health, as a fraction of its maximum (none: no sound numbers), and its maximum (0: none).
 		float MaximumOf(RE::Actor* a_actor)
 		{
@@ -1438,6 +1444,73 @@ namespace WorldSync
 				}
 			}
 			healthShare.Prune([&](std::uint32_t a_wire) { return seen.contains(a_wire); }, a_now);
+		}
+
+		// Our game stops running the plugin NPC a_wire now (another game's hit took it over, or we let it go): its last
+		// reading as a health report, when the friends don't have it (HealthShare::Book::Final), else nothing. Read now when
+		// it stands loaded here, else what ShareHealth last read. One dead here has its death reported instead.
+		std::optional<std::vector<std::uint8_t>> LastWord(std::uint32_t a_wire, const char* a_why)
+		{
+			if (Protocol::IsSpawnRef(a_wire) || !IsShareableRef(a_wire)) {
+				return std::nullopt;  // a spawn's reports go to its owner from every game (Server.cpp's handleHealth): nothing is lost
+			}
+			std::optional<HealthShare::Book::Reading> reading;
+			if (const auto actor = LoadedActor(a_wire)) {
+				if (actor->IsDead(false) || dead.Contains(a_wire)) {
+					healthShare.Forget(a_wire);
+					return std::nullopt;
+				}
+				if (const auto fraction = HealthFractionOf(actor)) {
+					reading = HealthShare::Book::Reading{ *fraction, MaximumOf(actor) };
+				}
+			}
+			const auto last = healthShare.Final(a_wire, reading);
+			if (!last) {
+				return std::nullopt;
+			}
+			++lastWordsSent;
+			if (lastWordLog.Due(Clock::now())) {
+				REX::INFO("WorldSync: {:08X} stands at {:.0f}% here, not yet reported, as {}: reported now ({} such since the last line)", a_wire, last->fraction * 100.0f,
+					a_why, lastWordLog.Since());
+			}
+			return Protocol::Encode(Protocol::ActorHealth{ a_wire, last->fraction, 0, 0, last->maximum }, Protocol::MessageType::kReportHealth);
+		}
+
+		// A report on the plugin NPC a_wire, which our game runs: the server sends one only from the game our hit took it
+		// over from, for a moment after the takeover (common/TakeoverWord.h). What it says the NPC lost there beyond our
+		// reading as we took it over is taken off (HandOverWord); it never sets our NPC.
+		void TakeOldRunnersWord(std::uint32_t a_wire, float a_word)
+		{
+			const auto now = Clock::now();
+			if (!handOverWords.Waits(a_wire, now)) {
+				if (wordsNotTakenLog.Due(now)) {
+					REX::INFO("WorldSync: a report of {:.0f}% for {:08X}, which our game runs, with no takeover of ours waiting for its old runner's word: not taken ({} since the last line)",
+						a_word * 100.0f, a_wire, wordsNotTakenLog.Since());
+				}
+				return;
+			}
+			const auto info = HealthInfo();
+			const auto actor = LoadedActor(a_wire);
+			if (!info || !actor || actor->IsDead(false) || dead.Contains(a_wire) || !CanApply()) {
+				handOverWords.Forget(a_wire);
+				return;
+			}
+			const auto from = handOverWords.From(a_wire);
+			const auto drop = handOverWords.Word(a_wire, a_word, now);
+			if (!drop) {
+				REX::INFO("WorldSync: player {}'s game, which ran {:08X} until our hit took it over, has it at {:.0f}%: nothing beyond our own reading", from, a_wire, a_word * 100.0f);
+				return;
+			}
+			auto&       values = static_cast<RE::ActorValueOwner&>(*actor);
+			const float maximum = values.GetPermanentActorValue(*info);
+			if (!std::isfinite(maximum) || maximum <= 0.0f) {
+				return;
+			}
+			const float before = values.GetActorValue(*info);
+			values.ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, *info, -*drop * maximum);
+			REX::INFO("WorldSync: player {}'s game, which ran {:08X} until our hit took it over, has it at {:.0f}%: what it dealt there since our copy heard it, {:.1f} health, "
+			          "taken off here ({:.1f} -> {:.1f}; {} such so far)",
+				from, a_wire, a_word * 100.0f, *drop * maximum, before, values.GetActorValue(*info), handOverWords.Lowered());
 		}
 
 		std::atomic<std::uint32_t> hitsOnUsByPuppets{ 0 };  // hits on our player by a friend's stand-in (HitWatcher)
@@ -3854,6 +3927,12 @@ namespace WorldSync
 		if (!IsShareableRef(a_refId)) {
 			return;
 		}
+		// One our game runs: the word of the game our hit took it over from (the server passes on no other report to a
+		// runner). What it dealt beyond our reading is taken off; nothing is set, nor kept for a raise.
+		if (const auto local = NpcSync::LocalPlayer(); local != 0 && NpcSync::Owner(a_refId) == local) {
+			TakeOldRunnersWord(a_refId, a_health);
+			return;
+		}
 		// Kept whatever our copy is: one lying dead here and raised later (RaiseCopies) takes it then.
 		if (heardHealth.size() >= MAX_PENDING_HEALTH && !heardHealth.contains(a_refId)) {
 			heardHealth.clear();
@@ -3883,7 +3962,60 @@ namespace WorldSync
 
 	void OnDamageAnswer(const Protocol::DamageAnswer& a_answer)
 	{
+		// Taken off by the game that ran it: an NPC our hit took over since has that hit in its old runner's word.
+		if (a_answer.why == Protocol::DamageAnswer::Why::kApplied) {
+			handOverWords.Applied(a_answer.refId, a_answer.health, Clock::now());
+		}
 		CopyWatch::Answered(a_answer.refId, a_answer.seq, a_answer.playerId, a_answer.why);
+	}
+
+	void BeforeOwners(const std::vector<Protocol::ActorOwner>& a_owners)
+	{
+		const auto local = NpcSync::LocalPlayer();
+		if (local == 0) {
+			return;
+		}
+		const auto now = Clock::now();
+		handOverWords.Expire(now);
+		for (const auto& owner : a_owners) {
+			if (Protocol::IsSpawnRef(owner.refId) || !IsShareableRef(owner.refId)) {
+				continue;
+			}
+			const auto was = NpcSync::Owner(owner.refId);
+			if (was == owner.playerId) {
+				continue;
+			}
+			if (was == local && owner.playerId != 0) {
+				// Ours until now, another game's hit took it over: what it lost here since our last report goes at once. The
+				// server sends it to the new runner alone (TakeoverWord), whose game takes off what its copy didn't have.
+				if (auto packet = LastWord(owner.refId, std::format("player {}'s hit took it over", owner.playerId).c_str())) {
+					Queue(std::move(*packet));
+				}
+			} else if (owner.playerId == local && was != 0) {
+				// Ours from now, taken over from player `was`'s game: its last word on it is taken (TakeOldRunnersWord) against
+				// our health now and our hits it never took off (on their way: CopyWatch).
+				const auto actor = LoadedActor(owner.refId);
+				const auto health = actor && !actor->IsDead(false) && !dead.Contains(owner.refId) ? HealthFractionOf(actor) : std::nullopt;
+				const float maximum = actor ? MaximumOf(actor) : 0.0f;
+				if (health && maximum > 0.0f) {
+					handOverWords.TookOver(owner.refId, was, *health, CopyWatch::OnWay(owner.refId) / maximum, now);
+				}
+			} else {
+				handOverWords.Forget(owner.refId);
+			}
+		}
+	}
+
+	std::vector<std::vector<std::uint8_t>> LastWords(const std::vector<std::uint32_t>& a_ids)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (const auto id : a_ids) {
+			handOverWords.Forget(id);
+			if (auto packet = LastWord(id, "our game lets it go")) {
+				out.push_back(std::move(*packet));
+			}
+		}
+		return out;
 	}
 
 	bool MayClaim(std::uint32_t a_refId, bool a_essential)
@@ -4452,6 +4584,7 @@ namespace WorldSync
 		hitLastFrame.clear();
 		healthShare.Clear();
 		unrunBlows.Clear();
+		handOverWords.Clear();
 		recentActivations.clear();
 		watched.clear();
 		pendingRefStates.clear();
@@ -4563,6 +4696,7 @@ namespace WorldSync
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
+		       std::format(" lastWords={} oldRunnerWords={}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}

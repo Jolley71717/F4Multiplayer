@@ -435,6 +435,11 @@ namespace CopyWatch
 		}
 	}
 
+	float OnWay(std::uint32_t a_wire)
+	{
+		return book.OnWay(a_wire);
+	}
+
 	void Raised(std::uint32_t a_refId)
 	{
 		if (const auto wire = WireOf(a_refId); wire != 0) {

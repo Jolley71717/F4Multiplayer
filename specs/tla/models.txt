@@ -168,8 +168,13 @@ NpcBlow_Release.cfg               NpcBlow      1   pass
 NpcBlow_HandOverDoubles.cfg       NpcBlow      1   violates BlowOnceAtRest
 NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
 NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
+NpcBlow_TakeoverWear.cfg          NpcBlow      2   violates BlowOnceAtRest
+NpcBlow_ReleaseWear.cfg           NpcBlow      2   violates BlowOnceAtRest
+NpcBlow_FixTakeoverWear.cfg       NpcBlow      5   pass
+NpcBlow_FixReleaseWear.cfg        NpcBlow      5   pass
 NpcBlow_Fixed3.cfg                NpcBlow      3   pass
 NpcBlow_Sim4.cfg                  NpcBlow      10  pass
+NpcBlow_SimWear3.cfg              NpcBlow      10  pass
 # Power armor frames lent between games, 2 to 4 games (README.md: FrameLoan)
 FrameLoan_Calm.cfg                FrameLoan    1   pass
 FrameLoan_Calm3.cfg               FrameLoan    2   pass
