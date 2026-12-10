@@ -1,6 +1,7 @@
 #include "Test.h"
 #include "game/PutAway.h"
 
+#include <map>
 #include <vector>
 
 // A friend's own pieces at a settlement the host owns, put away for the session (src/game/PutAway.h): which pieces count,
@@ -154,14 +155,45 @@ namespace
 {
 	using PutAway::SettlerDo;
 	using PutAway::SettlerFacts;
+	using PutAway::SettlerKeep;
 	using PutAway::Settlers;
 
 	constexpr std::uint32_t CASTLE = 0x0009B1A3;
 
-	// A recruit our own beacon brought to the host's Sanctuary (WorkshopParentScript.CreateActor, AddActorToWorkshop).
+	// A recruit our own beacon brought to the host's Sanctuary (WorkshopParentScript.CreateActor, AddActorToWorkshop), a
+	// persistent reference (an alias holds it) in an attached cell.
 	SettlerFacts Recruit(std::uint32_t a_bench = SANCTUARY)
 	{
-		return { .runtime = true, .bench = a_bench, .hostOwns = true, .alive = true, .commandable = true };
+		return { .runtime = true, .bench = a_bench, .hostOwns = true, .alive = true, .commandable = true, .persistent = true, .attached = true };
+	}
+
+	// The engine's side of the flag work, as WorkshopSync's SettlerFlags does it on the references: each one's disabled flag.
+	struct FakeFlags
+	{
+		std::map<std::uint32_t, bool> off;
+		std::vector<std::uint32_t>    cleared, set;
+
+		bool Disabled(std::uint32_t a_ref) const { return off.contains(a_ref) && off.at(a_ref); }
+		void ClearDisabled(std::uint32_t a_ref)
+		{
+			off[a_ref] = false;
+			cleared.push_back(a_ref);
+		}
+		void SetDisabled(std::uint32_t a_ref)
+		{
+			off[a_ref] = true;
+			set.push_back(a_ref);
+		}
+	};
+
+	// Puts a_ref away at a_bench and lets our disable land (the flag seen on at the next look).
+	void PutAwayLanded(Settlers& a_away, FakeFlags& a_flags, std::uint32_t a_ref, std::uint32_t a_bench)
+	{
+		a_away.Begin();
+		CHECK(a_away.Judge(a_ref, a_bench, a_flags.Disabled(a_ref), false) == SettlerDo::kPutAway);
+		a_flags.off[a_ref] = true;
+		a_away.Begin();
+		CHECK(a_away.Judge(a_ref, a_bench, true, false) == SettlerDo::kNone);
 	}
 }
 
@@ -194,6 +226,24 @@ TEST("put away settlers: our own runtime settler at the host's settlement goes; 
 	CHECK(!PutAway::SettlerEligible(robot));
 }
 
+TEST("put away settlers: only a reference that can't be unloaded while held: persistent, in an attached cell")
+{
+	auto temporary = Recruit();
+	temporary.persistent = false;  // its cell's unload would store it disabled, out of the save's reach: left standing
+	CHECK(PutAway::SettlerOfHost(temporary));
+	CHECK(!PutAway::SettlerEligible(temporary));
+	auto detached = Recruit();
+	detached.attached = false;  // its cell is in the buffer, or not loaded: not put away until we are there
+	CHECK(PutAway::SettlerOfHost(detached));
+	CHECK(!PutAway::SettlerEligible(detached));
+	// The frame's guard: held while persistent and attached, let go the moment either stops, forgotten once gone.
+	CHECK(PutAway::Keep(true, false, true, true) == SettlerKeep::kKeep);
+	CHECK(PutAway::Keep(true, false, false, true) == SettlerKeep::kRelease);  // its alias let it go: temporary again
+	CHECK(PutAway::Keep(true, false, true, false) == SettlerKeep::kRelease);  // its cell detached (fast travel, a door)
+	CHECK(PutAway::Keep(true, true, true, true) == SettlerKeep::kForget);
+	CHECK(PutAway::Keep(false, false, false, false) == SettlerKeep::kForget);
+}
+
 TEST("put away settlers: put away once, again when its own script enables it, never one its own game switched off")
 {
 	Settlers away;
@@ -204,14 +254,32 @@ TEST("put away settlers: put away once, again when its own script enables it, ne
 	CHECK(away.Has(0xFF000101));
 	CHECK(!away.Has(0xFF000102));
 	away.Begin();
-	CHECK(away.Judge(0xFF000101, CASTLE, true, false) == SettlerDo::kNone);   // still put away
+	CHECK(away.Judge(0xFF000101, CASTLE, true, false) == SettlerDo::kNone);      // our disable landed: put away
 	CHECK(away.Judge(0xFF000102, CASTLE, false, false) == SettlerDo::kPutAway);  // its quest enabled it since: ours now
 	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
 	away.Begin();
 	CHECK(away.Judge(0xFF000101, CASTLE, false, false) == SettlerDo::kAgain);  // a script of its own enabled it
-	CHECK(away.Judge(0xFF000102, CASTLE, false, true) == SettlerDo::kWait);    // ...and this one fights now: after the fight
+	CHECK(away.Judge(0xFF000102, CASTLE, true, false) == SettlerDo::kNone);
+	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
+	away.Begin();
+	CHECK(away.Judge(0xFF000101, CASTLE, true, false) == SettlerDo::kNone);  // put away again, landed
+	CHECK(away.Judge(0xFF000102, CASTLE, false, true) == SettlerDo::kWait);  // enabled again, and it fights now: after the fight
 	CHECK(away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE }).empty());
 	CHECK(away.Size() == 2);
+	CHECK(away.Ours(0xFF000101));
+}
+
+TEST("put away settlers: our queued disable is given time to land before it is asked again")
+{
+	Settlers away;
+	away.Begin();
+	CHECK(away.Judge(0xFF000111, SANCTUARY, false, false) == SettlerDo::kPutAway);
+	for (std::uint32_t look = 1; look < Settlers::PENDING_LOOKS; ++look) {
+		away.Begin();
+		CHECK(away.Judge(0xFF000111, SANCTUARY, false, false) == SettlerDo::kNone);
+	}
+	away.Begin();
+	CHECK(away.Judge(0xFF000111, SANCTUARY, false, false) == SettlerDo::kAgain);  // never landed: asked again
 }
 
 TEST("put away settlers: one our player talks to, commands or sees fighting waits; it is put away at a later look")
@@ -233,12 +301,19 @@ TEST("put away settlers: shown again when the host loses the settlement, when it
 	away.Judge(0xFF000302, RED_ROCKET, false, false);
 	away.Judge(0xFF000303, SANCTUARY, false, false);
 	away.End(std::vector<std::uint32_t>{ SANCTUARY, RED_ROCKET }, { RED_ROCKET, SANCTUARY });
+	away.Begin();  // our disables landed
+	away.Judge(0xFF000301, SANCTUARY, true, false);
+	away.Judge(0xFF000302, RED_ROCKET, true, false);
+	away.Judge(0xFF000303, SANCTUARY, true, false);
+	away.End(std::vector<std::uint32_t>{ SANCTUARY, RED_ROCKET }, { RED_ROCKET, SANCTUARY });
 	// Sanctuary is the host's no more; Red Rocket's workbench was read and no longer lists 302 (moved on, or dead)
 	away.Begin();
 	away.Judge(0xFF000303, SANCTUARY, true, false);
 	auto shown = away.End(std::vector<std::uint32_t>{ SANCTUARY, RED_ROCKET }, { RED_ROCKET });
 	REQUIRE(shown.size() == 3);
 	CHECK(shown[0].ref == 0xFF000301);
+	CHECK(shown[0].enable);
+	CHECK(!shown[0].flagCleared);
 	CHECK(shown[1].ref == 0xFF000302);
 	CHECK(shown[1].bench == RED_ROCKET);
 	CHECK(away.Size() == 0);
@@ -247,29 +322,173 @@ TEST("put away settlers: shown again when the host loses the settlement, when it
 	away.Judge(0xFF000304, RED_ROCKET, false, false);
 	away.End(std::vector<std::uint32_t>{ RED_ROCKET }, { RED_ROCKET });
 	away.Begin();
+	away.Judge(0xFF000304, RED_ROCKET, true, false);
+	away.End(std::vector<std::uint32_t>{ RED_ROCKET }, { RED_ROCKET });
+	away.Begin();
 	CHECK(away.End(std::vector<std::uint32_t>{}, { RED_ROCKET }).empty());
 	CHECK(away.Has(0xFF000304));
 	const auto all = away.All();
 	REQUIRE(all.size() == 1);
 	CHECK(all[0].ref == 0xFF000304);
+	CHECK(all[0].enable);
 	CHECK(away.Size() == 0);
 }
 
-TEST("put away settlers: a save holds every one standing; a load forgets them without touching the new world")
+TEST("put away settlers: a Disable of the game's after ours makes it the game's: never enabled by us, saved disabled")
 {
-	Settlers away;
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF000601, CASTLE);
+	PutAwayLanded(away, flags, 0xFF000602, CASTLE);
+	CHECK(away.GameDisabled(0xFF000601));  // its quest's script disables it too (the hook on Actor's Disable)
+	CHECK(!away.GameDisabled(0xFF000699));  // one we don't hold: nothing to note
+	CHECK(!away.Ours(0xFF000601));
 	away.Begin();
-	away.Judge(0xFF000402, CASTLE, false, false);
-	away.Judge(0xFF000401, CASTLE, false, false);
-	away.End(std::vector<std::uint32_t>{ CASTLE }, { CASTLE });
-	const auto held = away.Held();
-	REQUIRE(held.size() == 2);
-	CHECK(held[0] == 0xFF000401);
-	CHECK(held[1] == 0xFF000402);
-	CHECK(away.Size() == 2);  // the save takes nothing out of the book
+	CHECK(away.Judge(0xFF000601, CASTLE, true, false) == SettlerDo::kNone);
+	// A save: only ours is cleared; the game's own disable is saved as it is.
+	CHECK(away.BeforeSave(flags) == 1);
+	CHECK(flags.cleared == std::vector<std::uint32_t>{ 0xFF000602 });
+	CHECK(flags.Disabled(0xFF000601));
+	CHECK(away.AfterSave(flags) == 1);
+	CHECK(flags.Disabled(0xFF000602));
+	// The session ends: ours is enabled, the game's left as it is.
+	const auto all = away.All();
+	REQUIRE(all.size() == 2);
+	CHECK(all[0].ref == 0xFF000601);
+	CHECK(!all[0].enable);
+	CHECK(all[1].ref == 0xFF000602);
+	CHECK(all[1].enable);
+}
+
+TEST("put away settlers: one the game disabled and then enabled again is ours once more when put away again")
+{
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF000611, SANCTUARY);
+	away.GameDisabled(0xFF000611);
+	away.Begin();
+	CHECK(away.Judge(0xFF000611, SANCTUARY, false, false) == SettlerDo::kAgain);  // its script enabled it: put away again
+	CHECK(away.Ours(0xFF000611));
+	away.Begin();
+	CHECK(away.Judge(0xFF000611, SANCTUARY, true, false) == SettlerDo::kNone);  // ours landed
+	const auto all = away.All();
+	REQUIRE(all.size() == 1);
+	CHECK(all[0].enable);
+}
+
+TEST("put away settlers: a save clears our flags and sets them back once written; a load forgets them without touching the new world")
+{
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF000402, CASTLE);
+	PutAwayLanded(away, flags, 0xFF000401, CASTLE);
+	away.Begin();
+	CHECK(away.Judge(0xFF000403, CASTLE, false, false) == SettlerDo::kPutAway);  // our disable not landed yet: its flag is off
+	// The save's pass (WorkshopSync::BeforeSave calls this, the lock held): every one disabled by us is written standing.
+	CHECK(away.BeforeSave(flags) == 2);
+	CHECK((flags.cleared == std::vector<std::uint32_t>{ 0xFF000401, 0xFF000402 }));
+	CHECK(!flags.Disabled(0xFF000401));
+	CHECK(!flags.Disabled(0xFF000402));
+	CHECK(!flags.Disabled(0xFF000403));
+	CHECK(away.Size() == 3);  // the save takes nothing out of the book
+	// One let go while the save is written (the session ends, its cell detaches): its release sets the flag back first.
+	const auto dropped = away.Drop(0xFF000402);
+	REQUIRE(dropped.has_value());
+	CHECK(dropped->flagCleared);
+	CHECK(dropped->enable);
+	// Written (WorkshopSync::AfterSaveSettlers): the one still held is disabled again; the one let go is its release's.
+	CHECK(away.AfterSave(flags) == 1);
+	CHECK(flags.set == std::vector<std::uint32_t>{ 0xFF000401 });
+	CHECK(flags.Disabled(0xFF000401));
+	CHECK(away.AfterSave(flags) == 0);  // nothing twice
 	away.Forget();
 	CHECK(away.Size() == 0);
 	CHECK(away.All().empty());  // nothing to show again: the loaded save holds them as it was written
+}
+
+TEST("put away settlers: a cell detaching clears our flags at once and the guard lets them go")
+{
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF000701, CASTLE);
+	PutAwayLanded(away, flags, 0xFF000702, CASTLE);
+	PutAwayLanded(away, flags, 0xFF000703, SANCTUARY);
+	away.GameDisabled(0xFF000702);
+	// The Castle's cell detaches (fast travel): 701 is ours (cleared now), 702 the game's (left disabled), 703 elsewhere.
+	CHECK((away.Detaching({ 0xFF000701, 0xFF000702 }, flags) == 1));
+	CHECK(!flags.Disabled(0xFF000701));
+	CHECK(flags.Disabled(0xFF000702));
+	CHECK(away.Detaching({ 0xFF000701 }, flags) == 0);  // said twice: once
+	CHECK((away.Detached() == std::vector<std::uint32_t>{ 0xFF000701, 0xFF000702 }));
+	// A look before the guard ran: never disabled again while its cell detaches.
+	away.Begin();
+	CHECK(away.Judge(0xFF000701, CASTLE, false, false) == SettlerDo::kNone);
+	// A save now: 701's flag is off already (it is written standing), 702 is the game's, 703 ours.
+	CHECK(away.BeforeSave(flags) == 1);
+	CHECK(away.AfterSave(flags) == 1);
+	// The guard: let go.
+	const auto first = away.Drop(0xFF000701);
+	REQUIRE(first.has_value());
+	CHECK(first->enable);
+	CHECK(first->flagCleared);  // set back, then enabled, so the engine undoes the whole disable
+	const auto second = away.Drop(0xFF000702);
+	REQUIRE(second.has_value());
+	CHECK(!second->enable);
+	CHECK(!second->flagCleared);
+	CHECK(away.Detached().empty());
+	CHECK(away.Refs() == std::vector<std::uint32_t>{ 0xFF000703 });
+	CHECK(!away.Drop(0xFF000701).has_value());
+}
+
+TEST("put away settlers: one let go while our disable is still queued is enabled once it lands, never left disabled")
+{
+	Settlers  away;
+	FakeFlags flags;
+	away.Begin();
+	CHECK(away.Judge(0xFF000801, CASTLE, false, false) == SettlerDo::kPutAway);
+	CHECK(away.Judge(0xFF000802, CASTLE, false, false) == SettlerDo::kPutAway);
+	// The session ends at once, our two disables still queued: nothing to enable yet, both wait for theirs to land.
+	CHECK(away.All().empty());
+	CHECK(away.Releasing() == 2);
+	away.Begin();
+	CHECK(away.Judge(0xFF000801, CASTLE, false, false) == SettlerDo::kNone);  // never put away again meanwhile
+	CHECK(away.Landed(flags).empty());
+	// 801's lands; a save comes before the next check: written standing, set back after.
+	flags.off[0xFF000801] = true;
+	CHECK(away.BeforeSave(flags) == 1);
+	CHECK(away.AfterSave(flags) == 1);
+	auto landed = away.Landed(flags);
+	REQUIRE(landed.size() == 1);
+	CHECK(landed[0].ref == 0xFF000801);
+	CHECK(landed[0].enable);
+	CHECK(!landed[0].lapsed);
+	CHECK(away.Releasing() == 1);
+	// 802's never lands: forgotten in time, nothing to undo.
+	for (std::uint32_t check = 3; check < Settlers::RELEASING_CHECKS; ++check) {
+		CHECK(away.Landed(flags).empty());
+	}
+	landed = away.Landed(flags);
+	REQUIRE(landed.size() == 1);
+	CHECK(landed[0].ref == 0xFF000802);
+	CHECK(!landed[0].enable);
+	CHECK(landed[0].lapsed);
+	CHECK(away.Size() == 0);
+}
+
+TEST("put away settlers: a queued disable let go as its cell detaches is enabled once it lands")
+{
+	Settlers  away;
+	FakeFlags flags;
+	away.Begin();
+	CHECK(away.Judge(0xFF000811, CASTLE, false, false) == SettlerDo::kPutAway);
+	CHECK(away.Detaching({ 0xFF000811 }, flags) == 0);  // not landed: nothing to clear
+	CHECK(!away.Drop(0xFF000811).has_value());          // the guard: let go once it lands
+	CHECK(away.Detached().empty());
+	flags.off[0xFF000811] = true;  // lands in the detached cell
+	const auto landed = away.Landed(flags);
+	REQUIRE(landed.size() == 1);
+	CHECK(landed[0].enable);
+	CHECK(!landed[0].flagCleared);
 }
 
 TEST("put away settlers: the count at each workbench is said when it changes; past the cap a settler waits")
@@ -285,7 +504,10 @@ TEST("put away settlers: the count at each workbench is said when it changes; pa
 	CHECK(said[0].second == 2);
 	CHECK(away.At(CASTLE) == 2);
 	CHECK(away.Changed().empty());
-	away.All();
+	away.Begin();
+	away.Judge(0xFF000501, CASTLE, true, false);
+	away.Judge(0xFF000502, CASTLE, true, false);
+	CHECK(away.All().size() == 2);
 	said = away.Changed();
 	CHECK(said.empty());
 	Settlers full;

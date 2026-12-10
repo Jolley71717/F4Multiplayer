@@ -1216,13 +1216,18 @@ namespace WorkshopSync
 		std::uint64_t             putAwayShown = 0;  // pieces shown again (leaving, a workbench the host lost)
 		std::uint64_t             putAwayDone = 0;   // calls to cull and switch a piece's collision off
 
-		// ...and our own settlers made at run time there (PutAway::Settlers): disabled for the session, each with its handle.
+		// ...and our own settlers made at run time there (PutAway::Settlers): disabled for the session, each with its handle. The
+		// lock guards both: a save's work, a cell's detach event and a script's Disable may come off the main thread. Never held
+		// while the engine is called to disable or enable one.
 		PutAway::Settlers                                      settlersAway;
 		std::unordered_map<std::uint32_t, RE::ObjectRefHandle> settlersAwayHandles;
-		std::vector<RE::ObjectRefHandle>                       settlersSavedShown;  // their disabled flag cleared for the save being written
-		std::mutex                                             settlersAwayLock;    // the two above: a save's work may run off the main thread
+		std::mutex                                             settlersAwayLock;
 		Clock::time_point                                      nextSettlersAway{};
+		bool                                                   settlersAwayReady = false;  // the Disable hook and the detach sink are in (InstallSettlersAway)
+		bool                                                   settlersLandingPosted = false;  // SettlersLandingCheck is posted (the lock)
 		std::uint64_t settlersPutAway = 0, settlersAgain = 0, settlersShownAgain = 0, settlersWaits = 0, settlersSaved = 0;
+		std::uint64_t settlersGameDisabled = 0, settlersLeftGames = 0, settlersDetached = 0, settlersGuarded = 0;
+		std::unordered_set<std::uint32_t> settlersTemporarySeen;  // ours there but temporary references: left standing (logged once each)
 
 		RE::BGSKeyword* WorkshopItemKeyword()
 		{
@@ -9299,7 +9304,7 @@ namespace WorkshopSync
 		bool PutAwayPieceOf(RE::TESObjectREFR& a_ref, std::uint32_t a_bench)
 		{
 			if (a_ref.As<RE::Actor>()) {
-				return false;  // (turrets, robots and settlers are not handled: they stand)
+				return false;  // no actor is a piece put away here: turrets and robots stand; our runtime settlers are SettlersAwayFrame's
 			}
 			const auto piece = PieceOf(a_ref);
 			return piece.bench == a_bench && PutAway::Eligible({ .ref = piece.ref, .bench = piece.bench, .buildable = piece.buildable, .copy = piece.copy, .off = piece.off,
@@ -9431,56 +9436,197 @@ namespace WorkshopSync
 		// In a friend's game while the pieces are put away (PutAwayActive): every settler our game made at run time and linked
 		// to one of the host's settlements (a beacon's recruit of our own save, the Castle siege's Defenders our own run of it
 		// made at its 10) is disabled, so the host's settlers (plugin NPCs mirrored, its runtime ones as settler spawns) are the
-		// settlement's only ones here. Looked for twice a second in the workbench's linked children (loaded or not: a settler
-		// made while the place is unloaded is put away too) and among the actors in high process linked there. Shown again
-		// (enabled) as the session ends, the host's game goes, the workbench stops being the host's or the switch goes off;
-		// forgotten (not touched) when the world goes, since no save holds one put away (BeforeSave clears the flag for the save,
-		// AfterSaveSettlers sets it again).
+		// settlement's only ones here. Looked for twice a second in the workbench's linked children and among the actors in high
+		// process linked there. Only a persistent reference in an attached cell is put away (PutAway::SettlerEligible), and it is
+		// let go the moment either stops (SettlersGuardFrame, every frame; SettlersCellDetaching, at its cell's pre-detach event),
+		// so it is always in memory, reachable by BeforeSave, while it is disabled by us: no save holds one we disabled. Shown
+		// again (enabled) as the session ends, the host's game goes, the workbench stops being the host's or the switch goes off;
+		// forgotten (not touched) when the world goes. Only our own disable is undone: a Disable of the game's on one we hold
+		// (ActorDisableHook) makes it the game's.
 
 		constexpr std::uint32_t DISABLED_FLAG = 1u << 11;  // TESForm::formFlags: the reference is disabled (TESForm::IsDisabled)
 
+		thread_local bool ourSettlerDisable = false;  // the Disable call under way is ours (DisableOurSettler), not the game's
+
+		// The engine's side of PutAway::Settlers' flag work (BeforeSave, AfterSave, Detaching). settlersAwayLock held.
+		struct SettlerFlags
+		{
+			RE::NiPointer<RE::TESObjectREFR> Ref(std::uint32_t a_ref) const
+			{
+				const auto it = settlersAwayHandles.find(a_ref);
+				auto       ref = it != settlersAwayHandles.end() ? it->second.get() : RE::NiPointer<RE::TESObjectREFR>{};
+				return ref && ref->GetFormID() == a_ref && !ref->IsDeleted() ? ref : RE::NiPointer<RE::TESObjectREFR>{};
+			}
+			bool Disabled(std::uint32_t a_ref) const
+			{
+				const auto ref = Ref(a_ref);
+				return ref && ref->IsDisabled();
+			}
+			void ClearDisabled(std::uint32_t a_ref) const
+			{
+				if (const auto ref = Ref(a_ref)) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_and(~DISABLED_FLAG);
+				}
+			}
+			void SetDisabled(std::uint32_t a_ref) const
+			{
+				if (const auto ref = Ref(a_ref)) {
+					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
+				}
+			}
+		};
+
+		void DisableOurSettler(RE::Actor& a_actor)
+		{
+			ourSettlerDisable = true;
+			a_actor.Disable();
+			ourSettlerDisable = false;
+		}
+
+		void SettlersShowThese(const std::vector<PutAway::SettlerRelease>& a_these, const char* a_why);
+
+		// One let go while our disable of it was still queued stays in the book until it lands (PutAway::Settlers::Landed):
+		// checked before every frame's game work (MainThread::Post, in a session or out of it) until none is left.
+		void SettlersLandingCheck()
+		{
+			std::vector<PutAway::SettlerRelease> landed;
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				settlersLandingPosted = false;
+				SettlerFlags flags;
+				landed = settlersAway.Landed(flags);
+			}
+			SettlersShowThese(landed, "our disable landed after it was let go");
+		}
+
+		void SettlersWatchLanding()
+		{
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				if (settlersLandingPosted || settlersAway.Releasing() == 0) {
+					return;
+				}
+				settlersLandingPosted = true;
+			}
+			MainThread::Post(&SettlersLandingCheck);
+		}
+
 		void SettlersShowThese(const std::vector<PutAway::SettlerRelease>& a_these, const char* a_why)
 		{
-			std::size_t shown = 0;
+			std::size_t shown = 0, leftGames = 0, lapsed = 0;
 			for (const auto& one : a_these) {
 				RE::ObjectRefHandle handle;
-				bool                inSave = false;  // its flag cleared by a save still being written: set back first, so Enable sees it off
 				{
 					std::scoped_lock l{ settlersAwayLock };
 					if (const auto it = settlersAwayHandles.find(one.ref); it != settlersAwayHandles.end()) {
 						handle = it->second;
 						settlersAwayHandles.erase(it);
-						inSave = std::erase(settlersSavedShown, handle) > 0;
 					}
 				}
 				const auto ref = handle.get();
-				if (ref && inSave) {
+				if (one.lapsed) {
+					++lapsed;  // our disable never landed: nothing to undo
+					continue;
+				}
+				if (!ref || ref->GetFormID() != one.ref || ref->IsDeleted()) {
+					continue;
+				}
+				if (one.flagCleared) {
+					// Cleared by hand for a save or its cell's detach: set back, so the engine's Enable sees it disabled (or, the
+					// game's disable since, so it stays as the game left it).
 					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
 				}
-				if (ref && ref->GetFormID() == one.ref && !ref->IsDeleted() && ref->IsDisabled()) {
+				if (!one.enable) {
+					++leftGames;  // the game's own disable since ours: never ours to switch on
+					continue;
+				}
+				if (ref->IsDisabled()) {
 					ref->Enable(false);
 					++shown;
 				}
 			}
 			if (!a_these.empty()) {
 				settlersShownAgain += shown;
-				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are back ({}; {} shown again)", a_these.size(), a_why, shown);
+				settlersLeftGames += leftGames;
+				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are let go ({}; {} shown again, {} left as the game's own disable left them, {} whose disable never landed)",
+					a_these.size(), a_why, shown, leftGames, lapsed);
 			}
+			SettlersWatchLanding();  // any let go with our disable still queued: enabled once it lands
 		}
 
 		void SettlersShowAll(const char* a_why)
 		{
-			SettlersShowThese(settlersAway.All(), a_why);
+			std::vector<PutAway::SettlerRelease> all;
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				all = settlersAway.All();
+			}
+			SettlersShowThese(all, a_why);
 		}
 
 		// The world they stood in is gone: what our book names is the old world's, and the loaded save holds them standing.
 		void SettlersForgetWorld()
 		{
-			settlersAway.Forget();
 			std::scoped_lock l{ settlersAwayLock };
+			settlersAway.Forget();
 			settlersAwayHandles.clear();
-			settlersSavedShown.clear();
+			settlersTemporarySeen.clear();
 		}
+
+		// The game (a script, the console, the engine) called Disable on an actor: one we hold is the game's from then on.
+		void SettlerGameDisabled(std::uint32_t a_id)
+		{
+			if (!Protocol::IsSpawnRef(a_id)) {
+				return;
+			}
+			bool held = false;
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				held = settlersAway.GameDisabled(a_id);
+			}
+			if (held && ++settlersGameDisabled <= 16) {
+				REX::INFO("WorkshopSync: our settler {:08X}, put away, was disabled by its own game too: the disable is the game's now, and it is not shown again by us", a_id);
+			}
+		}
+
+		// A cell is about to detach (CellAttachDetachEvent, kPreDetach), before it can unload: those we hold in it are saved
+		// standing from here on, whatever the engine keeps of them, and the frame's guard lets them go.
+		void SettlersCellDetaching(const RE::TESObjectCELL* a_cell)
+		{
+			std::scoped_lock l{ settlersAwayLock };
+			if (settlersAway.Size() == 0) {
+				return;
+			}
+			std::vector<std::uint32_t> inCell;
+			for (const auto& [id, handle] : settlersAwayHandles) {
+				const auto ref = handle.get();
+				if (ref && ref->parentCell == a_cell) {
+					inCell.push_back(id);
+				}
+			}
+			if (inCell.empty()) {
+				return;
+			}
+			SettlerFlags flags;
+			const auto   cleared = settlersAway.Detaching(inCell, flags);
+			settlersDetached += inCell.size();
+			REX::INFO("WorkshopSync: cell {:08X} detaches with {} of our own settlers put away in it ({} with their flag cleared now): let go", a_cell ? a_cell->GetFormID() : 0,
+				inCell.size(), cleared);
+		}
+
+		class SettlersCellSink :
+			public RE::BSTEventSink<RE::CellAttachDetachEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::CellAttachDetachEvent& a_event, RE::BSTEventSource<RE::CellAttachDetachEvent>*) override
+			{
+				if (a_event.cell && a_event.type == RE::CellAttachDetachEvent::EVENT_TYPE::kPreDetach) {
+					SettlersCellDetaching(a_event.cell);
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		SettlersCellSink settlersCellSink;
 
 		// The facts of one of our actors for PutAway::SettlerEligible, linked to a_bench.
 		PutAway::SettlerFacts SettlerAwayFacts(RE::Actor& a_actor, std::uint32_t a_bench)
@@ -9500,12 +9646,48 @@ namespace WorkshopSync
 			facts.commandable = keyword && static_cast<const RE::IKeywordFormBase&>(a_actor).HasKeyword(keyword);
 			const auto race = a_actor.race;
 			facts.built = race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot");
+			facts.persistent = (a_actor.formFlags & PERSISTENT_FLAG) != 0;
+			facts.attached = a_actor.parentCell && a_actor.parentCell->IsAttached();
 			return facts;
+		}
+
+		// Every frame: one we hold is let go the moment it could be unloaded (no longer persistent, its cell not attached, its
+		// cell detaching), so it is never out of BeforeSave's reach while disabled by us.
+		void SettlersGuardFrame()
+		{
+			std::vector<PutAway::SettlerRelease> go;
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				if (settlersAway.Size() == 0) {
+					return;
+				}
+				for (const auto id : settlersAway.Detached()) {
+					if (auto one = settlersAway.Drop(id)) {
+						go.push_back(*one);
+					}
+				}
+				for (const auto id : settlersAway.Refs()) {
+					const auto it = settlersAwayHandles.find(id);
+					const auto ref = it != settlersAwayHandles.end() ? it->second.get() : RE::NiPointer<RE::TESObjectREFR>{};
+					const bool exists = ref && ref->GetFormID() == id;
+					const auto cell = exists ? ref->parentCell : nullptr;
+					const auto keep = PutAway::Keep(exists, exists && ref->IsDeleted(), exists && (ref->formFlags & PERSISTENT_FLAG) != 0, cell && cell->IsAttached());
+					if (keep == PutAway::SettlerKeep::kKeep) {
+						continue;
+					}
+					if (auto one = settlersAway.Drop(id)) {
+						go.push_back(*one);
+					}
+				}
+			}
+			settlersGuarded += go.size();
+			SettlersShowThese(go, "its cell detaching or no longer attached, or no longer persistent: let go before it can be unloaded");  // (also when empty: one whose disable is still queued is watched till it lands)
 		}
 
 		void SettlersAwayFrame(Clock::time_point a_now)
 		{
-			if (!PutAwayActive()) {
+			SettlersGuardFrame();
+			if (!PutAwayActive() || !settlersAwayReady) {
 				if (settlersAway.Size() > 0) {
 					SettlersShowAll(Config::Get().putAwayOwnSettlements ? "no longer the host's settlements" : "bPutAwayOwnSettlements is off");
 				}
@@ -9561,28 +9743,44 @@ namespace WorkshopSync
 				}
 			}
 			const auto talking = NpcSync::TalkingTo();
-			settlersAway.Begin();
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				settlersAway.Begin();
+			}
 			for (const auto& [bench, refs] : found) {
 				for (const auto& ref : refs) {
 					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 					const auto linked = actor ? BenchOf(*actor) : nullptr;
-					if (!linked || linked->GetFormID() != bench || !PutAway::SettlerEligible(SettlerAwayFacts(*actor, bench))) {
+					if (!linked || linked->GetFormID() != bench) {
 						continue;
 					}
+					const auto facts = SettlerAwayFacts(*actor, bench);
 					const auto id = actor->GetFormID();
-					const bool busy = (talking != 0 && talking == id) || commanded == id || actor->IsInCombat();
-					switch (settlersAway.Judge(id, bench, actor->IsDisabled(), busy)) {
+					if (!PutAway::SettlerEligible(facts)) {
+						if (PutAway::SettlerOfHost(facts) && !facts.persistent && settlersTemporarySeen.size() < 4096 && settlersTemporarySeen.insert(id).second &&
+							settlersTemporarySeen.size() <= 16) {
+							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X} is a temporary reference: left standing (one its cell could unload while it is put away would be saved so)",
+								id, bench);
+						}
+						continue;
+					}
+					const bool       busy = (talking != 0 && talking == id) || commanded == id || actor->IsInCombat();
+					PutAway::SettlerDo what;
+					{
+						std::scoped_lock l{ settlersAwayLock };
+						what = settlersAway.Judge(id, bench, actor->IsDisabled(), busy);
+						if (what == PutAway::SettlerDo::kPutAway || what == PutAway::SettlerDo::kAgain) {
+							settlersAwayHandles[id] = actor->GetHandle();
+						}
+					}
+					switch (what) {
 					case PutAway::SettlerDo::kNone:
 						break;
 					case PutAway::SettlerDo::kWait:
 						++settlersWaits;
 						break;
 					case PutAway::SettlerDo::kPutAway:
-						{
-							std::scoped_lock l{ settlersAwayLock };
-							settlersAwayHandles[id] = actor->GetHandle();
-						}
-						actor->Disable();
+						DisableOurSettler(*actor);
 						if (++settlersPutAway <= 16) {
 							const auto name = actor->GetDisplayFullName();
 							REX::INFO("WorkshopSync: our settler {:08X} '{}' (base {:08X}) at workbench {:08X} is put away for the session: the host's settlement stands here, with the host's settlers",
@@ -9590,26 +9788,77 @@ namespace WorkshopSync
 						}
 						break;
 					case PutAway::SettlerDo::kAgain:
-						actor->Disable();
+						DisableOurSettler(*actor);
 						if (++settlersAgain <= 16) {
-							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X}, put away, was enabled by its own game's script: put away again", id, bench);
+							REX::INFO("WorkshopSync: our settler {:08X} at workbench {:08X}, put away, was enabled since (its own game's script, or our disable not landed): put away again", id,
+								bench);
 						}
 						break;
 					}
 				}
 			}
-			SettlersShowThese(settlersAway.End(looked, hosted), "no longer linked there, or no longer the host's");
-			for (const auto& [bench, count] : settlersAway.Changed()) {
+			std::vector<PutAway::SettlerRelease>                       ended;
+			std::vector<std::pair<std::uint32_t, std::size_t>>         changed;
+			{
+				std::scoped_lock l{ settlersAwayLock };
+				ended = settlersAway.End(looked, hosted);
+				changed = settlersAway.Changed();
+			}
+			SettlersShowThese(ended, "no longer linked there, or no longer the host's");
+			for (const auto& [bench, count] : changed) {
 				REX::INFO("WorkshopSync: {} of our own settlers made at run time put away at workbench {:08X} while the host's settlement stands in the session", count, bench);
 			}
+		}
+
+		// Actor's Disable (TESObjectREFR's virtual, slot 0xB0 of RE::VTABLE::Actor[0]): in 1.11.240 it is +C5D0D0 (2229661),
+		// which returns at once on a disabled actor, else queues the disable (the flag is set a moment later by the queue's
+		// own call of TESObjectREFR::Disable, a direct call that does not come back through this slot). A script's, the
+		// console's and the engine's Disable of an NPC come through the slot. Read from the disassembly of 1.11.240, not run.
+		constexpr REL::ID     ACTOR_VTABLE{ 1455516 };  // RE::VTABLE::Actor[0]
+		constexpr std::size_t DISABLE_SLOT = 0xB0;
+		constexpr REL::ID     ACTOR_DISABLE{ 2229661 };  // what the slot holds in 1.11.240
+
+		using DisableFn = void (*)(RE::TESObjectREFR*);
+		DisableFn originalActorDisable = nullptr;
+
+		void ActorDisableHook(RE::TESObjectREFR* a_ref)
+		{
+			if (!ourSettlerDisable && a_ref) {
+				SettlerGameDisabled(a_ref->GetFormID());
+			}
+			originalActorDisable(a_ref);
+		}
+
+		// The Disable hook and the cell-detach sink. Without both, none of our settlers is put away: a disable we could not tell
+		// from the game's, or one we could not let go before its cell unloads, is not ours to make.
+		void InstallSettlersAway()
+		{
+			if (settlersAwayReady) {
+				return;
+			}
+			const auto slot = ACTOR_VTABLE.address() + sizeof(void*) * DISABLE_SLOT;
+			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
+			if (current != ACTOR_DISABLE.address()) {
+				REX::WARN("WorkshopSync: Actor's Disable (slot {:X} of {:X}) is {:X}, not 1.11.240's {:X} as read (another plugin's hook?); our own runtime settlers at the host's settlements are left standing",
+					DISABLE_SLOT, ACTOR_VTABLE.address(), current, ACTOR_DISABLE.address());
+				return;
+			}
+			auto& source = RE::CellAttachDetachEventSource::CellAttachDetachEventSourceSingleton::GetSingleton().source;
+			source.RegisterSink(&settlersCellSink);
+			originalActorDisable = reinterpret_cast<DisableFn>(current);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&ActorDisableHook));
+			settlersAwayReady = true;
+			REX::INFO("WorkshopSync: Actor's Disable hooked (slot {:X} of {:X}) and cells' detach watched: our own runtime settlers at the host's settlements can be put away for the session",
+				DISABLE_SLOT, ACTOR_VTABLE.address());
 		}
 
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
-				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved);
+				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
+				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
@@ -10363,6 +10612,7 @@ namespace WorkshopSync
 		if (originalGiveCommand) {
 			return;
 		}
+		InstallSettlersAway();  // our own runtime settlers at the host's settlements put away (PutAway::Settlers)
 		const auto                  where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
 		std::array<std::uint8_t, 5> bytes{};
 		std::memcpy(bytes.data(), reinterpret_cast<const void*>(where), bytes.size());
@@ -11659,19 +11909,15 @@ namespace WorkshopSync
 		// Our own settlers put away at the host's settlements (PutAway::Settlers) are saved standing: their disabled flag is
 		// cleared for the save, the flag a save writes, and set again as it is written (AfterSaveSettlers), as SaveGuard does
 		// with the temporary flag. Only the flag: nothing else of the actor changes, and the save's work may be off the main thread.
+		// Every one we hold is in memory here (persistent, in an attached cell: SettlersGuardFrame), and only those whose disable
+		// is ours are cleared: the game's own disable is saved as it is.
 		{
 			std::scoped_lock l{ settlersAwayLock };
-			settlersSavedShown.clear();
-			for (const auto& [id, handle] : settlersAwayHandles) {
-				const auto ref = handle.get();
-				if (ref && ref->GetFormID() == id && !ref->IsDeleted() && ref->IsDisabled()) {
-					std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_and(~DISABLED_FLAG);
-					settlersSavedShown.push_back(handle);
-				}
-			}
-			settlersSaved += settlersSavedShown.size();
-			if (!settlersSavedShown.empty()) {
-				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are saved standing", settlersSavedShown.size());
+			SettlerFlags     flags;
+			const auto       saved = settlersAway.BeforeSave(flags);
+			settlersSaved += saved;
+			if (saved != 0) {
+				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are saved standing", saved);
 			}
 		}
 		// The copies this save may hold, named in its co-save record (first: whatever happens after, the record is this save's):
@@ -11753,13 +11999,8 @@ namespace WorkshopSync
 	void AfterSaveSettlers()
 	{
 		std::scoped_lock l{ settlersAwayLock };
-		for (const auto& handle : settlersSavedShown) {
-			const auto ref = handle.get();
-			if (ref && !ref->IsDeleted() && settlersAwayHandles.contains(ref->GetFormID())) {
-				std::atomic_ref<std::uint32_t>{ ref->formFlags }.fetch_or(DISABLED_FLAG);
-			}
-		}
-		settlersSavedShown.clear();
+		SettlerFlags     flags;
+		settlersAway.AfterSave(flags);
 	}
 
 	void AfterSave()

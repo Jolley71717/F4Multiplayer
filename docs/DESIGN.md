@@ -7146,8 +7146,8 @@ class done right already: the job is shared by its run and the friend's own refu
   above) in every friend's game, named among its settlers so a friend's workshop mode commands it by request, and counted in the
   host's figures, which a friend's workshop bar shows ("The host's settlement figures").
 - *A friend's game's own recruit there* (its own save's beacon, its own run of a quest stage that recruits, from before the
-  session or during it): **put away for the session**, not handed to the host. It is of the friend's own world, which the
-  session does not play; handed over, every friend's beacon would add recruits to the host's world on top of the host's own
+  session or during it): **put away for the session** (a persistent one: "No save holds one we disabled", below), not
+  handed to the host. It is of the friend's own world, which the session does not play; handed over, every friend's beacon would add recruits to the host's world on top of the host's own
   roll. The other choice is the maintainer's to make (a friend's own recruit asks the host's game for one of its own, a new
   request op): not built.
 - *While the host is away*: away from the settlement (in the session, elsewhere), the host's game still runs it: its runtime
@@ -7163,45 +7163,95 @@ friend's game in a session whose host is there and whose shared workshop is the 
 (0xFF......) that is linked as a workshop's own to a workbench the host's game named as its own (`hostSettlements`),
 alive, with the command keyword on the live actor (a settler: what the host's game shares one by, `SettlerSpawns::BenchToName`;
 a turret, a brahmin or any other creature has none), no robot (a piece), not our player's companion, and no copy of a
-friend's spawn or piece and no stand-in (`PutAway::SettlerEligible`). A plugin's settler is the same in every game (NpcSync
-runs it) and stays. They are looked for twice a second in each host workbench's linked children, loaded or not (a recruit
-made while the place is unloaded goes too), and among the actors in high process linked there.
+friend's spawn or piece and no stand-in (`PutAway::SettlerOfHost`); and of those, only a persistent reference in an
+attached cell (`PutAway::SettlerEligible`: below, why). A plugin's settler is the same in every game (NpcSync runs it) and
+stays. They are looked for twice a second in each host workbench's linked children and among the actors in high process
+linked there.
 
-**How.** Disabled (`TESObjectREFR::Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
+**How.** Disabled (the reference's `Disable`): an actor's 3D culled would still think, talk, fight and be shot. Not deleted,
 moved, unlinked or unassigned: its job, home and workshop link are its own world's and come back with it. One our player talks
-to or commands, or one in a fight, waits for a later look (never taken out of a fight). One its own game's scripts switched
-off is never ours (we never switch it on); one a script of its own switches on again is put away again (`settlersAgain=`).
+to or commands, or one in a fight, waits for a later look (never taken out of a fight). Actor's `Disable` queues the disable
+(the flag is set a moment later); a look that still sees it on gives our disable six looks (3 s) to land before asking again.
+One let go before our disable landed (the session ends, its cell detaches, in that moment) stays in the book, covered by the
+save and detach steps below, and is enabled as soon as the disable lands (checked before every frame's game work, in a session or
+out of it); one whose disable never lands in 600 checks is forgotten, nothing to undo.
 Shown again (`Enable`) when its workbench stops being the host's, when it is no longer listed there as such a settler (moved,
-dead, a companion now), when the session ends or the host's game goes, and when the switch is turned off. The world gone (a
-load) forgets them untouched.
+dead, a companion now), when the session ends or the host's game goes, when the switch is turned off, and the moment it could
+be unloaded (below). The world gone (a load) forgets them untouched.
 
-**No save holds one put away.** A save writes a reference's form flags, the disabled flag among them; before every save (the
-workshop's pre-save step) the flag of each one put away is cleared, so the save holds it standing, and set again at the
-post-save message, before anything else runs (`AfterSaveSettlers`), as SaveGuard clears and sets the temporary flag of what
-stands through a save. Only the flag: nothing of the actor runs meanwhile. A crash, or a save loaded without the plugin, has
-the friend's own settlers as its own world had them.
+**Only our own disable is undone.** One its own game's scripts switched off before we looked is never ours (we never switch
+it on). For one we hold, Actor's `Disable` (its vtable slot, 1.11.240's +C5D0D0, hooked; a script's, the console's and the
+engine's disable of an NPC come through it, while the queue's own follow-up call does not) tells our call from anyone else's:
+a Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
+and never cleared for a save; let go, it stays as the game left it (`settlersLeftGames=`). A script of its own that enables it
+again hands it back: put away again, ours (`settlersAgain=`). If the slot does not hold what 1.11.240 holds (another plugin's
+hook), nothing is put away at all (`settlersReady=false`, a warning): a disable we cannot tell from the game's is not ours to
+make.
 
-**What it fixes.** The Castle's siege: the friend's own Defenders (made at its 10, the Castle's settlers) are put away as they
-are made, so the host's Defenders' copies are the Castle's only ones, as the host's waves are the only ones (the siege's hold,
-"Settlement attacks"). A friend's own beacon recruits at the host's settlement no longer stand there. MinRecruit09's refugees
-made settlers at the friend's own 400 are put away by the same rule if any outlived the follow.
+**No save holds one we disabled, whatever unloads.** A save writes a reference's form flags, the disabled flag among them.
+Before every save (the workshop's pre-save step) the flag of each one whose disable is ours is cleared, so the save holds it
+standing, and set again at the post-save message, before anything else runs (`AfterSaveSettlers`), as SaveGuard clears and
+sets the temporary flag of what stands through a save. That reaches only what is in memory. A temporary reference is not kept:
+when its cell unloads, what the engine keeps of it goes into the cell's stored changes (disabled flag and all), out of any
+pre-save step's reach, and our handle to it dies; a save after that would hold it disabled for good. So two guards, each
+enough alone:
+- *Only a reference that cannot be unloaded while held is put away*: one with the persistent flag (1 << 10: a persistent
+  reference stays in memory wherever it goes, its 3D alone unloads), in an attached cell. Every frame, one we hold that is no
+  longer both (its quest's alias let it go, so it is temporary again; its cell detached) is let go at once, shown standing.
+- *Before its cell can go*, at the cell's pre-detach event (`CellAttachDetachEvent`, kPreDetach; a cell detaches before it
+  can unload, on fast travel, a door, walking out of the loaded grid), each one we hold in that cell whose disable is ours has
+  its flag cleared there and then, and the next frame lets it go (`settlersDetached=`). Whatever the engine stores of it from
+  then on holds it standing.
+So while it is disabled by us it is persistent, in an attached cell and reachable before a save; for a save to hold it
+disabled both guards would have to fail together. If the detach event cannot be watched, nothing is put away
+(`settlersReady=false`). A crash, or a save loaded without the plugin, has the friend's own settlers as its own world had them.
+
+The price: a settler that is a temporary reference is left standing, as before this change (`settlersTemporary=`, the first 16
+logged: `is a temporary reference: left standing`). A beacon's recruit may be one: `WorkshopParentScript.CreateActor` places it
+without forcing it persistent, so it is persistent only while an alias holds it. The Castle's Defenders are in the siege's
+aliases while it runs (read from the scripts, not seen). Whether the friend's own beacon recruits are persistent is for the rig
+to say; if most are not, the maintainer's option is to put temporary ones away too, with the pre-detach clear as their only
+guard.
+
+**What it fixes.** The Castle's siege: the friend's own Defenders (made at its 10, the Castle's settlers, in its aliases) are
+put away as they are made, so the host's Defenders' copies are the Castle's only ones, as the host's waves are the only ones
+(the siege's hold, "Settlement attacks"). A friend's own beacon recruits at the host's settlement no longer stand there, those
+that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
+the follow.
 
 **Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
-The friend's own world's count of that settlement (its Pip-Boy list, its own daily update) still counts its own settlers; the
-workshop bar shows the host's figures. A copy of the host's runtime settler stands only while the host's game has it loaded
-(the spawn rule). The disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being linked
-and commandable as the host's are, are read from the scripts and the engine's data, not seen; the friend's own siege's Post
-scenes after the host's 200 (Ronnie Shaw's) run with its Defenders put away, also unseen.
+A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
+siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
+look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
+still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
+while the host's game has it loaded (the spawn rule). The Disable slot, its queue, the pre-detach event coming before every
+unload, the disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being persistent, linked
+and commandable as the host's are, are read from the disassembly, the scripts and the engine's data, not seen; the friend's own
+siege's Post scenes after the host's 200 (Ronnie Shaw's) run with its Defenders put away, also unseen. The unit tests drive the
+book's save, detach and ownership work (`PutAway::Settlers` `BeforeSave`, `AfterSave`, `Detaching`, `Drop`, `Landed`, `GameDisabled`, the same
+calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that the engine writes the flags only between the two,
+that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
 
-**Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved`; the
-log says `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per
-workbench as it changes, and how many came back and why. Rig recipes (not run): the Castle's siege with both players there
-(console placement to the Castle, said so): each game has one set of Defenders (the host's own, the VM's copies; the VM's own
-put away, `settlersPutAway=` the count its 10 made), then the VM leaves and its own Defenders stand again; and a recruit at the
-host's Sanctuary with the VM there: the host's game makes one (the `sharedws-recruit` stand-in: a settler's base placed and
-`AddActorToWorkshopPUBLIC`), and a recruit of the VM's own made the same way in the VM's game is put away within a second, one
-settler in both games, counted in the host's figures the VM's bar shows; a save in the VM's game loaded alone holds its own
-recruit standing.
+**Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady`; the log says
+`our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
+as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
+the VM's `settlersReady=true`):
+1. The Castle's siege with both players there (console placement to the Castle, said so): each game has one set of Defenders
+   (the host's own, the VM's copies; the VM's own put away, `settlersPutAway=` the count its 10 made, `settlersTemporary=` 0
+   there); then the VM leaves and its own Defenders stand again.
+2. A recruit at the host's Sanctuary with the VM there: the host's game makes one (the `sharedws-recruit` stand-in: a settler's
+   base placed and `AddActorToWorkshopPUBLIC`); the VM's game makes its own the same way but persistent
+   (`player.cf "ObjectReference.PlaceAtMe" <base> 1 1 0 0`, then `AddActorToWorkshopPUBLIC`), which is put away within a
+   second: one settler in both games, counted in the host's figures the VM's bar shows. One made with a plain `placeatme` (a
+   temporary reference) is logged `left standing`.
+3. A save in the VM's game while its own recruit is put away, loaded alone (out of the session): the recruit stands.
+4. The VM's recruit put away, then the VM travels far (fast travel to Diamond City, or walks out until the log says the
+   Sanctuary cell detached with it: `settlersDetached=` up, `settlersGuarded=` up), saves there, quits the session and loads that
+   save alone, then goes back to Sanctuary: the recruit stands.
+5. The VM's recruit put away, then disabled by a script (`papyrus <ref> ObjectReference Disable 0`, the dev channel's
+   Papyrus call): `settlersGameDisabled=` up; the VM leaves the session: the recruit stays disabled
+   (`settlersLeftGames=` up), and a save then loaded alone holds it disabled.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 
