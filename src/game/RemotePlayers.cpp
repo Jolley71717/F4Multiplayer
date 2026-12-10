@@ -2135,7 +2135,7 @@ namespace RemotePlayers
 			}
 			if (a_ride.vehicle != 0) {
 				const auto local = Protocol::IsSpawnRef(a_ride.vehicle) ? Spawns::LocalOf(a_ride.vehicle) : a_ride.vehicle;
-				out[1] = local ? RE::TESForm::GetFormByID<RE::Actor>(local) : nullptr;
+				out[1] = local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 			}
 			for (auto& vehicle : out) {
 				if (vehicle == a_standIn) {
@@ -2340,7 +2340,7 @@ namespace RemotePlayers
 		// let out), out of every one, or gone.
 		StandInRideSeat::Where SeatWhere(std::uint32_t a_actor)
 		{
-			const auto actor = a_actor != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_actor) : nullptr;
+			const auto actor = a_actor != 0 ? SaveGuard::LookUp<RE::Actor>(a_actor) : nullptr;
 			if (!actor || actor->IsDeleted()) {
 				return StandInRideSeat::Where::kGone;
 			}
@@ -2352,7 +2352,7 @@ namespace RemotePlayers
 		void TakeSeatKeyword(const StandInRideSeat::Lent& a_lent)
 		{
 			const auto keyword = SeatKeyword(a_lent.seat);
-			const auto actor = a_lent.actor != 0 ? RE::TESForm::GetFormByID<RE::Actor>(a_lent.actor) : nullptr;
+			const auto actor = a_lent.actor != 0 ? SaveGuard::LookUp<RE::Actor>(a_lent.actor) : nullptr;
 			if (keyword && actor && static_cast<const RE::IKeywordFormBase&>(*actor).HasKeyword(keyword)) {
 				actor->RemoveKeyword(keyword);
 			}

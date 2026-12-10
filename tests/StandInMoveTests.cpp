@@ -126,3 +126,26 @@ TEST("stand-in move: our legs' speed and direction are put back only for a puppe
 	CHECK(!StandInMove::FeedsBack(true, false, true, false));
 	CHECK(!StandInMove::FeedsBack(true, false, false, true));
 }
+
+TEST("stand-in move: a puppet riding an actor is held whole in every held mode, so it never drops under its seat in flight")
+{
+	using StandInMove::Mode;
+	const StandInMove::Delta fall{ 0.0f, 0.0f, -25.0f };  // the controller's fall, nothing under a flying bird
+	// Its friend's states never say they are in the air (a seated player is not): held in the air let the fall through.
+	CHECK(StandInMove::Kept(fall, StandInMove::ModeFor(Mode::kAir, false), false).z == -25.0f);
+	for (const auto mode : { Mode::kHold, Mode::kAll, Mode::kAir }) {
+		const auto riding = StandInMove::ModeFor(mode, true);
+		CHECK(riding == Mode::kAll);
+		CHECK(StandInMove::Holds(riding, true, false));
+		const auto kept = StandInMove::Kept(fall, riding, false);
+		CHECK(kept.x == 0.0f);
+		CHECK(kept.y == 0.0f);
+		CHECK(kept.z == 0.0f);
+		// Not riding: the mode as it is.
+		CHECK(StandInMove::ModeFor(mode, false) == mode);
+	}
+	// Let through (the dev switch) stays let through, and one held for furniture (a seat) or its own AI is the engine's.
+	CHECK(StandInMove::ModeFor(Mode::kLet, true) == Mode::kLet);
+	CHECK(!StandInMove::Holds(StandInMove::ModeFor(Mode::kAir, true), false, false));
+	CHECK(!StandInMove::Holds(StandInMove::ModeFor(Mode::kAir, true), true, true));
+}
