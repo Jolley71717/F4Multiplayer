@@ -726,6 +726,71 @@ TEST("frame loan: a core the entry moved and the borrower used up while in the f
 	CHECK(other.missing == 1);
 }
 
+TEST("frame loan: a core with no charge noted is a full one, and matches one at 1.0")
+{
+	using FrameLoan::SameCharge;
+	CHECK(SameCharge(-1.0f, 1.0f));
+	CHECK(SameCharge(1.0f, -1.0f));
+	CHECK(SameCharge(-1.0f, -1.0f));
+	CHECK(!SameCharge(-1.0f, 0.5f));
+	CHECK(!SameCharge(0.5f, 0.75f));
+	CHECK(SameCharge(0.5f, 0.5004f));
+	// A core written down with no charge is found, and given back, as the full one it is.
+	const auto moved = FrameLoan::CoresMoved({ { ORDINARY, 1, -1.0f } }, {}, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
+}
+
+TEST("frame loan: a core is the borrower's own only by its id and with no name, and a stack is found by that")
+{
+	using FrameLoan::IsOwnCore;
+	using FrameLoan::IsStackOf;
+	CHECK(IsOwnCore(ORDINARY, false));
+	CHECK(IsOwnCore(NO_STEAL, false));
+	CHECK(!IsOwnCore(ORDINARY, true));  // the owner's lent core is named
+	CHECK(!IsOwnCore(NO_STEAL, true));
+	CHECK(!IsOwnCore(0x0001F66B, false));  // other ammunition
+	const CoreStack want{ ORDINARY, 1, 0.5f };
+	CHECK(IsStackOf(want, ORDINARY, false, 0.5f));
+	CHECK(!IsStackOf(want, ORDINARY, true, 0.5f));  // named: the owner's
+	CHECK(!IsStackOf(want, ORDINARY, false, 1.0f));  // another charge
+	CHECK(!IsStackOf(want, NO_STEAL, false, 0.5f));  // the other base
+	CHECK(IsStackOf({ ORDINARY, 1, -1.0f }, ORDINARY, false, 1.0f));  // a full core, with or without a charge noted
+}
+
+TEST("frame loan: our player's own cores are read a few times a second, held back from the gate, and read again after 10 s with no entry")
+{
+	using FrameLoan::CORES_READ_EVERY;
+	using FrameLoan::CORES_RESUME;
+	using FrameLoan::ReadsCoresNow;
+	const auto                       t0 = FrameLoan::Clock::time_point{} + std::chrono::hours(1);
+	std::optional<FrameLoan::Clock::time_point> since;
+	// Never read: read. Read a moment ago: not yet. After the interval: read again.
+	CHECK(ReadsCoresNow(false, since, std::nullopt, t0).read);
+	CHECK(!ReadsCoresNow(false, since, t0, t0 + 10ms).read);
+	CHECK(!ReadsCoresNow(false, since, t0, t0 + CORES_READ_EVERY - 1ms).read);
+	CHECK(ReadsCoresNow(false, since, t0, t0 + CORES_READ_EVERY).read);
+	// The gate let the entry through: never read, however long ago the last read was, and the time it was seen is kept.
+	auto step = ReadsCoresNow(true, since, t0, t0 + 1s);
+	CHECK(!step.read);
+	CHECK(!step.resume);
+	REQUIRE(since.has_value());
+	CHECK(*since == t0 + 1s);
+	step = ReadsCoresNow(true, since, t0, t0 + 1s + CORES_RESUME);
+	CHECK(!step.read);
+	CHECK(!step.resume);
+	CHECK(*since == t0 + 1s);
+	// No entry within 10 s: the gate's word is let go and they are read again.
+	step = ReadsCoresNow(true, since, t0, t0 + 1s + CORES_RESUME + 1ms);
+	CHECK(step.read);
+	CHECK(step.resume);
+	CHECK(!since.has_value());
+	// The word cleared (the caller did): the time it was first seen is forgotten.
+	since = t0;
+	CHECK(ReadsCoresNow(false, since, std::nullopt, t0 + 1s).read);
+	CHECK(!since.has_value());
+}
+
 TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")
 {
 	using FrameLoan::KitStack;

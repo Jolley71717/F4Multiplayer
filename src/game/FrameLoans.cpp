@@ -22,6 +22,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <source_location>
 #include <unordered_map>
 #include <utility>
 
@@ -60,7 +61,6 @@ namespace FrameLoans
 			std::vector<FrameLoan::CoreStack> coresBefore;
 			std::vector<FrameLoan::CoreStack> coresMoved;
 			bool                              coresSnapped = false;
-			bool                              coresRecorded = false;
 			// The instance mods each lent item's copy was made with, by slot: a lent item not found by its name is taken from our
 			// copy only as a stack of these (FrameLoan::FitsUnnamed), never our player's own piece of its base with other mods.
 			std::unordered_map<std::uint8_t, std::vector<std::uint32_t>> mods;
@@ -85,7 +85,10 @@ namespace FrameLoans
 		std::atomic<std::uint64_t> enterable{ 0 };
 		// The gate let the entry through (KeepOut): our player's own cores are read no more until it completes (Frame).
 		std::atomic<bool> entryOpened{ false };
-		Clock::time_point entryOpenedAt{};
+		std::optional<Clock::time_point> entryOpenedAt;  // when the main thread first saw the gate's word
+		std::optional<Clock::time_point> coresReadAt;    // the last read of our player's own cores while lent
+		std::optional<Clock::time_point> coresLoggedAt;  // the last 2 s log of them while worn
+		bool                             gateLogged = false;
 
 		void Publish()
 		{
@@ -355,9 +358,35 @@ namespace FrameLoans
 			return std::nullopt;
 		}
 
-		// That stack out of a_ref: gone, or into a_to (the engine's own RemoveItem, InventoryStacks).
-		void RemoveStack(RE::TESObjectREFR* a_ref, const Hit& a_hit, RE::TESObjectREFR* a_to = nullptr)
+		// How a core is known: by our id test (FrameLoan::IsCoreId), by the engine's own battery keyword test (the one the
+		// power armor code counts a core by), or both; empty if neither.
+		const char* CoreMatch(const RE::TESBoundObject* a_object)
 		{
+			if (!a_object) {
+				return "";
+			}
+			const auto type = a_object->GetFormType();
+			if (type != RE::ENUM_FORM_ID::kAMMO && type != RE::ENUM_FORM_ID::kMISC && type != RE::ENUM_FORM_ID::kALCH) {
+				return "";
+			}
+			const bool byId = type == RE::ENUM_FORM_ID::kAMMO && FrameLoan::IsCoreId(a_object->GetFormID());
+			const bool byKeyword = RE::PowerArmor::IsPowerArmorBattery(a_object);
+			return byId && byKeyword ? "id+battery keyword" : byId ? "id only" : byKeyword ? "battery keyword only" : "";
+		}
+
+		// A core our own code moves, logged with who moved it (the rig's log says what took the borrower's).
+		void LogCoreMove(const char* a_what, const RE::TESBoundObject* a_object, std::int32_t a_count, const std::source_location& a_at)
+		{
+			const auto match = CoreMatch(a_object);
+			if (*match) {
+				REX::INFO("FrameLoans: core {}: {} of {:08X} ({}), by {} line {}", a_what, a_count, a_object->GetFormID(), match, a_at.function_name(), a_at.line());
+			}
+		}
+
+		// That stack out of a_ref: gone, or into a_to (the engine's own RemoveItem, InventoryStacks).
+		void RemoveStack(RE::TESObjectREFR* a_ref, const Hit& a_hit, RE::TESObjectREFR* a_to = nullptr, const std::source_location& a_at = std::source_location::current())
+		{
+			LogCoreMove(a_to ? "moved to our player" : "removed", a_hit.object, a_hit.count, a_at);
 			InventoryStacks::RemoveStack(a_ref, { .object = a_hit.object, .stack = a_hit.stack, .count = a_hit.count }, a_to);
 		}
 
@@ -556,12 +585,12 @@ namespace FrameLoans
 			}
 			RE::BSAutoReadLock l{ list->rwLock };
 			for (auto& item : list->data) {
-				if (!item.object || item.object->GetFormType() != RE::ENUM_FORM_ID::kAMMO || !FrameLoan::IsCoreId(item.object->GetFormID())) {
+				if (!item.object || item.object->GetFormType() != RE::ENUM_FORM_ID::kAMMO) {
 					continue;
 				}
 				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
 					const auto extra = stack->extra.get();
-					if (!NameOf(extra).empty() || stack->count <= 0) {
+					if (!FrameLoan::IsOwnCore(item.object->GetFormID(), !NameOf(extra).empty()) || stack->count <= 0) {
 						continue;
 					}
 					out.push_back({ .base = item.object->GetFormID(),
@@ -579,6 +608,40 @@ namespace FrameLoans
 				text += std::format("{}{} of {:08X} at {:.3f}", text.empty() ? "" : ", ", stack.count, stack.base, stack.charge);
 			}
 			return text.empty() ? "none" : text;
+		}
+
+		// Every stack of a_ref that is a core by our id test or by the engine's battery keyword test: base, count, charge, its
+		// name if it has one, and which test took it.
+		std::string CoreLines(RE::TESObjectREFR* a_ref)
+		{
+			const auto list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return "no inventory";
+			}
+			std::string text;
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				const auto match = CoreMatch(item.object);
+				if (!*match) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					const auto extra = stack->extra.get();
+					const auto name = NameOf(extra);
+					const float charge = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? extra->GetHealthPerc() : -1.0f;
+					text += std::format("{}[{} of {:08X}, charge {:.3f}, {}, by {}]", text.empty() ? "" : " ", stack->count, item.object->GetFormID(), charge,
+						name.empty() ? "unnamed" : "named", match);
+				}
+			}
+			return text.empty() ? "none" : text;
+		}
+
+		// The rig's view of the cores: our player's and our copy's, and the power armor battery value, at one moment.
+		void LogCores(const char* a_when, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy)
+		{
+			const auto  info = RE::ActorValue::GetSingleton() ? RE::ActorValue::GetSingleton()->powerArmorBattery : nullptr;
+			const float battery = info && a_player ? static_cast<RE::ActorValueOwner*>(a_player)->GetActorValue(*info) : -1.0f;
+			REX::INFO("FrameLoans: cores {}: battery value {:.2f}; our player holds {}; our copy {:08X} holds {}", a_when, battery, CoreLines(a_player), borrowed.copy, CoreLines(a_copy));
 		}
 
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
@@ -660,11 +723,8 @@ namespace FrameLoans
 					DescribeCores(inFrame), DescribeCores(back.give), back.missing);
 				for (const auto& stack : back.give) {
 					auto hit = FindStack(a_copy, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) -> std::optional<Hit> {
-						if (a_object->GetFormID() != stack.base || !NameOf(a_extra).empty()) {
-							return std::nullopt;
-						}
 						const float charge = a_extra && a_extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? a_extra->GetHealthPerc() : -1.0f;
-						return FrameLoan::SameCharge(charge, stack.charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
+						return FrameLoan::IsStackOf(stack, a_object->GetFormID(), !NameOf(a_extra).empty(), charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
 					});
 					if (!hit) {
 						continue;
@@ -759,7 +819,7 @@ namespace FrameLoans
 				Gather(player, borrowed.tags, found);
 			}
 			// A lent item whose name did not hold is taken from the copy by its base: never one of our player's own cores the
-			// engine moved in as the lent one ran down (GiveRest gives those back).
+			// entry moved into it (coresMoved: GiveRest gives those back).
 			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [&](const FrameLoan::Tag& a_tag) {
 				std::int32_t moved = 0;
 				for (const auto& stack : borrowed.coresMoved) {
@@ -768,7 +828,9 @@ namespace FrameLoans
 				return moved;
 			});
 			if (copy && player) {
+				LogCores("at the return, before it gives back", player, copy.get());
 				GiveRest(copy.get(), player);
+				LogCores("at the return, after it gave back", player, copy.get());
 			}
 			// Never our player's own suit (RemotePlayers::OurFrame, Spawns' Occupied).
 			if (player && copy && player->lastUsedPowerArmor.get().get() == copy.get()) {
@@ -1032,6 +1094,7 @@ namespace FrameLoans
 					item->health = after.health;
 					hit->count = 1;
 					RemoveStack(a_frame, *hit);
+					LogCoreMove("added to the owner's frame (the return's wear)", hit->object, 1, std::source_location::current());
 					a_frame->AddObjectToContainer(hit->object, ItemCopies::ExtraFor(*item, hit->object), 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
 				}
 				++wornDown;
@@ -1635,6 +1698,7 @@ namespace FrameLoans
 			if (const auto mods = ModsOf(object, extra.get())) {
 				borrowed.mods[item.slot] = *mods;
 			}
+			LogCoreMove("added to our copy (the lent kit)", object, 1, std::source_location::current());
 			copy->AddObjectToContainer(object, extra, 1, nullptr, RE::ITEM_REMOVE_REASON::kNone);
 			borrowed.tags.push_back({ .slot = item.slot, .base = item.base, .name = made.name, .core = item.core });
 		}
@@ -1656,7 +1720,8 @@ namespace FrameLoans
 		borrowed.since = Clock::now();
 		borrowed.lentAt = borrowed.since;
 		++lentHere;
-		REX::INFO("FrameLoans: player {} lent us frame {:08X}; {} of its {} items are in our copy {:08X} ({} stacks taken out before{}, {} after)", a_lending.ownerId, a_lending.spawnId, borrowed.tags.size(),
+		LogCores("as the frame was lent, before the borrow", Player(), copy.get());
+		REX::INFO("FrameLoans: player {} lent us frame {:08X}; {} of its {} items are in our copy {:08X} (our copy's own base container emptied before the kit went in: {} stacks{}; {} left over after)", a_lending.ownerId, a_lending.spawnId, borrowed.tags.size(),
 			a_lending.kit.size(), borrowed.copy, emptied, hadList ? "" : ", which had no inventory list", strays);
 		// Read back at once: each copy made must be found by its name, as the return finds it (Gather).
 		for (const auto& tag : borrowed.tags) {
@@ -1727,23 +1792,36 @@ namespace FrameLoans
 			const auto copy = CopyRef();
 			const FrameLoan::WearFacts facts{ .copyThere = copy && !copy->IsDeleted(), .in = PlayerIn(borrowed.copy), .inArmor = Equipment::InPowerArmor(Player()) };
 			const auto                 live = facts.copyThere ? copy.get() : nullptr;  // looked into only while not deleted
-			// Our player's own cores read every frame it stands lent, until the entry is allowed (KeepOut), then not again: the
-			// state they get in with. Should the entry not follow within 10 s, it is read again.
+			// Our player's own cores read, a few times a second, while it stands lent and they are not in it, until the entry is
+			// allowed (KeepOut), then not again: the state they get in with. Should the entry not follow the gate within 10 s,
+			// they are read again (FrameLoan::ReadsCoresNow).
 			if (borrowed.stage != Stage::kLent) {
 				entryOpened = false;
-				entryOpenedAt = {};
+				entryOpenedAt.reset();
+				coresReadAt.reset();
+				gateLogged = false;
 			} else if (!facts.in && Player()) {
-				if (entryOpened.load() && entryOpenedAt == Clock::time_point{}) {
-					entryOpenedAt = now;
+				const auto opened = entryOpened.load();
+				const auto step = FrameLoan::ReadsCoresNow(opened, entryOpenedAt, coresReadAt, now);
+				if (opened && entryOpenedAt && !gateLogged) {
+					gateLogged = true;
+					LogCores("the gate let the entry through", Player(), live);
 				}
-				if (entryOpenedAt != Clock::time_point{} && now - entryOpenedAt > std::chrono::seconds(10)) {
+				if (step.resume) {
 					entryOpened = false;
-					entryOpenedAt = {};
+					gateLogged = false;
 				}
-				if (!entryOpened.load()) {
+				if (step.read) {
 					borrowed.coresBefore = CoreStacksOf(Player());
 					borrowed.coresSnapped = true;
+					coresReadAt = now;
 				}
+			}
+			// Our player's and our copy's cores, logged every 2 s while they are in the frame (the rig reads what the engine does
+			// with them).
+			if (borrowed.stage == Stage::kWorn && (!coresLoggedAt || now - *coresLoggedAt >= std::chrono::seconds(2))) {
+				coresLoggedAt = now;
+				LogCores("while in the frame", Player(), live);
 			}
 			switch (FrameLoan::NextStep(borrowed.stage, now - borrowed.since, facts)) {
 			case FrameLoan::Step::kGiveUp:
@@ -1764,12 +1842,13 @@ namespace FrameLoans
 						SeenIn(live, borrowed.tags).slots.size(), borrowed.tags.size(), SeenIn(Player(), borrowed.tags).slots.size());
 					// What the entry moved of our player's own cores: gone from them since they were read before it, and in the
 					// frame now (never more than the frame holds). Written down, logged with both reads.
+					LogCores("right after the entry completed", Player(), live);
+					coresLoggedAt = now;
 					const auto after = CoreStacksOf(Player());
 					const auto inFrame = CoreStacksOf(live);
 					if (borrowed.coresSnapped) {
 						borrowed.coresMoved = FrameLoan::CoresMoved(borrowed.coresBefore, after, inFrame);
 					}
-					borrowed.coresRecorded = true;
 					REX::INFO("FrameLoans: our player's own cores before the entry: {}; now on them: {}; in the frame: {}; the entry moved: {}{}", DescribeCores(borrowed.coresBefore), DescribeCores(after),
 						DescribeCores(inFrame), DescribeCores(borrowed.coresMoved), borrowed.coresSnapped ? "" : " (never read before the entry: none written down)");
 				}
@@ -1784,6 +1863,7 @@ namespace FrameLoans
 				}
 				break;
 			case FrameLoan::Step::kOut:
+				LogCores("right after getting out", Player(), live);
 				borrowed.stage = Stage::kOut;
 				borrowed.since = now;
 				break;

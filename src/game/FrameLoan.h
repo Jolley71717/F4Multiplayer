@@ -401,8 +401,8 @@ namespace FrameLoan
 
 	// How many lent items of one base, not found by their names (a_unfound), are taken from our copy all the same, as items
 	// of that base it still holds (a_inCopy). The copy was emptied before the kit went in, and nothing gets into it but off
-	// our player: their own pieces, which may stand in for a lent one of the same base, and their own fusion cores the
-	// engine moved in as the lent one ran down (a_reserved: what goes back to them, GiveRest), never taken. A copy left
+	// our player: their own pieces, which may stand in for a lent one of the same base, and any of their own fusion cores
+	// the entry moved into it (a_reserved: what GiveRest goes on to give back, CoresMoved), never taken. A copy left
 	// behind would be a second of the owner's item, which they keep (AfterReturn).
 	constexpr std::int32_t TakeUnnamed(std::int32_t a_unfound, std::int32_t a_inCopy, std::int32_t a_reserved)
 	{
@@ -470,7 +470,8 @@ namespace FrameLoan
 	// from what the frame holds then, never more and never from the owner's: nothing is made, and the owner's core is never
 	// the borrower's.
 
-	// One stack of cores: its base, how many, and its charge (-1: none noted).
+	// One stack of cores: its base, how many, and its charge (below 0: no charge noted, which is a full core: a core never
+	// used has no condition of its own).
 	struct CoreStack
 	{
 		std::uint32_t base = 0;
@@ -480,7 +481,52 @@ namespace FrameLoan
 
 	inline bool SameCharge(float a_a, float a_b)
 	{
-		return (a_a < 0.0f && a_b < 0.0f) || std::fabs(a_a - a_b) < 0.001f;
+		const auto full = [](float a_charge) { return a_charge < 0.0f ? 1.0f : a_charge; };
+		return std::fabs(full(a_a) - full(a_b)) < 0.001f;
+	}
+
+	// A stack is one of our player's own cores (read as such) when its base is a fusion core and it has no name: every
+	// lent core is named as its owner's.
+	constexpr bool IsOwnCore(std::uint32_t a_base, bool a_named)
+	{
+		return IsCoreId(a_base) && !a_named;
+	}
+
+	// Whether a stack of the frame (its base, whether it is named, its charge) is the one a_want writes down.
+	inline bool IsStackOf(const CoreStack& a_want, std::uint32_t a_base, bool a_named, float a_charge)
+	{
+		return IsOwnCore(a_base, a_named) && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
+	}
+
+	// How often our player's own cores are read while the frame stands lent and they are not in it, and how long after the
+	// gate let the entry through a read is held back before it is taken up again should no entry follow.
+	constexpr auto CORES_READ_EVERY = std::chrono::milliseconds(250);
+	constexpr auto CORES_RESUME = std::chrono::seconds(10);
+
+	struct CoresRead
+	{
+		bool read = false;   // read them now
+		bool resume = false; // the entry never followed the gate: the gate's word is cleared, and they are read as before
+	};
+
+	// a_opened: the gate has let the entry through. a_since: when this was first seen (set here). a_last: the last read.
+	inline CoresRead ReadsCoresNow(bool a_opened, std::optional<Clock::time_point>& a_since, std::optional<Clock::time_point> a_last, Clock::time_point a_now)
+	{
+		CoresRead out;
+		if (!a_opened) {
+			a_since.reset();
+		} else {
+			if (!a_since) {
+				a_since = a_now;
+			}
+			if (a_now - *a_since > CORES_RESUME) {
+				a_since.reset();
+				out.resume = true;
+				a_opened = false;
+			}
+		}
+		out.read = !a_opened && (!a_last || a_now - *a_last >= CORES_READ_EVERY);
+		return out;
 	}
 
 	// How many of one base at one charge a_stacks hold.
