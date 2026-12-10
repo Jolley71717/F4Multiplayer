@@ -1361,6 +1361,14 @@ namespace RadiantSync
 			return entry && RadiantRules::IsTriggered(entry->file, entry->quest);
 		}
 
+		// The family of a quest a trigger rolls (RadiantRules::TRIGGER_FAMILIES: Automatron's Rogue Robot jobs, Nuka-World's
+		// cache jobs), by its runtime form ID; null for any other.
+		const RadiantRules::TriggerFamily* FamilyOf(std::uint32_t a_quest)
+		{
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			return entry ? RadiantRules::FamilyOf(entry->file, entry->quest) : nullptr;
+		}
+
 		// Whether this mod stops a run of the quest through TriggerStop (RadiantRules::StopsByTrigger), not stopquest alone.
 		bool StopsByTrigger(std::uint32_t a_quest)
 		{
@@ -1390,6 +1398,8 @@ namespace RadiantSync
 			bool                             rearmed = false;
 			bool                             clearOnRadiant = false;
 			bool                             ours = false;  // the player's own run (shared or not yet), not a friend's: RadiantRules::ClearsOnRadiant
+			std::uint16_t                    rearmStage = RadiantRules::STOP_REARM;  // its family's (TriggerFamily::rearm): 1000, a cache job's 255
+			std::uint16_t                    offStage = RadiantRules::NO_STAGE;      // its family's (TriggerFamily::off): a cache job's 10
 			std::vector<RE::ObjectRefHandle> actors;  // its made actors, read while it ran (Spawns::RunActors)
 			std::string                      why;
 		};
@@ -1412,7 +1422,9 @@ namespace RadiantSync
 			if (StoppingTriggered(id)) {
 				return;
 			}
-			const auto steps = RadiantRules::StopStepsOf(QuestStageLayout::Done(a_quest));
+			const auto family = FamilyOf(id);
+			const auto done = QuestStageLayout::Done(a_quest);
+			const auto steps = family ? RadiantRules::StopStepsOf(*family, done) : RadiantRules::StopStepsOf(done);
 			const auto trigger = a_quest->GetAliasedRef(RadiantRules::TRIGGER_ALIAS).get();
 			const auto now = Clock::now();
 			TriggerStop stop;
@@ -1423,10 +1435,16 @@ namespace RadiantSync
 			stop.needsRearm = steps.rearm;
 			stop.clearOnRadiant = steps.clearOnRadiant;
 			stop.ours = a_ours;
+			if (family) {
+				stop.rearmStage = family->rearm;
+				stop.offStage = family->off;
+			}
 			stop.actors = Spawns::RunActors(id);
 			stop.why = std::move(a_why);
 			REX::INFO("RadiantSync: {:08X} '{}' at the trigger {:08X} is stopped: {} ({})", id, QuestName(a_quest), stop.trigger, stop.why,
-				steps.rearm ? "its 1000 first, which arms the trigger again" : "its 1000 done already");
+				steps.rearm                                                                 ? std::format("its {} first, which arms the trigger again", stop.rearmStage) :
+				stop.offStage != RadiantRules::NO_STAGE && !std::ranges::contains(done, stop.offStage) ? std::format("its trigger was never turned off (no {}): no {}", stop.offStage, stop.rearmStage) :
+				                                                                              std::format("its {} done already", stop.rearmStage));
 			triggerStops.push_back(std::move(stop));
 		}
 
@@ -1443,7 +1461,7 @@ namespace RadiantSync
 			if (called) {
 				++triggerRearmedDirect;
 			}
-			REX::INFO("RadiantSync: {:08X} stopped before its 1000: its trigger {:08X} {}", a_stop.quest, a_stop.trigger,
+			REX::INFO("RadiantSync: {:08X} stopped before its {}: its trigger {:08X} {}", a_stop.quest, a_stop.rearmStage, a_stop.trigger,
 				called ? "armed again directly (RETriggerScript.ReArmTrigger)" : "couldn't be armed again (no RETriggerScript on it here): it waits for its own timer");
 		}
 
@@ -1461,7 +1479,10 @@ namespace RadiantSync
 				}
 				RadiantRules::StopFacts facts;
 				facts.running = running;
-				facts.needsRearm = it->needsRearm && quest && !QuestStageLayout::IsStageDone(quest, RadiantRules::STOP_REARM);
+				// A trigger turned off since the stop began (a cache job's 10, queued then: its player took it in the settle) is
+				// armed again too.
+				const bool turnedOff = it->offStage != RadiantRules::NO_STAGE && quest && QuestStageLayout::IsStageDone(quest, it->offStage);
+				facts.needsRearm = (it->needsRearm || turnedOff) && quest && !QuestStageLayout::IsStageDone(quest, it->rearmStage);
 				facts.rearmed = it->rearmed;
 				facts.rearmDue = a_now >= it->rearmAt;
 				facts.stopDue = a_now >= it->stopAt;
@@ -1473,13 +1494,15 @@ namespace RadiantSync
 				facts.giveUpDue = it->directAt && a_now - *it->directAt >= RadiantRules::STOP_GIVE_UP_WAIT;
 				const auto step = RadiantRules::NextStopStep(facts);
 				// Read as the stop is given up, not as it began: our run not handed out yet as it gave way may be by now (its 20).
-				const bool playersOwn = step == RadiantRules::StopStep::kGiveUp && it->ours && running && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
+				const auto family = FamilyOf(it->quest);
+				const bool playersOwn = step == RadiantRules::StopStep::kGiveUp && it->ours && running && family &&
+				                        RadiantRules::HoldsOnRadiant(*family, QuestStageLayout::Done(quest));
 				switch (step) {
 				case RadiantRules::StopStep::kWait:
 					++it;
 					continue;
 				case RadiantRules::StopStep::kRearm:
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM).c_str());
+					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, it->rearmStage).c_str());
 					it->rearmed = true;
 					it->stopAt = a_now + RadiantRules::STOP_REARM_WAIT;
 					++triggerRearms;
@@ -1526,7 +1549,7 @@ namespace RadiantSync
 					REX::INFO("RadiantSync: {:08X} stopped by itself before our stop; {} actor(s) its aliases held go", it->quest, it->actors.size());
 					break;
 				case RadiantRules::StopStep::kOver:
-					REX::INFO("RadiantSync: {:08X} has stopped ({}): the stop is over{}", it->quest, it->why, it->rearmed ? ", its 1000 set first" : "");
+					REX::INFO("RadiantSync: {:08X} has stopped ({}): the stop is over{}", it->quest, it->why, it->rearmed ? std::format(", its {} set first", it->rearmStage) : std::string{});
 					break;
 				case RadiantRules::StopStep::kGiveUp:
 					// The job runs on. The player's own handed out here keeps the global (its own 500 clears it); anything else, a
@@ -1829,6 +1852,175 @@ namespace RadiantSync
 			}
 		}
 
+		// ---- A cache job's enemy faction (RadiantRules::FACTION_*) ----
+
+		// A cache job's script's EnemyCrimeFaction here (a_script holds the script while it is used), or null: no such script.
+		RE::BSScript::Variable* EnemyFactionVariable(RE::TESQuest* a_quest, RE::BSTSmartPointer<RE::BSScript::Object>& a_script)
+		{
+			a_script = ScriptOf(a_quest, RadiantRules::FACTION_SCRIPT);
+			return a_script ? VariableOf(*a_script, RadiantRules::FACTION_VARIABLE) : nullptr;
+		}
+
+		// The faction it holds, or 0 (none yet, or no such script).
+		std::uint32_t EnemyFactionHere(RE::TESQuest* a_quest)
+		{
+			RE::BSTSmartPointer<RE::BSScript::Object> script;
+			const auto                                variable = EnemyFactionVariable(a_quest, script);
+			const auto                                game = RE::GameVM::GetSingleton();
+			const auto                                vm = game ? game->GetVM() : nullptr;
+			if (!vm || !variable || !variable->is<RE::BSScript::Object>()) {
+				return 0;
+			}
+			const auto object = RE::BSScript::get<RE::BSScript::Object>(*variable);
+			if (!object) {
+				return 0;
+			}
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  type = RE::BSScript::GetVMTypeID<RE::TESFaction>();
+			if (!handles.HandleIsType(type, object->handle)) {
+				return 0;
+			}
+			const auto faction = static_cast<RE::TESFaction*>(handles.GetObjectForHandle(type, object->handle));
+			return faction ? faction->GetFormID() : 0u;
+		}
+
+		// What our run of a cache job sends of its enemy faction (Protocol::RadiantStart::enemyFaction): 0 for any other quest.
+		std::uint32_t EnemyFactionToSend(RE::TESQuest* a_quest)
+		{
+			const auto entry = a_quest ? RadiantSync::EntryOf(a_quest->GetFormID()) : nullptr;
+			return entry && RadiantRules::SendsFaction(entry->file, entry->quest) ? EnemyFactionHere(a_quest) : 0u;
+		}
+
+		// A friend's run of a cache job sent with their enemy faction: written into our script of the quest while that run is
+		// shared here (FactionFrame). since: when it was last found otherwise here (and written), or heard.
+		struct FactionWant
+		{
+			Run               run;
+			std::uint32_t     faction = 0;
+			Clock::time_point since{};
+			bool              logged = false;
+			bool              unwritable = false;
+		};
+		std::map<std::uint32_t, FactionWant> factionWants;  // by quest
+
+		// A friend's stages of the run held here until its faction stage may be set (FactionReady): that stage and every
+		// later one of the run that came meanwhile, set in order once it is.
+		struct FactionHold
+		{
+			Run                                                run;
+			std::uint32_t                                      from = 0;
+			Clock::time_point                                  since{};
+			std::vector<std::pair<std::uint16_t, bool>>       stages;  // the stage, and whether it came live
+		};
+		std::map<std::uint32_t, FactionHold> factionHolds;  // by quest
+		std::uint32_t                        factionsWritten = 0, factionStagesHeld = 0, factionStagesLate = 0;
+
+		// A friend's run of a cache job, heard with their faction (OnStart: before it is started or joined here).
+		void NoteFaction(const Protocol::RadiantStart& a_start)
+		{
+			if (a_start.enemyFaction == 0) {
+				return;
+			}
+			const Run run{ a_start.playerId, a_start.serial };
+			auto&     want = factionWants[a_start.quest];
+			if (want.run != run || want.faction != a_start.enemyFaction) {
+				want = FactionWant{ run, a_start.enemyFaction, Clock::now() };
+			}
+		}
+
+		// Whether a friend's stage of the run is held here for its faction (and held: Take), or set as any.
+		bool HoldForFaction(std::uint32_t a_quest, const Run& a_run, std::uint16_t a_stage, std::uint32_t a_from, bool a_live)
+		{
+			if (a_run.origin == self) {
+				return false;
+			}
+			if (const auto it = factionHolds.find(a_quest); it != factionHolds.end() && it->second.run == a_run) {
+				it->second.stages.emplace_back(a_stage, a_live);  // behind the held faction stage, in order
+				return true;
+			}
+			const auto entry = RadiantSync::EntryOf(a_quest);
+			const auto want = factionWants.find(a_quest);
+			if (!entry || !RadiantRules::ReadsFaction(entry->file, entry->quest, a_stage) || want == factionWants.end() || want->second.run != a_run) {
+				return false;
+			}
+			factionHolds[a_quest] = FactionHold{ a_run, a_from, Clock::now(), { { a_stage, a_live } } };
+			++factionStagesHeld;
+			return true;
+		}
+
+		// Every frame: our script of each cache job shared here from a friend's run holds their enemy faction, and the
+		// stages held for it are set once it has held it steadily (or waited too long).
+		void FactionFrame(Clock::time_point a_now)
+		{
+			const auto heard = [&](std::uint32_t a_quest, const Run& a_run) {
+				return std::ranges::contains(book.RunsOf(a_quest), a_run) || (starting && starting->quest == a_quest && starting->run == a_run) ||
+				       std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) {
+						   return a_start.quest == a_quest && a_start.playerId == a_run.origin && a_start.serial == a_run.serial;
+					   });
+			};
+			for (auto it = factionWants.begin(); it != factionWants.end();) {
+				const auto id = it->first;
+				auto&      want = it->second;
+				if (!heard(id, want.run)) {
+					it = factionWants.erase(it);
+					continue;
+				}
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (quest && (quest->data.flags & QUEST_RUNNING) && book.Shares(id) && !want.unwritable) {
+					const auto here = EnemyFactionHere(quest);
+					if (here != want.faction) {
+						RE::BSTSmartPointer<RE::BSScript::Object> script;
+						const auto                                variable = EnemyFactionVariable(quest, script);
+						const auto                                faction = RE::TESForm::GetFormByID<RE::TESFaction>(want.faction);
+						const auto                                object = faction ? Papyrus::BoundObject(faction, "Faction", true, false) : nullptr;
+						if (!variable || !object) {
+							want.unwritable = true;
+							REX::WARN("RadiantSync: {:08X} '{}': player {}'s enemy faction {:08X} can't be written here ({}): its stages read this game's own", id, QuestName(quest),
+								want.run.origin, want.faction, !variable ? std::format("no {}.{}", RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE) : "no such faction, or no script object for it");
+						} else {
+							*variable = object;
+							want.since = a_now;
+							++factionsWritten;
+							if (!std::exchange(want.logged, true)) {
+								REX::INFO("RadiantSync: {:08X} '{}': {}.{} set to player {}'s enemy faction {:08X} (this game's was {:08X})", id, QuestName(quest),
+									RadiantRules::FACTION_SCRIPT, RadiantRules::FACTION_VARIABLE, want.run.origin, want.faction, here);
+							}
+						}
+					}
+				}
+				++it;
+			}
+			for (auto it = factionHolds.begin(); it != factionHolds.end();) {
+				const auto id = it->first;
+				auto&      hold = it->second;
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!quest || !(quest->data.flags & QUEST_RUNNING) || !book.Shares(id) || !std::ranges::contains(book.RunsOf(id), hold.run)) {
+					REX::INFO("RadiantSync: {:08X} '{}': {} stage(s) of player {}'s run {} held for its enemy faction are dropped: the run isn't shared here any more", id,
+						QuestName(quest), hold.stages.size(), hold.run.origin, hold.run.serial);
+					it = factionHolds.erase(it);
+					continue;
+				}
+				const auto want = factionWants.find(id);
+				const bool known = want != factionWants.end() && want->second.run == hold.run && !want->second.unwritable;
+				const bool ready = !known || RadiantRules::FactionReady(QuestStageLayout::IsStageDone(quest, RadiantRules::FACTION_ROLLED),
+												 EnemyFactionHere(quest) == want->second.faction, a_now - want->second.since);
+				if (!RadiantRules::FactionStageDue(ready, a_now - hold.since)) {
+					++it;
+					continue;
+				}
+				if (!ready) {
+					++factionStagesLate;
+					REX::WARN("RadiantSync: {:08X} '{}': player {}'s stage {} is set after {} s without their enemy faction holding here steadily (this game's {:08X}, theirs {:08X})", id,
+						QuestName(quest), hold.run.origin, hold.stages.front().first, std::chrono::duration_cast<std::chrono::seconds>(a_now - hold.since).count(),
+						EnemyFactionHere(quest), known ? want->second.faction : 0u);
+				}
+				for (const auto& [stage, live] : hold.stages) {
+					QuestSync::ApplyRadiant(id, stage, hold.from, live);
+				}
+				it = factionHolds.erase(it);
+			}
+		}
+
 		// A friend's stages of a run shared here: each set once (Book::Accept), in order, by QuestSync's queue.
 		void Take(std::uint32_t a_quest, const Run& a_run, std::vector<std::uint16_t> a_stages, std::uint32_t a_from, bool a_live)
 		{
@@ -1851,6 +2043,11 @@ namespace RadiantSync
 						if (!std::ranges::any_of(owed, [&](const Owed& a_owed) { return a_owed.quest == a_quest && a_owed.stage == stage; })) {
 							owed.push_back(Owed{ a_quest, stage, a_from, Clock::now() });
 						}
+						++taken;
+						continue;
+					}
+					// A cache job's stage that reads the enemy faction: held until the owner's holds here (FactionFrame).
+					if (HoldForFaction(a_quest, a_run, stage, a_from, a_live)) {
 						++taken;
 						continue;
 					}
@@ -2250,12 +2447,14 @@ namespace RadiantSync
 					continue;
 				}
 				const auto done = QuestStageLayout::Done(quest);
+				const auto family = FamilyOf(id);
 				const auto facts = RadiantRules::ClashFactsOf({ .starting = book.IsStarting(id),
 																  .followed = followed.Follows(id),
 																  .shared = book.Shares(id),
 																  .runs = book.RunsOf(id),
 																  .done = done,
-																  .sameQuest = id == a_start.quest },
+																  .sameQuest = id == a_start.quest,
+																  .engaged = family ? family->engaged : std::span<const std::uint16_t>{ RadiantRules::ENGAGED } },
 					self, a_run);
 				out.verdict = RadiantRules::JudgeClash(facts);
 				out.quest = id;
@@ -2292,11 +2491,11 @@ namespace RadiantSync
 			}
 			book.Starting(a_start.quest, a_run, a_start.fills);
 			REX::INFO("RadiantSync: {:08X} '{}' runs here with other targets ({}) and {}: stopping it for player {}'s run {}", a_start.quest, QuestName(a_quest), a_why,
-				a_triggered ? "it gives way at its trigger" : "this player hasn't been given it", a_run.origin, a_run.serial);
+				!QuestSync::PlayerStarted(a_quest) ? "this player hasn't been given it" : "it gives way at its trigger", a_run.origin, a_run.serial);
 			starting = std::move(next);
 			// The stop is over once the game has shut the run down and cleared its fills, a moment later (Frame).
 			if (a_triggered) {
-				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
+				StopTriggered(a_quest, std::format("player {}'s run {} of it has other targets ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
@@ -2394,7 +2593,9 @@ namespace RadiantSync
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
 						Replace(quest, a_start, run, FirstDecisive(mismatches), true, yieldedOurs);
 					} else if (entry && RadiantRules::Replaces(*entry, book.Knows(a_start.quest), QuestSync::PlayerStarted(quest), (quest->data.flags & QUEST_RUN_ONCE) != 0)) {
-						Replace(quest, a_start, run, FirstDecisive(mismatches));
+						// A cache job of ours never taken: stopped as its family's are (what its 0 placed removed with it; its
+						// trigger, never turned off, left as it is), not by the console's stop alone, which would leave its actors.
+						Replace(quest, a_start, run, FirstDecisive(mismatches), StopsByTrigger(a_start.quest), true);
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
 					}
@@ -2419,7 +2620,7 @@ namespace RadiantSync
 			if (Spawned(id)) {
 				sentFills[id] = fills;  // sent again as they change (ResendChangedFills)
 			}
-			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest) };
+			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest), EnemyFactionToSend(a_quest) };
 			outgoing.push_back(Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart));
 			++begun;
 			REX::INFO("RadiantSync: sharing our run {} of {:08X} '{}' ({} fills, {} stage(s) done)", run.serial, id, QuestName(a_quest), start.fills.size(), done.size());
@@ -2440,7 +2641,8 @@ namespace RadiantSync
 				sentFills[a_quest] = fills;
 			}
 			outgoing.push_back(
-				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest) }, Protocol::MessageType::kReportRadiantStart));
+				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), EnemyFactionToSend(quest) },
+					Protocol::MessageType::kReportRadiantStart));
 		}
 
 		// Our Minutemen settlement jobs: how each was given is kept by its script's story event handler, which runs after
@@ -2895,8 +3097,13 @@ namespace RadiantSync
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
 				return a_id != a_except && quest && (quest->data.flags & QUEST_RUNNING) && !StoppingTriggered(a_id) && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
 			};
+			// The Rogue Robot jobs alone hold it (a cache job's stages say nothing of it: RadiantRules::HoldsOnRadiant by family).
+			const auto familyHolding = [&](std::uint32_t a_id) {
+				const auto family = FamilyOf(a_id);
+				return family && family->onRadiant && holding(a_id);
+			};
 			// The Brotherhood's assault, each game's own (not in RADIANTS): in DLCRobot.esm, as a_except is.
-			return std::ranges::any_of(TriggeredHere(), holding) || holding((a_except & 0xFF000000u) | RadiantRules::ON_RADIANT_BOS);
+			return std::ranges::any_of(TriggeredHere(), familyHolding) || holding((a_except & 0xFF000000u) | RadiantRules::ON_RADIANT_BOS);
 		}
 
 		// Preston's attacks of the host's runs shared here, held back every poll (RadiantRules::HoldsAttack: the script may
@@ -3132,6 +3339,7 @@ namespace RadiantSync
 			return;
 		}
 		const Run run{ a_start.playerId, a_start.serial };
+		NoteFaction(a_start);  // a cache job's enemy faction, written here while the run is shared (FactionFrame)
 		// The run sent again while its first send is being started here, or waits its turn: the newer fills are kept (an
 		// actor of theirs shared since, to force our copy in once it runs) and its stages join those that came meanwhile.
 		if (starting && starting->run == run && starting->quest == a_start.quest) {
@@ -3140,6 +3348,9 @@ namespace RadiantSync
 			starting->stages = std::move(kept.stages);
 			starting->newerFills = std::move(kept.fills);
 			starting->start.intro |= kept.intro;  // how the job was given, set there since the first send (FinishStart sets it here)
+			if (a_start.enemyFaction != 0) {
+				starting->start.enemyFaction = a_start.enemyFaction;
+			}
 			return;
 		}
 		for (auto& waiting : pending) {
@@ -3261,6 +3472,12 @@ namespace RadiantSync
 			}
 		}
 		return false;
+	}
+
+	bool PlacesByScript(std::uint32_t a_quest)
+	{
+		const auto entry = EntryOf(a_quest);
+		return entry && entry->spawned && entry->placed;
 	}
 
 	bool ForceAliasRefNow(RE::TESQuest* a_quest, std::uint32_t a_alias, std::uint32_t a_local)
@@ -3408,6 +3625,7 @@ namespace RadiantSync
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
 		HeldFrame(now);
+		FactionFrame(now);
 		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
 			Adopt();  // welcomed before the world was loaded
 		}
@@ -3610,6 +3828,8 @@ namespace RadiantSync
 		stopped.clear();
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
 		gaveWay.clear();
+		factionWants.clear();
+		factionHolds.clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -3622,6 +3842,8 @@ namespace RadiantSync
 		holds.clear();         // ... and its own stages done: a run followed again holds what isn't done yet (HeldFrame)
 		owed.clear();
 		fromOwner.clear();
+		factionWants.clear();  // a friend's run the save shares again is sent again with its faction
+		factionHolds.clear();
 		gaveWay.clear();
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
@@ -3714,6 +3936,8 @@ namespace RadiantSync
 						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={} holdersStopped={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
 				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
+		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionHolds={}; ", factionsWritten, factionStagesHeld, factionStagesLate,
+				   factionHolds.size()) +
 		       QuestStart::Describe();
 	}
 

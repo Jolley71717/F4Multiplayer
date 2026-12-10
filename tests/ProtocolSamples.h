@@ -373,6 +373,8 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x00098136, 7, { { 20, 0, 0x0001F0C9 }, { 9, 0, RUNTIME_REF }, { 4, 1, 0x0001F228 }, { 6, 0, RADIANT_UNSHARED_REF }, { 19, 0, 0 } }, { 10, 20, 50 }, RADIANT_INTRO_PRESTON }, type), D(DecodeRadiantStart) });
+			// A Nuka-World cache job, with its owner's enemy faction (a plugin's form).
+			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x0401B170, 8, { { 1, 0, 0x04012345 }, { 22, 0, RUNTIME_REF } }, { 0, 10 }, 0, 0x0001B5A1 }, type), D(DecodeRadiantStart) });
 		}
 		for (const auto type : { MT::kReportRadiantStage, MT::kRadiantStage }) {
 			s.push_back({ "RadiantStage", Encode(RadiantStage{ 2, 0x00098136, 3, 7, 400 }, type), D(DecodeRadiantStage) });

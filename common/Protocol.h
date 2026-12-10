@@ -2830,7 +2830,10 @@ namespace Protocol
 	// that game picks (a radiant runs again and again). stages: those done already, ascending. playerId is ignored
 	// client -> server (the server stamps the sender, who is the origin). intro: how the job was given in the owner's
 	// game (RADIANT_INTRO_*: what a Minutemen settlement job's script keeps from its story event; 0 for every other
-	// quest, and until that script's handler has run: the run is sent again then).
+	// quest, and until that script's handler has run: the run is sent again then). enemyFaction (since 1.0): the faction a
+	// Nuka-World cache job's script turns on its player in the owner's game (its EnemyCrimeFaction, rolled in each game:
+	// RadiantRules' FACTION_*), which a friend's game writes into its own; 0 for every other quest, and for one the
+	// receiver's game doesn't have (FormTranslate leaves it out).
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_RADIO = 2;    // Radio Freedom sends the player (RadioIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_MASK = RADIANT_INTRO_PRESTON | RADIANT_INTRO_RADIO;
@@ -2843,6 +2846,7 @@ namespace Protocol
 		std::vector<RadiantFill>   fills;
 		std::vector<std::uint16_t> stages;
 		std::uint8_t               intro = 0;
+		std::uint32_t              enemyFaction = 0;
 
 		bool operator==(const RadiantStart&) const = default;
 	};
@@ -7525,6 +7529,7 @@ namespace Protocol
 			w.U16(a_msg.stages[i]);
 		}
 		w.U8(a_msg.intro);
+		w.U32(a_msg.enemyFaction);
 		return w.Data();
 	}
 
@@ -7561,7 +7566,9 @@ namespace Protocol
 			msg.stages.push_back(r.U16());
 		}
 		msg.intro = r.U8();
-		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0) {
+		msg.enemyFaction = r.U32();
+		// A faction is a plugin's form, as a location is.
+		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0 || (msg.enemyFaction != 0 && !IsShareableRef(msg.enemyFaction))) {
 			return std::nullopt;
 		}
 		return msg;

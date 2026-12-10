@@ -81,6 +81,12 @@ namespace RadiantRules
 		// a player in the owner's game, is this game's player in a friend's (a player in a fill stands for the player:
 		// Protocol::PLAYER_REF_ID), so the quest's own script reads "killed by the player" in every game alike.
 		bool kill = false;
+		// Its actors are placed by its script (PlaceActorAtMe at its markers) and forced into aliases that make nothing
+		// themselves (Nuka-World's cache jobs: DLC04_RQ_QuestScript.SpawnAliasesIfNeeded), not made by an alias that creates
+		// its reference. An actor made at runtime that one of its aliases holds counts as the quest's own all the same
+		// (Spawns: shared calm as a spawned radiant's once the job is given, removed in a friend's game that follows the
+		// owner's run, and removed with a run this mod stops). Only with spawned.
+		bool placed = false;
 	};
 
 	// The radiants by file and form ID (tools/questscan.cs reads them; their aliases were read the same way). Fallout4.esm's first.
@@ -231,10 +237,9 @@ namespace RadiantRules
 		// event or is the game's own reference, and what the quest makes at runtime (the settlement's two created
 		// aliases) is each game's own, left as kDerived. Each is handed out by a conversation or an event in one game, so a
 		// friend's own run of it with other targets is not stopped (replace stays false). Left in PER_GAME, as not shared by
-		// a run: the cache jobs (StealCache, DefendCache: their attackers and defenders are made at runtime and the enemy
-		// gang is rolled in each game) and DLC04RaidCoerce (its 20 takes the settlement from the player; tools/questscan.ps1
-		// -Safe reports a shared radiant's stage that does). Nuka-World's gang jobs on a boss or a troublemaker are below
-		// (RAIDER_JOBS).
+		// a run: Nuka-World's four raids (DLC04RaidCoerce among them: their 20 takes the settlement from the player;
+		// tools/questscan.ps1 -Safe reports a shared radiant's stage that does). Nuka-World's gang jobs, on a boss or a
+		// troublemaker and on a cache, are below (RAIDER_JOBS).
 		Entry{ 0, 0x026340, "DN121", Share::kShared },                        // Saugus Ironworks: the settlement from the event; 2 aliases made at runtime
 		Entry{ 0, 0x0482CD, "DN151", Share::kShared },                        // Weston Water Treatment: the settlement from the event (its 500 places something at runtime)
 		Entry{ 1, 0x00EB51, "DLC03WorkshopRadiantOwned02", Share::kShared },  // Far Harbor: a settlement's request
@@ -271,6 +276,21 @@ namespace RadiantRules
 		Entry{ 3, 0x0322DA, "DLC04_RQ_KillTroubleMaker", Share::kShared, true, true },    // a troublemaker made at a place, to kill
 		Entry{ 3, 0x032A66, "DLC04_RQ_CollarTroubleMaker", Share::kShared, true, true },  // a troublemaker made at a place, to collar
 		Entry{ 3, 0x04BD3C, "DLC04_RQ_CollarRivalBoss", Share::kShared, true },           // a place's boss to collar
+		// Nuka-World's gang jobs on a cache (the same script and givers, RAIDER_JOBS): its 0 picks a random encounter's
+		// trigger by conditions (TRIGGER, with the cache's container and markers linked near it) and places the cache's
+		// attackers and defenders at its markers by script (DLC04_RQ_QuestScript.SpawnAliasesIfNeeded: PlaceActorAtMe,
+		// forced into aliases that make nothing: Entry::placed), the friendly side the giver's gang, the enemy side a faction
+		// association rolled in each game (EnemyCrimeFaction: the crime faction of one of the enemies placed). Its 10 (the
+		// job taken) turns the trigger off (RETriggerScript.QuestStarted) and puts the cache's item in the container; its 11
+		// (the assault begun) turns EnemyCrimeFaction on the player (MakeEnemyCrimeFactionAngry); its 150 pays the reward
+		// (RewardPlayer) in each game, the chooser's outcome for both; its 255 deletes what it placed, resets the container
+		// and arms the trigger again (ReArmTrigger). Shared as the spawned radiants are, with the owner's actors standing in
+		// every game, and as a trigger family (CACHE_JOBS: one run per trigger, 255 before any stop of ours). The owner's
+		// EnemyCrimeFaction goes with the run (Protocol::RadiantStart::enemyFaction) and is written into a friend's script
+		// before its 11 is set there (FACTION_*), so its 11 turns the same faction on its player. A friend's own untaken job
+		// at its giver is replaced (stopped through its 255, so what its 0 placed goes too). Never started again here.
+		Entry{ 3, 0x01B170, "DLC04_RQ_StealCache", Share::kShared, true, true, false, false, true },   // a cache to take from its defenders
+		Entry{ 3, 0x02191C, "DLC04_RQ_DefendCache", Share::kShared, true, true, false, false, true },  // a cache to hold against its attackers
 	};
 
 	// The radiant filed under a quest's file and its form ID there (no load index).
@@ -383,6 +403,11 @@ namespace RadiantRules
 	// game sets its own as they happen there (its settlers, its settlement's damage), but its arrival never starts the
 	// host's attack while the host is away, and its own count never ends the host's. The reward (400) is either player's
 	// turn-in, as any job's. Far Harbor's two settlement attacks the same (their rows by file: Untaken::file).
+	// Nuka-World's cache jobs' 255 (the clean-up: DeleteSpawnedReferences, the container's Reset, the trigger armed again)
+	// is the owner's: REScript's own clean-up check sets it (its StopStage) once every actor its aliases registered is dead
+	// or unloaded there, and a friend's game, whose aliases hold copies of the owner's actors, unloaded as its player goes
+	// elsewhere, would end the owner's job mid-fight: the owner's actors deleted, the cache emptied. A friend's 255 ends
+	// the friend's own copy of the job alone (its copies deleted there, its trigger armed again); the owner's ends both.
 	inline constexpr std::array OWNER_STAGES{
 		Untaken{ 0x000C8675, 45 },  // BoSR03
 		Untaken{ 0x000CF3E2, 65 },  // BoSR04
@@ -418,6 +443,8 @@ namespace RadiantRules
 		Untaken{ 0x039953, 200, 1 },
 		Untaken{ 0x039953, 290, 1 },
 		Untaken{ 0x039953, 310, 1 },
+		Untaken{ 0x01B170, 255, 3 },  // DLC04_RQ_StealCache (Nuka-World)
+		Untaken{ 0x02191C, 255, 3 },  // DLC04_RQ_DefendCache (Nuka-World)
 	};
 
 	// Whether a stage of a run shared here is reported to the friends: every stage of our own run, and of a friend's run
@@ -473,6 +500,8 @@ namespace RadiantRules
 		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
 		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
 		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
+		Filed{ 3, 0x01B170 },  // DLC04_RQ_StealCache: the giver from the event, as the gang jobs above
+		Filed{ 3, 0x02191C },  // DLC04_RQ_DefendCache
 	};
 
 	// Whether this game's own run of the quest (its file and form ID there), stopped, is started again by this game
@@ -493,6 +522,8 @@ namespace RadiantRules
 		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
 		Filed{ 3, 0x032A66 },  // DLC04_RQ_CollarTroubleMaker
 		Filed{ 3, 0x04BD3C },  // DLC04_RQ_CollarRivalBoss
+		Filed{ 3, 0x01B170 },  // DLC04_RQ_StealCache: the same givers
+		Filed{ 3, 0x02191C },  // DLC04_RQ_DefendCache
 	};
 	inline constexpr std::uint8_t  RAIDER_FILE = 3;           // DLCNukaWorld.esm
 	inline constexpr std::uint32_t RAIDER_QUEST = 0x000804;   // DLC04MQ04
@@ -508,6 +539,55 @@ namespace RadiantRules
 	inline bool OnRaiderPath(bool a_overboss, float a_kickedOut)
 	{
 		return a_overboss && a_kickedOut == 0.0f;
+	}
+
+	// ---- A cache job's enemy faction (Protocol::RadiantStart::enemyFaction) -----------------------------
+	//
+	// A cache job's 0 rolls the enemy side's faction association in each game (DLC04_RQ_ManagerScript.PickFactionAssociation:
+	// at random among those that aren't Nuka-World's gangs) and keeps the crime faction of an enemy it placed in its script's
+	// EnemyCrimeFaction; its 11 turns that faction on the player (MakeEnemyCrimeFactionAngry: SetPlayerEnemy). The owner's
+	// enemies stand in every game, so the faction they fight for is the owner's: the owner's game sends it with the run, and
+	// a friend's game that shares the run writes it into its own script (FACTION_SCRIPT, FACTION_VARIABLE) for as long as it
+	// shares it, so its 11 turns the same faction on its player: the chooser's outcome for both, as a faction's outcome is.
+	// Its own 0 rolls again as the run starts there (the start-up stage, queued by the start, writes the variable more than
+	// once as it places its enemies), so a friend's 11 (FACTION_STAGES) is held until the variable has held the owner's
+	// faction for FACTION_SETTLE with its 0 done (FactionReady), or FACTION_LIMIT at most (then set all the same, warned): a
+	// run joined after its 11 comes with its 0 and 11 at once. A run sent with no faction (one this game can't name, or an
+	// owner's game whose variable is empty) leaves the friend's own as it is.
+	inline constexpr std::string_view FACTION_SCRIPT = "DLC04:DLC04_RQ_QuestScript";
+	inline constexpr std::string_view FACTION_VARIABLE = "EnemyCrimeFaction";
+	inline constexpr std::uint16_t    FACTION_ROLLED = 0;  // the cache jobs' start-up stage, which rolls it
+	inline constexpr auto             FACTION_SETTLE = std::chrono::seconds{ 5 };
+	inline constexpr auto             FACTION_LIMIT = std::chrono::seconds{ 30 };
+	inline constexpr std::array       FACTION_STAGES{
+		Untaken{ 0x01B170, 11, 3 },  // DLC04_RQ_StealCache: MakeEnemyCrimeFactionAngry
+		Untaken{ 0x02191C, 11, 3 },  // DLC04_RQ_DefendCache
+	};
+
+	// Whether the quest's run carries its owner's enemy faction (the cache jobs), by its file and form ID there.
+	inline bool SendsFaction(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		return std::ranges::any_of(FACTION_STAGES, [&](const Untaken& a_row) { return a_row.file == a_file && a_row.quest == a_quest; });
+	}
+
+	// Whether a friend's stage of the run reads the enemy faction (held until it is the owner's here: FactionReady).
+	inline bool ReadsFaction(std::uint8_t a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(FACTION_STAGES, [&](const Untaken& a_row) { return a_row.file == a_file && a_row.quest == a_quest && a_row.stage == a_stage; });
+	}
+
+	// Whether this game's script holds the owner's faction steadily: its start-up stage done (a_rolled), the variable the
+	// owner's now (a_matches), and unchanged since this game last found it otherwise (and wrote it) for FACTION_SETTLE
+	// (a_steady).
+	inline bool FactionReady(bool a_rolled, bool a_matches, std::chrono::steady_clock::duration a_steady)
+	{
+		return a_rolled && a_matches && a_steady >= FACTION_SETTLE;
+	}
+
+	// Whether a friend's held faction stage is set now: the faction is ready, or it has waited FACTION_LIMIT.
+	inline bool FactionStageDue(bool a_ready, std::chrono::steady_clock::duration a_waited)
+	{
+		return a_ready || a_waited >= FACTION_LIMIT;
 	}
 
 	// The radiants this game starts again itself (RestartOwn: Entry::replace or Entry::spawned, and Restarts), each read
@@ -590,9 +670,55 @@ namespace RadiantRules
 	inline constexpr std::uint32_t ON_RADIANT_GLOBAL = 0x002E14;
 	inline constexpr std::uint16_t ON_RADIANT_CLEARED = 500;
 
+	// Nuka-World's gang jobs on a cache (DLC04_RQ_StealCache, DLC04_RQ_DefendCache; RADIANTS) are the same shape: TRIGGER
+	// (alias 1 in both) is a random encounter's trigger (an RETrigger box, GetIsID 0002E507), picked by conditions as the
+	// job is rolled at its giver, the cache's container and markers linked near it. Their 10 (the job taken) turns it Off
+	// (RETriggerScript.QuestStarted), their 255 On again (ReArmTrigger, with DeleteSpawnedReferences and the container's
+	// Reset). Two players given cache jobs at one trigger would fight two sets of the cache's enemies there, and a friend's
+	// game would count both jobs. So the same rules: one run per trigger (JudgeClash), and a run this mod stops is given its
+	// 255 first where its 10 turned the trigger off (TriggerFamily::off). They hold no global (no DLC01PlayerOnRadiant).
+	// Engaged: 11 the assault begun (the player near the cache), 40 and 50 the assault over (CompleteAssault), 100 the
+	// cache's objectives done, 150 the reward.
+	inline constexpr std::uint8_t                 CACHE_FILE = 3;  // DLCNukaWorld.esm
+	inline constexpr std::array<std::uint32_t, 2> CACHE_JOBS{
+		0x01B170,  // DLC04_RQ_StealCache
+		0x02191C,  // DLC04_RQ_DefendCache
+	};
+	inline constexpr std::array<std::uint16_t, 5> CACHE_ENGAGED{ 11, 40, 50, 100, 150 };
+	inline constexpr std::uint16_t                CACHE_OFF = 10;
+	inline constexpr std::uint16_t                CACHE_REARM = 255;
+
+	// A family of radiants a trigger rolls: its quests, the stages that say its player is in a run (ENGAGED), the stage
+	// that cleans a run up and arms its trigger again (STOP_REARM), the stage that turns the trigger off (0: it is off from
+	// the start, so a run this mod stops is always given its rearm stage first), and whether its runs hold
+	// DLC01PlayerOnRadiant (Automatron's alone).
+	inline constexpr std::uint16_t NO_STAGE = 0xFFFF;
+	struct TriggerFamily
+	{
+		std::uint8_t                   file = 0;
+		std::span<const std::uint32_t> quests;
+		std::span<const std::uint16_t> engaged;
+		std::uint16_t                  rearm = 0;
+		std::uint16_t                  off = NO_STAGE;
+		bool                           onRadiant = false;
+	};
+	inline constexpr std::array TRIGGER_FAMILIES{
+		TriggerFamily{ TRIGGERED_FILE, TRIGGERED, ENGAGED, STOP_REARM, NO_STAGE, true },  // Automatron's Rogue Robot jobs: 10 is their start-up stage
+		TriggerFamily{ CACHE_FILE, CACHE_JOBS, CACHE_ENGAGED, CACHE_REARM, CACHE_OFF, false },
+	};
+
+	// The family of a quest (its file and form ID there), or null.
+	inline const TriggerFamily* FamilyOf(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		const auto it = std::ranges::find_if(TRIGGER_FAMILIES, [&](const TriggerFamily& a_family) {
+			return a_family.file == a_file && std::ranges::find(a_family.quests, a_quest) != a_family.quests.end();
+		});
+		return it != TRIGGER_FAMILIES.end() ? &*it : nullptr;
+	}
+
 	inline bool IsTriggered(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return a_file == TRIGGERED_FILE && std::ranges::find(TRIGGERED, a_quest) != TRIGGERED.end();
+		return FamilyOf(a_file, a_quest) != nullptr;
 	}
 
 	// The trigger a run's fills name (the friend's form, as their RadiantStart sends it), or 0.
@@ -602,10 +728,15 @@ namespace RadiantRules
 		return it != a_fills.end() ? it->form : 0u;
 	}
 
-	// Whether our player is in a run by its stages done here (ENGAGED).
+	// Whether our player is in a run by its stages done here (a_engaged: its family's, ENGAGED for Automatron's).
+	inline bool Engaged(std::span<const std::uint16_t> a_engaged, std::span<const std::uint16_t> a_done)
+	{
+		return std::ranges::any_of(a_done, [&](std::uint16_t a_stage) { return std::ranges::find(a_engaged, a_stage) != a_engaged.end(); });
+	}
+
 	inline bool Engaged(std::span<const std::uint16_t> a_done)
 	{
-		return std::ranges::any_of(a_done, [](std::uint16_t a_stage) { return std::ranges::find(ENGAGED, a_stage) != ENGAGED.end(); });
+		return Engaged(ENGAGED, a_done);
 	}
 
 	// What becomes of a friend's run of the family that comes where a run of the family already runs here.
@@ -666,6 +797,17 @@ namespace RadiantRules
 		return { !done(STOP_REARM), !done(ON_RADIANT_CLEARED) };
 	}
 
+	// The same for a run of any family: its rearm stage where it isn't done and its trigger is off (its off stage done, or
+	// off from the start: TriggerFamily::off NO_STAGE), and the global set back only for a family that holds it. A cache job
+	// stopped untaken (no 10: its trigger never turned off) gets no 255, which would reset the cache's container for
+	// nothing; what its 0 placed is removed with the stop (Spawns, Entry::placed).
+	inline StopSteps StopStepsOf(const TriggerFamily& a_family, std::span<const std::uint16_t> a_done)
+	{
+		const auto done = [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); };
+		const bool off = a_family.off == NO_STAGE || done(a_family.off);
+		return { off && !done(a_family.rearm), a_family.onRadiant && !done(ON_RADIANT_CLEARED) };
+	}
+
 	// Whether a run of the family holds DLC01PlayerOnRadiant at 1 here: handed out (20) and not ended (500). Another run
 	// of the family that does (the friend's run ours gave way to, its 20 taken here) keeps it at 1 as ours stops.
 	inline constexpr std::uint16_t ON_RADIANT_SET = 20;
@@ -675,13 +817,20 @@ namespace RadiantRules
 		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
 	}
 
+	// The same for a run of any family: never one whose family holds no global (a cache job's 20 is no hand-out).
+	inline bool HoldsOnRadiant(const TriggerFamily& a_family, std::span<const std::uint16_t> a_done)
+	{
+		return a_family.onRadiant && HoldsOnRadiant(a_done);
+	}
+
 	// The Brotherhood's assault (DLC01MQPostQuestRadiantAssault05_BOS) is no shared run (QuestFilter::PER_GAME: its vertibird
 	// flies by a scene), but the same triggers roll it and it sets and clears the same global (its 20 and 500): one running
 	// here, handed out, holds DLC01PlayerOnRadiant as any of the family does, and no stop of ours sets it back meanwhile.
 	inline constexpr std::uint32_t ON_RADIANT_BOS = 0x00AF51;
 	inline bool SetsOnRadiant(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return IsTriggered(a_file, a_quest) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
+		const auto family = FamilyOf(a_file, a_quest);
+		return (family && family->onRadiant) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
 	}
 
 	// ---- A run of the family this mod stops (RadiantSync's TriggerStop) ---------------------------------
@@ -1803,6 +1952,7 @@ namespace RadiantRules
 		std::span<const Run>           runs;              // the Book's runs of it (Book::RunsOf)
 		std::span<const std::uint16_t> done;              // its stages done here
 		bool                           sameQuest = false;
+		std::span<const std::uint16_t> engaged = ENGAGED;  // its family's (TriggerFamily::engaged)
 	};
 
 	// The facts JudgeClash reads, for a friend's new run a_theirs at the same trigger.
@@ -1813,7 +1963,7 @@ namespace RadiantRules
 		facts.sameTrigger = true;
 		facts.ours = !a_here.starting && !a_here.followed && (!a_here.shared || oursShared);
 		facts.given = oursShared;
-		facts.engaged = Engaged(a_here.done);
+		facts.engaged = Engaged(a_here.engaged, a_here.done);
 		facts.sameOwner = !facts.ours && !a_here.runs.empty() && a_theirs.origin != a_self &&
 		                  std::ranges::all_of(a_here.runs, [&](const Run& a_run) { return a_run.origin == a_theirs.origin; });
 		facts.sameQuest = a_here.sameQuest;
@@ -2795,6 +2945,9 @@ namespace RadiantRules
 		}
 		a_pending.fills = a_newer.fills;
 		a_pending.intro |= a_newer.intro;
+		if (a_newer.enemyFaction != 0) {
+			a_pending.enemyFaction = a_newer.enemyFaction;  // a cache job's, read there since the first send
+		}
 		for (const auto stage : a_newer.stages) {
 			if (std::ranges::find(a_pending.stages, stage) == a_pending.stages.end()) {
 				a_pending.stages.push_back(stage);

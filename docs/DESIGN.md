@@ -1830,11 +1830,33 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   placed at the picked place, the same in every game; the troublemaker is made at a marker there (`Entry::spawned`: the
   owner's stands in every game, the friend's own removed). Either player may kill or collar the target (each game
   allows its collar on its own copy); the 100 sets the giver's affinity stages and the 150 pays the reward
-  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the cache jobs (`StealCache`,
-  `DefendCache`: their enemies made at runtime by script, the enemy faction rolled in each game and turned on the
-  player by their 11, a random encounter's trigger turned off and on) and the four raids (their gang set up only from
-  the story event's value, their 20 taking the raided settlement from the player) stay each player's own
+  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the four raids (their gang set up only
+  from the story event's value, their 20 taking the raided settlement from the player) stay each player's own
   (QuestFilter::PER_GAME).
+- Nuka-World's gang jobs on a cache (`DLC04_RQ_StealCache`, `DLC04_RQ_DefendCache`) are shared by their run too, a
+  raider's only (`RAIDER_JOBS`) and given the same way. Their 0 picks a random encounter's trigger by conditions (TRIGGER,
+  alias 1, the cache's container and markers linked near it) and places the attackers and defenders at the markers by
+  script (`DLC04_RQ_QuestScript.SpawnAliasesIfNeeded`: PlaceActorAtMe, forced into aliases that make nothing). So
+  `Entry::placed`: an actor made at runtime that one of the quest's aliases holds counts as the quest's own
+  (Spawns' `ForCreators` and `GatherRunActors`, through `RadiantSync::PlacesByScript`), shared calm as a spawned
+  radiant's, removed in a friend's game that follows the owner's run (the owner's copies forced in), and removed with a
+  run this mod stops. Their 10 turns the trigger off (`RETriggerScript.QuestStarted`) and their 255 deletes what the 0
+  placed, resets the container and arms the trigger again, so they are a second trigger family
+  (`RadiantRules::TRIGGER_FAMILIES`: one run per trigger, `JudgeClash` by the family's engaged stages 11, 40, 50, 100
+  and 150; a run stopped by this mod gets its 255 first once its 10 turned the trigger off, `TriggerFamily::off`; they
+  hold no `DLC01PlayerOnRadiant`). A friend's own job untaken at the giver is replaced through that stop, so what its 0
+  placed goes too. Their 255 is the owner's (`OWNER_STAGES`): REScript's clean-up sets it once the actors its aliases
+  registered are dead or unloaded, which in a friend's game (copies, unloaded as the friend goes elsewhere) would end the
+  owner's job mid-fight. The enemy side's faction association is rolled in each game, and the 11 turns the crime faction
+  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy). The owner's
+  enemies stand in every game, so the faction is the owner's: the owner's game sends it with the run
+  (`Protocol::RadiantStart::enemyFaction`, since 1.0; FormTranslate leaves one the other side lacks out), and a friend's
+  game writes it into its own script while it shares the run (`RadiantSync::FactionFrame`); its 11, and any later stage
+  of the run that comes meanwhile, wait until the variable has held the owner's faction for `FACTION_SETTLE` with its 0
+  done, or `FACTION_LIMIT` at most (then set with a warning). The 150 pays `RewardPlayer` in each game, the chooser's
+  outcome for both. Known limits: a friend's 255 (its own clean-up) deletes its copies of the owner's actors there; the
+  friendly side's copies keep their own factions; the cache's item is put in each game's container by its own 10.
+  Not tested in a game.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm

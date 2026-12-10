@@ -123,11 +123,11 @@ namespace QuestFilter
 	// settlement requests: by their aliases, those filled with the game's own references and locations only (no actor
 	// made at runtime): DN121 and DN151 (Saugus Ironworks and Weston Water Treatment, the settlement that asked from the
 	// event), and DLC03WorkshopRadiantOwned02 and 04. Nuka-World's gang jobs on one person (Kill and Collar Rival Boss, Kill and
-	// Collar Troublemaker) are RadiantRules's too, a raider's only (RadiantRules::RAIDER_JOBS). Kept: the cache jobs
-	// (StealCache, DefendCache) make their attackers and defenders at runtime, roll the enemy faction in each game (its 11
-	// turns that one on the player) and turn a random encounter's trigger off and on; the raids take the raided settlement
-	// from the player at their 20 (all four, SetOwnedByPlayer(False)) and set their gang up only from the story event's
-	// value (OnStoryScript), which a run started with forced fills never has. Eight more are RadiantRules's since:
+	// Collar Troublemaker) are RadiantRules's too, a raider's only (RadiantRules::RAIDER_JOBS), and so are the cache jobs
+	// (StealCache, DefendCache: their attackers and defenders placed by script are the owner's in every game, the owner's
+	// enemy faction written into a friend's script, one run per trigger: RadiantRules::CACHE_JOBS). Kept: the raids take
+	// the raided settlement from the player at their 20 (all four, SetOwnedByPlayer(False)) and set their gang up only
+	// from the story event's value (OnStoryScript), which a run started with forced fills never has. Eight more are RadiantRules's since:
 	// Automatron's Rogue Robot jobs, shared by their run with the owner's robots standing in every game (Entry::spawned)
 	// and one run per trigger (RadiantRules::TRIGGERED). The others make NPCs at runtime (the Brotherhood's robot
 	// assault, whose vertibird a scene flies; the raids' raiders and defenders), as the attacks
@@ -139,8 +139,6 @@ namespace QuestFilter
 		{ 3, 0x014352 },  // DLC04RaidChaseOff: event SCPT; aliases 3 by conditions, 2 from the event, 3 made at runtime
 		{ 3, 0x016E18 },  // DLC04RaidSubdue: event SCPT; aliases 2 by conditions, 2 from the event, 8 made at runtime
 		{ 3, 0x019088 },  // DLC04RaidCoerce: event SCPT; its 20 takes the raided settlement from the player (SetOwnedByPlayer(False), DLC04MQ04 130): a friend's game must not lose theirs for the host's raid
-		{ 3, 0x01B170 },  // DLC04_RQ_StealCache: event SCPT; its 0 makes the attackers and defenders at runtime and rolls the enemy gang in each game, its 11 SetPlayerEnemy's that gang
-		{ 3, 0x02191C },  // DLC04_RQ_DefendCache: event SCPT; the same: spawns made and the enemy gang rolled in each game
 	};
 
 	inline bool IsPerGame(std::uint8_t a_file, std::uint32_t a_quest)

@@ -1916,7 +1916,8 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 	CHECK(Find(2, 0x00EB51) == nullptr);
 	CHECK(ShareOf(0, 0x00EB51) == Share::kNotRadiant);
 	CHECK(Find(0, 0x019088) == nullptr);
-	CHECK(Find(3, 0x01B170) == nullptr);  // DLC04_RQ_StealCache: kept in PER_GAME
+	CHECK(Find(3, 0x01B170) != nullptr);  // DLC04_RQ_StealCache: Nuka-World's
+	CHECK(Find(0, 0x01B170) == nullptr);
 	CHECK(Find(0, 0x017F46) == nullptr);  // DLC04_RQ_KillRivalBoss is Nuka-World's
 	CHECK(Find(3, 0x026340) == nullptr);  // Saugus Ironworks is Fallout4.esm's
 	CHECK(Find(0, 0x11B36E) != nullptr);  // MinRecruit00
@@ -1978,14 +1979,14 @@ TEST("radiants: Nuka-World's gang jobs on one person are shared by their run, a 
 		CHECK(!Replaces(*entry, false, false, true));
 		CHECK(!Replaces(quest, false, false, false));  // the runtime-ID rule is Fallout4.esm's
 	}
-	CHECK(std::size(RAIDER_JOBS) == 4);
+	CHECK(std::size(RAIDER_JOBS) == 6);
 	for (const auto& job : RAIDER_JOBS) {
 		const auto entry = Find(job.file, job.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->editorId.starts_with("DLC04_RQ_"));
 	}
-	// The cache jobs and the raids are no radiants of this file's: each player's own (QuestFilter::PER_GAME).
-	for (const auto quest : { 0x01B170u, 0x02191Cu, 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
+	// The raids are no radiants of this file's: each player's own (QuestFilter::PER_GAME).
+	for (const auto quest : { 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
 		CHECK(Find(RAIDER_FILE, quest) == nullptr);
 		CHECK(!IsRaiderJob(RAIDER_FILE, quest));
 	}
@@ -2081,21 +2082,29 @@ TEST("radiants: our Minutemen job sent before its script knew how it was given i
 	CHECK((sent.Due(t0) == std::vector<std::uint32_t>{ MIN_OWNED01 }));
 }
 
-TEST("radiants: how the job was given is the last byte of a run's start, and a start without it or with a bit unknown is refused")
+TEST("radiants: how the job was given and a cache job's enemy faction end a run's start, and a start without them or with a bit unknown is refused")
 {
 	using MT = Protocol::MessageType;
 	const Protocol::RadiantStart start{ 2, MIN_RECRUIT01, 7, { { 20, 0, TENPINES_WORKSHOP } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
+	constexpr std::size_t        FACTION_BYTES = 4;  // the enemy faction after the intro (since 1.0)
 	for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 		auto       packet = Protocol::Encode(start, type);
 		const auto back = Protocol::DecodeRadiantStart(packet);
 		REQUIRE(back.has_value());
 		CHECK((*back == start));
 		CHECK(back->intro == Protocol::RADIANT_INTRO_PRESTON);
-		REQUIRE(!packet.empty());
-		CHECK(packet.back() == Protocol::RADIANT_INTRO_PRESTON);
-		packet.back() = Protocol::RADIANT_INTRO_MASK;
+		CHECK(back->enemyFaction == 0);
+		REQUIRE(packet.size() > FACTION_BYTES);
+		auto& intro = packet[packet.size() - FACTION_BYTES - 1];
+		CHECK(intro == Protocol::RADIANT_INTRO_PRESTON);
+		intro = Protocol::RADIANT_INTRO_MASK;
 		CHECK(Protocol::DecodeRadiantStart(packet).has_value());
-		packet.back() = 4;  // no such way
+		intro = 4;  // no such way
+		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
+		intro = Protocol::RADIANT_INTRO_PRESTON;
+		for (std::size_t i = 0; i < FACTION_BYTES; ++i) {
+			packet.pop_back();  // a 0.x start, without the faction
+		}
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
 		packet.pop_back();  // protocol 77's start
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
@@ -2104,6 +2113,22 @@ TEST("radiants: how the job was given is the last byte of a run's start, and a s
 	const auto plain = Protocol::DecodeRadiantStart(Protocol::Encode(Protocol::RadiantStart{ 2, RRR03, 7, {}, {} }, MT::kRadiantStarted));
 	REQUIRE(plain.has_value());
 	CHECK(plain->intro == 0);
+	CHECK(plain->enemyFaction == 0);
+	// A cache job's enemy faction: a plugin's form, never the player or a form made at runtime.
+	Protocol::RadiantStart cache{ 2, 0x0401B170, 7, {}, { 0, 10 }, 0, 0x0001B5A1 };
+	const auto             withFaction = Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted));
+	REQUIRE(withFaction.has_value());
+	CHECK(withFaction->enemyFaction == 0x0001B5A1u);
+	for (const auto bad : { Protocol::PLAYER_REF_ID, 0xFF000801u }) {
+		cache.enemyFaction = bad;
+		CHECK(!Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted)).has_value());
+	}
+	// A run sent again with the faction read since keeps it; one sent without keeps the first's.
+	Protocol::RadiantStart pending{ 2, 0x0401B170, 7, {}, { 0 } };
+	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 10 }, 0, 0x0001B5A1 }));
+	CHECK(pending.enemyFaction == 0x0001B5A1u);
+	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 11 } }));
+	CHECK(pending.enemyFaction == 0x0001B5A1u);
 }
 
 TEST("radiants: a run's start sent again keeps how the job was given from both sends")
@@ -3130,4 +3155,146 @@ TEST("radiants: a friend's run whose settlement a job of ours holds here: only a
 	CHECK(!ReservationBlocks(0x000002));
 	CHECK(!ReservationBlocks(0x000200));
 	CHECK(!ReservationBlocks(0x001002));
+}
+
+TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's placed actors, one run per trigger, stopped through their 255 once the trigger is off")
+{
+	constexpr std::uint32_t STEAL = 0x01B170;   // DLC04_RQ_StealCache
+	constexpr std::uint32_t DEFEND = 0x02191C;  // DLC04_RQ_DefendCache
+	for (const auto quest : { STEAL, DEFEND }) {
+		const auto entry = Find(CACHE_FILE, quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->editorId.starts_with("DLC04_RQ_"));
+		CHECK(entry->share == Share::kShared);
+		CHECK(entry->replace);  // a friend's own untaken one at the giver gives way
+		CHECK(entry->spawned);  // the owner's attackers and defenders stand in every game
+		CHECK(entry->placed);   // ... placed by the script into aliases that make nothing
+		CHECK(!entry->attack);
+		CHECK(!entry->kill);
+		CHECK(IsRaiderJob(CACHE_FILE, quest));
+		CHECK(!Restarts(CACHE_FILE, quest));
+		CHECK(Replaces(*entry, false, false, false));
+		CHECK(!Replaces(*entry, false, true, false));  // taken (its 10: the objective shown): never stopped for a friend's
+		// The clean-up is the owner's: a friend's REScript would set it once the owner's actors unload in the friend's game.
+		CHECK(!Reports(CACHE_FILE, quest, CACHE_REARM, false));
+		CHECK(Reports(CACHE_FILE, quest, CACHE_REARM, true));
+		for (const std::uint16_t stage : { 0, 9, 10, 11, 40, 50, 100, 150, 250 }) {
+			CHECK(Reports(CACHE_FILE, quest, stage, false));
+		}
+		CHECK(Reports(0, quest, CACHE_REARM, false));  // a Fallout4.esm quest by that id: no row
+		// A trigger family's, but holding no DLC01PlayerOnRadiant.
+		const auto family = FamilyOf(CACHE_FILE, quest);
+		REQUIRE(family != nullptr);
+		CHECK(IsTriggered(CACHE_FILE, quest));
+		CHECK(StopsByTrigger(CACHE_FILE, quest));
+		CHECK(!SetsOnRadiant(CACHE_FILE, quest));
+		CHECK(!family->onRadiant);
+		CHECK(family->rearm == 255);
+		CHECK(family->off == 10);
+		CHECK(!IsTriggered(TRIGGERED_FILE, quest));
+		CHECK(FamilyOf(0, quest) == nullptr);
+		// The faction its 11 turns on the player is the owner's.
+		CHECK(SendsFaction(CACHE_FILE, quest));
+		CHECK(ReadsFaction(CACHE_FILE, quest, 11));
+		CHECK(!ReadsFaction(CACHE_FILE, quest, 10));
+		CHECK(!ReadsFaction(0, quest, 11));
+	}
+	// Every family's quests are shared radiants whose actors are the owner's, each in one family only.
+	std::set<std::pair<std::uint8_t, std::uint32_t>> seen;
+	for (const auto& family : TRIGGER_FAMILIES) {
+		CHECK(!family.quests.empty());
+		CHECK(!family.engaged.empty());
+		CHECK(std::ranges::find(family.engaged, family.rearm) == family.engaged.end());
+		for (const auto quest : family.quests) {
+			CHECK(seen.insert({ family.file, quest }).second);
+			const auto entry = Find(family.file, quest);
+			REQUIRE(entry != nullptr);
+			CHECK(entry->share == Share::kShared);
+			CHECK(entry->spawned);
+			CHECK(FamilyOf(family.file, quest) == &family);
+		}
+	}
+	// Automatron's family as before.
+	for (const auto quest : TRIGGERED) {
+		const auto family = FamilyOf(TRIGGERED_FILE, quest);
+		REQUIRE(family != nullptr);
+		CHECK(family->onRadiant);
+		CHECK(family->rearm == STOP_REARM);
+		CHECK(family->off == NO_STAGE);
+		CHECK(!SendsFaction(TRIGGERED_FILE, quest));
+	}
+	// Only a placed-by-script radiant is marked so, and only one whose actors are followed.
+	std::size_t placed = 0;
+	for (const auto& entry : RADIANTS) {
+		placed += entry.placed ? 1 : 0;
+		CHECK((!entry.placed || entry.spawned));
+	}
+	CHECK(placed == 2);
+	// No raid is listed yet.
+	for (const auto quest : { 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
+		CHECK(FamilyOf(CACHE_FILE, quest) == nullptr);
+		CHECK(!SendsFaction(CACHE_FILE, quest));
+	}
+}
+
+TEST("radiants: a cache job is engaged from its assault on, and one stopped untaken gets no 255 while one taken (its trigger off) does")
+{
+	const auto& family = *FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	// Engaged by its own stages, not Automatron's.
+	CHECK(!Engaged(family.engaged, std::vector<std::uint16_t>{ 0, 10 }));
+	CHECK(Engaged(family.engaged, std::vector<std::uint16_t>{ 0, 10, 11 }));
+	CHECK(Engaged(family.engaged, std::vector<std::uint16_t>{ 150 }));
+	CHECK(!Engaged(family.engaged, std::vector<std::uint16_t>{ 30 }));  // a Rogue Robot job's assault: no stage of this one
+	CHECK(Engaged(std::vector<std::uint16_t>{ 30 }));                    // ... Automatron's, as before
+	// The clash facts by the family's stages.
+	const std::vector<std::uint16_t> taken{ 0, 10, 11 };
+	CHECK(ClashFactsOf({ .done = taken, .engaged = family.engaged }, 1, Run{ 2, 5 }).engaged);
+	CHECK(!ClashFactsOf({ .done = taken }, 1, Run{ 2, 5 }).engaged);  // read by Automatron's stages: 11 says nothing
+	const std::vector<std::uint16_t> given{ 0, 10 };
+	CHECK(!ClashFactsOf({ .done = given, .engaged = family.engaged }, 1, Run{ 2, 5 }).engaged);
+	CHECK(JudgeClash(ClashFactsOf({ .done = given, .engaged = family.engaged }, 2, Run{ 1, 5 })) == Clash::kYields);
+	CHECK(JudgeClash(ClashFactsOf({ .done = taken, .engaged = family.engaged }, 2, Run{ 1, 5 })) == Clash::kKept);
+
+	// Stopped untaken (its 0 alone: the trigger never turned off): no 255, which would reset the cache's container for
+	// nothing; and never the global.
+	const auto untaken = StopStepsOf(family, std::vector<std::uint16_t>{ 0 });
+	CHECK(!untaken.rearm);
+	CHECK(!untaken.clearOnRadiant);
+	// Taken (its 10: the trigger off): its 255 first.
+	const auto off = StopStepsOf(family, std::vector<std::uint16_t>{ 0, 10 });
+	CHECK(off.rearm);
+	CHECK(!off.clearOnRadiant);
+	// Its 255 done already: nothing more.
+	CHECK(!StopStepsOf(family, std::vector<std::uint16_t>{ 0, 10, 255 }).rearm);
+	// Never holding DLC01PlayerOnRadiant, whatever it has done (its 20 is no hand-out).
+	CHECK(!HoldsOnRadiant(family, std::vector<std::uint16_t>{ 20 }));
+	CHECK(HoldsOnRadiant(std::vector<std::uint16_t>{ 20 }));
+	// Automatron's family by the same function, as before: off from the start (its 10 is the start-up).
+	const auto& robots = *FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	for (const auto& done : { std::vector<std::uint16_t>{}, std::vector<std::uint16_t>{ 10 }, std::vector<std::uint16_t>{ 10, 20 }, std::vector<std::uint16_t>{ 10, 1000, 500 } }) {
+		const auto byFamily = StopStepsOf(robots, done);
+		const auto plain = StopStepsOf(done);
+		CHECK(byFamily.rearm == plain.rearm);
+		CHECK(byFamily.clearOnRadiant == plain.clearOnRadiant);
+		CHECK(HoldsOnRadiant(robots, done) == HoldsOnRadiant(done));
+	}
+}
+
+TEST("radiants: a friend's cache job's 11 waits until the owner's enemy faction has held here steadily after its 0, or the limit")
+{
+	using namespace std::chrono_literals;
+	CHECK(FACTION_SCRIPT == "DLC04:DLC04_RQ_QuestScript");
+	CHECK(FACTION_VARIABLE == "EnemyCrimeFaction");
+	CHECK(FACTION_ROLLED == 0);
+	CHECK(FACTION_SETTLE < FACTION_LIMIT);
+	// Its 0 not done (the start-up still queued): never ready, however long the variable has held theirs.
+	CHECK(!FactionReady(false, true, 1h));
+	// This game's own roll there still (written over a moment ago, or not yet): not ready.
+	CHECK(!FactionReady(true, false, 1h));
+	CHECK(!FactionReady(true, true, FACTION_SETTLE - 1ms));
+	CHECK(FactionReady(true, true, FACTION_SETTLE));
+	// Set once ready, or once it has waited the limit (then warned).
+	CHECK(FactionStageDue(true, 0s));
+	CHECK(!FactionStageDue(false, FACTION_LIMIT - 1ms));
+	CHECK(FactionStageDue(false, FACTION_LIMIT));
 }

@@ -1002,9 +1002,17 @@ namespace Spawns
 			return Encounters::MarksOf(trigger, markers);
 		}
 
-		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it), to a_fn(quest
-		// id). An alias the quest's script forced onto it, or that its conditions filled with it, doesn't count: the NPC
-		// is some other quest's, or a settler's, and that quest's stop never deletes it.
+		// Whether an alias of a_quest holding a_ref made it: one that creates its reference, or any alias of a radiant whose
+		// script places its actors (RadiantSync::PlacesByScript: Nuka-World's cache jobs) holding an actor made at runtime.
+		bool MadeByAlias(std::uint16_t a_fillType, std::uint32_t a_quest, std::uint32_t a_ref)
+		{
+			return a_fillType == QuestActors::FILL_CREATED || (Protocol::IsSpawnRef(a_ref) && RadiantSync::PlacesByScript(a_quest));
+		}
+
+		// The quests whose own start made our NPC (an alias of theirs that creates its reference holds it, or a radiant's
+		// that places its actors by script: MadeByAlias), to a_fn(quest id). An alias the quest's script forced onto it, or
+		// that its conditions filled with it, doesn't count otherwise: the NPC is some other quest's, or a settler's, and
+		// that quest's stop never deletes it.
 		template <class Fn>
 		void ForCreators(RE::Actor* a_actor, Fn&& a_fn)
 		{
@@ -1014,7 +1022,8 @@ namespace Spawns
 			}
 			const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
 			for (const auto& entry : aliases->aliasArray) {
-				if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest && static_cast<std::uint16_t>(entry.alias->fillType) == QuestActors::FILL_CREATED) {
+				if (entry.quest && entry.alias && entry.alias->owningQuest == entry.quest &&
+					MadeByAlias(static_cast<std::uint16_t>(entry.alias->fillType), entry.quest->GetFormID(), a_actor->GetFormID())) {
 					a_fn(entry.quest->GetFormID());
 				}
 			}
@@ -1174,8 +1183,9 @@ namespace Spawns
 		void GatherRunActors(std::uint32_t a_quest, std::vector<Removal>& a_out)
 		{
 			if (const auto form = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest)) {
+				const bool placed = RadiantSync::PlacesByScript(a_quest);
 				for (const auto alias : form->aliases) {
-					if (!alias || alias->fillType != QuestActors::FILL_CREATED) {
+					if (!alias || (alias->fillType != QuestActors::FILL_CREATED && !placed)) {
 						continue;
 					}
 					const char* type = alias->QType().c_str();
@@ -1183,7 +1193,8 @@ namespace Spawns
 						continue;
 					}
 					const auto ref = form->GetAliasedRef(alias->aliasID).get();
-					if (const auto actor = ref ? ref->As<RE::Actor>() : nullptr) {
+					const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+					if (actor && MadeByAlias(static_cast<std::uint16_t>(alias->fillType), a_quest, actor->GetFormID())) {
 						a_out.push_back({ actor->GetHandle(), a_quest });
 					}
 				}

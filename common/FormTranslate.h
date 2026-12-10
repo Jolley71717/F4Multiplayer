@@ -323,6 +323,12 @@ namespace FormTranslate
 					a_ctx.changed = true;
 				}
 			}
+			// A cache job's enemy faction the other side lacks: none (the receiver's game keeps its own).
+			if (a_msg.enemyFaction != 0 && !a_ctx.Key(a_msg.enemyFaction)) {
+				a_msg.enemyFaction = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
 			return true;
 		}
 
