@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T07:06:15+00:00",
+ "updated": "2026-12-10T07:14:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2426,6 +2426,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 466
+  },
+  {
+   "id": "ce5yi",
+   "title": "A power armor loan ends, and the borrower is sent out, when the lender walks away from where the frame was parked",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Found in the 3-player photo tour"
   },
   {
    "id": "celo",
@@ -6238,6 +6246,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "vxdd0",
+   "title": "Stuck in power armor: a borrower's copy of the frame is disabled under them when the loan ends, and they can't get out",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Found in the 3-player photo tour; player soft-locked in PA"
   },
   {
    "id": "vxfv",
