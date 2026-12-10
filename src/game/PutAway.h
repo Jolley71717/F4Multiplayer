@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -199,6 +201,442 @@ namespace PutAway
 
 		std::unordered_map<std::uint32_t, Entry>       kept;
 		std::unordered_map<std::uint32_t, std::size_t> counted;
+		std::uint64_t                                  round = 0;
+	};
+
+	// ---- Our own settlers made at run time, at the host's settlements ------------------------------------------------
+	//
+	// A settler a game makes at run time (a beacon's recruit: WorkshopParentScript.CreateActor places a WorkshopNPC at the
+	// settlement's spawn marker and AddActorToWorkshop links it to the workbench; a quest's: the Castle siege's 10 makes its
+	// Defenders and makes them the Castle's settlers, MinRecruit09's refugees at its 400) exists in that game alone. At a
+	// settlement the host owns the host's world is the session's: the host's game makes the recruits there, and shares each as
+	// a settler spawn (SettlerSpawns.h), a copy in every friend's game that its workshop mode commands by request. A friend's
+	// game makes its own as well (its own save's beacon there, its own run of a quest stage that recruits), and those stood
+	// beside the host's copies: two sets of the Castle's Defenders, a recruit of the friend's own world in a settlement the
+	// host's figures count without it.
+	//
+	// So in a friend's game, while the pieces are put away (Active), each settler our game made at run time that is linked to
+	// one of the host's settlements is put away too, for the session: disabled (an actor's 3D culled would still think, talk
+	// and be shot). Its own world gets it back: shown again (enabled) when the session ends, the host's game goes, the
+	// settlement stops being the host's or the switch is turned off. Nothing is deleted, moved or unlinked.
+	//
+	// **No save may ever hold one we disabled.** A save writes a reference's form flags, the disabled flag among them. A
+	// reference the engine keeps in memory is reached before every save: its flag is cleared for the save and set again once
+	// it is written (BeforeSave, AfterSave, as SaveGuard does with the temporary flag). A temporary reference is not kept: when
+	// its cell unloads, its state goes into the cell's saved changes, out of reach, and our handle to it dies. So only a
+	// settler that cannot be unloaded while we hold it is ever put away: one with the persistent flag (a persistent reference
+	// stays in memory wherever it is), in an attached cell (SettlerFacts). And it is let go (shown again) the moment either
+	// stops: checked every frame (Keep), and at its cell's pre-detach event, before the cell can go, its flag is cleared at
+	// once (Detaching) and it is let go at the next frame. So while it is disabled by us it is persistent, in an attached cell,
+	// and reachable before a save; two guards would have to fail together for a save to hold it disabled. A temporary settler
+	// (a beacon's recruit may be one: CreateActor places it without forcing it persistent) is left standing, as before:
+	// logged, for the rig to see how many.
+	//
+	// **Only our own disable is undone.** The engine's Actor::Disable queues the disable (the flag is set a moment later), and
+	// a game script may disable a settler we hold for its own reasons. Each entry says whether the disable is still ours: a
+	// Disable call on it by anyone but us (Actor's vtable slot, hooked, and the script's and console's entry points, watched
+	// ahead of their already-disabled check: GameDisabled) makes it the game's, and it is then never
+	// enabled by us, nor cleared for a save. A script that enables it again (seen as the flag off after it was on) hands it
+	// back: we put it away again, ours once more.
+	//
+	// **A disable that lands after we let go is undone too.** One let go while our queued disable has not landed yet stays in
+	// the book (releasing: still covered by BeforeSave and Detaching) and is enabled once the flag comes on (Landed, checked
+	// before every frame). One whose disable never lands stays in the book until the next load: whenever it lands, it is
+	// still ours to clear for a save and to enable.
+	//
+	// **A disable of the game's queued just before ours is never claimed.** Actor's Disable only queues the disable, so the
+	// flag may still be off for a moment after the game's call. The hook notes every Disable of the game's on our runtime
+	// actors, held or not (WorkshopSync keeps the time of each); a look passes it to Judge (a_gameDisabling), which then
+	// neither puts that settler away nor puts it away again until the flag has come on (the game's) or the note has aged out.
+	//
+	// Which one counts is the same test the host's game shares one by (SettlerSpawns::BenchToName), read on our own: linked as
+	// a workshop's own to the workbench, alive, commandable, no robot, not our player's companion. A plugin's settler is the
+	// same in every game (NpcSync runs it); our copies of a friend's spawns and pieces are theirs.
+	// Whether a name the engine's string pool gave back is a_want, in any case (the pool keeps the first spelling it saw).
+	[[nodiscard]] inline bool SameNameAnyCase(std::string_view a_name, std::string_view a_want)
+	{
+		return a_name.size() == a_want.size() && std::ranges::equal(a_name, a_want, [](char a_left, char a_right) {
+			const auto lower = [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; };
+			return lower(a_left) == lower(a_right);
+		});
+	}
+
+	// The references a link chain names after a_start (DisableLinkChain's: a_next(ref) is ref's link by the keyword), in order,
+	// each once: stops at the chain's end, at a reference noted already or after a_most. As the engine's worker (+11548A0),
+	// which never notes the start: a loop back to it disables the start too, so it is noted then.
+	template <class Ref, class Next>
+	[[nodiscard]] std::vector<Ref> LinkChainAfter(Ref a_start, Next a_next, std::size_t a_most)
+	{
+		std::vector<Ref> out;
+		if (!a_start) {
+			return out;
+		}
+		for (auto next = a_next(a_start); next && out.size() < a_most && std::ranges::find(out, next) == out.end(); next = a_next(next)) {
+			out.push_back(next);
+		}
+		return out;
+	}
+
+	struct SettlerFacts
+	{
+		bool          runtime = false;      // made at run time (0xFF......): a plugin's settler is every game's (NpcSync)
+		bool          theirs = false;       // our copy of a friend's spawn (the host's settler among them) or piece, or a stand-in
+		std::uint32_t bench = 0;            // the workbench it is linked to as a workshop's own (WorkshopItemKeyword), 0: none
+		bool          hostOwns = false;     // ...which is one of the host's settlements (the host's game said so)
+		bool          alive = false;
+		bool          companion = false;    // our player's companion: the companion handling's, never put away
+		bool          commandable = false;  // our workshop mode would offer Command on it (no turret, brahmin or other creature)
+		bool          built = false;        // a robot: a piece workshop mode builds (the pieces' rule, BuiltWalk)
+		bool          persistent = false;   // the reference's persistent flag: kept in memory wherever it is
+		bool          attached = false;     // its cell is attached now
+	};
+
+	// Whether the actor is one of our own settlers at one of the host's settlements, whatever its reference's kind.
+	[[nodiscard]] constexpr bool SettlerOfHost(const SettlerFacts& a_facts)
+	{
+		return a_facts.runtime && !a_facts.theirs && a_facts.bench != 0 && a_facts.hostOwns && a_facts.alive && !a_facts.companion && a_facts.commandable &&
+		       !a_facts.built;
+	}
+
+	// Whether it may be put away now: one of them (SettlerOfHost), and a reference that can't be unloaded while we hold it.
+	[[nodiscard]] constexpr bool SettlerEligible(const SettlerFacts& a_facts)
+	{
+		return SettlerOfHost(a_facts) && a_facts.persistent && a_facts.attached;
+	}
+
+	// What the frame's guard does with one we hold.
+	enum class SettlerKeep : std::uint8_t
+	{
+		kKeep,     // persistent and attached: held
+		kRelease,  // no longer persistent, or its cell not attached (or about to detach): let go now, before it can be unloaded
+		kForget,   // gone (deleted, or no such reference any more): nothing to show
+	};
+
+	[[nodiscard]] constexpr SettlerKeep Keep(bool a_exists, bool a_deleted, bool a_persistent, bool a_attached)
+	{
+		if (!a_exists || a_deleted) {
+			return SettlerKeep::kForget;
+		}
+		return a_persistent && a_attached ? SettlerKeep::kKeep : SettlerKeep::kRelease;
+	}
+
+	// What a look does with an eligible settler.
+	enum class SettlerDo : std::uint8_t
+	{
+		kNone,     // put away already (or ours on its way), or switched off by its own game (never ours to switch on)
+		kPutAway,  // disable it now: it is ours to show again
+		kAgain,    // a script of its own enabled it after us (or our disable never landed): disabled again, ours
+		kWait,     // busy (our player talks to it or commands it, or it fights): not now, at a later look
+	};
+
+	struct SettlerRelease
+	{
+		std::uint32_t ref = 0;
+		std::uint32_t bench = 0;
+		bool          enable = false;       // the disable is ours: switch it on. False: the game's own disable since, left as it is
+		bool          flagCleared = false;  // we cleared its flag by hand (a save being written, its cell detaching): set it back
+		                                    // first, so the engine's Enable sees it disabled and undoes the rest of the disable
+	};
+
+	class Settlers
+	{
+	public:
+		// At most this many at once (a large settlement has twenty-odd, and the host owns a few dozen settlements at most).
+		static constexpr std::size_t MAX = 512;
+		// Looks (half a second each) our queued disable may take to land before it is asked again.
+		static constexpr std::uint32_t PENDING_LOOKS = 6;
+
+		void Begin()
+		{
+			++round;
+		}
+
+		// An eligible settler found this round (SettlerEligible), at a_bench. a_disabled: its disabled flag now; a_busy: our
+		// player talks to it or commands it, or it is in a fight (never taken out of one); a_gameDisabling: the game called
+		// Disable on it lately and the flag has not come on yet (its disable is queued: the game's, never ours to claim).
+		SettlerDo Judge(std::uint32_t a_ref, std::uint32_t a_bench, bool a_disabled, bool a_busy, bool a_gameDisabling = false)
+		{
+			if (const auto it = kept.find(a_ref); it != kept.end()) {
+				auto& entry = it->second;
+				if (entry.releasing) {
+					return SettlerDo::kNone;  // let go while our disable was queued: enabled once it lands (Landed)
+				}
+				entry.bench = a_bench;
+				entry.seen = round;
+				if (std::ranges::find(detached, a_ref) != detached.end()) {
+					return SettlerDo::kNone;  // its cell is detaching: the guard lets it go
+				}
+				if (a_disabled) {
+					entry.off = true;
+					entry.pendingLooks = 0;
+					return SettlerDo::kNone;
+				}
+				if (!entry.off && ++entry.pendingLooks < PENDING_LOOKS) {
+					return SettlerDo::kNone;  // a disable is queued (ours, or the game's since): it lands in a moment
+				}
+				if (a_gameDisabling) {
+					return SettlerDo::kNone;  // the game's own disable is queued: never put away again as ours
+				}
+				// Enabled after it was off (a script of its own), or our disable never landed: put away again, ours.
+				if (a_busy) {
+					return SettlerDo::kWait;
+				}
+				entry.ours = true;
+				entry.off = false;
+				entry.pendingLooks = 0;
+				return SettlerDo::kAgain;
+			}
+			if (a_disabled || a_gameDisabling) {
+				return SettlerDo::kNone;  // its own game switched it off (or is about to): it switches it on, not us
+			}
+			if (a_busy || kept.size() >= MAX) {
+				return SettlerDo::kWait;
+			}
+			kept.emplace(a_ref, Entry{ .bench = a_bench, .seen = round });
+			return SettlerDo::kPutAway;
+		}
+
+		// Someone other than us called the engine's Disable on one we hold (the hook): the disable is the game's from now on.
+		// True when we held it.
+		bool GameDisabled(std::uint32_t a_ref)
+		{
+			const auto it = kept.find(a_ref);
+			if (it == kept.end()) {
+				return false;
+			}
+			it->second.ours = false;
+			return true;
+		}
+
+		// One let go now (the guard: Keep said so, or a round's End, or All), with what to do; none when we don't hold it, or
+		// when our disable of it is still queued (not landed): it is then let go once it lands (Landed), so a disable landing
+		// after we let go is never left behind.
+		std::optional<SettlerRelease> Drop(std::uint32_t a_ref)
+		{
+			const auto it = kept.find(a_ref);
+			if (it == kept.end()) {
+				return std::nullopt;
+			}
+			std::erase(detached, a_ref);
+			auto& entry = it->second;
+			if (entry.releasing) {
+				return std::nullopt;
+			}
+			if (entry.ours && !entry.off) {
+				entry.releasing = true;
+				entry.pendingLooks = 0;
+				return std::nullopt;
+			}
+			auto out = ReleaseOf(it->first, entry);
+			kept.erase(it);
+			return out;
+		}
+
+		// Every frame while any is let go with our disable still queued (Releasing): each one that landed is let go now (to be
+		// enabled). One that has not landed stays, however long: a disable landing late is still undone, and BeforeSave still
+		// covers it meanwhile. Only a load (Forget) drops it. a_engine as for BeforeSave.
+		template <class Engine>
+		std::vector<SettlerRelease> Landed(Engine& a_engine)
+		{
+			std::vector<SettlerRelease> out;
+			for (const auto ref : Refs()) {
+				auto& entry = kept.at(ref);
+				if (!entry.releasing) {
+					continue;
+				}
+				const bool cleared = std::ranges::find(savedShown, ref) != savedShown.end() || std::ranges::find(detachedCleared, ref) != detachedCleared.end();
+				if (a_engine.Disabled(ref) || cleared) {
+					out.push_back(ReleaseOf(ref, entry));
+					kept.erase(ref);
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::size_t Releasing() const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(kept, [](const auto& a_entry) { return a_entry.second.releasing; }));
+		}
+
+		// The round is over (see Away::End): one goes back when its workbench is no longer the host's, or its workbench was
+		// read and no longer lists it as an eligible settler (moved, dead, a companion now, no longer persistent).
+		template <class Looked>
+		std::vector<SettlerRelease> End(const Looked& a_looked, const std::vector<std::uint32_t>& a_hosted)
+		{
+			std::vector<std::uint32_t> go;
+			for (const auto& [ref, entry] : kept) {
+				const bool hosted = std::ranges::binary_search(a_hosted, entry.bench);
+				const bool listed = entry.seen == round;
+				const bool looked = std::ranges::find(a_looked, entry.bench) != a_looked.end();
+				if (!hosted || (looked && !listed)) {
+					go.push_back(ref);
+				}
+			}
+			return DropAll(go);
+		}
+
+		// Every one, to be shown again (the session over, the switch off, the host's game gone).
+		std::vector<SettlerRelease> All()
+		{
+			auto out = DropAll(Refs());
+			counted.clear();
+			return out;
+		}
+
+		// The world they stood in is gone (a load): nothing to show again, the loaded save holds them as it was written (no
+		// save holds one we disabled).
+		void Forget()
+		{
+			kept.clear();
+			counted.clear();
+			savedShown.clear();
+			detached.clear();
+			detachedCleared.clear();
+		}
+
+		// A save is about to be written: every one whose disable is ours and is off now gets its flag cleared, so the save holds
+		// it standing. a_engine: Disabled(ref) and ClearDisabled(ref). How many.
+		template <class Engine>
+		std::size_t BeforeSave(Engine& a_engine)
+		{
+			savedShown.clear();
+			for (const auto ref : Refs()) {
+				if (kept.at(ref).ours && a_engine.Disabled(ref)) {
+					a_engine.ClearDisabled(ref);
+					savedShown.push_back(ref);
+				}
+			}
+			std::ranges::sort(savedShown);
+			return savedShown.size();
+		}
+
+		// The save is written: the flags cleared for it are set again, on those we still hold (ours or, a Disable of the game's
+		// meanwhile, the game's: off either way). One let go meanwhile had it set back by its release (flagCleared). a_engine:
+		// Disabled(ref) and SetDisabled(ref). How many.
+		template <class Engine>
+		std::size_t AfterSave(Engine& a_engine)
+		{
+			std::size_t set = 0;
+			for (const auto ref : savedShown) {
+				const auto it = kept.find(ref);
+				if (it != kept.end() && !a_engine.Disabled(ref)) {
+					a_engine.SetDisabled(ref);
+					++set;
+				}
+			}
+			savedShown.clear();
+			return set;
+		}
+
+		// A cell is about to detach (its pre-detach event, before it can unload): a_inCell are the ones we hold in it. Each whose
+		// disable is ours and is off now gets its flag cleared at once, so whatever the engine stores of it holds it standing;
+		// the frame's guard lets it go (Detached) and shows it properly. a_engine as for BeforeSave. How many.
+		template <class Engine>
+		std::size_t Detaching(const std::vector<std::uint32_t>& a_inCell, Engine& a_engine)
+		{
+			std::size_t cleared = 0;
+			for (const auto ref : a_inCell) {
+				const auto it = kept.find(ref);
+				if (it == kept.end() || std::ranges::find(detached, ref) != detached.end()) {
+					continue;
+				}
+				detached.push_back(ref);
+				if (it->second.ours && a_engine.Disabled(ref)) {
+					a_engine.ClearDisabled(ref);
+					detachedCleared.push_back(ref);
+					++cleared;
+				}
+			}
+			return cleared;
+		}
+
+		// Those whose cell began to detach, to be let go at once (Drop each).
+		[[nodiscard]] std::vector<std::uint32_t> Detached() const
+		{
+			auto out = detached;
+			std::ranges::sort(out);
+			return out;
+		}
+
+		// The ones we hold, ascending (the frame's guard).
+		[[nodiscard]] std::vector<std::uint32_t> Refs() const
+		{
+			std::vector<std::uint32_t> out;
+			out.reserve(kept.size());
+			for (const auto& [ref, entry] : kept) {
+				out.push_back(ref);
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
+		[[nodiscard]] bool        Has(std::uint32_t a_ref) const { return kept.contains(a_ref); }
+		[[nodiscard]] bool        Ours(std::uint32_t a_ref) const { return kept.contains(a_ref) && kept.at(a_ref).ours; }
+		[[nodiscard]] std::size_t Size() const { return kept.size(); }
+
+		[[nodiscard]] std::size_t At(std::uint32_t a_bench) const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(kept, [&](const auto& a_entry) { return a_entry.second.bench == a_bench; }));
+		}
+
+		// The workbenches whose count differs from the last time this was asked, with the count (one log line each).
+		std::vector<std::pair<std::uint32_t, std::size_t>> Changed()
+		{
+			std::vector<std::pair<std::uint32_t, std::size_t>> out;
+			std::unordered_map<std::uint32_t, std::size_t>     now;
+			for (const auto& [ref, entry] : kept) {
+				++now[entry.bench];
+			}
+			for (const auto& [bench, count] : now) {
+				if (!counted.contains(bench) || counted[bench] != count) {
+					out.emplace_back(bench, count);
+				}
+			}
+			for (const auto& [bench, count] : counted) {
+				if (!now.contains(bench)) {
+					out.emplace_back(bench, 0);
+				}
+			}
+			counted = std::move(now);
+			std::ranges::sort(out);
+			return out;
+		}
+
+	private:
+		struct Entry
+		{
+			std::uint32_t bench = 0;
+			std::uint64_t seen = 0;
+			bool          ours = true;   // the disable is ours (no Disable call by the game on it since)
+			bool          off = false;   // seen disabled since our last disable (ours landed)
+			bool          releasing = false;  // let go while our disable was still queued: enabled once it lands (Landed)
+			std::uint32_t pendingLooks = 0;
+		};
+
+		std::vector<SettlerRelease> DropAll(std::vector<std::uint32_t> a_refs)
+		{
+			std::ranges::sort(a_refs);
+			std::vector<SettlerRelease> out;
+			for (const auto ref : a_refs) {
+				if (auto one = Drop(ref)) {
+					out.push_back(*one);
+				}
+			}
+			return out;
+		}
+
+		SettlerRelease ReleaseOf(std::uint32_t a_ref, const Entry& a_entry)
+		{
+			std::erase(detached, a_ref);
+			const bool flagCleared = (std::erase(savedShown, a_ref) + std::erase(detachedCleared, a_ref)) > 0;
+			return { a_ref, a_entry.bench, a_entry.ours, flagCleared };
+		}
+
+		std::unordered_map<std::uint32_t, Entry>       kept;
+		std::unordered_map<std::uint32_t, std::size_t> counted;
+		std::vector<std::uint32_t>                     savedShown;  // cleared for the save being written (BeforeSave)
+		std::vector<std::uint32_t>                     detached;         // their cell began to detach: let go at the guard
+		std::vector<std::uint32_t>                     detachedCleared;  // ...whose flag we cleared then
 		std::uint64_t                                  round = 0;
 	};
 }
