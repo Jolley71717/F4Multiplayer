@@ -1882,13 +1882,19 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
   onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
   The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
-  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one whose owner has loaded a save since our copy
-  began, while our copy was paid (`ReloadMarks`, marked by `OnPlayerReloaded`, dropped as the copy ends): their load from
-  before the 150 with no record of the run, its trigger rolling it again under a new number without the 150 when they next
-  come to a giver, however much later, whose later 150 would pay this player again. An event, not a time. Without a load
-  of theirs since the copy began (the rig's race) it restarts. The price, accepted: an owner who loads a save from after
-  the old run's 150 and rolls a really new run of the quest before our copy has stopped has that one run turned down here,
-  final for that run alone, rather than a reward paid twice. Our own run is left to the game: by the jobs' scripts, one finished at its
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one from an owner whose load lost the record of our copy's run,
+  while our copy was paid (`ReloadMarks`): their load from before the run, its trigger rolling it again under a new
+  number without the 150 when they next come to a giver, however much later, whose later 150 would pay this player again.
+  An event, not a time. The owner's load marks the copy (`OnPlayerReloaded`); their sending the same run again under its
+  own number clears the mark, since their save kept the record and no re-roll of it can come (the usual death and
+  reload), as does a send of it in the grace just before the word of the load; the copy's end drops it. All of that is
+  decided in `ReloadMarks`, which the tests drive. Without such a load (the rig's race, or a reload that kept the run) it
+  restarts. The price, accepted: an owner who loads a save without the run (one from after its 255) and rolls a really
+  new run of the quest has that one run turned down here, final for that run alone, rather than a reward paid twice.
+  A paid copy their load let go and never sent again stands for a run their game no longer has: its 255 never comes,
+  and with its objectives done it isn't hollow, so it would hold its giver busy. Once the re-send window
+  (`RELOAD_GRACE`) has passed it is stopped (`OrphanDue`), and its mark is kept as a tomb, so their next new run of the
+  quest is turned down as the copy's would have been (`TurnsDown`), once. Our own run is left to the game: by the jobs' scripts, one finished at its
   150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
   console stops nothing (rig, at the second test).
   Known limits:

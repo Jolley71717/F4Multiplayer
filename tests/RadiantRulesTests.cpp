@@ -3349,62 +3349,109 @@ TEST("radiants: the owner's next cache job run with the same fills is never join
 	CHECK(!PaidAlready(*FamilyOf(TRIGGERED_FILE, TRIGGERED[0]), paidHere, paidHere));
 }
 
-TEST("radiants: a superseding cache job start after the owner loaded a save since our copy began is turned down where the copy was paid; else it restarts")
+TEST("radiants: the reload marks: a load without the run's record marks the copy, the same run sent again clears it, and a paid marked copy turns down the re-roll")
 {
+	using namespace std::chrono_literals;
 	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
 	constexpr std::uint32_t          QUEST = 0x0401B170;
+	constexpr auto                   GRACE = 3s;
+	const ReloadMarks::Time          t0{};
 	const Run                        older{ 1, 4 };
 	const Run                        newer{ 1, 5 };
 	const std::vector<Run>           here{ older };
 	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
 	const std::vector<std::uint16_t> rolledAgain{ 0, 10 };  // their trigger's roll after the load: no 150
+	const auto                       verdict = [&](const ReloadMarks& a_marks, const std::vector<std::uint16_t>& a_doneHere) {
+		return SupersededBy(cache, here, false, newer, a_doneHere, rolledAgain, a_marks.ReloadedSince(QUEST, newer.origin, here));
+	};
 
-	// A reload, then the re-roll much later (as they come to a giver): the mark holds however long it takes. Our copy was
-	// paid: turned down (the copy stopped, the run refused), never started for their later 150 to pay again.
+	// A load without the run's record (no re-send), then the re-roll much later (as they come to a giver): the mark holds
+	// however long it takes. Our copy was paid: turned down, never started for their later 150 to pay again.
 	{
 		ReloadMarks marks;
-		marks.Track(QUEST, older);
-		CHECK(!marks.ReloadedSince(QUEST, 1));
-		marks.Reloaded(1);
-		marks.Track(QUEST, older);  // looked at again, frame after frame: the mark stays
-		CHECK(marks.ReloadedSince(QUEST, 1));
-		CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) == Superseded::kPaid);
+		marks.Followed(QUEST, older);
+		marks.Sent(QUEST, older, t0);
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		marks.Followed(QUEST, older);  // looked at again, frame after frame: the mark stays
+		CHECK(marks.ReloadedSince(QUEST, 1, here));
+		CHECK(verdict(marks, paidHere) == Superseded::kPaid);
 		// Another player's load marks nothing of player 1's copy.
 		ReloadMarks other;
-		other.Track(QUEST, older);
-		other.Reloaded(3);
-		CHECK(!other.ReloadedSince(QUEST, 1));
+		other.Followed(QUEST, older);
+		other.Reloaded(3, t0 + 60s, GRACE);
+		CHECK(!other.ReloadedSince(QUEST, 1, here));
 	}
-	// No reload since the copy began (the rig's race): restarted.
+	// No load since the copy began (the rig's race): restarted.
 	{
 		ReloadMarks marks;
-		marks.Track(QUEST, older);
-		CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) == Superseded::kRestart);
+		marks.Followed(QUEST, older);
+		CHECK(verdict(marks, paidHere) == Superseded::kRestart);
 	}
-	// A reload with the copy's 150 not done: restarted (nothing paid here yet, so nothing paid twice).
+	// A load with the copy's 150 not done: restarted (nothing paid here yet, so nothing paid twice).
 	{
 		ReloadMarks marks;
-		marks.Track(QUEST, older);
-		marks.Reloaded(1);
-		CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) ==
-			  Superseded::kRestart);
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(verdict(marks, std::vector<std::uint16_t>{ 0, 10, 11 }) == Superseded::kRestart);
 	}
-	// A reload, then the copy ends, then a new run: it starts (the mark went with the copy; a new copy begins unmarked).
+	// The common case: they die in the fight and load a save that holds the run. It is sent again under its own number
+	// (taken back here): their save kept its record, so no re-roll can come, and the mark is cleared. Their 150, their
+	// 255, and the next run rolled at once (the race): restarted, not turned down.
 	{
 		ReloadMarks marks;
-		marks.Track(QUEST, older);
-		marks.Reloaded(1);
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(marks.ReloadedSince(QUEST, 1, here));
+		marks.Sent(QUEST, older, t0 + 62s);
+		marks.Followed(QUEST, older);  // followed again (kTake): stays cleared
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		CHECK(verdict(marks, paidHere) == Superseded::kRestart);
+		// A new run's send clears nothing (that is the superseding start itself).
+		ReloadMarks other;
+		other.Followed(QUEST, older);
+		other.Reloaded(1, t0 + 60s, GRACE);
+		other.Sent(QUEST, newer, t0 + 62s);
+		CHECK(other.ReloadedSince(QUEST, 1, here));
+	}
+	// Their send from that load can come before the word of it: a send of the run within the grace before the word marks
+	// nothing; an older one doesn't count.
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Sent(QUEST, older, t0 + 59s);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		ReloadMarks late;
+		late.Followed(QUEST, older);
+		late.Sent(QUEST, older, t0 + 50s);
+		late.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(late.ReloadedSince(QUEST, 1, here));
+	}
+	// A mark counts only for a run our copy stands for (a stale mark of an old copy, the new one begun between two looks).
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(!marks.ReloadedSince(QUEST, 1, std::vector<Run>{ Run{ 1, 3 } }));
+	}
+	// A load, then the copy ends, then a new run: it starts (the mark went with the copy; a new copy begins unmarked).
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
 		marks.Prune([](std::uint32_t) { return false; });  // the copy stopped here
 		CHECK(marks.Size() == 0);
-		CHECK(!marks.ReloadedSince(QUEST, 1));
-		marks.Track(QUEST, newer);
-		CHECK(!marks.ReloadedSince(QUEST, 1));
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		marks.Followed(QUEST, newer);
+		CHECK(!marks.ReloadedSince(QUEST, 1, std::vector<Run>{ newer }));
+		CHECK(!marks.TurnsDown(QUEST, Run{ 1, 6 }));  // an ended copy leaves no tomb
 		// ... and a new copy of the quest begun before the old one's mark was dropped starts unmarked too.
 		ReloadMarks again;
-		again.Track(QUEST, older);
-		again.Reloaded(1);
-		again.Track(QUEST, newer);
-		CHECK(!again.ReloadedSince(QUEST, 1));
+		again.Followed(QUEST, older);
+		again.Reloaded(1, t0 + 60s, GRACE);
+		again.Followed(QUEST, newer);
+		CHECK(!again.ReloadedSince(QUEST, 1, std::vector<Run>{ newer }));
 		again.Ended(QUEST);
 		CHECK(again.Size() == 0);
 	}
@@ -3412,6 +3459,55 @@ TEST("radiants: a superseding cache job start after the owner loaded a save sinc
 	CHECK(SupersededBy(cache, here, true, newer, paidHere, rolledAgain, true) == Superseded::kNo);
 }
 
+TEST("radiants: a paid copy its owner's load let go, never sent again, is stopped after the re-send window, and their re-roll of it turned down once")
+{
+	using namespace std::chrono_literals;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr auto          GRACE = 3s;
+	const ReloadMarks::Time t0{};
+	const Run               older{ 1, 4 };
+
+	ReloadMarks marks;
+	marks.Followed(QUEST, older);
+	marks.Reloaded(1, t0, GRACE);
+	CHECK(!marks.OrphanDue(QUEST, false, true, t0 + 2s, GRACE));  // within the re-send window
+	CHECK(!marks.OrphanDue(QUEST, true, true, t0 + 10s, GRACE));  // followed still (sent again, or kept through the load)
+	CHECK(!marks.OrphanDue(QUEST, false, false, t0 + 10s, GRACE));  // not paid: the hollow sweep's, or their next start's
+	CHECK(marks.OrphanDue(QUEST, false, true, t0 + 3s, GRACE));
+	marks.Orphaned(QUEST);
+	CHECK(marks.Size() == 0);
+	CHECK(marks.Tombs() == 1);
+	marks.Ended(QUEST);  // the stop's end sweep keeps the tomb
+	marks.Prune([](std::uint32_t) { return false; });
+	CHECK(marks.Tombs() == 1);
+	CHECK(!marks.TurnsDown(QUEST, Run{ 2, 9 }));  // another player's run starts
+	CHECK(!marks.TurnsDown(0x0402191C, Run{ 1, 5 }));  // another quest's
+	CHECK(marks.TurnsDown(QUEST, Run{ 1, 5 }));     // the re-roll: turned down, once
+	CHECK(!marks.TurnsDown(QUEST, Run{ 1, 6 }));    // their run after that starts as any
+	CHECK(marks.Tombs() == 0);
+
+	// A copy whose 150 isn't done is never an orphan of this kind, nor one never marked.
+	ReloadMarks unmarked;
+	unmarked.Followed(QUEST, older);
+	CHECK(!unmarked.OrphanDue(QUEST, false, true, t0 + 10s, GRACE));
+
+	// Their late re-send of the old run (the save had it) clears the tomb: their next run starts.
+	ReloadMarks late;
+	late.Followed(QUEST, older);
+	late.Reloaded(1, t0, GRACE);
+	late.Orphaned(QUEST);
+	late.Sent(QUEST, older, t0 + 5s);
+	CHECK(late.Tombs() == 0);
+	CHECK(!late.TurnsDown(QUEST, Run{ 1, 5 }));
+
+	// Our load or the session's end clears it all.
+	ReloadMarks cleared;
+	cleared.Followed(QUEST, older);
+	cleared.Reloaded(1, t0, GRACE);
+	cleared.Orphaned(QUEST);
+	cleared.Clear();
+	CHECK(!cleared.TurnsDown(QUEST, Run{ 1, 5 }));
+}
 TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a next run started between two looks gets its own")
 {
 	using Time = ShutStops::Time;

@@ -1421,8 +1421,8 @@ namespace RadiantSync
 		std::optional<Run> FollowedRunOf(std::uint32_t a_quest);           // below
 
 		RadiantRules::ShutStops shutStops;
-		RadiantRules::ReloadMarks reloadMarks;  // whether each copy's owner loaded a save since it began (RadiantRules::PaidAlready)
-		std::uint32_t           shutStopped = 0, shutStoppedDirect = 0, supersededStopped = 0;
+		RadiantRules::ReloadMarks reloadMarks;  // whether each copy's owner loaded a save that lost its run (RadiantRules::PaidAlready)
+		std::uint32_t           shutStopped = 0, shutStoppedDirect = 0, supersededStopped = 0, orphansStopped = 0, orphanRerollsDeclined = 0;
 
 		// The runs our copy of the quest stands for (RadiantRules::SupersedesOld): the book's, and the one followed here
 		// (kept by the follower when the book no longer shares it).
@@ -1460,7 +1460,7 @@ namespace RadiantSync
 				}
 				const bool running = quest->data.flags & QUEST_RUNNING;
 				if (running && family->paid != RadiantRules::NO_STAGE) {
-					reloadMarks.Track(id, *run);  // the copy's mark, begun as it is first followed
+					reloadMarks.Followed(id, *run);  // the copy's mark, begun as it is first followed
 				}
 				if (!RadiantRules::StopsAtShutdown(*family, FollowsRun(id), QuestStageLayout::Done(quest), running)) {
 					continue;
@@ -1514,6 +1514,31 @@ namespace RadiantSync
 				stop.offStage != RadiantRules::NO_STAGE && !std::ranges::contains(done, stop.offStage) ? std::format("its trigger was never turned off (no {}): no {}", stop.offStage, stop.rearmStage) :
 				                                                                              std::format("its {} done already", stop.rearmStage));
 			triggerStops.push_back(std::move(stop));
+		}
+
+		// A paid copy that its owner's load let go, never sent again (RadiantRules::ReloadMarks, Orphaned): stopped, so it
+		// doesn't hold its giver busy, and its owner's re-roll of it turned down when it comes (TurnsDown).
+		void OrphanFrame(Clock::time_point a_now)
+		{
+			std::vector<std::uint32_t> due;
+			for (const auto& mark : reloadMarks.Marks()) {
+				const auto family = FamilyOf(mark.quest);
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(mark.quest);
+				if (!family || !quest || OursRun(mark.quest)) {
+					continue;
+				}
+				const bool paid = std::ranges::contains(QuestStageLayout::Done(quest), family->paid);
+				if (reloadMarks.OrphanDue(mark.quest, followed.Follows(mark.quest), paid, a_now, RadiantRules::RELOAD_GRACE)) {
+					due.push_back(mark.quest);
+				}
+			}
+			for (const auto id : due) {
+				const auto run = std::ranges::find(reloadMarks.Marks(), id, &RadiantRules::ReloadMarks::Mark::quest)->run;
+				reloadMarks.Orphaned(id);
+				++orphansStopped;
+				StopTriggered(RE::TESForm::GetFormByID<RE::TESQuest>(id),
+					std::format("player {}'s run {} of it, paid here, is gone from their game (they loaded a save without it and never sent it again); their next new run of it is turned down", run.origin, run.serial));
+			}
 		}
 
 		// Whether a run of the family (or the Brotherhood's) other than a_except holds DLC01PlayerOnRadiant here
@@ -2693,6 +2718,7 @@ namespace RadiantSync
 			if (!quest || !Official::IsOfficialForm(quest)) {
 				return;
 			}
+			reloadMarks.Sent(a_start.quest, run, Clock::now());  // the same run sent again: their save kept it (RadiantRules::ReloadMarks)
 			const auto entry = RadiantSync::EntryOf(quest);
 			if (entry && !RadiantRules::Joins(*entry, hosting)) {
 				Decline(a_start.quest, run, "a settlement attack is the host's to share, and this game hosts");
@@ -2700,6 +2726,11 @@ namespace RadiantSync
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
 			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			if (answer == Answer::kStart && reloadMarks.TurnsDown(a_start.quest, run)) {
+				++orphanRerollsDeclined;
+				Decline(a_start.quest, run, "its reward was paid here for their run of it that their load lost (this is its re-roll)");
+				return;
+			}
 			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
 			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
 			if (answer == Answer::kStart || answer == Answer::kCompare) {
@@ -2767,15 +2798,16 @@ namespace RadiantSync
 					// and the old run's 255 would stop the copy standing for the new one). Stopped (its 255 first, where due)
 					// and theirs started after; or, where the copy here was paid already and the new start was paid too (the same
 					// run under a new number, finished), stopped and theirs turned down, never paid twice.
-					const bool ownerReloaded = reloadMarks.ReloadedSince(a_start.quest, run.origin);
-					if (const auto superseded = RadiantRules::SupersededBy(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run,
+					const auto runsHere = RunsHere(a_start.quest);
+					const bool ownerReloaded = reloadMarks.ReloadedSince(a_start.quest, run.origin, runsHere);
+					if (const auto superseded = RadiantRules::SupersededBy(FamilyOf(a_start.quest), runsHere, OursRun(a_start.quest), run,
 							QuestStageLayout::Done(quest), a_start.stages, ownerReloaded);
 						superseded != RadiantRules::Superseded::kNo) {
 						++supersededStopped;
 						const auto why = std::format("our copy of player {}'s older run of it, over in their game", run.origin);
 						if (superseded == RadiantRules::Superseded::kPaid) {
 							StopTriggered(quest, why);
-							Decline(a_start.quest, run, ownerReloaded ? "its reward is paid here already, and their game has loaded a save since our copy began (its record of the run may be gone)" : "a run with its targets is finished here already (its reward paid)");
+							Decline(a_start.quest, run, ownerReloaded ? "its reward is paid here already, and their game loaded a save without our copy's run (this is its re-roll)" : "a run with its targets is finished here already (its reward paid)");
 						} else {
 							Replace(quest, a_start, run, why, StopsByTrigger(a_start.quest), false);
 						}
@@ -3645,7 +3677,7 @@ namespace RadiantSync
 			return;
 		}
 		OwnerGone(a_playerId, "loaded a save", RadiantRules::RELOAD_GRACE);
-		reloadMarks.Reloaded(a_playerId);  // a superseding cache job start of theirs from now on may be one their load lost the record of (RadiantRules::PaidAlready)
+		reloadMarks.Reloaded(a_playerId, Clock::now(), RadiantRules::RELOAD_GRACE);  // cleared as they send the run again (RadiantRules::ReloadMarks)
 		if (const auto shared = book.Shared(); !shared.empty()) {
 			REX::INFO("RadiantSync: player {} loaded a save; our runs going and the stages done here of the {} run(s) shared are sent again", a_playerId, shared.size());
 		}
@@ -3852,6 +3884,7 @@ namespace RadiantSync
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
 		ShutdownFrame(now, a_inSession && Spawns::StopsBooked());
+		OrphanFrame(now);
 		HeldFrame(now);
 		FactionFrame(now);
 		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
@@ -4172,7 +4205,7 @@ namespace RadiantSync
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
 				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
 		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionsRefused={} factionsMisread={} factionHolds={}; ", factionsWritten, factionStagesHeld,
-				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={} supersededStopped={}; ", shutStopped, shutStoppedDirect, supersededStopped) +
+				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={} supersededStopped={} orphansStopped={} orphanRerollsDeclined={}; ", shutStopped, shutStoppedDirect, supersededStopped, orphansStopped, orphanRerollsDeclined) +
 		       QuestStart::Describe();
 	}
 

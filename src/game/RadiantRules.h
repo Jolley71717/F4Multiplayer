@@ -2117,12 +2117,13 @@ namespace RadiantRules
 	// Whether a friend's new run that supersedes our copy (SupersedesOld) is turned down rather than started: the copy here
 	// has its family's paying stage done (a_doneHere: the cache jobs' 150, RewardPlayer), and either the new start has it
 	// done too (a_theirs: the same run sent again under a new number after their load, finished there) or the owner has
-	// loaded a save since our copy began (a_ownerReloaded: ReloadMarks). That second one is their load from before the 150
-	// with no record of the run: their trigger rolls it again under a new number without its 150 when they next come to a
-	// giver, however much later, and started here their later 150 would pay this player a second time. With no load of
-	// theirs since (the rig's race: their run stopped and the next rolled at once) a new run starts as any. The price: an
-	// owner who loads a save from after the old run's 150 and rolls a really new run of the quest before our copy stops has
-	// that one run turned down here (final for that run alone), never a reward paid twice.
+	// loaded a save that lost the record of our copy's run (a_ownerReloaded: ReloadMarks, marked by the load, cleared by
+	// their re-send of the same run). That second one is their load from before the run: their trigger rolls it again
+	// under a new number without its 150 when they next come to a giver, however much later, and started here their later
+	// 150 would pay this player a second time. With no such load (the rig's race: their run stopped and the next rolled at
+	// once; or a load whose save kept the run) a new run starts as any. The price: an owner who loads a save without the run
+	// (one from after its 255) and rolls a really new run of the quest has that one run turned down here (final for that
+	// run alone), never a reward paid twice.
 	inline bool PaidAlready(const TriggerFamily& a_family, std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs, bool a_ownerReloaded = false)
 	{
 		return a_family.paid != NO_STAGE && std::ranges::contains(a_doneHere, a_family.paid) && (std::ranges::contains(a_theirs, a_family.paid) || a_ownerReloaded);
@@ -2147,23 +2148,37 @@ namespace RadiantRules
 		}
 		return PaidAlready(*a_family, a_doneHere, a_theirs, a_ownerReloaded) ? Superseded::kPaid : Superseded::kRestart;
 	}
+
 	// For each copy here of a friend's run of a family that pays (TriggerFamily::paid), whether its owner has loaded a save
-	// since the copy began (PaidAlready): an event, not a time, since their trigger rolls the run again only as they next
-	// come to a giver. Tracked while the copy is followed (a new run of the quest starts a new mark), marked by their load
-	// (OnPlayerReloaded), dropped as the copy ends.
+	// that lost the record of the run (PaidAlready): their trigger rolls it again under a new number, without its 150, as
+	// they next come to a giver, however much later. An event, not a time. Every decision of what marks and what clears
+	// is here, RadiantSync passing on the events:
+	// - Followed: the copy stands for a run (a mark for it; another run of the quest begins a fresh one).
+	// - Reloaded: the owner's load marks each copy of theirs, but for one they sent again within a_grace before the word
+	//   of the load (their send from that load can come first: Followed::OwnerGone).
+	// - Sent: the owner sends the same run again under its own number: their save kept its record, so no re-roll of it
+	//   can come, and the mark is cleared.
+	// - Ended (or Prune): the copy is over, and its mark with it.
+	// - Orphaned: a marked copy that is followed no more (their load let it go), paid, and not sent again within a_grace
+	//   of the load stands for a run their game no longer has. Nothing else stops it (its owner's 255 never comes, and
+	//   with its objectives done it isn't hollow), and it would hold its giver busy: stopped, and its mark kept as a
+	//   tomb, so the owner's next new run of the quest (the re-roll, whose later 150 would pay this player again) is
+	//   turned down as it would have been with the copy running (TurnsDown). Their re-send of the old run clears it.
 	class ReloadMarks
 	{
 	public:
+		using Time = std::chrono::steady_clock::time_point;
+
 		struct Mark
 		{
 			std::uint32_t quest = 0;
 			Run           run;
-			bool          reloaded = false;  // the owner loaded a save since the copy began
+			bool          reloaded = false;  // the owner loaded a save since the copy began, and hasn't sent the run since
+			Time          reloadedAt{};      // when (the re-send window: Orphaned)
+			Time          sentAt{};          // the owner's last send of the run seen here
 		};
 
-		// The copy of the quest here stands for a_run (followed): a mark for it, kept as it is if it has one; another run's
-		// (a new copy of the quest) begun afresh.
-		void Track(std::uint32_t a_quest, const Run& a_run)
+		void Followed(std::uint32_t a_quest, const Run& a_run)
 		{
 			const auto it = std::ranges::find(marks, a_quest, &Mark::quest);
 			if (it == marks.end()) {
@@ -2173,17 +2188,25 @@ namespace RadiantRules
 			}
 		}
 
-		// A friend loaded a save: every copy of a run of theirs is marked.
-		void Reloaded(std::uint32_t a_player)
+		void Reloaded(std::uint32_t a_player, Time a_now, std::chrono::steady_clock::duration a_grace)
 		{
 			for (auto& mark : marks) {
-				if (mark.run.origin == a_player) {
+				if (mark.run.origin == a_player && !(mark.sentAt != Time{} && a_now - mark.sentAt < a_grace)) {
 					mark.reloaded = true;
+					mark.reloadedAt = a_now;
 				}
 			}
 		}
 
-		// The copy of the quest ended here.
+		void Sent(std::uint32_t a_quest, const Run& a_run, Time a_now)
+		{
+			if (const auto it = std::ranges::find(marks, a_quest, &Mark::quest); it != marks.end() && it->run == a_run) {
+				it->reloaded = false;
+				it->sentAt = a_now;
+			}
+			std::erase_if(tombs, [&](const Mark& a_tomb) { return a_tomb.quest == a_quest && a_tomb.run == a_run; });
+		}
+
 		void Ended(std::uint32_t a_quest) { std::erase_if(marks, [&](const Mark& a_mark) { return a_mark.quest == a_quest; }); }
 
 		// Marks kept while a_running(quest): the copy runs here still.
@@ -2193,18 +2216,55 @@ namespace RadiantRules
 			std::erase_if(marks, [&](const Mark& a_mark) { return !a_running(a_mark.quest); });
 		}
 
-		// Whether a_player, owner of the copy of the quest here, has loaded a save since it began.
-		[[nodiscard]] bool ReloadedSince(std::uint32_t a_quest, std::uint32_t a_player) const
+		// Whether the copy of the quest (standing for one of a_runsHere) is a_player's, marked by their load.
+		[[nodiscard]] bool ReloadedSince(std::uint32_t a_quest, std::uint32_t a_player, std::span<const Run> a_runsHere) const
 		{
 			const auto it = std::ranges::find(marks, a_quest, &Mark::quest);
-			return it != marks.end() && it->run.origin == a_player && it->reloaded;
+			return it != marks.end() && it->run.origin == a_player && it->reloaded && std::ranges::contains(a_runsHere, it->run);
 		}
 
-		[[nodiscard]] std::size_t Size() const { return marks.size(); }
-		void                      Clear() { marks.clear(); }
+		// Whether the copy of the quest is an orphan to stop now: marked, a_followed no more, a_paid (its family's paying
+		// stage done here), and its owner's re-send window (a_grace from the load) passed.
+		[[nodiscard]] bool OrphanDue(std::uint32_t a_quest, bool a_followed, bool a_paid, Time a_now, std::chrono::steady_clock::duration a_grace) const
+		{
+			const auto it = std::ranges::find(marks, a_quest, &Mark::quest);
+			return it != marks.end() && it->reloaded && !a_followed && a_paid && a_now - it->reloadedAt >= a_grace;
+		}
+
+		// The orphan of the quest is being stopped: its mark kept as a tomb (TurnsDown), past the copy's end.
+		void Orphaned(std::uint32_t a_quest)
+		{
+			if (const auto it = std::ranges::find(marks, a_quest, &Mark::quest); it != marks.end()) {
+				std::erase_if(tombs, [&](const Mark& a_tomb) { return a_tomb.quest == a_quest; });
+				tombs.push_back(*it);
+				marks.erase(it);
+			}
+		}
+
+		// A friend's new start of the quest where no copy runs: whether it is the re-roll of an orphan stopped here, its
+		// owner's, under a new number. Turned down once; the tomb goes with it, so their run after that starts as any.
+		[[nodiscard]] bool TurnsDown(std::uint32_t a_quest, const Run& a_run)
+		{
+			const auto it = std::ranges::find_if(tombs, [&](const Mark& a_tomb) { return a_tomb.quest == a_quest && a_tomb.run.origin == a_run.origin && a_tomb.run != a_run; });
+			if (it == tombs.end()) {
+				return false;
+			}
+			tombs.erase(it);
+			return true;
+		}
+
+		[[nodiscard]] const std::vector<Mark>& Marks() const { return marks; }
+		[[nodiscard]] std::size_t              Size() const { return marks.size(); }
+		[[nodiscard]] std::size_t              Tombs() const { return tombs.size(); }
+		void                                   Clear()
+		{
+			marks.clear();
+			tombs.clear();
+		}
 
 	private:
 		std::vector<Mark> marks;
+		std::vector<Mark> tombs;  // orphans stopped here, until their owner's next start of the quest (TurnsDown)
 	};
 	// The stops of followed runs at their owner's shutdown stage (StopsAtShutdown), by quest AND run: a next run of the
 	// quest, started here between two looks, has its own (its 255 is stopped for too), never taken for the last one's.
