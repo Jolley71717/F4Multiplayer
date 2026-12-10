@@ -752,3 +752,66 @@ TEST("session file: a loose drop's characters go into the session file, so a new
 	unknown.drops[0].takerCharacter = 0;
 	CHECK(LayoutOf(SessionFile::Encode(unknown)) == SessionFile::OBJECT_PLACES);
 }
+
+// A gift whose container went for everyone (a built piece scrapped): it falls loose where the container stood, the same
+// drop, so no item goes with the container. Only that container's gifts, lying or taken; never an offer.
+TEST("drop store: the gifts of a container that went fall loose where it stood, lying or taken, never an offer")
+{
+	DropStore               store;
+	constexpr std::uint32_t PIECE = 0xFF000800;
+	auto                    gift = Gun(1);
+	gift.holder = PIECE;
+	gift.holderBuilder = ALICE;
+	gift.z = 50.0f;
+	const auto lying = Laid(store, BOB, gift);
+	auto       taken = gift;
+	taken.nonce = 2;
+	const auto took = Laid(store, BOB, taken);
+	REQUIRE(store.Take(CAROL, took));
+	auto offered = gift;
+	offered.nonce = 3;
+	const auto offer = store.Add(BOB, offered);
+	REQUIRE(offer.drop);
+	auto other = gift;
+	other.nonce = 4;
+	other.holderBuilder = CAROL;  // the same id under another builder: another piece
+	const auto elsewhere = Laid(store, BOB, other);
+	auto plugin = Gun(5);
+	plugin.holder = 0x0001D9F6;
+	const auto inPlugin = Laid(store, BOB, plugin);
+
+	const auto loose = store.Loosen(PIECE, ALICE, std::array<float, 3>{ 300.0f, 400.0f, 500.0f });
+	REQUIRE(loose.size() == 1);
+	CHECK(loose.front().dropId == lying);
+	CHECK(loose.front().holder == 0);
+	CHECK(loose.front().holderBuilder == 0);
+	CHECK(loose.front().x == 300.0f);
+	CHECK(loose.front().y == 400.0f);
+	CHECK(loose.front().z == 500.0f + DropStore::LOOSE_LIFT);
+	CHECK(loose.front().ownerId == BOB);
+	CHECK(loose.front().nonce == 1);
+	REQUIRE(store.Find(lying));
+	CHECK(store.Find(lying)->holder == 0);
+	CHECK(store.Find(elsewhere)->holder == PIECE);
+	CHECK(store.Find(inPlugin)->holder == 0x0001D9F6);
+	// The taken one lies loose if it is given back; the offer is still a gift's, settled as it is laid.
+	const auto back = store.GiveBack(CAROL, took);
+	REQUIRE(back);
+	CHECK(back->holder == 0);
+	CHECK(back->x == 300.0f);  // where the container stood, a little above, as the ones lying there
+	CHECK(back->z == 500.0f + DropStore::LOOSE_LIFT);
+	const auto confirmed = store.Confirm(BOB, offer.drop->dropId);
+	REQUIRE(confirmed);
+	CHECK(confirmed->holder == PIECE);
+	// Again: nothing more falls (each falls once), but the offer laid since, which does.
+	const auto again = store.Loosen(PIECE, ALICE, std::nullopt);
+	REQUIRE(again.size() == 1);
+	CHECK(again.front().dropId == offer.drop->dropId);
+	CHECK(again.front().z == 50.0f + DropStore::LOOSE_LIFT);
+	CHECK(store.Loosen(0, 0, std::nullopt).empty());
+	// A plugin's container that went: its gifts by its ID alone.
+	CHECK(store.Loosen(0x0001D9F6, 0, std::nullopt).size() == 1);
+	// Saved and read back loose, as the session file keeps any drop.
+	const auto all = store.All();
+	CHECK(std::ranges::count_if(all, [](const Protocol::DroppedItem& a_drop) { return a_drop.holder != 0; }) == 1);  // the other piece's
+}

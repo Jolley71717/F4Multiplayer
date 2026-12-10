@@ -2832,7 +2832,7 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(loose, Protocol::MessageType::kReportDrop)) == loose);
 
 	auto runtime = gift;
-	runtime.holder = 0xFF001234;  // a container built in a settlement: no other game has it
+	runtime.holder = 0xFF001234;  // a container made at runtime with no builder: no other game can name it
 	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(runtime, Protocol::MessageType::kReportDrop)));
 	auto player = gift;
 	player.holder = Protocol::PLAYER_REF_ID;
@@ -2846,6 +2846,55 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	const auto               listed = Protocol::DecodeDropList(Protocol::Encode(list));
 	REQUIRE(listed);
 	CHECK(*listed == list);
+}
+
+// A gift in a container a player built (0.30.0) names the piece by its key: its builder follows the holder, only for a
+// holder in the runtime range, so a gift in a plugin's container is the bytes it always was.
+TEST("protocol: a gift in a built container carries its builder after the holder, and only there")
+{
+	Protocol::DroppedItem gift{ .nonce = 7, .base = 0x0004F46A, .count = 1, .templateIndex = 2, .mods = { { 0x0004F46B, 0, 0 } }, .worldspace = 0x3C, .holder = 0x0001D9F6 };
+	auto                  built = gift;
+	built.holder = 0xFF000800;
+	built.holderBuilder = 3;
+	for (const auto type : { Protocol::MessageType::kReportDrop, Protocol::MessageType::kDropPlaced }) {
+		const auto bytes = Protocol::Encode(built, type);
+		CHECK(bytes.size() == Protocol::Encode(gift, type).size() + 4);  // the builder, and nothing else
+		const auto read = Protocol::DecodeDroppedItem(bytes);
+		REQUIRE(read);
+		CHECK(*read == built);
+	}
+	// A builder id (a character's pieces kept apart) and BUILT_ELSEWHERE are builders like any.
+	for (const auto builder : { 0x8001'0003u, Protocol::BUILT_ELSEWHERE }) {
+		auto other = built;
+		other.holderBuilder = builder;
+		CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(other, Protocol::MessageType::kDropPlaced)) == other);
+	}
+	// A plugin's container never carries one: its bytes are the same as before 0.30.0, and a builder given is not sent.
+	auto plugin = gift;
+	plugin.holderBuilder = 3;
+	CHECK(Protocol::Encode(plugin, Protocol::MessageType::kDropPlaced) == Protocol::Encode(gift, Protocol::MessageType::kDropPlaced));
+	// A built holder with no builder, or of more than one item, or 0xFF000000 (no reference), is refused.
+	auto none = built;
+	none.holderBuilder = 0;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(none, Protocol::MessageType::kReportDrop)));
+	auto stack = built;
+	stack.count = 2;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(stack, Protocol::MessageType::kReportDrop)));
+	auto top = built;
+	top.holder = 0xFF000000;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(top, Protocol::MessageType::kReportDrop)));
+	// Cut short after the holder: refused.
+	auto cut = Protocol::Encode(built, Protocol::MessageType::kReportDrop);
+	cut.resize(cut.size() - 2);
+	CHECK(!Protocol::DecodeDroppedItem(cut));
+	// In a list, and in the session file's list with the characters after it.
+	auto kept = built;
+	kept.dropId = 9;
+	kept.ownerCharacter = 0x1111222233334444ull;
+	const Protocol::DropList list{ true, { gift, built } };
+	CHECK(Protocol::DecodeDropList(Protocol::Encode(list)) == list);
+	const Protocol::DropList file{ true, { kept } };
+	CHECK(Protocol::DecodeDropListWithCharacters(Protocol::EncodeWithCharacters(file)) == file);
 }
 
 // The session files from before gifts held their drops without a holder (SessionFile::GIFTS): their codec stays, and
@@ -2901,9 +2950,13 @@ TEST("protocol: a drop record carries its world's character")
 }
 
 // The host's bContainerGifts is welcome flag bit 64, alone: no other rule moves with it, and a welcome without it is off.
+// (The rule itself is on by default since 0.30.0.)
 TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	CHECK(welcome.rules.containerGifts);  // the default
+	CHECK(Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
 	welcome.rules.containerGifts = true;
 	const auto bytes = Protocol::Encode(welcome);
@@ -2928,6 +2981,7 @@ TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 TEST("protocol: the save on down rule is the welcome's flag bit 128, apart from container gifts")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.saveOnDown);
 	auto on = welcome;
 	on.rules.saveOnDown = true;

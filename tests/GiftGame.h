@@ -100,6 +100,12 @@ namespace GiftTest
 		std::array<std::uint32_t, static_cast<std::size_t>(GiftBook::Notice::kCount)> notices{};
 		std::optional<std::uint32_t>                              menu;
 		std::uint32_t                                             addsToPlayer = 0;  // items the session put in our player's inventory
+		// Containers players built, as WorkshopSync knows them here (GiftBook::Engine::BuiltKey): our own piece (builder 0, its
+		// own ID) or our copy of a friend's (the piece's key), by our reference.
+		std::map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> built;
+		// The loose drops lying in the session as this game's Drops has them: here, the gifts whose container went (Session
+		// hands Drops what Gifts lets go of).
+		std::map<std::uint32_t, Protocol::DroppedItem>            loose;
 		GiftBook::Client                                          gifts{ *this };
 
 		// The engine misbehaving (see the top).
@@ -165,6 +171,7 @@ namespace GiftTest
 		void LinkLost()
 		{
 			gifts.Reset();
+			loose.clear();
 			record.Bind(0);
 			outbox.clear();
 			connected = false;
@@ -324,16 +331,24 @@ namespace GiftTest
 			}
 			for (const auto& packet : a_packets) {
 				if (IsType(packet, MT::kDropPlaced)) {
-					if (const auto msg = Protocol::DecodeDroppedItem(packet)) {
-						gifts.Placed(*msg);
+					if (const auto msg = Protocol::DecodeDroppedItem(packet); msg && !gifts.Placed(*msg) && msg->dropId != 0) {
+						loose[msg->dropId] = *msg;  // Drops'
 					}
 				} else if (IsType(packet, MT::kDropGone)) {
-					if (const auto msg = Protocol::DecodeDropGone(packet)) {
-						gifts.Gone(*msg);
+					if (const auto msg = Protocol::DecodeDropGone(packet); msg && !gifts.Gone(*msg)) {
+						loose.erase(msg->dropId);  // Drops'
 					}
 				} else if (IsType(packet, MT::kDropList)) {
-					if (const auto msg = Protocol::DecodeDropList(packet)) {
+					if (auto msg = Protocol::DecodeDropList(packet)) {
 						gifts.List(*msg);
+						std::erase_if(msg->drops, [&](const Protocol::DroppedItem& a_drop) { return a_drop.holder != 0 || gifts.Claiming(a_drop.dropId); });
+						listing.insert(listing.end(), msg->drops.begin(), msg->drops.end());
+						if (msg->last) {
+							loose.clear();
+							for (auto& drop : std::exchange(listing, {})) {
+								loose[drop.dropId] = std::move(drop);
+							}
+						}
 					}
 				}
 			}
@@ -418,6 +433,12 @@ namespace GiftTest
 			return static_cast<std::int64_t>(std::ranges::count_if(gifts.Lying(), [&](const auto& a_entry) { return GiftBook::ClassOf(StackOf(a_entry.second)) == a_class; }));
 		}
 
+		// ...and those lying loose (a gift whose container went), as this game's Drops heard.
+		std::int64_t Loose(const GiftBook::Class& a_class) const
+		{
+			return static_cast<std::int64_t>(std::ranges::count_if(loose, [&](const auto& a_entry) { return GiftBook::ClassOf(StackOf(a_entry.second)) == a_class; }));
+		}
+
 		std::uint32_t Noticed(GiftBook::Notice a_notice) const { return notices[static_cast<std::size_t>(a_notice)]; }
 
 		// ---- GiftBook::Engine ------------------------------------------------------------------------------------
@@ -495,6 +516,12 @@ namespace GiftTest
 			return a_base == ARMOR ? LootScope::Item::kArmor : LootScope::Item::kWeapon;
 		}
 
+		std::optional<std::pair<std::uint32_t, std::uint32_t>> BuiltKey(std::uint32_t a_ref) override
+		{
+			const auto it = built.find(a_ref);
+			return it != built.end() ? std::optional{ it->second } : std::nullopt;
+		}
+
 		LootScope::HolderFacts Holder(std::uint32_t a_ref) override
 		{
 			const auto it = holderFacts.find(a_ref);
@@ -557,6 +584,7 @@ namespace GiftTest
 		}
 
 	private:
+		std::vector<Protocol::DroppedItem>    listing;  // a kDropList's loose drops until its last packet
 		std::chrono::steady_clock::time_point recordSentAt{};
 		std::deque<std::chrono::steady_clock::time_point> syncs;
 		std::vector<std::tuple<std::uint32_t, std::uint32_t, std::int32_t>> lateEvents;

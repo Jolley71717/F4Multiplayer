@@ -161,7 +161,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Giving an item | Synced | Drop it from your Pip-Boy near a friend: it moves from your game to theirs with its mods, legendary effect and name, and only one of you can take it. |
 | What can't be given | Not yet | Keys, notes, holotapes, books, bobbleheads, magazines, quest items, items a mod made while playing, and an item you found lying in the world and picked up before the session (or before your last load). Things you looted, bought or crafted can be given whenever you got them. |
-| Giving through a container | Partly | Weapons and armor put in a container stay in your game, unless the host turns on `bContainerGifts` (experimental, off by default). Ammo, aid and junk in a container are shared loot anyway. |
+| Giving through a container | Yes | Weapons and armor put in a container (one a player built too) are given to whoever takes them first, with the host's `bContainerGifts` (on by default). A built container scrapped while it holds one leaves it on the ground. Ammo, aid and junk in a container are shared loot anyway. |
 | Caps | Partly | Put them in a container for a friend (caps can't be dropped). |
 | Trading with a friend | Not yet | You can't talk to, trade with or hand things to a friend's stand-in. |
 | Weapon racks (Contraptions) | Partly | Friends see the weapons on your racks where their game has the same rack, but can't take them. |

@@ -21,6 +21,7 @@ for the rig.
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
+| `BuiltGift.tla` | A gift (a weapon or armor put in a container) in a container a player built, and the piece going while the gift is in it: the put, the offer and the swap, the copies shown while a menu is open, takes of the copy and of the loose drop, the builder's scrap relayed to the friends' copies, the server laying the gift loose where the piece stood (`src/game/GiftBook.h`, `src/game/Gifts.cpp`, `src/net/Session.cpp`, `src/game/WorkshopSync.cpp`, `common/DropStore.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 | `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
 
@@ -3913,6 +3914,79 @@ count is of the states it drew):
 | `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
 
 The whole spec takes under 3 minutes this way.
+
+## BuiltGift: what is modelled
+
+One weapon, a container one player (the builder, `b`) built, and its copy in every friend's game. The session names the
+piece by its key (its builder and the builder's own reference ID: `GiftBook::HolderOf`, `Protocol::DroppedItem`'s
+`holderBuilder`), so one gift lies in the piece and in every copy. A giver (the builder or a friend, `Givers`) opens the
+container and puts the weapon in (`Put`: `GiftBook` `NewGift`, reported as `kReportDrop`); the server keeps it as an offer
+while the piece stands in its book (`SrvReport`: `handleReportDrop`, `WorkshopStore::HolderStands`) and refuses it otherwise.
+The giver's game swaps its item for a copy of the gift (viewing) or takes it out (not viewing) and confirms with `kPlaced`,
+or answers `kKept` when the item isn't there any more (`RecvOffer`: `GiftBook::Client::Swap`); the server lays it in the
+container for everyone (`SrvPlaced`: `handleClaimDrop`, `DropStore::Confirm`). A copy shows only while a player's menu is open
+on the container (`Open`, `Close`: `GiftBook` `Open`, `ShowCopies`, `Close`); taking it is a claim the server answers with
+`kDropGone` naming the taker, the first take winning (`TakeCopy`, `SrvTake`, `RecvGone`: `GiftBook` `Taken`, `Gone`,
+`DropStore::Take`). A take with no answer is asked again (`RetryClaim`: `CLAIM_RETRY`).
+
+The builder scraps the piece, from outside its menu (`Scrap`; storing it, or the piece lost from the builder's world,
+`handleWorkshopGone`, is the same to the gifts): what it holds goes to the builder's workbench, and the server relays the
+scrap to the friends (`SrvScrap`: `handleWorkshopItem`), whose copy goes with what it holds to their workbench
+(`RecvScrapped`: `WorkshopSync`, `removeallitems`). A loose drop is Drops' (`dLoose`, `PickLoose`, `dClaim`), and the client
+routes each message to Gifts first, to Drops when Gifts doesn't take it (`src/net/Session.cpp`, `kDropPlaced`, `kDropGone`).
+
+The fixes (each a switch in `Fixes`): `"loosen"`, the server lays a gift whose container is gone loose where it stood, the
+same drop with no holder, when the piece goes (`giftsHolderGone`, `DropStore::Loosen`) and when an offer is confirmed after
+it went (`laidDrops`); `"handover"`, a game hearing that a gift it knew lies loose lets go of it, its copy leaving the view,
+and keeps it only while its own take of it waits for the answer (`GiftBook::Client::Placed` returning whether it took the
+message, `Gifts::Claiming`); `"closeview"`, a game whose copy of the piece goes closes its view first, so its copies of the
+gifts leave the container before its contents go to the workbench (`Gifts::ContainerGoing`, called by `WorldSync::CopyGoing`
+and by `WorkshopSync` before a friend's scrap, `TakeOutHostsPiece`, `ScrapPiece` and `StorePiece`).
+
+"At rest": nothing on the wire and no take waiting. `NoDupeAtRest`: the weapon is counted once at most (in an inventory or a
+workbench, in the giver's container before the swap, or with the server lying in the container or loose), and a drop that
+lies nowhere shows in no game. `NoLossAtRest`: it is counted once at least, a gift lies only in a container that stands,
+and a loose one lies in every game.
+
+### Left out
+
+Link failures and rejoins, saves and loads, the record a game sends after its welcome (`DropStore::Reconcile`, which lays a
+returned gift through `laidDrops` too), give-backs, a joiner's list (`kDropList`, filtered by `Gifts::Claiming` as
+`kDropPlaced` is), a piece moved (its key doesn't change), several gifts, a put taken back before its offer, the host's rule
+switched off: the unit tests cover these (`tests/GiftTests.cpp`, the "built chest" tests; `tests/DropStoreTests.cpp`;
+`tests/WorkshopStoreTests.cpp`).
+
+## BuiltGift: findings
+
+All three are what the code would do without the fix that pairs with each (they were found while the change that added
+gifts in built containers was written, and are fixed in it); `BuiltGift_Calm.cfg` (no scrap) passes without any fix.
+
+- A. The piece goes while a gift lies in it (`BuiltGift_Scrap.cfg`, `NoLossAtRest`, 11 steps): the server's drop still lies
+  in a container no game has any more, so nobody can take it. Fix `"loosen"`.
+- B. A friend takes their copy of the gift as the piece goes (`BuiltGift_Loosen.cfg`, `NoDupeAtRest`, 15 steps): the server
+  lays it loose, the friend's Drops places a loose copy while Gifts still waits for the take, and the grant goes to Gifts
+  (it knows the drop), so the loose copy stays in the taker's world after the take. A game that took nothing has the same
+  stale copy when someone else's take is granted (Gifts, still holding the gift as lying, takes the `kDropGone`). Fix
+  `"handover"`.
+- C. A friend's menu is open on their copy of the piece when the builder scraps it (`BuiltGift_View.cfg`, `NoDupeAtRest`,
+  11 steps): the copy of the gift shown in it goes to the friend's workbench with the container's contents, while the
+  server lays the gift loose. Fix `"closeview"`.
+
+With every fix (`BuiltGift_Fixed.cfg`, two games, either the giver; `BuiltGift_Fixed3.cfg`, three games, the builder or a
+friend the giver) every invariant holds. Rig recipe for each (with the fix, the right outcome; the PR's test plan): A, the
+host builds a chest, the joiner puts a weapon in it, the host scraps it: the weapon lies on the ground where the chest
+stood in both games, and one player can pick it up. B, the joiner opens their copy and takes the weapon while the host
+scraps the chest (`dcfast.sh both`): the joiner holds it, and no copy lies on the ground in either game. C, the joiner
+stands in the chest's menu while the host scraps it: the joiner's workbench doesn't gain the weapon, and it lies loose.
+
+| Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| `BuiltGift_Calm` | 2 games, either the giver, no scrap, no fix | pass | pass | 336 | 17 | 1 s |
+| `BuiltGift_Scrap` | 2 games, a scrap, fixes `handover`, `closeview` | violates `NoLossAtRest` | violates `NoLossAtRest` | 377 | 11 steps | 0 s |
+| `BuiltGift_Loosen` | 2 games, a scrap, fixes `loosen`, `closeview` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 723 | 15 steps | 1 s |
+| `BuiltGift_View` | 2 games, a scrap, fixes `loosen`, `handover` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 448 | 11 steps | 0 s |
+| `BuiltGift_Fixed` | 2 games, either the giver, a scrap, every fix | pass | pass | 859 | 19 | 0 s |
+| `BuiltGift_Fixed3` | 3 games, the builder or a friend the giver, a scrap, every fix | pass | pass | 15,876 | 25 | 1 s |
 
 ## CopyStash: what is modelled
 

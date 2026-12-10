@@ -44,6 +44,7 @@
 #include "game/SaveGuard.h"
 #include "game/Equipment.h"
 #include "game/GameStop.h"
+#include "game/Gifts.h"
 #include "game/Hud.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
@@ -2085,6 +2086,7 @@ namespace WorkshopSync
 				scrapsDeferred.insert(a_item.refId);
 				return false;
 			}
+			Gifts::ContainerGoing(ref->GetFormID());  // our copies of the gifts in it leave it first: none goes to the workbench
 			if (HoldsItems(ref)) {
 				RE::Console::ExecuteCommand(std::format("{:08X}.removeallitems {:08X}", ref->GetFormID(), workshop->GetFormID()).c_str());
 				REX::INFO("WorkshopSync: a friend scrapped {:08X}; what it held here went to workbench {:08X}", ref->GetFormID(), workshop->GetFormID());
@@ -5630,6 +5632,7 @@ namespace WorkshopSync
 		void TakeOutHostsPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
 		{
 			MainThread::Assert("WorkshopSync::TakeOutHostsPiece");
+			Gifts::ContainerGoing(a_ref.GetFormID());  // our copies of the gifts in it leave it first
 			const RE::NiPointer<RE::TESObjectREFR> ref{ &a_ref };      // held across the event (scripts run on it)
 			const RE::NiPointer<RE::TESObjectREFR> bench{ &a_bench };
 			const auto                             id = a_ref.GetFormID();
@@ -7108,6 +7111,7 @@ namespace WorkshopSync
 			if (!player || !player->parentCell) {
 				return "(no player cell)";
 			}
+			Gifts::ContainerGoing(a_ref.GetFormID());  // our copies of the gifts in it leave it first: none goes into the yield
 			std::string log;
 			{
 				BenchScope bench{ a_bench };
@@ -7275,6 +7279,7 @@ namespace WorkshopSync
 			if (!player || !player->parentCell) {
 				return "(no player cell)";
 			}
+			Gifts::ContainerGoing(a_ref.GetFormID());  // our copies of the gifts in it leave it first
 			std::string log;
 			{
 				BenchScope bench{ a_bench };

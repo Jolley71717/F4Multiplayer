@@ -394,6 +394,10 @@ namespace ProtocolSamples
 			auto gift = MakeDrop();
 			gift.holder = 0x0001D9F6;  // a chest: a gift (bContainerGifts)
 			s.push_back({ "Drop(gift)", Encode(gift, type), D(DecodeDroppedItem) });
+			auto built = MakeDrop();
+			built.holder = 0xFF000A21;  // a chest player 2 built: a gift in a built holder (0.30.0)
+			built.holderBuilder = 2;
+			s.push_back({ "Drop(built gift)", Encode(built, type), D(DecodeDroppedItem) });
 		}
 		s.push_back({ "ClaimDrop", Encode(ClaimDrop{ 4, DropClaim::kGiveBack }), D(DecodeClaimDrop) });
 		// The dropper's game swapped its item for a copy: drop 1, the first a fresh server numbers (the Drop above, from a

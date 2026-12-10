@@ -234,6 +234,13 @@ NpcDown_TakenDown.cfg             NpcDown      1   violates KeptWhileDown
 NpcDown_FixKeep.cfg               NpcDown      1   violates AgreeAtRest
 NpcDown_LetGo.cfg                 NpcDown      1   violates NoStandOnRunnerChange
 NpcDown_Fixed3.cfg                NpcDown      5   pass
+# A gift in a container a player built, and the piece going while the gift is in it (README.md: BuiltGift)
+BuiltGift_Calm.cfg                BuiltGift    1   pass
+BuiltGift_Scrap.cfg               BuiltGift    1   violates NoLossAtRest
+BuiltGift_Loosen.cfg              BuiltGift    1   violates NoDupeAtRest
+BuiltGift_View.cfg                BuiltGift    1   violates NoDupeAtRest
+BuiltGift_Fixed.cfg               BuiltGift    1   pass
+BuiltGift_Fixed3.cfg              BuiltGift    2   pass
 # An NPC's blows on the players, each from one game's copy of it (README.md: NpcAttack)
 NpcAttack_Calm.cfg                NpcAttack    1   pass
 NpcAttack_Nobody.cfg              NpcAttack    1   violates NoDoubleHit

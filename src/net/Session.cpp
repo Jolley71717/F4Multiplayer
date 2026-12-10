@@ -1046,9 +1046,9 @@ namespace Session
 				break;
 			case MessageType::kDropPlaced:
 				if (const auto msg = Protocol::DecodeDroppedItem(a_data)) {
-					if (msg->holder != 0) {
-						Gifts::OnPlaced(*msg);  // a gift, in a container
-					} else {
+					// A gift, in a container, is Gifts'; a loose drop is Drops', and so is a gift whose container went (lying
+					// loose now: Gifts lets go of it first), unless our take of it waits for its answer (Gifts settles that).
+					if (!Gifts::OnPlaced(*msg)) {
 						Drops::OnPlaced(*msg);
 					}
 				}
@@ -1061,9 +1061,10 @@ namespace Session
 				}
 				break;
 			case MessageType::kDropList:
-				if (const auto msg = Protocol::DecodeDropList(a_data)) {
-					Drops::OnList(*msg);  // each takes its own: the loose drops and the gifts
-					Gifts::OnList(*msg);
+				if (auto msg = Protocol::DecodeDropList(a_data)) {
+					Gifts::OnList(*msg);  // each takes its own: the gifts, and the loose drops but one our take of a gift waits for
+					std::erase_if(msg->drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holder == 0 && Gifts::Claiming(a_drop.dropId); });
+					Drops::OnList(*msg);
 				}
 				break;
 			case MessageType::kMarkersFound:
