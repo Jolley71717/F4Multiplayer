@@ -3280,6 +3280,25 @@ TEST("radiants: a cache job is engaged from its assault on, and one stopped unta
 	}
 }
 
+TEST("radiants: a friend's copy of a cache job stops once the owner's 255, its shutdown stage, is done there; our own run and Automatron's are left to the game")
+{
+	const auto& cache = *FamilyOf(CACHE_FILE, CACHE_JOBS[1]);
+	CHECK(cache.rearmShutsDown);
+	CHECK(cache.rearm == 255);
+	// The rig's case: the host's 150 and 255 set here, the quest still running: stopped.
+	CHECK(StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 11, 40, 100, 150, 255 }, true));
+	// Not before the 255 (a job finished at its 150 runs on, as in the base game, until the owner's stops).
+	CHECK(!StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 11, 150 }, true));
+	// Stopped already: nothing.
+	CHECK(!StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 255 }, false));
+	// Our own run (not following a friend's): left to the game.
+	CHECK(!StopsAtShutdown(cache, false, std::vector<std::uint16_t>{ 0, 10, 255 }, true));
+	// Automatron's rearm stage is no shutdown stage: as before.
+	const auto& robots = *FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	CHECK(!robots.rearmShutsDown);
+	CHECK(!StopsAtShutdown(robots, true, std::vector<std::uint16_t>{ 10, robots.rearm }, true));
+}
+
 TEST("radiants: a cache job's enemy faction is written only for the friend's run this game follows, never for a run heard, turned down or another friend's")
 {
 	using Time = FactionBook::Time;
@@ -3379,10 +3398,11 @@ TEST("radiants: a friend's game following a cache job never lets its own roll st
 	CHECK(FactionTarget(0, false) == 0u);
 	CHECK(FactionTarget(0, true) == 0u);
 	// The rig's case: the host's raiders with no crime faction, the friend's own roll the Brotherhood: None is written.
-	CHECK(FactionTarget(0, TakesFaction(std::nullopt, 0, std::vector<std::uint32_t>{ 0x0005DE41 })) == 0u);
+	CHECK(FactionTarget(0, TakesFaction(std::nullopt, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
 	// A faction refused (the Brotherhood is a main faction, FACTION_REFUSED) is written as None, not left to the roll.
-	CHECK(FactionTarget(0x0005DE41, TakesFaction(Filed{ 0, 0x05DE41 }, 0x0005DE41, std::vector<std::uint32_t>{ 0x0005DE41 })) == 0u);
-	CHECK(FactionTarget(GUNNERS, TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, std::vector<std::uint32_t>{ GUNNERS })) == GUNNERS);
+	CHECK(FactionTarget(0x0005DE41, TakesFaction(Filed{ 0, 0x05DE41 }, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
+	// The Railroad's job sends its agents' crime faction, CrimeRailroadHQ, which is taken.
+	CHECK(FactionTarget(0x000BDAAA, TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x0994F6 } })) == 0x000BDAAAu);
 
 	// A run followed whose start was never heard here (a save's run taken back first): a none want is made for it.
 	{
@@ -3576,21 +3596,43 @@ TEST("radiants: a friend's cache job stages held for the faction are kept by run
 	CHECK(other.Wants().empty());
 }
 
-TEST("radiants: a friend's enemy faction is taken only from the RQ manager's enemy associations, never the player's, a companion's, a main faction's or a gang's")
+TEST("radiants: a friend's enemy faction is taken only as the crime faction of the RQ manager's enemy associations, never the player's, a companion's, a main faction's or a gang's")
 {
-	constexpr std::uint32_t GUNNERS = 0x0001A001;  // an association's faction (made up: what this game's manager lists)
-	const std::vector<std::uint32_t> allowed{ GUNNERS, 0x0001A005 };
-	CHECK(TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, allowed));
-	CHECK(!TakesFaction(Filed{ 0, 0x0001A009 }, 0x0001A009, allowed));  // a real faction, but no association here
-	CHECK(!TakesFaction(std::nullopt, 0x0A001234, allowed));             // a mod's, or no faction by that id
-	CHECK(!TakesFaction(Filed{ 0, GUNNERS }, GUNNERS, {}));               // the manager's list unread: none taken
-	CHECK(!TakesFaction(Filed{ 0, 0 }, 0, allowed));
-	// The refused ones, even should a manager list one.
-	for (const auto refused : FACTION_REFUSED) {
-		const std::uint32_t runtime = refused.file == 0 ? refused.quest : (0x04000000u | refused.quest);
-		CHECK(!TakesFaction(refused, runtime, std::vector<std::uint32_t>{ runtime }));
+	// The rig's ids (2026-12-10) and DLCNukaWorld.esm's: the manager's seven enemy associations (no gang).
+	const std::vector<Filed> associations{
+		Filed{ 0, 0x01CBED },  // RaiderFaction
+		Filed{ 0, 0x058303 },  // GunnerFaction
+		Filed{ 0, 0x058305 },  // SuperMutantFaction
+		Filed{ 0, 0x068043 },  // MinutemenFaction
+		Filed{ 0, 0x05DE41 },  // BrotherhoodofSteelFaction
+		Filed{ 0, 0x0994F6 },  // RailroadFaction
+		Filed{ 0, 0x05E558 },  // InstituteFaction
+	};
+	// The Railroad's job: its agents' crime faction, CrimeRailroadHQ, refused at b14cfbc3e0 as "not among the 7", taken.
+	CHECK(TakesFaction(Filed{ 0, 0x0BDAAA }, associations));
+	// The Institute's: its synths' CrimeInstituteExterior.
+	CHECK(TakesFaction(Filed{ 0, 0x24903B }, associations));
+	// The Brotherhood's and the Minutemen's send their main faction itself: refused.
+	CHECK(!TakesFaction(Filed{ 0, 0x05DE41 }, associations));
+	CHECK(!TakesFaction(Filed{ 0, 0x068043 }, associations));
+	// An association's own faction is never what the job sends: not taken (the Railroad's, the Gunners').
+	CHECK(!TakesFaction(Filed{ 0, 0x0994F6 }, associations));
+	CHECK(!TakesFaction(Filed{ 0, 0x058303 }, associations));
+	// A crime faction whose association this game's manager doesn't list: not taken.
+	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x058303 } }));
+	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, {}));                // the manager's list unread: none taken
+	CHECK(!TakesFaction(std::nullopt, associations));             // a mod's, or no faction by that id
+	CHECK(!TakesFaction(Filed{ 0, 0x0228A8 }, associations));      // another crime faction (CrimeGoodneighbor)
+	// Each row's association is one of the seven, and the refused rows are exactly the main factions sent as themselves.
+	for (const auto& row : FACTION_CRIMES) {
+		CHECK(std::ranges::contains(associations, row.association));
+		CHECK(std::ranges::contains(FACTION_REFUSED, row.crime) == (row.crime == row.association));
 	}
-	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x01C21C }));  // PlayerFaction
+	// The refused ones, even should a row name one.
+	for (const auto refused : FACTION_REFUSED) {
+		CHECK(!TakesFaction(refused, std::vector<Filed>{ refused }));
+		CHECK(!TakesFaction(refused, associations));
+	}	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x01C21C }));  // PlayerFaction
 	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x023C01 }));  // CurrentCompanionFaction
 	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x068043 }));  // MinutemenFaction
 	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x0994F6 }));  // RailroadFaction

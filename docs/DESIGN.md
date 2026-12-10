@@ -1853,10 +1853,14 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   (`Protocol::RadiantStart::enemyFaction`, since 1.0; FormTranslate leaves one the other side lacks out), and a friend's
   game writes it into its own script (`RadiantSync::FactionFrame`), kept by quest and run (`RadiantRules::FactionBook`):
   only the faction of the friend's run this game follows and shares is written, never one of a run merely heard, turned
-  down (two raiders each with their own job), or another friend's start of the same quest meanwhile. It is taken only
-  when it is one of the RQ manager's enemy associations in this game (`DLC04_RQ_ManagerScript.FactionAssociations`, no
-  Nuka-World gang) and never the player's, a companion's, a main faction's or a gang's (`FACTION_REFUSED`,
-  `TakesFaction`): SetPlayerEnemy is for good in the save. The friend's own roll never stands in a run it follows: a
+  down (two raiders each with their own job), or another friend's start of the same quest meanwhile. The variable holds
+  the crime faction of the placed enemy (GetCrimeFaction), never the association's own faction: none for the raiders,
+  Gunners and super mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths,
+  and the main faction itself for the Brotherhood and the Minutemen (`FACTION_CRIMES`, read from DLCNukaWorld.esm's lists
+  and seen on the rig). It is taken only when it is the crime faction of one of the RQ manager's enemy associations in
+  this game (`DLC04_RQ_ManagerScript.FactionAssociations`, no Nuka-World gang) and never the player's, a companion's, a
+  main faction's or a gang's (`FACTION_REFUSED`, `TakesFaction`): SetPlayerEnemy is for good in the save. So the
+  Railroad's and the Institute's jobs hand theirs over, the Brotherhood's and the Minutemen's are written as None. The friend's own roll never stands in a run it follows: a
   run sent with no faction (the owner's raiders have no crime faction), one left out on the way, or one not taken is
   written as None (`FactionTarget`), so its 11 turns nobody on its player, as the owner's turned nobody on theirs (the
   rig, at the first test: the host's raiders had none and the friend's own roll, the Brotherhood, stood). Its 11, and
@@ -1867,6 +1871,13 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   exists. The owner sends its run again when its faction changes after the start went out (`ResendsFaction`: one sent
   before its 0 rolled went out as none). A run of ours that gave way to a friend's reports none of the owner's stages
   (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
+  The 255 is the jobs' shutdown stage: the game runs it as the quest stops, and no script of theirs sets it (only 9, a
+  refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
+  giver counted busy (`DLC04_RQ_CountActiveQuests`, so the RQ manager rolls no more jobs there) and the next run of the
+  quest turned down in a friend's game. So the owner's 255 (their quest stopped) stops a friend's copy too
+  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`). Our own run is left to the game: by the jobs' scripts, one finished at its
+  150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
+  console stops nothing (rig, at the second test).
   Known limits:
   - A friend's 255 (its own clean-up) deletes its copies of the owner's actors there.
   - The friendly side's copies keep their own factions.

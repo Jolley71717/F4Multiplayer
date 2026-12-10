@@ -1414,6 +1414,55 @@ namespace RadiantSync
 			return std::ranges::contains(triggerStops, a_quest, &TriggerStop::quest);
 		}
 
+		// Followed runs of a family whose rearm stage is its shutdown stage, stopped here as the owner's stopped
+		// (RadiantRules::StopsAtShutdown): when each was first booked. Booked with Spawns in a session (its 255 already
+		// removed the copies), stopped by the console out of one or once STOP_DIRECT_WAIT has passed.
+		bool FollowsRun(std::uint32_t a_quest);  // below
+
+		struct ShutStop
+		{
+			Clock::time_point since{};
+			bool              direct = false;  // the console's stop given
+		};
+		std::map<std::uint32_t, ShutStop> shutStops;
+		std::uint32_t                     shutStopped = 0, shutStoppedDirect = 0;
+
+		void ShutdownFrame(Clock::time_point a_now, bool a_booksHere)
+		{
+			for (auto it = shutStops.begin(); it != shutStops.end();) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(it->first);
+				it = quest && (quest->data.flags & QUEST_RUNNING) ? std::next(it) : shutStops.erase(it);
+			}
+			std::vector<std::uint32_t> ids;
+			for (const auto& [id, entry] : followed.Entries()) {
+				ids.push_back(id);
+			}
+			for (const auto id : ids) {
+				const auto family = FamilyOf(id);
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!family || !quest) {
+					continue;
+				}
+				const bool running = quest->data.flags & QUEST_RUNNING;
+				if (!RadiantRules::StopsAtShutdown(*family, FollowsRun(id), QuestStageLayout::Done(quest), running)) {
+					continue;
+				}
+				auto [at, first] = shutStops.try_emplace(id, ShutStop{ a_now });
+				if (first) {
+					++shutStopped;
+					REX::INFO("RadiantSync: {:08X} '{}': the owner's {} (its shutdown stage: their quest stopped) is done here: stopped here too", id, QuestName(quest),
+						family->rearm);
+				}
+				if (a_booksHere && a_now - at->second.since < RadiantRules::STOP_DIRECT_WAIT) {
+					Spawns::StopQuestRun(id);  // one booking a quest (Spawns keeps it), booked again after a load or a session's end
+				} else if (!std::exchange(at->second.direct, true)) {
+					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					++shutStoppedDirect;
+					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", id, a_booksHere ? "its booked stop never came" : "out of a session");
+				}
+			}
+		}
+
 		void StopTriggered(RE::TESQuest* a_quest, std::string a_why, bool a_ours = false)
 		{
 			if (!a_quest) {
@@ -1897,12 +1946,12 @@ namespace RadiantSync
 			return entry && RadiantRules::SendsFaction(entry->file, entry->quest) ? EnemyFactionHere(a_quest) : 0u;
 		}
 
-		// The RQ manager's enemy associations in this game (RadiantRules::TakesFaction's a_allowed): the AssociatedFaction of
-		// each of DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang, reached through the cache job's own
-		// script (its DLC04_RQ_Manager property). Empty when any of it can't be read.
-		std::vector<std::uint32_t> AllowedFactions(RE::TESQuest* a_quest)
+		// The RQ manager's enemy associations in this game (RadiantRules::TakesFaction's a_associations): the AssociatedFaction
+		// of each of DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang, by file and form ID, reached
+		// through the cache job's own script (its DLC04_RQ_Manager property). Empty when any of it can't be read.
+		std::vector<RadiantRules::Filed> AssociationsHere(RE::TESQuest* a_quest)
 		{
-			std::vector<std::uint32_t> out;
+			std::vector<RadiantRules::Filed> out;
 			const auto                 script = ScriptOf(a_quest, RadiantRules::FACTION_SCRIPT);
 			const auto                 managerVar = script ? VariableOf(*script, "DLC04_RQ_Manager") : nullptr;
 			if (!managerVar || !managerVar->is<RE::BSScript::Object>()) {
@@ -1922,8 +1971,10 @@ namespace RadiantSync
 				if (!faction || !faction->is<RE::BSScript::Object>() || (gang && gang->is<bool>() && RE::BSScript::get<bool>(*gang))) {
 					continue;
 				}
-				if (const auto id = FactionIdOf(RE::BSScript::get<RE::BSScript::Object>(*faction).get()); id != 0) {
-					out.push_back(id);
+				const auto id = FactionIdOf(RE::BSScript::get<RE::BSScript::Object>(*faction).get());
+				const auto form = id != 0 ? RE::TESForm::GetFormByID<RE::TESFaction>(id) : nullptr;
+				if (const auto local = form ? LocalOf(form) : std::nullopt) {
+					out.push_back(RadiantRules::Filed{ local->first, local->second });
 				}
 			}
 			return out;
@@ -1986,9 +2037,9 @@ namespace RadiantSync
 			}
 			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_want.faction);
 			const auto local = faction ? LocalOf(faction) : std::nullopt;
-			const auto allowed = AllowedFactions(a_quest);
+			const auto associations = AssociationsHere(a_quest);
 			const auto filed = local ? std::optional<RadiantRules::Filed>{ RadiantRules::Filed{ local->first, local->second } } : std::nullopt;
-			const bool taken = RadiantRules::TakesFaction(filed, a_want.faction, allowed);
+			const bool taken = RadiantRules::TakesFaction(filed, associations);
 			a_want.target = RadiantRules::FactionTarget(a_want.faction, taken);
 			if (!taken) {
 				++factionsRefused;
@@ -1996,8 +2047,8 @@ namespace RadiantSync
 					QuestName(a_quest), a_want.run.origin, a_want.faction,
 					!filed                                                       ? "no faction of an official file by that id" :
 					std::ranges::contains(RadiantRules::FACTION_REFUSED, *filed) ? "a faction never written by a friend's run" :
-					allowed.empty()                                              ? "the RQ manager's faction associations can't be read here" :
-					                                                               std::format("not among the RQ manager's {} enemy association(s) here", allowed.size()));
+					associations.empty()                                         ? "the RQ manager's faction associations can't be read here" :
+					                                                               std::format("not the crime faction of any of the RQ manager's {} enemy association(s) here", associations.size()));
 			}
 		}
 
@@ -3760,6 +3811,7 @@ namespace RadiantSync
 		}
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
+		ShutdownFrame(now, a_inSession && Spawns::StopsBooked());
 		HeldFrame(now);
 		FactionFrame(now);
 		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
@@ -3968,6 +4020,7 @@ namespace RadiantSync
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
 		gaveWay.clear();
 		factions.Clear();
+		shutStops.clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -3980,7 +4033,8 @@ namespace RadiantSync
 		holds.clear();         // ... and its own stages done: a run followed again holds what isn't done yet (HeldFrame)
 		owed.clear();
 		fromOwner.clear();
-		factions.Clear();  // a friend's run the save shares again is sent again with its faction
+		factions.Clear();
+		shutStops.clear();  // a friend's run the save shares again is sent again with its faction
 		gaveWay.clear();
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
@@ -4075,7 +4129,7 @@ namespace RadiantSync
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),
 				   heldReleased, heldLate, heldAdopted, heldRepaired, triggerRebooked, triggerStoppedDirect, triggerGivenUp, triggerRearmedDirect, holdersStopped) +
 		       std::format("factionsWritten={} factionStagesHeld={} factionStagesLate={} factionsRefused={} factionsMisread={} factionHolds={}; ", factionsWritten, factionStagesHeld,
-				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) +
+				   factionStagesLate, factionsRefused, factionsMisread, factions.HoldCount()) + std::format("shutStopped={} shutStoppedDirect={}; ", shutStopped, shutStoppedDirect) +
 		       QuestStart::Describe();
 	}
 

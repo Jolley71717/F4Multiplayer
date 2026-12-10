@@ -614,14 +614,36 @@ namespace RadiantRules
 		Filed{ 3, 0x00F43A },  // DLC04GangPackFaction
 	};
 
-	// Whether a friend's enemy faction (a_faction, this game's runtime form ID) is written here: a faction of an official
-	// file (a_local: its file and form ID there; none for a mod's, or no faction), never one of FACTION_REFUSED, and one
-	// of the RQ manager's enemy associations in this game (a_allowed: the AssociatedFaction of each of
-	// DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang; empty when it couldn't be read, and then
-	// none is taken). One not taken is written as None (FactionTarget), never left to this game's own roll.
-	inline bool TakesFaction(std::optional<Filed> a_local, std::uint32_t a_faction, std::span<const std::uint32_t> a_allowed)
+	// The crime faction each of the RQ manager's enemy associations puts in its job's EnemyCrimeFaction. The job's 0 places
+	// the association's AssociatedLeveledActor (or ...Boss) and reads GetCrimeFaction of what it placed; it never reads the
+	// association's AssociatedFaction. So the variable holds the crime faction of the association's actors, which is
+	// another faction than the association's own, or none. By file and form ID there, from DLCNukaWorld.esm's
+	// DLC04_RQ_Manager FactionAssociations and the CRIF of every actor its DLC04_RQ_Lvl* lists reach (Fallout4.esm
+	// 1.11.240, DLCNukaWorld.esm; the rig saw the same three, 2026-12-10). The raiders', Gunners' and super mutants' have
+	// none (their jobs send none).
+	struct FactionCrime
 	{
-		return a_faction != 0 && a_local && !std::ranges::contains(FACTION_REFUSED, *a_local) && std::ranges::contains(a_allowed, a_faction);
+		Filed association;  // AssociatedFaction
+		Filed crime;        // its actors' crime faction
+	};
+
+	inline constexpr std::array FACTION_CRIMES{
+		FactionCrime{ Filed{ 0, 0x068043 }, Filed{ 0, 0x068043 } },  // MinutemenFaction: MinutemenFaction (refused)
+		FactionCrime{ Filed{ 0, 0x05DE41 }, Filed{ 0, 0x05DE41 } },  // BrotherhoodofSteelFaction: BrotherhoodofSteelFaction (refused)
+		FactionCrime{ Filed{ 0, 0x0994F6 }, Filed{ 0, 0x0BDAAA } },  // RailroadFaction: CrimeRailroadHQ
+		FactionCrime{ Filed{ 0, 0x05E558 }, Filed{ 0, 0x24903B } },  // InstituteFaction: CrimeInstituteExterior
+	};
+
+	// Whether a friend's enemy faction is written here: a faction of an official file (a_local: its file and form ID there;
+	// none for a mod's, or no faction), never one of FACTION_REFUSED, and the crime faction (FACTION_CRIMES) of one of
+	// the RQ manager's enemy associations in this game (a_associations: the AssociatedFaction of each of
+	// DLC04_RQ_ManagerScript's FactionAssociations that is no Nuka-World gang, by file and form ID; empty when it couldn't
+	// be read, and then none is taken). One not taken is written as None (FactionTarget), never left to this game's own roll.
+	inline bool TakesFaction(std::optional<Filed> a_local, std::span<const Filed> a_associations)
+	{
+		return a_local && !std::ranges::contains(FACTION_REFUSED, *a_local) && std::ranges::any_of(FACTION_CRIMES, [&](const FactionCrime& a_row) {
+			return a_row.crime == *a_local && std::ranges::contains(a_associations, a_row.association);
+		});
 	}
 
 	// What a friend's game writes into its script for the owner's faction it follows (a_sent: the run's, 0 for none): the
@@ -821,10 +843,11 @@ namespace RadiantRules
 		std::uint16_t                  rearm = 0;
 		std::uint16_t                  off = NO_STAGE;
 		bool                           onRadiant = false;
+		bool                           rearmShutsDown = false;  // the rearm stage is the quest's shutdown stage (StopsAtShutdown)
 	};
 	inline constexpr std::array TRIGGER_FAMILIES{
-		TriggerFamily{ TRIGGERED_FILE, TRIGGERED, ENGAGED, STOP_REARM, NO_STAGE, true },  // Automatron's Rogue Robot jobs: 10 is their start-up stage
-		TriggerFamily{ CACHE_FILE, CACHE_JOBS, CACHE_ENGAGED, CACHE_REARM, CACHE_OFF, false },
+		TriggerFamily{ TRIGGERED_FILE, TRIGGERED, ENGAGED, STOP_REARM, NO_STAGE, true, false },  // Automatron's Rogue Robot jobs: 10 is their start-up stage
+		TriggerFamily{ CACHE_FILE, CACHE_JOBS, CACHE_ENGAGED, CACHE_REARM, CACHE_OFF, false, true },
 	};
 
 	// The family of a quest (its file and form ID there), or null.
@@ -839,6 +862,19 @@ namespace RadiantRules
 	inline bool IsTriggered(std::uint8_t a_file, std::uint32_t a_quest)
 	{
 		return FamilyOf(a_file, a_quest) != nullptr;
+	}
+
+	// Whether a friend's game stops its copy of a run now: the cache jobs' 255 is their shutdown stage (INDX flag 0x04), which
+	// the game runs as the quest stops, never set by any of their scripts (only 9, a refusal, and 250, a failure, call Stop;
+	// their REScript stops nothing, StopQuestWhenAliasesUnloaded and ...Dead both false). So the owner's 255 says their quest
+	// stopped. Set here as a stage it runs its fragments (the clean-up, the trigger armed again) but leaves the quest running,
+	// its giver counted busy (DLC04_RQ_CountActiveQuests) and the next run of the quest turned down here (it runs already):
+	// stopped too (rig, 2026-12-10: both games at 255, running, for minutes). Only a run this game follows (a_followsTheirs:
+	// RadiantSync::FollowsRun), its family's rearm stage done here (a_done), the quest still running; our own run is left to
+	// the game, as before (a job finished at its 150 keeps running in the base game too: nothing stops it there).
+	inline bool StopsAtShutdown(const TriggerFamily& a_family, bool a_followsTheirs, std::span<const std::uint16_t> a_done, bool a_running)
+	{
+		return a_family.rearmShutsDown && a_followsTheirs && a_running && std::ranges::contains(a_done, a_family.rearm);
 	}
 
 	// The trigger a run's fills name (the friend's form, as their RadiantStart sends it), or 0.
