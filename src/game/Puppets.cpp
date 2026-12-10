@@ -1,5 +1,6 @@
 ﻿#include "game/Puppets.h"
 
+#include "game/ActorFilter.h"
 #include "game/AimPoint.h"
 #include "game/ClickWatch.h"
 #include "game/CreatureGait.h"
@@ -265,6 +266,8 @@ namespace Puppets
 		std::mutex                                    lock;
 		std::unordered_map<const RE::Actor*, Puppet> puppets;
 		std::atomic<std::size_t>                      puppetCount{ 0 };
+		// The puppets' addresses for the engine hooks every actor goes through, asked with no lock (RebuildFilter).
+		ActorFilter                                   puppetFilter;
 		std::atomic<Drive>                            driveMode{ Drive::kGlide };    // SetDrive
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
 		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kAir };  // SetEngineMove
@@ -277,6 +280,17 @@ namespace Puppets
 		std::atomic<bool>                             heightOurs{ true };
 		std::atomic<std::uint64_t>                    heightKept{ 0 };
 		std::atomic<std::uint64_t>                    heightLet{ 0 };
+
+		// The filter again from the map, as a puppet is added or removed (lock held by the caller).
+		void RebuildFilter()
+		{
+			std::vector<std::uintptr_t> members;
+			members.reserve(puppets.size());
+			for (const auto& [actor, entry] : puppets) {
+				members.push_back(reinterpret_cast<std::uintptr_t>(actor));
+			}
+			puppetFilter.Rebuild(members);
+		}
 
 		// The entry for a live actor, or null. The map is keyed by address and the game reuses addresses,
 		// so an entry only counts when its form ID is the actor's (lock held by the caller).
@@ -1606,7 +1620,8 @@ namespace Puppets
 		// puppet is tallied for the probe either way.
 		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
 		{
-			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+			// Every actor's movement comes through here: an ordinary NPC leaves with no lock taken (ActorFilter).
+			if (puppetCount.load(std::memory_order_relaxed) == 0 || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(a_this))) {
 				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
 				return;
 			}
@@ -1692,10 +1707,11 @@ namespace Puppets
 		// keeps an actor's z. Every other actor, and a puppet's step that keeps nothing, goes to the engine's sink as it is.
 		std::uint32_t MoveFinishHook(void* a_this, const float* a_event, void* a_source)
 		{
-			if (puppetCount.load(std::memory_order_relaxed) == 0 || !a_event) {
+			const auto actor = reinterpret_cast<RE::Actor*>(reinterpret_cast<std::uintptr_t>(a_this) - MOVE_FINISH_SINK_OFFSET);
+			// Every actor's controller steps through here: an ordinary NPC (most of them) leaves with no lock taken (ActorFilter).
+			if (puppetCount.load(std::memory_order_relaxed) == 0 || !a_event || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(actor))) {
 				return originalMoveFinish(a_this, a_event, a_source);
 			}
-			const auto actor = reinterpret_cast<RE::Actor*>(reinterpret_cast<std::uintptr_t>(a_this) - MOVE_FINISH_SINK_OFFSET);
 			const auto mode = engineMove.load(std::memory_order_relaxed);
 			const bool ours = heightOurs.load(std::memory_order_relaxed);
 			const float was = actor->data.location.z;
@@ -2157,6 +2173,7 @@ namespace Puppets
 			.originalFlags = originalFlags,
 			.nextIdleRefresh = std::chrono::steady_clock::now() + IDLE_REFRESH,
 		});
+		RebuildFilter();
 		puppetCount = puppets.size();
 	}
 
@@ -2167,6 +2184,7 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		if (const auto it = puppets.find(a_actor); it != puppets.end() && it->second.formId == a_formId) {
 			puppets.erase(it);
+			RebuildFilter();
 		}
 		puppetCount = puppets.size();
 	}

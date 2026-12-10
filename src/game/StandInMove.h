@@ -203,10 +203,14 @@ namespace StandInMove
 		// mov rbx,rcx; mov rax,[rdi]; mov rcx,rdi; mov r14,rdx (the event, kept in r14 to the end).
 		inline constexpr std::array<std::uint8_t, 31> SINK_HEAD{ 0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0x48, 0x8D, 0xB9, 0xB0,
 			0xFE, 0xFF, 0xFF, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0x07, 0x48, 0x8B, 0xCF, 0x4C, 0x8B, 0xF2 };
-		// Its one use of the event, at +0x19C: mov rdx,r14; mov rcx,rdi; call the write-back (rel32 after).
+		// Its one use of the event, in its middle at +0x19C (0x140CAC96C): mov rdx,r14; mov rcx,rdi; then at +0x1A2
+		// (0x140CAC972) the call to the write-back, E8 and its rel32, which must reach the write-back. All 11 bytes are
+		// checked, the call's target too: a game update that moves the call, or a patch over it, leaves the sink alone.
 		inline constexpr std::size_t                  SITE_AT = 0x19C;
 		inline constexpr std::array<std::uint8_t, 7>  SITE{ 0x49, 0x8B, 0xD6, 0x48, 0x8B, 0xCF, 0xE8 };
 		inline constexpr std::size_t                  SITE_SIZE = SITE.size() + 4;
+		inline constexpr std::size_t                  CALL_AT = SITE_AT + SITE.size() - 1;  // the E8
+		static_assert(CALL_AT == 0x1A2);
 		// The write-back's first 29 bytes (0x140E1C7F0): push rbx; sub rsp,30h; movss xmm0,[rdx]; mov rbx,rcx;
 		// movss xmm1,[rdx+4]; movss [rsp+20h],xmm0; movss xmm0,[rdx+8]: x, y and z read, and the event no more.
 		inline constexpr std::array<std::uint8_t, 29> WRITE_BACK_HEAD{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xF3, 0x0F, 0x10, 0x02, 0x48, 0x8B, 0xD9, 0xF3, 0x0F,
