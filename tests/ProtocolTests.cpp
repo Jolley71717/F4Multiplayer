@@ -3151,3 +3151,25 @@ TEST("protocol: PlayerStatus carries the NPC the player talks to, and refuses on
 		CHECK(!DecodePlayerStatus(old));
 	}
 }
+
+TEST("protocol: KillMove round trips, and refuses what no game sends")
+{
+	for (const auto type : { MT::kReportKillMove, MT::kKillMove }) {
+		const auto mine = DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0x001EF20D }, type));
+		REQUIRE(mine);
+		CHECK(mine->playerId == 4);
+		CHECK(mine->attacker == 0u);
+		CHECK(mine->victim == REF_A);
+		CHECK(mine->idle == 0x001EF20Du);
+		const auto npc = DecodeKillMove(Encode(KillMove{ 4, REF_B, RUNTIME_REF, 0x00047FBE }, type));  // a spawn as the victim
+		REQUIRE(npc);
+		CHECK(npc->attacker == REF_B);
+		CHECK(npc->victim == RUNTIME_REF);
+	}
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, 0, 0x001EF20D }, MT::kReportKillMove)));              // no victim
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, REF_A, REF_A, 0x001EF20D }, MT::kReportKillMove)));      // on itself
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, PLAYER_REF_ID, 0x001EF20D }, MT::kReportKillMove)));  // a player
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, PLAYER_REF_ID, REF_A, 0x001EF20D }, MT::kReportKillMove)));
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0 }, MT::kReportKillMove)));            // no idle
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0xFF000123 }, MT::kReportKillMove)));   // a runtime idle
+}

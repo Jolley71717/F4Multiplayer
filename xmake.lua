@@ -18,8 +18,8 @@ end
 
 -- set project constants
 set_project("F4Multiplayer")
-set_version("0.29.3")
-add_defines('F4MP_VERSION="0.29.3"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
+set_version("0.29.10")
+add_defines('F4MP_VERSION="0.29.10"')  -- the same number: the join hello carries it, the same major.minor joins (common/VersionCheck.h); a test fails if the two differ
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -105,6 +105,9 @@ target("F4MPCommon")
     add_packages("enet", { public = true })
     if is_plat("windows") then
         add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
+        if get_config("toolchain") ~= "xwin" then
+            add_cxflags("/bigobj")  -- Server.cpp with the four hardening PRs merged passes the object file's section limit
+        end
         -- the call guard's thunk (common/CallGuard.h), assembled by MSVC's ml64; a build without it (xwin) has no guard
         if get_config("toolchain") ~= "xwin" then
             add_files("common/CallGuardThunk.asm")

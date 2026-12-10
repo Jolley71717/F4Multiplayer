@@ -641,3 +641,19 @@ TEST("drop book: a take whose copy left the world in our player's own pickup is 
 	CHECK(DropBook::JudgeTake(true, true, 10, 60, 50) == TakeState::kWaiting);
 	CHECK(DropBook::JudgeTake(false, true, 10, 10, 0) == TakeState::kWaiting);
 }
+
+// A friend's drop is placed here only if it is what a drop gives: never an NPC, a projectile or an explosion (no inventory
+// item at all), nor what each player collects for themselves, whatever a modified game reports.
+TEST("drop book: a friend's drop is received only as an item a drop gives")
+{
+	for (const auto kind : { Item::kWeapon, Item::kArmor, Item::kMisc, Item::kAmmo, Item::kAid, Item::kIngredient, Item::kComponent }) {
+		CHECK(DropBook::Receivable(kind, false));
+		CHECK(DropBook::Judge(Facts(kind)) == Givable::kGive);  // what our own drops give, the same rule
+	}
+	CHECK(!DropBook::Receivable(Item::kOther, false));  // an NPC, a projectile, an explosion, an activator
+	CHECK(!DropBook::Receivable(Item::kKey, false));
+	CHECK(!DropBook::Receivable(Item::kNote, false));
+	CHECK(!DropBook::Receivable(Item::kBook, false));
+	CHECK(!DropBook::Receivable(Item::kMisc, true));  // a bobblehead
+	CHECK(!DropBook::Receivable(Item::kBook, true));  // a magazine
+}

@@ -148,7 +148,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Building | Partly | What a friend builds shows in your game as a plain copy: you can't scrap, store, move or wire it, and your settlers can't work it. |
 | Power | Partly | Shown, not shared: a friend's lights and machines light up as their game powers them, but their generator never powers your lamp. |
-| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count. Happiness, population and supply lines are each game's own. |
+| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count in your settlement, but a quest goal for beds (Sanctuary's) is met for everyone once one of you meets it. Happiness, population and supply lines are each game's own. |
 | Attacks | Your own | Each game runs its own. |
 | Crafting stations | Partly | A chemistry, cooking, armor or weapons station uses the junk of the settlement it stands in, in your game. |
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |

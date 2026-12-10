@@ -4,6 +4,9 @@
 #include "game/Hud.h"
 #include "game/StuckSyncAnim.h"
 
+#include <array>
+#include <cstring>
+
 namespace SyncAnimMark
 {
 	namespace
@@ -13,6 +16,14 @@ namespace SyncAnimMark
 		// ActorState's second flags word (ActorState + 0x0C) and the mark's bit in it.
 		constexpr std::size_t   FLAGS2 = 0x0C;
 		constexpr std::uint32_t IN_SYNC_ANIM = 1u << 21;
+
+		// ActorState's constructor (1.11.240, id 2231462, +CEB250) begins `and dword ptr [rcx+0Ch], 0FFF00100h`: bits 0-7
+		// and 9-19 of flags2 cleared, 8 and 20-31 kept (8 and 20 are set next). Its mask's third byte (+5) made 0xD0 clears
+		// bit 21 as well; bits 22-31 are left as they were, their use unknown.
+		constexpr REL::ID                     STATE_CONSTRUCTOR{ 2231462 };
+		constexpr std::array<std::uint8_t, 7> CONSTRUCTOR_AND{ 0x81, 0x61, 0x0C, 0x00, 0x01, 0xF0, 0xFF };
+		constexpr std::size_t                 MASK_BYTE = 5;
+		constexpr std::uint8_t                MASK_FIXED = 0xD0;
 
 		std::uint32_t& Flags2(RE::PlayerCharacter* a_player)
 		{
@@ -56,6 +67,26 @@ namespace SyncAnimMark
 	void OnGameStart()
 	{
 		guard.Arm();
+	}
+
+	bool InstallConstructorFix()
+	{
+		const auto                  at = STATE_CONSTRUCTOR.address();
+		std::array<std::uint8_t, 7> bytes{};
+		std::memcpy(bytes.data(), reinterpret_cast<const void*>(at), bytes.size());
+		auto fixed = CONSTRUCTOR_AND;
+		fixed[MASK_BYTE] = MASK_FIXED;
+		if (bytes == fixed) {
+			return true;
+		}
+		if (bytes != CONSTRUCTOR_AND) {
+			REX::WARN("SyncAnimMark: ActorState's constructor (+{:X}) doesn't begin as 1.11.240's (another plugin's patch?); left as it is, so a new actor may start marked as in a synced animation",
+				STATE_CONSTRUCTOR.offset());
+			return false;
+		}
+		REL::WriteSafeData(at + MASK_BYTE, MASK_FIXED);
+		REX::INFO("SyncAnimMark: new actors start with no synced-animation mark (ActorState's constructor clears it)");
+		return true;
 	}
 
 	void Frame()

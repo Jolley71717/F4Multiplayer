@@ -114,6 +114,10 @@ namespace Equipment
 		// Our player's worn items already said in the log as left out of the gear report, or said in it without the mods
 		// made at runtime. Starts afresh with each session too.
 		GearReport::RuntimeWorn runtimeWorn;
+		// Give's warnings about a stand-in's copy, each said once for an item a session.
+		GearReport::RuntimeWorn recordEffectSaid;
+		GearReport::RuntimeWorn noInstanceSaid;
+		GearReport::RuntimeWorn sharedListSaid;
 
 		// Where a form comes from, for a log line: the plugin that made it and the last one to change it.
 		std::string SourceOf(const RE::TESForm& a_form)
@@ -345,6 +349,9 @@ namespace Equipment
 		ownGear = {};
 		ownGearLog = {};
 		runtimeWorn.Clear();
+		recordEffectSaid.Clear();
+		noInstanceSaid.Clear();
+		sharedListSaid.Clear();
 	}
 
 	std::string DescribeOwnGear()
@@ -796,6 +803,92 @@ namespace Equipment
 			return RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod) != nullptr;
 		}
 
+		// One enchantment as StandInGear::Keeps weighs it.
+		StandInGear::Enchantment FactsOf(const RE::EnchantmentItem* a_enchantment)
+		{
+			if (!a_enchantment) {
+				return { .present = false };
+			}
+			StandInGear::Enchantment facts{ .castingType = a_enchantment->data.castingType.underlying(), .delivery = a_enchantment->data.delivery.underlying() };
+			for (const auto effect : a_enchantment->listOfEffects) {
+				facts.explodes |= effect && effect->effectSetting && effect->effectSetting->data.explosion;
+			}
+			return facts;
+		}
+
+		// The copy's enchantment list (where its instance data keeps it) and the base form's own, for an armor piece or a gun.
+		struct EffectLists
+		{
+			RE::BSTArray<RE::EnchantmentItem*>**      copy = nullptr;
+			const RE::BSTArray<RE::EnchantmentItem*>* base = nullptr;
+			bool                                      armor = false;
+		};
+
+		EffectLists ListsOf(RE::TESBoundObject& a_object, RE::TBO_InstanceData* a_data)
+		{
+			if (!a_data) {
+				return {};
+			}
+			// The instance data the engine made for an armor object is an armor's, a gun's a gun's (as MuzzleFlash reads one).
+			if (const auto armor = a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_object.As<RE::TESObjectARMO>() : nullptr) {
+				return { &static_cast<RE::TESObjectARMO::InstanceData*>(a_data)->enchantments, armor->armorData.enchantments, true };
+			}
+			if (const auto weapon = a_object.GetFormType() == RE::ENUM_FORM_ID::kWEAP ? a_object.As<RE::TESObjectWEAP>() : nullptr) {
+				return { &static_cast<RE::TESObjectWEAP::InstanceData*>(a_data)->enchantments, weapon->weaponData.enchantments, false };
+			}
+			return {};
+		}
+
+		// The enchantments a stand-in's copy comes with that would act here (StandInGear::PlanEffects), left off before the copy
+		// is in its inventory: none of a friend's armor's effects runs here, and none of a gun's on its wielder. The base
+		// form's own list is never edited. Returns how many were left off; a_shared: some were to be, but the list is the
+		// base form's.
+		std::size_t LeaveOffEffects(RE::TESBoundObject& a_object, RE::TBO_InstanceData* a_data, bool& a_shared)
+		{
+			a_shared = false;
+			const auto lists = ListsOf(a_object, a_data);
+			const auto list = lists.copy ? *lists.copy : nullptr;
+			if (!list || list->empty()) {
+				return 0;
+			}
+			std::vector<StandInGear::Enchantment> facts;
+			for (const auto enchantment : *list) {
+				facts.push_back(FactsOf(enchantment));
+			}
+			const auto plan = StandInGear::PlanEffects(lists.armor, facts, list == lists.base);
+			switch (plan.what) {
+			case StandInGear::Effects::kKeep:
+				return 0;
+			case StandInGear::Effects::kErase:
+				for (const auto index : plan.off) {  // highest first, so the others keep their places
+					list->erase(list->begin() + static_cast<std::ptrdiff_t>(index));
+				}
+				return plan.off.size();
+			case StandInGear::Effects::kDetach:
+				*lists.copy = nullptr;
+				return plan.off.size();
+			case StandInGear::Effects::kShared:
+				a_shared = true;
+				return 0;
+			}
+			return 0;
+		}
+
+		// The item's record's own object effect (TESEnchantableForm: a record's EITM) when the stand-in would not keep it
+		// (StandInGear::Keeps), or null. No mod added it, so LeaveOffEffects does not reach it: where the engine applies it
+		// from on an equip is not read yet. Said in the log (Give) and shown by the equipped dev command.
+		const RE::EnchantmentItem* RecordEffectOf(const RE::TESBoundObject& a_object)
+		{
+			const RE::TESEnchantableForm* form = nullptr;
+			if (a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO) {
+				form = a_object.As<RE::TESObjectARMO>();
+			} else if (a_object.GetFormType() == RE::ENUM_FORM_ID::kWEAP) {
+				form = a_object.As<RE::TESObjectWEAP>();
+			}
+			const auto enchantment = form ? form->formEnchanting : nullptr;
+			return enchantment && !StandInGear::Keeps(a_object.GetFormType() == RE::ENUM_FORM_ID::kARMO, FactsOf(enchantment)) ? enchantment : nullptr;
+		}
+
 		// Gives the actor one of the item built as their copy is: with the mods of theirs that are here
 		// (StandInGear::Buildable), or, none, with the item's default combination. The console's additem has the engine
 		// roll the item's object template for the actor's level (a stock 10mm showed up on a friend's stand-in with a
@@ -806,9 +899,12 @@ namespace Equipment
 		// engine's ExtraDataList::SetOutfitItemExtra makes it), one of the actor's outfit's items to the engine
 		// (RolledGear.h: an actor with none of them has its outfit rolled again). a_direct: never by the console (it lands
 		// a moment later), always through AddInventoryItem. The stack's extra data it went in with when that stack is in the
-		// actor's inventory now (a take of the item can spare it), else nullptr.
+		// actor's inventory now (a take of the item can spare it), else nullptr. A friend's stand-in's copy goes without the
+		// effects that would act here (LeaveOffEffects); an NPC copy dressed as its owner's NPC (WearRolled) keeps its own, as
+		// that NPC is one of this game's.
 		const RE::ExtraDataList* Give(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, std::uint32_t a_outfit = 0, bool a_direct = false)
 		{
+			const bool standIn = Puppets::IsPuppet(a_actor);
 			const auto form = RE::TESForm::GetFormByID(a_item);
 			RE::TESBoundObject* object = nullptr;
 			if (form && form->GetFormType() == RE::ENUM_FORM_ID::kWEAP) {
@@ -836,10 +932,18 @@ namespace Equipment
 				}
 			}
 			if (!object || (!instance && object->objectTemplate.items.empty() && a_outfit == 0 && !a_direct)) {
+				if (const auto record = object && standIn ? RecordEffectOf(*object) : nullptr; record && recordEffectSaid.Fresh(a_item)) {
+					REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} carries an effect of its own record ({:08X} '{}'), with no instance data on the copy: it may "
+							  "run here on the stand-in",
+						a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), record->GetFormID(), RE::TESFullName::GetFullName(*record));
+				}
 				RE::Console::ExecuteCommand(std::format("{:08X}.additem {:08X} 1", a_actor->GetFormID(), a_item).c_str());
 				return nullptr;
 			}
 			RE::BSTSmartPointer<RE::ExtraDataList> extra{ new RE::ExtraDataList() };
+			std::size_t                            effectsOff = 0;
+			bool                                   shared = false;
+			bool                                   hasData = false;
 			if (a_outfit != 0) {
 				extra->AddExtra(new RE::ExtraOutfitItem(a_outfit));  // the list owns it from here
 			}
@@ -851,14 +955,37 @@ namespace Equipment
 				instance->CreateBaseInstanceData(*object, data);
 				extra->AddExtra(instance.release());  // the list owns it from here
 				if (data) {
+					hasData = true;
+					effectsOff = standIn ? LeaveOffEffects(*object, data.get(), shared) : 0;
 					extra->AddExtra(new RE::ExtraInstanceData(object, data));
+				} else if (standIn && noInstanceSaid.Fresh(a_item)) {
+					// Built later by the engine, if at all, from the mods: with any effects they add, which this never saw.
+					REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} with {} of their mods, but the engine made no instance data for it: effects those mods add "
+							  "are not left off it",
+						a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), attached);
 				}
 			} else {
 				RE::BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra(*object, *extra, nullptr, true);
+				if (const auto made = extra->GetByType<RE::ExtraInstanceData>(); made && made->data) {
+					hasData = true;
+					effectsOff = standIn ? LeaveOffEffects(*object, made->data.get(), shared) : 0;
+				}
+			}
+			if (shared && sharedListSaid.Fresh(a_item)) {
+				REX::WARN("Equipment: {:08X} '{}' on stand-in {:08X}: its copy lists the base form's own effects, some of which would act here; left as they are (the "
+						  "base form's list is every copy's)",
+					a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID());
+			}
+			if (const auto record = standIn ? RecordEffectOf(*object) : nullptr; record && recordEffectSaid.Fresh(a_item)) {
+				REX::WARN("Equipment: {:08X} '{}' given to stand-in {:08X} carries an effect of its own record ({:08X} '{}'), {}: it may run here on the stand-in (only the "
+						  "effects its copy's mods add are left off)",
+					a_item, RE::TESFullName::GetFullName(*object), a_actor->GetFormID(), record->GetFormID(), RE::TESFullName::GetFullName(*record),
+					hasData ? "with instance data" : "with no instance data on the copy");
 			}
 			a_actor->AddInventoryItem(object, extra, 1, nullptr, nullptr, nullptr);
-			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here){}", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
-				a_mods ? a_mods->mods.size() : 0, a_outfit != 0 ? std::format(", marked as its outfit {:08X}'s", a_outfit) : std::string{});
+			REX::INFO("Equipment: {:08X} given to {:08X} with {} ({} of {} found here){}{}", a_item, a_actor->GetFormID(), attached ? "their mods" : "its default mods", attached,
+				a_mods ? a_mods->mods.size() : 0, a_outfit != 0 ? std::format(", marked as its outfit {:08X}'s", a_outfit) : std::string{},
+				effectsOff ? std::format(", without {} effect(s) that would act here", effectsOff) : std::string{});
 			// Looked for while this function still holds the extra data, so the address can be no other's.
 			const auto list = a_actor->inventoryList;
 			if (!list) {
@@ -1542,6 +1669,53 @@ namespace Equipment
 	std::uint32_t OutfitId(RE::Actor* a_actor)
 	{
 		return OutfitOf(a_actor);
+	}
+
+	std::string WornEffects(RE::Actor* a_actor)
+	{
+		std::string out;
+		const auto list = a_actor ? a_actor->inventoryList : nullptr;
+		if (!list) {
+			return out;
+		}
+		{
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || !item.object->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP)) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					if (!stack->IsEquipped()) {
+						continue;
+					}
+					const auto extra = stack->extra ? stack->extra->GetByType<RE::ExtraInstanceData>() : nullptr;
+					const auto lists = ListsOf(*item.object, extra ? extra->data.get() : nullptr);
+					std::string count = "-";  // no instance data on the copy
+					if (lists.copy) {
+						count = std::to_string(*lists.copy ? (*lists.copy)->size() : 0);
+					}
+					const RE::TESEnchantableForm* form = item.object->GetFormType() == RE::ENUM_FORM_ID::kARMO ? static_cast<const RE::TESEnchantableForm*>(item.object->As<RE::TESObjectARMO>()) :
+					                                                                                              static_cast<const RE::TESEnchantableForm*>(item.object->As<RE::TESObjectWEAP>());
+					const auto record = form ? form->formEnchanting : nullptr;
+					out += std::format("{}{:08X}:{}{}", out.empty() ? "" : ",", item.object->GetFormID(), count, record ? std::format("+rec{:08X}", record->GetFormID()) : std::string{});
+					break;
+				}
+			}
+		}
+		// What the engine runs on the actor from an item it wears (an active effect whose source is armor or a gun):
+		// enchantment@item, whatever list it came from.
+		std::string active;
+		const auto effects = static_cast<RE::MagicTarget*>(a_actor)->GetActiveEffectList();
+		if (effects) {
+			for (const auto& effect : effects->data) {
+				const auto e = effect.get();
+				if (!e || !e->source || !e->source->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP) || e->flags.any(RE::ActiveEffect::Flags::kDispelled)) {
+					continue;
+				}
+				active += std::format("{}{:08X}@{:08X}", active.empty() ? "" : ",", e->spell ? e->spell->GetFormID() : 0, e->source->GetFormID());
+			}
+		}
+		return out + " fromItems=" + active;
 	}
 
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)

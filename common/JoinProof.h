@@ -9,8 +9,9 @@
 // The password challenge for a join over a connection that isn't private (UDP): the password never travels. The server
 // sends a salt and a fresh random nonce; the joiner answers with HMAC-SHA256, under a key made from the password
 // (PBKDF2-HMAC-SHA256 with that salt), of a fixed label and the nonce; the server compares in constant time. Only
-// Windows CNG (BCrypt) does the hashing: nothing here is a hash or cipher of ours. Off Windows the functions fail (the
-// game, and so the real server, are Windows only; the coverage build on Linux has no use for them).
+// Windows CNG (BCrypt) does the hashing: nothing here is a hash or cipher of ours. Off Windows the hashing fails (the
+// game, and so the real server, are Windows only; the coverage build on Linux has no use for it), and Random reads
+// /dev/urandom (a hosted server's token, Server::HostToken, in the coverage build's tests).
 // Nothing here logs.
 namespace JoinProof
 {

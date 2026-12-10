@@ -42,7 +42,7 @@ namespace Puppets
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
-	// (as shipped). kGlide: moved along it by a velocity on the engine frame's time, what it is off the path blended out
+	// (as shipped up to 0.29). kGlide, the default: moved along it by a velocity on the engine frame's time, what it is off the path blended out
 	// (MotionDrive.h), put there only on its first frame, after a stall, in a new space or when far off; its legs' Direction
 	// and the engine's movement fields from the way it is drawn going. Every kind of puppet (stand-ins, mirrored NPCs and
 	// companions, creatures) alike. Dev: puppetdrive. Any thread.
@@ -328,6 +328,8 @@ namespace Puppets
 	// animates it, and one waiting to get in, or left beside it, stands where it is. Nor is its do-nothing package renewed
 	// meanwhile (a new package can make the engine walk an actor out of its furniture). Its target is still kept.
 	void Hold(RE::Actor* a_actor, bool a_hold);
+	// Whether a puppet is held now (Hold): by its furniture, or by a kill move played on it (KillMoveSync). Main thread.
+	[[nodiscard]] bool IsHeld(const RE::Actor* a_actor);
 
 	// The ways a puppet is sent into furniture, tried in this order, in rounds (StandInSeat::SnapNext, MAX_TRIES).
 	enum class Entry

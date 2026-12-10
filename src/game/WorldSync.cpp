@@ -1,4 +1,5 @@
 #include "game/WorldSync.h"
+#include "game/OurActs.h"
 
 #include "Config.h"
 #include "MainThread.h"
@@ -11,17 +12,20 @@
 #include "game/DeathReports.h"
 #include "game/BlockerShare.h"
 #include "game/DoorShare.h"
+#include "game/EffectWatch.h"
 #include "game/EnableParents.h"
 #include "game/EventTap.h"
 #include "game/Encounters.h"
 #include "game/Drops.h"
 #include "game/Gifts.h"
+#include "game/KillMoveSync.h"
 #include "game/Equipment.h"
 #include "game/FloraShare.h"
 #include "game/FoundDead.h"
 #include "game/GameStop.h"
 #include "game/HealthShare.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
@@ -32,6 +36,7 @@
 #include "game/SessionDeaths.h"
 #include "game/NpcHold.h"
 #include "game/NpcSync.h"
+#include "game/Official.h"
 #include "game/OpenMenus.h"
 #include "game/PendingContainers.h"
 #include "game/QuestStageLayout.h"
@@ -53,7 +58,9 @@
 #include "game/Story.h"
 #include "game/Traps.h"
 #include "game/WeaponFire.h"
+#include "game/UnrunBlows.h"
 #include "game/WorkshopSync.h"
+#include "net/PlayerHitRules.h"
 #include "Text.h"
 
 namespace WorldSync
@@ -132,6 +139,8 @@ namespace WorldSync
 		// what waits for it to load.
 		std::vector<std::uint32_t> refLoadInbox;
 		std::atomic<std::uint32_t>        playerKills{ 0 };  // anything the player killed, shared or not
+		std::mutex                        killXpLock;
+		float                             killXp = 0.0f;  // our player's XP the engine's kills gave since the last take (NoteKillXp)
 		// Hits by an actor (our player's, or any other's) on NPCs every game has. Which are ours to report is decided
 		// in Frame(), where who runs what can be read (CopyHealth::Judge).
 		struct Hit
@@ -140,6 +149,7 @@ namespace WorldSync
 			std::uint32_t cause = 0;
 			CopyHealth::Blow blow;                // what it was (CopyHealth::OwnersToDeal, its explosion judged in Frame)
 			std::uint32_t    sourceRef = 0;       // the reference the hit names as its source (CopyWatch::SourceOf)
+			float            damage = 0.0f;       // its HitData figure (0: none read): what an unrun NPC's hit took (UnrunBlows)
 		};
 		constexpr std::size_t MAX_HIT_INBOX = 512;  // other actors' hits a frame (a big fight); our player's are always kept
 		std::vector<Hit>      hitInbox;
@@ -237,6 +247,8 @@ namespace WorldSync
 		std::uint32_t                                        doorBudgetHits = 0;  // frames whose poll went over DoorShare::POLL_BUDGET: the sweep's rest and the walk left for later
 		std::uint32_t                                        refStatesApplied = 0;  // lock/open changes taken from other players
 		std::uint32_t                                        blockersOpened = 0;    // invisible walls a friend's game took down, taken down here too (BlockerShare)
+		std::uint32_t                                        friendsLocksRefused = 0;  // locks no pick opens, not locked by another player's word: we lack the key (DoorShare::TakesFriendsLock)
+		std::unordered_set<std::uint32_t>                    locksRefusedLogged;       // ... each said once in the log
 		std::uint32_t                                        blockersReported = 0;  // ... and ours that came down, said to them
 
 		// Activators (buttons, switches, levers) pressed in another player's game are pressed here too, by
@@ -301,6 +313,10 @@ namespace WorldSync
 		// Vendors' chests (each faction's merchant container): trading stays in each player's game.
 		std::unordered_set<std::uint32_t> vendorChests;
 
+		// Pickups a catch-up (a world state) named, not a live report, until each is done with: a weapon or armor among them
+		// is left where it lies (LootScope::CatchUpTakes). A live report of the same item makes it live.
+		std::unordered_set<std::uint32_t> catchUpPickups;
+		std::uint32_t                     catchUpGearKept = 0;  // weapons and armor a catch-up named, left lying here
 		std::unordered_set<std::uint32_t> pendingPickups;
 		// Pending pickups whose item was found in no cell, and since when (see TryApplyPickup).
 		std::unordered_map<std::uint32_t, Clock::time_point> pickupUnplacedSince;
@@ -314,6 +330,12 @@ namespace WorldSync
 		std::unordered_set<std::uint32_t> hitLastFrame;
 		// Health values from other players for actors that weren't loaded yet.
 		std::unordered_map<std::uint32_t, float> pendingHealth;
+		// The last health each NPC's runner told for it (ApplyRemoteHealth), kept while our copy lies dead too: a raised copy takes
+		// it (RestoreHeardHealth), as no report comes again until the runner's game hurts the NPC once more.
+		std::unordered_map<std::uint32_t, float> heardHealth;
+		std::uint32_t                            healthRestored = 0;
+		void                                     RestoreHeardHealth(std::uint32_t a_id);
+		bool                                     CanApply();
 		// ... and for our copies of friends' spawns not heard of, placed or loaded yet, by spawn id (SpawnHealths), tried
 		// every SPAWN_HEALTH_RETRY.
 		SpawnHealths::Book spawnHealths;
@@ -421,7 +443,7 @@ namespace WorldSync
 		CopyKill::Book                                           killsLanding;
 		std::unordered_map<std::uint32_t, DeathReports::Report> killsLandingFor;
 		std::uint32_t                                            killsAgain = 0;      // kills made again: the last left it standing
-		std::uint32_t                                            killsGivenUp = 0;    // ... and given up after CopyKill::TRIES
+		std::uint32_t                                            killsGivenUp = 0;    // ... and given up (CopyKill::GivesUp)
 		std::uint32_t                                            killGhostWaits = 0;  // kills that waited for a ghost of ours to come off
 		std::unordered_set<std::uint32_t> essentialHeld;       // those, logged once each
 
@@ -452,6 +474,149 @@ namespace WorldSync
 		std::unordered_set<std::uint32_t> storyKillsLogged;
 		std::uint32_t                     switchedOnToKill = 0;  // off here, on and killed in the reporter's game: switched on to die
 		std::unordered_set<std::uint32_t> switchOnTried;
+		std::uint32_t                     killsWaitingForStart = 0;  // ... left off instead: a quest of ours that never ran here needs it alive to start
+		std::unordered_set<std::uint32_t> waitForStartLogged;
+
+		// The form ID at a_address + 0x14 (TESForm::formID), the read guarded: a word that isn't a form's address costs a 0,
+		// not the game (as RadiantSync reads the game's forced aliases).
+		std::uint32_t FormIdAtGuarded(std::uint64_t a_address)
+		{
+			__try {
+				return *reinterpret_cast<const std::uint32_t*>(a_address + 0x14);
+			} __except (1) {
+				return 0;
+			}
+		}
+
+		// The form an alias's fill word names: a form's address (how the game holds a unique actor's NPC_) or a form ID; 0 for
+		// neither.
+		std::uint32_t FormOfWord(std::uint64_t a_word)
+		{
+			if (a_word >= 0x10000 && (a_word >> 48) == 0) {
+				if (const auto id = FormIdAtGuarded(a_word); id != 0 && reinterpret_cast<std::uint64_t>(RE::TESForm::GetFormByID(id)) == a_word) {
+					return id;
+				}
+			}
+			if ((a_word >> 32) == 0 && a_word != 0 && RE::TESForm::GetFormByID(static_cast<std::uint32_t>(a_word))) {
+				return static_cast<std::uint32_t>(a_word);
+			}
+			return 0;
+		}
+
+		// The reference aliases of the game's own quests that name an actor: its unique actor (the NPC_ it was placed as, for
+		// one built from a leveled list: Automatron's caravan robots) or its forced reference. Indexed once, by the NPC_ a
+		// unique actor names and the reference a forced one does (the quests' definitions don't change in play), so a marker's
+		// children are looked up without a pass over every quest each (EnableParents::WaitingForStartUnder).
+		struct NamingAlias
+		{
+			std::uint32_t quest = 0;
+			std::uint32_t flags = 0;
+		};
+		struct NamingIndex
+		{
+			bool                                                        built = false;
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
+			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
+		};
+		NamingIndex namingIndex;
+
+		// The reference a forced alias's fill word names: a reference's address, its form ID or its handle; 0 for none.
+		std::uint32_t ForcedRefOfWord(std::uint64_t a_word)
+		{
+			if (const auto id = FormOfWord(a_word); id != 0) {
+				return id;
+			}
+			if (a_word != 0 && (a_word >> 32) == 0) {
+				const auto          word = static_cast<std::uint32_t>(a_word);
+				RE::ObjectRefHandle handle;
+				std::memcpy(&handle, &word, sizeof(word));
+				if (const auto ref = handle.get()) {
+					return ref->GetFormID();
+				}
+			}
+			return 0;
+		}
+
+		const NamingIndex& Naming()
+		{
+			if (namingIndex.built) {
+				return namingIndex;
+			}
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return namingIndex;
+			}
+			namingIndex.built = true;
+			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !Official::IsOfficialForm(quest)) {
+					continue;
+				}
+				for (const auto alias : quest->aliases) {
+					const char* type = alias ? alias->QType().c_str() : nullptr;
+					if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+						continue;
+					}
+					const auto ref = static_cast<const RE::BGSRefAlias*>(alias);
+					const auto word = ref->fillData.data[0];
+					const NamingAlias entry{ quest->GetFormID(), alias->flags.underlying() };
+					if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kUniqueActor)) {
+						if (const auto npc = FormOfWord(word); npc != 0) {
+							namingIndex.byUniqueActor[npc].push_back(entry);
+						}
+					} else if (ref->fillType == static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kForced)) {
+						if (const auto id = ForcedRefOfWord(word); id != 0) {
+							namingIndex.byForced[id].push_back(entry);
+						}
+					}
+				}
+			}
+			std::size_t unique = 0;
+			std::size_t forced = 0;
+			for (const auto& [npc, aliases] : namingIndex.byUniqueActor) {
+				unique += aliases.size();
+			}
+			for (const auto& [id, aliases] : namingIndex.byForced) {
+				forced += aliases.size();
+			}
+			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) and {} reference(s) by forced alias ({} aliases)",
+				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced);
+			return namingIndex;
+		}
+
+		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
+		// or null.
+		RE::TESQuest* StartWaitingFor(RE::Actor* a_actor)
+		{
+			const auto& index = Naming();
+			const auto  leveled = a_actor->extraList ? a_actor->extraList->GetByType<RE::ExtraLeveledCreature>() : nullptr;
+			const auto  base = a_actor->GetObjectReference();
+			const auto  placedAs = leveled && leveled->originalBase ? leveled->originalBase->GetFormID() : base ? base->GetFormID() : 0u;
+			const auto  waits = [](const std::vector<NamingAlias>& a_aliases) -> RE::TESQuest* {
+				for (const auto& alias : a_aliases) {
+					const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(alias.quest);
+					if (!quest) {
+						continue;
+					}
+					const auto flags = quest->data.flags;
+					if (RemoteEdits::KillWaitsForStart({ .flags = alias.flags,
+							.running = (flags & StageLog::QUEST_RUNNING) != 0,
+							.anyStageDone = !QuestStageLayout::Done(quest).empty(),
+							.completed = (flags & StageLog::QUEST_COMPLETED) != 0 })) {
+						return quest;
+					}
+				}
+				return nullptr;
+			};
+			if (const auto unique = placedAs ? index.byUniqueActor.find(placedAs) : index.byUniqueActor.end(); unique != index.byUniqueActor.end()) {
+				if (const auto quest = waits(unique->second)) {
+					return quest;
+				}
+			}
+			if (const auto forced = index.byForced.find(a_actor->GetFormID()); forced != index.byForced.end()) {
+				return waits(forced->second);
+			}
+			return nullptr;
+		}
 
 		// Moves our copy to where the corpse lies in the reporter's game (a_at: all zero, unknown), unless it is close
 		// enough already or far from ours: a report doesn't pull an NPC across the map.
@@ -497,6 +662,10 @@ namespace WorldSync
 				dead.SawDead(a_refId);
 				return true;
 			}
+			// A friend's kill move plays on our copy: its death lands as it ends (KillMoves.h), not halfway through it.
+			if (actor && KillMoveSync::HoldsDeath(actor->GetFormID(), Clock::now() - a_death.heard)) {
+				return false;
+			}
 			// Our copy lies down with its runner's (Puppets::SetNpcDown), essential through an override of ours while it does: the
 			// death that came is the runner's, so the copy's own override is back before it is judged and killed (an essential
 			// one would only kneel).
@@ -508,6 +677,20 @@ namespace WorldSync
 			// does for one whose owner's copy runs, so the kill finds it and leaves a corpse here too. Off, it has no 3D and
 			// the kill waited for good. Never a character of our own story (RemoteEdits::MaySwitchOn); tried once.
 			if (actor && actor->IsDisabled() && !actor->IsDeleted()) {
+				// ... unless a quest of ours that never ran here needs it alive to start: its start is what switches it on here,
+				// and killed first, the quest could never start (RemoteEdits::KillWaitsForStart). Left off till then; the kill
+				// is tried again as it loads.
+				if (const auto quest = StartWaitingFor(actor)) {
+					if (waitForStartLogged.insert(a_refId).second) {
+						++killsWaitingForStart;
+						OurActs::Note(a_refId, OurActs::By::kWorldSync, OurActs::Act::kKeptOff, a_death.reporter);
+						const char* name = quest->GetFullName();
+						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game; left off, its kill waiting: {:08X} '{}' has not started here and needs it alive "
+								  "to start (its start switches it on)",
+							a_refId, a_death.reporter, quest->GetFormID(), name ? name : "");
+					}
+					return false;
+				}
 				const auto cell = actor->GetParentCell();
 				if (RemoteEdits::SwitchOnToKill(true, false, cell && cell->IsAttached(), Story::Shared(), DescribeStory(actor)) && switchOnTried.insert(a_refId).second) {
 					// One an enable parent switches through that parent: the engine ignores an enable of it (EnableChain.h).
@@ -515,6 +698,7 @@ namespace WorldSync
 					if (EnableChain::SwitchesOn(plan)) {
 						NpcSync::CountCommands(1);
 						++switchedOnToKill;
+						OurActs::Note(a_refId, OurActs::By::kWorldSync, OurActs::Act::kEnabled, a_death.reporter);
 						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game: switched on to kill it: {}", a_refId, a_death.reporter, EnableParents::Describe(plan));
 					} else {
 						REX::INFO("WorldSync: {:08X} is off here and died in player {}'s game; left off: {}", a_refId, a_death.reporter,
@@ -526,8 +710,9 @@ namespace WorldSync
 			if (!LoadedActor(a_refId)) {
 				return false;  // not loaded yet; try again when its cell loads
 			}
-			// With everyone on their own story, a unique or essential character that died in a friend's game nowhere
-			// near the friend (a quest of theirs killed it, or the report is made up) lives on here: ours is then
+			// A unique or essential character that died in a friend's game nowhere near the friend (a quest of theirs
+			// killed it, or the report is made up) lives on here, shared story or not; only a replay from the session
+			// kills one unseen, and only with a shared story (RemoteEdits::KillsOurCopy). Ours is then
 			// ours alone (the session has it dead, so nobody runs it for us and no health comes). It leaves the dead
 			// we know of, so if we kill it ourselves later our report goes out like any other.
 			// A report whose reporter seems nowhere near waits a moment first: their position may be behind it.
@@ -658,7 +843,7 @@ namespace WorldSync
 			case CopyKill::Verdict::kGiveUp:
 				++killsGivenUp;
 				REX::WARN("WorldSync: {:08X} still stands after {} kills for its death in player {}'s game; left as it is (protected {}, essential {}, life state {})", a_refId,
-					CopyKill::TRIES, report->second.reporter, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential,
+					tries, report->second.reporter, actor->boolFlags.all(RE::Actor::BOOL_FLAGS::kProtected), essential,
 					static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState));
 				killsLandingFor.erase(report);
 				break;
@@ -963,6 +1148,39 @@ namespace WorldSync
 			return on == 0 || on == a_id;
 		}
 
+		std::uint32_t ashRaised = 0;  // raise steps on copies turned to ash here (AshedCopy)
+
+		// Our copy of a_id, dead and turned to ash here (NpcSync::IsAshed: no 3D, disabled or not, a glowing pile in its place,
+		// ExtraAshPileRef) in a cell that is loaded; NpcSync hears it dead by that, as it can't by its body. LoadedActor gives none with no 3D, so such a copy was never
+		// raised: its runner's game had it alive and fighting, its hits on our player landed, and nothing showed here, after a
+		// cell reload too (the rig, 2026-12-09, Concord: a raider dead in the joiner's save, alive in the host's game).
+		RE::Actor* AshedCopy(std::uint32_t a_id)
+		{
+			const auto actor = SaveGuard::LookUp<RE::Actor>(a_id);
+			return NpcSync::IsAshed(actor) ? actor : nullptr;
+		}
+
+		// The ash pile an actor turned to ash left (ExtraAshPileRef, extra data kAshpileRef: after BSExtraData's 0x18 bytes
+		// the pile's handle, as ExtraReferenceHandles holds its own), when that names a reference, not an actor, near it.
+		RE::TESObjectREFR* AshPileOf(RE::Actor* a_actor)
+		{
+			const auto extra = a_actor->extraList ? a_actor->extraList->GetByType(RE::EXTRA_DATA_TYPE::kAshpileRef) : nullptr;
+			if (!extra) {
+				return nullptr;
+			}
+			std::uint32_t raw = 0;
+			std::memcpy(&raw, reinterpret_cast<const std::byte*>(extra) + 0x18, sizeof(raw));
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(raw));
+			std::memcpy(&handle, &raw, sizeof(raw));
+			const auto pile = raw != 0 ? handle.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			if (!pile || pile->IsDeleted() || pile->As<RE::Actor>() || pile->GetParentCell() != a_actor->GetParentCell() ||
+				pile->data.location.GetDistance(a_actor->data.location) > 1024.0f) {
+				return nullptr;
+			}
+			return pile.get();
+		}
+
 		// Copies lying dead here while the NPC lives in its runner's game (CopyRevive.h), once a second. First our own death
 		// reports the server did not take (SessionDeaths::Ledger::StillRun): no longer dead for us. Then the copies of NPCs
 		// alive in their runner's game (a state of it came while ours lay dead: NpcSync::HeardDead) and alive for the session
@@ -990,14 +1208,16 @@ namespace WorldSync
 				REX::INFO("WorldSync: {:08X} lives after all: our report of its death was not taken (player {} still runs it); its death is forgotten here", id, NpcSync::Owner(id));
 			}
 			for (const auto& [id, heardAt] : NpcSync::HeardDead()) {
-				const auto actor = LoadedActor(id);
-				if (!actor || actor->IsDeleted() || !actor->Get3D()) {
+				const auto body = LoadedActor(id);
+				const auto ashed = body ? nullptr : AshedCopy(id);
+				const auto actor = body ? body : ashed;
+				if (!actor || actor->IsDeleted() || (!ashed && !actor->Get3D())) {
 					continue;
 				}
 				// Down of its own here (not lying down for its runner's: CopyDown) while its runner's game has it up (a state
 				// saying so: NpcSync::HeardDead keeps none that says down): stood up once that lasts, as a dead one is raised
 				// below. A story character too: down is no death of its story. Not one the session has dead.
-				const bool downOwn = CopyDown::DownOfItsOwn(actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState)), Puppets::IsNpcDown(actor), false);
+				const bool downOwn = !ashed && CopyDown::DownOfItsOwn(actor->IsDead(false) && DownRules::IsDownState(static_cast<std::int32_t>(static_cast<RE::ActorState&>(*actor).lifeState)), Puppets::IsNpcDown(actor), false);
 				const auto standUp = standUps.Judge(id,
 					{ .deadHere = downOwn, .deadForUs = dead.Contains(id), .runsElsewhere = runsElsewhere(id), .heardAlive = true, .heardNow = a_now - heardAt <= CopyRevive::HEARD_NOW },
 					a_now);
@@ -1042,16 +1262,41 @@ namespace WorldSync
 					++raisesLeft;
 					REX::INFO("WorldSync: our copy of {:08X} lies dead while player {}'s game has it alive; a character of a story, it is left as it lies", id, NpcSync::Owner(id));
 				}
-				if (verdict == CopyRevive::Verdict::kRaise) {
+				if (verdict == CopyRevive::Verdict::kRaise && ashed) {
+					// Disabled (as an ash kill may leave it): first enabled, so the engine loads its body, raised as any copy on
+					// the next try (RETRY_AFTER). Not disabled (the rig, 2026-12-09), or still bodiless on a later try: raised as
+					// it is, the engine putting its 3D back with it. Its pile is taken away either way.
+					const bool first = actor->IsDisabled();
+					const auto pile = AshPileOf(actor);
+					if (first) {
+						actor->Enable(false);
+					} else {
+						killsLanding.Forget(id);
+						killsLandingFor.erase(id);
+						actor->Resurrect(false, true);
+						CopyWatch::Raised(id);
+						RestoreHeardHealth(id);
+					}
+					if (pile && !pile->IsDisabled()) {
+						pile->Disable();
+					}
+					++ashRaised;
+					NpcSync::CountCommands(1);
+					REX::INFO("WorldSync: our copy of {:08X} lay as ash while player {}'s game has it alive; {}{}", id, NpcSync::Owner(id),
+						first ? "its body put back, raised on the next try" : "raised with no body here (the engine puts its 3D back)",
+						pile ? std::format(", its ash pile {:08X} taken away", pile->GetFormID()) : std::string{ ", no ash pile found" });
+				} else if (verdict == CopyRevive::Verdict::kRaise) {
 					// Its inventory as it is (what our player took from the corpse stays taken), its 3D put back. Health is the
-					// engine's (full) until the runner's next report, and CopyWatch's book of the copy goes with the raise
-					// (CopyWatch::Raised), so it is a copy first seen there: kept, the book would hold the dead figure its fall
+					// runner's last word on it (RestoreHeardHealth: told while ours lay dead, and not again until the runner's game
+					// hurts the NPC once more), and CopyWatch's book of the copy goes with the raise (CopyWatch::Raised), so it is a
+					// copy first seen there: kept, the book would hold the dead figure its fall
 					// booked, read the full health as a gain no report gave it, and take it back down to 1 a tenth of a second
 					// on; no report would set it right until the runner's game damaged the NPC, and the next scratch killed it.
 					killsLanding.Forget(id);  // alive for the session: not killed again (LandKill)
 					killsLandingFor.erase(id);
 					actor->Resurrect(false, true);
 					CopyWatch::Raised(id);
+					RestoreHeardHealth(id);
 					NpcSync::CountCommands(1);
 					REX::INFO("WorldSync: our copy of {:08X} lay dead while player {}'s game has it alive; raised ({}), so it is mirrored again", id, NpcSync::Owner(id),
 						DeadHere(actor) ? "still dead after it: tried again later" : "up");
@@ -1112,8 +1357,48 @@ namespace WorldSync
 			return true;
 		}
 
+		void RestoreHeardHealth(std::uint32_t a_id)
+		{
+			const auto it = heardHealth.find(a_id);
+			if (it == heardHealth.end() || it->second >= 1.0f) {
+				return;  // none told, or unhurt: the engine's full health is right
+			}
+			const float fraction = it->second;
+			if (const auto actor = LoadedActor(a_id); actor && actor->IsDead(false)) {
+				return;  // the raise has not taken yet: kept for its next try (RaiseCopies calls this again)
+			}
+			const bool  set = TrySetHealth(a_id, fraction, CanApply());
+			if (!set) {
+				pendingHealth[a_id] = fraction;  // taken once it can be (ApplyWaiting)
+			}
+			++healthRestored;
+			REX::INFO("WorldSync: our raised copy of {:08X} takes the health its runner last told, {:.0f}%{}", a_id, fraction * 100.0f, set ? "" : " (once it can)");
+		}
+
 		// The health of the NPCs our game runs, as the friends last heard it (HealthShare): what changed is reported.
 		HealthShare::Book healthShare;
+
+		// Our player's hits on NPCs nobody ran as we knew, until the server names their runner (UnrunBlows).
+		UnrunBlows::Book unrunBlows;
+		std::uint32_t    unrunBlowsSent = 0;
+
+		// An actor's health, as a fraction of its maximum (none: no sound numbers), and its maximum (0: none).
+		float MaximumOf(RE::Actor* a_actor)
+		{
+			const auto info = HealthInfo();
+			const float maximum = info ? static_cast<RE::ActorValueOwner&>(*a_actor).GetPermanentActorValue(*info) : 0.0f;
+			return std::isfinite(maximum) && maximum > 0.0f ? maximum : 0.0f;
+		}
+
+		std::optional<float> HealthFractionOf(RE::Actor* a_actor)
+		{
+			const auto info = HealthInfo();
+			if (!info) {
+				return std::nullopt;
+			}
+			const auto& values = static_cast<RE::ActorValueOwner&>(*a_actor);
+			return Protocol::HealthFraction(values.GetActorValue(*info), values.GetPermanentActorValue(*info));
+		}
 
 		// Reports the health of every loaded NPC our game runs that changed since the session last heard it, by
 		// anything (a fire, a burn, poison: no hit of ours reports those), a few times a second at most for each.
@@ -1156,8 +1441,11 @@ namespace WorldSync
 		}
 
 		std::atomic<std::uint32_t> hitsOnUsByPuppets{ 0 };  // hits on our player by a friend's stand-in (HitWatcher)
+		std::atomic<std::uint32_t> npcBlowsOnUs{ 0 };       // real blows on our player by NPCs acting here (HitWatcher)
+		std::atomic<std::uint32_t> npcBlowDamageOnUs{ 0 };  // ... and their damage, in tenths
 		std::atomic<std::uint32_t> hitsByPuppets{ 0 };      // hits on any actor (our player, a settler, a companion, an NPC) by a friend's stand-in
 		std::uint32_t              standInBlowsThere = 0;  // explosions' hits on stand-ins not passed on: they go off in that game too
+		std::uint32_t              standInHitsNotOurs = 0;  // hits on stand-ins by NPCs our game doesn't run, not passed on (PlayerHits::Forward)
 
 		class HitWatcher :
 			public RE::BSTEventSink<RE::TESHitEvent>
@@ -1210,8 +1498,20 @@ namespace WorldSync
 								a_event.hitData.weapon.object ? a_event.hitData.weapon.object->GetFormID() : 0, a_event.projectileFormID,
 								a_event.usesHitData ? a_event.hitData.totalDamage : -1.0f, a_event.usesHitData ? a_event.hitData.flags.underlying() : 0u, n);
 						}
-					} else if (by && Protocol::IsSpawnRef(attacker)) {
-						Spawns::OnPlayerHitBy(attacker);  // an encounter's actor that hurt our player: its run stands (Spawns' next frame)
+					} else if (by) {
+						// A real blow on our player by an NPC acting here (ours, nobody's, or let go): counted with its damage, and
+						// each logged at debug level, so the rig can set our own copies' blows beside the friends' reports of
+						// theirs (Session's hits: dealt=; specs/tla/NpcAttack.tla). A mirrored NPC's (IsRegistered) is its runner's
+						// blow replayed, which deals nothing here: not counted.
+						if (!Puppets::IsRegistered(by)) {
+							const float dealt = a_event.usesHitData && std::isfinite(a_event.hitData.totalDamage) ? (std::max)(a_event.hitData.totalDamage, 0.0f) : 0.0f;
+							const auto  n = ++npcBlowsOnUs;
+							npcBlowDamageOnUs.fetch_add(static_cast<std::uint32_t>(dealt * 10.0f));
+							REX::DEBUG("WorldSync: our player was hit by {:08X} acting here (damage {:.1f}); {} such so far", attacker, dealt, n);
+						}
+						if (Protocol::IsSpawnRef(attacker)) {
+							Spawns::OnPlayerHitBy(attacker);  // an encounter's actor that hurt our player: its run stands (Spawns' next frame)
+						}
 					}
 				}
 				// Our player shot a loose object: where it comes to rest is ours to report (MovedObjects). Or a destructible one
@@ -1240,7 +1540,8 @@ namespace WorldSync
 				if (actor && target != cause && (byPlayer || cause->As<RE::Actor>()) && (IsShareableRef(target->GetFormID()) || Protocol::IsSpawnRef(target->GetFormID())) && !Puppets::IsPuppet(actor)) {
 					std::scoped_lock l{ inboxLock };
 					if (byPlayer || hitInbox.size() < MAX_HIT_INBOX) {
-						hitInbox.push_back({ target->GetFormID(), byPlayer ? Protocol::PLAYER_REF_ID : cause->GetFormID(), CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
+						hitInbox.push_back({ target->GetFormID(), byPlayer ? Protocol::PLAYER_REF_ID : cause->GetFormID(), CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event),
+							a_event.usesHitData && std::isfinite(a_event.hitData.healthDamage) ? (std::max)(a_event.hitData.healthDamage, 0.0f) : 0.0f });
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -1788,6 +2089,11 @@ namespace WorldSync
 				if (!Equipment::MayChange(SaveGuard::LookUp<RE::TESObjectREFR>(a_change.container), OwnGear::Change::kContainer)) {
 					return;
 				}
+				// And only ever an item an inventory holds (LootScope judged it one already): a console additem of anything else (an
+				// NPC, a projectile) a modified game names is never run.
+				if (!ItemCopies::InventoryObject(a_change.item)) {
+					return;
+				}
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
 				// change reaches ContainerWatcher too late to be told from the engine's own, which we report there).
 				if (Storage::ApplyAtBench(a_change)) {
@@ -2319,6 +2625,18 @@ namespace WorldSync
 			return state;
 		}
 
+		// Whether our player carries the key to a lock.
+		bool HaveKey(const RE::REFR_LOCK* a_lock)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !a_lock || !a_lock->key) {
+				return false;
+			}
+			std::uint32_t count = 0;
+			player->GetItemCount(count, a_lock->key, false);
+			return count > 0;
+		}
+
 		// Applies another player's door/lock state. Returns false to try again later.
 		bool TryApplyRefState(const Protocol::RefState& a_state, bool a_inWorld)
 		{
@@ -2357,7 +2675,22 @@ namespace WorldSync
 			if (!DoorShare::Says(*current)) {
 				return true;  // here, and nothing of it is shared (an elevator's open state is its script's)
 			}
-			if (a_state.locked != Protocol::RefState::kUnknown && current->locked != Protocol::RefState::kUnknown && a_state.locked != current->locked) {
+			// A lock no pick opens is locked here by another player's word only while our player has its key (DoorShare::TakesFriendsLock).
+			const auto lock = ref->GetLock();
+			const bool lockRefused = a_state.locked == Protocol::RefState::kYes && current->locked == Protocol::RefState::kNo && lock &&
+			                         !DoorShare::TakesFriendsLock(lock->baseLevel, HaveKey(lock));
+			if (lockRefused) {
+				// Ours stays unlocked, and is not said back to the session as a change of ours (which would unlock it for the
+				// player whose game locked it): what we last told it is now where ours stands.
+				if (const auto said = watched.find(a_state.refId); said != watched.end()) {
+					said->second.lastSent.locked = current->locked;
+				}
+				++friendsLocksRefused;
+				if (locksRefusedLogged.size() < 64 && locksRefusedLogged.insert(a_state.refId).second) {
+					REX::INFO("WorldSync: {:08X} not locked by another player's word: no pick opens its lock (level {}) and our player lacks its key", a_state.refId, lock->baseLevel);
+				}
+			}
+			if (!lockRefused && a_state.locked != Protocol::RefState::kUnknown && current->locked != Protocol::RefState::kUnknown && a_state.locked != current->locked) {
 				ref->GetLock()->SetLocked(a_state.locked == Protocol::RefState::kYes);
 				ref->AddLockChange();
 				++refStatesApplied;
@@ -2759,6 +3092,11 @@ namespace WorldSync
 			facts.questAlias = InQuestAlias(ref);
 			switch (LootScope::OfPickup(facts)) {
 			case LootScope::Scope::kShared:
+				// A catch-up names pickups from anywhere: a weapon or armor goes only with a live report (LootScope::CatchUpTakes).
+				if (catchUpPickups.contains(a_refId) && !LootScope::CatchUpTakes(facts.kind)) {
+					++catchUpGearKept;
+					return true;
+				}
 				break;
 			case LootScope::Scope::kPersonal:
 				++personalSkipped;
@@ -3109,6 +3447,7 @@ namespace WorldSync
 			done += RetryContainer(a_id, a_inWorld);
 			if (pendingPickups.contains(a_id) && TryApplyPickup(a_id, a_inWorld)) {
 				pendingPickups.erase(a_id);
+				catchUpPickups.erase(a_id);
 				++done;
 			}
 			if (const auto it = pendingRefStates.find(a_id); it != pendingRefStates.end() && TryApplyRefState(it->second, a_inWorld)) {
@@ -3196,6 +3535,7 @@ namespace WorldSync
 		if (const auto source = RE::TESActivateEvent::GetEventSource()) {
 			source->RegisterSink(&activateWatcher);
 		}
+		EffectWatch::Install();  // our player's touches and effects on NPCs, for NpcSync's effect hold
 		if (const auto source = RE::TESHarvestEvent::ItemHarvested::GetEventSource()) {
 			source->RegisterSink(&harvestWatcher);
 		} else {
@@ -3213,11 +3553,12 @@ namespace WorldSync
 		ResolveGateLists();
 	}
 
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot)
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId)
 	{
 		friendlyFire = a_friendlyFire;
 		lootRule.OnWelcome(a_perPlayerLoot);
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
+		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
@@ -3275,14 +3616,22 @@ namespace WorldSync
 	namespace
 	{
 		// The Apply* entry points, with CanApply() worked out by the caller (once for a whole world state).
-		void OfferPickup(std::uint32_t a_refId, bool a_inWorld)
+		// a_catchUp: named by a world state, not a live report (catchUpPickups). One still waiting from a live report stays live.
+		void OfferPickup(std::uint32_t a_refId, bool a_inWorld, bool a_catchUp = false)
 		{
 			if (!IsShareableRef(a_refId)) {
 				return;
 			}
 			pickedUpKnown.insert(a_refId);
+			if (!a_catchUp) {
+				catchUpPickups.erase(a_refId);
+			} else if (!pendingPickups.contains(a_refId)) {
+				catchUpPickups.insert(a_refId);
+			}
 			if (!TryApplyPickup(a_refId, a_inWorld)) {
 				pendingPickups.insert(a_refId);
+			} else {
+				catchUpPickups.erase(a_refId);
 			}
 		}
 
@@ -3377,6 +3726,11 @@ namespace WorldSync
 		return DescribeDead(a_actor);
 	}
 
+	RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor)
+	{
+		return a_actor ? StartWaitingFor(a_actor) : nullptr;
+	}
+
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
@@ -3460,7 +3814,7 @@ namespace WorldSync
 			REX::WARN("WorldSync: the server's log ends at #{}; let go of {} waiting container changes numbered past it", a_state.containerFirstIndex, letGo);
 		}
 		for (const auto id : a_state.pickedUp) {
-			OfferPickup(id, inWorld);
+			OfferPickup(id, inWorld, true);
 		}
 		for (const auto& state : a_state.refStates) {
 			OfferRefState(state, inWorld);
@@ -3500,6 +3854,11 @@ namespace WorldSync
 		if (!IsShareableRef(a_refId)) {
 			return;
 		}
+		// Kept whatever our copy is: one lying dead here and raised later (RaiseCopies) takes it then.
+		if (heardHealth.size() >= MAX_PENDING_HEALTH && !heardHealth.contains(a_refId)) {
+			heardHealth.clear();
+		}
+		heardHealth.insert_or_assign(a_refId, a_health);
 		if (dead.Contains(a_refId)) {
 			DropHealth(a_refId, "a friend's report of its health", a_health);
 			return;
@@ -3575,6 +3934,7 @@ namespace WorldSync
 			}
 			overrideProtected(extra, false);
 		}
+		OurActs::Note(a_actor->GetFormID(), OurActs::By::kWorldSync, OurActs::Act::kKilled);
 		RE::Console::ExecuteCommand(std::format("{:08X}.kill", a_actor->GetFormID()).c_str());
 		NpcSync::CountCommands(1);
 		if (lift) {
@@ -3598,7 +3958,19 @@ namespace WorldSync
 	{
 		// Another player's game runs these, so they live there. A persistent NPC (or one of a cell we left
 		// lately) is in our memory even where we aren't, and when we host, ours is checked (CheckFoundDead).
+		const auto local = NpcSync::LocalPlayer();
 		for (const auto& owner : a_owners) {
+			// Our player's hits while nobody ran it, real here only: what it lost since goes to the game named now, as damage
+			// (not numbered: no answer). Read before our copy is mirrored (NpcSync registers it in its next frame).
+			if (owner.playerId != 0 && unrunBlows.Size() != 0) {
+				const auto actor = SaveGuard::LookUp<RE::Actor>(NpcSync::LocalRef(owner.refId));
+				const auto health = actor && !actor->IsDead(false) && !dead.Contains(actor->GetFormID()) ? HealthFractionOf(actor) : std::nullopt;
+				if (const auto drop = unrunBlows.Named(owner.refId, owner.playerId, local, health)) {
+					Queue(Protocol::Encode(Protocol::ActorHealth{ .refId = owner.refId, .health = *drop, .seq = 0, .byKind = Protocol::BlowBy::kPlayer }, Protocol::MessageType::kReportDamage));
+					++unrunBlowsSent;
+					REX::INFO("WorldSync: our player's hits on {:08X} while nobody ran it ({:.3f} of its health) go to player {}, whose game runs it now", owner.refId, *drop, owner.playerId);
+				}
+			}
 			if (owner.playerId != 0 && !loot.Ours(owner.playerId) && IsShareableRef(owner.refId)) {
 				toCheck.insert(owner.refId);
 			}
@@ -3794,7 +4166,16 @@ namespace WorldSync
 			if (after.claim) {
 				NpcSync::OnLocalInteraction(wire);
 			}
+			// Our player's hit on one nobody runs as we know, that it lived through: booked, so it reaches whichever game the
+			// server names its runner (its claim may lose to an offer there: UnrunBlows).
+			if (owner == 0 && hitter == CopyHealth::Hitter::kOurPlayer && target && !killed) {
+				if (const auto health = HealthFractionOf(target)) {
+					const float maximum = MaximumOf(target);
+					unrunBlows.OurHit(wire, *health, maximum > 0.0f ? hit.damage / maximum : 0.0f, Clock::now());
+				}
+			}
 		}
+		unrunBlows.Expire(Clock::now());
 		for (const auto& activation : newActivations) {
 			NpcSync::OnLocalInteraction(activation.ref);
 			NpcSync::OnActivated(activation.ref);
@@ -3811,8 +4192,15 @@ namespace WorldSync
 		for (const auto& hit : newStandInHits) {
 			// One made at runtime hits under the spawn id our game shares it as: only our own (a copy of a friend's
 			// hits in its owner's game; one not shared is in no other game).
-			const auto attacker = hit.byPlayer || IsShareableRef(hit.attacker) ? hit.attacker : Spawns::OwnIdOf(hit.attacker);
+			const bool ownSpawn = !hit.byPlayer && !IsShareableRef(hit.attacker);
+			const auto attacker = hit.byPlayer || !ownSpawn ? hit.attacker : Spawns::OwnIdOf(hit.attacker);
 			if (!hit.byPlayer && attacker == 0) {
+				continue;
+			}
+			// Only the blows of an NPC our game runs: one another game runs, or nobody does, hurts them in their own game
+			// with their copy of it (PlayerHits::Forward; specs/tla/NpcAttack.tla). Passed on, they took it twice.
+			if (!PlayerHits::Forward(hit.byPlayer, ownSpawn, NpcSync::Owner(attacker), NpcSync::LocalPlayer())) {
+				++standInHitsNotOurs;
 				continue;
 			}
 			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
@@ -4009,6 +4397,26 @@ namespace WorldSync
 		return playerKills.exchange(0);
 	}
 
+	void NoteKillXp(float a_xp)
+	{
+		++playerKills;
+		if (a_xp > 0.0f) {
+			const std::scoped_lock l{ killXpLock };
+			killXp += a_xp;
+		}
+	}
+
+	float TakeKillXp()
+	{
+		const std::scoped_lock l{ killXpLock };
+		return std::exchange(killXp, 0.0f);
+	}
+
+	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill)
+	{
+		friendsBlows.KillMove(a_local, a_playerId, Clock::now(), a_theirKill);
+	}
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
 	{
 		std::scoped_lock l{ outgoingLock };
@@ -4030,6 +4438,8 @@ namespace WorldSync
 		protectedKept.clear();
 		essentialHeld.clear();
 		switchOnTried.clear();
+		waitForStartLogged.clear();
+		heardHealth.clear();
 		pendingHealth.clear();
 		friendsBlows.Clear();
 		ownersLastWord.clear();
@@ -4037,10 +4447,12 @@ namespace WorldSync
 		spawnHealths.Clear();
 		nextSpawnHealthTry = {};
 		pendingPickups.clear();
+		catchUpPickups.clear();
 		pickupUnplacedSince.clear();
 		pickedUpKnown.clear();
 		hitLastFrame.clear();
 		healthShare.Clear();
+		unrunBlows.Clear();
 		recentActivations.clear();
 		watched.clear();
 		pendingRefStates.clear();
@@ -4138,20 +4550,20 @@ namespace WorldSync
 		// personal= means what it did in 0.8.5: other players' personal items left alone (pickups and loot).
 		// The player's own moves kept here are personalSent= and, by what held the item, holderDropped=.
 		const auto  holderDropped = loot.KeptSent(Scope::kPerPlayer) + loot.KeptSent(Scope::kVendor) + loot.KeptSent(Scope::kNotYetDead) + loot.KeptSent(Scope::kUnsupported);
-		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} watched={} linked={} acts={}/{}/{} states={}/{} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
+		return std::format("dead={} pending={} reported={} applied={} containerNext={} gap={} gaps={} rerequests={} rewound={} dupChanges={} pendingLoot={} pendingDropped={} pendingFull={} lootSent={} weaponArmor={} vendor={} barter={} perPlayer={} notYetDead={} unsupported={} holderDropped={} pendingPickups={} catchUpGearKept={} watched={} linked={} acts={}/{}/{} states={}/{} locksRefused={} corpses={} pendingDoors={} personal={} personalSent={} ownSkipped={} dupRisk={} offThread={} foundDead={} ownStoryDead={} leftToEvent={} loadedActors={} flora={}/{} emptied={}/{}/{} emptiedKept={}",
 			dead.Size(), reports.Size(), reported, applied, numbers.Next(), numbers.Waiting(), counts.gaps, counts.asked, counts.rewinds, counts.duplicates, loot.Waiting().size(), stats.pendingDropped, stats.pendingFull, stats.sent, kept(Scope::kWeaponArmor), kept(Scope::kVendor), barterMoves.load(),
-			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, corpsesMoved, pendingRefStates.size(),
+			kept(Scope::kPerPlayer), kept(Scope::kNotYetDead), kept(Scope::kUnsupported), holderDropped, pendingPickups.size(), catchUpGearKept, watched.size(), linkedWatched, activationsSent, activationsApplied, activationsRefused, refStatesApplied, refStatesRefused, friendsLocksRefused, corpsesMoved, pendingRefStates.size(),
 			personalSkipped + loot.KeptApplied(Scope::kPersonal), loot.KeptSent(Scope::kPersonal), receiver.OwnSkipped(), receiver.DupRisk(), MainThread::OffThread(), foundDead, ownStoryDead, leftToEvent, loadedActors.size(), harvestsSent, harvestsApplied, stats.emptiedSent, stats.emptiedApplied, stats.emptiedStacks, stats.emptiedKept) +
-		       std::format(" storyKillKept={} switchedOnToKill={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, loadApplied, retryUs, retryUsMax,
+		       std::format(" storyKillKept={} switchedOnToKill={} killsWaitingForStart={} loadApplied={} retryUs={}/{} revived={} corrected={} killsRetried={} killsAgain={}/{}/{} protectedKills={}/{} settled={} strayChanges={} gapsSkipped={}/{} downNotDead={} essentialHolds={} healthShared={}/{} healthDropped={} damage={}/{}/{} damageHeld={}/{}/{}/{} damageAnswered={}/{}/{} scriptDoors={}/{}/{}/{} gates={}/{}/{}/{} npcDoors={}", storyKillsKept, switchedOnToKill, killsWaitingForStart, loadApplied, retryUs, retryUsMax,
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
 		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
-		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu()) +
+		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={} healthRestored={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised, healthRestored) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
-		       std::format(" puppetHitsOnUs={} puppetHits={} standInBlowsThere={} rests={}/{} openApplied={} fromAfar={}", hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, restsReported, restsApplied, stats.openApplied,
+		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
-		       std::format(" spawnHealths={}/{} copyDeathsLeft={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft) +
+		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort);
 	}

@@ -215,6 +215,7 @@ namespace LootSync
 			std::uint32_t emptiedOwn = 0;      // stacks those left: our copy's own (no friend took that item from the holder)
 			std::uint32_t storageKept = 0;     // the player's moves at storage another game keeps, made with no view of it (their copy's own)
 			std::uint32_t storageSkipped = 0;  // other players' changes to storage another game keeps, not shown here (no view of it)
+			std::uint32_t stashKept = 0;       // items friends' takes at our player's own storage left there: more than the session put (TryApply)
 			std::uint32_t storageOverflow = 0; // the player's moves at a friend's storage undone unsent (too many unanswered)
 			std::uint32_t openApplied = 0;     // waiting changes that went in as our player opened their holder (Opened)
 			std::uint32_t fromAfar = 0;        // changes that went in at a workbench shared storage keeps, not loaded here (FromAfar)
@@ -881,6 +882,32 @@ namespace LootSync
 			}
 		}
 
+		// What the session put into a_holder of a_item and nobody took out since (Track).
+		std::int64_t SessionPutOf(std::uint32_t a_holder, std::uint32_t a_item) const
+		{
+			const auto holder = sessionPut.find(a_holder);
+			if (holder == sessionPut.end()) {
+				return 0;
+			}
+			const auto it = holder->second.find(a_item);
+			return it != holder->second.end() ? (std::max)(std::int64_t{ 0 }, it->second) : 0;
+		}
+
+		// A take (a_change, count below 0) made of what the session put there alone (a friend's at our stash: TryApply).
+		void TakeFromPut(const Protocol::ContainerChange& a_change)
+		{
+			const auto holder = sessionPut.find(a_change.container);
+			if (holder == sessionPut.end()) {
+				return;
+			}
+			if (const auto it = holder->second.find(a_change.item); it != holder->second.end() && (it->second += a_change.count) <= 0) {
+				holder->second.erase(it);
+			}
+			if (holder->second.empty()) {
+				sessionPut.erase(holder);
+			}
+		}
+
 		static std::int64_t CountOf(std::uint32_t a_holder, std::uint32_t a_item, World& a_world)
 		{
 			std::int64_t count = 0;
@@ -1014,11 +1041,24 @@ namespace LootSync
 			// and nobody keeps what the other has too. Two players who take the last one at once: the first numbered has it.
 			auto         change = a_change;
 			std::int64_t correction = 0;
+			// A friend's take from what is our player's storage here (a home's or a settlement's container, LootScope::IsStorage)
+			// that no game keeps for the session takes no more than the session put there and nobody took since (sessionPut): the
+			// rest is our player's own stash, which no other game's copy holds, so a take of it is their copy's own things (their
+			// stash, if the container is theirs too) or a modified game's. Ours stays. (A load forgets what the session put: a
+			// friend's take of it after that leaves ours as it is, an item had twice, never one lost.)
+			const bool stash = !a_built && keeper == StorageView::Keeper::kNone && direction == LootScope::Direction::kTake && holder.storage;
+			if (stash) {
+				const auto put = SessionPutOf(a_change.container, a_change.item);
+				if (const auto want = -static_cast<std::int64_t>(a_change.count); want > put) {
+					counts.stashKept += static_cast<std::uint32_t>((std::min)(want - put, std::int64_t{ 1 } << 30));
+					change.count = static_cast<std::int32_t>(-put);
+				}
+			}
 			if (keeper == StorageView::Keeper::kNone) {
 				if (const auto ahead = receiver.Ahead(a_change.container, a_change.item); !ahead.empty()) {
-					const auto order = ContainerLedger::FriendBeforeOurs(before, a_change.count, ahead);
-					const auto lo = (std::min)(std::int64_t{ 0 }, static_cast<std::int64_t>(a_change.count));
-					const auto hi = (std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(a_change.count));
+					const auto order = ContainerLedger::FriendBeforeOurs(before, change.count, ahead);
+					const auto lo = (std::min)(std::int64_t{ 0 }, static_cast<std::int64_t>(change.count));
+					const auto hi = (std::max)(std::int64_t{ 0 }, static_cast<std::int64_t>(change.count));
 					change.count = static_cast<std::int32_t>(std::clamp(order.copy - before, lo, hi));
 					std::int64_t was = 0, now = 0;
 					for (std::size_t k = 0; k < ahead.size(); ++k) {
@@ -1058,7 +1098,11 @@ namespace LootSync
 				a_world.Short(a_index, a_change, static_cast<std::int32_t>(-static_cast<std::int64_t>(a_change.count) - before));
 			}
 			if (keeper == StorageView::Keeper::kNone) {
-				Track(change, before);
+				if (stash) {
+					TakeFromPut(change);  // all of it from what the session put (above)
+				} else {
+					Track(change, before);
+				}
 				// Their copy held it: an emptying after takes ours too. Only for a holder an emptying acts on (Rolled: an
 				// emptying of storage is left out, and would never clear the record).
 				if (direction == LootScope::Direction::kTake && LootScope::Rolled(holder)) {

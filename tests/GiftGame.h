@@ -148,6 +148,8 @@ namespace GiftTest
 				localId = welcome->playerId;
 				rule = welcome->rules.containerGifts;
 			}
+			// Its player stands at Sanctuary, where every container here is (PlaceOf): the server keeps a gift only near its giver.
+			StandAt(a_f, peer, 0, 0x0000003C, -79000.0f, 89000.0f, 7800.0f);
 			connected = true;
 			record.Bind(sessionId);
 			gifts.Welcome(localId, rule);

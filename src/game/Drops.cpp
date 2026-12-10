@@ -26,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <random>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -146,6 +147,7 @@ namespace Drops
 		};
 		std::unordered_map<std::uint32_t, Copy> copies;
 		std::unordered_set<std::uint32_t>       unplaceable;  // an item with a base or a mod this game lacks
+		std::set<std::pair<std::uint32_t, std::uint8_t>> refusedKinds;  // (player, item kind) of drops no drop gives, said once each
 
 		DropBook::Claims claims;
 		// Copies our player scrapped in workshop mode, claimed as their take until the server answers.
@@ -314,37 +316,15 @@ namespace Drops
 			return SaveGuard::Placed(a_ref) || Spawns::IdOf(a_ref->GetFormID()) != 0;
 		}
 
-		LootScope::Item KindOf(const RE::TESForm* a_form)
-		{
-			using Item = LootScope::Item;
-			using Type = RE::ENUM_FORM_ID;
-			switch (a_form ? a_form->GetFormType() : Type::kNONE) {
-			case Type::kKEYM:
-				return Item::kKey;
-			case Type::kNOTE:
-				return Item::kNote;
-			case Type::kBOOK:
-				return Item::kBook;
-			case Type::kWEAP:
-				return Item::kWeapon;
-			case Type::kARMO:
-				return Item::kArmor;
-			case Type::kMISC:
-				return Item::kMisc;
-			case Type::kAMMO:
-				return Item::kAmmo;
-			case Type::kALCH:
-				return Item::kAid;
-			case Type::kINGR:
-				return Item::kIngredient;
-			case Type::kCMPO:
-				return Item::kComponent;
-			default:
-				return Item::kOther;
-			}
-		}
+		using ItemCopies::KindOf;
 
 		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
+
+		bool Featured(const RE::TESForm* a_form)
+		{
+			const auto keywords = a_form ? a_form->As<RE::BGSKeywordForm>() : nullptr;
+			return keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
+		}
 
 		const RE::BGSObjectInstanceExtra* InstanceOf(RE::TESObjectREFR* a_ref)
 		{
@@ -358,8 +338,7 @@ namespace Drops
 			facts.kind = KindOf(base);
 			facts.count = a_count;
 			if (base) {
-				const auto keywords = base->As<RE::BGSKeywordForm>();
-				facts.featured = keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
+				facts.featured = Featured(base);
 				facts.runtimeBase = base->IsCreated();
 			}
 			facts.questItem = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
@@ -559,8 +538,7 @@ namespace Drops
 
 		RE::ObjectRefHandle PlaceCopy(const Protocol::DroppedItem& a_drop, RE::TESObjectCELL* a_cell)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_drop.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_drop.base);
 			if (!object) {
 				return {};
 			}
@@ -651,6 +629,17 @@ namespace Drops
 					!Near(drop, cell, at, PLACE_RANGE)) {
 					continue;
 				}
+				const auto form = RE::TESForm::GetFormByID(drop.base);
+				if (const auto kind = KindOf(form); form && !DropBook::Receivable(kind, Featured(form))) {
+					// What a drop never gives (DropBook::Judge): an NPC, a projectile, an explosion, a key, a bobblehead. Only a
+					// modified game reports one; never made here.
+					unplaceable.insert(id);
+					if (refusedKinds.insert({ drop.ownerId, static_cast<std::uint8_t>(kind) }).second) {
+						REX::WARN("Drops: player {}'s drop {} is {:08X}, form type {}, which no drop gives; not placed (said once per player and kind)", drop.ownerId, id, drop.base,
+							static_cast<int>(form->GetFormType()));
+					}
+					continue;
+				}
 				if (!Placeable(drop)) {
 					unplaceable.insert(id);
 					if (Log()) {
@@ -714,8 +703,7 @@ namespace Drops
 		{
 			const auto player = Player();
 			const auto cell = player ? player->GetParentCell() : nullptr;
-			const auto form = RE::TESForm::GetFormByID(a_drop.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_drop.base);
 			if (!player || !object) {
 				return false;
 			}
@@ -1459,8 +1447,7 @@ namespace Drops
 
 	bool AddOneTo(RE::TESObjectREFR* a_ref, const Protocol::DroppedItem& a_item)
 	{
-		const auto form = RE::TESForm::GetFormByID(a_item.base);
-		const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+		const auto object = ItemCopies::InventoryObject(a_item.base);
 		if (!a_ref || !object || !Placeable(a_item)) {
 			return false;
 		}

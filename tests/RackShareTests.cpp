@@ -305,3 +305,13 @@ TEST("rack share: a friend's list said again looks afresh only at the weapons th
 	CHECK(RackShare::Changed({}, last).size() == 3u);
 	CHECK(RackShare::Changed(last, {}).size() == 3u);
 }
+
+// A rack shows weapons and nothing else: what a friend's list names that isn't one (an NPC, a projectile, an explosion,
+// or any other item) comes only from a modified game, and is never shown.
+TEST("rack share: only a weapon from a friend's list is shown")
+{
+	CHECK(RackShare::Receivable(LootScope::Item::kWeapon));
+	for (const auto kind : { LootScope::Item::kOther, LootScope::Item::kArmor, LootScope::Item::kAmmo, LootScope::Item::kMisc, LootScope::Item::kKey }) {
+		CHECK(!RackShare::Receivable(kind));
+	}
+}

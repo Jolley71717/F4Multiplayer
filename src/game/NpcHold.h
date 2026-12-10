@@ -165,6 +165,22 @@ namespace NpcHold
 			return blows.try_emplace(a_local, Blow{ a_now, a_from, a_theirKill }).second;
 		}
 
+		// A friend's kill move begun on an NPC we run (KillMoveSync): the engine's own pair kills it here, naming the
+		// friend's stand-in, and no damage of theirs ever comes, so its death would be nobody's and their kill XP never
+		// shared (round 5 of the kill-move test). Kept as their blow, over any earlier one: the move is what kills it.
+		// a_theirKill false for a move by an NPC their game runs (no kill of anyone's).
+		void KillMove(std::uint32_t a_local, std::uint32_t a_from, Clock::time_point a_now, bool a_theirKill = true)
+		{
+			if (a_from == 0) {
+				return;
+			}
+			std::erase_if(blows, [&](const auto& a_entry) { return a_now - a_entry.second.at > KEEP; });
+			if (blows.size() >= MAX && !blows.contains(a_local)) {
+				return;
+			}
+			blows.insert_or_assign(a_local, Blow{ a_now, a_from, a_theirKill });
+		}
+
 		// The friend whose damage felled this NPC here, if lately (0: none, or an NPC of theirs dealt it): its death is their kill.
 		[[nodiscard]] std::uint32_t On(std::uint32_t a_local, Clock::time_point a_now) const
 		{

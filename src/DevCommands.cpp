@@ -66,10 +66,13 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/EnableParents.h"
+#include "game/Story.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
 #include "game/SyncAnimMark.h"
+#include "game/SyncAnimProbe.h"
 #include "game/Storage.h"
 #include "game/StateBuffer.h"
 #include "game/DeathDrops.h"
@@ -1815,6 +1818,8 @@ namespace DevCommands
 					out += std::format("{:08X},", mod.mod);
 				}
 			}
+			// The effects on the armor worn (a friend's stand-in's are 0, StandInGear::LeaveOffEffects).
+			out += " effects=" + Equipment::WornEffects(actor);
 			// The engine's own list (a throwable shows up here and not above on an NPC), and its 3D; what hangs in its hands.
 			return out + " held:" + Equipment::DescribeHeld(actor) + " hands:" + Equipment::DescribeHands(actor);
 		}
@@ -2660,6 +2665,37 @@ namespace DevCommands
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
 
+		// enablechain <refHex>: what switching the reference on would take here, as a friend's game running it would ask
+		// (EnableParents::Plan; nothing is switched), and, for an enable parent, the references it switches (the first 64):
+		// each as id:on|off, with :npc for an actor and :dead for a dead one, joined by '+'; '?' for a handle that names no
+		// reference here. The plan's text comes last (it has spaces). The ghoul pack's repro (ghoul-pack-marker.sh) reads
+		// which ghouls a marker wakes from it.
+		std::string EnableChainCommand(std::string_view a_args)
+		{
+			const auto ref = LookupRef(a_args);
+			if (!ref) {
+				return "error: usage: enablechain <refHex> (no such reference)";
+			}
+			std::string kids;
+			std::uint32_t count = 0;
+			EnableParents::ForEachChild(ref, [&](const RE::ObjectRefHandle& a_handle) {
+				if (count++ >= 64) {
+					return;
+				}
+				const auto child = a_handle.get();
+				if (!child) {
+					kids += kids.empty() ? "?" : "+?";
+					return;
+				}
+				const auto actor = child->As<RE::Actor>();
+				kids += std::format("{}{:08X}:{}{}{}", kids.empty() ? "" : "+", child->GetFormID(), child->IsDisabled() ? "off" : "on", actor ? ":npc" : "",
+					actor && actor->IsDead(false) ? ":dead" : "");
+			});
+			const auto plan = EnableParents::Plan(ref, Story::Shared());
+			return std::format("ref={:08X} disabled={} kidCount={} kids={} verdict={} switches={} target={:08X} plan={}", ref->GetFormID(), ref->IsDisabled(), count,
+				kids.empty() ? "none" : kids, std::to_underlying(plan.verdict), EnableChain::SwitchesOn(plan), plan.target, EnableParents::Describe(plan));
+		}
+
 		// openstate <refHex>: a reference's open state as the game reads it (none, open, opening, closed, closing; a gear door, an
 		// elevator, a lid), whether its 3D is loaded (an unloaded door doesn't take an open animation), disabled and its cell.
 		std::string OpenState(std::string_view a_args)
@@ -2967,10 +3003,10 @@ namespace DevCommands
 		}
 
 		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
-		// (Puppets::Drive: put on it every frame, as shipped, or glided along it, MotionDrive.h), where a gliding person's legs'
+		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
-		// own walk of a puppet we place is let through (as shipped), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
-		// StandInMove.h). Gliding, each step is taken on the time
+		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
+		// the default, StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
 		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
 		// five, and the engine's movement calls on puppets held and let through so far.
@@ -5337,6 +5373,32 @@ namespace DevCommands
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
 		// synced animation behind it, as a bad start does, to make a stuck save: the guard clears it at the next game start.
+		// syncanims: paired animations (kill moves, sync kills, paired enters) seen starting, and the last few (SyncAnimProbe.h).
+		std::string SyncAnims(std::string_view)
+		{
+			return SyncAnimProbe::Describe();
+		}
+
+		// pairidle <actorHex> <idleHex> <targetHex>: plays an idle on the actor with the target through its AI process, as a
+		// friend's kill move would be replayed (find kill moves with `idles KillMove`).
+		std::string PairIdle(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex>";
+			if (args.size() != 3) {
+				return usage;
+			}
+			const auto actorRef = LookupRef(args[0]);
+			const auto actor = actorRef ? actorRef->As<RE::Actor>() : nullptr;
+			const auto idleId = ParseHex(args[1]);
+			const auto idle = idleId ? RE::TESForm::GetFormByID<RE::TESIdleForm>(*idleId) : nullptr;
+			const auto target = LookupRef(args[2]);
+			if (!actor || !idle || !target) {
+				return usage;
+			}
+			return SyncAnimProbe::PlayPaired(actor, idle, target);
+		}
+
 		std::string SyncMark(std::string_view a_args)
 		{
 			if (a_args == "set") {
@@ -5873,6 +5935,7 @@ namespace DevCommands
 			Entry{ "findgear", FindGear },
 			Entry{ "refinfo", RefInfo },
 			Entry{ "openstate", OpenState },
+			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },
 			Entry{ "scriptvars", ScriptVars },
 			Entry{ "scripts", ScriptsCommand },
@@ -5984,6 +6047,8 @@ namespace DevCommands
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },
 			Entry{ "syncmark", SyncMark },
+			Entry{ "syncanims", SyncAnims },
+			Entry{ "pairidle", PairIdle },
 			Entry{ "workshop", Workshop },
 			Entry{ "objects", ObjectsCommand },
 			Entry{ "destruct", DestructCommand },

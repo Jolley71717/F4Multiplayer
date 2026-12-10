@@ -1,4 +1,5 @@
 #include "game/MovedObjects.h"
+#include "game/OurActs.h"
 
 #include "game/EffectTasks.h"
 
@@ -347,6 +348,7 @@ namespace MovedObjects
 			released.emplace(id, std::pair{ a_ref->GetHandle(), a_now + RELEASE_AGAIN });
 			EffectTasks::Retire(a_ref);  // a body grabbed: an actor's effects go with its AI process (EffectTask.h)
 			a_ref->Disable();
+			OurActs::Note(id, OurActs::By::kMovedObjects, OurActs::Act::kDisabled);
 			++counts.releases;
 			REX::INFO("MovedObjects: a friend holds {:08X}, which our player grabbed after them: our player lets go", id);
 		}

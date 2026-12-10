@@ -2,7 +2,9 @@
 
 #include "game/DisabledParents.h"
 #include "game/EnableChain.h"
+#include "game/FoundDead.h"
 #include "game/Official.h"
+#include "game/WorldSync.h"
 
 #include <algorithm>
 #include <array>
@@ -117,9 +119,17 @@ namespace EnableParents
 		return file && DisabledParents::Contains(file->GetFilename(), a_ref->GetFormID());
 	}
 
-	// Whether a plugin that makes or changes a_ref (official, as Official::IsOfficialThroughout has checked) is one
+	// Whether the only scripts of the game's own that turn a_ref off are its own reset script (DisabledParents::RESETS).
+	inline bool OnlyReset(const RE::TESObjectREFR* a_ref)
+	{
+		const auto file = a_ref ? a_ref->GetFile(0) : nullptr;
+		return file && DisabledParents::OnlyReset(file->GetFilename(), a_ref->GetFormID());
+	}
+
+	// Whether an official plugin that makes or changes a_ref (made by one, as Official::IsOfficialForm has checked) is one
 	// DisabledParents.h wasn't made from (DisabledParents::COVERED: the workshop add-ons weren't installed where it was):
-	// the table says nothing of what that file's scripts turn off.
+	// the table says nothing of what that file's scripts turn off. Another plugin changing it (the Unofficial Patch) is
+	// not asked about: no table covers a mod's scripts, and up to 0.29.6 that refused every parent such a plugin touched.
 	inline bool NotCovered(const RE::TESObjectREFR* a_ref)
 	{
 		const auto files = a_ref ? a_ref->sourceFiles.array : nullptr;
@@ -128,7 +138,10 @@ namespace EnableParents
 		}
 		for (std::uint32_t i = 0; i < files->size(); ++i) {
 			const auto file = (*files)[i];
-			if (!file || !DisabledParents::Covers(file->GetFilename())) {
+			if (!file) {
+				return true;
+			}
+			if (Official::IsOfficialFile(file) && !DisabledParents::Covers(file->GetFilename())) {
 				return true;
 			}
 		}
@@ -154,20 +167,103 @@ namespace EnableParents
 		return parent;
 	}
 
-	// How many references a_parent switches here (its ExtraEnableStateChildren), up to MAX_CHILDREN_COUNTED.
-	inline std::uint32_t ChildrenOf(RE::TESObjectREFR* a_parent)
+	// Calls a_each with the handle of each reference a_parent switches here (its ExtraEnableStateChildren), up to
+	// MAX_CHILDREN_COUNTED of them; returns how many.
+	template <class F>
+	std::uint32_t ForEachChild(RE::TESObjectREFR* a_parent, F&& a_each)
 	{
 		const auto extra = a_parent && a_parent->extraList ? a_parent->extraList->GetByType(RE::EXTRA_DATA_TYPE::kEnableStateChildren) : nullptr;
 		if (!extra) {
 			return 0;
 		}
 		const auto    at = reinterpret_cast<const std::uint8_t*>(extra) + CHILDREN_AT;
-		std::uint32_t count = *reinterpret_cast<const std::uint32_t*>(at) != 0 ? 1 : 0;
+		std::uint32_t count = 0;
+		const auto    one = [&](const std::uint8_t* a_handle) {
+			if (*reinterpret_cast<const std::uint32_t*>(a_handle) != 0) {
+				++count;
+				a_each(*reinterpret_cast<const RE::ObjectRefHandle*>(a_handle));
+			}
+		};
+		one(at);
 		for (auto node = *reinterpret_cast<const std::uint8_t* const*>(at + 0x8); node && count < MAX_CHILDREN_COUNTED;
 			node = *reinterpret_cast<const std::uint8_t* const*>(node + CHILD_NODE_NEXT)) {
-			count += *reinterpret_cast<const std::uint32_t*>(node) != 0 ? 1 : 0;
+			one(node);
 		}
 		return count;
+	}
+
+	// How many references a_parent switches here (its ExtraEnableStateChildren), up to MAX_CHILDREN_COUNTED.
+	inline std::uint32_t ChildrenOf(RE::TESObjectREFR* a_parent)
+	{
+		return ForEachChild(a_parent, [](const RE::ObjectRefHandle&) {});
+	}
+
+	// How many characters of a story (FoundDead::IsStoryCharacter: unique, essential or in a quest's alias) a_parent switches
+	// here, directly or through the markers under it (a child that is itself a parent switches its own as it goes on), down
+	// MAX_DEPTH levels. A child the engine can't find here (its handle no longer names a reference), a level past MAX_DEPTH
+	// or more than MAX_CHILDREN_COUNTED references in all count as one each: nothing says they aren't. Story characters are
+	// persistent references, loaded with the game's data, so they are in their parent's list whether their cell is loaded or
+	// not. Read only with everyone on their own story (EnableChain::Link::storyCharacters).
+	inline std::uint32_t StoryCharactersUnder(RE::TESObjectREFR* a_parent)
+	{
+		std::uint32_t                                 story = 0;
+		std::uint32_t                                 seen = 0;
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> level{ RE::NiPointer<RE::TESObjectREFR>{ a_parent } };
+		for (std::size_t depth = 0; !level.empty(); ++depth) {
+			if (depth >= EnableChain::MAX_DEPTH) {
+				return story + 1;
+			}
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> next;
+			for (const auto& parent : level) {
+				seen += ForEachChild(parent.get(), [&](const RE::ObjectRefHandle& a_handle) {
+					auto child = a_handle.get();
+					if (!child) {
+						++story;
+						return;
+					}
+					if (const auto actor = child->As<RE::Actor>(); actor && FoundDead::IsStoryCharacter(WorldSync::DescribeStory(actor))) {
+						++story;
+					}
+					if (child.get() != a_parent && child->extraList && child->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateChildren)) {
+						next.push_back(std::move(child));
+					}
+				});
+				if (seen >= MAX_CHILDREN_COUNTED) {
+					return story + 1;
+				}
+			}
+			level = std::move(next);
+		}
+		return story;
+	}
+
+	// How many characters a_parent switches here, directly or through the markers under it (down MAX_DEPTH levels, at most
+	// MAX_CHILDREN_COUNTED references), that a quest of the game's own that never ran here needs alive to start
+	// (WorldSync::QuestWaitingToStart: Automatron's caravan's Porter and Hurtz). A reference not found here counts as none.
+	inline std::uint32_t WaitingForStartUnder(RE::TESObjectREFR* a_parent)
+	{
+		std::uint32_t                                 waiting = 0;
+		std::uint32_t                                 seen = 0;
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> level{ RE::NiPointer<RE::TESObjectREFR>{ a_parent } };
+		for (std::size_t depth = 0; !level.empty() && depth < EnableChain::MAX_DEPTH && seen < MAX_CHILDREN_COUNTED; ++depth) {
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> next;
+			for (const auto& parent : level) {
+				seen += ForEachChild(parent.get(), [&](const RE::ObjectRefHandle& a_handle) {
+					auto child = a_handle.get();
+					if (!child) {
+						return;
+					}
+					if (const auto actor = child->As<RE::Actor>(); actor && WorldSync::QuestWaitingToStart(actor)) {
+						++waiting;
+					}
+					if (child.get() != a_parent && child->extraList && child->extraList->HasType(RE::EXTRA_DATA_TYPE::kEnableStateChildren)) {
+						next.push_back(std::move(child));
+					}
+				});
+			}
+			level = std::move(next);
+		}
+		return waiting;
 	}
 
 	// What our save records as changed on a_ref (all of them, CHANGE_FORM_FLAGS among them); EnableChain::CHANGES_UNKNOWN
@@ -200,10 +296,13 @@ namespace EnableParents
 				const auto actor = parent->As<RE::Actor>();
 				link.parent = parent->GetFormID();
 				link.parentOff = parent->IsDisabled();
-				// The child's record names the parent (XESP): the link is the game's own if no plugin changes the child.
-				link.official = Official::IsOfficialThroughout(at) && Official::IsOfficialThroughout(parent.get());
+				// The parent is the game's own if one of its files made it. The child's record names the parent (XESP): a
+				// plugin changing it or the parent (the Unofficial Patch) is told in the log, not refused (EnableChain.h).
+				link.official = Official::IsOfficialForm(parent.get());
+				link.overridden = link.official && !(Official::IsOfficialThroughout(at) && Official::IsOfficialThroughout(parent.get()));
 				link.notCovered = link.official && NotCovered(parent.get());
 				link.storyTurnsOff = link.official && StoryTurnsOff(parent.get());
+				link.resetOnly = link.storyTurnsOff && OnlyReset(parent.get());
 				link.plugin = PluginStateOf(link.parent);
 				link.changeFlags = ChangeFlags(parent.get());
 				link.parentDead = actor && actor->IsDead(false);
@@ -215,6 +314,16 @@ namespace EnableParents
 			held = parent;
 			at = held.get();
 		}
+		// With everyone on their own story, what the top switches is looked through for characters of a story: it switches
+		// every link's below it, with what they switch. Only the top's count is needed (EnableChain::Decide).
+		if (!a_sharedStory && count > 0 && count <= EnableChain::MAX_DEPTH && held && links[count - 1].parent == held->GetFormID()) {
+			links[count - 1].storyCharacters = StoryCharactersUnder(held.get());
+		}
+		// ... and, shared story or not, for characters a quest of ours that never ran here still has to start with (the
+		// top switches them all). Read only for a top that is off: one that is on switches nothing more.
+		if (count > 0 && count <= EnableChain::MAX_DEPTH && held && links[count - 1].parent == held->GetFormID() && links[count - 1].parentOff) {
+			links[count - 1].waitingForStart = WaitingForStartUnder(held.get());
+		}
 		return EnableChain::Decide(a_ref->GetFormID(), std::span{ links.data(), count }, a_sharedStory);
 	}
 
@@ -223,6 +332,9 @@ namespace EnableParents
 	inline std::string Describe(const EnableChain::Plan& a_plan)
 	{
 		auto text = std::format("{} {:08X}", EnableChain::VerdictName(a_plan.verdict), a_plan.target);
+		if (a_plan.overridden) {
+			text += " (a plugin outside the game's own files changes a link of its chain)";
+		}
 		if (a_plan.atTop) {
 			const auto flags = a_plan.changeFlags == EnableChain::CHANGES_UNKNOWN ? std::string{ "not known" } : std::format("{:08X}", a_plan.changeFlags);
 			const auto plugin = a_plan.plugin == EnableChain::PluginState::kOff ? "yes" : a_plan.plugin == EnableChain::PluginState::kOn ? "no" : "not known";

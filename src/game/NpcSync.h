@@ -40,6 +40,11 @@ namespace NpcSync
 	};
 	[[nodiscard]] std::vector<Heard> HeardDead();
 
+	// An NPC of ours lying dead as ash here, in a loaded cell: an energy weapon's kill leaves the actor with no 3D (disabled or
+	// not: the rig, 2026-12-09, found one not), a glowing pile in its place (ExtraAshPileRef). Its copy has no body to mirror,
+	// so it is heard dead (HeardDead) by this rather than by being loaded, and raised (WorldSync's RaiseCopies).
+	[[nodiscard]] bool IsAshed(RE::Actor* a_actor);
+
 	// The NPC the player is talking to (0 = none).
 	[[nodiscard]] std::uint32_t TalkingTo();
 
@@ -115,6 +120,9 @@ namespace NpcSync
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);
 
+	// Whether our game mirrors the NPC (by its session id) from its owner's now: its AI off, put where their game has it.
+	[[nodiscard]] bool Mirrored(std::uint32_t a_refId);
+
 	// The id the session (and every call above) knows one of our game's NPCs by: a plugin's reference is the same in
 	// every game; one made at runtime goes by its spawn id (Spawns: our own shared one, or our copy of a friend's).
 	// 0: never shared (the player, a stand-in, a runtime NPC of our game's own).
@@ -123,6 +131,11 @@ namespace NpcSync
 	// Our game's NPC under an id the session uses: the reference's own form id, or our runtime NPC's for a spawn id
 	// (0: none here).
 	[[nodiscard]] std::uint32_t LocalRef(std::uint32_t a_sessionId);
+
+	// Whether our game's copy of an NPC (by its session id) runs its own AI here, so its own blows hurt our player: we run
+	// it, nobody does, or it is let go while its runner is silent; or it became a puppet less than PlayerHits::ACTED_GRACE
+	// ago. One let go of only for a save (ReleaseMirrors) is still the puppet it was (PlayerHits::SavedPuppets). Main thread.
+	[[nodiscard]] bool ActsHere(std::uint32_t a_sessionId);
 
 	std::string Describe();
 

@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
@@ -191,10 +192,10 @@ namespace Storage
 			benches.clear();
 		}
 
+		// An item an inventory holds (ItemCopies::InventoryObject): a friend's move names nothing else.
 		RE::TESBoundObject* Object(std::uint32_t a_item)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_item);
-			return form ? form->As<RE::TESBoundObject>() : nullptr;
+			return ItemCopies::InventoryObject(a_item);
 		}
 
 		std::int64_t CountIn(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_object)

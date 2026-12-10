@@ -417,6 +417,7 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
+		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportQuestReward = 35,  // what a quest turned in here gave our player that the friends' games won't give by its stages: a line's or a turn-in stage's (QuestReward)
 
 		// server -> client
@@ -502,6 +503,7 @@ namespace Protocol
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
+		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestReward = 146,       // a reward another player's turn-in gave (QuestReward, with the server's id): our game gives it too, once
 	};
 
@@ -2452,6 +2454,19 @@ namespace Protocol
 		std::uint32_t projectile = 0;
 	};
 
+	// A paired kill move began (a melee or gun-bash kill animation that plays on two actors at once): the game that runs
+	// the attacker saw the engine start it (SyncAnimProbe's hook on the two-actor start; src/game/KillMoves.h). attacker 0 =
+	// the sender's player, otherwise an NPC the sender runs; victim the NPC it is played on; idle the paired idle (a
+	// TESIdleForm from a plugin file) the attacker plays. The others play the same idle on their copies of the two, and
+	// hold the victim's death until it ends. playerId is ignored client -> server.
+	struct KillMove
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t attacker = 0;
+		std::uint32_t victim = 0;
+		std::uint32_t idle = 0;
+	};
+
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
 	// not one a game made at runtime (0xFF......), whose id names whatever that game made at that number.
 	[[nodiscard]] constexpr bool IsDataFileForm(std::uint32_t a_id)
@@ -2722,6 +2737,10 @@ namespace Protocol
 	inline constexpr std::size_t MAX_VOICE_BYTES = 4000;
 	inline constexpr std::size_t MAX_MARKERS_PER_PACKET = 200;
 	inline constexpr std::size_t MAX_SESSION_MARKERS = 8192;
+	// New places one joiner's game may add to the session in a server's run, kept across rejoins (the host's game has no
+	// limit): more than any load order's places, a quarter of the session's room, so one player can't fill it for the
+	// others.
+	inline constexpr std::size_t MAX_MARKERS_PER_PLAYER = MAX_SESSION_MARKERS / 4;
 
 	struct MapMarker
 	{
@@ -6684,6 +6703,34 @@ namespace Protocol
 		const bool aimed = ShotHasAim(msg);
 		if ((!aimed && msg.pitch != NO_AIM) || !std::isfinite(msg.heading) || std::abs(msg.heading) > MAX_SHOT_HEADING || (!aimed && msg.heading != 0.0f) ||
 			((msg.action != ShotAction::kShot || msg.refId != 0) && (aimed || msg.projectile != 0)) || (msg.projectile != 0 && !IsDataFileForm(msg.projectile))) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const KillMove& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.attacker);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.idle);
+		return w.Data();
+	}
+
+	inline std::optional<KillMove> DecodeKillMove(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		KillMove msg;
+		msg.playerId = r.U32();
+		msg.attacker = r.U32();
+		msg.victim = r.U32();
+		msg.idle = r.U32();
+		// The attacker is the sender's player (0) or an NPC; the victim always an NPC, never the attacker; the idle a
+		// plugin file's record (a game's runtime forms name something else in every other game).
+		if (!r.Ok() || !r.AtEnd() || (msg.attacker != 0 && !IsActorRef(msg.attacker)) || !IsActorRef(msg.victim) || msg.victim == msg.attacker ||
+			!IsDataFileForm(msg.idle)) {
 			return std::nullopt;
 		}
 		return msg;

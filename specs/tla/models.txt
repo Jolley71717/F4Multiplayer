@@ -102,6 +102,9 @@ SavePath_Fixed3.cfg               SavePath     8   pass
 SavePath_Sim4.cfg                 SavePath     8   pass
 SavePath_Travel.cfg               SavePath     1   violates NoDanglingForm
 SavePath_FixReplay.cfg            SavePath     1   pass
+SavePath_TravelLoad.cfg           SavePath     1   violates NoCrash
+SavePath_FixPrune.cfg             SavePath     1   pass
+SavePath_PruneNoReplay.cfg        SavePath     1   violates NoCrash
 # Random encounters: which game's run holds a spot, 2 to 4 games (README.md: EncounterRuns)
 EncounterRuns_Calm.cfg            EncounterRuns  2   pass
 EncounterRuns_CalmSame.cfg        EncounterRuns  1   pass
@@ -129,12 +132,40 @@ EncounterRuns_Load.cfg            EncounterRuns  1   violates OneRunPerSpotAtRes
 EncounterRuns_FixLoad.cfg         EncounterRuns  1   pass
 EncounterRuns_FixLoad3.cfg        EncounterRuns  2   pass
 EncounterRuns_FixLoad4.cfg        EncounterRuns  2   pass
+EncounterRuns_NoTalk.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixTalk.cfg         EncounterRuns  1   pass
+EncounterRuns_FixTalkSame.cfg     EncounterRuns  1   pass
+EncounterRuns_NoSame.cfg          EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixFight.cfg        EncounterRuns  1   pass
+EncounterRuns_NoUnique.cfg        EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_FixUnique.cfg       EncounterRuns  1   pass
+EncounterRuns_NoChain.cfg         EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixChain.cfg        EncounterRuns  2   pass
+EncounterRuns_FixChain4.cfg       EncounterRuns  2   pass
+EncounterRuns_FixChainApart4.cfg  EncounterRuns  2   pass
+EncounterRuns_FixRejoinApartSame.cfg EncounterRuns  1   pass
+EncounterRuns_FixRejoinApart.cfg  EncounterRuns  1   pass
+EncounterRuns_RejoinApartFixes.cfg EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_Save.cfg            EncounterRuns  1   violates SameRunsEverywhereAtRest
+EncounterRuns_NoSettle.cfg        EncounterRuns  1   violates NoEmptySpotAtRest
+EncounterRuns_FixSave.cfg         EncounterRuns  1   pass
+EncounterRuns_SaveApart.cfg       EncounterRuns  1   pass
+EncounterRuns_FixRefuse.cfg       EncounterRuns  1   pass
+EncounterRuns_FixApart.cfg        EncounterRuns  1   pass
+EncounterRuns_Fixed3.cfg          EncounterRuns  2   pass
+EncounterRuns_Fixed3Apart.cfg     EncounterRuns  2   pass
+EncounterRuns_Fixed4.cfg          EncounterRuns  2   pass
+EncounterRuns_SaveSpread.cfg      EncounterRuns  1   violates OneRunPerSpotAtRest
+EncounterRuns_FixSaveSpread.cfg   EncounterRuns  1   pass
+EncounterRuns_FixFightSpread.cfg  EncounterRuns  1   pass
+EncounterRuns_Fixed3Spread.cfg    EncounterRuns  2   pass
 # Who runs an NPC, a hit's damage, a grenade's blow on it, its death (README.md: NpcBlow)
 NpcBlow_Calm.cfg                  NpcBlow      1   pass
 NpcBlow_GhostKill.cfg             NpcBlow      1   violates AliveAgreeAtRest
 NpcBlow_FixGhostKill.cfg          NpcBlow      1   pass
-NpcBlow_Takeover.cfg              NpcBlow      1   violates BlowOnceAtRest
-NpcBlow_Release.cfg               NpcBlow      1   violates BlowOnceAtRest
+NpcBlow_Takeover.cfg              NpcBlow      1   pass
+NpcBlow_Release.cfg               NpcBlow      1   pass
+NpcBlow_HandOverDoubles.cfg       NpcBlow      1   violates BlowOnceAtRest
 NpcBlow_HandOffHit.cfg            NpcBlow      1   violates BlowOnceAtRest
 NpcBlow_FixHandOffHit.cfg         NpcBlow      1   pass
 NpcBlow_Fixed3.cfg                NpcBlow      3   pass
@@ -210,6 +241,14 @@ BuiltGift_Loosen.cfg              BuiltGift    1   violates NoDupeAtRest
 BuiltGift_View.cfg                BuiltGift    1   violates NoDupeAtRest
 BuiltGift_Fixed.cfg               BuiltGift    1   pass
 BuiltGift_Fixed3.cfg              BuiltGift    2   pass
+# An NPC's blows on the players, each from one game's copy of it (README.md: NpcAttack)
+NpcAttack_Calm.cfg                NpcAttack    1   pass
+NpcAttack_Nobody.cfg              NpcAttack    1   violates NoDoubleHit
+NpcAttack_Stall.cfg               NpcAttack    1   violates NoDoubleHit
+NpcAttack_Takeover.cfg            NpcAttack    1   violates NoDoubleHit
+NpcAttack_FixRunsOnly.cfg         NpcAttack    1   violates NoDoubleHit
+NpcAttack_FixCalm.cfg             NpcAttack    1   pass
+NpcAttack_Fixed.cfg               NpcAttack    15  pass
 # An NPC's gear in every game, and power armor frames (README.md: NpcGear)
 NpcGear_Calm.cfg                  NpcGear      1   pass
 NpcGear_OwnFrame.cfg              NpcGear      1   violates SameAtRest
@@ -219,3 +258,10 @@ NpcGear_FixOwnerFrame.cfg         NpcGear      1   pass
 NpcGear_Fixed.cfg                 NpcGear      2   pass
 NpcGear_Kept.cfg                  NpcGear      1   violates SameAtRest
 NpcGear_FixKept.cfg               NpcGear      1   pass
+# What a friend keeps in our copy of the host's container, as its cell attaches again (README.md: CopyStash)
+CopyStash_Saved.cfg               CopyStash    1   violates StashStays
+CopyStash_Resent.cfg              CopyStash    1   violates StashStays
+CopyStash_ResentClaim.cfg         CopyStash    1   violates StashStays
+CopyStash_FixClaim.cfg            CopyStash    1   pass
+CopyStash_FixRefind.cfg           CopyStash    1   pass
+CopyStash_Fixed.cfg               CopyStash    1   pass

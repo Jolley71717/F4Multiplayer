@@ -80,14 +80,22 @@ namespace DeathReports
 			return report;
 		}
 
-		// Whether the report kills our copy now: anyone else dies; a unique or essential character of our own
-		// story only if the reporter could have seen it, from where they were when it came or from where they
-		// are now (RemoteEdits::KillsOurCopy). Until CATCH_UP has passed, a report from a player who seems
-		// nowhere near waits rather than being refused for good.
+		// The player whose game the session is (0: a dedicated server, or not known yet). With a shared story theirs is
+		// the story everyone plays, so their game's word on a death is the story's (Live).
+		void Host(std::uint32_t a_player) { host = a_player; }
+
+		// Whether a report is a friend's game's word as it happened: a replay from the session, or a death the host's
+		// game reported, is not (with a shared story either kills a story character unseen: RemoteEdits::MayKill).
+		[[nodiscard]] bool Live(const Report& a_report) const { return a_report.reporter != 0 && a_report.reporter != host; }
+
+		// Whether the report kills our copy now: anyone else dies; a unique or essential character only if the
+		// reporter could have seen it, from where they were when it came or from where they are now (with a shared
+		// story, a replay from the session or the host's report kills one too: RemoteEdits::KillsOurCopy). Until
+		// CATCH_UP has passed, a report from a player who seems nowhere near waits rather than being refused for good.
 		[[nodiscard]] Verdict Judge(bool a_sharedStory, const Report& a_report, const Copy& a_ours, Clock::time_point a_now) const
 		{
 			const auto now = a_report.reporter ? where(a_report.reporter) : std::nullopt;
-			if (RemoteEdits::KillsOurCopy(a_sharedStory, a_ours.npc, a_report.reporterThen, now, a_ours.at)) {
+			if (RemoteEdits::KillsOurCopy(a_sharedStory, a_ours.npc, a_report.reporterThen, now, a_ours.at, Live(a_report))) {
 				return Verdict::kKill;
 			}
 			return a_report.reporter && a_now - a_report.heard < CATCH_UP ? Verdict::kWait : Verdict::kKeepAlive;
@@ -147,6 +155,7 @@ namespace DeathReports
 
 	private:
 		Where                                      where;
+		std::uint32_t                              host = 0;
 		std::unordered_map<std::uint32_t, Report> held;
 	};
 }

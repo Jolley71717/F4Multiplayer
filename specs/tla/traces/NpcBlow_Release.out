@@ -1,8 +1,8 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Warning: Please run the Java VM which executes TLC with a throughput optimized garbage collector by passing the "-XX:+UseParallelGC" property.
 (Use the -nowarning option to disable this warning.)
-Running breadth-first search Model-Checking with fp 129 and seed -5953135220577276738 with 1 worker on 16 cores with 2048MB heap and 64MB offheap memory [pid: 127444] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~\git\F4MP-wt-npcblow\specs\tla\NpcBlow.tla
+Running breadth-first search Model-Checking with fp 56 and seed 2526768394202636677 with 2 workers on 16 cores with 2048MB heap and 64MB offheap memory [pid: 101160] (Windows 11 10.0 amd64, Amazon.com Inc. 17.0.21 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~\git\wt-tla-damage\specs\tla\NpcBlow.tla
 Parsing file ~\AppData\Local\Temp\Naturals.tla
 Parsing file ~\AppData\Local\Temp\Sequences.tla
 Parsing file ~\AppData\Local\Temp\FiniteSets.tla
@@ -12,149 +12,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module NpcBlow
-Starting... (2026-12-03 23:23:37)
+Starting... (2026-12-05 08:56:29)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-03 23:23:37.
-Error: Invariant BlowOnceAtRest is violated.
-Error: The behavior up to this point is:
-State 1: <Initial predicate>
-/\ mine = (r :> FALSE @@ w :> FALSE)
-/\ dHeld = (r :> FALSE @@ w :> FALSE)
-/\ routed = NoP
-/\ shared = (r :> 2 @@ w :> 3)
-/\ thrown = FALSE
-/\ loads = 0
-/\ struck = {}
-/\ sDead = FALSE
-/\ hitBy = NoP
-/\ sOwner = r
-/\ cool = TRUE
-/\ hops = 0
-/\ view = (r :> r @@ w :> r)
-/\ answers = 0
-/\ sFight = {}
-/\ inWorld = (r :> TRUE @@ w :> TRUE)
-/\ flight = (r :> FALSE @@ w :> FALSE)
-/\ offered = (r :> FALSE @@ w :> FALSE)
-/\ ghost = (r :> "off" @@ w :> "off")
-/\ letGo = (r :> FALSE @@ w :> FALSE)
-/\ leftTo = NoP
-/\ hp = (r :> 2 @@ w :> 2)
-/\ near = (r :> TRUE @@ w :> TRUE)
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ known = (r :> FALSE @@ w :> FALSE)
-/\ dmgSent = FALSE
-/\ s2c = (r :> <<>> @@ w :> <<>>)
-/\ dead = (r :> FALSE @@ w :> FALSE)
-/\ held = (r :> FALSE @@ w :> FALSE)
-/\ booked = (r :> FALSE @@ w :> FALSE)
-/\ excused = FALSE
-/\ refused = FALSE
-
-State 2: <Throw line 170, col 5 to line 181, col 62 of module NpcBlow>
-/\ thrown = TRUE
-/\ struck = {"grenade"}
-/\ leftTo = r
-/\ c2s = (r :> <<>> @@ w :> <<[w |-> "", t |-> "blast", p |-> NoP, h |-> 0]>>)
-
-State 3: <SrvBlast line 450, col 5 to line 454, col 103 of module NpcBlow>
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ s2c = (r :> <<[w |-> "", t |-> "blast", p |-> NoP, h |-> 0]>> @@ w :> <<>>)
-
-State 4: <RecvBlast line 541, col 5 to line 556, col 97 of module NpcBlow>
-/\ hp = (r :> 1 @@ w :> 2)
-/\ s2c = (r :> <<>> @@ w :> <<>>)
-
-State 5: <Load line 190, col 5 to line 196, col 100 of module NpcBlow>
-/\ loads = 1
-/\ inWorld = (r :> FALSE @@ w :> TRUE)
-
-State 6: <EndLoad line 199, col 5 to line 203, col 115 of module NpcBlow>
-/\ inWorld = (r :> TRUE @@ w :> TRUE)
-/\ near = (r :> FALSE @@ w :> TRUE)
-
-State 7: <Release line 212, col 5 to line 217, col 111 of module NpcBlow>
-/\ shared = (r :> 3 @@ w :> 3)
-/\ view = (r :> NoP @@ w :> r)
-/\ letGo = (r :> TRUE @@ w :> FALSE)
-/\ c2s = (r :> <<[w |-> "", t |-> "release", p |-> NoP, h |-> 0]>> @@ w :> <<>>)
-
-State 8: <SrvRelease line 372, col 5 to line 379, col 59 of module NpcBlow>
-/\ sOwner = NoP
-/\ sFight = {r}
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ s2c = ( r :> <<[w |-> "", t |-> "owners", p |-> NoP, h |-> 0]>> @@
-  w :> <<[w |-> "", t |-> "owners", p |-> NoP, h |-> 0]>> )
-
-State 9: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
-/\ s2c = (r :> <<>> @@ w :> <<[w |-> "", t |-> "owners", p |-> NoP, h |-> 0]>>)
-
-State 10: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
-/\ view = (r :> NoP @@ w :> NoP)
-/\ s2c = (r :> <<>> @@ w :> <<>>)
-
-State 11: <Offer line 223, col 5 to line 226, col 123 of module NpcBlow>
-/\ offered = (r :> FALSE @@ w :> TRUE)
-/\ c2s = (r :> <<>> @@ w :> <<[w |-> "offer", t |-> "claim", p |-> NoP, h |-> 0]>>)
-
-State 12: <SrvClaim line 352, col 5 to line 368, col 53 of module NpcBlow>
-/\ sOwner = w
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ s2c = ( r :> <<[w |-> "", t |-> "owners", p |-> w, h |-> 0]>> @@
-  w :> <<[w |-> "", t |-> "owners", p |-> w, h |-> 0]>> )
-
-State 13: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
-/\ view = (r :> w @@ w :> NoP)
-/\ s2c = (r :> <<>> @@ w :> <<[w |-> "", t |-> "owners", p |-> w, h |-> 0]>>)
-
-State 14: <RecvOwners line 468, col 5 to line 490, col 24 of module NpcBlow>
-/\ view = (r :> w @@ w :> w)
-/\ offered = (r :> FALSE @@ w :> FALSE)
-/\ s2c = (r :> <<>> @@ w :> <<>>)
-
-State 15: <ShareHealth line 232, col 5 to line 235, col 124 of module NpcBlow>
-/\ shared = (r :> 3 @@ w :> 2)
-/\ c2s = (r :> <<>> @@ w :> <<[w |-> "", t |-> "health", p |-> NoP, h |-> 2]>>)
-
-State 16: <SrvHealth line 425, col 5 to line 428, col 37 of module NpcBlow>
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ s2c = (r :> <<[w |-> "", t |-> "health", p |-> NoP, h |-> 2]>> @@ w :> <<>>)
-
-State 17: <RecvHealth line 517, col 5 to line 521, col 128 of module NpcBlow>
-/\ mine = (r :> FALSE @@ w :> FALSE)
-/\ dHeld = (r :> FALSE @@ w :> FALSE)
-/\ routed = NoP
-/\ shared = (r :> 3 @@ w :> 2)
-/\ thrown = TRUE
-/\ loads = 1
-/\ struck = {"grenade"}
-/\ sDead = FALSE
-/\ hitBy = NoP
-/\ sOwner = w
-/\ cool = TRUE
-/\ hops = 0
-/\ view = (r :> w @@ w :> w)
-/\ answers = 0
-/\ sFight = {r}
-/\ inWorld = (r :> TRUE @@ w :> TRUE)
-/\ flight = (r :> FALSE @@ w :> FALSE)
-/\ offered = (r :> FALSE @@ w :> FALSE)
-/\ ghost = (r :> "off" @@ w :> "off")
-/\ letGo = (r :> TRUE @@ w :> FALSE)
-/\ leftTo = r
-/\ hp = (r :> 1 @@ w :> 2)
-/\ near = (r :> FALSE @@ w :> TRUE)
-/\ c2s = (r :> <<>> @@ w :> <<>>)
-/\ known = (r :> FALSE @@ w :> FALSE)
-/\ dmgSent = FALSE
-/\ s2c = (r :> <<>> @@ w :> <<>>)
-/\ dead = (r :> FALSE @@ w :> FALSE)
-/\ held = (r :> FALSE @@ w :> FALSE)
-/\ booked = (r :> FALSE @@ w :> FALSE)
-/\ excused = FALSE
-/\ refused = FALSE
-
-461 states generated, 249 distinct states found, 9 states left on queue.
-The depth of the complete state graph search is 17.
+Finished computing initial states: 1 distinct state generated at 2026-12-05 08:56:30.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 2.9E-15
+463 states generated, 245 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 19.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 2).
-Finished in 01s at (2026-12-03 23:23:38)
+Finished in 00s at (2026-12-05 08:56:30)

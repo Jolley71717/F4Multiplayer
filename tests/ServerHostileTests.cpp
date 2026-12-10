@@ -108,6 +108,9 @@ namespace
 		case MT::kPlayerDamaged:
 			add(DecodePlayerHit(a_packet));
 			break;
+		case MT::kKillMove:
+			add(DecodeKillMove(a_packet));
+			break;
 		case MT::kShotFired:
 			add(DecodeShot(a_packet));
 			break;
@@ -287,6 +290,18 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		// second on between them: every kind's broken copies together are more than one second's, and this test is about
 		// every decoder being reached, not the budget. The clock held, so a slow PC can't merge two chunks into one second.
 		constexpr std::size_t CHUNK = 400;  // under the 500 a second, with room for the heartbeats Sync sends
+		// First a drop, from beside it: a drop is kept only near its dropper (Server.cpp: nearLately), and the samples' states
+		// put her elsewhere. Her state is numbered 0, so each sample's moves her on as before; the drop is passed on to the
+		// others once its offer to her runs out, as the clock moves on below.
+		{
+			const auto            drop = ProtocolSamples::MakeDrop();
+			Protocol::PlayerState here;
+			here.sequence = 0;
+			here.worldspace = drop.worldspace;
+			here.x = drop.x, here.y = drop.y, here.z = drop.z;
+			f.fake->Deliver(3, Protocol::Encode(here));
+			f.fake->Deliver(3, Protocol::Encode(drop, MT::kReportDrop));
+		}
 		const auto            hostile = Hostile();
 		f.HoldClock();
 		for (std::size_t start = 0; start < hostile.size(); start += CHUNK) {
@@ -473,4 +488,56 @@ TEST("server: a joiner's build, face or explosion with a broken number (NaN, inf
 		CHECK((ids(workshopIn(erinGot)) == std::set<std::uint32_t>{ good.refId }));
 	}
 	std::filesystem::remove(path);
+}
+
+TEST("server: a connection not in the session yet is read for its hello only, every other message dropped unread")
+{
+	Fixture f;
+	f.HoldClock();  // the stranger isn't dropped for its missing hello while the samples go in, however slow the PC
+	REQUIRE(f.Join(1, Fixture::MakeHello("Bob", 0xB0B)));
+	Clear(f, { 1 });
+
+	// A stranger reaching the port sends one of every message but a hello: a kill, a pickup, a host command, a heartbeat...
+	constexpr PeerId STRANGER = 9;
+	f.fake->SetSource(STRANGER, 0xAAAA);
+	f.fake->Connect(STRANGER);
+	std::size_t unexpected = 0;
+	for (const auto& sample : ProtocolSamples::Samples()) {
+		if (sample.packet[0] == Type(MT::kHello)) {
+			continue;
+		}
+		f.fake->Deliver(STRANGER, sample.packet);
+		if (sample.packet[0] != Type(MT::kHeartbeat)) {
+			++unexpected;
+		}
+	}
+	REQUIRE(unexpected > 50u);
+	REQUIRE(f.fake->Settle());
+	// Nothing is answered (no heartbeat's answer, no damage answer, no host info) and the stranger stays connected: a
+	// game that sent something early still gets its welcome.
+	CHECK(f.fake->Take(STRANGER).empty());
+	CHECK(!f.fake->Disconnected(STRANGER));
+	// Bob hears of none of it.
+	for (const auto& packet : Received(f, 1)) {
+		if (!Doers(packet).empty()) {
+			Test::Fail(__FILE__, __LINE__, std::format("Bob was sent a type {} packet naming a player", packet[0]));
+		}
+	}
+	// Counted, not logged one by one.
+	CHECK(f.LoggedTimes("dropped unread from connections not in the session yet") == 1u);
+
+	// The world is as it was: a joiner now catches up on no kill or pickup of the stranger's.
+	const auto dave = f.Join(4, Fixture::MakeHello("Dave", 0xDA5E));
+	REQUIRE(dave);
+	const auto catchUp = f.fake->WaitFor(4, Type(MT::kWorldState));
+	REQUIRE(catchUp);
+	const auto world = Protocol::DecodeWorldState(*catchUp);
+	REQUIRE(world);
+	CHECK(world->deadActors.empty());
+	CHECK(world->pickedUp.empty());
+	CHECK(world->containerChanges.empty());
+	CHECK(world->questStages.empty());
+
+	// And the stranger's own hello is read as any other.
+	CHECK(f.Join(STRANGER, Fixture::MakeHello("Carol", 0xCA)));
 }

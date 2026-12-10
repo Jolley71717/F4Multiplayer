@@ -1,4 +1,5 @@
 #include "game/QuestSync.h"
+#include "game/OurActs.h"
 #include "game/Official.h"
 
 #include "AttackBook.h"
@@ -41,6 +42,7 @@
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/Story.h"
+#include "game/WorkshopObjectives.h"
 #include "game/WorldSync.h"
 #include "Text.h"
 
@@ -1491,6 +1493,7 @@ namespace QuestSync
 		void SetStageHere(RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
 			const auto id = a_quest->GetFormID();
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, a_stage);
 			RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, a_stage).c_str());
 			FadeWatch::Arm(std::format("set {:08X} stage {}", id, a_stage));
 			NoteSetHere(a_quest, a_stage);
@@ -1522,6 +1525,7 @@ namespace QuestSync
 			if (!QuestStageLayout::MarkDone(a_quest, a_stage)) {
 				return false;
 			}
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
 			if (!Unordered(a_quest) && a_stage > a_quest->currentStage) {
 				a_quest->currentStage = a_stage;
 				a_quest->AddChange(RE::CHANGE_TYPES::kQuestStages);
@@ -2022,6 +2026,9 @@ namespace QuestSync
 			// The done bit, then the quest's current stage as TESQuest::SetStage leaves it (the companions' quests are ordered;
 			// MarkDone leaves it), saved with the stages.
 			const bool  fresh = QuestStageLayout::MarkDone(a_quest, a_stage);
+			if (fresh) {
+				OurActs::Note(a_quest->GetFormID(), OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
+			}
 			const bool  marked = fresh || QuestStageLayout::IsStageDone(a_quest, a_stage);
 			std::size_t missed = marked ? 0 : 1;
 			if (marked && a_stage > a_quest->currentStage) {
@@ -2298,6 +2305,7 @@ namespace QuestSync
 			const auto  id = quest->GetFormID();
 			const char* name = quest->GetFullName();
 			if (a_kick.kickStage == 0) {
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
 				StageChanged(id, Clock::now());
 				return std::format("{:08X} '{}' started, its start-up stage the kick-out", id, name ? name : "");
@@ -2369,6 +2377,7 @@ namespace QuestSync
 					}
 					continue;
 				}
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", id).c_str());
 				remoteStageAt[id] = a_now;
 				StageChanged(id, a_now);
@@ -2811,6 +2820,7 @@ namespace QuestSync
 					return StageLog::Set::kSkipped;
 				}
 				++start.tries;
+				OurActs::Note(a_quest, OurActs::By::kQuestSync, OurActs::Act::kStarted);
 				RE::Console::ExecuteCommand(std::format("startquest {:08X}", a_quest).c_str());
 				if (eachWaitLogged.insert(Key(a_quest, a_stage)).second) {
 					REX::INFO("QuestSync: {:08X} '{}' stage {} is its companion's owner's: starting the quest here first", a_quest, name ? name : "", a_stage);
@@ -3040,6 +3050,7 @@ namespace QuestSync
 							  "the start of {} timer",
 						id, name ? name : "", std::chrono::duration_cast<std::chrono::seconds>(wait.played).count(), row.after, row.sets, row.sets,
 						hosting ? "the host's" : "this game's own");
+					OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, row.sets);
 					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", id, row.sets).c_str());
 					StageChanged(id, a_now);
 					wait.played = Clock::duration::zero();  // not again at once if the console's set takes a poll to show
@@ -3224,6 +3235,86 @@ namespace QuestSync
 			}
 		}
 
+		// A settlement's objective that its quest's done stage says is met, which this game's own count took back or never
+		// completed (src/game/WorkshopObjectives.h: Sanctuary's beds, water, food and defense, Nuka-World's outposts):
+		// completed again. Whenever one more of a quest's objectives is met here (by that, or by a friend's done stage), the
+		// quest's script looks at its objectives again (REFRESH: Min01's bAllObjectivesComplete, which the wrap-up's lines
+		// wait for; a friend's stage runs no workshop event here). In a session only; not while paused.
+		WorkshopObjectives::Book workshopObjectivesAsked;
+		WorkshopObjectives::Met  workshopObjectivesMet;
+		void KeepWorkshopObjectives(Clock::time_point a_now)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler || Paused()) {
+				return;
+			}
+			// each quest's objectives met here this look (done stage done, completed), in KEPT's order (a quest's rows together)
+			std::uint64_t lastQuest = 0;
+			RE::TESQuest* lastForm = nullptr;
+			unsigned      met = 0;
+			const auto    looked = [&]() {
+				if (!lastForm || !workshopObjectivesMet.Grew(lastQuest, met)) {
+					return;
+				}
+				const auto file = static_cast<std::uint8_t>(lastQuest >> 32);
+				const auto refresh = WorkshopObjectives::RefreshFor(file, static_cast<std::uint32_t>(lastQuest & 0xFFFFFFFF));
+				if (!refresh || (lastForm->data.flags & QUEST_RUNNING) == 0) {
+					return;
+				}
+				if (Papyrus::CallMethod(lastForm, refresh->script, refresh->function, false)) {
+					REX::INFO("QuestSync: {:08X} has {} of its settlement objectives met here now: {}.{} called, so it looks at them again", lastForm->GetFormID(), met, refresh->script, refresh->function);
+				} else {
+					REX::WARN("QuestSync: could not call {}.{} on {:08X} with {} of its settlement objectives met here", refresh->script, refresh->function, lastForm->GetFormID(), met);
+				}
+			};
+			for (const auto& row : WorkshopObjectives::KEPT) {
+				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, StageRules::FileName(static_cast<StageRules::File>(row.file)));
+				if (!quest) {
+					continue;  // the add-on isn't installed
+				}
+				if (const auto questKey = WorkshopObjectives::QuestKey(row.file, row.quest); questKey != lastQuest) {
+					looked();
+					lastQuest = questKey;
+					lastForm = quest;
+					met = 0;
+				}
+				const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
+				const auto key = WorkshopObjectives::Key(row.file, row.quest, row.objective);
+				for (const auto objective : quest->objectives) {
+					if (!objective || objective->index != row.objective) {
+						continue;
+					}
+					const char* name = quest->GetFullName();
+					const auto  state = static_cast<std::int32_t>(objective->state);
+					const bool  doneStage = QuestStageLayout::IsStageDone(quest, row.doneStage);
+					if (doneStage && (state & WorkshopObjectives::STATE_COMPLETED) != 0) {
+						++met;
+					}
+					if (!WorkshopObjectives::Completes(true, running, doneStage, state)) {
+						workshopObjectivesAsked.Settled(key);
+						break;
+					}
+					switch (workshopObjectivesAsked.Open(key, a_now)) {
+					case WorkshopObjectives::Ask::kAsk:
+						REX::INFO("QuestSync: {:08X} '{}' objective {} reads open with its done stage {} done here (this game's own count of its settlement took it back, "
+								  "or the stage came from a friend): completing it",
+							quest->GetFormID(), name ? name : "", row.objective, row.doneStage);
+						RE::Console::ExecuteCommand(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective).c_str());
+						++repaired;
+						break;
+					case WorkshopObjectives::Ask::kGiveUp:
+						REX::WARN("QuestSync: {:08X} '{}' objective {} still reads open after {} tries to complete it; leaving it for this session",
+							quest->GetFormID(), name ? name : "", row.objective, WorkshopObjectives::TRIES);
+						break;
+					case WorkshopObjectives::Ask::kNone:
+						break;
+					}
+					break;
+				}
+			}
+			looked();
+		}
+
 		// Virgil left disabled by an older version in a friend's save past Kellogg's memory (StageRules::FixesVirgil): MQ204's
 		// 5 set while the quest runs, past the talk with Amari; Virgil's reference enabled after its end, unless he is dead or
 		// cured. Not mid-fight, nor in a conversation or a menu. Asked again at most every VIRGIL_RETRY while it still
@@ -3385,6 +3476,9 @@ namespace QuestSync
 		bool marked = false;
 		if (close.mark) {
 			marked = QuestStageLayout::MarkDone(a_quest, a_stage);
+			if (marked) {
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageMarked, a_stage);
+			}
 			if (const auto known = doneStages.find(id); known != doneStages.end()) {
 				StageLog::Insert(known->second.stages, a_stage);
 				known->second.digest.reset();
@@ -3402,6 +3496,7 @@ namespace QuestSync
 			a_quest->AddChange(RE::CHANGE_TYPES::kQuestFlags);
 		}
 		if (close.stop) {
+			OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStopped);
 			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
 		}
 		REX::INFO("QuestSync: {:08X} '{}' stage {} is a friend's turn-in whose reward was given here: {}{}{} (its script not run)", id, name ? name : "", a_stage,
@@ -3803,6 +3898,10 @@ namespace QuestSync
 			RepairVirgil(now);
 			CompleteLeftShown(now);
 		}
+		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
+		if (a_inSession && report) {
+			KeepWorkshopObjectives(now);
+		}
 
 		// Radiants' runs: ours begun, friends' started here, ended ones closed (before the stages done here are looked at,
 		// so a run begun now takes the stages done so far with its start).
@@ -4037,6 +4136,8 @@ namespace QuestSync
 		eachStartsGaveUp.clear();
 		skippedStartsAsked.clear();
 		leftShownAsked.clear();  // a later session tries again
+		workshopObjectivesAsked.Clear();
+		workshopObjectivesMet.Clear();
 		virgilTries = 0;
 		waitLogged.clear();
 		remoteStageAt.clear();

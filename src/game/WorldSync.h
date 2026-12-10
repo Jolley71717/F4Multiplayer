@@ -29,7 +29,7 @@ namespace WorldSync
 
 	// The server welcomed us (the session's side of it goes through SessionSteps). a_perPlayerLoot: the host's
 	// bPerPlayerLoot (Protocol::SessionRules::perPlayerLoot), which our game plays by whatever our own ini says.
-	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot);
+	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId);
 	// The host changed the session's per-player loot rule as it runs (kSessionRules): played by from the next move.
 	void OnRules(bool a_perPlayerLoot);
 	// Our game left the session (Session's SwitchServer: we left, stopped hosting, or join another host), not a moment
@@ -62,6 +62,10 @@ namespace WorldSync
 
 	// What makes the actor a character of a player's own story (unique, essential or protected, in a quest's alias).
 	[[nodiscard]] FoundDead::Npc DescribeStory(RE::Actor* a_actor);
+	// A quest of the game's own that has never run here and names the actor in an alias that needs it alive to start (a unique
+	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
+	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
+	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
 	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
@@ -145,6 +149,17 @@ namespace WorldSync
 
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
+
+	// The engine's kill just gave our player a_xp XP (KillMoveSync's hook on the kill's reward): a kill of ours, whatever
+	// the death event names. Any thread.
+	void NoteKillXp(float a_xp);
+
+	// Our player's XP from the engine's kills since the last call (NoteKillXp): Party's kill XP, exactly. Any thread.
+	[[nodiscard]] float TakeKillXp();
+
+	// A friend's kill move (player a_playerId's) began on our copy or NPC a_local: if our game runs it, its death is their
+	// kill (NpcHold::FriendsBlows::KillMove; a_theirKill false for one by an NPC their game runs). Main thread.
+	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill);
 
 	// Local events to send to the server since the last call (a request for container changes a gap
 	// still lacks among them).
