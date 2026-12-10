@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T10:02:40+00:00",
+ "updated": "2026-12-10T10:06:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1544,6 +1544,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 453
+  },
+  {
+   "id": "7tag3",
+   "title": "Downed: the HUD is hidden while down, so the 'can't save while down' message is never seen",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "7tds",
@@ -3314,6 +3322,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Queued"
+  },
+  {
+   "id": "h4z67",
+   "title": "Power armor loan: the borrower loses one of its own fusion cores on every borrow",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": "Found on the rig"
   },
   {
    "id": "h5jc",
