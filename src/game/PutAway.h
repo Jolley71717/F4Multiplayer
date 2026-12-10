@@ -233,7 +233,8 @@ namespace PutAway
 	//
 	// **Only our own disable is undone.** The engine's Actor::Disable queues the disable (the flag is set a moment later), and
 	// a game script may disable a settler we hold for its own reasons. Each entry says whether the disable is still ours: a
-	// Disable call on it by anyone but us (Actor's vtable slot, hooked: GameDisabled) makes it the game's, and it is then never
+	// Disable call on it by anyone but us (Actor's vtable slot, hooked, and the script's and console's entry points, watched
+	// ahead of their already-disabled check: GameDisabled) makes it the game's, and it is then never
 	// enabled by us, nor cleared for a save. A script that enables it again (seen as the flag off after it was on) hands it
 	// back: we put it away again, ours once more.
 	//

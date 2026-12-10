@@ -360,6 +360,39 @@ TEST("put away settlers: a Disable of the game's after ours makes it the game's:
 	CHECK(all[1].enable);
 }
 
+TEST("put away settlers: a script's Disable on one already put away (its flag on, nothing changes) makes it the game's")
+{
+	// The rig's step 5: the flag was on already, so a script's Disable changes nothing the frame could see; only the call
+	// itself, watched at the script's and the console's entry (before their already-disabled check), tells us.
+	Settlers  away;
+	FakeFlags flags;
+	PutAwayLanded(away, flags, 0xFF0010A7, SANCTUARY);  // the script's Disable (ObjectReference.Disable)
+	PutAwayLanded(away, flags, 0xFF001027, SANCTUARY);  // the console's disable
+	PutAwayLanded(away, flags, 0xFF001028, SANCTUARY);  // left alone
+	CHECK(away.GameDisabled(0xFF0010A7));
+	CHECK(away.GameDisabled(0xFF001027));
+	CHECK(away.GameDisabled(0xFF001027));  // both entry points may see one call (a script Disable on one not yet off): once is enough
+	away.Begin();
+	CHECK(away.Judge(0xFF0010A7, SANCTUARY, true, false) == SettlerDo::kNone);
+	CHECK(away.Judge(0xFF001027, SANCTUARY, true, false) == SettlerDo::kNone);
+	CHECK(away.Judge(0xFF001028, SANCTUARY, true, false) == SettlerDo::kNone);
+	// A save holds the game's two disabled, ours standing.
+	CHECK(away.BeforeSave(flags) == 1);
+	CHECK(flags.Disabled(0xFF0010A7));
+	CHECK(flags.Disabled(0xFF001027));
+	CHECK(!flags.Disabled(0xFF001028));
+	CHECK(away.AfterSave(flags) == 1);
+	// Leaving: only ours is shown again.
+	const auto all = away.All();
+	REQUIRE(all.size() == 3);
+	CHECK(all[0].ref == 0xFF001027);
+	CHECK(!all[0].enable);
+	CHECK(all[1].ref == 0xFF001028);
+	CHECK(all[1].enable);
+	CHECK(all[2].ref == 0xFF0010A7);
+	CHECK(!all[2].enable);
+}
+
 TEST("put away settlers: one the game disabled and then enabled again is ours once more when put away again")
 {
 	Settlers  away;

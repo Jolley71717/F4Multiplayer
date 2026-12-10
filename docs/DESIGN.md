@@ -7183,12 +7183,17 @@ dead, a companion now), when the session ends or the host's game goes, when the 
 be unloaded (below). The world gone (a load) forgets them untouched.
 
 **Only our own disable is undone.** One its own game's scripts switched off before we looked is never ours (we never switch
-it on). For one we hold, Actor's `Disable` (its vtable slot, 1.11.240's +C5D0D0, hooked; a script's, the console's and the
-engine's disable of an NPC come through it, while the queue's own follow-up call does not) tells our call from anyone else's:
-a Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
+it on). For one we hold, a Disable call by anyone but us is watched where it starts: Actor's `Disable` (its vtable slot,
+1.11.240's +C5D0D0, hooked: the engine's calls, and a script's or the console's on an actor not disabled yet), and, since a
+script's and the console's disable read the flag first and never call it on one disabled already (seen on the rig: a script's
+Disable of a put-away settler was lost and the settler stood again when the friend left), their own entry points too: the
+Papyrus natives `ObjectReference.Disable` and `DisableNoWait` (each native's object given a copy of its vtable with
+`MarshallAndDispatch` wrapped, set up at the first look in a session) and the `disable` command's execute function. A
+Disable of the game's on one we hold makes the disable the game's (`settlersGameDisabled=`). It is then never enabled by us
 and never cleared for a save; let go, it stays as the game left it (`settlersLeftGames=`). A script of its own that enables it
 again hands it back: put away again, ours (`settlersAgain=`). If the slot does not hold what 1.11.240 holds (another plugin's
-hook), nothing is put away at all (`settlersReady=false`, a warning): a disable we cannot tell from the game's is not ours to
+hook), or the two natives or the command are not found, nothing is put away at all (`settlersReady=false` or
+`settlersScriptWatched=false`, a warning): a disable we cannot tell from the game's is not ours to
 make.
 
 **No save holds one we disabled, whatever unloads.** A save writes a reference's form flags, the disabled flag among them.
@@ -7236,7 +7241,7 @@ calls `BeforeSave` and `AfterSaveSettlers` make, on a fake of the flags); that t
 that the hook sees a script's Disable and that the event comes before every unload are the rig's to show.
 
 **Dev and the rig.** `wsputaway` adds `settlersAway settlersPutAway settlersAgain settlersShown settlersWaits settlersSaved
-settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady`; the log says
+settlersGameDisabled settlersLeftGames settlersDetached settlersGuarded settlersTemporary settlersReady settlersScriptWatched`; the log says
 `our settler <ref> '<name>' (base ..) at workbench <bench> is put away for the session` (the first 16), the count per workbench
 as it changes, how many were let go and why, and each cell that detaches with any of them. Rig recipes (not run; first,
 the VM's `settlersReady=true`):
@@ -7252,9 +7257,10 @@ the VM's `settlersReady=true`):
 4. The VM's recruit put away, then the VM travels far (fast travel to Diamond City, or walks out until the log says the
    Sanctuary cell detached with it: `settlersDetached=` up, `settlersGuarded=` up), saves there, quits the session and loads that
    save alone, then goes back to Sanctuary: the recruit stands.
-5. The VM's recruit put away, then disabled by a script (`papyrus <ref> ObjectReference Disable 0`, the dev channel's
-   Papyrus call): `settlersGameDisabled=` up; the VM leaves the session: the recruit stays disabled
-   (`settlersLeftGames=` up), and a save then loaded alone holds it disabled.
+5. Two of the VM's recruits put away (`settlersScriptWatched=true`), then one disabled by a script (`console
+   <ref>.cf "ObjectReference.Disable" 0`) and the other by the console (`console <ref>.disable`): `settlersGameDisabled=` up
+   by at least 2, a `disabled by its own game too` line for each; the VM leaves the session: both stay disabled
+   (`settlersLeftGames=2`), and a save then loaded alone holds both disabled.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

@@ -9698,10 +9698,12 @@ namespace WorkshopSync
 			SettlersShowThese(go, "its cell detaching or no longer attached, or no longer persistent: let go before it can be unloaded");  // (also when empty: one whose disable is still queued is watched till it lands)
 		}
 
+		bool WatchScriptDisables();  // below: a script's and the console's Disable, watched before their already-disabled check
+
 		void SettlersAwayFrame(Clock::time_point a_now)
 		{
 			SettlersGuardFrame();
-			if (!PutAwayActive() || !settlersAwayReady) {
+			if (!PutAwayActive() || !settlersAwayReady || !WatchScriptDisables()) {
 				if (settlersAway.Size() > 0) {
 					SettlersShowAll(Config::Get().putAwayOwnSettlements ? "no longer the host's settlements" : "bPutAwayOwnSettlements is off");
 				}
@@ -9852,6 +9854,129 @@ namespace WorkshopSync
 			originalActorDisable(a_ref);
 		}
 
+		// A script's Disable and the console's never reach Actor's Disable on a reference that is disabled already: both read the
+		// flag first and stop (seen on the rig: a put-away settler's script Disable was lost). So the two entry points are watched
+		// too, before their check: Papyrus ObjectReference.Disable and DisableNoWait (each native's object given a copy of its
+		// vtable with MarshallAndDispatch, slot 0x16, wrapped), and the console's and scripts' compiled `disable` (the command's
+		// execute function in the script functions' table). Each notes the call (SettlerGameDisabled) and passes it on unchanged.
+		constexpr std::size_t MARSHALL_SLOT = 0x16;     // NativeFunctionBase::MarshallAndDispatch
+		constexpr std::size_t NATIVE_VTABLE_COPY = 0x20;  // slots copied (the class declares 0x17)
+
+		using MarshallFn = bool (*)(const RE::BSScript::NF_util::NativeFunctionBase*, RE::BSScript::Variable&, RE::BSScript::Internal::VirtualMachine&, std::uint32_t,
+			RE::BSScript::Variable&, const RE::BSScript::StackFrame&);
+
+		struct ScriptDisableWatch
+		{
+			const RE::BSScript::IFunction*             function = nullptr;
+			MarshallFn                                 original = nullptr;
+			std::array<std::uintptr_t, NATIVE_VTABLE_COPY + 1> vtable{};  // [0]: the RTTI locator, then the slots
+		};
+		std::array<ScriptDisableWatch, 2>                 scriptDisables;  // Disable, DisableNoWait
+		RE::SCRIPT_FUNCTION::ExecuteFunction_t*           originalDisableCommand = nullptr;
+		bool                                              scriptDisablesWatched = false;
+		bool                                              scriptDisablesTried = false;
+
+		// The form id of a Papyrus self that is a reference (its handle's object), or 0.
+		std::uint32_t ScriptSelfRef(const RE::BSScript::Variable& a_self)
+		{
+			if (!a_self.is<RE::BSScript::Object>()) {
+				return 0;
+			}
+			const auto object = RE::BSScript::get<RE::BSScript::Object>(a_self);
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			if (!object || !vm) {
+				return 0;
+			}
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  handle = object->GetHandle();
+			if (!handles.IsHandleLoaded(handle)) {
+				return 0;
+			}
+			const auto ref = static_cast<RE::TESObjectREFR*>(handles.GetObjectForHandle(RE::BSScript::GetVMTypeID<RE::TESObjectREFR>(), handle));
+			return ref ? ref->GetFormID() : 0;
+		}
+
+		template <std::size_t I>
+		bool ScriptDisableHook(const RE::BSScript::NF_util::NativeFunctionBase* a_this, RE::BSScript::Variable& a_self, RE::BSScript::Internal::VirtualMachine& a_vm,
+			std::uint32_t a_stackID, RE::BSScript::Variable& a_ret, const RE::BSScript::StackFrame& a_frame)
+		{
+			if (const auto id = ScriptSelfRef(a_self); id != 0) {
+				SettlerGameDisabled(id);
+			}
+			return scriptDisables[I].original(a_this, a_self, a_vm, a_stackID, a_ret, a_frame);
+		}
+
+		bool DisableCommandHook(const RE::SCRIPT_PARAMETER* a_parameters, const char* a_compiledParams, RE::TESObjectREFR* a_refObject, RE::TESObjectREFR* a_container,
+			RE::Script* a_script, RE::ScriptLocals* a_scriptLocals, float& a_returnValue, std::uint32_t& a_offset)
+		{
+			if (a_refObject) {
+				SettlerGameDisabled(a_refObject->GetFormID());
+			}
+			return originalDisableCommand(a_parameters, a_compiledParams, a_refObject, a_container, a_script, a_scriptLocals, a_returnValue, a_offset);
+		}
+
+		template <std::size_t I>
+		bool WatchScriptDisable(RE::BSScript::ObjectTypeInfo& a_type, std::string_view a_name)
+		{
+			const auto funcs = a_type.GetMemberFuncIter();
+			for (std::uint32_t i = 0; funcs && i < a_type.GetNumMemberFuncs(); ++i) {
+				const auto function = funcs[i].func.get();
+				if (!function || !function->GetIsNative() || std::string_view{ function->GetName().c_str() } != a_name) {
+					continue;
+				}
+				auto&      watch = scriptDisables[I];
+				const auto object = const_cast<RE::BSScript::IFunction*>(function);
+				const auto vptr = *reinterpret_cast<std::uintptr_t**>(object);
+				watch.vtable[0] = vptr[-1];
+				std::memcpy(&watch.vtable[1], vptr, sizeof(std::uintptr_t) * NATIVE_VTABLE_COPY);
+				watch.original = reinterpret_cast<MarshallFn>(vptr[MARSHALL_SLOT]);
+				watch.vtable[1 + MARSHALL_SLOT] = reinterpret_cast<std::uintptr_t>(&ScriptDisableHook<I>);
+				watch.function = function;
+				*reinterpret_cast<std::uintptr_t**>(object) = &watch.vtable[1];
+				return true;
+			}
+			return false;
+		}
+
+		// Main thread, once the game's scripts are loaded (the first look in a session): both entry points, or nothing put away.
+		bool WatchScriptDisables()
+		{
+			if (scriptDisablesTried) {
+				return scriptDisablesWatched;
+			}
+			scriptDisablesTried = true;
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
+			const auto command = RE::SCRIPT_FUNCTION::LocateScriptCommand("Disable");
+			if (!vm || !vm->GetScriptObjectType(RE::BSFixedString{ "ObjectReference" }, type) || !type || !command || !command->executeFunction) {
+				REX::WARN("WorkshopSync: ObjectReference's script type or the disable command not found; our own runtime settlers at the host's settlements are left standing");
+				return false;
+			}
+			// Both natives found before either is touched.
+			const auto funcs = type->GetMemberFuncIter();
+			int        found = 0;
+			for (std::uint32_t i = 0; funcs && i < type->GetNumMemberFuncs(); ++i) {
+				const auto function = funcs[i].func.get();
+				if (function && function->GetIsNative()) {
+					const std::string_view name{ function->GetName().c_str() };
+					found += name == "Disable" || name == "DisableNoWait";
+				}
+			}
+			if (found != 2) {
+				REX::WARN("WorkshopSync: ObjectReference's native Disable and DisableNoWait not both found ({}); our own runtime settlers at the host's settlements are left standing", found);
+				return false;
+			}
+			WatchScriptDisable<0>(*type, "Disable");
+			WatchScriptDisable<1>(*type, "DisableNoWait");
+			originalDisableCommand = command->executeFunction;
+			REL::WriteSafeData(reinterpret_cast<std::uintptr_t>(&command->executeFunction), reinterpret_cast<std::uintptr_t>(&DisableCommandHook));
+			scriptDisablesWatched = true;
+			REX::INFO("WorkshopSync: Papyrus ObjectReference.Disable and DisableNoWait and the disable command watched: a script's disable of a settler we put away is the game's, even on one disabled already");
+			return true;
+		}
+
 		// The Disable hook and the cell-detach sink. Without both, none of our settlers is put away: a disable we could not tell
 		// from the game's, or one we could not let go before its cell unloads, is not ours to make.
 		void InstallSettlersAway()
@@ -9878,10 +10003,10 @@ namespace WorkshopSync
 		// The dev command (wsputaway): what is put away, and a piece hidden or shown by hand for the experiment.
 		std::string DescribePutAwayState()
 		{
-			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={}",
+			return std::format("putaway: active={} switch={} walkThrough={} away={} shown={} calls={} keptOwn={} hosted={} settlersAway={} settlersPutAway={} settlersAgain={} settlersShown={} settlersWaits={} settlersSaved={} settlersGameDisabled={} settlersLeftGames={} settlersDetached={} settlersGuarded={} settlersTemporary={} settlersReady={} settlersScriptWatched={}",
 				PutAwayActive(), Config::Get().putAwayOwnSettlements, Config::Get().putAwayWalkThrough, putAway.Size(), putAwayShown, putAwayDone, keptOwnPieces.size(),
 				hostSettlements.Owned().size(), settlersAway.Size(), settlersPutAway, settlersAgain, settlersShownAgain, settlersWaits, settlersSaved,
-				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady);
+				settlersGameDisabled, settlersLeftGames, settlersDetached, settlersGuarded, settlersTemporarySeen.size(), settlersAwayReady, scriptDisablesWatched);
 		}
 
 		// Whether a plugin's NPC (or any other) is another player's game's to send anywhere (SettlerTransfers::Theirs): a
