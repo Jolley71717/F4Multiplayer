@@ -512,10 +512,15 @@
   rebuild that came during gear work; the capped WARN says when the tree changed but the face node did not. A rebuilt tree
   that changes again after standing `SETTLE` is said (`changed again after standing`, `treeAgain=`), to measure rebuilds in
   stages. One not seen `STALE` (60 s) after it was asked is no longer waited for. A graveyard entry whose handle stops
-  resolving has its form looked up by id: gone, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D
-  with it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`); still there and already disabled or
-  deleted, said; still there and enabled, a WARN and it is disabled then, or it would come back shown with its AI on when
-  its cell loads again (`lostButThere=`). In 0.29.10 a stand-in asked
+  resolving, in play or in the flush before a save, has its id looked up (`DeferredDelete::WhenLost`, tested). It is taken
+  for the one buried only when the reference there is at the address it had then and is ours, since created ids are given
+  out again (the friend's next stand-in, a light of ours on the same base), and another reference under the id is never
+  touched (`lostOther=`). If nothing is there, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D with
+  it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`). If the one buried is still there, it goes
+  the graveyard's way by its id (`lostButThere=`): disabled only once `SafeToDisable` says so, so never with a rebuild of
+  ours on its way, its record dropped first if it has no cell, then marked for deletion `DELETE_AFTER_DISABLE` later, so it
+  cannot reach a save once the lost list lets it go. Left enabled, it would come back shown with its AI on when its cell
+  loads again. In 0.29.10 a stand-in asked
   to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
   an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
   submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine

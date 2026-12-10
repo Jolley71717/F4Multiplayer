@@ -219,6 +219,10 @@ namespace RemotePlayers
 			std::uint32_t                    player = 0;  // whose stand-in it was, for the log
 			StandInCalm::Track               calm;        // fights with us or another stand-in ended on it while it waits (see KeepCalm)
 			std::uint32_t                    id = 0;  // the reference's form ID, for when its handle stops resolving (SaveGuard::Forget)
+			// Its address as it was buried: a reference under its id once its handle fails is taken for it only at this
+			// address (DeferredDelete::LostLook; ids are given out again). Never dereferenced.
+			std::uintptr_t                   address = 0;
+			bool                             lostSaid = false;  // its handle failed with it still there: said once
 			// A frame whose stand-in is kept for the player's conversation while in it: it waits for the stand-in (hidden
 			// with it), instead of being disabled from under the actor held in it.
 			RE::ObjectRefHandle              wearer;
@@ -322,7 +326,8 @@ namespace RemotePlayers
 		std::uint32_t settleCapped = 0;  // stand-ins disabled at DeferredDelete's cap, the engine not done with their 3D
 		std::uint32_t rebuildsIn = 0;    // rebuilds we asked for whose new 3D came
 		std::uint32_t goneWithCell = 0;  // graveyard entries the engine unloaded with their cell before we were done with them
-		std::uint32_t lostButThere = 0;  // ... whose handle failed with their form still there (disabled then, if they were not)
+		std::uint32_t lostButThere = 0;  // ... whose handle failed with their form still there (gone on by their id: DeferredDelete::WhenLost)
+		std::uint32_t lostOther = 0;     // ... whose id another reference had by then (left alone)
 		std::uint32_t treeAgain = 0;     // rebuilt 3D that changed again after standing a second (a rebuild in stages)
 
 		// A stand-in's tree as this frame walks it (Drop3D::Nodes, main thread only), with its face node.
@@ -437,6 +442,7 @@ namespace RemotePlayers
 			const auto now = Clock::now();
 			a_grave.buriedAt = now;
 			a_grave.id = ref->GetFormID();
+			a_grave.address = reinterpret_cast<std::uintptr_t>(ref.get());
 			if (!ref->GetParentCell()) {
 				SaveGuard::ExcludeOurs(ref.get());
 			}
@@ -445,6 +451,104 @@ namespace RemotePlayers
 				Disable(a_grave, ref.get(), now);
 			}
 			graveyard.push_back(a_grave);
+		}
+
+		// A graveyard entry whose handle no longer resolves (DeferredDelete::WhenLost): its id looked up, and the one buried,
+		// still there at its address, goes the graveyard's way by that pointer: disabled once SafeToDisable says so (never
+		// with a rebuild of ours on its way: the settle is kept), marked for deletion DELETE_AFTER_DISABLE after. Another
+		// reference under its id is never touched. True when the entry is done with. a_flush: the flush before a save, which
+		// asks only SafeToDisable and keeps each one it keeps out of the save.
+		bool Lost(Grave& a_grave, Clock::time_point a_now, bool a_flush)
+		{
+			const auto               ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_grave.id);
+			DeferredDelete::LostLook look;
+			look.formThere = ref != nullptr;
+			look.sameAddress = ref && reinterpret_cast<std::uintptr_t>(ref) == a_grave.address;
+			look.ours = ref && SaveGuard::Placed(ref);
+			look.deleted = ref && ref->IsDeleted();
+			look.disabled = ref && ref->IsDisabled();
+			const bool buriedOne = look.formThere && look.sameAddress && look.ours;
+			if (buriedOne && look.disabled && !look.deleted && !a_grave.disabledAt) {
+				a_grave.disabledAt = a_now;  // disabled, not by us: its deletion waits from now, as after ours
+			}
+			bool safe = false;
+			if (buriedOne && !look.deleted && !look.disabled) {
+				if (!ref->GetParentCell()) {
+					SaveGuard::ExcludeOurs(ref);  // before anything changes it: the change would make a record under no cell
+				}
+				safe = SafeToDisable(a_grave, ref, a_now) && (a_flush || (!HeldForConversation(a_grave, ref, a_now) && !WaitsForWearer(a_grave, ref)));
+			}
+			const auto what = DeferredDelete::WhenLost(look, safe, a_grave.disabledAt ? std::optional{ a_now - *a_grave.disabledAt } : std::nullopt);
+			const auto tag = a_flush ? "SaveFlush" : "RemotePlayers";
+			const auto kind = a_grave.root3D ? "stand-in" : "frame copy or light";
+			const auto buried = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_grave.buriedAt).count();
+			const auto pending = a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, a_now) ? ", a rebuild we asked for still on its way" : "";
+			switch (what) {
+			case DeferredDelete::Lost::kGone:
+				++goneWithCell;
+				REX::INFO("{}: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); its form is gone, the engine unloaded it its "
+						  "own way, nothing left to do (goneWithCell={})",
+					tag, a_grave.player, kind, a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it", buried, pending, goneWithCell);
+				Release(a_grave, nullptr);
+				LetGoOfLost(a_grave.id);
+				return true;
+			case DeferredDelete::Lost::kOther:
+				++lostOther;
+				REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried; the reference under its id now is another ({}): left alone "
+						  "(lostOther={})",
+					tag, a_grave.player, kind, a_grave.id, buried, !look.sameAddress ? "at another address" : "not one of ours", lostOther);
+				Release(a_grave, nullptr);  // its id's record is the other one's now: not forgotten
+				return true;
+			case DeferredDelete::Lost::kDeleted:
+				++lostButThere;
+				REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and already marked for deletion (lostButThere={})", tag,
+					a_grave.player, kind, a_grave.id, buried, lostButThere);
+				Release(a_grave, ref);
+				LetGoOfLost(a_grave.id);
+				return true;
+			case DeferredDelete::Lost::kWait:
+				if (!std::exchange(a_grave.lostSaid, true)) {
+					++lostButThere;
+					if (look.disabled) {
+						REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and disabled; kept by its id until it may be "
+								  "marked for deletion (lostButThere={})",
+							tag, a_grave.player, kind, a_grave.id, buried, lostButThere);
+					} else {
+						REX::WARN("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and not disabled; kept by its id until it is safe "
+								  "to disable ({}, {}{}; lostButThere={})",
+							tag, a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell", pending,
+							lostButThere);
+					}
+				}
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				}
+				return false;
+			case DeferredDelete::Lost::kDisable:
+				if (!std::exchange(a_grave.lostSaid, true)) {
+					++lostButThere;
+					REX::WARN("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and not disabled; disabling it now ({}, {}; "
+							  "lostButThere={})",
+						tag, a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell", lostButThere);
+				}
+				Disable(a_grave, ref, a_now);
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				}
+				return false;
+			case DeferredDelete::Lost::kDelete:
+				REX::INFO("{}: player {}'s {} {:08X}, its handle lost, marked for deletion by its id", tag, a_grave.player, kind, a_grave.id);
+				ref->SetDelete(true);
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				} else {
+					SaveGuard::ExcludeOurs(ref);  // marking it deleted made a record of the change
+				}
+				Release(a_grave, ref);
+				LetGoOfLost(a_grave.id);  // kept out of saves while its form is there (SaveStrays::LostOnWayOut)
+				return true;
+			}
+			return false;
 		}
 
 		// A reference of ours with neither a cell nor a worldspace (see SaveGuard::Anchored): its record is dropped, and it
@@ -2800,10 +2904,7 @@ namespace RemotePlayers
 		std::erase_if(graveyard, [&](Grave& a_grave) {
 			const auto ref = a_grave.actor.get();
 			if (!ref) {
-				REX::INFO("SaveFlush: {:08X} no longer resolves; let go of", a_grave.id);
-				LetGoOfLost(a_grave.id);
-				Release(a_grave, nullptr);
-				return true;
+				return Lost(a_grave, now, true);  // looked up by its id, as in the graveyard
 			}
 			if (!a_grave.disabledAt && !SafeToDisable(a_grave, ref.get(), now)) {
 				REX::INFO("SaveFlush: {} left alone, its 3D is still loading or settling", RefTag::Of(ref.get()));
@@ -3920,41 +4021,8 @@ namespace RemotePlayers
 			const auto actor = a_grave.actor.get();
 			if (!actor) {
 				// Its handle no longer resolves: the engine took it out with its cell (a door, a coc, a fast travel) while it
-				// waited, or the handle failed with the form still there (DeferredDelete::Lost). Which it was is said, and
-				// counted; one still there and never disabled is disabled now, or it would come back shown, its AI on, with
-				// its cell.
-				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_grave.id);
-				const bool oursThere = ref && SaveGuard::Placed(ref);
-				const auto what = DeferredDelete::WhenLost(oursThere, oursThere && (ref->IsDisabled() || ref->IsDeleted()));
-				const auto kind = a_grave.root3D ? "stand-in" : "frame copy or light";
-				const auto buried = std::chrono::duration_cast<std::chrono::milliseconds>(now - a_grave.buriedAt).count();
-				const bool pending = a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, now);
-				switch (what) {
-				case DeferredDelete::Lost::kGone:
-					++goneWithCell;
-					REX::INFO("RemotePlayers: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); its form is gone, the engine "
-							  "unloaded it its own way, nothing left to do (goneWithCell={})",
-						a_grave.player, kind, a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it", buried,
-						pending ? ", a rebuild we asked for still on its way" : "", goneWithCell);
-					Release(a_grave, nullptr);
-					break;
-				case DeferredDelete::Lost::kOff:
-					++lostButThere;
-					REX::INFO("RemotePlayers: player {}'s {} {:08X} lost its handle {} ms after it was buried, its form still there and already {} (lostButThere={})",
-						a_grave.player, kind, a_grave.id, buried, ref->IsDeleted() ? "deleted" : "disabled", lostButThere);
-					Release(a_grave, ref);
-					break;
-				case DeferredDelete::Lost::kOn:
-					++lostButThere;
-					REX::WARN("RemotePlayers: player {}'s {} {:08X} lost its handle {} ms after it was buried, its form still there and not disabled; disabling it "
-							  "now ({}, {}{}; lostButThere={})",
-						a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell",
-						pending ? ", a rebuild we asked for still on its way" : "", lostButThere);
-					Disable(a_grave, ref, now);
-					break;
-				}
-				LetGoOfLost(a_grave.id);
-				return true;
+				// waited, or the handle failed with it still there, which goes on by its id (Lost).
+				return Lost(a_grave, now, false);
 			}
 			if (!actor->GetParentCell()) {
 				SaveGuard::ExcludeOurs(actor.get());
@@ -4526,9 +4594,9 @@ namespace RemotePlayers
 				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
 					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
 			}
-			if (settleCapped || rebuildsIn || goneWithCell || lostButThere || treeAgain) {
-				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={} lostButThere={} treeAgain={}", rebuildsIn, settleCapped, goneWithCell, lostButThere,
-					treeAgain);
+			if (settleCapped || rebuildsIn || goneWithCell || lostButThere || lostOther || treeAgain) {
+				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={} lostButThere={} lostOther={} treeAgain={}", rebuildsIn, settleCapped, goneWithCell,
+					lostButThere, lostOther, treeAgain);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {

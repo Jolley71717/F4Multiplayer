@@ -257,24 +257,6 @@ namespace DeferredDelete
 		return a_now - a_buriedAt >= MAX_WAIT ? Settle::kCapped : Settle::kWait;
 	}
 
-	// A graveyard entry whose handle stopped resolving. The engine unloading its cell (a door, a coc, a fast travel) takes the
-	// form with it: gone, nothing left to do. But a handle can fail with the form still there (SaveStrays::LostOnWayOut): one
-	// never disabled would come back shown, its AI on, when its cell loads again. So the form under its id is looked at.
-	enum class Lost
-	{
-		kGone,  // no form of ours under its id: the engine took it, its 3D with it
-		kOff,   // still there, already disabled or deleted: nothing more to do
-		kOn,    // still there and enabled: disabled now, and said
-	};
-
-	constexpr Lost WhenLost(bool a_oursThere, bool a_disabledOrDeleted)
-	{
-		if (!a_oursThere) {
-			return Lost::kGone;
-		}
-		return a_disabledOrDeleted ? Lost::kOff : Lost::kOn;
-	}
-
 	// A reference of ours goes in two steps: disabled, so the engine takes its 3D and collision out at its own safe
 	// point, and marked for deletion only this long after. Both in one frame crashed a physics job still handling a
 	// collision with the freed actor (CharacterCollisionHandler -> Actor::GetDesiredProcessLevel -> Get3D): in play,
@@ -285,6 +267,49 @@ namespace DeferredDelete
 	constexpr bool MayDelete(std::optional<std::chrono::steady_clock::duration> a_sinceDisabled)
 	{
 		return a_sinceDisabled && *a_sinceDisabled >= DELETE_AFTER_DISABLE;
+	}
+
+	// A graveyard entry whose handle stopped resolving. The engine unloading its cell (a door, a coc, a fast travel) takes the
+	// form with it: gone, nothing left to do. But a handle can fail with the form still there (SaveStrays::LostOnWayOut): one
+	// never disabled would come back shown, its AI on, when its cell loads again. So the form under its id is looked at, and
+	// taken for the one buried only when it is at the address it had then and ours: created ids are given out again (the
+	// friend's next stand-in, a light of ours on the same base), and one of those is never touched.
+	struct LostLook
+	{
+		bool formThere = false;    // a reference under its id
+		bool sameAddress = false;  // ... at the address it had when it was buried
+		bool ours = false;         // ... and one the session placed (SaveGuard::Placed)
+		bool deleted = false;
+		bool disabled = false;
+	};
+
+	enum class Lost
+	{
+		kGone,     // no reference under its id: the engine took it, its 3D with it. Let go of
+		kOther,    // another reference under its id now: left alone, and the entry let go of without touching its id's record
+		kDeleted,  // the one buried, already marked for deletion: let go of
+		kWait,     // the one buried, not yet safe to disable (a rebuild of ours on its way, its 3D settling) or delete: kept, by id
+		kDisable,  // the one buried, safe to disable now: disabled (the settle, as in the graveyard), kept, by id
+		kDelete,   // the one buried, disabled DELETE_AFTER_DISABLE ago: marked for deletion, let go of
+	};
+
+	// What becomes of it this frame. a_safeToDisable: what the graveyard asks of any entry (Settled, a conversation, a wearer);
+	// a_sinceDisabled: since we disabled it, or first saw it disabled (none: neither).
+	constexpr Lost WhenLost(const LostLook& a_look, bool a_safeToDisable, std::optional<std::chrono::steady_clock::duration> a_sinceDisabled)
+	{
+		if (!a_look.formThere) {
+			return Lost::kGone;
+		}
+		if (!a_look.sameAddress || !a_look.ours) {
+			return Lost::kOther;
+		}
+		if (a_look.deleted) {
+			return Lost::kDeleted;
+		}
+		if (a_look.disabled) {
+			return MayDelete(a_sinceDisabled) ? Lost::kDelete : Lost::kWait;
+		}
+		return a_safeToDisable ? Lost::kDisable : Lost::kWait;
 	}
 
 	// What a save finds of a reference of ours marked for deletion at an earlier save, to be said once. The engine frees

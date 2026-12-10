@@ -403,11 +403,67 @@ TEST("deferred delete: a rebuild not seen STALE after it was asked is no longer 
 	CHECK(!DeferredDelete::WatchTree(gone, r0));
 }
 
-TEST("deferred delete: a graveyard handle that fails with its form still there is disabled, not dropped (review)")
+namespace
+{
+	// The one buried, still there under its id at its address, shown.
+	DeferredDelete::LostLook BuriedOne()
+	{
+		return { .formThere = true, .sameAddress = true, .ours = true, .deleted = false, .disabled = false };
+	}
+}
+
+TEST("deferred delete: a graveyard handle that fails: the engine took it with its cell, nothing to do")
 {
 	using DeferredDelete::Lost;
-	CHECK(DeferredDelete::WhenLost(false, false) == Lost::kGone);  // the engine took it with its cell
-	CHECK(DeferredDelete::WhenLost(false, true) == Lost::kGone);   // (not ours: an id given to another)
-	CHECK(DeferredDelete::WhenLost(true, true) == Lost::kOff);     // still there, already disabled or deleted
-	CHECK(DeferredDelete::WhenLost(true, false) == Lost::kOn);     // still there and shown: disabled now, or it comes back with its cell
+	CHECK(DeferredDelete::WhenLost({}, true, std::nullopt) == Lost::kGone);
+	CHECK(DeferredDelete::WhenLost({}, false, 10s) == Lost::kGone);
+}
+
+TEST("deferred delete: a lost handle's id given to another reference is never touched (review: a reused id, a light on the same base)")
+{
+	using DeferredDelete::Lost;
+	// the friend's next stand-in under the id: ours, the same base, another address
+	auto next = BuriedOne();
+	next.sameAddress = false;
+	CHECK(DeferredDelete::WhenLost(next, true, std::nullopt) == Lost::kOther);
+	CHECK(DeferredDelete::WhenLost(next, true, 5s) == Lost::kOther);
+	// a light of ours (lights share a base), shown, safe to disable: still not ours to touch
+	auto light = BuriedOne();
+	light.sameAddress = false;
+	CHECK(DeferredDelete::WhenLost(light, true, std::nullopt) == Lost::kOther);
+	// the game's own reference at the old address under the id (not placed by us)
+	auto theirs = BuriedOne();
+	theirs.ours = false;
+	CHECK(DeferredDelete::WhenLost(theirs, true, std::nullopt) == Lost::kOther);
+	// even disabled or deleted, another's is left alone
+	next.disabled = true;
+	next.deleted = true;
+	CHECK(DeferredDelete::WhenLost(next, true, 5s) == Lost::kOther);
+}
+
+TEST("deferred delete: the one buried, its handle lost, goes the graveyard's way: never disabled with our rebuild on its way (review)")
+{
+	using DeferredDelete::Lost;
+	using DeferredDelete::Settle;
+	// a rebuild of ours on its way: SafeToDisable is Settled's answer, which waits (the cap from burial still bounds it)
+	DeferredDelete::Root root;
+	DeferredDelete::See(root, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0 + 1s);
+	const auto buried = r0 + 2s;
+	const bool safeNow = DeferredDelete::Settled(root, true, r0, buried, r0 + 3s) == Settle::kSettled;
+	CHECK(!safeNow);
+	CHECK(DeferredDelete::WhenLost(BuriedOne(), safeNow, std::nullopt) == Lost::kWait);
+	// once safe: disabled; a moment later, marked for deletion; never both in one frame
+	CHECK(DeferredDelete::WhenLost(BuriedOne(), true, std::nullopt) == Lost::kDisable);
+	auto disabled = BuriedOne();
+	disabled.disabled = true;
+	CHECK(DeferredDelete::WhenLost(disabled, true, 0s) == Lost::kWait);
+	CHECK(DeferredDelete::WhenLost(disabled, true, DeferredDelete::DELETE_AFTER_DISABLE - 1ms) == Lost::kWait);
+	CHECK(DeferredDelete::WhenLost(disabled, true, DeferredDelete::DELETE_AFTER_DISABLE) == Lost::kDelete);
+	// disabled not by us (no time of ours): waits, the caller counting from when it saw it
+	CHECK(DeferredDelete::WhenLost(disabled, true, std::nullopt) == Lost::kWait);
+	// already marked for deletion: let go of
+	auto deleted = disabled;
+	deleted.deleted = true;
+	CHECK(DeferredDelete::WhenLost(deleted, false, std::nullopt) == Lost::kDeleted);
 }
