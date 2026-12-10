@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T05:05:23+00:00",
+ "updated": "2026-12-10T05:10:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2245,8 +2245,8 @@
    "title": "GitHub: the review-label and vet-label workflows fail to start (startup_failure) on every PR event since about 2026-12-02 22:00",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed by a repository setting at the user's request; waiting to see the review label come off on the next push"
+   "stage": 7,
+   "note": "Fixed: the label workflows run again"
   },
   {
    "id": "blbnw",
@@ -4358,7 +4358,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 1,
-   "note": "An agent is sharing Nuka-World raids by their run"
+   "note": "Cache jobs went first (PR 915); the raids get their own PR next"
   },
   {
    "id": "m0y6",
@@ -6082,8 +6082,9 @@
    "title": "Share Nuka-World's cache gang jobs (StealCache, DefendCache) by their run",
    "kind": "feature",
    "priority": 2,
-   "stage": 1,
-   "note": "An agent is sharing Nuka-World cache jobs by their run"
+   "stage": 2,
+   "note": "PR open: cache jobs shared by their run",
+   "pr": 915
   },
   {
    "id": "vkshm",
