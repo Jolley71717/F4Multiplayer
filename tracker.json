@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T04:33:45+00:00",
+ "updated": "2026-12-10T04:40:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2236,8 +2236,8 @@
    "title": "GitHub: the review-label and vet-label workflows fail to start (startup_failure) on every PR event since about 2026-12-02 22:00",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "Fixed by a repository setting at the user's request; waiting to see the review label come off on the next push"
   },
   {
    "id": "blbnw",
@@ -5699,6 +5699,14 @@
    "title": "Save: a queued save is written after 4 s while our pre-save work still runs",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "tebch",
+   "title": "Dropped power armor (re-drop shows) never appears in the friend's game; gifts in containers not working (Nexus, 0.27.0)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
