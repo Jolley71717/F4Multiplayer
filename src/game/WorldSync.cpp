@@ -5,6 +5,7 @@
 #include "MainThread.h"
 #include "game/CopyDown.h"
 #include "game/CopyKill.h"
+#include "game/FrameLoans.h"
 #include "game/CopyRevive.h"
 #include "game/CopyWatch.h"
 #include "game/DamageHold.h"
@@ -1735,6 +1736,7 @@ namespace WorldSync
 				const auto& target = a_event.objectActivated;
 				const auto& by = a_event.actionRef;
 				if (by && by->IsPlayerRef()) {
+					FrameLoans::OnPlayerActivated(target.get());  // their own fusion cores, before the game puts one into a friend's frame (FrameLoans.h)
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
 					// With the dev channel on, every activation of our player's is said: what a rig's E landed on (a door, a friend's
 					// stand-in in front of it, an NPC) tells a press the game took from one at something else. A press at nothing

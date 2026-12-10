@@ -463,12 +463,12 @@ namespace FrameLoan
 	}
 
 	// ---- The borrower's own fusion cores -----------------------------------------------------------------------
-	// The engine's entry into a frame may move one of our player's own fusion cores from them into the frame. Our game reads
-	// their cores (ones with no name: the owner's lent core is always named) as the frame is lent and they are not yet in it,
-	// stops reading as the entry is allowed, and as it completes reads them again: what is gone from them and stands in the
-	// frame is exactly what the entry moved (CoresMoved), written down. The return gives exactly that back (CoresToGiveBack),
-	// from what the frame holds then, never more and never from the owner's: nothing is made, and the owner's core is never
-	// the borrower's.
+	// The game's own "put a fusion core in", as our player activates a copy of a friend's frame that holds none, moves one of
+	// their own cores into it (the rig: at the first E, before any loan), and the lend empties the copy, which destroyed it.
+	// Our game reads their cores (ones with no name: the owner's lent core is always named) as they activate the copy; what
+	// is gone from them a moment later and stands in the copy is what the game put in (CoresMoved), and goes back to them
+	// (CoresToGiveBack), from what the copy holds, each stack at its charge: never more than was gone, never a named core,
+	// never one nobody's activate put there. So nothing is made, and the owner's core is never the borrower's.
 
 	// One stack of cores: its base, how many, and its charge (below 0: no charge noted, which is a full core: a core never
 	// used has no condition of its own).
@@ -496,37 +496,6 @@ namespace FrameLoan
 	inline bool IsStackOf(const CoreStack& a_want, std::uint32_t a_base, bool a_named, float a_charge)
 	{
 		return IsOwnCore(a_base, a_named) && a_base == a_want.base && SameCharge(a_charge, a_want.charge);
-	}
-
-	// How often our player's own cores are read while the frame stands lent and they are not in it, and how long after the
-	// gate let the entry through a read is held back before it is taken up again should no entry follow.
-	constexpr auto CORES_READ_EVERY = std::chrono::milliseconds(250);
-	constexpr auto CORES_RESUME = std::chrono::seconds(10);
-
-	struct CoresRead
-	{
-		bool read = false;   // read them now
-		bool resume = false; // the entry never followed the gate: the gate's word is cleared, and they are read as before
-	};
-
-	// a_opened: the gate has let the entry through. a_since: when this was first seen (set here). a_last: the last read.
-	inline CoresRead ReadsCoresNow(bool a_opened, std::optional<Clock::time_point>& a_since, std::optional<Clock::time_point> a_last, Clock::time_point a_now)
-	{
-		CoresRead out;
-		if (!a_opened) {
-			a_since.reset();
-		} else {
-			if (!a_since) {
-				a_since = a_now;
-			}
-			if (a_now - *a_since > CORES_RESUME) {
-				a_since.reset();
-				out.resume = true;
-				a_opened = false;
-			}
-		}
-		out.read = !a_opened && (!a_last || a_now - *a_last >= CORES_READ_EVERY);
-		return out;
 	}
 
 	// How many of one base at one charge a_stacks hold.

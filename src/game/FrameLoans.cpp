@@ -15,7 +15,6 @@
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
-#include "game/TextureFlush.h"
 
 #include <algorithm>
 #include <array>
@@ -59,12 +58,6 @@ namespace FrameLoans
 			std::optional<Clock::time_point> firstSentOutAt;
 			std::uint32_t                    sendOuts = 0;
 			bool                             stuckSaid = false;  // still in it SEND_OUT_LIMIT after the first: logged once
-			// Our player's own fusion cores (none of the lent ones, which are named): as the frame stood lent and they were not
-			// yet in it (coresBefore, read again each frame until the entry is allowed), and what the entry moved into the
-			// frame, written down as it completed (coresMoved: FrameLoan::CoresMoved). The return gives exactly that back.
-			std::vector<FrameLoan::CoreStack> coresBefore;
-			std::vector<FrameLoan::CoreStack> coresMoved;
-			bool                              coresSnapped = false;
 			// The instance mods each lent item's copy was made with, by slot: a lent item not found by its name is taken from our
 			// copy only as a stack of these (FrameLoan::FitsUnnamed), never our player's own piece of its base with other mods.
 			std::unordered_map<std::uint8_t, std::vector<std::uint32_t>> mods;
@@ -87,18 +80,16 @@ namespace FrameLoans
 		// the gate reads only this, which the main thread sets after each change (Publisher), and hands the rest of a
 		// press to the main thread (Press).
 		std::atomic<std::uint64_t> enterable{ 0 };
-		std::atomic<bool>          loanOn{ false };  // a loan is on (Publish): the engine-core hooks, which may run off the main thread, read this and never the loan
-		// The gate let the entry through (KeepOut): our player's own cores are read no more until it completes (Frame).
-		std::atomic<bool> entryOpened{ false };
-		std::optional<Clock::time_point> entryOpenedAt;  // when the main thread first saw the gate's word
-		std::optional<Clock::time_point> coresReadAt;    // the last read of our player's own cores while lent
-		std::optional<Clock::time_point> coresLoggedAt;  // the last 2 s log of them while worn
-		bool                             gateLogged = false;
+		// Our player's own fusion cores as they activated a copy of a friend's frame (OnPlayerActivated), and which copy: the
+		// game's own "put a fusion core in" on a frame with none moves one of theirs into the copy (the rig's batch 3: at the
+		// first E, before any loan), and what moved is given back (GiveBackInserted).
+		std::vector<FrameLoan::CoreStack> activateCores;
+		std::uint32_t                     activatedCopy = 0;
+		std::optional<Clock::time_point>  activatedAt;
 
 		void Publish()
 		{
 			const bool ours = borrowed.stage == Stage::kLent || borrowed.stage == Stage::kWorn || borrowed.stage == Stage::kOut;
-			loanOn = borrowed.stage != Stage::kNone;
 			enterable = ours && borrowed.copy != 0 ? (std::uint64_t{ borrowed.spawnId } << 32) | borrowed.copy : 0;
 		}
 
@@ -383,6 +374,9 @@ namespace FrameLoans
 		// A core our own code moves, logged with who moved it (the rig's log says what took the borrower's).
 		void LogCoreMove(const char* a_what, const RE::TESBoundObject* a_object, std::int32_t a_count, const std::source_location& a_at)
 		{
+			if (!Config::Get().devChannel) {
+				return;  // the dev channel only: a player's log carries one line for each ask, lend, entry and exit
+			}
 			const auto match = CoreMatch(a_object);
 			if (*match) {
 				const std::string_view file = a_at.file_name();
@@ -651,129 +645,53 @@ namespace FrameLoans
 		}
 
 		// The rig's view of the cores: our player's and our copy's, and the power armor battery value, at one moment.
-		void LogCores(const char* a_when, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy)
+		// One line each for an ask, a lend, an entry and an exit (a_always); every other (a core our own code moves, the copy
+		// before the lend empties it) with the dev channel only.
+		void LogCores(const char* a_when, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, bool a_always = false)
 		{
+			if (!a_always && !Config::Get().devChannel) {
+				return;
+			}
 			REX::INFO("FrameLoans: cores {}: battery value {:.2f}; our player holds {}; our copy {:08X} holds {}", a_when, BatteryValue(a_player), CoreLines(a_player), borrowed.copy, CoreLines(a_copy));
 		}
 
-		// ---- Log-only detours on the engine's two takers of a core ----------------------------------------------------
-		// Neither changes what the engine does: each logs, calls the original with what it was given, and logs again.
-		// 1. The add at no power (+988A10), called from AddInventoryItem (+502C70, at +AF7): an item added to an actor whose
-		//    power armor battery value is 0 or less, when it is a core (the engine's own battery keyword test), goes into the
-		//    frame if it has no core, else is destroyed. (actor, item, a pointer to the extra data's handle): no count or charge
-		//    is given to it, so they are read off our player's cores after it returns.
-		// 2. The battery value's change callback (+98C920): as the value runs out the engine takes the actor's first core and
-		//    destroys it. (actor, the value's info, two floats), no return.
-		constexpr REL::ID ADD_HOST{ 2200949 };       // AddInventoryItem (+502C70)
-		constexpr std::size_t ADD_CALL = 0xAF7;      // its call of the add at no power
-		constexpr REL::ID ADD_AT_NO_POWER{ 2219432 };  // +988A10
-		constexpr REL::ID BATTERY_CALLBACK{ 2219455 };  // +98C920
-		// The callback's first 9 bytes: test rcx,rcx; je +3E7 (its ret). Read before anything is written there.
-		constexpr std::array<std::uint8_t, 9> BATTERY_PROLOGUE{ 0x48, 0x85, 0xC9, 0x0F, 0x84, 0xE7, 0x03, 0x00, 0x00 };
-		constexpr std::uintptr_t              BATTERY_RET_AT = 0x3E7 + 9;  // its ret, from its start
-		static_assert(sizeof(BATTERY_PROLOGUE) == 9);
-
-		using AddFn = void (*)(RE::Actor*, RE::TESBoundObject*, void*);
-		using BatteryFn = void (*)(RE::Actor*, void*, float, float);
-		AddFn     originalAdd = nullptr;
-		BatteryFn originalBattery = nullptr;
-		std::atomic<std::int64_t> batteryLoggedAt{ 0 };  // when the battery callback was last logged (steady clock ticks): the hooks may run off the main thread
-
-		bool OursNow(RE::Actor* a_actor)
+		// A copy of a friend's frame our player activated: the game's own "put a fusion core in" on a frame with none (it has none
+		// until its kit is lent) may have moved one of our player's own cores into it, and the lend empties the copy, which
+		// destroyed it (the rig's batch 3: at the first E, before any loan, every time). What gone from our player since
+		// they activated it (activateCores) and stands in the copy, each at its charge and never more than the copy holds
+		// (FrameLoan::CoresMoved), goes back to them, a stack at a time (FrameLoan::CoresToGiveBack). Nothing else of the copy
+		// is touched: not a named core (the owner's, lent), and a core in a copy nobody's activate put there is not theirs.
+		// How many went back: 0 when none was found (not put in yet, or the copy cannot be changed now: our player is in it).
+		std::int32_t GiveBackInserted(std::uint32_t a_copyId)
 		{
-			return a_actor && a_actor == RE::PlayerCharacter::GetSingleton() && loanOn.load();
-		}
-
-		void AddHook(RE::Actor* a_actor, RE::TESBoundObject* a_item, void* a_extra)
-		{
-			const bool logged = OursNow(a_actor) && *CoreMatch(a_item);
-			if (logged) {
-				REX::INFO("FrameLoans: engine add of a core during a loan: our player gets {:08X} ({}), battery value {:.2f}", a_item->GetFormID(), CoreMatch(a_item), BatteryValue(RE::PlayerCharacter::GetSingleton()));
-				LogCores("before the engine's add of a core", RE::PlayerCharacter::GetSingleton(), nullptr);
+			const auto player = Player();
+			const auto copy = a_copyId ? SaveGuard::LookUp<RE::TESObjectREFR>(a_copyId) : nullptr;
+			if (!player || !copy || copy->IsDeleted() || PlayerIn(copy) || !Equipment::MayChange(player, OwnGear::Change::kLoan) || !Equipment::MayChange(copy, OwnGear::Change::kLoan)) {
+				return 0;
 			}
-			originalAdd(a_actor, a_item, a_extra);
-			if (logged) {
-				LogCores("after the engine's add of a core", RE::PlayerCharacter::GetSingleton(), CopyRef().get());
+			const auto inCopy = CoreStacksOf(copy);
+			const auto moved = FrameLoan::CoresMoved(activateCores, CoreStacksOf(player), inCopy);
+			if (moved.empty()) {
+				return 0;
 			}
-		}
-
-		void BatteryHook(RE::Actor* a_actor, void* a_info, float a_first, float a_second)
-		{
-			// Only while our player has a loan and the engine takes a core: as the callback tests it, the value before the change
-			// (a_first) is 0 or more and it and the change (a_second) come to 0.01 or less (+2929400); at most four times a second,
-			// as the callback runs for every change of the value. The stored value is not read for it: it may be stored after.
-			const auto now = Clock::now().time_since_epoch().count();
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			bool       logged = false;
-			if (OursNow(a_actor) && a_first >= 0.0f && a_first + a_second <= 0.01f) {
-				auto       last = batteryLoggedAt.load();
-				const auto every = std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(250)).count();
-				logged = (last == 0 || now - last >= every) && batteryLoggedAt.compare_exchange_strong(last, now);
-			}
-			if (logged) {
-				REX::INFO("FrameLoans: battery value callback where the engine takes a core: value before {:.3f}, change {:.3f}, battery value now {:.3f}", a_first, a_second, BatteryValue(player));
-				LogCores("before the engine's battery callback", player, CopyRef().get());
-			}
-			originalBattery(a_actor, a_info, a_first, a_second);
-			if (logged) {
-				LogCores("after the engine's battery callback", player, CopyRef().get());
-			}
-		}
-
-		// The first 9 bytes of the callback: a jump to a stub that jumps to the hook, and nops to the next instruction. The
-		// original is a copy of those 9 bytes (the test, and the je to the ret, made absolute) that goes on at the 10th.
-		bool HookBattery()
-		{
-			const auto function = BATTERY_CALLBACK.address();
-			if (!std::equal(BATTERY_PROLOGUE.begin(), BATTERY_PROLOGUE.end(), reinterpret_cast<const std::uint8_t*>(function))) {
-				REX::WARN("FrameLoans: the battery value callback doesn't begin as 1.11.240 has it (another plugin's patch?); its takes of a core are not logged");
-				return false;
-			}
-			auto&             trampoline = REL::GetTrampoline();
-			constexpr std::size_t ORIGINAL = 32;  // test; jne +12; mov rax, ret; jmp rax; mov rax, next; jmp rax (29 bytes)
-			constexpr std::size_t STUB = 14;      // jmp [rip+0]; the hook's address
-			if (trampoline.free_size() < ORIGINAL + STUB + 16) {
-				REX::WARN("FrameLoans: no room for the battery callback's detour ({} bytes free); its takes of a core are not logged", trampoline.free_size());
-				return false;
-			}
-			const auto memory = reinterpret_cast<std::uintptr_t>(trampoline.allocate(ORIGINAL + STUB + 16));
-			const auto original = (memory + 15) & ~std::uintptr_t{ 15 };
-			const auto stub = original + ORIGINAL;
-			std::array<std::uint8_t, ORIGINAL> code{};
-			std::size_t                        n = 0;
-			const auto                         put = [&](std::initializer_list<std::uint8_t> a_bytes) {
-                for (const auto byte : a_bytes) {
-                    code[n++] = byte;
-                }
-			};
-			const auto absolute = [&](std::uintptr_t a_target) {
-				put({ 0x48, 0xB8 });  // mov rax, imm64
-				for (int i = 0; i < 8; ++i) {
-					put({ static_cast<std::uint8_t>((a_target >> (8 * i)) & 0xFF) });
+			const auto back = FrameLoan::CoresToGiveBack(moved, inCopy);
+			std::int32_t given = 0;
+			for (const auto& stack : back.give) {
+				auto hit = FindStack(copy, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) -> std::optional<Hit> {
+					const float charge = a_extra && a_extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? a_extra->GetHealthPerc() : -1.0f;
+					return FrameLoan::IsStackOf(stack, a_object->GetFormID(), !NameOf(a_extra).empty(), charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
+				});
+				if (!hit) {
+					continue;
 				}
-				put({ 0xFF, 0xE0 });  // jmp rax
-			};
-			put({ 0x48, 0x85, 0xC9, 0x75, 0x0C });  // test rcx,rcx; jne +12 (over the jump to the ret)
-			absolute(function + BATTERY_RET_AT - 0);  // its ret, as the je went
-			absolute(function + 9);                   // the rest of it
-			std::memcpy(reinterpret_cast<void*>(original), code.data(), code.size());
-			std::array<std::uint8_t, STUB> jump{ 0xFF, 0x25, 0, 0, 0, 0 };
-			const auto                     hook = reinterpret_cast<std::uintptr_t>(&BatteryHook);
-			std::memcpy(jump.data() + 6, &hook, sizeof(hook));
-			std::memcpy(reinterpret_cast<void*>(stub), jump.data(), jump.size());
-			REX::W32::FlushInstructionCache(REX::W32::GetCurrentProcess(), reinterpret_cast<const void*>(original), ORIGINAL + STUB);
-			const auto rel = static_cast<std::int64_t>(stub) - static_cast<std::int64_t>(function + 5);
-			if (rel > (std::numeric_limits<std::int32_t>::max)() || rel < (std::numeric_limits<std::int32_t>::min)()) {
-				REX::WARN("FrameLoans: the battery callback's detour is out of a jump's reach; its takes of a core are not logged");
-				return false;
+				hit->count = (std::min)(hit->count, stack.count);
+				RemoveStack(copy, *hit, player);
+				given += hit->count;
 			}
-			const auto                    disp = static_cast<std::int32_t>(rel);
-			std::array<std::uint8_t, 9>   patch{ 0xE9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90 };
-			std::memcpy(patch.data() + 1, &disp, sizeof(disp));
-			originalBattery = reinterpret_cast<BatteryFn>(original);
-			REL::WriteSafe(function, patch.data(), patch.size());
-			return true;
+			REX::INFO("FrameLoans: our player's own cores the game put into frame {:08X} as they activated it: {}; {} given back to them", a_copyId, DescribeCores(moved), DescribeCores(back.give));
+			return given;
 		}
+
 
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
 		std::string DescribeAround(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy);
@@ -835,35 +753,15 @@ namespace FrameLoans
 		}
 
 		// What of our player's own the engine moved into our copy goes back to them, once the lent items are gathered (none
-		// of those is counted): their own fusion cores, as the lent one ran down (of each base, at most as many as they have
-		// fewer of now than as they got in, and only what the copy still holds of it), and their own power armor pieces,
-		// put on the frame from the Pip-Boy in place of lent ones (those came off onto our player, and are gathered from
-		// there), which the engine puts into the frame as they get out: every piece left in it, as the lent ones are gone by
-		// now, and the copy was emptied before the kit went in (OnFrameLent), so no piece in it is from anywhere else.
-		// Nothing else of the copy goes to them: whatever more it holds goes with it.
+		// of those is counted): their own power armor pieces, put on the frame from the Pip-Boy in place of lent ones (those
+		// came off onto our player, and are gathered from there), which the engine puts into the frame as they get out: every
+		// piece left in it, as the lent ones are gone by now, and the copy was emptied before the kit went in (OnFrameLent), so
+		// no piece in it is from anywhere else. Nothing else of the copy goes to them: whatever more it holds goes with it.
+		// Their own fusion cores the game put into it as they activated it were given back then (GiveBackInserted).
 		void GiveRest(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player)
 		{
 			if (!Equipment::MayChange(a_player, OwnGear::Change::kLoan) || !Equipment::MayChange(a_copy, OwnGear::Change::kLoan)) {
 				return;
-			}
-			// Exactly the cores the entry moved (written down as it completed), from what the frame holds of its own now.
-			if (!borrowed.coresMoved.empty()) {
-				const auto inFrame = CoreStacksOf(a_copy);
-				const auto back = FrameLoan::CoresToGiveBack(borrowed.coresMoved, inFrame);
-				REX::INFO("FrameLoans: our player's own cores the entry moved: {}; the borrowed frame holds {}; {} go back to them, {} no longer there", DescribeCores(borrowed.coresMoved),
-					DescribeCores(inFrame), DescribeCores(back.give), back.missing);
-				for (const auto& stack : back.give) {
-					auto hit = FindStack(a_copy, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) -> std::optional<Hit> {
-						const float charge = a_extra && a_extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? a_extra->GetHealthPerc() : -1.0f;
-						return FrameLoan::IsStackOf(stack, a_object->GetFormID(), !NameOf(a_extra).empty(), charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
-					});
-					if (!hit) {
-						continue;
-					}
-					hit->count = (std::min)(hit->count, stack.count);
-					RemoveStack(a_copy, *hit, a_player);
-				}
-				borrowed.coresMoved.clear();
 			}
 			GiveOwn(a_copy, a_player, false);
 		}
@@ -949,19 +847,12 @@ namespace FrameLoans
 			if (player && !Equipment::InPowerArmor(player)) {
 				Gather(player, borrowed.tags, found);
 			}
-			// A lent item whose name did not hold is taken from the copy by its base: never one of our player's own cores the
-			// entry moved into it (coresMoved: GiveRest gives those back).
-			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [&](const FrameLoan::Tag& a_tag) {
-				std::int32_t moved = 0;
-				for (const auto& stack : borrowed.coresMoved) {
-					moved += stack.base == a_tag.base ? stack.count : 0;
-				}
-				return moved;
-			});
+			// A lent item whose name did not hold is taken from the copy by its base. Nothing of our player's own cores is left in
+			// the copy to be taken for it: the game put them there as they activated it, and they were given back then.
+			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [](const FrameLoan::Tag&) { return 0; });
 			if (copy && player) {
-				LogCores("at the return, before it gives back", player, copy.get());
 				GiveRest(copy.get(), player);
-				LogCores("at the return, after it gave back", player, copy.get());
+				LogCores("at the exit, after the return gave back", player, copy.get(), true);
 			}
 			// Never our player's own suit (RemotePlayers::OurFrame, Spawns' Occupied).
 			if (player && copy && player->lastUsedPowerArmor.get().get() == copy.get()) {
@@ -1590,6 +1481,7 @@ namespace FrameLoans
 					outgoing.push_back(Protocol::Encode(Protocol::FrameBorrow{ 0, a_spawnId }, Protocol::MessageType::kBorrowFrame));
 					++asked;
 					REX::INFO("FrameLoans: asking player {} for their frame {:08X} (our copy {:08X})", a_owner, a_spawnId, a_local);
+					LogCores("at the ask", Player(), frame, true);
 					Say(Text::Format("party.frame_asking", { { "player", name } }));
 					return;
 				}
@@ -1610,32 +1502,23 @@ namespace FrameLoans
 		}
 	}
 
-	bool InstallCoreWatch()
+	void OnPlayerActivated(const RE::TESObjectREFR* a_target)
 	{
-		static bool done = false;
-		if (done) {
-			return true;
+		if (!a_target) {
+			return;
 		}
-		done = true;
-		bool any = false;
-		auto& trampoline = REL::GetTrampoline();
-		const auto site = ADD_HOST.address() + ADD_CALL;
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-		if (TextureFlush::CallTarget(bytes, site) != ADD_AT_NO_POWER.address()) {
-			REX::WARN("FrameLoans: AddInventoryItem doesn't call the add at no power as 1.11.240 does (another plugin's patch?); the engine's adds of a core are not logged");
-		} else if (trampoline.free_size() < 14) {
-			REX::WARN("FrameLoans: no room for the add at no power's hook ({} bytes free); the engine's adds of a core are not logged", trampoline.free_size());
-		} else {
-			originalAdd = reinterpret_cast<AddFn>(trampoline.write_call<5>(site, &AddHook));
-			any = true;
-			REX::INFO("FrameLoans: the engine's adds of a core at no power are logged (+{:X}+{:X})", ADD_HOST.offset(), ADD_CALL);
+		const auto local = a_target->GetFormID();
+		if (Spawns::CopyIdOf(local) == 0 || Spawns::FrameCopyOwnerOf(local) == 0) {
+			return;  // not a copy of a friend's frame
 		}
-		if (HookBattery()) {
-			any = true;
-			REX::INFO("FrameLoans: the engine's takes of a core as the power armor battery value runs out are logged (+{:X})", BATTERY_CALLBACK.offset());
+		if (activatedAt && activatedCopy == local) {
+			return;  // a press again before the first's is settled: the first read is the one before the game put anything in
 		}
-		return any;
+		// Our player's own cores as they activate it (before the game's own "put a core in", which moves one into a frame with
+		// none): what is gone from them a moment later and stands in the copy was put there by it (GiveBackInserted).
+		activateCores = CoreStacksOf(Player());
+		activatedCopy = local;
+		activatedAt = Clock::now();
 	}
 
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner)
@@ -1647,7 +1530,6 @@ namespace FrameLoans
 		}
 		const auto local = a_frame->GetFormID();
 		if (enterable.load() == ((std::uint64_t{ a_spawnId } << 32) | local)) {
-			entryOpened = true;
 			return false;
 		}
 		MainThread::Post([local, a_spawnId, a_owner] { Press(local, a_spawnId, a_owner); });
@@ -1827,6 +1709,16 @@ namespace FrameLoans
 		// goes in, should it go again. Our copy was emptied as it was placed (RemotePlayers' PlaceCopy), long before a press
 		// could ask for it; this takes what got in since.
 		const bool hadList = copy->inventoryList != nullptr;
+		// Our player's own cores the game put into it as they activated it go back to them before it is emptied (the lend
+		// emptying them was the loss: the rig's batch 3). None then in it is theirs: any other is reported, and emptied as before.
+		if (GiveBackInserted(copy->GetFormID()) > 0) {
+			activatedAt.reset();
+			activatedCopy = 0;
+			activateCores.clear();
+		}
+		if (const auto left = CoreStacksOf(copy.get()); !left.empty()) {
+			REX::WARN("FrameLoans: our copy {:08X} still holds {} as it is emptied for a lend; nothing says it came from our player", copy->GetFormID(), DescribeCores(left));
+		}
 		LogCores("our copy before the lend empties it", Player(), copy.get());
 		const auto emptied = InventoryStacks::RemoveAllBut(copy.get(), [](RE::TESBoundObject*, RE::ExtraDataList*) { return false; });
 		const auto owner = RemotePlayers::NameOf(a_lending.ownerId);
@@ -1881,7 +1773,7 @@ namespace FrameLoans
 		borrowed.since = Clock::now();
 		borrowed.lentAt = borrowed.since;
 		++lentHere;
-		LogCores("as the frame was lent, before the borrow", Player(), copy.get());
+		LogCores("as the frame was lent", Player(), copy.get(), true);
 		REX::INFO("FrameLoans: player {} lent us frame {:08X}; {} of its {} items are in our copy {:08X} (our copy's own base container emptied before the kit went in: {} stacks{}; {} left over after)", a_lending.ownerId, a_lending.spawnId, borrowed.tags.size(),
 			a_lending.kit.size(), borrowed.copy, emptied, hadList ? "" : ", which had no inventory list", strays);
 		// Read back at once: each copy made must be found by its name, as the return finds it (Gather).
@@ -1949,41 +1841,19 @@ namespace FrameLoans
 		if (cleanup) {
 			RunCleanup(now);
 		}
+		// A core of our player's the game put into a copy they activated is given back as soon as it is in, tried every frame
+		// for 3 s after the activate (FrameLoans' GiveBackInserted).
+		if (activatedAt) {
+			if (GiveBackInserted(activatedCopy) > 0 || now - *activatedAt > std::chrono::seconds(3)) {
+				activatedAt.reset();
+				activatedCopy = 0;
+				activateCores.clear();
+			}
+		}
 		if (borrowed.stage != Stage::kNone) {
 			const auto copy = CopyRef();
 			const FrameLoan::WearFacts facts{ .copyThere = copy && !copy->IsDeleted(), .in = PlayerIn(borrowed.copy), .inArmor = Equipment::InPowerArmor(Player()) };
 			const auto                 live = facts.copyThere ? copy.get() : nullptr;  // looked into only while not deleted
-			// Our player's own cores read, a few times a second, while it stands lent and they are not in it, until the entry is
-			// allowed (KeepOut), then not again: the state they get in with. Should the entry not follow the gate within 10 s,
-			// they are read again (FrameLoan::ReadsCoresNow).
-			if (borrowed.stage != Stage::kLent) {
-				entryOpened = false;
-				entryOpenedAt.reset();
-				coresReadAt.reset();
-				gateLogged = false;
-			} else if (!facts.in && Player()) {
-				const auto opened = entryOpened.load();
-				const auto step = FrameLoan::ReadsCoresNow(opened, entryOpenedAt, coresReadAt, now);
-				if (opened && entryOpenedAt && !gateLogged) {
-					gateLogged = true;
-					LogCores("the gate let the entry through", Player(), live);
-				}
-				if (step.resume) {
-					entryOpened = false;
-					gateLogged = false;
-				}
-				if (step.read) {
-					borrowed.coresBefore = CoreStacksOf(Player());
-					borrowed.coresSnapped = true;
-					coresReadAt = now;
-				}
-			}
-			// Our player's and our copy's cores, logged every 2 s while they are in the frame (the rig reads what the engine does
-			// with them).
-			if (borrowed.stage == Stage::kWorn && (!coresLoggedAt || now - *coresLoggedAt >= std::chrono::seconds(2))) {
-				coresLoggedAt = now;
-				LogCores("while in the frame", Player(), live);
-			}
 			switch (FrameLoan::NextStep(borrowed.stage, now - borrowed.since, facts)) {
 			case FrameLoan::Step::kGiveUp:
 				{
@@ -2001,17 +1871,7 @@ namespace FrameLoans
 					++worn;
 					REX::INFO("FrameLoans: our player got into {:08X}, player {}'s frame lent to us; it holds {} of {} lent items by name, our player {}", borrowed.copy, borrowed.owner,
 						SeenIn(live, borrowed.tags).slots.size(), borrowed.tags.size(), SeenIn(Player(), borrowed.tags).slots.size());
-					// What the entry moved of our player's own cores: gone from them since they were read before it, and in the
-					// frame now (never more than the frame holds). Written down, logged with both reads.
-					LogCores("right after the entry completed", Player(), live);
-					coresLoggedAt = now;
-					const auto after = CoreStacksOf(Player());
-					const auto inFrame = CoreStacksOf(live);
-					if (borrowed.coresSnapped) {
-						borrowed.coresMoved = FrameLoan::CoresMoved(borrowed.coresBefore, after, inFrame);
-					}
-					REX::INFO("FrameLoans: our player's own cores before the entry: {}; now on them: {}; in the frame: {}; the entry moved: {}{}", DescribeCores(borrowed.coresBefore), DescribeCores(after),
-						DescribeCores(inFrame), DescribeCores(borrowed.coresMoved), borrowed.coresSnapped ? "" : " (never read before the entry: none written down)");
+					LogCores("as our player got in", Player(), live, true);
 				}
 				borrowed.stage = Stage::kWorn;
 				borrowed.since = now;
