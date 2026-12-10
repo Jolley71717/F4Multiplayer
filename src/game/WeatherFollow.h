@@ -1,0 +1,154 @@
+#pragma once
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+
+// How a follower's sky takes the host's weather (src/game/WorldClock.cpp), kept free of the game so it is unit tested
+// (tests/WeatherFollowTests.cpp).
+//
+// The game's sky (RE::Sky; Sky::UpdateWeather, SetWeather and ForceWeather as the 1.11.240 code has them) shows its
+// current weather, blended in from the outgoing one while a change runs (currentWeatherPct from 0 to 1 over the incoming
+// weather's own transition time, counted in game hours: a radiation storm builds up over minutes). currentWeather is the
+// incoming one from the change's first frame. The sky's region picks a new weather whenever the current one has run its
+// time (since lastWeatherUpdate), and at once when the current one isn't one of the region's; a weather forced over the
+// region's (overrideWeather) stops that, until the forced one too has run its time, when the game lets it go.
+//
+// Before, a follower took the host's currentWeather at once (ForceWeather, not forced over its region's): at the start of
+// the host's slow change into a radiation storm the followers had the whole storm while the host still had a clear sky,
+// and their own regions went on picking weathers between reports. Now a follower forces the host's weather over its
+// region's, starts that weather's time again while it shows it (kHold: a float, once a second), and makes the host's
+// changes the way the game makes its own (SetWeather: the same transition, as long as the host's). Only what the host
+// didn't do (arriving, a change of our game's own, the console) is put right at once.
+namespace WeatherFollow
+{
+	using Clock = std::chrono::steady_clock;
+
+	// What a sky shows: `weather`, coming in from `outgoing` and `transition` of the way there (outgoing 0, transition 1:
+	// no change under way).
+	struct Shown
+	{
+		std::uint32_t weather = 0;
+		std::uint32_t outgoing = 0;
+		float         transition = 1.0f;
+
+		bool operator==(const Shown&) const = default;
+	};
+
+	// Our sky: what it shows, and the weather forced over its region's (0: none).
+	struct Sky
+	{
+		Shown         shown;
+		std::uint32_t forced = 0;
+	};
+
+	enum class Step
+	{
+		kNone,     // as it is
+		kRelease,  // let our forced weather go: our game's own weather comes back
+		kSnap,     // `weather` at once (ForceWeather), forced; then, when `then` is set, a change to it from there
+		kChange,   // a change to `weather` the way the game makes one (SetWeather, forced; a change of ours under way hurries)
+		kLock,     // our sky already shows `weather`: force it, so our region doesn't change it (nothing to see)
+		kHold,     // keep `weather` forced: its time starts again, so the game never lets it go
+	};
+
+	struct Action
+	{
+		Step          step = Step::kNone;
+		std::uint32_t weather = 0;
+		std::uint32_t then = 0;
+
+		bool operator==(const Action&) const = default;
+	};
+
+	// Where we are next to the host's weather.
+	enum class Place
+	{
+		kWith,    // outside in the host's land, the host outside too: its weather is ours
+		kPaused,  // we or the host are inside: nothing to follow now; what we forced stays until our game lets it go
+		kApart,   // outside in another land, no recent report of the host's, the setting off, the session over: our own
+	};
+
+	// A change asked of our sky while one of its own runs waits for that one (hurried) to end; past this, at once.
+	inline constexpr Clock::duration PENDING = std::chrono::seconds{ 20 };
+
+	// Where the sky's weather time (Sky::lastWeatherUpdate, an hour of the day) goes when the clock is moved from a_from to
+	// a_to (WorldClock's following of the host's time): along with it, so the time the weather has run stays as it was. A
+	// clock moved hours on (or back across the hour it started, which reads as a day gone by) would otherwise run every
+	// weather's time out at once, and the game would let ours go and pick its own.
+	[[nodiscard]] inline float WeatherTimeMoved(float a_since, float a_from, float a_to)
+	{
+		const double moved = std::fmod(static_cast<double>(a_since) + a_to - a_from + 48.0, 24.0);
+		return std::isfinite(moved) ? static_cast<float>(moved) : a_since;
+	}
+
+	class Follower
+	{
+	public:
+		// Where we are (a_place), what the host's sky shows by its last report (a_host) and what ours does (a_sky). Asked
+		// every second or so, and on each report.
+		[[nodiscard]] Action Decide(Place a_place, const Shown& a_host, const Sky& a_sky, Clock::time_point a_now)
+		{
+			if (a_place != Place::kWith || a_host.weather == 0) {
+				fresh = true;  // back with the host, its weather comes at once
+				if (a_place != Place::kApart) {
+					return {};
+				}
+				// Our game's own weather. Only one we forced is let go; one something else forced (a quest, the console)
+				// stays.
+				const auto had = std::exchange(asked, 0u);
+				return had != 0 && a_sky.forced == had ? Action{ Step::kRelease, had } : Action{};
+			}
+			const auto host = a_host.weather;
+			if (fresh || host != asked) {
+				const bool arriving = std::exchange(fresh, false);
+				asked = host;
+				askedAt = a_now;
+				if (a_sky.shown.weather == host) {
+					return Settled(host, a_sky);
+				}
+				const bool hostChanging = a_host.outgoing != 0 && a_host.outgoing != host;
+				if (!arriving && hostChanging) {
+					// The host's game is changing weather: ours makes the same change, which takes as long.
+					return { Step::kChange, host };
+				}
+				// At once: on arriving (a join, a load, outside again), or when the host's changed at once (the console, its
+				// own arrival). Partway through a change of the host's, from the nearer end of it, and the rest the same way.
+				if (arriving && hostChanging && a_host.transition < 0.5f) {
+					return { Step::kSnap, a_host.outgoing, host };
+				}
+				return { Step::kSnap, host };
+			}
+			if (a_sky.shown.weather == host) {
+				return Settled(host, a_sky);
+			}
+			if (a_sky.forced == host && a_now - askedAt < PENDING) {
+				return {};  // ours finishes a change of its own first, then makes the host's
+			}
+			// Our game went its own way (its region's weather, a radiation storm, the console, a script): back at once.
+			askedAt = a_now;
+			return { Step::kSnap, host };
+		}
+
+		// A load, a join, a session's end: the next weather is taken at once.
+		void Fresh() { fresh = true; }
+
+		// The host's weather we last asked our sky for (0: none: our game's own).
+		[[nodiscard]] std::uint32_t Asked() const { return asked; }
+
+	private:
+		[[nodiscard]] static Action Settled(std::uint32_t a_host, const Sky& a_sky)
+		{
+			if (a_sky.forced != a_host) {
+				return { Step::kLock, a_host };  // shown, but our region could change it: a load, the game let it go
+			}
+			// While a change to it still runs, its time is that change's.
+			return a_sky.shown.outgoing == 0 ? Action{ Step::kHold, a_host } : Action{};
+		}
+
+		bool              fresh = true;
+		std::uint32_t     asked = 0;
+		Clock::time_point askedAt{};
+	};
+}

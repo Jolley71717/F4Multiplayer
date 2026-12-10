@@ -1223,13 +1223,15 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 TEST("protocol: WorldTime, Ping, Heartbeat, XpGain round trip")
 {
 	for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3 }, type));
+		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3, 0x001C3D5E, 0.375f }, type));
 		REQUIRE(t);
 		CHECK(t->playerId == 3);
 		CHECK(t->gameHour == 23.5f);
 		CHECK(t->daysPassed == 1234.5f);
 		CHECK(t->worldspace == 0x3C);
 		CHECK(t->weather == 0x0001F2A3);
+		CHECK(t->outgoing == 0x001C3D5E);
+		CHECK(t->transition == 0.375f);
 	}
 	for (const auto type : { MT::kPing, MT::kPinged }) {
 		const auto p = DecodePing(Encode(Ping{ 6, 0x0001A2B3, 0, -1.5f, 2.5f, -3.5f }, type));
@@ -1748,6 +1750,43 @@ TEST("protocol: WorldTime rejects bad hours and day counts")
 	CHECK(!ok(12.0f, Inf));
 	CHECK(!ok(12.0f, -1.0f));
 	CHECK(!ok(12.0f, 1.5e6f));
+}
+
+TEST("protocol: WorldTime carries the weather change under way, and rejects one past either end")
+{
+	const auto ok = [](float a_transition) {
+		return DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, a_transition }, MT::kReportTime)).has_value();
+	};
+	CHECK(ok(0.0f));
+	CHECK(ok(0.5f));
+	CHECK(ok(1.0f));
+	CHECK(!ok(-0.01f));
+	CHECK(!ok(1.01f));
+	CHECK(!ok(NaN));
+	CHECK(!ok(Inf));
+	// None under way unless said.
+	const auto none = DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3 }, MT::kWorldTime));
+	REQUIRE(none);
+	CHECK(none->outgoing == 0);
+	CHECK(none->transition == 1.0f);
+}
+
+TEST("protocol: the session file's WorldTime keeps its old layout, without the weather change")
+{
+	const WorldTime time{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f };
+	const auto      kept = EncodeKeptWorldTime(time);
+	CHECK(kept.size() == 1 + 4 * 5);  // the type, then the player, hour, days, worldspace and weather, as before
+	CHECK(kept[0] == static_cast<std::uint8_t>(MT::kWorldTime));
+	const auto read = DecodeKeptWorldTime(kept);
+	REQUIRE(read);
+	CHECK(read->gameHour == 12.0f);
+	CHECK(read->daysPassed == 3.0f);
+	CHECK(read->weather == 0x0001F2A3);
+	CHECK(read->outgoing == 0);
+	CHECK(read->transition == 1.0f);
+	// Neither reads the other's.
+	CHECK(!DecodeWorldTime(kept));
+	CHECK(!DecodeKeptWorldTime(Encode(time, MT::kWorldTime)));
 }
 
 TEST("protocol: Ping rejects non-finite positions")
