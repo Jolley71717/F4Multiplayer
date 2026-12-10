@@ -2116,11 +2116,13 @@ namespace RadiantRules
 
 	// Whether a friend's new run that supersedes our copy (SupersedesOld) is turned down rather than started: the copy here
 	// has its family's paying stage done (a_doneHere: the cache jobs' 150, RewardPlayer), and either the new start has it
-	// done too (a_theirs: the same run sent again under a new number after their load, finished there) or it comes within
-	// RELOAD_GRACE of the owner's load (a_ownerReloaded: OwnerReloadedLately). That second one is their load from before
-	// the 150 with no record of the run: their trigger rolls it again under a new number without its 150, and started here
-	// their later 150 would pay this player a second time. With no load of theirs (the rig's race: their run stopped and
-	// the next rolled at once) a new run not yet paid there starts as any.
+	// done too (a_theirs: the same run sent again under a new number after their load, finished there) or the owner has
+	// loaded a save since our copy began (a_ownerReloaded: ReloadMarks). That second one is their load from before the 150
+	// with no record of the run: their trigger rolls it again under a new number without its 150 when they next come to a
+	// giver, however much later, and started here their later 150 would pay this player a second time. With no load of
+	// theirs since (the rig's race: their run stopped and the next rolled at once) a new run starts as any. The price: an
+	// owner who loads a save from after the old run's 150 and rolls a really new run of the quest before our copy stops has
+	// that one run turned down here (final for that run alone), never a reward paid twice.
 	inline bool PaidAlready(const TriggerFamily& a_family, std::span<const std::uint16_t> a_doneHere, std::span<const std::uint16_t> a_theirs, bool a_ownerReloaded = false)
 	{
 		return a_family.paid != NO_STAGE && std::ranges::contains(a_doneHere, a_family.paid) && (std::ranges::contains(a_theirs, a_family.paid) || a_ownerReloaded);
@@ -2145,6 +2147,65 @@ namespace RadiantRules
 		}
 		return PaidAlready(*a_family, a_doneHere, a_theirs, a_ownerReloaded) ? Superseded::kPaid : Superseded::kRestart;
 	}
+	// For each copy here of a friend's run of a family that pays (TriggerFamily::paid), whether its owner has loaded a save
+	// since the copy began (PaidAlready): an event, not a time, since their trigger rolls the run again only as they next
+	// come to a giver. Tracked while the copy is followed (a new run of the quest starts a new mark), marked by their load
+	// (OnPlayerReloaded), dropped as the copy ends.
+	class ReloadMarks
+	{
+	public:
+		struct Mark
+		{
+			std::uint32_t quest = 0;
+			Run           run;
+			bool          reloaded = false;  // the owner loaded a save since the copy began
+		};
+
+		// The copy of the quest here stands for a_run (followed): a mark for it, kept as it is if it has one; another run's
+		// (a new copy of the quest) begun afresh.
+		void Track(std::uint32_t a_quest, const Run& a_run)
+		{
+			const auto it = std::ranges::find(marks, a_quest, &Mark::quest);
+			if (it == marks.end()) {
+				marks.push_back(Mark{ a_quest, a_run });
+			} else if (it->run != a_run) {
+				*it = Mark{ a_quest, a_run };
+			}
+		}
+
+		// A friend loaded a save: every copy of a run of theirs is marked.
+		void Reloaded(std::uint32_t a_player)
+		{
+			for (auto& mark : marks) {
+				if (mark.run.origin == a_player) {
+					mark.reloaded = true;
+				}
+			}
+		}
+
+		// The copy of the quest ended here.
+		void Ended(std::uint32_t a_quest) { std::erase_if(marks, [&](const Mark& a_mark) { return a_mark.quest == a_quest; }); }
+
+		// Marks kept while a_running(quest): the copy runs here still.
+		template <class Running>
+		void Prune(Running&& a_running)
+		{
+			std::erase_if(marks, [&](const Mark& a_mark) { return !a_running(a_mark.quest); });
+		}
+
+		// Whether a_player, owner of the copy of the quest here, has loaded a save since it began.
+		[[nodiscard]] bool ReloadedSince(std::uint32_t a_quest, std::uint32_t a_player) const
+		{
+			const auto it = std::ranges::find(marks, a_quest, &Mark::quest);
+			return it != marks.end() && it->run.origin == a_player && it->reloaded;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return marks.size(); }
+		void                      Clear() { marks.clear(); }
+
+	private:
+		std::vector<Mark> marks;
+	};
 	// The stops of followed runs at their owner's shutdown stage (StopsAtShutdown), by quest AND run: a next run of the
 	// quest, started here between two looks, has its own (its 255 is stopped for too), never taken for the last one's.
 	class ShutStops
@@ -3316,13 +3377,6 @@ namespace RadiantRules
 	// A run its owner sent again within this of the word of their load is one they still have (Followed::OwnerGone).
 	inline constexpr auto RELOAD_GRACE = RELOAD_TOLD_EVERY + std::chrono::seconds(1);
 
-	// Whether a friend's start comes within RELOAD_GRACE of their last load seen here (a_reloadedAt: RadiantSync's
-	// OnPlayerReloaded; none if never): a cache job's superseding run then may be one their load took the record of away
-	// (PaidAlready).
-	inline bool OwnerReloadedLately(std::optional<std::chrono::steady_clock::time_point> a_reloadedAt, std::chrono::steady_clock::time_point a_now)
-	{
-		return a_reloadedAt && a_now >= *a_reloadedAt && a_now - *a_reloadedAt <= RELOAD_GRACE;
-	}
 	// A run's start sent again (its fills changed: an actor of the owner's shared since names itself by its spawn id)
 	// while an earlier send of it waits its turn here, or is being started: the newer fills replace the older, and the
 	// stages it brings join those that came meanwhile (each is set once anyway, Book::Accept). True when it is the same

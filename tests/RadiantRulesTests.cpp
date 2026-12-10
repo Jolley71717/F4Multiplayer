@@ -3349,33 +3349,66 @@ TEST("radiants: the owner's next cache job run with the same fills is never join
 	CHECK(!PaidAlready(*FamilyOf(TRIGGERED_FILE, TRIGGERED[0]), paidHere, paidHere));
 }
 
-TEST("radiants: a superseding cache job start just after the owner's load is turned down where our copy was paid; without a load it restarts")
+TEST("radiants: a superseding cache job start after the owner loaded a save since our copy began is turned down where the copy was paid; else it restarts")
 {
-	using namespace std::chrono_literals;
-	using Time = std::chrono::steady_clock::time_point;
 	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	constexpr std::uint32_t          QUEST = 0x0401B170;
 	const Run                        older{ 1, 4 };
 	const Run                        newer{ 1, 5 };
 	const std::vector<Run>           here{ older };
 	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
 	const std::vector<std::uint16_t> rolledAgain{ 0, 10 };  // their trigger's roll after the load: no 150
-	const Time                       loaded{ 100s };
-	// The review's dupe: the owner loaded a save from before 150 with no record of run 4, and their trigger rolled it again
-	// as run 5 without its 150. Our copy was paid: turned down, never started for their later 150 to pay again.
-	CHECK(OwnerReloadedLately(loaded, loaded + 1s));
-	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(loaded, loaded + 1s)) == Superseded::kPaid);
-	CHECK(OwnerReloadedLately(loaded, loaded + RELOAD_GRACE));
-	// The rig's race, by the same stages but with no load of theirs: restarted.
-	CHECK(!OwnerReloadedLately(std::nullopt, loaded));
-	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(std::nullopt, loaded)) == Superseded::kRestart);
-	// A load long before (past the grace): restarted, as the race.
-	CHECK(!OwnerReloadedLately(loaded, loaded + RELOAD_GRACE + 1s));
-	CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, OwnerReloadedLately(loaded, loaded + RELOAD_GRACE + 1s)) == Superseded::kRestart);
-	// A time before the load (none such: steady clock) never counts.
-	CHECK(!OwnerReloadedLately(loaded, loaded - 1s));
-	// Just after a load, our copy not paid yet: restarted (nothing paid here twice).
-	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, rolledAgain, true) == Superseded::kRestart);
-	// Not superseding at all: the load changes nothing.
+
+	// A reload, then the re-roll much later (as they come to a giver): the mark holds however long it takes. Our copy was
+	// paid: turned down (the copy stopped, the run refused), never started for their later 150 to pay again.
+	{
+		ReloadMarks marks;
+		marks.Track(QUEST, older);
+		CHECK(!marks.ReloadedSince(QUEST, 1));
+		marks.Reloaded(1);
+		marks.Track(QUEST, older);  // looked at again, frame after frame: the mark stays
+		CHECK(marks.ReloadedSince(QUEST, 1));
+		CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) == Superseded::kPaid);
+		// Another player's load marks nothing of player 1's copy.
+		ReloadMarks other;
+		other.Track(QUEST, older);
+		other.Reloaded(3);
+		CHECK(!other.ReloadedSince(QUEST, 1));
+	}
+	// No reload since the copy began (the rig's race): restarted.
+	{
+		ReloadMarks marks;
+		marks.Track(QUEST, older);
+		CHECK(SupersededBy(cache, here, false, newer, paidHere, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) == Superseded::kRestart);
+	}
+	// A reload with the copy's 150 not done: restarted (nothing paid here yet, so nothing paid twice).
+	{
+		ReloadMarks marks;
+		marks.Track(QUEST, older);
+		marks.Reloaded(1);
+		CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, rolledAgain, marks.ReloadedSince(QUEST, newer.origin)) ==
+			  Superseded::kRestart);
+	}
+	// A reload, then the copy ends, then a new run: it starts (the mark went with the copy; a new copy begins unmarked).
+	{
+		ReloadMarks marks;
+		marks.Track(QUEST, older);
+		marks.Reloaded(1);
+		marks.Prune([](std::uint32_t) { return false; });  // the copy stopped here
+		CHECK(marks.Size() == 0);
+		CHECK(!marks.ReloadedSince(QUEST, 1));
+		marks.Track(QUEST, newer);
+		CHECK(!marks.ReloadedSince(QUEST, 1));
+		// ... and a new copy of the quest begun before the old one's mark was dropped starts unmarked too.
+		ReloadMarks again;
+		again.Track(QUEST, older);
+		again.Reloaded(1);
+		again.Track(QUEST, newer);
+		CHECK(!again.ReloadedSince(QUEST, 1));
+		again.Ended(QUEST);
+		CHECK(again.Size() == 0);
+	}
+	// Our own run is never superseded, reloaded or not.
 	CHECK(SupersededBy(cache, here, true, newer, paidHere, rolledAgain, true) == Superseded::kNo);
 }
 

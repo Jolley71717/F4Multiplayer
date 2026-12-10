@@ -1421,7 +1421,7 @@ namespace RadiantSync
 		std::optional<Run> FollowedRunOf(std::uint32_t a_quest);           // below
 
 		RadiantRules::ShutStops shutStops;
-		std::map<std::uint32_t, Clock::time_point> reloadedAt;  // each friend's last load seen here (OnPlayerReloaded)
+		RadiantRules::ReloadMarks reloadMarks;  // whether each copy's owner loaded a save since it began (RadiantRules::PaidAlready)
 		std::uint32_t           shutStopped = 0, shutStoppedDirect = 0, supersededStopped = 0;
 
 		// The runs our copy of the quest stands for (RadiantRules::SupersedesOld): the book's, and the one followed here
@@ -1439,6 +1439,10 @@ namespace RadiantSync
 
 		void ShutdownFrame(Clock::time_point a_now, bool a_booksHere)
 		{
+			reloadMarks.Prune([&](std::uint32_t a_quest) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+				return quest && (quest->data.flags & QUEST_RUNNING);
+			});
 			shutStops.Prune([&](const RadiantRules::ShutStops::Stop& a_stop) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_stop.quest);
 				return quest && (quest->data.flags & QUEST_RUNNING) && FollowedRunOf(a_stop.quest) == a_stop.run;
@@ -1455,6 +1459,9 @@ namespace RadiantSync
 					continue;
 				}
 				const bool running = quest->data.flags & QUEST_RUNNING;
+				if (running && family->paid != RadiantRules::NO_STAGE) {
+					reloadMarks.Track(id, *run);  // the copy's mark, begun as it is first followed
+				}
 				if (!RadiantRules::StopsAtShutdown(*family, FollowsRun(id), QuestStageLayout::Done(quest), running)) {
 					continue;
 				}
@@ -2760,8 +2767,7 @@ namespace RadiantSync
 					// and the old run's 255 would stop the copy standing for the new one). Stopped (its 255 first, where due)
 					// and theirs started after; or, where the copy here was paid already and the new start was paid too (the same
 					// run under a new number, finished), stopped and theirs turned down, never paid twice.
-					const auto reloaded = reloadedAt.find(run.origin);
-					const bool ownerReloaded = RadiantRules::OwnerReloadedLately(reloaded != reloadedAt.end() ? std::optional{ reloaded->second } : std::nullopt, Clock::now());
+					const bool ownerReloaded = reloadMarks.ReloadedSince(a_start.quest, run.origin);
 					if (const auto superseded = RadiantRules::SupersededBy(FamilyOf(a_start.quest), RunsHere(a_start.quest), OursRun(a_start.quest), run,
 							QuestStageLayout::Done(quest), a_start.stages, ownerReloaded);
 						superseded != RadiantRules::Superseded::kNo) {
@@ -2769,7 +2775,7 @@ namespace RadiantSync
 						const auto why = std::format("our copy of player {}'s older run of it, over in their game", run.origin);
 						if (superseded == RadiantRules::Superseded::kPaid) {
 							StopTriggered(quest, why);
-							Decline(a_start.quest, run, ownerReloaded ? "a run with its targets is finished here already (its reward paid), and their game loaded a save just before this start" : "a run with its targets is finished here already (its reward paid)");
+							Decline(a_start.quest, run, ownerReloaded ? "its reward is paid here already, and their game has loaded a save since our copy began (its record of the run may be gone)" : "a run with its targets is finished here already (its reward paid)");
 						} else {
 							Replace(quest, a_start, run, why, StopsByTrigger(a_start.quest), false);
 						}
@@ -3409,6 +3415,7 @@ namespace RadiantSync
 					run != runs.end() ? std::format("; player {}'s run {} of it is over here", run->second.origin, run->second.serial) : std::string{});
 				book.Ended(id, a_now);  // over here: never started here again (the owner's send of it is ignored from now on)
 				Unfollow(id);
+				reloadMarks.Ended(id);
 				sentFills.erase(id);
 				sentFactions.erase(id);
 				introSent.Forget(id);
@@ -3638,7 +3645,7 @@ namespace RadiantSync
 			return;
 		}
 		OwnerGone(a_playerId, "loaded a save", RadiantRules::RELOAD_GRACE);
-		reloadedAt[a_playerId] = Clock::now();  // a superseding cache job start within the grace may have lost its record (RadiantRules::PaidAlready)
+		reloadMarks.Reloaded(a_playerId);  // a superseding cache job start of theirs from now on may be one their load lost the record of (RadiantRules::PaidAlready)
 		if (const auto shared = book.Shared(); !shared.empty()) {
 			REX::INFO("RadiantSync: player {} loaded a save; our runs going and the stages done here of the {} run(s) shared are sent again", a_playerId, shared.size());
 		}
@@ -3920,6 +3927,7 @@ namespace RadiantSync
 			stopped.erase(id);
 			book.Ended(id, now);
 			Unfollow(id);
+			reloadMarks.Ended(id);  // the copy's mark goes with it (RadiantRules::ReloadMarks)
 			sentFills.erase(id);
 			sentFactions.erase(id);
 			introSent.Forget(id);
@@ -4054,7 +4062,7 @@ namespace RadiantSync
 		gaveWay.clear();
 		factions.Clear();
 		shutStops.Clear();
-		reloadedAt.clear();
+		reloadMarks.Clear();
 		outgoing.clear();
 		session = 0;
 	}
@@ -4069,7 +4077,7 @@ namespace RadiantSync
 		fromOwner.clear();
 		factions.Clear();
 		shutStops.Clear();
-		reloadedAt.clear();  // a friend's run the save shares again is sent again with its faction
+		reloadMarks.Clear();  // a friend's run the save shares again is sent again with its faction
 		gaveWay.clear();
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
