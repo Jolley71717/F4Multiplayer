@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T01:20:27+00:00",
+ "updated": "2026-12-10T01:29:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1871,7 +1871,7 @@
    "kind": "feature",
    "priority": 2,
    "stage": 2,
-   "note": "Decided (decide, don't block): container gifts on by default (ini, rules, server --no-container-gifts), menu row 'Share weapons and armor in containers' in all 14 languages; in PR 827",
+   "note": "In PR 827 with gifts in built containers; being brought up to date, then a review and a game test",
    "pr": 827
   },
   {
@@ -2011,9 +2011,9 @@
    "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Done in a PR and reviewed; a game test is next",
-   "pr": 907
+   "stage": 2,
+   "note": "In PR 827 (gifts in built containers, with gifts on by default), held for the 1.0 batch. A duplicate PR 907 was closed.",
+   "pr": 827
   },
   {
    "id": "ad883",
