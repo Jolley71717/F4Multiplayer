@@ -86,3 +86,23 @@ TEST("Drop3D journal: the crash report names the match, or says there is none")
 	AppendMatches(text, journal, std::span<const Value>{ other }, 5000);
 	CHECK(text.View() == "No register points at 3D the mod dropped or rebuilt lately (1 kept, the newest 3500 ms before).\n");
 }
+
+TEST("Drop3D journal: a stand-in disabled after a rebuild is set against its tree as the rebuild was asked")
+{
+	Journal<8, 8> journal;
+	Add(journal, 0xFF00130C, What::kRebuild, 1000, { 0x1A700000000, 0x1A700000200, 0x1A700000400 });
+	Add(journal, 0xFF0010AD, What::kRebuild, 1500, { 0x1A800000000 });
+	Add(journal, 0xFF00130C, What::kStandIn, 6000, { 0x1A700000000, 0x1A700000200, 0x1A700000400 });
+	// the newest is the disable itself; its rebuild is found from the one before, not another's
+	const auto asked = journal.FindRef(0xFF00130C, What::kRebuild, 1);
+	CHECK(asked.has_value());
+	CHECK(journal.At(*asked).atMs == 1000u);
+	CHECK(!journal.FindRef(0xFF00130C, What::kFrame).has_value());
+	// the same tree: the rebuild did not run
+	CHECK(SharedNodes(journal.At(*asked), journal.At(0)) == 3u);
+	// all of it new but the root at the old address
+	Add(journal, 0xFF00130C, What::kStandIn, 7000, { 0x1A700000000, 0x1A700000600, 0x1A700000800 });
+	CHECK(SharedNodes(journal.At(*journal.FindRef(0xFF00130C, What::kRebuild, 1)), journal.At(0)) == 1u);
+	Add(journal, 0xFF00130C, What::kStandIn, 8000, { 0x1A900000000, 0x1A900000200 });
+	CHECK(SharedNodes(journal.At(*journal.FindRef(0xFF00130C, What::kRebuild, 1)), journal.At(0)) == 0u);
+}

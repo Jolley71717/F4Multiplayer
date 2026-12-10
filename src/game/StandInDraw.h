@@ -291,6 +291,19 @@ namespace StandInDraw
 		a_track = {};
 	}
 
+	// Everything tried forgotten, plain included, the budget kept (the dev's `standindraw off`, `rebuildfaces`): nothing but a
+	// load or a new look from them refills it.
+	constexpr void Restart(Track& a_track)
+	{
+		const auto times = a_track.freshTimes;
+		const auto count = a_track.freshCount;
+		const auto capSaid = a_track.capSaid;
+		a_track = {};
+		a_track.freshTimes = times;
+		a_track.freshCount = count;
+		a_track.capSaid = capSaid;
+	}
+
 	constexpr Then Frame(Track& a_track, const Facts& a_facts, Clock::time_point a_now)
 	{
 		// Its 3D came or went, or its cell came drawn or went: what it is now gets a wait of its own, from now. A 3D that came

@@ -480,7 +480,9 @@
   invisibility effect on the friend (a
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
   `unseen=said/rebuilt/placed again/plain/left/seen again unseenRetried= unseenCapped= unseenMovedOn= unseenApart=`; dev `standin <actor>` shows how any actor is drawn, and
-  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`),
+  and `standindraw fade` fades it out every frame, a fade spot's path, counted only within `FADE_NEAR` as a real one; `off`
+  forgets what was tried but keeps each friend's budget.
   A stand-in that goes is disabled only once the engine is done with its 3D (`DeferredDelete::Settled`, tested): its root
   watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
   (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
@@ -500,6 +502,9 @@
   lights/frame copies each with their own budget of lines; off the main thread, in the late flush before a save or load, only
   the root, its tree not walked), and kept with its nodes' addresses in a fixed ring (`src/game/Drop3DJournal.h`, tested): the crash report says whether a register at the
   crash points at one of them, which, how long before and on which thread, or that none does (`drop3d:` in `net status`).
+  A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
+  rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
+  `rebuiltSameRoot=`). The rig saw every rebuilt stand-in wait the full 15 s, its new root never seen: this says which.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and

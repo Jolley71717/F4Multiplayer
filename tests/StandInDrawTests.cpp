@@ -655,3 +655,24 @@ TEST("StandInDraw: apart is farther than APART or another space; nothing tried, 
 	far.apart = true;
 	CHECK(Frame(track, far, t0) == Then::kNothing);
 }
+
+TEST("StandInDraw: the dev's restart (standindraw off) forgets what was tried but keeps the budget; a load refills it")
+{
+	Track track;
+	Placed(track);
+	Run run;
+	RunFor(run, track, t0, 20min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	Restart(track);
+	CHECK(!track.gaveUp);
+	CHECK(!track.plain);
+	CHECK(track.replaces == 0);
+	CHECK(FreshInWindow(track, t0 + 20min) == FRESH_MOST);
+	Placed(track);
+	Run after;
+	RunFor(after, track, t0 + 20min, 1min, [](auto) { return FadedAt(SPOT_A); });
+	CHECK(after.fresh.empty());
+	CHECK(after.rebuilds == 1);
+	Afresh(track);
+	CHECK(FreshInWindow(track, t0 + 21min) == 0);
+}

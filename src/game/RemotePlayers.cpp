@@ -463,8 +463,9 @@ namespace RemotePlayers
 		std::uint32_t   unseenCapped = 0;       // ... a fresh one due, none: StandInDraw::FRESH_MOST placed in the last hour
 		std::uint32_t   unseenMovedOn = 0;      // ... what was tried forgotten as they moved on from where it began
 		std::uint32_t   unseenApart = 0;        // ... what was tried forgotten as they moved well apart
-		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame, to see the steps above on the rig.
-		enum class DrawTest { kOff, kHold };
+		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame (hold), or faded out every frame
+		// (fade: what the engine does at a fade spot, 0.29.10's path), to see the steps above on the rig.
+		enum class DrawTest { kOff, kHold, kFade };
 		DrawTest        drawTest = DrawTest::kOff;
 		std::uint32_t   respawnWaits = 0;    // of those left behind, never drawn where they were placed: none placed for a moment
 		std::uint32_t   originalsHidden = 0; // our copies of pre-placed frames hidden while a friend wore theirs (once a wear)
@@ -3605,7 +3606,7 @@ namespace RemotePlayers
 			player.faceTried = false;
 			player.faceOwnHead = false;
 			player.faceFallback = false;  // the dev asked for these pieces: their own head gets its chances again
-			StandInDraw::Afresh(player.draw);
+			StandInDraw::Restart(player.draw);  // the budget kept: only a load or a new look refills it
 			DeleteActor(player);
 		}
 	}
@@ -3670,9 +3671,12 @@ namespace RemotePlayers
 				if (actor) {
 					const auto cell = actor->GetParentCell();
 					const auto root = actor->Get3D();
-					// The dev's `standindraw`: this stand-in's 3D is culled, so the steps can be seen on the rig.
+					// The dev's `standindraw`: this stand-in's 3D is culled, or faded out, so the steps can be seen on the rig. A fade
+					// counts only within FADE_NEAR of us, as a real one.
 					if (root && drawTest == DrawTest::kHold) {
 						root->SetAppCulled(true);
+					} else if (root && drawTest == DrawTest::kFade) {
+						root->fadeAmount = 0.0f;
 					}
 					facts.busy = Equipment::InPowerArmor(actor) || a_remote.inPowerArmor;
 					facts.cellDrawn = cell && cell->IsAttached();
@@ -3773,6 +3777,8 @@ namespace RemotePlayers
 	{
 		if (a_mode == "hold") {
 			drawTest = DrawTest::kHold;
+		} else if (a_mode == "fade") {
+			drawTest = DrawTest::kFade;
 		} else if (a_mode == "once") {
 			// The stand-ins standing now, once: the ones placed after are left alone.
 			drawTest = DrawTest::kOff;
@@ -3784,16 +3790,23 @@ namespace RemotePlayers
 			}
 		} else if (a_mode == "off") {
 			drawTest = DrawTest::kOff;
-			// The stand-ins it culled go, and with them what was tried for them: fresh ones are placed, as before the test.
+			// The stand-ins it culled or faded go, and with them what was tried for them: fresh ones are placed, as before the
+			// test. Not the budget of fresh stand-ins: only a load or a new look refills that.
 			for (auto& [id, player] : players) {
-				StandInDraw::Afresh(player.draw);
+				StandInDraw::Restart(player.draw);
 				DeleteActor(player);
 			}
 		} else if (!a_mode.empty()) {
-			return "usage: standindraw [off|once|hold]";
+			return "usage: standindraw [off|once|hold|fade]";
 		}
-		return std::format("standindraw: {} (unseen said/rebuilt/placed again/plain/left={}/{}/{}/{}/{})", drawTest == DrawTest::kHold ? "hold" : "off", unseenSaid,
-			unseenRebuilds, unseenReplaced, unseenPlain, unseenKept);
+		const auto now = Clock::now();
+		std::string out = std::format("standindraw: {} (unseen said/rebuilt/placed again/plain/left={}/{}/{}/{}/{} retried={} capped={} movedOn={} apart={})",
+			drawTest == DrawTest::kHold ? "hold" : drawTest == DrawTest::kFade ? "fade" : "off", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept,
+			unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
+		for (const auto& [id, player] : players) {
+			out += std::format(" player {} fresh {}/{}", player.id, StandInDraw::FreshInWindow(player.draw, now), StandInDraw::FRESH_MOST);
+		}
+		return out;
 	}
 
 	std::string SetPassTest(std::string_view a_mode)

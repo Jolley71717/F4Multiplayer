@@ -118,10 +118,38 @@ namespace Drop3DJournal
 			return std::nullopt;
 		}
 
+		// The newest entry from the a_from-th newest on for a_formId noted as a_what, as an index into At.
+		[[nodiscard]] std::optional<std::size_t> FindRef(std::uint32_t a_formId, What a_what, std::size_t a_from = 0) const
+		{
+			for (std::size_t i = a_from; i < Size(); ++i) {
+				if (At(i).formId == a_formId && At(i).what == a_what) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+
 	private:
 		std::array<Entry<N>, E> entries{};
 		std::uint64_t           next = 0;
 	};
+
+	// How many of a_now's kept nodes a_then also had: all of them, the tree the engine had then (no rebuild ran in between);
+	// none, all of it built again (at the same root address, if a_now's root is a_then's).
+	template <std::size_t N>
+	constexpr std::size_t SharedNodes(const Entry<N>& a_then, const Entry<N>& a_now)
+	{
+		std::size_t shared = 0;
+		for (std::size_t i = 0; i < a_now.count && i < N; ++i) {
+			for (std::size_t j = 0; j < a_then.count && j < N; ++j) {
+				if (a_now.nodes[i] != 0 && a_now.nodes[i] == a_then.nodes[j]) {
+					++shared;
+					break;
+				}
+			}
+		}
+		return shared;
+	}
 
 	struct Value
 	{
