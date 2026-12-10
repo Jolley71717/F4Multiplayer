@@ -87,6 +87,7 @@ namespace FrameLoans
 		// the gate reads only this, which the main thread sets after each change (Publisher), and hands the rest of a
 		// press to the main thread (Press).
 		std::atomic<std::uint64_t> enterable{ 0 };
+		std::atomic<bool>          loanOn{ false };  // a loan is on (Publish): the engine-core hooks, which may run off the main thread, read this and never the loan
 		// The gate let the entry through (KeepOut): our player's own cores are read no more until it completes (Frame).
 		std::atomic<bool> entryOpened{ false };
 		std::optional<Clock::time_point> entryOpenedAt;  // when the main thread first saw the gate's word
@@ -97,6 +98,7 @@ namespace FrameLoans
 		void Publish()
 		{
 			const bool ours = borrowed.stage == Stage::kLent || borrowed.stage == Stage::kWorn || borrowed.stage == Stage::kOut;
+			loanOn = borrowed.stage != Stage::kNone;
 			enterable = ours && borrowed.copy != 0 ? (std::uint64_t{ borrowed.spawnId } << 32) | borrowed.copy : 0;
 		}
 
@@ -675,36 +677,41 @@ namespace FrameLoans
 		using BatteryFn = void (*)(RE::Actor*, void*, float, float);
 		AddFn     originalAdd = nullptr;
 		BatteryFn originalBattery = nullptr;
-		std::optional<Clock::time_point> batteryLoggedAt;
+		std::atomic<std::int64_t> batteryLoggedAt{ 0 };  // when the battery callback was last logged (steady clock ticks): the hooks may run off the main thread
 
 		bool OursNow(RE::Actor* a_actor)
 		{
-			return a_actor && a_actor == RE::PlayerCharacter::GetSingleton() && borrowed.stage != Stage::kNone;
+			return a_actor && a_actor == RE::PlayerCharacter::GetSingleton() && loanOn.load();
 		}
 
 		void AddHook(RE::Actor* a_actor, RE::TESBoundObject* a_item, void* a_extra)
 		{
 			const bool logged = OursNow(a_actor) && *CoreMatch(a_item);
 			if (logged) {
-				REX::INFO("FrameLoans: engine add at no power: our player gets {:08X} ({}), battery value {:.2f}", a_item->GetFormID(), CoreMatch(a_item), BatteryValue(RE::PlayerCharacter::GetSingleton()));
-				LogCores("before the engine's add at no power", RE::PlayerCharacter::GetSingleton(), nullptr);
+				REX::INFO("FrameLoans: engine add of a core during a loan: our player gets {:08X} ({}), battery value {:.2f}", a_item->GetFormID(), CoreMatch(a_item), BatteryValue(RE::PlayerCharacter::GetSingleton()));
+				LogCores("before the engine's add of a core", RE::PlayerCharacter::GetSingleton(), nullptr);
 			}
 			originalAdd(a_actor, a_item, a_extra);
 			if (logged) {
-				LogCores("after the engine's add at no power", RE::PlayerCharacter::GetSingleton(), CopyRef().get());
+				LogCores("after the engine's add of a core", RE::PlayerCharacter::GetSingleton(), CopyRef().get());
 			}
 		}
 
 		void BatteryHook(RE::Actor* a_actor, void* a_info, float a_first, float a_second)
 		{
-			// Only while our player has a loan and the value has run out, at most four times a second: the callback runs for every
-			// change of the value.
-			const auto  now = Clock::now();
-			const auto  player = RE::PlayerCharacter::GetSingleton();
-			const bool  logged = OursNow(a_actor) && BatteryValue(player) <= 0.001f && (!batteryLoggedAt || now - *batteryLoggedAt >= std::chrono::milliseconds(250));
+			// Only while our player has a loan and the engine takes a core: as the callback tests it, the value before the change
+			// (a_first) is 0 or more and it and the change (a_second) come to 0.01 or less (+2929400); at most four times a second,
+			// as the callback runs for every change of the value. The stored value is not read for it: it may be stored after.
+			const auto now = Clock::now().time_since_epoch().count();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			bool       logged = false;
+			if (OursNow(a_actor) && a_first >= 0.0f && a_first + a_second <= 0.01f) {
+				auto       last = batteryLoggedAt.load();
+				const auto every = std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(250)).count();
+				logged = (last == 0 || now - last >= every) && batteryLoggedAt.compare_exchange_strong(last, now);
+			}
 			if (logged) {
-				batteryLoggedAt = now;
-				REX::INFO("FrameLoans: battery value callback with the value run out: floats {:.3f} and {:.3f}", a_first, a_second);
+				REX::INFO("FrameLoans: battery value callback where the engine takes a core: value before {:.3f}, change {:.3f}, battery value now {:.3f}", a_first, a_second, BatteryValue(player));
 				LogCores("before the engine's battery callback", player, CopyRef().get());
 			}
 			originalBattery(a_actor, a_info, a_first, a_second);
