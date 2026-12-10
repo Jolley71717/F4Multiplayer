@@ -239,7 +239,13 @@ namespace PutAway
 	//
 	// **A disable that lands after we let go is undone too.** One let go while our queued disable has not landed yet stays in
 	// the book (releasing: still covered by BeforeSave and Detaching) and is enabled once the flag comes on (Landed, checked
-	// before every frame); one that never lands in RELEASING_CHECKS is forgotten (lapsed).
+	// before every frame). One whose disable never lands stays in the book until the next load: whenever it lands, it is
+	// still ours to clear for a save and to enable.
+	//
+	// **A disable of the game's queued just before ours is never claimed.** Actor's Disable only queues the disable, so the
+	// flag may still be off for a moment after the game's call. The hook notes every Disable of the game's on our runtime
+	// actors, held or not (WorkshopSync keeps the time of each); a look passes it to Judge (a_gameDisabling), which then
+	// neither puts that settler away nor puts it away again until the flag has come on (the game's) or the note has aged out.
 	//
 	// Which one counts is the same test the host's game shares one by (SettlerSpawns::BenchToName), read on our own: linked as
 	// a workshop's own to the workbench, alive, commandable, no robot, not our player's companion. A plugin's settler is the
@@ -303,7 +309,6 @@ namespace PutAway
 		bool          enable = false;       // the disable is ours: switch it on. False: the game's own disable since, left as it is
 		bool          flagCleared = false;  // we cleared its flag by hand (a save being written, its cell detaching): set it back
 		                                    // first, so the engine's Enable sees it disabled and undoes the rest of the disable
-		bool          lapsed = false;       // our queued disable never landed: nothing to undo, only forgotten
 	};
 
 	class Settlers
@@ -313,8 +318,6 @@ namespace PutAway
 		static constexpr std::size_t MAX = 512;
 		// Looks (half a second each) our queued disable may take to land before it is asked again.
 		static constexpr std::uint32_t PENDING_LOOKS = 6;
-		// Checks (one a frame) a let-go one whose disable of ours is still queued waits for it to land, to enable it then.
-		static constexpr std::uint32_t RELEASING_CHECKS = 600;
 
 		void Begin()
 		{
@@ -322,8 +325,9 @@ namespace PutAway
 		}
 
 		// An eligible settler found this round (SettlerEligible), at a_bench. a_disabled: its disabled flag now; a_busy: our
-		// player talks to it or commands it, or it is in a fight (never taken out of one).
-		SettlerDo Judge(std::uint32_t a_ref, std::uint32_t a_bench, bool a_disabled, bool a_busy)
+		// player talks to it or commands it, or it is in a fight (never taken out of one); a_gameDisabling: the game called
+		// Disable on it lately and the flag has not come on yet (its disable is queued: the game's, never ours to claim).
+		SettlerDo Judge(std::uint32_t a_ref, std::uint32_t a_bench, bool a_disabled, bool a_busy, bool a_gameDisabling = false)
 		{
 			if (const auto it = kept.find(a_ref); it != kept.end()) {
 				auto& entry = it->second;
@@ -340,8 +344,11 @@ namespace PutAway
 					entry.pendingLooks = 0;
 					return SettlerDo::kNone;
 				}
-				if (!entry.off && entry.ours && ++entry.pendingLooks < PENDING_LOOKS) {
-					return SettlerDo::kNone;  // our disable is queued: it lands in a moment
+				if (!entry.off && ++entry.pendingLooks < PENDING_LOOKS) {
+					return SettlerDo::kNone;  // a disable is queued (ours, or the game's since): it lands in a moment
+				}
+				if (a_gameDisabling) {
+					return SettlerDo::kNone;  // the game's own disable is queued: never put away again as ours
 				}
 				// Enabled after it was off (a script of its own), or our disable never landed: put away again, ours.
 				if (a_busy) {
@@ -352,8 +359,8 @@ namespace PutAway
 				entry.pendingLooks = 0;
 				return SettlerDo::kAgain;
 			}
-			if (a_disabled) {
-				return SettlerDo::kNone;  // its own game's scripts switched it off: they switch it on, not us
+			if (a_disabled || a_gameDisabling) {
+				return SettlerDo::kNone;  // its own game switched it off (or is about to): it switches it on, not us
 			}
 			if (a_busy || kept.size() >= MAX) {
 				return SettlerDo::kWait;
@@ -399,8 +406,8 @@ namespace PutAway
 		}
 
 		// Every frame while any is let go with our disable still queued (Releasing): each one that landed is let go now (to be
-		// enabled); one that never landed in RELEASING_CHECKS is forgotten (lapsed: nothing to undo). a_engine as for
-		// BeforeSave.
+		// enabled). One that has not landed stays, however long: a disable landing late is still undone, and BeforeSave still
+		// covers it meanwhile. Only a load (Forget) drops it. a_engine as for BeforeSave.
 		template <class Engine>
 		std::vector<SettlerRelease> Landed(Engine& a_engine)
 		{
@@ -413,12 +420,6 @@ namespace PutAway
 				const bool cleared = std::ranges::find(savedShown, ref) != savedShown.end() || std::ranges::find(detachedCleared, ref) != detachedCleared.end();
 				if (a_engine.Disabled(ref) || cleared) {
 					out.push_back(ReleaseOf(ref, entry));
-					kept.erase(ref);
-				} else if (++entry.pendingLooks >= RELEASING_CHECKS) {
-					auto lapsed = ReleaseOf(ref, entry);
-					lapsed.enable = false;
-					lapsed.lapsed = true;
-					out.push_back(lapsed);
 					kept.erase(ref);
 				}
 			}

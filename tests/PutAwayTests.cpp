@@ -461,18 +461,75 @@ TEST("put away settlers: one let go while our disable is still queued is enabled
 	REQUIRE(landed.size() == 1);
 	CHECK(landed[0].ref == 0xFF000801);
 	CHECK(landed[0].enable);
-	CHECK(!landed[0].lapsed);
 	CHECK(away.Releasing() == 1);
-	// 802's never lands: forgotten in time, nothing to undo.
-	for (std::uint32_t check = 3; check < Settlers::RELEASING_CHECKS; ++check) {
+	// 802's takes ever so long: still listed, however many checks.
+	for (std::uint32_t check = 0; check < 5000; ++check) {
 		CHECK(away.Landed(flags).empty());
 	}
+	CHECK(away.Releasing() == 1);
+	// It lands at last, and a save comes first: still ours, so written standing and set back after.
+	flags.off[0xFF000802] = true;
+	CHECK(away.BeforeSave(flags) == 1);
+	CHECK(!flags.Disabled(0xFF000802));
+	CHECK(away.AfterSave(flags) == 1);
 	landed = away.Landed(flags);
 	REQUIRE(landed.size() == 1);
 	CHECK(landed[0].ref == 0xFF000802);
-	CHECK(!landed[0].enable);
-	CHECK(landed[0].lapsed);
+	CHECK(landed[0].enable);
 	CHECK(away.Size() == 0);
+}
+
+TEST("put away settlers: one never landed is dropped only by a load")
+{
+	Settlers  away;
+	FakeFlags flags;
+	away.Begin();
+	CHECK(away.Judge(0xFF000821, CASTLE, false, false) == SettlerDo::kPutAway);
+	CHECK(away.All().empty());
+	CHECK(away.Landed(flags).empty());
+	CHECK(away.Releasing() == 1);
+	away.Forget();
+	CHECK(away.Releasing() == 0);
+	CHECK(away.Size() == 0);
+}
+
+TEST("put away settlers: a Disable of the game's queued just before ours is never claimed as ours")
+{
+	Settlers away;
+	// The game called Disable on it a moment ago, the flag not on yet: not put away (it would be claimed as ours).
+	away.Begin();
+	CHECK(away.Judge(0xFF000831, CASTLE, false, false, true) == SettlerDo::kNone);
+	CHECK(!away.Has(0xFF000831));
+	// Held and ours, then the game's script disables it and enables it again before a look saw the flag: put away again,
+	// only once the game's disable is no longer queued.
+	away.Begin();
+	CHECK(away.Judge(0xFF000832, CASTLE, false, false) == SettlerDo::kPutAway);
+	away.Begin();
+	CHECK(away.Judge(0xFF000832, CASTLE, true, false) == SettlerDo::kNone);  // ours landed
+	CHECK(away.GameDisabled(0xFF000832));
+	away.Begin();
+	CHECK(away.Judge(0xFF000832, CASTLE, false, false, true) == SettlerDo::kNone);  // the game's queued: never claimed
+	CHECK(!away.Ours(0xFF000832));
+	away.Begin();
+	CHECK(away.Judge(0xFF000832, CASTLE, false, false) == SettlerDo::kAgain);  // the note gone (landed, or aged out): ours again
+	CHECK(away.Ours(0xFF000832));
+	// Ours queued, and the game's Disable comes in the same moment (the hook): the game's, even when both land as one flag.
+	away.Begin();
+	CHECK(away.Judge(0xFF000833, CASTLE, false, false) == SettlerDo::kPutAway);
+	CHECK(away.GameDisabled(0xFF000833));
+	for (std::uint32_t look = 1; look < Settlers::PENDING_LOOKS; ++look) {
+		away.Begin();
+		CHECK(away.Judge(0xFF000833, CASTLE, false, false, true) == SettlerDo::kNone);
+	}
+	away.Begin();
+	CHECK(away.Judge(0xFF000833, CASTLE, false, false, true) == SettlerDo::kNone);  // still the game's queued: not claimed
+	away.Begin();
+	CHECK(away.Judge(0xFF000833, CASTLE, true, false) == SettlerDo::kNone);  // landed
+	const auto all = away.All();
+	REQUIRE(all.size() == 1);  // 832 is ours again, but its disable has not landed: it waits (Releasing)
+	CHECK(all[0].ref == 0xFF000833);
+	CHECK(!all[0].enable);  // the game's: left disabled
+	CHECK(away.Releasing() == 1);
 }
 
 TEST("put away settlers: a queued disable let go as its cell detaches is enabled once it lands")

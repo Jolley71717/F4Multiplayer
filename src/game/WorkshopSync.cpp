@@ -1228,6 +1228,7 @@ namespace WorkshopSync
 		std::uint64_t settlersPutAway = 0, settlersAgain = 0, settlersShownAgain = 0, settlersWaits = 0, settlersSaved = 0;
 		std::uint64_t settlersGameDisabled = 0, settlersLeftGames = 0, settlersDetached = 0, settlersGuarded = 0;
 		std::unordered_set<std::uint32_t> settlersTemporarySeen;  // ours there but temporary references: left standing (logged once each)
+		std::unordered_map<std::uint32_t, Clock::time_point> settlersGameDisabling;  // the game's Disable calls lately (the lock)
 
 		RE::BGSKeyword* WorkshopItemKeyword()
 		{
@@ -9513,7 +9514,7 @@ namespace WorkshopSync
 
 		void SettlersShowThese(const std::vector<PutAway::SettlerRelease>& a_these, const char* a_why)
 		{
-			std::size_t shown = 0, leftGames = 0, lapsed = 0;
+			std::size_t shown = 0, leftGames = 0;
 			for (const auto& one : a_these) {
 				RE::ObjectRefHandle handle;
 				{
@@ -9524,10 +9525,6 @@ namespace WorkshopSync
 					}
 				}
 				const auto ref = handle.get();
-				if (one.lapsed) {
-					++lapsed;  // our disable never landed: nothing to undo
-					continue;
-				}
 				if (!ref || ref->GetFormID() != one.ref || ref->IsDeleted()) {
 					continue;
 				}
@@ -9548,8 +9545,8 @@ namespace WorkshopSync
 			if (!a_these.empty()) {
 				settlersShownAgain += shown;
 				settlersLeftGames += leftGames;
-				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are let go ({}; {} shown again, {} left as the game's own disable left them, {} whose disable never landed)",
-					a_these.size(), a_why, shown, leftGames, lapsed);
+				REX::INFO("WorkshopSync: {} of our own settlers put away at the host's settlements are let go ({}; {} shown again, {} left as the game's own disable left them)",
+					a_these.size(), a_why, shown, leftGames);
 			}
 			SettlersWatchLanding();  // any let go with our disable still queued: enabled once it lands
 		}
@@ -9571,20 +9568,37 @@ namespace WorkshopSync
 			settlersAway.Forget();
 			settlersAwayHandles.clear();
 			settlersTemporarySeen.clear();
+			settlersGameDisabling.clear();
 		}
 
 		// The game (a script, the console, the engine) called Disable on an actor: one we hold is the game's from then on.
+		// The game's Disable calls on our runtime actors lately, held or not (Judge's a_gameDisabling): its disable is queued, the
+		// flag comes on a moment later. A note goes when a look sees the flag on, or ages out.
+		constexpr auto        GAME_DISABLING_FOR = std::chrono::seconds(10);
+		constexpr std::size_t GAME_DISABLING_MAX = 1024;
+
 		void SettlerGameDisabled(std::uint32_t a_id)
 		{
 			if (!Protocol::IsSpawnRef(a_id)) {
 				return;
 			}
-			bool held = false;
+			const auto    now = Clock::now();
+			bool          held = false;
+			std::uint64_t count = 0;
 			{
 				std::scoped_lock l{ settlersAwayLock };
+				if (settlersGameDisabling.size() >= GAME_DISABLING_MAX) {
+					std::erase_if(settlersGameDisabling, [&](const auto& a_note) { return now - a_note.second >= GAME_DISABLING_FOR; });
+				}
+				if (settlersGameDisabling.size() < GAME_DISABLING_MAX || settlersGameDisabling.contains(a_id)) {
+					settlersGameDisabling[a_id] = now;
+				}
 				held = settlersAway.GameDisabled(a_id);
+				if (held) {
+					count = ++settlersGameDisabled;
+				}
 			}
-			if (held && ++settlersGameDisabled <= 16) {
+			if (held && count <= 16) {
 				REX::INFO("WorkshopSync: our settler {:08X}, put away, was disabled by its own game too: the disable is the game's now, and it is not shown again by us", a_id);
 			}
 		}
@@ -9768,7 +9782,16 @@ namespace WorkshopSync
 					PutAway::SettlerDo what;
 					{
 						std::scoped_lock l{ settlersAwayLock };
-						what = settlersAway.Judge(id, bench, actor->IsDisabled(), busy);
+						const bool disabled = actor->IsDisabled();
+						bool       gameDisabling = false;
+						if (const auto note = settlersGameDisabling.find(id); note != settlersGameDisabling.end()) {
+							if (disabled || a_now - note->second >= GAME_DISABLING_FOR) {
+								settlersGameDisabling.erase(note);  // landed (the flag is on), or aged out
+							} else {
+								gameDisabling = true;  // the game's disable is queued: not ours to claim
+							}
+						}
+						what = settlersAway.Judge(id, bench, disabled, busy, gameDisabling);
 						if (what == PutAway::SettlerDo::kPutAway || what == PutAway::SettlerDo::kAgain) {
 							settlersAwayHandles[id] = actor->GetHandle();
 						}

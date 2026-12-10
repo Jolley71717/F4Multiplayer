@@ -7174,7 +7174,10 @@ to or commands, or one in a fight, waits for a later look (never taken out of a 
 (the flag is set a moment later); a look that still sees it on gives our disable six looks (3 s) to land before asking again.
 One let go before our disable landed (the session ends, its cell detaches, in that moment) stays in the book, covered by the
 save and detach steps below, and is enabled as soon as the disable lands (checked before every frame's game work, in a session or
-out of it); one whose disable never lands in 600 checks is forgotten, nothing to undo.
+out of it). One whose disable has not landed stays listed until the next load, however long, so a late landing is still
+cleared for a save and enabled. A Disable of the game's on one of our runtime actors is noted by the hook with its time; for
+ten seconds, or until a look sees the flag on, that settler is neither put away nor put away again, so a game disable
+queued just before ours is never claimed as ours.
 Shown again (`Enable`) when its workbench stops being the host's, when it is no longer listed there as such a settler (moved,
 dead, a companion now), when the session ends or the host's game goes, when the switch is turned off, and the moment it could
 be unloaded (below). The world gone (a load) forgets them untouched.
