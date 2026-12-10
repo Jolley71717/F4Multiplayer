@@ -313,6 +313,24 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  `air`, `all` and `hold` all left a jump about as jittery (z off the friend's 2.0-2.8 u mean, 7-9 u p95, 5-10% z
+  back-steps), and the probe said why: the movement call's vertical part was 0.00 on every row, asked and applied, while
+  the body still dropped 3-5 u between two of our updates 7 ms apart as its friend rose. The fall is the character
+  controller's own. Our update puts the body and its controller, not the controller's velocity or state, so a controller
+  off the ground keeps falling, faster each physics step, and the step's end hands the actor where it fell to: the
+  controller's `bhkCharacterMoveFinishEvent` reaches Actor's sink (Actor+0x150, 0x140CAC7D0), which gives the event's x,
+  y and z to 0x140E1C7F0 and so to `TESObjectREFR::SetLocationOnReference` (src/game/StandInMove.h has the code read).
+  Its state-change sink only performs the fall and land actions. So Puppets hooks that sink (slot 1 of its vtable, after
+  checking the vtable, the sink's head, its one use of the event and the write-back's reads byte for byte; else it is left
+  alone and logged), and a puppet the walk is held from keeps the height our update put it at as a step ends, by the
+  event's z replaced with its own, as the engine itself does for actors on one list of its own
+  (`StandInMove::KeepsHeight`, game-free, tested): with `all` always, with `air` while its friend is in the air, and held
+  on the ground (`air`, `hold`) when the controller is off the ground (a rim or ledge edge our capsule slips off while
+  the friend stands) and would take it down under where we put it. A step up, or a controller on the ground following a
+  slope, is our footing still. Furniture, its own AI's turn, a dead mirror and every other actor keep the engine's. The
+  controller's velocity and state are left alone. `puppetdrive height ours|engine` turns it on (the default) and off
+  live; the probe's `finCalls finKept finWas finStep finAfter finDrop finState height` columns give each update's step
+  ends with the height before and after the controller's step, and jitter.awk's Z line sums them. Not yet measured on the rig.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every

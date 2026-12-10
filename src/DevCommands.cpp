@@ -1303,6 +1303,7 @@ namespace DevCommands
 		//          outVz dirRead speedRead animDriven dirSent dirPlayed dirReal flags mode err wallMs engAsked engApplied engCalls engHeld engAskedZ engAppliedZ moveMode gait feedDir feedSpeed
 		//          frozenCh frozenEv freezeDir freezeSpeed graphDriven fwdState
 		//          legs polls heldPoll chDir chSpeed queued engWay
+		//          finCalls finKept finWas finStep finAfter finDrop finState height
 		//          (x y z: where the update
 		//          put it, rz: the heading it gave, speed: the sender's; found less put: what the engine did to it between our
 		//          updates; dirPlayed: the Direction its legs were given, gliding the drawn one, -1 none; mode: 0 placed, 1 glided,
@@ -1323,7 +1324,13 @@ namespace DevCommands
 		//          (puppetlegs action, all); engWay: the way the engine walked it since our update before, against its heading, a
 		//          turn (a clip's root motion: 0.5 a backward clip), from the engine's steps as it asks them, in its own frame
 		//          (before 2026-11-30 the heading was taken off them again: that column read the Direction fed less the heading);
-		//          -1 not seen or none)
+		//          -1 not seen or none; finCalls: its character controller's physics step ends since our update before
+		//          (bhkCharacterMoveFinishEvent, which hands the actor the controller's place), finKept: of those, how many kept
+		//          the height it was at (StandInMove::KeepsHeight); finWas finStep finAfter: the last one's height before its
+		//          write, the controller's (where its step took it), and after the write: z before and after the step; finDrop:
+		//          the most a step would have taken it down under where it was, units, 0 none; finState: the controller's state
+		//          then (0 on the ground, 1 jumping, 2 in the air, -1 no controller or not read); height: 1 when puppetdrive
+		//          height ours was on)
 		//   sme:   dirGraph dirReal firstPerson weaponDrawn sneaking moveMode sentHeading sentDir shaped
 		//          (sentHeading, degrees, -1000 none yet, and sentDir: the heading and Direction our last state carried; shaped: 1
 		//          when that was not our own but what a third-person body would do, in first person, game/BodyFacing.h);
@@ -1372,13 +1379,14 @@ namespace DevCommands
 			for (const auto& row : rows) {
 				const auto it = friends.find(row.formId);
 				const auto who = row.kind == Puppets::Kind::kPlayer && it != friends.end() ? std::format("ep{}", it->second) : std::format("en{:08X}", row.formId);
-				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f}",
+				trace.rows.push_back(std::format("{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.3f},{},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.2f},{:.2f},{:.2f},{},{:X},{},{:.3f},{:.4f},{:.1f},{},{:.4f},{:.4f},{:.4f},{:X},{},{:.2f},{:.3f},{:.2f},{:.2f},{},{},{:.2f},{:.2f},{:X},{},{:.4f},{:.1f},{},{},{},{},{},{},{},{},{},{:.4f},{:.1f},{},{:.4f},{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{}",
 					stamp(row.frameAt), who, row.target.x, row.target.y, row.target.z, row.heading * 57.29578f, row.speedSent, row.frameSeconds * 1000.0f,
 					row.hasPut ? 1 : 0, row.put.x, row.put.y, row.put.z, row.found.x, row.found.y, row.found.z,
 					row.hasDrawn ? 1 : 0, row.drawn.x, row.drawn.y, row.drawn.z,
 					row.hasController ? row.controllerState : -1, row.controllerFlags, row.supportCount, row.outVelocityZ,
 					row.directionRead, row.speedRead, row.animationDriven ? 1 : 0, row.directionSent, row.directionPlayed, row.directionReal, row.flags, static_cast<int>(row.mode), row.error, stamp(row.at), row.engine.asked, row.engine.applied, row.engine.calls, row.engineHeld ? 1 : 0, row.engine.askedZ, row.engine.appliedZ, row.moveMode, row.gait, row.feedDirection, row.feedSpeed, row.channelsFrozen, row.eventsFrozen, row.freezeDirection, row.freezeSpeed, row.graphDriven, row.forwardState,
-					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay));
+					GraphChannels::NameOf(row.legs), row.polls, row.heldAtPoll, row.channelDirection, row.channelSpeed, row.actionsQueued, row.engineWay,
+					row.finish.calls, row.finish.kept, row.finish.was, row.finish.step, row.finish.after, row.finish.drop, row.finish.state, row.heightOurs ? 1 : 0));
 			}
 		}
 
@@ -3005,14 +3013,17 @@ namespace DevCommands
 			return std::format("voiceMode={} ({})", Puppets::VoiceMode(), Puppets::Describe());
 		}
 
-		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]: how every puppet's update moves it to its path
+		// puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [height ours|engine]: how every puppet's update moves it to its path
 		// (Puppets::Drive: put on it every frame, as shipped up to 0.29, or glided along it, the default, MotionDrive.h), where a gliding person's legs'
 		// Direction comes from (the way it is drawn going, the default, or the one its owner's game sent), and whether the engine's
 		// own walk of a puppet we place is let through (as shipped up to 0.29), held across the ground, held up and down too (all), or up and down only while its friend is in the air (air,
 		// the default, StandInMove.h). Gliding, each step is taken on the time
 		// its update runs (wall, the default) or on the engine frame timer's (frame, as PR 686 had it), and its height comes from
-		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). With no argument, all
-		// five, and the engine's movement calls on puppets held and let through so far.
+		// its path (path, the default) or is glided with the rest (glide, as PR 686 had it). height: whether a puppet the engine's
+		// walk is held from keeps the height we put it at when its character controller's physics step ends (ours, the default:
+		// in the air, and on the ground where the controller would fall under it, StandInMove::KeepsHeight) or takes the
+		// controller's as before (engine). With no argument, all six, the engine's movement calls on puppets held and let through
+		// so far, and the controller's step ends kept at their height and let through.
 		std::string PuppetDrive(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
@@ -3031,8 +3042,10 @@ namespace DevCommands
 					Puppets::SetGlideClock(args[++i] == "wall" ? Puppets::GlideClock::kWall : Puppets::GlideClock::kFrame);
 				} else if (args[i] == "vertical" && i + 1 < args.size() && (args[i + 1] == "path" || args[i + 1] == "glide")) {
 					Puppets::SetGlideVertical(args[++i] == "path" ? Puppets::GlideVertical::kPath : Puppets::GlideVertical::kGlide);
+				} else if (args[i] == "height" && i + 1 < args.size() && (args[i + 1] == "ours" || args[i + 1] == "engine")) {
+					Puppets::SetHeightOurs(args[++i] == "ours");
 				} else {
-					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide]";
+					return "error: usage: puppetdrive [place|glide] [direction drawn|sent] [engine let|hold|all|air] [clock wall|frame] [vertical path|glide] [height ours|engine]";
 				}
 			}
 			return std::format("drive={} direction={} clock={} vertical={} {}", Puppets::GetDrive() == Puppets::Drive::kGlide ? "glide" : "place",

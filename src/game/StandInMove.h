@@ -1,8 +1,12 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <span>
 
 // The engine's own movement of a puppet between our updates (public issue #679). Our update puts a puppet on its path
 // (Actor::SetPosition, the character controller with it), and then, before the frame is drawn, the engine moves it again:
@@ -122,6 +126,109 @@ namespace StandInMove
 	[[nodiscard]] inline bool FeedsBack(bool a_fedByUpdate, bool a_aiAllowed, bool a_held, bool a_dead)
 	{
 		return a_fedByUpdate && !a_aiAllowed && !a_held && !a_dead;
+	}
+
+	// The height the character controller's step leaves a puppet at (Puppets' MoveFinishHook). Held or not, none of a jump's
+	// drop goes through the movement call (the rig, engine air, all and hold: asked and applied 0.00 up or down on every row, and the body
+	// still dropped 3 to 5 units between two of our updates 7 ms apart while its friend rose). The drop is the controller's
+	// own: our update puts the body and its controller (Actor::SetPosition with the controller), but not the controller's
+	// velocity or state, so a controller off the ground (Havok's in-air state) keeps falling, gaining speed from the gravity
+	// of each physics step, and the step's end hands the actor the place it fell to. In 1.11.240: the controller's
+	// bhkCharacterMoveFinishEvent reaches Actor's sink (0x140CAC7D0, Actor+0x150, slot 1 of its vtable at 0x142569100), which
+	// passes the event to 0x140E1C7F0, which copies the event's x, y and z (its first 12 bytes, nothing more), keeps the actor's
+	// own z instead only for an actor on one engine list (0x1431EE440, its controller's flag 0x20000 clear), and gives that to
+	// TESObjectREFR::SetLocationOnReference (0x140513DB0), which writes data.location and the 3D. Nothing else in the sink
+	// reads the event. Its state-change sink (0x140CACDE0) only performs the fall and land actions on the graph.
+	//
+	// So for a puppet whose height is ours, the event's z is replaced by the actor's own (where our update put it), the way
+	// the engine's own list does it: the controller's fall is not let onto the body. Ours: a puppet the engine is held from
+	// (Holds), in kAll always, in kAir while its friend is in the air (Air), and, held on the ground (kHold, kAir), when the
+	// controller is off the ground (Falling: a rim, a ledge's edge our capsule slips off while its friend stands on it) and
+	// would take the body down under where we put it; a step up (stairs, a curb) or a controller on the ground following a
+	// slope is the footing on our ground, let through as before. The controller's velocity and state are not touched: what
+	// it does inside Havok is the engine's; only its write onto the actor is changed. Dev: puppetdrive height ours|engine.
+	//
+	// Off the ground in Havok's character states (hknpCharacterState: 1 jumping, 2 in the air), as the sink's own fall check
+	// reads it. -1: no controller.
+	[[nodiscard]] inline bool Falling(std::int32_t a_controllerState)
+	{
+		return a_controllerState == 1 || a_controllerState == 2;
+	}
+
+	// Whether the controller's step leaves a puppet at the height it was (true) or at the one the step brought it to.
+	// a_held: Holds (the engine's walk is held from it: its last update was ours and put it, not its own AI's turn, not held
+	// for furniture), and not a dead mirror; a_airborne: Air::Airborne; a_was: its height as the step ended, before its write;
+	// a_step: the height the controller's step brought it to.
+	[[nodiscard]] inline bool KeepsHeight(Mode a_mode, bool a_held, bool a_airborne, std::int32_t a_controllerState, float a_was, float a_step)
+	{
+		if (!a_held || a_mode == Mode::kLet) {
+			return false;
+		}
+		if (a_mode == Mode::kAll || (a_mode == Mode::kAir && a_airborne)) {
+			return true;
+		}
+		return Falling(a_controllerState) && a_step < a_was;
+	}
+
+	// For the probe: the controller's step ends (bhkCharacterMoveFinishEvent) on a puppet since our last update: how many,
+	// how many kept their height, the last one's height before its write, the height its step brought it to and the height
+	// after, the most a step would have taken it down under where it was (units, 0 none), and the controller's state then.
+	struct Finish
+	{
+		std::uint32_t calls = 0;
+		std::uint32_t kept = 0;
+		float         was = 0.0f;
+		float         step = 0.0f;
+		float         after = 0.0f;
+		float         drop = 0.0f;
+		std::int32_t  state = -1;
+
+		void Add(float a_was, float a_step, float a_after, bool a_kept, std::int32_t a_state)
+		{
+			++calls;
+			kept += a_kept ? 1u : 0u;
+			was = a_was;
+			step = a_step;
+			after = a_after;
+			drop = (std::max)(drop, a_was - a_step);
+			state = a_state;
+		}
+	};
+
+	// The engine's code the height hook relies on, as 1.11.240 has it, checked byte for byte before it is hooked: anything
+	// else (another version, another plugin's patch) and the sink is left as it is.
+	namespace FinishCode
+	{
+		// The sink's first 31 bytes (0x140CAC7D0): push rbx, rdi, r14; sub rsp,0B0h; lea rdi,[rcx-150h] (the actor);
+		// mov rbx,rcx; mov rax,[rdi]; mov rcx,rdi; mov r14,rdx (the event, kept in r14 to the end).
+		inline constexpr std::array<std::uint8_t, 31> SINK_HEAD{ 0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0xB0, 0x00, 0x00, 0x00, 0x48, 0x8D, 0xB9, 0xB0,
+			0xFE, 0xFF, 0xFF, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0x07, 0x48, 0x8B, 0xCF, 0x4C, 0x8B, 0xF2 };
+		// Its one use of the event, at +0x19C: mov rdx,r14; mov rcx,rdi; call the write-back (rel32 after).
+		inline constexpr std::size_t                  SITE_AT = 0x19C;
+		inline constexpr std::array<std::uint8_t, 7>  SITE{ 0x49, 0x8B, 0xD6, 0x48, 0x8B, 0xCF, 0xE8 };
+		inline constexpr std::size_t                  SITE_SIZE = SITE.size() + 4;
+		// The write-back's first 29 bytes (0x140E1C7F0): push rbx; sub rsp,30h; movss xmm0,[rdx]; mov rbx,rcx;
+		// movss xmm1,[rdx+4]; movss [rsp+20h],xmm0; movss xmm0,[rdx+8]: x, y and z read, and the event no more.
+		inline constexpr std::array<std::uint8_t, 29> WRITE_BACK_HEAD{ 0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xF3, 0x0F, 0x10, 0x02, 0x48, 0x8B, 0xD9, 0xF3, 0x0F,
+			0x10, 0x4A, 0x04, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x20, 0xF3, 0x0F, 0x10, 0x42, 0x08 };
+
+		// Whether the code read is as above: a_head the sink's first bytes, a_site the bytes at a_siteAddress (the sink plus
+		// SITE_AT), whose call must reach a_writeBack, and a_writeBackHead that function's first bytes.
+		[[nodiscard]] inline bool AsRead(std::span<const std::uint8_t> a_head, std::span<const std::uint8_t> a_site, std::uintptr_t a_siteAddress,
+			std::uintptr_t a_writeBack, std::span<const std::uint8_t> a_writeBackHead)
+		{
+			if (a_head.size() < SINK_HEAD.size() || a_site.size() < SITE_SIZE || a_writeBackHead.size() < WRITE_BACK_HEAD.size()) {
+				return false;
+			}
+			if (!std::equal(SINK_HEAD.begin(), SINK_HEAD.end(), a_head.begin()) || !std::equal(SITE.begin(), SITE.end(), a_site.begin()) ||
+				!std::equal(WRITE_BACK_HEAD.begin(), WRITE_BACK_HEAD.end(), a_writeBackHead.begin())) {
+				return false;
+			}
+			std::int32_t rel = 0;
+			std::memcpy(&rel, a_site.data() + SITE.size(), sizeof(rel));
+			const auto next = a_siteAddress + SITE_SIZE;
+			return next + static_cast<std::intptr_t>(rel) == a_writeBack;
+		}
 	}
 
 	// For the probe and the dev output: what the engine asked to move a puppet by since our last update, and what of it was

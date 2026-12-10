@@ -2,8 +2,12 @@
 
 #include "game/StandInMove.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <span>
 #include <string_view>
 
 // The engine's own walk of a puppet between our updates (src/game/StandInMove.h): let through as shipped, or held for a
@@ -125,4 +129,104 @@ TEST("stand-in move: our legs' speed and direction are put back only for a puppe
 	CHECK(!StandInMove::FeedsBack(true, true, false, false));
 	CHECK(!StandInMove::FeedsBack(true, false, true, false));
 	CHECK(!StandInMove::FeedsBack(true, false, false, true));
+}
+
+TEST("stand-in move: in the air the controller's fall is not let onto a puppet we place, in air and all")
+{
+	// The rig: the body dropped 3-5 u between two of our updates 7 ms apart while its friend rose, the controller in the air.
+	constexpr std::int32_t inAir = 2;
+	constexpr std::int32_t jumping = 1;
+	CHECK(StandInMove::KeepsHeight(StandInMove::Mode::kAir, true, true, inAir, 120.0f, 116.0f));
+	CHECK(StandInMove::KeepsHeight(StandInMove::Mode::kAir, true, true, jumping, 120.0f, 116.0f));
+	// The friend in the air, our controller on the ground (its arc starts over our ground): the arc is the friend's still.
+	CHECK(StandInMove::KeepsHeight(StandInMove::Mode::kAir, true, true, 0, 120.0f, 121.0f));
+	// All: the height is the friend's alone, up or down, in the air or not.
+	CHECK(StandInMove::KeepsHeight(StandInMove::Mode::kAll, true, false, 0, 120.0f, 125.0f));
+	CHECK(StandInMove::KeepsHeight(StandInMove::Mode::kAll, true, false, inAir, 120.0f, 116.0f));
+}
+
+TEST("stand-in move: on the ground the footing stays ours, and a controller falling off a rim is not let take the body down")
+{
+	constexpr std::int32_t onGround = 0;
+	constexpr std::int32_t inAir = 2;
+	for (const auto mode : { StandInMove::Mode::kAir, StandInMove::Mode::kHold }) {
+		// A step up (stairs, a curb) or a controller on the ground following a slope down: our ground, let through.
+		CHECK(!StandInMove::KeepsHeight(mode, true, false, onGround, 100.0f, 108.0f));
+		CHECK(!StandInMove::KeepsHeight(mode, true, false, onGround, 100.0f, 97.0f));
+		// Off the ground while its friend stands (a rim, a ledge's edge): not under where we put it ...
+		CHECK(StandInMove::KeepsHeight(mode, true, false, inAir, 100.0f, 96.0f));
+		CHECK(StandInMove::KeepsHeight(mode, true, false, 1, 100.0f, 96.0f));
+		// ... but a controller off the ground that the step took up is let through.
+		CHECK(!StandInMove::KeepsHeight(mode, true, false, inAir, 100.0f, 101.0f));
+		// No controller to read: the engine's.
+		CHECK(!StandInMove::KeepsHeight(mode, true, false, -1, 100.0f, 96.0f));
+	}
+	CHECK(StandInMove::Falling(1));
+	CHECK(StandInMove::Falling(2));
+	CHECK(!StandInMove::Falling(0));
+	CHECK(!StandInMove::Falling(3));
+	CHECK(!StandInMove::Falling(-1));
+}
+
+TEST("stand-in move: a puppet not ours to place, or with the walk let through, takes the controller's height")
+{
+	constexpr std::int32_t inAir = 2;
+	// Not held (furniture, its own AI's turn in power armor, a dead mirror's ragdoll: Holds false, or a died mirror).
+	for (const auto mode : { StandInMove::Mode::kAir, StandInMove::Mode::kAll, StandInMove::Mode::kHold }) {
+		CHECK(!StandInMove::KeepsHeight(mode, false, true, inAir, 120.0f, 100.0f));
+	}
+	// Let (as shipped up to 0.29): the engine's as it likes, even if called held.
+	CHECK(!StandInMove::KeepsHeight(StandInMove::Mode::kLet, true, true, inAir, 120.0f, 100.0f));
+	// Holds itself: a puppet furniture holds or its AI drives is never held, so never kept.
+	CHECK(!StandInMove::Holds(StandInMove::Mode::kAir, false, false));
+	CHECK(!StandInMove::Holds(StandInMove::Mode::kAir, true, true));
+}
+
+TEST("stand-in move: the step ends' tally keeps the last heights and the worst drop")
+{
+	StandInMove::Finish finish;
+	CHECK(finish.calls == 0);
+	CHECK(finish.state == -1);
+	finish.Add(120.0f, 116.0f, 120.0f, true, 2);   // kept: the write left it where it was
+	finish.Add(121.0f, 119.5f, 119.5f, false, 0);  // let: the write took it down 1.5 u
+	finish.Add(119.5f, 122.0f, 122.0f, false, 0);  // a step up
+	CHECK(finish.calls == 3);
+	CHECK(finish.kept == 1);
+	CHECK(finish.was == 119.5f);
+	CHECK(finish.step == 122.0f);
+	CHECK(finish.after == 122.0f);
+	CHECK(std::abs(finish.drop - 4.0f) < 0.001f);
+	CHECK(finish.state == 0);
+}
+
+TEST("stand-in move: the move-finish sink is hooked only when its code is as 1.11.240 has it")
+{
+	namespace Code = StandInMove::FinishCode;
+	// The sink at 0x140CAC7D0, its call at +0x19C to 0x140E1C7F0 (rel32 0x0016FE79, as the game has it).
+	constexpr std::uintptr_t sink = 0x140CAC7D0;
+	constexpr std::uintptr_t write = 0x140E1C7F0;
+	constexpr std::uintptr_t site = sink + Code::SITE_AT;
+	static_assert(site == 0x140CAC96C);
+	std::array<std::uint8_t, Code::SITE_SIZE> call{};
+	std::copy(Code::SITE.begin(), Code::SITE.end(), call.begin());
+	constexpr auto rel = static_cast<std::int32_t>(write - (site + Code::SITE_SIZE));
+	static_assert(rel == 0x0016FE79);
+	std::memcpy(call.data() + Code::SITE.size(), &rel, sizeof(rel));
+	CHECK(Code::AsRead(Code::SINK_HEAD, call, site, write, Code::WRITE_BACK_HEAD));
+	// Another target of the call (a plugin's detour, another version): refused.
+	CHECK(!Code::AsRead(Code::SINK_HEAD, call, site, write + 0x10, Code::WRITE_BACK_HEAD));
+	// A byte of the sink's head changed (a jump patched over its start): refused.
+	auto head = Code::SINK_HEAD;
+	head[0] = 0xE9;
+	CHECK(!Code::AsRead(head, call, site, write, Code::WRITE_BACK_HEAD));
+	// The event kept elsewhere than r14 at the call (mov rdx,r15): refused.
+	auto other = call;
+	other[2] = 0xD7;
+	CHECK(!Code::AsRead(Code::SINK_HEAD, other, site, write, Code::WRITE_BACK_HEAD));
+	// The write-back reads the event differently (movss xmm0,[rdx+0Ch]): refused.
+	auto back = Code::WRITE_BACK_HEAD;
+	back[back.size() - 1] = 0x0C;
+	CHECK(!Code::AsRead(Code::SINK_HEAD, call, site, write, back));
+	// Too few bytes read: refused.
+	CHECK(!Code::AsRead(std::span<const std::uint8_t>{ Code::SINK_HEAD.data(), 10 }, call, site, write, Code::WRITE_BACK_HEAD));
 }
