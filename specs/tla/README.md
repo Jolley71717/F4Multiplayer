@@ -2755,7 +2755,7 @@ or the shot's damage reaches the host's game.
 
 ### 4. A hand-off loses what its old runner dealt since its last share (fixed in the code: `"lastword"`)
 
-`NpcBlow_TakeoverWear.cfg` and `NpcBlow_ReleaseWear.cfg`, `BlowOnceAtRest` (step counts: CI's run, `tla-traces-NpcBlow`;
+`NpcBlow_TakeoverWear.cfg` and `NpcBlow_ReleaseWear.cfg`, `BlowOnceAtRest` (11 and 15 steps, CI's run;
 TLC was not run on the PC the fix was written on). Finding 2 as it is now: the runner's own world takes a blow off the NPC
 (`Wear`: an NPC's or a companion's blow, a burn, or a friend's grenade, which only the runner's game deals), and the copies
 hear it only from the runner's next health share, which `HealthShare::THROTTLE` holds back for up to 250 ms after the one
@@ -2869,14 +2869,14 @@ ones in `traces/`; a simulation's count is of the states it drew):
 | `NpcBlow_HandOverDoubles` | as `Takeover`, MaxHp 3, the suggested fix `"handover"` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 383 | 16 steps | 1 s |
 | `NpcBlow_HandOffHit` | 2 games, nobody runs it, a hit and an offer, fix `ghostwait` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` | 95 | 11 steps | 0 s |
 | `NpcBlow_FixHandOffHit` | as `HandOffHit`, both fixes | pass | pass | 174 | 16 | 0 s |
-| `NpcBlow_TakeoverWear` | as `Takeover`, MaxHp 4, `Wear` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
-| `NpcBlow_ReleaseWear` | as `Release`, MaxHp 3, `Wear` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
-| `NpcBlow_FixTakeoverWear` | as `TakeoverWear`, fixes `lastword` and `lateblast` | pass | not run here (CI) | - | - | - |
-| `NpcBlow_FixReleaseWear` | as `ReleaseWear`, fix `lastword` | pass | not run here (CI) | - | - | - |
-| `NpcBlow_LateBlast` | as `FixTakeoverWear` without `lateblast` | violates `BlowOnceAtRest` | not run here (CI) | - | - | - |
+| `NpcBlow_TakeoverWear` | as `Takeover`, MaxHp 4, `Wear` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` (CI) | 1,021 | 11 steps | 1 s |
+| `NpcBlow_ReleaseWear` | as `Release`, MaxHp 3, `Wear` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` (CI) | 1,121 | 15 steps | 1 s |
+| `NpcBlow_FixTakeoverWear` | as `TakeoverWear`, fixes `lastword` and `lateblast` | pass | pass (CI) | 3,382 | 23 | 1 s |
+| `NpcBlow_FixReleaseWear` | as `ReleaseWear`, fix `lastword` | pass | pass (CI) | 1,025 | 22 | 2 s |
+| `NpcBlow_LateBlast` | as `FixTakeoverWear` without `lateblast` | violates `BlowOnceAtRest` | violates `BlowOnceAtRest` (CI) | 3,440 | 19 steps | 1 s |
 | `NpcBlow_Fixed3` | 3 games, 2 throwers, 2 hitters, offers from all, the watcher's loading screen, both fixes | pass | pass | 93,251 | 33 | 7 s |
 | `NpcBlow_Sim4` | 4 games, as `Fixed3` with a fourth that hits, offers and may load; simulated, 200,000 runs of depth 60 | pass | pass | 6,476,510 checked | 60 | 3 min 12 s |
-| `NpcBlow_SimWear3` | 3 games, a thrower, the runner (may load, its own blow), a watcher, hits from two, a takeover, every taken fix and `lateblast`; simulated, 200,000 runs of depth 60 | pass | not run here (CI) | - | - | - |
+| `NpcBlow_SimWear3` | 3 games, a thrower, the runner (may load, its own blow), a watcher, hits from two, a takeover, every taken fix and `lateblast`; simulated, 200,000 runs of depth 60 | pass | pass (CI) | 23,892,725 drawn | 60 | 2 min 41 s |
 
 ## NpcAttack: what is modelled
 
