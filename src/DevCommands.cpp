@@ -1643,7 +1643,10 @@ namespace DevCommands
 				inject(Encode(ActorDeath{ pick(refs), 2, (rng() & 1) != 0 }, MT::kActorDied));
 				inject(Encode(ActorHealth{ pick(refs), static_cast<float>(rng() % 200) / 100.0f - 0.5f }, MT::kActorHealth));
 				inject(Encode(IndexedContainerChange{ u32() % 1000, 2, ContainerChange{ pick(refs), pick(bases), static_cast<std::int32_t>(rng() % 7) - 3 } }));
-				inject(Encode(RefPickedUp{ pick(refs) }, MT::kRefPickedUp));
+				inject(Encode(RefPickedUp{ pick(refs), 2 }, MT::kRefPickedUp));
+				inject(Encode(RefPickedUp{ pick(refs), 2, true, cell->IsInterior() ? cell->GetFormID() : 0u, cell->IsInterior() ? 0u : (cell->worldSpace ? cell->worldSpace->GetFormID() : 0x3Cu),
+							   { player->data.location.x + static_cast<float>(rng() % 6000) - 3000.0f, player->data.location.y, player->data.location.z } },
+					MT::kRefPickedUp));
 				inject(Encode(RefState{ pick(refs), static_cast<std::uint8_t>(rng() % 3), static_cast<std::uint8_t>(rng() % 3) }, MT::kRefStateChanged));
 				inject(Encode(Activation{ 2, pick(refs) }, MT::kActivation));
 				inject(Encode(Explosion{ 2, pick(bases), player->data.location.x + static_cast<float>(rng() % 600) - 300.0f, player->data.location.y + static_cast<float>(rng() % 600) - 300.0f, player->data.location.z,

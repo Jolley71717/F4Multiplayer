@@ -955,6 +955,48 @@ TEST("server world: a pickup is relayed once and late joiners get it")
 	CHECK(world[0].pickedUp == std::vector<std::uint32_t>{ ITEM });
 }
 
+// The receiving games judge a live pickup by the picker's stand-in: the server names the picker itself, whatever the
+// report claims, and passes on where the item lay as the picker's game said.
+TEST("server world: a pickup is relayed with its sender as the picker, and its place")
+{
+	constexpr std::uint32_t OTHER = 0x0003C002;
+	Fixture                 f;
+	const auto              alice = JoinAs(f, 1, "Alice");
+	const auto              bob = JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+
+	// Alice's report names Bob as the picker: it goes on as hers.
+	const Protocol::RefPickedUp placed{ ITEM, bob, true, 0, 0x0000003C, { 1024.0f, -512.0f, 96.0f } };
+	f.fake->Deliver(1, Protocol::Encode(placed, MT::kReportPickup));
+	const auto toBob = Decoded(Received(f, 2), MT::kRefPickedUp, Protocol::DecodeRefPickedUp);
+	REQUIRE(toBob.size() == 1);
+	CHECK(toBob[0].refId == ITEM);
+	CHECK(toBob[0].playerId == alice);
+	CHECK(toBob[0].placed);
+	CHECK(toBob[0].cell == 0);
+	CHECK(toBob[0].worldspace == 0x0000003Cu);
+	CHECK(toBob[0].position == placed.position);
+	CHECK(Count(Received(f, 1), MT::kRefPickedUp) == 0);
+
+	// One with no place is passed on with none, still stamped.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RefPickedUp{ OTHER, 999 }, MT::kReportPickup));
+	const auto toAlice = Decoded(Received(f, 1), MT::kRefPickedUp, Protocol::DecodeRefPickedUp);
+	REQUIRE(toAlice.size() == 1);
+	CHECK(toAlice[0].refId == OTHER);
+	CHECK(toAlice[0].playerId == bob);
+	CHECK(!toAlice[0].placed);
+
+	// A place no game holds (both a cell and a worldspace) is no pickup at all.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RefPickedUp{ 0x0003C003, 0, true, 0x0001A2B3, 0x0000003C, { 1.0f, 2.0f, 3.0f } }, MT::kReportPickup));
+	CHECK(Count(Received(f, 2), MT::kRefPickedUp) == 0);
+
+	// A joiner's world state names the pickups alone: no picker, no place (a catch-up, judged as one).
+	JoinAs(f, 3, "Carol");
+	const auto world = WorldStates(Received(f, 3));
+	REQUIRE(world.size() == 1);
+	CHECK(std::ranges::is_permutation(world[0].pickedUp, std::vector<std::uint32_t>{ ITEM, OTHER }));
+}
+
 // A plugin's item a player picked up goes back into their world as that same reference when they drop it again (outside
 // the session, or a drop not given): sent their own pickup in a world state, their game took it away for good.
 TEST("server world: a player is never sent their own pickups in a world state, after a load, a rejoin or a restart")

@@ -115,6 +115,43 @@ TEST("remote edits: a corpse is moved to where it fell for the reporter only fro
 	CHECK(!MayMoveCorpse(INF));
 }
 
+TEST("remote edits: a friend's pickup is live only with their stand-in near the item, ours or where their game had it")
+{
+	constexpr std::uint32_t WORLD = 0x3C, OTHER_WORLD = 0x0001F000, VAULT = 0x0001A2B3;
+	const Spot              picker{ 0, WORLD, 100.0f, 200.0f, 0.0f };
+	const Spot              ourItem{ 0, WORLD, 100.0f + PICKUP_REACH, 200.0f, 0.0f };  // at the reach: near
+	const Spot              farItem{ 0, WORLD, 100.0f + PICKUP_REACH + 1.0f, 200.0f, 0.0f };
+	const Spot              inVault{ VAULT, 0, 100.0f, 200.0f, 0.0f };  // the same numbers in another space are nowhere near
+
+	CHECK(PickupNear(picker, ourItem, std::nullopt));
+	CHECK(!PickupNear(picker, farItem, std::nullopt));
+	CHECK(!PickupNear(picker, inVault, std::nullopt));
+	CHECK(!PickupNear(picker, Spot{ 0, OTHER_WORLD, 100.0f, 200.0f, 0.0f }, std::nullopt));
+	CHECK(PickupNear(Spot{ VAULT, 0, 0.0f, 0.0f, 0.0f }, inVault, std::nullopt));
+
+	// Our own copy of the item is what counts when we have it: where their game says it lay is theirs to say.
+	CHECK(!PickupNear(picker, farItem, picker));
+	CHECK(PickupNear(picker, ourItem, farItem));
+	// With none of ours (its cell isn't loaded here), where their game had it.
+	CHECK(PickupNear(picker, std::nullopt, ourItem));
+	CHECK(!PickupNear(picker, std::nullopt, farItem));
+
+	// Nothing to measure: a picker who never said where they are, or an item with no place anywhere.
+	CHECK(!PickupNear(std::nullopt, ourItem, ourItem));
+	CHECK(!PickupNear(picker, std::nullopt, std::nullopt));
+	CHECK(!PickupNear(Spot{ 0, WORLD, NaN, 200.0f, 0.0f }, ourItem, std::nullopt));
+
+	// A pickup says its place only when it has one.
+	CHECK(!SpotOf(Protocol::RefPickedUp{ 0x0001F00D, 2 }).has_value());
+	const auto said = SpotOf(Protocol::RefPickedUp{ 0x0001F00D, 2, true, VAULT, 0, { 1.0f, 2.0f, 3.0f } });
+	REQUIRE(said);
+	CHECK(said->cell == VAULT);
+	CHECK(said->worldspace == 0u);
+	CHECK(said->x == 1.0f);
+	CHECK(said->y == 2.0f);
+	CHECK(said->z == 3.0f);
+}
+
 TEST("remote edits: a friend's explosion goes off near us whoever stands beside it, or beside an NPC we run, if a throw could make it")
 {
 	const Spot us{ 0, 0x3C, 1000.0f, 1000.0f, 0.0f };

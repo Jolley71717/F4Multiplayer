@@ -928,7 +928,7 @@ namespace Session
 				break;
 			case MessageType::kRefPickedUp:
 				if (const auto msg = Protocol::DecodeRefPickedUp(a_data)) {
-					WorldSync::ApplyRemotePickup(msg->refId);
+					WorldSync::ApplyRemotePickup(*msg);
 				}
 				break;
 			case MessageType::kQuestStage:

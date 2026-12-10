@@ -213,6 +213,7 @@ namespace ProtocolSamples
 		s.push_back({ "IndexedContainerChange", Encode(IndexedContainerChange{ 17, 2, { REF_A, 0x0000000F, 5 } }), D(DecodeIndexedContainerChange) });
 		for (const auto type : { MT::kReportPickup, MT::kRefPickedUp }) {
 			s.push_back({ "RefPickedUp", Encode(RefPickedUp{ REF_B }, type), D(DecodeRefPickedUp) });
+			s.push_back({ "RefPickedUp placed", Encode(RefPickedUp{ REF_B, 3, true, 0, 0x0000003C, { 1024.5f, -2048.0f, 64.0f } }, type), D(DecodeRefPickedUp) });
 		}
 		for (const auto type : { MT::kReportRefState, MT::kRefStateChanged }) {
 			s.push_back({ "RefState", Encode(RefState{ REF_A, RefState::kYes, RefState::kUnknown }, type), D(DecodeRefState) });

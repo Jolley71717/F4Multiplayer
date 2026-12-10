@@ -796,7 +796,56 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		const auto out = DecodeRefPickedUp(packet);
 		REQUIRE(out);
 		CHECK(out->refId == REF_B);
+		CHECK(out->playerId == 0);
+		CHECK(!out->placed);
 	}
+}
+
+TEST("protocol: RefPickedUp carries its picker and where the item lay")
+{
+	for (const auto type : { MT::kReportPickup, MT::kRefPickedUp }) {
+		// No place: the ID, the picker and a byte saying so.
+		const RefPickedUp bare{ REF_B, 7 };
+		const auto        barePacket = Encode(bare, type);
+		CHECK(barePacket.size() == 1u + 4 + 4 + 1);
+		const auto bareOut = DecodeRefPickedUp(barePacket);
+		REQUIRE(bareOut);
+		CHECK(*bareOut == bare);
+
+		// Outside (a worldspace) and inside (an interior cell), with the position.
+		for (const RefPickedUp placed : { RefPickedUp{ REF_A, 2, true, 0, 0x0000003C, { 1024.5f, -2048.25f, 64.0f } },
+				 RefPickedUp{ REF_B, 9, true, 0x0001A2B3, 0, { -12.0f, 3.5f, -900.0f } } }) {
+			const auto packet = Encode(placed, type);
+			CHECK(PeekType(packet) == type);
+			CHECK(packet.size() == 1u + 4 + 4 + 1 + 4 + 4 + 12);
+			const auto out = DecodeRefPickedUp(packet);
+			REQUIRE(out);
+			CHECK(*out == placed);
+		}
+	}
+
+	const auto refused = [](const RefPickedUp& a_msg) { return !DecodeRefPickedUp(Encode(a_msg, MT::kReportPickup)); };
+	// A place is an interior cell or a worldspace: never both, never neither.
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0x0001A2B3, 0x0000003C, { 1.0f, 2.0f, 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0, { 1.0f, 2.0f, 3.0f } }));
+	// At a position the world can hold.
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { std::numeric_limits<float>::quiet_NaN(), 2.0f, 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { 1.0f, std::numeric_limits<float>::infinity(), 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { 1.0f, 2.0f, 2.0e6f } }));
+
+	auto packet = Encode(RefPickedUp{ REF_A, 4, true, 0, 0x0000003C, { 1.0f, 2.0f, 3.0f } }, MT::kRefPickedUp);
+	// A place byte other than 0 or 1, a place cut short, or bytes after it.
+	auto badFlag = packet;
+	badFlag[1 + 4 + 4] = 2;
+	CHECK(!DecodeRefPickedUp(badFlag));
+	auto cut = packet;
+	cut.pop_back();
+	CHECK(!DecodeRefPickedUp(cut));
+	auto longer = packet;
+	longer.push_back(0);
+	CHECK(!DecodeRefPickedUp(longer));
+	// The old pickup, an ID alone, is no longer one.
+	CHECK(!DecodeRefPickedUp(std::vector<std::uint8_t>(packet.begin(), packet.begin() + 5)));
 }
 
 TEST("protocol: ContainerChange and IndexedContainerChange round trip")
