@@ -146,6 +146,7 @@ down.cooldown = Gerade aufgeholfen: {n} Sek. lang tötet dich ein tödlicher Tre
 down.cant_help_fighting = Im Kampf kannst du {player} nicht aufhelfen
 down.bleed_out_loads_save = Hilft dir in {n} Sek. niemand auf, stirbst du und das Spiel lädt deinen letzten Spielstand
 down.death_loads_save = Stirbst du, lädt das Spiel deinen letzten Spielstand
+down.no_save = Du kannst nicht speichern, solange du am Boden bist
 
 rules.host = Regeln des Hosts: {rules}
 rules.revive_off = kein Aufhelfen, ein tödlicher Treffer tötet

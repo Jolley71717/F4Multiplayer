@@ -3,11 +3,16 @@
 #include "game/AutoSaveRules.h"
 #include "game/DownRules.h"
 #include "game/Downed.h"
+#include "game/Hud.h"
+#include "game/TextureFlush.h"
+#include "Text.h"
 
 #include <ShlObj.h>
 #undef ERROR  // wingdi.h's, which REX::ERROR is
 
+#include <array>
 #include <atomic>
+#include <cstring>
 
 namespace AutoSave
 {
@@ -19,6 +24,7 @@ namespace AutoSave
 		// The load's message comes on its own thread; the rest on the main thread.
 		std::mutex                       lock;
 		AutoSaveRules::Book              book;
+		AutoSaveRules::SaveHold          hold;  // no save while down but the rule's autosave (AutoSaveRules::SaveGate)
 		std::optional<Clock::time_point> saveBegan;  // OnPreSave, for how long the save took
 
 		// The setting in a_collection (the Prefs ini's or the game's ini's), by its name in whatever section it is in.
@@ -183,6 +189,9 @@ namespace AutoSave
 			std::unique_lock l{ lock };
 			const auto asked = book.Ask(a_why, a_facts, now);
 			const auto since = book.SinceSave(now);
+			if (asked == AutoSaveRules::Asked::kYes && a_why == Why::kDown) {
+				hold.Grant();  // the one save the gate lets through while down
+			}
 			l.unlock();
 			switch (asked) {
 			case AutoSaveRules::Asked::kYes:
@@ -214,6 +223,7 @@ namespace AutoSave
 		{
 			std::unique_lock l{ lock };
 			const auto       ours = book.Withdraw();
+			hold.Revoke();  // the rule's autosave, taken back, may not come through the gate later either
 			l.unlock();
 			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
 			if (!manager) {
@@ -240,6 +250,172 @@ namespace AutoSave
 			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
 			return manager ? std::atomic_ref<std::uint32_t>{ manager->queuedTasks }.load() : 0;
 		}
+
+		// ---- the save gate: no save while down (AutoSaveRules::SaveGate says where and why) ----
+
+		using SaveKind = AutoSaveRules::SaveKind;
+
+		// 1.11.240, by Address Library ID.
+		constexpr REL::ID     SAVE_GAME{ 2228036 };          // BGSSaveLoadManager::SaveGame (+BF9330): writes every save
+		constexpr REL::ID     SAVING_ALLOWED{ 2228045 };     // BGSSaveLoadManager::IsSavingAllowed (+BFB3A0)
+		constexpr REL::ID     SAVE_TASKS{ 2228083 };         // the save manager's update of its queued tasks (+BFED40)
+		constexpr REL::ID     QUICKSAVE_NOW{ 2228041 };      // the manager's quicksave made at once, not queued (+BFAFD0)
+		constexpr REL::ID     AUTOSAVE_NOW{ 2228043 };       // the manager's autosave made at once, not queued (+BFB1F0)
+		constexpr REL::ID     FIXED_ASSIGN{ 2268674 };       // BSFixedString's assignment (+167C470)
+		constexpr std::size_t SAVE_GAME_ASKS = 0x25;         // SaveGame's call of IsSavingAllowed, its first act (+BF9355)
+		constexpr std::size_t AUTOSAVE_COMMIT = 0x154;       // the update's SaveGame call for task 0x200, the autosave (+BFEE94)
+		constexpr std::size_t QUICKSAVE_COMMIT = 0x219;      // for task 0x400, the quicksave (+BFEF59)
+		constexpr std::size_t SAVE_AND_QUIT = 0x2B3;         // for task 0x4000, save and quit (+BFEFF3)
+		constexpr std::size_t SAVE_AND_QUIT_DESKTOP = 0x335; // for task 0x10000, save and quit to the desktop (+BFF075)
+		constexpr std::size_t EXIT_NAME = 0x2D3;             // save and quit's record of its name as the last exit save (+BFF013)
+		constexpr std::size_t EXIT_NAME_DESKTOP = 0x355;     // and save and quit to the desktop's (+BFF095)
+		constexpr std::size_t QUICKSAVE_NOW_SAVES = 0x5E;    // QUICKSAVE_NOW's SaveGame call (+BFB02E)
+		constexpr std::size_t AUTOSAVE_NOW_SAVES = 0xE4;     // AUTOSAVE_NOW's SaveGame call (+BFB2D4)
+		constexpr std::size_t CALL_STUB = 14;                // what a write_call<5> takes of the trampoline
+		// The gate, one a kind of save (both quicksaves share one, both autosaves one, both exit saves one), and the exit name.
+		constexpr std::size_t STUBS = 5;
+
+		// SaveGame(manager, name or null, device -1, 0, forced): the five arguments as its callers pass them, kept as they come.
+		using SaveGameFn = bool (*)(RE::BGSSaveLoadManager*, const char*, std::int32_t, std::uint32_t, bool);
+		using AllowedFn = bool (*)(RE::BGSSaveLoadManager*);
+		using AssignFn = RE::BSFixedString* (*)(RE::BSFixedString*, const RE::BSFixedString*);
+		SaveGameFn        originalSaveGame = nullptr;
+		AllowedFn         originalAllowed = nullptr;
+		AssignFn          originalAssign = nullptr;
+		std::atomic<bool> gateOn{ false };
+		// The save SaveGame is making on this thread, by its caller (SaveAs); kOther from anywhere else.
+		thread_local SaveKind saving = SaveKind::kOther;
+		// The exit save SaveGame just made nothing of, for the update's record of its name next (KeepExitName).
+		thread_local bool exitUnwritten = false;
+
+		// In place of SaveGame where a save of kind K is made: SaveGame itself, told which save it is.
+		template <SaveKind K>
+		bool SaveAs(RE::BGSSaveLoadManager* a_manager, const char* a_name, std::int32_t a_device, std::uint32_t a_flags, bool a_forced)
+		{
+			const auto was = std::exchange(saving, K);
+			const bool made = originalSaveGame(a_manager, a_name, a_device, a_flags, a_forced);
+			saving = was;
+			if constexpr (K == SaveKind::kExitSave) {
+				exitUnwritten = AutoSaveRules::KeepsLastExitName(K, made);
+			}
+			return made;
+		}
+
+		// In place of the update's record of the exit save's name (exitsaveFileName = the name it just saved under): an exit
+		// save SaveGame made nothing of leaves the last one's name, whose file is still there. Recorded, its file would be
+		// left behind for good: the next exit save would replace the unwritten one's name, not that file.
+		RE::BSFixedString* KeepExitName(RE::BSFixedString* a_last, const RE::BSFixedString* a_saved)
+		{
+			if (std::exchange(exitUnwritten, false)) {
+				REX::INFO("Save: the exit save was not made; the last exit save stays the one on record");
+				return a_last;
+			}
+			return originalAssign(a_last, a_saved);
+		}
+
+		// SaveGame is refusing its save (the engine, or the gate): the file it was to replace (savefileNameToDelete, set by its
+		// caller: the quicksave, the oldest autosave, the last exit save) is forgotten. Left set, SaveGame's next save, of
+		// any kind, would delete that file once written: F5 refused while down, helped up, a pause-menu save, and the
+		// quicksave was gone.
+		void ForgetReplaced(RE::BGSSaveLoadManager* a_manager)
+		{
+			if (!a_manager->savefileNameToDelete.empty()) {
+				REX::INFO("Save: the save that was to replace another was not made; that one is kept");
+				a_manager->savefileNameToDelete = RE::BSFixedString{};
+			}
+		}
+
+		// In place of SaveGame's ask of IsSavingAllowed: the engine's answer first (a save it refuses is not ours to count or
+		// tell), then the gate's. A no, and SaveGame makes nothing.
+		bool GateAsk(RE::BGSSaveLoadManager* a_manager)
+		{
+			if (!originalAllowed(a_manager)) {
+				ForgetReplaced(a_manager);
+				return false;
+			}
+			const auto kind = saving;
+			const bool down = Downed::HoldsSaves();
+			std::unique_lock l{ lock };
+			const auto answer = hold.Check(kind, down, Clock::now());
+			const auto refused = hold.refused;
+			l.unlock();
+			switch (answer.gate) {
+			case AutoSaveRules::Gate::kAllow:
+				return true;
+			case AutoSaveRules::Gate::kDownSave:
+				REX::INFO("Save: {} while down goes ahead: the one the host's bSaveOnDown asked for as the player went down", AutoSaveRules::KindName(kind));
+				return true;
+			case AutoSaveRules::Gate::kRefuse:
+				REX::INFO("Save: {} refused: the player is down ({} refused in all){}", AutoSaveRules::KindName(kind), refused,
+					answer.tell ? "; told on the HUD" : "");
+				if (answer.forgetReplaced) {
+					ForgetReplaced(a_manager);
+				}
+				if (answer.tell) {
+					Hud::Notify(Text::Get("down.no_save"));
+				}
+				return false;
+			}
+			return true;
+		}
+
+		// Where the five bytes at a_function + a_call call, as the game has them now.
+		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_call)
+		{
+			const auto                  site = a_function.address() + a_call;
+			std::array<std::uint8_t, 5> bytes{};
+			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
+			return TextureFlush::CallTarget(bytes, site);
+		}
+	}
+
+	bool Install()
+	{
+		if (gateOn) {
+			return true;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < CALL_STUB * STUBS) {
+			REX::WARN("Save: no room for the save gate ({} bytes free); a save made while down is not refused", trampoline.free_size());
+			return false;
+		}
+		// Every call where 1.11.240 has it, or none goes in: a save of the wrong kind let through, or one refused that should
+		// not be, is worse than no gate.
+		struct Site
+		{
+			const REL::ID&   function;
+			std::size_t      call;
+			std::uintptr_t   target;
+			std::string_view what;
+		};
+		const auto                saveGame = SAVE_GAME.address();
+		const std::array<Site, 9> sites{ { { SAVE_GAME, SAVE_GAME_ASKS, SAVING_ALLOWED.address(), "SaveGame's ask of IsSavingAllowed" },
+			{ SAVE_TASKS, AUTOSAVE_COMMIT, saveGame, "the update's autosave" }, { SAVE_TASKS, QUICKSAVE_COMMIT, saveGame, "the update's quicksave" },
+			{ SAVE_TASKS, SAVE_AND_QUIT, saveGame, "the update's save and quit" }, { SAVE_TASKS, SAVE_AND_QUIT_DESKTOP, saveGame, "the update's save and quit to the desktop" },
+			{ SAVE_TASKS, EXIT_NAME, FIXED_ASSIGN.address(), "save and quit's record of its name" },
+			{ SAVE_TASKS, EXIT_NAME_DESKTOP, FIXED_ASSIGN.address(), "save and quit to the desktop's record of its name" },
+			{ QUICKSAVE_NOW, QUICKSAVE_NOW_SAVES, saveGame, "the quicksave made at once" }, { AUTOSAVE_NOW, AUTOSAVE_NOW_SAVES, saveGame, "the autosave made at once" } } };
+		for (const auto& site : sites) {
+			if (CallAt(site.function, site.call) != site.target) {
+				REX::WARN("Save: {} is not where 1.11.240 has it (+{:X}+{:X}, another plugin's patch?); no save gate: a save made while down is not refused", site.what,
+					site.function.offset(), site.call);
+				return false;
+			}
+		}
+		const auto tasks = SAVE_TASKS.address();
+		originalAllowed = reinterpret_cast<AllowedFn>(trampoline.write_call<5>(saveGame + SAVE_GAME_ASKS, &GateAsk));
+		originalSaveGame = reinterpret_cast<SaveGameFn>(trampoline.write_call<5>(tasks + AUTOSAVE_COMMIT, &SaveAs<SaveKind::kAutosave>));
+		trampoline.write_call<5>(AUTOSAVE_NOW.address() + AUTOSAVE_NOW_SAVES, &SaveAs<SaveKind::kAutosave>);
+		trampoline.write_call<5>(tasks + QUICKSAVE_COMMIT, &SaveAs<SaveKind::kQuicksave>);
+		trampoline.write_call<5>(QUICKSAVE_NOW.address() + QUICKSAVE_NOW_SAVES, &SaveAs<SaveKind::kQuicksave>);
+		trampoline.write_call<5>(tasks + SAVE_AND_QUIT, &SaveAs<SaveKind::kExitSave>);
+		trampoline.write_call<5>(tasks + SAVE_AND_QUIT_DESKTOP, &SaveAs<SaveKind::kExitSave>);
+		originalAssign = reinterpret_cast<AssignFn>(trampoline.write_call<5>(tasks + EXIT_NAME, &KeepExitName));
+		trampoline.write_call<5>(tasks + EXIT_NAME_DESKTOP, &KeepExitName);
+		gateOn = true;
+		REX::INFO("Save: the save gate is in (SaveGame +{:X}+{:X}; the saves' callers at +{:X}, +{:X} and +{:X}): while the player is down, no save but the host's bSaveOnDown's",
+			SAVE_GAME.offset(), SAVE_GAME_ASKS, SAVE_TASKS.offset(), QUICKSAVE_NOW.offset(), AUTOSAVE_NOW.offset());
+		return true;
 	}
 
 	void AfterTeleport()
@@ -250,7 +426,8 @@ namespace AutoSave
 	void OnWentDown(bool a_rule)
 	{
 		// No travel autosave of a downed player: one held and not begun is taken back. With the host's rule, the autosave
-		// on going down is asked for just after (a save made while down loads fine: Downed stands the player up).
+		// on going down is asked for just after (a save made while down loads fine: Downed stands the player up), and it is
+		// the one save the gate lets through while they are down (GateAsk).
 		TakeBack("the player went down");
 		if (a_rule) {
 			Ask(Why::kDown, { .survival = Survival(), .saveOnDown = true, .down = true, .dead = Dead() });
@@ -284,8 +461,12 @@ namespace AutoSave
 			tookBackDead = false;
 			deadUntold = 0;
 		}
+		const bool       holds = Downed::HoldsSaves();
 		std::unique_lock l{ lock };
 		const auto       missed = book.Unanswered(Clock::now());
+		if (!holds) {
+			hold.Revoke();  // up again: the rule's autosave of that down, never made, is not one of the next down's
+		}
 		l.unlock();
 		if (missed != Why::kNone) {
 			REX::WARN("Save: the game made no autosave in {} s for the one asked for {} ({}; the game's queued save tasks {:08X})",
@@ -325,6 +506,7 @@ namespace AutoSave
 	std::string Describe()
 	{
 		std::scoped_lock l{ lock };
-		return std::format("autosaves: asked={} made={} unanswered={} tooSoon={}", book.asks, book.made, book.unanswered, book.tooSoon);
+		return std::format("autosaves: asked={} made={} unanswered={} tooSoon={} | saveGate={} refusedWhileDown={} downSavesLetThrough={} downSaveGranted={}", book.asks, book.made,
+			book.unanswered, book.tooSoon, gateOn ? "on" : "off", hold.refused, hold.letThrough, hold.Granted());
 	}
 }

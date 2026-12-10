@@ -150,6 +150,7 @@ down.cooldown = Vous venez d'être relevé : pendant {n} s, un coup mortel vous 
 down.cant_help_fighting = Impossible de relever {player} pendant un combat
 down.bleed_out_loads_save = Si personne ne vous relève dans les {n} s, vous mourez et le jeu charge votre dernière sauvegarde
 down.death_loads_save = Si vous mourez, le jeu charge votre dernière sauvegarde
+down.no_save = Vous ne pouvez pas sauvegarder tant que vous êtes à terre
 
 rules.host = Règles de l'hôte : {rules}
 rules.revive_off = pas de relevé, un coup mortel tue

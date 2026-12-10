@@ -33,7 +33,15 @@ namespace Downed
 
 		bool              essential = false;  // we made the player's character essential
 		DownRules::Self   self;
+		// self.HoldsSaves() as of its last change, for the save gate (AutoSave), which the engine's SaveGame asks on its own
+		// thread: set after every change of self's phase (Frame, ApplyRevive, OnGameLoaded).
+		std::atomic<bool> holdsSaves{ false };
 		DownRules::Helper helper;
+
+		void PublishHold()
+		{
+			holdsSaves.store(self.HoldsSaves(), std::memory_order_release);
+		}
 		std::set<std::uint32_t> farDownTold;  // friends down whose stand-in was logged out of help range, this down (HelpFriends)
 		std::set<std::uint32_t> farHelpLogged;  // friends a help-up from far away was ignored from (ApplyRevive), logged once each
 		Clock::time_point giveUpHeldSince{};
@@ -1035,6 +1043,7 @@ namespace Downed
 			.keptEssential = essentialOverride == DownRules::EssentialOverride::kEssential,
 			.gameDownTime = essentialOverride == DownRules::EssentialOverride::kEssential ? GameDownTime() : DownRules::GAME_DOWN_TIME };
 		const auto step = self.Frame(facts, now);
+		PublishHold();  // before Apply: going down asks for the rule's autosave there (AutoSave::OnWentDown)
 		// The view the player has while up and out of any down, for a camera loop (FixCamera) to go back to.
 		if (const auto camera = !afterDown && !facts.down ? RE::PlayerCamera::GetSingleton() : nullptr; camera && camera->currentState) {
 			const auto current = camera->currentState.get();
@@ -1104,6 +1113,11 @@ namespace Downed
 		return self.IsDown();
 	}
 
+	bool HoldsSaves()
+	{
+		return holdsSaves.load(std::memory_order_acquire);
+	}
+
 	bool WaitsForHelp()
 	{
 		return self.WaitsForHelp();
@@ -1134,6 +1148,7 @@ namespace Downed
 		if (!self.Revive(now)) {
 			return;
 		}
+		PublishHold();
 		const auto name = RemotePlayers::NameOf(a_revive.playerId);
 		REX::INFO("Downed: helped up by player {}", a_revive.playerId);
 		Hud::Notify(Text::Format("down.helped_you", { { "player", name.empty() ? Text::Get("party.a_friend") : name } }));
@@ -1203,6 +1218,7 @@ namespace Downed
 			SetEssential(player, true);
 			REX::INFO("Downed: loaded a save with the player down; getting them up");
 		}
+		PublishHold();
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()

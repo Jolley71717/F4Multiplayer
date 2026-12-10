@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 122 and seed -8205930341063935940 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2879] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 22 and seed -3159165561139301613 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2643] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,11 +12,11 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 06:16:37)
+Starting... (2026-12-10 07:23:51)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:37.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 07:23:52.
 Error: Invariant Attributed is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -33,11 +33,11 @@ State 1: <Initial predicate>
 /\ asked = "none"
 /\ landing = "none"
 /\ survival = FALSE
-/\ travelMem = TRUE
+/\ travelMem = FALSE
 /\ deaths = 0
 /\ playerSaves = 0
 /\ teleports = 0
-/\ travelFile = TRUE
+/\ travelFile = FALSE
 /\ life = "up"
 /\ gameSaves = 0
 /\ bit = FALSE
@@ -47,17 +47,17 @@ State 1: <Initial predicate>
 /\ bitFrom = {}
 /\ askBad = FALSE
 
-State 2: <WentDown line 200, col 5 to line 208, col 125 of module AutoSave>
+State 2: <WentDown line 203, col 5 to line 211, col 125 of module AutoSave>
 /\ asked = "down"
 /\ life = "down"
 /\ bit = TRUE
 /\ downs = 1
 /\ bitFrom = {"down"}
 
-State 3: <Tick line 169, col 5 to line 171, col 76 of module AutoSave>
+State 3: <Tick line 172, col 5 to line 174, col 76 of module AutoSave>
 /\ now = 1
 
-State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
+State 4: <EngineSave line 320, col 5 to line 328, col 84 of module AutoSave>
 /\ lastSave = 1
 /\ lastBegun = [ life |-> "down",
   kind |-> "auto",
@@ -71,11 +71,11 @@ State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
 /\ asked = "none"
 /\ landing = "none"
 /\ survival = FALSE
-/\ travelMem = TRUE
+/\ travelMem = FALSE
 /\ deaths = 0
 /\ playerSaves = 0
 /\ teleports = 0
-/\ travelFile = TRUE
+/\ travelFile = FALSE
 /\ life = "down"
 /\ gameSaves = 0
 /\ bit = FALSE
@@ -85,7 +85,7 @@ State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
 /\ bitFrom = {}
 /\ askBad = FALSE
 
-1794 states generated, 798 distinct states found, 568 states left on queue.
+1055 states generated, 505 distinct states found, 373 states left on queue.
 The depth of the complete state graph search is 4.
-The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 7 and the 95th percentile is 7).
-Finished in 00s at (2026-12-10 06:16:37)
+The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 7 and the 95th percentile is 7).
+Finished in 00s at (2026-12-10 07:23:52)

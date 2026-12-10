@@ -148,6 +148,7 @@ down.cooldown = Dopiero co ktoś pomógł ci wstać: przez {n} s śmiertelny cio
 down.cant_help_fighting = Podczas walki nie możesz podnieść gracza {player}
 down.bleed_out_loads_save = Jeśli nikt nie pomoże ci wstać w ciągu {n} s, zginiesz, a gra wczyta twój ostatni zapis
 down.death_loads_save = Jeśli zginiesz, gra wczyta twój ostatni zapis
+down.no_save = Nie możesz zapisać gry, gdy jesteś powalony
 
 rules.host = Zasady hosta: {rules}
 rules.revive_off = bez podnoszenia, śmiertelny cios zabija

@@ -270,8 +270,8 @@ AutoSave_Calm.cfg                 AutoSave     5   pass
 AutoSave_CalmSaves.cfg            AutoSave     5   pass
 AutoSave_Late.cfg                 AutoSave     2   violates Attributed
 AutoSave_Quick.cfg                AutoSave     2   violates GapAfterAny
-AutoSave_DownMenu.cfg             AutoSave     2   violates DownSaveByRule
-AutoSave_DownQuick.cfg            AutoSave     2   violates DownSaveByRule
+AutoSave_DownMenu.cfg             AutoSave     5   pass
+AutoSave_DownQuick.cfg            AutoSave     5   pass
 AutoSave_DeadFrame.cfg            AutoSave     2   violates NoSaveOfDead
 AutoSave_FileOnly.cfg             AutoSave     2   violates NoForbiddenAsk
 AutoSave_FixAttribute.cfg         AutoSave     5   pass

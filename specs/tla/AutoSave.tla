@@ -14,7 +14,9 @@
 (* its next chance (one bit in BGSSaveLoadManager::queuedTasks, the game's  *)
 (* own autosaves share it), which may be later: in a fight, say. The mod   *)
 (* takes that bit back when the player goes down, bleeds out, and every    *)
-(* frame while dead.                                                        *)
+(* frame while dead. While the player is down the save gate refuses every *)
+(* save but the rule's own autosave (AutoSaveRules::SaveGate, AutoSave.cpp  *)
+(* GateAsk, inside the engine's SaveGame).                                  *)
 (*                                                                          *)
 (* The game's own autosaves (the timed one on opening the Pip-Boy or the   *)
 (* pause menu, sleep and wait, load doors and fast travel) and the         *)
@@ -46,7 +48,8 @@ CONSTANTS
     SetIni,          \* TRUE: a console setini may turn bSaveOnTravel off in the game's memory only (the rig does)
     MenuWhileDown,   \* TRUE: the game may ask for its own autosave while the player is down (the pause menu, the Pip-Boy)
     EngineSavesDead, \* TRUE: the engine may begin an autosave it holds in the frame the player died, before the plugin's frame
-    Fixes            \* suggested fixes (README): a subset of {"attribute", "settled", "downhold", "deathevent"}; {} is the code
+    Fixes            \* suggested fixes (README): a subset of {"attribute", "settled", "deathevent"}; {} is the code (the old "downhold"
+                     \* is the code now: the save gate)
 
 ASSUME Answer < Gap
 
@@ -280,12 +283,12 @@ Frame ==
 \* The game's own saves, and the engine making the autosave it holds.
 
 \* The game asks for an autosave of its own (the timed one as the Pip-Boy or the pause menu opens, sleep or wait, a load door
-\* or fast travel): the same bit. Of a player who is down only through a menu (MenuWhileDown); with fix "downhold" the
-\* plugin keeps saving off while the player is down, but for the rule's own autosave.
+\* or fast travel): the same bit. Of a player who is down only through a menu (MenuWhileDown); the save gate refuses its
+\* save then (EngineSave), unless it rides with the rule's own.
 GameAuto ==
     /\ gameSaves < MaxGameSaves
     /\ \/ life = "up"
-       \/ life = "down" /\ MenuWhileDown /\ "downhold" \notin Fixes
+       \/ life = "down" /\ MenuWhileDown
     /\ gameSaves' = gameSaves + 1
     /\ bit' = TRUE
     /\ bitFrom' = bitFrom \cup {"game"}
@@ -293,27 +296,33 @@ GameAuto ==
 
 \* The player saves (a quicksave, or the menu's Save): it begins at once, beside the autosave the engine holds. Book::Began
 \* forgets the request (with fix "attribute" a player's save leaves it). With fix "settled" an autosave the engine still
-\* holds is taken back as any save begins: the save just made is the newest. A player who is down can save (F5, the pause
-\* menu); with fix "downhold" saving is off while down.
+\* holds is taken back as any save begins: the save just made is the newest. A player who is down may try (F5, the pause
+\* menu, the console): the save gate refuses it (AutoSave.cpp GateAsk: SaveGame makes nothing), and nothing else changes.
 PlayerSave ==
     /\ playerSaves < MaxPlayerSaves /\ life # "dead"
-    /\ life = "down" => "downhold" \notin Fixes
     /\ playerSaves' = playerSaves + 1
-    /\ Begin("player", {})
-    /\ IF "settled" \in Fixes /\ bit
-         THEN /\ bit' = FALSE /\ bitFrom' = {}
-              /\ asked' = "none"
-         ELSE /\ UNCHANGED <<bit, bitFrom>>
-              /\ asked' = IF "attribute" \in Fixes THEN asked ELSE "none"
+    /\ IF life = "down"
+         THEN UNCHANGED <<Book, Engine>>
+         ELSE /\ Begin("player", {})
+              /\ IF "settled" \in Fixes /\ bit
+                   THEN /\ bit' = FALSE /\ bitFrom' = {}
+                        /\ asked' = "none"
+                   ELSE /\ UNCHANGED <<bit, bitFrom>>
+                        /\ asked' = IF "attribute" \in Fixes THEN asked ELSE "none"
     /\ UNCHANGED <<now, life, combat, Settings, landing, askedAt, askBad, teleports, downs, deaths, gameSaves>>
 
 \* The engine makes the autosave it holds, at its next chance: out of a fight. A dead player's only with EngineSavesDead (the
-\* engine's own checks are not known; the plugin's comments assume it may).
+\* engine's own checks are not known; the plugin's comments assume it may). Of a player who is down, the save gate lets
+\* through only the rule's own (AutoSave.cpp GateAsk: SaveHold's grant, given when the rule's is asked for, taken back with
+\* the bit, used by the first autosave let through); any other it refuses, and the engine drops the queued task with it
+\* (the save manager's update clears its tasks after a commit SaveGame refused). The Book is told nothing then.
 EngineSave ==
     /\ bit /\ ~combat
     /\ life # "dead" \/ EngineSavesDead
-    /\ Begin("auto", bitFrom)
-    /\ asked' = "none"
+    /\ IF life = "down" /\ "down" \notin bitFrom
+         THEN UNCHANGED <<asked, askedAt, lastSave, lastOurs, lastBegun>>
+         ELSE /\ Begin("auto", bitFrom)
+              /\ asked' = "none"
     /\ bit' = FALSE
     /\ bitFrom' = {}
     /\ UNCHANGED <<now, life, combat, Settings, landing, askedAt, askBad, Counters>>
