@@ -49,6 +49,11 @@
 #                     landing snap 6 u. 2026-11-29: with the walk held, the engine's fall dropped the body 6-29 u under the
 #                     arc between our updates in a jump (StandInMove::Mode::kAll); glided, its height rounded the arc
 #                     (MotionDrive::Tuning::heightFromPath). A 30 Hz path itself cuts about 4 u off a landing's corner.
+#   Z  step ends  (builds with the fin columns, 61-68) over all its rows: its character controller's physics step ends
+#             (bhkCharacterMoveFinishEvent: the controller's place handed to the actor), how many kept the height it was at
+#             (game/StandInMove.h KeepsHeight, puppetdrive height ours), on how many rows a step would have dropped it over
+#             half a unit (the controller falling under where we put it: in a jump, off a rim) and how far, and on how many
+#             the write did drop it. No bar: with height ours, "the write dropped it" should be near none in a jump.
 #   G  gait   (builds with the moveMode and gait columns) moving frames by the friend's sent speed (their legs': walk-pace
 #             under 150 u/s, run-pace over 175, Gait::WALK_PACE and RUN_PACE) against the gait its graph was told (Gait.h),
 #             and the moveMode bits the friend's game sent: a walk-pace frame told run is a friend walking played as a slow
@@ -140,6 +145,12 @@ who == "sme" {
 	} else if (NF >= 56) Plw = ""
 	if (NF >= 37) { Ea[n] = $34; Ep[n] = $35; Eh[n] = $37; engcols = 1 }
 	if (NF >= 39) { Ez[n] = $38; Ezp[n] = $39; engz = 1 }
+	# Z: its controller's step ends since the update before (bhkCharacterMoveFinishEvent, StandInMove::KeepsHeight)
+	if (NF >= 68) {
+		Zrows++; Zcalls += $61; Zkept += $62; if ($68 == 1) Zours++
+		if ($61 > 0 && $66 > 0.5) { Zd++; Zdsum += $66; if ($66 > Zdmax) Zdmax = $66; if ($62 > 0) Zdk++ }
+		if ($61 > 0) { zl = $63 - $65; if (zl > 0.5) { Zl++; if (zl > Zlmax) Zlmax = zl } }
+	}
 	# G: the gait its graph was told against its friend's pace (the sent speed, their own legs') and moveMode bits; F: how its facing
 	# (the heading our update gave) turns frame to frame
 	if (NF >= 41 && $7 > 25) {
@@ -235,6 +246,8 @@ END {
 	}
 	drawn()
 	vertical()
+	if (Zrows) printf "  Z controller step ends: %d over %d rows, %d kept their height (height ours on %d rows) | a step would drop it over 0.5 u on %d rows (mean %.1f, max %.1f u), kept on %d | the write dropped it over 0.5 u on %d rows (max %.1f u)\n", \
+		Zcalls, Zrows, Zkept, Zours, Zd, Zd ? Zdsum / Zd : 0, Zdmax, Zdk, Zl, Zlmax
 	gaitfacing()
 	legs()
 }

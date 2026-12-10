@@ -87,6 +87,11 @@ namespace Puppets
 	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
 	void SetEngineMove(StandInMove::Mode a_mode);
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
+	// Whether a puppet the engine's walk is held from keeps the height our update put it at when its character controller's
+	// physics step ends, where StandInMove::KeepsHeight says so (true, the default), or takes the controller's as before (its
+	// fall in a jump, off a rim). Dev: puppetdrive height ours|engine. Any thread.
+	void SetHeightOurs(bool a_ours);
+	[[nodiscard]] bool HeightOurs();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
 	// The actor's movement step hooked at its one call (+C66160 -> +C66910), after its bytes are checked; at load, before
@@ -252,6 +257,11 @@ namespace Puppets
 		// units: against engine.askedX/askedY, what was asked of the movement call. 0 on any other row.
 		float         realX = 0.0f;
 		float         realY = 0.0f;
+		// Its character controller's step ends since our last update (bhkCharacterMoveFinishEvent, StandInMove::Finish): how
+		// many and how many kept the height it was at, the last one's height before its write, the controller's, and after;
+		// the most a step would have taken it down; the controller's state then. heightOurs: puppetdrive height ours was on.
+		StandInMove::Finish finish;
+		bool          heightOurs = false;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

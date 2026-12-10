@@ -315,6 +315,24 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  `air`, `all` and `hold` all left a jump about as jittery (z off the friend's 2.0-2.8 u mean, 7-9 u p95, 5-10% z
+  back-steps), and the probe said why: the movement call's vertical part was 0.00 on every row, asked and applied, while
+  the body still dropped 3-5 u between two of our updates 7 ms apart as its friend rose. The fall is the character
+  controller's own. Our update puts the body and its controller, not the controller's velocity or state, so a controller
+  off the ground keeps falling, faster each physics step, and the step's end hands the actor where it fell to: the
+  controller's `bhkCharacterMoveFinishEvent` reaches Actor's sink (Actor+0x150, 0x140CAC7D0), which gives the event's x,
+  y and z to 0x140E1C7F0 and so to `TESObjectREFR::SetLocationOnReference` (src/game/StandInMove.h has the code read).
+  Its state-change sink only performs the fall and land actions. So Puppets hooks that sink (slot 1 of its vtable, after
+  checking the vtable, the sink's head, its one use of the event and the write-back's reads byte for byte; else it is left
+  alone and logged), and a puppet the walk is held from keeps the height our update put it at as a step ends, by the
+  event's z replaced with its own, as the engine itself does for actors on one list of its own
+  (`StandInMove::KeepsHeight`, game-free, tested): with `all` always, with `air` while its friend is in the air, and held
+  on the ground (`air`, `hold`) when the controller is off the ground (a rim or ledge edge our capsule slips off while
+  the friend stands) and would take it down under where we put it. A step up, or a controller on the ground following a
+  slope, is our footing still. Furniture, its own AI's turn, a dead mirror and every other actor keep the engine's. The
+  controller's velocity and state are left alone. `puppetdrive height ours|engine` turns it on (the default) and off
+  live; the probe's `finCalls finKept finWas finStep finAfter finDrop finState height` columns give each update's step
+  ends with the height before and after the controller's step, and jitter.awk's Z line sums them. Not yet measured on the rig.
   **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
   until the rig compares it with the glide above; players can turn it on as *[beta] New movement for other players*,
   `bEngineMovement`, on the menu's Friends you see page, which switches it at once as the dev command does and is read at
@@ -393,10 +411,10 @@
   A placed frame after one the engine moved glides on from where the engine left the body (EngineDrive::HandBack), not
   from where its step was aimed. With `move on` the steps go by the time the update runs (`clock frame` is ignored), so
   an engine frame and a placed one after it are on one clock.
-  For whoever merges the move-finish sink's height keeping (`StandInMove::Holds(putLast)` in that sink) with this:
+  The move-finish sink's height keeping above (`StandInMove::Holds(putLast)` in that sink) leaves the engine's step alone:
   Actor_Move calls the sink inside the engine's step, before our update clears `putLast`, so the first engine-moved frame
   after a placed one would read as placed by us. Each puppet's `engineDrives` is set just before the engine's step is
-  called and cleared as it returns: the sink must leave the height of such a frame alone.
+  called and cleared as it returns, and the sink keeps no height while it is set.
   Its swim is the engine's as well: Actor::Update, which a puppet does not run (UpdateNoAI), is where the engine finds the
   water (+4CAE50, ID 2200268, the cell's water height against the actor's) and calls +CA5F90 (ID 2230399: sets or clears
   ActorState's move mode bit 0x400 and performs the swim start or stop action, returning at once when the bit already
