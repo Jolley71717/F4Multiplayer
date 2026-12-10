@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T01:37:56+00:00",
+ "updated": "2026-12-10T01:42:26+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -738,6 +738,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 458
+  },
+  {
+   "id": "3tnja",
+   "title": "Built-container gifts: scrapping a chest a player's second character built leaves its gifts hidden in the gone chest",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": "Found in review: a rare case where gifts in a scrapped chest built by a player's second character aren't put on the ground."
   },
   {
    "id": "3ukw",
@@ -1871,8 +1879,8 @@
    "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "In PR 827 with gifts in built containers; being brought up to date, then a review and a game test",
+   "stage": 3,
+   "note": "Done in a PR and reviewed, held for the 1.0 batch; a game test is next",
    "pr": 827
   },
   {
@@ -2012,8 +2020,8 @@
    "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "In PR 827 (gifts in built containers, with gifts on by default), held for the 1.0 batch. A duplicate PR 907 was closed.",
+   "stage": 3,
+   "note": "Done in a PR and reviewed, held for the 1.0 batch; a game test is next",
    "pr": 827
   },
   {
