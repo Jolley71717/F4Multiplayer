@@ -344,8 +344,10 @@ namespace RemotePlayers
 			if (DeferredDelete::See(watched, reinterpret_cast<std::uintptr_t>(root), a_now)) {
 				SayRebuildIn(a_grave.player, a_ref, watched, a_now, " (on its way out)");
 			}
+			// Its cell gone or going (not one on its way in): its state byte, read as the stand-in range check reads it.
 			const auto cell = a_ref->GetParentCell();
-			switch (DeferredDelete::Settled(watched, cell && cell->IsAttached(), a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
+			const bool cellLetGo = !cell || StandInRange::LetGo(static_cast<StandInRange::CellState>(std::to_underlying(cell->cellState)));
+			switch (DeferredDelete::Settled(watched, cellLetGo, a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
 			case DeferredDelete::Settle::kSettled:
 				return true;
 			case DeferredDelete::Settle::kCapped:

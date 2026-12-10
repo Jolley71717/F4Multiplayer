@@ -585,6 +585,34 @@ TEST("StandInDraw: walked more than MOVED_ON from where it began, what was tried
 	CHECK(Frame(other, elsewhere, t0 + 40s) == Then::kApart);
 }
 
+TEST("StandInDraw: moving on keeps the unseen wait running and a rebuild's \"shown again\"")
+{
+	// running while unseen, 200 units a second: across the MOVED_ON line every few seconds, still rebuilt after DRAW_WAIT
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 30s, [](auto a_t) { return FadedAt(Off(SPOT_A, 200.0f * static_cast<float>((a_t - t0) / 1s))); });
+		CHECK(run.rebuilds >= 1);
+		CHECK(!run.fresh.empty());
+	}
+	// only a rebuild in this spell, then moved on (said nothing), then seen: shown again, after the rebuild
+	{
+		Track track;
+		Placed(track);
+		Run run;
+		RunFor(run, track, t0, 7s, [](auto) { return FadedAt(SPOT_A); });
+		CHECK(run.rebuilds == 1);
+		CHECK(run.fresh.empty());
+		CHECK(Frame(track, FadedAt(Off(SPOT_A, 700.0f)), t0 + 7s) == Then::kNothing);  // nothing tried to forget: not said
+		auto seen = Seen();
+		seen.located = true;
+		seen.at = Off(SPOT_A, 700.0f);
+		CHECK(Frame(track, seen, t0 + 8s) == Then::kNothing);
+		CHECK(Frame(track, seen, t0 + 8s + SEEN_HOLD) == Then::kSeenAgain);
+	}
+}
+
 TEST("StandInDraw: a friend pacing across the MOVED_ON line, or between two fade spots, gets FRESH_MOST an hour, the cap said once an hour")
 {
 	// across the line: 650 units apart, 20 s each way, for three hours

@@ -128,6 +128,27 @@ namespace StandInRange
 		kAttached,
 	};
 
+	// A cell the engine is letting go of or has let go of (not loaded, unloading, loaded but not attached, detaching): nothing
+	// loads into it. One on its way in (loading its data, loading, attach queued, attaching) is not: its references' 3D may be
+	// queued.
+	constexpr bool LetGo(CellState a_state)
+	{
+		switch (a_state) {
+		case CellState::kNotLoaded:
+		case CellState::kUnloading:
+		case CellState::kLoaded:
+		case CellState::kDetaching:
+			return true;
+		case CellState::kLoadingData:
+		case CellState::kLoading:
+		case CellState::kAttachQueued:
+		case CellState::kAttaching:
+		case CellState::kAttached:
+			return false;
+		}
+		return false;
+	}
+
 	// A cell as ChooseLeft counts it.
 	constexpr Cell CellOf(bool a_interior, CellState a_state)
 	{

@@ -470,7 +470,8 @@
   `RETRY_AFTER` (60 s), not rebuilt first, so each retry is one placement. Once their own position (newest state, our space)
   is more than `MOVED_ON` (600 units) from where it was as the spell began, all that was tried is forgotten, said once with the
   distance, and the next spell is anchored where they are then: the engine fades actors out at spots, so a friend who walks on
-  gets a clean slate. So too once they are well apart from us (`APART`, 3000 units, beyond `NEAR` so a friend the watch acts
+  gets a clean slate. The unseen wait runs on through it (a friend running while unseen is not given a new wait every 600
+  units), and a rebuild done before it still gets its "shown again". So too once they are well apart from us (`APART`, 3000 units, beyond `NEAR` so a friend the watch acts
   on is never apart; or another space). Every fresh stand-in the watch places (placed again, plain, a retry) comes from one
   budget per friend, `FRESH_MOST` (10) in any hour, that nothing forgetting a spell refills, only a load or a new look from
   them: a friend pacing across the 600 line, or between two fade spots, would otherwise get a rebuild and a fresh stand-in or
@@ -484,8 +485,10 @@
   watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
   (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
   its root has stood `SETTLE` (1 s) unchanged; a 3D the engine dropped to nothing is waited for like a rebuild, and only one
-  that never had a 3D goes `MAX_WAIT` (15 s) after it was placed; a 3D gone with its cell (no parent cell, or one not
-  attached: after a door, a coc, a fast travel) is not waited for at all. It is hidden meanwhile, and the whole wait is capped at
+  that never had a 3D goes `MAX_WAIT` (15 s) after it was placed; a 3D gone with its cell (no parent cell, or one the engine
+  is letting go of or has let go of: not loaded, unloading, loaded but not attached, detaching; after a door, a coc, a fast
+  travel) is not waited for, unless a rebuild of ours is on its way (nothing shows a detach cancels a queued load). A cell on
+  its way in (loading, attach queued, attaching) keeps the wait. It is hidden meanwhile, and the whole wait is capped at
   `MAX_WAIT` from when it was buried (a rebuild that never comes, a 3D that keeps changing): a stand-in that goes at the cap
   with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's new root is logged as
   it comes (`rebuilt 3D came in: root=`, `rebuildsIn=`), to set against the `Drop3D:` lines. In 0.29.10 a stand-in asked

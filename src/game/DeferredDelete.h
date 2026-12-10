@@ -86,19 +86,17 @@ namespace DeferredDelete
 	// its 3D in and unchanged for SETTLE. One that never had a 3D goes MAX_WAIT after it was placed, as Safe says; a 3D that
 	// went to nothing (the engine dropped it to load another) is waited for like a rebuild. The whole wait is capped at
 	// MAX_WAIT from the burial, the only bound: a rebuild that never comes, or a 3D that keeps changing, does not keep it for ever.
-	// A 3D gone with its cell (a_cellDrawn: it has a parent cell and that cell is attached; not, after a door, a coc or a fast
-	// travel) is not waited for at all: nothing will load into a cell the engine has let go of, and the wait would only end at
-	// the cap and be said as one.
-	constexpr Settle Settled(const Root& a_root, bool a_cellDrawn, Root::Clock::time_point a_spawnedAt, Root::Clock::time_point a_buriedAt, Root::Clock::time_point a_now)
+	// A 3D gone with its cell (a_cellLetGo: no parent cell, or one the engine is letting go of or has let go of, as after a door,
+	// a coc or a fast travel; StandInRange::LetGo) is not waited for: nothing loads into such a cell, and the wait would only end
+	// at the cap and be said as one. Not while a rebuild of ours is on its way: nothing shows a detach cancels a queued load, and
+	// a 3D gone to nothing during one is the new one still coming. A cell on its way in keeps the wait: its 3D may be queued.
+	constexpr Settle Settled(const Root& a_root, bool a_cellLetGo, Root::Clock::time_point a_spawnedAt, Root::Clock::time_point a_buriedAt, Root::Clock::time_point a_now)
 	{
-		if (a_root.root == 0 && a_root.had3D && !a_cellDrawn) {
-			return Settle::kSettled;
-		}
 		bool settled = false;
 		if (RebuildPending(a_root, a_now)) {
 			settled = false;
 		} else if (a_root.root == 0) {
-			settled = !a_root.had3D && a_now - a_spawnedAt >= MAX_WAIT;
+			settled = a_root.had3D ? a_cellLetGo : a_now - a_spawnedAt >= MAX_WAIT;
 		} else {
 			settled = a_now - a_root.since >= SETTLE;
 		}

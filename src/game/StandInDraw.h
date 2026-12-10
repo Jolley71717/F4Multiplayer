@@ -308,13 +308,13 @@ namespace StandInDraw
 			return Then::kApart;
 		}
 		// Moved on from where the spell began: forgotten (said only when fresh stand-ins were tried), and the next spell begins
-		// where they are then.
+		// where they are now. The unseen wait runs on (a friend running while unseen is not given a new wait every MOVED_ON),
+		// and what was done is still owed its "shown again" (a rebuild, say).
 		if (a_facts.located && a_track.spotSet && Distance2(a_facts.at, a_track.spot) > MOVED_ON * MOVED_ON) {
 			const bool tried = a_track.replaces > 0 || a_track.gaveUp;
 			Forget(a_track);
-			a_track.acted = false;
-			a_track.unseen = false;
-			a_track.seeing = false;
+			a_track.spotSet = true;
+			a_track.spot = a_facts.at;
 			return tried ? Then::kMovedOn : Then::kNothing;
 		}
 		if (!a_facts.wanted || (a_facts.placed && a_facts.busy)) {
