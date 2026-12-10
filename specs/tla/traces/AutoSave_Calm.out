@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 36 and seed 1940330987011482343 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2515] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 91 and seed 6721156908060165463 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2704] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,18 +12,18 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 05:27:34)
+Starting... (2026-12-10 06:16:13)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 05:27:35.
-Progress(13) at 2026-12-10 05:27:38: 1,148,498 states generated (1,148,498 s/min), 236,633 distinct states found (236,633 ds/min), 60,478 states left on queue.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:14.
+Progress(12) at 2026-12-10 06:16:17: 728,513 states generated (728,513 s/min), 162,141 distinct states found (162,141 ds/min), 54,448 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 3.6E-8
-  based on the actual fingerprints:  val = 2.4E-9
+  based on the actual fingerprints:  val = 1.2E-6
 2165381 states generated, 367002 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 20.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 11 and the 95th percentile is 3).
-Finished in 06s at (2026-12-10 05:27:39)
+Finished in 07s at (2026-12-10 06:16:19)

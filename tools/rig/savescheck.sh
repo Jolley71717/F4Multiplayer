@@ -2,34 +2,36 @@
 # savescheck.sh <backup folder> [file...] | selftest
 #
 # A rig run's saves, checked against the TLA+ model of the rig's save guard (specs/tla/RigSaves.tla; specs/tla/README.md,
-# "RigSaves: checking a real run") from what the run left behind. Read only: it writes nothing anywhere.
+# "RigSaves: checking a real run") from what the run left behind. A check only reads (the backup, the run's output, the
+# logs) and writes nothing; the selftest makes a temp folder of made-up backups, removed as it exits.
 #   <backup folder>  $STAGE/backup/<name> as backup.sh save made it (the saves backup of pull request 914): for each machine m
 #                    (host, vm) m-saves.list (every save in its Saves folder at the backup: name TAB size TAB time),
 #                    m-saves.sha256 (each slot file's sha256 and name) and m-saves/ (the copies), and m-saves.check (the folder
 #                    as backup.sh check or restore last listed it: name TAB size TAB time TAB sha256, the hash only of a slot)
 #   file...          what else the run left: its output with backup.sh restore's lines ("saves vm: moved ...", "put back ...")
-#                    and rig_autosave_off's ("autosaves off in the vm game's memory ..."), and each game's plugin log
-#                    (F4Multiplayer.log: name it host*.log or vm*.log, or put it in a folder named host or vm)
+#                    and the steps' ("the host's save f4mpencf removed"), and each game's plugin log (F4Multiplayer.log: name
+#                    it host*.log or vm*.log, or put it in a folder named host or vm)
 # What it checks, by the model's invariants:
 #   NoLossWithoutCopy   each slot file of the list has a byte-identical copy in the backup; each save of the list that the last
 #                       check found missing or changed has one (a save that is no slot, the rig's own console saves among them,
 #                       has none: said, and a failure)
-#   HostUntouchedByRig  each save new, changed or missing in the host's folder at the last check: said (the host's folder is the
-#                       user's own; the rig only reads it)
-#   NewKept             restore moved and never deleted: each "moved" names a slot file; a line that deleted or removed a save
-#                       is a failure
-#   GuardTruthful       a game whose plugin read bSaveOnTravel on, in a run whose guard said that game's autosaves are off
+#   HostUntouchedByRig  each save new, changed or missing in the host's folder at the last check, and each a step deleted there:
+#                       said (the host's folder is the user's own; the rig should only read it)
+#   NewKept             restore moved and never deleted: each "moved" names a slot file; a line that deleted a save is a failure
+#   GuardTruthful       in a plugin log, "Save: the game's travel autosave setting is on" after the guard's
+#                       `DevCommands: console setini "bSaveOnTravel..." 0` (and no setini of it to 1 between): the setini did not
+#                       reach the setting, a failure. Read on before the guard's setini is only said.
 #   saves begun         each save a plugin log says began ("Save: <save> begins (<whose>)"); the host's are said as writes into
 #                       the user's folder
-# Exit 0: every save the backup listed is as it was or has its copy; 1: a save lost or written over with no copy, or restore
-# deleted one; 2: usage, or a backup folder with no saves lists (made before pull request 914).
+# Exit 0: every save the backup listed is as it was or has its copy; 1: a save lost or written over with no copy, restore
+# deleted one, or the guard's off did not hold; 2: usage, or a backup folder with no saves lists (made before pull request 914).
 
 is_slot() { local n=${1,,}; [[ $n =~ ^(autosave|quicksave).*\.(fos|f4se)$ ]]; }   # backup.sh's
 when() { date -d "@$1" '+%F %T' 2>/dev/null || echo "$1"; }
 
 # check_backup <folder> [file...]: the checks above, one line a finding, then the verdict; returns the exit code
 check_backup() {
-	local B=$1 bad=0 m n s t h c line who f l
+	local B=$1 bad=0 m n s t h c line who f l offAt ln
 	shift
 	[ -f "$B/host-saves.list" ] && [ -f "$B/vm-saves.list" ] || { echo "savescheck: $B has no saves lists (host-saves.list, vm-saves.list): not a saves backup"; return 2; }
 	for m in host vm; do
@@ -63,23 +65,28 @@ check_backup() {
 			END { for (n in os) if (!(n in seen)) print "MISSING", n, os[n], ot[n] }' "$B/$m-saves.list" "$B/$m-saves.sha256" "$B/$m-saves.check" | LC_ALL=C sort -t$'\t' -k2,2)
 	done
 	# the run's output and the plugin logs
-	local saidoff=""
 	for f in "$@"; do
 		[ -f "$f" ] || { echo "savescheck: no file $f"; continue; }
 		who=""
 		case "$(basename "$f")" in host*) who=host ;; vm*) who=vm ;; esac
 		case "$(basename "$(dirname "$f")")" in host) who=host ;; vm) who=vm ;; esac
+		offAt=""; ln=0
 		while IFS= read -r l; do
-			l=${l%$'\r'}
+			l=${l%$'\r'}; ln=$((ln + 1))
 			case "$l" in
 			*"saves vm: moved "*)
 				n=${l#*saves vm: moved }; n=${n%% into *}
 				is_slot "$n" || { echo "NewKept: restore moved $n, which is no slot file"; bad=1; } ;;
 			*"saves vm: could not move "*) echo "saves vm: restore $(sed -E 's/.*saves vm: //' <<<"$l")" ;;
-			*"autosaves off in the host game's memory"*) saidoff="$saidoff host" ;;
-			*"autosaves off in the vm game's memory"*) saidoff="$saidoff vm" ;;
+			*"'s save "*" removed"*) echo "saves: a step deleted its own save: ${l##*: }"
+				[[ $l == *"the host's save "* ]] && echo "HostUntouchedByRig: a step deleted a save in the host's folder: ${l##*: }" ;;
+			# the guard's setini as the game's dev channel ran it, in the same plugin log: the order of the lines is the order
+			*"DevCommands: console setini \"bSaveOnTravel"*)
+				case "$l" in *'" 0') offAt=$ln ;; *) offAt="" ;; esac ;;
 			*"Save: the game's travel autosave setting is on"*)
-				[ -n "$who" ] && echo "saves $who: the plugin read bSaveOnTravel on ($(basename "$f"))" && echo "$who" >> "${T_ON:-/dev/null}" ;;
+				if [ -n "$offAt" ]; then
+					echo "GuardTruthful: ${who:-?} $(basename "$f") line $ln: the plugin read bSaveOnTravel on after the guard's setini turned it off (line $offAt): the setini did not reach it"; bad=1
+				else echo "saves ${who:-?}: the plugin read bSaveOnTravel on ($(basename "$f") line $ln, no setini of it before)"; fi ;;
 			*"Save: "*" begins ("*)
 				n=$(sed -E 's/.*Save: (.*) begins \((.*)\).*/\1, \2/' <<<"$l")
 				if [ "$who" = host ]; then echo "HostUntouchedByRig: the host's game began a save, into the user's folder: $n"
@@ -88,14 +95,8 @@ check_backup() {
 			case "$l" in *"saves vm: "*"deleted"* | *"saves vm: "*"removed"* | *"Remove-Item"*"Saves"*) echo "NewKept: a save was deleted: $l"; bad=1 ;; esac
 		done < "$f"
 	done
-	# GuardTruthful: the plugin read the travel setting on in a game the guard said it had turned off
-	if [ -n "${T_ON:-}" ] && [ -f "$T_ON" ]; then
-		for who in $(sort -u "$T_ON"); do
-			[[ " $saidoff " == *" $who "* ]] && echo "GuardTruthful: the guard said the $who game's autosaves are off, and its plugin read bSaveOnTravel on: if the plugin's line came after the guard's, a setini found no setting"
-		done
-	fi
 	if [ $bad = 0 ]; then echo "savescheck: pass: every save the backup listed is as it was, or has a byte-identical copy in $B"
-	else echo "savescheck: FAIL: a save above was lost or written over with no copy in the backup"; fi
+	else echo "savescheck: FAIL: a save above was lost or written over with no copy in the backup, or the guard's off was not so"; fi
 	return $bad
 }
 
@@ -135,14 +136,26 @@ if [ "$1" = selftest ]; then
 	# restore's lines, the guard's and the plugins'
 	mkdir -p "$S/logs/host" "$S/logs/vm"
 	printf '%s\n' "autosaves off in the vm game's memory (console setini, no ini file written): bSaveOnTravel:MAIN=0 bSaveOnTravel=0" \
-		'saves vm: moved Autosave1_N.fos into C:\F4MP\rig-x-saves (made by the run, or changed by it)' 'saves vm: put back Autosave3_A.fos from the backup' > "$S/logs/run.txt"
-	printf '%s\n' "[info] Save: the game's travel autosave setting is on, from the game's settings" "[info] Save: Autosave1 (Concord, 2026-12-09 21:00:00) begins (the player's or the game's)" > "$S/logs/vm/F4Multiplayer.log"
+		'saves vm: moved Autosave1_N.fos into C:\F4MP\rig-x-saves (made by the run, or changed by it)' 'saves vm: put back Autosave3_A.fos from the backup' \
+		"encounter-fight: the host's save f4mpencf removed" > "$S/logs/run.txt"
+	# the VM's game read the setting on before the guard's setini (fine), then saved
+	printf '%s\n' "[info] Save: the game's travel autosave setting is on, from the game's settings" '[info] DevCommands: console setini "bSaveOnTravel:MAIN" 0' \
+		'[info] DevCommands: console setini "bSaveOnTravel" 0' "[info] Save: Autosave1 (Concord, 2026-12-09 21:00:00) begins (the player's or the game's)" > "$S/logs/vm/F4Multiplayer.log"
 	printf '%s\n' "[info] Save: f4mpchurn begins (the player's or the game's)" > "$S/logs/host/F4Multiplayer.log"
-	T_ON="$S/on"; out=$(check_backup "$S/ok" "$S/logs/run.txt" "$S/logs/vm/F4Multiplayer.log" "$S/logs/host/F4Multiplayer.log"); rc=$?; unset T_ON
-	expect "restore's move of a slot is fine" "$rc" '^0$'
+	out=$(check_backup "$S/ok" "$S/logs/run.txt" "$S/logs/vm/F4Multiplayer.log" "$S/logs/host/F4Multiplayer.log"); rc=$?
+	expect "restore's move of a slot is fine, and a setting read on before the guard's setini too" "$rc" '^0$'
 	expect "a VM save begun is said" "$out" 'saves vm: a save began: Autosave1 \(Concord'
 	expect "a host save begun is said as a write into the user's folder" "$out" "HostUntouchedByRig: the host's game began a save, into the user's folder: f4mpchurn"
-	expect "the plugin reading the travel setting on after the guard's off is GuardTruthful" "$out" "GuardTruthful: the guard said the vm game's autosaves are off"
+	expect "a step deleting its save in the host's folder is said" "$out" "HostUntouchedByRig: a step deleted a save in the host's folder: the host's save f4mpencf removed"
+	expect "the setting read on before the guard's setini is said, not failed" "$out" 'saves vm: the plugin read bSaveOnTravel on \(F4Multiplayer.log line 1, no setini'
+	expect_not "and is no GuardTruthful" "$out" 'GuardTruthful'
+	# the guard's setini, then the plugin still reading the setting on
+	printf '%s\n' '[info] DevCommands: console setini "bSaveOnTravel" 0' "[info] Save: the game's travel autosave setting is on, from the game's settings" > "$S/logs/vm/F4Multiplayer.log"
+	out=$(check_backup "$S/ok" "$S/logs/vm/F4Multiplayer.log"); rc=$?
+	expect "the plugin reading the setting on after the guard's setini fails GuardTruthful" "$rc|$out" '^1\|.*GuardTruthful: vm F4Multiplayer.log line 2: .*\(line 1\)'
+	printf '%s\n' '[info] DevCommands: console setini "bSaveOnTravel" 0' '[info] DevCommands: console setini "bSaveOnTravel" 1' "[info] Save: the game's travel autosave setting is on, from the game's settings" > "$S/logs/vm/F4Multiplayer.log"
+	out=$(check_backup "$S/ok" "$S/logs/vm/F4Multiplayer.log"); rc=$?
+	expect "a setini turning it on again after the guard's is no GuardTruthful" "$rc" '^0$'
 	printf '%s\n' 'saves vm: moved Save12_C.fos into C:\F4MP\rig-x-saves (made by the run, or changed by it)' 'saves vm: deleted Autosave1_N.fos' > "$S/logs/bad.txt"
 	out=$(check_backup "$S/ok" "$S/logs/bad.txt"); rc=$?
 	expect "restore moving a save that is no slot fails NewKept" "$rc|$out" '^1\|.*NewKept: restore moved Save12_C.fos'
@@ -154,5 +167,4 @@ if [ "$1" = selftest ]; then
 fi
 
 [ $# -ge 1 ] || { echo "usage: savescheck.sh <backup folder> [run output, plugin logs...] | selftest"; exit 2; }
-T_ON=$(mktemp); trap 'rm -f "$T_ON"' EXIT
 check_backup "$@"

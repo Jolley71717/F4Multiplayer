@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 27 and seed 6334172552224226764 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2928] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 32 and seed -2554599160750596927 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3015] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/RigSaves.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/TLC.tla
@@ -10,9 +10,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module RigSaves
-Starting... (2026-12-10 05:27:43)
+Starting... (2026-12-10 06:16:24)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-10 05:27:43.
+Finished computing initial states: 1 distinct state generated at 2026-12-10 06:16:24.
 Error: Invariant GuardTruthful is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -43,46 +43,49 @@ State 1: <Initial predicate>
   vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-State 2: <Lock line 141, col 5 to line 144, col 113 of module RigSaves>
+State 2: <Lock line 143, col 5 to line 146, col 113 of module RigSaves>
 /\ pc = "backup"
 
-State 3: <BkIni line 148, col 5 to line 152, col 101 of module RigSaves>
+State 3: <BkIni line 150, col 5 to line 154, col 101 of module RigSaves>
 /\ bkIni = [host |-> 1, vm |-> 1]
 
-State 4: <BkList line 156, col 5 to line 159, col 109 of module RigSaves>
-/\ bk = [host |-> "listed", vm |-> "none"]
-/\ listed = [ host |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0],
-  vm |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
+State 4: <BkList line 158, col 5 to line 161, col 109 of module RigSaves>
+/\ bk = [host |-> "none", vm |-> "listed"]
+/\ listed = [ host |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
+  vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 
-State 5: <BkCopy line 164, col 5 to line 167, col 111 of module RigSaves>
-/\ bk = [host |-> "copied", vm |-> "none"]
-/\ copy = [ host |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
-  vm |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
-
-State 6: <BkList line 156, col 5 to line 159, col 109 of module RigSaves>
-/\ bk = [host |-> "copied", vm |-> "listed"]
+State 5: <BkList line 158, col 5 to line 161, col 109 of module RigSaves>
+/\ bk = [host |-> "listed", vm |-> "listed"]
 /\ listed = [ host |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0],
   vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 
-State 7: <BkCopy line 164, col 5 to line 167, col 111 of module RigSaves>
+State 6: <BkCopy line 166, col 5 to line 169, col 111 of module RigSaves>
+/\ bk = [host |-> "copied", vm |-> "listed"]
+/\ copy = [ host |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
+  vm |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
+
+State 7: <BkCopy line 166, col 5 to line 169, col 111 of module RigSaves>
 /\ bk = [host |-> "copied", vm |-> "copied"]
 /\ copy = [ host |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
   vm |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
 
-State 8: <BkDone line 172, col 5 to line 175, col 91 of module RigSaves>
+State 8: <BkDone line 174, col 5 to line 177, col 91 of module RigSaves>
 /\ pc = "start"
 
-State 9: <Start line 180, col 5 to line 202, col 84 of module RigSaves>
+State 9: <Start line 182, col 5 to line 204, col 84 of module RigSaves>
 /\ saidOff = [host |-> TRUE, vm |-> TRUE]
 /\ pc = "run"
 
-State 10: <Restart line 238, col 5 to line 244, col 78 of module RigSaves>
+State 10: <RunIni line 243, col 5 to line 245, col 95 of module RigSaves>
+/\ ini = [host |-> 2, vm |-> 1]
+
+State 11: <Restart line 250, col 5 to line 256, col 78 of module RigSaves>
 /\ autoOn = [host |-> TRUE, vm |-> FALSE]
 /\ saidOff = [host |-> FALSE, vm |-> TRUE]
 /\ pendingOff = [host |-> TRUE, vm |-> FALSE]
 /\ restarts = 1
 
-State 11: <OffAfter line 207, col 5 to line 216, col 93 of module RigSaves>
+State 12: <OffAfter line 209, col 5 to line 218, col 93 of module RigSaves>
 /\ autoOn = [host |-> TRUE, vm |-> FALSE]
 /\ made = [host |-> 0, vm |-> 0]
 /\ moved = [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE]
@@ -101,7 +104,7 @@ State 11: <OffAfter line 207, col 5 to line 216, col 93 of module RigSaves>
 /\ copy = [ host |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
   vm |-> [auto0 |-> 1, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
 /\ pendingOff = [host |-> FALSE, vm |-> FALSE]
-/\ ini = [host |-> 1, vm |-> 1]
+/\ ini = [host |-> 2, vm |-> 1]
 /\ checkLie = FALSE
 /\ restarts = 1
 /\ bkIni = [host |-> 1, vm |-> 1]
@@ -110,7 +113,7 @@ State 11: <OffAfter line 207, col 5 to line 216, col 93 of module RigSaves>
   vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-48 states generated, 40 distinct states found, 11 states left on queue.
-The depth of the complete state graph search is 12.
-The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
-Finished in 00s at (2026-12-10 05:27:43)
+50 states generated, 41 distinct states found, 10 states left on queue.
+The depth of the complete state graph search is 15.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-10 06:16:24)

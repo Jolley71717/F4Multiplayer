@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 20 and seed 7709816769076139491 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3233] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 117 and seed 3549999355601072737 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 3378] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/RigSaves.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/TLC.tla
@@ -10,9 +10,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module RigSaves
-Starting... (2026-12-10 05:27:49)
+Starting... (2026-12-10 06:16:31)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-10 05:27:49.
+Finished computing initial states: 1 distinct state generated at 2026-12-10 06:16:31.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -20,4 +20,4 @@ Model checking completed. No error has been found.
 10511 states generated, 4169 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 27.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 10 and the 95th percentile is 3).
-Finished in 00s at (2026-12-10 05:27:49)
+Finished in 00s at (2026-12-10 06:16:31)

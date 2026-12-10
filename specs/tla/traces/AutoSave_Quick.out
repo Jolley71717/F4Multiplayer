@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 1 and seed 4558977146213376680 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2644] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 23 and seed -5654396893059822011 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2938] (Linux 7.0.0-1020-azure amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/AutoSave.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/TLC.tla
@@ -12,11 +12,11 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module AutoSave
-Starting... (2026-12-10 05:27:41)
+Starting... (2026-12-10 06:16:38)
 Computing initial states...
 Computed 2 initial states...
 Computed 4 initial states...
-Finished computing initial states: 8 distinct states generated at 2026-12-10 05:27:41.
+Finished computing initial states: 8 distinct states generated at 2026-12-10 06:16:38.
 Error: Invariant GapAfterAny is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -47,14 +47,14 @@ State 1: <Initial predicate>
 /\ bitFrom = {}
 /\ askBad = FALSE
 
-State 2: <WentDown line 198, col 5 to line 206, col 125 of module AutoSave>
+State 2: <WentDown line 200, col 5 to line 208, col 125 of module AutoSave>
 /\ asked = "down"
 /\ life = "down"
 /\ bit = TRUE
 /\ downs = 1
 /\ bitFrom = {"down"}
 
-State 3: <PlayerSave line 296, col 5 to line 304, col 111 of module AutoSave>
+State 3: <PlayerSave line 299, col 5 to line 308, col 111 of module AutoSave>
 /\ lastSave = 0
 /\ lastBegun = [ life |-> "down",
   kind |-> "player",
@@ -65,7 +65,7 @@ State 3: <PlayerSave line 296, col 5 to line 304, col 111 of module AutoSave>
 /\ asked = "none"
 /\ playerSaves = 1
 
-State 4: <EngineSave line 309, col 5 to line 315, col 84 of module AutoSave>
+State 4: <EngineSave line 313, col 5 to line 319, col 84 of module AutoSave>
 /\ lastSave = 0
 /\ lastBegun = [ life |-> "down",
   kind |-> "auto",
@@ -93,7 +93,7 @@ State 4: <EngineSave line 309, col 5 to line 315, col 84 of module AutoSave>
 /\ bitFrom = {}
 /\ askBad = FALSE
 
-1665 states generated, 814 distinct states found, 620 states left on queue.
+1913 states generated, 935 distinct states found, 713 states left on queue.
 The depth of the complete state graph search is 4.
 The average outdegree of the complete state graph is 4 (minimum is 0, the maximum 8 and the 95th percentile is 8).
-Finished in 00s at (2026-12-10 05:27:41)
+Finished in 00s at (2026-12-10 06:16:39)

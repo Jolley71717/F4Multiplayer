@@ -32,16 +32,13 @@ namespace
 		kDead,
 	};
 
-	// Who asked for the engine's queued autosave (the spec's bitFrom).
-	enum From : unsigned
-	{
-		kFromTeleport = 1,
-		kFromDown = 2,
-		kFromGame = 4,
-		kFromMod = kFromTeleport | kFromDown,
-	};
+	// Who asked for the engine's queued autosave (the spec's bitFrom): a set of these bits.
+	constexpr unsigned kFromTeleport = 1;
+	constexpr unsigned kFromDown = 2;
+	constexpr unsigned kFromGame = 4;
+	constexpr unsigned kFromMod = kFromTeleport | kFromDown;
 
-	constexpr unsigned FromOf(Why a_why) { return a_why == Why::kTeleport ? kFromTeleport : a_why == Why::kDown ? kFromDown : 0; }
+	constexpr unsigned FromOf(Why a_why) { return a_why == Why::kTeleport ? kFromTeleport : a_why == Why::kDown ? kFromDown : 0u; }
 
 	// The spec's constants that are switches (AutoSave.tla), and its bounds.
 	struct Switches
@@ -60,7 +57,8 @@ namespace
 		int forbiddenAsk = 0;     // NoForbiddenAsk
 		int saveOfDead = 0;       // NoSaveOfDead
 		int travelSaveDown = 0;   // NoTravelSaveDown
-		int downSaveNotRule = 0;  // DownSaveByRule
+		int downSaveNotRule = 0;  // DownSaveByRule: the game's autosave of a downed player
+		int downPlayerSave = 0;   // DownSaveByRule: the player's own save while down
 		int oursTooClose = 0;     // OursApart
 		int gapAfterAny = 0;      // GapAfterAny
 		int misattributed = 0;    // Attributed
@@ -86,6 +84,10 @@ namespace
 		return a_why == Why::kTeleport ? a_facts.saveOnTravel && !a_facts.down : a_facts.saveOnDown;
 	}
 
+	// The game: AutoSave.cpp's glue around the Book, written again here because the real functions call the engine
+	// (BGSSaveLoadManager, the player) and can't run in a test. Ask, TakeBack, Frame and the WentDown and BleedOut steps
+	// stand for AutoSave.cpp's Ask, TakeBack, Frame, OnWentDown and OnDying, Begin for OnPreSave: a change there must be
+	// made here too, or this test checks the old glue.
 	struct World
 	{
 		Switches          on;
@@ -167,6 +169,9 @@ namespace
 			}
 			if (a_auto && life == Life::kDown && (a_from & kFromDown) == 0) {
 				++seen.downSaveNotRule;
+			}
+			if (!a_auto && life == Life::kDown) {
+				++seen.downPlayerSave;
 			}
 			if (ours && spec.lastOurs && now - *spec.lastOurs < GAP) {
 				++seen.oursTooClose;
@@ -342,8 +347,10 @@ namespace
 	constexpr Facts         TRAVEL{ .saveOnTravel = true };
 }
 
-TEST("autosave model: the code's Book answers as the spec's at every step, and the spec's safety invariants hold (AutoSave_Calm)")
+TEST("autosave model: the code's Book answers as the spec's at every step, and the spec's safety invariants hold (AutoSave_CalmSaves)")
 {
+	// With the player's saves; the engine makes no autosave of a dead player (engineSavesDead false), as in the spec's Calm:
+	// NoSaveOfDead passing here says nothing of the take-back on a death (AutoSave_DeadFrame).
 	const auto seen = Walk({});
 	CHECK(seen.disagree == 0);
 	CHECK(seen.forbiddenAsk == 0);
@@ -369,6 +376,9 @@ TEST("autosave model: findings 2, 3 and 4 are reachable with the real code, each
 	// AutoSave_DownMenu: the game's own autosave while the player is down.
 	CHECK(Walk({ .menuWhileDown = true }, 5000).downSaveNotRule > 0);
 	CHECK(Walk({}, 5000).downSaveNotRule == 0);
+	// AutoSave_DownQuick: the player's own quicksave while down; none without player saves (AutoSave_Calm).
+	CHECK(Walk({}, 5000).downPlayerSave > 0);
+	CHECK(Walk({ .maxPlayerSaves = 0 }, 5000).downPlayerSave == 0);
 	// AutoSave_DeadFrame: the engine making the held autosave before the plugin's frame after a death.
 	CHECK(Walk({ .engineSavesDead = true }, 5000).saveOfDead > 0);
 	// AutoSave_FileOnly: the setting read from Fallout4Prefs.ini while a setini turned it off in memory.

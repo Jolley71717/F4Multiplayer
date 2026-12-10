@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 0 and seed -5459311112269266324 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2569] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 70 and seed 3786314465526148748 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2657] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/RigSaves.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/TLC.tla
@@ -10,14 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module RigSaves
-Starting... (2026-12-10 05:27:37)
+Starting... (2026-12-10 06:16:19)
 Computing initial states...
 Computed 2 initial states...
-Finished computing initial states: 4 distinct states generated at 2026-12-10 05:27:38.
+Finished computing initial states: 4 distinct states generated at 2026-12-10 06:16:19.
 Error: Invariant NoLossWithoutCopy is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
-/\ autoOn = [host |-> FALSE, vm |-> TRUE]
+/\ autoOn = [host |-> TRUE, vm |-> FALSE]
 /\ made = [host |-> 0, vm |-> 0]
 /\ moved = [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE]
 /\ bk = [host |-> "none", vm |-> "none"]
@@ -44,12 +44,12 @@ State 1: <Initial predicate>
   vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-State 2: <Lock line 141, col 5 to line 144, col 113 of module RigSaves>
+State 2: <Lock line 143, col 5 to line 146, col 113 of module RigSaves>
 /\ pc = "backup"
 
-State 3: <GameSave line 343, col 5 to line 350, col 86 of module RigSaves>
-/\ autoOn = [host |-> FALSE, vm |-> TRUE]
-/\ made = [host |-> 0, vm |-> 1]
+State 3: <GameSave line 355, col 5 to line 362, col 86 of module RigSaves>
+/\ autoOn = [host |-> TRUE, vm |-> FALSE]
+/\ made = [host |-> 1, vm |-> 0]
 /\ moved = [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE]
 /\ bk = [host |-> "none", vm |-> "none"]
 /\ running = [host |-> TRUE, vm |-> TRUE]
@@ -58,8 +58,8 @@ State 3: <GameSave line 343, col 5 to line 350, col 86 of module RigSaves>
 /\ pc = "backup"
 /\ listed = [ host |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
   vm |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
-/\ gone = [ host |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
-  vm |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
+/\ gone = [ host |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
+  vm |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
 /\ faults = 0
 /\ rigWroteHost = FALSE
 /\ bkPrefs = [host |-> 0, vm |-> 0]
@@ -71,11 +71,11 @@ State 3: <GameSave line 343, col 5 to line 350, col 86 of module RigSaves>
 /\ restarts = 0
 /\ bkIni = [host |-> 0, vm |-> 0]
 /\ prefs = [host |-> 1, vm |-> 1]
-/\ saves = [ host |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0],
-  vm |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0] ]
+/\ saves = [ host |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0],
+  vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-22 states generated, 22 distinct states found, 8 states left on queue.
+21 states generated, 21 distinct states found, 8 states left on queue.
 The depth of the complete state graph search is 4.
 The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 1 and the 95th percentile is 1).
-Finished in 01s at (2026-12-10 05:27:38)
+Finished in 00s at (2026-12-10 06:16:19)

@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 28 and seed -550533588672760178 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2629] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 23 and seed -476262387341796162 with 4 workers on 4 cores with 9102MB heap and 64MB offheap memory [pid: 2716] (Linux 7.0.0-1018-aws amd64, Eclipse Adoptium 17.0.21.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/work/F4Multiplayer/F4Multiplayer/specs/tla/RigSaves.tla
 Parsing file /tmp/Naturals.tla
 Parsing file /tmp/TLC.tla
@@ -10,14 +10,14 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module RigSaves
-Starting... (2026-12-10 05:27:38)
+Starting... (2026-12-10 06:16:20)
 Computing initial states...
 Computed 2 initial states...
-Finished computing initial states: 4 distinct states generated at 2026-12-10 05:27:38.
+Finished computing initial states: 4 distinct states generated at 2026-12-10 06:16:20.
 Error: Invariant CheckHonest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
-/\ autoOn = [host |-> FALSE, vm |-> TRUE]
+/\ autoOn = [host |-> TRUE, vm |-> FALSE]
 /\ made = [host |-> 0, vm |-> 0]
 /\ moved = [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE]
 /\ bk = [host |-> "none", vm |-> "none"]
@@ -44,36 +44,36 @@ State 1: <Initial predicate>
   vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-State 2: <Lock line 141, col 5 to line 144, col 113 of module RigSaves>
+State 2: <Lock line 143, col 5 to line 146, col 113 of module RigSaves>
 /\ pc = "backup"
 
-State 3: <BkIni line 148, col 5 to line 152, col 101 of module RigSaves>
+State 3: <BkIni line 150, col 5 to line 154, col 101 of module RigSaves>
 /\ pc = "start"
 /\ bkIni = [host |-> 1, vm |-> 1]
 
-State 4: <Start line 180, col 5 to line 202, col 84 of module RigSaves>
+State 4: <Start line 182, col 5 to line 204, col 84 of module RigSaves>
 /\ pc = "run"
 
-State 5: <RunEnd line 247, col 5 to line 249, col 91 of module RigSaves>
+State 5: <RunEnd line 259, col 5 to line 261, col 91 of module RigSaves>
 /\ pc = "stop"
 
-State 6: <GameSave line 343, col 5 to line 350, col 86 of module RigSaves>
-/\ made = [host |-> 0, vm |-> 1]
-/\ gone = [ host |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
-  vm |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
-/\ saves = [ host |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0],
-  vm |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0] ]
+State 6: <GameSave line 355, col 5 to line 362, col 86 of module RigSaves>
+/\ made = [host |-> 1, vm |-> 0]
+/\ gone = [ host |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
+  vm |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
+/\ saves = [ host |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0],
+  vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 
-State 7: <Stop line 253, col 5 to line 257, col 113 of module RigSaves>
+State 7: <Stop line 265, col 5 to line 269, col 113 of module RigSaves>
 /\ running = [host |-> FALSE, vm |-> FALSE]
 /\ pc = "restore"
 
-State 8: <RsIni line 261, col 5 to line 265, col 84 of module RigSaves>
+State 8: <RsIni line 273, col 5 to line 277, col 84 of module RigSaves>
 /\ pc = "check"
 
-State 9: <Check line 311, col 5 to line 314, col 102 of module RigSaves>
-/\ autoOn = [host |-> FALSE, vm |-> TRUE]
-/\ made = [host |-> 0, vm |-> 1]
+State 9: <Check line 323, col 5 to line 326, col 102 of module RigSaves>
+/\ autoOn = [host |-> TRUE, vm |-> FALSE]
+/\ made = [host |-> 1, vm |-> 0]
 /\ moved = [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE]
 /\ bk = [host |-> "none", vm |-> "none"]
 /\ running = [host |-> FALSE, vm |-> FALSE]
@@ -82,8 +82,8 @@ State 9: <Check line 311, col 5 to line 314, col 102 of module RigSaves>
 /\ pc = "done"
 /\ listed = [ host |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0],
   vm |-> [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0] ]
-/\ gone = [ host |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
-  vm |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
+/\ gone = [ host |-> [auto0 |-> TRUE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE],
+  vm |-> [auto0 |-> FALSE, rig0 |-> FALSE, auto1 |-> FALSE, auto2 |-> FALSE] ]
 /\ faults = 0
 /\ rigWroteHost = FALSE
 /\ bkPrefs = [host |-> 0, vm |-> 0]
@@ -95,11 +95,11 @@ State 9: <Check line 311, col 5 to line 314, col 102 of module RigSaves>
 /\ restarts = 0
 /\ bkIni = [host |-> 1, vm |-> 1]
 /\ prefs = [host |-> 1, vm |-> 1]
-/\ saves = [ host |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0],
-  vm |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0] ]
+/\ saves = [ host |-> [auto0 |-> 0, rig0 |-> 1, auto1 |-> 1, auto2 |-> 0],
+  vm |-> [auto0 |-> 1, rig0 |-> 1, auto1 |-> 0, auto2 |-> 0] ]
 /\ seen = [auto0 |-> 0, rig0 |-> 0, auto1 |-> 0, auto2 |-> 0]
 
-1716 states generated, 718 distinct states found, 299 states left on queue.
-The depth of the complete state graph search is 9.
-The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 7 and the 95th percentile is 4).
-Finished in 00s at (2026-12-10 05:27:39)
+1886 states generated, 803 distinct states found, 297 states left on queue.
+The depth of the complete state graph search is 10.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 8 and the 95th percentile is 4).
+Finished in 00s at (2026-12-10 06:16:20)
