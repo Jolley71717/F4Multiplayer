@@ -276,8 +276,8 @@ namespace Puppets
 		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
 		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
 		// Whether the height the character controller's step leaves a puppet at is ours where it should be (StandInMove::KeepsHeight,
-		// MoveFinishHook; SetHeightOurs), and the step ends of puppets kept at their height and let through so far (dev).
-		std::atomic<bool>                             heightOurs{ true };
+		// MoveFinishHook; SetHeight), and the step ends of puppets kept at their height and let through so far (dev).
+		std::atomic<StandInMove::Height>              heightMode{ StandInMove::Height::kOurs };
 		std::atomic<std::uint64_t>                    heightKept{ 0 };
 		std::atomic<std::uint64_t>                    heightLet{ 0 };
 
@@ -1183,7 +1183,7 @@ namespace Puppets
 			row.moveMode = a_puppet.target.moveMode;
 			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
 			row.finish = a_puppet.finish;
-			row.heightOurs = heightOurs.load(std::memory_order_relaxed);
+			row.height = heightMode.load(std::memory_order_relaxed);
 			return row;
 		}
 
@@ -1713,13 +1713,14 @@ namespace Puppets
 				return originalMoveFinish(a_this, a_event, a_source);
 			}
 			const auto mode = engineMove.load(std::memory_order_relaxed);
-			const bool ours = heightOurs.load(std::memory_order_relaxed);
+			const auto height = heightMode.load(std::memory_order_relaxed);
 			const float was = actor->data.location.z;
 			const float step = a_event[2];
 			bool        puppet = false;
 			bool        keep = false;
 			bool        mirror = false;
 			std::int32_t state = -1;
+			float        rise = 0.0f;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(actor)) {
@@ -1730,7 +1731,9 @@ namespace Puppets
 					const bool held = StandInMove::Holds(mode, entry->putLast, aiAllowed) && !entry->held;
 					if (held) {
 						state = ControllerState(actor);
-						keep = ours && StandInMove::KeepsHeight(mode, true, entry->air.Airborne(now), state, was, step);
+						// How fast its friend's path goes up or down as it is drawn now (StandInMove::Climbing).
+						rise = MotionDrive::VerticalSpeed(entry->target.path, now, StandInMove::VERTICAL_WINDOW);
+						keep = StandInMove::KeepsHeight(mode, true, entry->air.Airborne(now), state, was, step, rise, height);
 					}
 				}
 			}
@@ -1757,7 +1760,7 @@ namespace Puppets
 				}
 				std::scoped_lock l{ lock };
 				if (const auto entry = Find(actor)) {
-					entry->finish.Add(was, step, after, keep, state);
+					entry->finish.Add(was, step, after, keep, state, rise);
 				}
 			}
 			return result;
@@ -2954,22 +2957,24 @@ namespace Puppets
 		return glideVertical.load(std::memory_order_relaxed);
 	}
 
-	void SetHeightOurs(bool a_ours)
+	void SetHeight(StandInMove::Height a_height)
 	{
-		if (heightOurs.exchange(a_ours, std::memory_order_relaxed) != a_ours) {
-			REX::INFO("Puppets: a puppet's height as its controller's step ends is {}", a_ours ? "ours where it should be" : "the controller's");
+		if (heightMode.exchange(a_height, std::memory_order_relaxed) != a_height) {
+			REX::INFO("Puppets: a puppet's height as its controller's step ends is {}", a_height == StandInMove::Height::kOurs ? "ours in the air, off the ground and while its friend goes up or down" :
+			                                                                            a_height == StandInMove::Height::kFall ? "ours in the air and off the ground" :
+			                                                                                                                     "the controller's");
 		}
 	}
 
-	bool HeightOurs()
+	StandInMove::Height GetHeight()
 	{
-		return heightOurs.load(std::memory_order_relaxed);
+		return heightMode.load(std::memory_order_relaxed);
 	}
 
 	std::string DescribeEngineMove()
 	{
 		return std::format("engine={} engineHeld={} engineLet={} height={} heightKept={} heightLet={}{}", StandInMove::Name(engineMove.load(std::memory_order_relaxed)),
-			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed), heightOurs.load(std::memory_order_relaxed) ? "ours" : "engine",
+			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed), StandInMove::Name(heightMode.load(std::memory_order_relaxed)),
 			heightKept.load(std::memory_order_relaxed), heightLet.load(std::memory_order_relaxed), hookedMoveFinishVtable != 0 ? "" : moveFinishRefused ? " (not hooked: the code is not as read)" : " (not hooked yet)");
 	}
 

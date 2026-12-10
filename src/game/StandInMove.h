@@ -146,8 +146,59 @@ namespace StandInMove
 	// controller is off the ground (Falling: a rim, a ledge's edge our capsule slips off while its friend stands on it) and
 	// would take the body down under where we put it; a step up (stairs, a curb) or a controller on the ground following a
 	// slope is the footing on our ground, let through as before. The controller's velocity and state are not touched: what
-	// it does inside Havok is the engine's; only its write onto the actor is changed. Dev: puppetdrive height ours|engine.
+	// it does inside Havok is the engine's; only its write onto the actor is changed.
 	//
+	// The rig (Vault 111's platform, PR 911): with that, the write dropped the body on 25 rows of a jump course instead of 184,
+	// and z back-steps went from 10.3% to 6.3%, reversals from 11.1% to 5.3%, still over the bars (2%, 1%). What is still
+	// let through is the controller's write on the ground: at a take-off before its friend's states say "in the air", on a
+	// landing once the air window has run out, on a curb, a hop or stairs, it can take the body down while its friend goes up
+	// (its footing snapping onto our ground under the path's rising height) or up while they come down (its capsule stepping
+	// up onto what they come down onto), and a step their way can overshoot the path by more than the next update's put
+	// moves it, so the drawn height turns back. Either is a back-step on the drawn height. So while its friend's path goes up
+	// or down faster than VERTICAL_FROM (Climbing: its height over VERTICAL_WINDOW around the step), the height is ours on
+	// the ground too, both ways; with the path level (standing, a gentle slope walked, a curb's foot) the footing is the
+	// controller's as before. The trace's finLift, finRise and finAgainst columns, and jitter.awk's split of the back-steps
+	// into the put's own and the engine's between updates, say how much this takes and what is left. Dev: puppetdrive height
+	// ours|fall|engine (fall: the air and the falls off the ground only, as PR 911 first had it).
+	//
+	// Up or down faster than this (units a second), the height is its friend's path's. 30: half a unit a frame at 60 fps, what
+	// the rig's V line counts as going up or down; a run up a 15% slope is about 60.
+	inline constexpr float VERTICAL_FROM = 30.0f;
+	// The span its path's vertical speed is read over, centred on the step (seconds).
+	inline constexpr float VERTICAL_WINDOW = 0.05f;
+
+	// Whether its friend's path goes up or down at a_pathRise units a second (below 0 down) fast enough to be theirs.
+	[[nodiscard]] inline bool Climbing(float a_pathRise)
+	{
+		return a_pathRise > VERTICAL_FROM || a_pathRise < -VERTICAL_FROM;
+	}
+
+	// Whether a step from a_was to a_step goes against a path going up or down at a_pathRise (the probe counts them).
+	[[nodiscard]] inline bool Against(float a_pathRise, float a_was, float a_step)
+	{
+		return Climbing(a_pathRise) && (a_pathRise > 0.0f ? a_step < a_was : a_step > a_was);
+	}
+
+	// How much of the height a puppet's update put it at is ours (Puppets::SetHeight; puppetdrive height).
+	enum class Height : std::uint8_t
+	{
+		kOurs,    // in the air, falls off the ground, and while its friend's path goes up or down (the default)
+		kFall,    // in the air and falls off the ground only (PR 911's first version)
+		kEngine,  // none: the controller's, as before PR 911
+	};
+
+	[[nodiscard]] inline const char* Name(Height a_height)
+	{
+		switch (a_height) {
+		case Height::kFall:
+			return "fall";
+		case Height::kEngine:
+			return "engine";
+		default:
+			return "ours";
+		}
+	}
+
 	// Off the ground in Havok's character states (hknpCharacterState: 1 jumping, 2 in the air), as the sink's own fall check
 	// reads it. -1: no controller.
 	[[nodiscard]] inline bool Falling(std::int32_t a_controllerState)
@@ -158,21 +209,27 @@ namespace StandInMove
 	// Whether the controller's step leaves a puppet at the height it was (true) or at the one the step brought it to.
 	// a_held: Holds (the engine's walk is held from it: its last update was ours and put it, not its own AI's turn, not held
 	// for furniture), and not a dead mirror; a_airborne: Air::Airborne; a_was: its height as the step ended, before its write;
-	// a_step: the height the controller's step brought it to.
-	[[nodiscard]] inline bool KeepsHeight(Mode a_mode, bool a_held, bool a_airborne, std::int32_t a_controllerState, float a_was, float a_step)
+	// a_step: the height the controller's step brought it to; a_pathRise: how fast its friend's path goes up there (units a
+	// second, below 0 down: MotionDrive::VerticalSpeed over VERTICAL_WINDOW); a_height: what of it is ours.
+	[[nodiscard]] inline bool KeepsHeight(Mode a_mode, bool a_held, bool a_airborne, std::int32_t a_controllerState, float a_was, float a_step, float a_pathRise = 0.0f,
+		Height a_height = Height::kOurs)
 	{
-		if (!a_held || a_mode == Mode::kLet) {
+		if (!a_held || a_mode == Mode::kLet || a_height == Height::kEngine) {
 			return false;
 		}
 		if (a_mode == Mode::kAll || (a_mode == Mode::kAir && a_airborne)) {
 			return true;
 		}
-		return Falling(a_controllerState) && a_step < a_was;
+		if (Falling(a_controllerState) && a_step < a_was) {
+			return true;
+		}
+		return a_height == Height::kOurs && Climbing(a_pathRise);
 	}
 
 	// For the probe: the controller's step ends (bhkCharacterMoveFinishEvent) on a puppet since our last update: how many,
 	// how many kept their height, the last one's height before its write, the height its step brought it to and the height
-	// after, the most a step would have taken it down under where it was (units, 0 none), and the controller's state then.
+	// after, the most a step would have taken it down under where it was (units, 0 none), and the controller's state then;
+	// the most one would have taken it up, the last one's path rise, and how many went against that path's way.
 	struct Finish
 	{
 		std::uint32_t calls = 0;
@@ -182,8 +239,11 @@ namespace StandInMove
 		float         after = 0.0f;
 		float         drop = 0.0f;
 		std::int32_t  state = -1;
+		float         lift = 0.0f;     // the most a step would have taken it up over where it was (units, 0 none)
+		float         rise = 0.0f;     // the last one's path rise (units a second: KeepsHeight's a_pathRise)
+		std::uint32_t against = 0;     // the steps against the way its friend's path went (Against), kept or not
 
-		void Add(float a_was, float a_step, float a_after, bool a_kept, std::int32_t a_state)
+		void Add(float a_was, float a_step, float a_after, bool a_kept, std::int32_t a_state, float a_pathRise = 0.0f)
 		{
 			++calls;
 			kept += a_kept ? 1u : 0u;
@@ -191,7 +251,10 @@ namespace StandInMove
 			step = a_step;
 			after = a_after;
 			drop = (std::max)(drop, a_was - a_step);
+			lift = (std::max)(lift, a_step - a_was);
 			state = a_state;
+			rise = a_pathRise;
+			against += Against(a_pathRise, a_was, a_step) ? 1u : 0u;
 		}
 	};
 

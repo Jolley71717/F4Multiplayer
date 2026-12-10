@@ -87,11 +87,12 @@ namespace Puppets
 	// controller walks it forward along its heading between our updates). Dev: puppetdrive engine. Any thread.
 	void SetEngineMove(StandInMove::Mode a_mode);
 	[[nodiscard]] StandInMove::Mode GetEngineMove();
-	// Whether a puppet the engine's walk is held from keeps the height our update put it at when its character controller's
-	// physics step ends, where StandInMove::KeepsHeight says so (true, the default), or takes the controller's as before (its
-	// fall in a jump, off a rim). Dev: puppetdrive height ours|engine. Any thread.
-	void SetHeightOurs(bool a_ours);
-	[[nodiscard]] bool HeightOurs();
+	// How much of the height our update put a puppet the engine's walk is held from at it keeps when its character
+	// controller's physics step ends (StandInMove::KeepsHeight, StandInMove::Height): kOurs by default; kFall only its falls
+	// in the air and off the ground; kEngine none, the controller's as before (its fall in a jump, off a rim). Dev: puppetdrive
+	// height ours|fall|engine. Any thread.
+	void SetHeight(StandInMove::Height a_height);
+	[[nodiscard]] StandInMove::Height GetHeight();
 	// Dev: the engine's movement calls on puppets since the start, held and let through, for puppetdrive's reply.
 	[[nodiscard]] std::string DescribeEngineMove();
 	// How a puppet's legs' Speed and Direction are got to its graph (GraphChannels::Legs; kEvents by default). Dev: puppetlegs.
@@ -234,9 +235,10 @@ namespace Puppets
 		float         engineWay = -1.0f;
 		// Its character controller's step ends since our last update (bhkCharacterMoveFinishEvent, StandInMove::Finish): how
 		// many and how many kept the height it was at, the last one's height before its write, the controller's, and after;
-		// the most a step would have taken it down; the controller's state then. heightOurs: puppetdrive height ours was on.
+		// the most a step would have taken it down or up; the controller's state then; its friend's path's rise at the last one,
+		// and how many went against the way that path went. height: puppetdrive height then.
 		StandInMove::Finish finish;
-		bool          heightOurs = false;
+		StandInMove::Height height = StandInMove::Height::kEngine;
 	};
 	void SetProbe(bool a_on);
 	[[nodiscard]] bool ProbeOn();

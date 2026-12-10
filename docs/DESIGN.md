@@ -326,11 +326,19 @@
   event's z replaced with its own, as the engine itself does for actors on one list of its own
   (`StandInMove::KeepsHeight`, game-free, tested): with `all` always, with `air` while its friend is in the air, and held
   on the ground (`air`, `hold`) when the controller is off the ground (a rim or ledge edge our capsule slips off while
-  the friend stands) and would take it down under where we put it. A step up, or a controller on the ground following a
-  slope, is our footing still. Furniture, its own AI's turn, a dead mirror and every other actor keep the engine's. The
-  controller's velocity and state are left alone. `puppetdrive height ours|engine` turns it on (the default) and off
-  live; the probe's `finCalls finKept finWas finStep finAfter finDrop finState height` columns give each update's step
-  ends with the height before and after the controller's step, and jitter.awk's Z line sums them. Not yet measured on the rig.
+  the friend stands) and would take it down under where we put it. The rig measured that first version on Vault 111's
+  platform: z back-steps 10.3% to 6.3%, reversals 11.1% to 5.3%, over the 2% and 1% bars. What it still let through was
+  the controller's footing on the ground, which could take the body down as its friend took off before their states said
+  "in the air", up as they came down onto something, or past the path, so the drawn height turned back. So the height is
+  also ours on the ground, both ways, while the friend's path goes up or down faster than 30 u/s (its height over 50 ms
+  around the step, `MotionDrive::VerticalSpeed`, `StandInMove::Climbing`). With the path level (standing, a gentle slope,
+  a curb's foot) the footing is the controller's still. Furniture, its own AI's turn, a dead mirror and every other actor
+  keep the engine's. The controller's velocity and state are left alone. `puppetdrive height ours|fall|engine` switches it
+  live: ours (the default), fall (the first version: in the air and off the ground only) or engine (none). The probe's
+  `finCalls finKept finWas finStep finAfter finDrop finState height finLift finRise finAgainst` columns give each update's
+  step ends with the height before and after the controller's step, the path's rise and the steps against it. jitter.awk's
+  Z line sums them, and its V line splits the back-steps into the put's own (the path or the drive) and the engine's
+  between updates. The second version is not yet measured on the rig.
   Every actor's controller step and movement call goes through these hooks while any puppet exists, so they first ask a
   lock-free filter (`src/game/ActorFilter.h`, tested: a 4096-bit set of the puppets' hashed addresses, rebuilt as one is
   added or removed); an ordinary NPC whose bit is clear goes straight to the engine without the puppets' lock.
