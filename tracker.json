@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T06:59:37+00:00",
+ "updated": "2026-12-10T07:06:15+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2643,6 +2643,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.9",
    "pr": 877
+  },
+  {
+   "id": "dbud8",
+   "title": "A lent power armor frame arrives without power when its core is the world's no-steal fusion core",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 1,
+   "note": "Found in the 3-player photo tour; cause known"
   },
   {
    "id": "dcvg",
