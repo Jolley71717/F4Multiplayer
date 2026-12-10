@@ -1861,10 +1861,23 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   written as None (`FactionTarget`), so its 11 turns nobody on its player, as the owner's turned nobody on theirs (the
   rig, at the first test: the host's raiders had none and the friend's own roll, the Brotherhood, stood). Its 11, and
   any later stage of the run that comes meanwhile (under a new number too), wait until the variable has held that value
-  for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a warning). A run of ours that gave way to a friend's reports none of the
-  owner's stages (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's
-  outcome for both. Known limits: a friend's 255 (its own clean-up) deletes its copies of the owner's actors there; the
-  friendly side's copies keep their own factions; the cache's item is put in each game's container by its own 10.
+  for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a warning).
+  The value is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
+  written over at once, and a faction with no script object here is written as None, for as long as the variable
+  exists. The owner sends its run again when its faction changes after the start went out (`ResendsFaction`: one sent
+  before its 0 rolled went out as none). A run of ours that gave way to a friend's reports none of the owner's stages
+  (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
+  Known limits:
+  - A friend's 255 (its own clean-up) deletes its copies of the owner's actors there.
+  - The friendly side's copies keep their own factions.
+  - The cache's item is put in each game's container by its own 10.
+  - The start-up gap: the friend's own script sets its 11 itself as its player comes to the cache, without waiting for
+    the hold. If that happens while its own 0 is still placing its enemies (before the next frame writes the value
+    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with any value but the one it
+    follows (`FactionMisread`).
+  - The same class of problem waits for the Nuka-World raids: WipeOut and Subdue call
+    `SetPlayerEnemy(MinutemenFaction)` at their stage 50, for good in the save, so sharing them must decide whose
+    game that runs in.
   Not tested in a game.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its

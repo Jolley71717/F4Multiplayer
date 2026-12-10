@@ -3412,6 +3412,130 @@ TEST("radiants: a friend's game following a cache job never lets its own roll st
 	}
 }
 
+TEST("radiants: a friend's cache job faction is written back over its own roll, written as None without a script object, and again at the limit")
+{
+	using namespace std::chrono_literals;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	constexpr std::uint32_t BOS = 0x0005DE41;
+	// Written where anything else is there: this game's own roll (the Brotherhood) is written over.
+	{
+		const auto w = FactionWriteOf(BOS, GUNNERS, true, true);
+		CHECK(!w.unwritable);
+		CHECK(w.write);
+		CHECK(w.value == GUNNERS);
+		CHECK(!w.fellBack);
+	}
+	// Holding it already: nothing written.
+	CHECK(!FactionWriteOf(GUNNERS, GUNNERS, true, true).write);
+	// None followed: this game's own roll is written over with None; None there already is left.
+	CHECK(FactionWriteOf(BOS, 0, true, false).write);
+	CHECK(FactionWriteOf(BOS, 0, true, false).value == 0u);
+	CHECK(!FactionWriteOf(0, 0, true, false).write);
+	// No script object for the faction: None is written instead, for as long as the variable exists, never the own roll.
+	{
+		const auto w = FactionWriteOf(BOS, GUNNERS, true, false);
+		CHECK(!w.unwritable);
+		CHECK(w.fellBack);
+		CHECK(w.write);
+		CHECK(w.value == 0u);
+	}
+	// No variable: unwritable (nothing reads one either).
+	CHECK(FactionWriteOf(BOS, GUNNERS, false, true).unwritable);
+	CHECK(!FactionWriteOf(BOS, GUNNERS, false, true).write);
+
+	// The write-back, frame by frame (twice a second): written, then this game's own 0 rolls again (the Brotherhood), then
+	// written over at the next look; steady only FACTION_SETTLE after the last write.
+	{
+		FactionBook::Want want{ 0x0401B170, Run{ 2, 7 }, GUNNERS };
+		want.target = GUNNERS;
+		const FactionBook::Time t0{};
+		std::uint32_t           here = BOS;  // this game's roll
+		const auto              look = [&](FactionBook::Time a_now) {
+			const auto w = FactionWriteOf(here, want.target, true, true);
+			if (w.write) {
+				here = w.value;
+				want.since = a_now;
+			}
+			return FactionReady(true, here == want.target, a_now - want.since);
+		};
+		CHECK(!look(t0));
+		CHECK(here == GUNNERS);
+		CHECK(!look(t0 + 3s));
+		here = BOS;  // rolled again by its own script
+		CHECK(!look(t0 + 4s));
+		CHECK(here == GUNNERS);
+		CHECK(!look(t0 + 8s));  // 4 s since the write-back
+		CHECK(look(t0 + 9s));
+	}
+
+	// At the limit: set without the value holding steadily, written once more first; ready, set at once, nothing rewritten.
+	{
+		const auto late = FactionReleaseOf(false, FACTION_LIMIT);
+		CHECK(late.due);
+		CHECK(late.rewrite);
+		const auto early = FactionReleaseOf(false, FACTION_LIMIT - 1s);
+		CHECK(!early.due);
+		CHECK(!early.rewrite);
+		const auto ready = FactionReleaseOf(true, 1s);
+		CHECK(ready.due);
+		CHECK(!ready.rewrite);
+	}
+}
+
+TEST("radiants: the owner sends its cache job again when its faction changes after the start, and the friend takes the new one")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	// Sent before its 0 rolled (none), rolled since: sent again. Unchanged: not. Never sent: not (Begin sends it).
+	CHECK(ResendsFaction(0u, GUNNERS));
+	CHECK(ResendsFaction(GUNNERS, 0));
+	CHECK(!ResendsFaction(GUNNERS, GUNNERS));
+	CHECK(!ResendsFaction(0u, 0));
+	CHECK(!ResendsFaction(std::nullopt, GUNNERS));
+
+	// The friend's side: the none heard first is checked and written as None; the start sent again with the faction
+	// replaces it, to be checked and written afresh.
+	const Time t0{};
+	const Run  two{ 2, 7 };
+	FactionBook book;
+	book.Heard(QUEST, two, 0, t0);
+	auto* want = book.Writes(QUEST, two, std::vector<Run>{ two });
+	REQUIRE(want != nullptr);
+	want->checked = true;
+	want->target = FactionTarget(want->faction, false);
+	want->logged = true;
+	CHECK(want->target == 0u);
+	book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 2 });
+	want = book.Writes(QUEST, two, std::vector<Run>{ two });
+	REQUIRE(want != nullptr);
+	CHECK(want->faction == GUNNERS);
+	CHECK(!want->checked);
+	CHECK(!want->logged);
+	CHECK(want->since == t0 + std::chrono::seconds{ 2 });
+	CHECK(book.Wants().size() == 1);
+}
+
+TEST("radiants: a friend's own cache job stage 11 run with a faction other than the one followed is warned of once")
+{
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	constexpr std::uint32_t BOS = 0x0005DE41;
+	CHECK(FactionStageOf(3, 0x01B170) == std::optional<std::uint16_t>{ 11 });
+	CHECK(FactionStageOf(3, 0x02191C) == std::optional<std::uint16_t>{ 11 });
+	CHECK(!FactionStageOf(3, 0x00DB37));
+	// Its 11 done now, the variable this game's own roll at the last look: warned.
+	CHECK(FactionMisread(true, false, BOS, GUNNERS, GUNNERS));
+	// Or now.
+	CHECK(FactionMisread(true, false, std::nullopt, BOS, GUNNERS));
+	CHECK(FactionMisread(true, false, std::nullopt, BOS, 0));
+	// The followed value held before and after: not.
+	CHECK(!FactionMisread(true, false, GUNNERS, GUNNERS, GUNNERS));
+	CHECK(!FactionMisread(true, false, 0u, 0, 0));
+	// Seen done already (warned once), or not done: not.
+	CHECK(!FactionMisread(true, true, BOS, BOS, GUNNERS));
+	CHECK(!FactionMisread(false, false, BOS, BOS, GUNNERS));
+}
+
 TEST("radiants: a friend's cache job stages held for the faction are kept by run, and a later stage of the run sent again under a new number waits behind them")
 {
 	using Time = FactionBook::Time;

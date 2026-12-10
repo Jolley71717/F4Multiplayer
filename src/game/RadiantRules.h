@@ -631,6 +631,69 @@ namespace RadiantRules
 		return a_sent != 0 && a_taken ? a_sent : 0u;
 	}
 
+	// What a friend's game does each frame (twice a second) with a want's target (FactionTarget) where its variable holds
+	// a_here (0: None): writes it back whenever anything else is there (its own stage 0 rolling again too), for as long
+	// as the variable exists (a_variable; without it the want is unwritable: the script has none, nothing reads one). A
+	// faction it can't make a script object for (a_object false) is written as None instead (fellBack: the target becomes
+	// None for good), never left to this game's own roll.
+	struct FactionWrite
+	{
+		bool          unwritable = false;
+		bool          write = false;  // a_here isn't value: write it
+		std::uint32_t value = 0;      // what the variable must hold
+		bool          fellBack = false;
+	};
+
+	inline FactionWrite FactionWriteOf(std::uint32_t a_here, std::uint32_t a_target, bool a_variable, bool a_object)
+	{
+		if (!a_variable) {
+			return FactionWrite{ true, false, 0, false };
+		}
+		const bool fellBack = a_target != 0 && !a_object;
+		const auto value = fellBack ? 0u : a_target;
+		return FactionWrite{ false, a_here != value, value, fellBack };
+	}
+
+	// What becomes of a friend's held faction stage (FactionBook::Hold): due once the value holds steadily (a_ready:
+	// FactionReady) or at FACTION_LIMIT (FactionStageDue); set at the limit without it, the value is written once more
+	// first (rewrite), so the stage reads the owner's faction or None, not a roll of this game's own.
+	struct FactionRelease
+	{
+		bool due = false;
+		bool rewrite = false;
+	};
+
+	inline FactionRelease FactionReleaseOf(bool a_ready, std::chrono::steady_clock::duration a_waited)
+	{
+		const bool due = FactionStageDue(a_ready, a_waited);
+		return FactionRelease{ due, due && !a_ready };
+	}
+
+	// Whether the owner sends its run again for its faction (RadiantSync's ResendChangedFills): what its variable holds
+	// now (a_now) isn't what its start sent (a_sent: none before it was sent). A start sent before the job's 0 rolled it
+	// went out as none; sent again, a friend's game writes the real one (FactionBook::Heard takes it afresh).
+	inline bool ResendsFaction(std::optional<std::uint32_t> a_sent, std::uint32_t a_now)
+	{
+		return a_sent && *a_sent != a_now;
+	}
+
+	// The stage of a cache job that reads the enemy faction (its 11: MakeEnemyCrimeFactionAngry), by file and form ID.
+	inline std::optional<std::uint16_t> FactionStageOf(std::uint8_t a_file, std::uint32_t a_quest)
+	{
+		const auto row = std::ranges::find_if(FACTION_STAGES, [&](const Untaken& a_row) { return a_row.file == a_file && a_row.quest == a_quest; });
+		return row != FACTION_STAGES.end() ? std::optional<std::uint16_t>{ row->stage } : std::nullopt;
+	}
+
+	// Whether a friend's game warns that its stage reading the faction (FactionStageOf) ran with something other than
+	// what it follows (a_target): the stage is done now (a_done) and wasn't at the last look (a_wasDone), and the
+	// variable held otherwise then (a_before: none on the first look) or does now (a_here). Its own script sets it as its
+	// player comes to the cache, without waiting for the hold: while its own 0 still places its enemies it may read a
+	// roll of this game's own (a known limit, docs/DESIGN.md).
+	inline bool FactionMisread(bool a_done, bool a_wasDone, std::optional<std::uint32_t> a_before, std::uint32_t a_here, std::uint32_t a_target)
+	{
+		return a_done && !a_wasDone && ((a_before && *a_before != a_target) || a_here != a_target);
+	}
+
 	// A stage done here is reported as the run's owner's (a_ours: the run is this game's) only while this game doesn't
 	// follow a friend's run of it (a_followsTheirs: ours gave way to theirs, RadiantSync::FollowsRun): a run of ours that
 	// gave way reports none of the owner's stages (OWNER_STAGES: a cache job's clean-up), which would end the owner's job.
@@ -2049,6 +2112,8 @@ namespace RadiantRules
 			std::uint32_t target = 0;          // what is written here (FactionTarget): the owner's, or None
 			bool          unwritable = false;  // no such variable here: nothing to write, nothing of it read here either
 			bool          logged = false;
+			std::optional<std::uint32_t> seen;     // the variable at the last look (FactionMisread)
+			bool                         readDone = false;  // its stage reading the faction seen done (FactionMisread)
 		};
 
 		struct Hold
