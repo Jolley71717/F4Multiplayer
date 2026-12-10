@@ -265,3 +265,32 @@ CopyStash_ResentClaim.cfg         CopyStash    1   violates StashStays
 CopyStash_FixClaim.cfg            CopyStash    1   pass
 CopyStash_FixRefind.cfg           CopyStash    1   pass
 CopyStash_Fixed.cfg               CopyStash    1   pass
+# The mod's own autosaves and the game's, in one game (README.md: AutoSave)
+AutoSave_Calm.cfg                 AutoSave     5   pass
+AutoSave_CalmSaves.cfg            AutoSave     5   pass
+AutoSave_Late.cfg                 AutoSave     2   violates Attributed
+AutoSave_Quick.cfg                AutoSave     2   violates GapAfterAny
+AutoSave_DownMenu.cfg             AutoSave     2   violates DownSaveByRule
+AutoSave_DownQuick.cfg            AutoSave     2   violates DownSaveByRule
+AutoSave_DeadFrame.cfg            AutoSave     2   violates NoSaveOfDead
+AutoSave_FileOnly.cfg             AutoSave     2   violates NoForbiddenAsk
+AutoSave_FixAttribute.cfg         AutoSave     5   pass
+AutoSave_FixSettled.cfg           AutoSave     5   pass
+AutoSave_FixDownHold.cfg          AutoSave     5   pass
+AutoSave_FixDeathEvent.cfg        AutoSave     5   pass
+AutoSave_Fixed.cfg                AutoSave     15  pass
+# The rig's guard of both games' saves through a run, before and after PR 914 (README.md: RigSaves)
+RigSaves_Old.cfg                  RigSaves     2   violates NoLossWithoutCopy
+RigSaves_OldCheck.cfg             RigSaves     2   violates CheckHonest
+RigSaves_PR914.cfg                RigSaves     10  pass
+RigSaves_Early.cfg                RigSaves     2   violates NoLossWithoutCopy
+RigSaves_RigOverwrite.cfg         RigSaves     2   violates NoLossWithoutCopy
+RigSaves_HostWrite.cfg            RigSaves     2   violates HostUntouchedByRig
+RigSaves_Guard.cfg                RigSaves     2   violates GuardTruthful
+RigSaves_Prefs.cfg                RigSaves     2   violates PrefsSafe
+RigSaves_RestoreDeletes.cfg       RigSaves     2   violates NewKept
+RigSaves_FixEarly.cfg             RigSaves     10  pass
+RigSaves_FixRigNames.cfg          RigSaves     10  pass
+RigSaves_FixGuard.cfg             RigSaves     10  pass
+RigSaves_FixPrefs.cfg             RigSaves     10  pass
+RigSaves_Fixed.cfg                RigSaves     20  pass
