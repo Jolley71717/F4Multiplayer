@@ -129,6 +129,7 @@ namespace Text
 		{ "party.frame_owner_left", "{player} left: their power armor goes when you get out" },
 		{ "party.frame_loan_over", "The power armor you borrowed went back to its owner" },
 		{ "party.frame_stuck", "Can't get you out of the borrowed power armor: save and load to get out" },
+		{ "party.frame_stuck_save", "Can't get you out of the borrowed power armor: load a save made before you borrowed it" },
 		{ "party.lent_item", "{player}'s {item}" },
 		// A friend's name tag (their name, with their health when hurt) while they are in their Pip-Boy, or another menu.
 		{ "party.tag_pipboy", "{name} [Pip-Boy]" },

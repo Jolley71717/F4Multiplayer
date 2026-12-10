@@ -41,6 +41,9 @@ namespace FrameLoans
 			std::uint32_t                    forced = 0;
 			std::optional<Clock::time_point> forcedAt;
 			bool                             told = false;
+			std::optional<std::uint8_t>      state;  // the engine's power armor state as last looked at, and since when
+			Clock::time_point                stateSince{};
+			std::uint32_t                    putOff = 0;  // tries put off because something else had the player (logged once)
 		};
 
 		// The loan of a friend's frame to our player: asked for, lent, worn. One at a time (the server holds us to one).
@@ -167,6 +170,7 @@ namespace FrameLoans
 			std::uint32_t       local = 0;
 			RE::ObjectRefHandle handle;
 			bool                took = false;  // the engine took the hold (Equipment::HoldFrame): it is let go of so too
+			std::optional<Clock::time_point> givenUpAt;  // its offer given up unconfirmed (LEND_WAIT): held HOLD_AFTER_OFFER more
 		};
 		std::vector<HeldFrame> heldFrames;
 		bool                   heldFull = false;  // MAX_HELD reached: logged once
@@ -580,7 +584,8 @@ namespace FrameLoans
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
 		std::string DescribeAround(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy);
 		bool        InventoryBusy();
-		bool        ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what);
+		bool        ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what,
+				   std::string_view a_stuckText);
 
 		// The lent items no name found (Gather from the copy and from our player first), taken from our copy all the same by
 		// their base (FrameLoan::TakeUnnamed): one stack of it, one item, each, and only a stack with the mods its copy was made
@@ -856,11 +861,12 @@ namespace FrameLoans
 			// Sent out a while and still in: the last resort (FrameLoan::ForcesOut), between the send-outs.
 			if (player && borrowed.firstSentOutAt && FrameLoan::SendsOut(facts, std::nullopt)) {
 				const auto copy = CopyRef();
-				if (ForceOut(borrowed.forcing, *borrowed.firstSentOutAt, player, copy.get(), a_now, "the frame lent to us, its loan over")) {
+				if (ForceOut(borrowed.forcing, *borrowed.firstSentOutAt, player, copy.get(), a_now, "the frame lent to us, its loan over", "party.frame_stuck")) {
 					return;  // out: the next frame goes on as for any exit (Frame: kOut, then Finish)
 				}
 			}
-			if (!FrameLoan::SendsOut(facts, sinceSent)) {
+			// No more send-outs once forcing has begun: a forced run never lands on an exit a send-out just began.
+			if (!FrameLoan::SendsOut(facts, sinceSent) || borrowed.forcing.forced > 0) {
 				return;
 			}
 			if (!player) {
@@ -1157,23 +1163,65 @@ namespace FrameLoans
 			return out + std::format("; drawn within {:.0f}: {} frames, {} actors{}", FrameLoan::EXIT_CLEARANCE, frames, actors, near);
 		}
 
+		// Any menu of the game's up (every one OpenMenus knows takes the player's control: dialogue, VATS, a terminal, a lock,
+		// the wait and sleep menus, a message box, the inventory ones, the console, the pause menu), or a loading screen.
+		bool AnyMenuUp()
+		{
+			if (Hud::LoadingScreenUp()) {
+				return true;
+			}
+			for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(OpenMenus::Menu::kCount); ++i) {
+				if (OpenMenus::Open(static_cast<OpenMenus::Menu>(i))) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		// The last resort (FrameLoan::ForcesOut) of a send-out that has not got our player out of a_copy since a_firstSentOut:
-		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those, word to save
-		// and load. Put off while a menu is up (a try is counted only once made). a_what: which frame, for the log. True: out.
-		bool ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what)
+		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those, word of
+		// what to do (a_stuckText). Called every frame while they are being sent out: it follows the engine's power armor
+		// state, and puts a try off while anything else has them (FrameLoan::ClearToForce: a try put off is no try). a_what:
+		// which frame, for the log. True: out.
+		bool ForceOut(Forcing& a_forcing, Clock::time_point a_firstSentOut, RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_copy, Clock::time_point a_now, std::string_view a_what,
+			std::string_view a_stuckText)
 		{
 			if (!a_player || !a_copy) {
 				return false;
 			}
-			const auto sinceForced = a_forcing.forcedAt ? std::optional<Clock::duration>{ a_now - *a_forcing.forcedAt } : std::nullopt;
+			const auto state = Equipment::PowerArmorState(a_player);
+			if (!a_forcing.state || *a_forcing.state != state) {
+				a_forcing.state = state;
+				a_forcing.stateSince = a_now;
+			}
+			using CharacterState = RE::IMovementState::CHARACTER_STATE;
+			const auto middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
+			const auto seat = middle ? middle->occupiedFurniture.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			FrameLoan::ForceFacts facts{ .sinceFirst = a_now - a_firstSentOut,
+				.forced = a_forcing.forced,
+				.sinceForced = a_forcing.forcedAt ? std::optional<Clock::duration>{ a_now - *a_forcing.forcedAt } : std::nullopt,
+				.told = a_forcing.told,
+				// Fallout 4 has no mount for the player: a vertibird's seat, the one ride there is, is furniture.
+				.otherSeat = seat && seat.get() != a_copy,
+				.offGround = static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState() != CharacterState::kOnGround,
+				.menu = AnyMenuUp(),
+				.steady = a_now - a_forcing.stateSince };
 			const auto since = std::chrono::duration_cast<std::chrono::seconds>(a_now - a_firstSentOut).count();
-			switch (FrameLoan::ForcesOut(a_now - a_firstSentOut, a_forcing.forced, sinceForced, a_forcing.told)) {
+			// Said once in the log, the first time a try that was due waits on something else having our player.
+			auto putOff = facts;
+			putOff.otherSeat = putOff.offGround = putOff.menu = false;
+			if (!FrameLoan::ClearToForce(facts) && FrameLoan::ForcesOut(putOff) != FrameLoan::Force::kNone && a_forcing.putOff++ == 0) {
+				REX::INFO("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out; the engine's exit waits while {}{}{} ({})", a_copy->GetFormID(), a_what, since,
+					facts.otherSeat ? std::format("they sit in {:08X} ", seat->GetFormID()) : std::string{}, facts.offGround ? "they are off the ground " : "", facts.menu ? "a menu is up" : "",
+					DescribeAround(a_player, a_copy));
+			}
+			switch (FrameLoan::ForcesOut(facts)) {
 			case FrameLoan::Force::kNone:
 				return false;
 			case FrameLoan::Force::kForce:
 				{
-					if (InventoryBusy() || Equipment::PowerArmorFrameOf(a_player).get() != a_copy) {
-						return false;  // a menu up, or seated in it and not all the way in yet: the next frame
+					if (Equipment::PowerArmorFrameOf(a_player).get() != a_copy) {
+						return false;  // seated in it and not all the way in yet: the next frame
 					}
 					const auto around = DescribeAround(a_player, a_copy);
 					const auto result = Equipment::ForceOutOfPowerArmor(a_player, a_copy);
@@ -1196,9 +1244,9 @@ namespace FrameLoans
 			case FrameLoan::Force::kTellStuck:
 				a_forcing.told = true;
 				++toldStuck;
-				REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out and {} runs of the engine's exit; they are told to save and load ({})", a_copy->GetFormID(), a_what, since,
-					a_forcing.forced, DescribeAround(a_player, a_copy));
-				Say(Text::Get("party.frame_stuck"));
+				REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out and {} runs of the engine's exit; they are told so ({}) ({})", a_copy->GetFormID(), a_what, since,
+					a_forcing.forced, a_stuckText, DescribeAround(a_player, a_copy));
+				Say(Text::Get(a_stuckText));
 				return false;
 			}
 			return false;
@@ -1219,12 +1267,15 @@ namespace FrameLoans
 
 		// Each frame of ours lent or offered is held in memory (Equipment::HoldFrame) so that its cell unloading as our player
 		// goes away frees it no more, and with it the spawn and the loan; each held one is let go of once its loan is over,
-		// nothing waits for it and its 3D is in.
-		void UpdateHeld()
+		// nothing waits for it, an offer of it given up is HOLD_AFTER_OFFER old (a late grant), and its 3D is in.
+		void UpdateHeld(Clock::time_point a_now)
 		{
 			for (const auto& [spawnId, loan] : lent) {
-				const bool held = std::ranges::any_of(heldFrames, [&](const HeldFrame& a_held) { return a_held.local == loan.local; });
-				if (FrameLoan::ChooseHold(held, true, Waits(loan.local), false) != FrameLoan::FrameHold::kKeep) {
+				const auto it = std::ranges::find_if(heldFrames, [&](const HeldFrame& a_held) { return a_held.local == loan.local; });
+				if (it != heldFrames.end()) {
+					it->givenUpAt.reset();  // lent again (the late confirm): held for this loan now
+				}
+				if (FrameLoan::ChooseHold(it != heldFrames.end(), true, Waits(loan.local), false) != FrameLoan::FrameHold::kKeep) {
 					continue;
 				}
 				const auto frame = SaveGuard::LookUp<RE::TESObjectREFR>(loan.local);
@@ -1245,20 +1296,23 @@ namespace FrameLoans
 				REX::INFO("FrameLoans: our frame {:08X}, lent to player {}, is held in memory while it is lent ({}; persistent before={} now={})", loan.local, loan.borrower,
 					took ? "the engine took the hold" : "the engine refused the hold: its loan ends if its cell unloads", wasPersistent, Equipment::IsPersistent(frame));
 			}
-			std::erase_if(heldFrames, [](const HeldFrame& a_held) {
+			std::erase_if(heldFrames, [&](const HeldFrame& a_held) {
 				const auto frame = a_held.handle.get();
 				if (!frame || frame->IsDeleted() || frame->GetFormID() != a_held.local) {
 					REX::INFO("FrameLoans: our frame {:08X}, held while lent, is gone (scrapped or deleted); nothing to let go of", a_held.local);
 					return true;
 				}
-				const auto hold = FrameLoan::ChooseHold(true, IsLent(a_held.local), Waits(a_held.local), frame->Get3D() != nullptr);
+				const auto sinceGivenUp = a_held.givenUpAt ? std::optional<Clock::duration>{ a_now - *a_held.givenUpAt } : std::nullopt;
+				const auto hold = FrameLoan::ChooseHold(true, IsLent(a_held.local), Waits(a_held.local), frame->Get3D() != nullptr, sinceGivenUp);
 				if (hold != FrameLoan::FrameHold::kLetGo) {
 					return false;
 				}
-				const bool done = a_held.took && Equipment::LetGoOfFrame(frame.get());
+				// The engine's answer is whether no owner is left holding the frame: one something else holds too (a quest
+				// alias) stays persistent, ours taken off all the same.
+				const bool last = a_held.took && Equipment::LetGoOfFrame(frame.get());
 				++framesLetGo;
-				REX::INFO("FrameLoans: our frame {:08X} is lent no more and is let go of ({}; persistent now={})", a_held.local, !a_held.took ? "it was never held" : done ? "the engine let go" : "the engine refused",
-					Equipment::IsPersistent(frame.get()));
+				REX::INFO("FrameLoans: our frame {:08X} is lent no more and is let go of ({}; persistent now={})", a_held.local,
+					!a_held.took ? "it was never held" : last ? "nothing else holds it" : "something else holds it too", Equipment::IsPersistent(frame.get()));
 				return true;
 			});
 			if (heldFrames.size() < FrameLoan::MAX_HELD) {
@@ -1299,10 +1353,11 @@ namespace FrameLoans
 					TakeWornBack(job, player, copy, a_now);
 				}
 				// Still in after that: the last resort (FrameLoan::ForcesOut), between the send-outs.
-				if (job.asked && ForceOut(job.forcing, job.firstAskedAt, player, copy, a_now, "the frame a loaded save had them in")) {
+				if (job.asked && ForceOut(job.forcing, job.firstAskedAt, player, copy, a_now, "the frame a loaded save had them in", "party.frame_stuck_save")) {
 					return;  // out: the next frame goes on as for any exit
 				}
-				if (!job.asked || a_now - job.askedAt >= SEND_OUT_AGAIN) {
+				// No more send-outs once forcing has begun: a forced run never lands on an exit a send-out just began.
+				if (!job.asked || (job.forcing.forced == 0 && a_now - job.askedAt >= SEND_OUT_AGAIN)) {
 					const bool first = !job.asked;
 					job.asked = true;
 					job.askedAt = a_now;
@@ -1936,6 +1991,12 @@ namespace FrameLoans
 				return false;
 			}
 			REX::INFO("FrameLoans: our frame {:08X} offered to player {} was never confirmed; ours again", a_entry.first, a_entry.second.borrower);
+			// Held a while yet: the server may grant it late (FrameLoan::ChooseHold, HOLD_AFTER_OFFER).
+			for (auto& held : heldFrames) {
+				if (held.local == a_entry.second.local) {
+					held.givenUpAt = now;
+				}
+			}
 			return true;
 		});
 		// Ours given back while it had no inventory here, or our player was in it: what came back put on it once it can be,
@@ -2018,7 +2079,7 @@ namespace FrameLoans
 			return true;
 		});
 		// Ours lent held in memory, let go of once the loan and what waits for the frame are over.
-		UpdateHeld();
+		UpdateHeld(now);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()

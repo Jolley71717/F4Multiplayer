@@ -274,7 +274,9 @@ namespace Equipment
 	// so; held, it stays in memory (its 3D unloaded) wherever our player goes. The owner is the frame's own base, never the
 	// power armor race the engine promotes a worn frame for: a demotion takes only its own owner's promotion off a reference
 	// (ExtraDataList::RemovePromotedRefOwner, see ReleasePowerArmorFrame), so ours never lets go of a wear's, nor a wear's
-	// of ours. True when the engine took the call (its own answer).
+	// of ours. HoldFrame: true when the engine took the promotion. LetGoOfFrame: the engine's answer, true only when no
+	// owner is left holding the frame (ExtraDataList::RemovePromotedRefOwner): false when another still holds it (a quest
+	// alias, the engine's own while worn), ours taken off all the same.
 	bool HoldFrame(RE::TESObjectREFR* a_frame);
 	bool LetGoOfFrame(RE::TESObjectREFR* a_frame);
 

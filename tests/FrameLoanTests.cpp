@@ -605,27 +605,6 @@ TEST("frame loan: a worn loan that ends with its owner still in the session send
 	}
 }
 
-TEST("frame loan: a send-out that never gets our player out runs the engine's exit a few times, spaced, then tells them to save and load, once")
-{
-	using FrameLoan::Force;
-	using FrameLoan::ForcesOut;
-	// Not sent out yet, or not for long: the send-outs have it.
-	CHECK(ForcesOut(std::nullopt, 0, std::nullopt, false) == Force::kNone);
-	CHECK(ForcesOut(1s, 0, std::nullopt, false) == Force::kNone);
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT - 1s, 0, std::nullopt, false) == Force::kNone);
-	// Still in SEND_OUT_LIMIT after the first: the engine's exit, at once.
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT, 0, std::nullopt, false) == Force::kForce);
-	// Not again until FORCE_EVERY after the last.
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1s, 1, 1s, false) == Force::kNone);
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + FrameLoan::FORCE_EVERY, 1, FrameLoan::FORCE_EVERY, false) == Force::kForce);
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES - 1, 1min, false) == Force::kForce);
-	// MAX_FORCES of them and still in: told to save and load, once, and nothing after.
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES, FrameLoan::FORCE_EVERY, false) == Force::kTellStuck);
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1min, FrameLoan::MAX_FORCES, 1s, false) == Force::kNone);
-	CHECK(ForcesOut(FrameLoan::SEND_OUT_LIMIT + 1h, FrameLoan::MAX_FORCES, 1h, true) == Force::kNone);
-	// Spaced wider than the send-outs, so a send-out's exit begun has its frames to go on before the next forced one.
-	static_assert(FrameLoan::FORCE_EVERY >= FrameLoan::SEND_OUT_EVERY);
-}
 
 TEST("frame loan: our frame is held in memory from the offer until its loan is over and nothing waits for it, and let go of only with its 3D in")
 {
@@ -648,6 +627,97 @@ TEST("frame loan: our frame is held in memory from the offer until its loan is o
 	CHECK(ChooseHold(true, false, false, false) == FrameHold::kNone);
 	// Over, nothing waiting, its 3D in: let go of.
 	CHECK(ChooseHold(true, false, false, true) == FrameHold::kLetGo);
+	// An offer given up unconfirmed (LEND_WAIT): kept HOLD_AFTER_OFFER more, for a late grant whose word our player may be
+	// walking away from; then let go of as any other (its 3D in).
+	CHECK(ChooseHold(true, false, false, true, 0s) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, false, true, FrameLoan::HOLD_AFTER_OFFER - 1s) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, false, true, FrameLoan::HOLD_AFTER_OFFER) == FrameHold::kLetGo);
+	CHECK(ChooseHold(true, false, false, false, FrameLoan::HOLD_AFTER_OFFER) == FrameHold::kNone);
 	// Room for every frame our game shares.
 	static_assert(FrameLoan::MAX_HELD >= 12);
+	static_assert(FrameLoan::HOLD_AFTER_OFFER >= std::chrono::minutes(1));  // well past a stall that outlasts LEND_WAIT (15 s)
+}
+
+TEST("frame loan: a send-out that never gets our player out runs the engine's exit a few times, spaced, then tells them, once")
+{
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	// Sent out SEND_OUT_LIMIT ago, nothing else has them, the power armor state still.
+	const ForceFacts due{ .sinceFirst = FrameLoan::SEND_OUT_LIMIT, .steady = FrameLoan::STATE_STEADY };
+	// Not sent out yet, or not for long: the send-outs have it.
+	auto facts = due;
+	facts.sinceFirst.reset();
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceFirst = FrameLoan::SEND_OUT_LIMIT - 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Still in SEND_OUT_LIMIT after the first: the engine's exit, at once.
+	CHECK(ForcesOut(due) == Force::kForce);
+	// Not again until FORCE_EVERY after the last.
+	facts = due;
+	facts.forced = 1;
+	facts.sinceForced = 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceForced = FrameLoan::FORCE_EVERY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	facts.forced = FrameLoan::MAX_FORCES - 1;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// MAX_FORCES of them and still in: told, once, and nothing after.
+	facts.forced = FrameLoan::MAX_FORCES;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	facts.sinceForced = 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceForced = 1h;
+	facts.told = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Spaced wider than the send-outs, so a send-out's exit begun has its frames to go on before the next forced one.
+	static_assert(FrameLoan::FORCE_EVERY >= FrameLoan::SEND_OUT_EVERY);
+}
+
+TEST("frame loan: the forced exit waits while anything else has our player: a vertibird's seat, off the ground, a menu, an exit going on")
+{
+	using FrameLoan::ClearToForce;
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	const ForceFacts due{ .sinceFirst = FrameLoan::SEND_OUT_LIMIT, .steady = FrameLoan::STATE_STEADY };
+	CHECK(ClearToForce(due));
+	// Seated in other furniture than the frame (a vertibird ride in the suit: the vanilla exit refuses there, and the begin
+	// would put the frame at them in the air, the finish set them down in the seat out of it).
+	auto facts = due;
+	facts.otherSeat = true;
+	CHECK(!ClearToForce(facts));
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Jumping, falling, flying, swimming or climbing.
+	facts = due;
+	facts.offGround = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Any menu (dialogue, VATS, a terminal, a lock, waiting, sleeping, a message box, the inventory ones, the console), or a
+	// loading screen.
+	facts = due;
+	facts.menu = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// The power armor state changed a moment ago (an exit going on by itself): never run over it.
+	facts = due;
+	facts.steady = FrameLoan::STATE_STEADY - 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.steady = FrameLoan::STATE_STEADY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// A try put off so is no try: the next one is the first still, as soon as nothing has them.
+	facts = due;
+	facts.menu = true;
+	for (int i = 0; i < 10; ++i) {
+		CHECK(ForcesOut(facts) == Force::kNone);
+	}
+	facts.menu = false;
+	CHECK(facts.forced == 0);
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// Nor are they told while something else has them; the word waits too.
+	facts = due;
+	facts.forced = FrameLoan::MAX_FORCES;
+	facts.sinceForced = FrameLoan::FORCE_EVERY;
+	facts.otherSeat = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.otherSeat = false;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
 }

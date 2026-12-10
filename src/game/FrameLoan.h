@@ -222,31 +222,62 @@ namespace FrameLoan
 	// then a real hold of E, did nothing, and the player stayed in the suit until a load), our player is taken out by the
 	// steps of the engine's own exit, run to their end at once, as a friend's NPC is taken out of a frame copy
 	// (Equipment::ForceOutOfPowerArmor: no exit animation, set down where they stand). Every FORCE_EVERY, at most MAX_FORCES
-	// times (a_forced so far; a_sinceForced since the last, none before the first); still in after those, they are told,
-	// once (a_told), that a save and its load gets them out (the clean-up after a load sends them out, and the LOAN record
-	// holds what goes). Both the send-out of a worn loan ended with its owner here and the clean-up after a load.
+	// times; still in after those, they are told so, once (the send-out of a loan ended: to save and load, and the clean-up
+	// after that load sends them out; the clean-up after a load: to load a save made before they borrowed it, as loading
+	// that one again comes back round here). Both the send-out of a worn loan ended with its owner here and the clean-up
+	// after a load. Once forcing has begun the send-outs stop (FrameLoans), so no forced run lands on an exit a send-out
+	// just began.
+	// Never while anything else has the player: the vanilla exit refuses there, and the 20 s run out, most likely on a
+	// vertibird ride in a suit (the vertibird's seat is their furniture then); forced there, the begin puts the frame at
+	// them in the air and the finish sets them down out of the suit while still in the seat. So it waits while they sit
+	// in other furniture than the frame (a_facts.otherSeat; the game has no mount for the player, a vertibird is furniture), are off the ground (jumping, falling, flying,
+	// swimming, climbing), a menu is up (any of OpenMenus', a loading screen too: dialogue, VATS, a terminal, a lock, the
+	// wait and sleep menus, a message box and the inventory ones), or the engine's power armor state changed within
+	// STATE_STEADY (an exit going on by itself, or a send-out's: never run over). A try put off so is no try (MAX_FORCES).
 	constexpr auto          FORCE_EVERY = std::chrono::seconds(5);
 	constexpr std::uint32_t MAX_FORCES = 3;
+	constexpr auto          STATE_STEADY = std::chrono::seconds(3);
 
 	enum class Force
 	{
 		kNone,
 		kForce,      // the engine's exit, run to its end now
-		kTellStuck,  // nothing got them out: they are told to save and load
+		kTellStuck,  // nothing got them out: they are told what to do
 	};
 
-	constexpr Force ForcesOut(std::optional<Clock::duration> a_sinceFirst, std::uint32_t a_forced, std::optional<Clock::duration> a_sinceForced, bool a_told)
+	struct ForceFacts
 	{
-		if (!a_sinceFirst || *a_sinceFirst < SEND_OUT_LIMIT) {
+		std::optional<Clock::duration> sinceFirst;   // since the first send-out; none: never sent out
+		std::uint32_t                  forced = 0;   // runs so far
+		std::optional<Clock::duration> sinceForced;  // since the last run; none before the first
+		bool                           told = false;
+		bool                           otherSeat = false;  // in furniture other than the frame (a vertibird's seat)
+		bool                           offGround = false;
+		bool                           menu = false;
+		Clock::duration                steady{};  // the power armor state unchanged this long
+	};
+
+	// Nothing else has the player now (ForceFacts' otherSeat, offGround, menu): the forced exit, or the word, may go.
+	constexpr bool ClearToForce(const ForceFacts& a_facts)
+	{
+		return !a_facts.otherSeat && !a_facts.offGround && !a_facts.menu;
+	}
+
+	constexpr Force ForcesOut(const ForceFacts& a_facts)
+	{
+		if (!a_facts.sinceFirst || *a_facts.sinceFirst < SEND_OUT_LIMIT) {
 			return Force::kNone;
 		}
-		if (a_sinceForced && *a_sinceForced < FORCE_EVERY) {
+		if (a_facts.sinceForced && *a_facts.sinceForced < FORCE_EVERY) {
 			return Force::kNone;
 		}
-		if (a_forced < MAX_FORCES) {
-			return Force::kForce;
+		if (!ClearToForce(a_facts)) {
+			return Force::kNone;
 		}
-		return a_told ? Force::kNone : Force::kTellStuck;
+		if (a_facts.forced < MAX_FORCES) {
+			return a_facts.steady >= STATE_STEADY ? Force::kForce : Force::kNone;
+		}
+		return a_facts.told ? Force::kNone : Force::kTellStuck;
 	}
 
 	// Whether the spawn a_id is the one lent to us (a_ours, with a_stage): from the kit coming until the loan ends. Spawn id 0
@@ -490,8 +521,13 @@ namespace FrameLoan
 	// player goes, and stays shared, its loan with it. It is let go once the loan is over and nothing waits for it (a move
 	// to where it was given back, what came back to be put on it), and only with its 3D in, its cell loaded: let go so, it is
 	// again what every frame of a loaded cell is, and it unloads with its cell as one does. Never let go of in a cell that
-	// is not loaded (what the engine does with a reference demoted there is not known). a_held: held now. a_lent: lent or
-	// offered. a_loaded: its 3D is in.
+	// is not loaded (the engine frees a reference whose last owner lets go there). a_held: held now. a_lent: lent or
+	// offered. a_loaded: its 3D is in. a_sinceGivenUp: since an offer of it the server never confirmed was given up
+	// (LEND_WAIT), none if none was: it is held HOLD_AFTER_OFFER longer, as the server may grant it late (the late
+	// confirm takes it up as the word comes) and our player may be walking away before that word comes (the TLA+ model's
+	// finding 4).
+	constexpr auto HOLD_AFTER_OFFER = std::chrono::minutes(2);
+
 	enum class FrameHold
 	{
 		kNone,
@@ -499,12 +535,12 @@ namespace FrameLoan
 		kLetGo,  // let go of now
 	};
 
-	constexpr FrameHold ChooseHold(bool a_held, bool a_lent, bool a_waiting, bool a_loaded)
+	constexpr FrameHold ChooseHold(bool a_held, bool a_lent, bool a_waiting, bool a_loaded, std::optional<Clock::duration> a_sinceGivenUp = std::nullopt)
 	{
 		if (!a_held) {
 			return a_lent ? FrameHold::kKeep : FrameHold::kNone;
 		}
-		if (a_lent || a_waiting || !a_loaded) {
+		if (a_lent || a_waiting || !a_loaded || (a_sinceGivenUp && *a_sinceGivenUp < HOLD_AFTER_OFFER)) {
 			return FrameHold::kNone;
 		}
 		return FrameHold::kLetGo;

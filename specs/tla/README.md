@@ -3138,6 +3138,7 @@ server may stall past them. Links are reliable and in order, one each way per ga
 | `lentTo` | who a game heard the frame is lent to | `FrameLoans` `lentTo` (148) |
 | `seen` | a friend's status as a game has it: not in this frame, in a suit of it not named by spawn id, or wearing spawn `s` | `Party.cpp:640-690`, `WornSpawnOf` |
 | `loading`, `saved` | on a loading screen; a game's save | the engine; the LOAN record |
+| `oHeld` | fix `keeplent`: O's game holds its frame persistent, from the offer until let go | `FrameLoans` `heldFrames` (`UpdateHeld`, `FrameLoan::ChooseHold`) |
 | `lostToWalk` | the server ended a granted loan because O's player walked away from the frame (finding 3) | - |
 | `nAsks`, `nUses`, `nDrops`, `nLoads`, `nSaves`, `nLoadings`, `nWalks` | bounds | - |
 
@@ -3157,6 +3158,7 @@ cell unloads; 0 in every model but finding 3's).
 | `Cleanup` | `RunCleanup` 1066-1143 (`SendOut` 1089): a forfeit for a piece not found (1132-1135) |
 | `SendOut` | fix `sendout` only; in the code `SendOutOfOwnerless` (`FrameLoan::SendsOut`), and its last resort (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`) for an exit the engine leaves half done: the model's step is the player out, however many tries that takes |
 | `OwnerWalk` | the engine freeing a frame made at runtime with its cell; then NpcSync's `ShareMade` lets its spawn go (`MadeFrameRef` finds nothing). Fix `keeplent`: `FrameLoans`' `UpdateHeld` (`FrameLoan::ChooseHold`, `Equipment::HoldFrame`) |
+| `HoldLetGo` | fix `keeplent`: `UpdateHeld` lets the frame go (`ChooseHold` kLetGo: lent no more, nothing waiting, an offer given up `HOLD_AFTER_OFFER` ago, its 3D in) |
 | `OwnerShare`, `OwnerUnshare` | NpcSync's frame walk, `SharesMade` (`FrameShare.h:199-208`, `wornHere` 204): kReportSpawn, kReleaseActors |
 | `OwnerGetIn`, `OwnerGetOut` | the engine, kept out while lent or offered (`KeepOutOfFrame`, `LentOutTo` at `RemotePlayers.cpp:3215`) or hidden |
 | `LendExpire` | `Frame` 1698-1705 (`LEND_WAIT`) |
@@ -3300,7 +3302,7 @@ Fix (`"keeplent"`, `FrameLoan_FixKeepLent.cfg`, passes, with every invariant at 
 lends persistent from the offer until the loan is over (`FrameLoans`' `UpdateHeld`, `FrameLoan::ChooseHold`,
 `Equipment::HoldFrame`, a promotion with the frame's own base as its owner), so its cell unloading frees it no more; it
 is let go once the loan is over, no move or put-back waits for it and its 3D is in again. In the model, `OwnerWalk` is
-then not taken while O's game has the frame offered or lent.
+then not taken while O's game holds the frame (`oHeld`: from the offer until `HoldLetGo`; finding 4).
 
 Rig recipe: the host's player places a frame (`player.placeatme` of a frame base) and lends it; the VM's player gets in;
 both walk together (or the host fast travels and the VM follows) far enough for the frame's cell to unload. YES (the bug)
@@ -3308,13 +3310,16 @@ when the host's log has `Spawns:` letting the frame's spawn go and the VM's play
 (`party.frame_loan_over`); NO (fixed) when the host's log has `FrameLoans: our frame <id>, lent to player <n>, is held in
 memory while it is lent (the engine took the hold ...)` and the loan holds until the VM's player gets out.
 
-### 4. With a stalled link, a grant that comes after the offer was forgotten is not held (hypothesis, left as it is)
+### 4. With a stalled link, a grant that comes after the offer was forgotten was not held (hypothesis; closed)
 
-`FrameLoan_KeepLentSlow.cfg`, `NoLoanLostToWalk` (`Slow`, fix `"keeplent"`). O's game forgets an offer the server has not
-confirmed within `LEND_WAIT` (15 s) and lets the frame go; the server grants it late (the late confirm), and O's player
-walks away before that word reaches O's game. The loan ends as in finding 3. It needs a link or the server stalled for
-15 s and the frame's cell unloaded in the moment between the late grant and its word; the late confirm is taken (and the
-frame held again) as soon as the word comes. Left as it is.
+With `keeplent` as first written, O's game forgot an offer the server had not confirmed within `LEND_WAIT` (15 s) and let
+the frame go at once; the server granted it late (the late confirm), and O's player walked away before that word reached
+O's game: the loan ended as in finding 3 (found by hand, a trace of 7 steps). It needs a link or the server stalled for
+15 s. Closed: a frame whose offer is given up stays held `HOLD_AFTER_OFFER` (2 minutes) more (`FrameLoan::ChooseHold`'s
+`a_sinceGivenUp`), and the late confirm holds it again for its loan. In the model the hold is `oHeld`, set with the offer
+and the late confirm and let go (`HoldLetGo`) only once nothing is offered or lent and nothing is in flight (`Settled`,
+whatever `Slow` says: the model has no stall of two minutes). `FrameLoan_KeepLentSlow.cfg` (`Slow`, fix `"keeplent"`)
+passes `NoLoanLostToWalk`.
 
 ### Seen in reading, left as they are
 
@@ -3364,7 +3369,7 @@ drew):
 | `FrameLoan_Sim4` | 4 games, 3 borrowers, `Slow`, 3 asks, 2 link failures, 2 loads, 2 loading screens, both fixes; simulated, 20,000 runs of depth 100 | pass | pass | 1,154,368 checked | 100 | 35 s |
 | `FrameLoan_Walk` | main before `keeplent` (`sendout`), 2 games, 1 ask, the owner walks away once | violates `NoLoanLostToWalk` | not run yet (no TLC on the PC that wrote it; CI runs it) | - | - | - |
 | `FrameLoan_FixKeepLent` | 2 games, 2 asks, the owner uses the frame once and walks away twice, the borrower may put the piece away, fixes `sendout` and `keeplent` | pass | not run yet (CI) | - | - | - |
-| `FrameLoan_KeepLentSlow` | as `Walk`, `Slow`, fixes `sendout` and `keeplent` | violates `NoLoanLostToWalk` | not run yet (CI) | - | - | - |
+| `FrameLoan_KeepLentSlow` | as `Walk`, `Slow`, fixes `sendout` and `keeplent` (the hold kept after an offer given up) | pass | not run yet (CI) | - | - | - |
 
 ## WorkshopMoves: what is modelled
 

@@ -404,6 +404,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "party.frame_owner_left", { { "player", "Sam" } }, "Sam left: their power armor goes when you get out" },
 		{ "party.frame_loan_over", {}, "The power armor you borrowed went back to its owner" },
 		{ "party.frame_stuck", {}, "Can't get you out of the borrowed power armor: save and load to get out" },
+		{ "party.frame_stuck_save", {}, "Can't get you out of the borrowed power armor: load a save made before you borrowed it" },
 		{ "party.lent_item", { { "player", "Sam" }, { "item", "T-60 Helmet" } }, "Sam's T-60 Helmet" },
 		{ "party.tag_pipboy", { { "name", "Sam (60%)" } }, "Sam (60%) [Pip-Boy]" },
 		{ "party.tag_menu", { { "name", "Sam" } }, "Sam [in a menu]" },

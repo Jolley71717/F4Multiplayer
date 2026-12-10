@@ -97,6 +97,7 @@ party.frame_given_back = {player} 归还了你的动力装甲
 party.frame_owner_left = {player} 已离开：你走出动力装甲后它就会消失
 party.frame_loan_over = 你借用的动力装甲已归还给主人
 party.frame_stuck = 无法让你离开借用的动力装甲：存档并读档即可离开
+party.frame_stuck_save = 无法让你离开借用的动力装甲：请读取借用之前的存档
 party.lent_item = {player}的{item}
 party.frame_is_lent = 你的动力装甲已借给 {player}
 party.tag_pipboy = {name} [哔哔小子]

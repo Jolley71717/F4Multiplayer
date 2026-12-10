@@ -1291,8 +1291,14 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   first send-out (`SEND_OUT_LIMIT`), the borrower's game runs the engine's own exit steps to their end at once, as it does
   for a friend's NPC getting out of a copy (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`: no exit
   animation, set down where they stand, never over an anim graph preload still loading, never on a body), every 5 s,
-  three times at most; still in after that, the player is told to save and load (`party.frame_stuck`: the clean-up after
-  the load sends them out). Each try logs the player's power armor state, the exit's preload, what is drawn within
+  three times at most, and the send-outs stop once it has begun. It waits while anything else has the player: seated in
+  other furniture than the frame (a vertibird ride in the suit, where the vanilla exit refuses: forced there, the frame
+  would be put at them in the air and they set down in the seat out of it), off the ground, any menu up (dialogue, VATS,
+  a terminal, a lock, waiting, sleeping, a message box, the inventory ones) or a loading screen, or the power armor
+  state changed in the last 3 s (an exit going on by itself); a try put off so is no try (`FrameLoan::ClearToForce`).
+  Still in after that, the player is told so: after a loan ended, to save and load (`party.frame_stuck`: the clean-up
+  after the load sends them out); in the clean-up after a load, to load a save made before they borrowed it
+  (`party.frame_stuck_save`: loading the same save again comes back round). Each try logs the player's power armor state, the exit's preload, what is drawn within
   256 units of them and which input layers have Activate off. The engine disables every worn frame and drops its 3D
   (`disabled=true 3d=false` in those lines is the frame being worn, not a cause), and the frame gate (`KeptOutHere`,
   Equipment's furniture hook) is only on the way in: E held to get out activates no furniture and passes no gate of
@@ -1304,8 +1310,9 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   out (the TLA+ model's finding 3, fix `keeplent`). Held, it stays in memory (its 3D unloaded) and shared wherever the
   lender goes; it is let go once the loan is over, no move or put-back waits for it, and its 3D is in again, so it
   unloads with its cell as before. A load forgets what is held without letting go (that world is gone); a save made while
-  one is lent keeps that frame persistent in the save, which is harmless (it stays in memory, as a frame once worn does).
-  An offer forgotten after 15 s that the server then grants late is not held until its word comes (the model's
+  one is lent keeps that frame persistent in the save, which is harmless (it stays in memory, as a frame once worn does,
+  and the next time that frame is lent and given back it is let go of). An offer forgotten after 15 s stays held two
+  minutes more (`FrameLoan::HOLD_AFTER_OFFER`), as the server may grant it late while the lender walks away (the model's
   finding 4). Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
   chest, a workbench, a vendor, the floor), on neither them nor the frame as the loan ended (by name, or from the frame
   by base and mods), is forfeit, one forfeit for each copy left behind, whether the loan ended with a return, without

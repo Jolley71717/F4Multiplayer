@@ -82,6 +82,8 @@ VARIABLES
                 \* spawn id, s > 0 wearing it named by spawn id s (g hides its own of s)
     loading,    \* loading[g]: g is on a loading screen
     saved,      \* saved[g]: g's save: [worn, kit, held, stash, forfeit] (worn: made in the frame)
+    \* ---- the owner's game, fix "keeplent"
+    oHeld,      \* our frame is held persistent (FrameLoans' heldFrames): from the offer until let go (HoldLetGo)
     \* ---- what went wrong
     lostToWalk, \* the server ended a granted loan because the owner's player walked away from the frame (OwnerWalk)
     \* ---- bounds
@@ -90,10 +92,10 @@ VARIABLES
 srv == <<sIn, spawn, nextSid, loan>>
 own == <<oShare, oIn, oLent>>
 bor == <<stage, bSid, ownerless, kit, held, stash, forfeit, cleanup>>
-walk == <<lostToWalk, nWalks>>
+walk == <<lostToWalk, nWalks, oHeld>>
 vars == <<sIn, spawn, nextSid, loan, cState, c2s, s2c, oShare, oIn, oLent, stage, bSid, ownerless, kit, held, stash,
           forfeit, cleanup, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads, nSaves, nLoadings,
-          lostToWalk, nWalks>>
+          lostToWalk, nWalks, oHeld>>
 
 NoLoan == [st |-> "none", b |-> NoGame, s |-> 0]
 NoLent == [b |-> NoGame, s |-> 0]
@@ -199,7 +201,7 @@ Init ==
     /\ loading = [g \in Games |-> FALSE]
     /\ saved = [g \in Games |-> Snap0]
     /\ nAsks = 0 /\ nUses = 0 /\ nDrops = 0 /\ nLoads = 0 /\ nSaves = 0 /\ nLoadings = 0
-    /\ lostToWalk = FALSE /\ nWalks = 0
+    /\ lostToWalk = FALSE /\ nWalks = 0 /\ oHeld = FALSE
 
 -----------------------------------------------------------------------------
 (* ---- the borrower's loan ends (FrameLoans.cpp Finish, 686-808) ---- *)
@@ -361,20 +363,30 @@ OwnerGetOut ==
 \* ShareMade: MadeFrameRef finds nothing, FrameShare::SharesMade's found), its spawn is let go (kReleaseActors) and the
 \* server ends its loan (endLoansOfGoneSpawns): the friend wearing it is sent out (the lender at Bunker Hill, 0.29.10).
 \* Coming back, the cell loads again and the frame is shared afresh (OwnerShare). Fix "keeplent": our game holds a frame
-\* it lends persistent (FrameLoan::ChooseHold, Equipment::HoldFrame) from the offer until the loan is over, so its cell
-\* unloading frees it no more and nothing is let go while it is offered or lent.
+\* it lends persistent (FrameLoan::ChooseHold, Equipment::HoldFrame) from the offer (oHeld) until it is let go
+\* (HoldLetGo), so its cell unloading frees it no more and nothing is let go while it is held.
 OwnerWalk ==
     /\ nWalks < MaxWalks /\ InSess(Owner) /\ ~loading[Owner]
     /\ oShare > 0 /\ ~oIn
-    /\ ~("keeplent" \in Fixes /\ oLent.st # "none")
+    /\ ~("keeplent" \in Fixes /\ (oHeld \/ oLent.st # "none"))
     /\ oShare' = 0
     /\ c2s' = [c2s EXCEPT ![Owner] = Send(Owner, <<MWalkRelease(oShare)>>)]
     /\ nWalks' = nWalks + 1
     /\ UNCHANGED <<srv, cState, s2c, oIn, oLent, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings, lostToWalk>>
+                   nSaves, nLoadings, lostToWalk, oHeld>>
+
+\* Fix "keeplent": the held frame is let go (FrameLoans' UpdateHeld) once it is neither offered nor lent and an offer of
+\* it given up is HOLD_AFTER_OFFER (2 min) old (FrameLoan::ChooseHold): long past any word still on its way, so Settled
+\* (whatever Slow says: no stall of the model's lasts two minutes). The code waits for its 3D too, which only holds longer.
+HoldLetGo ==
+    /\ "keeplent" \in Fixes /\ oHeld /\ oLent.st = "none" /\ ~loading[Owner]
+    /\ Settled
+    /\ oHeld' = FALSE
+    /\ UNCHANGED <<srv, cState, c2s, s2c, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
+                   nSaves, nLoadings, lostToWalk, nWalks>>
 
 \* LEND_WAIT (FrameLoans.cpp:118, 1698-1705): our offer never confirmed is forgotten; our frame is ours again. Fifteen
-\* seconds (Quick).
+\* seconds (Quick). With "keeplent" it stays held (oHeld) for HOLD_AFTER_OFFER: the server may grant it late.
 LendExpire ==
     /\ oLent.st = "offered" /\ ~loading[Owner]
     /\ Quick
@@ -425,9 +437,10 @@ RecvAsked(g) ==
            ok == oShare = m.s /\ ~oIn /\ ~(oLent.st # "none" /\ oLent.s = m.s)
        IN /\ oLent' = IF ok THEN [st |-> "offered", b |-> m.b, s |-> m.s] ELSE oLent
           /\ c2s' = [c2s EXCEPT ![g] = Send(g, <<MLend(m.b, m.s, ok)>>)]
+          /\ oHeld' = (oHeld \/ ("keeplent" \in Fixes /\ ok))
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, oShare, oIn, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings, walk>>
+                   nSaves, nLoadings, lostToWalk, nWalks>>
 
 \* kFrameLent (FrameLoans::OnFrameLent, FrameLoans.cpp:1438-1585). Everyone notes who holds it (1442-1444). The owner's
 \* offer is confirmed (1473-1478); one forgotten after LEND_WAIT is taken up all the same while the frame is still ours
@@ -470,9 +483,11 @@ RecvLent(g) ==
           ELSE IF m.b = g
                THEN BorrowerLent(g, m) /\ UNCHANGED oLent
                ELSE UNCHANGED <<c2s, oLent, stage, bSid, kit>>
+    \* "keeplent": the late confirm holds the frame again (UpdateHeld holds every frame lent).
+    /\ oHeld' = (oHeld \/ ("keeplent" \in Fixes /\ g = Owner /\ oLent'.st # "none"))
     /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<srv, cState, oShare, oIn, ownerless, held, stash, forfeit, cleanup, know, seen, loading, saved,
-                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, walk>>
+                   nAsks, nUses, nDrops, nLoads, nSaves, nLoadings, lostToWalk, nWalks>>
 
 \* kFrameReturned (FrameLoans::OnFrameReturned, FrameLoans.cpp:1587-1624). Everyone forgets who held it (1590). The owner's
 \* loan of that spawn is over (OnReturnedToUs 962-999: found by spawn id alone). The borrower, on an ended loan of its
@@ -567,7 +582,10 @@ Load(g) ==
             /\ cleanup' = [cleanup EXCEPT ![g] = IF saved[g].worn THEN "in" ELSE "none"]
             /\ c2s' = [c2s EXCEPT ![g] = Send(g, <<MWorld>>)]
             /\ UNCHANGED own
-    /\ UNCHANGED <<srv, cState, s2c, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nSaves, nLoadings, walk>>
+    \* The load forgets what our game held (FrameLoans::BeforeLoad): the loaded world's frame is the save's.
+    /\ oHeld' = IF g = Owner THEN FALSE ELSE oHeld
+    /\ UNCHANGED <<srv, cState, s2c, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nSaves, nLoadings,
+                   lostToWalk, nWalks>>
 
 \* A loading screen (a door): nothing is read, no frame runs, the player does nothing, until it ends.
 LoadingStart(g) ==
@@ -674,7 +692,7 @@ SrvRelease(g) ==
           /\ lostToWalk' = (lostToWalk \/ (ends /\ loan.st = "granted" /\ m.w))
     /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
     /\ UNCHANGED <<sIn, nextSid, cState, own, bor, know, lentTo, seen, loading, saved, nAsks, nUses, nDrops, nLoads,
-                   nSaves, nLoadings, nWalks>>
+                   nSaves, nLoadings, nWalks, oHeld>>
 
 \* The world asked for after a load (handleActorStates, Server.cpp:5250-5252): a frame lent to the loader goes back.
 SrvWorld(g) ==
@@ -761,7 +779,7 @@ Rejoin(g) ==
 
 -----------------------------------------------------------------------------
 Next ==
-    \/ OwnerShare \/ OwnerUnshare \/ OwnerGetIn \/ OwnerGetOut \/ LendExpire \/ OwnerWalk
+    \/ OwnerShare \/ OwnerUnshare \/ OwnerGetIn \/ OwnerGetOut \/ LendExpire \/ OwnerWalk \/ HoldLetGo
     \/ \E b \in Others :
           \/ Press(b) \/ AskGiveUp(b) \/ GetIn(b) \/ GetOut(b) \/ Return(b) \/ EnterTimeout(b) \/ Stash(b)
           \/ Cleanup(b) \/ SendOut(b) \/ SrvBorrow(b) \/ SrvReturn(b)
@@ -784,6 +802,7 @@ TypeOK ==
     /\ \A g \in Games : kit[g] \in {"none", "copy", "player", "gone"}
     /\ \A g \in Games : cState[g] \in {"in", "joining", "out"}
     /\ lostToWalk \in BOOLEAN
+    /\ oHeld \in BOOLEAN
     \* one frame: a loan is always of its live spawn (endLoansOfGoneSpawns), so one entry stands for the server's map
     /\ loan.st # "none" => (loan.s = spawn /\ spawn # 0)
 

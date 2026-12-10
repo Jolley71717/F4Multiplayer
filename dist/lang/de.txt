@@ -97,6 +97,7 @@ party.frame_given_back = {player} hat deine Powerrüstung zurückgegeben
 party.frame_owner_left = {player} ist gegangen: die Powerrüstung verschwindet, sobald du aussteigst
 party.frame_loan_over = Die geliehene Powerrüstung ist zurück bei ihrem Besitzer
 party.frame_stuck = Du kommst nicht aus der geliehenen Powerrüstung: speichere und lade, um auszusteigen
+party.frame_stuck_save = Du kommst nicht aus der geliehenen Powerrüstung: lade einen Spielstand von vor dem Ausleihen
 party.lent_item = {item} von {player}
 party.frame_is_lent = Deine Powerrüstung ist an {player} verliehen
 party.tag_pipboy = {name} [Pip-Boy]

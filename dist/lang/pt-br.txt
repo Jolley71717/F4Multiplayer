@@ -97,6 +97,7 @@ party.frame_given_back = {player} devolveu sua armadura de energia
 party.frame_owner_left = {player} saiu: a armadura de energia some quando você sair dela
 party.frame_loan_over = A armadura de energia emprestada voltou para o dono
 party.frame_stuck = Não foi possível tirar você da armadura de energia emprestada: salve e carregue o jogo para sair
+party.frame_stuck_save = Não foi possível tirar você da armadura de energia emprestada: carregue um jogo salvo antes do empréstimo
 party.lent_item = {item} de {player}
 party.frame_is_lent = Sua armadura de energia está emprestada para {player}
 party.tag_pipboy = {name} [Pip-Boy]
