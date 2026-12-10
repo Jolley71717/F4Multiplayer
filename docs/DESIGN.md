@@ -5524,7 +5524,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   a no, SaveGame makes nothing, as when the engine refuses. Which save it is comes from SaveGame's caller in the save
   manager's update (id 2228083): the autosave's commit (task 0x200, which every autosave becomes three frames after
   its `kAutoSave`, ours, the game's or a script's) at +0x154, the quicksave's (0x400) at +0x219, save and quit's two at
-  +0x2B3 and +0x335; each of those calls is hooked to name its kind on the thread for the gate, and any other caller
+  +0x2B3 and +0x335; and the manager's quicksave and autosave made at once, not queued (id 2228041 at +0x5E, id
+  2228043 at +0xE4); each of those calls is hooked to name its kind on the thread for the gate, and any other caller
   (the pause menu's save, the console's, a forced save) is "another". Only an autosave can be the rule's: a game
   autosave asked for at the same moment merges into the same commit, the one save of the down. A refused save the
   player asked for (F5, the pause menu's, the console's, save and quit) says "You can't save while you're down" on the
@@ -5533,7 +5534,17 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   the player is down", the rule's save "Save: an autosave while down goes ahead"; `Describe` counts both. A save that
   began before the player went down is a save of them standing and is kept (the down is seen on the main thread
   between frames, the save is made whole within one); one queued before and made after goes through the gate then.
-  All five code sites are checked at load and by `tools/addrcheck.ps1`: if any differs (another plugin's patch), no
+  A refused save keeps the file it was to replace (`AutoSaveRules::ForgetsReplaced`, tested). Before SaveGame, its
+  caller names the file the new save replaces in the manager's `savefileNameToDelete` (+0xE0): the quicksave, the
+  oldest autosave of the rotation, the last exit save. SaveGame deletes it once the new save is written and clears the
+  name, but a refusal at +0x25 returns with the name still set, and SaveGame's next save of any kind deleted that file:
+  F5 refused while down, helped up, a pause-menu save (which names nothing to replace), and the quicksave was gone. The
+  gate clears the name on every refusal, the engine's own too (main thread, inside SaveGame). Likewise a refused save
+  and quit keeps the last exit save's name (`exitsaveFileName`, +0x120, `AutoSaveRules::KeepsLastExitName`, tested):
+  the update records the name it saved under whatever SaveGame answered (+0x2D3 and +0x355, hooked), which would leave
+  the real last exit save's file behind for good. A refused save not named "Autosave…" also fires the engine's own
+  "can't save" event (6); whether the vanilla HUD shows its own message next to ours is a rig check.
+  All nine code sites are checked at load and by `tools/addrcheck.ps1`: if any differs (another plugin's patch), no
   hook goes in and saves are as before, with a warning in the log.
 - Session rules (`Protocol::SessionRules`, protocol 49): the host's ini (src/game/HostRules.h; F4MPServer's
   options) sets them and the server sends them with every `Welcome`, the host's own game included, so every

@@ -696,18 +696,27 @@ if ($null -ne $hazardUpdate -and $null -ne $hazardApply -and $null -ne $hazardNp
 $saveGame = Resolve 2228036
 $savingAllowed = Resolve 2228045
 $saveTasks = Resolve 2228083
-if ($null -eq $saveGame -or $null -eq $savingAllowed -or $null -eq $saveTasks) {
-	Report $false 'the save gate''s IDs (2228036, 2228045, 2228083): not all in the Address Library'
+$quicksaveNow = Resolve 2228041
+$autosaveNow = Resolve 2228043
+$fixedAssign = Resolve 2268674
+if ($null -eq $saveGame -or $null -eq $savingAllowed -or $null -eq $saveTasks -or $null -eq $quicksaveNow -or $null -eq $autosaveNow -or $null -eq $fixedAssign) {
+	Report $false 'the save gate''s IDs (2228036, 2228045, 2228083, 2228041, 2228043, 2268674): not all in the Address Library'
 } else {
 	foreach ($site in @(@($saveGame, 0x25, $savingAllowed, '2228036', 'SaveGame asks IsSavingAllowed first'), @($saveTasks, 0x154, $saveGame, '2228083', 'the autosave''s commit calls SaveGame'),
 			@($saveTasks, 0x219, $saveGame, '2228083', 'the quicksave''s commit calls SaveGame'), @($saveTasks, 0x2B3, $saveGame, '2228083', 'save and quit calls SaveGame'),
-			@($saveTasks, 0x335, $saveGame, '2228083', 'save and quit to the desktop calls SaveGame'))) {
+			@($saveTasks, 0x335, $saveGame, '2228083', 'save and quit to the desktop calls SaveGame'),
+			@($saveTasks, 0x2D3, $fixedAssign, '2228083', 'save and quit records its name as the last exit save (BSFixedString assignment)'),
+			@($saveTasks, 0x355, $fixedAssign, '2228083', 'save and quit to the desktop records its name as the last exit save'),
+			@($quicksaveNow, 0x5E, $saveGame, '2228041', 'the quicksave made at once calls SaveGame'), @($autosaveNow, 0xE4, $saveGame, '2228043', 'the autosave made at once calls SaveGame'))) {
 		$at = $site[0] + $site[1]
 		$call = BytesAt $at 5
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[2]) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[3], $site[1], $at, $site[4])
 	}
 	Report ((HexMatches (BytesAt ($saveTasks + 0x66) 7) 'F7 47 40 00 02 00 00') -and (HexMatches (BytesAt ($saveTasks + 0x1C3) 7) 'F7 47 40 00 04 00 00') -and
 		(HexMatches (BytesAt ($saveTasks + 0x270) 4) '0F BA E0 0E') -and (HexMatches (BytesAt ($saveTasks + 0x2F2) 4) '0F BA E0 10')) 'the save manager''s update tests the autosave''s, quicksave''s and two save and quit task bits before those calls'
+	# The name to replace (+E0) and the last exit save's (+120), which AutoSave::ForgetReplaced and KeepExitName mind.
+	Report ((HexMatches (BytesAt ($saveTasks + 0x2CC) 7) '48 8D 8F 20 01 00 00') -and (HexMatches (BytesAt ($saveTasks + 0x34E) 7) '48 8D 8F 20 01 00 00') -and
+		(HexMatches (BytesAt ($saveGame + 0x102) 7) '48 8D 8F E0 00 00 00')) 'save and quit records the last exit save at +120, and SaveGame reads the name to replace at +E0'
 }
 
 if ($failed) {

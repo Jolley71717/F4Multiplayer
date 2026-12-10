@@ -399,7 +399,9 @@ namespace AutoSaveRules
 	// manager's update (+BFED40, id 2228083), which turns the queued tasks into saves: the autosave's commit (task 0x200,
 	// set three frames after a kAutoSave, which every autosave is: ours, the game's, a script's) calls it at +0x154, the
 	// quicksave's (0x400, three frames after F5's kQuickSave) at +0x219, save-and-quit's (0x4000, 0x10000) at +0x2B3 and
-	// +0x335. Any other caller (the pause menu's save, the console's, a forced save) is "another". A save that began
+	// +0x335; the manager's own quicksave and autosave made at once, not queued (+BFAFD0 id 2228041 at +0x5E, +BFB1F0 id
+	// 2228043 at +0xE4), are a quicksave and an autosave too. Any other caller (the pause menu's save, the console's, a
+	// forced save) is "another". A save that began
 	// before the player went down is a save of them up: kept. One queued then and made after goes through the gate then.
 	enum class SaveKind
 	{
@@ -442,6 +444,25 @@ namespace AutoSaveRules
 		return a_kind == SaveKind::kAutosave && a_downSaveAsked ? Gate::kDownSave : Gate::kRefuse;
 	}
 
+	// Whether the file a save was to replace is forgotten (a_written: SaveGame goes on to write the save). Before SaveGame,
+	// its caller names the file the new save replaces in BGSSaveLoadManager::savefileNameToDelete (+0xE0): the quicksave,
+	// the oldest autosave of the rotation, the last exit save. SaveGame deletes that file once the new one is written, and
+	// clears the name; refused at its first check it returns with the name still set, and its next save of any kind (one
+	// that names nothing to replace: the pause menu's, the console's) deleted that file. So every refusal forgets it,
+	// the engine's own as well as the gate's: nothing was written to take its place.
+	constexpr bool ForgetsReplaced(bool a_written)
+	{
+		return !a_written;
+	}
+
+	// Whether the save manager's update, after save and quit, keeps the last exit save's name rather than record the one it
+	// just saved under (exitsaveFileName, +0x120: what the next exit save replaces). It records it whatever SaveGame
+	// answered: an exit save refused while down would leave the real last exit save's file behind for good.
+	constexpr bool KeepsLastExitName(SaveKind a_kind, bool a_written)
+	{
+		return a_kind == SaveKind::kExitSave && !a_written;
+	}
+
 	inline constexpr auto REFUSED_TELL_EVERY = 3s;  // "You can't save while you're down", at most this often
 
 	// The gate's state: the rule's one autosave of a down, and when the player was last told of a refusal. Granted when
@@ -453,7 +474,8 @@ namespace AutoSaveRules
 		struct Answer
 		{
 			Gate gate = Gate::kAllow;
-			bool tell = false;  // tell the player on the HUD that the save was refused
+			bool tell = false;            // tell the player on the HUD that the save was refused
+			bool forgetReplaced = false;  // forget the file the save was to replace (ForgetsReplaced)
 		};
 
 		void Grant() { downSaveAsked = true; }
@@ -465,6 +487,7 @@ namespace AutoSaveRules
 		Answer Check(SaveKind a_kind, bool a_down, Clock::time_point a_now)
 		{
 			Answer answer{ SaveGate(a_kind, a_down, downSaveAsked) };
+			answer.forgetReplaced = ForgetsReplaced(answer.gate != Gate::kRefuse);
 			if (answer.gate == Gate::kDownSave) {
 				downSaveAsked = false;
 				++letThrough;

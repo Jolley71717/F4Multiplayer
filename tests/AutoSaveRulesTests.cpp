@@ -277,6 +277,35 @@ TEST("no save while down: the rule's autosave goes through once a down, and the 
 	CHECK(dying.Check(SaveKind::kAutosave, true, now).gate == Gate::kRefuse);
 }
 
+TEST("no save while down: a refused save keeps the file it was to replace, and a refused exit save the last exit save's name")
+{
+	using AutoSaveRules::Gate;
+	using AutoSaveRules::SaveHold;
+	using AutoSaveRules::SaveKind;
+	// F5 refused while down: the quicksave it was to replace is forgotten as the file to delete, so the player's next save
+	// once up (the pause menu's, which names none) does not delete it.
+	SaveHold hold;
+	auto     answer = hold.Check(SaveKind::kQuicksave, true, START);
+	CHECK(answer.gate == Gate::kRefuse);
+	CHECK(answer.forgetReplaced);
+	CHECK(hold.Check(SaveKind::kAutosave, true, START).forgetReplaced);  // the oldest autosave of the rotation, too
+	CHECK(hold.Check(SaveKind::kExitSave, true, START).forgetReplaced);
+	// A save that goes ahead replaces its file as ever.
+	CHECK(!hold.Check(SaveKind::kQuicksave, false, START).forgetReplaced);
+	hold.Grant();
+	answer = hold.Check(SaveKind::kAutosave, true, START);
+	CHECK(answer.gate == Gate::kDownSave);
+	CHECK(!answer.forgetReplaced);
+	// The engine's own refusal forgets it too: nothing was written in its place.
+	CHECK(AutoSaveRules::ForgetsReplaced(false));
+	CHECK(!AutoSaveRules::ForgetsReplaced(true));
+
+	// Save and quit refused: the last exit save's name stays on record (its file is still there); made, the new one's is.
+	CHECK(AutoSaveRules::KeepsLastExitName(SaveKind::kExitSave, false));
+	CHECK(!AutoSaveRules::KeepsLastExitName(SaveKind::kExitSave, true));
+	CHECK(!AutoSaveRules::KeepsLastExitName(SaveKind::kQuicksave, false));  // only save and quit records an exit save's name
+}
+
 TEST("no save while down: each kind of save is named in the log")
 {
 	using AutoSaveRules::KindName;

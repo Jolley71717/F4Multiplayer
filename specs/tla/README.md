@@ -4115,8 +4115,8 @@ same `kPreSaveGame` work, where SaveGuard keeps the stand-ins out of it (`SavePa
 | `Teleport`, `Land` | `Party.cpp` 1515-1531 and `FinishTeleport`; `Land` (1006-1046) asks for the travel autosave (`AutoSave::AfterTeleport`) when the player is up and the teleport is travel, with the setting as `SaveOnTravel` reads it (`ResolveTravel`) |
 | `Frame` | `AutoSave::Frame`: `TakeBack` while dead, then `Book::Unanswered` (forgets a request after `ANSWER_TIME`; the engine's bit stays) |
 | `GameAuto` | the game's own autosave: the timed one as the Pip-Boy or the pause menu opens, sleep and wait, a load door, fast travel (the same bit) |
-| `PlayerSave` | a quicksave or the menu's Save, the player up or down (nothing stops a save while down: `Downed::OnBeforeSave` expects one): begins at once (`OnPreSave`, `Book::Began`) |
-| `EngineSave` | the engine makes the autosave it holds, out of a fight: `OnPreSave`, `Book::Began` |
+| `PlayerSave` | a quicksave or the menu's Save: begins at once (`OnPreSave`, `Book::Began`); of a player who is down, the save gate refuses it (`AutoSave.cpp` `GateAsk`, `AutoSaveRules::SaveGate`) and nothing changes |
+| `EngineSave` | the engine makes the autosave it holds, out of a fight: `OnPreSave`, `Book::Began`; of a player who is down, only the rule's own (`"down"` in `bitFrom`: `SaveHold`'s grant), any other refused and its queued task dropped |
 
 Invariants:
 
@@ -4148,8 +4148,9 @@ player, none of a downed player but the rule's, and the mod's own come `MIN_GAP`
 because the engine makes no autosave of a dead player in it (`EngineSavesDead` FALSE: `EngineSave` needs a living player
 then): it says nothing of the take-back on a death, which only `AutoSave_DeadFrame` and `AutoSave_FixDeathEvent` test.
 `AutoSave_CalmSaves.cfg` is Calm with a player's save: `NoForbiddenAsk`, `NoSaveOfDead` (on the same terms),
-`NoTravelSaveDown` and `OursApart` still pass. What fails is the log and the gap after the player's own saves (finding 1),
-a save of a downed player that isn't the rule's (finding 2), and the engine's save in the frame of a death (finding 3).
+`NoTravelSaveDown`, `OursApart` and, since the save gate, `DownSaveByRule` still pass. What fails is the log and the gap
+after the player's own saves (finding 1) and the engine's save in the frame of a death (finding 3). A save of a downed
+player that isn't the rule's (finding 2) is fixed by the save gate.
 
 ### 1. A late autosave is logged as the game's, and the mod's can come right after the player's quicksave (proven by trace and code)
 
@@ -4184,34 +4185,36 @@ should show "asking the game for an autosave on going down", then "made no autos
 player's or the game's)". With the fix it says "(on going down)". For Quick: teleport (travel) into a fight and press F5
 within 10 s.
 
-### 2. Any save of a downed player but the rule's is a free revive: the player's own quicksave, or the game's autosave (quicksave from code; autosave a hypothesis)
+### 2. Any save of a downed player but the rule's is a free revive: the player's own quicksave, or the game's autosave (fixed: the save gate)
 
 The rule is off (no bSaveOnDown, or no revives left), so the host's rules give no revive. A save made while the player is
 down loads fine: `Downed` stands a player loaded down back up (`Downed.cpp` 1199-1204). So any save made while down is a
 revive the rules didn't give, as soon as the bleed-out loads it. There are two ways in.
 
-`AutoSave_DownQuick.cfg`, `DownSaveByRule`, 3 steps: the player goes down and quicksaves (F5, or the pause menu's Save).
-Nothing stops it: `Downed::OnBeforeSave` clears its flags for a save made while down and `OnAfterSave` sets them again, so
-the plugin expects such saves. The player bleeds out, the game loads that quicksave, and they stand up. This one needs no
-help from the engine and is the likelier: a player who knows it can do it every time they go down.
+`AutoSave_DownQuick.cfg`, `DownSaveByRule`, 3 steps (before the save gate): the player goes down and quicksaves (F5, or
+the pause menu's Save). Nothing stopped it: `Downed::OnBeforeSave` clears its flags for a save made while down and
+`OnAfterSave` sets them again, so the plugin expected such saves. The player bleeds out, the game loads that quicksave,
+and they stand up. This one needs no help from the engine and is the likelier: a player who knows it can do it every
+time they go down.
 
-`AutoSave_DownMenu.cfg`, `DownSaveByRule`, 4 steps: the player goes down and opens the pause menu or the Pip-Boy (a downed
+`AutoSave_DownMenu.cfg`, `DownSaveByRule`, 4 steps (before the save gate): the player goes down and opens the pause menu or the Pip-Boy (a downed
 player can: `Downed.cpp` 100) after `fAutosaveEveryXMins`. The game queues its timed autosave, and the engine makes it of
 the downed player. The bleed-out loads it, and they stand up. A load door or a wait can't happen while down, so the menus
 are the way in. Whether the engine makes an autosave of a player in the essential-down state is not known, which is why
 this part is a hypothesis.
 
-Fix `"downhold"`: saving is off while the player is down, but for the rule's own autosave, which is asked for as they go
-down. For example, the plugin turns the game's save switch off on going down (the one character creation uses, Papyrus
-`Game.SetInChargen`'s `abDisableSaving`, or its engine flag) once the rule's autosave is made or taken back, and on again
-as they get up or die; and `TakeBack` in `Frame` while down for any autosave that isn't the rule's. The fix is for the
-maintainer to choose: a player may want to save while down. `AutoSave_FixDownHold.cfg` (the game's autosave while down
-and a player's save) passes.
+Fixed by the save gate (the maintainer's choice: no save while down in a session but the host's bSaveOnDown autosave).
+The plugin answers SaveGame's own ask of `IsSavingAllowed`, the first thing every save does: while the player is down
+(`Downed::HoldsSaves`: from going down until they stand up, or until the death's load) it refuses every save but the
+rule's own autosave, which `SaveHold` lets through once, granted as the rule's is asked for and taken back with it
+(`AutoSaveRules::SaveGate`). A refused queued save drops its task, so the game's autosave isn't made later either. This
+was the suggested fix `"downhold"`, now part of the code: `AutoSave_DownQuick` and `AutoSave_DownMenu` pass, and so does
+`AutoSave_FixDownHold` (both at once, now with no fix on).
 
-Rig recipe: turn the host's bSaveOnDown off. On the joiner, go down and press F5: a "Quicksave0 begins" line comes with
-the player down. Bleed out: the bug is the player standing up after the load (the "Downed: loaded a save with the player
-down; getting them up" line). For the autosave, run `setini "fAutosaveEveryXMins:SaveGame" 1` on the joiner and wait a
-minute, then go down and open the pause menu; if an "Autosave… begins" line comes while down, bleed out the same way.
+Rig recipe: turn the host's bSaveOnDown off. On the joiner, go down and press F5: "Save: a quicksave refused: the player
+is down" and the HUD's "You can't save while you're down", no "Quicksave0 begins". Bleed out: the player stays dead
+until the load of the last save made up. For the autosave, run `setini "fAutosaveEveryXMins:SaveGame" 1` on the joiner
+and wait a minute, then go down and open the pause menu: "Save: an autosave refused: the player is down", no "Autosave… begins" while down.
 
 ### 3. Killed outright with an autosave held, the engine may make it before the plugin's next frame (hypothesis)
 
@@ -4262,9 +4265,11 @@ a change to the lookup is caught. With the collection (`AutoSave_Calm.cfg`) it p
 behaviours of 40 steps, fixed seed) over the real `Book`, `Wanted` and `ResolveTravel`, joined as `AutoSave.cpp` joins
 them. At every step it compares the code's answers (`Ask`, `Began`, `Unanswered`, `Withdraw`) with the spec's formulas.
 It checks that `AutoSave_CalmSaves`'s invariants hold (player saves on; no engine save of a dead player, as there), and
-that each of findings 1-4 is reachable under its switch alone, the quicksave while down among them. Three trace tests
+that each of findings 1, 3 and 4 is reachable under its switch alone. The save gate is joined in too, with the real
+`SaveHold`: finding 2 is no longer reachable (the game's autosave and the player's save while down are refused, the
+rule's own still made). Three trace tests
 replay `Late` (with the `Frame` between), `Quick` and `FileOnly` step by step. They pin today's behaviour, so a fix of
-finding 1 will change them. `AutoSave.cpp`'s glue (`Ask`, `TakeBack`, `Frame`, `OnWentDown`, `OnDying`, `OnPreSave`) calls
+finding 1 will change them. `AutoSave.cpp`'s glue (`Ask`, `TakeBack`, `Frame`, `OnWentDown`, `OnDying`, `OnPreSave`, `GateAsk`) calls
 the engine and can't run in a test, so the test writes it again around the real `Book`; a comment there says it must be
 kept in step.
 
@@ -4273,18 +4278,18 @@ Results (a CI run on GitHub's ubuntu-24.04 runner; the traces in `traces/` are t
 | Model | Bounds and switches | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- | --- |
 | `AutoSave_Calm` | the code, 5 ticks, 2 teleports, 1 down, 1 death, 1 game autosave, no player save, a setini possible, no engine save of a dead player | pass | pass | 367,002 | 20 | 10 s |
-| `AutoSave_CalmSaves` | as `Calm` with 1 player save; `DownSaveByRule`, `GapAfterAny`, `Attributed` left out | pass | pass | 1,840,650 | 21 | 17 s |
+| `AutoSave_CalmSaves` | as `Calm` with 1 player save; `GapAfterAny`, `Attributed` left out | pass | pass | @CalmSaves@ |
 | `AutoSave_Late` | the code, no player save | violates `Attributed` | violates `Attributed` | 798 | 4 steps | 1 s |
 | `AutoSave_Quick` | the code, 1 player save | violates `GapAfterAny` | violates `GapAfterAny` | 935 | 4 steps | 1 s |
-| `AutoSave_DownMenu` | the code, the game's autosave while down | violates `DownSaveByRule` | violates `DownSaveByRule` | 527 | 4 steps | 1 s |
-| `AutoSave_DownQuick` | the code, 1 player save | violates `DownSaveByRule` | violates `DownSaveByRule` | 143 | 3 steps | 1 s |
+| `AutoSave_DownMenu` | the code, the game's autosave while down (finding 2, fixed by the save gate) | pass | pass | @DownMenu@ |
+| `AutoSave_DownQuick` | the code, 1 player save (finding 2, fixed by the save gate) | pass | pass | @DownQuick@ |
 | `AutoSave_DeadFrame` | the code, the engine saving in the frame of a death | violates `NoSaveOfDead` | violates `NoSaveOfDead` | 668 | 4 steps | 1 s |
 | `AutoSave_FileOnly` | the setting not in the collections, a setini | violates `NoForbiddenAsk` | violates `NoForbiddenAsk` | 603 | 4 steps | 1 s |
 | `AutoSave_FixAttribute` | as `Late` and `Quick`, fix `attribute` | pass | pass | 1,160,616 | 21 | 12 s |
 | `AutoSave_FixSettled` | as `Quick`, fix `settled` | pass | pass | 953,084 | 21 | 11 s |
-| `AutoSave_FixDownHold` | as `DownMenu` and `DownQuick`, fix `downhold` | pass | pass | 977,516 | 21 | 10 s |
+| `AutoSave_FixDownHold` | as `DownMenu` and `DownQuick` together, the code (the old fix `downhold` is the save gate) | pass | pass | @FixDownHold@ |
 | `AutoSave_FixDeathEvent` | as `DeadFrame`, fix `deathevent` | pass | pass | 220,788 | 20 | 5 s |
-| `AutoSave_Fixed` | 6 ticks, a player save, a setini, the game's autosave while down, the engine saving at a death, every fix | pass | pass | 1,625,400 | 21 | 17 s |
+| `AutoSave_Fixed` | 6 ticks, a player save, a setini, the game's autosave while down, the engine saving at a death, every fix | pass | pass | @Fixed@ |
 
 ## RigSaves: what is modelled
 
