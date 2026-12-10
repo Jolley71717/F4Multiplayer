@@ -21,9 +21,10 @@
 // is said once, with the way; then, when a stand-in stands, it is asked to build its 3D again
 // (Actor::Reset3D, what LooksMenu does after editing a face), once; still not seen that wait later it is placed again; then placed
 // again plain: the default settler, without the copy of the base that wears their face and without their LooksMenu data, the two
-// things a fresh stand-in takes over from the one before; then it is left as it is and said so, once. When none stands and placing
-// one has failed, the next is placed plain at once. Seen again for SEEN_HOLD without a break, it all starts over (a plain one stays plain for that friend until
-// the next load or a new look from them).
+// things a fresh stand-in takes over from the one before; then it is left as it is and said so, once, and RETRY_AFTER later, still
+// unseen, one more fresh one is placed, once. When none stands and placing one has failed, the next is placed plain at once. Seen
+// again for SEEN_HOLD without a break, or once they are well apart from us (APART), it all starts over (a plain one stays plain for
+// that friend until the next load or a new look from them).
 namespace StandInDraw
 {
 	using Clock = std::chrono::steady_clock;
@@ -42,9 +43,21 @@ namespace StandInDraw
 	// each fresh stand-in, the spell started over each time, and a fresh one was placed every 12 s for as long as they stood
 	// there (six in the minute before a crash, 0.29.10). Now that place takes two fresh stand-ins, the last plain, then is left.
 	constexpr auto SEEN_HOLD = std::chrono::seconds(3);
+	// Left as it is, the friend could stay unseen for as long as both stood near (players took that for a broken mod): one more
+	// fresh stand-in is placed this long after it was left, once; and everything tried is forgotten once they are APART.
+	constexpr auto RETRY_AFTER = std::chrono::seconds(60);
+	// Well apart: farther than this from us, or in another space. Beyond NEAR, where nothing is looked at: one this watch acts
+	// on is never apart, so forgetting can never feed a loop of fresh stand-ins.
+	constexpr float APART = 3000.0f;
+
+	constexpr bool Apart(bool a_sameSpace, float a_away)
+	{
+		return !a_sameSpace || a_away > APART;
+	}
 	// Only a friend this near (by their newest state) is looked at: well inside the cells the engine draws and the distance it
 	// fades actors out at.
 	constexpr float NEAR = 2500.0f;
+	static_assert(APART > NEAR, "a friend this watch acts on must never count as apart");
 	// A stand-in's 3D further than this from where they are is drawn somewhere else.
 	constexpr float ELSEWHERE = 2000.0f;
 	// A 3D faded out counts only this near: further off the engine fades actors out by the player's own actor fade setting.
@@ -67,6 +80,7 @@ namespace StandInDraw
 		int   parts = 1;            // ... what hangs on its skeleton: body, clothes and head pieces
 		float off = 0.0f;           // ... how far it is from where they are
 		float away = 0.0f;          // how far they are from us
+		bool  apart = false;        // they are well apart from us by their newest state (Apart), whether wanted or not
 	};
 
 	enum class Why
@@ -150,6 +164,8 @@ namespace StandInDraw
 		kReplace,  // place a fresh stand-in
 		kPlain,    // place a fresh one, plain (or, none standing, the next one)
 		kGiveUp,   // left as it is, said once
+		kRetry,    // left RETRY_AFTER ago and still unseen: one more fresh stand-in, once
+		kApart,    // they moved well apart (APART) after something was tried: all of it forgotten, said
 		kSeenAgain // seen after any of the above: said once
 	};
 
@@ -168,7 +184,18 @@ namespace StandInDraw
 		bool              hadCell = false;  // ... and stood in a cell the engine draws
 		bool              seeing = false;   // seen since seenSince, without a break
 		Clock::time_point seenSince{};
+		Clock::time_point gaveUpAt{};       // when it was left as it is
+		bool              retried = false;  // ... and one more fresh one placed RETRY_AFTER later
 	};
+
+	// What was tried in this spell is forgotten (seen again, or apart): fresh stand-ins may be placed for them again.
+	constexpr void Forget(Track& a_track)
+	{
+		a_track.said = false;
+		a_track.replaces = 0;
+		a_track.gaveUp = false;
+		a_track.retried = false;
+	}
 
 	// A new stand-in was placed for them: watched afresh; the spell's replaces are kept until one is seen for SEEN_HOLD.
 	constexpr void Placed(Track& a_track)
@@ -194,6 +221,14 @@ namespace StandInDraw
 		const bool changed = a_facts.placed && (a_facts.has3D != a_track.had3D || a_facts.cellDrawn != a_track.hadCell);
 		a_track.had3D = a_facts.placed && a_facts.has3D;
 		a_track.hadCell = a_facts.placed && a_facts.cellDrawn;
+		// Well apart after fresh stand-ins were tried: forgotten, so a friend left unseen at one spot is tried afresh elsewhere.
+		if (a_facts.apart && (a_track.replaces > 0 || a_track.gaveUp)) {
+			Forget(a_track);
+			a_track.acted = false;
+			a_track.unseen = false;
+			a_track.seeing = false;
+			return Then::kApart;
+		}
 		if (!a_facts.wanted || (a_facts.placed && a_facts.busy)) {
 			a_track.unseen = false;  // not looked at: looked at afresh when they should be seen again
 			a_track.seeing = false;
@@ -208,9 +243,7 @@ namespace StandInDraw
 			if (a_now - a_track.seenSince < SEEN_HOLD) {
 				return Then::kNothing;
 			}
-			a_track.said = false;
-			a_track.replaces = 0;
-			a_track.gaveUp = false;
+			Forget(a_track);
 			if (a_track.acted) {
 				a_track.acted = false;
 				return Then::kSeenAgain;
@@ -258,9 +291,16 @@ namespace StandInDraw
 			return Then::kReplace;
 		}
 		if (a_track.gaveUp) {
-			return Then::kNothing;
+			if (a_track.retried || a_now - a_track.gaveUpAt < RETRY_AFTER) {
+				return Then::kNothing;
+			}
+			a_track.retried = true;
+			a_track.unseenSince = a_now;
+			a_track.acted = true;
+			return Then::kRetry;
 		}
 		a_track.gaveUp = true;
+		a_track.gaveUpAt = a_now;
 		return Then::kGiveUp;
 	}
 }

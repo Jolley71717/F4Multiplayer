@@ -466,20 +466,28 @@
   `SEEN_HOLD` (3 s) without a break: a fresh stand-in fades in as it comes, and a friend standing where every stand-in then
   faded out again was seen for under a second each time, so the spell started over and a fresh one was placed every 12 s for as
   long as they stood there (six in the minute before a crash, 0.29.10, 3 players); now that takes two fresh ones, the last
-  plain, then it is left. An invisibility effect on the friend (a
+  plain, then it is left. Left, it is not left for good: `RETRY_AFTER` (60 s) later, still unseen, one more fresh one is
+  placed, once; and once they are well apart from us (`APART`, 3000 units, beyond `NEAR` so a friend the watch acts on is never
+  apart and forgetting cannot feed a loop; or another space) all that was tried is forgotten. Each is a WARN line. An
+  invisibility effect on the friend (a
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
-  `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
+  `unseen=said/rebuilt/placed again/plain/left/seen again unseenRetried= unseenApart=`; dev `standin <actor>` shows how any actor is drawn, and
   `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
   A stand-in that goes is disabled only once the engine is done with its 3D (`DeferredDelete::Settled`, tested): its root
   watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
   (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
-  its root has stood `SETTLE` (1 s) unchanged, or `MAX_WAIT` (15 s) passed; hidden meanwhile. In 0.29.10 a stand-in asked
+  its root has stood `SETTLE` (1 s) unchanged; a 3D the engine dropped to nothing is waited for like a rebuild, and only one
+  that never had a 3D goes `MAX_WAIT` (15 s) after it was placed. It is hidden meanwhile, and the whole wait is capped at
+  `MAX_WAIT` from when it was buried (a rebuild that never comes, a 3D that keeps changing): a stand-in that goes at the cap
+  with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's new root is logged as
+  it comes (`rebuilt 3D came in: root=`, `rebuildsIn=`), to set against the `Drop3D:` lines. In 0.29.10 a stand-in asked
   to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
   an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
   submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine
   drop or rebuild (a stand-in, frame copy or light disabled; a stand-in asked to build its 3D again) is said in the log with
-  the thread, its root, the root's parent and its node count (`Drop3D:` lines, `src/game/Drop3D.cpp`), and kept with its
-  nodes' addresses in a fixed ring (`src/game/Drop3DJournal.h`, tested): the crash report says whether a register at the
+  the thread, its root, the root's parent and its node count (`Drop3D:` lines, `src/game/Drop3D.cpp`, stand-ins and
+  lights/frame copies each with their own budget of lines; off the main thread, in the late flush before a save or load, only
+  the root, its tree not walked), and kept with its nodes' addresses in a fixed ring (`src/game/Drop3DJournal.h`, tested): the crash report says whether a register at the
   crash points at one of them, which, how long before and on which thread, or that none does (`drop3d:` in `net status`).
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets

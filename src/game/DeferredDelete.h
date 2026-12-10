@@ -33,24 +33,30 @@ namespace DeferredDelete
 		std::optional<Clock::time_point> rebuildAt;      // when we last asked the engine to build its 3D again
 		std::uintptr_t                   rootAtRebuild = 0;  // ... and the root it had then
 		bool                             rebuildIn = false;  // a new root came since that rebuild was asked
+		bool                             had3D = false;      // it has had a 3D: none now is one dropped, not one still to come
 	};
 
-	// Its root this frame (0: none).
-	constexpr void See(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
+	// Its root this frame (0: none). True when this is the frame a rebuild we asked for came in (its new root seen first).
+	constexpr bool See(Root& a_root, std::uintptr_t a_now3D, Root::Clock::time_point a_now)
 	{
 		if (a_now3D == a_root.root) {
-			return;
+			return false;
 		}
 		a_root.root = a_now3D;
 		a_root.since = a_now;
-		if (!a_root.rebuildAt) {
-			return;
+		a_root.had3D = a_root.had3D || a_now3D != 0;
+		if (!a_root.rebuildAt || a_root.rebuildIn) {
+			return false;
 		}
 		if (a_now3D == 0) {
 			a_root.rootAtRebuild = 0;  // the old 3D went: whatever comes next is the rebuild's, even at the old address
-		} else if (a_now3D != a_root.rootAtRebuild) {
-			a_root.rebuildIn = true;
+			return false;
 		}
+		if (a_now3D != a_root.rootAtRebuild) {
+			a_root.rebuildIn = true;
+			return true;
+		}
+		return false;
 	}
 
 	// We asked the engine to build its 3D again (a_now3D: the root it has as we ask).
@@ -62,23 +68,38 @@ namespace DeferredDelete
 		a_root.rebuildIn = false;
 	}
 
-	// Whether a rebuild we asked for is still on its way: no new root since, and not yet MAX_WAIT ago.
-	constexpr bool RebuildPending(const Root& a_root, Root::Clock::time_point a_now)
+	// Whether a rebuild we asked for is still on its way: no new root since. Not bounded here (once, MAX_WAIT after it was
+	// asked, and a stand-in buried then went at once, unsaid): Settled's cap, from the burial, bounds the wait and says so.
+	constexpr bool RebuildPending(const Root& a_root, [[maybe_unused]] Root::Clock::time_point a_now)
 	{
-		return a_root.rebuildAt && !a_root.rebuildIn && a_now - *a_root.rebuildAt < MAX_WAIT;
+		return a_root.rebuildAt && !a_root.rebuildIn;
 	}
 
-	// Whether a stand-in placed at a_spawnedAt may be disabled now: no rebuild of ours on its way, and its 3D in and unchanged
-	// for SETTLE (or, as Safe, none came in MAX_WAIT).
-	constexpr bool Settled(const Root& a_root, Root::Clock::time_point a_spawnedAt, Root::Clock::time_point a_now)
+	enum class Settle
 	{
+		kWait,     // not yet
+		kSettled,  // the engine is done with its 3D
+		kCapped,   // not done, but it has waited MAX_WAIT since it was buried: it goes all the same (said, and counted)
+	};
+
+	// Whether a stand-in placed at a_spawnedAt and buried at a_buriedAt may be disabled now: no rebuild of ours on its way, and
+	// its 3D in and unchanged for SETTLE. One that never had a 3D goes MAX_WAIT after it was placed, as Safe says; a 3D that
+	// went to nothing (the engine dropped it to load another) is waited for like a rebuild. The whole wait is capped at
+	// MAX_WAIT from the burial, the only bound: a rebuild that never comes, or a 3D that keeps changing, does not keep it for ever.
+	constexpr Settle Settled(const Root& a_root, Root::Clock::time_point a_spawnedAt, Root::Clock::time_point a_buriedAt, Root::Clock::time_point a_now)
+	{
+		bool settled = false;
 		if (RebuildPending(a_root, a_now)) {
-			return false;
+			settled = false;
+		} else if (a_root.root == 0) {
+			settled = !a_root.had3D && a_now - a_spawnedAt >= MAX_WAIT;
+		} else {
+			settled = a_now - a_root.since >= SETTLE;
 		}
-		if (a_root.root == 0) {
-			return a_now - a_spawnedAt >= MAX_WAIT;
+		if (settled) {
+			return Settle::kSettled;
 		}
-		return a_now - a_root.since >= SETTLE;
+		return a_now - a_buriedAt >= MAX_WAIT ? Settle::kCapped : Settle::kWait;
 	}
 
 	// A reference of ours goes in two steps: disabled, so the engine takes its 3D and collision out at its own safe

@@ -225,6 +225,7 @@ namespace RemotePlayers
 			// A stand-in's 3D as it was watched while it stood (RemotePlayer::root3D), watched on here: it is disabled only once
 			// the engine is done with it (DeferredDelete::Settled). None for a light or frame (DeferredDelete::Safe).
 			std::optional<DeferredDelete::Root> root3D;
+			bool                                capSaid = false;  // disabled at DeferredDelete's cap, said once
 		};
 		std::vector<Grave> graveyard;
 		std::uint32_t      flushedBeforeSave = 0;
@@ -318,6 +319,17 @@ namespace RemotePlayers
 			return true;
 		}
 
+		std::uint32_t settleCapped = 0;  // stand-ins disabled at DeferredDelete's cap, the engine not done with their 3D
+		std::uint32_t rebuildsIn = 0;    // rebuilds we asked for whose new 3D came
+
+		// A rebuild we asked for came in: its new root, how long it took (compare root= on the Drop3D lines).
+		void SayRebuildIn(std::uint32_t a_player, RE::TESObjectREFR* a_ref, const DeferredDelete::Root& a_root, Clock::time_point a_now, std::string_view a_where)
+		{
+			++rebuildsIn;
+			REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D came in{}: root={:X}, {} ms after it was asked for", a_player, a_ref->GetFormID(), a_where,
+				a_root.root, a_root.rebuildAt ? std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *a_root.rebuildAt).count() : -1);
+		}
+
 		// Whether the engine is done with the reference's 3D, so it may be disabled now: a stand-in's watched on from when it
 		// stood (DeferredDelete::Settled: no rebuild of ours on its way, its root a second unchanged), a light's or frame's by
 		// whether its 3D is in (DeferredDelete::Safe). One a stand-in waits for is hidden meanwhile: it is not who they are any
@@ -328,9 +340,29 @@ namespace RemotePlayers
 			if (!a_grave.root3D) {
 				return DeferredDelete::Safe(root != nullptr, a_now - a_grave.spawnedAt);
 			}
-			DeferredDelete::See(*a_grave.root3D, reinterpret_cast<std::uintptr_t>(root), a_now);
-			if (DeferredDelete::Settled(*a_grave.root3D, a_grave.spawnedAt, a_now)) {
+			auto& watched = *a_grave.root3D;
+			if (DeferredDelete::See(watched, reinterpret_cast<std::uintptr_t>(root), a_now)) {
+				SayRebuildIn(a_grave.player, a_ref, watched, a_now, " (on its way out)");
+			}
+			switch (DeferredDelete::Settled(watched, a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
+			case DeferredDelete::Settle::kSettled:
 				return true;
+			case DeferredDelete::Settle::kCapped:
+				if (std::exchange(a_grave.capSaid, true)) {
+					return true;  // said once (a conversation may still hold it)
+				}
+				++settleCapped;
+				REX::WARN("RemotePlayers: player {} stand-in {:08X} disabled after waiting {} s for the engine to be done with its 3D, which it was not ({}; root={:X}, "
+						  "unchanged {} ms){}",
+					a_grave.player, a_ref->GetFormID(), std::chrono::duration_cast<std::chrono::seconds>(DeferredDelete::MAX_WAIT).count(),
+					DeferredDelete::RebuildPending(watched, a_now) ? "a rebuild we asked for still on its way" :
+					watched.root == 0                              ? "its 3D gone and none back" :
+					                                                 "its 3D still changing",
+					watched.root, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - watched.since).count(),
+					settleCapped == 1 ? "" : std::format(" ({} so far)", settleCapped));
+				return true;
+			case DeferredDelete::Settle::kWait:
+				break;
 			}
 			Hide(a_ref);
 			return false;
@@ -424,6 +456,8 @@ namespace RemotePlayers
 		std::uint32_t   unseenPlain = 0;     // ... placed again plain after that
 		std::uint32_t   unseenKept = 0;      // ... left unseen, no try left
 		std::uint32_t   seenAgain = 0;       // ... shown again after any of those
+		std::uint32_t   unseenRetried = 0;   // ... left, and one more fresh stand-in placed StandInDraw::RETRY_AFTER later
+		std::uint32_t   unseenApart = 0;     // ... what was tried forgotten as they moved well apart
 		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame, to see the steps above on the rig.
 		enum class DrawTest { kOff, kHold };
 		DrawTest        drawTest = DrawTest::kOff;
@@ -3645,6 +3679,11 @@ namespace RemotePlayers
 					facts.off = there.GetDistance(actor->data.location);
 				}
 			}
+			// Well apart from us by their newest state (in another space, or farther than APART): what was tried is forgotten.
+			if (newest && a_player && a_localCell && !a_loading) {
+				facts.apart = StandInDraw::Apart(SameSpace(*newest, a_localCell),
+					RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
+			}
 			const auto before = a_remote.draw;
 			const auto then = StandInDraw::Frame(a_remote.draw, facts, a_now);
 			if (then == StandInDraw::Then::kNothing) {
@@ -3679,9 +3718,24 @@ namespace RemotePlayers
 				REX::WARN("RemotePlayers: player {} is near us and not shown after {} fresh stand-ins, the last one plain: {}; left as it is ({})", a_remote.id, StandInDraw::MAX_REPLACES, why,
 					DescribeDrawn(a_remote, actor, facts, a_now));
 				break;
+			case StandInDraw::Then::kRetry:
+				++unseenRetried;
+				REX::WARN("RemotePlayers: player {} is near us and still not shown {} s after it was left as it is: {}; one more fresh stand-in, the last until they are "
+						  "seen or move well apart ({})",
+					a_remote.id, std::chrono::duration_cast<std::chrono::seconds>(StandInDraw::RETRY_AFTER).count(), why, DescribeDrawn(a_remote, actor, facts, a_now));
+				DeleteActor(a_remote);
+				break;
+			case StandInDraw::Then::kApart:
+				++unseenApart;
+				REX::WARN("RemotePlayers: player {} moved well apart from us (farther than {:.0f} units, or in another space) after fresh stand-ins were tried for them; "
+						  "that is forgotten, and they are watched afresh",
+					a_remote.id, StandInDraw::APART);
+				break;
 			case StandInDraw::Then::kSeenAgain:
 				++seenAgain;
 				REX::WARN("RemotePlayers: player {} is shown again, after {} ({})", a_remote.id,
+					before.retried                                                ? "one more fresh stand-in was placed a while after it was left" :
+					before.gaveUp                                                 ? "it was left as it is" :
 					before.plain && before.replaces >= StandInDraw::MAX_REPLACES ? "a plain stand-in was placed: what was wrong came with their face or body data" :
 					before.replaces                                               ? "a fresh stand-in was placed" :
 					before.rebuilt                                                ? "its 3D was built again" :
@@ -4068,7 +4122,9 @@ namespace RemotePlayers
 				remote.root3D = {};
 			}
 			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
-			DeferredDelete::See(remote.root3D, reinterpret_cast<std::uintptr_t>(actor->Get3D()), now);
+			if (DeferredDelete::See(remote.root3D, reinterpret_cast<std::uintptr_t>(actor->Get3D()), now)) {
+				SayRebuildIn(remote.id, actor, remote.root3D, now, "");
+			}
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a
@@ -4342,7 +4398,11 @@ namespace RemotePlayers
 			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
-				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
+				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain,
+					unseenRetried, unseenApart);
+			}
+			if (settleCapped || rebuildsIn) {
+				out += std::format(" rebuildsIn={} settleCapped={}", rebuildsIn, settleCapped);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {

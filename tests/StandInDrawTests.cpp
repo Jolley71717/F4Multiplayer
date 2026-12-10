@@ -1,7 +1,7 @@
 // A friend who stands near us and is not shown (game/StandInDraw.h): every way a stand-in can fail to be seen is named; unseen for
 // DRAW_WAIT (LOAD_WAIT while its 3D or cell is on the way) it is asked to build its 3D again, then placed again, then placed again
-// plain, then left alone and said once; none standing is said once, or, when placing failed, the next is placed plain; seen again,
-// it starts over. A stand-in that is only loading (after a placement, a travel, its cell coming drawn) is never acted on.
+// plain, then left alone and said once, and one more placed RETRY_AFTER later; none standing is said once, or, when placing failed,
+// the next is placed plain; seen again, or well apart from us, it starts over. A stand-in that is only loading (after a placement, a travel, its cell coming drawn) is never acted on.
 
 #include "Test.h"
 
@@ -322,6 +322,7 @@ TEST("StandInDraw: a friend where every stand-in fades out after fading in gets 
 	int  fresh = 0;
 	int  plain = 0;
 	int  gaveUp = 0;
+	int  retried = 0;
 	int  seenAgain = 0;
 	for (int cycle = 0; cycle < 10; ++cycle) {
 		// faded in for 800 ms, then faded out for good
@@ -343,6 +344,10 @@ TEST("StandInDraw: a friend where every stand-in fades out after fading in gets 
 			case Then::kGiveUp:
 				++gaveUp;
 				break;
+			case Then::kRetry:
+				++retried;
+				placed = true;
+				break;
 			case Then::kSeenAgain:
 				++seenAgain;
 				break;
@@ -358,6 +363,7 @@ TEST("StandInDraw: a friend where every stand-in fades out after fading in gets 
 	CHECK(fresh == 1);
 	CHECK(plain == 1);
 	CHECK(gaveUp == 1);
+	CHECK(retried == 1);  // one more a minute after it was left, over the ~2.5 minutes this runs
 	CHECK(seenAgain == 0);  // never seen long enough to be said seen again
 	CHECK(track.replaces == MAX_REPLACES);
 
@@ -378,4 +384,63 @@ TEST("StandInDraw: a friend where every stand-in fades out after fading in gets 
 	CHECK(broken.replaces == 1);
 	CHECK(Frame(broken, Seen(), t0 + 2500ms + SEEN_HOLD) == Then::kSeenAgain);
 	CHECK(broken.replaces == 0);
+}
+
+TEST("StandInDraw: left as it is, one more fresh stand-in RETRY_AFTER later, once; well apart, all of it is forgotten")
+{
+	auto faded = Seen();
+	faded.fade = 0.0f;
+	Track track;
+	Placed(track);
+	track.replaces = MAX_REPLACES;
+	track.plain = true;
+	track.rebuilt = true;
+	track.acted = true;
+	CHECK(Frame(track, faded, t0) == Then::kNothing);
+	CHECK(Frame(track, faded, t0 + DRAW_WAIT) == Then::kGiveUp);
+	const auto left = t0 + DRAW_WAIT;
+	CHECK(Frame(track, faded, left + RETRY_AFTER - 1ms) == Then::kNothing);
+	CHECK(Frame(track, faded, left + RETRY_AFTER) == Then::kRetry);
+	CHECK(track.retried);
+	// the retry's stand-in: its own wait and rebuild, then nothing more however long it stays unseen
+	Placed(track);
+	auto t = left + RETRY_AFTER + 1s;
+	CHECK(Frame(track, faded, t) == Then::kNothing);
+	CHECK(Frame(track, faded, t + DRAW_WAIT) == Then::kRebuild);
+	int more = 0;
+	for (auto later = t + 2 * DRAW_WAIT; later < t + 10min; later += 1s) {
+		more += Frame(track, faded, later) != Then::kNothing ? 1 : 0;
+	}
+	CHECK(more == 0);
+	// they move well apart: forgotten, said once
+	auto far = faded;
+	far.wanted = false;
+	far.away = APART + 1.0f;
+	far.apart = true;
+	t += 10min;
+	CHECK(Frame(track, far, t) == Then::kApart);
+	CHECK(track.replaces == 0);
+	CHECK(!track.gaveUp);
+	CHECK(!track.retried);
+	CHECK(Frame(track, far, t + 1s) == Then::kNothing);
+	// back near and unseen: fresh stand-ins again (still plain: that is kept until a load or a new look)
+	Placed(track);
+	t += 2s;
+	CHECK(Frame(track, faded, t) == Then::kNothing);
+	CHECK(Frame(track, faded, t + DRAW_WAIT) == Then::kRebuild);
+	CHECK(Frame(track, faded, t + 2 * DRAW_WAIT) == Then::kReplace);
+}
+
+TEST("StandInDraw: apart is farther than APART or another space; nothing tried, nothing to forget")
+{
+	CHECK(!Apart(true, APART));
+	CHECK(Apart(true, APART + 1.0f));
+	CHECK(Apart(false, 10.0f));
+	static_assert(APART > NEAR);  // one this watch acts on is never apart: forgetting cannot feed a loop
+	CHECK(!Apart(true, NEAR));
+	Track track;
+	auto  far = Seen();
+	far.wanted = false;
+	far.apart = true;
+	CHECK(Frame(track, far, t0) == Then::kNothing);
 }

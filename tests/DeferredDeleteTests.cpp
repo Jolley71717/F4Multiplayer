@@ -69,53 +69,88 @@ namespace
 
 TEST("deferred delete: a stand-in is disabled only once its 3D has stood a second unchanged")
 {
+	using DeferredDelete::Settle;
 	DeferredDelete::Root root;
 	const auto spawned = r0;
+	const auto buried = r0 + 2s;
 	DeferredDelete::See(root, 0, r0);
-	CHECK(!DeferredDelete::Settled(root, spawned, r0 + 2s));  // no 3D yet: still loading
-	DeferredDelete::See(root, OLD_ROOT, r0 + 3s);              // its 3D came
-	CHECK(!DeferredDelete::Settled(root, spawned, r0 + 3s));
-	CHECK(!DeferredDelete::Settled(root, spawned, r0 + 3s + DeferredDelete::SETTLE - 1ms));
-	CHECK(DeferredDelete::Settled(root, spawned, r0 + 3s + DeferredDelete::SETTLE));
-	// one whose 3D never comes goes after MAX_WAIT, as Safe says
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 2s) == Settle::kWait);  // no 3D yet: still loading
+	DeferredDelete::See(root, OLD_ROOT, r0 + 3s);                                      // its 3D came
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 3s) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 3s + DeferredDelete::SETTLE - 1ms) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 3s + DeferredDelete::SETTLE) == Settle::kSettled);
+	// one whose 3D never came goes MAX_WAIT after it was placed, as Safe says
 	DeferredDelete::Root never;
 	DeferredDelete::See(never, 0, r0);
-	CHECK(!DeferredDelete::Settled(never, spawned, r0 + DeferredDelete::MAX_WAIT - 1ms));
-	CHECK(DeferredDelete::Settled(never, spawned, r0 + DeferredDelete::MAX_WAIT));
+	CHECK(DeferredDelete::Settled(never, spawned, r0, r0 + DeferredDelete::MAX_WAIT - 1ms) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(never, spawned, r0, r0 + DeferredDelete::MAX_WAIT) == Settle::kSettled);
 }
 
 TEST("deferred delete: a stand-in asked to rebuild its 3D is not disabled until the new 3D is in and settled (0.29.10)")
 {
 	// Live: rebuilt for a faded-out 3D, replaced 5 s later with the old 3D still there; the crash came 3 s after.
+	using DeferredDelete::Settle;
 	DeferredDelete::Root root;
 	const auto spawned = r0;
 	DeferredDelete::See(root, OLD_ROOT, r0);
-	CHECK(DeferredDelete::Settled(root, spawned, r0 + 10s));
+	CHECK(DeferredDelete::Settled(root, spawned, r0 + 10s, r0 + 10s) == Settle::kSettled);
 	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0 + 10s);
 	CHECK(DeferredDelete::RebuildPending(root, r0 + 10s));
-	DeferredDelete::See(root, OLD_ROOT, r0 + 15s);  // 5 s on, the old 3D still there: the new one is on its way
-	CHECK(!DeferredDelete::Settled(root, spawned, r0 + 15s));
-	DeferredDelete::See(root, NEW_ROOT, r0 + 16s);  // the new one came
+	const auto buried = r0 + 15s;
+	CHECK(!DeferredDelete::See(root, OLD_ROOT, r0 + 15s));  // 5 s on, the old 3D still there: the new one is on its way
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 15s) == Settle::kWait);
+	CHECK(DeferredDelete::See(root, NEW_ROOT, r0 + 16s));  // the new one came: said, once
+	CHECK(!DeferredDelete::See(root, NEW_ROOT, r0 + 16s + 100ms));
 	CHECK(!DeferredDelete::RebuildPending(root, r0 + 16s));
-	CHECK(!DeferredDelete::Settled(root, spawned, r0 + 16s));
-	CHECK(DeferredDelete::Settled(root, spawned, r0 + 16s + DeferredDelete::SETTLE));
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 16s) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(root, spawned, buried, r0 + 16s + DeferredDelete::SETTLE) == Settle::kSettled);
 }
 
 TEST("deferred delete: a rebuild whose new 3D comes at the old one's address still counts once the old one went")
 {
 	DeferredDelete::Root root;
 	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0);
-	DeferredDelete::See(root, 0, r0 + 100ms);  // Reset3D took the old 3D away
-	DeferredDelete::See(root, OLD_ROOT, r0 + 2s);  // the allocator gave the new root the same address
+	CHECK(!DeferredDelete::See(root, 0, r0 + 100ms));  // Reset3D took the old 3D away
+	CHECK(DeferredDelete::See(root, OLD_ROOT, r0 + 2s));  // the allocator gave the new root the same address
 	CHECK(!DeferredDelete::RebuildPending(root, r0 + 2s));
-	CHECK(DeferredDelete::Settled(root, r0 - 10s, r0 + 2s + DeferredDelete::SETTLE));
+	CHECK(DeferredDelete::Settled(root, r0 - 10s, r0 + 1s, r0 + 2s + DeferredDelete::SETTLE) == DeferredDelete::Settle::kSettled);
 }
 
-TEST("deferred delete: a rebuild that never shows is waited on MAX_WAIT, no longer")
+TEST("deferred delete: a 3D dropped to nothing is waited for, not taken for one that never came")
 {
+	using DeferredDelete::Settle;
 	DeferredDelete::Root root;
 	DeferredDelete::See(root, OLD_ROOT, r0);
-	DeferredDelete::AskedRebuild(root, OLD_ROOT, r0 + 5s);
-	CHECK(!DeferredDelete::Settled(root, r0, r0 + 5s + DeferredDelete::MAX_WAIT - 1ms));
-	CHECK(DeferredDelete::Settled(root, r0, r0 + 5s + DeferredDelete::MAX_WAIT));
+	DeferredDelete::See(root, 0, r0 + 60s);  // the engine dropped it, to load another (no rebuild of ours)
+	const auto buried = r0 + 60s;
+	CHECK(DeferredDelete::Settled(root, r0, buried, r0 + 61s) == Settle::kWait);  // placed long ago: once, that let it go at once
+	DeferredDelete::See(root, NEW_ROOT, r0 + 63s);
+	CHECK(DeferredDelete::Settled(root, r0, buried, r0 + 63s + DeferredDelete::SETTLE) == Settle::kSettled);
+}
+
+TEST("deferred delete: the whole wait is capped MAX_WAIT from the burial, said as capped")
+{
+	using DeferredDelete::Settle;
+	// a rebuild that never shows
+	DeferredDelete::Root never;
+	DeferredDelete::See(never, OLD_ROOT, r0);
+	DeferredDelete::AskedRebuild(never, OLD_ROOT, r0 + 5s);
+	const auto buried = r0 + 6s;
+	CHECK(DeferredDelete::Settled(never, r0, buried, buried + DeferredDelete::MAX_WAIT - 1ms) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(never, r0, buried, buried + DeferredDelete::MAX_WAIT) == Settle::kCapped);
+	// a 3D gone and never back
+	DeferredDelete::Root gone;
+	DeferredDelete::See(gone, OLD_ROOT, r0);
+	DeferredDelete::See(gone, 0, r0 + 1s);
+	CHECK(DeferredDelete::Settled(gone, r0, r0 + 2s, r0 + 2s + DeferredDelete::MAX_WAIT - 1ms) == Settle::kWait);
+	CHECK(DeferredDelete::Settled(gone, r0, r0 + 2s, r0 + 2s + DeferredDelete::MAX_WAIT) == Settle::kCapped);
+	// a 3D that keeps changing, every half second
+	DeferredDelete::Root changing;
+	auto t = r0;
+	for (; t < r0 + DeferredDelete::MAX_WAIT; t += 500ms) {
+		DeferredDelete::See(changing, (t - r0) / 500ms % 2 ? OLD_ROOT : NEW_ROOT, t);
+		CHECK(DeferredDelete::Settled(changing, r0 - 1min, r0, t) == Settle::kWait);
+	}
+	DeferredDelete::See(changing, 0x1A7EA000000, t);
+	CHECK(DeferredDelete::Settled(changing, r0 - 1min, r0, t) == Settle::kCapped);
 }
