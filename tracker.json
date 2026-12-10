@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T10:24:34+00:00",
+ "updated": "2026-12-10T10:42:08+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -131,6 +131,14 @@
    "title": "Crafting benches are hit or miss: pressing E shows the player in third person briefly, then lets go of the bench (GH #816)",
    "kind": "bug",
    "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "0jc5k",
+   "title": "Nuka-World cache jobs: false WARN on a first look after stage 11, and a lookup on every poll",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
