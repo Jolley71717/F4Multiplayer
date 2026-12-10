@@ -615,33 +615,115 @@ TEST("frame loan: both fusion cores are cores, by their ids, and no other ammuni
 	CHECK(!IsCoreId(0));
 }
 
-TEST("frame loan: the borrower's own cores are counted before they get in, and the ones the entry moved into the frame go back")
+namespace
 {
-	using FrameLoan::CoresGotInWith;
-	using FrameLoan::CoresToGiveBack;
-	// The count is the most seen while the frame stood lent: a count after the entry moved one (1 -> 0) never lowers it.
-	std::int32_t noted = 0;
-	for (const auto seen : { 1, 1, 0 }) {
-		noted = CoresGotInWith(noted, seen);
+	using FrameLoan::CoreStack;
+	using Cores = std::vector<CoreStack>;
+	constexpr std::uint32_t ORDINARY = FrameLoan::FUSION_CORE;
+	constexpr std::uint32_t NO_STEAL = FrameLoan::FUSION_CORE_NO_STEAL;
+
+	std::int32_t Total(const Cores& a_stacks)
+	{
+		std::int32_t n = 0;
+		for (const auto& stack : a_stacks) {
+			n += stack.count;
+		}
+		return n;
 	}
-	CHECK(noted == 1);
-	// A borrower with one core, the entry took it into the frame: it goes back (ordinary or no-steal, each base on its own).
-	CHECK(CoresToGiveBack(noted, 0, 1) == 1);
-	// None on them to begin with: nothing is taken, nothing given, even if the frame holds a core (the owner's, gathered
-	// first, is never counted here, and one the frame holds is never theirs).
-	CHECK(CoresToGiveBack(0, 0, 1) == 0);
-	CHECK(CoresToGiveBack(0, 0, 0) == 0);
-	// The entry took none: they have as many as they got in with, nothing is given.
-	CHECK(CoresToGiveBack(2, 2, 0) == 0);
-	CHECK(CoresToGiveBack(2, 2, 1) == 0);
-	// Two cores, one moved: one goes back, never more than the frame holds.
-	CHECK(CoresToGiveBack(2, 1, 5) == 1);
-	CHECK(CoresToGiveBack(2, 0, 1) == 1);
-	// More on them now (one picked up while worn): nothing is made from nowhere.
-	CHECK(CoresToGiveBack(1, 3, 1) == 0);
-	// One more picked up before entry raises the count they got in with.
-	CHECK(CoresGotInWith(1, 2) == 2);
-	CHECK(CoresToGiveBack(2, 1, 1) == 1);
+}
+
+TEST("frame loan: a borrower with no cores has none written down and none given back, even if the frame holds a core")
+{
+	// Nothing on them before or after, a core (the frame's own, say) in the frame: nothing moved, nothing returned.
+	const auto moved = FrameLoan::CoresMoved({}, {}, { { ORDINARY, 1, 1.0f } });
+	CHECK(moved.empty());
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } });
+	CHECK(back.give.empty());
+	CHECK(back.missing == 0);
+}
+
+TEST("frame loan: one ordinary core the entry moved goes back, and one the entry left on them does not")
+{
+	// Moved: 1 before, 0 after, 1 in the frame.
+	const auto moved = FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].count == 1);
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(back.give.size() == 1);
+	CHECK(back.give[0].base == ORDINARY);
+	CHECK(back.give[0].count == 1);
+	CHECK(back.missing == 0);
+	// Not moved: still on them after the entry, the frame holds none of theirs.
+	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } }, {}).empty());
+	// Two of them, one moved.
+	const auto one = FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, { { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(one) == 1);
+}
+
+TEST("frame loan: a half-used core the entry moved goes back at its charge, not another stack of its base")
+{
+	// They hold a full core and a half-used one; the entry moved the half-used one.
+	const Cores before{ { ORDINARY, 1, 1.0f }, { ORDINARY, 1, 0.5f } };
+	const Cores after{ { ORDINARY, 1, 1.0f } };
+	const Cores frame{ { ORDINARY, 1, 0.5f } };
+	const auto  moved = FrameLoan::CoresMoved(before, after, frame);
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].charge == 0.5f);
+	// The frame holds, besides, a full core of its own base (an unnamed one, more than was moved): only the half-used goes.
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f }, { ORDINARY, 1, 0.5f } });
+	REQUIRE(back.give.size() == 1);
+	CHECK(back.give[0].charge == 0.5f);
+	CHECK(back.give[0].count == 1);
+}
+
+TEST("frame loan: a no-steal core, and both kinds, go back each as its own base")
+{
+	const auto none = FrameLoan::CoresMoved({ { NO_STEAL, 1, 1.0f } }, {}, { { NO_STEAL, 1, 1.0f } });
+	REQUIRE(none.size() == 1);
+	CHECK(none[0].base == NO_STEAL);
+	const auto backNone = FrameLoan::CoresToGiveBack(none, { { NO_STEAL, 1, 1.0f } });
+	REQUIRE(backNone.give.size() == 1);
+	CHECK(backNone.give[0].base == NO_STEAL);
+	// Both kinds on them, the entry moved the ordinary one: the no-steal one is not touched, and an ordinary core in the
+	// frame is not handed back for a no-steal one.
+	const Cores both{ { ORDINARY, 1, 1.0f }, { NO_STEAL, 1, 1.0f } };
+	const auto  moved = FrameLoan::CoresMoved(both, { { NO_STEAL, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	REQUIRE(moved.size() == 1);
+	CHECK(moved[0].base == ORDINARY);
+	const auto back = FrameLoan::CoresToGiveBack(moved, { { NO_STEAL, 1, 1.0f } });
+	CHECK(back.give.empty());
+	CHECK(back.missing == 1);
+}
+
+TEST("frame loan: a core the borrower dropped or sold before the entry completed was never moved, and none extra comes back")
+{
+	// They had 1, dropped it (0 after), and the frame holds none: nothing moved.
+	CHECK(FrameLoan::CoresMoved({ { ORDINARY, 1, 1.0f } }, {}, {}).empty());
+	// They had 2, one moved and one dropped: 2 gone, but the frame holds one: one written down.
+	CHECK(Total(FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, {}, { { ORDINARY, 1, 1.0f } })) == 1);
+	// After the entry, whatever they do with the cores on them changes nothing: what is written down is all that comes back,
+	// and never more than the frame holds.
+	const Cores moved{ { ORDINARY, 1, 1.0f } };
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 5, 1.0f } }).give) == 1);
+}
+
+TEST("frame loan: a core the entry moved and the borrower used up while in the frame is not made again")
+{
+	const Cores moved{ { ORDINARY, 1, 1.0f } };
+	// Gone from the frame: nothing comes back, it is told as missing.
+	const auto gone = FrameLoan::CoresToGiveBack(moved, {});
+	CHECK(gone.give.empty());
+	CHECK(gone.missing == 1);
+	// Used down in the frame (its charge changed): the one of its base that is there goes back, as it is.
+	const auto worn = FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 0.25f } });
+	REQUIRE(worn.give.size() == 1);
+	CHECK(worn.give[0].charge == 0.25f);
+	CHECK(worn.missing == 0);
+	// Never a core of another base for it.
+	const auto other = FrameLoan::CoresToGiveBack(moved, { { NO_STEAL, 1, 1.0f } });
+	CHECK(other.give.empty());
+	CHECK(other.missing == 1);
 }
 
 TEST("frame loan: a frame holding the no-steal core is lent with it, one core, the first")

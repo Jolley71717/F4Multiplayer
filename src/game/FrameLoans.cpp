@@ -54,9 +54,13 @@ namespace FrameLoans
 			std::optional<Clock::time_point> firstSentOutAt;
 			std::uint32_t                    sendOuts = 0;
 			bool                             stuckSaid = false;  // still in it SEND_OUT_LIMIT after the first: logged once
-			// Our player's own fusion cores (none of the lent ones) as they got in, by base: the engine moves one into the frame
-			// as the lent one runs down, and at most what they lost so is given back from it (GiveRest).
-			std::unordered_map<std::uint32_t, std::int32_t> ownCores;
+			// Our player's own fusion cores (none of the lent ones, which are named): as the frame stood lent and they were not
+			// yet in it (coresBefore, read again each frame until the entry is allowed), and what the entry moved into the
+			// frame, written down as it completed (coresMoved: FrameLoan::CoresMoved). The return gives exactly that back.
+			std::vector<FrameLoan::CoreStack> coresBefore;
+			std::vector<FrameLoan::CoreStack> coresMoved;
+			bool                              coresSnapped = false;
+			bool                              coresRecorded = false;
 			// The instance mods each lent item's copy was made with, by slot: a lent item not found by its name is taken from our
 			// copy only as a stack of these (FrameLoan::FitsUnnamed), never our player's own piece of its base with other mods.
 			std::unordered_map<std::uint8_t, std::vector<std::uint32_t>> mods;
@@ -79,6 +83,9 @@ namespace FrameLoans
 		// the gate reads only this, which the main thread sets after each change (Publisher), and hands the rest of a
 		// press to the main thread (Press).
 		std::atomic<std::uint64_t> enterable{ 0 };
+		// The gate let the entry through (KeepOut): our player's own cores are read no more until it completes (Frame).
+		std::atomic<bool> entryOpened{ false };
+		Clock::time_point entryOpenedAt{};
 
 		void Publish()
 		{
@@ -538,23 +545,40 @@ namespace FrameLoans
 			return count;
 		}
 
-		// Our player's own fusion cores before they get in (Borrowed::ownCores): the ordinary and the no-steal core and each
-		// lent core's base, the most seen of each while the frame is lent and they are not in it (FrameLoan::CoresGotInWith).
-		// The engine's entry may move one of theirs into the frame, so it is never counted as they are found in it.
-		void NoteOwnCores(RE::PlayerCharacter* a_player)
+		// Every stack of fusion cores a_ref holds that is not named (the owner's lent core always is): its base, how many,
+		// and its charge.
+		std::vector<FrameLoan::CoreStack> CoreStacksOf(RE::TESObjectREFR* a_ref)
 		{
-			const auto note = [&](std::uint32_t a_base) {
-				auto& noted = borrowed.ownCores[a_base];
-				noted = FrameLoan::CoresGotInWith(noted, CountOf(a_player, a_base));
-			};
-			for (const auto core : { FrameLoan::FUSION_CORE, FrameLoan::FUSION_CORE_NO_STEAL }) {
-				note(core);
+			std::vector<FrameLoan::CoreStack> out;
+			const auto                        list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return out;
 			}
-			for (const auto& tag : borrowed.tags) {
-				if (tag.core) {
-					note(tag.base);
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& item : list->data) {
+				if (!item.object || item.object->GetFormType() != RE::ENUM_FORM_ID::kAMMO || !FrameLoan::IsCoreId(item.object->GetFormID())) {
+					continue;
+				}
+				for (auto stack = item.stackData.get(); stack; stack = stack->nextStack.get()) {
+					const auto extra = stack->extra.get();
+					if (!NameOf(extra).empty() || stack->count <= 0) {
+						continue;
+					}
+					out.push_back({ .base = item.object->GetFormID(),
+						.count = static_cast<std::int32_t>(stack->count),
+						.charge = extra && extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? extra->GetHealthPerc() : -1.0f });
 				}
 			}
+			return out;
+		}
+
+		std::string DescribeCores(const std::vector<FrameLoan::CoreStack>& a_stacks)
+		{
+			std::string text;
+			for (const auto& stack : a_stacks) {
+				text += std::format("{}{} of {:08X} at {:.3f}", text.empty() ? "" : ", ", stack.count, stack.base, stack.charge);
+			}
+			return text.empty() ? "none" : text;
 		}
 
 		void        GiveOwn(RE::TESObjectREFR* a_copy, RE::PlayerCharacter* a_player, bool a_cores);
@@ -628,23 +652,27 @@ namespace FrameLoans
 			if (!Equipment::MayChange(a_player, OwnGear::Change::kLoan) || !Equipment::MayChange(a_copy, OwnGear::Change::kLoan)) {
 				return;
 			}
-			for (const auto& [base, before] : borrowed.ownCores) {
-				const auto now = CountOf(a_player, base);
-				const auto there = CountOf(a_copy, base);
-				const auto give = FrameLoan::CoresToGiveBack(before, now, there);
-				if (before > 0 || there > 0) {
-					REX::INFO("FrameLoans: our player's own cores of {:08X}: {} as they got in, {} on them now, {} in the borrowed frame; {} go back to them", base, before, now, there, give);
+			// Exactly the cores the entry moved (written down as it completed), from what the frame holds of its own now.
+			if (!borrowed.coresMoved.empty()) {
+				const auto inFrame = CoreStacksOf(a_copy);
+				const auto back = FrameLoan::CoresToGiveBack(borrowed.coresMoved, inFrame);
+				REX::INFO("FrameLoans: our player's own cores the entry moved: {}; the borrowed frame holds {}; {} go back to them, {} no longer there", DescribeCores(borrowed.coresMoved),
+					DescribeCores(inFrame), DescribeCores(back.give), back.missing);
+				for (const auto& stack : back.give) {
+					auto hit = FindStack(a_copy, [&](RE::TESBoundObject* a_object, RE::ExtraDataList* a_extra) -> std::optional<Hit> {
+						if (a_object->GetFormID() != stack.base || !NameOf(a_extra).empty()) {
+							return std::nullopt;
+						}
+						const float charge = a_extra && a_extra->HasType(RE::EXTRA_DATA_TYPE::kHealth) ? a_extra->GetHealthPerc() : -1.0f;
+						return FrameLoan::SameCharge(charge, stack.charge) ? std::optional<Hit>{ Hit{} } : std::nullopt;
+					});
+					if (!hit) {
+						continue;
+					}
+					hit->count = (std::min)(hit->count, stack.count);
+					RemoveStack(a_copy, *hit, a_player);
 				}
-				const auto form = RE::TESForm::GetFormByID(base);
-				const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
-				if (give <= 0 || !object) {
-					continue;
-				}
-				REX::INFO("FrameLoans: {} of {:08X}, our player's own fusion cores, go from the borrowed frame back to them", give, base);
-				RE::TESObjectREFR::RemoveItemData data{ object, give };
-				data.otherContainer = a_player;
-				data.reason = RE::ITEM_REMOVE_REASON::kStoreContainer;
-				a_copy->RemoveItem(data);
+				borrowed.coresMoved.clear();
 			}
 			GiveOwn(a_copy, a_player, false);
 		}
@@ -733,8 +761,11 @@ namespace FrameLoans
 			// A lent item whose name did not hold is taken from the copy by its base: never one of our player's own cores the
 			// engine moved in as the lent one ran down (GiveRest gives those back).
 			GatherUnnamed(copy.get(), player, borrowed.tags, found, borrowed.mods, [&](const FrameLoan::Tag& a_tag) {
-				const auto own = borrowed.ownCores.find(a_tag.base);
-				return own != borrowed.ownCores.end() && player ? own->second - CountOf(player, a_tag.base) : 0;
+				std::int32_t moved = 0;
+				for (const auto& stack : borrowed.coresMoved) {
+					moved += stack.base == a_tag.base ? stack.count : 0;
+				}
+				return moved;
 			});
 			if (copy && player) {
 				GiveRest(copy.get(), player);
@@ -1394,6 +1425,7 @@ namespace FrameLoans
 		}
 		const auto local = a_frame->GetFormID();
 		if (enterable.load() == ((std::uint64_t{ a_spawnId } << 32) | local)) {
+			entryOpened = true;
 			return false;
 		}
 		MainThread::Post([local, a_spawnId, a_owner] { Press(local, a_spawnId, a_owner); });
@@ -1695,9 +1727,23 @@ namespace FrameLoans
 			const auto copy = CopyRef();
 			const FrameLoan::WearFacts facts{ .copyThere = copy && !copy->IsDeleted(), .in = PlayerIn(borrowed.copy), .inArmor = Equipment::InPowerArmor(Player()) };
 			const auto                 live = facts.copyThere ? copy.get() : nullptr;  // looked into only while not deleted
-			// Our player's own cores counted every frame it stands lent and they are not in it: the count they get in with.
-			if (borrowed.stage == Stage::kLent && !facts.in && Player()) {
-				NoteOwnCores(Player());
+			// Our player's own cores read every frame it stands lent, until the entry is allowed (KeepOut), then not again: the
+			// state they get in with. Should the entry not follow within 10 s, it is read again.
+			if (borrowed.stage != Stage::kLent) {
+				entryOpened = false;
+				entryOpenedAt = {};
+			} else if (!facts.in && Player()) {
+				if (entryOpened.load() && entryOpenedAt == Clock::time_point{}) {
+					entryOpenedAt = now;
+				}
+				if (entryOpenedAt != Clock::time_point{} && now - entryOpenedAt > std::chrono::seconds(10)) {
+					entryOpened = false;
+					entryOpenedAt = {};
+				}
+				if (!entryOpened.load()) {
+					borrowed.coresBefore = CoreStacksOf(Player());
+					borrowed.coresSnapped = true;
+				}
 			}
 			switch (FrameLoan::NextStep(borrowed.stage, now - borrowed.since, facts)) {
 			case FrameLoan::Step::kGiveUp:
@@ -1716,10 +1762,16 @@ namespace FrameLoans
 					++worn;
 					REX::INFO("FrameLoans: our player got into {:08X}, player {}'s frame lent to us; it holds {} of {} lent items by name, our player {}", borrowed.copy, borrowed.owner,
 						SeenIn(live, borrowed.tags).slots.size(), borrowed.tags.size(), SeenIn(Player(), borrowed.tags).slots.size());
-					// Not counted again here: the entry may have moved one of theirs into the frame by now (noted while it stood lent).
-					if (borrowed.ownCores.empty()) {
-						NoteOwnCores(Player());
+					// What the entry moved of our player's own cores: gone from them since they were read before it, and in the
+					// frame now (never more than the frame holds). Written down, logged with both reads.
+					const auto after = CoreStacksOf(Player());
+					const auto inFrame = CoreStacksOf(live);
+					if (borrowed.coresSnapped) {
+						borrowed.coresMoved = FrameLoan::CoresMoved(borrowed.coresBefore, after, inFrame);
 					}
+					borrowed.coresRecorded = true;
+					REX::INFO("FrameLoans: our player's own cores before the entry: {}; now on them: {}; in the frame: {}; the entry moved: {}{}", DescribeCores(borrowed.coresBefore), DescribeCores(after),
+						DescribeCores(inFrame), DescribeCores(borrowed.coresMoved), borrowed.coresSnapped ? "" : " (never read before the entry: none written down)");
 				}
 				borrowed.stage = Stage::kWorn;
 				borrowed.since = now;

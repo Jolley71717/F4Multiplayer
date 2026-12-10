@@ -462,23 +462,99 @@ namespace FrameLoan
 		return a_formID == FUSION_CORE || a_formID == FUSION_CORE_NO_STEAL;
 	}
 
-	// Our player's own fusion cores of a base are counted before they get into a borrowed frame, as often as the frame stands
-	// lent and they are not in it: the engine's entry may move one into the frame as they get in, so a count made as they
-	// are found in it is already short by it, and the return would give nothing back. The most seen is the count they got in
-	// with: one more picked up meanwhile only raises it, and what is given back is capped by what the frame holds.
-	constexpr std::int32_t CoresGotInWith(std::int32_t a_noted, std::int32_t a_now)
+	// ---- The borrower's own fusion cores -----------------------------------------------------------------------
+	// The engine's entry into a frame may move one of our player's own fusion cores from them into the frame. Our game reads
+	// their cores (ones with no name: the owner's lent core is always named) as the frame is lent and they are not yet in it,
+	// stops reading as the entry is allowed, and as it completes reads them again: what is gone from them and stands in the
+	// frame is exactly what the entry moved (CoresMoved), written down. The return gives exactly that back (CoresToGiveBack),
+	// from what the frame holds then, never more and never from the owner's: nothing is made, and the owner's core is never
+	// the borrower's.
+
+	// One stack of cores: its base, how many, and its charge (-1: none noted).
+	struct CoreStack
 	{
-		return a_now > a_noted ? a_now : a_noted;
+		std::uint32_t base = 0;
+		std::int32_t  count = 0;
+		float         charge = -1.0f;
+	};
+
+	inline bool SameCharge(float a_a, float a_b)
+	{
+		return (a_a < 0.0f && a_b < 0.0f) || std::fabs(a_a - a_b) < 0.001f;
 	}
 
-	// How many of their own cores of one base go from the borrowed frame back to our player at the return: as many as they
-	// have fewer of than they got in with, and no more than the frame holds of it (the owner's core lent with the frame is
-	// gathered first and is never counted here). None if they have as many or more: nothing is made from nowhere.
-	constexpr std::int32_t CoresToGiveBack(std::int32_t a_gotInWith, std::int32_t a_onPlayerNow, std::int32_t a_inFrame)
+	// How many of one base at one charge a_stacks hold.
+	inline std::int32_t CoresOf(const std::vector<CoreStack>& a_stacks, std::uint32_t a_base, float a_charge)
 	{
-		const auto lost = a_gotInWith - a_onPlayerNow;
-		const auto give = lost < a_inFrame ? lost : a_inFrame;
-		return give > 0 ? give : 0;
+		std::int32_t count = 0;
+		for (const auto& stack : a_stacks) {
+			if (stack.base == a_base && SameCharge(stack.charge, a_charge)) {
+				count += stack.count;
+			}
+		}
+		return count;
+	}
+
+	// What the entry moved: of each base and charge, as many as our player has fewer of than before (a_before, a_after),
+	// and no more than the frame holds of it (a_inFrame): one dropped, sold or used before the entry completed was never
+	// moved, and is never written down.
+	inline std::vector<CoreStack> CoresMoved(const std::vector<CoreStack>& a_before, const std::vector<CoreStack>& a_after, const std::vector<CoreStack>& a_inFrame)
+	{
+		std::vector<CoreStack> out;
+		for (const auto& stack : a_before) {
+			if (std::ranges::any_of(out, [&](const CoreStack& a_done) { return a_done.base == stack.base && SameCharge(a_done.charge, stack.charge); })) {
+				continue;  // one entry for each base and charge
+			}
+			const auto gone = CoresOf(a_before, stack.base, stack.charge) - CoresOf(a_after, stack.base, stack.charge);
+			const auto there = CoresOf(a_inFrame, stack.base, stack.charge);
+			const auto moved = (std::min)(gone, there);
+			if (moved > 0) {
+				out.push_back({ .base = stack.base, .count = moved, .charge = stack.charge });
+			}
+		}
+		return out;
+	}
+
+	struct CoresBack
+	{
+		std::vector<CoreStack> give;     // what to move from the frame to our player: its base, how many, the charge of its stack
+		std::int32_t           missing = 0;  // written down but no longer in the frame (used up, say): not given, nothing made in its place
+	};
+
+	// What of a_moved goes back, from what the frame holds now (a_inFrame, never the owner's named core): each at its
+	// own charge first, then, a stack the entry moved having changed in the frame, of its base at any charge, never more
+	// than a_moved says and never more than the frame holds.
+	inline CoresBack CoresToGiveBack(const std::vector<CoreStack>& a_moved, std::vector<CoreStack> a_inFrame)
+	{
+		CoresBack out;
+		const auto take = [&](CoreStack& a_stack, std::int32_t& a_need) {
+			const auto n = (std::min)(a_need, a_stack.count);
+			if (n <= 0) {
+				return;
+			}
+			out.give.push_back({ .base = a_stack.base, .count = n, .charge = a_stack.charge });
+			a_stack.count -= n;
+			a_need -= n;
+		};
+		std::vector<std::int32_t> need;
+		for (const auto& moved : a_moved) {
+			auto left = moved.count;
+			for (auto& stack : a_inFrame) {
+				if (stack.base == moved.base && SameCharge(stack.charge, moved.charge)) {
+					take(stack, left);
+				}
+			}
+			need.push_back(left);
+		}
+		for (std::size_t i = 0; i < a_moved.size(); ++i) {
+			for (auto& stack : a_inFrame) {
+				if (stack.base == a_moved[i].base) {
+					take(stack, need[i]);
+				}
+			}
+			out.missing += need[i];
+		}
+		return out;
 	}
 
 	// A stack in the frame's inventory, as the kit is picked from it.
