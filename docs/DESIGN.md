@@ -333,6 +333,9 @@
   controller's velocity and state are left alone. `puppetdrive height ours|engine` turns it on (the default) and off
   live; the probe's `finCalls finKept finWas finStep finAfter finDrop finState height` columns give each update's step
   ends with the height before and after the controller's step, and jitter.awk's Z line sums them. Not yet measured on the rig.
+  Every actor's controller step and movement call goes through these hooks while any puppet exists, so they first ask a
+  lock-free filter (`src/game/ActorFilter.h`, tested: a 4096-bit set of the puppets' hashed addresses, rebuilt as one is
+  added or removed); an ordinary NPC whose bit is clear goes straight to the engine without the puppets' lock.
   **Engine-driven movement** (`src/game/EngineDrive.h`, game-free, tested; dev `puppetdrive move on|off`, off by default
   until the rig compares it with the glide above; players can turn it on as *[beta] New movement for other players*,
   `bEngineMovement`, on the menu's Friends you see page, which switches it at once as the dev command does and is read at

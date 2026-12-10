@@ -227,6 +227,17 @@ TEST("stand-in move: the move-finish sink is hooked only when its code is as 1.1
 	auto back = Code::WRITE_BACK_HEAD;
 	back[back.size() - 1] = 0x0C;
 	CHECK(!Code::AsRead(Code::SINK_HEAD, call, site, write, back));
+	// The call to the write-back at +0x1A2 (0x140CAC972), in the sink's middle: not a call any more, or its rel32 changed by
+	// one byte (moved by a game update, or a plugin's detour): refused.
+	static_assert(Code::CALL_AT == 0x1A2 && sink + Code::CALL_AT == 0x140CAC972);
+	auto notCall = call;
+	notCall[Code::CALL_AT - Code::SITE_AT] = 0xE9;
+	CHECK(!Code::AsRead(Code::SINK_HEAD, notCall, site, write, Code::WRITE_BACK_HEAD));
+	for (std::size_t i = 0; i < 4; ++i) {
+		auto moved = call;
+		moved[Code::SITE.size() + i] ^= 0x01;
+		CHECK(!Code::AsRead(Code::SINK_HEAD, moved, site, write, Code::WRITE_BACK_HEAD));
+	}
 	// Too few bytes read: refused.
 	CHECK(!Code::AsRead(std::span<const std::uint8_t>{ Code::SINK_HEAD.data(), 10 }, call, site, write, Code::WRITE_BACK_HEAD));
 }
