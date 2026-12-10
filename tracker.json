@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T04:40:28+00:00",
+ "updated": "2026-12-10T04:44:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -241,11 +241,11 @@
   },
   {
    "id": "12xr4",
-   "title": "Built-container gifts: an item stored in a container's menu after the friend scrapped that container is lost (the menu stays open on the deleted copy)",
+   "title": "A container's menu stays open on a copy deleted by the friend's scrap, and an item stored there is lost",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Found on the rig; older than the gifts work: the game's container menu isn't closed when the copy goes"
   },
   {
    "id": "13e5",
@@ -1887,8 +1887,8 @@
    "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Done in a PR and reviewed, held for the 1.0 batch; a game test is next",
+   "stage": 5,
+   "note": "Merged into next-1.0 with PR 827",
    "pr": 827
   },
   {
@@ -2028,8 +2028,8 @@
    "title": "Container gifts in built containers: weapons and armor put in a player-built chest don't reach the friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Done in a PR and reviewed, held for the 1.0 batch; a game test is next",
+   "stage": 5,
+   "note": "Rig-tested (scrap while open, reverse, move, store) and merged into next-1.0",
    "pr": 827
   },
   {
@@ -2162,6 +2162,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
+  },
+  {
+   "id": "b72ik",
+   "title": "Random loot that a friend's own game spawned in a copy of a built container goes to their pockets when the copy goes",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "b971",
@@ -4155,6 +4163,14 @@
    "note": "Queued"
   },
   {
+   "id": "l4e5f",
+   "title": "Gifts in a container aren't listed when its menu opens; they appear only after a category switch",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "l7oc",
    "title": "Emptying a container clears everyone's own loot in it",
    "kind": "bug",
@@ -6115,8 +6131,8 @@
    "title": "A drop right before a fast travel is never shared (the item is reported only once it comes to rest)",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Reworked: acts only when a move is really queued; reviewed, waits for the rig",
+   "stage": 4,
+   "note": "The no-travel check passed on the rig; the fast-travel test waits for a rig fix",
    "pr": 901
   },
   {
