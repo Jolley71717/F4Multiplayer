@@ -27,7 +27,7 @@ I wanted to play Fallout 4 with my friends, so I made this. One person hosts and
 
 [size=4][b]What you do together[/b][/size]
 [list]
-[*][b]Quests:[/b] most of the game's quests are shared, DLC included. When one of you moves a quest on, everyone moves with it, and everyone gets the reward.
+[*][b]Quests:[/b] most of the game's quests are shared (DLC stories too, with the host's [b]More quests[/b] switch in the F1 menu). When one of you moves a quest on, everyone moves with it, and everyone gets the reward.
 [*][b]Settlements:[/b] build at the host's settlements as a team. What your friend places or wires shows up in your game as it goes up.
 [*][b]Fights:[/b] enemies go after any of you and kills count for everyone. Take a lethal hit and you go down instead of dying.
 [*][b]A world that remembers:[/b] the host's PC keeps the shared world. The dead stay dead and the walls you built still stand.
@@ -55,12 +55,12 @@ If Steam opens the game for you from an invite, it opens without F4SE and the mo
 
 Can't use Steam? You can join by the host's address from the F1 menu; the [url=https://github.com/Jolley71717/F4Multiplayer/blob/main/dist/INSTALL.md#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn]install guide[/url] explains how.
 
-[b]Controls:[/b] F1 menu, F6 player list, F7 teleport to a friend, F8 "over here!" ping, F2 to F4 emotes, hold the mouse back button to talk.
+[b]Controls:[/b] F1 menu, F6 player list, F7 teleport to a friend, F8 "over here!" ping, F10 where your friends are, F2 to F4 emotes, hold the mouse back button to talk.
 
 [size=4][b]It's an alpha[/b][/size]
 Back up your saves first, or keep a separate save for co-op. Some things aren't shared yet:
 [list]
-[*]Time follows the host; weather doesn't yet, so you can get a storm your friend doesn't. Fixed for 1.0: [url=https://github.com/Jolley71717/F4Multiplayer/pull/921]#921[/url]
+[*]Time follows the host; weather doesn't always match yet, so you can get a storm your friend doesn't. Fixed for 1.0: [url=https://github.com/Jolley71717/F4Multiplayer/pull/921]#921[/url]
 [*]Building is shared only at settlements the host owns. [url=https://github.com/Jolley71717/F4Multiplayer/issues/924]#924[/url]
 [*]Borrowing a friend's parked power armor can cost the borrower a fusion core. [url=https://github.com/Jolley71717/F4Multiplayer/pull/919]#919[/url]
 [*]A borrower can get stuck in the suit if the loan ends in a vertibird seat. [url=https://github.com/Jolley71717/F4Multiplayer/pull/922]#922[/url]
@@ -68,7 +68,7 @@ Back up your saves first, or keep a separate save for co-op. Some things aren't 
 [/list]
 The full list is on GitHub: [url=https://github.com/Jolley71717/F4Multiplayer/blob/main/docs/SYNCED.md]what's shared and what isn't yet[/url].
 
-If something breaks, tell me with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url] and attach Documents\My Games\Fallout4\F4SE\F4Multiplayer.log, from both games if you can. If the game crashed, add the crash file from the same folder. Updates come to Nexus in batches; GitHub gets each build first.
+If something breaks, tell me with the [url=https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml]bug report form[/url] and attach the file from F1 > About > [b]Write a bug report[/b], from both games if you can. After a crash, the mod writes one by itself. Updates come to Nexus in batches; GitHub gets each build first.
 
 [size=4][b]What I'm working on[/b][/size]
 This picture shows how far along the next version is. Click it for the full tracker.
@@ -76,7 +76,7 @@ This picture shows how far along the next version is. Click it for the full trac
 [url=https://jolley71717.github.io/F4Multiplayer/versions/index.html?from=nexus]Older versions and what changed in each[/url]
 
 [size=4][b]How it's made[/b][/size]
-Claude Code, Anthropic's coding agent, writes most of the code. I decide what gets built, review it and play it. Every fix is reproduced first in two real copies of the game on two PCs, goes through its own pull request and a separate code review, and has to pass over 4,700 automated tests plus a scripted run on both PCs before it ships.
+Claude Code, Anthropic's coding agent, writes most of the code. I decide what gets built, review it and play it. Every fix is reproduced first in two real copies of the game, goes through its own pull request and a separate code review, and has to pass about 4,700 automated tests plus a scripted two-game run before it ships.
 
 Open source under GPL-3.0: [url=https://github.com/Jolley71717/F4Multiplayer]github.com/Jolley71717/F4Multiplayer[/url]
 
