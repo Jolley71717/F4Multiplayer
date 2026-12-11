@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-11T21:11:00+00:00",
+ "updated": "2026-12-11T21:13:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -4109,6 +4109,22 @@
    "stage": 7,
    "note": "Merged",
    "pr": 222
+  },
+  {
+   "id": "k7x0l",
+   "title": "Friends on the compass and map with a HUD or map replacer (a player asks for the Fusion modlist's HUD and map)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "k8nmt",
+   "title": "Setting to share weapons and armor like other items: in shared storage and loot, not each player's own (quest items still kept apart)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "k9ll",
