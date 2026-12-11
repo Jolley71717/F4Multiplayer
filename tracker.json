@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-11T06:47:12+00:00",
+ "updated": "2026-12-11T15:48:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2393,6 +2393,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 479
+  },
+  {
+   "id": "by5xl",
+   "title": "Automatron: robot companions built at the robot workbench are invisible in the other players' games (Nexus, 0.29.10)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Nexus report on 0.29.10; needs a rig repro"
   },
   {
    "id": "bymn",
