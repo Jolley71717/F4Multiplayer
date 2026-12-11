@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-10T14:57:52+00:00",
+ "updated": "2026-12-11T06:47:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3262,6 +3262,14 @@
    "pr": 495
   },
   {
+   "id": "gfxoi",
+   "title": "Co-op wedding: two players get married in wedding attire, with an officiant, and a deathclaw crashes the ceremony",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "gfzz",
    "title": "questscan doesn't follow scenes: stages that start a scene which moves the player get no kMoves row",
    "kind": "bug",
@@ -4707,6 +4715,14 @@
    "pr": 663
   },
   {
+   "id": "mx50t",
+   "title": "Settlements: building is shared only at the host's settlements; at a friend's own settlement each player's pieces stay their own (GH #924)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mx9q",
    "title": "Settlement attacks: a friend with an add-on the host lacks keeps its own attack at a shared settlement and rolls damage there",
    "kind": "bug",
@@ -4863,6 +4879,14 @@
    "stage": 7,
    "note": "Merged after rig run 7",
    "pr": 494
+  },
+  {
+   "id": "nt0e2",
+   "title": "Player-to-player interactions: high-five, hug, handshake and similar paired actions between friends",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "nuyli",
@@ -6118,6 +6142,14 @@
    "stage": 7,
    "note": "",
    "pr": 294
+  },
+  {
+   "id": "us64l",
+   "title": "Giving items: quest items, keys, notes, holotapes, bobbleheads and magazines can't be given; players drop them instead (GH #925)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "uvvg2",
