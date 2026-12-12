@@ -623,8 +623,8 @@ namespace FrameLoans
 		// Our player's cores, read once a frame while a copy of a friend's frame stands within NEAR_COPY of them and they are out
 		// of power armor (an activate is at arm's length): the baselines an activate takes (OnPlayerActivated). Only their own
 		// fusion cores (CoreStacksOf), and only then: a frame with no copy near reads nothing.
-		constexpr float         NEAR_COPY = 1000.0f;  // a running player covers ~600 units in NEAR_LOOK frames at 30 fps
-		constexpr std::uint64_t NEAR_LOOK = 15;
+		constexpr float         NEAR_COPY = 1000.0f;  // a running player covers ~200 units in NEAR_LOOK frames at 30 fps
+		constexpr std::uint64_t NEAR_LOOK = 5;
 
 		void ReadCores()
 		{
@@ -1570,8 +1570,8 @@ namespace FrameLoans
 		// Our player's own cores before they activated it (before the game's own "put a core in", which moves one into a frame
 		// with none, and is made before this event reaches us): what is gone from them a moment later and stands in the copy
 		// was put there by it (GiveBackInserted). The main thread's read from a frame before this one; none recent, read now.
-		if (const auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
-			activateCores = *base;
+		if (auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
+			activateCores = std::move(*base);
 			++baselinesRead;
 		} else {
 			activateCores = CoreStacksOf(Player());

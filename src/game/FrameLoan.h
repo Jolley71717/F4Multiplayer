@@ -535,16 +535,18 @@ namespace FrameLoan
 	// fusion core in" is made as our player activates the copy, before the activate's event reaches us (the rig, 2026-12-12:
 	// the activate's event at .142, the core already in the copy at .172): read at the event, our player's cores had already
 	// lost the one moved, nothing counted as moved, and the lend destroyed one core of theirs at every borrow. So the main
-	// thread reads them every frame a copy of a friend's frame stands near, keeping the last two, and an activate's baseline
-	// is the newest read in an earlier frame than the activate's own (a read in that same frame may have come after the insert,
-	// made on another thread). One older than SNAPSHOT_MAX_AGE frames (no copy was near since) is no baseline.
+	// thread reads them every frame a copy of a friend's frame stands near, keeping the last few, and an activate's baseline
+	// is, of each base and charge, the most any read from a frame before the activate's own saw: the event may reach us a
+	// frame or two after the insert, and a read after it saw the core gone. Too many is safe: what goes back is never more
+	// than gone from them and in the copy (CoresMoved), never a named core, and a copy holds nothing of its own (emptied as it
+	// is made). Reads older than SNAPSHOT_MAX_AGE frames (no copy was near since) are none.
 	struct CoreSnapshot
 	{
 		std::vector<CoreStack> stacks;
 		std::uint64_t          frame = 0;
 		bool                   taken = false;
 	};
-	using CoreSnapshots = std::array<CoreSnapshot, 2>;  // newest first
+	using CoreSnapshots = std::array<CoreSnapshot, 4>;  // newest first
 	inline constexpr std::uint64_t SNAPSHOT_MAX_AGE = 30;
 
 	// A read in a_frame (a second one in the same frame replaces the first).
@@ -554,19 +556,39 @@ namespace FrameLoan
 			a_snaps[0].stacks = std::move(a_stacks);
 			return;
 		}
-		a_snaps[1] = std::move(a_snaps[0]);
+		std::move_backward(a_snaps.begin(), a_snaps.end() - 1, a_snaps.end());
 		a_snaps[0] = CoreSnapshot{ .stacks = std::move(a_stacks), .frame = a_frame, .taken = true };
 	}
 
-	// The baseline for an activate seen while the main thread's count stood at a_frame; none: read the cores at the activate.
-	inline const std::vector<CoreStack>* BaselineAt(const CoreSnapshots& a_snaps, std::uint64_t a_frame)
+	// The baseline for an activate seen while the main thread's count stood at a_frame: of each base and charge, the most
+	// any read from an earlier frame (and not too old) saw. None: no such read, and the cores are read at the activate.
+	inline std::optional<std::vector<CoreStack>> BaselineAt(const CoreSnapshots& a_snaps, std::uint64_t a_frame)
 	{
+		const auto counts = [&](const CoreSnapshot& a_snap) { return a_snap.taken && a_snap.frame < a_frame && a_frame - a_snap.frame <= SNAPSHOT_MAX_AGE; };
+		std::optional<std::vector<CoreStack>> out;
 		for (const auto& snap : a_snaps) {
-			if (snap.taken && snap.frame < a_frame && a_frame - snap.frame <= SNAPSHOT_MAX_AGE) {
-				return &snap.stacks;
+			if (!counts(snap)) {
+				continue;
+			}
+			if (!out) {
+				out.emplace();
+			}
+			for (const auto& stack : snap.stacks) {
+				if (std::ranges::none_of(*out, [&](const CoreStack& a_have) { return a_have.base == stack.base && SameCharge(a_have.charge, stack.charge); })) {
+					out->push_back({ .base = stack.base, .count = 0, .charge = stack.charge });
+				}
 			}
 		}
-		return nullptr;
+		if (out) {
+			for (auto& stack : *out) {  // one entry per base and charge, at the most any one read had of it
+				for (const auto& snap : a_snaps) {
+					if (counts(snap)) {
+						stack.count = (std::max)(stack.count, CoresOf(snap.stacks, stack.base, stack.charge));
+					}
+				}
+			}
+		}
+		return out;
 	}
 
 	struct CoresBack

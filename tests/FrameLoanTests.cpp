@@ -695,24 +695,32 @@ TEST("frame loan: a no-steal core, and both kinds, go back each as its own base"
 	CHECK(back.missing == 1);
 }
 
-TEST("frame loan: an activate's baseline is the newest read of the borrower's cores from a frame before the activate's own")
+TEST("frame loan: an activate's baseline is the most of each core any read from a frame before the activate's own saw")
 {
 	FrameLoan::CoreSnapshots snaps{};
-	CHECK(FrameLoan::BaselineAt(snaps, 10) == nullptr);  // nothing read yet: the activate reads the cores itself
+	CHECK(!FrameLoan::BaselineAt(snaps, 10));  // nothing read yet: the activate reads the cores itself
 	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 2, 1.0f } }, 9);
-	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f } }, 10);  // read in the activate's own frame, after the insert
-	const auto base = FrameLoan::BaselineAt(snaps, 10);
-	REQUIRE(base != nullptr);
-	CHECK(Total(*base) == 2);  // frame 9's, before the game moved a core
-	// The activate seen before the main thread's read of its frame: frame 10's is the newest before it.
-	const auto later = FrameLoan::BaselineAt(snaps, 11);
-	REQUIRE(later != nullptr);
-	CHECK(Total(*later) == 1);
-	// A second read in one frame replaces the first, and keeps the older frame's.
-	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 3, 1.0f } }, 10);
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f } }, 10);  // read after the insert
+	// The activate seen in frame 10: frame 9's read only, 2.
 	CHECK(Total(*FrameLoan::BaselineAt(snaps, 10)) == 2);
-	// Stale (no copy near since): no baseline.
-	CHECK(FrameLoan::BaselineAt(snaps, 10 + FrameLoan::SNAPSHOT_MAX_AGE + 1) == nullptr);
+	// Seen a frame late (frame 11): frame 10's read already had the core gone; the most of the two is 2, not 1.
+	CHECK(Total(*FrameLoan::BaselineAt(snaps, 11)) == 2);
+	// Two frames late, a third read after the insert: still 2.
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f } }, 11);
+	CHECK(Total(*FrameLoan::BaselineAt(snaps, 12)) == 2);
+	// A second read in one frame replaces the first.
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f }, { NO_STEAL, 1, 1.0f } }, 11);
+	const auto both = *FrameLoan::BaselineAt(snaps, 12);
+	CHECK(Total(both) == 3);  // 2 ordinary (frame 9) and 1 no-steal (frame 11)
+	// Too old (no copy near since): none.
+	CHECK(!FrameLoan::BaselineAt(snaps, 11 + FrameLoan::SNAPSHOT_MAX_AGE + 1));
+	// The rig's case, a frame late: reads 2 then 1, the copy holds 1: 1 moved, 1 given back.
+	FrameLoan::CoreSnapshots late{};
+	FrameLoan::PushSnapshot(late, { { ORDINARY, 2, 1.0f } }, 20);
+	FrameLoan::PushSnapshot(late, { { ORDINARY, 1, 1.0f } }, 21);
+	const auto moved = FrameLoan::CoresMoved(*FrameLoan::BaselineAt(late, 22), { { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(moved) == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
 }
 
 TEST("frame loan: with the baseline from before the activate, the core the game moved goes back, and only as many as the frame holds")
