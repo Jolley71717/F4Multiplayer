@@ -4,7 +4,8 @@
 # ends in one line from the plugin logs and the dev channel: "REPRO: YES" (the bug happened), "REPRO: NO" (it did not: after a fix),
 # or "REPRO: VOID" (the scene could not be reached: the rig's, not a verdict). Run it before and after a fix.
 #
-# Rig rules (AGENTS.md): take rig.lock first and back up the ini and session files (tools/rig/backup.sh); no -ExecutionPolicy flags.
+# Rig rules (AGENTS.md): take rig.lock first and back up the ini, session and save files (tools/rig/backup.sh); no -ExecutionPolicy flags.
+# Sourcing this file turns the game's own autosaves off in each game that is up (repro_autosave_off, at its end).
 # Console steps used to reach a scene (coc, setpos, a settlement's owner, a quest stage) are named in the output where they happen.
 # Movement is real (tools/rig/walkto.sh: the virtual pad's stick); keys are real key presses into the game's window (dev `key`);
 # turning is the dev channel's `turnto` (a look, as the rig's other steps aim) or a real mouse move. A container (a box, a corpse
@@ -593,3 +594,17 @@ trap '_repro_sig INT' INT
 trap '_repro_sig TERM' TERM
 trap _repro_finish EXIT
 _watch_start cap _cap_watch
+
+# ---- the game's own autosaves off (env.sh rig_autosave_off) -----------------------------------------------------------------------
+# repro_autosave_off <host|vm|both|up>: the game's own autosaves off in that game's memory, said in the run's output; VOID when a
+# game's dev channel refused a setting (a run with them on can write over a save). Every repro script gets it for each game that is
+# up when it sources this file (below). A script that starts a game again (a restart, or rig.sh join, which can restart one: a
+# setini lasts as long as the game's process) calls it for that game once it answers, before it opens any menu (steps.sh does the
+# same in its start helpers, _autosave_off_after).
+repro_autosave_off() {
+	local o rc l; o=$(rig_autosave_off "$1"); rc=$?
+	while IFS= read -r l; do [ -n "$l" ] && say "$l"; done <<<"$o"
+	[ $rc = 0 ] || verdict VOID "the game's own autosaves could not be turned off (above): a run with them on can write over a save"
+}
+# The self-test (watch-selftest.sh: no game, no VM, VM_SSH=selftest-no-vm) has no game to set them in
+[ "$VM_SSH" = selftest-no-vm ] || repro_autosave_off up

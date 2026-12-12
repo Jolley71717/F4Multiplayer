@@ -70,6 +70,7 @@
 #include "game/ResourceMirror.h"
 #include "game/SavedCopies.h"
 #include "game/WorkshopSync.h"
+#include "game/WorldClock.h"
 #include "game/QuestSync.h"
 #include "game/QuestWatch.h"
 #include "net/Session.h"
@@ -285,6 +286,11 @@ namespace
 	constexpr std::uint32_t BODY_RECORD = 'BODY';
 	constexpr std::uint32_t BODY_VERSION = 1;
 	constexpr std::uint32_t BODY_MAX_LENGTH = static_cast<std::uint32_t>(BodySave::MAX_LENGTH);
+	// The host's weather a save holds forced (WorldClock::SaveRecord: none, unless unforcing it before the save failed), let
+	// go after its load unless the session wants it.
+	constexpr std::uint32_t WEATHER_RECORD = 'WTHR';
+	constexpr std::uint32_t WEATHER_VERSION = 1;
+	constexpr std::uint32_t WEATHER_LENGTH = 4;
 	// What a save holds of friends' pieces on our workbenches (WorkshopSync::ResourceSaveRecord: nothing, unless the hush
 	// before the save failed), taken off as it loads.
 	constexpr std::uint32_t RESOURCE_RECORD = 'RSRC';
@@ -366,6 +372,10 @@ namespace
 		if (const auto body = QuestSync::SaveBodyRecord(); !body.empty() && a_intfc->OpenRecord(BODY_RECORD, BODY_VERSION)) {
 			a_intfc->WriteRecordData(body.data(), static_cast<std::uint32_t>(body.size()));
 		}
+		// The host's weather, should this save hold it forced after all (WorldClock::BeforeSave unforces it): let go after its load.
+		if (const auto weather = WorldClock::SaveRecord(); !weather.empty() && a_intfc->OpenRecord(WEATHER_RECORD, WEATHER_VERSION)) {
+			a_intfc->WriteRecordData(weather.data(), static_cast<std::uint32_t>(weather.size()));
+		}
 	}
 
 	void OnGameLoaded(const F4SE::SerializationInterface* a_intfc)
@@ -441,6 +451,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestSync::LoadBodyRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
+			} else if (type == WEATHER_RECORD && version == WEATHER_VERSION && length == WEATHER_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					WorldClock::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			}
 		}
 	}
@@ -460,6 +475,7 @@ namespace
 		QuestRewards::RevertRecord();
 		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
+		WorldClock::RevertRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -685,6 +701,7 @@ namespace
 						step("the strays", [] { SaveGuard::BeforeSave(); });
 						step("the frame copies", [] { RemotePlayers::BeforeSave(); });  // after DespawnAll: the copies kept with their wearers are what a load of this save waits on
 						step("the workshops", [] { WorkshopSync::BeforeSave(); });  // no power grid saved names a friend's piece
+						step("the weather", [] { WorldClock::BeforeSave(); });  // the host's weather is saved shown but not forced
 					},
 					"save");
 			} catch (const std::exception& e) {
@@ -708,9 +725,25 @@ namespace
 			} catch (...) {
 				REX::ERROR("Frame: after the save, the kept ones: an exception");
 			}
+			// Our own settlers put away at the host's settlements, saved standing, are put away again: at once, as the kept ones.
+			try {
+				WorkshopSync::AfterSaveSettlers();
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the settlers put away: an exception");
+			}
 			// The copies of friends' powered pieces, shown unpowered for the save, run again (whatever the game's state: the
 			// pre-save step hushed them, and no later message may come).
 			MainThread::Post([] { WorkshopSync::AfterSave(); });
+			// The host's weather, unforced for the save, forced again before the sky's next update can change it.
+			try {
+				if (OnMainThread()) {
+					WorldClock::AfterSave();
+				} else {
+					MainThread::Post([] { WorldClock::AfterSave(); });
+				}
+			} catch (...) {
+				REX::ERROR("Frame: after the save, the weather: an exception");
+			}
 			if (gameDataReady) {
 				// A downed player's flags, cleared for the save, go back on before the engine's next update can stand them up.
 				// (WeaponFire::AfterSave waits for the next frame: no console command is sent from the save's own message.)
@@ -734,6 +767,7 @@ namespace
 							SaveGuard::NewGame();
 						}
 						Session::OnGameLoaded(!loaded);
+						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck
@@ -1258,7 +1292,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1032 of 2048 bytes used: sixty-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1102 of 2048 bytes used: sixty-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
@@ -1272,7 +1306,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one,
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
-	// FriendBot::Install's two share one (dev channel only),
+	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one,
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
@@ -1318,6 +1352,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
+	AutoSave::Install();         // no save while down in a session but the host's bSaveOnDown autosave (AutoSaveRules::SaveGate)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation

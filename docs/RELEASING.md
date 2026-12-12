@@ -128,6 +128,30 @@ same NPCs, and the two games' health must agree, never rise, and survive a pause
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
 machine is in the repository: the rig's own folder holds `rig.conf` (see `tools/rig/env.sh`).
 
+A rig run lost a VM save twice in a week: a fast-travel autosave, then the game's timed autosave (made when the Pip-Boy
+opens once `fAutosaveEveryXMins` has passed), took the Autosave slot of an older save, and no copy existed. So
+`backup.sh save` also copies the slots the game writes on its own, every `Autosave*` and `Quicksave*` (.fos and .f4se)
+in each machine's Saves folder (`HOST_SAVES`, `VM_SAVES` in `env.sh`), with a hash list, and lists every save there by
+name, size and time (all of them, since a slot's rotation deletes the oldest). `backup.sh check` names each save that is
+new, changed or missing against that list; a changed or missing save is a failure the run reports. `backup.sh restore`
+puts back the VM's missing or changed slot files and moves any new VM autosave into `C:\F4MP\rig-<name>-saves` on the
+VM; it never deletes a save. The host's Saves folder is the user's own: the rig only copies from it and reports what
+differs there, and never writes, moves or deletes anything in it. `bash tools/rig/backup.sh selftest` checks the
+comparison with no game.
+
+Every run also turns the game's own autosaves off in both games' memory, right after each game is up and before any
+menu opens: `fAutosaveEveryXMins:SaveGame` to 99999 and `bSaveOnTravel`, `bSaveOnWait`, `bSaveOnRest` and
+`bSaveOnPause` (`[MAIN]`) to 0, by console `setini` (`rig_autosave_off` in `env.sh`; each is sent by its bare name
+too, since the game's Prefs collection keys `bSaveOnTravel` with no section). Nothing is written to an ini file. The
+start helpers do it, so no script has to remember: `rig_start` (`guard.sh`) at the start of `smoke.sh`, `hits.sh`,
+`trace.sh run` and `cleanup.sh run`; `repro/lib.sh` as a repro script sources it (`repro_autosave_off`); and
+`steps.sh` after each restart or `rig.sh join` (`_autosave_off_after`). A setting the dev channel refuses stops the
+run (a set-up fault inside a step, VOID for a repro). The dev channel reads no ini setting back; the plugin logs the
+`bSaveOnTravel` it reads at each teleport ("Save: the game's travel autosave setting is ..."), and `backup.sh check`
+is the proof. That line matters: the plugin itself asks for an autosave after a teleport, a console `coc` included,
+while it reads that setting as on (`src/game/AutoSave.cpp`). Fast travel and load-door steps stay off the rig until a run proves that no save changes: a console
+`setini` of `bSaveOnTravel:MAIN` did not stop the fast-travel autosave on the VM.
+
 The bug repros in `tools/rig/repro` (one script a bug, ending in `REPRO: YES`, `NO` or `VOID`) share
 `tools/rig/repro/lib.sh`, which ends a run that is testing nothing as VOID (never a pass, exit 2) instead of letting it
 hold the rig for minutes. `scene_live <label> <seconds> <check...>` is the scene gate: the run names what must happen

@@ -79,12 +79,16 @@ namespace SessionFile
 	// 47 adds to 46 container changes at the containers players built (a built holder: Protocol::ContainerChange::builder,
 	// written after the container, inside the world state packets, as on the wire), and the emptying numbered when such a
 	// piece is scrapped. A session with none is written as before (46 or older); a file before 47 never holds one.
-	// 48 adds to 47 the Steam account each identity is kept for (Snapshot::accounts, salted hashes under
+	// 48 adds to 47 the gifts put in a container a player built (Protocol::DroppedItem::holderBuilder, written after the
+	// holder when the holder is a runtime reference, inside the kDropList packets, as on the wire). A session with none is
+	// written as before (47 or older); a file before 48 never holds one, and its drops read as they always did.
+	// 49 adds to 48 the Steam account each identity is kept for (Snapshot::accounts, salted hashes under
 	// Snapshot::accountSalt: common/IdentityBinding.h), after the host's deaths. A session with none is written as before
-	// (47 or older); a file before 48 reads as one with every identity unbound: each is bound to the first account that
+	// (48 or older); a file before 49 reads as one with every identity unbound: each is bound to the first account that
 	// uses it.
-	inline constexpr std::uint16_t FORMAT = 48;
-	inline constexpr std::uint16_t BOUND_ACCOUNTS = 48;
+	inline constexpr std::uint16_t FORMAT = 49;
+	inline constexpr std::uint16_t BOUND_ACCOUNTS = 49;
+	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -130,17 +134,19 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStageGlobals(std::uint16_t a_format) { return a_format >= STAGE_GLOBALS; }
 	[[nodiscard]] constexpr bool HasStorageReleased(std::uint16_t a_format) { return a_format >= STORAGE_RELEASED; }
 	[[nodiscard]] constexpr bool HasBuiltHolders(std::uint16_t a_format) { return a_format >= BUILT_HOLDERS; }
+	[[nodiscard]] constexpr bool HasBuiltGifts(std::uint16_t a_format) { return a_format >= BUILT_GIFTS; }
 	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no built holder
-	// (a_builtHolders) or no identity bound to a Steam account (a_boundAccounts).
+	// (a_builtHolders), no gift in a built container (a_builtGifts) or no identity bound to a Steam account (a_boundAccounts).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
-		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_boundAccounts = false)
+		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_boundAccounts = false)
 	{
 		return a_boundAccounts    ? BOUND_ACCOUNTS :
+		       a_builtGifts       ? BUILT_GIFTS :
 		       a_builtHolders     ? BUILT_HOLDERS :
 		       a_storageReleased ? STORAGE_RELEASED :
 		       a_stageGlobals ? STAGE_GLOBALS :
@@ -167,7 +173,7 @@ namespace SessionFile
 		std::uint32_t                                       nextId = 1;
 		std::vector<std::pair<std::uint64_t, std::uint32_t>> identities;  // hello identity -> player ID
 		// The Steam account each identity is kept for (common/IdentityBinding.h): hello identity -> the account's hash
-		// under accountSalt, never a Steam ID. An identity not here is unbound. Empty in a file before layout 48.
+		// under accountSalt, never a Steam ID. An identity not here is unbound. Empty in a file before layout 49.
 		std::uint64_t                                       accountSalt = 0;
 		std::vector<std::pair<std::uint64_t, std::uint64_t>> accounts;
 		std::vector<std::uint32_t>                          deadActors;
@@ -250,6 +256,7 @@ namespace SessionFile
 			!a_snapshot.hostDeaths.empty(), stageGlobals,
 			std::ranges::any_of(a_snapshot.storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId == 0; }),
 			std::ranges::any_of(a_snapshot.containerChanges, [](const Protocol::IndexedContainerChange& a_change) { return Protocol::IsBuiltHolder(a_change.change); }),
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
 			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0);
 		put(layout);
 		put(a_snapshot.contentHash);
@@ -305,7 +312,7 @@ namespace SessionFile
 			packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout)));
 		}
 		if (a_snapshot.worldTime) {
-			packet(Protocol::Encode(*a_snapshot.worldTime, Protocol::MessageType::kWorldTime));
+			packet(Protocol::EncodeKeptWorldTime(*a_snapshot.worldTime));
 		}
 		Protocol::ForEachChunk(a_snapshot.markers, Protocol::MAX_MARKERS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			Protocol::MarkersFound batch;
@@ -450,7 +457,7 @@ namespace SessionFile
 				break;
 			}
 			case Protocol::MessageType::kWorldTime: {
-				const auto time = Protocol::DecodeWorldTime(packet);
+				const auto time = Protocol::DecodeKeptWorldTime(packet);
 				if (!time) {
 					return std::nullopt;
 				}
@@ -482,8 +489,8 @@ namespace SessionFile
 				                  HasCharacters(version) ? Protocol::DecodeDropListWithCharacters(packet) :
 				                  HasHolders(version)    ? Protocol::DecodeDropList(packet) :
 				                                           Protocol::DecodeDropListBeforeHolders(packet);
-				if (!list) {
-					return std::nullopt;
+				if (!list || (!HasBuiltGifts(version) && std::ranges::any_of(list->drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }))) {
+					return std::nullopt;  // (a gift in a built container in a file before 48 is a damaged file's)
 				}
 				snapshot.drops.insert(snapshot.drops.end(), list->drops.begin(), list->drops.end());
 				break;

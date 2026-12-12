@@ -194,6 +194,7 @@ namespace Text
 		{ "down.cant_help_fighting", "Can't help {player} up during a fight" },
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
+		{ "down.no_save", "You can't save while you're down" },
 
 		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
@@ -563,8 +564,8 @@ namespace Text
 		{ "menu.downed_crawl_what", "experimental: a downed player crawls slowly with the movement keys (host's setting, from the next session hosted)" },
 		{ "menu.save_on_down", "Save when downed" },
 		{ "menu.save_on_down_what", "everyone's game autosaves as they go down, so a death loads that moment (host's setting, from the next session hosted)" },
-		{ "menu.container_gifts", "Gifts in containers" },
-		{ "menu.container_gifts_what", "experimental: a weapon or armor put in a container can be taken once by any friend (host's setting, from the next session hosted)" },
+		{ "menu.container_gifts", "Share weapons and armor in containers" },
+		{ "menu.container_gifts_what", "a weapon or armor put in a container, one a player built too, can be taken once by any friend (host's setting, from the next session hosted)" },
 		{ "menu.shared_storage", "Shared storage" },
 		{ "menu.shared_storage_what", "experimental: containers in homes and settlements have one copy for everyone, the host's (host's setting, from the next session hosted)" },
 		{ "menu.shared_workshop", "Shared workshop" },

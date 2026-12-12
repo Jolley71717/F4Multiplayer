@@ -209,8 +209,9 @@ namespace Config
 		// host's to place again free), as any player does in the vanilla game. Not wires. Off: friends build and wire there,
 		// nothing more.
 		bool sharedWorkshopEdit = true;
-		// A weapon or armor put in a container is given: any friend can take it from their copy of it, once (GiftBook.h).
-		bool containerGifts = false;
+		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
+		// copy of it, once (GiftBook.h). On by default since 0.30.0.
+		bool containerGifts = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
 		// Which level every game rolls a leveled NPC at (sNpcLevel, Protocol::NpcLevelRule): 3 average (of the players

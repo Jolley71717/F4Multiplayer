@@ -315,6 +315,10 @@ namespace WorkshopSync
 	// friends' pieces' worth goes back on our workbenches.
 	void AfterSave();
 
+	// The save is written (its own post-save message, before anything else runs: not posted a frame later): our own settlers
+	// put away at the host's settlements, whose disabled flag BeforeSave cleared so the save holds them standing, get it back.
+	void AfterSaveSettlers();
+
 	// Dev: a friend's game said this piece of theirs is powered or not, as the server's relay would say (wspower want).
 	bool SetPowerWantForDev(std::uint32_t a_player, std::uint32_t a_ref, bool a_powered);
 

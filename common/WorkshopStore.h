@@ -240,6 +240,17 @@ public:
 		(a_item.op == Protocol::WorkshopOp::kScrapped ? scraps : built)[key] = a_item;
 	}
 
+	// Whether a gift's container (Protocol::DroppedItem's holder and holderBuilder: a built holder's key as kept) stands in
+	// the session: a piece players built that is kept as built (not scrapped, nor lost from its builder's world), or a
+	// plugin's reference (a_builder 0) no player scrapped as a piece of the world.
+	[[nodiscard]] bool HolderStands(std::uint32_t a_holder, std::uint32_t a_builder) const
+	{
+		if (a_builder != 0) {
+			return built.contains({ a_builder, a_holder });
+		}
+		return std::ranges::none_of(scraps, [&](const auto& a_entry) { return a_entry.first.second == a_holder; });
+	}
+
 	// The pieces kept as a_player's own building (no piece of the world they moved) that name a_workshop's workbench, under
 	// any character of theirs (their id, and each builder id of theirs: a second character's pieces kept apart): what every
 	// other game places as copies at that settlement for them.

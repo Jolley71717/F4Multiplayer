@@ -8,6 +8,7 @@
 #include "game/AutoSaveRules.h"
 
 #include <algorithm>
+#include <array>
 
 namespace
 {
@@ -201,6 +202,118 @@ TEST("autosaves: one taken back before it began is awaited no more, and a save a
 	CHECK(book.Withdraw() == Why::kDown);  // bled out before the game made it
 	CHECK(book.Began(START + 2s) == Why::kNone);  // a save that still comes is not the mod's
 	CHECK(book.made == 0);
+}
+
+TEST("no save while down: up, every save goes ahead; down, none but the autosave the host's bSaveOnDown asked for")
+{
+	using AutoSaveRules::Gate;
+	using AutoSaveRules::SaveGate;
+	using AutoSaveRules::SaveKind;
+	constexpr std::array KINDS{ SaveKind::kAutosave, SaveKind::kQuicksave, SaveKind::kExitSave, SaveKind::kOther };
+	for (const auto kind : KINDS) {
+		// Up (solo, where there is no down; in a session; in the cooldown after a help-up): as ever, rule or no rule.
+		CHECK(SaveGate(kind, false, false) == Gate::kAllow);
+		CHECK(SaveGate(kind, false, true) == Gate::kAllow);
+		// Down, the rule off (or its autosave made already): nothing at all.
+		CHECK(SaveGate(kind, true, false) == Gate::kRefuse);
+	}
+	// Down, the rule's autosave asked for: that one only. F5, the pause menu's save, the console's and save-and-quit are
+	// the player's, never the rule's.
+	CHECK(SaveGate(SaveKind::kAutosave, true, true) == Gate::kDownSave);
+	CHECK(SaveGate(SaveKind::kQuicksave, true, true) == Gate::kRefuse);
+	CHECK(SaveGate(SaveKind::kOther, true, true) == Gate::kRefuse);  // the pause menu's, the console's
+	CHECK(SaveGate(SaveKind::kExitSave, true, true) == Gate::kRefuse);
+}
+
+TEST("no save while down: the rule's autosave goes through once a down, and the player is told of the saves they asked for")
+{
+	using AutoSaveRules::Gate;
+	using AutoSaveRules::SaveHold;
+	using AutoSaveRules::SaveKind;
+	// The rule on: going down asks for the autosave, and the gate lets exactly that one through.
+	Book     book;
+	SaveHold hold;
+	auto     now = START;
+	REQUIRE(book.Ask(Why::kDown, { .saveOnDown = true, .down = true }, now) == Asked::kYes);
+	hold.Grant();
+	// F5 pressed in the three frames before the autosave's commit: refused, told.
+	auto answer = hold.Check(SaveKind::kQuicksave, true, now);
+	CHECK(answer.gate == Gate::kRefuse);
+	CHECK(answer.tell);
+	CHECK(hold.Granted());  // the rule's autosave is still to come
+	answer = hold.Check(SaveKind::kAutosave, true, now + 100ms);
+	CHECK(answer.gate == Gate::kDownSave);
+	CHECK(!answer.tell);
+	CHECK(book.Began(now + 100ms) == Why::kDown);
+	// Opening the Pip-Boy or pausing a moment later asks for the game's own autosave: refused, quietly.
+	answer = hold.Check(SaveKind::kAutosave, true, now + 20s);
+	CHECK(answer.gate == Gate::kRefuse);
+	CHECK(!answer.tell);
+	// The pause menu's save, the console's: refused, told, at most once every REFUSED_TELL_EVERY.
+	answer = hold.Check(SaveKind::kOther, true, now + 21s);
+	CHECK(answer.gate == Gate::kRefuse);
+	CHECK(answer.tell);
+	CHECK(!hold.Check(SaveKind::kQuicksave, true, now + 22s).tell);
+	CHECK(hold.Check(SaveKind::kQuicksave, true, now + 21s + AutoSaveRules::REFUSED_TELL_EVERY).tell);
+	CHECK(hold.refused == 5);
+	CHECK(hold.letThrough == 1);
+	// Up again (helped, the cooldown): every save as ever.
+	CHECK(hold.Check(SaveKind::kQuicksave, false, now + 40s).gate == Gate::kAllow);
+	CHECK(hold.Check(SaveKind::kAutosave, false, now + 40s).gate == Gate::kAllow);
+	CHECK(hold.refused == 5);
+
+	// The rule off: going down asks for nothing, and the gate grants nothing; even the autosave the game asks for at that
+	// moment is refused.
+	Book     off;
+	SaveHold none;
+	CHECK(off.Ask(Why::kDown, { .down = true }, now) == Asked::kNotWanted);
+	CHECK(!none.Granted());
+	CHECK(none.Check(SaveKind::kAutosave, true, now).gate == Gate::kRefuse);
+
+	// The rule's autosave taken back (the player bleeds out before the game made it): nothing goes through after.
+	SaveHold dying;
+	dying.Grant();
+	dying.Revoke();
+	CHECK(dying.Check(SaveKind::kAutosave, true, now).gate == Gate::kRefuse);
+}
+
+TEST("no save while down: a refused save keeps the file it was to replace, and a refused exit save the last exit save's name")
+{
+	using AutoSaveRules::Gate;
+	using AutoSaveRules::SaveHold;
+	using AutoSaveRules::SaveKind;
+	// F5 refused while down: the quicksave it was to replace is forgotten as the file to delete, so the player's next save
+	// once up (the pause menu's, which names none) does not delete it.
+	SaveHold hold;
+	auto     answer = hold.Check(SaveKind::kQuicksave, true, START);
+	CHECK(answer.gate == Gate::kRefuse);
+	CHECK(answer.forgetReplaced);
+	CHECK(hold.Check(SaveKind::kAutosave, true, START).forgetReplaced);  // the oldest autosave of the rotation, too
+	CHECK(hold.Check(SaveKind::kExitSave, true, START).forgetReplaced);
+	// A save that goes ahead replaces its file as ever.
+	CHECK(!hold.Check(SaveKind::kQuicksave, false, START).forgetReplaced);
+	hold.Grant();
+	answer = hold.Check(SaveKind::kAutosave, true, START);
+	CHECK(answer.gate == Gate::kDownSave);
+	CHECK(!answer.forgetReplaced);
+	// The engine's own refusal forgets it too: nothing was written in its place.
+	CHECK(AutoSaveRules::ForgetsReplaced(false));
+	CHECK(!AutoSaveRules::ForgetsReplaced(true));
+
+	// Save and quit refused: the last exit save's name stays on record (its file is still there); made, the new one's is.
+	CHECK(AutoSaveRules::KeepsLastExitName(SaveKind::kExitSave, false));
+	CHECK(!AutoSaveRules::KeepsLastExitName(SaveKind::kExitSave, true));
+	CHECK(!AutoSaveRules::KeepsLastExitName(SaveKind::kQuicksave, false));  // only save and quit records an exit save's name
+}
+
+TEST("no save while down: each kind of save is named in the log")
+{
+	using AutoSaveRules::KindName;
+	using AutoSaveRules::SaveKind;
+	CHECK(KindName(SaveKind::kAutosave) == "an autosave");
+	CHECK(KindName(SaveKind::kQuicksave) == "a quicksave");
+	CHECK(KindName(SaveKind::kExitSave) == "an exit save");
+	CHECK(KindName(SaveKind::kOther).starts_with("a save"));
 }
 
 TEST("autosaves: the travel autosave setting is read from Fallout4Prefs.ini's [MAIN] when the game's collections do not hold it")

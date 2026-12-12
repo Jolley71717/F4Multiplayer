@@ -90,7 +90,7 @@
 . "$RIG/hitslib.sh"   # spot_for, LOBBY_BLOCKED, LOBBY_PROPS (bash hitslib.sh selftest)
 
 while [ $# -gt 0 ]; do case "$1" in *) echo "unknown option $1"; exit 2;; esac; done
-rig_guard || exit 2
+rig_start || exit 2
 a_init hits; tunnel
 trap a_interrupted INT TERM
 trap put_back EXIT   # an exit part-way (interrupt, circuit breaker) still lets the raiders go and puts their health back

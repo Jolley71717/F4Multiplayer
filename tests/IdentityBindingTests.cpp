@@ -258,7 +258,7 @@ TEST("identity binding: the account an identity is kept for outlives the server,
 	}
 }
 
-TEST("identity binding: the session file keeps the accounts in layout 48, and one with none in the layout before")
+TEST("identity binding: the session file keeps the accounts in layout 49, and one with none in the layout before")
 {
 	SessionFile::Snapshot s;
 	s.contentHash = 0x1234;
@@ -293,7 +293,7 @@ TEST("identity binding: the session file keeps the accounts in layout 48, and on
 	CHECK(out->hostDeaths == s.hostDeaths);
 	CHECK(out->deadActors == s.deadActors);
 
-	// A layout a build before 48 can't read is one this build can; the one after is a later build's.
+	// A layout a build before 49 can't read is one this build can; the one after is a later build's.
 	CHECK(SessionFile::Readable(SessionFile::BOUND_ACCOUNTS));
 	CHECK(!SessionFile::Readable(SessionFile::FORMAT + 1));
 

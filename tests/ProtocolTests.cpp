@@ -1223,13 +1223,18 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 TEST("protocol: WorldTime, Ping, Heartbeat, XpGain round trip")
 {
 	for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3 }, type));
+		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3, 0x001C3D5E, 0.375f, 0x0002A1B2, -81234.5f, 90876.25f }, type));
 		REQUIRE(t);
 		CHECK(t->playerId == 3);
 		CHECK(t->gameHour == 23.5f);
 		CHECK(t->daysPassed == 1234.5f);
 		CHECK(t->worldspace == 0x3C);
 		CHECK(t->weather == 0x0001F2A3);
+		CHECK(t->outgoing == 0x001C3D5E);
+		CHECK(t->transition == 0.375f);
+		CHECK(t->region == 0x0002A1B2);
+		CHECK(t->x == -81234.5f);
+		CHECK(t->y == 90876.25f);
 	}
 	for (const auto type : { MT::kPing, MT::kPinged }) {
 		const auto p = DecodePing(Encode(Ping{ 6, 0x0001A2B3, 0, -1.5f, 2.5f, -3.5f }, type));
@@ -1748,6 +1753,50 @@ TEST("protocol: WorldTime rejects bad hours and day counts")
 	CHECK(!ok(12.0f, Inf));
 	CHECK(!ok(12.0f, -1.0f));
 	CHECK(!ok(12.0f, 1.5e6f));
+}
+
+TEST("protocol: WorldTime carries the weather change under way, and rejects one past either end")
+{
+	const auto ok = [](float a_transition) {
+		return DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, a_transition }, MT::kReportTime)).has_value();
+	};
+	CHECK(ok(0.0f));
+	CHECK(ok(0.5f));
+	CHECK(ok(1.0f));
+	CHECK(!ok(-0.01f));
+	CHECK(!ok(1.01f));
+	CHECK(!ok(NaN));
+	CHECK(!ok(Inf));
+	// None under way unless said.
+	const auto none = DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3 }, MT::kWorldTime));
+	REQUIRE(none);
+	CHECK(none->outgoing == 0);
+	CHECK(none->transition == 1.0f);
+	CHECK(none->region == 0);
+	// The sender's place: a position that is no number is refused.
+	for (const float bad : { NaN, Inf, -Inf }) {
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, bad, 0.0f }, MT::kReportTime)));
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, 0.0f, bad }, MT::kWorldTime)));
+	}
+}
+
+TEST("protocol: the session file's WorldTime keeps its old layout, without the weather change")
+{
+	const WorldTime time{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, 100.0f, -200.0f };
+	const auto      kept = EncodeKeptWorldTime(time);
+	CHECK(kept.size() == 1 + 4 * 5);  // the type, then the player, hour, days, worldspace and weather, as before
+	CHECK(kept[0] == static_cast<std::uint8_t>(MT::kWorldTime));
+	const auto read = DecodeKeptWorldTime(kept);
+	REQUIRE(read);
+	CHECK(read->gameHour == 12.0f);
+	CHECK(read->daysPassed == 3.0f);
+	CHECK(read->weather == 0x0001F2A3);
+	CHECK(read->outgoing == 0);
+	CHECK(read->transition == 1.0f);
+	CHECK(read->region == 0);
+	// Neither reads the other's.
+	CHECK(!DecodeWorldTime(kept));
+	CHECK(!DecodeKeptWorldTime(Encode(time, MT::kWorldTime)));
 }
 
 TEST("protocol: Ping rejects non-finite positions")
@@ -2832,7 +2881,7 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(loose, Protocol::MessageType::kReportDrop)) == loose);
 
 	auto runtime = gift;
-	runtime.holder = 0xFF001234;  // a container built in a settlement: no other game has it
+	runtime.holder = 0xFF001234;  // a container made at runtime with no builder: no other game can name it
 	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(runtime, Protocol::MessageType::kReportDrop)));
 	auto player = gift;
 	player.holder = Protocol::PLAYER_REF_ID;
@@ -2846,6 +2895,55 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	const auto               listed = Protocol::DecodeDropList(Protocol::Encode(list));
 	REQUIRE(listed);
 	CHECK(*listed == list);
+}
+
+// A gift in a container a player built (0.30.0) names the piece by its key: its builder follows the holder, only for a
+// holder in the runtime range, so a gift in a plugin's container is the bytes it always was.
+TEST("protocol: a gift in a built container carries its builder after the holder, and only there")
+{
+	Protocol::DroppedItem gift{ .nonce = 7, .base = 0x0004F46A, .count = 1, .templateIndex = 2, .mods = { { 0x0004F46B, 0, 0 } }, .worldspace = 0x3C, .holder = 0x0001D9F6 };
+	auto                  built = gift;
+	built.holder = 0xFF000800;
+	built.holderBuilder = 3;
+	for (const auto type : { Protocol::MessageType::kReportDrop, Protocol::MessageType::kDropPlaced }) {
+		const auto bytes = Protocol::Encode(built, type);
+		CHECK(bytes.size() == Protocol::Encode(gift, type).size() + 4);  // the builder, and nothing else
+		const auto read = Protocol::DecodeDroppedItem(bytes);
+		REQUIRE(read);
+		CHECK(*read == built);
+	}
+	// A builder id (a character's pieces kept apart) and BUILT_ELSEWHERE are builders like any.
+	for (const auto builder : { 0x8001'0003u, Protocol::BUILT_ELSEWHERE }) {
+		auto other = built;
+		other.holderBuilder = builder;
+		CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(other, Protocol::MessageType::kDropPlaced)) == other);
+	}
+	// A plugin's container never carries one: its bytes are the same as before 0.30.0, and a builder given is not sent.
+	auto plugin = gift;
+	plugin.holderBuilder = 3;
+	CHECK(Protocol::Encode(plugin, Protocol::MessageType::kDropPlaced) == Protocol::Encode(gift, Protocol::MessageType::kDropPlaced));
+	// A built holder with no builder, or of more than one item, or 0xFF000000 (no reference), is refused.
+	auto none = built;
+	none.holderBuilder = 0;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(none, Protocol::MessageType::kReportDrop)));
+	auto stack = built;
+	stack.count = 2;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(stack, Protocol::MessageType::kReportDrop)));
+	auto top = built;
+	top.holder = 0xFF000000;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(top, Protocol::MessageType::kReportDrop)));
+	// Cut short after the holder: refused.
+	auto cut = Protocol::Encode(built, Protocol::MessageType::kReportDrop);
+	cut.resize(cut.size() - 2);
+	CHECK(!Protocol::DecodeDroppedItem(cut));
+	// In a list, and in the session file's list with the characters after it.
+	auto kept = built;
+	kept.dropId = 9;
+	kept.ownerCharacter = 0x1111222233334444ull;
+	const Protocol::DropList list{ true, { gift, built } };
+	CHECK(Protocol::DecodeDropList(Protocol::Encode(list)) == list);
+	const Protocol::DropList file{ true, { kept } };
+	CHECK(Protocol::DecodeDropListWithCharacters(Protocol::EncodeWithCharacters(file)) == file);
 }
 
 // The session files from before gifts held their drops without a holder (SessionFile::GIFTS): their codec stays, and
@@ -2901,9 +2999,13 @@ TEST("protocol: a drop record carries its world's character")
 }
 
 // The host's bContainerGifts is welcome flag bit 64, alone: no other rule moves with it, and a welcome without it is off.
+// (The rule itself is on by default since 0.30.0.)
 TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	CHECK(welcome.rules.containerGifts);  // the default
+	CHECK(Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
 	welcome.rules.containerGifts = true;
 	const auto bytes = Protocol::Encode(welcome);
@@ -2928,6 +3030,7 @@ TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 TEST("protocol: the save on down rule is the welcome's flag bit 128, apart from container gifts")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.saveOnDown);
 	auto on = welcome;
 	on.rules.saveOnDown = true;
