@@ -178,6 +178,13 @@ evalw() {
 	case "$EV_WHY" in PASS\ *) EV_OK=1; EV_WHY=${EV_WHY#PASS };; FAIL\ *) EV_OK=0; EV_WHY=${EV_WHY#FAIL };; *) EV_OK=0; EV_WHY="the check itself failed: $EV_WHY";; esac
 }
 
+# load_log <run>: that build.yml run's log, read once a run and kept in memory (LOG_TEXT), never on disk, where it could be
+# changed along with the build. Called outside $(...), so the subshells of log_hash see it.
+LOG_RUN=""; LOG_TEXT=""
+load_log() { [ "$LOG_RUN" = "$1" ] && return 0; LOG_TEXT=$(gh run view "$1" --log 2>/dev/null); LOG_RUN=$1; }
+# log_hash <dll|pdb>: the sha256 the loaded run printed for that file ("BUILD-HASH", build.yml's "Print the plugin's hashes")
+log_hash() { grep -oE "BUILD-HASH [0-9a-f]{64} [ *]?F4Multiplayer\\.$1" <<<"$LOG_TEXT" | tail -1 | cut -d' ' -f2; }
+
 selftest() {
 	local d ok=0 bad=0 f
 	d=$(mktemp -d)
@@ -233,6 +240,20 @@ EOF
 	t 1 realback before 'asked the engine to build its 3D again' 'placed again'
 	t 1 real17 each "$PLACED" "$END917"; t 0 real each "$PLACED" "$END917"   # FF001089 and FF00108A end past the excerpt
 	t 1 real none 'ANOTHER THREAD'
+	# the hash lock: a build's hashes read from its run's log, and rigops.sh's locked() on made-up locks (no game is touched:
+	# only locked and _refuse_unlocked are called, never an install)
+	H1=$(printf 'a%.0s' {1..64}); H2=$(printf 'b%.0s' {1..64})
+	LOG_TEXT=$(printf 'build\tPrint the plugin'"'"'s hashes\t2026-12-12T10:00:00Z sha256sum F4Multiplayer.dll | sed '"'"'s/^/BUILD-HASH /'"'"'\nbuild\tPrint\t2026Z BUILD-HASH %s *F4Multiplayer.dll\nbuild\tPrint\t2026Z BUILD-HASH %s  F4Multiplayer.pdb\n' "$H1" "$H2")
+	tt() { if [ "$2" = "$3" ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $1: got '$2', want '$3'"; fi; }
+	tt "log_hash dll" "$(log_hash dll)" "$H1"; tt "log_hash pdb" "$(log_hash pdb)" "$H2"
+	LOG_TEXT="no hashes here"; tt "log_hash with none" "$(log_hash dll)" ""
+	f=$( export VM_SSH=selftest-no-vm F4MP_STAGE="$d/stage"; mkdir -p "$d/stage/builds"; . "$RIG_DIR/env.sh" >/dev/null 2>&1; . "$RIG_DIR/rigops.sh"
+		echo good > "$d/good.dll"; echo bad > "$d/bad.dll"; echo rel > "$d/rel.dll"
+		echo "$(sha_host "$d/good.dll") dll run=1 commit=x pr=1 t" > "$DLL_LOCK"
+		REL_LOCK="$d/rel.lock"; printf '# a comment %s\r\n9.9.9 zip=%s pdb=%s dll=%s\r\n' "$(sha_host "$d/bad.dll")" "$H1" "$H2" "$(sha_host "$d/rel.dll")" > "$REL_LOCK"
+		locked "$d/good.dll" && echo good; locked "$d/rel.dll" && echo rel; locked "$d/bad.dll" || echo bad-refused
+		_refuse_unlocked "$d/bad.dll" >/dev/null || echo install-refused; locked "$d/none.dll" || echo missing-refused )
+	tt "locked" "$(tr '\n' ' ' <<<"$f")" "good rel bad-refused install-refused missing-refused "
 	# the tokenizer and the plans
 	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
 	tok "expect host has 'open"; [ $? = 1 ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: an open quote was taken"; }
@@ -288,8 +309,6 @@ x=$(gh api "repos/{owner}/{repo}/releases/tags/v$RESTORE" -q ".assets[] | select
 
 # the build: only a build.yml run's, whose files have the hashes that run printed in its own log ------------------------------------------
 BUILD_SAID=""
-# log_hash <run> <dll|pdb>: the sha256 that run's "Print the plugin's hashes" step printed for that file
-log_hash() { gh run view "$1" --log 2>/dev/null | grep -oE "BUILD-HASH [0-9a-f]{64} [ *]?F4Multiplayer\\.$2" | tail -1 | cut -d' ' -f2; }
 get_build() {
 	local cross sha branch author owner run dir t0 wd wp hd hp
 	read -r cross sha branch author < <(gh pr view "$PLAN_PR" --json isCrossRepository,headRefOid,headRefName,author -q '"\(.isCrossRepository) \(.headRefOid) \(.headRefName) \(.author.login)"')
@@ -299,7 +318,9 @@ get_build() {
 	owner=$(gh repo view --json owner -q .owner.login)
 	[ -n "$owner" ] && [ "$author" = "$owner" ] || die "PR #$PLAN_PR was opened by '${author:-?}', not by the repository's owner ('${owner:-?}'): the rig runs only the owner's own pull requests"
 	run=$(gh run list --workflow build.yml --branch "$branch" --limit 40 --json databaseId,headSha,conclusion -q "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
-	[ -n "$run" ] && [ -z "$(log_hash "$run" dll)" ] && { echo "runplan: run $run printed no hashes (it predates that step)"; run=""; }
+	# a --build run is dispatched from main with the commit as its ref: found by its name, "Build <commit>"
+	[ -n "$run" ] || run=$(gh run list --workflow build.yml --event workflow_dispatch --limit 40 --json databaseId,displayTitle,conclusion -q "[.[] | select(.displayTitle == \"Build $sha\" and .conclusion == \"success\")][0].databaseId // empty")
+	[ -n "$run" ] && load_log "$run" && [ -z "$(log_hash dll)" ] && { echo "runplan: run $run printed no hashes (it predates that step)"; run=""; }
 	if [ -z "$run" ]; then
 		[ "$BUILD" = 1 ] || die "no successful build of PR #$PLAN_PR's head ${sha:0:10} that printed its hashes: run again with --build, or: gh workflow run build.yml -f ref=$sha"
 		t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -314,7 +335,7 @@ get_build() {
 	DLL=$(find "$dir" -name F4Multiplayer.dll | head -1); PDB=$(find "$dir" -name F4Multiplayer.pdb | head -1)
 	[ -f "$DLL" ] && [ -f "$PDB" ] || die "run $run's artifact holds no F4Multiplayer.dll and .pdb"
 	# the hash lock: the files must be the ones the build made, by the hashes it printed in its own log
-	wd=$(log_hash "$run" dll); wp=$(log_hash "$run" pdb); hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
+	load_log "$run"; wd=$(log_hash dll); wp=$(log_hash pdb); hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
 	[ -n "$wd" ] && [ "$hd" = "$wd" ] || die "REFUSED: the downloaded DLL's sha256 $hd is not the $wd run $run printed for the DLL it built"
 	[ -n "$wp" ] && [ "$hp" = "$wp" ] || die "REFUSED: the downloaded PDB's sha256 $hp is not the $wp run $run printed for the PDB it built"
 	mkdir -p "$(dirname "$DLL_LOCK")"
