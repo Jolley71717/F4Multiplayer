@@ -469,7 +469,7 @@ for f in tools/rig/*.sh tools/rig/repro/*.sh; do
 	while IFS=: read -r line _; do
 		sed -n "${line},$((line + 5))p" "$f" | grep -qE '(_autosave_off_after|repro_autosave_off|rig_autosave_off) ' ||
 			fail "$f" "line $line starts a game or runs rig.sh join without turning the game's own autosaves off in the 5 lines after it"
-	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#')
+	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[^#]*taskkill //IM f4se_loader\.exe')   # (a taskkill of the loader stops a game)
 done
 
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
