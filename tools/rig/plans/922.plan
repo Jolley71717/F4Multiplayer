@@ -72,6 +72,6 @@ run plans/frameloan.sh moves
 expect exit 0 -- the player moves after (the last run froze here)
 report vm 'exit is run to its end at once'
 
-step final
+final
 expect both none 'ANOTHER THREAD'
 report vm 'still in FF[0-9A-F]{6}'

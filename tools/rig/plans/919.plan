@@ -91,7 +91,7 @@ expect vm none 'still holds .* as it is emptied for a lend'
 run plans/frameloan.sh hostcore
 expect exit 0 -- the lender frame has its no-steal core back
 
-step final
+final
 run plans/frameloan.sh setcores none
 expect both none 'ANOTHER THREAD'
 report vm 'FrameLoans: .*cores'

@@ -28,5 +28,5 @@ expect exit 0 -- the stash stayed in the plain crate, nothing doubled
 expect vm count 'copy FF[0-9A-F]{6} \(base 002381BA, cell [0-9A-F]+\) goes \(discarded' <= 1 -- only the end scrap discards it
 report vm 'adopted'
 
-step final
+final
 expect both none 'ANOTHER THREAD'
