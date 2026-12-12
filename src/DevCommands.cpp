@@ -3134,9 +3134,11 @@ namespace DevCommands
 			return GraphProbe::Start(who);
 		}
 
-		// standindraw [off|once|hold]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), so the steps for a
-		// friend who is near and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left); with no
-		// argument, the mode and the counts.
+		// standindraw [off|once|hold|fade]: culls the 3D of every friend's stand-in (once: of those standing now; hold: every frame), or
+		// fades it out every frame (fade: a fade spot's path, counted only within 800 units), so the steps for a friend who is near
+		// and not shown can be seen (StandInDraw.h: said, built again, placed again, placed plain, left, retried, capped); off
+		// places fresh ones and forgets what was tried, the hourly budget kept; with no argument, the mode, the counts and each
+		// friend's budget.
 		std::string StandInDrawTest(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);

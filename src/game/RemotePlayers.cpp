@@ -2,6 +2,7 @@
 #include "game/ArmorFrames.h"
 #include "game/ClickWatch.h"
 #include "game/DeferredDelete.h"
+#include "game/Drop3D.h"
 #include "game/DownRules.h"
 #include "game/Downed.h"
 #include "game/Dialogue.h"
@@ -102,6 +103,7 @@ namespace RemotePlayers
 			bool                 faceFallback = false;  // their own head was given up here this session: the settler's face with their body shape
 			FaceWatch::StandIn   faceWatch;             // the stand-in's head, while it has their own
 			StandInDraw::Track   draw;                  // near us and shown or not, and what was tried (StandInDraw.h)
+			DeferredDelete::Root root3D;                // the stand-in's 3D as our frames see it, and a rebuild we asked for (DeferredDelete::Settled)
 			bool                 spawnFailed = false;   // placing a stand-in for them failed since one last stood
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
@@ -217,9 +219,17 @@ namespace RemotePlayers
 			std::uint32_t                    player = 0;  // whose stand-in it was, for the log
 			StandInCalm::Track               calm;        // fights with us or another stand-in ended on it while it waits (see KeepCalm)
 			std::uint32_t                    id = 0;  // the reference's form ID, for when its handle stops resolving (SaveGuard::Forget)
+			// Its address as it was buried: a reference under its id once its handle fails is taken for it only at this
+			// address (DeferredDelete::LostLook; ids are given out again). Never dereferenced.
+			std::uintptr_t                   address = 0;
+			bool                             lostSaid = false;  // its handle failed with it still there: said once
 			// A frame whose stand-in is kept for the player's conversation while in it: it waits for the stand-in (hidden
 			// with it), instead of being disabled from under the actor held in it.
 			RE::ObjectRefHandle              wearer;
+			// A stand-in's 3D as it was watched while it stood (RemotePlayer::root3D), watched on here: it is disabled only once
+			// the engine is done with it (DeferredDelete::Settled). None for a light or frame (DeferredDelete::Safe).
+			std::optional<DeferredDelete::Root> root3D;
+			bool                                capSaid = false;  // disabled at DeferredDelete's cap, said once
 		};
 		std::vector<Grave> graveyard;
 		std::uint32_t      flushedBeforeSave = 0;
@@ -263,6 +273,10 @@ namespace RemotePlayers
 
 		void Disable(Grave& a_grave, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
 		{
+			// Said and kept for the crash report first, with its nodes as they are (Drop3D.h).
+			const auto& root3D = a_grave.root3D;
+			Drop3D::Note(a_grave.puppet || root3D ? Drop3DJournal::What::kStandIn : Drop3DJournal::What::kFrame, a_ref, a_grave.player,
+				root3D && root3D->rebuildAt ? std::optional{ a_now - *root3D->rebuildAt } : std::nullopt);
 			Release(a_grave, a_ref);
 			FriendBot::BeforeRefGoes(a_ref);  // first: the disable frees its AI process, which the player's package may still name
 			EffectTasks::Retire(a_ref);  // the disable frees its effects with its AI process: a refresh queued for one is skipped (EffectTask.h)
@@ -309,6 +323,112 @@ namespace RemotePlayers
 			return true;
 		}
 
+		std::uint32_t settleCapped = 0;  // stand-ins disabled at DeferredDelete's cap, the engine not done with their 3D
+		std::uint32_t rebuildsIn = 0;    // rebuilds we asked for whose new 3D came
+		std::uint32_t goneWithCell = 0;  // graveyard entries the engine unloaded with their cell before we were done with them
+		std::uint32_t lostButThere = 0;  // ... whose handle failed with their form still there (gone on by their id: DeferredDelete::WhenLost)
+		std::uint32_t lostOther = 0;     // ... whose id another reference had by then (left alone)
+		std::uint32_t treeAgain = 0;     // rebuilt 3D that changed again after standing a second (a rebuild in stages)
+
+		// A stand-in's tree as this frame walks it (Drop3D::Nodes, main thread only), with its face node.
+		struct WalkedTree
+		{
+			std::array<std::uintptr_t, Drop3DJournal::NODES> nodes{};
+			DeferredDelete::Tree                             tree;
+
+			explicit WalkedTree(RE::TESObjectREFR* a_ref)
+			{
+				const auto root = a_ref ? a_ref->Get3D() : nullptr;
+				if (!root) {
+					return;
+				}
+				bool       capped = false;
+				const auto count = Drop3D::Nodes(root, nodes, capped);
+				tree.nodes = std::span<const std::uintptr_t>(nodes.data(), count);
+				tree.face = reinterpret_cast<std::uintptr_t>(a_ref->GetFaceNodeSkinned());
+				tree.capped = capped;
+			}
+		};
+
+		// A rebuild we asked for came in: how it was seen, its root, how long it took (compare root= on the Drop3D lines).
+		void SayRebuildIn(std::uint32_t a_player, RE::TESObjectREFR* a_ref, const DeferredDelete::Root& a_root, Clock::time_point a_now, std::string_view a_where,
+			std::string_view a_how)
+		{
+			++rebuildsIn;
+			REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D came in{} ({}): root={:X}, {} ms after it was asked for", a_player, a_ref->GetFormID(), a_where,
+				a_how, a_root.root, a_root.rebuildAt ? std::chrono::duration_cast<std::chrono::milliseconds>(a_now - *a_root.rebuildAt).count() : -1);
+		}
+
+		// A stand-in's 3D this frame: its root (DeferredDelete::See), and its tree while a rebuild of ours is on its way or
+		// settling (SeeTree: the engine rebuilds part of the tree under the same root). The tree is walked on the main thread
+		// only (the flush before a save may run on the load's thread: there the root alone, and the cap). Says the rebuild's
+		// coming in, and a rebuilt tree that changed again after it had stood SETTLE (to measure rebuilds in stages).
+		void See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
+		{
+			const auto root = a_ref->Get3D();
+			if (DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now)) {
+				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "a new root");
+				return;
+			}
+			if (!root || !MainThread::IsMain() || !DeferredDelete::WatchTree(a_root, a_now)) {
+				return;
+			}
+			const auto       since = a_root.since;
+			const WalkedTree walked(a_ref);
+			switch (DeferredDelete::SeeTree(a_root, walked.tree, a_now)) {
+			case DeferredDelete::TreeSaw::kRebuildIn:
+				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "its tree and face node built again under the same root");
+				break;
+			case DeferredDelete::TreeSaw::kChangedAgain:
+				++treeAgain;
+				REX::INFO("RemotePlayers: player {} stand-in {:08X}'s rebuilt 3D changed again{} after standing {} ms unchanged ({} nodes; treeAgain={})", a_player,
+					a_ref->GetFormID(), a_where, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - since).count(), walked.tree.nodes.size(), treeAgain);
+				break;
+			case DeferredDelete::TreeSaw::kNothing:
+				break;
+			}
+		}
+
+		// Whether the engine is done with the reference's 3D, so it may be disabled now: a stand-in's watched on from when it
+		// stood (DeferredDelete::Settled: no rebuild of ours on its way, its root a second unchanged), a light's or frame's by
+		// whether its 3D is in (DeferredDelete::Safe). One a stand-in waits for is hidden meanwhile: it is not who they are any
+		// more, and a fresh one may stand beside it.
+		bool SafeToDisable(Grave& a_grave, RE::TESObjectREFR* a_ref, Clock::time_point a_now)
+		{
+			const auto root = a_ref->Get3D();
+			if (!a_grave.root3D) {
+				return DeferredDelete::Safe(root != nullptr, a_now - a_grave.spawnedAt);
+			}
+			auto& watched = *a_grave.root3D;
+			See3D(watched, a_grave.player, a_ref, a_now, " (on its way out)");
+			// Its cell gone or going (not one on its way in): its state byte, read as the stand-in range check reads it.
+			const auto cell = a_ref->GetParentCell();
+			const bool cellLetGo = !cell || StandInRange::LetGo(static_cast<StandInRange::CellState>(std::to_underlying(cell->cellState)));
+			switch (DeferredDelete::Settled(watched, cellLetGo, a_grave.spawnedAt, a_grave.buriedAt, a_now)) {
+			case DeferredDelete::Settle::kSettled:
+				return true;
+			case DeferredDelete::Settle::kCapped:
+				if (std::exchange(a_grave.capSaid, true)) {
+					return true;  // said once (a conversation may still hold it)
+				}
+				++settleCapped;
+				REX::WARN("RemotePlayers: player {} stand-in {:08X} disabled after waiting {} s for the engine to be done with its 3D, which it was not ({}; root={:X}, "
+						  "unchanged {} ms){}",
+					a_grave.player, a_ref->GetFormID(), std::chrono::duration_cast<std::chrono::seconds>(DeferredDelete::MAX_WAIT).count(),
+					!DeferredDelete::RebuildPending(watched, a_now) ? (watched.root == 0 ? "its 3D gone and none back" : "its 3D still changing") :
+					watched.treeCapped                              ? "a rebuild we asked for still on its way, its tree past the walk's limit and not watched" :
+					watched.countOnly                               ? "a rebuild we asked for still on its way: its tree changed, its face node did not" :
+					                                                  "a rebuild we asked for still on its way",
+					watched.root, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - watched.since).count(),
+					settleCapped == 1 ? "" : std::format(" ({} so far)", settleCapped));
+				return true;
+			case DeferredDelete::Settle::kWait:
+				break;
+			}
+			Hide(a_ref);
+			return false;
+		}
+
 		// Disables the reference now if it is safe to, and leaves it to the graveyard to delete. One that has lost its
 		// cell already (the cells were cleared under it: a door, a coc, a fast travel) has its record dropped at once
 		// (see SaveGuard::ExcludeOurs), and again each frame while it waits (see Update).
@@ -322,14 +442,127 @@ namespace RemotePlayers
 			const auto now = Clock::now();
 			a_grave.buriedAt = now;
 			a_grave.id = ref->GetFormID();
+			a_grave.address = reinterpret_cast<std::uintptr_t>(ref.get());
 			if (!ref->GetParentCell()) {
 				SaveGuard::ExcludeOurs(ref.get());
 			}
-			if (DeferredDelete::Safe(ref->Get3D() != nullptr, now - a_grave.spawnedAt) && !HeldForConversation(a_grave, ref.get(), now) &&
+			if (SafeToDisable(a_grave, ref.get(), now) && !HeldForConversation(a_grave, ref.get(), now) &&
 				!WaitsForWearer(a_grave, ref.get())) {
 				Disable(a_grave, ref.get(), now);
 			}
 			graveyard.push_back(a_grave);
+		}
+
+		// A graveyard entry whose handle no longer resolves (DeferredDelete::WhenLost): its id looked up, and the one buried,
+		// still there at its address, goes the graveyard's way by that pointer: disabled once SafeToDisable says so (never
+		// with a rebuild of ours on its way: the settle is kept), marked for deletion DELETE_AFTER_DISABLE after. Another
+		// reference under its id is never touched. True when the entry is done with. a_flush: the flush before a save, which
+		// asks only SafeToDisable and keeps each one it keeps out of the save.
+		bool Lost(Grave& a_grave, Clock::time_point a_now, bool a_flush)
+		{
+			const auto               ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_grave.id);
+			DeferredDelete::LostLook look;
+			look.formThere = ref != nullptr;
+			look.sameAddress = ref && reinterpret_cast<std::uintptr_t>(ref) == a_grave.address;
+			look.ours = ref && SaveGuard::Placed(ref);
+			look.deleted = ref && ref->IsDeleted();
+			look.disabled = ref && ref->IsDisabled();
+			look.current = ref && std::ranges::any_of(players, [&](const auto& a_entry) {
+				const auto& remote = a_entry.second;
+				return remote.actor.get().get() == ref || remote.light.get().get() == ref || remote.frame.handle.get().get() == ref ||
+				       remote.parkedCopy.handle.get().get() == ref;
+			});
+			const bool buriedOne = look.formThere && look.sameAddress && look.ours && !look.current;
+			if (buriedOne && look.disabled && !look.deleted && !a_grave.disabledAt) {
+				a_grave.disabledAt = a_now;  // disabled, not by us: its deletion waits from now, as after ours
+			}
+			bool safe = false;
+			if (buriedOne && !look.deleted && !look.disabled) {
+				if (!ref->GetParentCell()) {
+					SaveGuard::ExcludeOurs(ref);  // before anything changes it: the change would make a record under no cell
+				}
+				safe = SafeToDisable(a_grave, ref, a_now) && (a_flush || (!HeldForConversation(a_grave, ref, a_now) && !WaitsForWearer(a_grave, ref)));
+			}
+			const auto what = DeferredDelete::WhenLost(look, safe, a_grave.disabledAt ? std::optional{ a_now - *a_grave.disabledAt } : std::nullopt);
+			const auto tag = a_flush ? "SaveFlush" : "RemotePlayers";
+			const auto kind = a_grave.root3D ? "stand-in" : "frame copy or light";
+			const auto buried = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_grave.buriedAt).count();
+			const auto pending = a_grave.root3D && DeferredDelete::RebuildPending(*a_grave.root3D, a_now) ? ", a rebuild we asked for still on its way" : "";
+			switch (what) {
+			case DeferredDelete::Lost::kGone:
+				++goneWithCell;
+				REX::INFO("{}: player {}'s {} {:08X} went with its cell before we {} ({} ms after it was buried{}); its form is gone, the engine unloaded it its "
+						  "own way, nothing left to do (goneWithCell={})",
+					tag, a_grave.player, kind, a_grave.id, a_grave.disabledAt ? "marked it for deletion" : "disabled it", buried, pending, goneWithCell);
+				Release(a_grave, nullptr);
+				LetGoOfLost(a_grave.id);
+				return true;
+			case DeferredDelete::Lost::kOther:
+				++lostOther;
+				REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried; the reference under its id now is another ({}): left alone "
+						  "(lostOther={})",
+					tag, a_grave.player, kind, a_grave.id, buried,
+					look.current      ? "a friend's current stand-in, light or frame copy" :
+					!look.sameAddress ? "at another address" :
+					                    "not one of ours",
+					lostOther);
+				Release(a_grave, nullptr);  // the entry's puppet; an id that is ours again keeps its record (it is the other one's now)
+				if (!look.ours) {
+					// The game's now: off our books, or a later reference of the game's on that base given this id (a frame
+					// copy, a light) would pass for ours until the next load.
+					SaveGuard::Release(a_grave.id);
+				}
+				return true;
+			case DeferredDelete::Lost::kDeleted:
+				++lostButThere;
+				REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and already marked for deletion (lostButThere={})", tag,
+					a_grave.player, kind, a_grave.id, buried, lostButThere);
+				Release(a_grave, ref);
+				LetGoOfLost(a_grave.id);
+				return true;
+			case DeferredDelete::Lost::kWait:
+				if (!std::exchange(a_grave.lostSaid, true)) {
+					++lostButThere;
+					if (look.disabled) {
+						REX::INFO("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and disabled; kept by its id until it may be "
+								  "marked for deletion (lostButThere={})",
+							tag, a_grave.player, kind, a_grave.id, buried, lostButThere);
+					} else {
+						REX::WARN("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and not disabled; kept by its id until it is safe "
+								  "to disable ({}, {}{}; lostButThere={})",
+							tag, a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell", pending,
+							lostButThere);
+					}
+				}
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				}
+				return false;
+			case DeferredDelete::Lost::kDisable:
+				if (!std::exchange(a_grave.lostSaid, true)) {
+					++lostButThere;
+					REX::WARN("{}: player {}'s {} {:08X} lost its handle {} ms after it was buried, still there and not disabled; disabling it now ({}, {}; "
+							  "lostButThere={})",
+						tag, a_grave.player, kind, a_grave.id, buried, ref->Get3D() ? "its 3D in" : "no 3D", ref->GetParentCell() ? "in a cell" : "no cell", lostButThere);
+				}
+				Disable(a_grave, ref, a_now);
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				}
+				return false;
+			case DeferredDelete::Lost::kDelete:
+				REX::INFO("{}: player {}'s {} {:08X}, its handle lost, marked for deletion by its id", tag, a_grave.player, kind, a_grave.id);
+				ref->SetDelete(true);
+				if (a_flush) {
+					SaveGuard::Exclude(ref);
+				} else {
+					SaveGuard::ExcludeOurs(ref);  // marking it deleted made a record of the change
+				}
+				Release(a_grave, ref);
+				LetGoOfLost(a_grave.id);  // kept out of saves while its form is there (SaveStrays::LostOnWayOut)
+				return true;
+			}
+			return false;
 		}
 
 		// A reference of ours with neither a cell nor a worldspace (see SaveGuard::Anchored): its record is dropped, and it
@@ -397,8 +630,13 @@ namespace RemotePlayers
 		std::uint32_t   unseenPlain = 0;     // ... placed again plain after that
 		std::uint32_t   unseenKept = 0;      // ... left unseen, no try left
 		std::uint32_t   seenAgain = 0;       // ... shown again after any of those
-		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame, to see the steps above on the rig.
-		enum class DrawTest { kOff, kHold };
+		std::uint32_t   unseenRetried = 0;      // ... left, and a fresh stand-in placed again StandInDraw::RETRY_AFTER after the last try
+		std::uint32_t   unseenCapped = 0;       // ... a fresh one due, none: StandInDraw::FRESH_MOST placed in the last hour
+		std::uint32_t   unseenMovedOn = 0;      // ... what was tried forgotten as they moved on from where it began
+		std::uint32_t   unseenApart = 0;        // ... what was tried forgotten as they moved well apart
+		// The dev's `standindraw`: stand-ins' 3D culled on purpose, once each or every frame (hold), or faded out every frame
+		// (fade: what the engine does at a fade spot, 0.29.10's path), to see the steps above on the rig.
+		enum class DrawTest { kOff, kHold, kFade };
 		DrawTest        drawTest = DrawTest::kOff;
 		std::uint32_t   respawnWaits = 0;    // of those left behind, never drawn where they were placed: none placed for a moment
 		std::uint32_t   originalsHidden = 0; // our copies of pre-placed frames hidden while a friend wore theirs (once a wear)
@@ -1812,7 +2050,12 @@ namespace RemotePlayers
 				// moves it any more.
 				Puppets::AllowAI(actor, 0ms);
 				Puppets::SetTarget(actor, { .position = actor->data.location, .heading = actor->data.angle.z });
-				Bury({ .actor = a_player.actor, .spawnedAt = a_player.range.spawnedAt, .puppet = a_player.registered, .puppetId = a_player.registeredId, .player = a_player.id });
+				Bury({ .actor = a_player.actor,
+					.spawnedAt = a_player.range.spawnedAt,
+					.puppet = a_player.registered,
+					.puppetId = a_player.registeredId,
+					.player = a_player.id,
+					.root3D = a_player.root3D });
 			} else if (a_player.registered) {
 				Puppets::Unregister(a_player.registered, a_player.registeredId);  // gone already
 			}
@@ -1820,6 +2063,23 @@ namespace RemotePlayers
 			a_player.registeredId = 0;
 			a_player.actor = {};
 			a_player.faceWatch = {};  // the next one is watched afresh
+			a_player.root3D = {};
+		}
+
+		// The stand-in is asked to build its 3D again (queued: the engine loads the new one in the background). Said and kept
+		// for the crash report with its old nodes (Drop3D.h), and remembered, so that it is not disabled while that load is on
+		// its way (DeferredDelete::Settled).
+		void AskRebuild(RemotePlayer& a_player, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (!a_actor) {
+				return;
+			}
+			Drop3D::Note(Drop3DJournal::What::kRebuild, a_actor, a_player.id,
+				a_player.root3D.rebuildAt ? std::optional{ a_now - *a_player.root3D.rebuildAt } : std::nullopt);
+			// Its tree and face node as we ask, so its rebuild is seen when it comes under the same root (DeferredDelete::SeeTree).
+			const WalkedTree walked(a_actor);
+			DeferredDelete::AskedRebuild(a_player.root3D, reinterpret_cast<std::uintptr_t>(a_actor->Get3D()), a_now, walked.tree);
+			Face::Rebuild(a_actor);
 		}
 
 		// Before a save, what stays in the world through it, drawn as it is, and kept out of it all the same (see
@@ -2658,13 +2918,10 @@ namespace RemotePlayers
 		std::erase_if(graveyard, [&](Grave& a_grave) {
 			const auto ref = a_grave.actor.get();
 			if (!ref) {
-				REX::INFO("SaveFlush: {:08X} no longer resolves; let go of", a_grave.id);
-				LetGoOfLost(a_grave.id);
-				Release(a_grave, nullptr);
-				return true;
+				return Lost(a_grave, now, true);  // looked up by its id, as in the graveyard
 			}
-			if (!a_grave.disabledAt && !DeferredDelete::Safe(ref->Get3D() != nullptr, now - a_grave.spawnedAt)) {
-				REX::INFO("SaveFlush: {} left alone, its 3D is still loading", RefTag::Of(ref.get()));
+			if (!a_grave.disabledAt && !SafeToDisable(a_grave, ref.get(), now)) {
+				REX::INFO("SaveFlush: {} left alone, its 3D is still loading or settling", RefTag::Of(ref.get()));
 				SaveGuard::Exclude(ref.get());
 				return false;
 			}
@@ -3519,7 +3776,7 @@ namespace RemotePlayers
 			player.faceTried = false;
 			player.faceOwnHead = false;
 			player.faceFallback = false;  // the dev asked for these pieces: their own head gets its chances again
-			StandInDraw::Afresh(player.draw);
+			StandInDraw::Restart(player.draw);  // the budget kept: only a load or a new look refills it
 			DeleteActor(player);
 		}
 	}
@@ -3555,9 +3812,9 @@ namespace RemotePlayers
 			}
 			const auto cell = a_actor->GetParentCell();
 			const auto root = a_actor->Get3D();
-			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={}", a_actor->GetFormID(),
+			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={}", a_actor->GetFormID(),
 				a_remote.draw.plain ? " plain" : "", cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? "" : " (not drawn)", root != nullptr, a_facts.culled, a_facts.fade, a_facts.scale,
-				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
+				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_facts.away, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
 				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu);
 		}
 
@@ -3584,9 +3841,12 @@ namespace RemotePlayers
 				if (actor) {
 					const auto cell = actor->GetParentCell();
 					const auto root = actor->Get3D();
-					// The dev's `standindraw`: this stand-in's 3D is culled, so the steps can be seen on the rig.
+					// The dev's `standindraw`: this stand-in's 3D is culled, or faded out, so the steps can be seen on the rig. A fade
+					// counts only within FADE_NEAR of us, as a real one.
 					if (root && drawTest == DrawTest::kHold) {
 						root->SetAppCulled(true);
+					} else if (root && drawTest == DrawTest::kFade) {
+						root->fadeAmount = 0.0f;
 					}
 					facts.busy = Equipment::InPowerArmor(actor) || a_remote.inPowerArmor;
 					facts.cellDrawn = cell && cell->IsAttached();
@@ -3598,12 +3858,21 @@ namespace RemotePlayers
 					facts.off = there.GetDistance(actor->data.location);
 				}
 			}
+			// Well apart from us by their newest state (in another space, or farther than APART): what was tried is forgotten.
+			if (newest && a_player && a_localCell && !a_loading) {
+				const bool sameSpace = SameSpace(*newest, a_localCell);
+				facts.apart = StandInDraw::Apart(sameSpace, RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
+				facts.located = sameSpace;
+				facts.at = { newest->x, newest->y, newest->z };
+			}
 			const auto before = a_remote.draw;
 			const auto then = StandInDraw::Frame(a_remote.draw, facts, a_now);
 			if (then == StandInDraw::Then::kNothing) {
 				return;
 			}
 			const auto why = StandInDraw::Name(StandInDraw::WhyNot(facts));
+			// This friend's budget of fresh stand-ins, as it stands after this frame's.
+			const auto fresh = std::format("fresh stand-ins this hour {}/{}", StandInDraw::FreshInWindow(a_remote.draw, a_now), StandInDraw::FRESH_MOST);
 			switch (then) {
 			case StandInDraw::Then::kSay:
 				++unseenSaid;
@@ -3612,17 +3881,17 @@ namespace RemotePlayers
 			case StandInDraw::Then::kRebuild:
 				++unseenRebuilds;
 				REX::WARN("RemotePlayers: player {} is near us and not shown: {}; asked the engine to build its 3D again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
-				Face::Rebuild(actor);
+				AskRebuild(a_remote, actor, a_now);
 				break;
 			case StandInDraw::Then::kReplace:
 				++unseenReplaced;
-				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again ({})", a_remote.id, why, DescribeDrawn(a_remote, actor, facts, a_now));
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again, {} ({})", a_remote.id, why, fresh, DescribeDrawn(a_remote, actor, facts, a_now));
 				DeleteActor(a_remote);
 				break;
 			case StandInDraw::Then::kPlain:
 				++unseenPlain;
-				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again plain, as the default settler without their face and body ({})", a_remote.id, why,
-					DescribeDrawn(a_remote, actor, facts, a_now));
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; placed again plain, as the default settler without their face and body, {} ({})", a_remote.id,
+					why, fresh, DescribeDrawn(a_remote, actor, facts, a_now));
 				if (actor) {
 					DeleteActor(a_remote);
 				}
@@ -3632,9 +3901,36 @@ namespace RemotePlayers
 				REX::WARN("RemotePlayers: player {} is near us and not shown after {} fresh stand-ins, the last one plain: {}; left as it is ({})", a_remote.id, StandInDraw::MAX_REPLACES, why,
 					DescribeDrawn(a_remote, actor, facts, a_now));
 				break;
+			case StandInDraw::Then::kRetry:
+				++unseenRetried;
+				REX::WARN("RemotePlayers: player {} is near us and still not shown {} s after the last try: {}; a fresh stand-in again, retry {} since it was left, {} ({})",
+					a_remote.id, std::chrono::duration_cast<std::chrono::seconds>(StandInDraw::RETRY_AFTER).count(), why, a_remote.draw.retries, fresh,
+					DescribeDrawn(a_remote, actor, facts, a_now));
+				DeleteActor(a_remote);
+				break;
+			case StandInDraw::Then::kCapped:
+				++unseenCapped;
+				REX::WARN("RemotePlayers: player {} is near us and still not shown: {}; a fresh stand-in is due, but {} were placed for them in the last hour, the most: none "
+						  "until the oldest is an hour old, a load, or a new look from them; not said again until then ({})",
+					a_remote.id, why, StandInDraw::FRESH_MOST, DescribeDrawn(a_remote, actor, facts, a_now));
+				break;
+			case StandInDraw::Then::kMovedOn:
+				++unseenMovedOn;
+				REX::WARN("RemotePlayers: player {} moved on {:.0f} units (more than {:.0f}) from where they were as they stopped being shown, after fresh stand-ins were "
+						  "tried for them; that is forgotten and they are watched afresh from here, {}",
+					a_remote.id, std::sqrt(StandInDraw::Distance2(facts.at, before.spot)), StandInDraw::MOVED_ON, fresh);
+				break;
+			case StandInDraw::Then::kApart:
+				++unseenApart;
+				REX::WARN("RemotePlayers: player {} moved well apart from us (farther than {:.0f} units, or in another space) after fresh stand-ins were tried for them; "
+						  "that is forgotten, and they are watched afresh",
+					a_remote.id, StandInDraw::APART);
+				break;
 			case StandInDraw::Then::kSeenAgain:
 				++seenAgain;
 				REX::WARN("RemotePlayers: player {} is shown again, after {} ({})", a_remote.id,
+					before.retries > 0                                            ? "a fresh stand-in was placed again after it was left" :
+					before.gaveUp                                                 ? "it was left as it is" :
 					before.plain && before.replaces >= StandInDraw::MAX_REPLACES ? "a plain stand-in was placed: what was wrong came with their face or body data" :
 					before.replaces                                               ? "a fresh stand-in was placed" :
 					before.rebuilt                                                ? "its 3D was built again" :
@@ -3651,6 +3947,8 @@ namespace RemotePlayers
 	{
 		if (a_mode == "hold") {
 			drawTest = DrawTest::kHold;
+		} else if (a_mode == "fade") {
+			drawTest = DrawTest::kFade;
 		} else if (a_mode == "once") {
 			// The stand-ins standing now, once: the ones placed after are left alone.
 			drawTest = DrawTest::kOff;
@@ -3662,16 +3960,23 @@ namespace RemotePlayers
 			}
 		} else if (a_mode == "off") {
 			drawTest = DrawTest::kOff;
-			// The stand-ins it culled go, and with them what was tried for them: fresh ones are placed, as before the test.
+			// The stand-ins it culled or faded go, and with them what was tried for them: fresh ones are placed, as before the
+			// test. Not the budget of fresh stand-ins: only a load or a new look refills that.
 			for (auto& [id, player] : players) {
-				StandInDraw::Afresh(player.draw);
+				StandInDraw::Restart(player.draw);
 				DeleteActor(player);
 			}
 		} else if (!a_mode.empty()) {
-			return "usage: standindraw [off|once|hold]";
+			return "usage: standindraw [off|once|hold|fade]";
 		}
-		return std::format("standindraw: {} (unseen said/rebuilt/placed again/plain/left={}/{}/{}/{}/{})", drawTest == DrawTest::kHold ? "hold" : "off", unseenSaid,
-			unseenRebuilds, unseenReplaced, unseenPlain, unseenKept);
+		const auto now = Clock::now();
+		std::string out = std::format("standindraw: {} (unseen said/rebuilt/placed again/plain/left={}/{}/{}/{}/{} retried={} capped={} movedOn={} apart={})",
+			drawTest == DrawTest::kHold ? "hold" : drawTest == DrawTest::kFade ? "fade" : "off", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept,
+			unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
+		for (const auto& [id, player] : players) {
+			out += std::format(" player {} fresh {}/{}", player.id, StandInDraw::FreshInWindow(player.draw, now), StandInDraw::FRESH_MOST);
+		}
+		return out;
 	}
 
 	std::string SetPassTest(std::string_view a_mode)
@@ -3729,15 +4034,15 @@ namespace RemotePlayers
 		std::erase_if(graveyard, [&](Grave& a_grave) {
 			const auto actor = a_grave.actor.get();
 			if (!actor) {
-				LetGoOfLost(a_grave.id);
-				Release(a_grave, nullptr);
-				return true;
+				// Its handle no longer resolves: the engine took it out with its cell (a door, a coc, a fast travel) while it
+				// waited, or the handle failed with it still there, which goes on by its id (Lost).
+				return Lost(a_grave, now, false);
 			}
 			if (!actor->GetParentCell()) {
 				SaveGuard::ExcludeOurs(actor.get());
 			}
 			if (!a_grave.disabledAt) {
-				if (!DeferredDelete::Safe(actor->Get3D() != nullptr, now - a_grave.spawnedAt) || HeldForConversation(a_grave, actor.get(), now) ||
+				if (!SafeToDisable(a_grave, actor.get(), now) || HeldForConversation(a_grave, actor.get(), now) ||
 					WaitsForWearer(a_grave, actor.get())) {
 					// A stand-in still standing (kept for the player's conversation, mostly) is kept calm like one in use:
 					// with its AI off, a fight on it would never end, and would keep us in combat while it waits.
@@ -4018,7 +4323,10 @@ namespace RemotePlayers
 				remote.spawnFailed = false;
 				remote.noStandIn = "";
 				StandInDraw::Placed(remote.draw);
+				remote.root3D = {};
 			}
+			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
+			See3D(remote.root3D, remote.id, actor, now, "");
 
 			// Placed with their own head: the engine builds it as the stand-in loads, or is asked once more, or their head
 			// is given up here, for the settler's (FaceWatch.h). Our own head is watched meanwhile: it once went with such a
@@ -4033,7 +4341,7 @@ namespace RemotePlayers
 				switch (outcome.then) {
 				case FaceWatch::Then::kRebuild:
 					REX::INFO("RemotePlayers: player {} stand-in {:08X} loaded with no head on it; asked the engine to build its 3D again", remote.id, actor->GetFormID());
-					Face::Rebuild(actor);
+					AskRebuild(remote, actor, now);
 					break;
 				case FaceWatch::Then::kGiveUp:
 					Face::GaveUp(remote.id, outcome.why == FaceWatch::Why::kOurs);
@@ -4138,6 +4446,11 @@ namespace RemotePlayers
 				break;
 			}
 			gearChanges += dressing.change;
+			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
+			// outfit can replace as many nodes as one), so the tree watch takes it in (DeferredDelete::GearChanged).
+			if (dressing.put != StandInGear::Put::kNone || dressing.redraw) {
+				DeferredDelete::GearChanged(remote.root3D, now);
+			}
 			// The grenade it carries for their throws shows in its hand only while it plays one.
 			WeaponFire::SweepHand(actor);
 			if (dressing.redraw) {
@@ -4292,7 +4605,12 @@ namespace RemotePlayers
 			out += std::format(" lights={} frames={}/{} spawns={} leftBehind={} standInsKnocked={} standInsKilled={} respawnWaits={} adrift={} graveyard={}/{} keptThroughSave={}/{} notKeptForSave={}/{}", lightsPlaced, framesPlaced, framesFollowed, spawns, leftBehind, downedStandIns, brokenStandIns, respawnWaits, adrift,
 				graveyard.size(), flushedBeforeSave, standInsKept, framesKept, notKept, npcCopiesNotKept);
 			if (unseenSaid || unseenRebuilds || unseenReplaced || unseenPlain || unseenKept || seenAgain) {
-				out += std::format(" unseen={}/{}/{}/{}/{}/{}", unseenSaid, unseenRebuilds, unseenReplaced, unseenPlain, unseenKept, seenAgain);
+				out += std::format(" unseen={}/{}/{}/{}/{}/{} unseenRetried={} unseenCapped={} unseenMovedOn={} unseenApart={}", unseenSaid, unseenRebuilds, unseenReplaced,
+					unseenPlain, unseenKept, seenAgain, unseenRetried, unseenCapped, unseenMovedOn, unseenApart);
+			}
+			if (settleCapped || rebuildsIn || goneWithCell || lostButThere || lostOther || treeAgain) {
+				out += std::format(" rebuildsIn={} settleCapped={} goneWithCell={} lostButThere={} lostOther={} treeAgain={}", rebuildsIn, settleCapped, goneWithCell,
+					lostButThere, lostOther, treeAgain);
 			}
 		}
 		if (laidDown || wouldNotGetUp) {
