@@ -313,6 +313,39 @@
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  `air`, `all` and `hold` all left a jump about as jittery (z off the friend's 2.0-2.8 u mean, 7-9 u p95, 5-10% z
+  back-steps), and the probe said why: the movement call's vertical part was 0.00 on every row, asked and applied, while
+  the body still dropped 3-5 u between two of our updates 7 ms apart as its friend rose. The fall is the character
+  controller's own. Our update puts the body and its controller, not the controller's velocity or state, so a controller
+  off the ground keeps falling, faster each physics step, and the step's end hands the actor where it fell to: the
+  controller's `bhkCharacterMoveFinishEvent` reaches Actor's sink (Actor+0x150, 0x140CAC7D0), which gives the event's x,
+  y and z to 0x140E1C7F0 and so to `TESObjectREFR::SetLocationOnReference` (src/game/StandInMove.h has the code read).
+  Its state-change sink only performs the fall and land actions. So Puppets hooks that sink (slot 1 of its vtable, after
+  checking the vtable, the sink's head, its one use of the event and the write-back's reads byte for byte; else it is left
+  alone and logged), and a puppet the walk is held from keeps the height our update put it at as a step ends, by the
+  event's z replaced with its own, as the engine itself does for actors on one list of its own
+  (`StandInMove::KeepsHeight`, game-free, tested): with `all` always, with `air` while its friend is in the air, and held
+  on the ground (`air`, `hold`) when the controller is off the ground (a rim or ledge edge our capsule slips off while
+  the friend stands) and would take it down under where we put it. The rig measured that first version on Vault 111's
+  platform: z back-steps 10.3% to 6.3%, reversals 11.1% to 5.3%, over the 2% and 1% bars. What it still let through was
+  the controller's footing on the ground, which could take the body down as its friend took off before their states said
+  "in the air", up as they came down onto something, or past the path, so the drawn height turned back. So the height is
+  also ours on the ground, both ways, while the friend's path goes up or down faster than 30 u/s (its height over 50 ms
+  around the step, `MotionDrive::VerticalSpeed`, `StandInMove::Climbing`). With the path level (standing, a gentle slope,
+  a curb's foot) the footing is the controller's still. Furniture, its own AI's turn, a dead mirror and every other actor
+  keep the engine's. The controller's velocity and state are left alone. `puppetdrive height ours|fall|engine` switches it
+  live: ours (the default), fall (the first version: in the air and off the ground only) or engine (none). The probe's
+  `finCalls finKept finWas finStep finAfter finDrop finState height finLift finRise finAgainst` columns give each update's
+  step ends with the height before and after the controller's step, the path's rise and the steps against it. jitter.awk's
+  Z line sums them, and its V line splits the back-steps into the put's own (the path or the drive) and the engine's
+  between updates. The rig measured the second version the same as the first and as none (8.1-8.5% back-steps), with the
+  write kept on all but 4 rows and 4 in 5 back-steps between our updates. So what is drawn is moved apart from our put by
+  something other than that write, which moves only the actor's place, not its 3D. To find it, the probe follows the 3D's
+  root from the put to what is drawn (`Puppets::Seen3D`, columns 68-77): as our update ends, as each step end's write is
+  done, and around the engine's animation step. jitter.awk's W line names the first point where the height went back.
+  Every actor's controller step and movement call goes through these hooks while any puppet exists, so they first ask a
+  lock-free filter (`src/game/ActorFilter.h`, tested: a 4096-bit set of the puppets' hashed addresses, rebuilt as one is
+  added or removed); an ordinary NPC whose bit is clear goes straight to the engine without the puppets' lock.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
