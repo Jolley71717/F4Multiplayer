@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-12T03:26:49+00:00",
+ "updated": "2026-12-12T19:31:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -172,8 +172,8 @@
    "title": "Walking near a settlement as a joiner still moves every item from a host-built stash container into their inventory (0.29.10, after the 0.29.4 fix)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "Reproducing on the rig with 0.29.10"
   },
   {
    "id": "0my0",
