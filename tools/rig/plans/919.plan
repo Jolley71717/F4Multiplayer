@@ -1,0 +1,97 @@
+# 919.plan: the rig recipe of "Lending a power armor frame lends its no-steal fusion core too". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 919
+# The host lends a world T-60 frame (base 00249849, the one that holds the no-steal core 001BBFCA), placed by the host's
+# console (said); the VM borrows it with real E presses and gets out with a real hold of E. Movement is real (the pad).
+# For each borrower (no cores, 2 ordinary, 2 no-steal) the VM's cores are read before, after the ask and lend, in the suit,
+# and after the exit: none may change. Not scripted: the half-used ordinary core of the recipe (the console gives full ones
+# only), and "the suit has power" by eye (the lend line's 6 of 6 and the core lines stand for it).
+# frameloan.sh keeps the frame's references and the counts between lines (the format has no variables).
+
+title  Lending a power armor frame lends its no-steal fusion core too
+pr     919
+cell   SanctuaryExt
+restore 0.29.10
+timeline both 'FrameLoans|PowerArmor'
+
+# ---- the frame ------------------------------------------------------------------------------------------------------------------
+step frame
+need host 'net status' 'status=joined|status=hosting'
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+expect host has 'sharing our frame FF[0-9A-F]{6}' -- the host shares its frame
+run plans/frameloan.sh hostcore
+expect exit 0 -- the frame holds its no-steal core
+
+# ---- three borrowers, two loans each -------------------------------------------------------------------------------------------
+step no-cores
+run plans/frameloan.sh setcores none
+run plans/frameloan.sh cores before
+repeat 2
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh cores in
+run plans/frameloan.sh samecores before in
+expect exit 0 -- the ask, the lend and the entry moved none of the borrower cores
+wait 10
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+wait 6
+run plans/frameloan.sh cores after
+run plans/frameloan.sh samecores before after
+expect exit 0 -- the exit moved none of them
+endrepeat
+expect vm count 'player [0-9]+ lent us frame FF[0-9A-F]{6}; 6 of its 6 items are in our copy' == 2 -- each lend 6 of 6
+expect vm none 'still holds .* as it is emptied for a lend' -- no core of unknown origin in the copy
+run plans/frameloan.sh hostcore
+expect exit 0 -- the lender frame has its no-steal core back
+
+step two-ordinary
+run plans/frameloan.sh setcores ordinary2
+run plans/frameloan.sh cores before
+repeat 2
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh cores in
+run plans/frameloan.sh samecores before in
+expect exit 0 -- the ask, the lend and the entry moved none of the borrower cores
+wait 10
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+wait 6
+run plans/frameloan.sh cores after
+run plans/frameloan.sh samecores before after
+expect exit 0 -- the exit moved none of them
+endrepeat
+expect vm count 'our player.s own cores the game put into frame FF[0-9A-F]{6} as they activated it: .*given back to them' >= 2 -- the core of each ask given back
+expect vm count '6 of its 6 items are in our copy' == 2 -- each lend 6 of 6
+expect vm none 'still holds .* as it is emptied for a lend'
+run plans/frameloan.sh hostcore
+expect exit 0 -- the lender frame has its no-steal core back
+
+step two-nosteal
+run plans/frameloan.sh setcores nosteal2
+run plans/frameloan.sh cores before
+repeat 2
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh cores in
+run plans/frameloan.sh samecores before in
+expect exit 0 -- the ask, the lend and the entry moved none of the borrower cores
+wait 10
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+wait 6
+run plans/frameloan.sh cores after
+run plans/frameloan.sh samecores before after
+expect exit 0 -- the exit moved none of them
+endrepeat
+expect vm count 'our player.s own cores the game put into frame FF[0-9A-F]{6} as they activated it: .*given back to them' >= 2 -- the core of each ask given back
+expect vm count '6 of its 6 items are in our copy' == 2 -- each lend 6 of 6
+expect vm none 'still holds .* as it is emptied for a lend'
+run plans/frameloan.sh hostcore
+expect exit 0 -- the lender frame has its no-steal core back
+
+step final
+run plans/frameloan.sh setcores none
+expect both none 'ANOTHER THREAD'
+report vm 'FrameLoans: .*cores'
