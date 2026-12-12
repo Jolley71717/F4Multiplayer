@@ -22,7 +22,7 @@ bash tools/rig/runplan.sh selftest            # the log checks on made-up logs
 Whatever happens, even a failure or Ctrl-C, it then:
 
 1. stops both games;
-2. puts the release back (default 0.29.10, from `$STAGE/releases/<version>/`) and checks its hashes on both machines;
+2. puts the release back (default the newest in `releases.lock`, from `$STAGE/releases/<version>/`) and checks its hashes on both machines;
 3. restores the backup and checks it;
 4. frees the rig;
 5. prints about 20 lines: the verdict, each step's count, the restore, and each failure with the log lines around it.
@@ -52,7 +52,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | `title <text>` | what the plan tests |
 | `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
-| `restore <version>` | the release put back afterwards (default `0.29.10`) |
+| `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
 
 ### Steps
@@ -118,6 +118,9 @@ Only a DLL this repository's own GitHub builds made, never a file from anywhere 
   downloaded from a PR, attached to an issue or built anywhere else never goes on. A local build doesn't either: push the
   branch and let `build.yml` build it.
 
-A new release becomes the restore point by adding its line to `releases.lock`. Get the zip's hash from GitHub
-(`gh api repos/{owner}/{repo}/releases/tags/vX.Y.Z`, `.assets[].digest`); the DLL is inside it, and the PDB sits beside
-the zip from `tools/package.ps1`.
+A new release becomes the restore point by its line in `releases.lock`, which `tools/promote.ps1` writes as it makes the
+release (zip, DLL and PDB hashes); commit it in a PR once the release is published. Plans put back `latest`, the newest
+release the file names, so until that PR is merged the rig keeps putting back the release before: nothing breaks in
+between. `runplan.sh` fetches a release zip the stage lacks from the GitHub release itself and checks it against the lock
+and GitHub's digest; the PDB is never published, so `promote.ps1` copies it into the stage, and a release with no PDB
+there goes back without one (said in the summary).

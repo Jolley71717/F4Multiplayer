@@ -20,7 +20,7 @@
 #      cell (rigops.sh start, join), rig_start (guard.sh: the lock, the tunnel, the game's own autosaves off);
 #   5. the plan's steps, each with its checks; each step's plugin log also checked for [E] lines, asserts and hangs (assert.sh
 #      log_check); both machines' crash logs compared at the start and the end;
-#   6. always, even after a failure or Ctrl-C: both games stopped, the release (default 0.29.10, from
+#   6. always, even after a failure or Ctrl-C: both games stopped, the release (default the newest in releases.lock, from
 #      $STAGE/releases/<version>/F4Multiplayer-<version>.zip and its .pdb) put back on both machines and its hashes checked,
 #      backup.sh restore and check, the Fallout4*.ini hashes compared, the rig freed;
 #   7. the summary: the verdict, each step's count, the restore, and each failure with the log lines around it. The whole
@@ -150,7 +150,7 @@ check_expect() {
 # laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
 plan_load() {
 	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label inuntil=0 declared=" "
-	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=0.29.10; PLAN_TIMELINES=()
+	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TIMELINES=()
 	PLAN_NAME=$(basename "$f" .plan)
 	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -367,6 +367,9 @@ done
 cd "$RIG_DIR/../.." || die "no repository around $RIG_DIR"   # gh reads the repository from here
 plan_load "$PLAN" || die "the plan does not read (above)"
 RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
+# "latest": the newest release releases.lock names (tools/promote.ps1 writes each release's line)
+[ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | sort -V | tail -1)
+[ -n "$RESTORE" ] || die "tools/rig/releases.lock names no release to put back"
 [ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
 [ -n "$PLAN_PR" ] || die "no build: the plan names no pr"
 
@@ -383,11 +386,18 @@ rel_line=$(grep -E "^$RESTORE " "$RIG_DIR/releases.lock")
 [ -n "$rel_line" ] || die "tools/rig/releases.lock has no line for $RESTORE: a release goes on the rig only by its line there"
 REL_ZIP_SHA=$(grep -oE 'zip=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2); REL_DLL_SHA=$(grep -oE 'dll=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2)
 REL_PDB_SHA=$(grep -oE 'pdb=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2)
-[ -f "$REL_ZIP" ] || die "the release to put back is not in the stage: $REL_ZIP"
+if [ ! -f "$REL_ZIP" ]; then   # this repository's own release asset, checked against the lock and GitHub's digest below
+	mkdir -p "$REL_DIR" && gh release download "v$RESTORE" -p "F4Multiplayer-$RESTORE.zip" -D "$REL_DIR" >/dev/null 2>&1
+	[ -f "$REL_ZIP" ] || die "the release to put back is not in the stage and could not be fetched from GitHub: $REL_ZIP"
+fi
 [ "$(sha_host "$REL_ZIP")" = "$REL_ZIP_SHA" ] || die "$REL_ZIP is not the locked $RESTORE zip (sha256 $(sha_host "$REL_ZIP"), want $REL_ZIP_SHA)"
 x=$(gh api "repos/{owner}/{repo}/releases/tags/v$RESTORE" -q ".assets[] | select(.name == \"F4Multiplayer-$RESTORE.zip\") | .digest")
 [ "$x" = "sha256:$REL_ZIP_SHA" ] || die "GitHub's digest of the v$RESTORE zip is '${x:-none}', not the locked sha256:$REL_ZIP_SHA"
-[ -n "$REL_PDB" ] && [ "$(sha_host "$REL_PDB")" = "$REL_PDB_SHA" ] || die "the $RESTORE PDB in $REL_DIR is missing or not the locked one (want $REL_PDB_SHA)"
+if [ -n "$REL_PDB" ] && [ -n "$REL_PDB_SHA" ]; then
+	[ "$(sha_host "$REL_PDB")" = "$REL_PDB_SHA" ] || die "$REL_PDB is not the locked $RESTORE PDB (want $REL_PDB_SHA)"
+else
+	REL_PDB=""   # no locked PDB here (it is never published): the release goes back without one, said at the end
+fi
 
 # the build: only a build.yml run's, whose files have the hashes that run printed in its own log ------------------------------------------
 BUILD_SAID=""
