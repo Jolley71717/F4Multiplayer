@@ -1,0 +1,6 @@
+# releases.lock: the releases the rig may put back, by sha256. One line a release: <version> zip=<sha256> dll=<sha256> pdb=<sha256>
+#   zip  F4Multiplayer-<version>.zip as GitHub serves it (runplan.sh also checks it against GitHub's own digest of that asset)
+#   dll  F4SE/Plugins/F4Multiplayer.dll inside that zip
+#   pdb  the release's F4Multiplayer-<version>-<commit>.pdb, which package.ps1 keeps beside the zip and never uploads
+# A release becomes the rig's restore point only by a line here, reviewed like any change (tools/rig/rigops.sh, runplan.sh).
+0.29.10 zip=5839905705517dd730d4483317ad773320f33701962d8882987986b490e73edf dll=0997a905a258d1066d019b10ecaee5688cb5846755c0d0bf5c04c040be221b29 pdb=5c38d73414e66ccd1f44870cdaa94d255fc9a8a5fcd7f582ba2a41ba9fe3ea24
