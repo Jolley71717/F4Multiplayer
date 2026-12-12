@@ -604,3 +604,167 @@ TEST("frame loan: a worn loan that ends with its owner still in the session send
 		CHECK(!SendsOut(facts, std::nullopt));
 	}
 }
+
+
+TEST("frame loan: our frame is held in memory from the offer until its loan is over and nothing waits for it, and let go of only with its 3D in")
+{
+	using FrameLoan::ChooseHold;
+	using FrameLoan::FrameHold;
+	// Offered or lent and not held: held now, loaded or not (one already in an unloaded cell is held as found).
+	CHECK(ChooseHold(false, true, false, true) == FrameHold::kKeep);
+	CHECK(ChooseHold(false, true, false, false) == FrameHold::kKeep);
+	CHECK(ChooseHold(false, true, true, true) == FrameHold::kKeep);
+	// Never lent: nothing.
+	CHECK(ChooseHold(false, false, false, true) == FrameHold::kNone);
+	CHECK(ChooseHold(false, false, true, false) == FrameHold::kNone);
+	// Held and lent still (the borrower walked on with our player far away): kept, whatever its 3D.
+	CHECK(ChooseHold(true, true, false, false) == FrameHold::kNone);
+	CHECK(ChooseHold(true, true, false, true) == FrameHold::kNone);
+	// The loan over: kept while a move to where it was given back, or what came back to be put on it, waits for it.
+	CHECK(ChooseHold(true, false, true, true) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, true, false) == FrameHold::kNone);
+	// And while its cell is not loaded: never let go of where the engine would free it unmoved.
+	CHECK(ChooseHold(true, false, false, false) == FrameHold::kNone);
+	// Over, nothing waiting, its 3D in: let go of.
+	CHECK(ChooseHold(true, false, false, true) == FrameHold::kLetGo);
+	// An offer given up unconfirmed (LEND_WAIT): kept HOLD_AFTER_OFFER more, for a late grant whose word our player may be
+	// walking away from; then let go of as any other (its 3D in).
+	CHECK(ChooseHold(true, false, false, true, 0s) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, false, true, FrameLoan::HOLD_AFTER_OFFER - 1s) == FrameHold::kNone);
+	CHECK(ChooseHold(true, false, false, true, FrameLoan::HOLD_AFTER_OFFER) == FrameHold::kLetGo);
+	CHECK(ChooseHold(true, false, false, false, FrameLoan::HOLD_AFTER_OFFER) == FrameHold::kNone);
+	// Room for every frame our game shares.
+	static_assert(FrameLoan::MAX_HELD >= 12);
+	static_assert(FrameLoan::HOLD_AFTER_OFFER >= std::chrono::minutes(1));  // well past a stall that outlasts LEND_WAIT (15 s)
+}
+
+TEST("frame loan: a send-out that never gets our player out runs the engine's exit a few times, spaced, then tells them, once")
+{
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	// Sent out SEND_OUT_LIMIT ago, nothing else has them, the power armor state still.
+	const ForceFacts due{ .sinceFirst = FrameLoan::SEND_OUT_LIMIT, .steady = FrameLoan::STATE_STEADY };
+	// Not sent out yet, or not for long: the send-outs have it.
+	auto facts = due;
+	facts.sinceFirst.reset();
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceFirst = FrameLoan::SEND_OUT_LIMIT - 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Still in SEND_OUT_LIMIT after the first: the engine's exit, at once.
+	CHECK(ForcesOut(due) == Force::kForce);
+	// Not again until FORCE_EVERY after the last.
+	facts = due;
+	facts.forced = 1;
+	facts.sinceForced = 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceForced = FrameLoan::FORCE_EVERY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	facts.forced = FrameLoan::MAX_FORCES - 1;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// MAX_FORCES of them and still in: told, once, and nothing after.
+	facts.forced = FrameLoan::MAX_FORCES;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	facts.sinceForced = 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.sinceForced = 1h;
+	facts.told = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Spaced wider than the send-outs, so a send-out's exit begun has its frames to go on before the next forced one.
+	static_assert(FrameLoan::FORCE_EVERY >= FrameLoan::SEND_OUT_EVERY);
+}
+
+TEST("frame loan: the forced exit waits while anything else has our player: a vertibird's seat, off the ground, a menu, an exit going on")
+{
+	using FrameLoan::ClearToForce;
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	const ForceFacts due{ .sinceFirst = FrameLoan::SEND_OUT_LIMIT, .steady = FrameLoan::STATE_STEADY };
+	CHECK(ClearToForce(due));
+	// Seated in other furniture than the frame (a vertibird ride in the suit: the vanilla exit refuses there, and the begin
+	// would put the frame at them in the air, the finish set them down in the seat out of it).
+	auto facts = due;
+	facts.otherSeat = true;
+	CHECK(!ClearToForce(facts));
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Jumping, falling, flying, swimming or climbing.
+	facts = due;
+	facts.offGround = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// Any menu (dialogue, VATS, a terminal, a lock, waiting, sleeping, a message box, the inventory ones, the console), or a
+	// loading screen.
+	facts = due;
+	facts.menu = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// The power armor state changed a moment ago (an exit going on by itself): never run over it.
+	facts = due;
+	facts.steady = FrameLoan::STATE_STEADY - 1s;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.steady = FrameLoan::STATE_STEADY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// A try put off so is no try: the next one is the first still, as soon as nothing has them.
+	facts = due;
+	facts.menu = true;
+	for (int i = 0; i < 10; ++i) {
+		CHECK(ForcesOut(facts) == Force::kNone);
+	}
+	facts.menu = false;
+	CHECK(facts.forced == 0);
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// Nor are they told while something else has them; the word waits too.
+	facts = due;
+	facts.forced = FrameLoan::MAX_FORCES;
+	facts.sinceForced = FrameLoan::FORCE_EVERY;
+	facts.otherSeat = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.otherSeat = false;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+}
+
+TEST("frame loan: the send-outs stop as the forced exit is due, and a power armor state that never settles is told of all the same")
+{
+	using FrameLoan::Force;
+	using FrameLoan::ForceFacts;
+	using FrameLoan::ForcesOut;
+	using FrameLoan::SendsAgain;
+	// Sent out (the first, and again) until SEND_OUT_LIMIT after the first, and not from then on: no send-out keeps the
+	// state from settling for the forced exit, nor lands on one.
+	CHECK(SendsAgain(std::nullopt));
+	CHECK(SendsAgain(0s));
+	CHECK(SendsAgain(FrameLoan::SEND_OUT_LIMIT - 1s));
+	CHECK(!SendsAgain(FrameLoan::SEND_OUT_LIMIT));
+	CHECK(!SendsAgain(FrameLoan::SEND_OUT_LIMIT + 1h));
+	// The state moves all the time (never STATE_STEADY): no run, at any time after SEND_OUT_LIMIT, until the word's own
+	// deadline, when they are told once, with no run made.
+	ForceFacts facts{ .steady = FrameLoan::STATE_STEADY - 1s };
+	for (auto since = FrameLoan::SEND_OUT_LIMIT; since < FrameLoan::TELL_STUCK_AFTER; since += 1s) {
+		facts.sinceFirst = since;
+		CHECK(ForcesOut(facts) == Force::kNone);
+	}
+	facts.sinceFirst = FrameLoan::TELL_STUCK_AFTER;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	facts.told = true;
+	facts.sinceFirst = FrameLoan::TELL_STUCK_AFTER + 1h;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	// The same with a run or two made before it stopped settling.
+	facts = ForceFacts{ .sinceFirst = FrameLoan::TELL_STUCK_AFTER, .forced = 1, .sinceForced = FrameLoan::FORCE_EVERY, .steady = 0s };
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	// Settled after the word: the runs left are still made.
+	facts.told = true;
+	facts.steady = FrameLoan::STATE_STEADY;
+	CHECK(ForcesOut(facts) == Force::kForce);
+	// The deadline waits on a seat, the ground and a menu as the runs do.
+	facts = ForceFacts{ .sinceFirst = FrameLoan::TELL_STUCK_AFTER, .otherSeat = true };
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.otherSeat = false;
+	facts.menu = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.menu = false;
+	facts.offGround = true;
+	CHECK(ForcesOut(facts) == Force::kNone);
+	facts.offGround = false;
+	CHECK(ForcesOut(facts) == Force::kTellStuck);
+	// Later than the runs' own word would come if they settled (MAX_FORCES spaced FORCE_EVERY after SEND_OUT_LIMIT).
+	static_assert(FrameLoan::TELL_STUCK_AFTER >= FrameLoan::SEND_OUT_LIMIT + FrameLoan::FORCE_EVERY * FrameLoan::MAX_FORCES);
+}

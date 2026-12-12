@@ -218,6 +218,83 @@ namespace FrameLoan
 		return !a_taken && a_sinceFirst && *a_sinceFirst >= SEND_OUT_LIMIT;
 	}
 
+	// The last resort. Sent out for SEND_OUT_LIMIT and still in (a 3-player session on 0.29.10: eight send-outs over 21 s,
+	// then a real hold of E, did nothing, and the player stayed in the suit until a load), our player is taken out by the
+	// steps of the engine's own exit, run to their end at once, as a friend's NPC is taken out of a frame copy
+	// (Equipment::ForceOutOfPowerArmor: no exit animation, set down where they stand). Every FORCE_EVERY, at most MAX_FORCES
+	// times. The send-outs stop as the first is due (SendsAgain), so no forced run lands on an exit a send-out just began,
+	// and none keeps the power armor state from settling.
+	// Never while anything else has the player: the vanilla exit refuses there, and the 20 s run out, most likely on a
+	// vertibird ride in a suit (the vertibird's seat is their furniture then); forced there, the begin puts the frame at
+	// them in the air and the finish sets them down out of the suit while still in the seat. So it waits while they sit
+	// in other furniture than the frame (a_facts.otherSeat; the game has no mount for the player, a vertibird is
+	// furniture), are off the ground (jumping, falling, flying, swimming, climbing), a menu is up (any of OpenMenus', a
+	// loading screen too: dialogue, VATS, a terminal, a lock, the wait and sleep menus, a message box and the inventory
+	// ones), or the engine's power armor state changed within STATE_STEADY (an exit going on by itself: never run over).
+	// A try put off so is no try (MAX_FORCES).
+	// Still in after MAX_FORCES runs, or TELL_STUCK_AFTER since the first send-out however many runs there were (a state
+	// that never settles), they are told so, once, as soon as nothing else has them (the send-out of a loan ended: to save
+	// and load, and the clean-up after that load sends them out; the clean-up after a load: to load a save made before they
+	// borrowed it, as loading that one again comes back round here). Both the send-out of a worn loan ended with its owner
+	// here and the clean-up after a load.
+	constexpr auto          FORCE_EVERY = std::chrono::seconds(5);
+	constexpr std::uint32_t MAX_FORCES = 3;
+	constexpr auto          STATE_STEADY = std::chrono::seconds(3);
+	constexpr auto          TELL_STUCK_AFTER = std::chrono::seconds(60);
+
+	// Whether our player, still in, is sent out (again): only until the forced exit is due (SEND_OUT_LIMIT after the first
+	// send-out, a_sinceFirst; none before it).
+	constexpr bool SendsAgain(std::optional<Clock::duration> a_sinceFirst)
+	{
+		return !a_sinceFirst || *a_sinceFirst < SEND_OUT_LIMIT;
+	}
+
+	enum class Force
+	{
+		kNone,
+		kForce,      // the engine's exit, run to its end now
+		kTellStuck,  // nothing got them out: they are told what to do
+	};
+
+	struct ForceFacts
+	{
+		std::optional<Clock::duration> sinceFirst;   // since the first send-out; none: never sent out
+		std::uint32_t                  forced = 0;   // runs so far
+		std::optional<Clock::duration> sinceForced;  // since the last run; none before the first
+		bool                           told = false;
+		bool                           otherSeat = false;  // in furniture other than the frame (a vertibird's seat)
+		bool                           offGround = false;
+		bool                           menu = false;
+		Clock::duration                steady{};  // the power armor state unchanged this long
+	};
+
+	// Nothing else has the player now (ForceFacts' otherSeat, offGround, menu): the forced exit, or the word, may go.
+	constexpr bool ClearToForce(const ForceFacts& a_facts)
+	{
+		return !a_facts.otherSeat && !a_facts.offGround && !a_facts.menu;
+	}
+
+	constexpr Force ForcesOut(const ForceFacts& a_facts)
+	{
+		if (!a_facts.sinceFirst || *a_facts.sinceFirst < SEND_OUT_LIMIT) {
+			return Force::kNone;
+		}
+		if (a_facts.sinceForced && *a_facts.sinceForced < FORCE_EVERY) {
+			return Force::kNone;
+		}
+		if (!ClearToForce(a_facts)) {
+			return Force::kNone;
+		}
+		if (a_facts.forced < MAX_FORCES && a_facts.steady >= STATE_STEADY) {
+			return Force::kForce;
+		}
+		// The word has its own deadline: a state that never settles never runs the exit, and must not keep it back.
+		if (!a_facts.told && (a_facts.forced >= MAX_FORCES || *a_facts.sinceFirst >= TELL_STUCK_AFTER)) {
+			return Force::kTellStuck;
+		}
+		return Force::kNone;
+	}
+
 	// Whether the spawn a_id is the one lent to us (a_ours, with a_stage): from the kit coming until the loan ends. Spawn id 0
 	// is none, so a loan worn on past its session (which lets go of its id) holds no spawn of the next session.
 	constexpr bool HoldsSpawn(Stage a_stage, std::uint32_t a_ours, std::uint32_t a_id)
@@ -448,6 +525,45 @@ namespace FrameLoan
 		}
 		return Protocol::LoanRefusal::kNone;
 	}
+
+	// Our frame held in memory while it is lent. A frame our game made at runtime (placed by a script or the console, or one
+	// an encounter left standing) is not persistent: the engine frees it as its cell unloads, as our player walks or travels
+	// away, and makes it anew from its record as the cell loads again. Freed, our frame walk found it no more (FrameShare::
+	// SharesMade: found), its spawn was let go and the server ended its loan, so the friend wearing it, walking on with us,
+	// was sent out of the suit (a 3-player session on 0.29.10: two frames placed with placeatme at Bunker Hill, the lender
+	// moved away). One something else holds persistent (a quest alias, the engine's own while it is worn) stayed; any other
+	// went. So our game holds the frame itself (Equipment::HoldFrame) from the offer on: it stays in memory wherever our
+	// player goes, and stays shared, its loan with it. It is let go once the loan is over and nothing waits for it (a move
+	// to where it was given back, what came back to be put on it), and only with its 3D in, its cell loaded: let go so, it is
+	// again what every frame of a loaded cell is, and it unloads with its cell as one does. Never let go of in a cell that
+	// is not loaded (the engine frees a reference whose last owner lets go there). a_held: held now. a_lent: lent or
+	// offered. a_loaded: its 3D is in. a_sinceGivenUp: since an offer of it the server never confirmed was given up
+	// (LEND_WAIT), none if none was: it is held HOLD_AFTER_OFFER longer, as the server may grant it late (the late
+	// confirm takes it up as the word comes) and our player may be walking away before that word comes (the TLA+ model's
+	// finding 4).
+	constexpr auto HOLD_AFTER_OFFER = std::chrono::minutes(2);
+
+	enum class FrameHold
+	{
+		kNone,
+		kKeep,   // held from now on
+		kLetGo,  // let go of now
+	};
+
+	constexpr FrameHold ChooseHold(bool a_held, bool a_lent, bool a_waiting, bool a_loaded, std::optional<Clock::duration> a_sinceGivenUp = std::nullopt)
+	{
+		if (!a_held) {
+			return a_lent ? FrameHold::kKeep : FrameHold::kNone;
+		}
+		if (a_lent || a_waiting || !a_loaded || (a_sinceGivenUp && *a_sinceGivenUp < HOLD_AFTER_OFFER)) {
+			return FrameHold::kNone;
+		}
+		return FrameHold::kLetGo;
+	}
+
+	// Frames held so at once, at most: as many as our game shares (FrameShare::MAX_MADE), and the ones given back and not yet
+	// let go of.
+	constexpr std::size_t MAX_HELD = 32;
 
 	// A stack in the frame's inventory, as the kit is picked from it.
 	struct KitStack

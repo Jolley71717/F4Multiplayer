@@ -241,6 +241,13 @@ namespace Equipment
 	// Main thread.
 	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait = std::chrono::milliseconds(0));
 
+	// The last resort for our player sent out of a borrowed frame again and again and still in it (FrameLoan::ForcesOut): the
+	// same steps of the engine's own exit, run to their end at once (no exit animation, set down where they stand, the engine
+	// left to step them clear of the frame), from wherever the exit stands (2 in, 3 to 5 begun and left). Never over an anim
+	// graph preload still loading (kWaiting: tried again later), never on a body. Only out of the frame the engine has them
+	// in (a_frame). Main thread.
+	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
+
 	// Whether the actor's 3D is built on the power armor skeleton: the one the switch-in's queued rebuild gives an actor
 	// in a frame, which has bones its own skeleton has not. Power armor pieces are modelled for those bones.
 	[[nodiscard]] bool HasPowerArmorSkeleton(RE::Actor* a_actor);
@@ -261,6 +268,20 @@ namespace Equipment
 	// switched into: DemoteReference finds no promotion by that owner on it and returns (ExtraDataList::
 	// RemovePromotedRefOwner false; read from disk, 1.11.240), so every frame of ours may be let go before it is deleted.
 	void ReleasePowerArmorFrame(RE::TESObjectREFR* a_frame);
+
+	// A frame of our world held persistent by our own word, and let go of again (FrameLoans holds a frame of ours while it is
+	// lent: FrameLoan::ChooseHold). The engine frees a frame made at runtime as its cell unloads unless something holds it
+	// so; held, it stays in memory (its 3D unloaded) wherever our player goes. The owner is the frame's own base, never the
+	// power armor race the engine promotes a worn frame for: a demotion takes only its own owner's promotion off a reference
+	// (ExtraDataList::RemovePromotedRefOwner, see ReleasePowerArmorFrame), so ours never lets go of a wear's, nor a wear's
+	// of ours. HoldFrame: true when the engine took the promotion. LetGoOfFrame: the engine's answer, true only when no
+	// owner is left holding the frame (ExtraDataList::RemovePromotedRefOwner): false when another still holds it (a quest
+	// alias, the engine's own while worn), ours taken off all the same.
+	bool HoldFrame(RE::TESObjectREFR* a_frame);
+	bool LetGoOfFrame(RE::TESObjectREFR* a_frame);
+
+	// Whether a reference is persistent now (the form flag the engine sets as it promotes one).
+	[[nodiscard]] bool IsPersistent(const RE::TESObjectREFR* a_ref);
 
 	// Puts the grenade or mine among these items in the actor's hand the way the combat AI does before
 	// a throw: through the equip manager, in the weapon's own slot. The console's equipitem leaves a
