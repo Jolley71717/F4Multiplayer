@@ -201,6 +201,24 @@ namespace
 			world.erase(it);
 		}
 
+		// WorkshopSync's DiscardInto: what the player kept in it goes into the copy kept of the same piece, while that stands
+		// (HeirOf); else to them, as Discard.
+		std::uint32_t handedOn = 0;
+		void          DiscardInto(Copy a_copy, Copy a_heir)
+		{
+			const auto it = world.find(a_copy);
+			const auto heir = world.find(a_heir);
+			if (it == world.end() || heir == world.end() || a_heir == a_copy) {
+				Discard(a_copy);
+				return;
+			}
+			if (WorkshopApply::Rescues(KindOf(it->second.base), it->second.held > 0, CarriesKeyword(a_copy))) {
+				heir->second.held += it->second.held;
+				handedOn += it->second.held;
+			}
+			world.erase(it);
+		}
+
 		WorkshopApply::Kind KindOf(std::uint32_t a_base) const
 		{
 			const auto it = kinds.find(a_base);
@@ -1296,15 +1314,17 @@ TEST("workshop session: what you keep in a friend's container comes to you when 
 	CHECK(bob.counts.recreated == 1);
 	CHECK(bob.inventory == 0);
 
-	// She drags the crate into the next cell too: its copy there is a new one, and Bob's stash comes to him.
+	// She drags the crate into the next cell too: its copy there is a new one, and Bob's stash goes into it, where he left
+	// it, never into his pockets.
 	crate.position[0] = 4400.0f;
 	f.fake->Deliver(1, Report(crate));
 	bob.Receive(Received(f, 2));
 	bob.RunUntilIdle();
-	CHECK(bob.inventory == 5);
-	CHECK(bob.world.at(bob.copies.at({ alice, crate.refId })).held == 0);
+	CHECK(bob.inventory == 0);
+	CHECK(bob.world.at(bob.copies.at({ alice, crate.refId })).held == 5);
+	CHECK(bob.handedOn == 5);
 
-	// He keeps a little in the new one, then leaves the session: every copy goes, and only the crate's
+	// He keeps a little more in it, then leaves the session: every copy goes, and only the crate's
 	// contents come with him.
 	bob.world[bob.copies.at({ alice, crate.refId })].held += 2;
 	bob.Leave();
@@ -1958,4 +1978,30 @@ TEST("workshop session: a copy of ours that holds items is taken over at its spo
 	CHECK(bob.copies.at({ alice, kept.refId }) == 93);  // the crate copy that holds his things is taken over, contents kept in it
 	CHECK(bob.world.at(93).held == 3);
 	CHECK(bob.inventory == 0);  // nothing came into his pockets
+}
+
+TEST("workshop session: two copies of one crate at one spot after a load: the one kept takes what you kept in the other, nothing to your pockets")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Received(f, 1);
+	auto bob = GameAt(100.0f);
+	bob.Receive(Received(f, 2));
+
+	// The rig: a host's restart left an earlier crate in the session, the next was built at the same spot; Bob's save holds
+	// a copy of each there, the empty one first by its id, and his stash in the other.
+	auto crate = Wall(0xFF000004, 1200.0f);
+	crate.base = CRATE;
+	bob.Load({ { 94, { CRATE, WorkshopMove::Of(crate), { 0, 0 }, 0, true } }, { 95, { CRATE, WorkshopMove::Of(crate), { 0, 0 }, 6, true } } });
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+
+	REQUIRE(bob.copies.contains({ alice, crate.refId }));
+	const auto kept = bob.copies.at({ alice, crate.refId });
+	CHECK(bob.world.size() == 1);           // one crate at the spot
+	CHECK(bob.world.at(kept).held == 6);    // his stash, in the one kept
+	CHECK(bob.inventory == 0);              // none of it in his pockets
+	CHECK(bob.counts.leftovers == 1);
 }
