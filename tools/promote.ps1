@@ -96,7 +96,26 @@ if (Test-Path -LiteralPath $rcPdb) {
 	"promoted_from=$Rc"
 ) | Set-Content -LiteralPath (Join-Path $OutDir "$name.manifest.txt") -Encoding ASCII
 
+# The rig's restore point (tools\rig\releases.lock): this release's line, written here so nobody has to. Its zip is the
+# one published below, so its hash is the one GitHub's digest of the asset will show; the PDB is the rc's, never published.
+# runplan.sh puts back the newest release that file names, so until the line reaches main the rig keeps putting back the
+# release before this one: nothing breaks in between. A PDB this PC doesn't have leaves the line without one.
+$lockPath = Join-Path $root 'tools\rig\releases.lock'
+$pdbPath = Join-Path $OutDir $pdb
+$lockLine = "$version zip=$(Get-Sha256 $zip) dll=$($manifest['dll_sha256'])"
+if (Test-Path -LiteralPath $pdbPath) { $lockLine += " pdb=$(Get-Sha256 $pdbPath)" }
+$lockLines = @(Get-Content -LiteralPath $lockPath | Where-Object { $_ -notmatch "^$([regex]::Escape($version)) " })
+@($lockLines + $lockLine) | Set-Content -LiteralPath $lockPath -Encoding ASCII
+# The rig's stage keeps the PDB beside the zip (runplan.sh fetches the zip itself from the release once it is published).
+$rigStage = Join-Path $env:USERPROFILE "F4MP-VM\stage\releases\$version"
+if ((Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'F4MP-VM\stage')) -and (Test-Path -LiteralPath $pdbPath)) {
+	New-Item -ItemType Directory -Force -Path $rigStage | Out-Null
+	Copy-Item -LiteralPath $pdbPath (Join-Path $rigStage (Split-Path $pdb -Leaf)) -Force
+}
+
 "Promoted $Rc to $zip (and $nexusZip)"
+"tools\rig\releases.lock has $version's line now: commit it on a branch and open a PR once the release is published"
+"  (the rig keeps putting back the release before it until that PR is merged)"
 "Publish it:"
 "  git tag v$version $commit"
 "  git push origin v$version"
