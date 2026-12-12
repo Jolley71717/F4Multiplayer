@@ -1,0 +1,531 @@
+#!/bin/bash
+# runplan.sh: run a pull request's rig test plan (tools/rig/plans/<pr>.plan, format in tools/rig/plans/README.md) on the rig
+# from start to end with nobody at the keyboard, and print a pass/fail summary of about 20 lines.
+#
+#   bash tools/rig/runplan.sh <plan> [--dll <dll> [--pdb <pdb>]] [--build] [--owner <name>] [--restore <version>]
+#   bash tools/rig/runplan.sh --check <plan>...     read the plans and say what each would do; touches nothing
+#   bash tools/rig/runplan.sh selftest              the log checks on made-up logs; no game, no VM
+#
+# A run, in order:
+#   1. the build: --dll (and --pdb), or the plan's `pr`: the newest successful build.yml run of the PR's head commit, its
+#      artifact downloaded with gh (--build starts one when there is none; a pull request from a fork is refused: its code is
+#      vetted, never built here, AGENTS.md);
+#   2. the rig: rigq.sh take <owner> (waits its turn; default owner runplan-<plan>), F4MP_RIG_OWNER exported;
+#   3. backup.sh save, and a hash list of each machine's Fallout4*.ini; the host's dev channel on (bDevChannel = true);
+#   4. the build on both machines (rigops.sh install: sha256 checked on each), both games started and joined in the plan's
+#      cell (rigops.sh start, join), rig_start (guard.sh: the lock, the tunnel, the game's own autosaves off);
+#   5. the plan's steps, each with its checks; each step's plugin log also checked for [E] lines, asserts and hangs (assert.sh
+#      log_check); both machines' crash logs compared at the start and the end;
+#   6. always, even after a failure or Ctrl-C: both games stopped, the release (default 0.29.10, from
+#      $STAGE/releases/<version>/F4Multiplayer-<version>.zip and its .pdb) put back on both machines and its hashes checked,
+#      backup.sh restore and check, the Fallout4*.ini hashes compared, the rig freed;
+#   7. the summary: the verdict, each step's count, the restore, and each failure with the log lines around it. The whole
+#      record is in the run folder ($STAGE/checks/plan-<name>-<time>): results.tsv, summary-full.txt (assert.sh's), each
+#      step's log window, and each `timeline` file (every line naming a reference, grouped by its id).
+# Exit code: 0 PASS, 1 FAIL, 2 the run could not start (said), 3 RIG (the rig, not the mod, stopped a check).
+RIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+EVAL="$RIG_DIR/planeval.awk"
+WHO_RE='^(host|vm)$'
+
+die() { echo "runplan: $*" >&2; exit 2; }
+
+# ---- reading a plan ----------------------------------------------------------------------------------------------------------------
+# tok <line>: TOK = its words. Blanks split words; '...' is one word, taken as it is ('' inside it is one ').
+tok() {
+	local s=$1 w="" q=0 have=0 c i
+	TOK=()
+	for ((i = 0; i < ${#s}; i++)); do
+		c=${s:i:1}
+		if ((q)); then
+			if [ "$c" = "'" ]; then if [ "${s:i+1:1}" = "'" ]; then w+="'"; i=$((i + 1)); else q=0; fi; else w+=$c; fi
+		elif [ "$c" = "'" ]; then q=1; have=1
+		elif [[ $c == [[:blank:]] ]]; then ((have)) && TOK+=("$w"); w=""; have=0
+		else w+=$c; have=1
+		fi
+	done
+	((q)) && return 1
+	((have)) && TOK+=("$w")
+	return 0
+}
+is_num() { [[ $1 =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
+is_op() { [[ $1 =~ ^(==|!=|<|<=|>|>=)$ ]]; }
+# re_ok <regex>: gawk can compile it
+re_ok() { RE="$1" awk 'BEGIN { x = ("" ~ ENVIRON["RE"]); exit 0 }' 2>/dev/null; }
+_who_ok() { [[ $1 =~ $WHO_RE || $1 == both ]]; }
+
+# check_words: "" when TOK (one plan line, label cut off) is a well-formed directive, else why not
+check_words() {
+	local d=${TOK[0]} n=${#TOK[@]} r
+	case "$d" in
+	title) [ $n -ge 2 ] || { echo "title wants text"; return; } ;;
+	pr) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[0-9]+$ ]] || { echo "pr wants a pull request number"; return; } ;;
+	cell | restore) [ $n = 2 ] || { echo "$d wants one word"; return; } ;;
+	timeline) [ $n = 3 ] && _who_ok "${TOK[1]}" || { echo "timeline wants <host|vm|both> <regex>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
+	step) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "step wants one name (letters, digits, . _ -)"; return; } ;;
+	final) [ $n = 1 ] || { echo "final takes nothing"; return; } ;;
+	dc) [ $n -ge 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "dc wants <host|vm> <command...>"; return; } ;;
+	need) [ $n -ge 4 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "need wants <host|vm> <command> <regex> [rejoin]"; return; }
+		re_ok "${TOK[3]}" || { echo "bad regex"; return; }; [ $n = 4 ] || [ "${TOK[4]}" = rejoin ] || { echo "need's last word can only be rejoin"; return; } ;;
+	run) [ $n -ge 2 ] && [ -f "$RIG_DIR/${TOK[1]}" ] || { echo "run wants a script under tools/rig (no such file: ${TOK[1]})"; return; } ;;
+	walk) [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout]"; return; } ;;
+	walkrel) [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius]"; return; } ;;
+	wait) [ $n = 2 ] && is_num "${TOK[1]}" || { echo "wait wants seconds"; return; } ;;
+	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
+	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
+	coc) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "coc wants <host|vm> <cell>"; return; } ;;
+	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
+	repeat) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[1-9][0-9]*$ ]] || { echo "repeat wants a count"; return; } ;;
+	endrepeat) [ $n = 1 ] || { echo "endrepeat takes nothing"; return; } ;;
+	expect) check_expect; return ;;
+	*) echo "unknown directive '$d'"; return ;;
+	esac
+}
+check_expect() {
+	local n=${#TOK[@]} w=${TOK[1]} m=${TOK[2]} i
+	case "$w" in
+	reply) [ $n = 3 ] && re_ok "${TOK[2]}" || echo "expect reply wants <regex>"; return ;;
+	exit) [ $n = 3 ] && [[ ${TOK[2]} =~ ^[0-9]+$ ]] || echo "expect exit wants a number"; return ;;
+	esac
+	_who_ok "$w" || { echo "expect wants host, vm, both, reply or exit (got '$w')"; return; }
+	case "$m" in
+	has | none | rising) [ $n = 4 ] || { echo "expect <who> $m wants one regex"; return; } ;;
+	count) [ $n = 6 ] && is_op "${TOK[4]}" && is_num "${TOK[5]}" || { echo "expect <who> count wants <regex> <op> <n>"; return; } ;;
+	order) [ $n -ge 5 ] || { echo "expect <who> order wants two regexes or more"; return; } ;;
+	before | quiet | each) [ $n = 5 ] || { echo "expect <who> $m wants two regexes"; return; } ;;
+	within) [ $n = 6 ] && is_num "${TOK[3]}" || { echo "expect <who> within wants <seconds> <regex> <regex>"; return; } ;;
+	spacing) [ $n = 6 ] && is_num "${TOK[4]}" && is_num "${TOK[5]}" || { echo "expect <who> spacing wants <regex> <min s> <max s>"; return; } ;;
+	counter) [ $n = 6 ] && [[ ${TOK[3]} =~ ^[A-Za-z][A-Za-z0-9]*(/[12])?$ ]] && is_op "${TOK[4]}" && is_num "${TOK[5]}" || { echo "expect <who> counter wants <name[/1|/2]> <op> <n>"; return; }; return ;;
+	*) echo "unknown check '$m'"; return ;;
+	esac
+	case "$m" in within) i=4;; *) i=3;; esac
+	for ((; i < n; i++)); do case "$m:$i" in count:4 | count:5 | spacing:4 | spacing:5) continue;; esac; re_ok "${TOK[i]}" || { echo "bad regex: ${TOK[i]}"; return; }; done
+}
+
+# plan_load <file>: PL_WORDS[i] (the words, split by \x1e, the label cut off), PL_LABEL[i], PL_AT[i] (file:line); repeat blocks
+# laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
+plan_load() {
+	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label
+	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=0.29.10; PLAN_TIMELINES=()
+	PLAN_NAME=$(basename "$f" .plan)
+	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
+	while IFS= read -r line || [ -n "$line" ]; do
+		ln=$((ln + 1)); line=${line%$'\r'}
+		[[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
+		tok "$line" || { echo "$f:$ln: a quote is not closed"; bad=1; continue; }
+		label=""
+		for ((k = 0; k < ${#TOK[@]}; k++)); do
+			if [ "${TOK[k]}" = "--" ]; then label="${TOK[*]:k+1}"; TOK=("${TOK[@]:0:k}"); break; fi
+		done
+		err=$(check_words)
+		[ -n "$err" ] && { echo "$f:$ln: $err"; bad=1; continue; }
+		case "${TOK[0]}" in
+		title | pr | cell | restore | timeline)
+			[ $steps = 0 ] || { echo "$f:$ln: ${TOK[0]} belongs before the first step"; bad=1; continue; }
+			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};;
+			timeline) PLAN_TIMELINES+=("${TOK[1]}"$'\x1e'"${TOK[2]}");; esac
+			continue ;;
+		step | final)
+			[ $final = 0 ] || { echo "$f:$ln: nothing may follow the final step"; bad=1; }
+			[ $inrep = 0 ] || { echo "$f:$ln: a step inside a repeat"; bad=1; }
+			steps=$((steps + 1)); [ "${TOK[0]}" = final ] && final=1 ;;
+		repeat) [ $inrep = 0 ] || { echo "$f:$ln: repeat inside a repeat"; bad=1; continue; }; [ $steps -gt 0 ] || { echo "$f:$ln: repeat before any step"; bad=1; continue; }
+			inrep=1; rep_n=${TOK[1]}; rep_from=${#PL_WORDS[@]}; continue ;;
+		endrepeat) [ $inrep = 1 ] || { echo "$f:$ln: endrepeat with no repeat"; bad=1; continue; }
+			inrep=0; t=${#PL_WORDS[@]}
+			for ((j = 2; j <= rep_n; j++)); do for ((i = rep_from; i < t; i++)); do PL_WORDS+=("${PL_WORDS[i]}"); PL_LABEL+=("${PL_LABEL[i]}"); PL_AT+=("${PL_AT[i]} (repeat $j)"); done; done
+			continue ;;
+		*) [ $steps -gt 0 ] || { echo "$f:$ln: '${TOK[0]}' before any step"; bad=1; continue; } ;;
+		esac
+		local IFS=$'\x1e'; PL_WORDS+=("${TOK[*]}"); unset IFS
+		PL_LABEL+=("$label"); PL_AT+=("$(basename "$f"):$ln")
+	done < "$f"
+	[ $inrep = 0 ] || { echo "$f: a repeat is never ended"; bad=1; }
+	[ $steps -gt 0 ] || { echo "$f: no steps"; bad=1; }
+	return $bad
+}
+words() { IFS=$'\x1e' read -r -a TOK <<<"$1"; }
+
+plan_print() {  # what --check says
+	local i ns=0 nc=0 na=0
+	echo "plan $PLAN_NAME: ${PLAN_TITLE:-(no title)}"
+	local b="none named (give --dll)"; [ -n "$PLAN_PR" ] && b="the CI build of PR #$PLAN_PR"
+	echo "  build: $b; cell $PLAN_CELL; restores $PLAN_RESTORE after"
+	for i in "${!PL_WORDS[@]}"; do
+		words "${PL_WORDS[i]}"
+		case "${TOK[0]}" in step | final) ns=$((ns + 1)); echo "  step ${TOK[1]:-final}";; expect) nc=$((nc + 1));; *) na=$((na + 1));; esac
+	done
+	echo "  $ns steps, $na actions, $nc checks${PLAN_TIMELINES:+, ${#PLAN_TIMELINES[@]} timeline(s)}"
+}
+
+# ---- the checks on a log window, with no game (selftest uses these too) ----------------------------------------------------------------
+# evalw <window file> <mode> <words after the mode...>: sets EV_OK (0/1), EV_WHY, EV_CTX (the CTX lines)
+evalw() {
+	local f=$1 m=$2 out; shift 2
+	local RE1="" RE2="" OP="" N="" LO="" HI="" RES=""
+	case "$m" in
+	has | none | rising | report) RE1=$1 ;;
+	count) RE1=$1; OP=$2; N=$3 ;;
+	order) local IFS=$'\x1f'; RES="$*"; unset IFS ;;
+	before | quiet | each) RE1=$1; RE2=$2 ;;
+	within) N=$1; RE1=$2; RE2=$3 ;;
+	spacing) RE1=$1; LO=$2; HI=$3 ;;
+	esac
+	out=$(MODE=$m RE1=$RE1 RE2=$RE2 OP=$OP N=$N LO=$LO HI=$HI RES=$RES awk -f "$EVAL" "$f" 2>&1)
+	EV_WHY=$(head -1 <<<"$out"); EV_CTX=$(grep '^CTX ' <<<"$out" | cut -c5-)
+	case "$EV_WHY" in PASS\ *) EV_OK=1; EV_WHY=${EV_WHY#PASS };; FAIL\ *) EV_OK=0; EV_WHY=${EV_WHY#FAIL };; *) EV_OK=0; EV_WHY="the check itself failed: $EV_WHY";; esac
+}
+
+selftest() {
+	local d ok=0 bad=0 f
+	d=$(mktemp -d)
+	cat > "$d/log" <<'EOF'
+[23:58:00.000] [1] [W] RemotePlayers: player 2 is near us and not shown: its 3D is faded out; asked the engine to build its 3D again (FF00108E cell=00000FEE 3D=true culled=false fade=0.00 scale=1.00 away=226 rebuilt=false)
+[23:58:00.900] [1] [I] RemotePlayers: player 2 stand-in FF00108E's rebuilt 3D came in (its tree and face node built again under the same root): root=1A2B, 900 ms after it was asked for
+[23:58:05.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: its 3D is faded out; placed again, fresh stand-ins this hour 1/10 (FF00108E cell=00000FEE away=226)
+[23:58:06.100] [1] [I] RemotePlayers: FF00108E, marked for deletion, is gone
+[23:58:20.000] [1] [W] RemotePlayers: player 2 is near us and not shown after 2 fresh stand-ins, the last one plain: its 3D is faded out; left as it is (FF0010A0 away=230)
+[23:59:20.000] [1] [W] RemotePlayers: player 2 is near us and still not shown 60 s after the last try: its 3D is faded out; a fresh stand-in again, retry 1 since it was left, fresh stand-ins this hour 2/10 (FF0010A0 away=230)
+[00:00:20.400] [1] [W] RemotePlayers: player 2 is near us and still not shown 60 s after the last try: its 3D is faded out; a fresh stand-in again, retry 2 since it was left, fresh stand-ins this hour 3/10 (FF0010B2 away=231)
+[00:00:21.000] [1] [I] Drop3D: stand-in FF0010A0 disabled on the main thread
+EOF
+	cat > "$d/bad" <<'EOF'
+[10:00:00.000] [1] [W] RemotePlayers: player 2 is near us and not shown: its 3D is faded out; asked the engine to build its 3D again (FF00200A away=100)
+[10:00:09.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: its 3D is faded out; placed again, fresh stand-ins this hour 4/10 (FF00200A away=100)
+[10:00:30.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: x; a fresh stand-in again, retry 1 since it was left, fresh stand-ins this hour 3/10 (FF00200B away=100)
+[10:00:31.000] [1] [W] RemotePlayers: player 2 is near us and not shown: x; asked the engine to build its 3D again (FF00200B away=100)
+[10:01:50.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: x; a fresh stand-in again, retry 2 since it was left, fresh stand-ins this hour 5/10 (FF00200C away=100)
+[10:01:51.000] [1] [I] Drop3D: stand-in FF00200A disabled ANOTHER THREAD (root only)
+EOF
+	: > "$d/empty"
+	# t <want 1|0> <file> <mode> <args...>
+	t() { local want=$1; shift; evalw "$d/$1" "${@:2}"; if [ "$EV_OK" = "$want" ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $2 on $1 gave $EV_OK ($EV_WHY), want $want"; fi; }
+	ASK='asked the engine to build its 3D again \((FF[0-9A-F]{6})'
+	IN="stand-in \\1's rebuilt 3D came in"
+	t 1 log has 'left as it is';                     t 0 bad has 'left as it is';            t 0 empty has 'x'
+	t 1 log none 'ANOTHER THREAD';                   t 0 bad none 'ANOTHER THREAD';          t 0 empty none 'ANOTHER THREAD'
+	t 1 log count 'retry [0-9]+' == 2;               t 0 log count 'retry [0-9]+' '>' 2;     t 1 bad count 'came in' == 0
+	t 1 log order 'asked the engine' 'rebuilt 3D came in' 'placed again' 'left as it is' 'retry 1' 'retry 2'
+	t 0 log order 'left as it is' 'asked the engine'
+	t 1 log before 'asked the engine' 'placed again'; t 0 bad before 'retry 1' 'placed again'
+	t 1 log within 2 "$ASK" "$IN";                   t 0 bad within 2 "$ASK" "$IN";          t 0 log within 0.5 "$ASK" "$IN"
+	t 1 log spacing 'retry [0-9]+ since' 59 61;      t 0 bad spacing 'retry [0-9]+ since' 59 61   # the second crosses midnight in the good one
+	t 0 log spacing 'left as it is' 0 99
+	t 1 log quiet 'retry [0-9]+ since' 'asked the engine'; t 0 bad quiet 'retry [0-9]+ since' 'asked the engine'
+	t 1 log rising 'fresh stand-ins this hour ([0-9]+)/'; t 0 bad rising 'fresh stand-ins this hour ([0-9]+)/'
+	t 1 log each 'placed again, fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone| disabled)'
+	t 0 log each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone| disabled)'   # FF0010B2 never ends
+	t 1 empty report 'x'
+	# the tokenizer and the plans
+	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
+	tok "expect host has 'open"; [ $? = 1 ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: an open quote was taken"; }
+	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
+	rm -rf "$d"
+	echo "runplan selftest: $ok ok, $bad bad"; [ $bad = 0 ]
+}
+
+case "$1" in
+selftest) selftest; exit $? ;;
+--check)
+	shift; [ $# -ge 1 ] || die "--check wants a plan"
+	rc=0; for p in "$@"; do if plan_load "$p"; then plan_print; else rc=2; fi; done; exit $rc ;;
+"" | -h | --help) sed -n '2,30p' "$0"; exit 2 ;;
+esac
+
+# ---- a run ------------------------------------------------------------------------------------------------------------------------------
+PLAN=$1; shift
+DLL=""; PDB=""; BUILD=0; OWNER=""; RESTORE=""
+while [ $# -gt 0 ]; do
+	case "$1" in --dll | --pdb | --owner | --restore) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --dll) DLL=$2; shift 2;; --pdb) PDB=$2; shift 2;; --owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;; *) die "unknown option $1";; esac
+done
+[ -f "$PLAN" ] || [ ! -f "$RIG_DIR/plans/$PLAN.plan" ] || PLAN="$RIG_DIR/plans/$PLAN.plan"
+plan_load "$PLAN" || die "the plan does not read (above)"
+RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
+[ -n "$DLL" ] || [ -n "$PLAN_PR" ] || die "no build: the plan names no pr, and no --dll was given"
+[ -z "$DLL" ] || [ -f "$DLL" ] || die "no such DLL: $DLL"
+
+. "$RIG_DIR/assert.sh"
+. "$RIG_DIR/crashlib.sh"
+. "$RIG_DIR/guard.sh"
+. "$RIG_DIR/rigops.sh"
+
+REL_DIR="$STAGE/releases/$RESTORE"; REL_ZIP="$REL_DIR/F4Multiplayer-$RESTORE.zip"
+REL_PDB=$(ls "$REL_DIR"/F4Multiplayer-"$RESTORE"*.pdb 2>/dev/null | head -1)
+[ -f "$REL_ZIP" ] || die "the release to put back is not in the stage: $REL_ZIP"
+[ -x "$STAGE/rigq.sh" ] || [ -f "$STAGE/rigq.sh" ] || die "no rigq.sh in $STAGE: the rig can't be taken"
+
+# the build ------------------------------------------------------------------------------------------------------------------------------
+BUILD_SAID=""
+get_build() {
+	local cross sha branch run dir t0
+	if [ -n "$DLL" ]; then
+		[ -n "$PDB" ] || { [ -f "${DLL%.dll}.pdb" ] && PDB=${DLL%.dll}.pdb; }
+		BUILD_SAID="local build $DLL"; return 0
+	fi
+	read -r cross sha branch < <(gh pr view "$PLAN_PR" --json isCrossRepository,headRefOid,headRefName -q '"\(.isCrossRepository) \(.headRefOid) \(.headRefName)"')
+	[ -n "$sha" ] || die "gh could not read PR #$PLAN_PR"
+	[ "$cross" = false ] || die "PR #$PLAN_PR comes from a fork: its code is vetted (vet.yml), never built with build.yml or run here before that (AGENTS.md). Give a vetted build with --dll"
+	run=$(gh run list --workflow build.yml --branch "$branch" --limit 40 --json databaseId,headSha,conclusion -q "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
+	if [ -z "$run" ]; then
+		[ "$BUILD" = 1 ] || die "no successful build of PR #$PLAN_PR's head ${sha:0:10}: run again with --build, or: gh workflow run build.yml -f ref=$sha"
+		t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+		gh workflow run build.yml -f ref="$sha" || die "gh could not start the build"
+		for i in $(seq 1 20); do sleep 6; run=$(gh run list --workflow build.yml --event workflow_dispatch --limit 10 --json databaseId,displayTitle,createdAt -q "[.[] | select(.displayTitle == \"Build $sha\" and .createdAt >= \"$t0\")][0].databaseId // empty"); [ -n "$run" ] && break; done
+		[ -n "$run" ] || die "the build started, but its run was not found"
+		echo "runplan: building ${sha:0:10} (run $run), about 20 minutes"
+		gh run watch "$run" --exit-status --interval 60 >/dev/null || die "the build failed: gh run view $run --log-failed"
+	fi
+	dir="$STAGE/builds/pr$PLAN_PR-${sha:0:10}"
+	[ -n "$(find "$dir" -name F4Multiplayer.dll 2>/dev/null | head -1)" ] || gh run download "$run" -D "$dir" >/dev/null || die "the build's artifact could not be downloaded (run $run; artifacts are kept 7 days: --build makes a new one)"
+	DLL=$(find "$dir" -name F4Multiplayer.dll | head -1); PDB=$(find "$dir" -name F4Multiplayer.pdb | head -1)
+	[ -f "$DLL" ] || die "run $run's artifact holds no F4Multiplayer.dll"
+	BUILD_SAID="PR #$PLAN_PR at ${sha:0:10} (CI run $run)"
+}
+get_build
+BUILD_SHA=$(sha256sum "$DLL" | cut -d' ' -f1)
+
+# the rig ---------------------------------------------------------------------------------------------------------------------------------
+bash "$STAGE/rigq.sh" take "$OWNER" || die "the rig could not be taken"
+export F4MP_RIG_OWNER=$OWNER
+LOCKED=1; STARTED=0; INSTALLED=0; BACKED=""; FINISHED=0; T_START=$SECONDS
+a_init "plan-$PLAN_NAME"
+trap 'record FAIL "run interrupted" "stopped by a signal before the end: the checks after it were not made"; exit 130' INT TERM
+trap finish EXIT
+mkdir -p "$A_OUT/ctx"; NOTES="$A_OUT/notes.txt"; : > "$NOTES"
+echo "runplan: $PLAN_NAME, $BUILD_SAID, DLL sha256 $BUILD_SHA" | tee "$A_OUT/build.txt"
+
+ini_hashes() {  # each machine's Fallout4*.ini, "who name sha256"
+	local f; for f in "$(dirname "$HOST_F4SE")"/Fallout4*.ini; do [ -f "$f" ] && echo "host $(basename "$f") $(sha_host "$f")"; done
+	vmssh "Get-ChildItem -LiteralPath '$(_vm_win "$(dirname "$VM_F4SE")")' -Filter 'Fallout4*.ini' | ForEach-Object { 'vm ' + \$_.Name + ' ' + (Get-FileHash -Algorithm SHA256 -LiteralPath \$_.FullName).Hash.ToLower() }"
+}
+
+# ---- the steps' actions ---------------------------------------------------------------------------------------------------------------
+declare -A WSTART WCUR RUN_SIZE RUN_FIRST
+STEP=""; STOPPED=""; LAST_REPLY=""; LAST_RC=""
+win() {  # win <who>: the step's window of that game's log now, to $A_OUT/win-<who>.txt (prints the path)
+	dc "$1" "log flush" >/dev/null
+	local f; f=$(log_delta_file "$1")
+	tail -n +"$((${WSTART[$1]:-0} + 1))" "$f" > "$A_OUT/win-$1.txt"; echo "$A_OUT/win-$1.txt"
+}
+_ctx_keep() {  # the failure's log lines to ctx/<n>.txt; echoes " [ctx n]" (counted from the files: it runs in a subshell)
+	[ -n "$EV_CTX" ] || return 0
+	local n; n=$(( $(ls "$A_OUT/ctx" | wc -l) + 1 )); sed "s/^/$1 /" <<<"$EV_CTX" > "$A_OUT/ctx/$n.txt"; echo " [ctx $n]"
+}
+_label() { [ -n "$2" ] && { echo "$2"; return; }; local s="$1"; [ ${#s} -gt 70 ] && s="${s:0:67}..."; echo "$s"; }
+check_log() {  # check_log <who> <label> <mode> <args...>
+	local who=$1 label=$2 m=$3; shift 3
+	local f; f=$(win "$who")
+	evalw "$f" "$m" "$@"
+	if [ "$EV_OK" = 1 ]; then pass "$who: $label" "$EV_WHY"; else fail_mod "$who: $label" "$EV_WHY$(_ctx_keep "$who")"; fi
+}
+check_counter() {  # check_counter <who> <label> <name[/k]> <op> <n>
+	local who=$1 label=$2 name=${3%%/*} k="" v; [[ $3 == */* ]] && k=${3#*/}
+	ns "$who"; v=$(nsf "$who" "$name"); [ -n "$k" ] && v=$(part "$v" "$k")
+	echo "${NS[$who]}" > "$A_OUT/netstatus-$who-$STEP.txt"
+	if [ -z "$v" ]; then fail "$who: $label" "no $name= in net status (some counters print only once the friend has moved this session)"; return; fi
+	if ! is_num "$v"; then fail "$who: $label" "$name=$v is no number"; return; fi
+	if awk -v a="$v" -v b="$5" "BEGIN{exit !(a $4 b)}"; then pass "$who: $label" "$name=$v"; else fail "$who: $label" "$name=$v, want $4 $5"; fi
+}
+_pos() { local p; p=$(dc "$1" pos); echo "$(field "$p" x) $(field "$p" y)"; }
+walk_to() {  # walk_to <who> <x> <y> [speed] [radius] [timeout]: walkto.sh; when stuck, a side step of 500 units and on again (twice)
+	local who=$1 x=$2 y=$3 sp=${4:-1} r=${5:-60} to=${6:-120} side out
+	for side in 0 1 -1; do
+		if [ "$side" != 0 ]; then
+			out=$(awk -v a="$(_pos "$who")" -v x="$x" -v y="$y" -v s="$side" 'BEGIN{split(a,p," "); dx=x-p[1]; dy=y-p[2]; l=sqrt(dx*dx+dy*dy); if (l<1) l=1; printf "%d %d", p[1]-dy/l*500*s, p[2]+dx/l*500*s}')
+			bash "$RIG_DIR/walkto.sh" "$who" $out "$sp" 80 60 >/dev/null 2>&1
+		fi
+		if bash "$RIG_DIR/walkto.sh" "$who" "$x" "$y" "$sp" "$r" "$to" > "$A_OUT/walk.txt" 2>&1; then dc "$who" "pad unplug" >/dev/null; return 0; fi
+	done
+	dc "$who" "pad unplug" >/dev/null; return 1
+}
+stop_step() { STOPPED=$1; echo "  (the rest of step $STEP is not run: $1)"; }
+step_close() {
+	[ -n "$STEP" ] || return 0
+	[ "$STEP" = final ] && return 0   # its lines were each step's, already checked there
+	local w; for w in host vm; do log_check "$w" "$STEP"; cp -f "$A_OUT/logdelta-$w.txt" "$A_OUT/step-$STEP-$w.log" 2>/dev/null; done   # each step's lines kept: the next step fetches over logdelta
+}
+step_open() {  # step_open <name> [final]
+	step_close; STEP=$1; STOPPED=""; section "$1"
+	WSTART[host]=0; WSTART[vm]=0; WCUR[host]=0; WCUR[vm]=0
+	if [ "$2" = final ]; then MARK_SIZE[host]=${RUN_SIZE[host]}; MARK_FIRST[host]=${RUN_FIRST[host]}; MARK_SIZE[vm]=${RUN_SIZE[vm]}; MARK_FIRST[vm]=${RUN_FIRST[vm]}
+	else dc host "log flush" >/dev/null; dc vm "log flush" >/dev/null; log_mark host; log_mark vm; fi
+}
+
+do_line() {  # one plan line, the words in TOK, its label in $1, where it is in $2
+	local lab=$1 at=$2 d=${TOK[0]} who=${TOK[1]} w f i t got
+	case "$d" in
+	step) step_open "${TOK[1]}"; return ;;
+	final) step_open final final; return ;;
+	esac
+	if [ -n "$STOPPED" ]; then echo "$STEP $at" >> "$A_OUT/skipped.txt"; return; fi
+	case "$d" in
+	dc) LAST_REPLY=$(dc "$who" "${TOK[*]:2}"); echo "  $who> ${TOK[*]:2}: ${LAST_REPLY:0:160}" ;;
+	need)
+		got=$(dc "$who" "${TOK[2]}")
+		if ! [[ $got =~ ${TOK[3]} ]] && [ "${TOK[4]}" = rejoin ]; then
+			echo "  need: '${TOK[2]}' said '${got:0:120}'; the VM joins again"
+			{ _restart_one vm && _load vm "$PLAN_CELL" && ops_vm_join; } >> "$A_OUT/rejoin.txt" 2>&1; sleep 10
+			got=$(dc "$who" "${TOK[2]}")
+		fi
+		if [[ $got =~ ${TOK[3]} ]]; then pass "$who: $(_label "need ${TOK[2]}" "$lab")" "${got:0:160}"
+		else setup_fault "$who: $(_label "need ${TOK[2]}" "$lab")" "'${TOK[2]}' said '${got:0:160}', not /${TOK[3]}/"; stop_step "a need was not met"; fi ;;
+	run)
+		f="$A_OUT/run-$STEP-$(date +%H%M%S).txt"; echo "  run ${TOK[*]:1}"
+		bash "$RIG_DIR/${TOK[1]}" "${TOK[@]:2}" > "$f" 2>&1; LAST_RC=$?; tail -2 "$f" | sed 's/^/    /' ;;
+	walk | walkrel)
+		if [ "$d" = walkrel ]; then
+			got=$(awk -v a="$(_pos "${TOK[2]}")" -v d="${TOK[3]}" -v b="${TOK[4]}" 'BEGIN{split(a,p," "); if (p[1]=="") exit; r=b*3.14159265/180; printf "%d %d", p[1]+sin(r)*d, p[2]+cos(r)*d}')
+			[ -n "$got" ] || { setup_fault "$who: $(_label "walkrel" "$lab")" "${TOK[2]}'s position could not be read"; stop_step "a walk could not start"; return; }
+			set -- $got "1" "${TOK[5]:-60}"
+		else set -- "${TOK[2]}" "${TOK[3]}" "${TOK[4]}" "${TOK[5]}" "${TOK[6]}"; fi
+		echo "  $who walks to $1 $2"
+		if ! walk_to "$who" "$@"; then setup_fault "$who: $(_label "walk to $1 $2" "$lab")" "never arrived: $(tail -1 "$A_OUT/walk.txt")"; stop_step "a walk did not arrive"; fi ;;
+	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
+	waitfor)
+		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"
+		while :; do
+			f=$(win "$who"); i=$(RE="${TOK[2]}" awk -v from="${WCUR[$who]}" 'NR > from && $0 ~ ENVIRON["RE"] { print NR; exit }' "$f")
+			[ -n "$i" ] && { WCUR[$who]=$i; pass "$who: $(_label "waitfor ${TOK[2]}" "$lab")" "$(sed -n "${i}p" "$f" | cut -c1-14)"; break; }
+			[ $SECONDS -lt $t ] || { EV_CTX=$(tail -3 "$f"); fail_mod "$who: $(_label "waitfor ${TOK[2]}" "$lab")" "no such line in ${TOK[3]} s$(_ctx_keep "$who")"; stop_step "what it waited for never came"; break; }
+			if [ "$who" = host ]; then sleep 1; else sleep 3; fi   # the host's log is a local file; the VM's comes over scp
+		done ;;
+	window)
+		if [ "${TOK[2]}" = reset ]; then WSTART[$who]=0; WCUR[$who]=0; return; fi
+		f=$(win "$who"); i=$(RE="${TOK[3]}" awk '$0 ~ ENVIRON["RE"] { print NR; exit }' "$f")
+		if [ -n "$i" ]; then WSTART[$who]=$((${WSTART[$who]} + i)); WCUR[$who]=0
+		else EV_CTX=$(tail -3 "$f"); fail_mod "$who: $(_label "window after ${TOK[3]}" "$lab")" "no such line, so the checks that follow read nothing$(_ctx_keep "$who")"; WSTART[$who]=999999999; fi ;;
+	coc)
+		dc "$who" "console coc ${TOK[2]}" >/dev/null; sleep 6
+		wait_ingame "$who" 60 || { setup_fault "$who: coc ${TOK[2]}" "not in the game 120 s after"; stop_step "coc"; } ;;
+	report)
+		for w in $( [ "$who" = both ] && echo host vm || echo "$who"); do
+			evalw "$(win "$w")" report "${TOK[2]}"; echo "$STEP: $w $(_label "${TOK[2]}" "$lab"): $EV_WHY" >> "$NOTES"
+			[ -n "$EV_CTX" ] && sed "s/^/    $w /" <<<"$EV_CTX" >> "$NOTES"
+		done ;;
+	expect)
+		case "$who" in
+		reply) if [[ $LAST_REPLY =~ ${TOK[2]} ]]; then pass "$(_label "reply /${TOK[2]}/" "$lab")" "${LAST_REPLY:0:120}"; else fail "$(_label "reply /${TOK[2]}/" "$lab")" "got '${LAST_REPLY:0:160}'"; fi; return ;;
+		exit) if [ "$LAST_RC" = "${TOK[2]}" ]; then pass "$(_label "exit ${TOK[2]}" "$lab")" "exit $LAST_RC"; else fail_mod "$(_label "exit ${TOK[2]}" "$lab")" "exit ${LAST_RC:-none}"; fi; return ;;
+		esac
+		for w in $( [ "$who" = both ] && echo host vm || echo "$who"); do
+			if [ "${TOK[2]}" = counter ]; then check_counter "$w" "$(_label "counter ${TOK[*]:3}" "$lab")" "${TOK[3]}" "${TOK[4]}" "${TOK[5]}"
+			else check_log "$w" "$(_label "${TOK[2]} ${TOK[*]:3}" "$lab")" "${TOK[2]}" "${TOK[@]:3}"; fi
+		done ;;
+	esac
+}
+
+timelines() {  # each `timeline <who> <regex>`: the run's lines matching it, grouped by every FFxxxxxx id they name
+	local e who re w f
+	for e in "${PLAN_TIMELINES[@]}"; do
+		who=${e%%$'\x1e'*}; re=${e#*$'\x1e'}
+		for w in $( [ "$who" = both ] && echo host vm || echo "$who"); do
+			MARK_SIZE[$w]=${RUN_SIZE[$w]}; MARK_FIRST[$w]=${RUN_FIRST[$w]}; f=$(log_delta_file "$w")
+			RE=$re awk '$0 ~ ENVIRON["RE"] { s = $0; while (match(s, /FF[0-9A-F]{6}/)) { id = substr(s, RSTART, 8); if (!(id SUBSEP NR in seen)) { seen[id, NR]; L[id] = L[id] $0 "\n"; c[id]++ } s = substr(s, RSTART + 8) } }
+				END { for (id in c) printf "== %s (%d lines)\n%s\n", id, c[id], L[id] }' "$f" > "$A_OUT/timeline-$w.txt"
+		done
+	done
+}
+
+# ---- the end: always ------------------------------------------------------------------------------------------------------------------
+finish() {
+	local rc=$? x d h v want wantp f
+	[ "$FINISHED" = 1 ] && return; FINISHED=1
+	trap - INT TERM
+	[ "$STARTED" = 1 ] && { step_close; STEP=""; }
+	if [ -n "$A_OUT" ] && [ "$INSTALLED" = 1 ]; then
+		section "end"
+		[ "$STARTED" = 1 ] && timelines
+		x=$( { crash_names "$(crash_new "$CR_H0" "$(crash_list_host)")" | sed 's/^/host /'; crash_names "$(crash_new "$CR_V0" "$(crash_list_vm)")" | sed 's/^/vm /'; } | paste -sd' ' -)
+		if [ -n "$x" ]; then fail_mod "no crash" "new crash logs: $x"; else pass "no crash" "no new crash log on either machine"; fi
+	fi
+	if [ -n "$A_OUT" ]; then
+		section "put back"
+		if [ "$INSTALLED" = 1 ]; then
+			d="$A_OUT/restore-$RESTORE"; mkdir -p "$d"
+			/c/Windows/System32/tar.exe -xf "$(cygpath -w "$REL_ZIP")" -C "$(cygpath -w "$d")" 2>/dev/null
+			x=$(find "$d" -path '*F4SE/Plugins/F4Multiplayer.dll' 2>/dev/null | head -1); [ -n "$x" ] && d=${x%/F4SE/Plugins/F4Multiplayer.dll}   # the zip's Data layout, at whatever depth
+			want=$(sha_host "$d/F4SE/Plugins/F4Multiplayer.dll")
+			ops_installdir "$d" > "$A_OUT/restore.txt" 2>&1
+			[ -n "$REL_PDB" ] && _put "$REL_PDB" F4SE/Plugins/F4Multiplayer.pdb >> "$A_OUT/restore.txt" 2>&1
+			h=$(sha_host "$HOST_PLUGINS/F4Multiplayer.dll"); v=$(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")")
+			if [ -n "$want" ] && [ "$h" = "$want" ] && [ "$v" = "$want" ]; then pass "restore $RESTORE DLL" "${want:0:16} on both"; RESTORE_SAID="$RESTORE DLL ${want:0:12} on both"
+			else fail_mod "restore $RESTORE DLL" "want ${want:-?} host ${h:-none} vm ${v:-none} (restore.txt)"; RESTORE_SAID="$RESTORE NOT put back"; fi
+			if [ -n "$REL_PDB" ]; then
+				wantp=$(sha_host "$REL_PDB"); h=$(sha_host "$HOST_PLUGINS/F4Multiplayer.pdb"); v=$(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.pdb")")
+				if [ "$h" = "$wantp" ] && [ "$v" = "$wantp" ]; then pass "restore $RESTORE PDB" "${wantp:0:16} on both"; else fail_mod "restore $RESTORE PDB" "want $wantp host ${h:-none} vm ${v:-none}"; fi
+			else warn "restore $RESTORE PDB" "no F4Multiplayer-$RESTORE*.pdb in $REL_DIR: the tested build's PDB is left beside the release's DLL"; fi
+		else ops_stop > /dev/null 2>&1; fi
+		if [ -n "$BACKED" ]; then
+			ops_stop > /dev/null 2>&1
+			(cd "$RIG_DIR" && bash backup.sh restore "$BACKED") > "$A_OUT/backup-restore.txt" 2>&1 && pass "backup restore" "$BACKED" || fail_mod "backup restore" "see backup-restore.txt"
+			(cd "$RIG_DIR" && bash backup.sh check "$BACKED") > "$A_OUT/backup-check.txt" 2>&1 && pass "backup check" "nothing changed or missing" || fail_mod "backup check" "$(grep -iE 'changed|missing' "$A_OUT/backup-check.txt" | head -2 | tr '\n' ' ')(backup-check.txt)"
+			ini_hashes > "$A_OUT/inis-after.txt" 2>/dev/null
+			if diff -q "$A_OUT/inis-before.txt" "$A_OUT/inis-after.txt" >/dev/null; then pass "Fallout4 inis" "$(wc -l < "$A_OUT/inis-after.txt") files as before"
+			else fail_mod "Fallout4 inis" "changed: $(diff "$A_OUT/inis-before.txt" "$A_OUT/inis-after.txt" | grep '^>' | cut -d' ' -f2-3 | tr '\n' ' ')"; fi
+		fi
+	fi
+	[ "$LOCKED" = 1 ] && bash "$STAGE/rigq.sh" free "$OWNER" > /dev/null 2>&1 && FREED="rig freed"
+	[ -n "$A_OUT" ] && summary
+	exit "${VERDICT_RC:-$rc}"
+}
+
+summary() {
+	local full="$A_OUT/summary-full.txt" verdict code r s line np nf c
+	( a_summary ) > "$full" 2>&1; code=$?
+	verdict=$(grep -oE 'VERDICT:? *[A-Z]+' "$full" | tail -1 | grep -oE '[A-Z]+$')
+	[ -n "$verdict" ] || { [ $code = 0 ] && verdict=PASS || verdict=FAIL; }
+	case "$verdict" in PASS) VERDICT_RC=0;; RIG) VERDICT_RC=3;; *) VERDICT_RC=1;; esac
+	r=$A_RESULTS
+	{
+		echo "== runplan $PLAN_NAME: ${PLAN_TITLE:0:90}"
+		echo "build: $BUILD_SAID, DLL ${BUILD_SHA:0:12}"
+		echo "VERDICT: $verdict   ($(awk -F'\t' '{c[$1]++} END{printf "%d pass, %d fail, %d rig, %d warn", c["PASS"], c["FAIL"], c["RIG"]+c["RIGFAULT"], c["WARN"]}' "$r")) in $(( (SECONDS - T_START) / 60 )) min"
+		echo "steps: $(awk -F'\t' '$2 != "" && $2 != "put back" { s=$2; if (!(s in seen)) { seen[s]=1; o[++n]=s } t[s]++; if ($1=="FAIL") f[s]++; if ($1 ~ /^RIG/) g[s]++ }
+			END { for (i=1;i<=n;i++) { s=o[i]; printf "%s%s %s", (i>1?" · ":""), s, (f[s] ? "FAIL " f[s] "/" t[s] : g[s] ? "RIG " g[s] "/" t[s] : "ok " t[s]) } }' "$r")"
+		echo "put back: ${RESTORE_SAID:-nothing installed}; $(awk -F'\t' '$2=="put back" && $3 ~ /^(backup|Fallout4)/ { printf "%s %s · ", $3, $1 }' "$r")${FREED:-rig NOT freed: bash \$STAGE/rigq.sh free $OWNER}"
+		[ -s "$A_OUT/skipped.txt" ] && echo "not run: $(wc -l < "$A_OUT/skipped.txt") plan line(s) after a stop (skipped.txt)"
+		# the failures: those with log lines first (a plan's check, an [E] line), at most 6, the log lines of the first 3
+		awk -F'\t' -v OFS='\t' '$1 ~ /^(FAIL|RIG|RIGFAULT)$/ { print (($4 ~ /\[ctx [0-9]+\]|text in .*logdelta-/) ? 0 : 1), NR, $0 }' "$r" | sort -t$'\t' -k1,1n -k2,2n | cut -f3- > "$A_OUT/failures.tsv"
+		n=0; k=0
+		while IFS=$'\t' read -r s sec name why; do
+			n=$((n + 1)); [ $n -le 6 ] || continue
+			echo "$s $sec / $name: ${why:0:170}" | sed -E "s/ \[ctx [0-9]+\]//; s#$A_OUT/##g; s#logdelta-(host|vm)\.txt#step-$sec-\1.log#"
+			[ $k -lt 3 ] || continue
+			c=$(grep -oE '\[ctx [0-9]+\]' <<<"$why" | grep -oE '[0-9]+')
+			if [ -n "$c" ]; then k=$((k + 1)); head -3 "$A_OUT/ctx/$c.txt" | cut -c1-190 | sed 's/^/    /'
+			elif [[ $why =~ logdelta-(host|vm)\.txt ]] && [ -f "$A_OUT/step-$sec-${BASH_REMATCH[1]}.log" ]; then
+				k=$((k + 1)); grep -E '^\[[^]]*\] \[[^]]*\] \[E\] ' "$A_OUT/step-$sec-${BASH_REMATCH[1]}.log" | head -2 | cut -c1-190 | sed "s/^/    ${BASH_REMATCH[1]} /"
+			fi
+		done < "$A_OUT/failures.tsv"
+		[ $n -gt 6 ] && echo "... and $((n - 6)) more (results.tsv)"
+		[ -s "$NOTES" ] && { echo "notes:"; grep -v '^    ' "$NOTES" | head -4 | cut -c1-180 | sed 's/^/  /'; }
+		echo "folder: $A_OUT (results.tsv, summary-full.txt, notes.txt$( ls "$A_OUT"/timeline-*.txt >/dev/null 2>&1 && echo ", timeline-*.txt"))"
+	} | tee "$A_OUT/summary.txt"
+}
+
+# ---- go ------------------------------------------------------------------------------------------------------------------------------------
+BACKED="plan-$PLAN_NAME-$(date +%Y%m%d-%H%M%S)"
+(cd "$RIG_DIR" && bash backup.sh save "$BACKED") > "$A_OUT/backup-save.txt" 2>&1 || { BACKED_FAILED=1; }
+if [ -n "$BACKED_FAILED" ]; then BACKED=""; rig_fault setup "backup save" "backup.sh save failed (backup-save.txt): nothing was changed"; exit 3; fi
+ini_hashes > "$A_OUT/inis-before.txt" 2>/dev/null
+if ! grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*true' "$HOST_INI"; then
+	grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=' "$HOST_INI" || { rig_fault setup "dev channel" "the host's F4Multiplayer.ini has no bDevChannel line to turn on"; exit 3; }
+	sed -i -E 's/^([[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*).*/\1true/I' "$HOST_INI"   # backup.sh restore puts the file back byte for byte
+fi
+CR_H0=$(crash_list_host); CR_V0=$(crash_list_vm)
+
+section "install"
+INSTALLED=1
+if ops_install "$DLL" "$PDB" > "$A_OUT/install.txt" 2>&1; then pass "install" "$(grep -c . "$A_OUT/install.txt") lines; ${BUILD_SHA:0:16} on both"
+else rig_fault setup "install" "$(grep -E 'MISMATCH|failed|no such' "$A_OUT/install.txt" | head -1)"; exit 3; fi
+ops_start > "$A_OUT/start.txt" 2>&1 || { rig_fault setup "start" "$(tail -1 "$A_OUT/start.txt")"; exit 3; }
+ops_join "$PLAN_CELL" > "$A_OUT/join.txt" 2>&1 || { rig_fault setup "join" "$(tail -1 "$A_OUT/join.txt")"; exit 3; }
+pass "start and join" "both in $PLAN_CELL, joined"
+rig_start || { rig_fault setup "rig_start" "the guard, the tunnel or the autosaves (above)"; exit 3; }
+dc host "log flush" >/dev/null; dc vm "log flush" >/dev/null
+log_mark host; log_mark vm
+RUN_SIZE[host]=${MARK_SIZE[host]}; RUN_FIRST[host]=${MARK_FIRST[host]}; RUN_SIZE[vm]=${MARK_SIZE[vm]}; RUN_FIRST[vm]=${MARK_FIRST[vm]}
+STARTED=1
+
+for i in "${!PL_WORDS[@]}"; do words "${PL_WORDS[i]}"; do_line "${PL_LABEL[i]}" "${PL_AT[i]}"; done
+exit 0   # finish (the EXIT trap) closes the last step, puts everything back and prints the summary
