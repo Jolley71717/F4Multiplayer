@@ -373,6 +373,8 @@ TEST("stand-in move: the move-finish sink is hooked only when its code is as 1.1
 	}
 	// Too few bytes read: refused.
 	CHECK(!Code::AsRead(std::span<const std::uint8_t>{ Code::SINK_HEAD.data(), 10 }, call, site, write, Code::WRITE_BACK_HEAD));
+}
+
 TEST("stand-in move: a puppet riding an actor is held whole in every held mode, so it never drops under its seat in flight")
 {
 	using StandInMove::Mode;
