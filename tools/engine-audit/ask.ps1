@@ -40,7 +40,8 @@ if ($Name) {
 	$line = "call `"$headless`" `"$Project`" fo4full -process Fallout4.exe -noanalysis -scriptPath `"$PSScriptRoot`" -postScript NameGame.java `"$Repo`" $binShort `"$CommonLib`""
 } else {
 	if (-not $Question) { throw 'ask: who|calls|text|dec|fn <target>, or -Name' }
-	$q = ($Question | ForEach-Object { "`"$_`"" }) -join ' '
+	# cmd expands %...% even in quotes: doubled, it is a plain %
+	$q = ($Question | ForEach-Object { "`"$($_ -replace '%', '%%')`"" }) -join ' '
 	$line = "call `"$headless`" `"$Project`" fo4full -process Fallout4.exe -noanalysis -readOnly -scriptPath `"$PSScriptRoot`" -postScript Ask.java $binShort `"$answer`" $q"
 }
 $bat = Join-Path $work 'run.cmd'
