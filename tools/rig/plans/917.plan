@@ -10,7 +10,7 @@
 title  Stand-ins: no endless replacing of a faded friend, no disable while a rebuild loads
 pr     917
 cell   SanctuaryExt
-restore 0.29.10
+restore latest
 timeline both 'RemotePlayers|Drop3D|SaveFlush|SaveGuard|DeferredDelete'
 
 # ---- 1. forced cull: the steps' order (the repro's own REPRO verdict is wrong here: the lines decide) -----------------------------
