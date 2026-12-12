@@ -597,6 +597,39 @@ TEST("form translate: a Far Harbor radiant's start goes between games that load 
 	CHECK(!After(Encode(RadiantStage{ 0, 0x0100EB51, 3, 7, 10 }, MT::kRadiantStage), without, Way::kToLocal));
 }
 
+TEST("form translate: a cache job's enemy faction is named by the session's load order, and one the other side lacks goes as none")
+{
+	using MT = Protocol::MessageType;
+	using namespace Protocol;
+	// Ours: Nuka-World is load index 02 and Far Harbor 03. The session's: Nuka-World 04, no Far Harbor.
+	const FormIds::Mapper both(Protocol::ComparedLoadOrder({ "Fallout4.esm", "A.esp", "DLCNukaWorld.esm", "DLCCoast.esm" }, {}),
+		Protocol::ComparedLoadOrder({ "Fallout4.esm", "B.esp", "C.esp", "D.esp", "DLCNukaWorld.esm" }, {}));
+	constexpr std::uint32_t QUEST = 0x0201B170;  // DLC04_RQ_StealCache
+	constexpr std::uint32_t SESSION_QUEST = 0x0401B170;
+	constexpr std::uint32_t GANG = 0x02012345;  // a faction of the add-on
+	constexpr std::uint32_t SESSION_GANG = 0x04012345;
+	constexpr std::uint32_t BASE_FACTION = 0x0001B5A1;  // Fallout4.esm's: the same in every game
+	for (const auto [ours, session] : { std::pair{ GANG, SESSION_GANG }, std::pair{ BASE_FACTION, BASE_FACTION } }) {
+		const RadiantStart start{ 3, QUEST, 7, {}, { 0, 10 }, 0, ours };
+		const auto         toSession = After(Encode(start, MT::kReportRadiantStart), both, Way::kToSession);
+		REQUIRE(toSession);
+		const auto sent = DecodeRadiantStart(*toSession);
+		REQUIRE(sent);
+		CHECK(sent->quest == SESSION_QUEST);
+		CHECK(sent->enemyFaction == session);
+		const auto toLocal = After(Encode(*sent, MT::kRadiantStarted), both, Way::kToLocal);
+		REQUIRE(toLocal);
+		CHECK(*DecodeRadiantStart(*toLocal) == start);
+	}
+	// A faction of Far Harbor, which the session lacks: the run goes on with none (the receiver keeps its own roll).
+	const auto toSession = After(Encode(RadiantStart{ 3, QUEST, 7, {}, { 0, 10 }, 0, 0x03001234 }, MT::kReportRadiantStart), both, Way::kToSession);
+	REQUIRE(toSession);
+	const auto sent = DecodeRadiantStart(*toSession);
+	REQUIRE(sent);
+	CHECK(sent->quest == SESSION_QUEST);
+	CHECK(sent->enemyFaction == 0u);
+}
+
 TEST("form translate: a question about an attack quest the other side lacks goes with no quest; any later phase of it is dropped")
 {
 	using Protocol::AttackOutcome;

@@ -1916,7 +1916,8 @@ TEST("radiants: the add-ons' radiants are named by their file and form ID there,
 	CHECK(Find(2, 0x00EB51) == nullptr);
 	CHECK(ShareOf(0, 0x00EB51) == Share::kNotRadiant);
 	CHECK(Find(0, 0x019088) == nullptr);
-	CHECK(Find(3, 0x01B170) == nullptr);  // DLC04_RQ_StealCache: kept in PER_GAME
+	CHECK(Find(3, 0x01B170) != nullptr);  // DLC04_RQ_StealCache: Nuka-World's
+	CHECK(Find(0, 0x01B170) == nullptr);
 	CHECK(Find(0, 0x017F46) == nullptr);  // DLC04_RQ_KillRivalBoss is Nuka-World's
 	CHECK(Find(3, 0x026340) == nullptr);  // Saugus Ironworks is Fallout4.esm's
 	CHECK(Find(0, 0x11B36E) != nullptr);  // MinRecruit00
@@ -1978,14 +1979,14 @@ TEST("radiants: Nuka-World's gang jobs on one person are shared by their run, a 
 		CHECK(!Replaces(*entry, false, false, true));
 		CHECK(!Replaces(quest, false, false, false));  // the runtime-ID rule is Fallout4.esm's
 	}
-	CHECK(std::size(RAIDER_JOBS) == 4);
+	CHECK(std::size(RAIDER_JOBS) == 6);
 	for (const auto& job : RAIDER_JOBS) {
 		const auto entry = Find(job.file, job.quest);
 		REQUIRE(entry != nullptr);
 		CHECK(entry->editorId.starts_with("DLC04_RQ_"));
 	}
-	// The cache jobs and the raids are no radiants of this file's: each player's own (QuestFilter::PER_GAME).
-	for (const auto quest : { 0x01B170u, 0x02191Cu, 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
+	// The raids are no radiants of this file's: each player's own (QuestFilter::PER_GAME).
+	for (const auto quest : { 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
 		CHECK(Find(RAIDER_FILE, quest) == nullptr);
 		CHECK(!IsRaiderJob(RAIDER_FILE, quest));
 	}
@@ -2081,21 +2082,29 @@ TEST("radiants: our Minutemen job sent before its script knew how it was given i
 	CHECK((sent.Due(t0) == std::vector<std::uint32_t>{ MIN_OWNED01 }));
 }
 
-TEST("radiants: how the job was given is the last byte of a run's start, and a start without it or with a bit unknown is refused")
+TEST("radiants: how the job was given and a cache job's enemy faction end a run's start, and a start without them or with a bit unknown is refused")
 {
 	using MT = Protocol::MessageType;
 	const Protocol::RadiantStart start{ 2, MIN_RECRUIT01, 7, { { 20, 0, TENPINES_WORKSHOP } }, { 10 }, Protocol::RADIANT_INTRO_PRESTON };
+	constexpr std::size_t        FACTION_BYTES = 4;  // the enemy faction after the intro (since 1.0)
 	for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 		auto       packet = Protocol::Encode(start, type);
 		const auto back = Protocol::DecodeRadiantStart(packet);
 		REQUIRE(back.has_value());
 		CHECK((*back == start));
 		CHECK(back->intro == Protocol::RADIANT_INTRO_PRESTON);
-		REQUIRE(!packet.empty());
-		CHECK(packet.back() == Protocol::RADIANT_INTRO_PRESTON);
-		packet.back() = Protocol::RADIANT_INTRO_MASK;
+		CHECK(back->enemyFaction == 0);
+		REQUIRE(packet.size() > FACTION_BYTES);
+		auto& intro = packet[packet.size() - FACTION_BYTES - 1];
+		CHECK(intro == Protocol::RADIANT_INTRO_PRESTON);
+		intro = Protocol::RADIANT_INTRO_MASK;
 		CHECK(Protocol::DecodeRadiantStart(packet).has_value());
-		packet.back() = 4;  // no such way
+		intro = 4;  // no such way
+		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
+		intro = Protocol::RADIANT_INTRO_PRESTON;
+		for (std::size_t i = 0; i < FACTION_BYTES; ++i) {
+			packet.pop_back();  // a 0.x start, without the faction
+		}
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
 		packet.pop_back();  // protocol 77's start
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
@@ -2104,6 +2113,22 @@ TEST("radiants: how the job was given is the last byte of a run's start, and a s
 	const auto plain = Protocol::DecodeRadiantStart(Protocol::Encode(Protocol::RadiantStart{ 2, RRR03, 7, {}, {} }, MT::kRadiantStarted));
 	REQUIRE(plain.has_value());
 	CHECK(plain->intro == 0);
+	CHECK(plain->enemyFaction == 0);
+	// A cache job's enemy faction: a plugin's form, never the player or a form made at runtime.
+	Protocol::RadiantStart cache{ 2, 0x0401B170, 7, {}, { 0, 10 }, 0, 0x0001B5A1 };
+	const auto             withFaction = Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted));
+	REQUIRE(withFaction.has_value());
+	CHECK(withFaction->enemyFaction == 0x0001B5A1u);
+	for (const auto bad : { Protocol::PLAYER_REF_ID, 0xFF000801u }) {
+		cache.enemyFaction = bad;
+		CHECK(!Protocol::DecodeRadiantStart(Protocol::Encode(cache, MT::kRadiantStarted)).has_value());
+	}
+	// A run sent again with the faction read since keeps it; one sent without keeps the first's.
+	Protocol::RadiantStart pending{ 2, 0x0401B170, 7, {}, { 0 } };
+	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 10 }, 0, 0x0001B5A1 }));
+	CHECK(pending.enemyFaction == 0x0001B5A1u);
+	CHECK(Supersedes(pending, Protocol::RadiantStart{ 2, 0x0401B170, 7, {}, { 11 } }));
+	CHECK(pending.enemyFaction == 0x0001B5A1u);
 }
 
 TEST("radiants: a run's start sent again keeps how the job was given from both sends")
@@ -3130,4 +3155,777 @@ TEST("radiants: a friend's run whose settlement a job of ours holds here: only a
 	CHECK(!ReservationBlocks(0x000002));
 	CHECK(!ReservationBlocks(0x000200));
 	CHECK(!ReservationBlocks(0x001002));
+}
+
+TEST("radiants: Nuka-World's cache jobs are a raider's runs with the owner's placed actors, one run per trigger, stopped through their 255 once the trigger is off")
+{
+	constexpr std::uint32_t STEAL = 0x01B170;   // DLC04_RQ_StealCache
+	constexpr std::uint32_t DEFEND = 0x02191C;  // DLC04_RQ_DefendCache
+	for (const auto quest : { STEAL, DEFEND }) {
+		const auto entry = Find(CACHE_FILE, quest);
+		REQUIRE(entry != nullptr);
+		CHECK(entry->editorId.starts_with("DLC04_RQ_"));
+		CHECK(entry->share == Share::kShared);
+		CHECK(entry->replace);  // a friend's own untaken one at the giver gives way
+		CHECK(entry->spawned);  // the owner's attackers and defenders stand in every game
+		CHECK(entry->placed);   // ... placed by the script into aliases that make nothing
+		CHECK(!entry->attack);
+		CHECK(!entry->kill);
+		CHECK(IsRaiderJob(CACHE_FILE, quest));
+		CHECK(!Restarts(CACHE_FILE, quest));
+		CHECK(Replaces(*entry, false, false, false));
+		CHECK(!Replaces(*entry, false, true, false));  // taken (its 10: the objective shown): never stopped for a friend's
+		// The clean-up is the owner's: a friend's REScript would set it once the owner's actors unload in the friend's game.
+		CHECK(!Reports(CACHE_FILE, quest, CACHE_REARM, false));
+		CHECK(Reports(CACHE_FILE, quest, CACHE_REARM, true));
+		for (const std::uint16_t stage : { 0, 9, 10, 11, 40, 50, 100, 150, 250 }) {
+			CHECK(Reports(CACHE_FILE, quest, stage, false));
+		}
+		CHECK(Reports(0, quest, CACHE_REARM, false));  // a Fallout4.esm quest by that id: no row
+		// A trigger family's, but holding no DLC01PlayerOnRadiant.
+		const auto family = FamilyOf(CACHE_FILE, quest);
+		REQUIRE(family != nullptr);
+		CHECK(IsTriggered(CACHE_FILE, quest));
+		CHECK(StopsByTrigger(CACHE_FILE, quest));
+		CHECK(!SetsOnRadiant(CACHE_FILE, quest));
+		CHECK(!family->onRadiant);
+		CHECK(family->rearm == 255);
+		CHECK(family->off == 10);
+		CHECK(!IsTriggered(TRIGGERED_FILE, quest));
+		CHECK(FamilyOf(0, quest) == nullptr);
+		// The faction its 11 turns on the player is the owner's.
+		CHECK(SendsFaction(CACHE_FILE, quest));
+		CHECK(ReadsFaction(CACHE_FILE, quest, 11));
+		CHECK(!ReadsFaction(CACHE_FILE, quest, 10));
+		CHECK(!ReadsFaction(0, quest, 11));
+	}
+	// Every family's quests are shared radiants whose actors are the owner's, each in one family only.
+	std::set<std::pair<std::uint8_t, std::uint32_t>> seen;
+	for (const auto& family : TRIGGER_FAMILIES) {
+		CHECK(!family.quests.empty());
+		CHECK(!family.engaged.empty());
+		CHECK(std::ranges::find(family.engaged, family.rearm) == family.engaged.end());
+		for (const auto quest : family.quests) {
+			CHECK(seen.insert({ family.file, quest }).second);
+			const auto entry = Find(family.file, quest);
+			REQUIRE(entry != nullptr);
+			CHECK(entry->share == Share::kShared);
+			CHECK(entry->spawned);
+			CHECK(FamilyOf(family.file, quest) == &family);
+		}
+	}
+	// Automatron's family as before.
+	for (const auto quest : TRIGGERED) {
+		const auto family = FamilyOf(TRIGGERED_FILE, quest);
+		REQUIRE(family != nullptr);
+		CHECK(family->onRadiant);
+		CHECK(family->rearm == STOP_REARM);
+		CHECK(family->off == NO_STAGE);
+		CHECK(!SendsFaction(TRIGGERED_FILE, quest));
+	}
+	// Only a placed-by-script radiant is marked so, and only one whose actors are followed.
+	std::size_t placed = 0;
+	for (const auto& entry : RADIANTS) {
+		placed += entry.placed ? 1 : 0;
+		CHECK((!entry.placed || entry.spawned));
+	}
+	CHECK(placed == 2);
+	// No raid is listed yet.
+	for (const auto quest : { 0x00DB37u, 0x014352u, 0x016E18u, 0x019088u }) {
+		CHECK(FamilyOf(CACHE_FILE, quest) == nullptr);
+		CHECK(!SendsFaction(CACHE_FILE, quest));
+	}
+}
+
+TEST("radiants: a cache job is engaged from its assault on, and one stopped untaken gets no 255 while one taken (its trigger off) does")
+{
+	const auto& family = *FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	// Engaged by its own stages, not Automatron's.
+	CHECK(!Engaged(family.engaged, std::vector<std::uint16_t>{ 0, 10 }));
+	CHECK(Engaged(family.engaged, std::vector<std::uint16_t>{ 0, 10, 11 }));
+	CHECK(Engaged(family.engaged, std::vector<std::uint16_t>{ 150 }));
+	CHECK(!Engaged(family.engaged, std::vector<std::uint16_t>{ 30 }));  // a Rogue Robot job's assault: no stage of this one
+	CHECK(Engaged(std::vector<std::uint16_t>{ 30 }));                    // ... Automatron's, as before
+	// The clash facts by the family's stages.
+	const std::vector<std::uint16_t> taken{ 0, 10, 11 };
+	CHECK(ClashFactsOf({ .done = taken, .engaged = family.engaged }, 1, Run{ 2, 5 }).engaged);
+	CHECK(!ClashFactsOf({ .done = taken }, 1, Run{ 2, 5 }).engaged);  // read by Automatron's stages: 11 says nothing
+	const std::vector<std::uint16_t> given{ 0, 10 };
+	CHECK(!ClashFactsOf({ .done = given, .engaged = family.engaged }, 1, Run{ 2, 5 }).engaged);
+	CHECK(JudgeClash(ClashFactsOf({ .done = given, .engaged = family.engaged }, 2, Run{ 1, 5 })) == Clash::kYields);
+	CHECK(JudgeClash(ClashFactsOf({ .done = taken, .engaged = family.engaged }, 2, Run{ 1, 5 })) == Clash::kKept);
+
+	// Stopped untaken (its 0 alone: the trigger never turned off): no 255, which would reset the cache's container for
+	// nothing; and never the global.
+	const auto untaken = StopStepsOf(family, std::vector<std::uint16_t>{ 0 });
+	CHECK(!untaken.rearm);
+	CHECK(!untaken.clearOnRadiant);
+	// Taken (its 10: the trigger off): its 255 first.
+	const auto off = StopStepsOf(family, std::vector<std::uint16_t>{ 0, 10 });
+	CHECK(off.rearm);
+	CHECK(!off.clearOnRadiant);
+	// Its 255 done already: nothing more.
+	CHECK(!StopStepsOf(family, std::vector<std::uint16_t>{ 0, 10, 255 }).rearm);
+	// Never holding DLC01PlayerOnRadiant, whatever it has done (its 20 is no hand-out).
+	CHECK(!HoldsOnRadiant(family, std::vector<std::uint16_t>{ 20 }));
+	CHECK(HoldsOnRadiant(std::vector<std::uint16_t>{ 20 }));
+	// Automatron's family by the same function, as before: off from the start (its 10 is the start-up).
+	const auto& robots = *FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	for (const auto& done : { std::vector<std::uint16_t>{}, std::vector<std::uint16_t>{ 10 }, std::vector<std::uint16_t>{ 10, 20 }, std::vector<std::uint16_t>{ 10, 1000, 500 } }) {
+		const auto byFamily = StopStepsOf(robots, done);
+		const auto plain = StopStepsOf(done);
+		CHECK(byFamily.rearm == plain.rearm);
+		CHECK(byFamily.clearOnRadiant == plain.clearOnRadiant);
+		CHECK(HoldsOnRadiant(robots, done) == HoldsOnRadiant(done));
+	}
+}
+
+TEST("radiants: a friend's copy of a cache job stops once the owner's 255, its shutdown stage, is done there; our own run and Automatron's are left to the game")
+{
+	const auto& cache = *FamilyOf(CACHE_FILE, CACHE_JOBS[1]);
+	CHECK(cache.rearmShutsDown);
+	CHECK(cache.rearm == 255);
+	// The rig's case: the host's 150 and 255 set here, the quest still running: stopped.
+	CHECK(StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 11, 40, 100, 150, 255 }, true));
+	// Not before the 255 (a job finished at its 150 runs on, as in the base game, until the owner's stops).
+	CHECK(!StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 11, 150 }, true));
+	// Stopped already: nothing.
+	CHECK(!StopsAtShutdown(cache, true, std::vector<std::uint16_t>{ 0, 10, 255 }, false));
+	// Our own run (not following a friend's): left to the game.
+	CHECK(!StopsAtShutdown(cache, false, std::vector<std::uint16_t>{ 0, 10, 255 }, true));
+	// Automatron's rearm stage is no shutdown stage: as before.
+	const auto& robots = *FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	CHECK(!robots.rearmShutsDown);
+	CHECK(!StopsAtShutdown(robots, true, std::vector<std::uint16_t>{ 10, robots.rearm }, true));
+}
+
+TEST("radiants: a friend's new cache job run replaces our copy of their older run that their game stopped before its 255 came here")
+{
+	const auto  cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	const auto  robots = FamilyOf(TRIGGERED_FILE, TRIGGERED[0]);
+	const Run   older{ 1, 4 };
+	const Run   newer{ 1, 5 };
+	// The race: the host's next start of the quest came before its 255: our copy of run 4 still runs (followed or not).
+	CHECK(SupersedesOld(cache, std::vector<Run>{ older }, false, newer));
+	// The same run sent again: no.
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ newer }, false, newer));
+	// Another friend's run (player 3's start of the quest): no, as before (one run per trigger, or turned down).
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ Run{ 3, 4 } }, false, newer));
+	// Our own run of it: never stopped for this.
+	CHECK(!SupersedesOld(cache, std::vector<Run>{ older }, true, newer));
+	// Nothing known of the copy: no.
+	CHECK(!SupersedesOld(cache, {}, false, newer));
+	// Automatron's, or a quest of no family: as before.
+	CHECK(!SupersedesOld(robots, std::vector<Run>{ older }, false, newer));
+	CHECK(!SupersedesOld(nullptr, std::vector<Run>{ older }, false, newer));
+}
+
+TEST("radiants: the owner's next cache job run with the same fills is never joined onto the old copy, and a finished run sent again is never paid twice")
+{
+	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[1]);
+	const Run                        older{ 1, 4 };
+	const Run                        newer{ 1, 5 };
+	const std::vector<Run>           here{ older };
+	// The review's race: run 4 finished here (150) and stopped there, run 5 rolled at once at the same trigger with the same
+	// fills (asked before the targets are compared, so the same fills never lead to a join). Its own start has 0 and 10.
+	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10 }) == Superseded::kRestart);
+	// Run 4 not finished here yet, the same.
+	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10, 11 }, std::vector<std::uint16_t>{ 0, 10 }) == Superseded::kRestart);
+	// The same run sent again under a new number after the owner's load, finished there and here: stopped, turned down.
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10, 11, 150 }) == Superseded::kPaid);
+	// ... loaded from before its 150: started again, its 150 to come from them.
+	CHECK(SupersededBy(cache, here, false, newer, paidHere, std::vector<std::uint16_t>{ 0, 10, 11 }) == Superseded::kRestart);
+	// Not paid here, paid there: started (its 150 pays here once).
+	CHECK(SupersededBy(cache, here, false, newer, std::vector<std::uint16_t>{ 0, 10 }, std::vector<std::uint16_t>{ 0, 10, 150 }) == Superseded::kRestart);
+	// Not superseding (the same run, another player's, our own): compared by targets as before.
+	CHECK(SupersededBy(cache, std::vector<Run>{ newer }, false, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(cache, std::vector<Run>{ Run{ 3, 4 } }, false, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(cache, here, true, newer, paidHere, paidHere) == Superseded::kNo);
+	CHECK(SupersededBy(nullptr, here, false, newer, paidHere, paidHere) == Superseded::kNo);
+	// The paying stage is the cache jobs' 150; Automatron's family has none.
+	CHECK(cache->paid == 150);
+	CHECK(FamilyOf(TRIGGERED_FILE, TRIGGERED[0])->paid == NO_STAGE);
+	CHECK(!PaidAlready(*FamilyOf(TRIGGERED_FILE, TRIGGERED[0]), paidHere, paidHere));
+}
+
+TEST("radiants: the reload marks: a load without the run's record marks the copy, the same run sent again clears it, and a paid marked copy turns down the re-roll")
+{
+	using namespace std::chrono_literals;
+	const auto                       cache = FamilyOf(CACHE_FILE, CACHE_JOBS[0]);
+	constexpr std::uint32_t          QUEST = 0x0401B170;
+	constexpr auto                   GRACE = 3s;
+	const ReloadMarks::Time          t0{};
+	const Run                        older{ 1, 4 };
+	const Run                        newer{ 1, 5 };
+	const std::vector<Run>           here{ older };
+	const std::vector<std::uint16_t> paidHere{ 0, 10, 11, 40, 100, 150 };
+	const std::vector<std::uint16_t> rolledAgain{ 0, 10 };  // their trigger's roll after the load: no 150
+	const auto                       verdict = [&](const ReloadMarks& a_marks, const std::vector<std::uint16_t>& a_doneHere) {
+		return SupersededBy(cache, here, false, newer, a_doneHere, rolledAgain, a_marks.ReloadedSince(QUEST, newer.origin, here));
+	};
+
+	// A load without the run's record (no re-send), then the re-roll much later (as they come to a giver): the mark holds
+	// however long it takes. Our copy was paid: turned down, never started for their later 150 to pay again.
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Sent(QUEST, older, t0);
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		marks.Followed(QUEST, older);  // looked at again, frame after frame: the mark stays
+		CHECK(marks.ReloadedSince(QUEST, 1, here));
+		CHECK(verdict(marks, paidHere) == Superseded::kPaid);
+		// Another player's load marks nothing of player 1's copy.
+		ReloadMarks other;
+		other.Followed(QUEST, older);
+		other.Reloaded(3, t0 + 60s, GRACE);
+		CHECK(!other.ReloadedSince(QUEST, 1, here));
+	}
+	// No load since the copy began (the rig's race): restarted.
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		CHECK(verdict(marks, paidHere) == Superseded::kRestart);
+	}
+	// A load with the copy's 150 not done: restarted (nothing paid here yet, so nothing paid twice).
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(verdict(marks, std::vector<std::uint16_t>{ 0, 10, 11 }) == Superseded::kRestart);
+	}
+	// The common case: they die in the fight and load a save that holds the run. It is sent again under its own number
+	// (taken back here): their save kept its record, so no re-roll can come, and the mark is cleared. Their 150, their
+	// 255, and the next run rolled at once (the race): restarted, not turned down.
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(marks.ReloadedSince(QUEST, 1, here));
+		marks.Sent(QUEST, older, t0 + 62s);
+		marks.Followed(QUEST, older);  // followed again (kTake): stays cleared
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		CHECK(verdict(marks, paidHere) == Superseded::kRestart);
+		// A new run's send clears nothing (that is the superseding start itself).
+		ReloadMarks other;
+		other.Followed(QUEST, older);
+		other.Reloaded(1, t0 + 60s, GRACE);
+		other.Sent(QUEST, newer, t0 + 62s);
+		CHECK(other.ReloadedSince(QUEST, 1, here));
+	}
+	// Their send from that load can come before the word of it: a send of the run within the grace before the word marks
+	// nothing; an older one doesn't count.
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Sent(QUEST, older, t0 + 59s);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		ReloadMarks late;
+		late.Followed(QUEST, older);
+		late.Sent(QUEST, older, t0 + 50s);
+		late.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(late.ReloadedSince(QUEST, 1, here));
+	}
+	// A mark counts only for a run our copy stands for (a stale mark of an old copy, the new one begun between two looks).
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		CHECK(!marks.ReloadedSince(QUEST, 1, std::vector<Run>{ Run{ 1, 3 } }));
+	}
+	// A load, then the copy ends, then a new run: it starts (the mark went with the copy; a new copy begins unmarked).
+	{
+		ReloadMarks marks;
+		marks.Followed(QUEST, older);
+		marks.Reloaded(1, t0 + 60s, GRACE);
+		marks.Prune([](std::uint32_t) { return false; });  // the copy stopped here
+		CHECK(marks.Size() == 0);
+		CHECK(!marks.ReloadedSince(QUEST, 1, here));
+		marks.Followed(QUEST, newer);
+		CHECK(!marks.ReloadedSince(QUEST, 1, std::vector<Run>{ newer }));
+		CHECK(!marks.TurnsDown(QUEST, Run{ 1, 6 }));  // an ended copy leaves no tomb
+		// ... and a new copy of the quest begun before the old one's mark was dropped starts unmarked too.
+		ReloadMarks again;
+		again.Followed(QUEST, older);
+		again.Reloaded(1, t0 + 60s, GRACE);
+		again.Followed(QUEST, newer);
+		CHECK(!again.ReloadedSince(QUEST, 1, std::vector<Run>{ newer }));
+		again.Ended(QUEST);
+		CHECK(again.Size() == 0);
+	}
+	// Our own run is never superseded, reloaded or not.
+	CHECK(SupersededBy(cache, here, true, newer, paidHere, rolledAgain, true) == Superseded::kNo);
+}
+
+TEST("radiants: a paid copy its owner's load let go, never sent again, is stopped after the re-send window, and their re-roll of it turned down once")
+{
+	using namespace std::chrono_literals;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr auto          GRACE = 3s;
+	const ReloadMarks::Time t0{};
+	const Run               older{ 1, 4 };
+
+	ReloadMarks marks;
+	marks.Followed(QUEST, older);
+	marks.Reloaded(1, t0, GRACE);
+	CHECK(!marks.OrphanDue(QUEST, false, true, t0 + 2s, GRACE));  // within the re-send window
+	CHECK(!marks.OrphanDue(QUEST, true, true, t0 + 10s, GRACE));  // followed still (sent again, or kept through the load)
+	CHECK(!marks.OrphanDue(QUEST, false, false, t0 + 10s, GRACE));  // not paid: the hollow sweep's, or their next start's
+	CHECK(marks.OrphanDue(QUEST, false, true, t0 + 3s, GRACE));
+	marks.Orphaned(QUEST);
+	CHECK(marks.Size() == 0);
+	CHECK(marks.Tombs() == 1);
+	marks.Ended(QUEST);  // the stop's end sweep keeps the tomb
+	marks.Prune([](std::uint32_t) { return false; });
+	CHECK(marks.Tombs() == 1);
+	CHECK(!marks.TurnsDown(QUEST, Run{ 2, 9 }));  // another player's run starts
+	CHECK(!marks.TurnsDown(0x0402191C, Run{ 1, 5 }));  // another quest's
+	CHECK(marks.TurnsDown(QUEST, Run{ 1, 5 }));     // the re-roll: turned down, once
+	CHECK(!marks.TurnsDown(QUEST, Run{ 1, 6 }));    // their run after that starts as any
+	CHECK(marks.Tombs() == 0);
+
+	// A copy whose 150 isn't done is never an orphan of this kind, nor one never marked.
+	ReloadMarks unmarked;
+	unmarked.Followed(QUEST, older);
+	CHECK(!unmarked.OrphanDue(QUEST, false, true, t0 + 10s, GRACE));
+
+	// Their re-send comes in time while this player is in a menu: taken as it arrives (RadiantSync's OnStart), its turn to
+	// be followed again come only later. The window runs out meanwhile with the copy followed no more: never an orphan.
+	ReloadMarks menu;
+	menu.Followed(QUEST, older);
+	menu.Reloaded(1, t0, GRACE);
+	menu.Sent(QUEST, older, t0 + 1s);                              // received, waiting in the queue
+	CHECK(!menu.OrphanDue(QUEST, false, true, t0 + 30s, GRACE));  // not followed yet, the window long past
+	menu.Followed(QUEST, older);                                   // its turn come (kTake)
+	CHECK(!menu.ReloadedSince(QUEST, 1, std::vector<Run>{ older }));
+	CHECK(menu.Tombs() == 0);
+	// Their late re-send of the old run (the save had it) clears the tomb: their next run starts.
+	ReloadMarks late;
+	late.Followed(QUEST, older);
+	late.Reloaded(1, t0, GRACE);
+	late.Orphaned(QUEST);
+	late.Sent(QUEST, older, t0 + 5s);
+	CHECK(late.Tombs() == 0);
+	CHECK(!late.TurnsDown(QUEST, Run{ 1, 5 }));
+
+	// Our load or the session's end clears it all.
+	ReloadMarks cleared;
+	cleared.Followed(QUEST, older);
+	cleared.Reloaded(1, t0, GRACE);
+	cleared.Orphaned(QUEST);
+	cleared.Clear();
+	CHECK(!cleared.TurnsDown(QUEST, Run{ 1, 5 }));
+}
+TEST("radiants: the stops at the owner's 255 are kept by quest and run, so a next run started between two looks gets its own")
+{
+	using Time = ShutStops::Time;
+	constexpr std::uint32_t QUEST = 0x0402191C;
+	const Time              t0{};
+	const Run               older{ 1, 4 };
+	const Run               newer{ 1, 5 };
+	ShutStops               stops;
+	auto [first, isNew] = stops.Mark(QUEST, older, t0);
+	CHECK(isNew);
+	CHECK(first->since == t0);
+	// The same run looked at again: the same stop, its time kept.
+	auto [again, againNew] = stops.Mark(QUEST, older, t0 + std::chrono::seconds{ 1 });
+	CHECK(!againNew);
+	CHECK(again->since == t0);
+	// The next run of the quest started before a look saw the quest stopped (it runs again, for the new run): its 255 is
+	// a stop of its own, new, with its own time, never taken for the older one's.
+	auto [next, nextNew] = stops.Mark(QUEST, newer, t0 + std::chrono::seconds{ 2 });
+	CHECK(nextNew);
+	CHECK(next->since == t0 + std::chrono::seconds{ 2 });
+	CHECK(!next->direct);
+	// Pruned by the run the quest runs for here now: the older one's goes though the quest still runs.
+	stops.Prune([&](const ShutStops::Stop& a_stop) { return a_stop.run == newer; });
+	CHECK(stops.Size() == 1);
+	CHECK(!stops.Mark(QUEST, newer, t0 + std::chrono::seconds{ 3 }).second);
+	// The quest stopped: all go.
+	stops.Prune([](const ShutStops::Stop&) { return false; });
+	CHECK(stops.Size() == 0);
+}
+
+TEST("radiants: a cache job's enemy faction is written only for the friend's run this game follows, never for a run heard, turned down or another friend's")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t OURS_FACTION = 0x0001A001;
+	constexpr std::uint32_t TWO_FACTION = 0x0001A002;
+	constexpr std::uint32_t THREE_FACTION = 0x0001A003;
+	const Time              t0{};
+	const Run               ours{ 1, 4 };   // this game's own run (player 1)
+	const Run               two{ 2, 7 };    // player 2's run
+	const Run               three{ 3, 9 };  // player 3's run
+
+	// Two owners, each with their own job taken: player 2's start is heard here and turned down (its targets aren't ours).
+	// It is kept for its run, but never written: this game follows no friend's run of the quest, and shares only its own.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		REQUIRE(book.Find(QUEST, two) != nullptr);
+		const std::vector<Run> shared{ ours };
+		CHECK(book.Writes(QUEST, std::nullopt, shared) == nullptr);
+		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours, two }) == nullptr);  // even were it in the book: not followed
+		// Its stage 11 is never held here (it isn't set here at all: the run isn't shared).
+		CHECK(!book.HoldStage(QUEST, two, 11, true, 2, true, false, shared, t0));
+		CHECK(book.HoldCount() == 0);
+		// The turned-down run is heard no more: forgotten.
+		CHECK(book.Forget([&](std::uint32_t, const Run& a_run) { return std::ranges::contains(shared, a_run); }).empty());
+		CHECK(book.Find(QUEST, two) == nullptr);
+		// And player 2's game is told of ours the same way: its book never writes ours over its own.
+	}
+
+	// A turned-down run sent again on a join (Resend): heard again, kept for that run alone, and still never written.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		book.Heard(QUEST, two, TWO_FACTION, t0 + std::chrono::seconds{ 60 });
+		CHECK(book.Find(QUEST, two)->since == t0);  // the same faction again: its time kept
+		CHECK(book.Writes(QUEST, std::nullopt, std::vector<Run>{ ours }) == nullptr);
+		CHECK(book.Wants().size() == 1);
+	}
+
+	// Three players: this game follows player 2's run; player 3's start of the same quest comes and waits. Player 2's
+	// faction stays the one written; player 3's is kept apart for player 3's run.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		const std::vector<Run> shared{ two };
+		const auto             written = book.Writes(QUEST, two, shared);
+		REQUIRE(written != nullptr);
+		CHECK(written->faction == TWO_FACTION);
+		book.Heard(QUEST, three, THREE_FACTION, t0 + std::chrono::seconds{ 1 });
+		CHECK(book.Wants().size() == 2);
+		const auto still = book.Writes(QUEST, two, shared);
+		REQUIRE(still != nullptr);
+		CHECK(still->faction == TWO_FACTION);
+		CHECK(still->run == two);
+		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
+		// Player 3's never written while it isn't the run followed and shared here.
+		CHECK(book.Writes(QUEST, three, shared) == nullptr);
+		// A player 3 stage 11 (were it ever taken) is not held for player 2's run.
+		CHECK(!book.HoldStage(QUEST, three, 11, true, 3, true, false, std::vector<Run>{ three }, t0));
+		// Player 2 sends a new faction for the same run: it replaces that run's alone.
+		book.Heard(QUEST, two, OURS_FACTION, t0 + std::chrono::seconds{ 2 });
+		CHECK(book.Writes(QUEST, two, shared)->faction == OURS_FACTION);
+		CHECK(book.Find(QUEST, three)->faction == THREE_FACTION);
+	}
+
+	// A run followed but not shared (yet): nothing written.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, TWO_FACTION, t0);
+		CHECK(book.Writes(QUEST, two, {}) == nullptr);
+	}
+	// A start with no faction (the owner's raiders have none) is kept too: None is what the run followed writes.
+	{
+		FactionBook book;
+		book.Heard(QUEST, two, 0, t0);
+		REQUIRE(book.Wants().size() == 1);
+		const auto written = book.Writes(QUEST, two, std::vector<Run>{ two });
+		REQUIRE(written != nullptr);
+		CHECK(written->faction == 0u);
+		// Its 11 is held until None holds here, as any faction's.
+		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
+	}
+}
+
+TEST("radiants: a friend's game following a cache job never lets its own roll stand: the owner's faction where taken, else None")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	const Time              t0{};
+	const Run               two{ 2, 7 };
+	// What is written: the owner's faction where this game takes it; None where the owner's had none, or this game doesn't
+	// take it (refused, not among the manager's, a mod's): never a roll of this game's own.
+	CHECK(FactionTarget(GUNNERS, true) == GUNNERS);
+	CHECK(FactionTarget(GUNNERS, false) == 0u);
+	CHECK(FactionTarget(0, false) == 0u);
+	CHECK(FactionTarget(0, true) == 0u);
+	// The rig's case: the host's raiders with no crime faction, the friend's own roll the Brotherhood: None is written.
+	CHECK(FactionTarget(0, TakesFaction(std::nullopt, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
+	// A faction refused (the Brotherhood is a main faction, FACTION_REFUSED) is written as None, not left to the roll.
+	CHECK(FactionTarget(0x0005DE41, TakesFaction(Filed{ 0, 0x05DE41 }, std::vector<Filed>{ Filed{ 0, 0x05DE41 } })) == 0u);
+	// The Railroad's job sends its agents' crime faction, CrimeRailroadHQ, which is taken.
+	CHECK(FactionTarget(0x000BDAAA, TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x0994F6 } })) == 0x000BDAAAu);
+
+	// A run followed whose start was never heard here (a save's run taken back first): a none want is made for it.
+	{
+		FactionBook book;
+		auto&       made = book.Ensure(QUEST, two, t0);
+		CHECK(made.faction == 0u);
+		CHECK(!made.checked);
+		CHECK(book.Writes(QUEST, two, std::vector<Run>{ two }) == &made);
+		// Heard later with the owner's faction: that one, checked afresh.
+		book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 1 });
+		CHECK(book.Find(QUEST, two)->faction == GUNNERS);
+		// Ensure never overwrites what was heard.
+		book.Find(QUEST, two)->checked = true;
+		CHECK(book.Ensure(QUEST, two, t0 + std::chrono::seconds{ 2 }).faction == GUNNERS);
+		CHECK(book.Find(QUEST, two)->checked);
+		CHECK(book.Wants().size() == 1);
+	}
+	// The 11 of a run followed is held even with nothing heard: a want for None is made on the way.
+	{
+		FactionBook book;
+		CHECK(book.HoldStage(QUEST, two, 11, true, 2, true, true, std::vector<Run>{ two }, t0));
+		REQUIRE(book.Find(QUEST, two) != nullptr);
+		CHECK(book.Find(QUEST, two)->faction == 0u);
+		// Not for a run not followed: nothing made, nothing held.
+		CHECK(!book.HoldStage(QUEST, Run{ 3, 9 }, 11, true, 3, true, false, std::vector<Run>{ Run{ 3, 9 } }, t0));
+		CHECK(book.Find(QUEST, Run{ 3, 9 }) == nullptr);
+	}
+}
+
+TEST("radiants: a friend's cache job faction is written back over its own roll, written as None without a script object, and again at the limit")
+{
+	using namespace std::chrono_literals;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	constexpr std::uint32_t BOS = 0x0005DE41;
+	// Written where anything else is there: this game's own roll (the Brotherhood) is written over.
+	{
+		const auto w = FactionWriteOf(BOS, GUNNERS, true, true);
+		CHECK(!w.unwritable);
+		CHECK(w.write);
+		CHECK(w.value == GUNNERS);
+		CHECK(!w.fellBack);
+	}
+	// Holding it already: nothing written.
+	CHECK(!FactionWriteOf(GUNNERS, GUNNERS, true, true).write);
+	// None followed: this game's own roll is written over with None; None there already is left.
+	CHECK(FactionWriteOf(BOS, 0, true, false).write);
+	CHECK(FactionWriteOf(BOS, 0, true, false).value == 0u);
+	CHECK(!FactionWriteOf(0, 0, true, false).write);
+	// No script object for the faction: None is written instead, for as long as the variable exists, never the own roll.
+	{
+		const auto w = FactionWriteOf(BOS, GUNNERS, true, false);
+		CHECK(!w.unwritable);
+		CHECK(w.fellBack);
+		CHECK(w.write);
+		CHECK(w.value == 0u);
+	}
+	// No variable: unwritable (nothing reads one either).
+	CHECK(FactionWriteOf(BOS, GUNNERS, false, true).unwritable);
+	CHECK(!FactionWriteOf(BOS, GUNNERS, false, true).write);
+
+	// The write-back, frame by frame (twice a second): written, then this game's own 0 rolls again (the Brotherhood), then
+	// written over at the next look; steady only FACTION_SETTLE after the last write.
+	{
+		FactionBook::Want want{ 0x0401B170, Run{ 2, 7 }, GUNNERS };
+		want.target = GUNNERS;
+		const FactionBook::Time t0{};
+		std::uint32_t           here = BOS;  // this game's roll
+		const auto              look = [&](FactionBook::Time a_now) {
+			const auto w = FactionWriteOf(here, want.target, true, true);
+			if (w.write) {
+				here = w.value;
+				want.since = a_now;
+			}
+			return FactionReady(true, here == want.target, a_now - want.since);
+		};
+		CHECK(!look(t0));
+		CHECK(here == GUNNERS);
+		CHECK(!look(t0 + 3s));
+		here = BOS;  // rolled again by its own script
+		CHECK(!look(t0 + 4s));
+		CHECK(here == GUNNERS);
+		CHECK(!look(t0 + 8s));  // 4 s since the write-back
+		CHECK(look(t0 + 9s));
+	}
+
+	// At the limit: set without the value holding steadily, written once more first; ready, set at once, nothing rewritten.
+	{
+		const auto late = FactionReleaseOf(false, FACTION_LIMIT);
+		CHECK(late.due);
+		CHECK(late.rewrite);
+		const auto early = FactionReleaseOf(false, FACTION_LIMIT - 1s);
+		CHECK(!early.due);
+		CHECK(!early.rewrite);
+		const auto ready = FactionReleaseOf(true, 1s);
+		CHECK(ready.due);
+		CHECK(!ready.rewrite);
+	}
+}
+
+TEST("radiants: the owner sends its cache job again when its faction changes after the start, and the friend takes the new one")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	// Sent before its 0 rolled (none), rolled since: sent again. Unchanged: not. Never sent: not (Begin sends it).
+	CHECK(ResendsFaction(0u, GUNNERS));
+	CHECK(ResendsFaction(GUNNERS, 0));
+	CHECK(!ResendsFaction(GUNNERS, GUNNERS));
+	CHECK(!ResendsFaction(0u, 0));
+	CHECK(!ResendsFaction(std::nullopt, GUNNERS));
+
+	// The friend's side: the none heard first is checked and written as None; the start sent again with the faction
+	// replaces it, to be checked and written afresh.
+	const Time t0{};
+	const Run  two{ 2, 7 };
+	FactionBook book;
+	book.Heard(QUEST, two, 0, t0);
+	auto* want = book.Writes(QUEST, two, std::vector<Run>{ two });
+	REQUIRE(want != nullptr);
+	want->checked = true;
+	want->target = FactionTarget(want->faction, false);
+	want->logged = true;
+	CHECK(want->target == 0u);
+	book.Heard(QUEST, two, GUNNERS, t0 + std::chrono::seconds{ 2 });
+	want = book.Writes(QUEST, two, std::vector<Run>{ two });
+	REQUIRE(want != nullptr);
+	CHECK(want->faction == GUNNERS);
+	CHECK(!want->checked);
+	CHECK(!want->logged);
+	CHECK(want->since == t0 + std::chrono::seconds{ 2 });
+	CHECK(book.Wants().size() == 1);
+}
+
+TEST("radiants: a friend's own cache job stage 11 run with a faction other than the one followed is warned of once")
+{
+	constexpr std::uint32_t GUNNERS = 0x00058303;
+	constexpr std::uint32_t BOS = 0x0005DE41;
+	CHECK(FactionStageOf(3, 0x01B170) == std::optional<std::uint16_t>{ 11 });
+	CHECK(FactionStageOf(3, 0x02191C) == std::optional<std::uint16_t>{ 11 });
+	CHECK(!FactionStageOf(3, 0x00DB37));
+	// Its 11 done now, the variable this game's own roll at the last look: warned.
+	CHECK(FactionMisread(true, false, BOS, GUNNERS, GUNNERS));
+	// Or now.
+	CHECK(FactionMisread(true, false, std::nullopt, BOS, GUNNERS));
+	CHECK(FactionMisread(true, false, std::nullopt, BOS, 0));
+	// The followed value held before and after: not.
+	CHECK(!FactionMisread(true, false, GUNNERS, GUNNERS, GUNNERS));
+	CHECK(!FactionMisread(true, false, 0u, 0, 0));
+	// Seen done already (warned once), or not done: not.
+	CHECK(!FactionMisread(true, true, BOS, BOS, GUNNERS));
+	CHECK(!FactionMisread(false, false, BOS, BOS, GUNNERS));
+}
+
+TEST("radiants: a friend's cache job stages held for the faction are kept by run, and a later stage of the run sent again under a new number waits behind them")
+{
+	using Time = FactionBook::Time;
+	constexpr std::uint32_t QUEST = 0x0401B170;
+	const Time              t0{};
+	const Run               first{ 2, 7 };
+	const Run               again{ 2, 8 };  // the same run, sent again under a new number (its game loaded a save inside it)
+	FactionBook             book;
+	book.Heard(QUEST, first, 0x0001A002, t0);
+	// The 11 of the run followed: held.
+	CHECK(book.HoldStage(QUEST, first, 11, true, 2, true, true, std::vector<Run>{ first }, t0));
+	CHECK(book.HoldCount() == 1);
+	// The run comes again under a new number: the book shares both numbers as one run. Its 40 and 50 wait behind the 11.
+	const std::vector<Run> both{ first, again };
+	CHECK(book.HoldStage(QUEST, again, 40, false, 2, false, true, both, t0));
+	CHECK(book.HoldStage(QUEST, again, 50, false, 2, false, true, both, t0));
+	CHECK(book.HoldCount() == 1);
+	// Another quest's stage is not held by it.
+	CHECK(!book.HoldStage(0x0402191C, again, 40, false, 2, false, true, both, t0));
+	// Released whole, in order.
+	const auto released = book.Release([](const FactionBook::Hold&) { return true; });
+	REQUIRE(released.size() == 1);
+	CHECK((released[0].stages == std::vector<std::pair<std::uint16_t, bool>>{ { 11, true }, { 40, false }, { 50, false } }));
+	CHECK(released[0].run == first);
+	CHECK(book.HoldCount() == 0);
+	// A stage that reads no faction, with no hold waiting: set as it comes.
+	CHECK(!book.HoldStage(QUEST, again, 100, false, 2, false, true, both, t0));
+	// No variable here to write (unwritable: the script has none, so its 11 reads none either): its 11 isn't held.
+	book.Find(QUEST, first)->unwritable = true;
+	CHECK(!book.HoldStage(QUEST, first, 11, false, 2, true, true, both, t0));
+	// A run heard no more takes its hold with it, given back to say so.
+	FactionBook other;
+	other.Heard(QUEST, first, 0x0001A002, t0);
+	CHECK(other.HoldStage(QUEST, first, 11, false, 2, true, true, std::vector<Run>{ first }, t0));
+	const auto dropped = other.Forget([](std::uint32_t, const Run&) { return false; });
+	CHECK(dropped.size() == 1);
+	CHECK(other.HoldCount() == 0);
+	CHECK(other.Wants().empty());
+}
+
+TEST("radiants: a friend's enemy faction is taken only as the crime faction of the RQ manager's enemy associations, never the player's, a companion's, a main faction's or a gang's")
+{
+	// The rig's ids (2026-12-10) and DLCNukaWorld.esm's: the manager's seven enemy associations (no gang).
+	const std::vector<Filed> associations{
+		Filed{ 0, 0x01CBED },  // RaiderFaction
+		Filed{ 0, 0x058303 },  // GunnerFaction
+		Filed{ 0, 0x058305 },  // SuperMutantFaction
+		Filed{ 0, 0x068043 },  // MinutemenFaction
+		Filed{ 0, 0x05DE41 },  // BrotherhoodofSteelFaction
+		Filed{ 0, 0x0994F6 },  // RailroadFaction
+		Filed{ 0, 0x05E558 },  // InstituteFaction
+	};
+	// The Railroad's job: its agents' crime faction, CrimeRailroadHQ, refused at b14cfbc3e0 as "not among the 7", taken.
+	CHECK(TakesFaction(Filed{ 0, 0x0BDAAA }, associations));
+	// The Institute's: its synths' CrimeInstituteExterior.
+	CHECK(TakesFaction(Filed{ 0, 0x24903B }, associations));
+	// The Brotherhood's and the Minutemen's send their main faction itself: refused.
+	CHECK(!TakesFaction(Filed{ 0, 0x05DE41 }, associations));
+	CHECK(!TakesFaction(Filed{ 0, 0x068043 }, associations));
+	// An association's own faction is never what the job sends: not taken (the Railroad's, the Gunners').
+	CHECK(!TakesFaction(Filed{ 0, 0x0994F6 }, associations));
+	CHECK(!TakesFaction(Filed{ 0, 0x058303 }, associations));
+	// A crime faction whose association this game's manager doesn't list: not taken.
+	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, std::vector<Filed>{ Filed{ 0, 0x058303 } }));
+	CHECK(!TakesFaction(Filed{ 0, 0x0BDAAA }, {}));                // the manager's list unread: none taken
+	CHECK(!TakesFaction(std::nullopt, associations));             // a mod's, or no faction by that id
+	CHECK(!TakesFaction(Filed{ 0, 0x0228A8 }, associations));      // another crime faction (CrimeGoodneighbor)
+	// Each row's association is one of the seven, and the refused rows are exactly the main factions sent as themselves.
+	for (const auto& row : FACTION_CRIMES) {
+		CHECK(std::ranges::contains(associations, row.association));
+		CHECK(std::ranges::contains(FACTION_REFUSED, row.crime) == (row.crime == row.association));
+	}
+	// The refused ones, even should a row name one.
+	for (const auto refused : FACTION_REFUSED) {
+		CHECK(!TakesFaction(refused, std::vector<Filed>{ refused }));
+		CHECK(!TakesFaction(refused, associations));
+	}	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x01C21C }));  // PlayerFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x023C01 }));  // CurrentCompanionFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x068043 }));  // MinutemenFaction
+	CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x0994F6 }));  // RailroadFaction
+	for (const std::uint32_t gang : { 0x00F438u, 0x00F439u, 0x00F43Au }) {  // Nuka-World's three gangs
+		CHECK(std::ranges::contains(FACTION_REFUSED, Filed{ 3, gang }));
+	}
+	CHECK(!std::ranges::contains(FACTION_REFUSED, Filed{ 0, 0x00F438 }));  // by file: Fallout4.esm's form by that id is another
+}
+
+TEST("radiants: a run of ours that gave way reports none of the owner's stages, a cache job's 255 among them; the placed actors count as the quest's for hollow too")
+{
+	CHECK(ReportsAsOwner(true, false));
+	CHECK(!ReportsAsOwner(true, true));   // ours gave way and follows theirs
+	CHECK(!ReportsAsOwner(false, true));
+	CHECK(!ReportsAsOwner(false, false));
+	for (const auto quest : CACHE_JOBS) {
+		// Our own job: its clean-up is ours to report. Ours that gave way: never (it would end the owner's job).
+		CHECK(Reports(CACHE_FILE, quest, CACHE_REARM, ReportsAsOwner(true, false)));
+		CHECK(!Reports(CACHE_FILE, quest, CACHE_REARM, ReportsAsOwner(true, true)));
+		CHECK(Reports(CACHE_FILE, quest, 150, ReportsAsOwner(true, true)));  // its other stages as a friend's game reports them
+	}
+	// What the quest made: a creating alias's actor, or a placed-by-script quest's runtime actor in any alias.
+	CHECK(MadeByQuest(true, false, true));
+	CHECK(MadeByQuest(true, false, false));
+	CHECK(MadeByQuest(false, true, true));
+	CHECK(!MadeByQuest(false, true, false));   // a placed reference (a marker, the giver) in a placed-by-script quest's alias
+	CHECK(!MadeByQuest(false, false, true));   // a runtime actor some other quest's script forced in
+}
+
+TEST("radiants: a friend's cache job's 11 waits until the owner's enemy faction has held here steadily after its 0, or the limit")
+{
+	using namespace std::chrono_literals;
+	CHECK(FACTION_SCRIPT == "DLC04:DLC04_RQ_QuestScript");
+	CHECK(FACTION_VARIABLE == "EnemyCrimeFaction");
+	CHECK(FACTION_ROLLED == 0);
+	CHECK(FACTION_SETTLE < FACTION_LIMIT);
+	// Its 0 not done (the start-up still queued): never ready, however long the variable has held theirs.
+	CHECK(!FactionReady(false, true, 1h));
+	// This game's own roll there still (written over a moment ago, or not yet): not ready.
+	CHECK(!FactionReady(true, false, 1h));
+	CHECK(!FactionReady(true, true, FACTION_SETTLE - 1ms));
+	CHECK(FactionReady(true, true, FACTION_SETTLE));
+	// Set once ready, or once it has waited the limit (then warned).
+	CHECK(FactionStageDue(true, 0s));
+	CHECK(!FactionStageDue(false, FACTION_LIMIT - 1ms));
+	CHECK(FactionStageDue(false, FACTION_LIMIT));
 }
