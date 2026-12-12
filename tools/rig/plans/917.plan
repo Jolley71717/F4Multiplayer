@@ -100,7 +100,7 @@ coc host qasmoke
 coc host SanctuaryExt
 wait 25
 expect host none 'disabling it now.*a rebuild we asked for still on its way' -- never disabled while a rebuild of ours loads
-expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every stand-in replaced here ended
+expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every stand-in replaced here ended
 report host 'went with its cell|lost its handle|marked for deletion by its id'
 
 # ---- 5 (the log half) and the whole run --------------------------------------------------------------------------------------------------
@@ -108,7 +108,7 @@ final
 dc host standindraw off
 wait 30
 expect host counter graveyard/1 == 0 -- graveyard empty
-expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every replaced stand-in has an ending (else: a leftover)
+expect host each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)' -- every replaced stand-in has an ending (else: a leftover)
 expect both none 'ANOTHER THREAD'
 expect both counter offMain == 0
 expect both counter rebuildsNotRun == 0

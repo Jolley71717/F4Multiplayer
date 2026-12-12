@@ -48,6 +48,7 @@ _put() {
 	local src=$1 rel=$2 want h v i
 	want=$(sha_host "$src"); [ -n "$want" ] || { ops_say "no such file: $src"; return 1; }
 	mkdir -p "$(dirname "$HOST_GAME/Data/$rel")"; cp -f "$src" "$HOST_GAME/Data/$rel" || { ops_say "copy to the host failed: $rel"; return 1; }
+	vmssh "New-Item -ItemType Directory -Force -Path '$(_vm_win "$(dirname "$VM_GAME/Data/$rel")")' | Out-Null" >/dev/null   # a folder the release has and the VM not yet
 	for i in 1 2 3 4 5; do scp -q -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$src" "$VM_SSH:$VM_GAME/Data/$rel" 2>/dev/null && break; sleep 3; done
 	h=$(sha_host "$HOST_GAME/Data/$rel"); v=$(sha_vm "$(_vm_win "$VM_GAME/Data/$rel")")
 	if [ "$h" = "$want" ] && [ "$v" = "$want" ]; then return 0; fi
@@ -105,10 +106,13 @@ _moves() {
 	done
 	return 1
 }
+_wait_front_ingame() {  # in the game within 120 s, its window brought to the front all through the load (a load in the back can stall)
+	local i; for i in $(seq 1 60); do dc "$1" focus >/dev/null; dc "$1" status | grep -q 'ingame=true' && return 0; sleep 2; done; return 1
+}
 _load() {  # _load <who> <cell>: coc, in the game, god on, real input moves the player
 	_front "$1" || return 1
 	dc "$1" "console coc $2" >/dev/null
-	wait_ingame "$1" 60 || return 1
+	_wait_front_ingame "$1" || return 1
 	_front "$1"; dc "$1" "god on" >/dev/null
 	_moves "$1"
 }

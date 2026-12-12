@@ -186,7 +186,7 @@ selftest() {
 [23:58:20.000] [1] [W] RemotePlayers: player 2 is near us and not shown after 2 fresh stand-ins, the last one plain: its 3D is faded out; left as it is (FF0010A0 away=230)
 [23:59:20.000] [1] [W] RemotePlayers: player 2 is near us and still not shown 60 s after the last try: its 3D is faded out; a fresh stand-in again, retry 1 since it was left, fresh stand-ins this hour 2/10 (FF0010A0 away=230)
 [00:00:20.400] [1] [W] RemotePlayers: player 2 is near us and still not shown 60 s after the last try: its 3D is faded out; a fresh stand-in again, retry 2 since it was left, fresh stand-ins this hour 3/10 (FF0010B2 away=231)
-[00:00:21.000] [1] [I] Drop3D: stand-in FF0010A0 disabled on the main thread
+[00:00:21.000] [1] [I] Drop3D: stand-in FF0010A0 of player 2 disabled on the main thread: root=1A2B
 EOF
 	cat > "$d/bad" <<'EOF'
 [10:00:00.000] [1] [W] RemotePlayers: player 2 is near us and not shown: its 3D is faded out; asked the engine to build its 3D again (FF00200A away=100)
@@ -194,7 +194,7 @@ EOF
 [10:00:30.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: x; a fresh stand-in again, retry 1 since it was left, fresh stand-ins this hour 3/10 (FF00200B away=100)
 [10:00:31.000] [1] [W] RemotePlayers: player 2 is near us and not shown: x; asked the engine to build its 3D again (FF00200B away=100)
 [10:01:50.000] [1] [W] RemotePlayers: player 2 is near us and still not shown: x; a fresh stand-in again, retry 2 since it was left, fresh stand-ins this hour 5/10 (FF00200C away=100)
-[10:01:51.000] [1] [I] Drop3D: stand-in FF00200A disabled ANOTHER THREAD (root only)
+[10:01:51.000] [1] [I] Drop3D: stand-in FF00200A of player 2 disabled on ANOTHER THREAD (root only): root=1A2B
 EOF
 	: > "$d/empty"
 	# t <want 1|0> <file> <mode> <args...>
@@ -212,8 +212,8 @@ EOF
 	t 0 log spacing 'left as it is' 0 99
 	t 1 log quiet 'retry [0-9]+ since' 'asked the engine'; t 0 bad quiet 'retry [0-9]+ since' 'asked the engine'
 	t 1 log rising 'fresh stand-ins this hour ([0-9]+)/'; t 0 bad rising 'fresh stand-ins this hour ([0-9]+)/'
-	t 1 log each 'placed again, fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone| disabled)'
-	t 0 log each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1(, marked for deletion, is gone| disabled)'   # FF0010B2 never ends
+	t 1 log each 'placed again, fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone)'
+	t 0 log each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone)'   # FF0010B2 never ends
 	t 1 empty report 'x'
 	# the tokenizer and the plans
 	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
@@ -364,7 +364,10 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		got=$(dc "$who" "${TOK[2]}")
 		if ! [[ $got =~ ${TOK[3]} ]] && [ "${TOK[4]}" = rejoin ]; then
 			echo "  need: '${TOK[2]}' said '${got:0:120}'; the VM joins again"
-			{ _restart_one vm && _load vm "$PLAN_CELL" && ops_vm_join; } >> "$A_OUT/rejoin.txt" 2>&1; sleep 10
+			# a restarted game has its own autosaves on again (setini lives only in its memory): off again before anything else
+			{ _restart_one vm && rig_autosave_off vm && _load vm "$PLAN_CELL" && ops_vm_join; } >> "$A_OUT/rejoin.txt" 2>&1 ||
+				{ setup_fault "vm: rejoin" "the VM's game could not be started again, its autosaves turned off and joined (rejoin.txt)"; stop_step "the rejoin failed"; return; }
+			sleep 10
 			got=$(dc "$who" "${TOK[2]}")
 		fi
 		if [[ $got =~ ${TOK[3]} ]]; then pass "$who: $(_label "need ${TOK[2]}" "$lab")" "${got:0:160}"
