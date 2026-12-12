@@ -10,8 +10,10 @@
 #   free       after a forced or seated exit, the VM's controls are back: no SwitchFromPowerArmor layer in `controls`, a real
 #              Space lifts the player (jump), a real Tab opens the Pip-Boy (and closes it). Exit 0: all three; 1: not
 #   deadsave   the VM's player killed outright: god mode off (the dev channel's), the plugin's essential flag taken off by
-#              console (setessential 7 0, said), then console player.kill; a real F5 2 s and 8 s later. Exit 0; the plan's
-#              expects read the save gate's lines. Run it last: the death loads the VM's newest save
+#              console (setessential 7 0, said), then console player.kill; 1 s later the console's save (SaveGame, the
+#              path a pause-menu save takes) and a real F5. Exit 0; the plan's expects read the save gate's lines. Run it
+#              last: the death loads the VM's newest save
+#   outpa      the VM's player out of power armor if in it (a real hold of E), so a step that stopped early leaves no suit on
 cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=batch-$1
 . ./lib.sh
@@ -27,7 +29,7 @@ menuscrap)
 	out=$(dc host "wsreport place $CRATE $BENCH"); H=$(grep -o "[0-9A-F]\{8\}" <<<"$out" | head -1)
 	[ -n "$H" ] || { echo "the host's crate was not placed: $out"; exit 2; }
 	sleep 2; dc host "wsfinish $H $BENCH" >/dev/null; sleep 3
-	wait_for 20 eval '[ -n "$(ws_copy_of vm "$H")" ]' || { echo "the VM made no copy of the host's crate $H"; exit 2; }
+	wait_for 60 eval '[ -n "$(ws_copy_of vm "$H")" ]' || { echo "the VM made no copy of the host's crate $H in 60 s"; dc host "wsscrap $H" >/dev/null; exit 2; }
 	V=$(ws_copy_of vm "$H"); echo "the host's crate $H, the VM's copy $V"
 	ropen vm "$V" || { echo "the VM's real E opened no menu on $V ($OPEN_WHY)"; dc host "wsscrap $H" >/dev/null; exit 2; }
 	menu_open vm ContainerMenu || { echo "no container menu after the E"; dc host "wsscrap $H" >/dev/null; exit 2; }
@@ -61,10 +63,15 @@ free)
 deadsave)
 	dc vm focus >/dev/null
 	echo "set-up: the VM's player made mortal (dev god off; console setessential 7 0) and killed (console player.kill)"
-	dc vm "god off" >/dev/null; dc vm "console setessential 7 0" >/dev/null; sleep 1; dc vm "console player.kill" >/dev/null; sleep 2
-	rkey vm "$VK_F5" 80; echo "a real F5 2 s after the kill: $KEY_SAID"
-	sleep 6; rkey vm "$VK_F5" 80; echo "a second real F5: $KEY_SAID"
-	sleep 4; echo "the VM's player now: $(dc vm status | grep -oE '(dead|life[A-Za-z]*|ingame)=[^ ]*' | tr '\n' ' ')"
+	dc vm "god off" >/dev/null; dc vm "console setessential 7 0" >/dev/null; sleep 1; dc vm "console player.kill" >/dev/null; sleep 1
+	echo "dead: $(dc vm status | grep -oE '(dead|ingame)=[^ ]*' | tr '\n' ' '); the console's save (the game's SaveGame, as a pause-menu save): $(dc vm 'console save f4mpdeadgate' | cut -c1-120)"
+	rkey vm "$VK_F5" 80; echo "a real F5 while dead: $KEY_SAID"
+	sleep 8; echo "the VM's player now: $(dc vm status | grep -oE '(dead|ingame)=[^ ]*' | tr '\n' ' ')"
 	exit 0 ;;
+outpa)
+	if [ "$(dc vm pa | grep -oE 'engineSaysPA=[a-z]+')" = engineSaysPA=true ]; then
+		echo "the VM's player is in power armor: out with a real hold of E"; bash "$RIG/plans/frameloan.sh" out; exit $?
+	fi
+	echo "the VM's player is not in power armor"; exit 0 ;;
 *) sed -n '2,14p' "$0"; exit 2 ;;
 esac

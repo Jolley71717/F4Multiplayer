@@ -23,6 +23,7 @@ BENCH=000250FE; BASE=${BASE:-00175500}; PLAYER=00000014   # the Footlocker: its 
 ITEMS=${ITEMS:-"00023736:5 00023742:4 00004822:2"}   # stimpak, RadAway, pipe pistol
 HX=-80500; HY=89300; HZ=7784
 AWAY_X=${AWAY_X:--67544}; AWAY_Y=${AWAY_Y:-89022}; AWAY_Z=${AWAY_Z:-7300}
+BACK_X=${BACK_X:--69836}; BACK_Y=${BACK_Y:-89538}   # on the way back: where the walk out reaches in 40 s
 PHASES=${*:-host}   # own: in shared workshop mode the friend's build is the host's piece too (asked of the host), so it is no control there
 need_session
 for w in host vm; do
@@ -89,10 +90,12 @@ for ph in $PHASES; do
 	sleep 20
 	mid=$(dc vm "count $PLAYER ${ITEMS%%:*}" | grep -oE '[0-9]+$'); say "  away, before coming back: pockets hold $mid of ${ITEMS%%:*}"
 
-	# back: walked, no loading screen
+	# back: walked, no loading screen; first to where the walk out got (east of the river the straight line west drifts south
+	# onto the bank), then to the container. cells_apart is -1 while the copy is not loaded: not back yet
+	rwalk vm "$BACK_X" "$BACK_Y" 300 || true; say "  back (walk to $BACK_X, $BACK_Y): $WALKED"
 	for try in 1 2 3; do ri=$(dc vm "refinfo $V"); bx=$(field "$ri" x); by=$(field "$ri" y)
 		[ -n "$bx" ] || { bx=$HX; by=$HY; }
-		rwalk vm "$bx" "$by" 300 || true; say "  back (walk $try): $WALKED"; [ "$(cells_apart "$V")" -le 1 ] && break; done
+		rwalk vm "$bx" "$by" 300 || true; say "  back (walk $try): $WALKED"; ca=$(cells_apart "$V"); [ "$ca" -ge 0 ] && [ "$ca" -le 1 ] && break; done
 	sleep 20
 	after=$(counts "$H" "$V"); say "  after:"; while read -r l; do say "    $l"; done <<<"$after"
 	say "  the friend's container now: $(dc vm "contents $V" | cut -c1-160); the host's: $(dc host "contents $H" | cut -c1-160)"
