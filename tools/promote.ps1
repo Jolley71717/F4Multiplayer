@@ -105,7 +105,8 @@ $pdbPath = Join-Path $OutDir $pdb
 $lockLine = "$version zip=$(Get-Sha256 $zip) dll=$($manifest['dll_sha256'])"
 if (Test-Path -LiteralPath $pdbPath) { $lockLine += " pdb=$(Get-Sha256 $pdbPath)" }
 $lockLines = @(Get-Content -LiteralPath $lockPath | Where-Object { $_ -notmatch "^$([regex]::Escape($version)) " })
-@($lockLines + $lockLine) | Set-Content -LiteralPath $lockPath -Encoding ASCII
+# LF, as the file is kept in git (Set-Content would write CRLF, and the next lock PR would show every line changed)
+[System.IO.File]::WriteAllText($lockPath, ((@($lockLines + $lockLine) -join "`n") + "`n"), [System.Text.Encoding]::ASCII)
 # The rig's stage keeps the PDB beside the zip (runplan.sh fetches the zip itself from the release once it is published).
 $rigStage = Join-Path $env:USERPROFILE "F4MP-VM\stage\releases\$version"
 if ((Test-Path -LiteralPath (Join-Path $env:USERPROFILE 'F4MP-VM\stage')) -and (Test-Path -LiteralPath $pdbPath)) {
