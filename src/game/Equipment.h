@@ -248,6 +248,14 @@ namespace Equipment
 	// in (a_frame). Main thread.
 	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
 
+	// What the engine's own exit of our player lets go of as its animation ends, and ForceOutOfPowerArmor's steps (no
+	// animation) leave behind: the exit's input layer ("SwitchFromPowerArmor on (<frame>)": no move, no jump, no Pip-Boy, no
+	// HUD), held minutes later on the rig, and the power armor HUD open out of the suit. Let go of the engine's way first (the
+	// layer on our player's reference, as a down's end lets its own go: ID 2200873); a layer still held after that has every
+	// event on it turned back on. Only once our player is out of the suit. What it found and did, for the log; empty when
+	// nothing was left. Main thread.
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player);
+
 	// Whether the actor's 3D is built on the power armor skeleton: the one the switch-in's queued rebuild gives an actor
 	// in a frame, which has bones its own skeleton has not. Power armor pieces are modelled for those bones.
 	[[nodiscard]] bool HasPowerArmorSkeleton(RE::Actor* a_actor);

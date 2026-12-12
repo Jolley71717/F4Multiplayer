@@ -230,7 +230,8 @@ namespace FrameLoans
 		              forfeitsTaken = 0,
 		              stuckIn = 0,  // clean-ups after a load whose send-out never got our player out (FrameLoan::TakesWornBack)
 		              forcedOut = 0, forcedOutDone = 0, toldStuck = 0,  // FrameLoan::ForcesOut: tries, the ones that got them out, word to load
-		              framesHeld = 0, framesLetGo = 0;                 // FrameLoan::ChooseHold
+		              framesHeld = 0, framesLetGo = 0,                 // FrameLoan::ChooseHold
+		              mendedAfterForce = 0;                            // MendAfterForce: a forced exit that left its input layer or HUD
 
 		// A notice, not again while it is the last one said a moment ago (a press is asked about more than once).
 		void Say(const std::string& a_text)
@@ -1181,6 +1182,24 @@ namespace FrameLoans
 			return false;
 		}
 
+		// After a forced exit that got our player out: what the engine's own exit lets go of as its animation ends, let go of
+		// here (Equipment::MendAfterForcedExit: the exit's input layer, the power armor HUD), looked for each frame for
+		// MEND_FRAMES, as the forced steps may leave them a frame after. Said once in the log, with what was done.
+		constexpr std::uint32_t MEND_FRAMES = 180;
+
+		void MendAfterForce(std::uint32_t a_frames)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (const auto done = Equipment::MendAfterForcedExit(player); !done.empty()) {
+				++mendedAfterForce;
+				REX::WARN("FrameLoans: after the forced exit, what the engine's exit lets go of as its animation ends was still held, {} frames on: {}", a_frames, done);
+				return;
+			}
+			if (a_frames < MEND_FRAMES) {
+				MainThread::Post([a_frames] { MendAfterForce(a_frames + 1); });
+			}
+		}
+
 		// The last resort (FrameLoan::ForcesOut) of a send-out that has not got our player out of a_copy since a_firstSentOut:
 		// the engine's exit run to its end at once (Equipment::ForceOutOfPowerArmor), or, after MAX_FORCES of those or
 		// TELL_STUCK_AFTER since the first send-out, word of what to do (a_stuckText). Called every frame while they are being
@@ -1235,6 +1254,9 @@ namespace FrameLoans
 					a_forcing.forcedAt = a_now;
 					++forcedOut;
 					forcedOutDone += out ? 1 : 0;
+					if (out) {
+						MainThread::Post([] { MendAfterForce(0); });
+					}
 					REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out; the engine's exit is run to its end at once (try {} of {}): {}, power armor state {} now ({})", a_copy->GetFormID(), a_what,
 						since, a_forcing.forced, FrameLoan::MAX_FORCES,
 						out                                               ? "out" :
@@ -2203,9 +2225,9 @@ namespace FrameLoans
 
 	std::string Describe()
 	{
-		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{} forced={}/{} toldStuck={} framesHeld={} (held={} letGo={})",
+		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{} forced={}/{} mended={} toldStuck={} framesHeld={} (held={} letGo={})",
 			static_cast<int>(borrowed.stage), borrowed.spawnId, borrowed.copy, borrowed.tags.size(), borrowed.held.size(), borrowed.ownerless, lent.size(), lentTo.size(), moves.size(), backs.size(), asked, refusedHere, lentHere, worn, returned, ownerlessEnds, sentOutOwnerless,
 			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "",
-			forcedOutDone, forcedOut, toldStuck, heldFrames.size(), framesHeld, framesLetGo);
+			forcedOutDone, forcedOut, mendedAfterForce, toldStuck, heldFrames.size(), framesHeld, framesLetGo);
 	}
 }
