@@ -7,7 +7,7 @@
   flags.txt and decomp/ to -Out. Exits 1 when flags.txt lists anything.
 
 .EXAMPLE
-  pwsh tools/engine-audit/run.ps1 -Repo C:\Users\me\git\wt-batch1
+  powershell -ExecutionPolicy Bypass -File tools/engine-audit/run.ps1 -Repo C:\Users\me\git\wt-batch1
 #>
 param(
 	[string]$Repo = (Resolve-Path "$PSScriptRoot\..\..").Path,
