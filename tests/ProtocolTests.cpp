@@ -1158,8 +1158,9 @@ TEST("protocol: PlayerStatus round trips the downed, opening, light and power ar
 				const PlayerStatus in{ 5, 0x0001D5E0, 0x0001A2B3, 100, 65535, downed, opening, light, armor, armor ? 0x0017F6E4u : 0u, armor ? REF_B : 0u };
 				const auto         packet = Encode(in, type);
 				// downed is bit 0, opening bit 1, the Pip-Boy light bit 2 and power armor bit 3 of the flags byte, then the
-				// frame base, the frame reference, the menu (protocol 48), and the difficulty and its multiplier (protocol 57).
-				CHECK(packet[packet.size() - 17] == ((downed ? 1 : 0) | (opening ? 2 : 0) | (light ? 4 : 0) | (armor ? 8 : 0)));
+				// frame base, the frame reference, the menu (protocol 48), the difficulty and its multiplier (protocol 57), the
+				// talk partner (86), and what the stand-in carries (1.0: crippled limbs, veils, no perks).
+				CHECK(packet[packet.size() - 20] == ((downed ? 1 : 0) | (opening ? 2 : 0) | (light ? 4 : 0) | (armor ? 8 : 0)));
 				const auto out = DecodePlayerStatus(packet);
 				REQUIRE(out);
 				CHECK(*out == in);
@@ -1176,18 +1177,23 @@ TEST("protocol: PlayerStatus reads only the flag bits it knows")
 	w.U32(3);
 	w.U8(50);
 	w.U16(10);
-	w.U8(0xCE);  // opening set, downed clear, unknown bits set (bit 4, a parked frame, and bit 5, a seat, would have their fields follow)
+	w.U8(0x4E);  // opening set, downed clear, the others set whose fields need no bytes (bit 4, a parked frame, bit 5, a seat, and bit 7, a ride (1.0), would have theirs follow)
 	w.U32(0);  // no frame
 	w.U32(0);  // no frame reference
 	w.U8(MenuKind::kNone);
 	w.U8(NO_DIFFICULTY);  // protocol 57: the game's difficulty and its legendary chance multiplier
 	w.U16(0);
 	w.U32(0);  // protocol 86: no talk partner
+	w.U8(0);   // 1.0: no crippled limb, no veil, no perk
+	w.U8(0);
+	w.U8(0);
 	const auto out = DecodePlayerStatus(w.Data());
 	REQUIRE(out);
 	CHECK(!out->downed);
 	CHECK(out->opening);
 	CHECK(out->powerArmor);  // bit 3 is power armor now
+	CHECK(out->lends);  // bit 6
+	CHECK(!out->ride);
 }
 
 TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refuses a kind it doesn't know")
@@ -1198,7 +1204,7 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 			in.light = true;
 			in.menu = menu;
 			const auto packet = Encode(in, type);
-			CHECK(packet[packet.size() - 8] == menu);  // after the seat, before the difficulty, its multiplier (protocol 57) and the talk partner (86)
+			CHECK(packet[packet.size() - 11] == menu);  // after the seat, before the difficulty, its multiplier (protocol 57), the talk partner (86) and the traits (1.0)
 			const auto out = DecodePlayerStatus(packet);
 			REQUIRE(out);
 			CHECK(*out == in);
@@ -1216,6 +1222,47 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 		// A status from before protocol 48 (no menu byte) is cut short: refused, not read past its end.
 		auto old = Encode(PlayerStatus{ 5 }, type);
 		old.pop_back();
+		CHECK(!DecodePlayerStatus(old));
+	}
+}
+
+TEST("protocol: PlayerStatus carries the crippled limbs, the veils and the perks a stand-in takes, and refuses what it doesn't know")
+{
+	for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
+		PlayerStatus in{ 5, 0x0001D5E0, 0x0001A2B3, 60, 12 };
+		in.crippled = Limb::kLeftLeg | Limb::kHead;
+		in.veils = Veil::kChameleon;
+		in.perks = { 0x0004C935, 0x000B9882, 0x000B9883 };  // Sneak 1-3
+		const auto out = DecodePlayerStatus(Encode(in, type));
+		REQUIRE(out);
+		CHECK(*out == in);
+		in.crippled = Limb::kAll;
+		in.veils = Veil::kAll;
+		in.perks.assign(MAX_TRAIT_PERKS, 0x0004C935);
+		const auto full = DecodePlayerStatus(Encode(in, type));
+		REQUIRE(full);
+		CHECK(*full == in);
+		// More perks than a status carries: the first MAX_TRAIT_PERKS go.
+		in.perks.push_back(0x000B9884);
+		const auto cut = DecodePlayerStatus(Encode(in, type));
+		REQUIRE(cut);
+		CHECK(cut->perks.size() == MAX_TRAIT_PERKS);
+		in.perks.clear();
+		PlayerStatus bad = in;
+		bad.crippled = Limb::kAll + 1;
+		CHECK(!DecodePlayerStatus(Encode(bad, type)));
+		bad = in;
+		bad.veils = 0x80;
+		CHECK(!DecodePlayerStatus(Encode(bad, type)));
+		// A perk count past the limit, or one whose perks are cut short: refused.
+		auto packet = Encode(in, type);
+		packet.back() = static_cast<std::uint8_t>(MAX_TRAIT_PERKS + 1);
+		CHECK(!DecodePlayerStatus(packet));
+		packet.back() = 1;
+		CHECK(!DecodePlayerStatus(packet));
+		// A status from 0.29 (none of the three) is cut short: refused, not read past its end.
+		auto old = Encode(in, type);
+		old.resize(old.size() - 3);
 		CHECK(!DecodePlayerStatus(old));
 	}
 }

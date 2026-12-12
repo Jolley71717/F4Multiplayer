@@ -174,6 +174,7 @@ namespace FormTranslate
 			a_ctx.Detail(a_msg.powerArmorFrame);
 			a_ctx.Detail(a_msg.powerArmorFrameRef);
 			a_ctx.Detail(a_msg.talkingTo);  // none when the NPC has no id here: no claim on it
+			a_ctx.Ids(a_msg.perks);         // a perk of a plugin the other game lacks is left off
 			if (a_msg.parked) {
 				auto& parked = *a_msg.parked;
 				if (!a_ctx.Key(parked.base) || !a_ctx.Place(parked.cell, parked.worldspace)) {
@@ -192,6 +193,19 @@ namespace FormTranslate
 				} else {
 					a_ctx.Detail(a_msg.seat->ref);
 				}
+			}
+			if (a_msg.ride) {
+				// A vehicle (or the quest naming it) of a plugin the other side lacks goes as none (a spawn id stays as it is):
+				// the stand-in rides at the rider's own spot, as for one no game shares.
+				auto& ride = *a_msg.ride;
+				a_ctx.Detail(ride.vehicle);
+				if (ride.quest != 0 && !a_ctx.Detail(ride.quest)) {
+					ride.alias = 0;
+				}
+				if (!ride.Named()) {
+					ride.x = ride.y = ride.z = 0.0f;
+				}
+				a_ctx.Detail(ride.race);
 			}
 			return true;
 		}
@@ -322,6 +336,12 @@ namespace FormTranslate
 					++a_ctx.out.fields;
 					a_ctx.changed = true;
 				}
+			}
+			// A cache job's enemy faction the other side lacks: none (the receiver's game keeps its own).
+			if (a_msg.enemyFaction != 0 && !a_ctx.Key(a_msg.enemyFaction)) {
+				a_msg.enemyFaction = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
 			}
 			return true;
 		}

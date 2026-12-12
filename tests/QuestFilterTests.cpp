@@ -113,11 +113,11 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 7);
-	// Automatron's Brotherhood assault (its vertibird), Nuka-World's raids and its cache jobs. Far Harbor's two settlement
-	// attacks are RadiantRules's (the host's run, Entry::attack), and so are the gang jobs on one person (a raider's run).
+	CHECK(std::size(QuestFilter::PER_GAME) == 5);
+	// Automatron's Brotherhood assault (its vertibird) and Nuka-World's raids. Far Harbor's two settlement attacks are
+	// RadiantRules's (the host's run, Entry::attack), and so are Nuka-World's gang jobs, on one person or on a cache (a
+	// raider's run).
 	CHECK(QuestFilter::IsPerGame(3, 0x00DB37));   // DLC04RaidWipeOut
-	CHECK(QuestFilter::IsPerGame(3, 0x01B170));   // DLC04_RQ_StealCache
 	for (const auto& job : RadiantRules::RAIDER_JOBS) {
 		CHECK(!QuestFilter::IsPerGame(job.file, job.quest));
 	}
@@ -136,10 +136,14 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 	CHECK(!QuestFilter::IsPerGame(0, 0x0482CD));  // DN151
 	CHECK(!QuestFilter::IsPerGame(1, 0x00EB51));  // DLC03WorkshopRadiantOwned02
 	CHECK(!QuestFilter::IsPerGame(1, 0x040A86));  // DLC03WorkshopRadiantOwned04
-	// Kept each game's own for what they do in each game: the raid that takes the settlement, the cache jobs' spawns.
+	// Kept each game's own for what they do in each game: the raid that takes the settlement.
 	CHECK(QuestFilter::IsPerGame(3, 0x019088));  // DLC04RaidCoerce: its 20 takes the raided settlement from the player
-	CHECK(QuestFilter::IsPerGame(3, 0x01B170));  // DLC04_RQ_StealCache: attackers made and the enemy gang rolled in each game
-	CHECK(QuestFilter::IsPerGame(3, 0x02191C));  // DLC04_RQ_DefendCache: the same
+	// The cache jobs are RadiantRules's: their placed actors the owner's, the owner's enemy faction written in a friend's game.
+	CHECK(!QuestFilter::IsPerGame(3, 0x01B170));  // DLC04_RQ_StealCache
+	CHECK(!QuestFilter::IsPerGame(3, 0x02191C));  // DLC04_RQ_DefendCache
+	for (const auto quest : RadiantRules::CACHE_JOBS) {
+		CHECK(RadiantRules::ShareOf(RadiantRules::CACHE_FILE, quest) == RadiantRules::Share::kShared);
+	}
 	CHECK(!QuestFilter::IsPerGame(3, 0x017F46));  // DLC04_RQ_KillRivalBoss: RadiantRules's, a raider's only (RAIDER_JOBS)
 	CHECK(!QuestFilter::IsPerGame(3, 0x04BD3C));  // DLC04_RQ_CollarRivalBoss: the same
 	// The add-ons' own stories and side quests are shared by their type as before.

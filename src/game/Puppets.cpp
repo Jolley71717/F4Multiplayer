@@ -1,5 +1,6 @@
 ﻿#include "game/Puppets.h"
 
+#include "game/ActorFilter.h"
 #include "game/AimPoint.h"
 #include "game/ClickWatch.h"
 #include "game/CreatureGait.h"
@@ -237,6 +238,8 @@ namespace Puppets
 			std::uint32_t                         loggedSpell = 0;
 			StandInVoice::Track                   voice;  // a stand-in's own lines, found and ended (Quiet)
 			StandInMove::Tally                    engineTally;  // the engine's movement calls since our last update (ApplyMovementDeltaHook)
+			StandInMove::Finish                   finish;       // the controller's step ends since our last update (MoveFinishHook; the probe's)
+			Seen3D                                seen;         // its 3D since our last update (the probe's: Seen3D)
 			// The speed and movement direction its last update gave its process for the graph's channels (GraphChannels.h),
 			// put back after the engine's movement feedback writes over them (ApplyMovementDeltaHook); none: not fed.
 			std::optional<Channels>               fed;
@@ -264,6 +267,8 @@ namespace Puppets
 		std::mutex                                    lock;
 		std::unordered_map<const RE::Actor*, Puppet> puppets;
 		std::atomic<std::size_t>                      puppetCount{ 0 };
+		// The puppets' addresses for the engine hooks every actor goes through, asked with no lock (RebuildFilter).
+		ActorFilter                                   puppetFilter;
 		std::atomic<Drive>                            driveMode{ Drive::kGlide };    // SetDrive
 		std::atomic<LegsFrom>                         legsFrom{ LegsFrom::kDrawn };  // SetLegsFrom
 		std::atomic<StandInMove::Mode>                engineMove{ StandInMove::Mode::kAir };  // SetEngineMove
@@ -271,6 +276,22 @@ namespace Puppets
 		std::atomic<GlideVertical>                    glideVertical{ GlideVertical::kPath };  // SetGlideVertical
 		std::atomic<std::uint64_t>                    engineHeldCalls{ 0 };  // dev: the engine's movement calls on puppets, held ...
 		std::atomic<std::uint64_t>                    engineLetCalls{ 0 };   // ... and let through
+		// Whether the height the character controller's step leaves a puppet at is ours where it should be (StandInMove::KeepsHeight,
+		// MoveFinishHook; SetHeight), and the step ends of puppets kept at their height and let through so far (dev).
+		std::atomic<StandInMove::Height>              heightMode{ StandInMove::Height::kOurs };
+		std::atomic<std::uint64_t>                    heightKept{ 0 };
+		std::atomic<std::uint64_t>                    heightLet{ 0 };
+
+		// The filter again from the map, as a puppet is added or removed (lock held by the caller).
+		void RebuildFilter()
+		{
+			std::vector<std::uintptr_t> members;
+			members.reserve(puppets.size());
+			for (const auto& [actor, entry] : puppets) {
+				members.push_back(reinterpret_cast<std::uintptr_t>(actor));
+			}
+			puppetFilter.Rebuild(members);
+		}
 
 		// The entry for a live actor, or null. The map is keyed by address and the game reuses addresses,
 		// so an entry only counts when its form ID is the actor's (lock held by the caller).
@@ -1100,6 +1121,7 @@ namespace Puppets
 			if (const auto root = a_actor->Get3D()) {
 				row.hasDrawn = true;
 				row.drawn = root->world.translate;
+				row.drawnLocalZ = root->local.translate.z;
 			}
 			const auto process = a_actor->currentProcess;
 			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
@@ -1162,6 +1184,9 @@ namespace Puppets
 			row.actionsQueued = a_puppet.actionsQueued;
 			row.moveMode = a_puppet.target.moveMode;
 			row.gait = static_cast<std::uint8_t>(a_puppet.gait);
+			row.finish = a_puppet.finish;
+			row.seen = a_puppet.seen;
+			row.height = heightMode.load(std::memory_order_relaxed);
 			return row;
 		}
 
@@ -1199,6 +1224,56 @@ namespace Puppets
 		constexpr float ENGINE_MOVED = 0.5f;
 		constexpr float ENGINE_MOVED_SPEED = 10.0f;  // units/second: counted while its target moves faster (still frames are RemotePlayers' offSpot)
 
+		// Where a rider's spot in its vehicle is at a_at (Motion::Mount): the vehicle's own placing at that moment when it is a
+		// puppet too (our copy of a friend's vertibird, which this same pass puts on its path), turned by the vehicle's 3D as
+		// RemotePlayers last read it. One that is no puppet (our own game's bird, flown by our scene, which a quest alias
+		// named) is read where it is now, by its handle, so the rider keeps up with it between their states. None for one
+		// gone or without usable 3D: the spot RemotePlayers worked out stands. A puppet vehicle is found by its address and
+		// form ID under the lock and never read itself: it may be gone.
+		// Where MountedAt puts a rider, and the vehicle's heading then (a seated stand-in is turned with it: StandInRideSeat).
+		struct MountPose
+		{
+			RE::NiPoint3 at;
+			float        vehicleHeading = 0.0f;
+		};
+
+		std::optional<MountPose> MountedAt(const Motion::Mount& a_mount, std::chrono::steady_clock::time_point a_at)
+		{
+			StandInRide::Frame frame = a_mount.frame;
+			float              heading = 0.0f;
+			bool               puppet = false;
+			{
+				std::scoped_lock l{ lock };
+				const auto it = puppets.find(a_mount.vehicle);
+				if (it != puppets.end() && it->second.formId == a_mount.vehicleId) {
+					if (!it->second.hasTarget) {
+						return std::nullopt;
+					}
+					puppet = true;
+					const auto& target = it->second.target;
+					const auto  at = target.path.At(a_at);
+					frame.translate = at ? StandInRide::Vec{ at->x, at->y, at->z } : StandInRide::Vec{ target.position.x, target.position.y, target.position.z };
+					heading = at ? at->heading : target.heading;
+				}
+			}
+			if (!puppet) {
+				const auto ref = a_mount.handle.get();
+				const auto vehicle = ref ? ref->As<RE::Actor>() : nullptr;
+				const auto root = vehicle && vehicle->GetFormID() == a_mount.vehicleId && !vehicle->IsDeleted() && !vehicle->IsDisabled() ? vehicle->Get3D() : nullptr;
+				if (!root) {
+					return std::nullopt;
+				}
+				frame = StandInRide::FrameOf(root->world);
+				frame.translate = { vehicle->data.location.x, vehicle->data.location.y, vehicle->data.location.z };
+				heading = vehicle->data.angle.z;
+				if (!StandInRide::Usable(frame)) {
+					return std::nullopt;
+				}
+			}
+			const auto spot = StandInRide::ToWorld(frame, a_mount.local);
+			return MountPose{ RE::NiPoint3{ spot.x, spot.y, spot.z }, heading };
+		}
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
@@ -1212,6 +1287,8 @@ namespace Puppets
 				if (const auto it = puppets.find(a_this); it != puppets.end() && it->second.formId == a_this->GetFormID()) {
 					puppet = it->second;
 					it->second.engineTally = {};  // the engine's movement since this update (the probe's)
+					it->second.finish = {};       // ... and its controller's step ends (MoveFinishHook)
+					it->second.seen = {};         // ... and its 3D (the probe's)
 					it->second.polls = 0;         // ... and what its post-channel functor saw (PostChannelsHook)
 					it->second.heldAtPoll = -1;
 					it->second.channelDirection = -1.0f;
@@ -1281,6 +1358,23 @@ namespace Puppets
 						high->pathingCurrentMovementSpeed = {};
 					}
 				}
+				// Riding (StandInRideSeat.h): held on its way into a seat of our copy of the actor its friend rides, it is kept at
+				// their spot in that copy, however it flies; in that seat it is left to the seat, and kept at the seat's own spot,
+				// turned as the seat is, only once the seat was found not to carry it (Mount::carry). In other furniture (which
+				// RemotePlayers stands it up from) it is not moved.
+				if (puppet->target.riding && puppet->target.mount) {
+					const auto& mount = *puppet->target.mount;
+					const auto  in = OccupiedFurniture(a_this);
+					const bool  inIt = in && in->GetFormID() == mount.vehicleId;
+					if ((!in && !mount.seated) || (inIt && mount.seated && mount.carry)) {
+						if (const auto pose = MountedAt(mount, FrameClock::PlaceAt(now))) {
+							a_this->SetPosition(pose->at, true);
+							if (inIt) {
+								a_this->SetHeading(pose->vehicleHeading + mount.seatYaw);
+							}
+						}
+					}
+				}
 				a_this->UpdateNoAI(a_delta);
 				if (!graphReady) {
 					return;
@@ -1293,6 +1387,14 @@ namespace Puppets
 					DriveAnimation(a_this, still);
 				}
 				return;
+			}
+			// Riding an actor for its friend (StandInRide.h): put at its spot with its legs still, on no ground and in no water,
+			// whatever the speed and flags its states carry (the bird's speed, a seated player's character state). Aimed and
+			// drawn as ever: a rider shoots from the door.
+			if (puppet->target.riding) {
+				puppet->target.speed = 0.0f;
+				puppet->target.direction = 0.0f;
+				puppet->target.flags = StandInRide::RideFlags(puppet->target.flags);
 			}
 			// Lying down for its downed friend (SetDown): put where they lie, with no movement, locomotion, aim or draw; the
 			// engine's downed pose plays in its graph.
@@ -1309,7 +1411,9 @@ namespace Puppets
 				if (puppet->putLast && puppet->put && puppet->target.speed > ENGINE_MOVED_SPEED) {
 					engineMoved = a_this->data.location.GetDistance(puppet->put->position);
 				}
-				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place;
+				const auto mounted = puppet->target.position;  // with a mount: its spot in our copy of the vehicle (RemotePlayers)
+				// A rider is put at its spot in its vehicle every update (Motion::riding), never glided.
+				const bool        glide = driveMode.load(std::memory_order_relaxed) == Drive::kGlide && !puppet->target.place && !puppet->target.riding;
 				MotionDrive::Step step;
 				MotionDrive::Vec  drawn;  // gliding: the way it is drawn going, units a second
 				auto              placeAt = now;
@@ -1368,6 +1472,12 @@ namespace Puppets
 					const auto mode = MotionDrive::MovedBy(glide, step);
 					const float played = puppet->down || !graphReady ? -1.0f : puppet->target.direction;
 					ProbeEnd(*probe, puppet->target.position, puppet->target.heading, mode, glide ? step.error : 0.0f, played);
+				}
+				// Riding in our copy of the vehicle: at its spot in the copy's frame, the copy's place read off the copy's own path
+				// at the same moment, so the two are drawn together however fast the bird goes. The heading stays its friend's.
+				if (puppet->target.riding && puppet->target.mount) {
+					const auto pose = MountedAt(*puppet->target.mount, placeAt);
+					puppet->target.position = pose ? pose->at : mounted;
 				}
 				a_this->SetPosition(puppet->target.position, true);
 				a_this->SetHeading(puppet->target.heading);
@@ -1443,6 +1553,18 @@ namespace Puppets
 			// The no-AI update only places the actor's 3D (Actor::UpdateActor3DPosition): it writes neither
 			// the desired speed above nor the graph's variables, which DriveAnimation sets below.
 			a_this->UpdateNoAI(a_delta);
+			// Dev: where its 3D is as our update leaves it (Seen3D).
+			if (probeOn.load(std::memory_order_relaxed) && puppet->hasTarget) {
+				if (const auto root = a_this->Get3D()) {
+					const float world = root->world.translate.z;
+					const float local = root->local.translate.z;
+					std::scoped_lock l{ lock };
+					if (const auto entry = Find(a_this)) {
+						entry->seen.endWorld = world;
+						entry->seen.endLocal = local;
+					}
+				}
+			}
 			if (!graphReady) {
 				return;
 			}
@@ -1477,7 +1599,35 @@ namespace Puppets
 		// (Motion::rate) while any friend's differs, the rate friends' games run at else; every other actor, a dead mirrored NPC
 		// (it ragdolls) and a puppet the AI drives for a while (AllowAI: getting into power armor) get the engine's step.
 		// Puppets::UpdateHook's UpdateNoAI never stepped the graph: slot 0xD0 is Actor::UpdateActor3DPosition, the float unused.
+		void StepAnimation(RE::Actor* a_this, float a_delta);
+
+		// With the probe on, a puppet's 3D is read around its step (Seen3D): the animation step is the engine's last work on its
+		// 3D in a frame that could move it apart from where our update put it.
 		void UpdateAnimationHook(RE::Actor* a_this, float a_delta)
+		{
+			if (!probeOn.load(std::memory_order_relaxed) || puppetCount.load(std::memory_order_relaxed) == 0 || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(a_this))) {
+				StepAnimation(a_this, a_delta);
+				return;
+			}
+			const auto root = a_this->Get3D();
+			const float before = root ? root->world.translate.z : std::numeric_limits<float>::quiet_NaN();
+			StepAnimation(a_this, a_delta);
+			const auto  rootAfter = a_this->Get3D();
+			const float after = rootAfter ? rootAfter->world.translate.z : std::numeric_limits<float>::quiet_NaN();
+			const float local = rootAfter ? rootAfter->local.translate.z : std::numeric_limits<float>::quiet_NaN();
+			const float place = a_this->data.location.z;
+			std::scoped_lock l{ lock };
+			if (const auto entry = Find(a_this)) {
+				auto& seen = entry->seen;
+				++seen.anims;
+				seen.animBefore = before;
+				seen.animAfter = after;
+				seen.animLocal = local;
+				seen.animPlace = place;
+			}
+		}
+
+		void StepAnimation(RE::Actor* a_this, float a_delta)
 		{
 			if (puppetCount.load(std::memory_order_relaxed) == 0) {
 				originalUpdateAnimation(a_this, a_delta);
@@ -1597,7 +1747,8 @@ namespace Puppets
 		// puppet is tallied for the probe either way.
 		void ApplyMovementDeltaHook(RE::Actor* a_this, float a_timeDelta, const RE::NiPoint3A& a_delta, const RE::NiPoint3& a_angleDelta)
 		{
-			if (puppetCount.load(std::memory_order_relaxed) == 0) {
+			// Every actor's movement comes through here: an ordinary NPC leaves with no lock taken (ActorFilter).
+			if (puppetCount.load(std::memory_order_relaxed) == 0 || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(a_this))) {
 				originalApplyMovement(a_this, a_timeDelta, a_delta, a_angleDelta);
 				return;
 			}
@@ -1615,8 +1766,10 @@ namespace Puppets
 					mirror = entry->kind == Kind::kNpc;
 					const auto now = std::chrono::steady_clock::now();
 					const bool aiAllowed = now < entry->aiUntil;
-					hold = StandInMove::Holds(mode, entry->putLast, aiAllowed);
-					kept = StandInMove::Kept(asked, hold ? mode : StandInMove::Mode::kLet, entry->air.Airborne(now));
+					// A rider (Motion::riding) is held whole: its height is its spot in the vehicle (StandInMove::ModeFor).
+					const auto heldIn = StandInMove::ModeFor(mode, entry->target.riding);
+					hold = StandInMove::Holds(heldIn, entry->putLast, aiAllowed);
+					kept = StandInMove::Kept(asked, hold ? heldIn : StandInMove::Mode::kLet, entry->air.Airborne(now));
 					entry->engineTally.Add(asked, kept);
 					if (StandInMove::FeedsBack(entry->fed.has_value(), aiAllowed, entry->held, false)) {
 						fed = entry->fed;
@@ -1651,6 +1804,142 @@ namespace Puppets
 			if (fed) {
 				Feed(a_this, *fed);
 			}
+		}
+
+		// Actor's sink of its character controller's bhkCharacterMoveFinishEvent (BSTEventSink at Actor+0x150, its vtable's slot
+		// 1: ProcessEvent): the end of the controller's physics step hands the actor the place the controller got to
+		// (StandInMove::KeepsHeight has the code it goes through). Hooked only when the code is as read (StandInMove::FinishCode).
+		constexpr std::uintptr_t MOVE_FINISH_SINK_OFFSET = 0x150;
+		constexpr std::size_t    MOVE_FINISH_INDEX = 1;
+		constexpr REL::ID        MOVE_FINISH_VTABLE{ 193789 };  // Actor's vtable of that sink, 0x142569100 in 1.11.240
+		constexpr REL::ID        MOVE_FINISH_SINK{ 2230474 };   // the sink, 0x140CAC7D0
+		constexpr REL::ID        MOVE_FINISH_WRITE{ 2236495 };  // what it hands the event to, 0x140E1C7F0
+		using MoveFinishFn = std::uint32_t (*)(void*, const float*, void*);
+		std::uintptr_t hookedMoveFinishVtable = 0;
+		MoveFinishFn   originalMoveFinish = nullptr;
+		bool           moveFinishRefused = false;  // its code was not as read: never hooked (logged once)
+
+		// Its controller's Havok state (hknpCharacterState: 0 on the ground, 1 jumping, 2 in the air, ...), -1 with none: where the
+		// sink itself reads it (the controller's context at +0x2A0, its state at +0x20 there).
+		static_assert(offsetof(RE::bhkCharacterController, context) == 0x2A0);
+		static_assert(offsetof(RE::hknpCharacterContext, m_currentState) == 0x20);
+		std::int32_t ControllerState(const RE::Actor* a_actor)
+		{
+			const auto process = a_actor->currentProcess;
+			const auto middle = process ? process->middleHigh : nullptr;
+			const auto controller = middle ? middle->charController.get() : nullptr;
+			return controller ? static_cast<std::int32_t>(controller->context.m_currentState) : -1;
+		}
+
+		// The event's first 12 bytes are the controller's place, and all the engine reads of it (StandInMove::KeepsHeight): a
+		// puppet whose height is ours gets them with its own z in place of the controller's, the way the engine's own list
+		// keeps an actor's z. Every other actor, and a puppet's step that keeps nothing, goes to the engine's sink as it is.
+		std::uint32_t MoveFinishHook(void* a_this, const float* a_event, void* a_source)
+		{
+			const auto actor = reinterpret_cast<RE::Actor*>(reinterpret_cast<std::uintptr_t>(a_this) - MOVE_FINISH_SINK_OFFSET);
+			// Every actor's controller steps through here: an ordinary NPC (most of them) leaves with no lock taken (ActorFilter).
+			if (puppetCount.load(std::memory_order_relaxed) == 0 || !a_event || !puppetFilter.MayHold(reinterpret_cast<std::uintptr_t>(actor))) {
+				return originalMoveFinish(a_this, a_event, a_source);
+			}
+			const auto mode = engineMove.load(std::memory_order_relaxed);
+			const auto height = heightMode.load(std::memory_order_relaxed);
+			const float was = actor->data.location.z;
+			const float step = a_event[2];
+			bool        puppet = false;
+			bool        keep = false;
+			bool        mirror = false;
+			std::int32_t state = -1;
+			float        rise = 0.0f;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					puppet = true;
+					mirror = entry->kind == Kind::kNpc;
+					const auto now = std::chrono::steady_clock::now();
+					const bool aiAllowed = now < entry->aiUntil;
+					const bool held = StandInMove::Holds(mode, entry->putLast, aiAllowed) && !entry->held;
+					if (held) {
+						state = ControllerState(actor);
+						// How fast its friend's path goes up or down as it is drawn now (StandInMove::Climbing).
+						rise = MotionDrive::VerticalSpeed(entry->target.path, now, StandInMove::VERTICAL_WINDOW);
+						keep = StandInMove::KeepsHeight(mode, true, entry->air.Airborne(now), state, was, step, rise, height);
+					}
+				}
+			}
+			if (!puppet) {
+				return originalMoveFinish(a_this, a_event, a_source);
+			}
+			// A mirrored NPC that died since its update ragdolls on the engine's own.
+			if (keep && mirror && actor->IsDead(false)) {
+				keep = false;
+			}
+			std::uint32_t result = 0;
+			if (keep) {
+				alignas(16) float moved[4]{ a_event[0], a_event[1], was, 0.0f };
+				result = originalMoveFinish(a_this, moved, a_source);
+				heightKept.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				result = originalMoveFinish(a_this, a_event, a_source);
+				heightLet.fetch_add(1, std::memory_order_relaxed);
+			}
+			const float after = actor->data.location.z;
+			if (probeOn.load(std::memory_order_relaxed)) {
+				if (state == -1) {
+					state = ControllerState(actor);
+				}
+				// Where its 3D is as the write is done (the sink itself has just read the same 3D): the write moves only the
+				// actor's place, so this says whether what is drawn follows it here or is placed apart from it.
+				float drawnZ = std::numeric_limits<float>::quiet_NaN();
+				float localZ = std::numeric_limits<float>::quiet_NaN();
+				if (const auto root = actor->Get3D()) {
+					drawnZ = root->world.translate.z;
+					localZ = root->local.translate.z;
+				}
+				std::scoped_lock l{ lock };
+				if (const auto entry = Find(actor)) {
+					entry->finish.Add(was, step, after, keep, state, rise);
+					entry->finish.drawnZ = drawnZ;
+					entry->finish.localZ = localZ;
+				}
+			}
+			return result;
+		}
+
+		// The sink's vtable is Actor's (MOVE_FINISH_VTABLE), its slot the engine's sink, and the sink and what it hands the event
+		// to as read (StandInMove::FinishCode); else left as it is, logged once.
+		void InstallMoveFinishHook(RE::Actor* a_actor)
+		{
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(reinterpret_cast<std::uintptr_t>(a_actor) + MOVE_FINISH_SINK_OFFSET);
+			if (hookedMoveFinishVtable == vtable || moveFinishRefused) {
+				return;
+			}
+			if (hookedMoveFinishVtable != 0) {
+				REX::WARN("Puppets: actor {:08X} uses an unhooked move-finish vtable", a_actor->GetFormID());
+				return;
+			}
+			const auto slot = vtable + sizeof(void*) * MOVE_FINISH_INDEX;
+			const auto sink = MOVE_FINISH_SINK.address();
+			const auto write = MOVE_FINISH_WRITE.address();
+			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
+			const auto site = sink + StandInMove::FinishCode::SITE_AT;
+			const bool asRead = vtable == MOVE_FINISH_VTABLE.address() && current == sink &&
+			                    StandInMove::FinishCode::AsRead({ reinterpret_cast<const std::uint8_t*>(sink), StandInMove::FinishCode::SINK_HEAD.size() },
+										{ reinterpret_cast<const std::uint8_t*>(site), StandInMove::FinishCode::SITE_SIZE }, site, write,
+										{ reinterpret_cast<const std::uint8_t*>(write), StandInMove::FinishCode::WRITE_BACK_HEAD.size() });
+			if (!asRead) {
+				moveFinishRefused = true;
+				const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+				REX::WARN("Puppets: the actor's move-finish sink is not as 1.11.240 has it (vtable +{:X}, slot +{:X}; another version or plugin?): a stand-in's "
+						  "height after its controller's step is left to the engine",
+					vtable - base, current - base);
+				return;
+			}
+			originalMoveFinish = reinterpret_cast<MoveFinishFn>(current);
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&MoveFinishHook));
+			hookedMoveFinishVtable = vtable;
+			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
+			REX::INFO("Puppets: hooked the actor's move-finish sink (vtable +{:X}, +{:X}): a stand-in's controller does not take it under the height we put it at",
+				vtable - base, current - base);
 		}
 
 		// The actor's post-channel functor, on the animation update's thread, right after the engine's channels wrote its graph's
@@ -1830,6 +2119,7 @@ namespace Puppets
 		{
 			InstallPostChannelsHook(a_actor);
 			InstallMagicHook(a_actor);
+			InstallMoveFinishHook(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_actor);
 			if (hookedVtable == vtable) {
 				return;
@@ -2025,6 +2315,7 @@ namespace Puppets
 			.originalFlags = originalFlags,
 			.nextIdleRefresh = std::chrono::steady_clock::now() + IDLE_REFRESH,
 		});
+		RebuildFilter();
 		puppetCount = puppets.size();
 	}
 
@@ -2035,6 +2326,7 @@ namespace Puppets
 		std::scoped_lock l{ lock };
 		if (const auto it = puppets.find(a_actor); it != puppets.end() && it->second.formId == a_formId) {
 			puppets.erase(it);
+			RebuildFilter();
 		}
 		puppetCount = puppets.size();
 	}
@@ -2407,6 +2699,60 @@ namespace Puppets
 		}
 	}
 
+	namespace
+	{
+		// What the engine answered each puppet's last SnapIntoInteraction (by form ID), set on one of the VM's threads.
+		std::mutex                              snapAnswersLock;
+		std::unordered_map<std::uint32_t, bool> snapAnswers;
+		constexpr std::size_t                   MAX_SNAP_ANSWERS = 64;
+
+		class SnapAnswer final :
+			public RE::BSScript::IStackCallbackFunctor
+		{
+		public:
+			explicit SnapAnswer(std::uint32_t a_actor) :
+				actor(a_actor)
+			{}
+
+			void CallQueued() override {}
+			void CallCanceled() override {}
+			void StartMultiDispatch() override {}
+			void EndMultiDispatch() override {}
+			void operator()(RE::BSScript::Variable a_result) override
+			{
+				const bool took = a_result.is<bool>() && RE::BSScript::get<bool>(a_result);
+				std::scoped_lock l{ snapAnswersLock };
+				if (snapAnswers.size() < MAX_SNAP_ANSWERS || snapAnswers.contains(actor)) {
+					snapAnswers[actor] = took;
+				}
+			}
+
+		private:
+			std::uint32_t actor = 0;
+		};
+	}
+
+	std::optional<bool> TakeSnapAnswer(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ snapAnswersLock };
+		const auto       it = snapAnswers.find(a_actor->GetFormID());
+		if (it == snapAnswers.end()) {
+			return std::nullopt;
+		}
+		const bool took = it->second;
+		snapAnswers.erase(it);
+		return took;
+	}
+
+	void ForgetSnapAnswer(std::uint32_t a_actor)
+	{
+		std::scoped_lock l{ snapAnswersLock };
+		snapAnswers.erase(a_actor);
+	}
+
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way)
 	{
 		if (!a_actor || !a_furniture || !IsRegistered(a_actor)) {
@@ -2415,13 +2761,15 @@ namespace Puppets
 		bool asked = false;
 		if (a_way == Entry::kSnap) {
 			// Both ends need a script object, and a stand-in or a plain chair is bound to none until one is made for it
-			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later.
+			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later, and tells SnapAnswer what
+			// the engine answered (TakeSnapAnswer).
 			const auto self = Papyrus::BoundObject(a_actor, "Actor", true);
 			const auto target = Papyrus::BoundObject(a_furniture, "ObjectReference", true);
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> answer{ new SnapAnswer(a_actor->GetFormID()) };
 			asked = self && target && Papyrus::CallOn(self, "SnapIntoInteraction", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
 				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
 				a_out[0] = target;
-			});
+			}, answer);
 		} else {
 			// Only plain furniture (a seat, a bed): a workbench or a terminal activated by anyone but the player is left to the
 			// snap, rather than risk the engine opening its menu.
@@ -2445,9 +2793,16 @@ namespace Puppets
 		}
 		const auto furniture = OccupiedFurniture(a_actor);
 		const bool inArmor = a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kPowerArmor);
-		// Never a power armor frame (letting go would take the armor's state off it) nor a seat on another actor, and
+		bool       standIn = false;
+		{
+			std::scoped_lock l{ lock };
+			const auto entry = Find(a_actor);
+			standIn = entry && entry->kind == Kind::kPlayer;
+		}
+		// Never a power armor frame (letting go would take the armor's state off it), nor a seat on another actor but a
+		// stand-in's (StandInRideSeat put it there; a mirrored NPC on a vertibird's seat is its owner's game's to move), and
 		// not one with no AI process left (its cell went): the engine works on that process to let go.
-		const bool stood = furniture && !furniture->As<RE::Actor>() && !inArmor && a_actor->currentProcess;
+		const bool stood = furniture && (!furniture->As<RE::Actor>() || standIn) && !inArmor && a_actor->currentProcess;
 		if (stood) {
 			a_actor->StopInteractingQuick(true, false, true);
 		}
@@ -2804,10 +3159,25 @@ namespace Puppets
 		return glideVertical.load(std::memory_order_relaxed);
 	}
 
+	void SetHeight(StandInMove::Height a_height)
+	{
+		if (heightMode.exchange(a_height, std::memory_order_relaxed) != a_height) {
+			REX::INFO("Puppets: a puppet's height as its controller's step ends is {}", a_height == StandInMove::Height::kOurs ? "ours in the air, off the ground and while its friend goes up or down" :
+			                                                                            a_height == StandInMove::Height::kFall ? "ours in the air and off the ground" :
+			                                                                                                                     "the controller's");
+		}
+	}
+
+	StandInMove::Height GetHeight()
+	{
+		return heightMode.load(std::memory_order_relaxed);
+	}
+
 	std::string DescribeEngineMove()
 	{
-		return std::format("engine={} engineHeld={} engineLet={}", StandInMove::Name(engineMove.load(std::memory_order_relaxed)),
-			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed));
+		return std::format("engine={} engineHeld={} engineLet={} height={} heightKept={} heightLet={}{}", StandInMove::Name(engineMove.load(std::memory_order_relaxed)),
+			engineHeldCalls.load(std::memory_order_relaxed), engineLetCalls.load(std::memory_order_relaxed), StandInMove::Name(heightMode.load(std::memory_order_relaxed)),
+			heightKept.load(std::memory_order_relaxed), heightLet.load(std::memory_order_relaxed), hookedMoveFinishVtable != 0 ? "" : moveFinishRefused ? " (not hooked: the code is not as read)" : " (not hooked yet)");
 	}
 
 	std::string Describe()

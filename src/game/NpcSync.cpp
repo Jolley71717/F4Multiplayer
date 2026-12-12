@@ -968,6 +968,12 @@ namespace NpcSync
 			}
 
 			SendList(claims, [](const std::vector<Protocol::ActorClaim>& a) { return Protocol::Encode(a); }, true);
+			// What each one lost here since our last report of it goes ahead of the release, while the server still has us
+			// running it and passes it on: after it, our game shares it no more (a friend's grenade dealt as our player went
+			// through a door was lost so: specs/tla/NpcBlow.tla, NpcBlow_ReleaseWear).
+			for (auto& packet : WorldSync::LastWords(released)) {
+				outgoing.push_back({ std::move(packet), true });
+			}
 			SendList(released, [](const std::vector<std::uint32_t>& a) { return Protocol::EncodeRelease(a); }, true);
 		}
 

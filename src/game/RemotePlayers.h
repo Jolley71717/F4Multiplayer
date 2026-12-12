@@ -43,6 +43,9 @@ namespace RemotePlayers
 	// The kind of menu they are in (Protocol::MenuKind, from their status): in the Pip-Boy their stand-in raises its own
 	// (StandInPipboy), and in any menu its name tag says so and an icon hangs over it (MenuIcons).
 	void SetMenu(std::uint32_t a_id, std::uint8_t a_menu);
+	// What their stand-in carries of them (from their status; StandInTraits): their crippled limbs (Protocol::Limb), what
+	// hides them (Protocol::Veil) and their perks that change how the world treats them, as our game names them.
+	void SetTraits(std::uint32_t a_id, std::uint8_t a_crippled, std::uint8_t a_veils, std::vector<std::uint32_t> a_perks);
 	// Their power armor state, the base form of the frame they are in and, when every game has that frame (a
 	// pre-placed one), its reference (else 0); out of it, the frame they got out of last, where it stands in their world
 	// (a copy is shown there).
@@ -50,6 +53,9 @@ namespace RemotePlayers
 	// The furniture they sit, lie or work in (a chair, a bed, a workbench, a terminal; not a power armor frame), or none:
 	// their stand-in is put in our copy of it, and stood up as they get up (StandInSeat.h).
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat);
+	// The actor they ride in a seat on (a vertibird), or none: their stand-in rides with its legs still and never falls, in
+	// our copy of that actor when we have one where theirs is (StandInRide.h).
+	void SetRide(std::uint32_t a_id, const std::optional<Protocol::Ride>& a_ride);
 	// The form ID of a player's stand-in, or 0 when they have none right now.
 	std::uint32_t ActorIdOf(std::uint32_t a_id);
 
@@ -174,7 +180,7 @@ namespace RemotePlayers
 
 
 	[[nodiscard]] std::string Describe();
-	// The dev's `standindraw [off|once|hold]`: every stand-in's 3D culled once, or every frame, so the steps for a friend near us
+	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body

@@ -365,6 +365,21 @@ TEST("form translate: a friend in a frame lent to them names it by spawn id, whi
 	CHECK(out.fields == 0);
 }
 
+TEST("form translate: a status's perks follow their plugins, and one of a plugin the other side lacks is left off")
+{
+	PlayerStatus status{ 2, 0, 0, 100, 5 };
+	status.crippled = Limb::kRightLeg;
+	status.perks = { SHARED, MINE };
+	Result     out;
+	const auto there = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto told = DecodePlayerStatus(*there);
+	REQUIRE(told);
+	CHECK(told->perks == std::vector<std::uint32_t>{ SESSION_SHARED });
+	CHECK(told->crippled == Limb::kRightLeg);
+	CHECK(out.entries == 1);
+}
+
 TEST("form translate: a lent frame's piece whose base or mod the other side lacks is left out, the rest keep their slots")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };
@@ -597,6 +612,39 @@ TEST("form translate: a Far Harbor radiant's start goes between games that load 
 	CHECK(!After(Encode(RadiantStage{ 0, 0x0100EB51, 3, 7, 10 }, MT::kRadiantStage), without, Way::kToLocal));
 }
 
+TEST("form translate: a cache job's enemy faction is named by the session's load order, and one the other side lacks goes as none")
+{
+	using MT = Protocol::MessageType;
+	using namespace Protocol;
+	// Ours: Nuka-World is load index 02 and Far Harbor 03. The session's: Nuka-World 04, no Far Harbor.
+	const FormIds::Mapper both(Protocol::ComparedLoadOrder({ "Fallout4.esm", "A.esp", "DLCNukaWorld.esm", "DLCCoast.esm" }, {}),
+		Protocol::ComparedLoadOrder({ "Fallout4.esm", "B.esp", "C.esp", "D.esp", "DLCNukaWorld.esm" }, {}));
+	constexpr std::uint32_t QUEST = 0x0201B170;  // DLC04_RQ_StealCache
+	constexpr std::uint32_t SESSION_QUEST = 0x0401B170;
+	constexpr std::uint32_t GANG = 0x02012345;  // a faction of the add-on
+	constexpr std::uint32_t SESSION_GANG = 0x04012345;
+	constexpr std::uint32_t BASE_FACTION = 0x0001B5A1;  // Fallout4.esm's: the same in every game
+	for (const auto [ours, session] : { std::pair{ GANG, SESSION_GANG }, std::pair{ BASE_FACTION, BASE_FACTION } }) {
+		const RadiantStart start{ 3, QUEST, 7, {}, { 0, 10 }, 0, ours };
+		const auto         toSession = After(Encode(start, MT::kReportRadiantStart), both, Way::kToSession);
+		REQUIRE(toSession);
+		const auto sent = DecodeRadiantStart(*toSession);
+		REQUIRE(sent);
+		CHECK(sent->quest == SESSION_QUEST);
+		CHECK(sent->enemyFaction == session);
+		const auto toLocal = After(Encode(*sent, MT::kRadiantStarted), both, Way::kToLocal);
+		REQUIRE(toLocal);
+		CHECK(*DecodeRadiantStart(*toLocal) == start);
+	}
+	// A faction of Far Harbor, which the session lacks: the run goes on with none (the receiver keeps its own roll).
+	const auto toSession = After(Encode(RadiantStart{ 3, QUEST, 7, {}, { 0, 10 }, 0, 0x03001234 }, MT::kReportRadiantStart), both, Way::kToSession);
+	REQUIRE(toSession);
+	const auto sent = DecodeRadiantStart(*toSession);
+	REQUIRE(sent);
+	CHECK(sent->quest == SESSION_QUEST);
+	CHECK(sent->enemyFaction == 0u);
+}
+
 TEST("form translate: a question about an attack quest the other side lacks goes with no quest; any later phase of it is dropped")
 {
 	using Protocol::AttackOutcome;
@@ -777,4 +825,47 @@ TEST("form translate: a kill move goes only with both actors and its idle named 
 	const auto spawn = After(Encode(KillMove{ 2, 0, RUNTIME_REF, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
 	REQUIRE(spawn);
 	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
+}
+
+TEST("form translate: a friend riding a vertibird of a plugin the other side lacks rides at their own spot there; a spawn id stays")
+{
+	PlayerStatus status{ 2, 0, 0, 100, 5 };
+	status.ride = Ride{ .vehicle = MINE, .race = SHARED, .x = 60.0f, .y = 0.0f, .z = 140.0f };
+	Result     out;
+	const auto there = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto told = DecodePlayerStatus(*there);
+	REQUIRE(told);
+	REQUIRE(told->ride);
+	CHECK(told->ride->vehicle == 0u);  // no such bird there: no spot in it either
+	CHECK(told->ride->x == 0.0f);
+	CHECK(told->ride->z == 0.0f);
+	CHECK(told->ride->race == SESSION_SHARED);
+	CHECK(told->ride->Valid());
+
+	status.ride->vehicle = RUNTIME_REF;  // the spawn id their game shares it under
+	const auto spawned = After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession);
+	REQUIRE(spawned);
+	const auto bird = DecodePlayerStatus(*spawned);
+	REQUIRE(bird);
+	REQUIRE(bird->ride);
+	CHECK(bird->ride->vehicle == RUNTIME_REF);
+	CHECK(bird->ride->z == 140.0f);
+
+	// Named by a quest's alias: the quest is translated, and one of a plugin the other side lacks names nothing there.
+	status.ride = Ride{ .race = SHARED, .x = 60.0f, .y = 0.0f, .z = 140.0f, .quest = SHARED, .alias = 7 };
+	const auto byAlias = DecodePlayerStatus(*After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession));
+	REQUIRE(byAlias);
+	REQUIRE(byAlias->ride);
+	CHECK(byAlias->ride->quest == SESSION_SHARED);
+	CHECK(byAlias->ride->alias == 7);
+	CHECK(byAlias->ride->z == 140.0f);
+	status.ride->quest = MINE;
+	const auto lacked = DecodePlayerStatus(*After(Encode(status, MT::kReportStatus), MISSING, Way::kToSession));
+	REQUIRE(lacked);
+	REQUIRE(lacked->ride);
+	CHECK(!lacked->ride->Named());
+	CHECK(lacked->ride->alias == 0);
+	CHECK(lacked->ride->z == 0.0f);
+	CHECK(lacked->ride->Valid());
 }

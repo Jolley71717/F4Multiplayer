@@ -11,6 +11,7 @@
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
+#include "game/SneakKey.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
 #include "game/SaveGuard.h"
@@ -1963,6 +1964,14 @@ namespace Equipment
 		return preload && !ready(preload);
 	}
 
+	namespace
+	{
+		// The engine's own exit run to its end at once (SwitchOutOfPowerArmor, ForceOutOfPowerArmor): the steps its update runs
+		// for an actor whose process is not high, from wherever the exit stands. a_placeIsOwners: a mirror's place is its
+		// owner's, set each frame, so the finish's mark to put it right goes again.
+		ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners);
+	}
+
 	ExitResult SwitchOutOfPowerArmor(RE::Actor* a_actor, RE::TESObjectREFR* a_frame, std::chrono::milliseconds a_wait)
 	{
 		if (!a_actor || !a_frame || !InPowerArmor(a_actor) || PowerArmorFrameOf(a_actor).get() != a_frame) {
@@ -1973,6 +1982,26 @@ namespace Equipment
 			!MayChange(a_frame, OwnGear::Change::kEmptyFrame)) {
 			return ExitResult::kRefused;
 		}
+		return RunPowerArmorExit(a_actor, a_wait, true);
+	}
+
+	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
+	{
+		if (!a_player || !a_frame || !InPowerArmor(a_player) || PowerArmorFrameOf(a_player).get() != a_frame) {
+			return ExitResult::kRefused;
+		}
+		// The engine's transfer moves what our player wears of the frame back into it, as their own exit does: a loan's (the
+		// copies of the lent pieces among it) is gathered from there as they get out (FrameLoans).
+		if (!MayChange(a_player, OwnGear::Change::kLoan)) {
+			return ExitResult::kRefused;
+		}
+		return RunPowerArmorExit(a_player, std::chrono::milliseconds(0), false);
+	}
+
+	namespace
+	{
+	ExitResult RunPowerArmorExit(RE::Actor* a_actor, std::chrono::milliseconds a_wait, bool a_placeIsOwners)
+	{
 		// Never a body: the engine leaves a dead, dying or ragdolled actor in its frame (MirrorFrames::Down).
 		if (const auto& life = static_cast<RE::ActorState&>(*a_actor);
 			MirrorFrames::Down(a_actor->IsDead(false), static_cast<std::int32_t>(life.lifeState), static_cast<std::uint32_t>(life.knockState))) {
@@ -2031,8 +2060,9 @@ namespace Equipment
 			finish(a_actor, level);
 		}
 		// The finish marks the actor's place as one to be put right (ExtraBadPosition), for an actor set down in the frame's
-		// spot: a mirror's place is its owner's, set each frame.
-		if (!InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
+		// spot: a mirror's place is its owner's, set each frame. Our player's is left to the engine to put right: set down
+		// in the frame's spot, it steps them clear of it.
+		if (a_placeIsOwners && !InPowerArmor(a_actor) && !hadBadPosition && a_actor->extraList && a_actor->extraList->HasType(RE::EXTRA_DATA_TYPE::kBadPosition)) {
 			static REL::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
 			removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kBadPosition));
 		}
@@ -2044,6 +2074,68 @@ namespace Equipment
 			update3d(process, a_actor, true);
 		}
 		return ExitResult::kOut;
+	}
+	}
+
+	namespace
+	{
+		// The debug name the engine's power armor exit gives its input layer ("SwitchFromPowerArmor on (<frame>)").
+		constexpr std::string_view EXIT_LAYER{ "SwitchFromPowerArmor" };
+		constexpr std::string_view POWER_ARMOR_HUD{ "PowerArmorHUDMenu" };
+
+		// That layer's slot while something besides the manager holds it (SneakKey::LayerCounts), or none. Read under the
+		// lock the engine grows the layers with (see LayersWithActivateOff), and let go of before anything is asked of it.
+		std::optional<std::uint32_t> HeldExitLayer()
+		{
+			const auto enable = RE::BSInputEnableManager::GetSingleton();
+			if (!enable) {
+				return std::nullopt;
+			}
+			RE::BSAutoLock l{ enable->layerLock };
+			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
+				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
+				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
+				if (name && std::string_view{ name }.starts_with(EXIT_LAYER) && holder && SneakKey::LayerCounts(holder->refCount)) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+	}
+
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
+	{
+		std::string done;
+		if (!a_player || InPowerArmor(a_player)) {
+			return done;
+		}
+		MainThread::Assert("Equipment::MendAfterForcedExit");
+		if (const auto held = HeldExitLayer()) {
+			// The layer the exit's begin put on the frame's reference, taken off it and let go, as the engine's exit does
+			// (the reference's layer release, +4FE860).
+			static REL::Relocation<void (*)(RE::TESObjectREFR*)> release{ REL::ID{ 2200873 } };
+			if (a_frame) {
+				release(a_frame);
+			}
+			if (const auto still = HeldExitLayer()) {
+				// Held some other way (no frame, or another's): every event on it turned back on, so it holds nothing back.
+				const auto enable = RE::BSInputEnableManager::GetSingleton();
+				const bool user = enable && enable->EnableUserEvent(*still, RE::UserEvents::USER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				const bool other = enable && enable->EnableOtherEvent(*still, RE::OtherInputEvents::OTHER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				done = std::format("the exit's input layer {} was still held after {}: every event on it turned back on (user {}, other {})", *still,
+					a_frame ? std::format("the frame {:08X}'s was let go of", a_frame->GetFormID()) : std::string{ "no frame to let it go from" }, user, other);
+			} else {
+				done = std::format("the exit's input layer {} let go of from the frame {:08X}, as the engine's exit does", *held, a_frame->GetFormID());
+			}
+			// The power armor HUD was left open out of the suit with it (the rig): asked to close, as the exit's end closes it.
+			// Not looked up first (OpenMenus keeps no HUD menu, as a menu up would hold the loans' forced exit back while worn):
+			// a hide of a menu not open does nothing.
+			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
+				queue->AddMessage(RE::BSFixedString{ POWER_ARMOR_HUD }, RE::UI_MESSAGE_TYPE::kHide);
+				done += "; the power armor HUD asked to close";
+			}
+		}
+		return done;
 	}
 
 	bool HasPowerArmorSkeleton(RE::Actor* a_actor)
@@ -2097,6 +2189,26 @@ namespace Equipment
 		if (a_frame && manager && race) {
 			manager->DemoteReference(a_frame, race, false);
 		}
+	}
+
+	bool HoldFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && IsPowerArmorFrame(base) && manager->PromoteReference(a_frame, base);
+	}
+
+	bool LetGoOfFrame(RE::TESObjectREFR* a_frame)
+	{
+		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
+		const auto base = a_frame ? a_frame->GetObjectReference() : nullptr;
+		return manager && base && manager->DemoteReference(a_frame, base, false);
+	}
+
+	bool IsPersistent(const RE::TESObjectREFR* a_ref)
+	{
+		constexpr std::uint32_t PERSISTENT_FLAG = 1u << 10;
+		return a_ref && (a_ref->GetFormFlags() & PERSISTENT_FLAG) != 0;
 	}
 
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
@@ -2746,6 +2858,42 @@ namespace Equipment
 			}
 		}
 
+		// The container menu, open on a container that is deleted or disabled under it (a friend scraps the piece our copy
+		// stands for, a copy made again, a body cleaned up): the game leaves the menu open on the gone reference, and what
+		// our player puts in it then is gone with it (a friend's 10mm stored into a scrapped copy, the rig, 2026-12-09). So
+		// the menu is watched every frame it is open, whoever removes its container and however, and closed the frame its
+		// container goes. Each show and hide of the menu is numbered (menuShows): the watch of an earlier one stops.
+		std::atomic<std::uint32_t> menuShows{ 0 };
+		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
+
+		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
+		{
+			if (menuShows.load() != a_show) {
+				return;  // the menu was hidden, or shown again for another container: a newer watch has it
+			}
+			// Until the menu is counted open (OpenMenus may lag its show by a frame or two), and for good once it is shut.
+			if (!OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+				if (a_frames < 60) {
+					MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames + 1); });
+				}
+				return;
+			}
+			const auto ref = a_target.get();
+			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
+				return;
+			}
+			if (!Hud::IsSettled()) {
+				MainThread::Post([a_target, a_show, a_frames] { WatchMenuTarget(a_target, a_show, a_frames); });
+				return;
+			}
+			menuShows.fetch_add(1);  // closed once: this watch ends here
+			HideContainerMenu();
+			++menusClosedOnGone;
+			REX::INFO("Equipment: the container menu was open on {:08X}, which is {}: the menu is closed, so nothing is put into it and lost",
+				ref ? ref->GetFormID() : 0, !ref ? "gone" : ref->IsDeleted() ? "deleted" : "disabled");
+		}
+
 		// The container menu draws its two lists from the inventories when it opens and again after a transfer it makes
 		// itself (or as the player switches between them); an item put in or taken out from outside the menu (a gift's copy,
 		// a take granted or held back) is only drawn at the next of those. So the menu's own code draws both lists again
@@ -2849,6 +2997,9 @@ namespace Equipment
 				}
 				RedrawNow(static_cast<RE::ContainerMenu*>(a_menu), "message", redrawsOnMessage);
 			}
+			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide) {
+				menuShows.fetch_add(1);  // its container's watch (WatchMenuTarget) ends with it
+			}
 			if (a_message.type == RE::UI_MESSAGE_TYPE::kHide || a_message.type == RE::UI_MESSAGE_TYPE::kShow) {
 				// A redraw asked of a menu isn't owed to the next: a menu just shown draws its own lists, a hidden one is gone.
 				if (containerRedraw.exchange(false)) {
@@ -2868,6 +3019,10 @@ namespace Equipment
 					++transfersClosedAtShow;
 				}
 				MainThread::Post([target, closed] { CheckTransfer(target, closed); });
+				if (!closed) {
+					const auto show = menuShows.fetch_add(1) + 1;
+					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
+				}
 				if (!closed) {
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
@@ -2972,7 +3127,7 @@ namespace Equipment
 
 	std::string DescribeFrameMends()
 	{
-		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={}", seatsFreed.load(), framesStoodUp.load(),
-			refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load());
+		return std::format("seatsFreed={} framesStoodUp={} refusals={} enterRefusals={} keptOut={} transfersKeptOut={} transfersClosedAtShow={} menusClosedOnGone={}", seatsFreed.load(),
+			framesStoodUp.load(), refusals.load(), enterRefusals.load(), keptOut.load(), transfersKeptOut, transfersClosedAtShow.load(), menusClosedOnGone.load());
 	}
 }

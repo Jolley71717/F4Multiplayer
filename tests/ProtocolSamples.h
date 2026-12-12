@@ -254,6 +254,17 @@ namespace ProtocolSamples
 			talking.menu = MenuKind::kTalking;
 			talking.talkingTo = REF_A;
 			s.push_back({ "PlayerStatus(talking)", Encode(talking, type), D(DecodePlayerStatus) });
+			// Riding a vertibird every game has (a plugin's), and one their game shares as a spawn while in power armor.
+			PlayerStatus riding{ 3, 0x0001D5E0, 0, 87, 42 };
+			riding.ride = Ride{ .vehicle = REF_A, .race = 0x000D77E3, .x = 61.0f, .y = -12.0f, .z = 140.0f };
+			s.push_back({ "PlayerStatus(ride)", Encode(riding, type), D(DecodePlayerStatus) });
+			PlayerStatus ridingInArmor{ 3, 0x0001D5E0, 0, 87, 42, false, false, false, true, 0x0017F6E4 };
+			ridingInArmor.ride = Ride{ .vehicle = RUNTIME_REF, .race = 0x000D77E3, .x = -61.0f, .y = 0.0f, .z = 140.0f };
+			s.push_back({ "PlayerStatus(ride, armor)", Encode(ridingInArmor, type), D(DecodePlayerStatus) });
+			// Riding a bird a quest's alias made in each game's run.
+			PlayerStatus ridingFlight{ 3, 0x0001D5E0, 0, 87, 42 };
+			ridingFlight.ride = Ride{ .race = 0x000D77E3, .x = 61.0f, .y = -12.0f, .z = 140.0f, .quest = REF_A, .alias = 7 };
+			s.push_back({ "PlayerStatus(ride, quest alias)", Encode(ridingFlight, type), D(DecodePlayerStatus) });
 		}
 		for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
 			s.push_back({ "WorldTime", Encode(WorldTime{ 1, 13.5f, 21.75f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, -4096.5f, 8192.25f }, type), D(DecodeWorldTime) });
@@ -373,6 +384,8 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportRadiantStart, MT::kRadiantStarted }) {
 			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x00098136, 7, { { 20, 0, 0x0001F0C9 }, { 9, 0, RUNTIME_REF }, { 4, 1, 0x0001F228 }, { 6, 0, RADIANT_UNSHARED_REF }, { 19, 0, 0 } }, { 10, 20, 50 }, RADIANT_INTRO_PRESTON }, type), D(DecodeRadiantStart) });
+			// A Nuka-World cache job, with its owner's enemy faction (a plugin's form).
+			s.push_back({ "RadiantStart", Encode(RadiantStart{ 2, 0x0401B170, 8, { { 1, 0, 0x04012345 }, { 22, 0, RUNTIME_REF } }, { 0, 10 }, 0, 0x0001B5A1 }, type), D(DecodeRadiantStart) });
 		}
 		for (const auto type : { MT::kReportRadiantStage, MT::kRadiantStage }) {
 			s.push_back({ "RadiantStage", Encode(RadiantStage{ 2, 0x00098136, 3, 7, 400 }, type), D(DecodeRadiantStage) });

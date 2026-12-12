@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -2532,6 +2532,41 @@ namespace Protocol
 		}
 	};
 
+	// The actor a player rides in a seat on (1.0): a vertibird, as a passenger or on its door gun, or anything else the
+	// engine seats a player on an actor for. Their stand-in rides there in friends' games, its legs still and never falling,
+	// instead of walking through the air beside it (src/game/StandInRide.h): in the friend's own copy of that actor when
+	// there is one where theirs flies, else at the rider's own spot.
+	inline constexpr float MAX_RIDE_OFFSET = 2048.0f;  // a rider's spot is this far from the actor's own at most (a vertibird's are a few hundred)
+
+	struct Ride
+	{
+		// The actor: a plugin's reference every game has, or the spawn id their game shares it under (IsSpawnRef); 0 for one
+		// their game shares with nobody (a vertibird a flare called, out of a fight), or one named by its quest alias instead.
+		std::uint32_t vehicle = 0;
+		std::uint32_t race = 0;             // its race (VertibirdRace), so no other actor is taken for it; 0 unknown
+		float         x = 0, y = 0, z = 0;  // where they are on it, in its own frame (its 3D's), to the unit; all 0 when it is named by nothing
+		// And the quest alias that holds it, when one does (a vertibird a quest's alias made, which each game's run makes for
+		// itself and flies by its own scene, as Shadow of Steel's: a vertibird is never paired, QuestActors::Keyed): the same
+		// alias in a friend's game holds that game's own bird, the one its own player boards on that quest. A friend riding
+		// it too has the stand-in seated in it; else it rides in it when it flies where the rider's does. Sent with the
+		// reference or spawn id above when there is one too (a quest's bird their game also shares as a spawn while it
+		// fights): the friend's game takes whichever of its own it can (StandInRide::Pick). A plugin's quest.
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		bool operator==(const Ride&) const = default;
+
+		[[nodiscard]] bool Valid() const
+		{
+			const auto onIt = [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= MAX_RIDE_OFFSET; };
+			return (vehicle == 0 || IsActorRef(vehicle)) && (race == 0 || IsShareableRef(race)) && onIt(x) && onIt(y) && onIt(z) &&
+			       (quest == 0 ? alias == 0 : IsShareableRef(quest)) && (Named() || (x == 0.0f && y == 0.0f && z == 0.0f));
+		}
+
+		// Whether it names the actor at all, by its reference or its quest alias.
+		[[nodiscard]] bool Named() const { return vehicle != 0 || quest != 0; }
+	};
+
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
 	// Pip-Boy, which it raises, or another menu; either shows an icon over it. Only which kind, never what is in it.
 	namespace MenuKind
@@ -2546,6 +2581,31 @@ namespace Protocol
 		inline constexpr std::uint8_t kOther = 7;      // another menu that holds the player (a lock, a message box, the looks menu)
 		inline constexpr std::uint8_t kMax = kOther;
 	}
+
+	// A player's crippled limbs (PlayerStatus::crippled, 1.0): the limbs whose condition is at 0 in their game.
+	namespace Limb
+	{
+		inline constexpr std::uint8_t kHead = 1 << 0;      // PerceptionCondition
+		inline constexpr std::uint8_t kTorso = 1 << 1;     // EnduranceCondition
+		inline constexpr std::uint8_t kLeftArm = 1 << 2;   // LeftAttackCondition
+		inline constexpr std::uint8_t kRightArm = 1 << 3;  // RightAttackCondition
+		inline constexpr std::uint8_t kLeftLeg = 1 << 4;   // LeftMobilityCondition
+		inline constexpr std::uint8_t kRightLeg = 1 << 5;  // RightMobilityCondition
+		inline constexpr std::uint8_t kAll = (1 << 6) - 1;
+		inline constexpr std::uint8_t kLegs = kLeftLeg | kRightLeg;
+	}
+
+	// What hides a player from NPCs' eyes in their game (PlayerStatus::veils, 1.0): their Chameleon and Invisibility actor
+	// values above 0 (a Stealth Boy, a chameleon armor piece while they sneak, a chem).
+	namespace Veil
+	{
+		inline constexpr std::uint8_t kChameleon = 1 << 0;
+		inline constexpr std::uint8_t kInvisible = 1 << 1;
+		inline constexpr std::uint8_t kAll = (1 << 2) - 1;
+	}
+
+	// The perks a status names (PlayerStatus::perks): far more than the allow-list holds (src/game/StandInTraits.h).
+	inline constexpr std::size_t MAX_TRAIT_PERKS = 32;
 
 	// playerId is ignored client -> server in all of these.
 	inline constexpr std::uint8_t  NO_DIFFICULTY = 0xFF;
@@ -2573,6 +2633,9 @@ namespace Protocol
 		std::optional<ParkedFrame> parked;
 		// The furniture they are in or getting into (protocol 31); none while they stand, and in power armor.
 		std::optional<Seat> seat;
+		// The actor they ride in a seat on (a vertibird; 1.0), in power armor or out of it; never with a seat. Last on the
+		// wire, after talkingTo.
+		std::optional<Ride> ride;
 		// The menu they are in (MenuKind; protocol 48).
 		std::uint8_t menu = MenuKind::kNone;
 		// They lend a frame they parked to a friend who asks (their bLendPowerArmor; protocol 55): the server passes on
@@ -2586,6 +2649,14 @@ namespace Protocol
 		// The NPC they are in a conversation with, as a claim names it (0: none; protocol 86). Only while the conversation
 		// is theirs: one a friend owns first is ended in their game and never named (TalkOwner).
 		std::uint32_t talkingTo = 0;
+		// What their stand-in in a friend's game carries of them (1.0; src/game/StandInTraits.h): their crippled limbs
+		// (Limb bits: legs limp there), what hides them (Veil bits: the stand-in gets the same actor values, so NPCs there
+		// see it as the player's own game's NPCs see them), and their perks that change how the world treats them (Sneak's
+		// ranks and the rest of StandInTraits::PERKS: detection, mines, floor traps), which the stand-in is given. New
+		// fields at the end.
+		std::uint8_t               crippled = 0;
+		std::uint8_t               veils = 0;
+		std::vector<std::uint32_t> perks;
 
 		bool operator==(const PlayerStatus&) const = default;
 	};
@@ -2849,7 +2920,10 @@ namespace Protocol
 	// that game picks (a radiant runs again and again). stages: those done already, ascending. playerId is ignored
 	// client -> server (the server stamps the sender, who is the origin). intro: how the job was given in the owner's
 	// game (RADIANT_INTRO_*: what a Minutemen settlement job's script keeps from its story event; 0 for every other
-	// quest, and until that script's handler has run: the run is sent again then).
+	// quest, and until that script's handler has run: the run is sent again then). enemyFaction (since 1.0): the faction a
+	// Nuka-World cache job's script turns on its player in the owner's game (its EnemyCrimeFaction, rolled in each game:
+	// RadiantRules' FACTION_*), which a friend's game writes into its own; 0 for every other quest, and for one the
+	// receiver's game doesn't have (FormTranslate leaves it out).
 	inline constexpr std::uint8_t RADIANT_INTRO_PRESTON = 1;  // Preston offers the job (MinRecruitQuestScript.PrestonIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_RADIO = 2;    // Radio Freedom sends the player (RadioIntroOn)
 	inline constexpr std::uint8_t RADIANT_INTRO_MASK = RADIANT_INTRO_PRESTON | RADIANT_INTRO_RADIO;
@@ -2862,6 +2936,7 @@ namespace Protocol
 		std::vector<RadiantFill>   fills;
 		std::vector<std::uint16_t> stages;
 		std::uint8_t               intro = 0;
+		std::uint32_t              enemyFaction = 0;
 
 		bool operator==(const RadiantStart&) const = default;
 	};
@@ -6793,7 +6868,7 @@ namespace Protocol
 		w.U8(a_msg.health);
 		w.U16(a_msg.level);
 		w.U8(static_cast<std::uint8_t>((a_msg.downed ? 1 : 0) | (a_msg.opening ? 2 : 0) | (a_msg.light ? 4 : 0) | (a_msg.powerArmor ? 8 : 0) | (a_msg.parked ? 16 : 0) |
-		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0)));
+		                                   (a_msg.seat ? 32 : 0) | (a_msg.lends ? 64 : 0) | (a_msg.ride ? 128 : 0)));
 		w.U32(a_msg.powerArmorFrame);
 		w.U32(a_msg.powerArmorFrameRef);
 		if (a_msg.parked) {
@@ -6819,6 +6894,23 @@ namespace Protocol
 		w.U8(a_msg.difficulty);  // protocol 57
 		w.U16(a_msg.legendaryMult);
 		w.U32(a_msg.talkingTo);  // protocol 86
+		w.U8(a_msg.crippled);    // 1.0: what the stand-in carries
+		w.U8(a_msg.veils);
+		const auto perks = (std::min)(a_msg.perks.size(), MAX_TRAIT_PERKS);
+		w.U8(static_cast<std::uint8_t>(perks));
+		for (std::size_t i = 0; i < perks; ++i) {
+			w.U32(a_msg.perks[i]);
+		}
+		if (a_msg.ride) {        // 1.0
+			const auto& ride = *a_msg.ride;
+			w.U32(ride.vehicle);
+			w.U32(ride.race);
+			w.F32(ride.x);
+			w.F32(ride.y);
+			w.F32(ride.z);
+			w.U32(ride.quest);
+			w.U16(ride.alias);
+		}
 		return w.Data();
 	}
 
@@ -6865,13 +6957,34 @@ namespace Protocol
 		msg.difficulty = r.U8();
 		msg.legendaryMult = r.U16();
 		msg.talkingTo = r.U32();
+		msg.crippled = r.U8();
+		msg.veils = r.U8();
+		const auto perks = r.U8();
+		if (perks > MAX_TRAIT_PERKS || (msg.crippled & ~Limb::kAll) != 0 || (msg.veils & ~Veil::kAll) != 0) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < perks && r.Ok(); ++i) {
+			msg.perks.push_back(r.U32());
+		}
+		if ((flags & 128) != 0) {
+			Ride ride;
+			ride.vehicle = r.U32();
+			ride.race = r.U32();
+			ride.x = r.F32();
+			ride.y = r.F32();
+			ride.z = r.F32();
+			ride.quest = r.U32();
+			ride.alias = r.U16();
+			msg.ride = ride;
+		}
 		if ((msg.difficulty > MAX_DIFFICULTY && msg.difficulty != NO_DIFFICULTY) || msg.legendaryMult > MAX_LEGENDARY_MULT) {
 			return std::nullopt;
 		}
 		// A frame is parked, and a seat is told, only while they are out of power armor (a frame is furniture too, but
 		// a frame's own path handles that).
 		if (!r.Ok() || !r.AtEnd() || msg.health > 100 || msg.menu > MenuKind::kMax || (msg.powerArmorFrameRef != 0 && !IsActorRef(msg.powerArmorFrameRef)) ||
-			(msg.talkingTo != 0 && !IsActorRef(msg.talkingTo)) || (msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid()))) {
+			(msg.talkingTo != 0 && !IsActorRef(msg.talkingTo)) || (msg.parked && (msg.powerArmor || !msg.parked->Valid())) || (msg.seat && (msg.powerArmor || !msg.seat->Valid())) ||
+			(msg.ride && (msg.seat || !msg.ride->Valid()))) {
 			return std::nullopt;
 		}
 		return msg;
@@ -7595,6 +7708,7 @@ namespace Protocol
 			w.U16(a_msg.stages[i]);
 		}
 		w.U8(a_msg.intro);
+		w.U32(a_msg.enemyFaction);
 		return w.Data();
 	}
 
@@ -7631,7 +7745,9 @@ namespace Protocol
 			msg.stages.push_back(r.U16());
 		}
 		msg.intro = r.U8();
-		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0) {
+		msg.enemyFaction = r.U32();
+		// A faction is a plugin's form, as a location is.
+		if (!r.Ok() || !r.AtEnd() || (msg.intro & ~RADIANT_INTRO_MASK) != 0 || (msg.enemyFaction != 0 && !IsShareableRef(msg.enemyFaction))) {
 			return std::nullopt;
 		}
 		return msg;

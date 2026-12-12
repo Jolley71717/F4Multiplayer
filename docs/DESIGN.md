@@ -309,10 +309,46 @@
   holds the vertical part only while the friend is off the ground by their states (`kInAir`, sent by every build: a jump,
   a fall) and for 150 ms after (`StandInMove::Air`: the flags are read from the state after the drawn moment, up to 50 ms
   ahead of it, plus a long frame), and lets it through on the ground as `hold` does: the jump's arc is the friend's, the
-  footing ours. A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
+  footing ours. A stand-in riding an actor (a vertibird: `StandInRide.h`) is held whole in every mode but `let`
+  (`StandInMove::ModeFor`): its height is its spot in the vehicle, there is no ground of ours under a flying bird, and a
+  seated friend is never in the air by their states, so `air` let the controller drop it under its seat every frame.
+  A ground of ours under the friend's height (a short raycast down from where it is put) is not taken: our
   update runs on the engine's actor jobs, where a Havok pick is not known to be safe, and the controller's own vertical is
   our ground already. Glide with `air` is the default; `place` and `let` were the defaults up to 0.29, and the rig's
   film of 0.29.9 (Vault 111's platform rim, jumps and ledges) drew them as jittery as 0.25.0.
+  `air`, `all` and `hold` all left a jump about as jittery (z off the friend's 2.0-2.8 u mean, 7-9 u p95, 5-10% z
+  back-steps), and the probe said why: the movement call's vertical part was 0.00 on every row, asked and applied, while
+  the body still dropped 3-5 u between two of our updates 7 ms apart as its friend rose. The fall is the character
+  controller's own. Our update puts the body and its controller, not the controller's velocity or state, so a controller
+  off the ground keeps falling, faster each physics step, and the step's end hands the actor where it fell to: the
+  controller's `bhkCharacterMoveFinishEvent` reaches Actor's sink (Actor+0x150, 0x140CAC7D0), which gives the event's x,
+  y and z to 0x140E1C7F0 and so to `TESObjectREFR::SetLocationOnReference` (src/game/StandInMove.h has the code read).
+  Its state-change sink only performs the fall and land actions. So Puppets hooks that sink (slot 1 of its vtable, after
+  checking the vtable, the sink's head, its one use of the event and the write-back's reads byte for byte; else it is left
+  alone and logged), and a puppet the walk is held from keeps the height our update put it at as a step ends, by the
+  event's z replaced with its own, as the engine itself does for actors on one list of its own
+  (`StandInMove::KeepsHeight`, game-free, tested): with `all` always, with `air` while its friend is in the air, and held
+  on the ground (`air`, `hold`) when the controller is off the ground (a rim or ledge edge our capsule slips off while
+  the friend stands) and would take it down under where we put it. The rig measured that first version on Vault 111's
+  platform: z back-steps 10.3% to 6.3%, reversals 11.1% to 5.3%, over the 2% and 1% bars. What it still let through was
+  the controller's footing on the ground, which could take the body down as its friend took off before their states said
+  "in the air", up as they came down onto something, or past the path, so the drawn height turned back. So the height is
+  also ours on the ground, both ways, while the friend's path goes up or down faster than 30 u/s (its height over 50 ms
+  around the step, `MotionDrive::VerticalSpeed`, `StandInMove::Climbing`). With the path level (standing, a gentle slope,
+  a curb's foot) the footing is the controller's still. Furniture, its own AI's turn, a dead mirror and every other actor
+  keep the engine's. The controller's velocity and state are left alone. `puppetdrive height ours|fall|engine` switches it
+  live: ours (the default), fall (the first version: in the air and off the ground only) or engine (none). The probe's
+  `finCalls finKept finWas finStep finAfter finDrop finState height finLift finRise finAgainst` columns give each update's
+  step ends with the height before and after the controller's step, the path's rise and the steps against it. jitter.awk's
+  Z line sums them, and its V line splits the back-steps into the put's own (the path or the drive) and the engine's
+  between updates. The rig measured the second version the same as the first and as none (8.1-8.5% back-steps), with the
+  write kept on all but 4 rows and 4 in 5 back-steps between our updates. So what is drawn is moved apart from our put by
+  something other than that write, which moves only the actor's place, not its 3D. To find it, the probe follows the 3D's
+  root from the put to what is drawn (`Puppets::Seen3D`, columns 68-77): as our update ends, as each step end's write is
+  done, and around the engine's animation step. jitter.awk's W line names the first point where the height went back.
+  Every actor's controller step and movement call goes through these hooks while any puppet exists, so they first ask a
+  lock-free filter (`src/game/ActorFilter.h`, tested: a 4096-bit set of the puppets' hashed addresses, rebuilt as one is
+  added or removed); an ordinary NPC whose bit is clear goes straight to the engine without the puppets' lock.
   Off the ground (`src/game/JumpTell.h`): a friend's game flips its character state in and out of the air several
   times a second on flat ground, and its jump state lasts under one of our samples. Told jumpFall and jumpLand on
   each flip, a stand-in's graph never reached the landing's jumpEnd (about 1 s), and slid arms out, refusing every
@@ -462,10 +498,79 @@
   stand-in standing there is nothing to rebuild: it is logged once with the reason, and when placing one failed the next is
   tried plain. Every step is a WARN line naming the way and what the engine shows (cell, 3D, cull, fade, scale, parts, distance,
   face copy), and so is "shown again", with the step that did it: the next report's log names the member. A plain stand-in
-  stays plain for that friend until a load, a new look from them, or a reconnect. An invisibility effect on the friend (a
+  stays plain for that friend until a load, a new look from them, or a reconnect, unless they move on or apart from a spot
+  where fresh stand-ins were tried: a plain one placed where every stand-in fades proved nothing of their data, and one rig
+  run left a friend the default settler for the rest of the session that way. Plain from a spell that ended with a plain one
+  seen is kept through a move on with nothing tried since. Seen ends a spell only once seen
+  `SEEN_HOLD` (3 s) without a break: a fresh stand-in fades in as it comes, and a friend standing where every stand-in then
+  faded out again was seen for under a second each time, so the spell started over and a fresh one was placed every 12 s for as
+  long as they stood there (six in the minute before a crash, 0.29.10, 3 players); now that takes two fresh ones, the last
+  plain, then it is left. Left, it is not left for good. While they stay near that spot a fresh one is placed again every
+  `RETRY_AFTER` (60 s), not rebuilt first, so each retry is one placement. Once their own position (newest state, our space)
+  is more than `MOVED_ON` (600 units) from where it was as the spell began, all that was tried is forgotten, said once with the
+  distance, and the next spell is anchored where they are then: the engine fades actors out at spots, so a friend who walks on
+  gets a clean slate. The unseen wait runs on through it (a friend running while unseen is not given a new wait every 600
+  units), and a rebuild done before it still gets its "shown again". So too once they are well apart from us (`APART`, 3000 units, beyond `NEAR` so a friend the watch acts
+  on is never apart; or another space). Every fresh stand-in the watch places (placed again, plain, a retry) comes from one
+  budget per friend, `FRESH_MOST` (10) in any hour, that nothing forgetting a spell refills, only a load or a new look from
+  them: a friend pacing across the 600 line, or between two fade spots, would otherwise get a rebuild and a fresh stand-in or
+  two on every pass, the old loop again. Over budget it is said once, then nothing until one may be placed again. Each step
+  is a WARN line, those placing one with the hour's count (`fresh stand-ins this hour n/10`). Each new spell (seen again,
+  moved on after something was tried, apart) begins with a rebuild of the stand-in standing, even one placed by a retry;
+  rebuilds have an hourly budget of their own, the same 10, and out of it the step goes straight to a fresh stand-in. An
+  invisibility effect on the friend (a
   Stealth Boy, chameleon gear) is not copied to the stand-in and not part of this. `net status`
-  `unseen=said/rebuilt/placed again/plain/left/seen again`; dev `standin <actor>` shows how any actor is drawn, and
-  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`).
+  `unseen=said/rebuilt/placed again/plain/left/seen again unseenRetried= unseenCapped= unseenMovedOn= unseenApart=`; dev `standin <actor>` shows how any actor is drawn, and
+  `standindraw once|hold|off` culls the stand-ins' 3D on purpose to see the steps (`tools/rig/repro/standin-unseen-net.sh`),
+  and `standindraw fade` fades it out every frame, a fade spot's path, counted only within `FADE_NEAR` as a real one; `off`
+  forgets what was tried but keeps each friend's budget.
+  A stand-in that goes is disabled only once the engine is done with its 3D (`DeferredDelete::Settled`, tested): its root
+  watched from frame to frame while it stood (`DeferredDelete::Root`), it waits until no rebuild we asked for is on its way
+  (`Actor::Reset3D` queued loads the new 3D in the background while the old one is still there: having a 3D said nothing) and
+  its root has stood `SETTLE` (1 s) unchanged; a 3D the engine dropped to nothing is waited for like a rebuild, and only one
+  that never had a 3D goes `MAX_WAIT` (15 s) after it was placed; a 3D gone with its cell (no parent cell, or one the engine
+  is letting go of or has let go of: not loaded, unloading, loaded but not attached, detaching; after a door, a coc, a fast
+  travel) is not waited for, unless a rebuild of ours is on its way (nothing shows a detach cancels a queued load). A cell on
+  its way in (loading, attach queued, attaching) keeps the wait. It is hidden meanwhile, and the whole wait is capped at
+  `MAX_WAIT` from when it was buried (a rebuild that never comes, a 3D that keeps changing): a stand-in that goes at the cap
+  with the engine not done is a WARN line of its own (`settleCapped=` in `net status`), and a rebuild's coming in is logged
+  (`rebuilt 3D came in`, `rebuildsIn=`). The rebuild keeps the root: on the rig every `Reset3D` we asked for built 22-29 of
+  67-69 nodes anew under the old root, so the root alone never showed it and each such stand-in waited the cap. While a
+  rebuild is on its way (and `WATCH_AFTER`, 5 s, after its last change once it came) the stand-in's tree and face node are
+  read each frame, on the main thread. The rebuild came once `REPLACED` (10%) of the nodes it had are gone, 10% of those it
+  has are new, and its face node is new (none before and one now, or another one, the old one gone from the tree), and it
+  is settled once the tree has stood `SETTLE` unchanged. Counts alone are not enough: on 67 nodes 10% is 7 gone and 7 new,
+  which an outfit swap can reach, and a rebuild taken as come too soon would disable a buried stand-in with the real one
+  maybe still queued, 0.29.10's pattern. The face node is the head the rebuild builds again; no gear of ours touches it. Gear
+  work of ours on the stand-in (put on, taken off, a gun drawn again) is taken into what the tree is set against for
+  `GEAR_QUIET` (5 s) after. Anything short of the evidence waits the cap, as before: a walk that stopped at the journal's 160
+  nodes (an early addition pushes nodes off its end, which reads as nodes gone), a new face node at the old address, or a
+  rebuild that came during gear work; the capped WARN says when the tree changed but the face node did not. A rebuilt tree
+  that changes again after standing `SETTLE` is said (`changed again after standing`, `treeAgain=`), to measure rebuilds in
+  stages. One not seen `STALE` (60 s) after it was asked is no longer waited for. A graveyard entry whose handle stops
+  resolving, in play or in the flush before a save, has its id looked up (`DeferredDelete::WhenLost`, tested). It is taken
+  for the one buried only when the reference there is at the address it had then and is ours, since created ids are given
+  out again (the friend's next stand-in, a light of ours on the same base), and another reference under the id is never
+  touched (`lostOther=`). Any friend's current stand-in, light or frame copy is another, even at the freed address on the
+  same base, whatever order the frame's work runs in. An id that is the game's now comes off our books (`SaveGuard::Release`),
+  so a later reference of the game's on that base given it does not pass for ours. If nothing is there, the engine unloaded it with its cell (a door, a coc, a fast travel), its 3D with
+  it, and it is said (`went with its cell before we disabled it`, `goneWithCell=`). If the one buried is still there, it goes
+  the graveyard's way by its id (`lostButThere=`): disabled only once `SafeToDisable` says so, so never with a rebuild of
+  ours on its way, its record dropped first if it has no cell, then marked for deletion `DELETE_AFTER_DISABLE` later, so it
+  cannot reach a save once the lost list lets it go. Left enabled, it would come back shown with its AI on when its cell
+  loads again. In 0.29.10 a stand-in asked
+  to rebuild a faded-out 3D was disabled 5 s later each time, and a job thread crashed 3 s after the sixth, walking a node of
+  an actor's 3D whose vtable was gone (Fallout4.exe+0x4E5EBA: the per-reference job that updates a 3D's nodes downward,
+  submitted from the actors' update). Which 3D it was could not be told, so every 3D of a friend's that the mod has the engine
+  drop or rebuild (a stand-in, frame copy or light disabled; a stand-in asked to build its 3D again) is said in the log with
+  the thread, its root, the root's parent and its node count (`Drop3D:` lines, `src/game/Drop3D.cpp`, stand-ins and
+  lights/frame copies each with their own budget of lines; off the main thread, in the late flush before a save or load, only
+  the root, its tree not walked), and kept with its nodes' addresses in a fixed ring (`src/game/Drop3DJournal.h`, tested): the crash report says whether a register at the
+  crash points at one of them, which, how long before and on which thread, or that none does (`drop3d:` in `net status`).
+  A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
+  rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
+  `rebuiltSameRoot=`); the rig's verdicts (`partly built again`, 40-47 of 67-69 the same) are what the tree watch above is
+  built on.
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
@@ -643,6 +748,29 @@
   0.6 to 2.8 s on the rig (2026-12-03), and the thigh read saw no swing on a skeleton the watcher's camera did not
   pose. Both are gone (tested in SneakMoveTests).
 - A set-off out of the weapon-drawn relaxed idle (the idle flavour's `RelaxedStateStart`, a couple of seconds after a stand-in stopped with its weapon out): the graph refuses `moveStart` yet acts on it (its `ExitOnMoveStart` enters the Run on its next update). Held to be standing, the stand-in was fed Speed 0 and no gait and its way was not told until the next resync's stop found it moving: a friend backing away showed a forward run for 0.2 to 0.45 s (issue #711). So a refused set-off is tested with a stop on every frame for `MoveSync::SET_OFF_CHECK` (250 ms) from the frame after it, once per set-off, then every RESYNC as before (`puppetlegs` setOffsFound=; the log's "set off on a start it refused").
+- What the stand-in carries of its player (src/game/StandInTraits.h; 1.0, `PlayerStatus::crippled`, `veils` and `perks`,
+  new fields at the end of the status, kept by the server for joiners). NPCs and traps of the game that holds the
+  stand-in treat it as their own game treats the player: their Sneak ranks (an enemy that game runs found a friend with
+  every rank as easily as an unskilled one), mines (a friend whose Sneak keeps mines quiet set our copy off, and its
+  report set theirs off) and a crippled leg (they limped, their stand-in walked upright).
+  - Perks: their game tells the perks it has of `StandInTraits::PERKS`, the perks of Fallout4.esm every entry of which
+    is one of the entry points that change how the world treats their owner (CalculateMineExplodeChance 0x03,
+    IgnoreRunningDuringDetection 0x0F, ModDetectionLight 0x2F, ModDetectionMovement 0x30, ModDetectionSneakSkill 0x39)
+    with no script or ability: Sneak 1-4, the Sneak bobblehead's, Covert Operations', StealthBoyBonuses and an unused
+    one, found by a scan of the PERK records of Fallout4.esm and the DLCs. The stand-in is given them (console
+    `addperk`) and they are taken back as their owner loses them (`removeperk`), only those we gave; a perk the status
+    names that is not on the list is never given. Sneak 5 carries a sneaking spell and is left out: a rank 5 sneaker's
+    stand-in hides as rank 4.
+  - Crippled limbs (`Protocol::Limb`: head, torso, each arm, each leg): the stand-in's own limb conditions damaged to 0
+    (`damageav`) and restored (`restoreav`) as the owner's are, so its engine plays the cripple and the limp as for any
+    actor. Its health is held full apart (Puppets' KeepHealthy restores health alone).
+  - Veils (`Protocol::Veil`): Fallout 4 has no Chameleon actor value and a Stealth Boy's chameleon effect runs a script,
+    so neither is put on the stand-in; its Invisibility actor value is set to 1 while the owner has an Invisibility
+    effect, or a Chameleon one and sneaks (a Stealth Boy and chameleon armor work only then), and back to 0 after.
+  - Each change is put on the stand-in once it has its 3D and AI process, and all of it again on a new stand-in.
+  `net status` shows `traits=perks:N,limbs:XX,hidden:B` on a stand-in carrying any; the log says what each change gave
+  (the first 40). Not tested in a game yet: whether the engine runs a perk's detection and mine entry points for a
+  non-player actor, plays the limp from the limb's condition alone, and reads the Invisibility value in detection.
 - Name: `ExtraDataList::SetOverrideName`, and the hooked `GetActivateText` returns true for puppets so
   the HUD shows the name when you look at them (pressing E still does nothing).
 
@@ -1287,7 +1415,37 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   of a friend's frame kept near them meanwhile) and tells them the loan is over; only a borrower whose owner is gone as
   the end comes is told the owner left (`FrameLoan::SendsOut`, `SaysOwnerLeft`; the TLA+ model's fix `sendout`). A save made in a borrowed frame keeps it and notes it in the co-save's `LOAN` record;
   loaded again, the player is sent out (again until they are), the copies go, and their own pieces and cores in the
-  frame go back to them. Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
+  frame go back to them. A send-out (Papyrus `SwitchToPowerArmor(None)`) only begins the engine's exit, which the
+  player's own update carries on; one left half done, or never begun, leaves the player in the suit, and their hold of E
+  does nothing either (a 3-player session on 0.29.10: eight send-outs and a hold of E over 21 s). Still in 20 s after the
+  first send-out (`SEND_OUT_LIMIT`), the borrower's game runs the engine's own exit steps to their end at once, as it does
+  for a friend's NPC getting out of a copy (`FrameLoan::ForcesOut`, `Equipment::ForceOutOfPowerArmor`: no exit
+  animation, set down where they stand, never over an anim graph preload still loading, never on a body), every 5 s,
+  three times at most; the send-outs stop as the first is due, so none lands on it and none keeps the power armor state
+  from settling (`FrameLoan::SendsAgain`). It waits while anything else has the player: seated in
+  other furniture than the frame (a vertibird ride in the suit, where the vanilla exit refuses: forced there, the frame
+  would be put at them in the air and they set down in the seat out of it), off the ground, any menu up (dialogue, VATS,
+  a terminal, a lock, waiting, sleeping, a message box, the inventory ones) or a loading screen, or the power armor
+  state changed in the last 3 s (an exit going on by itself); a try put off so is no try (`FrameLoan::ClearToForce`).
+  Still in after the three, or 60 s after the first send-out however many ran (`TELL_STUCK_AFTER`: a state that never
+  settles runs none), the player is told so once nothing else has them: after a loan ended, to save and load (`party.frame_stuck`: the clean-up
+  after the load sends them out); in the clean-up after a load, to load a save made before they borrowed it
+  (`party.frame_stuck_save`: loading the same save again comes back round). Each try logs the player's power armor state, the exit's preload, what is drawn within
+  256 units of them and which input layers have Activate off. The engine disables every worn frame and drops its 3D
+  (`disabled=true 3d=false` in those lines is the frame being worn, not a cause), and the frame gate (`KeptOutHere`,
+  Equipment's furniture hook) is only on the way in: E held to get out activates no furniture and passes no gate of
+  ours. The owner's game holds a frame it lends persistent from the offer until the loan is over
+  (`FrameLoan::ChooseHold`, `Equipment::HoldFrame`: a promotion with the frame's own base as its owner, which the
+  engine's own promotion of a worn frame, owned by the power armor race, never meets). A frame made at runtime is not
+  persistent, and the engine frees it with its cell: as the lender walked or travelled away with the borrower beside
+  them, the frame walk found it no more, its spawn was let go and the server ended the loan, and the borrower was sent
+  out (the TLA+ model's finding 3, fix `keeplent`). Held, it stays in memory (its 3D unloaded) and shared wherever the
+  lender goes; it is let go once the loan is over, no move or put-back waits for it, and its 3D is in again, so it
+  unloads with its cell as before. A load forgets what is held without letting go (that world is gone); a save made while
+  one is lent keeps that frame persistent in the save, which is harmless (it stays in memory, as a frame once worn does,
+  and the next time that frame is lent and given back it is let go of). An offer forgotten after 15 s stays held two
+  minutes more (`FrameLoan::HOLD_AFTER_OFFER`), as the server may grant it late while the lender walks away (the model's
+  finding 4). Since the owner keeps every piece, a lent copy the borrower of a worn loan had put somewhere (a
   chest, a workbench, a vendor, the floor), on neither them nor the frame as the loan ended (by name, or from the frame
   by base and mods), is forfeit, one forfeit for each copy left behind, whether the loan ended with a return, without
   one, or with the clean-up after loading a save made in the frame (`FrameLoan::MAX_FORFEITS`: at most 64, the oldest
@@ -1834,11 +1992,85 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   placed at the picked place, the same in every game; the troublemaker is made at a marker there (`Entry::spawned`: the
   owner's stands in every game, the friend's own removed). Either player may kill or collar the target (each game
   allows its collar on its own copy); the 100 sets the giver's affinity stages and the 150 pays the reward
-  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the cache jobs (`StealCache`,
-  `DefendCache`: their enemies made at runtime by script, the enemy faction rolled in each game and turned on the
-  player by their 11, a random encounter's trigger turned off and on) and the four raids (their gang set up only from
-  the story event's value, their 20 taking the raided settlement from the player) stay each player's own
+  (`RewardPlayer`) once in each game, the chooser's outcome for both. Not yet: the four raids (their gang set up only
+  from the story event's value, their 20 taking the raided settlement from the player) stay each player's own
   (QuestFilter::PER_GAME).
+- Nuka-World's gang jobs on a cache (`DLC04_RQ_StealCache`, `DLC04_RQ_DefendCache`) are shared by their run too, a
+  raider's only (`RAIDER_JOBS`) and given the same way. Their 0 picks a random encounter's trigger by conditions (TRIGGER,
+  alias 1, the cache's container and markers linked near it) and places the attackers and defenders at the markers by
+  script (`DLC04_RQ_QuestScript.SpawnAliasesIfNeeded`: PlaceActorAtMe, forced into aliases that make nothing). So
+  `Entry::placed`: an actor made at runtime that one of the quest's aliases holds counts as the quest's own
+  (Spawns' `ForCreators` and `GatherRunActors`, through `RadiantSync::PlacesByScript`), shared calm as a spawned
+  radiant's, removed in a friend's game that follows the owner's run (the owner's copies forced in), and removed with a
+  run this mod stops. Their 10 turns the trigger off (`RETriggerScript.QuestStarted`) and their 255 deletes what the 0
+  placed, resets the container and arms the trigger again, so they are a second trigger family
+  (`RadiantRules::TRIGGER_FAMILIES`: one run per trigger, `JudgeClash` by the family's engaged stages 11, 40, 50, 100
+  and 150; a run stopped by this mod gets its 255 first once its 10 turned the trigger off, `TriggerFamily::off`; they
+  hold no `DLC01PlayerOnRadiant`). A friend's own job untaken at the giver is replaced through that stop, so what its 0
+  placed goes too. Their 255 is the owner's (`OWNER_STAGES`): REScript's clean-up sets it once the actors its aliases
+  registered are dead or unloaded, which in a friend's game (copies, unloaded as the friend goes elsewhere) would end the
+  owner's job mid-fight. The enemy side's faction association is rolled in each game, and the 11 turns the crime faction
+  of one of the enemies (`EnemyCrimeFaction`) on the player (`MakeEnemyCrimeFactionAngry`: SetPlayerEnemy). The owner's
+  enemies stand in every game, so the faction is the owner's: the owner's game sends it with the run
+  (`Protocol::RadiantStart::enemyFaction`, since 1.0; FormTranslate leaves one the other side lacks out), and a friend's
+  game writes it into its own script (`RadiantSync::FactionFrame`), kept by quest and run (`RadiantRules::FactionBook`):
+  only the faction of the friend's run this game follows and shares is written, never one of a run merely heard, turned
+  down (two raiders each with their own job), or another friend's start of the same quest meanwhile. The variable holds
+  the crime faction of the placed enemy (GetCrimeFaction), never the association's own faction: none for the raiders,
+  Gunners and super mutants, CrimeRailroadHQ for the Railroad's agents, CrimeInstituteExterior for the Institute's synths,
+  and the main faction itself for the Brotherhood and the Minutemen (`FACTION_CRIMES`, read from DLCNukaWorld.esm's lists
+  and seen on the rig). It is taken only when it is the crime faction of one of the RQ manager's enemy associations in
+  this game (`DLC04_RQ_ManagerScript.FactionAssociations`, no Nuka-World gang) and never the player's, a companion's, a
+  main faction's or a gang's (`FACTION_REFUSED`, `TakesFaction`): SetPlayerEnemy is for good in the save. So the
+  Railroad's and the Institute's jobs hand theirs over, the Brotherhood's and the Minutemen's are written as None. The friend's own roll never stands in a run it follows: a
+  run sent with no faction (the owner's raiders have no crime faction), one left out on the way, or one not taken is
+  written as None (`FactionTarget`), so its 11 turns nobody on its player, as the owner's turned nobody on theirs (the
+  rig, at the first test: the host's raiders had none and the friend's own roll, the Brotherhood, stood). Its 11, and
+  any later stage of the run that comes meanwhile (under a new number too), wait until the variable has held that value
+  for `FACTION_SETTLE` with its 0 done, or `FACTION_LIMIT` at most (then written once more and set, with a warning).
+  The value is written back every frame while the run is followed (`FactionWriteOf`): a roll of the friend's own 0 is
+  written over at once, and a faction with no script object here is written as None, for as long as the variable
+  exists. The owner sends its run again when its faction changes after the start went out (`ResendsFaction`: one sent
+  before its 0 rolled went out as none). A run of ours that gave way to a friend's reports none of the owner's stages
+  (`ReportsAsOwner`), its 255 among them. The 150 pays `RewardPlayer` in each game, the chooser's outcome for both.
+  The 255 is the jobs' shutdown stage: the game runs it as the quest stops, and no script of theirs sets it (only 9, a
+  refusal, and 250, a failure, call Stop; their REScript stops nothing). Set as a stage it leaves the quest running, its
+  giver counted busy (`DLC04_RQ_CountActiveQuests`, so the RQ manager rolls no more jobs there) and the next run of the
+  quest turned down in a friend's game. So the owner's 255 (their quest stopped) stops a friend's copy too
+  (`StopsAtShutdown`, `RadiantSync::ShutdownFrame`; kept by quest and run, `ShutStops`, so a next run started between two
+  looks has its own). A new start of the quest from the same owner says their older run is over even where its 255
+  hasn't come yet (their game stopped it and rolled the next at once): our copy of the older run is stopped (its 255
+  first, where due) and theirs started after, never turned down for running here already (`SupersedesOld`). It is asked
+  before the targets are compared (`SupersededBy`): a next run with the same fills, at the same trigger, is never joined
+  onto the old copy, where its stages shared with the old run would count as done and the old run's 255 would stop it.
+  The same run sent again under a new number after the owner's load is restarted too, or, paid here and there already
+  (its 150: `PaidAlready`), stopped and turned down, never paid twice. So is one from an owner whose load lost the record of our copy's run,
+  while our copy was paid (`ReloadMarks`): their load from before the run, its trigger rolling it again under a new
+  number without the 150 when they next come to a giver, however much later, whose later 150 would pay this player again.
+  An event, not a time. The owner's load marks the copy (`OnPlayerReloaded`); their sending the same run again under its
+  own number clears the mark as it arrives (not when its turn in the queue comes), since their save kept the record and no re-roll of it can come (the usual death and
+  reload), as does a send of it in the grace just before the word of the load; the copy's end drops it. All of that is
+  decided in `ReloadMarks`, which the tests drive. Without such a load (the rig's race, or a reload that kept the run) it
+  restarts. The price, accepted: an owner who loads a save without the run (one from after its 255) and rolls a really
+  new run of the quest has that one run turned down here, final for that run alone, rather than a reward paid twice.
+  A paid copy their load let go and never sent again stands for a run their game no longer has: its 255 never comes,
+  and with its objectives done it isn't hollow, so it would hold its giver busy. Once the re-send window
+  (`RELOAD_GRACE`) has passed it is stopped (`OrphanDue`), and its mark is kept as a tomb, so their next new run of the
+  quest is turned down as the copy's would have been (`TurnsDown`), once. Our own run is left to the game: by the jobs' scripts, one finished at its
+  150 keeps running (nothing in them stops it after that; not checked in a game without the mod), and a 255 set by the
+  console stops nothing (rig, at the second test).
+  Known limits:
+  - A friend's 255 (its own clean-up) deletes its copies of the owner's actors there.
+  - The friendly side's copies keep their own factions.
+  - The cache's item is put in each game's container by its own 10.
+  - The start-up gap: the friend's own script sets its 11 itself as its player comes to the cache, without waiting for
+    the hold. If that happens while its own 0 is still placing its enemies (before the next frame writes the value
+    back), the 11 reads the friend's own roll. The friend's game warns when its 11 ran with any value but the one it
+    follows (`FactionMisread`).
+  - The same class of problem waits for the Nuka-World raids: WipeOut and Subdue call
+    `SetPlayerEnemy(MinutemenFaction)` at their stage 50, for good in the save, so sharing them must decide whose
+    game that runs in.
+  Not tested in a game.
 - Not yet (radiants with actors made at runtime): the other families of group A of the quest audit (the add-ons');
   Automatron's Brotherhood vertibird job (`Assault05_BOS`); High Ground's vertibird; To the Mattresses shows each game its own objective text (its
   `RRR08DisplayNumber`, which boss this is, is each game's, though the stages and the boss are the owner's); a calm
@@ -3561,7 +3793,15 @@ too. `dupRisk=` counts it (our skipped deposit, then a friend's take of the same
 container) until own changes are replayed as moves. A player who reconnects gets their old player ID back: Hello carries `identity`, a random
 number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and the server remembers
 which ID each identity had during its run (not while the old connection is still open; the client
-also remembers every ID it had in the session).
+also remembers every ID it had in the session). Over Steam an identity is kept for the Steam account that first used it
+in the session (`common/IdentityBinding.h`, saved with the identities as a salted hash, session file layout 48): the same
+identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`; after the bans, the lock and the password, so
+a joiner without the password hears only about that) before anything is changed for it, rather
+than given a new ID, since a held companion, the reward ledger and a locked session's members go by the identity too. An
+identity first used by address, or saved before layout 48, is bound by the first Steam account that uses it. A join by
+address has no account to go by and is decided as before: the identity is 64 random bits (`std::random_device`), not
+to be guessed, and is kept off the wire by the address connection's encryption; a host's game hosting over Steam takes
+address joins only from its own machine.
 
 Our player's pickups and container moves made while the link is down in a session (the 20 s before our game notices a
 failure, and the reconnect) are seen only once, so they are kept and sent after the next welcome into the same session
@@ -5250,7 +5490,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   stool, bed, sleeping bag, workbench, chem or cooking station, terminal: the engine's sit/sleep state says they are in
   it or getting in, and it names the furniture they occupy), the status carries it: the reference when every game has
   it, its base and where it stands (to the unit). Never a power armor frame or station, nor in power armor (the frames'
-  own path above), nor a seat on an actor (a vertibird), nor work furniture (a base with the keyword
+  own path above), nor a seat on an actor (a vertibird: riding, below), nor work furniture (a base with the keyword
   `FurnitureClassWork` and without `FurnitureClassRelaxation`: a water pump, a vault door's console). No stand-in
   ever got into work furniture: asked both ways 6 times over, nothing happened (sit state 0 after every try; rig,
   2026-11-14), and every base that took one is relaxation furniture. A friend there is followed standing where they
@@ -5272,8 +5512,125 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   is held where it stood, and one in it is stood up at once. A friend's own press on that lounger runs their own way
   into Kellogg's memory (MQ202 160: the controls taken, then the seat), and with the stand-in in it the seat failed and
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
-  their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
-  all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
+  their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai] [passenger|slot1|slot2|copilot]` (`ai`: the engine's own update, AI and
+  all, runs on the puppet for 2 s after the ask; a seat's name, on a vertibird, gives the puppet that seat's keyword
+  first), `seat <puppet> stand|hold|free`.
+- Riding an actor (`StandInRide.h`; 1.0): a player the engine seats on an actor (a vertibird, as a passenger or on
+  its door gun; the furniture it names is that actor) is no seat above, so their stand-in used to follow their spot as
+  any other: its legs walked at the bird's speed and it fell between frames, in mid-air beside the bird (GitHub #677).
+  Their status now names the ride (`PlayerStatus::ride`, last on the wire, a flag bit of its own; in power armor too,
+  never with a seat): the actor (a plugin's reference every game has, or the spawn id their game shares it under; none
+  for a bird a flare called that no game has a copy of until it fights), its race, and their spot in its own frame (its
+  3D's rotation and scale about its position, to the unit, so a rider sitting still sends no new status however the
+  bird turns). Getting off (want-to-stand) ends it. While it lasts the stand-in rides: put at its spot every update
+  with no locomotion (speed and direction 0), never in the air, jumping or swimming (`StandInRide::RideFlags`), aimed
+  and drawn as ever (a rider shoots from the door), no stride check for its frame's legs and no hold check, and none of the
+  engine's own movement of it between our updates, its fall included (`StandInMove::ModeFor`). Where our
+  game has that actor too (our copy of their spawn, or the plugin's reference), loaded, in the stand-in's cell or
+  worldspace, of the race they named, and their spot in its frame within 1024 units of the spot their states give
+  (kept while within 2048), the stand-in rides at that spot in our actor's frame (`Puppets::Motion::Mount`): the
+  frame's place is read in the stand-in's own update off our copy's path at the same moment the copy is put on it, so
+  the two are drawn together at any speed. Else it rides at the spot their states give. While our own player rides
+  that same copy it is seated in it as well (below). `net status` shows `ride=<vehicle>/<race> quest=<quest>/<alias> at=(x,y,z) inCopy=`, and the log
+  says each change of where the stand-in rides and why.
+  A bird a plugin quest's alias holds (a quest flight's, as Shadow of Steel's, which each game's run makes for itself
+  and flies by its own scene; a vertibird is never paired) is named by that quest and alias as well (`Ride::quest`,
+  `Ride::alias`), beside its reference or spawn id when it has one (a quest's bird that fights is shared as a spawn
+  too): the friend's game takes the bird its own run holds there, the one its own player boards on that quest, and reads
+  that bird's place live each update by its handle (it is no puppet). The alias is ranked, not the first the engine
+  lists (`StandInRide::PickAlias`), because other quests fill aliases with the bird mid-flight (the rig, 2026-11-29: the
+  same bird named `0002BF21 alias 7`, then `01008C00 alias 1`, Automatron's `DLC01CompanionRobotVertibird`, an external
+  alias of the Followers quest's `LastPlayerVertibird`, once airborne): a ride `OwnAction` knows first, then the alias
+  that made the bird, then another alias of a quest the session shares; never an external alias, nor a script's alias on
+  a quest each game runs alone (those hold whatever bird that game's player last rode). The same quest alias is the same
+  ride however the reference comes and goes (`StandInRide::SameRide`). Of the friend's game's candidates (its own run's
+  bird in that alias, its copy of the rider's spawn or the plugin's reference) the stand-in rides in the one its own
+  player rides (`StandInRide::Together`): whatever the range when the ride's quest is one the session shares here
+  (`QuestSync::SharesHere`; both games' scenes fly the same path, a little apart in time: the rig saw 2052 units), else
+  only within 4096 units (`sStory = own`, two flares' birds: a friend on another flight is never pulled into ours); else
+  the one it rode in last while it may, else the nearest in range (`StandInRide::Pick`). A bird named by nothing (a
+  console-placed or flare-called one, calm) has no spot in it on the wire (all 0) and the stand-in rides at the rider's
+  own spot.
+  Riding standing, the stand-in shows its own standing pose with its legs still, not the engine's passenger pose: that
+  comes from the bird's furniture graph (`Actors\Character\Animations\Furniture\Vertibird\...`), which the engine swaps
+  in only for an actor in that bird's seat, so no graph event plays it on a stand-in outside one. The rider's game logs
+  the seat's marker and idles at each sit state of a ride (`Party: riding at sit state`). A player rides a vertibird at
+  its door gun (every player carries `p-AttachGunner`, below), standing at the gun, so at the rider's own spot a still,
+  standing stand-in is their pose but for the gun in its hands; a seated pose there would be wrong. No chair or other
+  furniture is put in the bird to sit a stand-in in: a passenger seat is only shown by the bird's own seat (below).
+- Seated in our copy (`StandInRideSeat.h`; no wire change): while our own player rides the very actor the friend's
+  stand-in rides in (`StandInRide::Why::kInOurCopy`), the stand-in is put in a seat of it through the engine's own
+  furniture path, so it takes the passenger pose. The way in is Papyrus `Actor.SnapIntoInteraction` on the actor, the
+  game's own way for passengers: Fallout4.esm's scripts snap a companion into a vertibird (`BoS303QuestScript.AllAboard`,
+  the CompanionRidesVertibird package's fragment) and a quest's passenger as the player boards
+  (`BoSVBAliasBoardingScript.OnActivate`). A vertibird's seats are no furniture markers (everybody aboard reads marker
+  4294967295, none): they are its skeleton's connect points (`Actors\Vertibird\CharacterAssets\skeleton.nif`:
+  `p-AttachPassenger`, `p-AttachSlot1`, `p-AttachSlot2`, `p-AttachGunner`, `p-AttachPilot`, `p-AttachCopilot`,
+  `p-AttachDogmeat`; the bird's base carries `hasPassengerMounts`, "keyword to put on actors that have attach points where
+  passengers/gunners are supposed to go"), and the engine seats a rider at the one named by a keyword of that name the
+  rider carries. Every rider in Fallout4.esm carries one: the player `p-AttachGunner` (the door gun), the pilots
+  `p-AttachPilot`, every companion `p-AttachPassenger`, Danse, Codsworth and Strong `p-AttachSlot1`, Dogmeat
+  `p-AttachDogmeat`, a quest's riders theirs from their aliases. A stand-in's base (a settler) carries none, so every snap
+  found no seat: on the rig (2026-11-29, Shadow of Steel, both players boarding with E) both games sent three snaps a
+  flight and seated nothing (`no snap took`, `seatings=0`), with our player, the pilot and Danse aboard and four seats
+  free. So before its first snap the stand-in is given, on its own reference (`TESObjectREFR::AddKeyword`), the keyword
+  of a seat nobody aboard carries (`StandInRideSeat::FreeSeat`: the companions' `p-AttachPassenger` first, then
+  `p-AttachSlot2`, `p-AttachSlot1`, `p-AttachCopilot`; never the door gun's, the pilot's or Dogmeat's), by every occupant's
+  keywords (their base's, their reference's, their aliases'), and by the seats given to other friends' stand-ins in that
+  bird, seated or still on their way in (`StandInRideSeat::SeatsGiven`: two sent in on one update were both given the
+  passenger seat, and the second never sat). It has one seat keyword at a time: taken back
+  (`TESObjectREFR::RemoveKeyword`) once it stands up or rides standing, when it is forgotten (a loading screen, a new
+  stand-in), when its ride moves to another bird or none, and before it is given another, so its next ride picks afresh
+  by who is aboard then (our companion may hold the seat it had). One given but not yet sat in that somebody else now
+  holds is taken back and another chosen. Never from under a seated rider (`StandInRideSeat::SeatKeys`): taken back
+  while the stand-in is still in a bird (seated, or being let out a frame or more after it was told to stand), the
+  keyword is owed and stays on it, its seat given to nobody else, until the engine has it out; a stand-in deleted keeps
+  it (it goes with the reference). The next rig run (2026-11-29) still saw the engine answer every snap false (`no seat
+  for it`), for the passenger seat, slot 1, slot 2 and the copilot's alike, keyword and all: why is not known yet, and
+  until it is, the stand-in rides standing beside us after its 3 snaps (below). With none free it is not
+  sent in (`every seat of it is somebody's`) and rides standing beside us. The log names the seat given and the seats
+  aboard (`given seat p-AttachPassenger and sent into it ...; aboard hold: p-AttachGunner p-AttachSlot1 p-AttachPilot`),
+  and what the engine answered the snap (`the engine answered its SnapIntoInteraction true|false`). Never our player's
+  seat nor one somebody holds: every actor the engine has in a seat of our bird (our player, Danse, a companion, the pilot) is an occupant, by
+  its marker and its spot (`StandInRideSeat::Occupant`). The rider's spot in our bird is most often our player's own (each
+  game's quest puts its own player on the same door gun), so a stand-in there stood inside our first-person body, where
+  nobody saw it (the rig, 2026-11-29). It is held, on the way in and whenever it rides standing in our player's bird, at
+  the rider's spot only when nobody is there, else beside our player inside the cabin: a step in toward the bird's middle,
+  else along the cabin (`StandInRideSeat::StandSpot`). Once it sits, a seat that is somebody's after all (their marker,
+  or within 40 units of their spot: `StandInRideSeat::Taken`) is left at once; after 2 such seats on a ride it is not
+  sent in again and rides standing beside us. The log says which marker it got, which our player is in, and who else is
+  aboard (`sits in our copy ... at marker M ...; our player is at marker P; aboard: ...; a free seat`), beside the
+  rider's own `Party: riding at sit state N: marker M` line, said again only as it or somebody aboard moves 16 units or
+  comes or goes (`StandInRideSeat::LogMoved`). Up to 3 snaps, 2 s apart; none taking, it rides standing beside us for the
+  rest of the ride. A seating is counted as it starts sitting, never for the seat the engine still reports a frame or more
+  after it was told to stand (`StandInRideSeat::Seatings`). Seated in the bird our player rides, it is kept seated for up
+  to 1 s through a moment its ride does not find that bird (an alias refilled, a frame of unusable 3D, the friend's
+  status naming nothing for a moment) while their ride is still the one it sat down on (`StandInRideSeat::Bridge`): only
+  a miss that lasts, or any other rule, stands it up.
+  It is sent in only once our player's bird has flown 256 units from where it stood as our player got on
+  (`StandInRideSeat::Board`, the farthest it has gone): nobody boards a flying bird, so the seat our player boards, and
+  those our quest snaps Danse and our companions into as our player boards, are all taken by then. A stand-in never
+  sits in a bird on the ground, so it never blocks our player's boarding; one whose friend rides a bird we are not on
+  rides standing. Never in power armor (theirs or the stand-in's: a frame is the frames' own furniture) or while they are
+  down, at most 3 seatings for one stand-in on one ride. Their weapon drawn never keeps it standing: a player the engine
+  has in a seat draws only that seat's own weapon (a vertibird's door gun, a turret they man), since drawing one's own
+  gets a player out of furniture and ends the ride; on Shadow of Steel's, Show No Mercy's and Rockets' Red Glare's
+  flights each player rides the door gun, drawn all flight, and a draw gate kept the stand-in standing every flight (the
+  rig, 2026-11-29). Ordinary furniture (`StandInSeat`) has no draw gate either: drawing gets the friend up in their own
+  game, and the stand-in gets up as their seat ends. It gets up (`Puppets::StandUp`, which now lets a stand-in, and only a
+  stand-in, out of a seat on an actor) as soon as any of that stops holding: their ride ends (want-to-stand), our
+  player gets off, our copy is gone, unloaded, elsewhere or too far from theirs, a loading screen comes, or the stand-in
+  goes (`DeleteActor`: before every save, out of range, their leaving). After a save it is placed riding standing and
+  sits again by the same rules: never left in the air nor in a bird nobody rides. Held in the seat (`Puppets::Hold`,
+  the furniture path's: the no-AI update, no placing, no locomotion, no package renewal), the seat carries it; if it is
+  found 48 units off the seat's spot (its own spot in our copy as it first sat, `StandInRideSeat::SeatSpot`), the seat
+  does not carry an actor without AI, and it is put on that spot and turned as the seat is each update
+  (`Mount::carry`). Still 128 units off for a second, it is stood up and not sent in again on that ride. The vertibird's
+  own scripts see it as any passenger: `VertibirdCrashScript` keeps it in its passenger list until it gets off, the
+  turret script ignores it (no turret keyword), and `VertibirdFarCrashKillAliasScript`'s kill of a rider who gets off
+  far from the player cannot reach it (it gets off where our player is, and is essential anyway). `net status` shows
+  `rideSeat=<why> seat=<keyword given> held= carry= tries= seatings= clashes= gaveUp= missed= ourRide= ourMarker= flown= aboard= beside=` and
+  the counts (`bridged=`: misses a seated stand-in was kept seated through).
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
