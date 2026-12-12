@@ -50,7 +50,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | line | meaning |
 |---|---|
 | `title <text>` | what the plan tests |
-| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
+| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
 | `restore <version>` | the release put back afterwards (default `0.29.10`) |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |

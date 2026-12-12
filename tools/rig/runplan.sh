@@ -2,7 +2,8 @@
 # runplan.sh: run a pull request's rig test plan (tools/rig/plans/<pr>.plan, format in tools/rig/plans/README.md) on the rig
 # from start to end with nobody at the keyboard, and print a pass/fail summary of about 20 lines.
 #
-#   bash tools/rig/runplan.sh <plan> [--build] [--owner <name>] [--restore <version>]
+#   bash tools/rig/runplan.sh <plan> [--build] [--pr <n>] [--owner <name>] [--restore <version>]
+#      --pr: the build of that PR in place of the plan's own: a batch PR that merges several fixes runs each fix's plan
 #   bash tools/rig/runplan.sh --check <plan>...     read the plans and say what each would do; touches nothing
 #   bash tools/rig/runplan.sh selftest              the log checks on made-up logs; no game, no VM
 #
@@ -350,11 +351,12 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""
 while [ $# -gt 0 ]; do
-	case "$1" in --owner | --restore) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --owner | --restore | --pr) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
 	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
+	--pr) [[ $2 =~ ^[0-9]+$ ]] || die "--pr wants a pull request number"; PR_OVER=$2; shift 2;;
 	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
 	*) die "unknown option $1";;
 	esac
@@ -364,6 +366,7 @@ done
 cd "$RIG_DIR/../.." || die "no repository around $RIG_DIR"   # gh reads the repository from here
 plan_load "$PLAN" || die "the plan does not read (above)"
 RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
+[ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
 [ -n "$PLAN_PR" ] || die "no build: the plan names no pr"
 
 . "$RIG_DIR/assert.sh"
