@@ -84,6 +84,14 @@ jobs:
         shell: pwsh
         run: xmake build -y
 
+      # The rig installs a build only when the DLL and PDB it downloaded have the hashes printed here, in the run's own log
+      # (tools/rig/runplan.sh): a file changed or swapped after the build never goes on the rig.
+      - name: Print the plugin's hashes
+        shell: bash
+        run: |
+          cd build/windows/x64/releasedbg
+          sha256sum F4Multiplayer.dll F4Multiplayer.pdb | tee F4Multiplayer.sha256 | sed 's/^/BUILD-HASH /'
+
       - name: Unit tests
         shell: pwsh
         run: |
@@ -109,6 +117,7 @@ jobs:
           path: |
             build/windows/x64/releasedbg/F4Multiplayer.dll
             build/windows/x64/releasedbg/F4Multiplayer.pdb
+            build/windows/x64/releasedbg/F4Multiplayer.sha256
             build/windows/x64/releasedbg/F4MPServer.exe
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe

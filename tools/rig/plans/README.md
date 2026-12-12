@@ -5,7 +5,6 @@ A pull request's rig test, written once so it runs again on the rig with nobody 
 ```bash
 bash tools/rig/runplan.sh 917                 # tools/rig/plans/917.plan, with PR 917's CI build
 bash tools/rig/runplan.sh 917 --build         # start build.yml for the PR's head first if it has no build yet
-bash tools/rig/runplan.sh 917 --dll <path>    # a build of your own (its .pdb beside it is taken too)
 bash tools/rig/runplan.sh --check tools/rig/plans/*.plan   # read the plans and say what each would do; touches nothing
 bash tools/rig/runplan.sh selftest            # the log checks on made-up logs
 ```
@@ -101,3 +100,22 @@ Known traps:
 - Some `net status` counters print only once the friend has moved this session.
 - A repro script's own `REPRO:` verdict can disagree with its lines. Check the lines, not the verdict.
 - The host's Saves folder is the player's own: a plan never saves on the host.
+
+## What goes on the rig
+
+Only a DLL this repository's own GitHub builds made, never a file from anywhere else.
+
+- **A pull request's build:** `build.yml` prints the sha256 of the DLL and PDB it built in its own log (`BUILD-HASH`).
+  `runplan.sh` downloads the artifact and refuses it unless both files have exactly those hashes. Then it writes them to
+  `$STAGE/builds/dll.lock`. Only the repository owner's own pull requests are fetched; one from anyone else, or from a
+  fork, is refused.
+- **A release:** `tools/rig/releases.lock` holds each release's zip, DLL and PDB hashes. It is reviewed like any change.
+  Before it takes the rig, `runplan.sh` checks the stage's zip against that line and against GitHub's own digest of the
+  release asset. It checks the PDB as well.
+- `rigops.sh install` and `installdir` refuse any file whose sha256 is in neither lock. So a DLL put on the rig by hand,
+  downloaded from a PR, attached to an issue or built anywhere else never goes on. A local build doesn't either: push the
+  branch and let `build.yml` build it.
+
+A new release becomes the restore point by adding its line to `releases.lock`. Get the zip's hash from GitHub
+(`gh api repos/{owner}/{repo}/releases/tags/vX.Y.Z`, `.assets[].digest`); the DLL is inside it, and the PDB sits beside
+the zip from `tools/package.ps1`.

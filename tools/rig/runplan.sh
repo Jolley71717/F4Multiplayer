@@ -2,14 +2,17 @@
 # runplan.sh: run a pull request's rig test plan (tools/rig/plans/<pr>.plan, format in tools/rig/plans/README.md) on the rig
 # from start to end with nobody at the keyboard, and print a pass/fail summary of about 20 lines.
 #
-#   bash tools/rig/runplan.sh <plan> [--dll <dll> [--pdb <pdb>]] [--build] [--owner <name>] [--restore <version>]
+#   bash tools/rig/runplan.sh <plan> [--build] [--owner <name>] [--restore <version>]
 #   bash tools/rig/runplan.sh --check <plan>...     read the plans and say what each would do; touches nothing
 #   bash tools/rig/runplan.sh selftest              the log checks on made-up logs; no game, no VM
 #
 # A run, in order:
-#   1. the build: --dll (and --pdb), or the plan's `pr`: the newest successful build.yml run of the PR's head commit, its
-#      artifact downloaded with gh (--build starts one when there is none). Refused: a PR not opened by the repository owner,
-#      and one from a fork (vetted, never built here: AGENTS.md);
+#   1. the build: the plan's `pr`, the newest successful build.yml run of the PR's head commit, its artifact downloaded with
+#      gh (--build starts one when there is none). Refused: a PR not opened by the repository owner, one from a fork, and
+#      files whose sha256 is not what that run printed in its own log (build.yml "BUILD-HASH"); a build that passes is
+#      written to $STAGE/builds/dll.lock, and rigops.sh installs nothing that is in no lock. No file handed in by hand ever
+#      goes on the rig. The release put back (step 6) must match tools/rig/releases.lock and GitHub's own digest of its zip,
+#      checked before the rig is taken;
 #   2. the rig: rigq.sh take <owner> (waits its turn; default owner runplan-<plan>), F4MP_RIG_OWNER exported;
 #   3. backup.sh save, and a hash list of each machine's Fallout4*.ini; the host's dev channel on (bDevChannel = true);
 #   4. the build on both machines (rigops.sh install: sha256 checked on each), both games started and joined in the plan's
@@ -248,45 +251,57 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-DLL=""; PDB=""; BUILD=0; OWNER=""; RESTORE=""
+BUILD=0; OWNER=""; RESTORE=""
 while [ $# -gt 0 ]; do
-	case "$1" in --dll | --pdb | --owner | --restore) [ $# -ge 2 ] || die "$1 wants a value";; esac
-	case "$1" in --dll) DLL=$2; shift 2;; --pdb) PDB=$2; shift 2;; --owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;; *) die "unknown option $1";; esac
+	case "$1" in --owner | --restore) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in
+	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
+	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
+	*) die "unknown option $1";;
+	esac
 done
 [ -f "$PLAN" ] || [ ! -f "$RIG_DIR/plans/$PLAN.plan" ] || PLAN="$RIG_DIR/plans/$PLAN.plan"
+[ -f "$PLAN" ] && PLAN="$(cd "$(dirname "$PLAN")" && pwd)/$(basename "$PLAN")"
+cd "$RIG_DIR/../.." || die "no repository around $RIG_DIR"   # gh reads the repository from here
 plan_load "$PLAN" || die "the plan does not read (above)"
 RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
-[ -n "$DLL" ] || [ -n "$PLAN_PR" ] || die "no build: the plan names no pr, and no --dll was given"
-[ -z "$DLL" ] || [ -f "$DLL" ] || die "no such DLL: $DLL"
+[ -n "$PLAN_PR" ] || die "no build: the plan names no pr"
 
 . "$RIG_DIR/assert.sh"
 . "$RIG_DIR/crashlib.sh"
 . "$RIG_DIR/guard.sh"
 . "$RIG_DIR/rigops.sh"
+[ -f "$STAGE/rigq.sh" ] || die "no rigq.sh in $STAGE: the rig can't be taken"
 
+# the release put back afterwards: checked here, before the rig is taken, against releases.lock and GitHub's own digest -------------------
 REL_DIR="$STAGE/releases/$RESTORE"; REL_ZIP="$REL_DIR/F4Multiplayer-$RESTORE.zip"
 REL_PDB=$(ls "$REL_DIR"/F4Multiplayer-"$RESTORE"*.pdb 2>/dev/null | head -1)
+rel_line=$(grep -E "^$RESTORE " "$RIG_DIR/releases.lock")
+[ -n "$rel_line" ] || die "tools/rig/releases.lock has no line for $RESTORE: a release goes on the rig only by its line there"
+REL_ZIP_SHA=$(grep -oE 'zip=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2); REL_DLL_SHA=$(grep -oE 'dll=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2)
+REL_PDB_SHA=$(grep -oE 'pdb=[0-9a-f]{64}' <<<"$rel_line" | cut -d= -f2)
 [ -f "$REL_ZIP" ] || die "the release to put back is not in the stage: $REL_ZIP"
-[ -x "$STAGE/rigq.sh" ] || [ -f "$STAGE/rigq.sh" ] || die "no rigq.sh in $STAGE: the rig can't be taken"
+[ "$(sha_host "$REL_ZIP")" = "$REL_ZIP_SHA" ] || die "$REL_ZIP is not the locked $RESTORE zip (sha256 $(sha_host "$REL_ZIP"), want $REL_ZIP_SHA)"
+x=$(gh api "repos/{owner}/{repo}/releases/tags/v$RESTORE" -q ".assets[] | select(.name == \"F4Multiplayer-$RESTORE.zip\") | .digest")
+[ "$x" = "sha256:$REL_ZIP_SHA" ] || die "GitHub's digest of the v$RESTORE zip is '${x:-none}', not the locked sha256:$REL_ZIP_SHA"
+[ -n "$REL_PDB" ] && [ "$(sha_host "$REL_PDB")" = "$REL_PDB_SHA" ] || die "the $RESTORE PDB in $REL_DIR is missing or not the locked one (want $REL_PDB_SHA)"
 
-# the build ------------------------------------------------------------------------------------------------------------------------------
+# the build: only a build.yml run's, whose files have the hashes that run printed in its own log ------------------------------------------
 BUILD_SAID=""
+# log_hash <run> <dll|pdb>: the sha256 that run's "Print the plugin's hashes" step printed for that file
+log_hash() { gh run view "$1" --log 2>/dev/null | grep -oE "BUILD-HASH [0-9a-f]{64} [ *]?F4Multiplayer\\.$2" | tail -1 | cut -d' ' -f2; }
 get_build() {
-	local cross sha branch author owner run dir t0
-	if [ -n "$DLL" ]; then
-		[ -n "$PDB" ] || { [ -f "${DLL%.dll}.pdb" ] && PDB=${DLL%.dll}.pdb; }
-		BUILD_SAID="local build $DLL"; return 0
-	fi
+	local cross sha branch author owner run dir t0 wd wp hd hp
 	read -r cross sha branch author < <(gh pr view "$PLAN_PR" --json isCrossRepository,headRefOid,headRefName,author -q '"\(.isCrossRepository) \(.headRefOid) \(.headRefName) \(.author.login)"')
 	[ -n "$sha" ] || die "gh could not read PR #$PLAN_PR"
-	[ "$cross" = false ] || die "PR #$PLAN_PR comes from a fork: its code is vetted (vet.yml), never built with build.yml or run here before that (AGENTS.md). Give a vetted build with --dll"
-	# Only the repository owner's own pull requests run on the rig: a build from anyone else's is never fetched, whatever branch
-	# it is on. (A vetted build of someone else's can still be tested on purpose, by hand, with --dll.)
+	[ "$cross" = false ] || die "PR #$PLAN_PR comes from a fork: the rig runs only the owner's own pull requests"
+	# Only the repository owner's own pull requests run on the rig: a build from anyone else's is never fetched, whatever branch it is on
 	owner=$(gh repo view --json owner -q .owner.login)
 	[ -n "$owner" ] && [ "$author" = "$owner" ] || die "PR #$PLAN_PR was opened by '${author:-?}', not by the repository's owner ('${owner:-?}'): the rig runs only the owner's own pull requests"
 	run=$(gh run list --workflow build.yml --branch "$branch" --limit 40 --json databaseId,headSha,conclusion -q "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
+	[ -n "$run" ] && [ -z "$(log_hash "$run" dll)" ] && { echo "runplan: run $run printed no hashes (it predates that step)"; run=""; }
 	if [ -z "$run" ]; then
-		[ "$BUILD" = 1 ] || die "no successful build of PR #$PLAN_PR's head ${sha:0:10}: run again with --build, or: gh workflow run build.yml -f ref=$sha"
+		[ "$BUILD" = 1 ] || die "no successful build of PR #$PLAN_PR's head ${sha:0:10} that printed its hashes: run again with --build, or: gh workflow run build.yml -f ref=$sha"
 		t0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 		gh workflow run build.yml -f ref="$sha" || die "gh could not start the build"
 		for i in $(seq 1 20); do sleep 6; run=$(gh run list --workflow build.yml --event workflow_dispatch --limit 10 --json databaseId,displayTitle,createdAt -q "[.[] | select(.displayTitle == \"Build $sha\" and .createdAt >= \"$t0\")][0].databaseId // empty"); [ -n "$run" ] && break; done
@@ -294,11 +309,18 @@ get_build() {
 		echo "runplan: building ${sha:0:10} (run $run), about 20 minutes"
 		gh run watch "$run" --exit-status --interval 60 >/dev/null || die "the build failed: gh run view $run --log-failed"
 	fi
-	dir="$STAGE/builds/pr$PLAN_PR-${sha:0:10}"
+	dir="$STAGE/builds/run$run"
 	[ -n "$(find "$dir" -name F4Multiplayer.dll 2>/dev/null | head -1)" ] || gh run download "$run" -D "$dir" >/dev/null || die "the build's artifact could not be downloaded (run $run; artifacts are kept 7 days: --build makes a new one)"
 	DLL=$(find "$dir" -name F4Multiplayer.dll | head -1); PDB=$(find "$dir" -name F4Multiplayer.pdb | head -1)
-	[ -f "$DLL" ] || die "run $run's artifact holds no F4Multiplayer.dll"
-	BUILD_SAID="PR #$PLAN_PR at ${sha:0:10} (CI run $run)"
+	[ -f "$DLL" ] && [ -f "$PDB" ] || die "run $run's artifact holds no F4Multiplayer.dll and .pdb"
+	# the hash lock: the files must be the ones the build made, by the hashes it printed in its own log
+	wd=$(log_hash "$run" dll); wp=$(log_hash "$run" pdb); hd=$(sha_host "$DLL"); hp=$(sha_host "$PDB")
+	[ -n "$wd" ] && [ "$hd" = "$wd" ] || die "REFUSED: the downloaded DLL's sha256 $hd is not the $wd run $run printed for the DLL it built"
+	[ -n "$wp" ] && [ "$hp" = "$wp" ] || die "REFUSED: the downloaded PDB's sha256 $hp is not the $wp run $run printed for the PDB it built"
+	mkdir -p "$(dirname "$DLL_LOCK")"
+	grep -qE "^$hd " "$DLL_LOCK" 2>/dev/null || echo "$hd dll run=$run commit=$sha pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	grep -qE "^$hp " "$DLL_LOCK" 2>/dev/null || echo "$hp pdb run=$run commit=$sha pr=$PLAN_PR $(date -u +%FT%TZ)" >> "$DLL_LOCK"
+	BUILD_SAID="PR #$PLAN_PR at ${sha:0:10} (CI run $run, hashes as it printed them)"
 }
 get_build
 BUILD_SHA=$(sha256sum "$DLL" | cut -d' ' -f1)
@@ -469,14 +491,14 @@ finish() {
 			d="$A_OUT/restore-$RESTORE"; mkdir -p "$d"
 			/c/Windows/System32/tar.exe -xf "$(cygpath -w "$REL_ZIP")" -C "$(cygpath -w "$d")" 2>/dev/null
 			x=$(find "$d" -path '*F4SE/Plugins/F4Multiplayer.dll' 2>/dev/null | head -1); [ -n "$x" ] && d=${x%/F4SE/Plugins/F4Multiplayer.dll}   # the zip's Data layout, at whatever depth
-			want=$(sha_host "$d/F4SE/Plugins/F4Multiplayer.dll")
+			want=$REL_DLL_SHA   # releases.lock's, checked against the zip at the start; ops_installdir refuses a DLL not in a lock
 			ops_installdir "$d" > "$A_OUT/restore.txt" 2>&1
 			[ -n "$REL_PDB" ] && _put "$REL_PDB" F4SE/Plugins/F4Multiplayer.pdb >> "$A_OUT/restore.txt" 2>&1
 			h=$(sha_host "$HOST_PLUGINS/F4Multiplayer.dll"); v=$(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")")
 			if [ -n "$want" ] && [ "$h" = "$want" ] && [ "$v" = "$want" ]; then pass "restore $RESTORE DLL" "${want:0:16} on both"; RESTORE_SAID="$RESTORE DLL ${want:0:12} on both"
 			else fail_mod "restore $RESTORE DLL" "want ${want:-?} host ${h:-none} vm ${v:-none} (restore.txt)"; RESTORE_SAID="$RESTORE NOT put back"; fi
 			if [ -n "$REL_PDB" ]; then
-				wantp=$(sha_host "$REL_PDB"); h=$(sha_host "$HOST_PLUGINS/F4Multiplayer.pdb"); v=$(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.pdb")")
+				wantp=$REL_PDB_SHA; h=$(sha_host "$HOST_PLUGINS/F4Multiplayer.pdb"); v=$(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.pdb")")
 				if [ "$h" = "$wantp" ] && [ "$v" = "$wantp" ]; then pass "restore $RESTORE PDB" "${wantp:0:16} on both"; else fail_mod "restore $RESTORE PDB" "want $wantp host ${h:-none} vm ${v:-none}"; fi
 			else warn "restore $RESTORE PDB" "no F4Multiplayer-$RESTORE*.pdb in $REL_DIR: the tested build's PDB is left beside the release's DLL"; fi
 		else ops_stop > /dev/null 2>&1; fi

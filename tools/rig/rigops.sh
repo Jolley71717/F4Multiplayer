@@ -3,7 +3,7 @@
 # scripted run (runplan.sh) does before its steps and after them. Source it, or run it:
 #
 #   rigops.sh stop                 stop both games (taskkill on the host, Stop-Process on the VM) and wait until they're gone
-#   rigops.sh install <dll> [pdb]  stop both games, copy the DLL (and the PDB) into Data/F4SE/Plugins on both, check sha256
+#   rigops.sh install <dll> [pdb]  (a locked build only, below) stop both games, copy the DLL (and the PDB) into Data/F4SE/Plugins on both, check sha256
 #   rigops.sh installdir <dir>     the same for an extracted release zip: <dir>/F4SE/Plugins and <dir>/Interface, every file
 #                                  but an .ini (the player's F4Multiplayer.ini lives in Plugins: backup.sh puts it back)
 #   rigops.sh hashes               the DLL's sha256 on both machines
@@ -13,6 +13,13 @@
 #
 # Nothing here takes the rig: the caller holds rig.lock (rigq.sh take, guard.sh) and has backed up the ini and the session
 # files (backup.sh save). Every copy is checked by sha256 on the machine it went to; a mismatch is exit 1, said.
+#
+# What may go on the rig: only a DLL (and PDB) this repository's own GitHub builds made, never a file from anywhere else.
+# install and installdir refuse a file whose sha256 is in neither lock:
+#   $STAGE/builds/dll.lock     a build.yml run's DLL and PDB, written by runplan.sh only once the downloaded files have the
+#                              hashes that run printed in its own log ("BUILD-HASH", build.yml)
+#   tools/rig/releases.lock    a release's zip, DLL and PDB, reviewed like any change; runplan.sh also checks the zip against
+#                              GitHub's own digest of the release asset
 # The joiner's Steam link needs the host's Steam id: HOST_STEAMID64 in the stage's rig.conf (never in the repository).
 # VM_STEAM in rig.conf overrides where Steam is on the VM.
 [ -n "$RIG" ] || . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -29,6 +36,14 @@ sha_host() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # sha_vm <path on the VM>: lower case, empty when the file isn't there or ssh gave no answer
 sha_vm() { vmssh "\$p = '$1'; if (Test-Path -LiteralPath \$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath \$p).Hash.ToLower() }" | tail -1 | tr -d ' '; }
 _vm_win() { printf '%s' "${1//\//\\}"; }   # a VM path in Windows form, for PowerShell
+DLL_LOCK="$STAGE/builds/dll.lock"; REL_LOCK="$RIG/releases.lock"
+# locked <file>: its sha256 is a build of ours (dll.lock: "<sha256> <dll|pdb> run=... commit=... pr=... <time>") or a
+# release's (releases.lock: "<version> zip=<sha256> dll=<sha256> pdb=<sha256>")
+locked() {
+	local h; h=$(sha_host "$1"); [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
+	grep -qE "^$h " "$DLL_LOCK" 2>/dev/null || grep -vE '^[[:blank:]]*#' "$REL_LOCK" 2>/dev/null | grep -qE "=$h( |$)"
+}
+_refuse_unlocked() { locked "$1" && return 0; ops_say "REFUSED $1: its sha256 $(sha_host "$1") is no build of ours (in neither $DLL_LOCK nor $REL_LOCK)"; return 1; }
 
 ops_stop() {
 	local i h v
@@ -55,6 +70,7 @@ _put() {
 	ops_say "HASH MISMATCH $rel: want $want host ${h:-none} vm ${v:-none}"; return 1
 }
 ops_install() {  # ops_install <dll> [pdb]
+	_refuse_unlocked "$1" || return 1; [ -z "$2" ] || _refuse_unlocked "$2" || return 1
 	local bad=0; ops_stop || return 1
 	_put "$1" F4SE/Plugins/F4Multiplayer.dll || bad=1
 	[ -n "$2" ] && { _put "$2" F4SE/Plugins/F4Multiplayer.pdb || bad=1; }
@@ -64,6 +80,7 @@ ops_install() {  # ops_install <dll> [pdb]
 ops_installdir() {  # ops_installdir <extracted zip>: the zip's DLL decides what is wanted
 	local d=$1 f rel bad=0 n=0
 	[ -f "$d/F4SE/Plugins/F4Multiplayer.dll" ] || { ops_say "$d has no F4SE/Plugins/F4Multiplayer.dll"; return 1; }
+	_refuse_unlocked "$d/F4SE/Plugins/F4Multiplayer.dll" || return 1   # a release's, in releases.lock
 	ops_stop || return 1
 	while IFS= read -r f; do
 		rel=${f#"$d"/}; case "$rel" in *.ini) continue;; esac
