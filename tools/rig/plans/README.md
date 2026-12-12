@@ -40,7 +40,9 @@ The exit code is 0 for PASS, 1 for FAIL, 2 when the run could not start, and 3 f
 ## The format
 
 One directive a line. `#` starts a comment line. Words are split on blanks; `'...'` is one word taken as it is (`''` inside
-it is one `'`), so a regex goes in single quotes. A check may end with `-- <label>`, the name the summary gives it.
+it is one `'`), so a regex goes in single quotes. Any line may end with `-- <label>`, the name the summary gives it: the rest of the line, taken as it is (apostrophes and all).
+A `$NAME` (or `${NAME}`) in a line is the value a `set` or `log` line before it gave; reading the plan refuses a name
+nothing gives first. A `run` script finds the run folder in `$PLAN_OUT`.
 Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` also take `both`.
 
 ### Header (before the first step)
@@ -48,7 +50,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | line | meaning |
 |---|---|
 | `title <text>` | what the plan tests |
-| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
+| `pr <n>` | the build: the newest successful `build.yml` run of that PR's head commit. `runplan.sh <plan> --pr <m>` runs the plan on PR m's build instead (a batch PR that merges several fixes). Only the repository owner's own PRs: one opened by anyone else, or from a fork, is refused |
 | `cell <cell>` | where both games are loaded and joined (default `SanctuaryExt`) |
 | `restore <version>` | the release put back afterwards (default `0.29.10`) |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
@@ -64,8 +66,8 @@ At the step's end, each game's new lines are also checked for `[E]` lines, asser
 | `dc <who> <command...>` | a dev-channel command; its reply is what `expect reply` reads |
 | `need <who> <command> <regex> [rejoin]` | the reply must match. With `rejoin`, the VM joins again once if it doesn't. Unmet, the rest of the step is not run (RIG) |
 | `run <script> [args...]` | a script under `tools/rig`; its output goes to the run folder, and its exit code is what `expect exit` reads |
-| `walk <who> <x> <y> [speed] [radius] [timeout]` | real movement with `walkto.sh`. If it gets stuck, it takes a 500-unit side step and tries again, twice. Never arriving stops the step (RIG) |
-| `walkrel <who> <from> <distance> <bearing> [radius]` | the same, to a point that far from `<from>`'s player. Bearing 0 is +y, 90 is +x |
+| `walk <who> <x> <y> [speed] [radius] [timeout] [soft]` | real movement with `walkto.sh`. If it gets stuck, it takes a 500-unit side step and tries again, twice. Never arriving stops the step (RIG); with `soft` it is a WARN and the step goes on from where the player stopped |
+| `walkrel <who> <from> <distance> <bearing> [radius] [soft]` | the same, to a point that far from `<from>`'s player. Bearing 0 is +y, 90 is +x |
 | `wait <seconds>` | waits |
 | `waitfor <who> <regex> <seconds>` | waits for a new line matching the regex. Each `waitfor` looks past the line the last one found. Never coming is a FAIL and stops the step |
 | `window <who> after <regex>` | narrows that game's window to the lines after the first match. `window <who> reset` widens it again |
