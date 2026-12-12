@@ -2,7 +2,8 @@
 # runplan.sh: run a pull request's rig test plan (tools/rig/plans/<pr>.plan, format in tools/rig/plans/README.md) on the rig
 # from start to end with nobody at the keyboard, and print a pass/fail summary of about 20 lines.
 #
-#   bash tools/rig/runplan.sh <plan> [--build] [--owner <name>] [--restore <version>]
+#   bash tools/rig/runplan.sh <plan> [--build] [--pr <n>] [--owner <name>] [--restore <version>]
+#      --pr: the build of that PR in place of the plan's own: a batch PR that merges several fixes runs each fix's plan
 #   bash tools/rig/runplan.sh --check <plan>...     read the plans and say what each would do; touches nothing
 #   bash tools/rig/runplan.sh selftest              the log checks on made-up logs; no game, no VM
 #
@@ -19,7 +20,7 @@
 #      cell (rigops.sh start, join), rig_start (guard.sh: the lock, the tunnel, the game's own autosaves off);
 #   5. the plan's steps, each with its checks; each step's plugin log also checked for [E] lines, asserts and hangs (assert.sh
 #      log_check); both machines' crash logs compared at the start and the end;
-#   6. always, even after a failure or Ctrl-C: both games stopped, the release (default 0.29.10, from
+#   6. always, even after a failure or Ctrl-C: both games stopped, the release (default the newest in releases.lock, from
 #      $STAGE/releases/<version>/F4Multiplayer-<version>.zip and its .pdb) put back on both machines and its hashes checked,
 #      backup.sh restore and check, the Fallout4*.ini hashes compared, the rig freed;
 #   7. the summary: the verdict, each step's count, the restore, and each failure with the log lines around it. The whole
@@ -50,6 +51,39 @@ tok() {
 	((have)) && TOK+=("$w")
 	return 0
 }
+# cut_label <line>: LINE_BODY, and LINE_LABEL, the rest of the line after a " -- " outside quotes, taken as it is (it may hold
+# an apostrophe: "the borrower's cores")
+cut_label() {
+	local s=$1 q=0 c i
+	LINE_BODY=$s; LINE_LABEL=""
+	for ((i = 0; i < ${#s}; i++)); do
+		c=${s:i:1}
+		if [ "$c" = "'" ]; then q=$((1 - q))
+		elif ((!q)) && [ "${s:i:2}" = "--" ] && { ((i == 0)) || [[ ${s:i-1:1} == [[:blank:]] ]]; } && { ((i + 2 == ${#s})) || [[ ${s:i+2:1} == [[:blank:]] ]]; }; then
+			LINE_BODY=${s:0:i}; LINE_LABEL=${s:i+2}; LINE_LABEL=${LINE_LABEL#"${LINE_LABEL%%[![:blank:]]*}"}; return
+		fi
+	done
+}
+# Variables: `set NAME ...` and `log NAME ...` give one; $NAME or ${NAME} (capital letters, digits, _) in a later line is
+# its value. VAR_RE finds one in a word.
+VAR_RE='\$\{?([A-Z][A-Z0-9_]*)\}?'
+declare -A VARS
+# subst <declared names, space-padded, or "">: every $NAME in TOK replaced: by its value (a run), or by 0 (a plan read, where the
+# name must be one a set or log line before gave; SUBST_BAD names one that wasn't). 1 if a name has no value.
+subst() {
+	local k w v n; SUBST_BAD=""
+	for k in "${!TOK[@]}"; do
+		w=${TOK[k]}; local guard=0
+		while [[ $w =~ $VAR_RE ]] && ((guard++ < 20)); do
+			n=${BASH_REMATCH[1]}
+			if [ -n "$1" ]; then [[ $1 == *" $n "* ]] || { SUBST_BAD=$n; return 1; }; v=0
+			else [ -n "${VARS[$n]+x}" ] || { SUBST_BAD=$n; return 1; }; v=${VARS[$n]}; fi
+			w=${w/"${BASH_REMATCH[0]}"/"$v"}
+		done
+		TOK[k]=$w
+	done
+}
+_soft() { [ "${TOK[${#TOK[@]}-1]}" = soft ] && { unset 'TOK[${#TOK[@]}-1]'; TOK=("${TOK[@]}"); return 0; }; return 1; }   # drops a last word "soft"
 is_num() { [[ $1 =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
 is_op() { [[ $1 =~ ^(==|!=|<|<=|>|>=)$ ]]; }
 # re_ok <regex>: gawk can compile it
@@ -70,13 +104,20 @@ check_words() {
 	need) [ $n -ge 4 ] && [ $n -le 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "need wants <host|vm> <command> <regex> [rejoin]"; return; }
 		re_ok "${TOK[3]}" || { echo "bad regex"; return; }; [ $n = 4 ] || [ "${TOK[4]}" = rejoin ] || { echo "need's last word can only be rejoin"; return; } ;;
 	run) [ $n -ge 2 ] && [ -f "$RIG_DIR/${TOK[1]}" ] || { echo "run wants a script under tools/rig (no such file: ${TOK[1]})"; return; } ;;
-	walk) [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout]"; return; } ;;
-	walkrel) [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius]"; return; } ;;
+	walk) _soft; n=${#TOK[@]}; [ $n -ge 4 ] && [ $n -le 7 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[2]}" && is_num "${TOK[3]}" || { echo "walk wants <host|vm> <x> <y> [speed] [radius] [timeout] [soft]"; return; } ;;
+	walkrel) _soft; n=${#TOK[@]}; [ $n -ge 5 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $WHO_RE ]] && is_num "${TOK[3]}" && is_num "${TOK[4]}" || { echo "walkrel wants <who walks> <from whom> <distance> <bearing> [radius] [soft]"; return; } ;;
 	wait) [ $n = 2 ] && is_num "${TOK[1]}" || { echo "wait wants seconds"; return; } ;;
 	waitfor) [ $n = 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && is_num "${TOK[3]}" || { echo "waitfor wants <host|vm> <regex> <seconds>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	window) [[ ${TOK[1]} =~ $WHO_RE ]] && { { [ $n = 4 ] && [ "${TOK[2]}" = after ] && re_ok "${TOK[3]}"; } || { [ $n = 3 ] && [ "${TOK[2]}" = reset ]; }; } || { echo "window wants <host|vm> after <regex>, or <host|vm> reset"; return; } ;;
 	coc) [ $n = 3 ] && [[ ${TOK[1]} =~ $WHO_RE ]] || { echo "coc wants <host|vm> <cell>"; return; } ;;
 	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
+	set) [ $n = 5 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "set wants <NAME> <host|vm> <command> <regex with a (group)>"; return; }
+		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
+	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
+		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
+	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; } ;;
+	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
+	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	repeat) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[1-9][0-9]*$ ]] || { echo "repeat wants a count"; return; } ;;
 	endrepeat) [ $n = 1 ] || { echo "endrepeat takes nothing"; return; } ;;
 	expect) check_expect; return ;;
@@ -88,8 +129,9 @@ check_expect() {
 	case "$w" in
 	reply) [ $n = 3 ] && re_ok "${TOK[2]}" || echo "expect reply wants <regex>"; return ;;
 	exit) [ $n = 3 ] && [[ ${TOK[2]} =~ ^[0-9]+$ ]] || echo "expect exit wants a number"; return ;;
+	same | differ) [ $n = 4 ] && [[ ${TOK[2]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[3]} =~ ^[A-Z][A-Z0-9_]*$ ]] || echo "expect $w wants two NAMEs (no \$)"; return ;;
 	esac
-	_who_ok "$w" || { echo "expect wants host, vm, both, reply or exit (got '$w')"; return; }
+	_who_ok "$w" || { echo "expect wants host, vm, both, reply, exit, same or differ (got '$w')"; return; }
 	case "$m" in
 	has | none | rising) [ $n = 4 ] || { echo "expect <who> $m wants one regex"; return; } ;;
 	count) [ $n = 6 ] && is_op "${TOK[4]}" && is_num "${TOK[5]}" || { echo "expect <who> count wants <regex> <op> <n>"; return; } ;;
@@ -107,20 +149,21 @@ check_expect() {
 # plan_load <file>: PL_WORDS[i] (the words, split by \x1e, the label cut off), PL_LABEL[i], PL_AT[i] (file:line); repeat blocks
 # laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
 plan_load() {
-	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label
+	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label inuntil=0 declared=" "
 	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TIMELINES=()
 	PLAN_NAME=$(basename "$f" .plan)
 	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
 	while IFS= read -r line || [ -n "$line" ]; do
 		ln=$((ln + 1)); line=${line%$'\r'}
 		[[ $line =~ ^[[:blank:]]*(#|$) ]] && continue
-		tok "$line" || { echo "$f:$ln: a quote is not closed"; bad=1; continue; }
-		label=""
-		for ((k = 0; k < ${#TOK[@]}; k++)); do
-			if [ "${TOK[k]}" = "--" ]; then label="${TOK[*]:k+1}"; TOK=("${TOK[@]:0:k}"); break; fi
-		done
+		cut_label "$line"; label=$LINE_LABEL
+		tok "$LINE_BODY" || { echo "$f:$ln: a quote is not closed"; bad=1; continue; }
+		local raw=("${TOK[@]}")
+		subst "$declared" || { echo "$f:$ln: \$$SUBST_BAD has no value here (no set or log of it before)"; bad=1; continue; }
 		err=$(check_words)
+		TOK=("${raw[@]}")
 		[ -n "$err" ] && { echo "$f:$ln: $err"; bad=1; continue; }
+		case "${TOK[0]}" in set | log) declared+="${TOK[1]} " ;; esac
 		case "${TOK[0]}" in
 		title | pr | cell | restore | timeline)
 			[ $steps = 0 ] || { echo "$f:$ln: ${TOK[0]} belongs before the first step"; bad=1; continue; }
@@ -130,20 +173,25 @@ plan_load() {
 		step | final)
 			[ $final = 0 ] || { echo "$f:$ln: nothing may follow the final step"; bad=1; }
 			[ $inrep = 0 ] || { echo "$f:$ln: a step inside a repeat"; bad=1; }
+			[ $inuntil = 0 ] || { echo "$f:$ln: a step inside an until"; bad=1; }
 			[ "${TOK[0]}" = step ] && [ "${TOK[1]}" = final ] && { echo "$f:$ln: 'step final' is a step named final; the whole run's step is a bare 'final'"; bad=1; }
 			steps=$((steps + 1)); [ "${TOK[0]}" = final ] && final=1 ;;
-		repeat) [ $inrep = 0 ] || { echo "$f:$ln: repeat inside a repeat"; bad=1; continue; }; [ $steps -gt 0 ] || { echo "$f:$ln: repeat before any step"; bad=1; continue; }
+		repeat) [ $inrep = 0 ] || { echo "$f:$ln: repeat inside a repeat"; bad=1; continue; }; [ $inuntil = 0 ] || { echo "$f:$ln: repeat inside an until"; bad=1; continue; }; [ $steps -gt 0 ] || { echo "$f:$ln: repeat before any step"; bad=1; continue; }
 			inrep=1; rep_n=${TOK[1]}; rep_from=${#PL_WORDS[@]}; continue ;;
-		endrepeat) [ $inrep = 1 ] || { echo "$f:$ln: endrepeat with no repeat"; bad=1; continue; }
+		endrepeat) [ $inrep = 1 ] || { echo "$f:$ln: endrepeat with no repeat"; bad=1; continue; }; [ $inuntil = 0 ] || { echo "$f:$ln: an until is not ended inside its repeat"; bad=1; continue; }
 			inrep=0; t=${#PL_WORDS[@]}
 			for ((j = 2; j <= rep_n; j++)); do for ((i = rep_from; i < t; i++)); do PL_WORDS+=("${PL_WORDS[i]}"); PL_LABEL+=("${PL_LABEL[i]}"); PL_AT+=("${PL_AT[i]} (repeat $j)"); done; done
 			continue ;;
+		until) [ $steps -gt 0 ] || { echo "$f:$ln: until before any step"; bad=1; continue; }
+			[ $inuntil = 0 ] || { echo "$f:$ln: until inside an until"; bad=1; continue; }; inuntil=1 ;;
+		enduntil) [ $inuntil = 1 ] || { echo "$f:$ln: enduntil with no until"; bad=1; continue; }; inuntil=0 ;;
 		*) [ $steps -gt 0 ] || { echo "$f:$ln: '${TOK[0]}' before any step"; bad=1; continue; } ;;
 		esac
 		local IFS=$'\x1e'; PL_WORDS+=("${TOK[*]}"); unset IFS
 		PL_LABEL+=("$label"); PL_AT+=("$(basename "$f"):$ln")
 	done < "$f"
 	[ $inrep = 0 ] || { echo "$f: a repeat is never ended"; bad=1; }
+	[ $inuntil = 0 ] || { echo "$f: an until is never ended"; bad=1; }
 	[ $steps -gt 0 ] || { echo "$f: no steps"; bad=1; }
 	return $bad
 }
@@ -258,6 +306,37 @@ EOF
 	# the tokenizer and the plans
 	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
 	tok "expect host has 'open"; [ $? = 1 ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: an open quote was taken"; }
+	# a label after -- taken as it is; variables; until; walkto; soft walks; expect same
+	cut_label "expect vm has 'a -- b' -- the borrower's cores -- all"; tt "cut_label body" "$LINE_BODY" "expect vm has 'a -- b' "; tt "cut_label label" "$LINE_LABEL" "the borrower's cores -- all"
+	cut_label "dc host x--y"; tt "cut_label no label" "$LINE_LABEL" ""
+	VARS=([REF]=FF001234 [N]=3); TOK=(walkto vm '$REF' 'x${N}y'); subst ""; tt "subst" "${TOK[*]}" "walkto vm FF001234 x3y"
+	TOK=(walkto vm '$NOPE'); subst "" || tt "subst unknown" "$SUBST_BAD" "NOPE"
+	TOK=(walkto vm '$REF'); subst " REF " && tt "subst on reading" "${TOK[2]}" "0"
+	cat > "$d/vars.plan" <<'PLAN'
+step a
+set REF vm 'pos' 'ref=([0-9A-F]{8})' -- the friend's crate
+log COUNT host 'held ([0-9]+)'
+walkto vm $REF 1 80 60 soft
+walk host 10 20 1 60 120 soft
+walkrel vm host 300 90 soft
+until vm 'net status' 'status=joined' 5
+wait 2
+dc vm 'walkto $REF'
+enduntil
+expect same REF COUNT
+expect differ REF COUNT -- they aren't the same
+PLAN
+	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
+	tt "label with an apostrophe" "${PL_LABEL[1]}" "the friend's crate"
+	tt "soft kept for the run" "$(words "${PL_WORDS[3]}"; echo "${TOK[*]}")" 'walkto vm $REF 1 80 60 soft'
+	nobad() { printf 'step a\n%s\n' "$2" > "$d/no.plan"; if plan_load "$d/no.plan" > "$d/plan.err"; then bad=$((bad + 1)); echo "selftest BAD: '$2' was taken"; elif grep -q -- "$3" "$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $1: $(cat "$d/plan.err")"; fi; }
+	nobad "unknown name" 'walkto vm $REF' 'has no value here'
+	nobad "set without a group" "set REF vm pos 'ref=x'" 'hold a (group)'
+	nobad "an until not ended" "until vm 'net status' joined 3" 'never ended'
+	nobad "an enduntil alone" 'enduntil' 'with no until'
+	nobad "until inside until" "$(printf "until vm a b 2\nuntil vm a b 2\nenduntil\nenduntil")" 'until inside an until'
+	nobad "expect same with \$" 'expect same $A $B' 'has no value here'
+	nobad "walkto to a name" 'walkto vm crate' 'walkto wants'
 	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
 	rm -rf "$d"
 	echo "runplan selftest: $ok ok, $bad bad"; [ $bad = 0 ]
@@ -273,11 +352,12 @@ esac
 
 # ---- a run ------------------------------------------------------------------------------------------------------------------------------
 PLAN=$1; shift
-BUILD=0; OWNER=""; RESTORE=""
+BUILD=0; OWNER=""; RESTORE=""; PR_OVER=""
 while [ $# -gt 0 ]; do
-	case "$1" in --owner | --restore) [ $# -ge 2 ] || die "$1 wants a value";; esac
+	case "$1" in --owner | --restore | --pr) [ $# -ge 2 ] || die "$1 wants a value";; esac
 	case "$1" in
 	--owner) OWNER=$2; shift 2;; --restore) RESTORE=$2; shift 2;; --build) BUILD=1; shift;;
+	--pr) [[ $2 =~ ^[0-9]+$ ]] || die "--pr wants a pull request number"; PR_OVER=$2; shift 2;;
 	--dll | --pdb) die "$1 is gone: the rig runs only DLLs this repository's own GitHub build made (a PR's build.yml run, or a release), never a file handed to it";;
 	*) die "unknown option $1";;
 	esac
@@ -290,6 +370,7 @@ RESTORE=${RESTORE:-$PLAN_RESTORE}; OWNER=${OWNER:-runplan-$PLAN_NAME}
 # "latest": the newest release releases.lock names (tools/promote.ps1 writes each release's line)
 [ "$RESTORE" = latest ] && RESTORE=$(tr -d '\r' < "$RIG_DIR/releases.lock" | grep -vE '^[[:blank:]]*(#|$)' | awk '{print $1}' | sort -V | tail -1)
 [ -n "$RESTORE" ] || die "tools/rig/releases.lock names no release to put back"
+[ -z "$PR_OVER" ] || { echo "runplan: the build of PR #$PR_OVER, in place of the plan's own${PLAN_PR:+ (#$PLAN_PR)}"; PLAN_PR=$PR_OVER; }
 [ -n "$PLAN_PR" ] || die "no build: the plan names no pr"
 
 . "$RIG_DIR/assert.sh"
@@ -413,6 +494,10 @@ walk_to() {  # walk_to <who> <x> <y> [speed] [radius] [timeout]: walkto.sh; when
 	dc "$who" "pad unplug" >/dev/null; return 1
 }
 stop_step() { STOPPED=$1; echo "  (the rest of step $STEP is not run: $1)"; }
+walk_failed() {  # walk_failed <who> <label> <soft 0|1>: a walk that never arrived stops the step, or with soft only says so
+	if [ "$3" = 1 ]; then warn "$1: $2" "never arrived (soft: the step goes on from where it stopped): $(tail -1 "$A_OUT/walk.txt")"
+	else setup_fault "$1: $2" "never arrived: $(tail -1 "$A_OUT/walk.txt")"; stop_step "a walk did not arrive"; fi
+}
 step_close() {
 	[ -n "$STEP" ] || return 0
 	[ "$STEP" = final ] && return 0   # its lines were each step's, already checked there
@@ -453,13 +538,28 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		f="$A_OUT/run-$STEP-$(date +%H%M%S).txt"; echo "  run ${TOK[*]:1}"
 		bash "$RIG_DIR/${TOK[1]}" "${TOK[@]:2}" > "$f" 2>&1; LAST_RC=$?; tail -2 "$f" | sed 's/^/    /' ;;
 	walk | walkrel)
+		local soft=0; _soft && soft=1
 		if [ "$d" = walkrel ]; then
 			got=$(awk -v a="$(_pos "${TOK[2]}")" -v d="${TOK[3]}" -v b="${TOK[4]}" 'BEGIN{split(a,p," "); if (p[1]=="") exit; r=b*3.14159265/180; printf "%d %d", p[1]+sin(r)*d, p[2]+cos(r)*d}')
 			[ -n "$got" ] || { setup_fault "$who: $(_label "walkrel" "$lab")" "${TOK[2]}'s position could not be read"; stop_step "a walk could not start"; return; }
 			set -- $got "1" "${TOK[5]:-60}"
 		else set -- "${TOK[2]}" "${TOK[3]}" "${TOK[4]}" "${TOK[5]}" "${TOK[6]}"; fi
 		echo "  $who walks to $1 $2"
-		if ! walk_to "$who" "$@"; then setup_fault "$who: $(_label "walk to $1 $2" "$lab")" "never arrived: $(tail -1 "$A_OUT/walk.txt")"; stop_step "a walk did not arrive"; fi ;;
+		walk_to "$who" "$@" || walk_failed "$who" "$(_label "walk to $1 $2" "$lab")" "$soft" ;;
+	set | log)
+		local name=${TOK[1]} on=${TOK[2]} re
+		if [ "$d" = set ]; then got=$(dc "$on" "${TOK[3]}"); LAST_REPLY=$got; re=${TOK[4]}
+		else f=$(win "$on"); re=${TOK[3]}; got=$(RE="$re" awk '$0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$f"); fi
+		if [[ $got =~ $re ]] && [ -n "${BASH_REMATCH[1]}" ]; then
+			VARS[$name]=${BASH_REMATCH[1]}; echo "  $name = ${VARS[$name]} ($on)"; echo "$STEP: $name = ${VARS[$name]} ($on)" >> "$NOTES"
+		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
+		else EV_CTX=$(tail -3 "$f"); fail_mod "$on: $(_label "log $name" "$lab")" "no line /$re/ in the step's window$(_ctx_keep "$on")"; stop_step "a value could not be read"; fi ;;
+	walkto)
+		local soft=0; _soft && soft=1
+		echo "  $who walks to ${TOK[2]}"
+		if bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1 ||
+			bash "$RIG_DIR/walkto.sh" "$who" "${TOK[2]}" "${TOK[3]:-1}" "${TOK[4]:-60}" "${TOK[5]:-120}" > "$A_OUT/walk.txt" 2>&1; then dc "$who" "pad unplug" >/dev/null
+		else dc "$who" "pad unplug" >/dev/null; walk_failed "$who" "$(_label "walkto ${TOK[2]}" "$lab")" "$soft"; fi ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"
@@ -486,6 +586,11 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		case "$who" in
 		reply) if [[ $LAST_REPLY =~ ${TOK[2]} ]]; then pass "$(_label "reply /${TOK[2]}/" "$lab")" "${LAST_REPLY:0:120}"; else fail "$(_label "reply /${TOK[2]}/" "$lab")" "got '${LAST_REPLY:0:160}'"; fi; return ;;
 		exit) if [ "$LAST_RC" = "${TOK[2]}" ]; then pass "$(_label "exit ${TOK[2]}" "$lab")" "exit $LAST_RC"; else fail_mod "$(_label "exit ${TOK[2]}" "$lab")" "exit ${LAST_RC:-none}"; fi; return ;;
+		same | differ)
+			local a=${VARS[${TOK[2]}]-} b=${VARS[${TOK[3]}]-} l; l=$(_label "${TOK[2]} $who ${TOK[3]}" "$lab")
+			if [ -z "${VARS[${TOK[2]}]+x}" ] || [ -z "${VARS[${TOK[3]}]+x}" ]; then setup_fault "$l" "${TOK[2]} or ${TOK[3]} has no value (its set or log did not run)"
+			elif { [ "$who" = same ] && [ "$a" = "$b" ]; } || { [ "$who" = differ ] && [ "$a" != "$b" ]; }; then pass "$l" "${TOK[2]}=$a ${TOK[3]}=$b"
+			else fail_mod "$l" "${TOK[2]}=$a ${TOK[3]}=$b"; fi; return ;;
 		esac
 		for w in $( [ "$who" = both ] && echo host vm || echo "$who"); do
 			if [ "${TOK[2]}" = counter ]; then check_counter "$w" "$(_label "counter ${TOK[*]:3}" "$lab")" "${TOK[3]}" "${TOK[4]}" "${TOK[5]}"
@@ -607,5 +712,32 @@ log_mark host; log_mark vm
 RUN_SIZE[host]=${MARK_SIZE[host]}; RUN_FIRST[host]=${MARK_FIRST[host]}; RUN_SIZE[vm]=${MARK_SIZE[vm]}; RUN_FIRST[vm]=${MARK_FIRST[vm]}
 STARTED=1
 
-for i in "${!PL_WORDS[@]}"; do words "${PL_WORDS[i]}"; do_line "${PL_LABEL[i]}" "${PL_AT[i]}"; done
+export PLAN_OUT=$A_OUT   # a `run` script's own files go with the run's
+# Each line: its $NAMEs replaced by their values, then run. An until block runs, then asks its question at its enduntil: the
+# answer not yet right and tries left, the block again from its top.
+declare -A UNTIL_LEFT
+i=0; UNTIL_AT=""
+while [ "$i" -lt "${#PL_WORDS[@]}" ]; do
+	words "${PL_WORDS[i]}"
+	case "${TOK[0]}" in
+	until) UNTIL_AT=$i; UNTIL_LEFT[$i]=${TOK[4]}; i=$((i + 1)); continue ;;
+	enduntil)
+		u=$UNTIL_AT; UNTIL_AT=""
+		if [ -z "$STOPPED" ] && [ -n "$u" ]; then
+			words "${PL_WORDS[u]}"
+			if subst ""; then
+				got=$(dc "${TOK[1]}" "${TOK[2]}"); LAST_REPLY=$got; UNTIL_LEFT[$u]=$((UNTIL_LEFT[$u] - 1))
+				if [[ $got =~ ${TOK[3]} ]]; then pass "${TOK[1]}: $(_label "until ${TOK[2]}" "${PL_LABEL[u]}")" "${got:0:160}"
+				elif [ "${UNTIL_LEFT[$u]}" -gt 0 ]; then echo "  until: '${TOK[2]}' said '${got:0:100}'; again (${UNTIL_LEFT[$u]} left)"; UNTIL_AT=$u; i=$((u + 1)); continue
+				else fail_mod "${TOK[1]}: $(_label "until ${TOK[2]}" "${PL_LABEL[u]}")" "'${TOK[2]}' said '${got:0:160}', not /${TOK[3]}/, after ${TOK[4]} tries"; stop_step "an until ran out of tries"; fi
+			else setup_fault "$(_label "until" "${PL_LABEL[u]}")" "\$$SUBST_BAD has no value (its set or log did not run)"; stop_step "a value is missing"; fi
+		fi
+		i=$((i + 1)); continue ;;
+	esac
+	if [ -z "$STOPPED" ] && ! subst ""; then
+		setup_fault "${PL_AT[i]}: $(_label "${TOK[*]}" "${PL_LABEL[i]}")" "\$$SUBST_BAD has no value (its set or log did not run)"; stop_step "a value is missing"
+	fi
+	do_line "${PL_LABEL[i]}" "${PL_AT[i]}"
+	i=$((i + 1))
+done
 exit 0   # finish (the EXIT trap) closes the last step, puts everything back and prints the summary
