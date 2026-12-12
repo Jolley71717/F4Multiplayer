@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-11T21:13:28+00:00",
+ "updated": "2026-12-12T03:26:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3914,6 +3914,14 @@
    "title": "A friend's explosion leaves a copy a ghost when its death lands: the first kill fails, a retry kills it",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "j1kug",
+   "title": "The Last Voyage of the U.S.S. Constitution (MS11): the ship's launch plays only in the host's game; joiners get the quest completed but no launch, and 'the dinghy in the back' is broken (0.29.10)",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
