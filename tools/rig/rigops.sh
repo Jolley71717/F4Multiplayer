@@ -83,10 +83,10 @@ ops_installdir() {  # ops_installdir <extracted zip>: the zip's DLL decides what
 	[ -f "$d/F4SE/Plugins/F4Multiplayer.dll" ] || { ops_say "$d has no F4SE/Plugins/F4Multiplayer.dll"; return 1; }
 	_refuse_unlocked "$d/F4SE/Plugins/F4Multiplayer.dll" || return 1   # a release's, in releases.lock
 	ops_stop || return 1
-	while IFS= read -r f; do
+	while IFS= read -r f <&3; do   # fd 3: the ssh in _put reads stdin, which took the rest of the list (0.29.10 was never put back, 2026-12-12)
 		rel=${f#"$d"/}; case "$rel" in *.ini) continue;; esac
 		_put "$f" "$rel" || bad=1; n=$((n + 1))
-	done < <(find "$d/F4SE/Plugins" "$d/Interface" -type f 2>/dev/null)
+	done 3< <(find "$d/F4SE/Plugins" "$d/Interface" -type f 2>/dev/null)
 	ops_hashes
 	[ $bad = 0 ] && ops_say "installed $n files on both (DLL $(sha_host "$d/F4SE/Plugins/F4Multiplayer.dll"))"; return $bad
 }

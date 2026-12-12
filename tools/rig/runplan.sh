@@ -130,6 +130,7 @@ plan_load() {
 		step | final)
 			[ $final = 0 ] || { echo "$f:$ln: nothing may follow the final step"; bad=1; }
 			[ $inrep = 0 ] || { echo "$f:$ln: a step inside a repeat"; bad=1; }
+			[ "${TOK[0]}" = step ] && [ "${TOK[1]}" = final ] && { echo "$f:$ln: 'step final' is a step named final; the whole run's step is a bare 'final'"; bad=1; }
 			steps=$((steps + 1)); [ "${TOK[0]}" = final ] && final=1 ;;
 		repeat) [ $inrep = 0 ] || { echo "$f:$ln: repeat inside a repeat"; bad=1; continue; }; [ $steps -gt 0 ] || { echo "$f:$ln: repeat before any step"; bad=1; continue; }
 			inrep=1; rep_n=${TOK[1]}; rep_from=${#PL_WORDS[@]}; continue ;;
