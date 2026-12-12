@@ -62,17 +62,24 @@ public class Ask extends GhidraScript {
 		}
 		SymbolIterator it = currentProgram.getSymbolTable().getAllSymbols(true);
 		Address found = null;
+		int endings = 0;
 		while (it.hasNext()) {
 			Symbol s = it.next();
 			if (s.getName().equals(w)) {
 				return s.getAddress();
 			}
-			if (found == null && s.getName().endsWith(w)) {
-				found = s.getAddress();
+			if (s.getName().endsWith(w)) {
+				if (found == null) {
+					found = s.getAddress();
+				}
+				++endings;
 			}
 		}
 		if (found == null) {
 			throw new IllegalArgumentException("no symbol named " + w);
+		}
+		if (endings > 1) {
+			out.append("(no symbol named ").append(w).append(" exactly: the first of ").append(endings).append(" ending so)\n");
 		}
 		return found;
 	}
@@ -172,6 +179,10 @@ public class Ask extends GhidraScript {
 	}
 
 	String describe(Address a_at) {
+		if (!a_at.isMemoryAddress()) {  // a call into a DLL's import
+			Symbol ext = currentProgram.getSymbolTable().getPrimarySymbol(a_at);
+			return "(import) " + (ext == null ? a_at.toString() : ext.getName(true));
+		}
 		long r = a_at.subtract(currentProgram.getImageBase());
 		StringBuilder b = new StringBuilder("+").append(Long.toHexString(r).toUpperCase());
 		Long id = rvaToId.get(r);

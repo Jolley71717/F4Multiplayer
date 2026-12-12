@@ -82,6 +82,23 @@ Before a hook or an engine call goes in, ask what the game itself does there: wh
 and who clears what it touches. That is the question that found #922's cause (the exit's lock was put on the frame and
 let go of from the furniture the actor occupies) in one read, after rig runs had only shown its effect.
 
+## The whole game as text
+
+Each `ask.ps1` question opens the project (about a minute). For searching, `DumpAll.java` writes the analyzed game
+out once, on every thread, to a folder of its own (`%USERPROFILE%\tools\fo4-text`):
+
+- `decomp/XXXX.c`: every function decompiled, by 64 KB of address, each headed `// +RVA (ID n) name`;
+- `functions.tsv` (RVA, ID, name, size, the plugin's comment), `refs.tsv` (every call, jump, read, write and pointer,
+  with the function it is in), `strings.tsv` (each string and the functions using it), `vtables.tsv` (each class's
+  slots).
+
+```powershell
+analyzeHeadless.bat %USERPROFILE%\tools\ghidra-full fo4full -process Fallout4.exe -noanalysis -readOnly -max-cpu 16 -scriptPath tools\engine-audit -postScript DumpAll.java <Address Library .bin by its 8.3 path> %USERPROFILE%\tools\fo4-text
+```
+
+Then any question is a search: `rg "\t2D1B40\t" refs.tsv` (what reaches it), `rg "SwitchFromPowerArmor" strings.tsv`,
+`rg -n "\+0x108\)" decomp` (every read of a node's flags). It is the game's code: it stays on this PC.
+
 ## What it can't check
 
 Whether a function does what its comment says. The facts file puts each comment beside the function's calls, text and
