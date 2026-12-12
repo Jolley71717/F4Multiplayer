@@ -83,9 +83,26 @@ namespace FrameLoans
 		// Our player's own fusion cores as they activated a copy of a friend's frame (OnPlayerActivated), and which copy: the
 		// game's own "put a fusion core in" on a frame with none moves one of theirs into the copy (the rig's batch 3: at the
 		// first E, before any loan), and what moved is given back (GiveBackInserted).
+		// OnPlayerActivated runs on the thread the engine activates on, not the main one: these, and the snapshots it takes its
+		// baseline from, are read and written under activateLock.
+		std::mutex                        activateLock;
 		std::vector<FrameLoan::CoreStack> activateCores;
 		std::uint32_t                     activatedCopy = 0;
 		std::optional<Clock::time_point>  activatedAt;
+		// Our player's cores, read by the main thread every frame a copy of a friend's frame stands near them (ReadCores), the
+		// last two; frames counts the main thread's frames (Frame). An activate takes its baseline from these (FrameLoan::
+		// BaselineAt): read at the activate, the game's insert had already taken the core from our player.
+		FrameLoan::CoreSnapshots          coreSnaps{};
+		std::atomic<std::uint64_t>        frames{ 0 };
+		std::atomic<std::uint32_t>        baselinesRead{ 0 };  // activates whose baseline was a frame's read (the rest read at the activate)
+
+		void ForgetActivate()
+		{
+			std::scoped_lock l{ activateLock };
+			activatedAt.reset();
+			activatedCopy = 0;
+			activateCores.clear();
+		}
 
 		void Publish()
 		{
@@ -603,6 +620,36 @@ namespace FrameLoans
 			return out;
 		}
 
+		// Our player's cores, read once a frame while a copy of a friend's frame stands within NEAR_COPY of them and they are out
+		// of power armor (an activate is at arm's length): the baselines an activate takes (OnPlayerActivated). Only their own
+		// fusion cores (CoreStacksOf), and only then: a frame with no copy near reads nothing.
+		constexpr float         NEAR_COPY = 1000.0f;  // a running player covers ~600 units in NEAR_LOOK frames at 30 fps
+		constexpr std::uint64_t NEAR_LOOK = 15;
+
+		void ReadCores()
+		{
+			const auto frame = frames.fetch_add(1) + 1;
+			const auto player = Player();
+			if (!player || Equipment::InPowerArmor(player)) {
+				return;
+			}
+			// Whether a copy is near, looked at every NEAR_LOOK frames (Spawns::FrameCopies goes over every copy placed); the
+			// cores, every frame while one is.
+			static bool near = false;
+			if (frame % NEAR_LOOK == 0) {
+				near = std::ranges::any_of(Spawns::FrameCopies(), [&](const RE::ObjectRefHandle& a_handle) {
+					const auto ref = a_handle.get();
+					return ref && !ref->IsDeleted() && ref->data.location.GetDistance(player->data.location) <= NEAR_COPY;
+				});
+			}
+			if (!near) {
+				return;
+			}
+			auto stacks = CoreStacksOf(player);
+			std::scoped_lock l{ activateLock };
+			FrameLoan::PushSnapshot(coreSnaps, std::move(stacks), frame);
+		}
+
 		std::string DescribeCores(const std::vector<FrameLoan::CoreStack>& a_stacks)
 		{
 			std::string text;
@@ -670,7 +717,12 @@ namespace FrameLoans
 				return 0;
 			}
 			const auto inCopy = CoreStacksOf(copy);
-			const auto moved = FrameLoan::CoresMoved(activateCores, CoreStacksOf(player), inCopy);
+			std::vector<FrameLoan::CoreStack> before;
+			{
+				std::scoped_lock l{ activateLock };
+				before = activateCores;
+			}
+			const auto moved = FrameLoan::CoresMoved(before, CoreStacksOf(player), inCopy);
 			if (moved.empty()) {
 				return 0;
 			}
@@ -1511,12 +1563,19 @@ namespace FrameLoans
 		if (Spawns::CopyIdOf(local) == 0 || Spawns::FrameCopyOwnerOf(local) == 0) {
 			return;  // not a copy of a friend's frame
 		}
+		std::scoped_lock l{ activateLock };
 		if (activatedAt && activatedCopy == local) {
 			return;  // a press again before the first's is settled: the first read is the one before the game put anything in
 		}
-		// Our player's own cores as they activate it (before the game's own "put a core in", which moves one into a frame with
-		// none): what is gone from them a moment later and stands in the copy was put there by it (GiveBackInserted).
-		activateCores = CoreStacksOf(Player());
+		// Our player's own cores before they activated it (before the game's own "put a core in", which moves one into a frame
+		// with none, and is made before this event reaches us): what is gone from them a moment later and stands in the copy
+		// was put there by it (GiveBackInserted). The main thread's read from a frame before this one; none recent, read now.
+		if (const auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
+			activateCores = *base;
+			++baselinesRead;
+		} else {
+			activateCores = CoreStacksOf(Player());
+		}
 		activatedCopy = local;
 		activatedAt = Clock::now();
 	}
@@ -1712,9 +1771,7 @@ namespace FrameLoans
 		// Our player's own cores the game put into it as they activated it go back to them before it is emptied (the lend
 		// emptying them was the loss: the rig's batch 3). None then in it is theirs: any other is reported, and emptied as before.
 		if (GiveBackInserted(copy->GetFormID()) > 0) {
-			activatedAt.reset();
-			activatedCopy = 0;
-			activateCores.clear();
+			ForgetActivate();
 		}
 		if (const auto left = CoreStacksOf(copy.get()); !left.empty()) {
 			REX::WARN("FrameLoans: our copy {:08X} still holds {} as it is emptied for a lend; nothing says it came from our player", copy->GetFormID(), DescribeCores(left));
@@ -1843,11 +1900,17 @@ namespace FrameLoans
 		}
 		// A core of our player's the game put into a copy they activated is given back as soon as it is in, tried every frame
 		// for 3 s after the activate (FrameLoans' GiveBackInserted).
-		if (activatedAt) {
-			if (GiveBackInserted(activatedCopy) > 0 || now - *activatedAt > std::chrono::seconds(3)) {
-				activatedAt.reset();
-				activatedCopy = 0;
-				activateCores.clear();
+		ReadCores();
+		std::optional<Clock::time_point> since;
+		std::uint32_t                    which = 0;
+		{
+			std::scoped_lock l{ activateLock };
+			since = activatedAt;
+			which = activatedCopy;
+		}
+		if (since) {
+			if (GiveBackInserted(which) > 0 || now - *since > std::chrono::seconds(3)) {
+				ForgetActivate();
 			}
 		}
 		if (borrowed.stage != Stage::kNone) {
@@ -2120,6 +2183,7 @@ namespace FrameLoans
 	{
 		return std::format("loans: stage={} spawn={:08X} copy={:08X} tags={} held={} ownerless={} lentOut={} heard={} moves={} backs={} asked={} refused={} lent={} worn={} returned={} ended={} sentOut={} given={} unnamed={} forfeit={} forfeitsTaken={}{} ours: lent={} back={} worn={} kept={} moved={} cleaned={} stuckIn={}{}",
 			static_cast<int>(borrowed.stage), borrowed.spawnId, borrowed.copy, borrowed.tags.size(), borrowed.held.size(), borrowed.ownerless, lent.size(), lentTo.size(), moves.size(), backs.size(), asked, refusedHere, lentHere, worn, returned, ownerlessEnds, sentOutOwnerless,
-			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "");
+			piecesGiven, unnamedTaken, forfeited.size(), forfeitsTaken, sweepStuck ? " (stuck)" : "", lentOut, givenBack, piecesWorn, piecesKept, movedBack, cleanedUp, stuckIn, cleanup && cleanup->waitingOut ? " (sending out)" : "") +
+		       std::format(" baselines={}", baselinesRead.load());
 	}
 }

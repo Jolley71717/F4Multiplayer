@@ -695,6 +695,37 @@ TEST("frame loan: a no-steal core, and both kinds, go back each as its own base"
 	CHECK(back.missing == 1);
 }
 
+TEST("frame loan: an activate's baseline is the newest read of the borrower's cores from a frame before the activate's own")
+{
+	FrameLoan::CoreSnapshots snaps{};
+	CHECK(FrameLoan::BaselineAt(snaps, 10) == nullptr);  // nothing read yet: the activate reads the cores itself
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 2, 1.0f } }, 9);
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f } }, 10);  // read in the activate's own frame, after the insert
+	const auto base = FrameLoan::BaselineAt(snaps, 10);
+	REQUIRE(base != nullptr);
+	CHECK(Total(*base) == 2);  // frame 9's, before the game moved a core
+	// The activate seen before the main thread's read of its frame: frame 10's is the newest before it.
+	const auto later = FrameLoan::BaselineAt(snaps, 11);
+	REQUIRE(later != nullptr);
+	CHECK(Total(*later) == 1);
+	// A second read in one frame replaces the first, and keeps the older frame's.
+	FrameLoan::PushSnapshot(snaps, { { ORDINARY, 3, 1.0f } }, 10);
+	CHECK(Total(*FrameLoan::BaselineAt(snaps, 10)) == 2);
+	// Stale (no copy near since): no baseline.
+	CHECK(FrameLoan::BaselineAt(snaps, 10 + FrameLoan::SNAPSHOT_MAX_AGE + 1) == nullptr);
+}
+
+TEST("frame loan: with the baseline from before the activate, the core the game moved goes back, and only as many as the frame holds")
+{
+	// The rig's case: 2 before (the frame before the activate), 1 left on them, 1 in the copy: 1 moved, 1 back.
+	const auto moved = FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, { { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(moved) == 1);
+	// 2 before, none after (one moved, one used or dropped in that frame), 1 in the copy: 1 moved, never 2.
+	const auto one = FrameLoan::CoresMoved({ { ORDINARY, 2, 1.0f } }, {}, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(one) == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(one, { { ORDINARY, 1, 1.0f } }).give) == 1);
+}
+
 TEST("frame loan: a core the borrower dropped or sold after they activated the copy was never moved, and none extra comes back")
 {
 	// They had 1, dropped it (0 after), and the frame holds none: nothing moved.

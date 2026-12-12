@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -528,6 +529,44 @@ namespace FrameLoan
 			}
 		}
 		return out;
+	}
+
+	// Our player's cores as the main thread read them in one of its frames (FrameLoans' own count of them). The game's "put a
+	// fusion core in" is made as our player activates the copy, before the activate's event reaches us (the rig, 2026-12-12:
+	// the activate's event at .142, the core already in the copy at .172): read at the event, our player's cores had already
+	// lost the one moved, nothing counted as moved, and the lend destroyed one core of theirs at every borrow. So the main
+	// thread reads them every frame a copy of a friend's frame stands near, keeping the last two, and an activate's baseline
+	// is the newest read in an earlier frame than the activate's own (a read in that same frame may have come after the insert,
+	// made on another thread). One older than SNAPSHOT_MAX_AGE frames (no copy was near since) is no baseline.
+	struct CoreSnapshot
+	{
+		std::vector<CoreStack> stacks;
+		std::uint64_t          frame = 0;
+		bool                   taken = false;
+	};
+	using CoreSnapshots = std::array<CoreSnapshot, 2>;  // newest first
+	inline constexpr std::uint64_t SNAPSHOT_MAX_AGE = 30;
+
+	// A read in a_frame (a second one in the same frame replaces the first).
+	inline void PushSnapshot(CoreSnapshots& a_snaps, std::vector<CoreStack> a_stacks, std::uint64_t a_frame)
+	{
+		if (a_snaps[0].taken && a_snaps[0].frame == a_frame) {
+			a_snaps[0].stacks = std::move(a_stacks);
+			return;
+		}
+		a_snaps[1] = std::move(a_snaps[0]);
+		a_snaps[0] = CoreSnapshot{ .stacks = std::move(a_stacks), .frame = a_frame, .taken = true };
+	}
+
+	// The baseline for an activate seen while the main thread's count stood at a_frame; none: read the cores at the activate.
+	inline const std::vector<CoreStack>* BaselineAt(const CoreSnapshots& a_snaps, std::uint64_t a_frame)
+	{
+		for (const auto& snap : a_snaps) {
+			if (snap.taken && snap.frame < a_frame && a_frame - snap.frame <= SNAPSHOT_MAX_AGE) {
+				return &snap.stacks;
+			}
+		}
+		return nullptr;
 	}
 
 	struct CoresBack
