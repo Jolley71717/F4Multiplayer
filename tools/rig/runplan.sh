@@ -215,6 +215,21 @@ EOF
 	t 1 log each 'placed again, fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone)'
 	t 0 log each 'fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})' '\1( of player [0-9]+ disabled|, marked for deletion, is gone)'   # FF0010B2 never ends
 	t 1 empty report 'x'
+	# batch 4's own host log (0.29.10 with the stand-in PR), plans/fixtures/917-host.log, read with 917.plan's regexes
+	cp "$RIG_DIR/plans/fixtures/917-host.log" "$d/real"; head -17 "$d/real" > "$d/real17"; sed -n '/is shown again, after none/,$p' "$d/real" | tail -n +2 > "$d/realback"
+	END917='\1( of player [0-9]+ disabled|, marked for deletion, is gone|, its handle lost, marked for deletion by its id| disabled after waiting| went with its cell| lost its handle)'
+	PLACED='fresh stand-ins this hour [0-9]+/[0-9]+ \((FF[0-9A-F]{6})'
+	RETRY='a fresh stand-in again, retry [0-9]+ since it was left'
+	t 1 real order 'asked the engine to build its 3D again' 'rebuilt 3D came in' 'placed again, fresh stand-ins this hour' 'is shown again, after' 'placed again plain' 'left as it is'
+	t 1 real17 within 5 "$ASK" "$IN";  t 0 real within 5 "$ASK" "$IN"          # FF00108B's came in is past the excerpt
+	t 1 real spacing "$RETRY" 59 61;    t 1 real quiet "$RETRY" 'asked the engine to build its 3D again'
+	t 1 real rising 'fresh stand-ins this hour ([0-9]+)/'
+	t 1 real has 'not shown: its 3D is faded out.*away=([0-9]{1,2}|[0-7][0-9]{2})[^0-9]'
+	t 1 real has 'moved on (60[1-9]|6[1-9][0-9]|[7-9][0-9]{2}|[0-9]{4,}) units'
+	t 1 real count 'a fresh stand-in is due, but [0-9]+ were placed' == 1
+	t 1 realback before 'asked the engine to build its 3D again' 'placed again'
+	t 1 real17 each "$PLACED" "$END917"; t 0 real each "$PLACED" "$END917"   # FF001089 and FF00108A end past the excerpt
+	t 1 real none 'ANOTHER THREAD'
 	# the tokenizer and the plans
 	tok "expect host has 'it''s here' -- a label"; [ "${#TOK[@]}" = 7 ] && [ "${TOK[3]}" = "it's here" ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: tok gave ${#TOK[@]} words: ${TOK[*]}"; }
 	tok "expect host has 'open"; [ $? = 1 ] && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: an open quote was taken"; }
@@ -364,7 +379,10 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		got=$(dc "$who" "${TOK[2]}")
 		if ! [[ $got =~ ${TOK[3]} ]] && [ "${TOK[4]}" = rejoin ]; then
 			echo "  need: '${TOK[2]}' said '${got:0:120}'; the VM joins again"
-			# a restarted game has its own autosaves on again (setini lives only in its memory): off again before anything else
+			# first the light way: the VM leaves the session (dev `net leave`) and joins again, its game left running; if that join
+			# fails, its game is started again: a restarted game has its own autosaves on again (setini lives only in its memory),
+			# so they are turned off before anything else
+			{ dc vm "net leave"; for t in $(seq 1 10); do dc vm 'net status' | grep -q 'status=joined' || break; sleep 1; done; ops_vm_join; } >> "$A_OUT/rejoin.txt" 2>&1 ||
 			{ _restart_one vm && rig_autosave_off vm && _load vm "$PLAN_CELL" && ops_vm_join; } >> "$A_OUT/rejoin.txt" 2>&1 ||
 				{ setup_fault "vm: rejoin" "the VM's game could not be started again, its autosaves turned off and joined (rejoin.txt)"; stop_step "the rejoin failed"; return; }
 			sleep 10
