@@ -361,6 +361,98 @@ namespace SpawnBook
 		return (a_ourBase != 0 && a_ourBase == a_spawnBase) || (a_ourOriginal != 0 && a_ourOriginal == a_spawnOriginal);
 	}
 
+	// A friend's vehicle (an actor the engine seats riders on: a vertibird) is shared as any NPC once it fights, and each
+	// game placed a copy of the other's quest bird beside its own (GitHub #692): two birds of one quest, and at the
+	// Prydwen the copy parked on the pad on top of ours, 15 units off, where E to get off found no way out (GitHub #693).
+	// OursThere could not catch it: the two birds fly the same path a little apart in time (265 to 2052 units on the
+	// rig), never within NPC_SAME_SPOT, and it only ever withholds a copy about to be placed, never one placed already.
+	//
+	// So a vehicle's copy has two rules of its own, for one placed or about to be:
+	// - The vehicle our player rides, one our own game made that stands for the friend's (StandsFor: the same quest's bird,
+	//   or the same encounter's), within VEHICLE_SAME_RIDE of where their game has theirs, is its answer: no copy beside it,
+	//   and a placed one goes. The friend is still seen: their stand-in follows their spot.
+	// - A vehicle's copy never stands within VEHICLE_CLEARANCE of another vehicle here (one of our own game's, or another
+	//   friend's copy placed before it): not placed there, and a placed one that comes there goes. Two birds that close
+	//   overlap, and a rider of either may have no room to get off.
+	// A copy our player or a friend's stand-in rides is never taken from under them. A vehicle that is dead (a bird shot
+	// down) counts for neither rule: a wreck is no ride, and keeps no living friend's bird away. Each rule withholds a copy from a little farther than it
+	// discards one (VEHICLE_MARGIN), so a copy at the edge is not placed and deleted over and over.
+	constexpr float VEHICLE_SAME_RIDE = 4096.0f;
+	// Two vertibirds' half-diagonals (their bounds are +-558 by +-603 units: 822 each) and a rider's room to get off.
+	constexpr float VEHICLE_CLEARANCE = 2.0f * 822.0f + 128.0f;
+	constexpr float VEHICLE_MARGIN = 256.0f;
+
+	// What the game sees around a friend's vehicle, for VehicleWhy.
+	struct VehicleFacts
+	{
+		bool                 vehicle = false;  // the spawn is a vehicle (its race is a vertibird's, or it has passenger mounts)
+		bool                 ridden = false;   // our player, or a friend's stand-in, rides our copy of it
+		std::optional<float> ourRide;          // how far from where their game has it the vehicle our player rides is, when that one is our own game's and stands for it
+		std::optional<float> nearest;          // how far from it the nearest other vehicle here is (ours, or a copy placed before it)
+	};
+
+	enum class VehicleKeep : std::uint8_t
+	{
+		kFree,      // nothing of these rules keeps it
+		kOurRide,   // the vehicle our player rides is its answer
+		kInTheWay,  // it would stand on or beside another vehicle
+	};
+
+	// Whether a friend's vehicle has no copy here (a_placed: one placed already goes; else none is placed).
+	constexpr VehicleKeep VehicleWhy(const VehicleFacts& a_facts, bool a_placed)
+	{
+		if (!a_facts.vehicle || (a_placed && a_facts.ridden)) {
+			return VehicleKeep::kFree;
+		}
+		const float margin = a_placed ? 0.0f : VEHICLE_MARGIN;
+		if (a_facts.ourRide && *a_facts.ourRide < VEHICLE_SAME_RIDE + margin) {
+			return VehicleKeep::kOurRide;
+		}
+		if (a_facts.nearest && *a_facts.nearest < VEHICLE_CLEARANCE + margin) {
+			return VehicleKeep::kInTheWay;
+		}
+		return VehicleKeep::kFree;
+	}
+
+	// Whether another living vehicle here counts against a friend's vehicle's copy (VehicleFacts::nearest): our own game's
+	// always; another friend's copy only if it is placed and, for a copy placed already, only one under a lower spawn id,
+	// so of two copies that drift together the one under the higher id goes and they never go for each other in turn.
+	// Which copies a game holds differs between games with three players or more (each game holds no copy of its own
+	// vehicle, which stands there as its own), so another game may keep a different one: this only keeps each game clear.
+	// A dead one (a bird shot down, a_dead) is a wreck and never counts.
+	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed, bool a_dead = false)
+	{
+		if (a_dead) {
+			return false;
+		}
+		if (a_ownGame) {
+			return true;
+		}
+		return a_otherPlaced && a_otherId != a_id && (!a_placed || a_otherId < a_id);
+	}
+
+	// Whether a friend's spawn is a vehicle (VehicleFacts::vehicle). Spawns sees it in three places: the base their game
+	// made it from, the base our copy is placed from, and our copy once placed. They need not agree: once the owner's roll
+	// of a quest's bird is in, our copy is placed from the roll's original base, a leveled list, which shows no race and no
+	// keyword. On the rig (2026-11-29) that made the friend's bird no vehicle while it had no copy here and a vehicle once
+	// it had one: placed, gone a second later by these rules, placed again, every 2 s of the flight (51 and 61 copies gone
+	// in 6 minutes, none ever drawn). So any one of the three is enough, and once one has shown it the spawn stays a
+	// vehicle while it lasts: the rule that takes its copy away keeps holding the next one back.
+	class VehicleKind
+	{
+	public:
+		constexpr bool Saw(bool a_spawnBase, bool a_placeBase, bool a_copy)
+		{
+			known = known || a_spawnBase || a_placeBase || a_copy;
+			return known;
+		}
+
+		[[nodiscard]] constexpr bool Known() const { return known; }
+
+	private:
+		bool known = false;
+	};
+
 	// What the game sees of one spawn, for Theirs::Decide.
 	struct Facts
 	{
@@ -376,6 +468,8 @@ namespace SpawnBook
 		// fights its own instead of its own and a copy of the friend's on the same spot). Only for a copy about to be
 		// placed: one placed already stays, whatever comes to stand beside it.
 		bool                oursThere = false;
+		// A vehicle's own rules (VehicleWhy): these do take a placed copy away.
+		VehicleFacts        vehicle;
 	};
 
 	enum class Act
@@ -637,6 +731,10 @@ namespace SpawnBook
 				if (!a_facts.copyAt || unloaded || !RemoteEdits::Within(RemoteEdits::Distance(*a_facts.copyAt, a_facts.player), KEEP_RANGE)) {
 					return Act::kDiscard;
 				}
+				// A vehicle's copy our own ride answers, or one standing on or beside another vehicle (GitHub #693).
+				if (!copy.dead && VehicleWhy(a_facts.vehicle, true) != VehicleKeep::kFree) {
+					return Act::kDiscard;
+				}
 				return Act::kNone;
 			}
 			if (copy.gone || copy.dead) {
@@ -660,6 +758,8 @@ namespace SpawnBook
 			kOwnerFar,      // its owner's stand-in is past OWNER_RANGE of it, or in another place
 			kRollWait,      // its owner's roll of it is yet to come (NpcRoll::IDENTITY_WAIT)
 			kOursThere,     // a runtime NPC of our own stands where their game has it: ours stands for it (Facts::oursThere)
+			kOurRide,       // a vehicle: the one our player rides, our own game's, is its answer (VehicleWhy)
+			kInTheWay,      // a vehicle: it would stand on or beside another vehicle here (VehicleWhy)
 			kUnknown,       // no such spawn
 		};
 
@@ -681,6 +781,14 @@ namespace SpawnBook
 			}
 			if (a_facts.oursThere) {
 				return Why::kOursThere;
+			}
+			switch (VehicleWhy(a_facts.vehicle, false)) {
+			case VehicleKeep::kOurRide:
+				return Why::kOurRide;
+			case VehicleKeep::kInTheWay:
+				return Why::kInTheWay;
+			case VehicleKeep::kFree:
+				break;
 			}
 			if (copy.tries >= PLACE_TRIES) {
 				return Why::kGaveUp;
@@ -725,6 +833,10 @@ namespace SpawnBook
 				return "waiting for its owner's roll of it";
 			case Why::kOursThere:
 				return "an NPC our own game made stands there and stands for it";
+			case Why::kOurRide:
+				return "the vehicle our player rides, our own game's, stands for it";
+			case Why::kInTheWay:
+				return "it would stand on or beside another vehicle here";
 			default:
 				return "unknown";
 			}
