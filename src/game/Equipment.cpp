@@ -2125,7 +2125,9 @@ namespace Equipment
 				done = std::format("the exit's input layer {} was still held after {}: every event on it turned back on (user {}, other {})", *still,
 					a_frame ? std::format("the frame {:08X}'s was let go of", a_frame->GetFormID()) : std::string{ "no frame to let it go from" }, user, other);
 			} else {
-				done = std::format("the exit's input layer {} let go of from the frame {:08X}, as the engine's exit does", *held, a_frame->GetFormID());
+				// (let go of meanwhile some other way when there was no frame to let it go from: a_frame may be none here)
+				done = std::format("the exit's input layer {} let go of {}, as the engine's exit does", *held,
+					a_frame ? std::format("from the frame {:08X}", a_frame->GetFormID()) : std::string{ "with no frame to let it go from" });
 			}
 			// The power armor HUD was left open out of the suit with it (the rig): asked to close, as the exit's end closes it.
 			// Not looked up first (OpenMenus keeps no HUD menu, as a menu up would hold the loans' forced exit back while worn):
