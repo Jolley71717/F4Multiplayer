@@ -354,16 +354,13 @@ namespace WorkshopApply
 			++a_counts.twinned;
 			return true;
 		}
-		if (placeable == Placeable::kStocked) {
-			// A copy a save kept (an older version made them full) may hold what its base came with: it goes
-			// (what the player kept in it comes to them first), and an empty one is made below.
-			if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
-				a_world.Discard(*existing);
-			}
-		} else if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
+		if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
 			// Only one of ours left by an earlier session (its keyword): a container of the player's own at the spot that
 			// nothing links to a workbench is theirs, never taken over as a copy (it would go, its contents with it, as the
 			// session ends). The copy is made beside it below.
+			// A copy of a container whose base comes stocked is taken over too, as it is: its copy was emptied as it was
+			// made (since 0.8.7), so what it holds is what our player kept in it. Replaced, that went into their pockets
+			// every time its cell attached after a load (a friend's stash in the host's locker, at every walk back).
 			const auto now = a_world.StandingOf(*existing);
 			if (now && Follow(a_world, *existing, *now, a_item, a_counts)) {
 				a_copies.emplace(a_key, *existing);
