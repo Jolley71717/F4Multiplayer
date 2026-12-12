@@ -9,8 +9,7 @@
 # A run, in order:
 #   1. the build: --dll (and --pdb), or the plan's `pr`: the newest successful build.yml run of the PR's head commit, its
 #      artifact downloaded with gh (--build starts one when there is none). Refused: a PR not opened by the repository owner,
-#      and a pull request from a fork (its code is
-#      vetted, never built here, AGENTS.md);
+#      and one from a fork (vetted, never built here: AGENTS.md);
 #   2. the rig: rigq.sh take <owner> (waits its turn; default owner runplan-<plan>), F4MP_RIG_OWNER exported;
 #   3. backup.sh save, and a hash list of each machine's Fallout4*.ini; the host's dev channel on (bDevChannel = true);
 #   4. the build on both machines (rigops.sh install: sha256 checked on each), both games started and joined in the plan's
