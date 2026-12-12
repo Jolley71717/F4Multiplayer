@@ -27,6 +27,17 @@ hostlines() { dc host "log flush" >/dev/null; wc -l < "$HOST_F4SE/F4Multiplayer.
 inpa() { [ "$(dc vm pa | grep -oE 'engineSaysPA=[a-z]+')" = engineSaysPA=true ]; }
 ORD=00075FE4; NOSTEAL=001BBFCA; PLAYER=00000014
 count() { dc vm "count $PLAYER $1" | grep -oE '[0-9]+$'; }
+# The VM's copy of the host's frame now: it makes a new one when a loan ends (the frame given back), so the one newframe saw
+# is gone after the first borrow. Of the free, enabled copies of its base, the one nearest the host's frame.
+copynow() {
+	local f base hr hx hy best="" bd=999999999 c r d
+	f=$(get HOSTFRAME); base=$(get BASE); hr=$(dc host "refinfo $f"); hx=$(fld "$hr" x | cut -d. -f1); hy=$(fld "$hr" y | cut -d. -f1)
+	for c in $(dc vm paframes | grep -oE "FF[0-9A-F]{6} base=$base free[^;]*disabled=false" | cut -c1-8); do
+		r=$(dc vm "refinfo $c"); d=$(awk -v a="$(fld "$r" x)" -v b="$(fld "$r" y)" -v x="$hx" -v y="$hy" 'BEGIN{if (a==""||x=="") {print 999999999; exit}; printf "%d", sqrt((a-x)^2+(b-y)^2)}')
+		[ "$d" -lt "$bd" ] && { bd=$d; best=$c; }
+	done
+	[ -n "$best" ] && put VMCOPY "$best"; echo "$best"
+}
 case "$1" in
 newframe)
 	base=$2; x=${3:--79700}; y=${4:-89100}
@@ -35,7 +46,7 @@ newframe)
 	F=$(tail -n +"$n" "$HOST_F4SE/F4Multiplayer.log" | grep -oE 'sharing our frame FF[0-9A-F]+' | tail -1 | awk '{print $4}')
 	echo "host walks off: $(walk host -79300 88700 1 150 25)"
 	C=""; for i in 1 2 3 4 5; do C=$(dc vm paframes | grep -oE "FF[0-9A-F]{6} base=$base free[^;]*disabled=false" | cut -c1-8 | tail -1); [ -n "$C" ] && break; sleep 2; done
-	put HOSTFRAME "$F"; put VMCOPY "$C"; echo "frame: host $F, the VM's copy $C"
+	put HOSTFRAME "$F"; put BASE "$base"; put VMCOPY "$C"; echo "frame: host $F, the VM's copy $C"
 	[ -n "$F" ] && [ -n "$C" ] ;;
 setcores)
 	for id in $ORD $NOSTEAL; do c=$(count $id); [ "${c:-0}" -gt 0 ] && dc vm "console player.removeitem $id $c" >/dev/null; done
@@ -45,7 +56,8 @@ setcores)
 cores) v="ordinary=$(count $ORD) nosteal=$(count $NOSTEAL)"; put "CORES_$2" "$v"; echo "$2: $v" ;;
 samecores) a=$(get "CORES_$2"); b=$(get "CORES_$3"); echo "$2: $a; $3: $b"; [ -n "$a" ] && [ "$a" = "$b" ] ;;
 borrow)
-	c=$(get VMCOPY); [ -n "$c" ] || { echo "no copy kept: newframe first"; exit 2; }
+	[ -n "$(get HOSTFRAME)" ] || { echo "no frame kept: newframe first"; exit 2; }
+	c=$(copynow); [ -n "$c" ] || { echo "no free copy of the host's frame on the VM: $(dc vm paframes | cut -c1-200)"; exit 1; }
 	ri=$(dc vm "refinfo $c"); echo "VM walks to $c: $(walk vm "$(fld "$ri" x | cut -d. -f1)" "$(fld "$ri" y | cut -d. -f1)" 1 110 25)"
 	for i in 1 2 3 4; do dc vm "turnto $c 300 aim" >/dev/null; sleep 0.8; dc vm focus >/dev/null; dc vm "key 0x45 80" >/dev/null; echo "real E $i on $c"
 		for s in $(seq 1 12); do inpa && { echo "in the suit after E $i"; exit 0; }; sleep 1; done; done
