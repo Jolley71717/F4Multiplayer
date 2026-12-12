@@ -8,7 +8,8 @@
 #
 # A run, in order:
 #   1. the build: --dll (and --pdb), or the plan's `pr`: the newest successful build.yml run of the PR's head commit, its
-#      artifact downloaded with gh (--build starts one when there is none; a pull request from a fork is refused: its code is
+#      artifact downloaded with gh (--build starts one when there is none). Refused: a PR not opened by the repository owner,
+#      and a pull request from a fork (its code is
 #      vetted, never built here, AGENTS.md);
 #   2. the rig: rigq.sh take <owner> (waits its turn; default owner runplan-<plan>), F4MP_RIG_OWNER exported;
 #   3. backup.sh save, and a hash list of each machine's Fallout4*.ini; the host's dev channel on (bDevChannel = true);
@@ -272,14 +273,18 @@ REL_PDB=$(ls "$REL_DIR"/F4Multiplayer-"$RESTORE"*.pdb 2>/dev/null | head -1)
 # the build ------------------------------------------------------------------------------------------------------------------------------
 BUILD_SAID=""
 get_build() {
-	local cross sha branch run dir t0
+	local cross sha branch author owner run dir t0
 	if [ -n "$DLL" ]; then
 		[ -n "$PDB" ] || { [ -f "${DLL%.dll}.pdb" ] && PDB=${DLL%.dll}.pdb; }
 		BUILD_SAID="local build $DLL"; return 0
 	fi
-	read -r cross sha branch < <(gh pr view "$PLAN_PR" --json isCrossRepository,headRefOid,headRefName -q '"\(.isCrossRepository) \(.headRefOid) \(.headRefName)"')
+	read -r cross sha branch author < <(gh pr view "$PLAN_PR" --json isCrossRepository,headRefOid,headRefName,author -q '"\(.isCrossRepository) \(.headRefOid) \(.headRefName) \(.author.login)"')
 	[ -n "$sha" ] || die "gh could not read PR #$PLAN_PR"
 	[ "$cross" = false ] || die "PR #$PLAN_PR comes from a fork: its code is vetted (vet.yml), never built with build.yml or run here before that (AGENTS.md). Give a vetted build with --dll"
+	# Only the repository owner's own pull requests run on the rig: a build from anyone else's is never fetched, whatever branch
+	# it is on. (A vetted build of someone else's can still be tested on purpose, by hand, with --dll.)
+	owner=$(gh repo view --json owner -q .owner.login)
+	[ -n "$owner" ] && [ "$author" = "$owner" ] || die "PR #$PLAN_PR was opened by '${author:-?}', not by the repository's owner ('${owner:-?}'): the rig runs only the owner's own pull requests"
 	run=$(gh run list --workflow build.yml --branch "$branch" --limit 40 --json databaseId,headSha,conclusion -q "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
 	if [ -z "$run" ]; then
 		[ "$BUILD" = 1 ] || die "no successful build of PR #$PLAN_PR's head ${sha:0:10}: run again with --build, or: gh workflow run build.yml -f ref=$sha"
