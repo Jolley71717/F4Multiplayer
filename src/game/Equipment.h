@@ -248,13 +248,16 @@ namespace Equipment
 	// in (a_frame). Main thread.
 	ExitResult ForceOutOfPowerArmor(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
 
-	// What the engine's own exit of our player lets go of as its animation ends, and ForceOutOfPowerArmor's steps (no
-	// animation) leave behind: the exit's input layer ("SwitchFromPowerArmor on (<frame>)": no move, no jump, no Pip-Boy, no
-	// HUD), held minutes later on the rig, and the power armor HUD open out of the suit. Let go of the engine's way first (the
-	// layer on our player's reference, as a down's end lets its own go: ID 2200873); a layer still held after that has every
-	// event on it turned back on. Only once our player is out of the suit. What it found and did, for the log; empty when
-	// nothing was left. Main thread.
-	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player);
+	// What the engine's own exit of our player lets go of and ForceOutOfPowerArmor's steps (no animation) leave behind: the
+	// exit's input layer, held minutes later on the rig (no move, no jump, no Pip-Boy, no HUD), and the power armor HUD open
+	// out of the suit. 1.11.240, read in its code: the exit's begin (+98C099, for the player only) puts the layer on the
+	// FRAME's reference ("SwitchFromPowerArmor", events 0x5E5 off: +4FE760), and the exit lets it go from the furniture
+	// the actor still occupies (+98A4A5: the reference's layer release, +4FE860, ID 2200873). Run at once, our player is out
+	// of the frame by then, and the release finds no furniture. So it is let go of here from a_frame, the engine's own
+	// release (it does nothing to a reference with no layer); a layer of that name still held after that has every event
+	// on it turned back on. Only once our player is out of the suit. What it found and did, for the log; empty when nothing
+	// was left. Main thread.
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame);
 
 	// Whether the actor's 3D is built on the power armor skeleton: the one the switch-in's queued rebuild gives an actor
 	// in a frame, which has bones its own skeleton has not. Power armor pieces are modelled for those bones.

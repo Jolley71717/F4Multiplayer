@@ -2103,7 +2103,7 @@ namespace Equipment
 		}
 	}
 
-	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player)
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player, RE::TESObjectREFR* a_frame)
 	{
 		std::string done;
 		if (!a_player || InPowerArmor(a_player)) {
@@ -2111,24 +2111,28 @@ namespace Equipment
 		}
 		MainThread::Assert("Equipment::MendAfterForcedExit");
 		if (const auto held = HeldExitLayer()) {
-			// The layer the engine put on our player's reference, taken off it and let go (a down's end lets its own go so).
+			// The layer the exit's begin put on the frame's reference, taken off it and let go, as the engine's exit does
+			// (the reference's layer release, +4FE860).
 			static REL::Relocation<void (*)(RE::TESObjectREFR*)> release{ REL::ID{ 2200873 } };
-			release(a_player);
+			if (a_frame) {
+				release(a_frame);
+			}
 			if (const auto still = HeldExitLayer()) {
-				// Held some other way: every event on it turned back on, so it holds nothing back.
+				// Held some other way (no frame, or another's): every event on it turned back on, so it holds nothing back.
 				const auto enable = RE::BSInputEnableManager::GetSingleton();
 				const bool user = enable && enable->EnableUserEvent(*still, RE::UserEvents::USER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
 				const bool other = enable && enable->EnableOtherEvent(*still, RE::OtherInputEvents::OTHER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
-				done = std::format("the exit's input layer {} was still held after the player's was let go of: every event on it turned back on (user {}, other {})", *still, user, other);
+				done = std::format("the exit's input layer {} was still held after {}: every event on it turned back on (user {}, other {})", *still,
+					a_frame ? std::format("the frame {:08X}'s was let go of", a_frame->GetFormID()) : std::string{ "no frame to let it go from" }, user, other);
 			} else {
-				done = std::format("the exit's input layer {} let go of with our player's", *held);
+				done = std::format("the exit's input layer {} let go of from the frame {:08X}, as the engine's exit does", *held, a_frame->GetFormID());
 			}
-		}
-		const auto ui = RE::UI::GetSingleton();
-		if (ui && ui->GetMenuOpen(RE::BSFixedString{ POWER_ARMOR_HUD })) {
+			// The power armor HUD was left open out of the suit with it (the rig): asked to close, as the exit's end closes it.
+			// Not looked up first (OpenMenus keeps no HUD menu, as a menu up would hold the loans' forced exit back while worn):
+			// a hide of a menu not open does nothing.
 			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
 				queue->AddMessage(RE::BSFixedString{ POWER_ARMOR_HUD }, RE::UI_MESSAGE_TYPE::kHide);
-				done += std::format("{}the power armor HUD, open out of the suit, closed", done.empty() ? "" : "; ");
+				done += "; the power armor HUD asked to close";
 			}
 		}
 		return done;

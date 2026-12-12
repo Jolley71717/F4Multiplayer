@@ -1187,16 +1187,17 @@ namespace FrameLoans
 		// MEND_FRAMES, as the forced steps may leave them a frame after. Said once in the log, with what was done.
 		constexpr std::uint32_t MEND_FRAMES = 180;
 
-		void MendAfterForce(std::uint32_t a_frames)
+		void MendAfterForce(RE::ObjectRefHandle a_frame, std::uint32_t a_frames)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			if (const auto done = Equipment::MendAfterForcedExit(player); !done.empty()) {
+			const auto frame = a_frame.get();
+			if (const auto done = Equipment::MendAfterForcedExit(player, frame.get()); !done.empty()) {
 				++mendedAfterForce;
 				REX::WARN("FrameLoans: after the forced exit, what the engine's exit lets go of as its animation ends was still held, {} frames on: {}", a_frames, done);
 				return;
 			}
 			if (a_frames < MEND_FRAMES) {
-				MainThread::Post([a_frames] { MendAfterForce(a_frames + 1); });
+				MainThread::Post([a_frame, a_frames] { MendAfterForce(a_frame, a_frames + 1); });
 			}
 		}
 
@@ -1255,7 +1256,7 @@ namespace FrameLoans
 					++forcedOut;
 					forcedOutDone += out ? 1 : 0;
 					if (out) {
-						MainThread::Post([] { MendAfterForce(0); });
+						MendAfterForce(a_copy->GetHandle(), 0);  // at once, while the copy surely stands; then a frame at a time
 					}
 					REX::WARN("FrameLoans: our player is still in {:08X}, {}, {} s after the first send-out; the engine's exit is run to its end at once (try {} of {}): {}, power armor state {} now ({})", a_copy->GetFormID(), a_what,
 						since, a_forcing.forced, FrameLoan::MAX_FORCES,
