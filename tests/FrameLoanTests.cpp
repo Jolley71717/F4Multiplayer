@@ -723,6 +723,33 @@ TEST("frame loan: an activate's baseline is the most of each core any read from 
 	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
 }
 
+TEST("frame loan: a core put in by an earlier press whose activate never reached us still counts: unchanged reads keep the older one")
+{
+	// The rig's run 3: 2 cores read while walking up (frames 100-150), the game's insert at a first press of E (frame 151)
+	// whose activate never came, the same 1 read every frame after, and the activate of the second press 2 s later.
+	FrameLoan::CoreSnapshots snaps{};
+	for (std::uint64_t f = 100; f <= 150; ++f) {
+		FrameLoan::PushSnapshot(snaps, { { ORDINARY, 2, 1.0f } }, f);
+	}
+	for (std::uint64_t f = 151; f <= 270; ++f) {
+		FrameLoan::PushSnapshot(snaps, { { ORDINARY, 1, 1.0f } }, f);
+	}
+	CHECK(snaps[0].frame == 270);
+	CHECK(snaps[1].frame == 150);  // the 2 is kept, as last seen in frame 150
+	CHECK(!snaps[2].taken);
+	const auto base = FrameLoan::BaselineAt(snaps, 271);
+	REQUIRE(base);
+	CHECK(Total(*base) == 2);
+	const auto moved = FrameLoan::CoresMoved(*base, { { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 1.0f } });
+	CHECK(Total(moved) == 1);
+	CHECK(Total(FrameLoan::CoresToGiveBack(moved, { { ORDINARY, 1, 1.0f } }).give) == 1);
+	// The 2 not seen for more than SNAPSHOT_MAX_AGE frames: only the 1 counts.
+	CHECK(Total(*FrameLoan::BaselineAt(snaps, 150 + FrameLoan::SNAPSHOT_MAX_AGE + 1)) == 1);
+	// The same readings in another order are the same reading.
+	CHECK(FrameLoan::SameStacks({ { ORDINARY, 1, 1.0f }, { NO_STEAL, 1, 1.0f } }, { { NO_STEAL, 1, 1.0f }, { ORDINARY, 1, 1.0f } }));
+	CHECK(!FrameLoan::SameStacks({ { ORDINARY, 1, 1.0f } }, { { ORDINARY, 1, 0.5f } }));
+}
+
 TEST("frame loan: with the baseline from before the activate, the core the game moved goes back, and only as many as the frame holds")
 {
 	// The rig's case: 2 before (the frame before the activate), 1 left on them, 1 in the copy: 1 moved, 1 back.

@@ -1570,12 +1570,17 @@ namespace FrameLoans
 		// Our player's own cores before they activated it (before the game's own "put a core in", which moves one into a frame
 		// with none, and is made before this event reaches us): what is gone from them a moment later and stands in the copy
 		// was put there by it (GiveBackInserted). The main thread's read from a frame before this one; none recent, read now.
-		if (auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
-			activateCores = std::move(*base);
-			++baselinesRead;
-		} else {
+		const bool fromReads = [&] {
+			if (auto base = FrameLoan::BaselineAt(coreSnaps, frames.load())) {
+				activateCores = std::move(*base);
+				++baselinesRead;
+				return true;
+			}
 			activateCores = CoreStacksOf(Player());
-		}
+			return false;
+		}();
+		REX::INFO("FrameLoans: our player's cores before they activated {:08X}: {} ({})", local, DescribeCores(activateCores),
+			fromReads ? "the most the reads near the copy saw" : "no read near a copy in the last 10 s: read at the activate");
 		activatedCopy = local;
 		activatedAt = Clock::now();
 	}

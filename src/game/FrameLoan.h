@@ -534,24 +534,40 @@ namespace FrameLoan
 	// Our player's cores as the main thread read them in one of its frames (FrameLoans' own count of them). The game's "put a
 	// fusion core in" is made as our player activates the copy, before the activate's event reaches us (the rig, 2026-12-12:
 	// the activate's event at .142, the core already in the copy at .172): read at the event, our player's cores had already
-	// lost the one moved, nothing counted as moved, and the lend destroyed one core of theirs at every borrow. So the main
-	// thread reads them every frame a copy of a friend's frame stands near, keeping the last few, and an activate's baseline
-	// is, of each base and charge, the most any read from a frame before the activate's own saw: the event may reach us a
-	// frame or two after the insert, and a read after it saw the core gone. Too many is safe: what goes back is never more
-	// than gone from them and in the copy (CoresMoved), never a named core, and a copy holds nothing of its own (emptied as it
-	// is made). Reads older than SNAPSHOT_MAX_AGE frames (no copy was near since) are none.
+	// lost the one moved, nothing counted as moved, and the lend destroyed one core of theirs at every borrow. The insert can
+	// come well before the event: an earlier press of E that the game took (the core went in) but whose activate never
+	// reached us (the rig, run 3: about 2 s before the press that did). So the main thread reads them every frame a copy of
+	// a friend's frame stands near and keeps the last few different readings, each with the last frame it was seen in, and
+	// an activate's baseline is, of each base and charge, the most any reading seen before the activate's own frame, and
+	// within SNAPSHOT_MAX_AGE frames of it, had. Too many is safe: what goes back is never more than gone from them and in
+	// the copy (CoresMoved), never a named core, and a copy holds nothing of its own (emptied as it is made). A reading not
+	// seen for SNAPSHOT_MAX_AGE frames (no copy near since) counts for nothing.
 	struct CoreSnapshot
 	{
 		std::vector<CoreStack> stacks;
-		std::uint64_t          frame = 0;
+		std::uint64_t          frame = 0;  // the last frame this reading was seen in
 		bool                   taken = false;
 	};
-	using CoreSnapshots = std::array<CoreSnapshot, 4>;  // newest first
-	inline constexpr std::uint64_t SNAPSHOT_MAX_AGE = 30;
+	using CoreSnapshots = std::array<CoreSnapshot, 4>;  // newest first, each different from the one after it
+	inline constexpr std::uint64_t SNAPSHOT_MAX_AGE = 600;  // about 10 s at 60 frames a second
 
-	// A read in a_frame (a second one in the same frame replaces the first).
+	inline bool SameStacks(const std::vector<CoreStack>& a_a, const std::vector<CoreStack>& a_b)
+	{
+		return a_a.size() == a_b.size() && std::ranges::all_of(a_a, [&](const CoreStack& a_stack) {
+			return std::ranges::any_of(a_b, [&](const CoreStack& a_other) {
+				return a_other.base == a_stack.base && a_other.count == a_stack.count && SameCharge(a_other.charge, a_stack.charge);
+			});
+		});
+	}
+
+	// A read in a_frame. The same as the newest reading: that one was seen again (its frame moves on), so an unchanged count
+	// never pushes an older, different one out. Another in the same frame as the newest: it replaces that one.
 	inline void PushSnapshot(CoreSnapshots& a_snaps, std::vector<CoreStack> a_stacks, std::uint64_t a_frame)
 	{
+		if (a_snaps[0].taken && SameStacks(a_snaps[0].stacks, a_stacks)) {
+			a_snaps[0].frame = (std::max)(a_snaps[0].frame, a_frame);
+			return;
+		}
 		if (a_snaps[0].taken && a_snaps[0].frame == a_frame) {
 			a_snaps[0].stacks = std::move(a_stacks);
 			return;
