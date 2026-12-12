@@ -11,6 +11,7 @@
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
+#include "game/SneakKey.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
 #include "game/SaveGuard.h"
@@ -2074,6 +2075,63 @@ namespace Equipment
 		}
 		return ExitResult::kOut;
 	}
+	}
+
+	namespace
+	{
+		// The debug name the engine's power armor exit gives its input layer ("SwitchFromPowerArmor on (<frame>)").
+		constexpr std::string_view EXIT_LAYER{ "SwitchFromPowerArmor" };
+		constexpr std::string_view POWER_ARMOR_HUD{ "PowerArmorHUDMenu" };
+
+		// That layer's slot while something besides the manager holds it (SneakKey::LayerCounts), or none. Read under the
+		// lock the engine grows the layers with (see LayersWithActivateOff), and let go of before anything is asked of it.
+		std::optional<std::uint32_t> HeldExitLayer()
+		{
+			const auto enable = RE::BSInputEnableManager::GetSingleton();
+			if (!enable) {
+				return std::nullopt;
+			}
+			RE::BSAutoLock l{ enable->layerLock };
+			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
+				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
+				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
+				if (name && std::string_view{ name }.starts_with(EXIT_LAYER) && holder && SneakKey::LayerCounts(holder->refCount)) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+	}
+
+	std::string MendAfterForcedExit(RE::PlayerCharacter* a_player)
+	{
+		std::string done;
+		if (!a_player || InPowerArmor(a_player)) {
+			return done;
+		}
+		MainThread::Assert("Equipment::MendAfterForcedExit");
+		if (const auto held = HeldExitLayer()) {
+			// The layer the engine put on our player's reference, taken off it and let go (a down's end lets its own go so).
+			static REL::Relocation<void (*)(RE::TESObjectREFR*)> release{ REL::ID{ 2200873 } };
+			release(a_player);
+			if (const auto still = HeldExitLayer()) {
+				// Held some other way: every event on it turned back on, so it holds nothing back.
+				const auto enable = RE::BSInputEnableManager::GetSingleton();
+				const bool user = enable && enable->EnableUserEvent(*still, RE::UserEvents::USER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				const bool other = enable && enable->EnableOtherEvent(*still, RE::OtherInputEvents::OTHER_EVENT_FLAG::kAll, true, RE::UserEvents::SENDER_ID::kGameplay);
+				done = std::format("the exit's input layer {} was still held after the player's was let go of: every event on it turned back on (user {}, other {})", *still, user, other);
+			} else {
+				done = std::format("the exit's input layer {} let go of with our player's", *held);
+			}
+		}
+		const auto ui = RE::UI::GetSingleton();
+		if (ui && ui->GetMenuOpen(RE::BSFixedString{ POWER_ARMOR_HUD })) {
+			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
+				queue->AddMessage(RE::BSFixedString{ POWER_ARMOR_HUD }, RE::UI_MESSAGE_TYPE::kHide);
+				done += std::format("{}the power armor HUD, open out of the suit, closed", done.empty() ? "" : "; ");
+			}
+		}
+		return done;
 	}
 
 	bool HasPowerArmorSkeleton(RE::Actor* a_actor)
