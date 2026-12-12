@@ -97,11 +97,19 @@ ops_start() {
 	t0=$(date +%s); g=$(cygpath -w "$HOST_GAME" 2>/dev/null || echo "$HOST_GAME")
 	powershell -NoProfile -Command "Start-Process -FilePath '$g\\f4se_loader.exe' -WorkingDirectory '$g'" || { ops_say "the host's game did not start"; return 1; }
 	vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" > "${OPS_OUT:-/dev/null}" &
+	_ops_both_up "$lg" "$t0" || return 1
+	# The game's own autosaves off at once, before the join's travel (a travel autosaves): a setini lasts as long as the process
+	rig_autosave_off both || { ops_say "the game's own autosaves could not be turned off (above)"; return 1; }
+}
+# _ops_both_up <host log> <start time>: the host's game has said 'Game data ready' since then, the VM's start script is done, and
+# both dev channels answer
+_ops_both_up() {
+	local i
 	for i in $(seq 1 90); do
-		[ "$(stat -c %Y "$lg" 2>/dev/null || echo 0)" -ge "$t0" ] && grep -q 'Game data ready' "$lg" 2>/dev/null && break
+		[ "$(stat -c %Y "$1" 2>/dev/null || echo 0)" -ge "$2" ] && grep -q 'Game data ready' "$1" 2>/dev/null && break
 		sleep 2
 	done
-	grep -q 'Game data ready' "$lg" 2>/dev/null || { ops_say "the host's game never said 'Game data ready' (180 s)"; return 1; }
+	grep -q 'Game data ready' "$1" 2>/dev/null || { ops_say "the host's game never said 'Game data ready' (180 s)"; return 1; }
 	wait
 	vm_token_fetch >/dev/null 2>&1; tunnel_restart >/dev/null 2>&1 || tunnel
 	for i in $(seq 1 60); do
@@ -141,7 +149,8 @@ _restart_one() {  # one game again, after dead input
 	else vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue' >/dev/null; sleep 4
 		vmssh "powershell -NoProfile -File $VM_SCRIPTS\\in-vm-3-game.ps1 -WaitSeconds 150" >/dev/null; tunnel_restart >/dev/null 2>&1
 	fi
-	local i; for i in $(seq 1 90); do dc "$1" status | grep -q . && return 0; sleep 2; done; return 1
+	local i; for i in $(seq 1 90); do dc "$1" status | grep -q . && break; sleep 2; done
+	rig_autosave_off "$1"   # the game's own autosaves off in the game just started (fails when it never answered)
 }
 ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=joined
 	local lobby i
