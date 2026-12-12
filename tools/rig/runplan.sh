@@ -318,6 +318,7 @@ get_build() {
 	owner=$(gh repo view --json owner -q .owner.login)
 	[ -n "$owner" ] && [ "$author" = "$owner" ] || die "PR #$PLAN_PR was opened by '${author:-?}', not by the repository's owner ('${owner:-?}'): the rig runs only the owner's own pull requests"
 	run=$(gh run list --workflow build.yml --branch "$branch" --limit 40 --json databaseId,headSha,conclusion -q "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")][0].databaseId // empty")
+	[ -n "$run" ] && load_log "$run" && [ -z "$(log_hash dll)" ] && { echo "runplan: run $run printed no hashes (it predates that step)"; run=""; }
 	# a --build run is dispatched from main with the commit as its ref: found by its name, "Build <commit>"
 	[ -n "$run" ] || run=$(gh run list --workflow build.yml --event workflow_dispatch --limit 40 --json databaseId,displayTitle,conclusion -q "[.[] | select(.displayTitle == \"Build $sha\" and .conclusion == \"success\")][0].databaseId // empty")
 	[ -n "$run" ] && load_log "$run" && [ -z "$(log_hash dll)" ] && { echo "runplan: run $run printed no hashes (it predates that step)"; run=""; }
