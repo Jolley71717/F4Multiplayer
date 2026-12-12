@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-12T19:31:52+00:00",
+ "updated": "2026-12-12T19:58:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -172,8 +172,8 @@
    "title": "Walking near a settlement as a joiner still moves every item from a host-built stash container into their inventory (0.29.10, after the 0.29.4 fix)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
-   "note": "Reproducing on the rig with 0.29.10"
+   "stage": 2,
+   "note": "Reproduced on the rig; fix in review"
   },
   {
    "id": "0my0",
@@ -745,6 +745,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Needs a repro on the rig"
+  },
+  {
+   "id": "3iu5d",
+   "title": "A friend's weapons put in a host-built container never reach the host's game, and go to the friend's pockets when the copy is replaced",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "3jt1",
@@ -2088,7 +2096,7 @@
    "kind": "bug",
    "priority": 0,
    "stage": 7,
-   "note": "The call guard shipped in 0.29.4; waiting on the player's log to name the mod",
+   "note": "Shipped in 0.29.4: the cause was another mod's WINMM.dll; the player confirmed the fix",
    "pr": 839
   },
   {
@@ -3044,6 +3052,14 @@
    "note": ""
   },
   {
+   "id": "eqv37",
+   "title": "Crash at quit in d3d11.dll on the main thread, just after the session saved (0.29.4, hosting)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "er6q",
    "title": "Test America Rising 2 (Legacy of the Enclave) in co-op on the rig",
    "kind": "feature",
@@ -3664,6 +3680,14 @@
    "title": "Build: follow-ups to the unoptimised test build (an optimised test run somewhere, slow tests)",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "i6wea",
+   "title": "A friend's own stocked container at the host's settlement keeps its base's loot, which goes to the friend's pockets when it is scrapped",
+   "kind": "bug",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
