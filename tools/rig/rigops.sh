@@ -41,7 +41,8 @@ DLL_LOCK="$STAGE/builds/dll.lock"; REL_LOCK="$RIG/releases.lock"
 # release's (releases.lock: "<version> zip=<sha256> dll=<sha256> pdb=<sha256>")
 locked() {
 	local h; h=$(sha_host "$1"); [[ $h =~ ^[0-9a-f]{64}$ ]] || return 1
-	grep -qE "^$h " "$DLL_LOCK" 2>/dev/null || grep -vE '^[[:blank:]]*#' "$REL_LOCK" 2>/dev/null | grep -qE "=$h( |$)"
+	# tr: a checkout may give the locks CRLF line ends
+	tr -d '\r' < "$DLL_LOCK" 2>/dev/null | grep -qE "^$h " || tr -d '\r' < "$REL_LOCK" 2>/dev/null | grep -vE '^[[:blank:]]*#' | grep -qE "=$h( |$)"
 }
 _refuse_unlocked() { locked "$1" && return 0; ops_say "REFUSED $1: its sha256 $(sha_host "$1") is no build of ours (in neither $DLL_LOCK nor $REL_LOCK)"; return 1; }
 
