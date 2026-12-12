@@ -174,6 +174,7 @@ namespace FormTranslate
 			a_ctx.Detail(a_msg.powerArmorFrame);
 			a_ctx.Detail(a_msg.powerArmorFrameRef);
 			a_ctx.Detail(a_msg.talkingTo);  // none when the NPC has no id here: no claim on it
+			a_ctx.Ids(a_msg.perks);         // a perk of a plugin the other game lacks is left off
 			if (a_msg.parked) {
 				auto& parked = *a_msg.parked;
 				if (!a_ctx.Key(parked.base) || !a_ctx.Place(parked.cell, parked.worldspace)) {
