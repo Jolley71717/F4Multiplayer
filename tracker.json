@@ -1,7 +1,7 @@
 {
  "release": "0.29.10",
  "known_issues": [],
- "updated": "2026-12-12T20:32:16+00:00",
+ "updated": "2026-12-12T21:15:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -172,8 +172,8 @@
    "title": "Walking near a settlement as a joiner still moves every item from a host-built stash container into their inventory (0.29.10, after the 0.29.4 fix)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "Reproduced on the rig; fix in review"
+   "stage": 4,
+   "note": "Rig-tested: the stash stays after a load and a walk back"
   },
   {
    "id": "0my0",
@@ -276,8 +276,8 @@
    "title": "A container's menu stays open on a copy deleted by the friend's scrap, and an item stored there is lost",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": "Found on the rig; older than the gifts work: the game's container menu isn't closed when the copy goes"
+   "stage": 3,
+   "note": "PR 932: the menu closes when its container goes"
   },
   {
    "id": "13e5",
@@ -2596,8 +2596,8 @@
    "title": "Workshop copies: a copy's rescue moves items into the piece's current copy, not the player's pockets, when the session still has one",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "class follow-up to PR 841"
+   "stage": 3,
+   "note": "PR 933: a copy made again hands its contents to the new copy"
   },
   {
    "id": "cqna4",
@@ -5383,8 +5383,8 @@
    "title": "Two copies of one base at one spot after a load: the report adopts the empty one and the stash copy is discarded as a leftover (pockets)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "PR 933: the copy kept takes the leftover's stash"
   },
   {
    "id": "qmst",
@@ -5507,8 +5507,8 @@
    "title": "The engine may save a dead player while the mod's autosave is held",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": "Hypothesis from the spec; needs a rig test"
+   "stage": 1,
+   "note": "Fix on fix/no-save-dead (next-1.0): the save gate refuses every save while dead"
   },
   {
    "id": "rf47",
