@@ -49,6 +49,39 @@ Two Windows traps it works around: Ghidra's `analyzeHeadless.bat` fails on a pat
 breaks Ghidra's OSGi cache, so set `application.settingsdir`, `application.cachedir` and `java.io.tmpdir` to a folder
 of your own in Ghidra's `support/launch.properties`.
 
+## The full analysis, and asking it
+
+The audit's project has no analysis (it only needs the functions the source names). For questions about the rest of the
+game there is a second project with Ghidra's full auto-analysis: every function, cross-reference, the RTTI's classes.
+It is made once per game version (hours: on an 8-core PC give it every thread and ~22 GB, `GHIDRA_MAXMEM=22G` and
+`-max-cpu 16`), into `%USERPROFILE%\tools\ghidra-full\fo4full`:
+
+```powershell
+analyzeHeadless.bat %USERPROFILE%\tools\ghidra-full fo4full -import <Fallout4.exe by its 8.3 path> -analysisTimeoutPerFile 86400 -max-cpu 16
+```
+
+Then, once, names from what is already known (`NameGame.java`: CommonLibF4's ID tables and `decltype(&Class::Func)`
+uses, its vtables, and the plugin's own constants, each with the comment beside it, so the game's code shows what the
+plugin believes it does):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 -Name
+```
+
+And any question, answered from it (`Ask.java`; a target is `+RVA`, `ID:<id>`, `0x<address>` or a symbol's name):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 who ID:2200873             # every reference to it, with its function
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 text SwitchFromPowerArmor  # each string holding it, and who uses it
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 calls +98BE40              # what the function calls, in order
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 dec +98BE40                # the function, decompiled
+powershell -ExecutionPolicy Bypass -File tools/engine-audit/ask.ps1 fn Actor_AddPerk           # name, size, signature, callers, our comment
+```
+
+Before a hook or an engine call goes in, ask what the game itself does there: who else calls the function, who sets
+and who clears what it touches. That is the question that found #922's cause (the exit's lock was put on the frame and
+let go of from the furniture the actor occupies) in one read, after rig runs had only shown its effect.
+
 ## What it can't check
 
 Whether a function does what its comment says. The facts file puts each comment beside the function's calls, text and
