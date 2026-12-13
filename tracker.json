@@ -1,7 +1,7 @@
 {
  "release": "0.29.11",
  "known_issues": [],
- "updated": "2026-12-13T16:46:39+00:00",
+ "updated": "2026-12-13T18:27:41+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -459,7 +459,7 @@
    "title": "A friend's own build adopted as a copy of the host's piece keeps its scripts running",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
+   "stage": 4,
    "note": ""
   },
   {
