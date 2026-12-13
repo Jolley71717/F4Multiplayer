@@ -850,11 +850,6 @@ namespace
 			}
 			Session::Frame();  // its parts are timed inside it
 			{
-				// Hosting or joined, for a slow loading screen's line (its event comes on the UI's thread, Session is the main thread's).
-				const auto status = Session::GetStatus();
-				SlowLoad::NoteRole(status.hosting, status.link == Session::Status::Link::kJoined);
-			}
-			{
 				PERF_SCOPE("Background");
 				RunInBackground();
 				if (a_onMain) {

@@ -11,6 +11,7 @@
 #include "Redact.h"
 #include <mutex>
 #include <set>
+#include "game/SlowLoad.h"
 #include "game/UiAddressEntry.h"
 #include "AddressAllowList.h"
 #include "LocalAddress.h"
@@ -1828,6 +1829,7 @@ namespace Session
 		if (static Clock::time_point noted{}; now - noted >= std::chrono::seconds(1)) {
 			noted = now;
 			const bool hosting = hostedServer && hostedServer->Running();
+			SlowLoad::NoteRole(hosting, welcomed);  // for a slow loading screen's line (read as the next screen opens, on the UI's thread)
 			CrashWatch::SetSession(hosting ? CrashReport::Session::kHosting : welcomed ? CrashReport::Session::kJoined : CrashReport::Session::kNone,
 				static_cast<std::uint32_t>(RemotePlayers::List().size() + 1));
 		}
