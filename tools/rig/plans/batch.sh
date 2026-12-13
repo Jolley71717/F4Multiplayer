@@ -182,6 +182,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../repro" || exit 2
 REPRO_NAME=batch-$1
 . ./lib.sh
 BENCH=000250FE; CRATE=002381BA
+# host_ws_open: the host's Sanctuary workshop opened once and left (dev workshop enter / exit, set-up, said). A host that never
+# opened a workbench's workshop in this launch answers a friend's request "the host hasn't opened that workshop yet" and its own
+# builds make no copy for friends (the engine makes the workshop's data as it is first opened): batch 02911's first 953 run.
+host_ws_open() {
+	echo "set-up: the host's workshop at $BENCH opened once and left (dev workshop enter / exit)"
+	dc host "workshop enter $BENCH" >/dev/null; sleep 5
+	local i; for i in 1 2 3 4 5 6; do
+		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; }
+		dc host "workshop exit" >/dev/null; sleep 3
+		[ "$(field "$(dc host workshop)" menu)" = true ] || break
+	done
+}
 HX=-80500; HY=89300; HZ=7784
 ST=${PLAN_OUT:-$CHECKS}/batch.state; touch "$ST"; OUTD=${PLAN_OUT:-$REPRO_OUT}
 get() { sed -n "s/^$1=//p" "$ST" | tail -1; }
@@ -889,6 +901,7 @@ swim)
 	echo "out of the water: the VM swims=$(swims && echo yes || echo no); the stand-in's controller state=$st (0 on the ground, 2 in the air, 5 swimming); $(dc host puppetdrive | grep -oE 'swimStarts=[0-9/]+ swimStops=[0-9/]+' | head -1)"
 	[ "$st" = 0 ] ;;
 heirmove)
+	host_ws_open
 	ITEMS="00023736:5 00023742:4"; EDGE_Y=90112
 	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
 	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
@@ -930,6 +943,7 @@ heirmove)
 	for it in $ITEMS; do c=$(dc vm "count 00000014 ${it%%:*}" | grep -oE '[0-9]+$'); [ "${c:-0}" -gt 0 ] && dc vm "console player.removeitem ${it%%:*} $c" >/dev/null; done
 	exit $bad ;;
 freshwire)
+	host_ws_open
 	GEN=00030386; WLIGHT=000D38D4
 	bud() { dc host "wsres av $BENCH" | grep -oE "(^|; )$1\[[^]]*\]=[^;]*" | head -1 | sed 's/^[^=]*=//' | grep -oE '[0-9]+' | head -1; }
 	wires() { local s a b; s=$(dc host wsmode); a=$(field "$s" wiresOffUncounted); b=$(field "$s" wiresCountedAtRemoval); echo "$(field "$s" wiresMade) $(( ${a:-0} + ${b:-0} ))"; }
@@ -966,6 +980,7 @@ freshwire)
 	[ "${m1:-0}" -gt "${m0:-0}" ] && [ "${n1:-0}" -gt "${n0:-0}" ] && exit 0
 	echo "the wire was not taken off before it was counted (made: $((${m1:-0} - ${m0:-0}))): the window was missed, nothing tested"; exit 3 ;;
 scrapall)
+	host_ws_open
 	GEN=00030386
 	alive() { local ri; ri=$(dc "$1" "refinfo $2"); [ "$(field "$ri" deleted)" = false ] && [ "$(field "$ri" disabled)" = false ]; }
 	owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)

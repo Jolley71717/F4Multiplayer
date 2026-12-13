@@ -59,9 +59,22 @@ get() { sed -n "s/^$1=//p" "$ST" | tail -1; }
 put() { grep -v "^$1=" "$ST" > "$ST.t"; echo "$1=$2" >> "$ST.t"; mv -f "$ST.t" "$ST"; }
 standin() { dc "$1" 'net status' | grep -oE 'puppet=FF[0-9A-F]{6}' | head -1 | cut -d= -f2; }
 n_of() { local v; v=$(dc "$1" "count $2 $3" | grep -oE '[0-9]+$'); echo "${v:-0}"; }   # n_of <who> <container> <item>
+# host_ws_open: the host's Sanctuary workshop opened once and left (dev workshop enter / exit, set-up, said). A host that never
+# opened a workbench's workshop in this launch answers a friend's request "the host hasn't opened that workshop yet" and its own
+# builds make no copy for friends (the engine makes the workshop's data as it is first opened): batch 02911's first 953 run.
+host_ws_open() {
+	echo "set-up: the host's workshop at $BENCH opened once and left (dev workshop enter / exit)"
+	dc host "workshop enter $BENCH" >/dev/null; sleep 5
+	local i; for i in 1 2 3 4 5 6; do
+		menu_open host MessageBoxMenu && { dc host focus >/dev/null; sleep 0.3; dc host "key 0x0D 80" >/dev/null; sleep 1.5; }
+		dc host "workshop exit" >/dev/null; sleep 3
+		[ "$(field "$(dc host workshop)" menu)" = true ] || break
+	done
+}
 own_sanctuary() {
 	local owned; owned=$(field "$(dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer")" OwnedByPlayer)
 	[ "$owned" = true ] || { echo "set-up: the host's Sanctuary made the host's (console SetOwnedByPlayer)"; dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; sleep 3; }
+	host_ws_open
 }
 start_spot() { echo "set-up: both players to the start spot by the workbench (console setpos)"; place host $HX $HY $HZ 45; place vm $((HX + 150)) $((HY + 100)) $HZ 45; sleep 4; }
 # build_host <base>: the host builds one by its workbench (console placement: wsreport place + wsfinish); its reference
